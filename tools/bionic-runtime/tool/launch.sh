@@ -41,7 +41,7 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     ANDROID_*|BOOTCLASSPATH|DEX2OATBOOTCLASSPATH|SYSTEMSERVERCLASSPATH|EXTERNAL_STORAGE|ASEC_MOUNTPOINT) ;;
     FAKE_*|SDL_*|DD_WIDTH|DD_HEIGHT|DD_VK_DRIVER|WINEDLLOVERRIDES) ;;
     DISPLAY|GAMESCOPE_WAYLAND_DISPLAY|FEX_*) ;;
-    TU_DEBUG|MESA_NO_ERROR|DXVK_CONFIG|DXVK_HUD|DROIDDECK_FORCE_SSBS|BANNER_AUDIO_DIRECT_*) ;;
+    TU_DEBUG|MESA_NO_ERROR|DXVK_CONFIG|DXVK_HUD|DROIDDECK_FORCE_SSBS|DROIDDECK_NO_STEAM|BANNER_AUDIO_DIRECT_*) ;;
     mesa_glthread|vblank_mode|ZINK_*|GALLIUM_HUD|GALLIUM_THREAD) ;;
     DD_SYNC|DD_FSYNC_FIRST|DD_SYNC_FALLBACK|PROTON_NO_ESYNC|PROTON_NO_FSYNC|PROTON_NO_NTSYNC|WINEESYNC) ;;
     PROTON_USE_D7VK) ;;
@@ -138,6 +138,13 @@ echo "sync ntsync=$WINENTSYNC esync=$WINEESYNC ssbs=${WINE_FORCE_SSBS:-0} tu_deb
 export WINESTEAMCLIENTPATH64=$ROOTFS/root/.local/share/Steam/androidarm64/libsteamclient.so
 # The layer sends a game's steamclient(64).dll to lsteamclient (and so to DroidDeck's Steam through the library
 # above) only with WINE_LSTEAMCLIENT set; without it Valve's Windows steamclient runs alone and SteamAPI_Init fails.
+# A game set to start without Steam has no Steam client behind lsteamclient, and a steamclient64.dll it brings itself
+# (a Steam emulator such as gbe_fork's ColdClient loader) would be replaced by it, so the game quit after its splash
+# screen. Such a game keeps its own; a WINE_LSTEAMCLIENT the player set wins.
+if [ -z "${WINE_LSTEAMCLIENT:-}" ] && on "${DROIDDECK_NO_STEAM:-}"; then
+  echo "lsteamclient off: started without Steam"
+  export WINE_LSTEAMCLIENT=0
+fi
 export WINE_LSTEAMCLIENT=${WINE_LSTEAMCLIENT:-1}
 # Steam Input data (Valve's Steam Deck layouts with game actions) lives in DroidDeck's /dev/shm; libsteamshm.so
 # points the Android library's shared memory there (it keeps its own in-process otherwise) and gives it the
@@ -418,6 +425,59 @@ elif [ -L "$S/ddraw_.dll" ] || [ -e "$S/ddraw_.dll" ]; then
   rm -f "$S/ddraw.dll" "$S/ddraw_.dll"
   ln -s "$F/lib/wine/i386-windows/ddraw.dll" "$S/ddraw.dll"
   echo "$(date +%H:%M:%S) D7VK off: Wine's ddraw again"
+fi
+
+# dd-directcontroller: a game set to start without Steam reads the controller through dd-directcontroller's XInput DLLs
+# (bionic/dd-directcontroller), which answer from the pad state DroidDeck keeps in each ring file instead of the queue
+# of HID reports Wine's xinput reads (a game that reads slower than the pad reports kept moving after the stick
+# was let go). They go into the prefix as copies, never through the links to this tool's builtins, with Wine's
+# xinput1_4 beside them as dd-directcontroller-wine-xinput.dll for rumble and pass-through. The mode file next to the
+# controller folder (DD_DIRECTCONTROLLER_CONTROL, '1' direct / '0' pass-through to Wine's xinput) is read by the DLLs
+# while the game runs, so DroidDeck can switch it live; it starts as DD_DIRECTCONTROLLER says (0 = pass-through). A game
+# no longer set to start without Steam gets Wine's links back.
+DDC=$TOOL/bionic/dd-directcontroller
+ddc_names="xinput1_1 xinput1_2 xinput1_3 xinput1_4 xinput9_1_0 xinputuap"
+ddc_put() { # src dst: dst becomes a copy of src; a link there is removed first, so the file it names stays as it was
+  [ ! -L "$2" ] && cmp -s "$1" "$2" && return 0
+  rm -f "$2" && cp "$1" "$2"
+}
+ddc_ours() { [ -f "$1" ] && [ ! -L "$1" ] && grep -qF "dd-directcontroller: " "$1"; }
+DDCW=$COMPAT/pfx/drive_c/windows
+if on "${DROIDDECK_NO_STEAM:-}" && [ -d "$DDC/arm64x" ] && [ -d "$DDC/i386" ]; then
+  for a in arm64x:system32:aarch64-windows i386:syswow64:i386-windows; do
+    src=$DDC/${a%%:*}; rest=${a#*:}; dir=$DDCW/${rest%%:*}; wine=$F/lib/wine/${rest#*:}
+    [ -d "$dir" ] || continue
+    for n in $ddc_names; do
+      t=$dir/$n.dll
+      # a native DLL that is neither Wine's nor ours (a game's own or a tool's) stays, as link_dir keeps it
+      if [ -f "$t" ] && [ ! -L "$t" ] && ! is_builtin "$t" && ! ddc_ours "$t"; then
+        echo "$(date +%H:%M:%S) dd-directcontroller: kept ${dir##*/}/$n.dll (not Wine's)"
+        continue
+      fi
+      ddc_put "$src/$n.dll" "$t"
+    done
+    ddc_put "$wine/xinput1_4.dll" "$dir/dd-directcontroller-wine-xinput.dll"
+  done
+  export WINEDLLOVERRIDES="$WINEDLLOVERRIDES;xinput1_1,xinput1_2,xinput1_3,xinput1_4,xinput9_1_0,xinputuap=n,b"
+  ddc_mode=1 ddc_name=direct
+  [ "${DD_DIRECTCONTROLLER:-1}" = 0 ] && ddc_mode=0 ddc_name=pass-through
+  if [ -n "${FAKE_EVDEV_DIR:-}" ] && echo "$ddc_mode" > "${FAKE_EVDEV_DIR%/*}/dd-directcontroller.mode"; then
+    export DD_DIRECTCONTROLLER_CONTROL="${FAKE_EVDEV_DIR%/*}/dd-directcontroller.mode"
+  else
+    ddc_name="direct (no mode file)"
+  fi
+  echo "$(date +%H:%M:%S) dd-directcontroller on (starts $ddc_name)"
+else
+  back=0
+  for a in system32:aarch64-windows syswow64:i386-windows; do
+    dir=$DDCW/${a%%:*}; wine=$F/lib/wine/${a#*:}
+    for n in $ddc_names; do
+      ddc_ours "$dir/$n.dll" || continue
+      rm -f "$dir/$n.dll" && ln -s "$wine/$n.dll" "$dir/$n.dll" && back=$((back + 1))
+    done
+    rm -f "$dir/dd-directcontroller-wine-xinput.dll"
+  done
+  [ $back -gt 0 ] && echo "$(date +%H:%M:%S) dd-directcontroller off: Wine's xinput again"
 fi
 # A Windows path (an Xbox game on its own drive letter) starts in the folder Steam gave.
 case "$EXE" in [A-Za-z]:[\\/]*) ;; *) cd "$(dirname "$EXE")" || exit 1 ;; esac

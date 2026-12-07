@@ -1336,6 +1336,7 @@
     <string name="ctrl_size">حجم الأزرار</string>
     <string name="ctrl_adaptive">عصي تكيّفية</string>
     <string name="ctrl_rumble">اهتزاز اللعبة</string>
+    <string name="ctrl_direct_controller">وحدة تحكم مباشرة</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">فتح</string>
     <string name="air_triggers_use">استخدام Air Triggers</string>
@@ -2542,7 +2543,6 @@
     <string name="cmgr_powervr_dxvk_managed">توفّر بيئة تشغيل PowerVR الخاصة بالنظام حزمة DXVK. يمكن تخزين حزم DXVK الأخرى، لكنها لا تُطبَّق مع برنامج التشغيل هذا.</string>
     <string name="gpuinfo_supported">مدعوم</string>
     <string name="gpuinfo_experimental">تجريبي: برامج تشغيله إصدارات اختبارية</string>
-    <string name="gpuinfo_a850_experimental">دعم تجريبي لـ Adreno 850: يتطلب برامج تشغيل تجريبية متوافقة للعرض والألعاب، ولم يُتحقَّق منه على هذا الجهاز</string>
     <string name="gpuinfo_below_tested">أقل من العتاد المُختبَر (Adreno 725 وأحدث): قد لا يعمل</string>
     <string name="gpuinfo_unsupported">غير مدعوم: لا تتوفر واجهة رسومات متوافقة مع وحدة معالجة الرسومات هذه</string>
     <string name="gpuinfo_bridge">يعمل عبر جسر Mali، على برنامج تشغيل Vulkan الخاص بالهاتف</string>
@@ -4356,4 +4356,9 @@
     <string name="glasses_show_shortcut_hint">إظهار زر النظارات الذكية العائم فوق اللعبة.</string>
     <string name="display_filter_game_profile">استخدام ملف تعريف %1$s: %2$s</string>
     <string name="display_filter_default_profile">استخدام الملف التعريفي الافتراضي: %1$s</string>
+    <string name="settings_search_history">سجل البحث</string>
+    <string name="settings_search_history_clear">مسح سجل البحث</string>
+    <string name="theme_custom_rgb">وضع RGB</string>
+    <string name="theme_custom_rgb_hint">تدوير اللونين الأساسي والإبراز عبر ألوان قوس قزح.</string>
+    <string name="theme_custom_rgb_locked">يتم التحكم فيه بواسطة وضع RGB عند تفعيله.</string>
 </resources>

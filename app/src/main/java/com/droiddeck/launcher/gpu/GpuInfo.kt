@@ -45,12 +45,9 @@ data class GpuInfo(
 
     enum class Support { TESTED, UNTESTED, UNSUPPORTED }
 
-    private val isA850: Boolean get() = model == 850 || platformGpuModel == 850
-
     val support: Support
         get() = when {
             family == Family.NOT_ADRENO -> Support.UNSUPPORTED
-            isA850 -> Support.UNTESTED
             verifiedDevice -> Support.TESTED
             family == Family.A6XX && model == 650 -> Support.TESTED
             family == Family.A8XX -> Support.TESTED
@@ -66,7 +63,6 @@ data class GpuInfo(
                     else "System PowerVR driver: compatibility varies by device"
                 family == Family.MALI_OTHER -> "Experimental: Mali through the phone's own driver (Venus)"
                 family.mali -> "Experimental: open Mali driver (test builds)"
-                isA850 -> "Experimental Adreno 850 support: requires compatible experimental display and game drivers; not verified on this device"
                 family == Family.A7XX_LOW -> "Experimental: its drivers are test builds"
                 else -> "Outside tested hardware (Adreno 650, 725 and newer): it may not run"
             }
@@ -89,7 +85,6 @@ data class GpuInfo(
         Support.TESTED -> R.string.gpuinfo_supported
         Support.UNTESTED -> when {
             family == Family.POWERVR -> if (name.contains("Xclipse", ignoreCase = true)) R.string.gpuinfo_xclipse else R.string.gpuinfo_powervr
-            isA850 -> R.string.gpuinfo_a850_experimental
             family == Family.A7XX_LOW || family.mali -> R.string.gpuinfo_experimental
             else -> R.string.gpuinfo_below_tested
         }

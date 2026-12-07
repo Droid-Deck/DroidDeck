@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Painikkeiden koko</string>
     <string name="ctrl_adaptive">Mukautuvat sauvat</string>
     <string name="ctrl_rumble">Pelin tärinä</string>
+    <string name="ctrl_direct_controller">Suora ohjain</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Avaa</string>
     <string name="air_triggers_use">Käytä Air Triggereitä</string>
@@ -2438,7 +2439,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK tulee järjestelmän PowerVR-ajonajalta. Muut DXVK-paketit voidaan tallentaa, mutta niitä ei oteta käyttöön tämän ajurin kanssa.</string>
     <string name="gpuinfo_supported">Tuettu</string>
     <string name="gpuinfo_experimental">Kokeellinen: sen ajurit ovat testiversioita</string>
-    <string name="gpuinfo_a850_experimental">Kokeellinen Adreno 850 -tuki: vaatii yhteensopivat kokeelliset näyttö- ja peliajurit; ei vahvistettu tällä laitteella</string>
     <string name="gpuinfo_below_tested">Testatun laitteiston alapuolella (Adreno 725 ja uudemmat): ei välttämättä toimi</string>
     <string name="gpuinfo_unsupported">Ei tuettu: tälle GPU:lle ei ole saatavilla yhteensopivaa grafiikkataustajärjestelmää</string>
     <string name="gpuinfo_bridge">Toimii Mali-sillan kautta puhelimen omalla Vulkan-ajurilla</string>
@@ -4196,4 +4196,9 @@
     <string name="glasses_show_shortcut_hint">Näytä pelin päällä kelluva Smart Glasses -painike.</string>
     <string name="display_filter_game_profile">Käytössä profiili %1$s: %2$s</string>
     <string name="display_filter_default_profile">Käytössä oletusprofiili: %1$s</string>
+    <string name="settings_search_history">Hakuhistoria</string>
+    <string name="settings_search_history_clear">Tyhjennä hakuhistoria</string>
+    <string name="theme_custom_rgb">RGB-tila</string>
+    <string name="theme_custom_rgb_hint">Vaihtaa pää- ja korostusväriä sateenkaaren koko värikirjossa.</string>
+    <string name="theme_custom_rgb_locked">RGB-tila ohjaa tätä, kun se on käytössä.</string>
 </resources>

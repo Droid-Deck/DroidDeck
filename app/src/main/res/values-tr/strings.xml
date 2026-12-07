@@ -1300,6 +1300,7 @@
     <string name="ctrl_size">Düğme boyutu</string>
     <string name="ctrl_adaptive">Uyarlanabilir çubuklar</string>
     <string name="ctrl_rumble">Oyun titreşimi</string>
+    <string name="ctrl_direct_controller">Doğrudan kumanda</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Aç</string>
     <string name="air_triggers_use">Air Triggers kullan</string>
@@ -2430,7 +2431,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK, sistem PowerVR çalışma zamanı tarafından sağlanır. Diğer DXVK paketleri saklanabilir, ancak bu sürücüyle uygulanmaz.</string>
     <string name="gpuinfo_supported">Destekleniyor</string>
     <string name="gpuinfo_experimental">Deneysel: sürücüleri test derlemeleri</string>
-    <string name="gpuinfo_a850_experimental">Deneysel Adreno 850 desteği: uyumlu deneysel ekran ve oyun sürücüleri gerekir; bu cihazda doğrulanmadı</string>
     <string name="gpuinfo_below_tested">Test edilen donanımın altında (Adreno 725 ve daha yenisi): çalışmayabilir</string>
     <string name="gpuinfo_unsupported">Desteklenmiyor: bu GPU için uyumlu bir grafik arka ucu yok</string>
     <string name="gpuinfo_bridge">Telefonun kendi Vulkan sürücüsü üzerinde, Mali köprüsü aracılığıyla çalışır</string>
@@ -4196,4 +4196,9 @@
     <string name="glasses_show_shortcut_hint">Oyun üzerinde yüzen Smart Glasses düğmesini göster.</string>
     <string name="display_filter_game_profile">%1$s profili kullanılıyor: %2$s</string>
     <string name="display_filter_default_profile">Varsayılan profil kullanılıyor: %1$s</string>
+    <string name="settings_search_history">Arama geçmişi</string>
+    <string name="settings_search_history_clear">Arama geçmişini temizle</string>
+    <string name="theme_custom_rgb">RGB modu</string>
+    <string name="theme_custom_rgb_hint">Ana rengi ve vurgu rengini gökkuşağının tüm renkleri arasında döndürür.</string>
+    <string name="theme_custom_rgb_locked">Etkin olduğunda RGB modu tarafından kontrol edilir.</string>
 </resources>

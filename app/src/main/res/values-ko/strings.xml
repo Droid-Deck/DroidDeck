@@ -1302,6 +1302,7 @@
     <string name="ctrl_size">버튼 크기</string>
     <string name="ctrl_adaptive">적응형 스틱</string>
     <string name="ctrl_rumble">게임 진동</string>
+    <string name="ctrl_direct_controller">다이렉트 컨트롤러</string>
     <string name="air_triggers_title">Redmagic 에어 트리거</string>
     <string name="air_triggers_open">열기</string>
     <string name="air_triggers_use">에어 트리거 사용</string>
@@ -2413,7 +2414,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK는 시스템 PowerVR 런타임에서 제공됩니다. 다른 DXVK 패키지는 저장할 수 있지만 이 드라이버에서는 적용되지 않습니다.</string>
     <string name="gpuinfo_supported">지원됨</string>
     <string name="gpuinfo_experimental">실험적: 드라이버가 테스트 빌드입니다</string>
-    <string name="gpuinfo_a850_experimental">실험적 Adreno 850 지원: 호환되는 실험용 디스플레이 및 게임 드라이버가 필요하며, 이 기기에서 검증되지 않았습니다</string>
     <string name="gpuinfo_below_tested">테스트된 하드웨어(Adreno 725 이상)보다 낮음: 실행되지 않을 수 있습니다</string>
     <string name="gpuinfo_unsupported">지원되지 않음: 이 GPU에서 사용할 수 있는 호환 그래픽 백엔드가 없습니다</string>
     <string name="gpuinfo_bridge">Mali 브리지를 거쳐 휴대전화 자체 Vulkan 드라이버에서 실행됩니다.</string>
@@ -4166,4 +4166,9 @@
     <string name="glasses_show_shortcut_hint">게임 위에 떠 있는 Smart Glasses 버튼을 표시합니다.</string>
     <string name="display_filter_game_profile">%1$s 프로필 사용 중: %2$s</string>
     <string name="display_filter_default_profile">기본 프로필 사용 중: %1$s</string>
+    <string name="settings_search_history">검색 기록</string>
+    <string name="settings_search_history_clear">검색 기록 지우기</string>
+    <string name="theme_custom_rgb">RGB 모드</string>
+    <string name="theme_custom_rgb_hint">기본 색상과 강조 색상을 무지개 색상으로 순환합니다.</string>
+    <string name="theme_custom_rgb_locked">활성화된 동안 RGB 모드로 제어됩니다.</string>
 </resources>

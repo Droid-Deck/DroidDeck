@@ -188,7 +188,7 @@ internal fun GuidesPanel(runningGame: () -> String?) {
     }
     PanelColumn {
         TabStrip(GuideSection.entries.map { stringResource(it.label) }, section.ordinal, { section = GuideSection.entries[it] },
-            modifier = Modifier.fillMaxWidth(), compact = true, centered = true)
+            modifier = Modifier.fillMaxWidth(), bumpers = false, compact = true, centered = true)
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             when (section) {
                 GuideSection.GUIDES -> GuidesSection(host, list, tag, SteamGuides.place(context, game), onTag = { tag = it }, onOpen = { reading = it })

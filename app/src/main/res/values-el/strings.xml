@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Μέγεθος κουμπιών</string>
     <string name="ctrl_adaptive">Προσαρμοστικοί μοχλοί</string>
     <string name="ctrl_rumble">Κραδασμός παιχνιδιού</string>
+    <string name="ctrl_direct_controller">Άμεσο χειριστήριο</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Άνοιγμα</string>
     <string name="air_triggers_use">Χρήση Air Triggers</string>
@@ -2438,7 +2439,6 @@
     <string name="cmgr_powervr_dxvk_managed">Το DXVK παρέχεται από το περιβάλλον εκτέλεσης PowerVR του συστήματος. Άλλα πακέτα DXVK μπορούν να αποθηκευτούν, αλλά δεν εφαρμόζονται με αυτόν τον οδηγό.</string>
     <string name="gpuinfo_supported">Υποστηρίζεται</string>
     <string name="gpuinfo_experimental">Πειραματικό: τα προγράμματα οδήγησής του είναι δοκιμαστικές εκδόσεις</string>
-    <string name="gpuinfo_a850_experimental">Πειραματική υποστήριξη Adreno 850: απαιτεί συμβατά πειραματικά προγράμματα οδήγησης οθόνης και παιχνιδιών· δεν έχει επαληθευτεί σε αυτή τη συσκευή</string>
     <string name="gpuinfo_below_tested">Κάτω από το δοκιμασμένο υλικό (Adreno 725 και νεότερα): ίσως να μην εκτελεστεί</string>
     <string name="gpuinfo_unsupported">Δεν υποστηρίζεται: δεν υπάρχει συμβατό υποσύστημα γραφικών για αυτήν την GPU</string>
     <string name="gpuinfo_bridge">Λειτουργεί μέσω της γέφυρας Mali, πάνω στον ενσωματωμένο οδηγό Vulkan του τηλεφώνου</string>
@@ -4196,4 +4196,9 @@
     <string name="glasses_show_shortcut_hint">Εμφάνιση του αιωρούμενου κουμπιού Smart Glasses πάνω από το παιχνίδι.</string>
     <string name="display_filter_game_profile">Χρήση προφίλ %1$s: %2$s</string>
     <string name="display_filter_default_profile">Χρήση προεπιλεγμένου προφίλ: %1$s</string>
+    <string name="settings_search_history">Ιστορικό αναζήτησης</string>
+    <string name="settings_search_history_clear">Εκκαθάριση ιστορικού αναζήτησης</string>
+    <string name="theme_custom_rgb">Λειτουργία RGB</string>
+    <string name="theme_custom_rgb_hint">Εναλλάσσει το βασικό χρώμα και το χρώμα επισήμανσης σε όλο το ουράνιο τόξο.</string>
+    <string name="theme_custom_rgb_locked">Ελέγχεται από τη λειτουργία RGB όταν είναι ενεργή.</string>
 </resources>

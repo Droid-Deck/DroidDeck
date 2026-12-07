@@ -1385,6 +1385,7 @@
     <string name="ctrl_size">按钮大小</string>
     <string name="ctrl_adaptive">自适应摇杆</string>
     <string name="ctrl_rumble">游戏震动</string>
+    <string name="ctrl_direct_controller">直连手柄</string>
     <string name="air_triggers_title">红魔肩键</string>
     <string name="air_triggers_open">打开</string>
     <string name="air_triggers_use">使用肩键</string>
@@ -2490,7 +2491,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK 由系统 PowerVR 运行时提供。其他 DXVK 包可以保存，但搭配此驱动时不会生效。</string>
     <string name="gpuinfo_supported">受支持</string>
     <string name="gpuinfo_experimental">实验性：其驱动为测试构建</string>
-    <string name="gpuinfo_a850_experimental">Adreno 850 实验支持：需要配套的实验版显示驱动和游戏驱动；尚未在此设备上验证</string>
     <string name="gpuinfo_below_tested">低于已测试的硬件（Adreno 725 及更新）：可能无法运行</string>
     <string name="gpuinfo_unsupported">不受支持：没有适用于此 GPU 的兼容图形后端</string>
     <string name="gpuinfo_bridge">通过 Mali 桥接运行，使用手机自带的 Vulkan 驱动</string>
@@ -4164,4 +4164,9 @@
     <string name="glasses_show_shortcut_hint">在游戏画面上显示悬浮的 Smart Glasses 按钮。</string>
     <string name="display_filter_game_profile">正在使用 %1$s 配置：%2$s</string>
     <string name="display_filter_default_profile">正在使用默认配置：%1$s</string>
+    <string name="settings_search_history">搜索历史</string>
+    <string name="settings_search_history_clear">清除搜索历史</string>
+    <string name="theme_custom_rgb">RGB 模式</string>
+    <string name="theme_custom_rgb_hint">让主色和强调色循环显示彩虹色谱。</string>
+    <string name="theme_custom_rgb_locked">启用时由 RGB 模式控制。</string>
 </resources>

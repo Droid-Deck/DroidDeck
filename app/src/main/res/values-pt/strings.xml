@@ -1314,6 +1314,7 @@
     <string name="ctrl_size">Tamanho dos botões</string>
     <string name="ctrl_adaptive">Analógicos adaptáveis</string>
     <string name="ctrl_rumble">Vibração do jogo</string>
+    <string name="ctrl_direct_controller">Controle direto</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Abrir</string>
     <string name="air_triggers_use">Usar os Air Triggers</string>
@@ -2478,7 +2479,6 @@
     <string name="cmgr_powervr_dxvk_managed">O DXVK é fornecido pelo runtime PowerVR do sistema. Outros pacotes DXVK podem ser armazenados, mas não são aplicados com este driver.</string>
     <string name="gpuinfo_supported">Compatível</string>
     <string name="gpuinfo_experimental">Experimental: os drivers são versões de teste</string>
-    <string name="gpuinfo_a850_experimental">Suporte experimental à Adreno 850: requer drivers de tela e de jogos experimentais compatíveis; não verificado neste dispositivo</string>
     <string name="gpuinfo_below_tested">Abaixo do hardware testado (Adreno 725 ou mais recente): pode não funcionar</string>
     <string name="gpuinfo_unsupported">Não suportada: nenhum backend gráfico compatível está disponível para esta GPU</string>
     <string name="gpuinfo_bridge">Funciona pela ponte Mali, no driver Vulkan nativo do aparelho</string>
@@ -4243,4 +4243,9 @@
     <string name="glasses_show_shortcut_hint">Mostrar o botão flutuante do Smart Glasses sobre o jogo.</string>
     <string name="display_filter_game_profile">Perfil %1$s em uso: %2$s</string>
     <string name="display_filter_default_profile">Perfil predefinido em uso: %1$s</string>
+    <string name="settings_search_history">Histórico de pesquisa</string>
+    <string name="settings_search_history_clear">Limpar histórico de pesquisa</string>
+    <string name="theme_custom_rgb">Modo RGB</string>
+    <string name="theme_custom_rgb_hint">Alterna as cores principal e de destaque por todo o arco-íris.</string>
+    <string name="theme_custom_rgb_locked">Controlado pelo modo RGB enquanto estiver ativado.</string>
 </resources>

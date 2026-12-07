@@ -1322,6 +1322,7 @@
     <string name="ctrl_size">Rozmiar przycisków</string>
     <string name="ctrl_adaptive">Adaptacyjne gałki</string>
     <string name="ctrl_rumble">Wibracje gry</string>
+    <string name="ctrl_direct_controller">Bezpośredni kontroler</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Otwórz</string>
     <string name="air_triggers_use">Używaj Air Triggers</string>
@@ -2490,7 +2491,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK jest dostarczany przez systemowe środowisko uruchomieniowe PowerVR. Inne pakiety DXVK można przechowywać, ale nie są stosowane z tym sterownikiem.</string>
     <string name="gpuinfo_supported">Obsługiwany</string>
     <string name="gpuinfo_experimental">Eksperymentalny: jego sterowniki to wersje testowe</string>
-    <string name="gpuinfo_a850_experimental">Eksperymentalna obsługa Adreno 850: wymaga zgodnych eksperymentalnych sterowników ekranu i gier; nie zweryfikowano na tym urządzeniu</string>
     <string name="gpuinfo_below_tested">Poniżej testowanego sprzętu (Adreno 725 i nowsze): może nie działać</string>
     <string name="gpuinfo_unsupported">Nieobsługiwany: brak zgodnego zaplecza graficznego dla tego GPU</string>
     <string name="gpuinfo_bridge">Działa przez mostek Mali, na własnym sterowniku Vulkan telefonu</string>
@@ -4276,4 +4276,9 @@
     <string name="glasses_show_shortcut_hint">Pokaż pływający przycisk Smart Glasses nad grą.</string>
     <string name="display_filter_game_profile">Używany profil %1$s: %2$s</string>
     <string name="display_filter_default_profile">Używany profil domyślny: %1$s</string>
+    <string name="settings_search_history">Historia wyszukiwania</string>
+    <string name="settings_search_history_clear">Wyczyść historię wyszukiwania</string>
+    <string name="theme_custom_rgb">Tryb RGB</string>
+    <string name="theme_custom_rgb_hint">Zmienia kolor główny i kolor wyróżnienia przez wszystkie barwy tęczy.</string>
+    <string name="theme_custom_rgb_locked">Po włączeniu steruje tym tryb RGB.</string>
 </resources>
