@@ -1,5 +1,5 @@
 name: PR Release Publish
-run-name: "sign PR #${{ github.event_name == 'pull_request_target' && github.event.pull_request.number || github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number || inputs.pr_number }} with the release key"
+run-name: "sign PR #${{ github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number || inputs.pr_number }} with the release key"
 
 on:
   workflow_dispatch:
@@ -12,9 +12,6 @@ on:
         description: Completed build run for automatic publishing
         required: false
         type: string
-  pull_request_target:
-    types: [labeled]
-    branches: [main]
   workflow_run:
     workflows: [Build APK]
     types: [completed]
@@ -26,7 +23,7 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: pr-release-${{ github.event_name == 'pull_request_target' && github.event.pull_request.number || github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number || inputs.pr_number }}
+  group: pr-release-${{ github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number || inputs.pr_number }}
   cancel-in-progress: false
   queue: max
 
@@ -64,8 +61,6 @@ jobs:
   authorize:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'pull_request_target' &&
-       (github.event.action != 'labeled' || github.event.label.name == 'publish-test')) ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -95,22 +90,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
-          REQUESTER: ${{ github.actor }}
-          PR_NUMBER: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.number || github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number || inputs.pr_number }}
-          ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number || inputs.pr_number }}
           BUILT_SHA: ${{ github.event.workflow_run.head_sha }}
           AUTO_RUN: ${{ inputs.automatic_build_run_id }}
         run: |
           set -euo pipefail
           [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Invalid PR number '$PR_NUMBER'"; exit 1; }
           skip() { echo "::notice::Not publishing PR #$PR_NUMBER: $1"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; }
-          if [ "$EVENT_NAME" = pull_request_target ] && [ "$ACTION" = labeled ]; then
-            permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$REQUESTER/permission" --jq .permission)
-            case "$permission" in
-              admin|maintain|write) ;;
-              *) echo "::error::@$REQUESTER does not have permission to publish release-signed test builds"; exit 1 ;;
-            esac
-          fi
           pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
           jq -e '.state == "open" and .draft == false and .base.ref == "main"' <<<"$pr" >/dev/null ||
             skip "it must be open, ready for review, and target main"
@@ -350,14 +336,6 @@ jobs:
             echo "trusted=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Clear the publish request label
-        if: ${{ github.event_name == 'pull_request_target' && github.event.action == 'labeled' && steps.publish.outcome == 'success' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
-        run: |
-          gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels/publish-test"
-
       - name: Report the signed build on the PR
         env:
           GH_TOKEN: ${{ github.token }}
@@ -373,7 +351,7 @@ jobs:
           if [ "$TRUSTED_OPENER" = true ]; then
             NEXT='Each green build of a new push is signed and published here on its own. Label the PR `no-test-build` to stop that.'
           else
-            NEXT='Pushes to this PR do not re-sign automatically. After a new green build, a maintainer can add the `publish-test` label again.'
+            NEXT='Pushes to this PR do not re-sign automatically. After a new green build, a maintainer can run **Actions → PR Release Publish → Run workflow** on `main` with this PR number.'
           fi
           body=$(cat <<EOF
           $mark
