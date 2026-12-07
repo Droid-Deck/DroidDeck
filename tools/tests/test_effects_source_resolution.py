@@ -255,6 +255,7 @@ static int vkp_framegen_active(void) { return framegen; }
 static int npu;
 static int vkp_framegen_lsfg_npu(void) { return npu; }
 static int send_queued_pass(int cmd, int gpu_wait) { return 0; }
+static int pass_fail(VkCommandBuffer cmd, int from_queue) { return -1; }
 static int vkp_cardboard_active(void) { return cardboard; }
 static void vkp_cardboard_begin_frame(void) {}
 static int vkp_framegen_format_ok(VkFormat format) { return 0; }

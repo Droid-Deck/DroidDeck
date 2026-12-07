@@ -5,9 +5,11 @@
 
 struct vkp_image;
 struct vkp_image *test_image(uintptr_t image, int dmabuf);
+void test_blittable(struct vkp_image *img, int yes);
 void present_setup(void);
 void layer_setup(void);
 int layer_pool(void);
+void layer_blittable(int yes);
 struct vkp_draw;
 int present_render(int w, int h, const struct vkp_draw *draw);
 int present_quarantined(void);
@@ -24,6 +26,8 @@ struct vkp_image *test_image(uintptr_t image, int dmabuf) {
     *img = (struct vkp_image){.image = (VkImage)image, .w = 64, .h = 64, .dmabuf = dmabuf, .blit_dst = !dmabuf, .source_fd = -1};
     return img;
 }
+
+void test_blittable(struct vkp_image *img, int yes) { img->blit_dst = yes; }
 
 void present_setup(void) {
     g_dev_state = 1;
@@ -106,6 +110,9 @@ void layer_setup(void) {
     }
 }
 int layer_pool(void) { return layer_of(SC_LAYER_GAME)->pool_n; }
+void layer_blittable(int yes) {
+    for (int i = 0; i < POOL_MAX; i++) test_blittable(layer_of(SC_LAYER_GAME)->slots[i].img, yes);
+}
 
 #else
 #include "vk_loader.h"
@@ -529,6 +536,22 @@ static void refused(const char *what) {
     assert(in_order() > 35 && shown[nshown - 1] == frame_number * 10 + 9);
 }
 
+/* A queued frame that cannot be drawn to the layer is not shown, but its copy into the engine's pictures still runs. */
+static void undrawable(void) {
+    for (int i = 0; i < 10; i++) { frame(); finish(3); sc_layer_queue_pump(0); refresh(); }
+    frame();
+    finish(3);
+    layer_blittable(0);
+    const int before = outs;
+    sc_layer_queue_pump(0);
+    assert(outs == before + 1);
+    assert(history_cmd == 0);
+    layer_blittable(1);
+    for (int i = 0; i < 10; i++) { frame(); finish(3); sc_layer_queue_pump(0); refresh(); }
+    drain();
+    in_order();
+}
+
 /* The wait for the queued frames fails while the screen's scene image is resized: completion is unknown, so nothing more
    is recorded or submitted, and the frame is not drawn straight to the screen instead. */
 static void scene_quarantine(void) {
@@ -565,6 +588,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "no-engine")) no_engine();
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);
     else if (!strcmp(name, "scene-quarantine")) scene_quarantine();
+    else if (!strcmp(name, "undrawable")) undrawable();
     else return 2;
     return 0;
 }

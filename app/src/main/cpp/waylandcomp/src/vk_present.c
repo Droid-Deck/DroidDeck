@@ -3772,6 +3772,19 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
     return 0;
 }
 
+/* A queued pass that is not shown is still sent: the next frame's generated images need the picture it copies. */
+static int pass_fail(VkCommandBuffer cmd, int from_queue) {
+    zfg_discard_history_update();
+    if (!from_queue) {
+        g_vk.EndCommandBuffer(cmd);
+        return -1;
+    }
+    send_queued_pass(cmd, 0);
+    const int fd = vkp_pass_take_finished();
+    if (fd >= 0) close(fd);
+    return -1;
+}
+
 static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp_image *const *dsts, int n,
                        int wait_fd) {
     if (!g_pass.active) { zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
@@ -3783,12 +3796,10 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
     for (int i = 0; i < n; i++) {
         if (dsts[i] && dsts[i]->blit_dst) continue;
         if (wait_fd >= 0) close(wait_fd);
-        g_vk.EndCommandBuffer(cmd);
-        zfg_discard_history_update();
-        return -1;
+        return pass_fail(cmd, from_queue);
     }
     const int gpu_wait = take_wait_fd(wait_fd);
-    if (gpu_wait < 0) { zfg_discard_history_update(); g_vk.EndCommandBuffer(cmd); return -1; }
+    if (gpu_wait < 0) return pass_fail(cmd, from_queue);
     const int post_upscale = g_pass.post_upscale && src_layout == VK_IMAGE_LAYOUT_GENERAL;
     for (int i = 0; i < n; i++) {
         struct vkp_image *dst = dsts[i];
@@ -3846,12 +3857,5 @@ void vkp_pass_abort(void) {
     const int from_queue = g_pass.from_queue;
     g_pass.active = g_pass.from_queue = 0;
     if (g_dev_state != 1) return;
-    if (!from_queue) {
-        g_vk.EndCommandBuffer(g_cmds[0]);
-        return;
-    }
-    /* Nothing of it is shown, but the next frame's generated images need the picture this one copies. */
-    send_queued_pass(g_cmds[0], 0);
-    const int fd = vkp_pass_take_finished();
-    if (fd >= 0) close(fd);
+    pass_fail(g_cmds[0], from_queue);
 }
