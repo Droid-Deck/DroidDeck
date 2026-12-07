@@ -3,8 +3,11 @@ package com.droiddeck.launcher.gpu
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.util.Log
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.session.SessionPhase
+import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.wayland.WaylandCompositor
 
@@ -102,14 +105,28 @@ object FrameGen {
         return live >= 0 && (live == 1) != gpuPriorityEnabled(context)
     }
 
-    /** Restarts DroidDeck so the compositor creates its device again; refused while a session runs, as for the display
-     *  driver. */
+    /** Restarts DroidDeck so the compositor creates its device again. A running session ends first through its own stop
+     *  (the notification's), so Steam, wine and proot are swept before the process goes; the menu says so. */
     fun restartToApply(activity: Activity) {
-        if (SessionState.running) return
         val launch = activity.packageManager.getLaunchIntentForPackage(activity.packageName) ?: return
-        activity.startActivity(Intent.makeRestartActivityTask(launch.component))
-        Runtime.getRuntime().exit(0)
+        val restart = {
+            activity.startActivity(Intent.makeRestartActivityTask(launch.component))
+            Runtime.getRuntime().exit(0)
+        }
+        if (!SessionState.running && SessionState.phase in SESSION_ENDED) {
+            restart()
+            return
+        }
+        activity.startService(Intent(activity, SessionService::class.java).setAction(SessionService.ACTION_STOP))
+        Thread({
+            val deadline = SystemClock.elapsedRealtime() + 15_000
+            while ((SessionState.running || SessionState.phase !in SESSION_ENDED) && SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(50)
+            activity.runOnUiThread { restart() }
+        }, "gpu-priority-restart").start()
     }
+
+    private val SESSION_ENDED = setOf(SessionPhase.IDLE, SessionPhase.FAILED)
 
     fun clearGlobal(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
