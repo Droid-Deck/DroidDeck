@@ -116,7 +116,7 @@ void Engine::configure(uint32_t multiplier, uint32_t targetFps, float refreshHz,
     const float budgetFps = targetFps ? (float)targetFps : (refreshHz > 1.0f ? refreshHz : 60.0f);
     const float candidateBudgetMs = std::clamp(1000.0f / budgetFps, 4.0f, 50.0f);
     const int previousActivePreset = activePreset_;
-    if (!fg_.configure(effective) || !fg_.valid()) {
+    if (!fg_.configure(effective) || (fg_.valid() == false && builtW_ != 0 && builtH_ != 0)) {
         DDFG_LOGE("configure failed; retaining active preset=%d for retry", previousActivePreset);
         return;
     }
