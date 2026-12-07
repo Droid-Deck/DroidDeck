@@ -56,27 +56,38 @@ static unsigned hash_of(const char *s, int kind, int mode, int flags) {
   return h;
 }
 
-static struct entry *slot(unsigned h) {
-  return &table[(h ^ (h >> 16)) % PATH_CACHE_SLOTS];
-}
-
 static int cacheable(const char *path) {
   return path != NULL && path[0] == '/' && strlen(path) < PATH_CACHE_KEY_MAX && enabled();
 }
 
 static struct entry *find(const char *path, int kind, int mode, int flags, unsigned h) {
-  struct entry *e = slot(h);
+  long long now = now_ns();
 
-  if (e->stamp == 0 || e->hash != h || e->kind != kind || e->mode != mode || e->flags != flags) return NULL;
-  if (now_ns() - e->stamp > PATH_CACHE_TTL_NS || strcmp(e->key, path) != 0) return NULL;
-  return e;
+  for (int i = 0; i < PATH_CACHE_SLOTS; i++) {
+    struct entry *e = &table[i];
+    if (e->stamp == 0 || e->hash != h || e->kind != kind || e->mode != mode || e->flags != flags) continue;
+    if (now - e->stamp > PATH_CACHE_TTL_NS || strcmp(e->key, path) != 0) continue;
+    return e;
+  }
+  return NULL;
 }
 
 static void store(const char *path, int kind, int mode, int flags, unsigned h, const char *value) {
-  struct entry *e = slot(h);
+  struct entry *e = find(path, kind, mode, flags, h);
+  long long now = now_ns();
   char *copy = value != NULL ? strdup(value) : NULL;
 
   if (value != NULL && copy == NULL) return;
+  if (e == NULL) {
+    e = &table[0];
+    for (int i = 0; i < PATH_CACHE_SLOTS; i++) {
+      if (table[i].stamp == 0 || now - table[i].stamp > PATH_CACHE_TTL_NS) {
+        e = &table[i];
+        break;
+      }
+      if (table[i].stamp < e->stamp) e = &table[i];
+    }
+  }
   free(e->value);
   e->value = copy;
   e->hash = h;
@@ -84,7 +95,7 @@ static void store(const char *path, int kind, int mode, int flags, unsigned h, c
   e->mode = mode;
   e->flags = flags;
   memcpy(e->key, path, strlen(path) + 1);
-  e->stamp = now_ns();
+  e->stamp = now;
 }
 
 __attribute__((visibility("hidden")))
