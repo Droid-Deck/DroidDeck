@@ -396,8 +396,8 @@ internal fun Modifier.shine(trigger: Boolean, strength: Float = 0.22f): Modifier
 
 private class RailTurn(var bottom: Boolean) {
     var focused: String? = null
-    var page: String? = null
-    var shown: String? = null
+    var page: Pair<String, String?>? = null
+    var shown: Pair<String, String?>? = null
 }
 
 internal class FrontFocus {
@@ -721,17 +721,22 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             railTurn.focused = frontFocus.focusedRail
             railTurn.page = railTurn.shown
         }
-        androidx.compose.runtime.SideEffect { railTurn.shown = railSelection }
+        val pageIdentity = selected to s.pageKey
+        val pageIdentityNow = androidx.compose.runtime.rememberUpdatedState(pageIdentity)
+        androidx.compose.runtime.SideEffect { railTurn.shown = pageIdentity }
         LaunchedEffect(bottomNavigation) {
             val key = railTurn.focused ?: return@LaunchedEffect
             railTurn.focused = null
-            if (inputModeManager.inputMode != InputMode.Keyboard) return@LaunchedEffect
+            val pageAtTurn = railTurn.page
             repeat(30) {
                 withFrameNanos { }
                 // Focusing a tab opens it, so a page opened since the turn keeps its place.
-                if (railSelectionNow.value != railTurn.page || RailRequest.key != null) return@LaunchedEffect
-                if (it > 0 && anyFocused && frontFocus.focusedRail == key) return@LaunchedEffect
+                if (pageIdentityNow.value != pageAtTurn || RailRequest.key != null ||
+                    inputModeManager.inputMode != InputMode.Keyboard
+                ) return@LaunchedEffect
+                if (anyFocused && frontFocus.focusedRail == key) return@LaunchedEffect
                 runCatching { frontFocus.railFor(key).requestFocus() }
+                if (anyFocused && frontFocus.focusedRail == key) return@LaunchedEffect
             }
         }
         LaunchedEffect(processSettingsPageVisible) {
