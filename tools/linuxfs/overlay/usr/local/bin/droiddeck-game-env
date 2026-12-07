@@ -6,6 +6,7 @@ import os
 import platform
 import re
 import runpy
+import shlex
 import signal
 import stat
 import struct
@@ -166,8 +167,18 @@ def store_game_args(exe):
     sidecar = store_sidecar(exe)
     if not sidecar:
         return []
-    if sidecar.get("store") == "epic" and os.path.isfile(os.path.join(os.path.dirname(exe), EPIC_ARGS)):
-        return []
+    if sidecar.get("store") == "epic":
+        epic_args = os.path.join(os.path.dirname(exe), EPIC_ARGS)
+        if os.path.isfile(epic_args):
+            try:
+                with open(epic_args, encoding="utf-8", errors="replace") as source:
+                    line = source.readline().strip()
+            except OSError:
+                return []
+            try:
+                return [arg.strip('"') for arg in shlex.split(line, posix=False)]
+            except ValueError:
+                return [arg.strip('"') for arg in line.split()]
     raw = sidecar.get("args")
     return [arg for arg in raw if isinstance(arg, str)] if isinstance(raw, list) else []
 
