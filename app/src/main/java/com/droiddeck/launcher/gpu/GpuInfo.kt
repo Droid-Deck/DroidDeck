@@ -52,7 +52,7 @@ data class GpuInfo(
             family == Family.NOT_ADRENO -> Support.UNSUPPORTED
             isA850 -> Support.UNTESTED
             verifiedDevice -> Support.TESTED
-            family == Family.A6XX && model in setOf(618, 650) -> Support.TESTED
+            family == Family.A6XX && model == 650 -> Support.TESTED
             family == Family.A8XX -> Support.TESTED
             family == Family.A7XX && model >= 725 -> Support.TESTED
             else -> Support.UNTESTED
@@ -68,7 +68,7 @@ data class GpuInfo(
                 family.mali -> "Experimental: open Mali driver (test builds)"
                 isA850 -> "Experimental Adreno 850 support: requires compatible experimental display and game drivers; not verified on this device"
                 family == Family.A7XX_LOW -> "Experimental: its drivers are test builds"
-                else -> "Outside tested hardware (Adreno 618, 650, 725 and newer): it may not run"
+                else -> "Outside tested hardware (Adreno 650, 725 and newer): it may not run"
             }
             Support.UNSUPPORTED -> "Not supported: no compatible graphics backend is available for this GPU"
         }
