@@ -74,6 +74,7 @@
     <string name="input_keep_shared">Keep shared</string>
     <string name="input_independent_copy">Independent copy</string>
     <string name="input_floating_stick">Start stick at touch position</string>
+    <string name="input_adaptive_capture">Adaptive touch area</string>
     <string name="input_hide_idle">Hide stick when not in use</string>
     <string name="input_tools">Tools</string>
     <string name="input_quick_auto">Auto (%1$s)</string>

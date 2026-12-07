@@ -117,6 +117,9 @@ int __android_log_print(int, const char *, const char *, ...);
     def test_blit_wait_error_same_size_pixel_upload(self):
         self.run_scenario('pixel-wait-error')
 
+    def test_layer_copies_share_one_submit_and_wait(self):
+        self.run_scenario('blit-batched')
+
     def test_lost_device_shm_upload_keeps_cpu_snapshot(self):
         self.run_scenario('lost-shm-upload')
 

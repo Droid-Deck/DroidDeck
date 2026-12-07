@@ -24,7 +24,11 @@ object ControllerHaptics {
         tick(context)
     }
 
-    fun tick(context: Context) {
+    fun tick(context: Context) = vibrate(context, VibrationEffect.EFFECT_TICK, 10)
+
+    fun click(context: Context) = vibrate(context, VibrationEffect.EFFECT_CLICK, 20)
+
+    private fun vibrate(context: Context, predefined: Int, fallbackMs: Long) {
         val vibrator = if (Build.VERSION.SDK_INT >= 31) {
             context.getSystemService(VibratorManager::class.java)?.defaultVibrator
         } else {
@@ -32,11 +36,11 @@ object ControllerHaptics {
         } ?: return
         if (!vibrator.hasVibrator()) return
         if (Build.VERSION.SDK_INT >= 29) {
-            vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+            vibrator.vibrate(VibrationEffect.createPredefined(predefined))
         } else if (Build.VERSION.SDK_INT >= 26) {
-            vibrator.vibrate(VibrationEffect.createOneShot(10, VibrationEffect.DEFAULT_AMPLITUDE))
+            vibrator.vibrate(VibrationEffect.createOneShot(fallbackMs, VibrationEffect.DEFAULT_AMPLITUDE))
         } else {
-            @Suppress("DEPRECATION") vibrator.vibrate(10)
+            @Suppress("DEPRECATION") vibrator.vibrate(fallbackMs)
         }
     }
 }

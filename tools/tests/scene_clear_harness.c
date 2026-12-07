@@ -27,7 +27,6 @@ static struct vkp_img_slot g_mixed, g_hdrscene, g_fgscene;
 static VkExtent2D g_extent;
 static VkCommandBuffer g_cmds[1];
 static uint32_t g_qfam;
-static struct { int active; VkImage result; int rw, rh, ngen; VkImage gens[VKP_FG_MAX_GENERATIONS]; } g_pass;
 static struct vkp_image inputs[3];
 static uint64_t trace;
 static int clears, blits, blends, frame_seed, ensure_fail, encode_fail, map_fail, blend_fail, effects_on;
@@ -224,7 +223,19 @@ int vkp_effects_upscaling(void) { return effects_on && upscaling; }
 int vkp_effects_sharpening(void) { return effects_on && upscaling; }
 int vkp_effects_postprocessing(void) { return effects_on && postprocessing; }
 void vkp_effects_set_formats(VkFormat src, VkFormat dst, int pq) { record(13); record(src); record(dst); record(pq); }
+int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
+    fputs("post-upscale frame generation is outside this non-generating pass model\n", stderr);
+    abort();
+}
+VkImage vkp_effects_run_before_generated(VkCommandBuffer cmd, VkImage scene, int w, int h, int *res_w, int *res_h) {
+    fputs("post-upscale frame generation is outside this non-generating pass model\n", stderr);
+    abort();
+}
 int vkp_framegen_format_ok(VkFormat fmt) { return 0; }
+void vkp_framegen_set_layer_timing(int layer) {
+    fputs("frame generation is outside this non-generating pass model\n", stderr);
+    abort();
+}
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView view, int w, int h,
                      VkFormat fmt, VkImage gens[VKP_FG_MAX_GENERATIONS]) {
     fputs("frame generation is outside this non-generating pass model\n", stderr);

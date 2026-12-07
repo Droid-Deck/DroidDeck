@@ -21,7 +21,7 @@ functions. They compare non-clear commands and modeled image contents with the
 baseline, including failure and resize cases. The model does not execute Vulkan
 shaders or a real GPU's filtering, color conversion or compression.
 The checked-in suite also locks 99 representative command/content hashes to the
-upstream `29b04b66` renderer, in addition to checking clear/blit budgets. The model
+upstream `d4bba95b` renderer, in addition to checking clear/blit budgets. The model
 includes the current external-client acquire/release pair and the effect result's
 transfer-source layout, and records HDR conversion parameters. It exercises
 image-backed inputs, not the linear-buffer staging or generated-frame internals.

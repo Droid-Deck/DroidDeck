@@ -58,6 +58,7 @@ static struct {
     void (*reparent)(ASurfaceTransaction *, ASurfaceControl *, ASurfaceControl *);
     void (*setOnComplete)(ASurfaceTransaction *, void *, sc_complete_fn);
     int (*prevReleaseFence)(ASurfaceTransactionStats *, ASurfaceControl *);
+    int (*presentFence)(ASurfaceTransactionStats *);
     void (*setFrameRate)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t);
     void (*setFrameRateStrategy)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t, int8_t);
     void (*setBufferDataSpace)(ASurfaceTransaction *, ASurfaceControl *, int32_t);
@@ -102,6 +103,7 @@ static int load_api(void) {
     SYM(reparent, "ASurfaceTransaction_reparent");
     SYM(setOnComplete, "ASurfaceTransaction_setOnComplete");
     SYM(prevReleaseFence, "ASurfaceTransactionStats_getPreviousReleaseFenceFd");
+    SYM(presentFence, "ASurfaceTransactionStats_getPresentFenceFd");
     SYM(setFrameRate, "ASurfaceTransaction_setFrameRate");
     SYM(setFrameRateStrategy, "ASurfaceTransaction_setFrameRateWithChangeStrategy");
     SYM(setBufferDataSpace, "ASurfaceTransaction_setBufferDataSpace");
@@ -187,6 +189,8 @@ struct layer {
 static struct layer g_layers[SC_LAYER_COUNT];
 static void apply_frame_rate(ASurfaceTransaction *tx, struct layer *l);
 static void coverage_text(const struct layer *l, char *out, size_t n);
+static int overlay_slot(struct layer *l, struct vkp_image *src, int *idx, int *wait_fd);
+static int overlay_shown(struct layer *l, int idx, const int geo[8], int translucent);
 static int g_layers_ready;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_pending_cb;
@@ -263,7 +267,33 @@ static int64_t cadence_target(int64_t now, int64_t earliest, int64_t period) {
     return target;
 }
 
+static int64_t g_planned_next_ns;
+
+void sc_layer_set_planned(int64_t present_ns) {
+    pthread_mutex_lock(&g_lock);
+    g_planned_next_ns = present_ns;
+    pthread_mutex_unlock(&g_lock);
+}
+
+void sc_layer_timeline(int64_t *present_ns, int64_t *period_ns) {
+    pthread_mutex_lock(&g_timeline_lock);
+    *present_ns = g_timeline_present_ns;
+    *period_ns = g_timeline_period_ns;
+    pthread_mutex_unlock(&g_timeline_lock);
+}
+
+void sc_layer_cadence_info(int64_t *gap_ns, int *group_frames) {
+    if (gap_ns) *gap_ns = g_cadence_gap_ns;
+    if (group_frames) *group_frames = g_group_frames;
+}
+
 static void apply_present_time(ASurfaceTransaction *tx, int game) {
+    pthread_mutex_lock(&g_lock);
+    const int64_t planned = game ? g_planned_next_ns : 0;
+    if (game) {
+        g_planned_next_ns = 0;
+    }
+    pthread_mutex_unlock(&g_lock);
     if (!api.setDesiredPresentTime) return;
     pthread_mutex_lock(&g_timeline_lock);
     const int64_t present = g_timeline_present_ns, deadline = g_timeline_deadline_ns, period = g_timeline_period_ns;
@@ -283,6 +313,9 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
         target = cadence_target(now, target, period);
     }
     if (game && g_group_frames > 1 && ++g_group_index >= g_group_frames) { g_group_index = 0; g_group_frames = 1; }
+    if (planned > 0) {
+        target = planned;
+    }
     api.setDesiredPresentTime(tx, target - period / 2);
 }
 
@@ -721,9 +754,15 @@ static int layer_geometry(int w, int h, int scene_w, int scene_h, const struct v
 static ARect g_game_src, g_game_dst;
 static int g_game_geo_known;
 
+static void note_game_geometry(const int r[8]) {
+    g_game_src = (ARect){r[0], r[1], r[2], r[3]};
+    g_game_dst = (ARect){r[4], r[5], r[6], r[7]};
+    g_game_geo_known = 1;
+}
+
 static void apply_geometry(ASurfaceTransaction *tx, struct layer *l, const int r[8]) {
     ARect srcR = {r[0], r[1], r[2], r[3]}, dstR = {r[4], r[5], r[6], r[7]};
-    if (l == &g_layers[SC_LAYER_GAME]) { g_game_src = srcR; g_game_dst = dstR; g_game_geo_known = 1; }
+    if (l == &g_layers[SC_LAYER_GAME]) note_game_geometry(r);
     if (!l->geo_valid || memcmp(&srcR, &l->geo_src, sizeof(srcR)) || memcmp(&dstR, &l->geo_dst, sizeof(dstR))) {
         api.setGeometry(tx, l->sc, &srcR, &dstR, 0  );
         l->geo_src = srcR; l->geo_dst = dstR; l->geo_valid = 1;
@@ -885,7 +924,9 @@ static int present_slot(struct layer *l, int idx, const int r[8], const struct d
                         int translucent) {
     struct slot *s = &l->slots[idx];
     ASurfaceTransaction *tx = api.txCreate();
-    if (!tx) return -1;
+    if (!tx) {
+        return -1;
+    }
     const int was_shown = l->shown;
     const int32_t ds_applied = l->ds_applied;
     const uint32_t md_applied = l->md_applied;
@@ -998,19 +1039,40 @@ unavailable:
 }
 
 int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const struct vkp_draw *draw,
-                     const struct droiddeck_color *color) {
+                     const struct droiddeck_color *color, const struct vkp_draw *over, int *over_shown) {
     struct layer *l = layer_of(SC_LAYER_GAME);
+    *over_shown = 0;
     if (!src || ensure_sc(l) != 0) return -1;
     int sw = vkp_image_width(src), sh = vkp_image_height(src);
     int r[8];
     int g = layer_geometry(sw, sh, scene_w, scene_h, draw, r);
     if (g < 0) return -1;
-    if (g == 0) { sc_layer_hide(); return 0; }
+    int og[8];
+    if (over && !vkp_map_draw(over, og)) over = NULL;
+    if (g == 0) {
+        sc_layer_hide();
+        if (over) *over_shown = sc_layer_present_overlay(over->img, og, over->blend) == 0 ? 1 : -1;
+        return 0;
+    }
 
-    int wait_fd;
-    int idx = take_free_slot(l, sw, sh, AHB_RGBA8, &wait_fd);
-    if (idx < 0) { log_drop(l); return g_alloc_failed ? -1 : 0; }
-    if (vkp_blit_image(src, l->slots[idx].img, wait_fd) != 0) return -1;
+    struct vkp_blit blits[2] = {{.src = src, .wait_fd = -1}, {.src = over ? over->img : NULL, .wait_fd = -1}};
+    int idx = take_free_slot(l, sw, sh, AHB_RGBA8, &blits[0].wait_fd);
+    if (idx < 0) {
+        log_drop(l);
+        if (g_alloc_failed) return -1;
+        if (over) *over_shown = sc_layer_present_overlay(over->img, og, over->blend) == 0 ? 1 : -1;
+        return 0;
+    }
+    blits[0].dst = l->slots[idx].img;
+    struct layer *ol = layer_of(SC_LAYER_OVERLAY);
+    int over_idx = -1;
+    if (over) {
+        note_game_geometry(r);
+        const int taken = overlay_slot(ol, over->img, &over_idx, &blits[1].wait_fd);
+        *over_shown = taken < 0 ? -1 : 1;
+        if (taken > 0) blits[1].dst = ol->slots[over_idx].img;
+    }
+    if (vkp_blit_images(blits, over_idx >= 0 ? 2 : 1) != 0) return -1;
     if (present_slot(l, idx, r, color, 0) != 0) return -1;
     if (color && color->dataspace) droiddeck_color_frame_shown(color, DROIDDECK_HDR_LAYER_COPY, AHB_RGBA8);
     if (!l->first_logged) {
@@ -1020,6 +1082,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
                    pool_kind(l->pool_modifier), l->pool_n);
     }
     vkp_signal_first_frame();
+    if (over_idx >= 0 && overlay_shown(ol, over_idx, og, over->blend) != 0) *over_shown = -1;
     return 0;
 }
 
@@ -1075,6 +1138,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     const int deep = hf && !hf->tonemap;
     if (hf) composed = 1;
+    vkp_framegen_set_paced_route(composed);
     if (hf && hf->tonemap) color = NULL;
     int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, &rw, &rh);
     if (n < 0) return -1;
@@ -1084,7 +1148,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         if (!mapped) { vkp_pass_abort(); sc_layer_hide(); return 0; }
         idx[VKP_FG_MAX_GENERATIONS] = deep ? take_hdr_slot(l, rw, rh, &first_fd)
                                            : take_free_slot(l, rw, rh, AHB_RGBA8, &first_fd);
-        if (idx[VKP_FG_MAX_GENERATIONS] < 0) { vkp_pass_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
+        if (idx[VKP_FG_MAX_GENERATIONS] < 0) { vkp_pass_abort(); vkp_framegen_pacer_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
         pthread_mutex_lock(&g_lock);
         l->slots[idx[VKP_FG_MAX_GENERATIONS]].busy = 1;
         pthread_mutex_unlock(&g_lock);
@@ -1106,13 +1170,18 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         if (!have_fd) { first_fd = fd; have_fd = 1; }
     }
     if (vkp_pass_copy_generated(dst, m, real, first_fd) != 0) {
+        vkp_framegen_pacer_abort();
         slots_idle(l, idx, 0, m);
         if (real) slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
         return -1;
     }
     g_group_frames = m + 1;
     for (int k = 0; k < m; k++) {
+        int64_t planned;
+        vkp_framegen_output_planned(k, m, &planned);
+        sc_layer_set_planned(planned);
         if (present_slot(l, idx[k], r, color, 0) == 0) continue;
+        vkp_framegen_pacer_abort();
         slots_idle(l, idx, k, m);
         if (real) slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
         g_group_index = 0;
@@ -1121,7 +1190,11 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     }
     vkp_framegen_presented(m);
     if (real) {
+        int64_t planned;
+        vkp_framegen_output_planned(m, m, &planned);
+        sc_layer_set_planned(planned);
         if (present_slot(l, idx[VKP_FG_MAX_GENERATIONS], r, color, 0) != 0) {
+            vkp_framegen_pacer_abort();
             slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
             g_group_index = 0;
             g_group_frames = 1;
@@ -1209,23 +1282,37 @@ int sc_layer_overlay_affordable(void) {
     return ok;
 }
 
-int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int translucent) {
-    struct layer *l = layer_of(SC_LAYER_OVERLAY);
-    if (!src || !geo) return -1;
+static int overlay_slot(struct layer *l, struct vkp_image *src, int *idx, int *wait_fd) {
+    *wait_fd = -1;
+    if (!src) return -1;
     if (!sc_layer_overlay_affordable()) return -1;
     if (ensure_sc(l) != 0) return -1;
     int sw = vkp_image_width(src), sh = vkp_image_height(src);
     if (sw <= 0 || sh <= 0) return -1;
-    int wait_fd;
-    int idx = take_free_slot(l, sw, sh, AHB_RGBA8, &wait_fd);
-    if (idx < 0) { log_drop(l); return g_alloc_failed ? -1 : 0; }
-    if (vkp_blit_image(src, l->slots[idx].img, wait_fd) != 0) return -1;
+    *idx = take_free_slot(l, sw, sh, AHB_RGBA8, wait_fd);
+    if (*idx < 0) { log_drop(l); return g_alloc_failed ? -1 : 0; }
+    return 1;
+}
+
+static int overlay_shown(struct layer *l, int idx, const int geo[8], int translucent) {
     if (present_slot(l, idx, geo, NULL, translucent) != 0) return -1;
     if (!l->first_logged) {
         l->first_logged = 1;
         log_layer_count();
     }
     return 0;
+}
+
+int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int translucent) {
+    struct layer *l = layer_of(SC_LAYER_OVERLAY);
+    if (!geo) return -1;
+    int idx;
+    struct vkp_blit blit = {.src = src, .wait_fd = -1};
+    const int taken = overlay_slot(l, src, &idx, &blit.wait_fd);
+    if (taken <= 0) return taken;
+    blit.dst = l->slots[idx].img;
+    if (vkp_blit_images(&blit, 1) != 0) return -1;
+    return overlay_shown(l, idx, geo, translucent);
 }
 
 static int hide_layer(struct layer *l) {

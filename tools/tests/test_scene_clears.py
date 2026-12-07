@@ -11,7 +11,7 @@ REPO = Path(__file__).resolve().parents[2]
 SOURCE = REPO / "app/src/main/cpp/waylandcomp/src/vk_present.c"
 NATIVE = SOURCE.parent
 
-# Main 29b04b66 with run_case defaults: non-clear trace and modeled content/layout/write-mask hashes.
+# Main d4bba95b with run_case defaults: non-clear trace and modeled content/layout/write-mask hashes.
 BASELINE = {
     (0, 0): ("60b4dcb05fed53f0", "c744140970070a9a"),
     (0, 1): ("1bf0aef7ef297eea", "47798eae109d3a79"),
@@ -136,6 +136,7 @@ def build_harness(source, folder, compiler, headers, sanitize=False):
     declarations.append(color[start:color.index("};", start) + 2])
     start = source.index("static struct {\n    int scene_w, scene_h")
     declarations.append(source[start:source.index("} g_map;", start) + len("} g_map;")])
+    declarations.append(re.search(r"static struct \{[^{}]*\} g_pass;", source).group())
     for name in ("SCENE_FMT", "HDR_FMT", "FG_HDR_FMT"):
         declarations.append(re.search(r"^#define " + name + r" .+$", source, re.MULTILINE).group())
     (folder / "present_types.inc").write_text("\n".join(declarations))

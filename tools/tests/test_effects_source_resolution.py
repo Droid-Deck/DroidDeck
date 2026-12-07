@@ -32,7 +32,7 @@ class EffectsSourceResolutionTest(unittest.TestCase):
             'static int scene_fully_replaced(', 'static int effects_source_draw(',
             'static void effects_source_note(',
             'static void effects_overlay_draws(',
-            'static int render_impl(', 'static int pass_begin_impl('))
+            'static int render_impl(', 'static int pass_begin_impl(', 'static int pass_finish(', 'int vkp_pass_copy_generated('))
         functions = (re.search(r'static int spatial_mode\([^\n]+', effects).group() + '\n' +
                      re.search(r'static int cas_active\([^\n]+', effects).group() + '\n' +
                      function(effects, 'int vkp_effects_upscaling(') +
@@ -110,6 +110,9 @@ class EffectsSourceResolutionTest(unittest.TestCase):
     def test_frame_generation_runs_spatial_post_upscale(self):
         self.check_case('framegen-upscale')
 
+    def test_display_layer_interpolates_before_the_spatial_upscale(self):
+        self.check_case('framegen-layer-upscale')
+
 
 TYPES = r'''
 #include <assert.h>
@@ -117,6 +120,7 @@ TYPES = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 typedef int VkImage, VkDeviceMemory, VkFormat, VkCommandBuffer, VkResult, VkFilter, VkBuffer;
 typedef int VkImageLayout, VkPipelineStageFlags, VkImageUsageFlags;
 typedef uint64_t VkDeviceSize;
@@ -180,6 +184,8 @@ typedef struct AHardwareBuffer AHardwareBuffer;
 
 
 STUBS = r'''
+static void zfg_discard_history_update(void) {}
+static void zfg_commit_history_update(void) {}
 static void stage_linear_dmabufs(VkCommandBuffer cmd, const struct vkp_draw *draws, int count) { (void)cmd; (void)draws; (void)count; }
 static int vkp_linear_dmabuf_foreign_image(int dmabuf, int staged) { return dmabuf && !staged; }
 static void quarantine_pending_work(VkResult result, const char *where) { (void)result; (void)where; }
@@ -215,7 +221,7 @@ static struct { float kx, ky, off_x, off_y; int rx, ry, rw, rh; } g_map;
 static struct { VkImage img; int w, h; } g_scene;
 struct vkp_img_slot { VkImage img; int w, h; };
 static struct vkp_img_slot g_hdrscene, g_fgscene;
-static struct { int active, rw, rh, ngen; VkImage result; VkImage gens[VKP_FG_MAX_GENERATIONS]; } g_pass;
+static struct { int active, rw, rh, ow, oh, post_upscale, ngen; VkImage result; VkImage gens[VKP_FG_MAX_GENERATIONS]; } g_pass;
 static struct { int64_t present_ns, present_max_ns; unsigned presents; } g_perf;
 static int effects_active = 1, framegen, cardboard;
 struct fx_settings { int scaling, cas_on, cas_pct; };
@@ -281,7 +287,8 @@ static VkImage vkp_effects_run(int cmd, int source, int w, int h, int ow, int oh
     if (fail_effects) { *rw = w; *rh = h; return source; }
     *rw = ow; *rh = oh; return 4;
 }
-static int vkp_effects_prepare_generated(void) {
+static int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
+    (void)in_w; (void)in_h; (void)out_w; (void)out_h;
     return g_cur.scaling >= 3 && g_cur.scaling <= 8 && g_cur.scaling != 6 && !postprocessing;
 }
 static VkImage vkp_effects_run_before_generated(int cmd, int source, int w, int h, int *rw, int *rh) {
@@ -295,6 +302,21 @@ static int vkp_framegen_run(int cmd, int result, int depth, int w, int h, int fo
     return generations;
 }
 static void vkp_effects_release_generated_sources(void) {}
+static void vkp_framegen_set_layer_timing(int layer) {}
+static int g_wait_sem, blit_count, blit_src_w[4], blit_src_h[4], blit_dst_w[4], blit_dst_h[4];
+static VkImage blit_src_images[4], blit_dst_images[4];
+static VkImageLayout blit_layouts[4];
+static int take_wait_fd(int fd) { return fd < 0 ? 0 : fd; }
+static void blit_to_layer(int cmd, VkImage src, VkImageLayout layout, struct vkp_image *dst,
+                          const VkImageBlit *blit, VkFilter filter) {
+    assert(blit_count < 4);
+    blit_src_images[blit_count] = src; blit_dst_images[blit_count] = dst->image;
+    blit_layouts[blit_count] = layout;
+    blit_src_w[blit_count] = blit->srcOffsets[1].x; blit_src_h[blit_count] = blit->srcOffsets[1].y;
+    blit_dst_w[blit_count] = blit->dstOffsets[1].x; blit_dst_h[blit_count] = blit->dstOffsets[1].y;
+    blit_count++;
+}
+static void vkp_framegen_completed(void) {}
 static VkImage vkp_effects_run_generated(int cmd, int source, int w, int h, int ow, int oh,
                                          int slot, int *rw, int *rh) {
     assert(slot == post_count && slot < 4);
@@ -661,6 +683,40 @@ static void check_framegen_upscale(void) {
     struct vkp_hdr_frame hdr = {0};
     run_path(0, &draw, 1, &hdr); assert(post_count == 0);
 }
+static void check_framegen_layer_upscale(void) {
+    reset(); framegen = 1; generations = 2;
+    struct vkp_draw draw = fullscreen();
+    int rw = 0, rh = 0;
+    assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 1, &rw, &rh) == 0);
+    assert(effects_count == 1 && output_w == 1280 && output_h == 720);
+    assert(fg_w == 1280 && fg_h == 720);
+    assert(g_pass.post_upscale && g_pass.rw == 1280 && g_pass.rh == 720);
+    assert(rw == 1920 && rh == 1080);
+    struct vkp_image generated_dst[2] = {{.image = 50, .w = 1920, .h = 1080, .blit_dst = 1}, {.image = 51, .w = 1920, .h = 1080, .blit_dst = 1}};
+    struct vkp_image real_dst = {.image = 52, .w = 1920, .h = 1080, .blit_dst = 1};
+    struct vkp_image *generated_ptrs[2] = {&generated_dst[0], &generated_dst[1]};
+    g_pass.gens[0] = 20; g_pass.gens[1] = 21; g_pass.result = 4; g_pass.ngen = 2;
+    assert(vkp_pass_copy_generated(generated_ptrs, 2, &real_dst, -1) == 0);
+    assert(post_count == 3 && blit_count == 3);
+    assert(post_sources[0] == 20 && post_sources[1] == 21 && post_sources[2] == 4);
+    for (int i = 0; i < 3; i++) {
+        assert(blit_src_images[i] == 40 + i);
+        assert(blit_dst_images[i] == 50 + i);
+        assert(blit_layouts[i] == VK_IMAGE_LAYOUT_GENERAL);
+    }
+    for (int i = 0; i < 3; i++) {
+        assert(blit_src_w[i] == 1920 && blit_src_h[i] == 1080);
+        assert(blit_dst_w[i] == 1920 && blit_dst_h[i] == 1080);
+    }
+    reset(); framegen = 1; postprocessing = 1;
+    draw = fullscreen();
+    assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 1, &rw, &rh) == 0);
+    assert(!g_pass.post_upscale && rw == g_pass.rw && rh == g_pass.rh);
+    reset(); framegen = 1;
+    draw = fullscreen();
+    assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 0, &rw, &rh) == 0);
+    assert(!g_pass.post_upscale);
+}
 int main(int argc, char **argv) {
     assert(argc == 2); reset();
     if (!strcmp(argv[1], "helper")) check_helper();
@@ -678,6 +734,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "postprocessing")) check_postprocessing();
     else if (!strcmp(argv[1], "framegen-sharpening")) check_framegen_sharpening();
     else if (!strcmp(argv[1], "framegen-upscale")) check_framegen_upscale();
+    else if (!strcmp(argv[1], "framegen-layer-upscale")) check_framegen_layer_upscale();
     else assert(0);
     puts("PASS");
 }
