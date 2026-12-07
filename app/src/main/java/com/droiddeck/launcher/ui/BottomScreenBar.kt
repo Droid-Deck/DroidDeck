@@ -338,6 +338,24 @@ internal fun sessionBarModel(
 internal fun deckPanelTabs(context: Context, selected: DeckPanel, onSelect: (DeckPanel) -> Unit) =
     BarTabs(DeckPanel.entries.map { context.getString(it.label) }, selected.ordinal) { onSelect(DeckPanel.entries[it]) }
 
+internal fun padKeysView(
+    context: Context, steam: Boolean, onMenu: () -> Unit, onSteam: () -> Unit, onQam: () -> Unit,
+): ComposeView = ComposeView(context).apply {
+    setContent { DroidDeckTheme { PadKeys(steam, onMenu, onSteam, onQam) } }
+}
+
+@Composable
+internal fun PadKeys(steam: Boolean, onMenu: () -> Unit, onSteam: () -> Unit, onQam: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = if (steam) Arrangement.SpaceBetween else Arrangement.Center,
+    ) {
+        if (steam) BarActions(null, false, onSteam, null)
+        BarActions(onMenu, false, null, null)
+        if (steam) BarActions(null, false, null, onQam)
+    }
+}
+
 internal fun bottomScreenBarView(context: Context, model: () -> BottomBarModel): ComposeView = ComposeView(context).apply {
     setContent { DroidDeckTheme { BottomScreenBar(model()) } }
 }

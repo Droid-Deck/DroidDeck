@@ -17,6 +17,20 @@ same length: the code compares environment names by length) and extended with:
 
 Build: `tools/nativeguest/build.sh out.so` with an aarch64 glibc cross compiler.
 
+## Root or an ordinary user
+
+Every program sees itself as root by default, which apt, dpkg and the session expect.
+`DDNATV_USER=app` in a process's environment makes it, and everything it starts, the app's own
+Android user instead, named `deck` (home `/root`): its ids, its files' owners, `/proc/*/status` and
+peer credentials are the kernel's, and it may not change its ids. `DDNATV_BECOME=root` or `=app` in
+a started program's environment switches that program and its children; the hook drops both
+variables and puts `DDNATV_USER=app` first in the environment, where a peer's mode is read from
+`/proc/<pid>/environ`. A set-user-ID program owned by the app (shown as root's) starts as root.
+
+`droiddeck-user [COMMAND]` starts a shell or command that way, `sudo` and `su` return to root, and
+Performance > "Desktop runs as a user" starts the whole Plasma session as `deck`. Statically linked
+Go programs are patched once on disk and still see root.
+
 ## Testing under Android's seccomp filter
 
 Some devices (eng builds, `setenforce 0` ROMs) run apps with no seccomp filter, so a hook that

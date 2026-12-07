@@ -26,6 +26,8 @@ struct dmabuf_buffer {
     void *ahb_state;
 };
 enum surface_role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_SUBSURFACE };
+/* These release fixtures exercise legacy attachments, which own no acquire FD. */
+#define dd_frame_acquire_clear(slot) ((void)0)
 struct surface {
     enum surface_role role;
     struct surface *parent;
