@@ -1,39 +1,50 @@
 package com.droiddeck.launcher.session
 
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowLog
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class MemoryLogTest {
-    @Before fun clear() {
-        MemoryLog.stop()
-        ShadowLog.clear()
-    }
-
     @After fun reset() {
         MemoryLog.stop()
         SessionState.suspended = false
     }
 
-    @Test fun aRunningSessionLogsMemory() {
-        SessionState.suspended = false
-        MemoryLog.start()
-        val deadline = System.currentTimeMillis() + 5_000
-        while (ShadowLog.getLogsForTag("Memory").isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(20)
-        assertTrue(ShadowLog.getLogsForTag("Memory").isNotEmpty())
-    }
+    @Test fun samplingFollowsSuspendAndResume() {
+        val samples = AtomicInteger()
+        val tickFinished = Semaphore(0)
+        val advance = Semaphore(0)
+        fun assertSamplesAfterTick(expected: Int) {
+            assertTrue("Memory logger didn't finish its tick", tickFinished.tryAcquire(5, TimeUnit.SECONDS))
+            assertEquals(expected, samples.get())
+        }
 
-    @Test fun aSuspendedSessionLogsNoMemory() {
         SessionState.suspended = true
-        MemoryLog.start()
-        Thread.sleep(1_500)
-        assertTrue(ShadowLog.getLogsForTag("Memory").map { it.msg }.toString(), ShadowLog.getLogsForTag("Memory").isEmpty())
+        MemoryLog.start(sample = { samples.incrementAndGet() }, awaitNextTick = {
+            tickFinished.release()
+            advance.acquire()
+        })
+        assertSamplesAfterTick(0)
+
+        SessionState.suspended = false
+        advance.release()
+        assertSamplesAfterTick(1)
+
+        SessionState.suspended = true
+        advance.release()
+        assertSamplesAfterTick(1)
+
+        SessionState.suspended = false
+        advance.release()
+        assertSamplesAfterTick(2)
     }
 }
