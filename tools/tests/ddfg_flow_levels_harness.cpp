@@ -346,7 +346,7 @@ void check_empty() {
 void check_working_set(const ddfg::FrameGen &fg) {
     assert(images.size() == static_cast<size_t>(32 - 2 * fg.flowFinest()));
     assert(buffers.size() == static_cast<size_t>(18 - fg.flowFinest()));
-    assert(descriptors.size() == static_cast<size_t>(54 - 4 * fg.flowFinest()));
+    assert(descriptors.size() == static_cast<size_t>(60 - 4 * fg.flowFinest()));
     assert(allocations.size() == images.size() + buffers.size());
 }
 
@@ -526,7 +526,7 @@ int main(int argc, char **argv) {
         if (mode != "record") {
             check_working_set(fg);
             assert(buffer_creates - old_buffers == static_cast<unsigned>(15 - fg.flowFinest()));
-            assert(set_creates - old_sets == static_cast<unsigned>(54 - 4 * fg.flowFinest()));
+            assert(set_creates - old_sets == static_cast<unsigned>(60 - 4 * fg.flowFinest()));
         }
         if (repeat + 1 == repeats) break;
         if (mode == "resize") {

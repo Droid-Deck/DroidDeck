@@ -22,7 +22,7 @@ static _Atomic int   g_armed;
 static _Atomic int   g_mult = 2;
 static _Atomic int   g_target;
 static _Atomic int   g_model = 3;
-static _Atomic int   g_preset = 2;
+static _Atomic int   g_preset = 3;
 static _Atomic int   g_cfg_dirty = 1;
 static float g_flow = 0.8f, g_refresh_hz;
 static char *g_cache_path;
@@ -202,7 +202,7 @@ void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
 
 void vkp_framegen_set_ddfg_tuning(int model, int perf_preset) {
     atomic_store(&g_model, model == 3 ? 3 : 4);
-    atomic_store(&g_preset, perf_preset < 0 ? 0 : perf_preset > 2 ? 2 : perf_preset);
+    atomic_store(&g_preset, perf_preset < 0 ? 0 : perf_preset > 3 ? 3 : perf_preset);
     atomic_store(&g_cfg_dirty, 1);
 }
 

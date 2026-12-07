@@ -22,7 +22,7 @@ public:
     bool valid() const { return fg_.valid() && !unavailable_; }
     bool unavailable() const { return unavailable_; }
 
-    void configure(uint32_t multiplier, int model, int perfPreset, float flowScale);
+    void configure(uint32_t multiplier, uint32_t targetFps, float refreshHz, int model, int perfPreset, float flowScale);
 
     bool prepare(uint32_t width, uint32_t height, VkFormat format);
 
@@ -46,6 +46,8 @@ private:
     void  destroySlot(Slot& s);
     bool  destroyRing(bool deviceIdleConfirmed = false, bool* deviceLost = nullptr);
     uint32_t memType(uint32_t bits, VkMemoryPropertyFlags props) const;
+    void updateGpuTiming();
+    void writeTimingEnd(VkCommandBuffer cmd);
 
     DeviceDispatch   dd_{};
     InstanceDispatch id_{};
@@ -66,6 +68,19 @@ private:
     uint32_t builtW_ = 0, builtH_ = 0;
     VkFormat builtFmt_ = VK_FORMAT_UNDEFINED;
     uint64_t frames_ = 0;
+    static constexpr uint32_t kTimingSlots = 8;
+    VkQueryPool timingPool_ = VK_NULL_HANDLE;
+    float timestampPeriodNs_ = 0.0f;
+    uint32_t timestampValidBits_ = 0;
+    uint32_t activeTimingSlot_ = 0;
+    bool timingActive_ = false;
+    bool timingExpected_[kTimingSlots]{};
+    float gpuMsAverage_ = 0.0f;
+    bool gpuTimingHaveAverage_ = false;
+    uint32_t overBudgetSamples_ = 0;
+    uint32_t underBudgetSamples_ = 0;
+    int activePreset_ = 1;
+    float frameBudgetMs_ = 16.667f;
 };
 
 }
