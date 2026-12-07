@@ -281,8 +281,39 @@ class InputLibraryTest {
         val future = org.json.JSONObject(InputLibraries.encode(InputLibraries.read(context))).put("version", 999).toString()
         prefs.edit().putString("library", future).commit()
         InputLibraries.read(context)
-        assertThrows(IllegalArgumentException::class.java) { InputLibraries.update(context) { it.copy(selected = "desktop") } }
         assertEquals(future, prefs.getString("library", null))
+        InputLibraries.update(context) { it.copy(selected = "desktop") }
+        assertEquals(listOf(future), prefs.all.filterKeys { it.startsWith("library-recovery.") }.values.toList())
+        assertEquals("desktop", InputLibraries.read(context).selected)
+    }
+
+    @Test fun aNewerLibraryIsReadAsSavedAndKeptInARecoveryCopyWhenEdited() {
+        val fresh = InputLibraries.read(context)
+        val saved = fresh.duplicateProfile("game", "Mine", "mine", sharePhysical = false).copy(selected = "mine")
+        val newer = JSONObject(InputLibraries.encode(saved)).put("version", 17)
+            .put("games", JSONObject().put("steam:1", JSONObject().put("name", "Game").put("profile", "mine").put("parts", JSONObject()))).toString()
+        prefs.edit().clear().putString("library", newer).commit()
+
+        repeat(2) { assertEquals(saved, InputLibraries.read(context)) }
+        assertEquals(newer, prefs.getString("library", null))
+        assertFalse(InputLibraries.hasLibraryRecovery(context))
+
+        val updated = InputLibraries.update(context) { it.copy(selected = "game") }
+        assertEquals(saved.copy(selected = "game"), updated)
+        assertEquals(updated, InputLibraries.read(context))
+        assertEquals(listOf(newer), prefs.all.filterKeys { it.startsWith("library-recovery.") }.values.toList())
+        assertEquals(14, JSONObject(prefs.getString("library", null)!!).getInt("version"))
+    }
+
+    @Test fun anUnreadableNewerLibraryIsKeptInARecoveryCopyWhenEdited() {
+        val newer = JSONObject().put("version", 18).put("layouts", JSONObject()).toString()
+        prefs.edit().putString("library", newer).commit()
+
+        InputLibraries.read(context)
+        assertEquals(newer, prefs.getString("library", null))
+        InputLibraries.update(context) { it.copy(selected = "desktop") }
+        assertEquals(listOf(newer), prefs.all.filterKeys { it.startsWith("library-recovery.") }.values.toList())
+        assertEquals("desktop", InputLibraries.read(context).selected)
     }
 
     @Test fun unreadableLibrariesKeepStableEditorReferencesUntilAnEditPreservesRecoveryData() {
@@ -474,8 +505,8 @@ class InputLibraryTest {
         assertNull(enabled.layouts.single { it.id == InputLibraries.DECK }.adaptiveSticks)
         assertTrue(InputLibraries.setAdaptiveSticks(context, overlay.id, false))
         assertEquals(false, InputLibraries.read(context).layouts.single { it.id == overlay.id }.adaptiveSticks)
-        prefs.edit().putString("library", JSONObject().put("version", 99).toString()).commit()
-        assertFalse(InputLibraries.setAdaptiveSticks(context, overlay.id, true))
+        prefs.edit().putString("library", "{broken").commit()
+        assertFalse(InputLibraries.setAdaptiveSticks(contextWithFailedCommits(), overlay.id, true))
         assertFalse(ControllerPrefs.read(context).adaptiveSticks)
     }
 
