@@ -2464,7 +2464,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK est fourni par le runtime PowerVR du système. Les autres paquets DXVK peuvent être stockés mais ne sont pas appliqués avec ce pilote.</string>
     <string name="gpuinfo_supported">Pris en charge</string>
     <string name="gpuinfo_experimental">Expérimental : ses pilotes sont des versions de test</string>
-    <string name="gpuinfo_a850_experimental">Prise en charge expérimentale de l\'Adreno 850 : nécessite des pilotes d\'affichage et de jeu expérimentaux compatibles ; non vérifiée sur cet appareil</string>
     <string name="gpuinfo_below_tested">En dessous du matériel testé (Adreno 725 et plus récent) : risque de ne pas fonctionner</string>
     <string name="gpuinfo_unsupported">Non pris en charge : aucun moteur graphique compatible n’est disponible pour ce GPU</string>
     <string name="gpuinfo_bridge">Passe par le pont Mali, sur le pilote Vulkan du téléphone</string>
