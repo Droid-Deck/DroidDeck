@@ -36,7 +36,9 @@ static void init_ddnatv_hook(void) {
             }
         }
     }
-    ddnatv_load_binds(getenv("DDNATV_BINDS"));
+    // The SIGSYS handler answers id calls with these and cannot look them up itself
+    if (app_user_mode()) load_app_ids();
+    ddnatv_load_binds(getenv("DDNATV_BINDS"), getenv("DDNATV_BINDS_KERNEL"));
     const char *mount_table = getenv("DDNATV_MOUNTINFO");
     if (mount_table && mount_table[0] == '/' && strlen(mount_table) < sizeof(g_mount_table))
         ddnatv_copy_cstr(g_mount_table, sizeof(g_mount_table), mount_table);
@@ -228,6 +230,7 @@ static void adopt_forwarded_fds(void) {
 
 __attribute__((constructor(103))) static void init_ddnatv_hook_early(int argc, char **argv) {
     adopt_forwarded_fds();
+    ddnatv_resolve_libc();
     init_ddnatv_hook();
     compact_loader_args(argc, argv);
     // The kernel names the process after what it executed, the rootfs ld.so: process monitors, and
@@ -304,6 +307,7 @@ static ssize_t copy_guest_exe(const char *real_exe, char *buf, size_t bufsiz) {
     size_t len = strlen(out_path);
     size_t copy_len = (len < bufsiz) ? len : bufsiz;
     memcpy(buf, out_path, copy_len);
+    if (copy_len < bufsiz) buf[copy_len] = '\0';
     return (ssize_t)copy_len;
 }
 

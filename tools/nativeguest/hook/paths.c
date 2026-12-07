@@ -14,20 +14,45 @@ static size_t g_ddnatv_root_len = 0;
 // The path the kernel reports for [path] (/proc/self/fd, getcwd(), realpath()): for a targetSdk 30+
 // app, Android's own /data/user/0 is a link to /data/data, so the app's paths are not what the kernel
 // gives back for them. Into out, or path itself when it cannot be resolved; returns out's length.
-static size_t ddnatv_kernel_path(const char *path, size_t len, char *out, size_t outsz) {
-    static char *(*libc_realpath)(const char *, char *) = NULL;
+static char *(*libc_realpath)(const char *, char *) = NULL;
+static long (*libc_syscall)(long, ...) = NULL;
+
+static void ddnatv_resolve_libc(void) {
     if (!libc_realpath) libc_realpath = (char *(*)(const char *, char *))dlsym(RTLD_NEXT, "realpath");
+    if (!libc_syscall) libc_syscall = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
+}
+
+static size_t ddnatv_resolve_path(const char *path, size_t len, char *out, size_t outsz, int *found) {
+    ddnatv_resolve_libc();
     char given[PATH_MAX];
     if (len >= sizeof(given)) len = sizeof(given) - 1;
     memcpy(given, path, len);
     given[len] = '\0';
     char resolved[PATH_MAX];
-    const char *use = (libc_realpath && libc_realpath(given, resolved)) ? resolved : given;
+    const char *use = given;
+    int fd = libc_syscall && given[0] == '/' && strncmp(given, "/proc/", 6) != 0
+        ? (int)libc_syscall(SYS_openat, AT_FDCWD, given, O_PATH | O_CLOEXEC) : -1;
+    if (fd >= 0) {
+        char link[32];
+        snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+        ssize_t n = libc_syscall(SYS_readlinkat, AT_FDCWD, link, resolved, sizeof(resolved) - 1);
+        libc_syscall(SYS_close, fd);
+        if (n > 0 && resolved[0] == '/') {
+            resolved[n] = '\0';
+            use = resolved;
+        }
+    }
+    if (use == given && libc_realpath && libc_realpath(given, resolved)) use = resolved;
+    if (found) *found = use != given;
     size_t n = strlen(use);
     if (n >= outsz) n = outsz - 1;
     memcpy(out, use, n);
     out[n] = '\0';
     return n;
+}
+
+static size_t ddnatv_kernel_path(const char *path, size_t len, char *out, size_t outsz) {
+    return ddnatv_resolve_path(path, len, out, outsz, NULL);
 }
 
 static void ddnatv_set_root(const char *root, size_t len) {
@@ -45,12 +70,14 @@ struct ddnatv_bind {
     size_t src_len, dst_len;
     int identity;
     int links;
+    int resolved;
     int order; // position in DDNATV_BINDS: the earlier of two mounts of one folder is its guest path
 };
 // as many as the session has: a fixed table dropped what came after its 128th entry
 static struct ddnatv_bind *g_binds = NULL;
 static int g_nbinds = 0;
 static char *g_binds_raw = NULL;
+static char *g_binds_kernel = NULL;
 // The session's host name (DDNATV_HOSTNAME), what proot put in uname(): Android's kernel says "localhost"
 static char g_hostname[65];
 // A Flatpak sandbox's: the session's rootfs (DDNATV_LINK_ROOT), whose hook stored absolute guest
@@ -64,7 +91,18 @@ static int ddnatv_bind_longer_first(const void *a, const void *b) {
     return (y->dst_len > x->dst_len) - (y->dst_len < x->dst_len);
 }
 
-static void ddnatv_load_binds(const char *spec) {
+static size_t ddnatv_append(char *out, size_t outsz, size_t used, const char *s, size_t len);
+
+static uint64_t ddnatv_hash(const char *s) {
+    uint64_t h = 1469598103934665603ULL;
+    for (; *s; s++) {
+        h ^= (unsigned char)*s;
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static void ddnatv_load_binds(const char *spec, const char *known) {
     if (!spec || !spec[0]) return;
     char *raw = strdup(spec);
     char *copy = strdup(spec);
@@ -73,18 +111,47 @@ static void ddnatv_load_binds(const char *spec) {
     size_t count = 1;
     for (const char *c = spec; *c; c++) count += *c == '|';
     g_binds = calloc(count, sizeof(*g_binds));
-    if (!g_binds) { free(raw); free(copy); return; }
+    const char **given = calloc(count, sizeof(*given));
+    if (!g_binds || !given) { free(g_binds); g_binds = NULL; free(given); free(raw); free(copy); return; }
+    char hash[17];
+    snprintf(hash, sizeof(hash), "%016llx", (unsigned long long)ddnatv_hash(spec));
+    char *cache = known && strncmp(known, hash, 16) == 0 && known[16] == '|' ? strdup(known + 17) : NULL;
+    char *next = cache;
     for (char *entry = strtok_r(copy, "|", &save); entry && (size_t)g_nbinds < count; entry = strtok_r(NULL, "|", &save)) {
         char *colon = strchr(entry, ':');
         const char *src = entry;
         const char *dst = colon ? colon + 1 : entry;
         if (colon) *colon = '\0';
         if (src[0] != '/' || dst[0] != '/' || strcmp(dst, "/") == 0) continue;
-        struct ddnatv_bind *b = &g_binds[g_nbinds++];
+        char *cached = next;
+        if (next) {
+            char *bar = strchr(next, '|');
+            if (bar) *bar = '\0';
+            next = bar ? bar + 1 : NULL;
+        }
+        int index = g_nbinds++;
+        struct ddnatv_bind *b = &g_binds[index];
+        given[index] = src;
         char kernel_src[PATH_MAX];
         if (strcmp(src, dst) != 0) {
-            ddnatv_kernel_path(src, strlen(src), kernel_src, sizeof(kernel_src));
-            if (strncmp(kernel_src, "/proc/", 6) != 0 || kernel_src[6] < '0' || kernel_src[6] > '9') src = kernel_src;
+            if (cached && cached[0] == '/') {
+                src = cached;
+                b->resolved = 1;
+            } else {
+                for (int j = 0; j < index && !b->resolved; j++) {
+                    if (g_binds[j].resolved && strcmp(given[j], src) == 0) {
+                        src = g_binds[j].src;
+                        b->resolved = 1;
+                    }
+                }
+                if (!b->resolved) {
+                    ddnatv_resolve_path(src, strlen(src), kernel_src, sizeof(kernel_src), &b->resolved);
+                    const char *lead = src;
+                    while (lead[0] == '/' && lead[1] == '/') lead++;
+                    if (strncmp(lead, "/proc/", 6) == 0 || strchr(kernel_src, '|')) b->resolved = 0;
+                    if (strncmp(kernel_src, "/proc/", 6) != 0 || kernel_src[6] < '0' || kernel_src[6] > '9') src = kernel_src;
+                }
+            }
         }
         b->src = strdup(src);
         b->dst = strdup(dst);
@@ -93,8 +160,23 @@ static void ddnatv_load_binds(const char *spec) {
         while (b->dst_len > 1 && b->dst[b->dst_len - 1] == '/') b->dst[--b->dst_len] = '\0';
         while (b->src_len > 1 && b->src[b->src_len - 1] == '/') b->src[--b->src_len] = '\0';
         b->identity = strcmp(b->src, b->dst) == 0;
-        b->order = g_nbinds - 1;
+        b->order = index;
     }
+    size_t size = 17;
+    for (int i = 0; i < g_nbinds; i++) size += 1 + (g_binds[i].resolved ? g_binds[i].src_len : 0);
+    long page = sysconf(_SC_PAGESIZE);
+    char *table = size + 21 <= (size_t)(page > 0 ? page : 4096) * 32 ? malloc(size + 1) : NULL;
+    if (table) {
+        size_t used = ddnatv_append(table, size + 1, 0, hash, 16);
+        for (int i = 0; i < g_nbinds; i++) {
+            used = ddnatv_append(table, size + 1, used, "|", 1);
+            if (g_binds[i].resolved) used = ddnatv_append(table, size + 1, used, g_binds[i].src, g_binds[i].src_len);
+        }
+        if (!known || strcmp(known, table) != 0) setenv("DDNATV_BINDS_KERNEL", table, 1);
+        g_binds_kernel = table;
+    }
+    free(cache);
+    free(given);
     free(copy);
     qsort(g_binds, (size_t)g_nbinds, sizeof(g_binds[0]), ddnatv_bind_longer_first);
     g_binds_raw = raw;
@@ -149,6 +231,13 @@ static int is_mapped_guest_path(const char *path) {
         // its real place too: a relative program is made absolute from the real working directory
         if (is_path_prefix(path, b->src, b->src_len) && get_rootfs_subpath(b->src) == NULL) return 1;
     }
+    return 0;
+}
+
+static int is_identity_bound_path(const char *path) {
+    if (!path || path[0] != '/') return 0;
+    for (int i = 0; i < g_nbinds; i++)
+        if (g_binds[i].identity && is_path_prefix(path, g_binds[i].dst, g_binds[i].dst_len)) return 1;
     return 0;
 }
 
@@ -863,6 +952,30 @@ static int is_proc_fd_link(const char *path) {
     return *p == '\0';
 }
 
+static int is_proc_cwd_link(const char *path) {
+    if (!path || strncmp(path, "/proc/", 6) != 0) return 0;
+    const char *p = path + 6;
+    if (strncmp(p, "self/", 5) == 0) {
+        p += 5;
+    } else if (strncmp(p, "thread-self/", 12) == 0) {
+        p += 12;
+    } else {
+        if (*p < '0' || *p > '9') return 0;
+        while (*p >= '0' && *p <= '9') p++;
+        if (*p != '/') return 0;
+        p++;
+    }
+    return strcmp(p, "cwd") == 0;
+}
+
+static int is_rootfs_real_path(const char *path) {
+    return path && g_ddnatv_root_len > 0 && is_path_prefix(path, g_ddnatv_root, g_ddnatv_root_len);
+}
+
+static int link_answers_in_kernel_form(const char *linkpath, const char *named) {
+    return is_proc_fd_link(linkpath) || is_proc_cwd_link(linkpath) || is_rootfs_real_path(named);
+}
+
 // The guest path of a folder that a session mount puts outside the rootfs, for what the kernel
 // reports as its real place (getcwd(), /proc/self/cwd and fd links). Wine found no DOS drive for
 // Sekiro's folder on the SD card library ("starting in the Windows directory"), and the game quit.
@@ -886,7 +999,21 @@ static size_t guest_path_of_mount_source(char *buf, size_t len, size_t cap, int 
     return best->dst_len + rest;
 }
 
-static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret, size_t bufsiz) {
+static char *guest_path_of_allocated_mount_source(char *res) {
+    size_t len = strlen(res);
+    char tmp[PATH_MAX];
+    if (len >= sizeof(tmp)) return res;
+    memcpy(tmp, res, len + 1);
+    int converted = 0;
+    size_t n = guest_path_of_mount_source(tmp, len, sizeof(tmp), &converted);
+    if (!converted) return res;
+    char *grown = realloc(res, n + 1);
+    if (!grown) return res;
+    memcpy(grown, tmp, n + 1);
+    return grown;
+}
+
+static ssize_t postprocess_named_readlink(const char *linkpath, const char *named, char *buf, ssize_t ret, size_t bufsiz) {
     if (ret <= 0) return ret;
     if ((size_t)ret < bufsiz) {
         buf[ret] = '\0';
@@ -895,7 +1022,7 @@ static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret
     ret = (ssize_t)guest_path_of_mount_source(buf, (size_t)ret, bufsiz, NULL);
 
     // 1. Strip g_ddnatv_root if target starts with it
-    if (g_ddnatv_root_len > 0 && !is_proc_fd_link(linkpath)) {
+    if (g_ddnatv_root_len > 0 && !link_answers_in_kernel_form(linkpath, named)) {
         size_t rlen = g_ddnatv_root_len;
         if ((size_t)ret >= rlen && memcmp(buf, g_ddnatv_root, rlen) == 0 &&
             ((size_t)ret == rlen || buf[rlen] == '/')) {
@@ -948,6 +1075,10 @@ static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret
     }
 
     return ret;
+}
+
+static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret, size_t bufsiz) {
+    return postprocess_named_readlink(linkpath, linkpath, buf, ret, bufsiz);
 }
 
 // Android's SELinux label, which the xattr hooks keep away from Ubuntu programs.
@@ -1081,6 +1212,27 @@ static void ddnatv_build_at_dirs(void) {
 }
 
 #if defined(__aarch64__)
+static int stays_in_plain_bind(const char *host, const char *rel) {
+    if (get_rootfs_subpath(host)) return 0;
+    struct ddnatv_bind *best = NULL;
+    for (int i = 0; i < g_nbinds; i++) {
+        struct ddnatv_bind *b = &g_binds[i];
+        if (b->identity || !is_path_prefix(host, b->src, b->src_len)) continue;
+        if (!best || b->src_len > best->src_len) best = b;
+    }
+    if (!best) return 0;
+    for (int i = 0; i < g_nbinds; i++) {
+        struct ddnatv_bind *cover = &g_binds[i];
+        if (cover->identity || !is_path_prefix(host, cover->src, cover->src_len)) continue;
+        for (int j = 0; j < g_nbinds; j++) {
+            struct ddnatv_bind *b = &g_binds[j];
+            if (j != i && b->dst_len >= cover->dst_len && is_path_prefix(b->dst, cover->dst, cover->dst_len))
+                return 0;
+        }
+    }
+    return !climbs_past_root(host + best->src_len, rel) && bind_holds_no_links(best);
+}
+
 static const char *map_parent_walk(int dirfd, const char *rel, char *buf, size_t size) {
     char link[32], host[PATH_MAX], dir_buf[PATH_MAX], guest[PATH_MAX];
     if (dirfd == AT_FDCWD) ddnatv_copy_cstr(link, sizeof(link), "/proc/self/cwd");
@@ -1088,6 +1240,7 @@ static const char *map_parent_walk(int dirfd, const char *rel, char *buf, size_t
     long n = raw_readlinkat(AT_FDCWD, link, host, sizeof(host) - 1);
     if (n <= 0 || host[0] != '/') return NULL;
     host[n] = '\0';
+    if (stays_in_plain_bind(host, rel)) return NULL;
     const char *dir = guest_path_of_host_dir(host, dir_buf, sizeof(dir_buf));
     if (!dir || strcmp(dir, host) == 0) return NULL;
     if (get_rootfs_subpath(host) && !climbs_past_root(dir, rel)) return NULL;

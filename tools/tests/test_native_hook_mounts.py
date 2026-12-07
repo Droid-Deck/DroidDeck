@@ -42,6 +42,27 @@ int main(int argc, char **argv) {
       if (fd >= 0) close(fd);
       continue;
     }
+    if (strncmp(argv[i], "exec-without:", 13) == 0) {
+      extern char **environ;
+      char *program = strchr(argv[i] + 13, '=');
+      if (!program) continue;
+      size_t n = 0, len = (size_t)(program++ - (argv[i] + 13));
+      while (environ[n]) n++;
+      char **env = calloc(n + 1, sizeof(char *));
+      size_t used = 0;
+      for (size_t k = 0; k < n; k++)
+        if (strncmp(environ[k], argv[i] + 13, len) != 0 || environ[k][len] != '=') env[used++] = environ[k];
+      char *args[] = {program, "env:DDNATV_BINDS_KERNEL", NULL};
+      fflush(stdout);
+      pid_t pid = fork();
+      if (pid == 0) {
+        execve(program, args, env);
+        _exit(127);
+      }
+      waitpid(pid, NULL, 0);
+      free(env);
+      continue;
+    }
     if (strncmp(argv[i], "fork:", 5) == 0) {
       fflush(stdout);
       pid_t pid = fork();
@@ -65,6 +86,18 @@ int main(int argc, char **argv) {
     if (strncmp(argv[i], "cd:", 3) == 0) {
       int ok = chdir(argv[i] + 3) == 0 && getcwd(cwd, sizeof(cwd)) != NULL;
       printf("%s\t%s\n", argv[i], ok ? cwd : "-");
+      continue;
+    }
+    if (strncmp(argv[i], "cdnull:", 7) == 0) {
+      char *got = chdir(argv[i] + 7) == 0 ? getcwd(NULL, 0) : NULL;
+      printf("%s\t%s\n", argv[i], got ? got : "-");
+      free(got);
+      continue;
+    }
+    if (strncmp(argv[i], "realnull:", 9) == 0) {
+      char *got = realpath(argv[i] + 9, NULL);
+      printf("%s\t%s\n", argv[i], got ? got : "-");
+      free(got);
       continue;
     }
     if (strncmp(argv[i], "lstat:", 6) == 0) {
@@ -163,6 +196,8 @@ class NativeHookMountTest(unittest.TestCase):
         (cls.links / "real/sub/deeper/more/leaf.txt").write_text("leaf")
         os.symlink("real", cls.links / "dir")
         os.symlink(str(cls.links / "real"), cls.links / "hostdir")
+        (cls.links / "real|data").mkdir()
+        os.symlink(str(cls.links / "real|data"), cls.links / "barlink")
         os.symlink("/etc/hostname", cls.links / "guest")
         os.symlink("real/sub/file.txt", cls.links / "file")
         os.symlink("/mnt/links/real", cls.links / "real/up")
@@ -178,10 +213,12 @@ class NativeHookMountTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_probe(self, *args, binds=None, mounts=None, syscalls=False):
+    def run_probe(self, *args, binds=None, mounts=None, syscalls=False, table=None):
         if binds is None:
             binds = f"{self.library}:/mnt/library|{self.private}:/mnt/private|{self.eqlen_src}:{self.eqlen_dst}"
         hook_env = {"DDNATV_ROOT": str(self.root), "DDNATV_BINDS": binds, "LD_PRELOAD": str(self.hook)}
+        if table is not None:
+            hook_env["DDNATV_BINDS_KERNEL"] = table
         if mounts is not None:
             table = Path(self.tmp.name) / f"mountinfo-{len(list(Path(self.tmp.name).glob('mountinfo-*')))}"
             table.write_text("".join(f"{i + 20} 1 0:{i + 40} / {point} rw - {kind} {source} rw\n"
@@ -195,7 +232,7 @@ class NativeHookMountTest(unittest.TestCase):
             if syscalls and not shutil.which("strace"):
                 self.skipTest("no strace")
             if syscalls:
-                cmd = ["strace", "-f", "-qq", "-e", "trace=readlinkat"]
+                cmd = ["strace", "-f", "-qq", "-e", "trace=openat,readlinkat,newfstatat,fstatat64,statx"]
                 cmd += [arg for key, value in hook_env.items() for arg in ("-E", f"{key}={value}")]
             else:
                 cmd = []
@@ -205,6 +242,68 @@ class NativeHookMountTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         result = {line.split("\t")[0]: line.split("\t")[1:] for line in out.stdout.splitlines()}
         return (result, out.stderr) if syscalls else result
+
+    def bind_table(self, binds, *sources):
+        h = 1469598103934665603
+        for byte in binds.encode():
+            h = ((h ^ byte) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+        return "%016x" % h + "".join("|" + source for source in sources)
+
+    def test_a_bind_source_through_a_link_is_resolved_once_and_handed_to_children(self):
+        binds = f"{self.links}/hostdir:/mnt/viahost|{self.links}/hostdir:/mnt/again|/dev:/dev"
+        out, log = self.run_probe("cd:/mnt/viahost/sub/", "env:DDNATV_BINDS_KERNEL", binds=binds, syscalls=True)
+        self.assertEqual(["/mnt/viahost/sub"], out["cd:/mnt/viahost/sub/"])
+        real = os.path.realpath(self.links / "real")
+        self.assertEqual([self.bind_table(binds, real, real, "")], out["env:DDNATV_BINDS_KERNEL"])
+        self.assertEqual(1, log.count(f'"{self.links}/hostdir"'))
+
+    def test_a_child_given_the_bind_spec_without_its_table_gets_the_table(self):
+        binds = f"{self.links}/hostdir:/mnt/viahost"
+        child = self.root / "child-probe"
+        subprocess.run([self.cc, "-static", "-O1", "-o", str(child), str(self.probe) + ".c"], check=True)
+        try:
+            subprocess.run([str(child)], capture_output=True, timeout=60)
+        except OSError:
+            self.skipTest("the host cannot start the probe's architecture directly")
+        out =self.run_probe("exec-without:DDNATV_BINDS_KERNEL=/child-probe", binds=binds)
+        self.assertEqual([self.bind_table(binds, os.path.realpath(self.links / "real"))], out["env:DDNATV_BINDS_KERNEL"])
+
+    def test_process_specific_bind_sources_are_not_handed_to_children(self):
+        binds = "/proc/self/fd/0:/dev/stdin|/proc/self/fd:/dev/fd|//proc/self/fd/0:/mnt/input"
+        out = self.run_probe("env:DDNATV_BINDS_KERNEL", binds=binds)
+        self.assertEqual([self.bind_table(binds, "", "", "")], out["env:DDNATV_BINDS_KERNEL"])
+
+    def test_a_bind_source_whose_real_place_holds_the_separator_is_not_handed_to_children(self):
+        binds = f"{self.links}/barlink:/mnt/bar"
+        out = self.run_probe("cd:/mnt/bar/", "env:DDNATV_BINDS_KERNEL", binds=binds)
+        self.assertEqual(["/mnt/bar"], out["cd:/mnt/bar/"])
+        self.assertEqual([self.bind_table(binds, "")], out["env:DDNATV_BINDS_KERNEL"])
+
+    def test_a_bind_table_too_long_for_the_environment_is_not_handed_to_children(self):
+        far = self.links.joinpath(*["f" * 200] * 9)
+        far.mkdir(parents=True, exist_ok=True)
+        (far / "marker").write_text("far")
+        if not (self.links / "farlink").is_symlink():
+            os.symlink(str(far), self.links / "farlink")
+        binds = "|".join(f"{self.links}/farlink:/mnt/far{n}" for n in range(80))
+        out = self.run_probe("ls:/mnt/far79", "env:DDNATV_BINDS_KERNEL", binds=binds)
+        self.assertEqual(["marker"], out["ls:/mnt/far79"])
+        self.assertEqual(["-"], out["env:DDNATV_BINDS_KERNEL"])
+
+    def test_a_handed_down_bind_table_is_used_without_looking_the_sources_up(self):
+        binds = f"{self.links}/hostdir:/mnt/viahost"
+        real = os.path.realpath(self.links / "real")
+        table = self.bind_table(binds, real)
+        out, log = self.run_probe("cd:/mnt/viahost/sub/", binds=binds, table=table, syscalls=True)
+        self.assertEqual(["/mnt/viahost/sub"], out["cd:/mnt/viahost/sub/"])
+        self.assertNotIn(f"{self.links}/hostdir", log)
+
+    def test_a_bind_table_for_other_binds_is_ignored(self):
+        binds = f"{self.links}/hostdir:/mnt/viahost"
+        stale = self.bind_table(f"{self.library}:/mnt/viahost", str(self.library))
+        out = self.run_probe("cd:/mnt/viahost/sub/", "env:DDNATV_BINDS_KERNEL", binds=binds, table=stale)
+        self.assertEqual(["/mnt/viahost/sub"], out["cd:/mnt/viahost/sub/"])
+        self.assertEqual([self.bind_table(binds, os.path.realpath(self.links / "real"))], out["env:DDNATV_BINDS_KERNEL"])
 
     def readlinks_of(self, log, host):
         return [line for line in log.splitlines()
@@ -235,6 +334,19 @@ class NativeHookMountTest(unittest.TestCase):
 
     def test_working_directory_through_a_drive_link_is_the_mount(self):
         arg = f"cd:/pfx/native/dosdevices/z:{GAME}/"
+        self.assertEqual(self.run_probe(arg)[arg], [GAME])
+
+    def test_allocated_working_directory_and_real_path_name_a_longer_guest_mount(self):
+        guest = "/root/Games/" + "g" * len(str(self.library))
+        binds = f"{self.library}:{guest}"
+        args = [f"cd:{guest}/Some Game", f"cdnull:{guest}/Some Game", f"realnull:{guest}/Some Game/game.txt"]
+        result = self.run_probe(*args, binds=binds)
+        self.assertEqual(result[args[0]], [f"{guest}/Some Game"])
+        self.assertEqual(result[args[1]], [f"{guest}/Some Game"])
+        self.assertEqual(result[args[2]], [f"{guest}/Some Game/game.txt"])
+
+    def test_allocated_working_directory_names_a_shorter_guest_mount(self):
+        arg = f"cdnull:{GAME}"
         self.assertEqual(self.run_probe(arg)[arg], [GAME])
 
     def test_rootfs_path_under_a_mount_point_reaches_the_mount(self):
@@ -481,6 +593,67 @@ class NativeHookMountTest(unittest.TestCase):
                 self.assertEqual(result[path], want, (path, table))
             self.assertNotEqual(self.readlinks_of(log, f"{self.links}/guest"), [], table)
             self.assertNotEqual(self.readlinks_of(log, f"{self.root}/etc/hostname"), [], table)
+
+    def test_relative_parent_walks_inside_mounts_without_links_stay_relative(self):
+        real, _, _ = self.links_volume()
+        binds = f"{self.links}:/mnt/links"
+        paths = {"sub/deeper/../file.txt": ["1", "deep"], "sub/deeper/more/../more/leaf.txt": ["1", "leaf"],
+                 "../real/sub/file.txt": ["1", "deep"], "../../../etc/hostname": ["1", "rootfs"],
+                 "sub/../../../../etc/hostname": ["1", "rootfs"]}
+        for kind, relative in (("exfat", True), ("ext4", False)):
+            table = [("/", "ext4", "/dev/root"), (real, kind, "/dev/sdb1")]
+            result, log = self.run_probe("cd:/mnt/links/real", *paths, binds=binds, mounts=table, syscalls=True)
+            for path, want in paths.items():
+                self.assertEqual(result[path], want, (path, kind))
+            stats = [m.group(1) for m in re.finditer(r'(?:fstatat|statx)\([^,"]*,\s*"([^"]*)"', log)]
+            for path in ("sub/deeper/../file.txt", "sub/deeper/more/../more/leaf.txt", "../real/sub/file.txt"):
+                self.assertEqual(path in stats, relative, (path, kind, stats))
+            for path in ("../../../etc/hostname", "sub/../../../../etc/hostname"):
+                self.assertNotIn(path, stats, (path, kind))
+        nested = f"{binds}|{self.library}:/mnt/links/real/sub"
+        table = [("/", "ext4", "/dev/root"), (real, "exfat", "/dev/sdb1")]
+        result, log = self.run_probe("cd:/mnt/links/real", "sub/deeper/../game.txt", binds=nested, mounts=table,
+                                     syscalls=True)
+        stats = [m.group(1) for m in re.finditer(r'(?:fstatat|statx)\([^,"]*,\s*"([^"]*)"', log)]
+        self.assertNotIn("sub/deeper/../game.txt", stats)
+        walk = "sub/Some Game/../Some Game/game.txt"
+        for order in ((f"{self.links}:/mnt/links", f"{self.links}:/mnt/longer/alias"),
+                      (f"{self.links}:/mnt/longer/alias", f"{self.links}:/mnt/links")):
+            shared = "|".join(order) + f"|{self.library}:/mnt/links/real/sub"
+            results = [self.run_probe("cd:/mnt/links/real", walk, binds=shared,
+                                      mounts=[("/", "ext4", "/dev/root"), (real, kind, "/dev/sdb1")])[walk]
+                       for kind in ("ext4", "exfat")]
+            self.assertEqual(results[0], results[1], order)
+
+    def test_relative_parent_walks_honour_identity_binds_shared_guest_paths_and_the_rootfs(self):
+        real, _, _ = self.links_volume()
+        tmp = os.path.realpath(self.tmp.name)
+        card = f"{tmp}/identity-card"
+        os.makedirs(f"{card}/real/sub/deeper", exist_ok=True)
+        Path(f"{card}/real/sub/file.txt").write_text("identity")
+        binds = f"{self.links}:{card}|{card}/real/sub:{card}/real/sub"
+        walk = "sub/deeper/../file.txt"
+        results = [self.run_probe(f"cd:{card}/real", walk, binds=binds,
+                                  mounts=[("/", "ext4", "/dev/root"), (real, kind, "/dev/sdb1")])[walk]
+                   for kind in ("ext4", "exfat")]
+        self.assertEqual(results[0], results[1])
+        twins = (f"{tmp}/twin-a", f"{tmp}/twin-b")
+        for twin in twins:
+            os.makedirs(f"{twin}/only/sub/deeper", exist_ok=True)
+            Path(f"{twin}/only/sub/file.txt").write_text(os.path.basename(twin))
+        for order in (twins, twins[::-1]):
+            shared = "|".join(f"{src}:/mnt/twin" for src in order)
+            result, log = self.run_probe("cd:/mnt/twin/only", walk, binds=shared, syscalls=True,
+                                         mounts=[("/", "ext4", "/dev/root")] +
+                                                [(twin, "exfat", f"/dev/sd{i}1") for i, twin in zip("bc", twins)])
+            stats = [m.group(1) for m in re.finditer(r'(?:fstatat|statx)\([^,"]*,\s*"([^"]*)"', log)]
+            self.assertEqual(result[walk], ["1", os.path.basename(order[0])], order)
+            self.assertNotIn(walk, stats, order)
+        climb = "../../etc/hostname"
+        for kind in ("ext4", "exfat"):
+            result = self.run_probe("cd:/etc", climb, binds=f"{tmp}:/mnt/card",
+                                    mounts=[("/", "ext4", "/dev/root"), (tmp, kind, "/dev/sdb1")])
+            self.assertEqual(result[climb], ["1", "rootfs"], kind)
 
 
 if __name__ == "__main__":

@@ -27,14 +27,13 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | droiddeck-esync | Settings › Performance (`droiddeck://settings/performance`) | esync, sync, wine |
 | droiddeck-fsync first | Settings › Performance (`droiddeck://settings/performance`) | fsync, sync, wine |
 | droiddeck-ntsync | Settings › Performance (`droiddeck://settings/performance`) | ntsync, sync, wine |
-| Run proot without seccomp | Settings › Performance (`droiddeck://settings/performance`) | proot |
-| proot fast path | Settings › Performance (`droiddeck://settings/performance`) | proot |
-| Run without proot (experimental) | Settings › Performance (`droiddeck://settings/performance`) | proot |
 | Draw the cursor inside gamescope | Settings › Performance (`droiddeck://settings/performance`) | mouse, cursor |
 | Host name | Settings › Performance (`droiddeck://settings/performance`) | name |
+| Desktop runs as a user | Settings › Performance (`droiddeck://settings/performance`) | root, user, sudo, fakeroot |
 | Controller | Settings › Controller (`droiddeck://settings/controller`) | gamepad, buttons, mapping, profile, remap |
 | Smart glasses | Settings › Smart glasses (`droiddeck://settings/glasses`) | xreal, viture, vr, ar |
 | Theme | Settings › Launcher (`droiddeck://settings/launcher`) | color, dark |
+| Frosted | Settings › Launcher (`droiddeck://settings/launcher`) | blur, wallpaper, background, cards, transparent, transparency, opacity, glass |
 | App scale | Settings › Launcher (`droiddeck://settings/launcher`) | size, zoom |
 | App icon | Settings › Launcher (`droiddeck://settings/launcher`) |  |
 | Animations | Settings › Launcher (`droiddeck://settings/launcher`) |  |
@@ -43,7 +42,8 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Use as Home screen | Settings › Launcher (`droiddeck://settings/launcher`) | home screen, launcher |
 | Launcher orientation | Settings › Launcher (`droiddeck://settings/launcher`) | rotate, portrait |
 | Session orientation | Settings › Launcher (`droiddeck://settings/launcher`) | rotate, portrait |
-| Fullscreen | Settings › Launcher (`droiddeck://settings/launcher`) |  |
+| Launcher fullscreen | Settings › Launcher (`droiddeck://settings/launcher`) | status bar, navigation bar, portrait |
+| Session fullscreen | Settings › Launcher (`droiddeck://settings/launcher`) | status bar, navigation bar, portrait |
 | Swipe between pages | Settings › Launcher (`droiddeck://settings/launcher`) | gesture |
 | Controller haptics | Settings › Launcher (`droiddeck://settings/launcher`) | vibration, rumble |
 | Dual screen launcher | Settings › Launcher (`droiddeck://settings/launcher`) | thor, second screen, bottom screen |
@@ -56,7 +56,8 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Game debug logs | Settings › Developer (`droiddeck://settings/developer`) | logs, wine, proton |
 | Enhanced diagnostics for next session | Settings › Developer (`droiddeck://settings/developer`) | logs |
 | Reset all settings | Settings › Developer (`droiddeck://settings/developer`) | default |
-| Developer tools | Settings › Developer (`droiddeck://settings/developer`) | agent, ai, claude, codex |
+| Show developer tools | Settings › Developer (`droiddeck://settings/developer`) | agent, ai, claude, codex |
+| droiddeckctl | Settings › Developer (`droiddeck://settings/developer`) | debugging tools, cli |
 | Detailed graphics logs | Settings › Developer (`droiddeck://settings/developer`) | logs, gpu |
 
 ## Tabs
@@ -64,6 +65,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Setting | Where | Also matches |
 | --- | --- | --- |
 | Storage | Tabs › Storage | sd card, space, uninstall, disk |
+| Phone storage in Linux | Tabs › Storage | sdcard, mount, privacy, files |
 | Syncthing | Tabs › Syncthing | syncthing, saves |
 | Decky | Tabs › Decky | plugins, plugin store, homebrew, loader |
 | Boot movies | Tabs › Boot movies | startup movie, boot video, animation, steamdeckrepo |
