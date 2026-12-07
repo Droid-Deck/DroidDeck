@@ -5,6 +5,7 @@ import re
 import runpy
 import shutil
 import sys
+import tempfile
 
 TOOL = "droiddeck-proton-arm64"
 TOOL_11 = "droiddeck-proton-11-arm64"
@@ -26,6 +27,8 @@ SNIPER_APPID = "1628350"
 SLR4_APPID = "4183110"
 FEX_DEPENDENCIES = (FEX_APPID, SNIPER_APPID, SLR4_APPID)
 REQUIRED_TOOLS = (PROTON_ARM64_APPID,) + FEX_DEPENDENCIES
+ARM64_TOOL_DEPENDENCIES = (("1826330", "Proton EasyAntiCheat Runtime"),
+                           ("1070560", "Steam Linux Runtime 1.0 (scout)"))
 # "0" = the app's "Valve Proton only when needed": Valve's ARM64 Proton is fetched only for a title or
 # default set to a tool built from it, or while no own Proton build is installed.
 VALVE_PROTON_ENV = "DD_VALVE_PROTON"
@@ -315,12 +318,80 @@ dd_vacdiag() {
 }
 """
 
+DD_ANTICHEAT_SETUP = """
+dd_anticheat_runtime() {
+  local current=$1 name=$2 bridge=$3 library
+  if [ -n "$current" ] && [ -n "$(find -L "$current" -iname "$bridge" -print -quit 2>/dev/null)" ]; then
+    printf '%s' "$current"; return 0
+  fi
+  while IFS= read -r library; do
+    [ -n "$(find "$library/steamapps/common/$name" -iname "$bridge" -print -quit 2>/dev/null)" ] || continue
+    printf '%s' "$library/steamapps/common/$name"; return 0
+  done < <(printf '%s\\n' "$DD_AC_ROOT" /mnt/droiddeck-sd; sed -n 's/^[[:space:]]*"path"[[:space:]]*"\\(.*\\)"[[:space:]]*$/\\1/p' "$DD_AC_ROOT/steamapps/libraryfolders.vdf" 2>/dev/null)
+  return 1
+}
+
+dd_x86_64_proton() {
+  [ -d "$1/files/lib/wine/x86_64-unix" ] && [ ! -d "$1/files/bin-arm64" ]
+}
+
+dd_anticheat() {
+  case ${verb:-} in waitforexitandrun | run) ;; *) return 0 ;; esac
+  case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
+  local game=${STEAM_COMPAT_INSTALL_PATH:-} found markers eac battleye tool runtime=
+  [ -d "$game" ] || return 0
+  markers=$(find "$game" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
+    -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
+  eac=$(printf '%s\\n' "$markers" | grep -i easyanticheat | head -n 1)
+  battleye=$(printf '%s\\n' "$markers" | grep -iv easyanticheat | grep . | head -n 1)
+  found=${eac:-$battleye}
+  [ -n "$found" ] || return 0
+  case ${DD_AC_TOOL:-DroidDeck-Proton} in
+    DroidDeck-Proton*) ;;
+    *)
+      echo "droiddeck-proton: anti-cheat files in ${found#$game/}; ${DD_AC_TOOL} was chosen for this game, so it runs as chosen" >&2
+      return 0
+      ;;
+  esac
+  /usr/local/bin/droiddeck-fex update || true
+  if ! grep -qx fixed-guest-memory-above-host-address-limit /usr/local/share/fex-emu/.droiddeck-patches 2>/dev/null; then
+    echo "droiddeck-proton: anti-cheat files in ${found#$game/}; the installed FEX build cannot run anti-cheat, so this launch stays on ARM64" >&2
+    return 0
+  fi
+  DD_AC_ROOT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
+  tool=$(cd "$DD_AC_ROOT/compatibilitytools.d" 2>/dev/null && for d in DroidDeck-Proton*; do
+    [ -x "$d/proton" ] && dd_x86_64_proton "$d" && printf '%s/%s\\n' "$PWD" "$d"
+  done | sort -V | tail -n 1)
+  if [ -z "$tool" ]; then
+    echo "droiddeck-proton: anti-cheat files in ${found#$game/}; no x86-64 DroidDeck-Proton is installed, so this launch stays on ARM64" >&2
+    return 0
+  fi
+  if [ -n "$eac" ] && runtime=$(dd_anticheat_runtime "${PROTON_EAC_RUNTIME:-}" "Proton EasyAntiCheat Runtime" easyanticheat_x64.so); then
+    export PROTON_EAC_RUNTIME="$runtime"
+    found=$eac
+  elif [ -n "$battleye" ] && runtime=$(dd_anticheat_runtime "${PROTON_BATTLEYE_RUNTIME:-}" "Proton BattlEye Runtime" beclient_x64.so); then
+    export PROTON_BATTLEYE_RUNTIME="$runtime"
+    found=$battleye
+  else
+    runtime=
+  fi
+  if [ -z "$runtime" ]; then
+    echo "droiddeck-proton: anti-cheat files in ${found#$game/}; its Proton runtime is not installed, so this launch stays on ARM64" >&2
+    return 0
+  fi
+  dd_game_cpus
+  declare -F dd_components >/dev/null && dd_components "$tool"
+  echo "droiddeck-proton: anti-cheat files in ${found#$game/}; running ${tool##*/} under FEX" >&2
+  exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
+}
+"""
+
 # DroidDeck-Bionic runs only without proot. With proot on, a launch Steam sends to a DroidDeck-Bionic tool goes to the
 # newest DroidDeck-Proton's wrapper before anything else runs, as if that Proton had been picked; the picks stay as set.
 DD_BIONIC_PROOT_FALLBACK = """
 if [ -f "$here/bionic/launch.sh" ] && [ -z "${DDNATV_ROOT:-}" ]; then
   dd_fallback=$(cd "$here/.." 2>/dev/null && for d in DroidDeck-Proton*; do
-    [ -x "$d/droiddeck-proton-wrap" ] && [ ! -e "$d/bionic/launch.sh" ] || continue
+    [ -x "$d/droiddeck-proton-wrap" ] && [ ! -e "$d/bionic/launch.sh" ] && ! dd_x86_64_proton "$d" || continue
     v=${d#DroidDeck-Proton}; printf '%s\\t%s/%s\\n' "${v#[ -]}" "$PWD" "$d"
   done | sort -V | tail -n 1 | cut -f 2-)
   if [ -n "$dd_fallback" ]; then
@@ -458,6 +529,7 @@ for name in %s; do
  [ -n "$depot" ] && break
 done
 if [ -n "$depot" ]; then
+  dd_anticheat "$@"
   dd_components "$depot"
   dd_directaudio "$depot" "$@"
   dd_game_cpus
@@ -478,7 +550,7 @@ LAUNCHER_TEMPLATE = LAUNCHER_SH
 def launcher_sh(sources=SOURCES):
     return (LAUNCHER_TEMPLATE % " ".join('"%s"' % n for n in sources)).replace(
         "verb=$1; shift", "verb=$1; shift\n" + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP + DD_IDTECH3_SETUP
-        + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP, 1)
+        + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP + DD_ANTICHEAT_SETUP, 1)
 
 
 LAUNCHER_SH = launcher_sh()
@@ -513,6 +585,11 @@ if [ -n "${PROOT_FP_KEY:-}" ] && [ -f "$audit" ]; then
     *) LD_AUDIT="$audit${LD_AUDIT:+:$LD_AUDIT}"; export LD_AUDIT ;;
   esac
 fi
+if dd_x86_64_proton "$here"; then
+  dd_game_cpus
+  exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
+fi
+DD_AC_TOOL=$(basename "$(cd "$here" && pwd -P)") dd_anticheat "$@"
 dd_components "$here"
 dd_directaudio "$here" "$@"
 dd_game_cpus
@@ -527,9 +604,9 @@ dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env "$DD_STORE_PROTON" "$ve
 
 
 def extra_wrapper_sh(entry_point):
-    return (EXTRA_WRAPPER_SH % entry_point).replace(
+    return (EXTRA_WRAPPER_SH % (entry_point, entry_point)).replace(
         'here=$(dirname "$0")',
-        'here=$(dirname "$0")\n' + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
+        'here=$(dirname "$0")\n' + DD_ANTICHEAT_SETUP + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
         + DD_IDTECH3_SETUP + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP, 1)
 
 
@@ -1012,22 +1089,83 @@ def manifest_text(appid, name, installdir, bare=False):
     return text[:-2] + '    "AutoUpdateBehavior" "1"\n}\n' if bare else text
 
 
-def app_manifest(steam_root, app):
+def manifest_paths(steam_root, app):
     for library in libraries(steam_root):
+        yield os.path.join(library, "steamapps", "appmanifest_%s.acf" % app)
+
+
+def app_manifest(steam_root, app):
+    for path in manifest_paths(steam_root, app):
         try:
-            with open(os.path.join(library, "steamapps", "appmanifest_%s.acf" % app), encoding="utf-8", errors="replace") as f:
+            with open(path, encoding="utf-8", errors="replace") as f:
                 return tokenize(f.read())
         except OSError:
             continue
     return None
 
 
-def manifest_flags(tokens):
+def manifest_number(tokens, key):
+    quoted = '"%s"' % key.lower()
     for i in range(len(tokens) - 1):
-        if tokens[i].lower() == '"stateflags"':
+        if tokens[i].lower() == quoted:
             value = tokens[i + 1].strip('"')
             return int(value) if value.isdigit() else 0
     return 0
+
+
+def manifest_flags(tokens):
+    return manifest_number(tokens, "StateFlags")
+
+
+def installed_manifest(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return bool(manifest_flags(tokenize(f.read())) & FULLY_INSTALLED)
+    except OSError:
+        return False
+
+
+def seed_unavailable_arm64_tools(steam_root):
+    entries = appinfo_entries(os.path.join(steam_root, "appcache", "appinfo.vdf"),
+                              [app for app, _ in ARM64_TOOL_DEPENDENCIES])
+    steamapps = os.path.join(steam_root, "steamapps")
+    os.makedirs(steamapps, exist_ok=True)
+    seeded = []
+    for app, display in ARM64_TOOL_DEPENDENCIES:
+        entry = entries.get(app)
+        if entry is not None:
+            if entry["type"] not in ("", "tool"):
+                continue
+            if "arm64" in entry["osarch"] or "aarch64" in entry["osarch"]:
+                continue
+        existing = [p for p in manifest_paths(steam_root, app) if os.path.isfile(p)]
+        if any(installed_manifest(p) for p in existing):
+            continue
+        name = (entry or {}).get("name") or display
+        installdir = (entry or {}).get("installdir") or name
+        path = existing[0] if existing else os.path.join(steamapps, "appmanifest_%s.acf" % app)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                             dir=os.path.dirname(path),
+                                             prefix=".appmanifest_", delete=False) as f:
+                temporary = f.name
+                f.write(manifest_text(app, name, installdir, True))
+            if existing:
+                os.replace(temporary, path)
+            else:
+                os.link(temporary, path)
+        except OSError as e:
+            print("steam-compatibility: could not mark %s installed (%s)" % (app, e))
+            continue
+        finally:
+            if temporary is not None:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+        seeded.append(app)
+    return seeded
 
 
 def valve_proton_on_demand():
@@ -1273,8 +1411,16 @@ def tool_catalog(steam_root, extras=None):
                 continue
             extras[first_key(os.path.join(tool_dir, "compatibilitytool.vdf"), ["compatibilitytools", "compat_tools"]) or entry] = entry
     for name, entry in sorted(extras.items()):
-        catalog.append(tool_entry(name, display_name(entry), os.path.join(tools, entry), False))
+        tool = tool_entry(name, display_name(entry), os.path.join(tools, entry), False)
+        if x86_64_layout(os.path.join(tools, entry)):
+            tool["x86_64"] = True
+        catalog.append(tool)
     return catalog
+
+
+def x86_64_layout(path):
+    return (os.path.isdir(os.path.join(path, "files", "lib", "wine", "x86_64-unix")) and
+            not os.path.isdir(os.path.join(path, "files", "bin-arm64")))
 
 
 def built_from(name, catalog, runnable=None):
@@ -1415,7 +1561,7 @@ ARCH_WORDS = re.compile(r"(?i)aarch64|arm64|x86_64|x86-64|amd64")
 
 def own_builds(tools):
     return [t for t in tools if isinstance(t, dict) and not t.get("valve") and
-            isinstance(t.get("dir"), str) and t["dir"].startswith(OWN_PROTON) and t.get("name")]
+            isinstance(t.get("dir"), str) and t["dir"].startswith(OWN_PROTON) and t.get("name") and not t.get("x86_64")]
 
 
 def build_key(name):
@@ -1453,7 +1599,8 @@ def choose_default(steam_default, state, request, catalog, adopt_steam=True, app
         wanted = requested_tool(request, catalog)
         state["applied"] = seq
         if wanted:
-            if wanted != state.get("default"):
+            if wanted != state.get("default") or (state.get("source") not in ("app", "steam") and any(
+                    t["name"] == wanted and t.get("x86_64") for t in catalog)):
                 state.update(default=wanted, seq=now or now_ms(), source="app")
         else:
             print("steam-compatibility: the app asked for %s, which is not installed; kept %s" % (
@@ -1650,7 +1797,11 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
                                                 read_json(state_path("request.json", directory)), catalog)
             else:
                 default = state.get("default") if state.get("default") in names else TOOL
-            if settle and newest and default == TOOL and state.get("source") not in ("app", "steam"):
+            automatic = state.get("source") not in ("app", "steam")
+            if settle and automatic and default in {t["name"] for t in catalog if t.get("x86_64")}:
+                default = newest or TOOL
+                state.update(default=default, seq=now_ms(), source="update")
+            elif settle and newest and default == TOOL and automatic:
                 default = newest
                 state.update(default=newest, seq=now_ms(), source="update")
         state.pop("own_proton", None)
@@ -1801,6 +1952,11 @@ def main():
     steam_root = sys.argv[1]
     if "--valve-proton-needed" in sys.argv[2:]:
         sys.exit(0 if valve_proton_needed(steam_root) else 1)
+    if "--seed-arm64-tools" in sys.argv[2:]:
+        seeded = seed_unavailable_arm64_tools(steam_root)
+        if seeded:
+            print("steam-compatibility: marked unavailable ARM64 tool(s) installed: %s" % ", ".join(seeded))
+        return
     if "--x64" in sys.argv[2:]:
         x64_repoint(steam_root, os.environ.get("DD_COMPAT_TOOL"), "--live" in sys.argv[2:])
         return

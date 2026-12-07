@@ -96,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.frontend.AddedGameEdits
 import com.droiddeck.launcher.frontend.GameRemoval
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.runtime.CurseForgeApp
@@ -104,6 +105,7 @@ import com.droiddeck.launcher.runtime.WowAddonCatalog
 import com.droiddeck.launcher.runtime.WowAddons
 import com.droiddeck.launcher.store.UserAppsState
 import com.droiddeck.launcher.session.GameSaves
+import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.CloudSaves
@@ -233,7 +235,7 @@ internal fun GameDetail(
             steppedTo = null
             return@LaunchedEffect
         }
-        focusSoon { tabFocus.getValue(t) }
+        holdFocus({ onStrip }) { tabFocus.getValue(t) }
         steppedTo = null
     }
     fun cycle(step: Int) {
@@ -241,7 +243,7 @@ internal fun GameDetail(
         val at = tabs.indexOf(tab).coerceAtLeast(0)
         val next = tabs[(at + step + tabs.size) % tabs.size]
         picked = next
-        if (inPage) steppedTo = next
+        steppedTo = next
     }
     val art: Any? = game?.hero ?: item?.imageUrl ?: installed?.sidecar?.hero ?: installed?.sidecar?.cover
     val artModel: Any? = if (art is String) cardArtRequest(art, item?.tallImageUrl) else art
@@ -394,7 +396,7 @@ private fun GameCapsule(scores: GameScores?, actions: @Composable () -> Unit) {
 }
 
 @Composable
-private fun GameTabBar(
+internal fun GameTabBar(
     tabs: List<String>, selected: Int, onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier, focusRequesters: List<FocusRequester>? = null,
     bumpers: Boolean = true, compact: Boolean = false,
@@ -1001,6 +1003,25 @@ private fun LaunchTab(game: Library.SteamGame, s: FrontEndState, a: FrontEndActi
         }
         val folder = game.gameFiles
         if (game.library == Library.ADDED && game.source == Library.ADDED && !s.shortcutPicker && folder != null) ShortcutFields(game, folder)
+        if (game.library == Library.ADDED && Store.byId(game.source) == Store.EA && folder != null) StoreLaunchOptions(folder, a)
+    }
+}
+
+@Composable
+private fun StoreLaunchOptions(folder: File, a: FrontEndActions) {
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var saved by remember(folder.path) { mutableStateOf(SessionPrefs.addedGameLaunch(app, folder.path)) }
+    var editing by remember(folder.path) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().tabPanel()) {
+        MenuItem(stringResource(R.string.edit_launch_options), checked = false, detail = saved.ifEmpty { "—" }) { editing = true }
+    }
+    if (editing) TextEntryDialog(stringResource(R.string.edit_launch_options), saved, onDismiss = { editing = false }) { value ->
+        scope.launch {
+            withContext(Dispatchers.IO) { AddedGameEdits.setLaunchOptions(app, folder.path, value) }
+            saved = value
+            a.onAddedGamesChanged(listOf(folder.path))
+        }
     }
 }
 
