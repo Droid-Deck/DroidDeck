@@ -109,8 +109,8 @@ object FrameGen {
     /** Restarts DroidDeck so the compositor creates its device again. A running session ends first through its own stop
      *  (the notification's), so Steam, wine and proot are swept before the process goes; the menu says so. If the stop
      *  takes longer than 15 s it does not restart (that would cut the sweep) and says to press again once it ended.
-     *  A cloud-save upload the session's end started keeps its dirty mark until it succeeds, and the next start
-     *  retries it ("recovery"), so the restart cannot lose one. */
+     *  A cloud-save upload the restart interrupts has not cleared its dirty mark (only a finished upload or a final
+     *  skip, such as cloud saves off, clears it), so the next start's recovery retries it. */
     fun restartToApply(activity: Activity) {
         val launch = activity.packageManager.getLaunchIntentForPackage(activity.packageName) ?: return
         val restart = {
@@ -126,9 +126,9 @@ object FrameGen {
             val deadline = SystemClock.elapsedRealtime() + 15_000
             while ((SessionState.running || SessionState.phase !in SESSION_ENDED) && SystemClock.elapsedRealtime() < deadline)
                 SystemClock.sleep(50)
-            val ended = !SessionState.running && SessionState.phase in SESSION_ENDED
             activity.runOnUiThread {
-                if (ended) restart()
+                // Checked again here: a session started between the wait and this callback must not be cut.
+                if (!SessionState.running && SessionState.phase in SESSION_ENDED) restart()
                 else Toast.makeText(activity, R.string.frame_gen_gpu_priority_restart_wait, Toast.LENGTH_LONG).show()
             }
         }, "gpu-priority-restart").start()
