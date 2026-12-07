@@ -197,8 +197,10 @@ internal fun SetupPanel(
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val gpu = remember { com.droiddeck.launcher.gpu.GpuInfo.detect() }
+    val venusOk = com.droiddeck.launcher.session.VenusComponent.wanted(ctx)
+    val openDriverOk = DeviceSupport.openDriverActive(ctx)
     val gpuOk = gpu.support == com.droiddeck.launcher.gpu.GpuInfo.Support.TESTED || s.vkBridge ||
-        com.droiddeck.launcher.session.VenusComponent.wanted(ctx)
+        venusOk || openDriverOk
     val gpuName = remember { DeviceSupport.gpuName(ctx) }
     val limitBlocks = PhantomProcessLimit.blocksSteam(s.phantomProcessStatus)
     val signedIn = s.offlineAccount != null
@@ -290,6 +292,8 @@ internal fun SetupPanel(
                                     gpu.support == com.droiddeck.launcher.gpu.GpuInfo.Support.TESTED -> stringResource(R.string.setup_gpu_supported)
                                     gpu.support == com.droiddeck.launcher.gpu.GpuInfo.Support.UNTESTED -> stringResource(R.string.setup_gpu_untested)
                                     s.vkBridge -> stringResource(R.string.setup_gpu_bridged)
+                                    venusOk -> stringResource(R.string.setup_gpu_venus)
+                                    openDriverOk -> stringResource(R.string.setup_gpu_open_driver)
                                     else -> stringResource(R.string.setup_gpu_unsupported)
                                 },
                                 when (gpu.support) {
@@ -303,6 +307,8 @@ internal fun SetupPanel(
                                     else if (s.vkBridge && !com.droiddeck.launcher.core.DeviceSupport.bridgeUsable()) stringResource(R.string.setup_gpu_bridge_unusable, gpuName)
                                     else if (s.vkBridge && s.bridgeFellBack) stringResource(if (s.bridgeFellBackMemory) R.string.setup_gpu_bridge_no_memory_sharing else R.string.setup_gpu_bridge_fell_back, gpuName)
                                     else if (s.vkBridge) stringResource(R.string.setup_gpu_bridge_detail, gpuName)
+                                    else if (venusOk) stringResource(R.string.setup_gpu_venus_detail, gpuName)
+                                    else if (openDriverOk) stringResource(R.string.setup_gpu_open_driver_detail, gpuName)
                                     else stringResource(R.string.setup_gpu_unsupported_detail, gpuName)
                                 },
                                 divider = divider || bridgeModeRow,

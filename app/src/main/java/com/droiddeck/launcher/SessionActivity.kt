@@ -3899,7 +3899,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 EndHint(if (adreno) message else "${gpu.name} (${family.label(gpu.name)})\n$message")
             } else if (launchFailure == com.droiddeck.launcher.session.SessionLaunchFailure.GPU_DEVICE_LOST) {
                 val gpu = com.droiddeck.launcher.gpu.GpuInfo.detect()
-                EndHint("${gpu.name}\n${getString(R.string.session_end_gpu_device_lost)}")
+                val msgRes = if (!com.droiddeck.launcher.core.DeviceSupport.adreno() &&
+                    !com.droiddeck.launcher.session.VenusComponent.wanted(this)
+                ) {
+                    R.string.session_end_gpu_device_lost_venus
+                } else {
+                    R.string.session_end_gpu_device_lost
+                }
+                EndHint("${gpu.name}\n${getString(msgRes)}")
             } else if (fexMissing) {
                 val what = com.droiddeck.launcher.frontend.Library.nameForProgram(SessionState.program) ?: getString(R.string.session_end_program)
                 EndHint(getString(R.string.session_end_fex_missing, what), evenOnSuccess = true)

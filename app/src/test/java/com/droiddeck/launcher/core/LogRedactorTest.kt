@@ -248,8 +248,31 @@ class LogRedactorTest {
     @Test fun steamFamilyGroupAndOwnersAreRedacted() {
         assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>', role=1)",
             LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"My Family', role=1)"))
+        assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>\", role=1)",
+            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O'Brien Family\", role=1)"))
+        assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>', role=1)",
+            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O'Brien Family', role=1)"))
+        assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>\", role=1)",
+            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O\\\"Brien's Family\", role=1)"))
+        assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name='<redacted:family>', role=1)",
+            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name='My Family', role=1)"))
         assertEquals("changed : available owner 0, preferred owner <redacted:account>, current player <redacted:account>",
             LogRedactor.redact("changed : available owner 0, preferred owner 55555555, current player 55555555"))
+    }
+
+    @Test fun learnAccountsAndFamilyNameWithApostropheAreRedacted() {
+        val users = Files.createTempFile("loginusers", ".vdf")
+        Files.writeString(users, "\"AccountName\"\t\t\"obrien_player\"")
+        LogRedactor.learnAccounts(users)
+        try {
+            assertEquals(
+                "Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>\", role=1) owner=<redacted:account>",
+                LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O'Brien Family\", role=1) owner=obrien_player")
+            )
+        } finally {
+            LogRedactor.learnAccounts()
+            Files.deleteIfExists(users)
+        }
     }
 
     @Test fun steamRemotePlayPeersAreRedacted() {

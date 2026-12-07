@@ -133,7 +133,7 @@ object LogRedactor {
     )
     private val STEAM_FAMILY_GROUP_ID = Regex("(?i)(\\bgroupID\\s*=\\s*)(\\d+)")
     private val STEAM_FAMILY_GROUP_NAME = Regex(
-        "(Loaded cached family info[^\\r\\n]*?\\bname\\s*=\\s*[\"'])([^\"'\\r\\n]+)([\"'])"
+        "(Loaded cached family info[^\\r\\n]*?\\bname\\s*=\\s*)(?:\"((?:\\\\.|[^\"\\\\\\r\\n])*?)([\"'](?=\\s*[,)]|\\s*$)|\")|'((?:\\\\.|[^'\\\\\\r\\n])*?)([\"'](?=\\s*[,)]|\\s*$)|'))"
     )
     private val STEAM_PEER_HOST = Regex("(Adding peer server\\s+[\"'])([^\"'\\r\\n]+)([\"'])")
     private val STEAM_REMOTE_CLIENT = Regex(
@@ -520,7 +520,11 @@ object LogRedactor {
             }
             if (out.has("groupid", "family info")) {
                 out.set(replaceMatches(out.text, STEAM_FAMILY_GROUP_ID) { "${it.group(1)}<redacted:family>" })
-                out.set(replaceMatches(out.text, STEAM_FAMILY_GROUP_NAME) { "${it.group(1)}<redacted:family>${it.group(3)}" })
+                out.set(replaceMatches(out.text, STEAM_FAMILY_GROUP_NAME) {
+                    val q = if (it.group(2) != null) "\"" else "'"
+                    val close = it.group(3) ?: it.group(5)
+                    "${it.group(1)}$q<redacted:family>$close"
+                })
             }
             if (out.has("peer server", "broadcast message from client", "client ") || ":27036" in out.text) {
                 out.set(replaceMatches(out.text, STEAM_PEER_HOST) { "${it.group(1)}<redacted:host>${it.group(3)}" })
