@@ -450,7 +450,7 @@ int main(int argc, char **argv) {
             ddfg::Engine engine;
             assert(engine.init(VkTable{}, reinterpret_cast<VkPhysicalDevice>(1),
                                reinterpret_cast<VkDevice>(2), 0, reinterpret_cast<VkQueue>(3)));
-            engine.configure(generations + 1, model, preset, 0.6f);
+            engine.configure(generations + 1, 60, 60.0f, model, preset, 0.6f);
             assert(engine.prepare(width, height, VK_FORMAT_R8G8B8A8_UNORM));
             for (unsigned frame = 0; frame < 3; frame++) {
                 gpu_pending = false;
