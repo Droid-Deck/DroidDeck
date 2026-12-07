@@ -219,3 +219,43 @@ constraint: a transparent heap-wide pager cannot assume every access comes from 
 Wine/FEX signal handling, syscall buffers, shared and GPU memory, mapping changes, concurrent
 writes and allocation overhead would all need a correctness design before enabling such a
 pager in a real game. The experiment is deliberately excluded from runtime builds.
+
+## Android's low-memory killer and GPU memory
+
+On the AYN Thor (Snapdragon 8 Gen 2, 12 GB, Android 13) the session was killed while a game loaded
+and while a frozen session was thawed, with gigabytes of memory available. The cause, from the
+vendor `lmkd` source (CodeLinaro `platform/system/memory/lmkd`, the `LA.QSSI.13.0` branches; the
+device's binary carries the same log strings) and from `/proc/zoneinfo` and `/proc/vmstat` on the
+device:
+
+- Free memory sits in the Movable zone (3.1 GB free of 4 GB). The Normal zone, which every
+  allocation that cannot move must come from, holds about 80 MB free of 7 GB, with 53 MB between its
+  min and high watermarks. GPU memory (KGSL) cannot move.
+- `lmkd` leaves a zone out of its count once reclaim has skipped that zone's pages (`pgskip_*` in
+  `/proc/vmstat`). A reclaim for the Normal zone skips Movable pages, so `lmkd` then sees only the
+  Normal zone and calls the device low on memory.
+- A critical event (a PSI `full` stall of 70 ms in a second, or four medium events in a row that
+  each saw direct reclaim) with that watermark breached kills from `oom_score_adj` 1000 down to 50,
+  the heaviest process of each level first, one every 100 ms while it lasts. A compaction stall with
+  the watermark breached kills down to 100.
+- The app and its workers are at 0 while the session's activity is the top one. With the second
+  screen's own launcher focused they are at 50 (a visible activity with a foreground service that
+  was on top), inside the range the critical event kills. An app cannot keep 0 without the focus.
+
+What a game does to the zone, measured with a probe that takes GPU memory through the same ioctl:
+
+| GPU memory taken | Reclaim stalls (`allocstall_normal`) | Normal zone free afterwards |
+| --- | --- | --- |
+| 256 MB in 4 MB objects, as fast as it goes (79 ms) | 196 | 11 MB |
+| 512 MB in 4 MB objects, 2 ms apart (1.15 GB/s) | 1, and 19 compaction stalls | 23 MB |
+| 512 MB in 4 MB objects, 5 ms apart (580 MB/s) | 0 | 95 MB |
+| 512 MB in 1 MB objects, 1 ms apart (670 MB/s) | 0 | 132 MB |
+| one 256 MB object, after 256 MB was taken in steps and freed 200 ms earlier | 0 | 89 MB |
+
+A thaw of Trails in the Sky takes 1.4 GB of GPU memory in 1.3 s.
+
+`preload/kgslpace.c` therefore holds a process's GPU memory growth to 480 MB/s after a 48 MB burst.
+Before an object larger than 12 MB it takes 192 MB (or the object's size) in 2 MB pieces at
+320 MB/s, gives them back and waits 150 ms (the driver frees on a worker), so the object and those
+after it find the zone free. It does not do that with less than 1.5 GB available. `DD_KGSL_PACE=0`
+turns it off.
