@@ -647,7 +647,8 @@ object GuestWorkers {
 
     private fun reportEnd(app: Context, slot: Slot) {
         val onExit = slot.onExit ?: return
-        Thread({ onExit(exitStatus(app, slot.pid, slot.session > stopped)) }, "guest-worker-exit").start()
+        val running = slot.session > stopped
+        Thread({ onExit(exitStatus(app, slot.pid, running)) }, "guest-worker-exit").start()
     }
 
     /** The worker's exit as a wait status (exit code << 8, or the signal), -1 when unknown. */
