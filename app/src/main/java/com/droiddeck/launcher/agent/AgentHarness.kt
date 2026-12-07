@@ -872,7 +872,22 @@ object Hermes : AgentHarness {
         AgentHarness.Provider(CUSTOM, "Other server", custom = true),
     )
     override val signIn = listOf("/root/.local/bin/android-open", "https://hermes-agent.nousresearch.com/docs/getting-started/quickstart")
-    override val webapp = listOf("/root/.local/bin/hermes-webapp")
+    override val webapp = listOf("sh", "-c", """
+        set -eu
+        /root/.local/bin/hermes config set webapp.enabled true >/dev/null
+        out=${'$'}(/root/.local/bin/hermes webapp --no-open)
+        url=${'$'}(printf '%s\n' "${'$'}out" | sed -n 's/^  \(http.*\)${'$'}/\1/p' | tail -n 1)
+        if [ -z "${'$'}url" ]; then
+          printf '%s\n' "${'$'}out"
+          exit 1
+        fi
+        base=${'$'}{url%%/webapp/launch*}
+        token=${'$'}(cat /root/.hermes/webapp/session-token)
+        ticket=${'$'}(curl -fsS -X POST -H "X-Hermes-Session-Token: ${'$'}token" "${'$'}base/api/webapp/window-ticket" |
+          sed -n 's/.*"ticket":"\([^"]*\)".*/\1/p')
+        [ -n "${'$'}ticket" ] || exit 1
+        exec /root/.local/bin/android-open "${'$'}base/webapp/launch#ticket=${'$'}ticket"
+    """.trimIndent())
     override val plans = false
     override val efforts = listOf("minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 

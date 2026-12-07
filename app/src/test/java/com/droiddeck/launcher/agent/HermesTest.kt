@@ -38,7 +38,10 @@ class HermesTest {
     }
 
     @Test fun theWebappCommandOpensTheBrowserClientThroughAWindowTicket() {
-        assertEquals(listOf("/root/.local/bin/hermes-webapp"), Hermes.webapp)
+        val command = requireNotNull(Hermes.webapp).joinToString(" ")
+        assertTrue(command.contains("hermes webapp --no-open"))
+        assertTrue(command.contains("api/webapp/window-ticket"))
+        assertTrue(command.contains("exec /root/.local/bin/android-open"))
     }
 
     @Test fun aNewProcessOpensItsSessionAndSetsModelEffortAndPermissionBeforeThePrompt() {
