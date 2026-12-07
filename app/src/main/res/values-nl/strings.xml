@@ -4199,4 +4199,7 @@
     <string name="display_filter_default_profile">Standaardprofiel in gebruik: %1$s</string>
     <string name="settings_search_history">Zoekgeschiedenis</string>
     <string name="settings_search_history_clear">Zoekgeschiedenis wissen</string>
+    <string name="theme_custom_rgb">RGB-modus</string>
+    <string name="theme_custom_rgb_hint">Laat de primaire kleur en accentkleur door alle regenboogkleuren wisselen.</string>
+    <string name="theme_custom_rgb_locked">Wordt geregeld door de RGB-modus zolang deze is ingeschakeld.</string>
 </resources>

@@ -4199,4 +4199,7 @@
     <string name="display_filter_default_profile">Bruker standardprofilen: %1$s</string>
     <string name="settings_search_history">Søkelogg</string>
     <string name="settings_search_history_clear">Tøm søkeloggen</string>
+    <string name="theme_custom_rgb">RGB-modus</string>
+    <string name="theme_custom_rgb_hint">Veksler hovedfargen og fremhevingsfargen gjennom regnbuens farger.</string>
+    <string name="theme_custom_rgb_locked">Styres av RGB-modus når den er aktivert.</string>
 </resources>

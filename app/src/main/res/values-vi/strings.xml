@@ -4169,4 +4169,7 @@
     <string name="display_filter_default_profile">Đang dùng hồ sơ mặc định: %1$s</string>
     <string name="settings_search_history">Lịch sử tìm kiếm</string>
     <string name="settings_search_history_clear">Xóa lịch sử tìm kiếm</string>
+    <string name="theme_custom_rgb">Chế độ RGB</string>
+    <string name="theme_custom_rgb_hint">Luân phiên màu chính và màu nhấn qua toàn bộ dải màu cầu vồng.</string>
+    <string name="theme_custom_rgb_locked">Được điều khiển bởi chế độ RGB khi bật.</string>
 </resources>

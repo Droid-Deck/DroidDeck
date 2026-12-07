@@ -4246,4 +4246,7 @@
     <string name="display_filter_default_profile">Perfil predefinido em uso: %1$s</string>
     <string name="settings_search_history">Histórico de pesquisa</string>
     <string name="settings_search_history_clear">Limpar histórico de pesquisa</string>
+    <string name="theme_custom_rgb">Modo RGB</string>
+    <string name="theme_custom_rgb_hint">Alterna as cores principal e de destaque por todo o arco-íris.</string>
+    <string name="theme_custom_rgb_locked">Controlado pelo modo RGB enquanto estiver ativado.</string>
 </resources>

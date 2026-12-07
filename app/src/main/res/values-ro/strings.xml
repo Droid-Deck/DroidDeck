@@ -4239,4 +4239,7 @@
     <string name="display_filter_default_profile">Se folosește profilul implicit: %1$s</string>
     <string name="settings_search_history">Istoricul căutărilor</string>
     <string name="settings_search_history_clear">Șterge istoricul căutărilor</string>
+    <string name="theme_custom_rgb">Mod RGB</string>
+    <string name="theme_custom_rgb_hint">Parcurge culorile curcubeului pentru culoarea principală și cea de evidențiere.</string>
+    <string name="theme_custom_rgb_locked">Este controlat de modul RGB cât timp este activat.</string>
 </resources>

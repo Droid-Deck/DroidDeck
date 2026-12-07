@@ -4279,4 +4279,7 @@
     <string name="display_filter_default_profile">Používá se výchozí profil: %1$s</string>
     <string name="settings_search_history">Historie hledání</string>
     <string name="settings_search_history_clear">Vymazat historii hledání</string>
+    <string name="theme_custom_rgb">Režim RGB</string>
+    <string name="theme_custom_rgb_hint">Mění hlavní barvu a barvu zvýraznění v celém spektru duhy.</string>
+    <string name="theme_custom_rgb_locked">Při zapnutí je řízeno režimem RGB.</string>
 </resources>

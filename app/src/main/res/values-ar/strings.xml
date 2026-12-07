@@ -4359,4 +4359,7 @@
     <string name="display_filter_default_profile">استخدام الملف التعريفي الافتراضي: %1$s</string>
     <string name="settings_search_history">سجل البحث</string>
     <string name="settings_search_history_clear">مسح سجل البحث</string>
+    <string name="theme_custom_rgb">وضع RGB</string>
+    <string name="theme_custom_rgb_hint">تدوير اللونين الأساسي والإبراز عبر ألوان قوس قزح.</string>
+    <string name="theme_custom_rgb_locked">يتم التحكم فيه بواسطة وضع RGB عند تفعيله.</string>
 </resources>

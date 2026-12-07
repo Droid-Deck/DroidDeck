@@ -4167,4 +4167,7 @@
     <string name="display_filter_default_profile">正在使用預設設定檔：%1$s</string>
     <string name="settings_search_history">搜尋記錄</string>
     <string name="settings_search_history_clear">清除搜尋記錄</string>
+    <string name="theme_custom_rgb">RGB 模式</string>
+    <string name="theme_custom_rgb_hint">讓主要顏色和強調色循環顯示彩虹色譜。</string>
+    <string name="theme_custom_rgb_locked">啟用時由 RGB 模式控制。</string>
 </resources>

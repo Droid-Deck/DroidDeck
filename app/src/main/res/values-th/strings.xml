@@ -4169,4 +4169,7 @@
     <string name="display_filter_default_profile">ใช้โปรไฟล์เริ่มต้น: %1$s</string>
     <string name="settings_search_history">ประวัติการค้นหา</string>
     <string name="settings_search_history_clear">ล้างประวัติการค้นหา</string>
+    <string name="theme_custom_rgb">โหมด RGB</string>
+    <string name="theme_custom_rgb_hint">เปลี่ยนสีหลักและสีเน้นวนไปตามสีรุ้ง</string>
+    <string name="theme_custom_rgb_locked">ควบคุมโดยโหมด RGB ขณะเปิดใช้งาน</string>
 </resources>

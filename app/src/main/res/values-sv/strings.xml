@@ -4199,4 +4199,7 @@
     <string name="display_filter_default_profile">Använder standardprofilen: %1$s</string>
     <string name="settings_search_history">Sökhistorik</string>
     <string name="settings_search_history_clear">Rensa sökhistorik</string>
+    <string name="theme_custom_rgb">RGB-läge</string>
+    <string name="theme_custom_rgb_hint">Växlar huvudfärgen och markeringsfärgen genom regnbågens färger.</string>
+    <string name="theme_custom_rgb_locked">Styrs av RGB-läget när det är aktiverat.</string>
 </resources>

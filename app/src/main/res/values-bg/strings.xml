@@ -4199,4 +4199,7 @@
     <string name="display_filter_default_profile">Използва се профилът по подразбиране: %1$s</string>
     <string name="settings_search_history">История на търсенето</string>
     <string name="settings_search_history_clear">Изчистване на историята на търсенето</string>
+    <string name="theme_custom_rgb">RGB режим</string>
+    <string name="theme_custom_rgb_hint">Превключва основния цвят и цвета за акценти през дъгата.</string>
+    <string name="theme_custom_rgb_locked">Управлява се от RGB режима, докато е включен.</string>
 </resources>

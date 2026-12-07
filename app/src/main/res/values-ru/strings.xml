@@ -4280,4 +4280,7 @@
     <string name="display_filter_default_profile">Используется профиль по умолчанию: %1$s</string>
     <string name="settings_search_history">История поиска</string>
     <string name="settings_search_history_clear">Очистить историю поиска</string>
+    <string name="theme_custom_rgb">Режим RGB</string>
+    <string name="theme_custom_rgb_hint">Переключает основной цвет и цвет выделения по всему спектру радуги.</string>
+    <string name="theme_custom_rgb_locked">Управляется режимом RGB, пока он включён.</string>
 </resources>
