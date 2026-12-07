@@ -148,12 +148,12 @@ void main() {
 
     if (insideA > 0.0) {
         vec4 pFlowA = texture(uFlowBwd, pA);
-        vec2 flowA = pFlowA.xy * flowScale * invDim;
+        vec2 flowA = pFlowA.xy * adaptiveFlowScale * invDim;
         vec2 qA = pA + flowA;
         bool validA = all(greaterThanEqual(qA, vec2(0.0))) && all(lessThanEqual(qA, vec2(1.0)));
         if (validA) {
             vec4 backFlowA = texture(uFlowFwd, qA);
-            vec2 backA = backFlowA.xy * flowScale * invDim;
+            vec2 backA = backFlowA.xy * adaptiveFlowScale * invDim;
             eA = abs(luma(C0) - luma(texture(uCurr, qA).rgb));
             float scaleA = length(flowA) + length(backA) + invDim.x;
             float confA = clamp(pFlowA.w, 0.0, 1.0) * clamp(backFlowA.w, 0.0, 1.0);
@@ -162,12 +162,12 @@ void main() {
     }
     if (insideB > 0.0) {
         vec4 pFlowB = texture(uFlowFwd, pB);
-        vec2 flowB = pFlowB.xy * flowScale * invDim;
+        vec2 flowB = pFlowB.xy * adaptiveFlowScale * invDim;
         vec2 qB = pB + flowB;
         bool validB = all(greaterThanEqual(qB, vec2(0.0))) && all(lessThanEqual(qB, vec2(1.0)));
         if (validB) {
             vec4 backFlowB = texture(uFlowBwd, qB);
-            vec2 backB = backFlowB.xy * flowScale * invDim;
+            vec2 backB = backFlowB.xy * adaptiveFlowScale * invDim;
             eB = abs(luma(C1) - luma(texture(uPrev, qB).rgb));
             float scaleB = length(flowB) + length(backB) + invDim.x;
             float confB = clamp(pFlowB.w, 0.0, 1.0) * clamp(backFlowB.w, 0.0, 1.0);
