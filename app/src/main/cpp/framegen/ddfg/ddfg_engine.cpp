@@ -116,8 +116,7 @@ void Engine::configure(uint32_t multiplier, uint32_t targetFps, float refreshHz,
     const float budgetFps = targetFps ? (float)targetFps : (refreshHz > 1.0f ? refreshHz : 60.0f);
     const float candidateBudgetMs = std::clamp(1000.0f / budgetFps, 4.0f, 50.0f);
     const int previousActivePreset = activePreset_;
-    fg_.configure(effective);
-    if (!fg_.valid()) {
+    if (!fg_.configure(effective) || !fg_.valid()) {
         DDFG_LOGE("configure failed; retaining active preset=%d for retry", previousActivePreset);
         return;
     }
@@ -282,18 +281,24 @@ void Engine::updateGpuTiming() {
         int nextPreset = activePreset_;
         if (overBudgetSamples_ >= 12) {
             if (activePreset_ < 2) nextPreset = activePreset_ + 1;
-            overBudgetSamples_ = 0;
+            else overBudgetSamples_ = 0;
         } else if (underBudgetSamples_ >= 90) {
             if (activePreset_ > 0) nextPreset = activePreset_ - 1;
-            underBudgetSamples_ = 0;
+            else underBudgetSamples_ = 0;
         }
+
         if (nextPreset != activePreset_) {
-            activePreset_ = nextPreset;
             Config effective = cfg_;
-            effective.perfPreset = activePreset_;
-            DDFG_LOGI("auto preset: gpu=%.2fms avg budget=%.2fms -> preset=%d",
-                      gpuMsAverage_, frameBudgetMs_, activePreset_);
-            fg_.configure(effective);
+            effective.perfPreset = nextPreset;
+            if (fg_.configure(effective) && fg_.valid()) {
+                activePreset_ = nextPreset;
+                overBudgetSamples_ = underBudgetSamples_ = 0;
+                DDFG_LOGI("auto preset: gpu=%.2fms avg budget=%.2fms -> preset=%d",
+                          gpuMsAverage_, frameBudgetMs_, activePreset_);
+            } else {
+                DDFG_LOGE("auto preset: rebuild to preset=%d failed; retaining preset=%d and retrying",
+                          nextPreset, activePreset_);
+            }
         }
         return;
     }
