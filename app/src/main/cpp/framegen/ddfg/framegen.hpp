@@ -53,7 +53,7 @@ public:
     static int flowFinestForPreset(int preset) {
         switch (preset) {
             case 0: return 1;
-            case 2: return 2;
+            case 2: return 3;
             case 1: default: return kFlowFinestDefault;
         }
     }
