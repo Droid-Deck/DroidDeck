@@ -51,6 +51,11 @@ object RedmagicPerformance {
      * settings are read under it; the phone is asked on the worker.
      */
     private val gameLock = Any()
+    /**
+     * Counts the work queued for the phone. Work that a newer piece has overtaken is not started, and if it
+     * was already running and fails, it leaves the retrying to the newer piece.
+     */
+    @Volatile private var ticket = 0
 
     /**
      * Goes up when what REDMAGIC holds may have changed (a mode was set or put back, or the Diablo list
@@ -171,9 +176,14 @@ object RedmagicPerformance {
     @Volatile var activeGame: String? = null
         private set
 
-    fun onActiveGame(context: Context, game: String?) {
+    /**
+     * [starts] is for the session's own start. A report from the session's screen passes false: it updates
+     * a session that is open, and is dropped once the session has ended, however late it arrives.
+     */
+    fun onActiveGame(context: Context, game: String?, starts: Boolean = true) {
         val app = context.applicationContext
         synchronized(gameLock) {
+            if (!starts && !inSession) return
             activeGame = game?.takeIf { it.isNotBlank() }
             if (!supported(app)) return
             inSession = true
@@ -181,7 +191,8 @@ object RedmagicPerformance {
             val want = pick(activeGame?.let { forGame(app, it) }, default(app))
             if (want == wanted || System.currentTimeMillis() < retryAfter) return
             wanted = want
-            worker.execute { if (want == LEAVE) restore(app) else apply(app, want) }
+            val mine = ++ticket
+            worker.execute { if (want == LEAVE) restore(app, mine) else apply(app, want, mine) }
         }
     }
 
@@ -198,7 +209,7 @@ object RedmagicPerformance {
             wanted = null
             retryAfter = 0L
             failures = 0
-            if (inSession) onActiveGame(app, activeGame)
+            onActiveGame(app, activeGame, starts = false)
         }
     }
 
@@ -214,11 +225,13 @@ object RedmagicPerformance {
             retryAfter = 0L
             failures = 0
             activeGame = null
-            worker.execute { restore(app) }
+            val mine = ++ticket
+            worker.execute { restore(app, mine) }
         }
     }
 
-    private fun apply(app: Context, mode: Int) {
+    private fun apply(app: Context, mode: Int, mine: Int) {
+        if (mine != ticket) return
         runCatching {
             val read = parse(WirelessAdbFix.shell(app, readCommand())) ?: error("the mode list could not be read")
             val current = entry(read.list, app.packageName) ?: error("no entry for ${app.packageName}")
@@ -230,41 +243,48 @@ object RedmagicPerformance {
             change(read, app.packageName, mode.toString())?.let { WirelessAdbFix.shell(app, writeCommand(it)) }
         }.onSuccess {
             failures = 0
+            dropRetry()
             Log.i(TAG, "performance mode $mode while this game runs")
             SessionEvents.record("redmagic.mode_set", mapOf("mode" to mode, "game" to activeGame))
         }.onFailure {
             Log.w(TAG, "mode not set: ${it.message}")
             if (failures == 0) SessionEvents.record("redmagic.mode_not_set", mapOf("mode" to mode, "why" to it.message))
-            retryLater(app)
+            retryLater(app, mine)
         }
         changed()
     }
 
-    private fun retryLater(app: Context) {
-        val wait = retryDelay(++failures)
-        val again = synchronized(gameLock) {
+    private fun retryLater(app: Context, mine: Int) {
+        val wait = synchronized(gameLock) {
+            if (mine != ticket) return
+            val wait = retryDelay(++failures)
             if (inSession) {
                 wanted = null
                 retryAfter = System.currentTimeMillis() + wait
-                true
-            } else {
-                failures <= RESTORE_TRIES
+            } else if (failures > RESTORE_TRIES) {
+                return
             }
+            wait
         }
-        if (!again) return
         pending?.cancel(false)
         pending = worker.schedule({ retryNow(app) }, wait, TimeUnit.MILLISECONDS)
+    }
+
+    /** Nothing is left to try again once a mode has been set or put back. */
+    private fun dropRetry() {
+        pending?.cancel(false)
+        pending = null
     }
 
     private fun retryNow(app: Context) {
         val sessionOver = synchronized(gameLock) {
             if (inSession && wanted == null) {
                 retryAfter = 0L
-                onActiveGame(app, activeGame)
+                onActiveGame(app, activeGame, starts = false)
             }
             !inSession
         }
-        if (sessionOver) restore(app)
+        if (sessionOver) restore(app, ticket)
     }
 
     /**
@@ -299,7 +319,7 @@ object RedmagicPerformance {
         }
     }
 
-    private fun restore(app: Context) {
+    private fun restore(app: Context, mine: Int) {
         if (!state(app).getBoolean(APPLIED, false)) {
             unwatchDiablo(app)
             return
@@ -317,13 +337,14 @@ object RedmagicPerformance {
         }.onSuccess {
             state(app).edit().putBoolean(APPLIED, false).remove(PREVIOUS).commit()
             failures = 0
+            dropRetry()
             unwatchDiablo(app)
             Log.i(TAG, "performance mode put back ($previous)")
             SessionEvents.record("redmagic.mode_put_back", mapOf("mode" to previous))
         }.onFailure {
             Log.w(TAG, "mode not put back yet: ${it.message}")
             if (failures == 0) SessionEvents.record("redmagic.mode_not_put_back", mapOf("why" to it.message))
-            retryLater(app)
+            retryLater(app, mine)
         }
         changed()
     }
