@@ -29,6 +29,13 @@ struct entry {
 static struct entry table[PATH_CACHE_SLOTS];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
+static void after_fork(void) {
+  pthread_mutex_init(&lock, NULL);
+  memset(table, 0, sizeof table);
+}
+
+__attribute__((constructor)) static void pathcache_init(void) { pthread_atfork(NULL, NULL, after_fork); }
+
 static long long now_ns(void) {
   struct timespec t;
 
