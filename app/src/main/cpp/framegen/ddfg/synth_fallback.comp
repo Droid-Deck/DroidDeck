@@ -196,7 +196,7 @@ void main() {
     // green = healthy motion, red/yellow = flow saturating the 10% clamp (unreliable
     // vectors -> the melt). If moving regions read red, the solver is the problem.
     if (dbg) {
-        float mag = max(length(sBwd.xy * fs * invDim), length(sFwd.xy * fs * invDim));                    // screen-fraction (fs=1.0 in dbg)
+        float mag = max(length(sBwd.xy * fs * invDim), length(sFwd.xy * fs * invDim));
         float n   = clamp(mag / kMaxFlow, 0.0, 1.0);
         float sat = step(kMaxFlow, mag);
         imageStore(uOut, gid, vec4(sat, n, 0.0, 1.0));
