@@ -195,8 +195,8 @@ void FrameGen::releaseScratch() {
 }
 
 
-void FrameGen::configure(const Config& c) {
-    if (completionUnknown_ || deviceLost_) return;
+bool FrameGen::configure(const Config& c) {
+    if (completionUnknown_ || deviceLost_) return false;
     Config nextCfg = c;
     nextCfg.sanitize();
     int want = flowFinestForPreset(nextCfg.perfPreset);
@@ -216,13 +216,13 @@ void FrameGen::configure(const Config& c) {
     if (!live) {
         cfg_ = nextCfg;
         flowFinest_ = want;
-        return;
+        return true;
     }
 
-    if (!waitIdle("live preset rebuild")) return;
+    if (!waitIdle("live preset rebuild")) return false;
     if (scratch_ && scratch_->ownerDevice != VK_NULL_HANDLE && !destroyScratchResources()) {
         DDFG_LOGE("perf-preset live rebuild: scratch cleanup failed; keeping the previous configuration");
-        return;
+        return false;
     }
 
     for (int i = 0; i < 6; ++i) gmRun_[i] = 0.0;
@@ -242,9 +242,10 @@ void FrameGen::configure(const Config& c) {
         ready_ = false;
         DDFG_LOGE("perf-preset live rebuild: onResize FAILED at %ux%u - frame generation unavailable",
                   extent_.width, extent_.height);
-        return;
+        return false;
     }
     DDFG_LOGI("perf-preset live rebuild DONE (kFlowFinest=%d, flow predictor reset)", flowFinest_);
+    return true;
 }
 bool FrameGen::updateGlobalMotion(uint32_t gmSlot, VkExtent2D fullExtent) {
     ++gmFrames_;
