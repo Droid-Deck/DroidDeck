@@ -3595,19 +3595,20 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
 
 static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp_image *const *dsts, int n,
                        int wait_fd) {
-    if (!g_pass.active) { zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
+    if (!g_pass.active) { vkp_framegen_timing_aborted(); zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
     g_pass.active = 0;
-    if (g_dev_state != 1) { zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
+    if (g_dev_state != 1) { vkp_framegen_timing_aborted(); zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
     VkCommandBuffer cmd = g_cmds[0];
     for (int i = 0; i < n; i++) {
         if (dsts[i] && dsts[i]->blit_dst) continue;
         if (wait_fd >= 0) close(wait_fd);
         g_vk.EndCommandBuffer(cmd);
+        vkp_framegen_timing_aborted();
         zfg_discard_history_update();
         return -1;
     }
     const int gpu_wait = take_wait_fd(wait_fd);
-    if (gpu_wait < 0) { zfg_discard_history_update(); g_vk.EndCommandBuffer(cmd); return -1; }
+    if (gpu_wait < 0) { vkp_framegen_timing_aborted(); zfg_discard_history_update(); g_vk.EndCommandBuffer(cmd); return -1; }
     const int post_upscale = g_pass.post_upscale && src_layout == VK_IMAGE_LAYOUT_GENERAL;
     for (int i = 0; i < n; i++) {
         struct vkp_image *dst = dsts[i];
@@ -3631,11 +3632,13 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
     g_vk.ResetFences(g_dev, 1, &g_fence);
     VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, g_fence);
     if (qr != VK_SUCCESS) {
+        vkp_framegen_timing_aborted();
         zfg_discard_history_update();
         if (qr == VK_ERROR_DEVICE_LOST) device_lost("layer pass");
         else LOGE("layer: effects pass submit failed (%d)", (int)qr);
         return -1;
     }
+    vkp_framegen_timing_submitted();
     zfg_commit_history_update();
     VkResult fr = timed_wait(g_fence, 1000000000ULL);
     if (fr == VK_ERROR_DEVICE_LOST) { device_lost("layer pass"); return -1; }
@@ -3659,6 +3662,7 @@ int vkp_pass_copy_generated(struct vkp_image *const *dsts, int n, struct vkp_ima
 }
 
 void vkp_pass_abort(void) {
+    vkp_framegen_timing_aborted();
     zfg_discard_history_update();
     if (!g_pass.active) return;
     g_pass.active = 0;
