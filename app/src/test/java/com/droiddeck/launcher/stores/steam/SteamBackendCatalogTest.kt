@@ -54,6 +54,12 @@ class SteamBackendCatalogTest {
         assertEquals(false, steamClientLibraryRequestAuthorized(null, "account-a"))
     }
 
+    @Test fun steamSyncPreparationStopsWhenSupersededOrSigningOut() {
+        assertEquals(true, steamSyncPreparationIsCurrent(4, 4, signingOut = false))
+        assertEquals(false, steamSyncPreparationIsCurrent(4, 5, signingOut = false))
+        assertEquals(false, steamSyncPreparationIsCurrent(4, 4, signingOut = true))
+    }
+
     @Test fun updatingTheClientDisplayNameKeepsTheTransferredWebCookie() {
         val saved = JSONObject().apply {
             put("steam_id", "76561198000000001")

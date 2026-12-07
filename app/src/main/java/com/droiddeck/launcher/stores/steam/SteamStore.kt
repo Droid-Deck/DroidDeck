@@ -493,8 +493,11 @@ internal object SteamStore {
 }
 
 internal object SteamBackend : StoreBackend {
+    private const val TAG = "SteamBackend"
     private val catalogLock = Any()
     private val syncSequence = AtomicLong()
+    private val syncPreparationSequence = AtomicLong()
+    private val syncPreparation = Executors.newSingleThreadExecutor { r -> Thread(r, "steam-store-account-sync") }
     @Volatile private var signingOut = false
     private var catalogRevision = 0L
     private var catalogSteamId: String? = null
@@ -515,6 +518,7 @@ internal object SteamBackend : StoreBackend {
         SteamStore.forgetLibrary(app)
         val reset = synchronized(catalogLock) {
             signingOut = true
+            syncPreparationSequence.incrementAndGet()
             val request = syncSequence.incrementAndGet()
             catalogSteamId = null
             clientCatalogSteamId = null
@@ -559,45 +563,67 @@ internal object SteamBackend : StoreBackend {
 
     override fun syncLibrary(context: Context, force: Boolean) {
         val app = context.applicationContext
-        if (synchronized(catalogLock) { signingOut }) return
-        SteamStore.syncAccount(app)
-        val (request, clientSteamId) = synchronized(catalogLock) {
+        val preparation = synchronized(catalogLock) {
             if (signingOut) return
-            syncSequence.incrementAndGet() to StoreAccounts.read(app, Store.STEAM)?.optString("steam_id")?.takeIf { it.isNotBlank() }
+            syncPreparationSequence.incrementAndGet()
         }
-        val pending = AtomicInteger(2)
-        StoresState.post {
-            synchronized(catalogLock) {
-                if (syncSequence.get() == request) StoresState.status[store] = app.getString(R.string.stores_sync_library)
-            }
-        }
-        SteamStore.syncLibrary(app, force, clientSteamId, request, onCached = { cached ->
-            updateClientCatalog(request, clientSteamId, cached)
-        }) { items, error ->
-            if (items != null) updateClientCatalog(request, clientSteamId, items)
-            else if (error != null) StoresState.post {
+        syncPreparation.execute {
+            if (!steamSyncPreparationIsCurrent(preparation, syncPreparationSequence.get(), signingOut)) return@execute
+            val prepared = runCatching {
+                SteamStore.syncAccount(app)
                 synchronized(catalogLock) {
-                    if (syncSequence.get() == request && !hasOwnedCatalog) StoresState.problems[store] = error
+                    if (!steamSyncPreparationIsCurrent(preparation, syncPreparationSequence.get(), signingOut)) return@synchronized null
+                    syncSequence.incrementAndGet() to StoreAccounts.read(app, Store.STEAM)?.optString("steam_id")?.takeIf { it.isNotBlank() }
                 }
             }
-            finishSync(request, pending)
-        }
-        SteamOwnedLibrary.syncAsyncResult(app, force) { result ->
-            if (result.available && result.metadataComplete && result.steamId != null) {
-                val items = result.games.map { game ->
-                    CatalogItem(
-                        store = store,
-                        id = game.appId.toString(),
-                        title = game.name,
-                        imageUrl = game.remoteHero,
-                        tallImageUrl = game.remoteArt,
-                        storeUrl = "https://store.steampowered.com/app/${game.appId}/",
-                        owned = true,
-                    )
+            val (request, clientSteamId) = prepared.getOrNull() ?: run {
+                val error = prepared.exceptionOrNull()
+                if (error != null) {
+                    Log.w(TAG, "Steam account sync could not be prepared", error)
+                    StoresState.post {
+                        synchronized(catalogLock) {
+                            if (steamSyncPreparationIsCurrent(preparation, syncPreparationSequence.get(), signingOut)) {
+                                StoresState.problems[store] = app.getString(R.string.stores_sync_failed)
+                            }
+                        }
+                    }
                 }
-                updateOwnedCatalog(request, result.steamId, items)
+                return@execute
             }
-            finishSync(request, pending)
+            val pending = AtomicInteger(2)
+            StoresState.post {
+                synchronized(catalogLock) {
+                    if (syncSequence.get() == request) StoresState.status[store] = app.getString(R.string.stores_sync_library)
+                }
+            }
+            SteamStore.syncLibrary(app, force, clientSteamId, request, onCached = { cached ->
+                updateClientCatalog(request, clientSteamId, cached)
+            }) { items, error ->
+                if (items != null) updateClientCatalog(request, clientSteamId, items)
+                else if (error != null) StoresState.post {
+                    synchronized(catalogLock) {
+                        if (syncSequence.get() == request && !hasOwnedCatalog) StoresState.problems[store] = error
+                    }
+                }
+                finishSync(request, pending)
+            }
+            SteamOwnedLibrary.syncAsyncResult(app, force) { result ->
+                if (result.available && result.metadataComplete && result.steamId != null) {
+                    val items = result.games.map { game ->
+                        CatalogItem(
+                            store = store,
+                            id = game.appId.toString(),
+                            title = game.name,
+                            imageUrl = game.remoteHero,
+                            tallImageUrl = game.remoteArt,
+                            storeUrl = "https://store.steampowered.com/app/${game.appId}/",
+                            owned = true,
+                        )
+                    }
+                    updateOwnedCatalog(request, result.steamId, items)
+                }
+                finishSync(request, pending)
+            }
         }
     }
 
@@ -766,6 +792,9 @@ internal fun steamLibraryBelongsToAccount(expectedSteamId: String?, answerSteamI
 
 internal fun steamClientLibraryRequestAuthorized(expectedSteamId: String?, storedSteamId: String?): Boolean =
     expectedSteamId != null && expectedSteamId == storedSteamId
+
+internal fun steamSyncPreparationIsCurrent(expected: Long, current: Long, signingOut: Boolean): Boolean =
+    !signingOut && expected == current
 
 internal fun steamCatalogAccountMatches(ownedSteamId: String?, clientSteamId: String?, selectedSteamId: String?): Boolean =
     (ownedSteamId == null || ownedSteamId == selectedSteamId) &&
