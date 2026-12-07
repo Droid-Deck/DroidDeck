@@ -286,6 +286,18 @@ check "" "" " 413150"
         self.assertEqual('7000010 7000014 7000015 7000016 7000017 7000018|7000014 7000015 7000016 7000017 7000018',
                          self.scan_with_focus(tasks, native, later=native))
 
+    def test_a_recheck_without_a_window_of_the_running_game_withholds_the_added_processes(self):
+        source = scan_source().replace('/proc/$_p', '/nonexistent/$_p')
+        for focus in ('{}', self.focus((9, 0, 7000014), focused=9), None):
+            write = 'rm -f "$DD_LAUNCH_DIR/agent/focus.json"' if focus is None else 'printf %%s %s > "$DD_LAUNCH_DIR/agent/focus.json"' % shlex.quote(focus)
+            with tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / 'agent').mkdir()
+                result = run_bash('DD_LAUNCH_DIR=%s\n%s\n_dd_game=1 _dd_apps=" 413150"\n'
+                                  'declare -A _dd_image=([7000014]=%s)\n%s\n'
+                                  'dd_game_windows\ndd_behind_game 7000014 && echo signal || echo withheld'
+                                  % (tmp, source, shlex.quote(self.LAUNCHER.lower()), write))
+            self.assertEqual('withheld', result.stdout.strip(), (focus, result.stderr))
+
     def test_the_program_in_front_keeps_every_process_of_its_own(self):
         self.assertEqual('7000010 7000014 7000018|7000010|7000012 7000013 7000015 7000016 7000017 7000019',
                          self.scan_with_focus(self.companion_tasks(), self.focus((5, 413150, 7000015))))

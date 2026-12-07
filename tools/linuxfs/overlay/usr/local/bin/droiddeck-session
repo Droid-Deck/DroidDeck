@@ -950,7 +950,7 @@ case $mode in
           _dd_others=("${_rest[@]}")
         }
         dd_behind_game() {
-          [ "$_dd_blind" = 0 ] && [ -n "${_dd_image[$1]:-}" ] && [ -z "${_dd_front[$1]:-}" ] && [ -z "${_dd_front[${_dd_image[$1]}]:-}" ]
+          [ "$_dd_blind" = 0 ] && [ "${#_dd_front[@]}" -gt 0 ] && [ -n "${_dd_image[$1]:-}" ] && [ -z "${_dd_front[$1]:-}" ] && [ -z "${_dd_front[${_dd_image[$1]}]:-}" ]
         }
         dd_trim_group() {
           local _p
