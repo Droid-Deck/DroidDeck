@@ -170,28 +170,53 @@ WRITERS = r"""
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <sched.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define THREADS 4
 static volatile long *slots;
 static long written[THREADS];
-static atomic_int stop;
+static atomic_long progress[THREADS];
+static atomic_int stop, running;
 static sigjmp_buf escape;
 static volatile int faults;
 
 static void *writer(void *arg) {
   long self = (long)arg, count = 0;
+  atomic_fetch_add(&running, 1);
   while (!atomic_load(&stop)) {
     slots[self * 64]++;
     count++;
+    atomic_store_explicit(&progress[self], count, memory_order_relaxed);
   }
   written[self] = count;
   return NULL;
+}
+
+static int forked, stuck;
+
+static void *forker(void *arg) {
+  while (!atomic_load(&stop)) {
+    int status = 0;
+    pid_t child = fork();
+    if (!child) {
+      struct sigaction current;
+      alarm(5);
+      sigaction(SIGSEGV, NULL, &current);
+      slots[THREADS * 64]++;
+      _exit(0);
+    }
+    if (child < 0 || waitpid(child, &status, 0) != child || status) stuck++;
+    forked++;
+  }
+  return arg;
 }
 
 static void on_fault(int sig, siginfo_t *info, void *context) {
@@ -214,11 +239,24 @@ int main(int argc, char **argv) {
   for (long i = 0; i < THREADS; i++) slots[i * 64] = 0;
   arm(addr);
   pthread_t threads[THREADS];
-  for (long i = 0; i < THREADS; i++) pthread_create(&threads[i], NULL, writer, (void *)i);
+  for (long i = 0; i < THREADS; i++)
+    if (pthread_create(&threads[i], NULL, writer, (void *)i)) return 4;
+  while (atomic_load(&running) < THREADS) sched_yield();
+  int forking = argc > 2 && !strcmp(argv[2], "fork");
+  pthread_t extra;
+  if (forking && pthread_create(&extra, NULL, forker, NULL)) return 4;
   int failed = 0;
-  for (int i = 0; i < 3000; i++) failed += mprotect(addr, page, PROT_READ | PROT_WRITE) || mprotect(addr, page, PROT_READ | PROT_WRITE | PROT_EXEC);
+  long last[THREADS] = {0};
+  for (int i = 0; i < 3000; i++) {
+    for (long t = 0; t < THREADS; t++) {
+      while (atomic_load(&progress[t]) == last[t]) sched_yield();
+      last[t] = atomic_load(&progress[t]);
+    }
+    failed += mprotect(addr, page, PROT_READ | PROT_WRITE) || mprotect(addr, page, PROT_READ | PROT_WRITE | PROT_EXEC);
+  }
   atomic_store(&stop, 1);
   long lost = 0;
+  if (forking) pthread_join(extra, NULL);
   for (long i = 0; i < THREADS; i++) {
     pthread_join(threads[i], NULL);
     lost += written[i] - slots[i * 64];
@@ -228,7 +266,9 @@ int main(int argc, char **argv) {
   arm(NULL);
   mprotect(addr, page, PROT_READ);
   if (!sigsetjmp(escape, 1)) addr[0] = 1;
-  printf("failed %d lost %ld handler %d faults %d\n", failed, lost, seen.sa_sigaction == on_fault, faults);
+  printf("failed %d lost %ld handler %d faults %d", failed, lost, seen.sa_sigaction == on_fault, faults);
+  if (forking) printf(" forked %d stuck %d", forked > 0, stuck);
+  printf("\n");
   return 0;
 }
 """
@@ -322,6 +362,9 @@ class NoexecPreloadTest(unittest.TestCase):
 
     def test_a_handler_installed_before_the_first_copy_keeps_its_faults(self):
         self.assertEqual(self.writers("early"), "failed 0 lost 0 handler 1 faults 1")
+
+    def test_a_child_forked_during_a_replacement_is_not_left_waiting(self):
+        self.assertEqual(self.writers("fork"), "failed 0 lost 0 handler 1 faults 1 forked 1 stuck 0")
 
     @unittest.skipUnless(noexec_folder(), "needs a writable noexec mount")
     def test_fex_maps_a_program_on_noexec_storage(self):

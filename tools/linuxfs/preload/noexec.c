@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -121,7 +122,7 @@ static void on_fault(int sig, siginfo_t *info, void *context) {
     errno = error;
     return;
   }
-  if (flags & SA_RESETHAND) atomic_store(&chained_handler, (uintptr_t)SIG_DFL);
+  if ((flags & SA_RESETHAND) && !atomic_compare_exchange_strong(&chained_handler, &handler, (uintptr_t)SIG_DFL)) return;
   if (flags & SA_SIGINFO)
     ((void (*)(int, siginfo_t *, void *))handler)(sig, info, context);
   else
@@ -137,10 +138,17 @@ static int guard(const struct sigaction *next) {
   struct sigaction mine = *next;
   mine.sa_sigaction = on_fault;
   mine.sa_flags = (next->sa_flags | SA_SIGINFO) & ~SA_RESETHAND;
+  struct sigaction before = chained;
+  int flags = atomic_load(&chained_flags);
+  uintptr_t handler = atomic_load(&chained_handler);
   chained = *next;
   atomic_store(&chained_flags, next->sa_flags);
   atomic_store(&chained_handler, (next->sa_flags & SA_SIGINFO) ? (uintptr_t)next->sa_sigaction : (uintptr_t)next->sa_handler);
-  return real_sigaction(SIGSEGV, &mine, NULL);
+  if (!real_sigaction(SIGSEGV, &mine, NULL)) return 0;
+  chained = before;
+  atomic_store(&chained_flags, flags);
+  atomic_store(&chained_handler, handler);
+  return -1;
 }
 
 static int held(int prot, int guarded) {
@@ -238,8 +246,12 @@ static int copy_to_anonymous(void *addr, size_t len, int prot) {
   struct sigaction current;
   size_t count = 0;
   uint64_t saved;
-  if (start & (page - 1) || end <= start || !(count = private_range(start, end, spans, sizeof spans / sizeof *spans))) return -1;
+  if (start & (page - 1) || end <= start) return -1;
   guard_enter(&saved);
+  if (!(count = private_range(start, end, spans, sizeof spans / sizeof *spans))) {
+    guard_leave(&saved);
+    return -1;
+  }
   int guarded = guarding() || (!real_sigaction(SIGSEGV, NULL, &current) && !guard(&current));
   unsigned slot = atomic_fetch_add(&generation, 1) % RECENT_COPIES;
   if (guarded) {
@@ -257,7 +269,22 @@ static int copy_to_anonymous(void *addr, size_t len, int prot) {
   return result;
 }
 
+static uint64_t fork_saved;
+
+static void fork_prepare(void) {
+  uint64_t saved;
+  guard_enter(&saved);
+  fork_saved = saved;
+}
+
+static void fork_done(void) {
+  uint64_t saved = fork_saved;
+  guard_leave(&saved);
+}
+
 __attribute__((constructor)) static void noexec_init(void) {
+  static atomic_flag registered = ATOMIC_FLAG_INIT;
+  if (!atomic_flag_test_and_set(&registered)) pthread_atfork(fork_prepare, fork_done, fork_done);
   real_mprotect = (int (*)(void *, size_t, int))dlsym(RTLD_NEXT, "mprotect");
   real_sigaction = (int (*)(int, const struct sigaction *, struct sigaction *))dlsym(RTLD_NEXT, "sigaction");
 }
@@ -271,6 +298,10 @@ __attribute__((visibility("hidden"))) int dd_fault_sigaction(const struct sigact
     result = real_sigaction(SIGSEGV, act, old);
   } else {
     struct sigaction previous = chained;
+    if ((previous.sa_flags & SA_RESETHAND) && atomic_load(&chained_handler) == (uintptr_t)SIG_DFL) {
+      previous.sa_flags &= ~SA_SIGINFO;
+      previous.sa_handler = SIG_DFL;
+    }
     result = act ? guard(act) : 0;
     if (!result && old) *old = previous;
   }
