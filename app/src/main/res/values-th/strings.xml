@@ -4171,4 +4171,17 @@
     <string name="theme_custom_rgb">โหมด RGB</string>
     <string name="theme_custom_rgb_hint">เปลี่ยนสีหลักและสีเน้นวนไปตามสีรุ้ง</string>
     <string name="theme_custom_rgb_locked">ควบคุมโดยโหมด RGB ขณะเปิดใช้งาน</string>
+    <string name="comp_overview_drivers">ไดรเวอร์กราฟิก</string>
+    <string name="comp_overview_drivers_hint">ทุกเกม, Steam และเดสก์ท็อป</string>
+    <string name="comp_overview_windows">เกม Windows</string>
+    <string name="comp_overview_installed">ติดตั้งแล้ว %1$d</string>
+    <string name="comp_default_pill">ค่าเริ่มต้น</string>
+    <string name="comp_make_default">ตั้งเป็นค่าเริ่มต้น</string>
+    <string name="comp_default_hint">ที่ทุกเกมใช้ เว้นแต่เกมนั้นมีของตัวเอง</string>
+    <string name="comp_not_default_hint">เกมใช้ %1$s เว้นแต่มีของตัวเอง</string>
+    <string name="comp_games_heading">เกมที่มีการตั้งค่าของตัวเอง</string>
+    <string name="comp_games_hint">สิ่งที่ไม่ได้ตั้งค่าที่นี่จะใช้ค่าเริ่มต้น</string>
+    <string name="comp_games_none">ยังไม่มีเกมที่มีการตั้งค่าของตัวเอง</string>
+    <string name="comp_games_add">เพิ่มเกม</string>
+    <string name="comp_auto_other_protons">อัตโนมัติมีบิลด์สำหรับ %1$s</string>
 </resources>

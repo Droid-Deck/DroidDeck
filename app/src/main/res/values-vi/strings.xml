@@ -4171,4 +4171,17 @@
     <string name="theme_custom_rgb">Chế độ RGB</string>
     <string name="theme_custom_rgb_hint">Luân phiên màu chính và màu nhấn qua toàn bộ dải màu cầu vồng.</string>
     <string name="theme_custom_rgb_locked">Được điều khiển bởi chế độ RGB khi bật.</string>
+    <string name="comp_overview_drivers">Trình điều khiển đồ họa</string>
+    <string name="comp_overview_drivers_hint">Mọi trò chơi, Steam và màn hình nền</string>
+    <string name="comp_overview_windows">Trò chơi Windows</string>
+    <string name="comp_overview_installed">Đã cài %1$d</string>
+    <string name="comp_default_pill">Mặc định</string>
+    <string name="comp_make_default">Đặt làm mặc định</string>
+    <string name="comp_default_hint">Mọi trò chơi đều dùng, trừ khi có cái riêng</string>
+    <string name="comp_not_default_hint">Trò chơi dùng %1$s, trừ khi có cái riêng</string>
+    <string name="comp_games_heading">Trò chơi có cài đặt riêng</string>
+    <string name="comp_games_hint">Những gì không đặt ở đây sẽ theo mặc định.</string>
+    <string name="comp_games_none">Chưa có trò chơi nào có cài đặt riêng.</string>
+    <string name="comp_games_add">Thêm trò chơi</string>
+    <string name="comp_auto_other_protons">Tự động có bản dựng cho %1$s</string>
 </resources>

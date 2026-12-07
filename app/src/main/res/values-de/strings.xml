@@ -4201,4 +4201,17 @@
     <string name="theme_custom_rgb">RGB-Modus</string>
     <string name="theme_custom_rgb_hint">Lässt die Haupt- und Akzentfarbe durch das gesamte Farbspektrum wechseln.</string>
     <string name="theme_custom_rgb_locked">Bei aktiviertem RGB-Modus gesteuert.</string>
+    <string name="comp_overview_drivers">Grafiktreiber</string>
+    <string name="comp_overview_drivers_hint">Alle Spiele, Steam und der Desktop</string>
+    <string name="comp_overview_windows">Windows-Spiele</string>
+    <string name="comp_overview_installed">%1$d installiert</string>
+    <string name="comp_default_pill">Standard</string>
+    <string name="comp_make_default">Als Standard festlegen</string>
+    <string name="comp_default_hint">Wird von jedem Spiel genutzt, sofern es kein eigenes hat</string>
+    <string name="comp_not_default_hint">Spiele nutzen %1$s, sofern sie kein eigenes haben</string>
+    <string name="comp_games_heading">Spiele mit eigenen Einstellungen</string>
+    <string name="comp_games_hint">Alles, was hier nicht festgelegt ist, folgt den Standards.</string>
+    <string name="comp_games_none">Noch kein Spiel hat eigene Einstellungen.</string>
+    <string name="comp_games_add">Spiel hinzufügen</string>
+    <string name="comp_auto_other_protons">Auto hat Builds für %1$s</string>
 </resources>

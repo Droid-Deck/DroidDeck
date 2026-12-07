@@ -4201,4 +4201,17 @@
     <string name="theme_custom_rgb">RGB mód</string>
     <string name="theme_custom_rgb_hint">A fő- és kiemelőszínt végigváltja a szivárvány színein.</string>
     <string name="theme_custom_rgb_locked">Bekapcsolt állapotban az RGB mód vezérli.</string>
+    <string name="comp_overview_drivers">Grafikus illesztőprogramok</string>
+    <string name="comp_overview_drivers_hint">Minden játék, a Steam és az asztal</string>
+    <string name="comp_overview_windows">Windows-játékok</string>
+    <string name="comp_overview_installed">%1$d telepítve</string>
+    <string name="comp_default_pill">Alapértelmezett</string>
+    <string name="comp_make_default">Legyen alapértelmezett</string>
+    <string name="comp_default_hint">Ezt használja minden játék, hacsak nincs sajátja</string>
+    <string name="comp_not_default_hint">A játékok a(z) %1$s verziót használják, hacsak nincs sajátjuk</string>
+    <string name="comp_games_heading">Saját beállítású játékok</string>
+    <string name="comp_games_hint">Ami itt nincs beállítva, az alapértelmezést követi.</string>
+    <string name="comp_games_none">Még egyik játéknak sincs saját beállítása.</string>
+    <string name="comp_games_add">Játék hozzáadása</string>
+    <string name="comp_auto_other_protons">Az Auto a következőkhöz kínál buildeket: %1$s</string>
 </resources>

@@ -4171,4 +4171,17 @@
     <string name="theme_custom_rgb">RGB モード</string>
     <string name="theme_custom_rgb_hint">メインカラーと強調表示の色を虹色に切り替えます。</string>
     <string name="theme_custom_rgb_locked">有効時は RGB モードによって制御されます。</string>
+    <string name="comp_overview_drivers">グラフィックドライバー</string>
+    <string name="comp_overview_drivers_hint">すべてのゲーム、Steam、デスクトップ</string>
+    <string name="comp_overview_windows">Windows ゲーム</string>
+    <string name="comp_overview_installed">%1$d 件インストール済み</string>
+    <string name="comp_default_pill">デフォルト</string>
+    <string name="comp_make_default">デフォルトにする</string>
+    <string name="comp_default_hint">個別の設定がない限り、すべてのゲームで使われます</string>
+    <string name="comp_not_default_hint">個別の設定がない限り、ゲームは %1$s を使います</string>
+    <string name="comp_games_heading">個別の設定があるゲーム</string>
+    <string name="comp_games_hint">ここで設定しないものはデフォルトに従います。</string>
+    <string name="comp_games_none">個別の設定があるゲームはまだありません。</string>
+    <string name="comp_games_add">ゲームを追加</string>
+    <string name="comp_auto_other_protons">自動のビルドがあるのは %1$s です</string>
 </resources>

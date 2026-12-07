@@ -4281,4 +4281,17 @@
     <string name="theme_custom_rgb">Tryb RGB</string>
     <string name="theme_custom_rgb_hint">Zmienia kolor główny i kolor wyróżnienia przez wszystkie barwy tęczy.</string>
     <string name="theme_custom_rgb_locked">Po włączeniu steruje tym tryb RGB.</string>
+    <string name="comp_overview_drivers">Sterowniki graficzne</string>
+    <string name="comp_overview_drivers_hint">Wszystkie gry, Steam i pulpit</string>
+    <string name="comp_overview_windows">Gry na Windows</string>
+    <string name="comp_overview_installed">Zainstalowane: %1$d</string>
+    <string name="comp_default_pill">Domyślny</string>
+    <string name="comp_make_default">Ustaw jako domyślny</string>
+    <string name="comp_default_hint">Używa go każda gra, chyba że ma własny</string>
+    <string name="comp_not_default_hint">Gry używają %1$s, chyba że mają własny</string>
+    <string name="comp_games_heading">Gry z własnymi ustawieniami</string>
+    <string name="comp_games_hint">Wszystko, czego tu nie ustawisz, korzysta z ustawień domyślnych.</string>
+    <string name="comp_games_none">Żadna gra nie ma jeszcze własnych ustawień.</string>
+    <string name="comp_games_add">Dodaj grę</string>
+    <string name="comp_auto_other_protons">Auto ma kompilacje dla %1$s</string>
 </resources>

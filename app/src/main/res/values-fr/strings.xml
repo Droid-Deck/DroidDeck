@@ -4240,4 +4240,17 @@
     <string name="theme_custom_rgb">Mode RGB</string>
     <string name="theme_custom_rgb_hint">Fait défiler les couleurs principale et de mise en évidence dans tout l’arc-en-ciel.</string>
     <string name="theme_custom_rgb_locked">Contrôlé par le mode RGB lorsqu’il est activé.</string>
+    <string name="comp_overview_drivers">Pilotes graphiques</string>
+    <string name="comp_overview_drivers_hint">Tous les jeux, Steam et le bureau</string>
+    <string name="comp_overview_windows">Jeux Windows</string>
+    <string name="comp_overview_installed">%1$d installés</string>
+    <string name="comp_default_pill">Par défaut</string>
+    <string name="comp_make_default">Définir par défaut</string>
+    <string name="comp_default_hint">Utilisé par chaque jeu, sauf s\'il a le sien</string>
+    <string name="comp_not_default_hint">Les jeux utilisent %1$s, sauf s\'ils ont le leur</string>
+    <string name="comp_games_heading">Jeux avec leurs propres réglages</string>
+    <string name="comp_games_hint">Tout ce qui n\'est pas défini ici suit les réglages par défaut.</string>
+    <string name="comp_games_none">Aucun jeu n\'a encore ses propres réglages.</string>
+    <string name="comp_games_add">Ajouter un jeu</string>
+    <string name="comp_auto_other_protons">Auto a des versions pour %1$s</string>
 </resources>

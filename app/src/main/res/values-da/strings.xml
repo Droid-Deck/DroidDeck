@@ -4201,4 +4201,17 @@
     <string name="theme_custom_rgb">RGB-tilstand</string>
     <string name="theme_custom_rgb_hint">Skifter primærfarven og fremhævningsfarven gennem regnbuen.</string>
     <string name="theme_custom_rgb_locked">Styres af RGB-tilstand, når den er aktiveret.</string>
+    <string name="comp_overview_drivers">Grafikdrivere</string>
+    <string name="comp_overview_drivers_hint">Alle spil, Steam og skrivebordet</string>
+    <string name="comp_overview_windows">Windows-spil</string>
+    <string name="comp_overview_installed">%1$d installeret</string>
+    <string name="comp_default_pill">Standard</string>
+    <string name="comp_make_default">Gør til standard</string>
+    <string name="comp_default_hint">Det, alle spil bruger, medmindre de har deres eget</string>
+    <string name="comp_not_default_hint">Spil bruger %1$s, medmindre de har deres eget</string>
+    <string name="comp_games_heading">Spil med egne indstillinger</string>
+    <string name="comp_games_hint">Alt, der ikke er angivet her, følger standarden.</string>
+    <string name="comp_games_none">Intet spil har egne indstillinger endnu.</string>
+    <string name="comp_games_add">Tilføj et spil</string>
+    <string name="comp_auto_other_protons">Auto har builds til %1$s</string>
 </resources>

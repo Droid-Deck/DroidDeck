@@ -4169,4 +4169,17 @@
     <string name="theme_custom_rgb">RGB 模式</string>
     <string name="theme_custom_rgb_hint">讓主要顏色和強調色循環顯示彩虹色譜。</string>
     <string name="theme_custom_rgb_locked">啟用時由 RGB 模式控制。</string>
+    <string name="comp_overview_drivers">圖形驅動程式</string>
+    <string name="comp_overview_drivers_hint">所有遊戲、Steam 和桌面</string>
+    <string name="comp_overview_windows">Windows 遊戲</string>
+    <string name="comp_overview_installed">已安裝 %1$d 個</string>
+    <string name="comp_default_pill">預設</string>
+    <string name="comp_make_default">設為預設</string>
+    <string name="comp_default_hint">除非遊戲有自己的設定，否則都會使用</string>
+    <string name="comp_not_default_hint">除非遊戲有自己的設定，否則使用 %1$s</string>
+    <string name="comp_games_heading">有獨立設定的遊戲</string>
+    <string name="comp_games_hint">這裡未設定的項目會沿用預設值。</string>
+    <string name="comp_games_none">目前還沒有遊戲有獨立設定。</string>
+    <string name="comp_games_add">新增遊戲</string>
+    <string name="comp_auto_other_protons">自動模式為 %1$s 提供版本</string>
 </resources>

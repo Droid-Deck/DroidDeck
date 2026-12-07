@@ -16,7 +16,8 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     var compCatalog by mutableStateOf<List<ComponentsManager.CatalogItem>>(emptyList())
     var compCatalogAt by mutableStateOf(0L)
     var compProton by mutableStateOf<String?>(null)
-    var compComp by mutableStateOf(com.droiddeck.launcher.ui.GPU_TAB)
+    var compComp by mutableStateOf(com.droiddeck.launcher.ui.COMP_OVERVIEW_TAB)
+    var compDefault by mutableStateOf<String?>(null)
     var compChecking by mutableStateOf(false)
     var compBusy by mutableStateOf<String?>(null)
     var compDownloads: Map<String, Int>
@@ -46,6 +47,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
                 compAutoHeld = held
                 compSnapshot = snap ?: ComponentsManager.Snapshot(emptyList(), emptyList())
                 if (cat != null && cat.fetchedAt > 0) { compCatalog = cat.items; compCatalogAt = cat.fetchedAt }
+                compDefault = chosen
                 if (chosen != null && chosen != shownDefault) {
                     shownDefault = chosen
                     compProton = chosen
@@ -88,6 +90,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     fun chooseProton(id: String) {
         val proton = compSnapshot?.protons?.firstOrNull { it.proton.id == id }?.proton ?: return
         compProton = id
+        compDefault = id
         Thread({
             val message = runCatching {
                 when (ProtonDefault.request(activity, proton)) {

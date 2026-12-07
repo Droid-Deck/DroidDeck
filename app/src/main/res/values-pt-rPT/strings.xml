@@ -4240,4 +4240,17 @@
     <string name="theme_custom_rgb">Modo RGB</string>
     <string name="theme_custom_rgb_hint">Percorre as cores principal e de destaque por todo o arco-íris.</string>
     <string name="theme_custom_rgb_locked">Controlado pelo modo RGB enquanto estiver ativado.</string>
+    <string name="comp_overview_drivers">Controladores gráficos</string>
+    <string name="comp_overview_drivers_hint">Todos os jogos, a Steam e o ambiente de trabalho</string>
+    <string name="comp_overview_windows">Jogos de Windows</string>
+    <string name="comp_overview_installed">%1$d instalados</string>
+    <string name="comp_default_pill">Predefinição</string>
+    <string name="comp_make_default">Definir como predefinição</string>
+    <string name="comp_default_hint">O que cada jogo usa, a não ser que tenha o seu</string>
+    <string name="comp_not_default_hint">Os jogos usam %1$s, a não ser que tenham o seu</string>
+    <string name="comp_games_heading">Jogos com definições próprias</string>
+    <string name="comp_games_hint">O que não for definido aqui segue as predefinições.</string>
+    <string name="comp_games_none">Ainda nenhum jogo tem definições próprias.</string>
+    <string name="comp_games_add">Adicionar um jogo</string>
+    <string name="comp_auto_other_protons">O Auto tem versões para %1$s</string>
 </resources>

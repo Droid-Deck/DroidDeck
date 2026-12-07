@@ -4594,4 +4594,17 @@
     <string name="steam_store_linux_build">This game installs its Linux build. Install it from Steam.</string>
     <string name="producer_acquire_fences">Direct game frames (experimental)</string>
     <string name="producer_acquire_fences_summary">With Zero-copy enabled, compatible Steam games can avoid a frame copy. Takes effect next session.</string>
+    <string name="comp_overview_drivers">Graphics drivers</string>
+    <string name="comp_overview_drivers_hint">Every game, Steam and the desktop</string>
+    <string name="comp_overview_windows">Windows games</string>
+    <string name="comp_overview_installed">%1$d installed</string>
+    <string name="comp_default_pill">Default</string>
+    <string name="comp_make_default">Make default</string>
+    <string name="comp_default_hint">What every game uses unless it has its own</string>
+    <string name="comp_not_default_hint">Games use %1$s unless they have their own</string>
+    <string name="comp_games_heading">Games with own settings</string>
+    <string name="comp_games_hint">Anything not set here follows the defaults.</string>
+    <string name="comp_games_none">No game has its own settings yet.</string>
+    <string name="comp_games_add">Add a game</string>
+    <string name="comp_auto_other_protons">Auto has builds for %1$s</string>
 </resources>

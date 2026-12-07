@@ -4281,4 +4281,17 @@
     <string name="theme_custom_rgb">Režim RGB</string>
     <string name="theme_custom_rgb_hint">Mění hlavní barvu a barvu zvýraznění v celém spektru duhy.</string>
     <string name="theme_custom_rgb_locked">Při zapnutí je řízeno režimem RGB.</string>
+    <string name="comp_overview_drivers">Grafické ovladače</string>
+    <string name="comp_overview_drivers_hint">Všechny hry, Steam a plocha</string>
+    <string name="comp_overview_windows">Hry pro Windows</string>
+    <string name="comp_overview_installed">Nainstalováno: %1$d</string>
+    <string name="comp_default_pill">Výchozí</string>
+    <string name="comp_make_default">Nastavit jako výchozí</string>
+    <string name="comp_default_hint">Používá ho každá hra, pokud nemá vlastní</string>
+    <string name="comp_not_default_hint">Hry používají %1$s, pokud nemají vlastní</string>
+    <string name="comp_games_heading">Hry s vlastním nastavením</string>
+    <string name="comp_games_hint">Co zde není nastaveno, řídí se výchozím nastavením.</string>
+    <string name="comp_games_none">Zatím žádná hra nemá vlastní nastavení.</string>
+    <string name="comp_games_add">Přidat hru</string>
+    <string name="comp_auto_other_protons">Auto má sestavení pro %1$s</string>
 </resources>

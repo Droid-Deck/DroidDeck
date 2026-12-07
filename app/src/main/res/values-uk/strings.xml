@@ -4281,4 +4281,17 @@
     <string name="theme_custom_rgb">Режим RGB</string>
     <string name="theme_custom_rgb_hint">Змінює основний колір і колір виділення в усьому спектрі веселки.</string>
     <string name="theme_custom_rgb_locked">Керується режимом RGB, коли його ввімкнено.</string>
+    <string name="comp_overview_drivers">Графічні драйвери</string>
+    <string name="comp_overview_drivers_hint">Усі ігри, Steam і робочий стіл</string>
+    <string name="comp_overview_windows">Ігри для Windows</string>
+    <string name="comp_overview_installed">Встановлено: %1$d</string>
+    <string name="comp_default_pill">Типовий</string>
+    <string name="comp_make_default">Зробити типовим</string>
+    <string name="comp_default_hint">Використовується всіма іграми, якщо в них немає власного</string>
+    <string name="comp_not_default_hint">Ігри використовують %1$s, якщо в них немає власного</string>
+    <string name="comp_games_heading">Ігри з власними налаштуваннями</string>
+    <string name="comp_games_hint">Усе, що не задано тут, береться з типових налаштувань.</string>
+    <string name="comp_games_none">Поки що жодна гра не має власних налаштувань.</string>
+    <string name="comp_games_add">Додати гру</string>
+    <string name="comp_auto_other_protons">«Авто» має збірки для %1$s</string>
 </resources>

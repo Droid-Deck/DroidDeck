@@ -4201,4 +4201,17 @@
     <string name="theme_custom_rgb">RGB-modus</string>
     <string name="theme_custom_rgb_hint">Laat de primaire kleur en accentkleur door alle regenboogkleuren wisselen.</string>
     <string name="theme_custom_rgb_locked">Wordt geregeld door de RGB-modus zolang deze is ingeschakeld.</string>
+    <string name="comp_overview_drivers">Grafische drivers</string>
+    <string name="comp_overview_drivers_hint">Alle games, Steam en het bureaublad</string>
+    <string name="comp_overview_windows">Windows-games</string>
+    <string name="comp_overview_installed">%1$d geïnstalleerd</string>
+    <string name="comp_default_pill">Standaard</string>
+    <string name="comp_make_default">Als standaard instellen</string>
+    <string name="comp_default_hint">Wat elke game gebruikt, tenzij die een eigen heeft</string>
+    <string name="comp_not_default_hint">Games gebruiken %1$s, tenzij ze een eigen hebben</string>
+    <string name="comp_games_heading">Games met eigen instellingen</string>
+    <string name="comp_games_hint">Wat hier niet is ingesteld, volgt de standaard.</string>
+    <string name="comp_games_none">Nog geen game heeft eigen instellingen.</string>
+    <string name="comp_games_add">Game toevoegen</string>
+    <string name="comp_auto_other_protons">Auto heeft builds voor %1$s</string>
 </resources>

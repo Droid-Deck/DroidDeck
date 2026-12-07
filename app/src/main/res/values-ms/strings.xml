@@ -4171,4 +4171,17 @@
     <string name="theme_custom_rgb">Mod RGB</string>
     <string name="theme_custom_rgb_hint">Mengitar warna utama dan sorotan melalui seluruh spektrum pelangi.</string>
     <string name="theme_custom_rgb_locked">Dikawal oleh mod RGB apabila diaktifkan.</string>
+    <string name="comp_overview_drivers">Pemacu grafik</string>
+    <string name="comp_overview_drivers_hint">Semua permainan, Steam dan desktop</string>
+    <string name="comp_overview_windows">Permainan Windows</string>
+    <string name="comp_overview_installed">%1$d dipasang</string>
+    <string name="comp_default_pill">Lalai</string>
+    <string name="comp_make_default">Jadikan lalai</string>
+    <string name="comp_default_hint">Digunakan oleh setiap permainan melainkan ia ada sendiri</string>
+    <string name="comp_not_default_hint">Permainan menggunakan %1$s melainkan ia ada sendiri</string>
+    <string name="comp_games_heading">Permainan dengan tetapan sendiri</string>
+    <string name="comp_games_hint">Apa-apa yang tidak ditetapkan di sini mengikut lalai.</string>
+    <string name="comp_games_none">Belum ada permainan dengan tetapan sendiri.</string>
+    <string name="comp_games_add">Tambah permainan</string>
+    <string name="comp_auto_other_protons">Auto ada binaan untuk %1$s</string>
 </resources>

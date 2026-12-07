@@ -4241,4 +4241,17 @@
     <string name="theme_custom_rgb">Mod RGB</string>
     <string name="theme_custom_rgb_hint">Parcurge culorile curcubeului pentru culoarea principală și cea de evidențiere.</string>
     <string name="theme_custom_rgb_locked">Este controlat de modul RGB cât timp este activat.</string>
+    <string name="comp_overview_drivers">Drivere grafice</string>
+    <string name="comp_overview_drivers_hint">Toate jocurile, Steam și desktopul</string>
+    <string name="comp_overview_windows">Jocuri Windows</string>
+    <string name="comp_overview_installed">%1$d instalate</string>
+    <string name="comp_default_pill">Implicit</string>
+    <string name="comp_make_default">Setează ca implicit</string>
+    <string name="comp_default_hint">Ce folosește fiecare joc, dacă nu are unul propriu</string>
+    <string name="comp_not_default_hint">Jocurile folosesc %1$s, dacă nu au unul propriu</string>
+    <string name="comp_games_heading">Jocuri cu setări proprii</string>
+    <string name="comp_games_hint">Ce nu e setat aici urmează valorile implicite.</string>
+    <string name="comp_games_none">Niciun joc nu are încă setări proprii.</string>
+    <string name="comp_games_add">Adaugă un joc</string>
+    <string name="comp_auto_other_protons">Auto are versiuni pentru %1$s</string>
 </resources>

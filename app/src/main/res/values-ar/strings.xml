@@ -4361,4 +4361,17 @@
     <string name="theme_custom_rgb">وضع RGB</string>
     <string name="theme_custom_rgb_hint">تدوير اللونين الأساسي والإبراز عبر ألوان قوس قزح.</string>
     <string name="theme_custom_rgb_locked">يتم التحكم فيه بواسطة وضع RGB عند تفعيله.</string>
+    <string name="comp_overview_drivers">برامج تشغيل الرسومات</string>
+    <string name="comp_overview_drivers_hint">كل الألعاب وSteam وسطح المكتب</string>
+    <string name="comp_overview_windows">ألعاب Windows</string>
+    <string name="comp_overview_installed">%1$d مثبّت</string>
+    <string name="comp_default_pill">افتراضي</string>
+    <string name="comp_make_default">تعيين كافتراضي</string>
+    <string name="comp_default_hint">ما تستخدمه كل لعبة ما لم يكن لها إعداد خاص</string>
+    <string name="comp_not_default_hint">تستخدم الألعاب %1$s ما لم يكن لها إعداد خاص</string>
+    <string name="comp_games_heading">ألعاب بإعدادات خاصة</string>
+    <string name="comp_games_hint">كل ما لا يُضبط هنا يتبع الإعدادات الافتراضية.</string>
+    <string name="comp_games_none">لا توجد لعبة بإعدادات خاصة بعد.</string>
+    <string name="comp_games_add">إضافة لعبة</string>
+    <string name="comp_auto_other_protons">للوضع التلقائي إصدارات لـ %1$s</string>
 </resources>
