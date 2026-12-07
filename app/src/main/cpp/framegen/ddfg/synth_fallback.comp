@@ -131,8 +131,10 @@ void main() {
     // Photometric (brightness constancy): warp the sample point across the pair
     // by its own flow and measure luma disagreement. A good match -> ~0 residual
     // -> high importance.
-    vec2 flowA = texture(uFlowBwd, pA).xy * flowScale * invDim;
-    vec2 flowB = texture(uFlowFwd, pB).xy * flowScale * invDim;
+    vec4 pFlowA = texture(uFlowBwd, pA);
+    vec2 flowA = pFlowA.xy * flowScale * invDim;
+    vec4 pFlowB = texture(uFlowFwd, pB);
+    vec2 flowB = pFlowB.xy * flowScale * invDim;
     vec2 qA = pA + flowA;
     vec2 qB = pB + flowB;
     bool validA = all(greaterThanEqual(qA, vec2(0.0))) && all(lessThanEqual(qA, vec2(1.0)));
@@ -146,13 +148,13 @@ void main() {
         vec2 backA = texture(uFlowFwd, qA).xy * flowScale * invDim;
         eA = abs(luma(C0) - luma(texture(uCurr, qA).rgb));
         float scaleA = length(flowA) + length(backA) + invDim.x;
-        consistA = cf01 * exp(-length(flowA + backA) / scaleA);
+        consistA = clamp(pFlowA.w, 0.0, 1.0) * exp(-length(flowA + backA) / scaleA);
     }
     if (validB) {
         vec2 backB = texture(uFlowBwd, qB).xy * flowScale * invDim;
         eB = abs(luma(C1) - luma(texture(uPrev, qB).rgb));
         float scaleB = length(flowB) + length(backB) + invDim.x;
-        consistB = cf10 * exp(-length(flowB + backB) / scaleB);
+        consistB = clamp(pFlowB.w, 0.0, 1.0) * exp(-length(flowB + backB) / scaleB);
     }
     float insideA = step(0.0, pA.x) * step(pA.x, 1.0) * step(0.0, pA.y) * step(pA.y, 1.0);
     float insideB = step(0.0, pB.x) * step(pB.x, 1.0) * step(0.0, pB.y) * step(pB.y, 1.0);
