@@ -72,6 +72,35 @@ test executable containing a known-patchable, file-backed LSE instruction with
 `LSE_EMU_PATCH=1` under this APK configuration, and confirm `mprotect-failed` for that site.
 A normal Steam run alone cannot establish the restriction.
 
+## Bionic Wine
+
+Bionic Proton starts Wine through Android's linker, outside the glibc guest. The rootfs
+/etc/ld.so.preload therefore cannot provide the emulator to this process. The Bionic runtime
+now builds the same source with the Android NDK as liblse_emu.so, using
+-march=armv8-a -mno-outline-atomics, and disassembles it before packaging to reject inline
+LSE and LDAPR/RCpc instructions. Bionic Wine and wineserver preload this Android-linked library
+first, with LSE_EMU=1, LSE_EMU_PATCH=0, and a per-session log. The native HWCAP_ATOMICS
+check keeps the emulator inactive on CPUs that already have LSE.
+
+This fixes the missing Bionic preload path; it does not by itself prove that every FEX child
+process inherits the preload or that all Proton games work on ARMv8.0. Hardware validation is
+still required.
+
+## Proton-CachyOS ARMv8.0
+
+On ARM64 devices without FEAT_LSE, DroidDeck automatically offers and installs the Proton-CachyOS ARMv8.0 tool when a verified release is available and the device has sufficient free space. On other devices it stays out of the offered tools list. The tool is built from the pinned
+[SildurFX/proton-cachyos-armv8](https://github.com/SildurFX/proton-cachyos-armv8) recipe. It
+rebuilds Proton's ARM64 targets for -march=armv8-a, uses generic Rust/FEX targets, and
+fails its release scan if any shipped ARM64 binary contains inline LSE/RCpc instructions.
+The pinned recipe also carries Adreno 6xx-focused DXVK and VKD3D-Proton fixes, including
+typeless UNORM texture narrowing and descriptor/swapchain compatibility work.
+
+The build workflow publishes the ARMv8.0 compatibility tool with SHA-256 and SHA-512
+sidecars. This is separate from the Steam-client emulator: it gives Proton/Wine and its
+bundled components an ARMv8.0 build rather than assuming a process preload alone can make
+newer-architecture binaries safe. Neither change guarantees that every Adreno 610 Vulkan
+feature or every game is supported.
+
 ## Tests
 
 `tools/tests/test_lse_emu.py` builds the library and a program that uses every LSE family
@@ -133,15 +162,30 @@ On an ARMv8.0 phone or handheld (no `atomics` in `/proc/cpuinfo`):
 
 ## Still open
 
-- Games. Proton 11 arm64 and Valve's FEX build need the same treatment. The preload reaches
-  them when they inherit `LD_PRELOAD`, but pressure-vessel and static binaries can drop it,
-  and FEX installs its own signal handlers with raw syscalls. An ARMv8.0 Proton build like
-  Azkali's is the cleaner fix.
-- In #380 the session first died with SIGILL in the app's own `wl-compositor` thread, inside
-  `turnip-sdk36/vulkan.ad08XX.so`, which is the A8xx driver build loaded on an Adreno 610.
-  Picking the 6xx/7xx Turnip fixed it, and Auto picks that build once the driver release list
-  is loaded. Nobody has checked yet whether our bundled driver builds avoid LSE. The preload
-  cannot help there because the compositor is a bionic thread in the app process.
+- Games on Proton/FEX still need hardware validation. The optional Proton-CachyOS ARMv8.0 build described below rebuilds Wine, DXVK, VKD3D-Proton and FEX for a baseline CPU, but its FEX signal-handler interaction and real-game behavior must still be tested on ARMv8.0 hardware.
+- The Bionic Wine preload added by this change closes the missing Android-linker path for the emulator; it does not prove every child process or FEX JIT path is covered. Check its per-process start/trap records on-device.
+- In #380 the session first died with SIGILL in the app's own wl-compositor thread, inside turnip-sdk36/vulkan.ad08XX.so, the A8xx driver build loaded on an Adreno 610. Picking the 6xx/7xx Turnip fixed it, and Auto picks that build once the driver release list is loaded. The preload cannot help a Bionic thread in the app process; driver binaries must be audited separately.
 - JIT code (anonymous memory) is never patched and always traps.
-- If Valve starts requiring something past LSE, the library prints
-  `lse_emu: unhandled pc=... insn=...` and the client crashes as before.
+- If a process starts requiring an instruction beyond the emulator's coverage, it prints lse_emu: unhandled pc=... insn=... and still faults.
+
+
+## Steam client defaults on resource-limited devices
+
+The existing Steam UI-scale helper detects low-memory devices (6 GiB RAM or less) and seeds Valve's documented VDF preference keys for
+new or not-yet-configured accounts: `LibraryLowBandwidthMode`,
+`LibraryLowPerfMode`, `LibraryDisableCommunityContent`, and
+`LibraryDisplayIconInGameList`. It defaults the startup page to the Library
+(`SteamDefaultDialog=#app_games`) when no user choice exists.
+
+These are defaults, not forced policy: an existing value is never overwritten, so users can
+turn any setting back on in Steam and keep that choice. The helper does not kill
+`steamwebhelper`, disable Chromium's sandbox, pass removed browser flags, or force Small
+Mode; those approaches can break the modern Steam client or DroidDeck's Big Picture flow.
+
+## Android all-files access
+
+On Android 11 and newer, the Setup overview exposes the all-files access state and a direct
+action. DroidDeck tries the app-specific special-access page, then Android's global
+all-files-access page, then the app details page for OEM ROMs that omit one of the standard
+actions. The app cannot grant this special permission itself: the user must approve it in
+Android Settings. Returning to DroidDeck refreshes the permission state automatically.

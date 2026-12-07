@@ -476,6 +476,7 @@
     <string name="libraries_access_title">Find libraries on internal storage</string>
     <string name="libraries_access_hint">Allow all files access so DroidDeck can see Steam libraries other apps keep on internal storage</string>
     <string name="libraries_access_allow">Allow</string>
+    <string name="libraries_access_open_failed">Could not open Android storage access settings. Open Settings → Apps → Special app access → All files access and enable DroidDeck.</string>
     <string name="libraries_used_inner">Added %1$s, the Steam library inside the folder you chose</string>
     <string name="mode_storage_note">Games that stream assets from SD or shared storage may stutter.</string>
     <string name="mode_storage_diagnostics">Storage diagnostics</string>

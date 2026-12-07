@@ -179,7 +179,17 @@ case "$KEEP" in *" mesa_glthread "*) ;; *) export mesa_glthread=false ;; esac
 
 # egl/ first: the layer's own lib/ carries a Wayland-only Mesa EGL of the same names, which winex11 cannot use
 LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
-PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
+# Bionic Wine runs outside the glibc guest, so it needs its own Android-linked LSE emulator.
+LSE_EMU=${LSE_EMU:-1}
+LSE_EMU_PATCH=${LSE_EMU_PATCH:-0}
+LSE_EMU_LOG=${LSE_EMU_LOG:-$LOG}
+export LSE_EMU LSE_EMU_PATCH LSE_EMU_LOG
+if [ "$LSE_EMU" = 1 ]; then
+  echo "LSE emulator: enabled for Bionic Wine (patch=$LSE_EMU_PATCH), log=$LSE_EMU_LOG"
+else
+  echo "LSE emulator: disabled by the game environment"
+fi
+PRELOAD=$PACK/preload/liblse_emu.so:$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
 wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
 wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/bin/wineserver" "$@"; }
 

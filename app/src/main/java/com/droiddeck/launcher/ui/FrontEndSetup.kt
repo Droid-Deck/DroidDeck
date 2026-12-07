@@ -441,6 +441,20 @@ internal fun SetupPanel(
                                 }
                             }
                         }
+                        if (s.allFilesAccessMissing) SettingsGroup(stringResource(R.string.libraries_title)) {
+                            CheckRow(
+                                CheckState.WARN,
+                                stringResource(R.string.libraries_access_title),
+                                stringResource(R.string.libraries_access_hint),
+                            ) {
+                                SecondaryButton(
+                                    stringResource(R.string.libraries_access_allow),
+                                    compact = true,
+                                    enabled = !s.sessionRunning,
+                                    onClick = a.onAllowAllFilesAccess,
+                                )
+                            }
+                        }
                         SettingsGroup(stringResource(R.string.setup_runtime)) { runtimeCheck(false) }
                         SteamIntegrationGroup(s.integration, s.integrationFocus, a.onIntegration, a.onIntegrationAppInfo, a.onIntegrationLocation, collapsible = true)
                     }

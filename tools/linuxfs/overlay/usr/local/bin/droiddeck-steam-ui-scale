@@ -80,7 +80,7 @@ def initial_scale(width, height):
 def seed_text(text, scale):
     root = parse(text).get('InstallConfigStore')
     if not isinstance(root, Block):
-        raise ValueError("missing InstallConfigStore")
+        raise ValueError(f"missing {root_name}")
     ui = root.get('UI')
     display = ui.get('display') if isinstance(ui, Block) else None
     if ui is not None and not isinstance(ui, Block):
@@ -104,8 +104,8 @@ def seed_text(text, scale):
     return text[:at] + insertion + text[at:], True
 
 
-def seed_value(text, path, value):
-    root = parse(text).get('InstallConfigStore')
+def seed_value(text, path, value, root_name='InstallConfigStore'):
+    root = parse(text).get(root_name)
     if not isinstance(root, Block):
         raise ValueError("missing InstallConfigStore")
     *sections, name = path
@@ -140,6 +140,67 @@ def seed_no_screensaver_in_game(text):
 
 def seed_bouncing_logo(text):
     return seed_value(text, SCREENSAVER_CURRENT, 'steam-bouncinglogo')
+
+
+LIBRARY_PERFORMANCE_DEFAULTS = (
+    ('LibraryLowBandwidthMode', '1'),
+    ('LibraryLowPerfMode', '1'),
+    ('LibraryDisableCommunityContent', '1'),
+    ('LibraryDisplayIconInGameList', '0'),
+)
+
+
+def seed_library_performance(text):
+    updated, changed = text, False
+    for key, value in LIBRARY_PERFORMANCE_DEFAULTS:
+        updated, did_change = seed_value(updated, (key,), value, root_name='UserLocalConfigStore')
+        changed = changed or did_change
+    return updated, changed
+
+
+def seed_library_startup(text):
+    return seed_value(
+        text, ('Software', 'Valve', 'Steam', 'SteamDefaultDialog'), '#app_games',
+        root_name='UserRoamingConfigStore',
+    )
+
+
+def low_memory_device(meminfo):
+    match = re.search(r'(?m)^MemTotal:\s+(\d+)\s+kB$', meminfo)
+    return match is not None and int(match.group(1)) <= 6 * 1024 * 1024
+
+
+def initialize_client_settings(steam_root, meminfo=None):
+    if meminfo is None:
+        try:
+            meminfo = Path('/proc/meminfo').read_text()
+        except OSError:
+            meminfo = ''
+    low_memory = low_memory_device(meminfo)
+    userdata = Path(steam_root) / 'userdata'
+    if not userdata.is_dir():
+        return False
+    changed = False
+    for user in sorted(userdata.iterdir()):
+        if not user.is_dir() or not user.name.isdigit():
+            continue
+        config_dir = user / 'config'
+        local = config_dir / 'localconfig.vdf'
+        if low_memory and config_dir.is_dir():
+            text = local.read_text() if local.exists() else '"UserLocalConfigStore"\n{\n}\n'
+            updated, did_change = seed_library_performance(text)
+            if did_change:
+                atomic_write(local, updated)
+                changed = True
+                print(f'== steam: seeded low-memory Library defaults for account {user.name}')
+        shared = user / '7/remote/sharedconfig.vdf'
+        if shared.is_file():
+            updated, did_change = seed_library_startup(shared.read_text())
+            if did_change:
+                atomic_write(shared, updated)
+                changed = True
+                print(f'== steam: defaulted startup page to Library for account {user.name}')
+    return changed
 
 
 def atomic_write(path, text):
@@ -202,4 +263,9 @@ if __name__ == '__main__':
         except (OSError, ValueError, RecursionError) as error:
             print(f'== steam: left {what} unchanged: {error}', file=sys.stderr)
             status = 1
+    try:
+        initialize_client_settings(sys.argv[1])
+    except (OSError, ValueError, RecursionError) as error:
+        print('== steam: left Library performance defaults unchanged: ' + str(error), file=sys.stderr)
+        status = 1
     sys.exit(status)

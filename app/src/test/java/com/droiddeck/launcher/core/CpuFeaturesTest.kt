@@ -35,6 +35,15 @@ class CpuFeaturesTest {
         assertFalse(CpuFeatures.lacksAtomics(cpuInfo))
     }
 
+    @Test fun onlyArm64CpusWithoutAtomicsNeedTheBaselineProtonBuild() {
+        val armv80 = "processor : 0\nFeatures : fp asimd evtstrm aes pmull sha1 sha2 crc32 cpuid"
+        val armv82 = "processor : 0\nFeatures : fp asimd atomics"
+        assertTrue(CpuFeatures.needsArmv8Proton(listOf("arm64-v8a"), armv80))
+        assertFalse(CpuFeatures.needsArmv8Proton(listOf("arm64-v8a"), armv82))
+        assertFalse(CpuFeatures.needsArmv8Proton(listOf("x86_64"), armv80))
+        assertFalse(CpuFeatures.needsArmv8Proton(listOf("armeabi-v7a"), armv80))
+    }
+
     @Test fun noFeatureLinesMeansNoEmulation() {
         assertFalse(CpuFeatures.lacksAtomics("processor : 0\n"))
         assertFalse(CpuFeatures.lacksAtomics(""))

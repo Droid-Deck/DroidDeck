@@ -85,6 +85,20 @@ environment entries and is intentionally narrower than **Reset game profile**.
 Values are literal strings, with no shell expansion; quotes are only needed when
 the consuming program expects them.
 
+## Proton-CachyOS ARMv8.0
+
+DroidDeck also publishes an optional Proton-CachyOS ARMv8.0 compatibility tool. It is
+rebuilt from a pinned ARMv8 recipe with -march=armv8-a, generic Rust/FEX targets, and an
+inline LSE/RCpc disassembly gate. Its Adreno 6xx patches address DXVK typeless texture
+formats and DXVK-Sarek/VKD3D swapchain/descriptor paths. Install it from the Proton Extras
+list when a release is available, then select it per game in Steam's Compatibility settings.
+It does not change the selected Proton for existing games automatically.
+
+The tool is a safer CPU-baseline candidate for ARMv8.0 devices, not a guarantee of Vulkan
+feature parity or game compatibility on every Adreno 6xx GPU. Keep the Adreno 6xx DXVK Auto
+selection at its existing DXVK-gplasync 2.7.1 baseline unless a game-specific test establishes
+that another build works.
+
 ## Saved compatibility mappings
 
 The file-backed `steam-compatibility` writer applies planned changes in a batch,

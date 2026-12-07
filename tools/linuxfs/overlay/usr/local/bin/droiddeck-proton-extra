@@ -13,6 +13,7 @@ RELEASES = "https://api.github.com/repos/%s/releases"
 SOURCES = {
     "ge": ("GloriousEggroll/proton-ge-custom", re.compile(r"aarch64\.tar\.(gz|xz)$")),
     "cachyos": ("CachyOS/proton-cachyos", re.compile(r"arm64\.tar\.(gz|xz)$")),
+    "cachyos-armv8": ("Droid-Deck/DroidDeck", re.compile(r"^proton-cachyos-.*-armv8\.tar\.zst$")),
     "droiddeck": ("Droid-Deck/DroidDeck-Proton", re.compile(r"^DroidDeck-Proton-.*aarch64\.tar\.(gz|xz)$")),
     "bionic": ("Droid-Deck/DroidDeck-Proton", re.compile(r"^DroidDeck-Bionic-.*aarch64\.tar\.(gz|xz)$")),
 }
@@ -34,15 +35,21 @@ def fetch_json(url):
 
 def pick_asset(source):
     repo, pattern = SOURCES[source]
-    for release in fetch_json(RELEASES % repo + "?per_page=15"):
-        if release.get("draft") or (release.get("prerelease") and source not in PRERELEASES):
-            continue
-        assets = {a["name"]: a["browser_download_url"] for a in release.get("assets", ())}
-        for name in sorted(assets):
-            if pattern.search(name):
-                sums = [u for n, u in assets.items()
-                        if n.startswith(name.split(".tar")[0]) and "sha512" in n]
-                return release["tag_name"], assets[name], (sums[0] if sums else None)
+    for page in range(1, 101):
+        releases = fetch_json(RELEASES % repo + "?per_page=100&page=%d" % page)
+        if not releases:
+            break
+        for release in releases:
+            if release.get("draft") or (release.get("prerelease") and source not in PRERELEASES):
+                continue
+            assets = {a["name"]: a["browser_download_url"] for a in release.get("assets", ())}
+            for name in sorted(assets):
+                if pattern.search(name):
+                    sums = [u for n, u in assets.items()
+                            if n.startswith(name.split(".tar")[0]) and "sha512" in n]
+                    return release["tag_name"], assets[name], (sums[0] if sums else None)
+        if len(releases) < 100:
+            break
     return None, None, None
 
 
@@ -89,10 +96,18 @@ def verify(path, sums_url):
     log("checksum ok")
 
 
+def tar_extract_command(tarball, into):
+    command = ["tar"]
+    if tarball.endswith(".tar.zst"):
+        command.append("--zstd")
+    command.extend(["-xf", tarball, "-C", into])
+    return command
+
+
 def extract(tarball, into):
     os.makedirs(into, exist_ok=True)
     log("unpacking (a few minutes; nothing is shown while tar runs)")
-    rc = subprocess.call(["tar", "-xf", tarball, "-C", into])
+    rc = subprocess.call(tar_extract_command(tarball, into))
     if rc != 0:
         raise SystemExit("droiddeck-proton-extra: tar failed (%d)" % rc)
     entries = [e for e in sorted(os.listdir(into)) if not e.startswith(".")]
@@ -118,7 +133,7 @@ def installed(tools):
 def main():
     argv = sys.argv[1:]
     if not argv:
-        raise SystemExit(__doc__ or "usage: droiddeck-proton-extra <steam root> ge|cachyos|droiddeck|<url>")
+        raise SystemExit(__doc__ or "usage: droiddeck-proton-extra <steam root> ge|cachyos|cachyos-armv8|droiddeck|<url>")
     steam_root = argv.pop(0)
     tools = os.path.join(steam_root, "compatibilitytools.d")
     os.makedirs(tools, exist_ok=True)
@@ -147,7 +162,7 @@ def main():
         log("using %s" % what)
     else:
         raise SystemExit(
-            "droiddeck-proton-extra: expected ge, cachyos, droiddeck, a URL or a tarball path, got %r" % what)
+            "droiddeck-proton-extra: expected ge, cachyos, cachyos-armv8, droiddeck, a URL or a tarball path, got %r" % what)
 
     free = shutil.disk_usage(tools).free
     if free < NEED_BYTES:

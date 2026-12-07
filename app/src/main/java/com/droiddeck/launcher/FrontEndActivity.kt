@@ -1432,6 +1432,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 FrontEndScreen(
                     FrontEndState(
                         installed = installed, ready = ready, available = available?.version, removalPending = removalPending, runtimeActionsBlocked = runtimeChangesBlocked(),
+                        allFilesAccessMissing = allFilesAccessMissing,
                         vkBridge = vkBridge, venus = venus, venusHostVulkan = venusHostVulkan, vkBridgeSafe = vkBridgeSafe, bridgeProtonDxvk = bridgeProtonDxvk, adreno = adrenoGpu,
                         shortcutPicker = shortcutPicker,
                         preparingGames = preparingGames,
@@ -1630,6 +1631,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onInstallPackage = { id -> installPackage(id) },
                         onRemovePackage = { id -> removePackage(id) },
                         onRuntime = { onRuntimeButton() },
+                        onAllowAllFilesAccess = {
+                            if (!com.droiddeck.launcher.files.AllFilesAccess.open(this)) {
+                                android.widget.Toast.makeText(this, R.string.libraries_access_open_failed, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        },
                         onVkBridge = { on ->
                             SessionPrefs.setVkBridge(this, on); SessionPrefs.setMaliFallbackByAuto(this, ""); vkBridge = on
                             if (!on) com.droiddeck.launcher.session.ComponentsManager.settleAutoDxvk(this)
@@ -2381,6 +2387,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             HomeApp.releaseUnusedHomeEntry(this)
             refreshHomeAppState()
         }
+        allFilesAccessMissing = com.droiddeck.launcher.files.AllFilesAccess.missing()
         if (settingsMode == SessionService.MODE_STEAM) refreshFoundSteamLibraries()
         settingsMode?.let { mode ->
             hdrOn = SessionPrefs.hdr(this, mode)
@@ -3044,7 +3051,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     pickSteamLibrary.launch(InAppFilePicker.buildDirIntent(this, getString(R.string.libraries_pick), null))
                 },
                 onAddFoundSteamLibrary = { path -> addSteamLibrary(path) },
-                onAllowAllFilesAccess = { com.droiddeck.launcher.files.AllFilesAccess.open(this) },
+                onAllowAllFilesAccess = {
+                    if (!com.droiddeck.launcher.files.AllFilesAccess.open(this)) {
+                        android.widget.Toast.makeText(this, R.string.libraries_access_open_failed, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                },
                 onRenameSteamLibrary = { id, label ->
                     SteamLibraries.rename(this, id, label)
                     steamLibraries = SteamLibraries.list(this)

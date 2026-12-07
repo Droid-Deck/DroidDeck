@@ -3,6 +3,9 @@ package com.droiddeck.launcher.files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import org.junit.Test
 
 class AllFilesAccessTest {
@@ -52,6 +55,18 @@ class AllFilesAccessTest {
         assertTrue(AllFilesAccess.mayHideFilesIn("/storage/1A2B-3C4D/Games", sdk = 34) { false })
         assertFalse(AllFilesAccess.mayHideFilesIn("/storage/emulated/0", sdk = 34) { true })
         assertFalse(AllFilesAccess.mayHideFilesIn("/storage/emulated/0", sdk = 29) { false })
+    }
+
+    @Test
+    fun settingsFallbacksTryAppPageThenGlobalPageThenAppDetails() {
+        val intents = AllFilesAccess.settingsIntents("com.droiddeck.launcher")
+        assertEquals(3, intents.size)
+        assertEquals(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, intents[0].action)
+        assertEquals(Uri.parse("package:com.droiddeck.launcher"), intents[0].data)
+        assertTrue(intents[0].hasCategory(Intent.CATEGORY_DEFAULT))
+        assertEquals(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION, intents[1].action)
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intents[2].action)
+        assertEquals(Uri.parse("package:com.droiddeck.launcher"), intents[2].data)
     }
 
     @Test

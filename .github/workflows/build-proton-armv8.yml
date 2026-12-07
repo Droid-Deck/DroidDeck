@@ -1,0 +1,185 @@
+name: Build ARMv8.0 Proton-CachyOS
+
+on:
+  schedule:
+    - cron: '43 5 * * *'
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/build-proton-armv8.yml'
+      - 'app/src/main/java/com/droiddeck/launcher/session/ProtonExtras.kt'
+      - 'tools/linuxfs/overlay/usr/local/bin/droiddeck-proton-extra'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proton-cachyos-armv8
+  cancel-in-progress: false
+
+env:
+  SILDUR_RECIPE_COMMIT: 3ef0f0d0214e7710b8cc205629a9bd39cf253677
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select the newest CachyOS Proton source
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_dir="$RUNNER_TEMP/proton-cachyos-armv8-recipe"
+          git init "$source_dir"
+          git -C "$source_dir" remote add origin https://github.com/SildurFX/proton-cachyos-armv8.git
+          git -C "$source_dir" fetch --depth 1 origin "$SILDUR_RECIPE_COMMIT"
+          git -C "$source_dir" checkout --detach FETCH_HEAD
+          actual="$(git -C "$source_dir" rev-parse HEAD)"
+          test "$actual" = "$SILDUR_RECIPE_COMMIT"
+          revision="$(grep -v '^#' "$source_dir/revision" | tr -d '[:space:]')"
+          [[ "$revision" =~ ^[0-9]+$ ]]
+          tag="$(gh api --paginate 'repos/CachyOS/proton-cachyos/releases?per_page=100' \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+            | grep -E '^cachyos-[0-9]+\.[0-9]+-[0-9]{8}-slr$' | sort -V | tail -n 1 || true)"
+          if [ -z "$tag" ]; then
+            echo "::error::No stable CachyOS ARM64 Proton release was found"
+            exit 1
+          fi
+          release_tag="${tag}-armv8-r${revision}"
+          if release_json="$(gh api "repos/$GH_REPO/releases/tags/$release_tag" 2>/dev/null)"; then
+            draft="$(jq -r '.draft' <<<"$release_json")"
+            if [ "$draft" = "false" ]; then
+              echo "published release $release_tag already exists; nothing to build"
+              tag=""
+              release_tag=""
+            else
+              echo "incomplete draft $release_tag found; the release job will resume its upload"
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    steps:
+      - name: Free disk space
+        uses: endersonmenezes/free-disk-space@v3
+        with:
+          remove_android: true
+          remove_dotnet: true
+          remove_haskell: true
+          remove_tool_cache: true
+          remove_swap: true
+          remove_packages: >-
+            azure-cli google-cloud-cli microsoft-edge-stable google-chrome-stable firefox
+            postgresql* temurin-* mysql* dotnet-sdk-*
+          remove_packages_one_command: false
+          remove_folders: >-
+            /usr/share/swift /usr/share/miniconda /usr/share/az* /usr/local/lib/node_modules
+            /usr/local/share/chromium /usr/local/share/powershell /usr/local/julia /usr/local/aws-cli
+            /usr/share/gradle
+          testing: false
+
+      - name: Host build tools
+        run: sudo apt-get update && sudo apt-get install -y ccache fontforge-nox llvm zstd
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-cachyos-armv8-${{ github.run_id }}
+          restore-keys: |
+            ccache-cachyos-armv8-
+
+      - name: Fetch the pinned ARMv8.0 build recipe
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_dir="$RUNNER_TEMP/proton-cachyos-armv8-recipe"
+          git init "$source_dir"
+          git -C "$source_dir" remote add origin https://github.com/SildurFX/proton-cachyos-armv8.git
+          git -C "$source_dir" fetch --depth 1 origin "$SILDUR_RECIPE_COMMIT"
+          git -C "$source_dir" checkout --detach FETCH_HEAD
+          test "$(git -C "$source_dir" rev-parse HEAD)" = "$SILDUR_RECIPE_COMMIT"
+
+      - name: Build ARMv8.0 Proton
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          recipe="$RUNNER_TEMP/proton-cachyos-armv8-recipe"
+          CCACHE_DIR="$HOME/.ccache" "$recipe/scripts/build.sh" "$TAG" "$RUNNER_TEMP/proton-build" armv8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proton-cachyos-armv8
+          path: |
+            ${{ runner.temp }}/proton-build/proton-${{ needs.plan.outputs.tag }}-armv8.tar.zst
+            ${{ runner.temp }}/proton-build/proton-${{ needs.plan.outputs.tag }}-armv8.tar.zst.sha256
+            ${{ runner.temp }}/proton-build/proton-${{ needs.plan.outputs.tag }}-armv8.tar.zst.sha512
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  release:
+    needs: [plan, build]
+    if: needs.plan.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: proton-cachyos-armv8
+          path: dist
+
+      - name: Publish checksummed compatibility tool
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if release_json="$(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" 2>/dev/null)"; then
+            draft="$(jq -r '.draft' <<<"$release_json")"
+            if [ "$draft" = "true" ]; then
+              gh release upload "$RELEASE_TAG" "dist/proton-$TAG-armv8.tar.zst" "dist/proton-$TAG-armv8.tar.zst.sha256" "dist/proton-$TAG-armv8.tar.zst.sha512" --repo "$GH_REPO" --clobber
+              release_id="$(jq -r '.id' <<<"$release_json")"
+              gh api --method PATCH "repos/$GH_REPO/releases/$release_id" -F draft=false
+              echo "resumed and published draft release $RELEASE_TAG"
+              exit 0
+            fi
+            echo "published release $RELEASE_TAG already exists"
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" \
+            --repo "$GH_REPO" \
+            --title "Proton-CachyOS ${TAG#cachyos-} (ARMv8.0)" \
+            --notes "CachyOS Proton ARM64 rebuilt for baseline ARMv8.0-A (march armv8-a, generic Rust/FEX targets), from the pinned SildurFX/proton-cachyos-armv8 recipe. The release passes its ARMv8.0 inline LSE/RCpc disassembly gate and includes the recipe's Adreno 6xx DXVK typeless-format and DXVK-Sarek/VKD3D compatibility patches. This is an ARMv8.0 compatibility build, not a claim that every Vulkan feature or game is supported on every Adreno 6xx device." \
+            dist/proton-${TAG}-armv8.tar.zst \
+            dist/proton-${TAG}-armv8.tar.zst.sha256 \
+            dist/proton-${TAG}-armv8.tar.zst.sha512

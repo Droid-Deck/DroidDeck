@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.files
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -29,11 +30,28 @@ object AllFilesAccess {
         return APP_FOLDERS.none { inside == it || inside.startsWith("$it/") }
     }
 
-    fun open(context: Context) {
-        val app = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + context.packageName))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(app) }.recoverCatching {
-            context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    /** Try the app-specific Android page first, then the global special-access page, then app details on OEM ROMs. */
+    internal fun settingsIntents(packageName: String): List<Intent> = listOf(
+        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+            .addCategory(Intent.CATEGORY_DEFAULT)
+            .setData(Uri.parse("package:$packageName")),
+        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+            .addCategory(Intent.CATEGORY_DEFAULT),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            .setData(Uri.parse("package:$packageName")),
+    )
+
+    /** Returns false only when every system settings entry point failed to launch. */
+    fun open(context: Context): Boolean {
+        for (intent in settingsIntents(context.packageName)) {
+            try {
+                if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                return true
+            } catch (_: Exception) {
+                // Several OEM settings apps omit one of the standard special-access actions.
+            }
         }
+        return false
     }
 }

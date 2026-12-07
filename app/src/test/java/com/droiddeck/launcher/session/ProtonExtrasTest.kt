@@ -78,7 +78,7 @@ class ProtonExtrasTest {
 
     @Test
     fun theSourcesInOrder() {
-        assertEquals(listOf("ge", "cachyos", "droiddeck", "anticheat", "bionic"), ProtonExtras.tools.map { it.id })
+        assertEquals(listOf("ge", "cachyos", "cachyos-armv8", "droiddeck", "anticheat", "bionic"), ProtonExtras.tools.map { it.id })
         val droiddeck = tool("droiddeck")
         assertEquals("DroidDeck-Proton", droiddeck.name)
         assertEquals("DroidDeck-Proton", droiddeck.prefix)
@@ -95,6 +95,21 @@ class ProtonExtrasTest {
         assertFalse(antiCheat.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-x86_64.sha512sum"))
         assertFalse(antiCheat.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-aarch64.tar.gz"))
         assertFalse(droiddeck.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-x86_64.tar.gz"))
+    }
+
+    @Test
+    fun cachyosArmv8BuildUsesItsOwnPinnedArmv8ArchiveAndReleaseTag() {
+        val armv8 = tool("cachyos-armv8")
+        assertEquals("proton-cachyos-", armv8.prefix)
+        assertEquals("Droid-Deck/DroidDeck", armv8.repo)
+        val stem = "proton-cachyos-11.0-20261205-slr-armv8"
+        val release = release("${stem}-r6", asset("${stem}.tar.zst.sha512"), asset("${stem}.tar.zst"))
+        val picked = ProtonExtras.pickAsset(armv8, JSONArray().put(release))!!
+        assertEquals("${stem}-r6", picked.tag)
+        assertEquals("${stem}.tar.zst", picked.name)
+        assertTrue(picked.sha512!!.endsWith("${stem}.tar.zst.sha512"))
+        assertEquals(listOf(11L, 0L, 20261205L), ProtonExtras.versionKey(stem))
+        assertEquals(listOf(11L, 0L, 20261205L, 6L), ProtonExtras.versionKey("${stem}-r6"))
     }
 
     @Test
@@ -172,6 +187,7 @@ class ProtonExtrasTest {
         assertTrue(ProtonExtras.compareVersions("cachyos-10.0-sunset-slr", "cachyos-11.0-20260601-slr") < 0)
         assertEquals(listOf(11L, 7L), ProtonExtras.versionKey("GE-Proton11-7-aarch64"))
         assertEquals(listOf(11L, 0L, 20261005L), ProtonExtras.versionKey("proton-cachyos-11.0-20261005-slr-arm64"))
+        assertEquals(listOf(11L, 0L, 20261005L), ProtonExtras.versionKey("proton-cachyos-11.0-20261005-slr-armv8"))
         assertEquals(listOf(11L, 7L, 5L), ProtonExtras.versionKey("DroidDeck-Proton 11-7.5"))
         assertEquals(ProtonExtras.versionKey("DroidDeck-Proton-11-7.5"), ProtonExtras.versionKey("DroidDeck-Proton 11-7.5"))
     }
@@ -180,11 +196,13 @@ class ProtonExtrasTest {
     fun installedBuildsAreFoundByPrefixNewestLast() {
         val tools = temp.newFolder("compatibilitytools.d")
         for (name in listOf("GE-Proton11-10", "GE-Proton11-9", "DroidDeck-Proton 11-7.10", "DroidDeck-Proton 11-7.5",
-                "droiddeck-proton-arm64", "droiddeck-proton-11-arm64", "proton-cachyos-11.0-20261005-slr-arm64")) installTool(tools, name)
+                "droiddeck-proton-arm64", "droiddeck-proton-11-arm64", "proton-cachyos-11.0-20261005-slr-arm64",
+                "proton-cachyos-11.0-20261005-slr-armv8")) installTool(tools, name)
         File(tools, "DroidDeck-Proton 11-6").mkdirs()
         assertEquals(listOf("GE-Proton11-9", "GE-Proton11-10"), ProtonExtras.installedIn(tools, tool("ge")))
         assertEquals(listOf("DroidDeck-Proton 11-7.5", "DroidDeck-Proton 11-7.10"), ProtonExtras.installedIn(tools, tool("droiddeck")))
         assertEquals(listOf("proton-cachyos-11.0-20261005-slr-arm64"), ProtonExtras.installedIn(tools, tool("cachyos")))
+        assertEquals(listOf("proton-cachyos-11.0-20261005-slr-armv8"), ProtonExtras.installedIn(tools, tool("cachyos-armv8")))
         assertEquals(emptyList<String>(), ProtonExtras.installedIn(File(tools, "missing"), tool("ge")))
     }
 
@@ -249,6 +267,21 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun baselineArm64ProtonIsAutomaticallyMissingOnlyOnDevicesThatNeedIt() {
+        val context = RuntimeEnvironment.getApplication()
+        val tool = tool("cachyos-armv8")
+        val tag = "proton-cachyos-11.0-20261205-slr-armv8-r6"
+        File(context.filesDir, "proton-latest.json").writeText(
+            JSONObject().put(tool.id, JSONObject().put("tag", tag)).toString()
+        )
+        assertEquals(tag, ProtonExtras.missing(context, tool, true) { false })
+        assertNull(ProtonExtras.missing(context, tool, false) { false })
+        ProtonExtras.setDeclined(context, true, tool.id)
+        assertNull(ProtonExtras.missing(context, tool, true) { false })
+        ProtonExtras.setDeclined(context, false, tool.id)
+    }
+
+    @Test
     fun anUpdateIsANewerReleaseThanTheNewestInstalledBuild() {
         assertEquals("DroidDeck-Proton-11-7.6", ProtonExtras.updateFor(listOf("DroidDeck-Proton 11-7.5"), "DroidDeck-Proton-11-7.6"))
         assertEquals("DroidDeck-Proton-11-7.10", ProtonExtras.updateFor(listOf("DroidDeck-Proton-11-7.9"), "DroidDeck-Proton-11-7.10"))
@@ -273,6 +306,7 @@ class ProtonExtrasTest {
         val latest = JSONObject()
             .put("ge", JSONObject().put("tag", "GE-Proton11-7").put("at", now - 60_000))
             .put("cachyos", JSONObject().put("tag", "cachyos-11.0-20261005-slr").put("at", now - 60_000))
+            .put("cachyos-armv8", JSONObject().put("tag", "proton-cachyos-11.0-20261005-slr-armv8-r6").put("at", now - 60_000))
             .put("droiddeck", JSONObject().put("tag", "DroidDeck-Proton-11-7.6").put("at", now - ProtonExtras.CHECK_EVERY_MS + 60_000))
             .put("anticheat", JSONObject().put("tag", "DroidDeck-Proton-11-7.6").put("at", now - 60_000))
         File(context.filesDir, "proton-latest.json").writeText(latest.toString())
@@ -280,6 +314,7 @@ class ProtonExtrasTest {
         assertEquals("DroidDeck-Proton-11-7.6", ProtonExtras.update(context, tool("droiddeck")))
         assertNull(ProtonExtras.update(context, tool("ge")))
         assertNull(ProtonExtras.update(context, tool("cachyos")))
+        assertNull(ProtonExtras.update(context, tool("cachyos-armv8")))
         assertEquals(listOf("DroidDeck-Proton 11-7.5"), ProtonExtras.installedTags(context, tool("droiddeck")))
         File(context.filesDir, "proton-extras.json").writeText(JSONObject().put("DroidDeck-Proton 11-7.5", "DroidDeck-Proton-11-7.6").toString())
         assertEquals(listOf("DroidDeck-Proton-11-7.6"), ProtonExtras.installedTags(context, tool("droiddeck")))
@@ -396,7 +431,7 @@ class ProtonExtrasTest {
     fun laterPagesAreReadOnlyUntilAStableBaselineIsFound() {
         val tool = tool("droiddeck")
         val pages = mapOf(
-            1 to JSONArray().apply { repeat(15) { put(droiddeckRelease("11-12.${10 - it}", prerelease = true)) } },
+            1 to JSONArray().apply { repeat(100) { put(droiddeckRelease("11-12.${10 - it}", prerelease = true)) } },
             2 to JSONArray().put(droiddeckRelease("11-12.8")),
             3 to JSONArray().put(droiddeckRelease("11-12.7")),
         )
@@ -417,7 +452,7 @@ class ProtonExtrasTest {
         asked.clear()
         assertNull(ProtonExtras.releases(tool) { page ->
             asked += page
-            if (page == 1) JSONArray().apply { repeat(15) { put(droiddeckRelease("11-12.${10 - it}", prerelease = true)) } } else null
+            if (page == 1) JSONArray().apply { repeat(100) { put(droiddeckRelease("11-12.${10 - it}", prerelease = true)) } } else null
         })
         assertEquals(listOf(1, 2), asked)
     }
@@ -447,10 +482,33 @@ class ProtonExtrasTest {
         val asked = mutableListOf<Int>()
         val result = ProtonExtras.releasesForRemoval(tool) { page ->
             asked += page
-            if (page == 1) JSONArray().apply { repeat(15) { put(droiddeckRelease("11-12.${10 - it}", prerelease = true)) } } else null
+            if (page == 1) JSONArray().apply { repeat(100) { put(droiddeckRelease("11-12.${10 - it}", prerelease = true)) } } else null
         }
         assertNull(result)
         assertEquals(listOf(1, 2), asked)
+    }
+
+    @Test
+    fun sharedRepositoryArmv8BuildIsFoundAfterTheFirstHundredReleases() {
+        val tool = tool("cachyos-armv8")
+        val stem = "proton-cachyos-11.0-20261205-slr-armv8"
+        val asked = mutableListOf<Int>()
+        val result = ProtonExtras.releases(tool) { page ->
+            asked += page
+            when (page) {
+                1 -> JSONArray().apply {
+                    repeat(100) { put(release("unrelated-$it", asset("unrelated-$it.zip"))) }
+                }
+                2 -> JSONArray().put(release(
+                    "$stem-r6",
+                    asset("$stem.tar.zst.sha512"),
+                    asset("$stem.tar.zst"),
+                ))
+                else -> null
+            }
+        }
+        assertEquals(listOf(1, 2), asked)
+        assertEquals("$stem-r6", ProtonExtras.pickAsset(tool, result!!)!!.tag)
     }
 
     @Test

@@ -12,6 +12,7 @@ class GpuModelFallbackTest {
         assertEquals(618, GpuInfo.platformModel("unknown", "", "SM7150-AB"))
         assertEquals(618, GpuInfo.platformModel("unknown", "SDM730G", ""))
         assertEquals(618, GpuInfo.platformModel("unknown", "", "SDM730"))
+        assertEquals(610, GpuInfo.platformModel("unknown", "", "SM6115"))
         assertEquals(612, GpuInfo.platformModel("unknown", "", "SM6150"))
         assertEquals(GpuInfo.Family.A7XX, GpuInfo.familyOf(true, GpuInfo.platformModel("pineapple")))
     }
@@ -36,7 +37,7 @@ class GpuModelFallbackTest {
             "MSM8998" to 540, "SDM845" to 630, "SM6125" to 610,
             "SM6150" to 612, "SM7125" to 618, "SM7150-AB" to 618,
             "SM7225" to 619, "SM6375" to 619, "SM7250-AB" to 620,
-            "SM8150" to 640, "SM8150-AC" to 640,
+            "SM6115" to 610, "SM8150" to 640, "SM8150-AC" to 640,
             "SM8250" to 650, "SM8250-AC" to 650, "SM8350" to 660,
         )
         for ((soc, adreno) in cases) {
