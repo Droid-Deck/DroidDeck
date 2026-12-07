@@ -10,6 +10,12 @@ internal class SuspendRecovery(
 
     fun due(now: Long): Boolean = attempts < maxAttempts && now >= nextAt
 
+    // A resume request: an explicit one restarts the pacing; either kind may start an attempt only when one is due.
+    fun request(explicit: Boolean, now: Long): Boolean {
+        if (explicit) reset()
+        return due(now)
+    }
+
     // Whether a session that is still held must wait instead of starting another resume now.
     fun holds(held: Boolean, now: Long): Boolean = held && !due(now)
 

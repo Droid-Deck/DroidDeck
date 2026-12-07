@@ -358,6 +358,47 @@ class SessionSuspendControllerTest {
         assertFalse(fixture.controller.guestLost)
     }
 
+    @Test fun aLossFoundOnlyByALaterAttemptStillFailsIt() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.addSecondSpiller()
+        fixture.otherSilent = true
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        fixture.readBackKills = true
+        // the unanswered second guest stays parked past the running check, so this attempt has no loss check
+        fixture.controller.resume { assertFalse(it) }
+        assertFalse(fixture.controller.guestLost)
+        assertTrue(fixture.game.threads.all { it.state == 'Z' })
+        fixture.releaseSecondSpiller()
+        fixture.controller.resume { assertFalse(it) }
+        assertTrue(fixture.controller.guestLost)
+    }
+
+    @Test fun aMarkerFromAnEarlierSpillDoesNotCompleteTheNextOne() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        fixture.controller.resume { assertTrue(it) }
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        fixture.restoreDelayMs = 60_000L
+        // the first spill's helper publishes its marker only now
+        File(fixture.control.parentFile, ".dd-zram.restored.$GAME").writeText("0")
+        fixture.controller.resume { assertFalse(it) }
+        assertTrue(fixture.game.threads.all { it.state == 't' })
+    }
+
+    @Test fun aSpillHelperIsNeverAskedToSpill() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        val helper = Group(HELPER, GAME, 0, mutableListOf(Task(HELPER, 5000, 'S')), comm = "zr-spill")
+        fixture.groups += helper
+        fixture.sync()
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        assertEquals(listOf(GAME), fixture.signals.filter { it.signal == URG }.map { it.pid })
+        fixture.controller.resume { assertTrue(it) }
+        assertFalse(fixture.controller.guestLost)
+    }
+
     @Test fun aGuestReleasedWithoutItsMarkerThatEndsLaterIsNotLost() {
         val fixture = fixture(17)
         fixture.control.writeText("0")
@@ -930,7 +971,9 @@ class SessionSuspendControllerTest {
         Fixture(temporary.newFolder(), temporary.newFolder(), count, executor)
 
     private data class Task(val tid: Int, var started: Long, var state: Char, var cpu: Long = 0, var tracer: Int? = null)
-    private data class Group(val pid: Int, var parent: Int, var tracer: Int, val threads: MutableList<Task>)
+    private data class Group(
+        val pid: Int, var parent: Int, var tracer: Int, val threads: MutableList<Task>, val comm: String? = null,
+    )
     private data class SentSignal(val pid: Int, val signal: Int)
 
     private class Fixture(val proc: File, tmp: File, count: Int, executor: QueueExecutor) {
@@ -939,6 +982,7 @@ class SessionSuspendControllerTest {
         val groups = mutableListOf(root, game)
         val other = Group(OTHER, ROOT, ROOT, mutableListOf(Task(OTHER, 4000, 'S')))
         var otherHeld = false
+        var otherSilent = false
 
         fun addSecondSpiller() {
             groups += other
@@ -948,7 +992,7 @@ class SessionSuspendControllerTest {
         fun releaseSecondSpiller() {
             otherHeld = false
             other.threads.forEach { it.state = 'S' }
-            File(control.parentFile, "${control.name}.restored.$OTHER").writeText("50")
+            File(control.parentFile, "${control.name}.restored.$OTHER").writeText(spilledBase ?: "0")
             sync()
         }
         val helpers = mutableListOf<Int>()
@@ -1038,7 +1082,7 @@ class SessionSuspendControllerTest {
             } else if (signal == URG && pid == OTHER) {
                 // a second guest that spills at once and whose helper reads back only when the test lets it
                 if (request?.startsWith("4") == true) {
-                    File(control.parentFile, "${control.name}.ack.$OTHER").writeText("1000")
+                    if (!otherSilent) File(control.parentFile, "${control.name}.ack.$OTHER").writeText("1000")
                     otherHeld = true
                     other.threads.forEach { it.state = 't' }
                 }
@@ -1100,7 +1144,7 @@ class SessionSuspendControllerTest {
             val count = resume.takeIf { it.isFile }?.readText()?.trim() ?: "0"
             if (restoredPending) {
                 restoredPending = false
-                if (!markerFails) File(control.parentFile, "${control.name}.restored.$GAME").writeText("120")
+                if (!markerFails) File(control.parentFile, "${control.name}.restored.$GAME").writeText(spilledBase ?: "0")
             }
             if (workerReleaseAt in 0..now) {
                 game.threads.last().tracer = null
@@ -1190,7 +1234,8 @@ class SessionSuspendControllerTest {
                     "TracerPid: ${group.tracer}\n" +
                         if (group == game) "VmRSS:\t$gameResidentKb kB\nVmSwap:\t$gameSwapKb kB\n" else "",
                 )
-                if (group == game || group == other) File(dir, "maps").writeText("7f00000000-7f00001000 r-xp 00000000 fe:05 42  /usr/local/lib/libddsession.so\n")
+                if (group == game || group == other || group.comm != null) File(dir, "maps").writeText("7f00000000-7f00001000 r-xp 00000000 fe:05 42  /usr/local/lib/libddsession.so\n")
+                group.comm?.let { File(dir, "comm").writeText("$it\n") }
                 val taskDir = File(dir, "task")
                 if (group == game && missingGameTasks) { taskDir.deleteRecursively(); continue }
                 taskDir.mkdirs()

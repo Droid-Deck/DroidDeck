@@ -1955,7 +1955,9 @@ class SessionService : Service() {
         SteamGameProcess.running(gameId)
 
     private fun resumeSession(panelVisible: Boolean = true, restartRecovery: Boolean = true) {
-        if (SessionState.suspended && (restartRecovery || resumeRecovery.due(SystemClock.elapsedRealtime()))) {
+        // An explicit resume restarts the pacing; an automatic one (XR visibility, a queued launch) only marks a
+        // request when an attempt is due, so an exhausted budget leaves the paused overlay idle.
+        if (resumeRecovery.request(restartRecovery, SystemClock.elapsedRealtime()) && SessionState.suspended) {
             SessionState.resumeRequested = true
         }
         if (panelVisible) activityVisible = true
@@ -1968,7 +1970,6 @@ class SessionService : Service() {
         completeNativeSleep()
         completeSteamSleep()
         suspendAttemptFailed = false
-        if (restartRecovery) resumeRecovery.reset()
         updateSuspendPolicy()
     }
 
