@@ -71,7 +71,7 @@ class UbuntuPatchesTest(unittest.TestCase):
             self.assertEqual(len(numbers), len(set(numbers)), folder.name)
 
     def test_zink_never_imports_into_a_missing_semaphore(self):
-        text = (PATCHES / "mesa/0006-zink-skip-dmabuf-implicit-sync-without-a-semaphore.patch").read_text()
+        text = (PATCHES / "mesa/0007-zink-skip-dmabuf-implicit-sync-without-a-semaphore.patch").read_text()
         added = "\n".join(l[1:] for l in text.splitlines() if l.startswith("+") and not l.startswith("+++"))
         self.assertIn("if (unlikely(!sem))", added)
         self.assertIn("close(export.fd);", added)

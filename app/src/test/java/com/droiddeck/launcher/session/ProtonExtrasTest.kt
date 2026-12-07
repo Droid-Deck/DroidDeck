@@ -77,8 +77,8 @@ class ProtonExtrasTest {
     }
 
     @Test
-    fun theThreeSourcesInOrder() {
-        assertEquals(listOf("ge", "cachyos", "droiddeck"), ProtonExtras.tools.map { it.id })
+    fun theSourcesInOrder() {
+        assertEquals(listOf("ge", "cachyos", "droiddeck", "anticheat", "bionic"), ProtonExtras.tools.map { it.id })
         val droiddeck = tool("droiddeck")
         assertEquals("DroidDeck-Proton", droiddeck.name)
         assertEquals("DroidDeck-Proton", droiddeck.prefix)
@@ -88,6 +88,36 @@ class ProtonExtrasTest {
         assertFalse(droiddeck.assetPattern.containsMatchIn("DroidDeck-Proton-11-7.5-aarch64.sha512sum"))
         assertFalse(droiddeck.assetPattern.containsMatchIn("DroidDeck-Proton-11-7.5-aarch64.build-info.json"))
         assertFalse(tool("cachyos").assetPattern.containsMatchIn("proton-cachyos-11.0-20261005-slr-x86_64.tar.xz"))
+        val antiCheat = tool("anticheat")
+        assertEquals("Droid-Deck/DroidDeck-Proton", antiCheat.repo)
+        assertEquals("DroidDeck-Proton", antiCheat.prefix)
+        assertTrue(antiCheat.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-x86_64.tar.gz"))
+        assertFalse(antiCheat.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-x86_64.sha512sum"))
+        assertFalse(antiCheat.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-aarch64.tar.gz"))
+        assertFalse(droiddeck.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-x86_64.tar.gz"))
+    }
+
+    @Test
+    fun bionicAndDroidDeckProtonShareTheReleasesButNotTheirArchives() {
+        val bionic = tool("bionic")
+        assertEquals("DroidDeck-Bionic", bionic.prefix)
+        assertEquals("Droid-Deck/DroidDeck-Proton", bionic.repo)
+        assertTrue(bionic.assetPattern.containsMatchIn("DroidDeck-Bionic-12.8-r3-aarch64.tar.xz"))
+        assertFalse(bionic.assetPattern.containsMatchIn("DroidDeck-Proton-11-12.8-aarch64.tar.gz"))
+        assertFalse(bionic.assetPattern.containsMatchIn("DroidDeck-Bionic-12.8-r3-aarch64.sha512sum"))
+        assertFalse(tool("droiddeck").assetPattern.containsMatchIn("DroidDeck-Bionic-12.8-r3-aarch64.tar.xz"))
+    }
+
+    @Test
+    fun bionicTakesItsPrereleaseAndDroidDeckProtonSkipsIt() {
+        val releases = JSONArray()
+            .put(release("DroidDeck-Bionic-12.8-r3", asset("DroidDeck-Bionic-12.8-r3-aarch64.sha512sum"),
+                asset("DroidDeck-Bionic-12.8-r3-aarch64.tar.xz"), prerelease = true))
+            .put(droiddeckRelease("11-12.8"))
+        val bionic = ProtonExtras.pickAsset(tool("bionic"), releases)!!
+        assertEquals("DroidDeck-Bionic-12.8-r3-aarch64.tar.xz", bionic.name)
+        assertTrue(bionic.sha512!!.endsWith("DroidDeck-Bionic-12.8-r3-aarch64.sha512sum"))
+        assertEquals("DroidDeck-Proton-11-12.8-aarch64.tar.gz", ProtonExtras.pickAsset(tool("droiddeck"), releases)!!.name)
     }
 
     @Test
@@ -159,6 +189,55 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun x86_64BuildsAreNotTakenForTheArm64Tool() {
+        val tools = temp.newFolder("compatibilitytools.d")
+        for (name in listOf("DroidDeck-Proton 11-7.5", "DroidDeck-Proton-11-14.2-x86_64")) installTool(tools, name)
+        File(tools, "DroidDeck-Proton-11-14.2-x86_64/files/lib/wine/x86_64-unix").mkdirs()
+        File(tools, "DroidDeck-Proton 11-7.5/files/lib/wine/x86_64-unix").mkdirs()
+        File(tools, "DroidDeck-Proton 11-7.5/files/bin-arm64").mkdirs()
+        assertEquals(listOf("DroidDeck-Proton 11-7.5"), ProtonExtras.installedIn(tools, tool("droiddeck")))
+        assertTrue(ProtonExtras.x86_64Build(File(tools, "DroidDeck-Proton-11-14.2-x86_64")))
+        assertEquals(listOf("DroidDeck-Proton-11-14.2-x86_64"), ProtonExtras.installedIn(tools, tool("anticheat")))
+    }
+
+    @Test
+    fun theX86_64BuildIsFetchedOnlyForAnInstalledAntiCheatRuntimeUnlessTheUserRemovedIt() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        tools.deleteRecursively()
+        File(context.filesDir, "proton-latest.json").writeText(
+            """{"anticheat":{"tag":"DroidDeck-Proton-11-14.3","at":1}}""")
+        val antiCheat = tool("anticheat")
+        ProtonExtras.setDeclined(context, false, "anticheat")
+        assertNull(ProtonExtras.missing(context, antiCheat) { false })
+        assertEquals("DroidDeck-Proton-11-14.3", ProtonExtras.missing(context, antiCheat) { true })
+        ProtonExtras.setDeclined(context, true, "anticheat")
+        assertNull(ProtonExtras.missing(context, antiCheat) { true })
+        assertFalse(ProtonExtras.declined(context))
+        ProtonExtras.setDeclined(context, false, "anticheat")
+        installTool(tools, "DroidDeck-Proton 11-14.2")
+        File(tools, "DroidDeck-Proton 11-14.2/files/bin-arm64").mkdirs()
+        assertEquals("DroidDeck-Proton-11-14.3", ProtonExtras.missing(context, antiCheat) { true })
+        installTool(tools, "DroidDeck-Proton-11-14.2-x86_64")
+        File(tools, "DroidDeck-Proton-11-14.2-x86_64/files/lib/wine/x86_64-unix").mkdirs()
+        assertNull(ProtonExtras.missing(context, antiCheat) { true })
+    }
+
+    @Test
+    fun anAntiCheatRuntimeInAnyLibraryCounts() {
+        val first = temp.newFolder("library-a")
+        val second = temp.newFolder("library-b")
+        File(second, "steamapps").mkdirs()
+        assertFalse(ProtonExtras.antiCheatRuntimeIn(listOf(first, second)))
+        File(second, "steamapps/appmanifest_1161040.acf").writeText("")
+        assertTrue(ProtonExtras.antiCheatRuntimeIn(listOf(first, second)))
+        assertFalse(ProtonExtras.antiCheatRuntimeIn(listOf(first)))
+        File(first, "steamapps").mkdirs()
+        File(first, "steamapps/appmanifest_1826330.acf").writeText("")
+        assertTrue(ProtonExtras.antiCheatRuntimeIn(listOf(first)))
+    }
+
+    @Test
     fun interruptedBuildsAreNotReportedAsInstalled() {
         val tools = temp.newFolder("compatibilitytools.d")
         installTool(tools, "GE-Proton11-10")
@@ -195,6 +274,7 @@ class ProtonExtrasTest {
             .put("ge", JSONObject().put("tag", "GE-Proton11-7").put("at", now - 60_000))
             .put("cachyos", JSONObject().put("tag", "cachyos-11.0-20261005-slr").put("at", now - 60_000))
             .put("droiddeck", JSONObject().put("tag", "DroidDeck-Proton-11-7.6").put("at", now - ProtonExtras.CHECK_EVERY_MS + 60_000))
+            .put("anticheat", JSONObject().put("tag", "DroidDeck-Proton-11-7.6").put("at", now - 60_000))
         File(context.filesDir, "proton-latest.json").writeText(latest.toString())
         assertFalse(ProtonExtras.checkLatest(context, now = now))
         assertEquals("DroidDeck-Proton-11-7.6", ProtonExtras.update(context, tool("droiddeck")))
@@ -204,6 +284,22 @@ class ProtonExtrasTest {
         File(context.filesDir, "proton-extras.json").writeText(JSONObject().put("DroidDeck-Proton 11-7.5", "DroidDeck-Proton-11-7.6").toString())
         assertEquals(listOf("DroidDeck-Proton-11-7.6"), ProtonExtras.installedTags(context, tool("droiddeck")))
         assertNull(ProtonExtras.update(context, tool("droiddeck")))
+    }
+
+    @Test
+    fun removingDeletesLinksButNeverWhatTheyPointTo() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        val outside = temp.newFolder("outside").apply { File(this, "keep.txt").writeText("x") }
+        for (name in listOf("DroidDeck-Bionic-12.8-r3", "DroidDeck-Bionic-12.8-r5")) {
+            val dosdevices = File(installTool(tools, name), "files/default_pfx/dosdevices").apply { mkdirs() }
+            java.nio.file.Files.createSymbolicLink(File(dosdevices, "z:").toPath(), outside.toPath())
+        }
+        ProtonExtras.removeOlder(context, tool("bionic"))
+        ProtonExtras.remove(context, tool("bionic"), "DroidDeck-Bionic-12.8-r5")
+        assertFalse(File(tools, "DroidDeck-Bionic-12.8-r3").exists())
+        assertFalse(File(tools, "DroidDeck-Bionic-12.8-r5").exists())
+        assertTrue(File(outside, "keep.txt").isFile)
     }
 
     @Test

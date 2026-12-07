@@ -1,0 +1,327 @@
+package com.droiddeck.launcher.input
+
+import android.content.Context
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.wayland.WaylandCompositor
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+private enum class TextDelivery(val result: Int) {
+    NOT_DELIVERED(WaylandCompositor.TEXT_NOT_DELIVERED),
+    DELIVERED(WaylandCompositor.TEXT_DELIVERED),
+    UNRESOLVED(WaylandCompositor.TEXT_UNRESOLVED),
+}
+
+class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
+    private val delivery = deliveryFor(context)
+    private val owner = Any()
+
+    fun start() = delivery.start(owner, hasFocus)
+    fun stop() = delivery.stop(owner)
+
+    private companion object {
+        private var instance: SessionTextDelivery? = null
+
+        @Synchronized private fun deliveryFor(context: Context): SessionTextDelivery =
+            instance ?: SessionTextDelivery(context.applicationContext).also { instance = it }
+    }
+}
+
+private class SessionTextDelivery(private val appContext: Context) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val lock = Any()
+    private var generation = 0L
+    @Volatile private var active = false
+    private var owner: Any? = null
+    private var focusCheck: (() -> Boolean)? = null
+    private var executor: ScheduledThreadPoolExecutor? = null
+    private var socket: LocalSocket? = null
+    private var pendingToken = 0
+    private var runningToken = 0
+    private var failedToken = 0
+    private val guestListener = object : WaylandCompositor.TextInputFallbackListener {
+        override fun onTextInputFallback(text: String, token: Int): Boolean {
+            synchronized(lock) {
+                if (!active || pendingToken != 0 || failedToken != 0 || token <= 0) return false
+                val received = generation
+                pendingToken = token
+                val posted = try {
+                    handler.post { enqueue(text, received, token) }
+                } catch (e: RuntimeException) {
+                    false
+                }
+                if (!posted) pendingToken = 0
+                return posted
+            }
+        }
+    }
+
+    fun start(nextOwner: Any, hasFocus: () -> Boolean) {
+        val previous = synchronized(lock) {
+            if (owner === nextOwner) return
+            owner
+        }
+        if (previous != null) stop(previous)
+        val queue = ScheduledThreadPoolExecutor(1) { runnable ->
+            Thread(runnable, "session-text-input").apply { isDaemon = true }
+        }
+        queue.executeExistingDelayedTasksAfterShutdownPolicy = false
+        synchronized(lock) {
+            this.owner = nextOwner
+            focusCheck = hasFocus
+            active = true
+            executor = queue
+            if (failedToken != 0) scheduleRetryLocked(failedToken, INITIAL_DELAY_MS)
+        }
+        WaylandCompositor.setTextInputFallbackListener(guestListener)
+    }
+
+    fun stop(oldOwner: Any) {
+        val detached = synchronized(lock) {
+            if (owner !== oldOwner) return
+            owner = null
+            focusCheck = null
+            active = false
+            generation += 1
+            val queue = executor
+            val open = socket
+            val token = if (runningToken == 0 && failedToken == 0) pendingToken else 0
+            executor = null
+            socket = null
+            Triple(queue, open, token)
+        }
+        WaylandCompositor.clearTextInputFallbackListener(guestListener)
+        handler.removeCallbacksAndMessages(null)
+        detached.second?.let { requestCancel(it) }
+        detached.first?.shutdown()
+        if (detached.third != 0) complete(detached.third)
+    }
+
+    private fun enqueue(text: String, received: Long, token: Int) {
+        val currentFocus = synchronized(lock) { if (active && generation == received) focusCheck else null }
+        if (currentFocus == null || !currentFocus() || !WaylandCompositor.isTextInputFallbackListener(guestListener)) {
+            Log.d(TAG, "guest text fallback skipped outside the active focused session")
+            complete(token)
+            return
+        }
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        if (bytes.isEmpty() || bytes.size > MAX_BYTES) {
+            complete(token)
+            return
+        }
+        val queue = synchronized(lock) {
+            if (active && generation == received) executor else null
+        }
+        if (queue == null) {
+            complete(token)
+            return
+        }
+        try {
+            queue.execute {
+                try {
+                    val delivery = send(bytes, received, token)
+                    if (delivery == TextDelivery.UNRESOLVED) recover(token)
+                    else complete(token, delivery)
+                } finally {
+                    releaseRunning(token)
+                }
+            }
+        } catch (e: RejectedExecutionException) {
+            complete(token)
+        }
+    }
+
+    private fun recover(token: Int) {
+        if (probe()) {
+            complete(token)
+            return
+        }
+        val marked = synchronized(lock) {
+            if (pendingToken == token && failedToken == 0) {
+                failedToken = token
+                WaylandCompositor.completeTextInputFallback(token, TextDelivery.UNRESOLVED.result)
+                scheduleRetryLocked(token, INITIAL_DELAY_MS)
+                true
+            } else {
+                false
+            }
+        }
+        if (marked) Log.w(TAG, "text injection could not be confirmed")
+    }
+
+    private fun scheduleRetryLocked(token: Int, delayMs: Long) {
+        if (!active || failedToken != token || pendingToken != token) return
+        val queue = executor ?: return
+        val current = generation
+        try {
+            queue.schedule({ retryProbe(current, token, delayMs) }, delayMs, TimeUnit.MILLISECONDS)
+        } catch (e: RejectedExecutionException) {
+        }
+    }
+
+    private fun retryProbe(received: Long, token: Int, delayMs: Long) {
+        val ready = synchronized(lock) {
+            active && generation == received && failedToken == token && pendingToken == token
+        }
+        if (!ready) return
+        val proven = probe()
+        val owned = synchronized(lock) {
+            if (proven) {
+                if (active && generation == received && failedToken == token && pendingToken == token) {
+                    pendingToken = 0
+                    runningToken = 0
+                    failedToken = 0
+                    true
+                } else {
+                    false
+                }
+            } else {
+                if (active && generation == received && failedToken == token && pendingToken == token) {
+                    val next = (delayMs * 2).coerceAtMost(MAX_DELAY_MS)
+                    scheduleRetryLocked(token, next)
+                }
+                false
+            }
+        }
+        if (owned) WaylandCompositor.completeTextInputFallback(token, TextDelivery.NOT_DELIVERED.result)
+    }
+
+    private fun probe(): Boolean {
+        val live = LocalSocket()
+        return try {
+            live.connect(LocalSocketAddress(endpoint().path, LocalSocketAddress.Namespace.FILESYSTEM))
+            live.soTimeout = TIMEOUT_MS
+            val out = live.outputStream
+            out.write(lengthPrefix(0))
+            out.flush()
+            live.inputStream.read() == 0
+        } catch (e: IOException) {
+            Log.w(TAG, "could not probe guest text input state", e)
+            false
+        } finally {
+            close(live)
+        }
+    }
+
+    private fun complete(token: Int, delivery: TextDelivery = TextDelivery.NOT_DELIVERED) {
+        val owned = synchronized(lock) {
+            if (pendingToken == token) {
+                pendingToken = 0
+                runningToken = 0
+                failedToken = 0
+                true
+            } else {
+                false
+            }
+        }
+        if (owned) WaylandCompositor.completeTextInputFallback(token, delivery.result)
+    }
+
+    private fun releaseRunning(token: Int) {
+        synchronized(lock) {
+            if (runningToken == token) runningToken = 0
+        }
+    }
+
+    private fun send(bytes: ByteArray, received: Long, token: Int): TextDelivery {
+        val live = LocalSocket()
+        if (!claim(live, received, token)) {
+            close(live)
+            return TextDelivery.NOT_DELIVERED
+        }
+        var requested = false
+        try {
+            live.connect(LocalSocketAddress(endpoint().path, LocalSocketAddress.Namespace.FILESYSTEM))
+            live.soTimeout = TIMEOUT_MS
+            if (!isCurrent(received)) return TextDelivery.NOT_DELIVERED
+            val out = live.outputStream
+            out.write(lengthPrefix(bytes.size))
+            requested = true
+            out.write(bytes)
+            out.flush()
+            val input = live.inputStream
+            val ack = try {
+                input.read()
+            } catch (e: IOException) {
+                // Android may report a socket read timeout as a plain IOException.
+                requestCancel(live)
+                input.read()
+            }
+            if (ack == 0) Log.d(TAG, "guest did not complete text delivery")
+            if (ack != 0 && ack != 1 && isCurrent(received)) Log.w(TAG, "guest did not acknowledge text delivery")
+            return when (ack) {
+                1 -> TextDelivery.DELIVERED
+                0 -> TextDelivery.NOT_DELIVERED
+                else -> TextDelivery.UNRESOLVED
+            }
+        } catch (e: IOException) {
+            if (isCurrent(received)) Log.w(TAG, "could not hand text to the guest", e)
+            if (!requested) return TextDelivery.NOT_DELIVERED
+            return TextDelivery.UNRESOLVED
+        } finally {
+            release(live)
+            close(live)
+        }
+    }
+
+    private fun requestCancel(live: LocalSocket) {
+        try {
+            live.shutdownOutput()
+        } catch (e: IOException) {
+            Log.w(TAG, "could not request guest text input cancellation", e)
+        }
+    }
+
+    private fun isCurrent(received: Long) = synchronized(lock) { active && generation == received }
+
+    private fun claim(live: LocalSocket, received: Long, token: Int) = synchronized(lock) {
+        if (!active || generation != received || pendingToken != token || runningToken != 0 || failedToken != 0) {
+            false
+        } else {
+            runningToken = token
+            socket = live
+            true
+        }
+    }
+
+    private fun release(live: LocalSocket) {
+        synchronized(lock) {
+            if (socket === live) socket = null
+        }
+    }
+
+    private fun endpoint(): File = File(LinuxRuntime.sessionRoot(appContext), "text-input.sock")
+
+    private fun lengthPrefix(size: Int): ByteArray {
+        val flagged = if (size == 0) size else size or Int.MIN_VALUE
+        return byteArrayOf(
+            (flagged ushr 24).toByte(),
+            (flagged ushr 16).toByte(),
+            (flagged ushr 8).toByte(),
+            flagged.toByte(),
+        )
+    }
+
+    private fun close(sock: LocalSocket) {
+        try {
+            sock.close()
+        } catch (e: IOException) {
+        }
+    }
+
+    private companion object {
+        const val TAG = "SessionTextInput"
+        const val MAX_BYTES = 65536
+        const val TIMEOUT_MS = 3000
+        const val INITIAL_DELAY_MS = 500L
+        const val MAX_DELAY_MS = 5000L
+    }
+}

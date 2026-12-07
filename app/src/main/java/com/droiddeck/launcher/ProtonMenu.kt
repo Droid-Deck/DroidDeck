@@ -45,11 +45,12 @@ internal class ProtonMenu(
     var experimentalReleases by Operation.experimentalReleases
     companion object {
         const val EXPERIMENTAL = "experimental"
+        private val REMEMBERED = setOf(ProtonExtras.OWN, ProtonExtras.ANTICHEAT)
     }
     @VisibleForTesting internal var latestCheck: (Boolean) -> Boolean = { force -> ProtonExtras.checkLatest(activity, force) }
     @VisibleForTesting internal var experimentalRefresh: () -> List<ExperimentalProtons.Release>? = { ExperimentalProtons.refresh(activity) }
     @VisibleForTesting internal var installer: (ProtonExtras.Tool, (String, Int) -> Unit) -> String? =
-        { tool, progress -> ProtonExtras.install(activity, tool, progress) }
+        { tool, progress -> ProtonExtras.install(activity, tool, onProgress = progress) }
 
     fun installProton(id: String, automatic: Boolean = false) {
         val tool = ProtonExtras.tools.firstOrNull { it.id == id } ?: return
@@ -66,7 +67,7 @@ internal class ProtonMenu(
                     ui.post { protonStage = label; protonPercent = value }
                 }
             }.getOrElse { it.message ?: it.javaClass.simpleName }
-            if (problem == null && !automatic && tool.id == ProtonExtras.OWN) ProtonExtras.setDeclined(activity, false)
+            if (problem == null && !automatic && tool.id in REMEMBERED) ProtonExtras.setDeclined(activity, false, tool.id)
             if (tool.id == ProtonExtras.OWN) {
                 if (problem == null) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem)
                 Onboarding.recheck(activity)
@@ -96,7 +97,7 @@ internal class ProtonMenu(
         protonPercent = -1
         Thread({
             if (older) ProtonExtras.removeOlder(activity, tool) else ProtonExtras.remove(activity, tool, dir)
-            if (tool.id == ProtonExtras.OWN && ProtonExtras.installedAll(activity, tool).isEmpty()) ProtonExtras.setDeclined(activity, true)
+            if (tool.id in REMEMBERED && ProtonExtras.installedAll(activity, tool).isEmpty()) ProtonExtras.setDeclined(activity, true, tool.id)
             ui.post {
                 protonBusyId = null
                 protonStage = null
@@ -156,9 +157,9 @@ internal class ProtonMenu(
 
     fun refreshProtons() {
         refreshExperimental()
-        protonRows = ProtonExtras.tools.map {
+        protonRows = ProtonExtras.offered(activity).map {
             val all = ProtonExtras.installedAll(activity, it)
-            ProtonRow(it.id, it.name, all.lastOrNull(), ProtonExtras.queued(activity, it), all, ProtonExtras.update(activity, it))
+            ProtonRow(it.id, if (it.label != 0) activity.getString(it.label) else it.name, all.lastOrNull(), ProtonExtras.queued(activity, it), all, ProtonExtras.update(activity, it))
         }
     }
 
