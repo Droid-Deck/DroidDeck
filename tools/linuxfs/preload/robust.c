@@ -140,7 +140,7 @@ static struct robust_list_head *thread_robust_head(void) {
     if ((uintptr_t)candidate & (sizeof(void *) - 1)) {
       continue;
     }
-    if (process_vm_readv(getpid(), &local, 1, &remote, 1, 0) != (ssize_t)sizeof(copy)) {
+    if (process_vm_readv(gettid(), &local, 1, &remote, 1, 0) != (ssize_t)sizeof(copy)) {
       continue;
     }
     uintptr_t entry = (uintptr_t)copy.list.next;

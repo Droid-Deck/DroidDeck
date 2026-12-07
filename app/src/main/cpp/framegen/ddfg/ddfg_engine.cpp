@@ -27,7 +27,31 @@ VkImageMemoryBarrier bar(VkImage img, VkImageLayout from, VkImageLayout to,
 }
 
 Engine::Engine() = default;
-Engine::~Engine() { destroyRing(); fg_.destroy(); }
+Engine::~Engine() { (void)destroy(); }
+
+bool Engine::destroy() {
+    if (!fg_.destroy()) {
+        DDFG_LOGE("native: retaining the input ring because GPU completion is unknown");
+        return false;
+    }
+    if (!destroyRing(true)) {
+        DDFG_LOGE("native: could not release the input ring during teardown");
+        return false;
+    }
+    dev_ = VK_NULL_HANDLE;
+    unavailable_ = true;
+    return true;
+}
+
+void Engine::abandon() {
+    fg_.abandon();
+    ring_[0] = Slot{};
+    ring_[1] = Slot{};
+    dev_ = VK_NULL_HANDLE;
+    queue_ = VK_NULL_HANDLE;
+    phys_ = VK_NULL_HANDLE;
+    unavailable_ = true;
+}
 
 bool Engine::init(const VkTable& table, VkPhysicalDevice phys, VkDevice dev,
                   uint32_t queueFamily, VkQueue queue) {
@@ -59,15 +83,29 @@ bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
     if (unavailable_ || w == 0 || h == 0 || fmt == VK_FORMAT_UNDEFINED) return false;
     if (builtW_ == w && builtH_ == h && builtFmt_ == fmt && fg_.valid()) return true;
 
-
-    if (!fg_.onResize(VkExtent2D{w, h}, fmt,  false)) {
+    const bool formatChanged = fmt != builtFmt_;
+    if (!fg_.onResize(VkExtent2D{w, h}, fmt, formatChanged)) {
         DDFG_LOGE("native: onResize %ux%u failed; frame generation unavailable", w, h);
         unavailable_ = true;
         return false;
     }
-    destroyRing();
+    bool deviceLost = false;
+    if (!destroyRing(false, &deviceLost)) {
+        DDFG_LOGE("native: could not safely release the previous input ring");
+        unavailable_ = true;
+        return false;
+    }
+    if (deviceLost) {
+        DDFG_LOGE("native: device lost while releasing the input ring");
+        unavailable_ = true;
+        return false;
+    }
     for (Slot& s : ring_) {
-        if (!makeSlot(s, w, h, fmt)) { destroyRing(); unavailable_ = true; return false; }
+        if (!makeSlot(s, w, h, fmt)) {
+            destroyRing(true);
+            unavailable_ = true;
+            return false;
+        }
     }
     builtW_ = w; builtH_ = h; builtFmt_ = fmt;
     history_ = 0; curr_ = 0; frames_ = 0;
@@ -178,11 +216,37 @@ void Engine::destroySlot(Slot& s) {
     s = Slot{};
 }
 
-void Engine::destroyRing() {
-    if (dev_ == VK_NULL_HANDLE || !dd_.DeviceWaitIdle) return;
-    if (ring_[0].img || ring_[1].img) dd_.DeviceWaitIdle(dev_);
-    destroySlot(ring_[0]); destroySlot(ring_[1]);
+bool Engine::destroyRing(bool deviceIdleConfirmed, bool* deviceLost) {
+    if (deviceLost) *deviceLost = false;
+    const bool hasResources = ring_[0].img || ring_[0].mem || ring_[0].view ||
+                              ring_[1].img || ring_[1].mem || ring_[1].view;
+    if (!hasResources) {
+        history_ = 0;
+        return true;
+    }
+    if (dev_ == VK_NULL_HANDLE) {
+        DDFG_LOGE("native: cannot release the input ring without a valid device");
+        return false;
+    }
+    if (!deviceIdleConfirmed) {
+        if (!dd_.DeviceWaitIdle) {
+            DDFG_LOGE("native: cannot release the input ring without vkDeviceWaitIdle");
+            return false;
+        }
+        const VkResult result = dd_.DeviceWaitIdle(dev_);
+        if (result == VK_ERROR_DEVICE_LOST) {
+            if (deviceLost) *deviceLost = true;
+            unavailable_ = true;
+        } else if (result != VK_SUCCESS) {
+            DDFG_LOGE("native: DeviceWaitIdle failed (%d); retaining the input ring", (int)result);
+            unavailable_ = true;
+            return false;
+        }
+    }
+    destroySlot(ring_[0]);
+    destroySlot(ring_[1]);
     history_ = 0;
+    return true;
 }
 
 }
