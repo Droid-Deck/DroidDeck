@@ -45,7 +45,8 @@ class SystemFrcTest(unittest.TestCase):
 
     def test_compositor_pauses_zero_copy_for_it(self):
         compositor = (SRC / 'compositor.c').read_text()
-        self.assertIn('const int sys_frc = !g_scene_layer_only && system_frc_active(now_ns());', compositor)
+        self.assertIn('const int sys_frc = !g_scene_layer_only && !vkp_quest_layer_presentation() && system_frc_active(now_ns());',
+                      compositor)
         self.assertIn('!bfi && !sys_frc && !cardboard', compositor)
         self.assertIn('const int blocked = sys_frc ? 5 :', compositor)
 

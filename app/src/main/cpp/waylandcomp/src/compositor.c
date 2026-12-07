@@ -3219,7 +3219,8 @@ static void render_scene(void) {
     struct surface *layer_only = ahb_only ? ahb_only : hdr_unimported_fullscreen(&dl, w, h);
     g_scene_layer_only = hdr_route == 3 || layer_only;
     const int bfi = g_bfi_running && !g_scene_layer_only;
-    const int sys_frc = !g_scene_layer_only && system_frc_active(now_ns());
+    /* Quest shows every scene on a display layer: its Android swapchain shows corrupt frames. */
+    const int sys_frc = !g_scene_layer_only && !vkp_quest_layer_presentation() && system_frc_active(now_ns());
     /* The compositor pass BFI and the system's interpolation need is route 2; a fullscreen HDR scene on route 0 would
      * lose its HDR there too. */
     if ((bfi || sys_frc) && (hdr_route == 1 || (hdr_route == 0 && hs.n_hdr > 0))) hdr_route = 2;
