@@ -421,7 +421,10 @@ for left in "$parts"/*; do
   [ -e "$left" ] || continue
   name=${left##*/}
   name=${name%.unpacked}
-  grep -qF " $name " "$work/parts" || rm -rf "$left"
+  grep -qF " $name " "$work/parts" && continue
+  # A split package the client fetches by its own name is kept for the retry.
+  grep -qF "\"$name\"" "$work/manifest" && continue
+  rm -rf "$left"
 done
 done_bytes=0
 if [ "$parallel" -gt 1 ]; then
@@ -486,6 +489,7 @@ while read -r block name sum bytes; do
   done
   [ -n "$fetched" ] || { echo "droiddeck-steam-install: $name failed on every CDN" >&2; exit 1; }
   mv -f "$parts/$name" "$target"
+  echo "${fetched#https://}/" > "$steam_root/package/droiddeck-cdn"
 done < "$work/packages"
 fi
 rm -rf "$parts"

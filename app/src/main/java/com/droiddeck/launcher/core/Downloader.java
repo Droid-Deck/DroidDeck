@@ -413,7 +413,8 @@ public final class Downloader {
             pool.shutdownNow();
         }
         List<String> ordered = new ArrayList<>(sources);
-        ordered.sort((a, b) -> Long.compare(rates.getOrDefault(b, 0L), rates.getOrDefault(a, 0L)));
+        Map<String, Long> snapshot = new java.util.HashMap<>(rates);
+        ordered.sort((a, b) -> Long.compare(snapshot.getOrDefault(b, 0L), snapshot.getOrDefault(a, 0L)));
         return ordered;
     }
 

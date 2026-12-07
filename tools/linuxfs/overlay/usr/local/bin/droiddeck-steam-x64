@@ -95,7 +95,7 @@ x64_sync_client() {
     rm -rf "$work"; return 0
   fi
   version=$(awk -F'"' '$2 == "version" { print $4; exit }' "$work/manifest")
-  if [ -z "$version" ] || [ "$version" = "$cur" ]; then
+  if [ -z "$version" ] || { [ "$version" = "$cur" ] && [ -f "$STEAM_X64/package/droiddeck-installed" ]; }; then
     rm -rf "$work"; return 0
   fi
   x64_client_parts "$work/manifest" > "$work/parts"
@@ -435,7 +435,8 @@ github_sources() {
 fix_backslashes() {
   local odd fixed
   find "$STEAM_X64" -depth -name '*\\*' | while read -r odd; do
-    fixed=${odd//\\/\/}
+    rest=${odd#"$STEAM_X64"/}
+    fixed=$STEAM_X64/${rest//\\/\/}
     mkdir -p "$(dirname "$fixed")"
     if [ -d "$odd" ]; then
       cp -a "$odd/." "$fixed/" && rm -rf "$odd"
@@ -454,8 +455,9 @@ x64_download() {
       return 0
     fi
     # A source that stopped short leaves its bytes for the next one to resume; a
-    # finished download that fails the digest is not worth appending to.
-    [ "$rc" = 0 ] && rm -f "$out"
+    # finished download that fails the digest, or one a cached file too large to
+    # resume answers with 416, is not worth appending to.
+    case "$rc" in 0|33) rm -f "$out";; esac
   done
   return 1
 }
