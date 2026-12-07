@@ -350,7 +350,10 @@ FRAME_LIMIT_JS = r"""
     if (!Array.isArray(rates) || rates.length === 0) return;
     const current = settings.clientSettings;
     const value = current.gamescope_app_target_framerate;
-    if (value !== self.written) self.wanted = value;
+    if (value !== self.written) {
+      self.wanted = value;
+      self.written = null;
+    }
     if (!current.gamescope_enable_app_target_framerate) return;
     const fitting = rates.filter(rate => rate <= self.wanted);
     const next = fitting.length ? Math.max(...fitting) : Math.min(...rates);

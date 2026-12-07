@@ -44,6 +44,7 @@ import com.droiddeck.launcher.session.SessionPrefs
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 
 @SuppressLint("ViewConstructor")
@@ -63,6 +64,7 @@ class InputSurfaceView(
     private val art by lazy(LazyThreadSafetyMode.NONE) { PadArt(context) }
     private var artworkDpad = emptyList<HoldButton>()
     private val artworkDpadBounds = RectF()
+    private var crossDpads = emptyList<Pair<List<HoldButton>, RectF>>()
     private var requestedLayout = customLayout
     init { customLayout = surfaceStyle.shown(customLayout); addView(content, LayoutParams(-1, -1)); renderCustom(pad) }
 
@@ -135,7 +137,7 @@ class InputSurfaceView(
         val views = owners.values.distinct()
         owners.clear()
         for (view in views) {
-            if (view is HoldButton) { view.cancel(); continue }
+            if (view is HoldButton) { view.cancelTouches(); continue }
             val cancel = MotionEvent.obtain(event.downTime, event.eventTime, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
             try { view.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
         }
@@ -174,8 +176,21 @@ class InputSurfaceView(
         val now = android.os.SystemClock.uptimeMillis()
         val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
         try { cancelOwners(cancel) } finally { cancel.recycle() }
+        customCanvas?.let { canvas -> for (i in 0 until canvas.childCount) (canvas.getChildAt(i) as? HoldButton)?.cancel() }
         forwardedPointers = 0
         elementSources.forEach { it.release() }
+    }
+
+    /** Presses a button as a finger would, for input from outside the screen; [holder] tells holds apart. */
+    fun hold(elementId: String, holder: Int, held: Boolean, cancelled: Boolean = false): Boolean {
+        val canvas = customCanvas ?: return false
+        for (i in 0 until canvas.childCount) {
+            val button = canvas.getChildAt(i) as? HoldButton ?: continue
+            if ((button.tag as? InputSurfaceElement)?.id != elementId) continue
+            button.press(-1 - holder, held, cancelled)
+            return true
+        }
+        return false
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
@@ -185,6 +200,7 @@ class InputSurfaceView(
 
     private fun renderCustom(pad: PadBridge?) {
         artworkDpad = emptyList()
+        crossDpads = emptyList()
         val canvas = object : ViewGroup(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val layout = customLayout
@@ -203,6 +219,7 @@ class InputSurfaceView(
                     child.layout(x, y, x + child.measuredWidth, y + child.measuredHeight)
                 }
                 updateArtworkDpad(this)
+                updateCrossDpad(this)
             }
 
             override fun dispatchDraw(canvas: Canvas) {
@@ -219,11 +236,11 @@ class InputSurfaceView(
                 super.dispatchDraw(canvas)
             }
         }
-        canvas.clipChildren = customLayout.none { it.kind == InputElementKind.STICK && (classic(it) || adaptive(it)) }
+        canvas.clipChildren = customLayout.none { it.kind == InputElementKind.STICK && (classic(it) || it.adaptiveStick) }
         for (element in customLayout) {
             val source = pad?.let { InputSurfaceSource(it, inputRole, element).also { s -> elementSources += s } }
             canvas.addView(when (element.kind) {
-                InputElementKind.STICK -> StickView(context, element, source, element.floating, element.hideWhenIdle && pad != null)
+                InputElementKind.STICK -> StickView(context, element, source, element.floating, element.hideStickAtRest && pad != null)
                 InputElementKind.TRACKPAD -> TrackpadView(context, element.control == InputControl.RIGHT_PAD, captioned = element.showLabel,
                     stock = element.id == "legacy:${element.control.id}", source = source)
                 InputElementKind.DPAD -> DirectionPad(context, element, source)
@@ -244,11 +261,39 @@ class InputSurfaceView(
             canvas.getChildAt(index) as? HoldButton
         }
         val previous = artworkDpad
-        artworkDpad = if (crossed(buttons)) buttons else emptyList()
+        artworkDpad = if (crossed(buttons, artworkDpadBounds)) buttons else emptyList()
         if (artworkDpad != previous) (previous + artworkDpad).forEach { it.invalidate() }
     }
 
-    private fun crossed(buttons: List<HoldButton>): Boolean {
+    private fun updateCrossDpad(canvas: ViewGroup) {
+        val buttons = (0 until canvas.childCount).map(canvas::getChildAt).filterIsInstance<HoldButton>()
+        val (ups, rights, downs, lefts) = DIRECTIONS.map { direction -> buttons.filter { (it.tag as? InputSurfaceElement)?.control == direction } }
+        crossDpads = ups.flatMap { up -> rights.flatMap { right -> downs.flatMap { down ->
+            lefts.mapNotNull { left -> listOf(up, right, down, left).let { arms -> hole(arms)?.let { arms to it } } } } } }
+    }
+
+    private fun hole(buttons: List<HoldButton>): RectF? {
+        val (up, right, down, left) = buttons
+        val hole = RectF(left.right.toFloat(), up.bottom.toFloat(), right.left.toFloat(), down.top.toFloat())
+        val across = max(up.left, down.left) to min(up.right, down.right)
+        val along = max(left.top, right.top) to min(left.bottom, right.bottom)
+        return hole.takeIf {
+            !it.isEmpty && across.first < across.second && along.first < along.second &&
+                across.first < it.right && across.second > it.left && along.first < it.bottom && along.second > it.top
+        }
+    }
+
+    private fun crossTarget(x: Float, y: Float): HoldButton? {
+        val first = crossDpads.firstOrNull()?.first?.first() ?: return null
+        val hx = x - (originX(first) - first.left)
+        val hy = y - (originY(first) - first.top)
+        return crossDpads.filter { (arms, hole) -> arms.all { it.visibility == VISIBLE } && hole.contains(hx, hy) }
+            .flatMap { it.first }.distinct().minByOrNull { arm ->
+                hypot(max(max(arm.left - hx, hx - arm.right), 0f), max(max(arm.top - hy, hy - arm.bottom), 0f))
+            }
+    }
+
+    private fun crossed(buttons: List<HoldButton>, bounds: RectF): Boolean {
         if (buttons.size != DIRECTIONS.size) return false
         val (up, right, down, left) = buttons
         val centerX = (left.left + right.right) / 2f
@@ -258,7 +303,7 @@ class InputSurfaceView(
             kotlin.math.abs((left.top + left.bottom) / 2f - centerY) > 2f ||
             kotlin.math.abs((right.top + right.bottom) / 2f - centerY) > 2f ||
             up.bottom >= down.top || left.right >= right.left) return false
-        artworkDpadBounds.set(left.left.toFloat(), up.top.toFloat(), right.right.toFloat(), down.bottom.toFloat())
+        bounds.set(left.left.toFloat(), up.top.toFloat(), right.right.toFloat(), down.bottom.toFloat())
         return true
     }
 
@@ -284,6 +329,7 @@ class InputSurfaceView(
         val views = (canvas.childCount - 1 downTo 0).map(canvas::getChildAt).filter { it.visibility == VISIBLE }
         views.firstOrNull { !(it is StickView && it.adaptive) && hits(it, x, y, 0f) }?.let { return it }
         views.filter { it is HoldButton && hits(it, x, y, slack(it)) }.minByOrNull { distance(it, x, y) }?.let { return it }
+        crossTarget(x, y)?.let { return it }
         if (views.any { it is HoldButton && hits(it, x, y, slack(it) + ADAPTIVE_CLEARANCE_PX) }) return null
         return views.filter { it is StickView && it.adaptive && it !in owners.values && (hits(it, x, y, 0f) || it.captures(x - originX(it), y - originY(it))) }
             .minByOrNull { distance(it, x, y) }
@@ -449,17 +495,22 @@ class InputSurfaceView(
 
         fun press(pointer: Int, pressed: Boolean, cancelled: Boolean = false) {
             if (pressed) pointers.add(pointer) else pointers.remove(pointer)
-            set(pointers.isNotEmpty(), cancelled)
+            set(pointers.isNotEmpty(), cancelled, touch = pointer >= 0)
         }
 
         fun cancel() { pointers.clear(); set(false, cancelled = true); source?.release() }
 
+        fun cancelTouches() {
+            pointers.removeAll { it >= 0 }
+            if (pointers.isEmpty()) cancel()
+        }
+
         override fun onDetachedFromWindow() { cancel(); super.onDetachedFromWindow() }
 
-        private fun set(pressed: Boolean, cancelled: Boolean = false) {
+        private fun set(pressed: Boolean, cancelled: Boolean = false, touch: Boolean = true) {
             if (down == pressed) return
             down = pressed
-            if (pressed) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
+            if (pressed && touch) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
             if (!pressed && cancelled) source?.cancel() else source?.update(if (pressed) 1f else 0f)
             invalidate()
             if (artwork != null && this in artworkDpad) customCanvas?.invalidate()
@@ -590,7 +641,7 @@ class InputSurfaceView(
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val knob = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        val adaptive get() = adaptive(element)
+        val adaptive get() = element.adaptiveStick
 
         fun reach() = min(width, height) * if (classic(element)) CLASSIC_REACH else PANEL_REACH
 
@@ -807,8 +858,6 @@ class InputSurfaceView(
         internal val TEXT = Color.rgb(0xF2, 0xF4, 0xF7)
         private val TEXT_DIM = Color.rgb(0x7A, 0x80, 0x8A)
         private val KNOB = Color.rgb(0x2A, 0x2D, 0x33)
-
-        private fun adaptive(element: InputSurfaceElement) = element.kind == InputElementKind.STICK && element.floating && element.hideWhenIdle
 
         private fun classic(element: InputSurfaceElement) = (element.id == "legacy:${element.control.id}" || element.id == "builtin:keyboard") &&
             (element.buttonShape == InputButtonShape.CIRCLE || element.buttonShape == InputButtonShape.PILL)

@@ -110,6 +110,16 @@ const change = async next => { rates = next; notify.forEach(callback => callback
   await change([36, 48, 144]);
   await fire();
   assert.deepStrictEqual(writes, [72, 120, 60, 48, 48, 48, 55, 60, 36], 'a limit below every offered rate moves to the lowest one');
+  const writesBeforeManual = writes.slice();
+  settingsStore.clientSettings.gamescope_app_target_framerate = 48;
+  await change([36, 48, 144]);
+  await fire();
+  settingsStore.clientSettings.gamescope_app_target_framerate = 36;
+  await change([36, 48, 144]);
+  await fire();
+  assert.strictEqual(settingsStore.clientSettings.gamescope_app_target_framerate, 36,
+                     'a new manual selection equal to an old automatic write must stick');
+  assert.deepStrictEqual(writes, writesBeforeManual);
   delete window.__droiddeckFrameLimit;
   webpackChunksteamui.push = ([, , callback]) => callback(webpack({ 1: modules[1], 2: modules[2] }));
   assert.strictEqual(eval(script), 'unavailable');
