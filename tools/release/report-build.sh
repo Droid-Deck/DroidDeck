@@ -14,9 +14,7 @@ MARK="<!-- droiddeck-pr-build -->"
       echo "The \`droiddeck-apk\` artifact is [on this run]($RUN_URL), signed with the public test key. Unit tests run in the separate **Unit tests** workflow and must pass before merging."
       echo
       echo "Same-repository PRs and PRs opened by contributors listed in \`.github/trusted-test-builds.txt\` are eligible for automatic release-signed test builds once the APK compiles. Label the PR \`no-test-build\` to skip that."
-      echo "For other PRs, a maintainer can add the \`publish-test\` label to request a signed build."
-      echo
-      echo "Fallback: [open **PR Release Publish**]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/pr-release-publish.yml) on \`main\` and enter PR \`$PR\`."
+      echo "For other PRs, a maintainer can [open **PR Release Publish**]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/pr-release-publish.yml) , choose **Run workflow** on \`main\`, and enter PR \`$PR\`."
       ;;
     success:*)
       echo "###  APK publication incomplete"
