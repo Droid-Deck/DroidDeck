@@ -1971,6 +1971,7 @@ static int session_processes(pid_t *out, int max) {
 }
 
 static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
+  int64_t began = clock_ns(CLOCK_MONOTONIC), stopped = 0, written = 0;
   procs = xcalloc(MAX_PROCS, sizeof(*procs));
   objs = xcalloc(MAX_OBJS, sizeof(*objs));
   epolls = xcalloc(MAX_EPOLL, sizeof(*epolls));
@@ -2033,6 +2034,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   set.mono_ns = clock_ns(CLOCK_MONOTONIC) + shifted[0];
   set.boot_ns = clock_ns(CLOCK_BOOTTIME) + shifted[1];
   objdata = open_out(dir, "objects.data");
+  stopped = clock_ns(CLOCK_MONOTONIC);
   for (int i = 0; i < count; i++) {
     struct snap_proc *p = &procs[i];
     target = list[i];
@@ -2135,10 +2137,14 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
           "connections inside the set), %d epoll entries\n",
           set.nprocs, set.nobjs, pairs, external, ip, tcp_pairs, set.nepoll);
   dump_committed = kill_after;
+  written = clock_ns(CLOCK_MONOTONIC);
   for (int i = 0; i < count; i++) {
     if (kill_after) kill(list[i], SIGKILL);
   }
   if (kill_after) drop_file_cache(list, count);
+  // where a slow save went: the programs' GPU state and stopping them, their memory, letting the cache go
+  fprintf(stderr, "ddsnap: %lld ms to stop the session, %lld ms to write it, %lld ms after\n", (long long)((stopped - began) / 1000000),
+          (long long)((written - stopped) / 1000000), (long long)((clock_ns(CLOCK_MONOTONIC) - written) / 1000000));
   if (!kill_after) {
     vk_rebuild_asked();
     for (int i = 0; i < nseized; i++) ptrace(PTRACE_DETACH, seized[i], 0, 0);

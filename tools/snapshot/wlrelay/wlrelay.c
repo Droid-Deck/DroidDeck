@@ -30,6 +30,8 @@
 #include <time.h>
 #include <unistd.h>
 
+static uint64_t dmabuf_identity(uint64_t ino);
+
 #define SERVER_ID_START 0xff000000u
 #define RELAY_OWNED 0xffffffffu  // an upstream id the relay took for itself (its roundtrips' callbacks)
 #define MAX_FDS_OUT 28
