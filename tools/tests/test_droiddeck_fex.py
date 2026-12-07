@@ -28,6 +28,21 @@ def elf(machine, data=1, size=64):
     return bytes(head)
 
 
+class FollowSteamFexDispatchTest(unittest.TestCase):
+    def test_arm_proton_route_resolves_steam_hints_on_the_game_not_the_client(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "game-environment.json"
+            config.write_text(json.dumps({"version": 1, "followSteamFex": {"FEX_TSOENABLED": "1"}}))
+            env = {"SteamAppId": "42", "STEAM_COMPAT_DATA_PATH": "/compatdata/42", "STEAM_FEX_TSOENABLED": "0"}
+            with mock.patch.dict(G, {"BIN_DIR": str(BIN), "GAME_ENVIRONMENT": str(config)}):
+                game = FEX["game_environment"](env, ["/tmp/game.exe"],
+                                                ["/tmp/proton", "waitforexitandrun", "/tmp/game.exe"])
+                native = FEX["game_environment"](env, ["/tmp/native-game"])
+            self.assertEqual(game["FEX_TSOENABLED"], "0")
+            self.assertEqual(native["FEX_TSOENABLED"], "1")
+            self.assertNotIn("FEX_TSOENABLED", env)
+
+
 class FexTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())

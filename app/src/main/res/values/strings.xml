@@ -143,6 +143,8 @@
     <string name="game_settings_title">Games</string>
     <string name="fex_default_label">Stock FEX</string>
     <string name="fex_default_detail">No FEX tuning applied.</string>
+    <string name="fex_follow_steam_label">Follow Steam</string>
+    <string name="fex_follow_steam_detail">Use Steam’s available FEX hints for Proton games. Otherwise use Performance + TSO. Per-game settings still win.</string>
     <string name="fex_stability_label">Stability</string>
     <string name="fex_stability_detail">Safest, slowest settings.</string>
     <string name="fex_compatibility_label">Compatibility</string>

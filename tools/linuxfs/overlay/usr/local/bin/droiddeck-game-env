@@ -812,11 +812,45 @@ def game_images(env):
     return True
 
 
-def apply_config(env, config, app_id, fixes=None):
+STEAM_FEX_HINTS = {
+    "FEX_TSOENABLED": ("STEAM_FEX_TSOENABLED", "TSOEnabled"),
+    "FEX_MULTIBLOCK": ("STEAM_FEX_MULTIBLOCK", "Multiblock"),
+}
+
+
+def follow_steam_fex(env, fallback, app_id, steam_proton):
+    if not isinstance(fallback, dict):
+        raise ValueError("invalid Follow Steam FEX fallback")
+    runtime_id = app_number(env.get("SteamAppId") or env.get("STEAM_COMPAT_APP_ID"))
+    if not steam_proton or env.get("DROIDDECK_DIRECT_PROTON") == "1" or runtime_id != app_id \
+            or runtime_id is None or int(runtime_id) >= 2**31:
+        return fallback
+    # A caller-supplied FEX config takes the place of Proton's generated one. Do not
+    # mask it with DroidDeck defaults; explicit DroidDeck overrides are applied later.
+    config = env.get("FEX_APP_CONFIG")
+    if config and os.path.isfile(config):
+        return {}
+    result = fallback.copy()
+    override = env.get("STEAM_COMPAT_FEX_CONFIG", "")
+    # Use the actual launch variables, not the numeric Steam Frame metadata enums.
+    # Valve's nonempty override is a bitset: absent flags mean off. Ignore an
+    # unknown/malformed payload rather than treating it as an all-off override.
+    names = "|".join(name for _, name in STEAM_FEX_HINTS.values())
+    flags = dict(re.findall(rf"(?<![\w])({names}):([01])(?![\w])", override))
+    for target, (hint, option) in STEAM_FEX_HINTS.items():
+        value = flags.get(option, "0") if flags else env.get(hint)
+        if value in ("0", "1"):
+            result[target] = value
+    return result
+
+
+def apply_config(env, config, app_id, fixes=None, *, steam_proton=False):
     if config.get("version") != 1:
         raise ValueError("unsupported environment configuration")
     result = env.copy()
-    entries = split_game_gpu(config.get("shared", {}))
+    fallback = config.get("followSteamFex")
+    entries = follow_steam_fex(env, fallback, app_id, steam_proton) if fallback is not None else {}
+    entries = dict(entries, **split_game_gpu(config.get("shared", {})))
     for name, value in (fixes or {}).items():
         if name == "WINEDLLOVERRIDES" and entries.get(name, env.get(name)):
             value = entries.get(name, env.get(name)) + ";" + value
@@ -1754,7 +1788,7 @@ def main():
             launch_config_valid = False
         if launch_config_valid:
             try:
-                effective_env = apply_config(env, launch_config, app_id)
+                effective_env = apply_config(env, launch_config, app_id, steam_proton=True)
             except (OSError, ValueError, TypeError, AttributeError):
                 launch_config_valid = False
         if not launch_config_valid:
@@ -1825,7 +1859,7 @@ def main():
             if launch_config_valid:
                 if "vblank_mode" in config.get("shared", {}):
                     fixes.pop("vblank_mode", None)
-                env = apply_config(env, launch_config, app_id, fixes)
+                env = apply_config(env, launch_config, app_id, fixes, steam_proton=True)
             note = keyboard_helper_off(env)
             if note:
                 print("droiddeck-game-env: " + note, file=sys.stderr)
