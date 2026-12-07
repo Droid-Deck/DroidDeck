@@ -936,17 +936,11 @@ fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Mo
                         contentAlignment = Alignment.Center,
                         modifier = tabModifier(value).width(segment).fillMaxHeight()
                             .clip(pillShape)
-                            .then(
-                                if (chosen) {
-                                    // Keep the selected pill fill unchanged so the ring retains its contrast.
-                                    Modifier.glideBorder(
-                                        hot, pillShape,
-                                        selectedSegmentFocusColor(pal.signal, colors.onBackground, pal.onSignal),
-                                        hotFillAlpha = 0f,
-                                    )
-                                } else {
-                                    Modifier.glideBorder(hot, pillShape, pal.signal)
-                                },
+                            .glideBorder(
+                                hot, pillShape,
+                                if (chosen) selectedSegmentFocusColor(pal.signal, colors.onBackground, pal.onSignal) else pal.signal,
+                                // Keep the selected pill fill unchanged so the ring retains its contrast.
+                                hotFillAlpha = if (chosen) 0f else DEFAULT_FOCUS_RING_FILL,
                             )
                             .hoverable(src)
                             .selectable(selected = chosen, role = Role.Tab, interactionSource = src, indication = LocalIndication.current, onClick = pick)

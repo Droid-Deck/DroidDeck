@@ -58,7 +58,7 @@ internal class GlideSource {
     var shape: Shape by mutableStateOf<Shape>(androidx.compose.ui.graphics.RectangleShape)
     var color by mutableStateOf(Color.Transparent)
     var width by mutableStateOf(2.dp)
-    var fillAlpha by mutableFloatStateOf(RING_FILL)
+    var fillAlpha by mutableFloatStateOf(DEFAULT_FOCUS_RING_FILL)
     val requester = androidx.compose.ui.focus.FocusRequester()
 }
 
@@ -134,7 +134,7 @@ internal fun Modifier.glideBorder(
     restColor: Color = Color.Transparent,
     hotWidth: Dp = 2.dp,
     restWidth: Dp = 1.dp,
-    hotFillAlpha: Float = RING_FILL,
+    hotFillAlpha: Float = DEFAULT_FOCUS_RING_FILL,
 ): Modifier {
     val glide = LocalFocusGlide.current
     if (glide == null || !glide.accepts(LocalView.current)) {
@@ -163,7 +163,7 @@ private const val SETTLE_MS = 450L
 private const val STILL_MS = 120L
 private const val TRACK_MAX_MS = 2_000L
 
-private const val RING_FILL = 0.14f
+internal const val DEFAULT_FOCUS_RING_FILL = 0.14f
 
 private const val REPEAT_MS = 180L
 
@@ -215,7 +215,7 @@ private fun Modifier.focusGlideOverlay(glide: FocusGlide): Modifier {
     val color by animateColorAsState(cur?.color ?: lastColor, Motion.tw(160), label = "glideColor")
     var width by remember { mutableStateOf(2.dp) }
     if (cur != null) width = cur.width
-    var fillAlpha by remember { mutableFloatStateOf(RING_FILL) }
+    var fillAlpha by remember { mutableFloatStateOf(DEFAULT_FOCUS_RING_FILL) }
     if (cur != null) fillAlpha = cur.fillAlpha
 
     LaunchedEffect(glide, Motion.scale) {
