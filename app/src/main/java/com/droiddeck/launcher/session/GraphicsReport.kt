@@ -12,6 +12,7 @@ import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipReleases
 import com.droiddeck.launcher.gpu.VulkanInfo
 import java.io.File
+import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -27,7 +28,6 @@ object GraphicsReport {
     const val FILE = "graphics-report.txt"
     const val GAMES_DIR = "games"
 
-    /** One file in games/ past this is cut to its first part at the session's end. */
     private const val GAME_FILE_MAX = 20L * 1024 * 1024
     /** All of games/ past this loses its oldest launches. */
     private const val GAMES_TOTAL_MAX = 120L * 1024 * 1024
@@ -238,7 +238,7 @@ object GraphicsReport {
     internal fun capGames(games: File, fileMax: Long = GAME_FILE_MAX, totalMax: Long = GAMES_TOTAL_MAX) {
         if (!games.isDirectory) return
         games.walkTopDown().filter { it.isFile && it.length() > fileMax }.forEach { f ->
-            runCatching { java.io.RandomAccessFile(f, "rw").use { it.setLength(fileMax) } }
+            runCatching { keepHeadAndTail(f, fileMax) }
         }
         val launches = games.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }.orEmpty().toMutableList()
         fun size(d: File) = d.walkTopDown().filter { it.isFile }.sumOf { it.length() }
@@ -248,5 +248,55 @@ object GraphicsReport {
             total -= size(oldest)
             FileUtils.delete(oldest)
         }
+    }
+
+    internal fun keepHeadAndTail(f: File, max: Long) {
+        RandomAccessFile(f, "rw").use { file ->
+            val size = file.length()
+            if (size <= max) return
+            val marker = EnhancedSessionLogShare.TRUNCATION_MARKER.toByteArray()
+            val content = max - marker.size
+            if (content <= 0) {
+                file.setLength(max)
+                return
+            }
+            val headEnd = lineEndBefore(file, content / 2)
+            val tailStart = lineStartFrom(file, size - (content - headEnd), size)
+            file.seek(headEnd)
+            file.write(marker)
+            var dest = headEnd + marker.size
+            var src = tailStart
+            val buffer = ByteArray(LINE_SCAN)
+            while (src < size) {
+                file.seek(src)
+                val read = file.read(buffer, 0, minOf(buffer.size.toLong(), size - src).toInt())
+                if (read <= 0) break
+                file.seek(dest)
+                file.write(buffer, 0, read)
+                src += read
+                dest += read
+            }
+            file.setLength(dest)
+        }
+    }
+
+    private const val LINE_SCAN = 64 * 1024
+
+    private fun lineEndBefore(file: RandomAccessFile, limit: Long): Long {
+        val start = (limit - LINE_SCAN).coerceAtLeast(0)
+        val buffer = ByteArray((limit - start).toInt())
+        file.seek(start)
+        file.readFully(buffer)
+        val last = buffer.lastIndexOf('\n'.code.toByte())
+        return if (last < 0) limit else start + last + 1
+    }
+
+    private fun lineStartFrom(file: RandomAccessFile, from: Long, size: Long): Long {
+        val start = from - 1
+        val buffer = ByteArray(minOf(LINE_SCAN.toLong(), size - start).toInt())
+        file.seek(start)
+        file.readFully(buffer)
+        val first = buffer.indexOf('\n'.code.toByte())
+        return if (first < 0 || start + first + 1 >= size) from else start + first + 1
     }
 }
