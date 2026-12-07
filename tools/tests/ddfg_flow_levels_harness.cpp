@@ -346,7 +346,7 @@ void check_empty() {
 void check_working_set(const ddfg::FrameGen &fg) {
     assert(images.size() == static_cast<size_t>(32 - 2 * fg.flowFinest()));
     assert(buffers.size() == static_cast<size_t>(18 - fg.flowFinest()));
-    assert(descriptors.size() == static_cast<size_t>(54 - 4 * fg.flowFinest()));
+    assert(descriptors.size() == static_cast<size_t>(60 - 4 * fg.flowFinest()));
     assert(allocations.size() == images.size() + buffers.size());
 }
 
