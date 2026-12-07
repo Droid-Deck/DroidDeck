@@ -14,6 +14,7 @@
 #include <inttypes.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <limits.h>
 #include <linux/futex.h>
 #include <linux/netlink.h>
@@ -147,7 +148,7 @@ struct snap_obj {
   struct itimerspec its;
   uint64_t sigmask;
   int32_t pidfd_vpid, deleted;
-  int32_t sockproto, pad3;  // OBJ_SOCKET: the socket's protocol (a netlink family)
+  int32_t sockproto, nodelay;  // OBJ_SOCKET: the socket's protocol (a netlink family), TCP_NODELAY
   char path[PATH_LEN];
 };
 
@@ -958,6 +959,9 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
           break;
         }
         if (o->sodomain != AF_INET && o->sodomain != AF_INET6) break;
+        v = 0;
+        l = sizeof(v);
+        if (o->sotype == SOCK_STREAM && getsockopt(ofd, IPPROTO_TCP, TCP_NODELAY, &v, &l) == 0) o->nodelay = v;
         struct sockaddr_storage s;
         socklen_t sl = sizeof(s);
         if (getsockname(ofd, (struct sockaddr *)&s, &sl) == 0 && sl <= sizeof(o->name)) {
@@ -2373,6 +2377,11 @@ static void create_objects(void) {
     if ((o->kind == OBJ_UNIX || o->kind == OBJ_SOCKET) && o->peer >= 0 && o->peer < i) continue;  // placed with its peer
     place(fd, i);
   }
+  // Steam's client and its games exchange small messages over loopback TCP; with the option lost every
+  // reply waits out a delayed acknowledgement
+  for (int i = 0; i < set.nobjs; i++)
+    if (objs[i].kind == OBJ_SOCKET && objs[i].nodelay)
+      setsockopt(obj_fd(i), IPPROTO_TCP, TCP_NODELAY, &(int){1}, sizeof(int));
   syscall(SYS_close, data);
 }
 
@@ -2456,8 +2465,10 @@ static void restore_fds(void) {
     } else if (s->kind == FD_OBJ && s->obj >= 0) {
       int src = obj_fd(s->obj);
       if (objs[s->obj].kind == OBJ_PIPE && (s->status_flags & O_ACCMODE) == O_WRONLY) src = OBJ_FD_BASE + MAX_OBJS + s->obj;
-      if (objs[s->obj].kind == OBJ_MEMFILE && (s->status_flags & O_ACCMODE) != O_RDWR) {
-        // a read-only view of shared memory (Chromium hands these to its children and checks the mode)
+      int both_ends = objs[s->obj].kind == OBJ_PIPE && (s->status_flags & O_ACCMODE) == O_RDWR;
+      if (both_ends || (objs[s->obj].kind == OBJ_MEMFILE && (s->status_flags & O_ACCMODE) != O_RDWR)) {
+        // a read-only view of shared memory (Chromium hands these to its children and checks the mode), or
+        // a pipe held open both ways so that reading it never ends (bash sleeps on one)
         char self_fd[48];
         snprintf(self_fd, sizeof(self_fd), "/proc/self/fd/%d", src);
         long opened = syscall(SYS_openat, AT_FDCWD, self_fd, (s->status_flags & O_ACCMODE) | O_CLOEXEC, 0);

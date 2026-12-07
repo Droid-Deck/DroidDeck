@@ -407,6 +407,24 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
   return r;
 }
 
+// glibc's signal() installs through its own internal sigaction, so it gets its own entry.
+__sighandler_t signal(int sig, __sighandler_t handler) {
+  static __sighandler_t (*real)(int, __sighandler_t);
+  if (!dd_pac_signal(sig)) {
+    if (!real) real = (__sighandler_t (*)(int, __sighandler_t))dlsym(RTLD_NEXT, "signal");
+    if (real) return real(sig, handler);
+    errno = ENOSYS;
+    return SIG_ERR;
+  }
+  struct sigaction act, old;
+  memset(&act, 0, sizeof(act));
+  act.sa_handler = handler;
+  sigaddset(&act.sa_mask, sig);
+  act.sa_flags = SA_RESTART;
+  if (sigaction(sig, &act, &old) != 0) return SIG_ERR;
+  return old.sa_handler;
+}
+
 static inline struct ns_obj *ns_obj(struct ns_head *h, uint32_t s) {
   return (struct ns_obj *)((char *)h + NS_OBJ_OFF) + s;
 }
