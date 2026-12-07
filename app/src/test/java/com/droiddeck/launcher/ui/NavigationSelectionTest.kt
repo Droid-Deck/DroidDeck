@@ -43,6 +43,7 @@ class NavigationSelectionTest {
         verify("First", "Second")
     }
 
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     @Test fun sheetChipsRestoreFocusOnLayoutChangeButDoNotStealOutsideFocus() {
         val dropdown = mutableStateOf(false)
         val selected = mutableIntStateOf(0)
