@@ -203,7 +203,7 @@ class AgentTest(unittest.TestCase):
 
     def tag(self, wins, arch="arm64"):
         snap = {"displays": {":0": [], ":1": wins}}
-        with patch.dict(os.environ, {"DISPLAY": ":0", "BL_STEAM_CLIENT_ARCH": arch}), \
+        with patch.dict(os.environ, {"DISPLAY": ":0", "DD_STEAM_CLIENT_ARCH": arch}), \
                 patch.object(agent.subprocess, "run") as run, patch.object(agent, "log"):
             run.return_value.returncode = 0
             tagged = agent.tag_game_windows(snap, proc=self.dir / "proc")
@@ -246,6 +246,15 @@ class AgentTest(unittest.TestCase):
                 {"window": 12, "map": "unmapped", "class": "game", "pid": 21},
                 {"window": 13, "map": "viewable", "class": "steam_app_550", "pid": None}]
         self.assertEqual(self.tag(wins), (False, []))
+
+    def test_a_proton_window_run_in_a_worker_takes_its_process_app_id(self):
+        # a store game's Wine process handed to a worker: its parent is zygote, not the reaper
+        self.fake_proc(50, 1, "SplinterCell.exe", {"SteamAppId": "2565121641", "SteamGameId": "11017113558390407168"})
+        self.fake_proc(20, 1, "reaper", {})
+        self.fake_proc(21, 20, "Bully.exe", {"SteamAppId": "12200"})
+        wins = [{"window": 14, "map": "viewable", "class": "steam_app_2565121641", "pid": 50},
+                {"window": 15, "map": "viewable", "class": "steam_app_12200", "pid": 21}]
+        self.assertEqual(self.tag(wins), (True, ["2565121641"]))
 
     def test_the_x86_client_still_tags_its_game_classes(self):
         win = {"window": 13, "map": "viewable", "class": "steam_app_550", "pid": None}
@@ -348,8 +357,47 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual("INVALID_TARGET", caught.exception.code)
                 connect.assert_not_called()
 
+    def test_one_shot_inspector_eval_prints_the_session_answer_without_a_launch_dir(self):
+        import contextlib
+        import io
+        url = "ws://127.0.0.1:43117/0f8fad5b-d9cb-469f-a165-70867728950e"
+        seen = {}
+
+        def evaluate(agent_dir, expression, target=None, await_promise=True, timeout=15, inspector=None, command_line_api=False):
+            seen.update(expression=expression, timeout=timeout, inspector=inspector, api=command_line_api)
+            return {"target": "inspector", "type": "string", "value": "ok", "description": None}
+
+        out = io.StringIO()
+        with patch.dict(os.environ, {}, clear=False), patch.object(agent, "cdp_eval", evaluate), contextlib.redirect_stdout(out):
+            os.environ.pop("DD_LAUNCH_DIR", None)
+            self.assertEqual(0, agent.main(["--cdp-inspector", url, "12.5", "1 + 1"]))
+        self.assertEqual({"target": "inspector", "type": "string", "value": "ok", "description": None, "ok": True}, json.loads(out.getvalue()))
+        self.assertEqual({"expression": "1 + 1", "timeout": 12.5, "inspector": url, "api": True}, seen)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(0, agent.main(["--cdp-inspector", "ws://example.com:9229/x", "5", "1"]))
+        self.assertEqual("INVALID_REQUEST", json.loads(out.getvalue())["error"]["code"])
+        self.assertEqual(2, agent.main(["--cdp-inspector", url]))
+
+    def test_a_devtools_endpoint_lost_while_sending_is_reported_as_gone(self):
+        class Lost:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def send(self, text):
+                raise BrokenPipeError("closed")
+
+            def close(self):
+                pass
+
+        with patch.object(agent, "WebSocket", Lost), patch.object(
+                agent, "cdp_targets", return_value=[{"title": "SharedJSContext", "webSocketDebuggerUrl": "ws://127.0.0.1:1/x"}]):
+            with self.assertRaises(agent.AgentError) as caught:
+                agent.cdp_eval(str(self.dir), "1")
+        self.assertEqual("DEVTOOLS_UNREACHABLE", caught.exception.code)
+
     def test_cdp_without_a_port(self):
-        os.environ.pop("BL_CDP_PORT", None)
+        os.environ.pop("DD_CDP_PORT", None)
         self.assertEqual("NO_DEVTOOLS", self.ask({"kind": "cdp", "expression": "1"})["error"]["code"])
 
     def test_cdp_eval(self):
@@ -367,6 +415,22 @@ class AgentTest(unittest.TestCase):
         self.assertEqual("SharedJSContext", targets["targets"][0]["title"])
         missing = self.ask({"kind": "cdp", "expression": "1", "target": "Nope"})
         self.assertEqual("NO_TARGET", missing["error"]["code"])
+
+    def test_cdp_eval_on_a_secret_inspector_url(self):
+        server = FakeDevTools({"result": {"result": {"type": "string", "value": "ok"}}})
+        server.start()
+        self.addCleanup(server.server.close)
+        os.environ.pop("DD_CDP_PORT", None)
+        url = "ws://127.0.0.1:%d/0f8fad5b-d9cb-469f-a165-70867728950e" % server.port
+        answer = self.ask({"kind": "cdp", "expression": "require('electron')", "inspector": url, "commandLineApi": True})
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual("inspector", answer["target"])
+        self.assertTrue(server.seen[0]["params"]["includeCommandLineAPI"])
+
+    def test_cdp_refuses_inspector_urls_without_a_session_id(self):
+        for url in ("ws://127.0.0.1:9229/", "ws://127.0.0.1:9229/json/list", "ws://10.0.0.2:9229/0f8fad5b-d9cb-469f-a165-70867728950e",
+                    "ws://127.0.0.1:80/0f8fad5b-d9cb-469f-a165-70867728950e", "ws://127.0.0.1:9229/0f8fad5b-d9cb-469f-a165-70867728950e/x", 9229):
+            self.assertEqual("INVALID_REQUEST", self.ask({"kind": "cdp", "expression": "1", "inspector": url})["error"]["code"])
 
     def test_steam_selection(self):
         with patch.object(agent, "cdp_eval", return_value={"value": "3180310"}) as evaluate:
@@ -448,7 +512,7 @@ class AgentTest(unittest.TestCase):
     def test_shortcut_state_command_exits_with_the_state(self):
         game_id = str((3333273269 << 32) | 0x02000000)
         launch = self.dir.parent
-        with patch.dict(os.environ, {"BL_LAUNCH_DIR": str(launch)}):
+        with patch.dict(os.environ, {"DD_LAUNCH_DIR": str(launch)}):
             for state, code in (("ready", 0), ("missing", 4), ("not-shortcut", 3), ("loading", 1)):
                 with self.subTest(state=state), patch.object(agent, "steam_shortcut_state", return_value=state) as ask:
                     self.assertEqual(code, agent.main(["--steam-shortcut-state", game_id, "2"]))
@@ -478,7 +542,7 @@ class AgentTest(unittest.TestCase):
             agent.steam_clear_pending_interstitial(self.dir, "0")
 
     def test_asleep_command_reports_steams_own_sleep_state(self):
-        with patch.dict(os.environ, {"BL_LAUNCH_DIR": str(self.dir.parent)}):
+        with patch.dict(os.environ, {"DD_LAUNCH_DIR": str(self.dir.parent)}):
             for value, code in (("yes", 0), ("no", 5), ("unknown", 1), (None, 1)):
                 with self.subTest(value=value), patch.object(agent, "cdp_eval", return_value={"value": value}) as ask:
                     self.assertEqual(code, agent.main(["--steam-asleep"]))
@@ -488,7 +552,7 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual(1, agent.main(["--steam-asleep"]))
 
     def test_supports_vr_command_separates_vr_flat_and_unknown_apps(self):
-        with patch.dict(os.environ, {"BL_LAUNCH_DIR": str(self.dir.parent)}):
+        with patch.dict(os.environ, {"DD_LAUNCH_DIR": str(self.dir.parent)}):
             for value, code in ((True, 0), (False, 5), (None, 1)):
                 with self.subTest(value=value), patch.object(agent, "cdp_eval", return_value={"value": value}) as ask:
                     self.assertEqual(code, agent.main(["--steam-supports-vr", "204360"]))
@@ -500,7 +564,7 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual(2, agent.main(["--steam-supports-vr"] + bad))
 
     def test_idle_inhibit_command_reports_whether_steam_reached_the_state(self):
-        with patch.dict(os.environ, {"BL_LAUNCH_DIR": str(self.dir.parent)}):
+        with patch.dict(os.environ, {"DD_LAUNCH_DIR": str(self.dir.parent)}):
             for value, code in ((True, 0), (False, 1), (None, 1)):
                 with self.subTest(value=value), patch.object(agent, "cdp_eval", return_value={"value": value}) as ask:
                     self.assertEqual(code, agent.main(["--steam-idle-inhibit", "on"]))
@@ -522,7 +586,7 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(900, agent.steam_idle_suspend_seconds(self.dir, vpower))
         with patch.object(agent, "cdp_eval", return_value={"value": None}):
             self.assertIsNone(agent.steam_idle_suspend_seconds(self.dir, vpower))
-        with patch.dict(os.environ, {"BL_LAUNCH_DIR": str(self.dir.parent)}), \
+        with patch.dict(os.environ, {"DD_LAUNCH_DIR": str(self.dir.parent)}), \
                 patch.object(agent, "steam_idle_suspend_seconds", return_value=None):
             self.assertEqual(1, agent.main(["--steam-idle-suspend-seconds"]))
 
@@ -538,7 +602,7 @@ class AgentTest(unittest.TestCase):
 
     def test_serve_answers_request_files(self):
         server = subprocess.Popen([sys.executable, str(SCRIPT), "--no-focus"],
-                                  env=dict(os.environ, BL_LAUNCH_DIR=str(self.dir)),
+                                  env=dict(os.environ, DD_LAUNCH_DIR=str(self.dir)),
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         def stop_server():
             server.terminate()

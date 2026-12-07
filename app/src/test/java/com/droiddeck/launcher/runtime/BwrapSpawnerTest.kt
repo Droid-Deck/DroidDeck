@@ -60,10 +60,12 @@ class BwrapSpawnerTest {
         val env = mutableMapOf(
             "DDNATV_ROOT" to rootfs, "DDNATV_BINDS" to "/dev:/dev", "HOME" to "/root",
             "SPA_PLUGIN_DIR" to "/usr/local/lib/droiddeck-pipewire/lib/spa-0.2",
-            "LD_PRELOAD" to "/run/droiddeck-preload/libblsession.so:$rootfs/usr/local/lib/libblsession.so:$rootfs/usr/lib/libddnatv-hook.so",
+            "LD_PRELOAD" to "/run/droiddeck-preload/libddsession.so:$rootfs/usr/local/lib/libddsession.so:$rootfs/usr/lib/libddnatv-hook.so",
+            "DROIDDECK_FDS" to "droiddeck-fds-1",
         )
         BwrapSpawner.withoutRootfsSettings(env, rootfs)
-        assertEquals(mapOf("HOME" to "/root", "LD_PRELOAD" to "/run/droiddeck-preload/libblsession.so"), env)
+        assertEquals(mapOf("HOME" to "/root", "LD_PRELOAD" to "/run/droiddeck-preload/libddsession.so",
+            "DROIDDECK_FDS" to "droiddeck-fds-1"), env)
         val onlySession = mutableMapOf("LD_PRELOAD" to "$rootfs/usr/lib/libddnatv-hook.so")
         BwrapSpawner.withoutRootfsSettings(onlySession, rootfs)
         assertTrue(onlySession.isEmpty())
@@ -73,6 +75,32 @@ class BwrapSpawnerTest {
         val x11 = mutableMapOf("SDL_VIDEODRIVER" to "x11", "WAYLAND_DISPLAY" to "wayland-0", "DISPLAY" to ":99")
         BwrapSpawner.withoutRootfsSettings(x11, rootfs)
         assertEquals("x11", x11["SDL_VIDEODRIVER"])
+    }
+
+    @Test fun sourcesNamedByTheirKernelPathReachTheSessionsMounts() {
+        val files = "/data/user/0/com.droiddeck.launcher/files"
+        val kernel = "/data/data/com.droiddeck.launcher/files"
+        val binds = session + Bind(files, files)
+        val aliased = BwrapSpawner.withKernelPaths(binds) { it.replace("/data/user/0/", "/data/data/") }
+        val runtime = "/linuxfs/root/.local/share/flatpak/runtime/org.example.Platform/aarch64/1/abc/files"
+        assertEquals("$files$runtime", BwrapSpawner.hostPath(aliased, "$files/linuxfs", "$kernel$runtime"))
+        assertEquals("$files$runtime", BwrapSpawner.hostPath(aliased, "$files/linuxfs", "$files$runtime"))
+        assertEquals("$files/linuxfs/usr/bin/env", BwrapSpawner.hostPath(aliased, "$files/linuxfs", "/usr/bin/env"))
+    }
+
+    @Test fun kernelPathsLeaveOtherMountsAlone() {
+        assertEquals(session, BwrapSpawner.withKernelPaths(session) { it })
+        val renamed = listOf(Bind("/data/user/0/x", "/mnt/x"), Bind("/data/user/0/y", "/data/user/0/y"), Bind("/elsewhere", "/data/data/y"))
+        assertEquals(renamed, BwrapSpawner.withKernelPaths(renamed) { it.replace("/data/user/0/", "/data/data/") })
+        assertEquals(session, BwrapSpawner.withKernelPaths(session) { throw java.io.IOException(it) })
+    }
+
+    @Test fun prootGetsNoGuestPreloadOfItsOwn() {
+        val plan = BwrapSpawner.Plan(File("/sandbox"), emptyList(), "/", listOf("/app/bin/apply_extra"),
+            mapOf("LD_PRELOAD" to "/run/droiddeck-preload/libddsession.so", "FLATPAK_ID" to "org.example.Ext"))
+        assertEquals(mapOf("FLATPAK_ID" to "org.example.Ext"), BwrapSpawner.prootEnvironment(plan, false))
+        assertTrue(BwrapSpawner.prootEnvironment(plan, true).isEmpty())
+        assertEquals("/run/droiddeck-preload/libddsession.so", plan.env["LD_PRELOAD"])
     }
 
     @Test fun normalizeResolvesDotsLexically() {
@@ -117,33 +145,47 @@ class BwrapSpawnerPlanTest {
         lib.parentFile!!.mkdirs()
         lib.writeText("")
         val root = File(dir, "root").apply { mkdirs() }
-        for (session in listOf(emptyMap(), mapOf("BL_DESKTOP" to "1"),
-            mapOf("BL_DESKTOP" to "1", "GALLIUM_DRIVER" to "zink", "MESA_LOADER_DRIVER_OVERRIDE" to "zink"))) {
+        for (session in listOf(emptyMap(), mapOf("DD_DESKTOP" to "1"),
+            mapOf("DD_DESKTOP" to "1", "GALLIUM_DRIVER" to "zink", "MESA_LOADER_DRIVER_OVERRIDE" to "zink"))) {
             val env = session.toMutableMap()
             val binds = BwrapSpawner.gpu(runtime.path, root, env, true)!!
             assertTrue(binds.any { it.host == lib.canonicalPath && it.guest == "/run/droiddeck-gpu/libvulkan_freedreno.so" })
             assertEquals("/run/droiddeck-gpu/freedreno_icd.json", env["VK_DRIVER_FILES"])
             assertEquals("zink", env["GALLIUM_DRIVER"])
-            assertEquals(session["BL_DESKTOP"], env["BL_DESKTOP"])
+            assertEquals(session["DD_DESKTOP"], env["DD_DESKTOP"])
         }
         for (choice in listOf(mapOf("VK_DRIVER_FILES" to "/custom/icd.json"),
             mapOf("VK_ICD_FILENAMES" to ""), mapOf("LIBGL_ALWAYS_SOFTWARE" to "1"))) {
-            val env = (choice + ("BL_DESKTOP" to "1")).toMutableMap()
+            val env = (choice + ("DD_DESKTOP" to "1")).toMutableMap()
             val original = env.toMap()
             assertEquals(null, BwrapSpawner.gpu(runtime.path, root, env, true))
             assertEquals(original, env)
         }
-        val env = mutableMapOf("BL_DESKTOP" to "1", "GALLIUM_DRIVER" to "llvmpipe")
+        val env = mutableMapOf("DD_DESKTOP" to "1", "GALLIUM_DRIVER" to "llvmpipe")
         assertTrue(BwrapSpawner.gpu(runtime.path, root, env, true)!!.isNotEmpty())
         assertEquals("llvmpipe", env["GALLIUM_DRIVER"])
-        val gamescope = mutableMapOf("BL_DESKTOP" to "1", "LIBGL_ALWAYS_SOFTWARE" to "1", "GAMESCOPE_WAYLAND_DISPLAY" to "gamescope-0")
+        val gamescope = mutableMapOf("DD_DESKTOP" to "1", "LIBGL_ALWAYS_SOFTWARE" to "1", "GAMESCOPE_WAYLAND_DISPLAY" to "gamescope-0")
         assertTrue(BwrapSpawner.gpu(runtime.path, root, gamescope, true)!!.isNotEmpty())
-        val unavailable = mutableMapOf("BL_DESKTOP" to "1")
+        val unavailable = mutableMapOf("DD_DESKTOP" to "1")
         assertEquals(null, BwrapSpawner.gpu(runtime.path, root, unavailable, false))
-        assertEquals(mapOf("BL_DESKTOP" to "1"), unavailable)
+        assertEquals(mapOf("DD_DESKTOP" to "1"), unavailable)
         assertTrue(lib.delete())
         assertEquals(null, BwrapSpawner.gpu(runtime.path, root, unavailable, true))
-        assertEquals(mapOf("BL_DESKTOP" to "1"), unavailable)
+        assertEquals(mapOf("DD_DESKTOP" to "1"), unavailable)
+    }
+
+    @Test fun theRuntimeGlExtensionVulkanDirectoryListsOnlyTheSessionDriver() {
+        val lib = File(runtime, "usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so")
+        lib.parentFile!!.mkdirs()
+        lib.writeText("")
+        val root = File(dir, "root").apply { mkdirs() }
+        val glIcd = "/usr/lib/aarch64-linux-gnu/GL/vulkan/icd.d"
+        val binds = BwrapSpawner.gpu(runtime.path, root, mutableMapOf("DD_DESKTOP" to "1"), true, glIcd = true)!!
+        val listed = File(binds.single { it.guest == glIcd }.host).listFiles()!!.map { it.name }
+        assertEquals(listOf("freedreno_icd.json"), listed)
+        assertTrue(File(binds.single { it.guest == glIcd }.host, "freedreno_icd.json").readText().contains("/run/droiddeck-gpu/libvulkan_freedreno.so"))
+        assertTrue(BwrapSpawner.gpu(runtime.path, root, mutableMapOf("DD_DESKTOP" to "1"), true)!!.none { it.guest == glIcd })
+        assertEquals(null, BwrapSpawner.gpu(runtime.path, root, mutableMapOf("VK_DRIVER_FILES" to "/custom/icd.json"), true, glIcd = true))
     }
 
     @Test fun buildsTheTreeFlatpakAsksFor() {
@@ -181,8 +223,8 @@ class BwrapSpawnerPlanTest {
     @Test fun fexSandboxesStartThroughTheEnvTheyBringAndSkipArmPreloads() {
         val context = RuntimeEnvironment.getApplication()
         val rootfs = LinuxRuntime.rootDir(context)
-        val lib = File(rootfs, "usr/local/lib/libblsession.so").apply { parentFile?.mkdirs(); writeText("") }
-        val preload = File(rootfs, "etc/ld.so.preload").apply { parentFile?.mkdirs(); writeText("/usr/local/lib/libblsession.so\n") }
+        val lib = File(rootfs, "usr/local/lib/libddsession.so").apply { parentFile?.mkdirs(); writeText("") }
+        val preload = File(rootfs, "etc/ld.so.preload").apply { parentFile?.mkdirs(); writeText("/usr/local/lib/libddsession.so\n") }
         try {
             val plan = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp"))
                 .put("envTool", "/run/droiddeck-fex/bin/env"), dir)
@@ -197,15 +239,61 @@ class BwrapSpawnerPlanTest {
     @Test fun sandboxedAppsSeeTheSessionsNetworkLink() {
         val context = RuntimeEnvironment.getApplication()
         val rootfs = LinuxRuntime.rootDir(context)
-        val lib = File(rootfs, "usr/local/lib/libblsession.so").apply { parentFile?.mkdirs(); writeText("") }
-        val preload = File(rootfs, "etc/ld.so.preload").apply { parentFile?.mkdirs(); writeText("/usr/local/lib/libblsession.so\n") }
+        val lib = File(rootfs, "usr/local/lib/libddsession.so").apply { parentFile?.mkdirs(); writeText("") }
+        val preload = File(rootfs, "etc/ld.so.preload").apply { parentFile?.mkdirs(); writeText("/usr/local/lib/libddsession.so\n") }
         val link = File(rootfs, "etc/droiddeck-net").apply { writeText("if wlan0 2 1500\n") }
         try {
             val plan = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp")), dir)
-            assertEquals("/run/droiddeck-preload/libblsession.so", plan.env["LD_PRELOAD"])
+            assertEquals("/run/droiddeck-preload/libddsession.so", plan.env["LD_PRELOAD"])
             assertEquals(link.path, plan.binds.single { it.guest == "/etc/droiddeck-net" }.host)
         } finally {
             listOf(lib, preload, link).forEach { it.delete() }
+        }
+    }
+
+    @Test fun sandboxesSwitchOnTheLseEmulatorWhenItIsPreloaded() {
+        val context = RuntimeEnvironment.getApplication()
+        val rootfs = LinuxRuntime.rootDir(context)
+        val emu = File(rootfs, "usr/local/lib/droiddeck-lse/liblse_emu.so").apply { parentFile?.mkdirs(); writeText("") }
+        val preload = File(rootfs, "etc/ld.so.preload").apply { parentFile?.mkdirs(); writeText("/usr/local/lib/droiddeck-lse/liblse_emu.so\n") }
+        try {
+            val plan = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp")), dir)
+            assertEquals("/run/droiddeck-preload/liblse_emu.so", plan.env["LD_PRELOAD"])
+            assertEquals("1", plan.env["LSE_EMU"])
+            assertFalse(plan.env.containsKey("LSE_EMU_PATCH"))
+            val chosen = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp"))
+                .apply { getJSONObject("env").put("LSE_EMU_PATCH", "0") }, dir)
+            assertEquals("0", chosen.env["LSE_EMU_PATCH"])
+            assertEquals("1", chosen.env["LSE_EMU"])
+            for (inherited in listOf(
+                "/run/droiddeck-preload/liblse_emu.so /custom.so",
+                "/custom.so:/run/droiddeck-preload/liblse_emu.so",
+            )) {
+                val disabled = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp"))
+                    .apply {
+                        getJSONObject("env").put("LSE_EMU", "0")
+                        getJSONObject("env").put("LD_PRELOAD", inherited)
+                    }, dir)
+                assertEquals("0", disabled.env["LSE_EMU"])
+                assertEquals("/custom.so", disabled.env["LD_PRELOAD"])
+                assertFalse(disabled.binds.any { it.guest == "/run/droiddeck-preload/liblse_emu.so" })
+            }
+        } finally {
+            listOf(emu, preload).forEach { it.delete() }
+        }
+    }
+
+    @Test fun sandboxesLeaveTheLseSwitchesAloneWithoutTheEmulator() {
+        val context = RuntimeEnvironment.getApplication()
+        val rootfs = LinuxRuntime.rootDir(context)
+        val lib = File(rootfs, "usr/local/lib/libddsession.so").apply { parentFile?.mkdirs(); writeText("") }
+        val preload = File(rootfs, "etc/ld.so.preload").apply { parentFile?.mkdirs(); writeText("/usr/local/lib/libddsession.so\n") }
+        try {
+            val plan = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp")), dir)
+            assertFalse(plan.env.containsKey("LSE_EMU"))
+            assertFalse(plan.env.containsKey("LSE_EMU_PATCH"))
+        } finally {
+            listOf(lib, preload).forEach { it.delete() }
         }
     }
 

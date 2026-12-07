@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.ui
 
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import android.os.Build
@@ -50,7 +53,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +64,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
@@ -79,6 +85,7 @@ import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.core.DownloadSource
 import com.droiddeck.launcher.core.PhantomProcessLimit
 import com.droiddeck.launcher.core.PhantomProcessStatus
+import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.download.StoreDownloadTier
 import com.droiddeck.launcher.R
@@ -86,19 +93,22 @@ import com.droiddeck.launcher.R
 
 internal enum class CheckState { OK, WARN, BUSY }
 
-private const val STORAGE_TAB = 3
-private const val LAUNCHER_TAB = 2
+private val OVERVIEW_TAB = SettingsSection.OVERVIEW.ordinal
+private val PERFORMANCE_TAB = SettingsSection.PERFORMANCE.ordinal
+private val CONTROLLER_TAB = SettingsSection.CONTROLLER.ordinal
+private val GLASSES_TAB = SettingsSection.GLASSES.ordinal
+private val LAUNCHER_TAB = SettingsSection.LAUNCHER.ordinal
+private val DEVELOPER_TAB = SettingsSection.DEVELOPER.ordinal
 
 internal object SetupTabs {
     var openLauncher = false
     var focusTabs = false
     var openOverview = false
+    var openSection by mutableStateOf<SettingsSection?>(null)
 }
-private const val GLASSES_TAB = 6
-private const val SYNC_TAB = 4
 
 @Composable
-internal fun CheckRow(state: CheckState, title: String, detail: String?, divider: Boolean = true, action: (@Composable () -> Unit)? = null) {
+internal fun CheckRow(state: CheckState, title: String, detail: String?, divider: Boolean = true, detailLines: Int = 2, action: (@Composable () -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val tint = when (state) {
@@ -130,7 +140,7 @@ internal fun CheckRow(state: CheckState, title: String, detail: String?, divider
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
-            if (detail != null) Text(detail, fontSize = 13.sp, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (detail != null) Text(detail, fontSize = 13.sp, color = colors.onSurfaceVariant, maxLines = detailLines, overflow = TextOverflow.Ellipsis)
         }
         if (action != null) action()
     }
@@ -147,6 +157,20 @@ internal fun SetupPanel(
 ) {
     val host = rememberMenuHost()
     val ctx = LocalContext.current
+    val frostRow = s.frostSupported && s.theme != Themes.TRUE_BLACK
+    var steamOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "steam")) }
+    var desktopOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "desktop")) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, ctx) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                steamOrientation = SessionPrefs.orientation(ctx, "steam")
+                desktopOrientation = SessionPrefs.orientation(ctx, "desktop")
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var hideHomeFromRecents by remember { mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.hideHomeFromRecents(ctx)) }
     var processLimitBusy by remember { mutableStateOf(false) }
     var processLimitMessage by remember { mutableStateOf<String?>(null) }
@@ -193,39 +217,30 @@ internal fun SetupPanel(
         onDismiss = { editDownloadProxy = false },
         onSave = { a.onDownloadProxy(it); editDownloadProxy = false },
     )
-    val tabs = listOf(stringResource(R.string.setup_tab_overview), stringResource(R.string.setup_tab_controller), stringResource(R.string.setup_tab_launcher), stringResource(R.string.setup_tab_storage), stringResource(R.string.setup_tab_sync), stringResource(R.string.setup_tab_diagnostics), stringResource(R.string.setup_tab_glasses))
-    var tab by rememberSaveable { mutableStateOf(if (SetupTabs.openLauncher) LAUNCHER_TAB else 0) }
+    val tabs = SettingsSection.entries.map { stringResource(it.title) }
+    var tab by rememberSaveable { mutableStateOf(SetupTabs.openSection?.ordinal ?: if (SetupTabs.openLauncher) LAUNCHER_TAB else OVERVIEW_TAB) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
     var logsRefresh by remember { mutableStateOf(0) }
     var deleteSessionLogs by remember { mutableStateOf<java.io.File?>(null) }
     SetupTabs.openLauncher = false
-    if (SetupTabs.openOverview) { tab = 0; SetupTabs.openOverview = false }
+    if (SetupTabs.openOverview) { tab = OVERVIEW_TAB; SetupTabs.openOverview = false }
+    LaunchedEffect(SetupTabs.openSection) {
+        SetupTabs.openSection?.let { tab = it.ordinal; searching = false; query = "" }
+        SetupTabs.openSection = null
+    }
     val chipFocus = remember { List(tabs.size) { FocusRequester() } }
     var tabTurned by remember { mutableStateOf(false) }
-    val pick: (Int) -> Unit = { i -> tab = i; tabTurned = true; if (i == 5) logsRefresh++ }
+    remember { SettingsSearchHistory.load(ctx) }
+    var fromHistory by remember { mutableStateOf(false) }
+    val keepSearch = { if (searching && SettingsIndex.search(ctx, query, frostRow).isNotEmpty()) SettingsSearchHistory.add(ctx, query) }
+    val pick: (Int) -> Unit = { i -> keepSearch(); tab = i; tabTurned = true; searching = false; query = ""; if (i == DEVELOPER_TAB) logsRefresh++ }
     val inputModeManager = LocalInputModeManager.current
-    LaunchedEffect(com.droiddeck.launcher.storage.StorageState.openRequests) {
-        if (com.droiddeck.launcher.storage.StorageState.openPending) {
-            com.droiddeck.launcher.storage.StorageState.openPending = false
-            tab = STORAGE_TAB
-        }
-    }
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(2_000)
             a.onRefreshPhantomStatus()
         }
-    }
-    LaunchedEffect(com.droiddeck.launcher.sync.Syncthing.openRequests) {
-        if (com.droiddeck.launcher.sync.Syncthing.openPending) {
-            com.droiddeck.launcher.sync.Syncthing.openPending = false
-            tab = SYNC_TAB
-        }
-    }
-    var syncAdvanced by rememberSaveable { mutableStateOf(false) }
-    if (syncAdvanced) {
-        androidx.activity.compose.BackHandler { syncAdvanced = false }
-        SyncAdvancedPage(host) { syncAdvanced = false }
-        return
     }
     LaunchedEffect(tab) {
         if (tabTurned && inputModeManager.inputMode == InputMode.Keyboard) {
@@ -244,12 +259,27 @@ internal fun SetupPanel(
                 onNext = { pick((tab + 1) % tabs.size) },
             ),
         ) {
-            PageHeader(stringResource(R.string.setup_title)) {
-                Box(Modifier.weight(1f)) { SheetChips(tabs, tab, chipFocus, onPick = pick) }
+            val sectionBar: @Composable (Modifier) -> Unit = { m ->
+                SettingsPillSearch(
+                    m, searching, query, { query = it; fromHistory = false },
+                    onOpen = { searching = true }, onClose = { keepSearch(); searching = false; query = "" },
+                    keepOpen = SettingsSearchHistory.items.isNotEmpty(), onSearch = keepSearch,
+                ) { SheetChips(tabs, tab, chipFocus, onPick = pick) }
             }
-            Column(modifier = Modifier.weight(1f).fillMaxWidth().then(if (tab == 1) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(bottom = if (tab == 1) 0.dp else 24.dp)) {
-                when (tab) {
-                    0 -> {
+            val portrait = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+            if (portrait) {
+                PageHeader(stringResource(R.string.setup_title))
+                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp)) { sectionBar(Modifier.weight(1f)) }
+            } else PageHeader(stringResource(R.string.setup_title)) { sectionBar(Modifier.weight(1f)) }
+            val listing = searching && query.isNotBlank()
+            val history = searching && query.isBlank() && SettingsSearchHistory.items.isNotEmpty()
+            val fixed = tab == CONTROLLER_TAB && !listing && !history
+            Column(modifier = Modifier.weight(1f).fillMaxWidth().then(if (fixed) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(bottom = if (fixed) 0.dp else 24.dp)) {
+                if (listing) SettingsSearchResults(query, frostRow, focusFirst = fromHistory, onSearched = keepSearch) { section -> pick(section.ordinal) }
+                else if (history) SettingsSearchHistoryList(onPick = { fromHistory = true; query = it }) { SettingsSearchHistory.clear(ctx) }
+                else when (tab) {
+                    OVERVIEW_TAB -> {
+                        OnboardingCard(limitBlocks, a.onShowPhantomGate)
                         // Setup's "Safe mode" row, under the GPU row while the bridge is on and can be used here.
                         val bridgeModeRow = !s.adreno && s.vkBridge && com.droiddeck.launcher.core.DeviceSupport.bridgeUsable()
                         val gpuCheck: @Composable (Boolean) -> Unit = { divider ->
@@ -393,7 +423,8 @@ internal fun SetupPanel(
                             listOfNotNull(
                                 gpu.displayName(ctx),
                                 s.installed?.let { stringResource(R.string.setup_ready_runtime, it) },
-                                stringResource(R.string.setup_ready_limit_off).takeIf { !limitBlocks },
+                                stringResource(R.string.setup_ready_limit_off)
+                                    .takeIf { !limitBlocks && s.phantomProcessStatus != PhantomProcessStatus.UNCOUNTED },
                                 s.offlineAccount?.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.setup_ready_signed_in, it) },
                             ).joinToString(" · "),
                             open = showChecks, onDetails = { showChecks = !showChecks },
@@ -411,14 +442,17 @@ internal fun SetupPanel(
                             }
                         }
                         SettingsGroup(stringResource(R.string.setup_runtime)) { runtimeCheck(false) }
-                        SteamIntegrationGroup(s.integration, s.integrationFocus, a.onIntegration, a.onIntegrationAppInfo, a.onIntegrationLocation)
+                        SteamIntegrationGroup(s.integration, s.integrationFocus, a.onIntegration, a.onIntegrationAppInfo, a.onIntegrationLocation, collapsible = true)
                     }
-                    1 -> {
+                    PERFORMANCE_TAB -> {
+                        a.performancePanel { MemoryGroup(s, a, host, onPairWirelessDebugging) }
+                    }
+                    CONTROLLER_TAB -> {
                         val controller = s.controller
-                        if (controller != null && a.controller != null) InputSettingsPage(onBack = { pick(0) }, embedded = true)
+                        if (controller != null && a.controller != null) InputSettingsPage(onBack = { pick(OVERVIEW_TAB) }, embedded = true)
                         if (s.controller == null || a.controller == null) Note(stringResource(R.string.setup_controller_unavailable))
                     }
-                    2 -> {
+                    LAUNCHER_TAB -> {
                         val look: @Composable () -> Unit = {
                             SettingsGroup(stringResource(R.string.setup_group_look)) {
                                 SettingsRow(stringResource(R.string.setup_theme), stringResource(R.string.setup_theme_hint)) {
@@ -436,7 +470,37 @@ internal fun SetupPanel(
                                 }
                                 if (s.theme == Themes.INNER_GAMER) RgbSpeedRow()
                                 if (s.theme == Themes.GRADIENT) GradientColorRows()
+                                if (s.theme == Themes.CUSTOM) CustomColorRows()
                                 if (s.theme == Themes.TRUE_BLACK) HighlightColorRow()
+                                if (frostRow) {
+                                    ToggleRow(
+                                        host, "launcher-frost", stringResource(R.string.setup_frosted_background),
+                                        stringResource(R.string.setup_frosted_background_hint), s.launcherFrost, onChange = a.onLauncherFrost,
+                                    )
+                                    if (s.launcherFrost) {
+                                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                                        val percent: (Int) -> String = { ctx.getString(R.string.ctrl_percent, it) }
+                                        ToggleRow(
+                                            host, "launcher-frost-wallpaper", stringResource(R.string.setup_frosted_wallpaper), null,
+                                            s.frostWallpaper, onChange = a.onFrostWallpaper,
+                                        )
+                                        SliderRow(
+                                            stringResource(R.string.setup_frost_transparency), stringResource(R.string.setup_frost_transparency_hint),
+                                            s.frostTransparency, 0..FROST_MAX, step = FROST_STEP, enabled = s.frostWallpaper, format = percent,
+                                            onChange = a.onFrostTransparency,
+                                        )
+                                        ToggleRow(
+                                            host, "launcher-frost-cards", stringResource(R.string.setup_frosted_cards),
+                                            stringResource(if (s.frostWallpaper) R.string.setup_frosted_cards_hint else R.string.setup_frosted_cards_needs_wallpaper),
+                                            s.frostCards, enabled = s.frostWallpaper, onChange = a.onFrostCards,
+                                        )
+                                        SliderRow(
+                                            stringResource(R.string.setup_frost_card_transparency), stringResource(R.string.setup_frost_card_transparency_hint),
+                                            s.frostCardTransparency, 0..FROST_MAX, step = FROST_STEP, enabled = s.frostWallpaper && s.frostCards, format = percent,
+                                            onChange = a.onFrostCardTransparency,
+                                        )
+                                    }
+                                }
                                 ChoiceRow(
                                     host, "app-scale", stringResource(R.string.setup_app_scale), stringResource(R.string.setup_app_scale_hint),
                                     com.droiddeck.launcher.core.AppUiPrefs.scales.map { percent ->
@@ -461,14 +525,13 @@ internal fun SetupPanel(
                                 LanguageRow(host, s.language, a.onLanguage)
                                 if (s.soundtracksEnabled) ToggleRow(host, "soundtracks-ingame", stringResource(R.string.setup_soundtracks_ingame), stringResource(R.string.setup_soundtracks_ingame_hint), s.soundtracksIngame, onChange = a.onSoundtracksIngame)
                             }
-                            TabsSettingsGroup(host, s, a)
                         }
                         val device: @Composable () -> Unit = {
-                            SettingsGroup(stringResource(R.string.setup_group_device)) {
+                            SettingsGroup(stringResource(R.string.setup_group_home_navigation)) {
                                 ToggleRow(
                                     host, "home-screen", stringResource(R.string.setup_home),
                                     if (s.homeScreenEnabled) stringResource(R.string.setup_home_on) else stringResource(R.string.setup_home_off),
-                                    s.homeScreenEnabled,
+                                    s.homeScreenEnabled, sideBySide = true,
                                 ) { a.onHomeScreen(it) }
                                 if (s.homeScreenEnabled) {
                                     ActionRow(stringResource(R.string.setup_default_home), s.defaultHomeLabel ?: stringResource(R.string.setup_choose_home), stringResource(R.string.setup_choose), a.onHomeApp)
@@ -485,10 +548,35 @@ internal fun SetupPanel(
                                         s.homePage, onPick = a.onHomePage,
                                     )
                                 }
+                                ToggleRow(
+                                    host, "page-swipe", stringResource(R.string.setup_page_swipe),
+                                    stringResource(R.string.setup_page_swipe_hint), PageSwipe.on, sideBySide = true,
+                                ) { on ->
+                                    PageSwipe.on = on
+                                    com.droiddeck.launcher.core.AppUiPrefs.setPageSwipe(ctx, on)
+                                }
+                            }
+                            SettingsGroup(stringResource(R.string.setup_group_display)) {
+                                var sessionDisplay by rememberSaveable { mutableStateOf(false) }
+                                val jump = SettingsJump.target
+                                val sessionLabels = listOf(
+                                    stringResource(R.string.setup_session_orientation),
+                                    stringResource(R.string.setup_session_fullscreen),
+                                    stringResource(R.string.setup_dual_screen_sessions),
+                                )
+                                LaunchedEffect(jump) {
+                                    if (jump != null && jump.label in sessionLabels) sessionDisplay = true
+                                }
                                 ChoiceRow(
                                     host, "launcher-orientation", stringResource(R.string.setup_launcher_orientation), null,
                                     com.droiddeck.launcher.core.AppUiPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
-                                    s.launcherOrientation, onPick = a.onLauncherOrientation,
+                                    s.launcherOrientation, onPick = a.onLauncherOrientation, sideBySide = true,
+                                )
+                                val fullscreenModes = FullscreenMode.entries.map { it to stringResource(it.label) }
+                                ChoiceRow(
+                                    host, "launcher-fullscreen", stringResource(R.string.setup_launcher_fullscreen),
+                                    stringResource(R.string.setup_fullscreen_on),
+                                    fullscreenModes, s.launcherFullscreenMode, onPick = a.onLauncherFullscreenMode, sideBySide = true,
                                 )
                                 s.tpUbwcMode?.let { ubwc ->
                                     ChoiceRow(
@@ -504,36 +592,74 @@ internal fun SetupPanel(
                                         else Note(stringResource(R.string.gpu_ubwc_restart))
                                     }
                                 }
-                                ChoiceRow(
-                                    host, "orientation", stringResource(R.string.setup_session_orientation), stringResource(R.string.setup_session_orientation_hint),
-                                    SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
-                                    s.orientation, onPick = a.onOrientation,
+                                val dualModes = listOf(
+                                    com.droiddeck.launcher.input.DualScreen.MODE_AUTO to stringResource(R.string.setup_dual_screen_auto),
+                                    com.droiddeck.launcher.input.DualScreen.MODE_ON to stringResource(R.string.setup_dual_screen_on),
+                                    com.droiddeck.launcher.input.DualScreen.MODE_OFF to stringResource(R.string.setup_dual_screen_off),
                                 )
-                                ToggleRow(
-                                    host, "launcher-fullscreen", stringResource(R.string.setup_fullscreen),
-                                    if (s.launcherFullscreen) stringResource(R.string.setup_fullscreen_on) else stringResource(R.string.setup_fullscreen_off),
-                                    s.launcherFullscreen,
-                                ) { a.onLauncherFullscreen(it) }
                                 if (s.dualScreenDevice) {
-                                    val dualModes = listOf(
-                                        com.droiddeck.launcher.input.DualScreen.MODE_AUTO to stringResource(R.string.setup_dual_screen_auto),
-                                        com.droiddeck.launcher.input.DualScreen.MODE_ON to stringResource(R.string.setup_dual_screen_on),
-                                        com.droiddeck.launcher.input.DualScreen.MODE_OFF to stringResource(R.string.setup_dual_screen_off),
-                                    )
                                     ChoiceRow(
                                         host, "dual-screen", stringResource(R.string.setup_dual_screen_launcher), stringResource(R.string.setup_dual_screen_launcher_hint),
                                         dualModes, s.dualScreenMode, onPick = a.onDualScreenMode,
                                     )
+                                }
+                                ActionRow(
+                                    stringResource(R.string.setup_session_display), stringResource(R.string.setup_session_display_hint),
+                                    stringResource(if (sessionDisplay) R.string.common_close else R.string.setup_expand_open),
+                                    onClick = { sessionDisplay = !sessionDisplay }, sideBySide = true,
+                                )
+                                if (sessionDisplay) {
                                     ChoiceRow(
-                                        host, "dual-screen-sessions", stringResource(R.string.setup_dual_screen_sessions), stringResource(R.string.setup_dual_screen_sessions_hint),
-                                        dualModes, s.dualScreenSessions, onPick = a.onDualScreenSessions,
+                                        host, "orientation", stringResource(R.string.setup_session_orientation), stringResource(R.string.setup_session_orientation_hint),
+                                        SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
+                                        s.orientation, onPick = { value ->
+                                            a.onOrientation(value)
+                                            steamOrientation = SessionPrefs.orientation(ctx, "steam")
+                                            desktopOrientation = SessionPrefs.orientation(ctx, "desktop")
+                                        },
                                     )
-                                    if (s.dualScreenSessions != com.droiddeck.launcher.input.DualScreen.MODE_OFF) {
-                                        ToggleRow(host, "dual-screen-controls", stringResource(R.string.setup_dual_screen_controls),
-                                            stringResource(R.string.setup_dual_screen_controls_hint), s.dualScreenControls) { a.onDualScreenControls(it) }
+                                    ChoiceRow(
+                                        host, "orientation-steam", stringResource(R.string.setup_session_orientation) + " (Steam)", stringResource(R.string.setup_session_orientation_hint),
+                                        SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
+                                        steamOrientation, onPick = { value ->
+                                            steamOrientation = value
+                                            SessionPrefs.setOrientation(ctx, "steam", value)
+                                        },
+                                    )
+                                    ChoiceRow(
+                                        host, "orientation-desktop", stringResource(R.string.setup_session_orientation) + " (Desktop)", stringResource(R.string.setup_session_orientation_hint),
+                                        SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
+                                        desktopOrientation, onPick = { value ->
+                                            desktopOrientation = value
+                                            SessionPrefs.setOrientation(ctx, "desktop", value)
+                                        },
+                                    )
+                                    ChoiceRow(
+                                        host, "session-fullscreen", stringResource(R.string.setup_session_fullscreen),
+                                        stringResource(R.string.setup_fullscreen_on),
+                                        fullscreenModes, s.sessionFullscreenMode, onPick = a.onSessionFullscreenMode,
+                                    )
+                                    if (s.dualScreenDevice) {
+                                        ChoiceRow(
+                                            host, "dual-screen-sessions", stringResource(R.string.setup_dual_screen_sessions), stringResource(R.string.setup_dual_screen_sessions_hint),
+                                            dualModes.take(2) + (com.droiddeck.launcher.input.DualScreen.MODE_SWAPPED to stringResource(R.string.setup_dual_screen_swapped)) + dualModes.drop(2), s.dualScreenSessions, onPick = a.onDualScreenSessions,
+                                        )
+                                        if (s.dualScreenSessions != com.droiddeck.launcher.input.DualScreen.MODE_OFF) {
+                                            ToggleRow(host, "dual-screen-controls", stringResource(R.string.setup_dual_screen_controls),
+                                                stringResource(R.string.setup_dual_screen_controls_hint), s.dualScreenControls) { a.onDualScreenControls(it) }
+                                        }
                                     }
+                                }
+                            }
+                            SettingsGroup(stringResource(R.string.setup_group_input)) {
+                                ToggleRow(
+                                    host, "controller-haptics", stringResource(R.string.setup_controller_haptics),
+                                    stringResource(R.string.setup_controller_haptics_hint),
+                                    s.controllerHaptics, sideBySide = true,
+                                ) { a.onControllerHaptics(it) }
+                                if (s.dualScreenDevice) {
                                     ToggleRow(host, "android-text-field-keyboard", stringResource(R.string.setup_android_text_field_keyboard),
-                                        null, s.androidTextFieldKeyboard) { a.onAndroidTextFieldKeyboard(it) }
+                                        null, s.androidTextFieldKeyboard, sideBySide = true) { a.onAndroidTextFieldKeyboard(it) }
                                 }
                             }
                         }
@@ -583,115 +709,108 @@ internal fun SetupPanel(
                         }
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
                             if (maxWidth >= 840.dp && !LocalNarrowPane.current) Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
-                                Column(Modifier.weight(1f)) { look() }
-                                Column(Modifier.weight(1f)) { device(); art(); download() }
-                            } else Column { look(); device(); art(); download() }
+                                Column(Modifier.weight(1f)) { device() }
+                                Column(Modifier.weight(1f)) { look(); art(); download() }
+                            } else Column { device(); look(); art(); download() }
                         }
                     }
-                    STORAGE_TAB -> StoragePanel(s, a)
-                    SYNC_TAB -> SyncPanel(host, runtimeOk) { syncAdvanced = true }
-                    5 -> {
-                        SettingsGroup(stringResource(R.string.setup_tab_diagnostics)) {
-                            ToggleRow(host, "logs", stringResource(R.string.setup_logs), stringResource(R.string.setup_logs_hint), s.logsEnabled) { a.onLogs() }
+                    DEVELOPER_TAB -> {
+                        var manageLogs by rememberSaveable { mutableStateOf(false) }
+                        SettingsGroup(stringResource(R.string.dev_tools_title)) {
+                            ToggleRow(host, "developer-tools", stringResource(R.string.dev_tools_show), stringResource(R.string.dev_tools_hint), DeveloperTools.on, sideBySide = true) {
+                                DeveloperTools.set(ctx, it)
+                            }
+                            if (DeveloperTools.on) ToggleRow(host, "agent-commands", stringResource(R.string.setup_agent_commands), stringResource(R.string.setup_agent_commands_hint), s.agentCommands, sideBySide = true) { a.onAgentCommands() }
+                            if (DeveloperTools.on && com.droiddeck.launcher.agent.AgentHost.available) {
+                                ToggleRow(host, "agent-pet", stringResource(R.string.rail_agent), stringResource(R.string.dev_harness_overlay_hint), AgentPet.enabled, sideBySide = true) {
+                                    AgentPet.set(ctx, it)
+                                }
+                                if (AgentPet.enabled && !AgentPet.allowed && AgentPet.usesOverlayWindows(com.droiddeck.launcher.session.QuestExperimental.isSupported())) ActionRow(
+                                    stringResource(R.string.setup_agent_pet_float), stringResource(R.string.setup_agent_pet_float_hint),
+                                    stringResource(R.string.setup_agent_pet_allow), onClick = { AgentPet.requestFloating(ctx) }, sideBySide = true,
+                                )
+                            }
+                        }
+                        if (DeveloperTools.on) SettingsGroup(stringResource(R.string.dev_group_previews)) {
+                            ActionRow(
+                                stringResource(R.string.dev_ui_zoo), stringResource(R.string.dev_ui_zoo_hint), stringResource(R.string.dev_ui_zoo_open),
+                                onClick = { DevPreview.zoo = true }, modifier = Modifier.testTag("dev-ui-zoo"), sideBySide = true,
+                            )
                             ToggleRow(
+                                host, "preview-shortcuts", stringResource(R.string.dev_preview_shortcuts), stringResource(R.string.dev_preview_shortcuts_hint),
+                                DevPreview.shortcuts, sideBySide = true,
+                            ) { DevPreview.setShortcuts(ctx, it) }
+                        }
+                        SettingsGroup(stringResource(R.string.dev_group_diagnostics)) {
+                            ToggleRow(host, "logs", stringResource(R.string.setup_logs), stringResource(R.string.setup_logs_hint), s.logsEnabled, sideBySide = true) { a.onLogs() }
+                            if (DeveloperTools.on) ToggleRow(
                                 host, "enhanced-diagnostics", stringResource(R.string.setup_enhanced_diagnostics),
-                                stringResource(R.string.setup_enhanced_diagnostics_hint), s.enhancedDiagnosticsArmed,
+                                stringResource(R.string.setup_enhanced_diagnostics_hint), s.enhancedDiagnosticsArmed, sideBySide = true,
                             ) { a.onEnhancedDiagnostics() }
                             ToggleRow(
                                 host, "game-debug-logs", stringResource(R.string.setup_game_debug_logs),
                                 stringResource(if (s.gameDebugLogsNeedsRestart) R.string.setup_game_debug_logs_restart else R.string.setup_game_debug_logs_hint),
                                 s.gameDebugLogsEnabled,
-                                enabled = s.logsEnabled,
+                                enabled = s.logsEnabled, sideBySide = true,
                             ) { a.onGameDebugLogs() }
-                            ToggleRow(host, "vacdiag", stringResource(R.string.setup_vac_diag), stringResource(R.string.setup_vac_diag_hint), s.vacDiagnostics) { a.onVacDiagnostics() }
-                            ToggleRow(host, "agent-commands", stringResource(R.string.setup_agent_commands), null, s.agentCommands) { a.onAgentCommands() }
-                            if (com.droiddeck.launcher.agent.AgentHost.available) {
-                                val agentContext = androidx.compose.ui.platform.LocalContext.current
-                                ToggleRow(host, "agent-pet", stringResource(R.string.setup_agent_pet), stringResource(R.string.setup_agent_pet_hint), AgentPet.enabled) {
-                                    AgentPet.set(agentContext, it)
-                                }
-                                if (AgentPet.enabled && !AgentPet.allowed) ActionRow(
-                                    stringResource(R.string.setup_agent_pet_float), stringResource(R.string.setup_agent_pet_float_hint),
-                                    stringResource(R.string.setup_agent_pet_allow), onClick = { AgentPet.requestFloating(agentContext) },
-                                )
-                            }
-                            ToggleRow(host, "graphics-logs", stringResource(R.string.setup_graphics_logs), stringResource(R.string.setup_graphics_logs_hint), s.graphicsLogs) { a.onGraphicsLogs() }
-                            if (!s.adreno && com.droiddeck.launcher.session.SessionPrefs.steamGpuCompositingAllowed()) ToggleRow(host, "steam-gpu-drawing", stringResource(R.string.setup_steam_gpu_drawing), stringResource(R.string.setup_steam_gpu_drawing_hint), s.steamGpuDrawing) { a.onSteamGpuDrawing() }
-                            ActionRow(stringResource(R.string.setup_latest_logs), stringResource(R.string.drawer_logs_hint), stringResource(R.string.drawer_share_logs), a.onShareLogs,
-                                progress = com.droiddeck.launcher.session.SessionLogShare.progress)
-                            androidx.compose.material3.HorizontalDivider()
-                            Text(stringResource(R.string.setup_log_sessions), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
-                            Text(stringResource(R.string.setup_log_export_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
-                            val sessionLogs = remember(ctx, logsRefresh) { com.droiddeck.launcher.session.SessionLogShare.sessions(ctx).asReversed() }
-                            if (sessionLogs.isEmpty()) {
-                                Text(stringResource(R.string.setup_log_empty), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
-                            }
-                            sessionLogs.forEach { folder ->
-                                val active = folder == com.droiddeck.launcher.session.SessionPaths.current()
-                                var details by remember(folder) { mutableStateOf<com.droiddeck.launcher.session.SessionLogShare.Details?>(null) }
-                                LaunchedEffect(folder, logsRefresh) {
-                                    details = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        com.droiddeck.launcher.session.SessionLogShare.details(folder)
-                                    }
-                                }
-                                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                                    Text(folder.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    details?.let { detail ->
-                                        Text(
-                                            stringResource(R.string.setup_log_size_date,
-                                                android.text.format.Formatter.formatShortFileSize(ctx, detail.sizeBytes),
-                                                "${android.text.format.DateFormat.getDateFormat(ctx).format(java.util.Date(detail.modifiedAt))} ${android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(detail.modifiedAt))}"),
-                                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    if (active) Text(stringResource(R.string.setup_log_current), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-                                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        SecondaryButton(stringResource(R.string.setup_log_share), enabled = com.droiddeck.launcher.session.SessionLogShare.progress == null, compact = true, modifier = Modifier.weight(1f)) { a.onShareSessionLog(folder) }
-                                        SecondaryButton(stringResource(R.string.setup_log_save), enabled = com.droiddeck.launcher.session.SessionLogShare.progress == null, compact = true, modifier = Modifier.weight(1f)) { a.onSaveSessionLog(folder) }
-                                        SecondaryButton(stringResource(R.string.setup_log_delete), compact = true, enabled = !active, modifier = Modifier.weight(1f)) { deleteSessionLogs = folder }
-                                    }
-                                }
-                                androidx.compose.material3.HorizontalDivider()
-                            }
-                            ActionRow(stringResource(R.string.setup_saved_logs), stringResource(R.string.setup_saved_logs_hint, com.droiddeck.launcher.session.SessionPaths.KEEP_SESSIONS), stringResource(R.string.setup_clear_logs), a.onClearLogs)
-                            ActionRow(stringResource(R.string.setup_reset_settings), stringResource(R.string.setup_reset_settings_hint),
-                                stringResource(R.string.setup_reset_settings_button), a.onResetSettings)
+                            if (DeveloperTools.on) ToggleRow(host, "vacdiag", stringResource(R.string.setup_vac_diag), stringResource(R.string.setup_vac_diag_hint), s.vacDiagnostics, sideBySide = true) { a.onVacDiagnostics() }
+                            if (DeveloperTools.on) ToggleRow(host, "graphics-logs", stringResource(R.string.setup_graphics_logs), stringResource(R.string.setup_graphics_logs_hint), s.graphicsLogs, sideBySide = true) { a.onGraphicsLogs() }
+                            if (DeveloperTools.on && !s.adreno && com.droiddeck.launcher.session.SessionPrefs.steamGpuCompositingAllowed()) ToggleRow(host, "steam-gpu-drawing", stringResource(R.string.setup_steam_gpu_drawing), stringResource(R.string.setup_steam_gpu_drawing_hint), s.steamGpuDrawing, sideBySide = true) { a.onSteamGpuDrawing() }
                         }
-                        SettingsGroup(stringResource(R.string.setup_group_memory)) {
-                            ToggleRow(
-                                host, "clear-cached-apps", stringResource(R.string.setup_clear_cached),
-                                stringResource(if (s.adbPaired) R.string.setup_clear_cached_hint else R.string.setup_clear_cached_unpaired),
-                                s.clearCachedApps, enabled = s.adbPaired || s.clearCachedApps,
-                            ) { a.onClearCachedApps(it) }
-                            ChoiceRow(
-                                host, "background-app-limit", stringResource(R.string.setup_bg_limit),
-                                stringResource(if (s.adbPaired) R.string.setup_bg_limit_hint else R.string.setup_clear_cached_unpaired),
-                                listOf(
-                                    com.droiddeck.launcher.core.BackgroundAppLimit.OFF to stringResource(R.string.game_env_off),
-                                    4 to stringResource(R.string.setup_bg_limit_4),
-                                    1 to stringResource(R.string.setup_bg_limit_1),
-                                    0 to stringResource(R.string.setup_bg_limit_0),
-                                ),
-                                s.backgroundAppLimit, enabled = s.adbPaired || s.backgroundAppLimit != com.droiddeck.launcher.core.BackgroundAppLimit.OFF,
-                                onPick = a.onBackgroundAppLimit,
+                        SettingsGroup(stringResource(R.string.dev_group_log_files)) {
+                            ActionRow(stringResource(R.string.setup_latest_logs), stringResource(R.string.drawer_logs_hint), stringResource(R.string.drawer_share_logs), a.onShareLogs,
+                                progress = com.droiddeck.launcher.session.SessionLogShare.progress, sideBySide = true)
+                            ActionRow(
+                                stringResource(R.string.setup_saved_logs), stringResource(R.string.dev_log_manage_hint),
+                                stringResource(if (manageLogs) R.string.common_close else R.string.setup_manage),
+                                onClick = { manageLogs = !manageLogs }, sideBySide = true,
                             )
-                            ChoiceRow(
-                                host, "memory-hud", stringResource(R.string.setup_memory_hud), stringResource(R.string.setup_memory_hud_hint),
-                                listOf(
-                                    com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_OFF to stringResource(R.string.game_env_off),
-                                    com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_SIMPLE to stringResource(R.string.setup_memory_hud_simple),
-                                    com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_ADVANCED to stringResource(R.string.setup_memory_hud_advanced),
-                                ),
-                                s.memoryHud, onPick = a.onMemoryHud,
-                            )
-                            if (!s.adbPaired) ActionRow(
-                                stringResource(R.string.setup_adb_pair), stringResource(R.string.setup_adb_pair_hint),
-                                stringResource(R.string.setup_adb_pair_button), onPairWirelessDebugging,
-                            )
+                            if (manageLogs) {
+                                Text(stringResource(R.string.setup_log_sessions), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                                Text(stringResource(R.string.setup_log_export_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
+                                val sessionLogs = remember(ctx, logsRefresh) { com.droiddeck.launcher.session.SessionLogShare.sessions(ctx).asReversed() }
+                                if (sessionLogs.isEmpty()) {
+                                    Text(stringResource(R.string.setup_log_empty), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                                }
+                                sessionLogs.forEach { folder ->
+                                    val active = folder == com.droiddeck.launcher.session.SessionPaths.current()
+                                    var details by remember(folder) { mutableStateOf<com.droiddeck.launcher.session.SessionLogShare.Details?>(null) }
+                                    LaunchedEffect(folder, logsRefresh) {
+                                        details = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            com.droiddeck.launcher.session.SessionLogShare.details(folder)
+                                        }
+                                    }
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                                        Text(folder.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        details?.let { detail ->
+                                            Text(
+                                                stringResource(R.string.setup_log_size_date,
+                                                    android.text.format.Formatter.formatShortFileSize(ctx, detail.sizeBytes),
+                                                    "${android.text.format.DateFormat.getDateFormat(ctx).format(java.util.Date(detail.modifiedAt))} ${android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(detail.modifiedAt))}"),
+                                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        if (active) Text(stringResource(R.string.setup_log_current), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            SecondaryButton(stringResource(R.string.setup_log_share), enabled = com.droiddeck.launcher.session.SessionLogShare.progress == null, compact = true, modifier = Modifier.weight(1f)) { a.onShareSessionLog(folder) }
+                                            SecondaryButton(stringResource(R.string.setup_log_save), enabled = com.droiddeck.launcher.session.SessionLogShare.progress == null, compact = true, modifier = Modifier.weight(1f)) { a.onSaveSessionLog(folder) }
+                                            SecondaryButton(stringResource(R.string.setup_log_delete), compact = true, enabled = !active, modifier = Modifier.weight(1f)) { deleteSessionLogs = folder }
+                                        }
+                                    }
+                                    androidx.compose.material3.HorizontalDivider()
+                                }
+                                ActionRow(stringResource(R.string.setup_saved_logs_hint, com.droiddeck.launcher.session.SessionPaths.KEEP_SESSIONS),
+                                    null, stringResource(R.string.setup_clear_logs),
+                                    onClick = { a.onClearLogs { logsRefresh++ } }, sideBySide = true)
+                            }
+                        }
+                        SettingsGroup(stringResource(R.string.dev_group_reset)) {
+                            ActionRow(stringResource(R.string.setup_reset_settings), stringResource(R.string.setup_reset_settings_hint),
+                                stringResource(R.string.setup_reset_settings_button), a.onResetSettings, sideBySide = true)
                         }
                     }
                     GLASSES_TAB -> GlassesSetupPanel()
@@ -711,6 +830,42 @@ internal fun SetupPanel(
                 }) { Text(stringResource(R.string.setup_log_delete)) }
             },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { deleteSessionLogs = null }) { Text(stringResource(R.string.common_cancel)) } },
+        )
+    }
+}
+
+@Composable
+private fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, onPairWirelessDebugging: () -> Unit) {
+    SettingsGroup(stringResource(R.string.setup_group_memory)) {
+        ToggleRow(
+            host, "clear-cached-apps", stringResource(R.string.setup_clear_cached),
+            stringResource(if (s.adbPaired) R.string.setup_clear_cached_hint else R.string.setup_clear_cached_unpaired),
+            s.clearCachedApps, enabled = s.adbPaired || s.clearCachedApps, sideBySide = true,
+        ) { a.onClearCachedApps(it) }
+        ChoiceRow(
+            host, "background-app-limit", stringResource(R.string.setup_bg_limit),
+            stringResource(if (s.adbPaired) R.string.setup_bg_limit_hint else R.string.setup_clear_cached_unpaired),
+            listOf(
+                com.droiddeck.launcher.core.BackgroundAppLimit.OFF to stringResource(R.string.game_env_off),
+                4 to stringResource(R.string.setup_bg_limit_4),
+                1 to stringResource(R.string.setup_bg_limit_1),
+                0 to stringResource(R.string.setup_bg_limit_0),
+            ),
+            s.backgroundAppLimit, enabled = s.adbPaired || s.backgroundAppLimit != com.droiddeck.launcher.core.BackgroundAppLimit.OFF,
+            onPick = a.onBackgroundAppLimit, sideBySide = true,
+        )
+        ChoiceRow(
+            host, "memory-hud", stringResource(R.string.setup_memory_hud), stringResource(R.string.setup_memory_hud_hint),
+            listOf(
+                com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_OFF to stringResource(R.string.game_env_off),
+                com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_SIMPLE to stringResource(R.string.setup_memory_hud_simple),
+                com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_ADVANCED to stringResource(R.string.setup_memory_hud_advanced),
+            ),
+            s.memoryHud, onPick = a.onMemoryHud, sideBySide = true,
+        )
+        if (!s.adbPaired) ActionRow(
+            stringResource(R.string.setup_adb_pair), stringResource(R.string.setup_adb_pair_hint),
+            stringResource(R.string.setup_adb_pair_button), onPairWirelessDebugging,
         )
     }
 }
@@ -755,7 +910,7 @@ internal fun ReadinessCard(
 
 @Composable
 private fun FrameGenMenu(s: FrontEndState, a: FrontEndActions, host: MenuHost) {
-    FrameGenMenu(host, s.frameGen, s.lossless, a.onFrameGenPick, a.onImportLossless)
+    FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, legacyButtons = true)
 }
 
 @Composable
@@ -776,12 +931,80 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
             com.droiddeck.launcher.gpu.FrameGen.hasGameOverride(context, it)
         } ?: false)
     }
+    val scalingFilterChoices = SessionPrefs.upscalerChoices(context)
+    var gameUpscaler by remember(frameGenProfileKey) {
+        mutableStateOf(frameGenProfileKey?.let {
+            SessionPrefs.screenEffectsUpscaler(context, "game:$it")
+        } ?: SessionPrefs.upscaler(context))
+    }
+    var gameUpscalerOverride by remember(frameGenProfileKey) {
+        mutableStateOf(frameGenProfileKey?.let { SessionPrefs.hasGameUpscalerOverride(context, it) } ?: false)
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, frameGenProfileKey) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                frameGenProfileKey?.let { key ->
+                    gameUpscaler = SessionPrefs.screenEffectsUpscaler(context, "game:$key")
+                    gameUpscalerOverride = SessionPrefs.hasGameUpscalerOverride(context, key)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var wincompOpen by remember(wincompKey) { mutableStateOf<Boolean?>(null) }
     val wincompPicks = remember(wincompKey, wincompOpen) { wincompKey?.let { com.droiddeck.launcher.session.WinComponents.picks(context, it) }.orEmpty() }
     val steamScope = game?.let { com.droiddeck.launcher.session.NoSteamLaunch.scope(it) }
     val steamCard: (@Composable (Modifier) -> Unit)? = if (game != null && steamScope != null) { m ->
         Box(m) { GameSettingsCard(host, game, steamScope) }
     } else null
+    val frameGenMenuContent: @Composable () -> Unit = {
+        FrameGenMenu(
+            mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
+            lossless = s.lossless,
+            onPick = { mode ->
+                val key = frameGenProfileKey
+                if (key == null) {
+                    a.onFrameGenPick(mode)
+                } else {
+                    com.droiddeck.launcher.gpu.FrameGen.setForGame(context, key, mode)
+                    gameFrameGenMode = mode
+                    gameFrameGenOverride = true
+                }
+            },
+            legacyButtons = true,
+            gameProfileId = frameGenProfileKey,
+            hasGameOverride = gameFrameGenOverride,
+            onResetGame = {
+                val key = frameGenProfileKey
+                if (key != null) {
+                    com.droiddeck.launcher.gpu.FrameGen.clearGame(context, key)
+                    gameFrameGenMode = com.droiddeck.launcher.gpu.FrameGen.mode(context)
+                    gameFrameGenOverride = false
+                }
+            },
+        )
+    }
+    val scalingFilterMenuContent: @Composable () -> Unit = {
+        val key = frameGenProfileKey
+        if (key != null) ScalingFilterMenu(
+            mode = gameUpscaler,
+            options = scalingFilterChoices,
+            hasGameOverride = gameUpscalerOverride,
+            onPick = { mode ->
+                SessionPrefs.setGameUpscaler(context, key, mode)
+                gameUpscaler = SessionPrefs.screenEffectsUpscaler(context, "game:$key")
+                gameUpscalerOverride = SessionPrefs.hasGameUpscalerOverride(context, key)
+            },
+            onResetGame = {
+                SessionPrefs.clearGameUpscaler(context, key)
+                gameUpscaler = SessionPrefs.upscaler(context)
+                gameUpscalerOverride = false
+            },
+            gameName = game?.name,
+        )
+    }
     val cards = if (game?.library == com.droiddeck.launcher.frontend.Library.EPIC_LAUNCHER) listOfNotNull(steamCard) else buildList<@Composable (Modifier) -> Unit> {
         add { m ->
             val back = stringResource(R.string.hop_from_games)
@@ -803,33 +1026,18 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                 ) {
                     host.open = if (host.open == "fg") null else "fg"
                 }
-                FrameGenMenu(
-                    host = host,
-                    mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
-                    lossless = s.lossless,
-                    onPick = { mode ->
-                        val key = frameGenProfileKey
-                        if (key == null) {
-                            a.onFrameGenPick(mode)
-                        } else {
-                            com.droiddeck.launcher.gpu.FrameGen.setForGame(context, key, mode)
-                            gameFrameGenMode = mode
-                            gameFrameGenOverride = true
-                        }
-                    },
-                    onImportLossless = a.onImportLossless,
-                    gameProfileId = frameGenProfileKey,
-                    hasGameOverride = gameFrameGenOverride,
-                    onResetGame = {
-                        val key = frameGenProfileKey
-                        if (key != null) {
-                            com.droiddeck.launcher.gpu.FrameGen.clearGame(context, key)
-                            gameFrameGenMode =
-                                com.droiddeck.launcher.gpu.FrameGen.mode(context)
-                            gameFrameGenOverride = false
-                        }
-                    }
-                )
+
+            }
+        }
+        if (frameGenProfileKey != null) add { m ->
+            Box(m) {
+                SettingCard(
+                    stringResource(R.string.display_filter),
+                    scalingFilterChoices.firstOrNull { it.first == gameUpscaler }?.second ?: scalingFilterChoices.first().second,
+                    "card:scaling-filter", Modifier.fillMaxSize(),
+                ) {
+                    host.open = if (host.open == "scaling-filter") null else "scaling-filter"
+                }
             }
         }
         if (controller != null) add { m -> SettingCard(stringResource(R.string.setup_card_controls), stringResource(R.string.setup_card_controls_hint), "card:controls", m, controller.onMapping) }
@@ -859,6 +1067,16 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 for (card in row) card(Modifier.weight(1f).fillMaxHeight())
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        if (host.open == "fg") {
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                frameGenMenuContent()
+            }
+        }
+        if (host.open == "scaling-filter") {
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                scalingFilterMenuContent()
             }
         }
     }
@@ -1066,8 +1284,6 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
 
 internal const val GAME_SETTINGS_MENU = "game-settings"
 
-private const val EPIC_RESOLVE_URL = "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Faccount%2Fpersonal"
-
 @Composable
 private fun StoreLaunchCard(host: MenuHost, folder: java.io.File, store: com.droiddeck.launcher.stores.Store) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -1117,7 +1333,7 @@ private fun StoreLaunchCard(host: MenuHost, folder: java.io.File, store: com.dro
         MenuItem(stringResource(R.string.epic_resolve), checked = false) {
             host.open = null
             runCatching {
-                appContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(EPIC_RESOLVE_URL)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                appContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(com.droiddeck.launcher.stores.epic.EpicLogin.ACCOUNT_SIGN_IN_URL)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
         }
@@ -1136,7 +1352,7 @@ private fun SettingCard(label: String, value: String, id: String, modifier: Modi
         verticalArrangement = Arrangement.spacedBy(3.dp),
         modifier = modifier.paneItem(id)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .then(if (LocalGlass.current != null) Modifier.glass(Shape14, if (hot) 0.04f else 0f) else Modifier.clip(Shape14).background(if (hot) pal.signal.copy(alpha = 0.10f) else colors.surface))
+            .then(if (LocalGlass.current != null) Modifier.glass(Shape14, if (hot) 0.04f else 0f) else Modifier.clip(Shape14).background(colors.surface).then(if (hot) Modifier.background(pal.signal.copy(alpha = 0.10f)) else Modifier))
             .glideBorder(hot, Shape14, pal.signal, if (LocalGlass.current != null) Color.Transparent else pal.line2)
             .hoverable(src).clickable(interactionSource = src, indication = LocalIndication.current, role = Role.Button, onClick = onClick)
             .controllerConfirm(onClick = onClick)
@@ -1202,5 +1418,120 @@ private fun GradientColorRows() {
         onDismiss = { picking = 0 },
     ) { argb ->
         if (picking == 1) Themes.setGradient(ctx, argb, secondary) else Themes.setGradient(ctx, primary, argb)
+    }
+}
+
+@Composable
+private fun CustomColorRows() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val colors = Themes.customColors
+    var picking by remember { mutableStateOf<String?>(null) }
+
+    SettingsRow(stringResource(R.string.theme_custom_rgb), stringResource(R.string.theme_custom_rgb_hint)) {
+        ToggleSwitch(Themes.customRgbEnabled, label = stringResource(R.string.theme_custom_rgb)) {
+            Themes.setCustomRgbEnabled(ctx, it)
+        }
+    }
+    if (Themes.customRgbEnabled) RgbSpeedRow()
+
+    val rows = listOf(
+        Triple("background", stringResource(R.string.theme_custom_background), colors.background),
+        Triple("surface", stringResource(R.string.theme_custom_surface), colors.surface),
+        Triple("surfaceVariant", stringResource(R.string.theme_custom_surface_variant), colors.surfaceVariant),
+        Triple("line", stringResource(R.string.theme_custom_line), colors.line),
+        Triple("line2", stringResource(R.string.theme_custom_line2), colors.line2),
+        Triple("onBackground", stringResource(R.string.theme_custom_on_background), colors.onBackground),
+        Triple("onSurfaceVariant", stringResource(R.string.theme_custom_on_surface_variant), colors.onSurfaceVariant),
+        Triple("primary", stringResource(R.string.theme_custom_primary), colors.primary),
+        Triple("onPrimary", stringResource(R.string.theme_custom_on_primary), colors.onPrimary),
+        Triple("signal", stringResource(R.string.theme_custom_signal), colors.signal),
+        Triple("good", stringResource(R.string.theme_custom_good), colors.good),
+        Triple("error", stringResource(R.string.theme_custom_error), colors.error),
+        Triple("warning", stringResource(R.string.theme_custom_warning), colors.warning),
+    )
+
+    rows.forEach { (key, label, argb) ->
+        val rgbDriven = Themes.customRgbEnabled && (key == "primary" || key == "onPrimary" || key == "signal")
+        SettingsRow(label, if (rgbDriven) stringResource(R.string.theme_custom_rgb_locked) else null) {
+            if (rgbDriven) {
+                Text(stringResource(R.string.theme_custom_rgb))
+            } else {
+                ColorCube(Color(argb), label) { picking = key }
+            }
+        }
+    }
+
+    val selected = rows.firstOrNull { it.first == picking }
+    if (selected != null) {
+        ColorPickerDialog(
+            selected.second,
+            selected.third,
+            onDismiss = { picking = null },
+        ) { argb ->
+            Themes.setCustomColor(ctx, selected.first, argb)
+        }
+    }
+}
+
+@Composable
+internal fun OnboardingCard(limitBlocks: Boolean = false, onSetUpLimit: () -> Unit = {}) {
+    val active by com.droiddeck.launcher.session.Onboarding.active.collectAsState()
+    val failed by com.droiddeck.launcher.session.Onboarding.failed.collectAsState()
+    val facts by com.droiddeck.launcher.session.Onboarding.facts.collectAsState()
+    val rows = com.droiddeck.launcher.session.Onboarding.rows(active, failed, facts)
+    val firstRun by com.droiddeck.launcher.session.Onboarding.firstRun.collectAsState()
+    val settling = firstRun && com.droiddeck.launcher.session.Onboarding.pending(rows)
+    if (!settling) return
+    val colors = MaterialTheme.colorScheme
+    val pal = LocalPalette.current
+    val overall = com.droiddeck.launcher.session.Onboarding.overall(rows)
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(Shape14).background(colors.surface).border(1.dp, pal.line, Shape14)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Text(stringResource(R.string.onboarding_title), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.onBackground)
+            Text(stringResource(R.string.onboarding_summary, overall), fontSize = 13.sp, color = colors.onSurfaceVariant)
+            LinearProgressIndicator(progress = { overall / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp))
+        }
+        rows.forEach { row ->
+            Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
+            Row(
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        stringResource(when (row.step) {
+                            com.droiddeck.launcher.session.Onboarding.Step.RUNTIME -> R.string.onboarding_step_runtime
+                            com.droiddeck.launcher.session.Onboarding.Step.PROTON -> R.string.onboarding_step_proton
+                            com.droiddeck.launcher.session.Onboarding.Step.STEAM -> R.string.onboarding_step_steam
+                        }),
+                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground,
+                    )
+                    val detail = when (row.state) {
+                        com.droiddeck.launcher.session.Onboarding.State.ACTIVE -> row.label.orEmpty()
+                        com.droiddeck.launcher.session.Onboarding.State.FAILED -> stringResource(R.string.onboarding_failed)
+                        com.droiddeck.launcher.session.Onboarding.State.WAITING -> stringResource(R.string.onboarding_waiting)
+                        com.droiddeck.launcher.session.Onboarding.State.DONE -> stringResource(R.string.onboarding_done)
+                    }
+                    Text(detail, fontSize = 13.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (row.state == com.droiddeck.launcher.session.Onboarding.State.ACTIVE) {
+                        if (row.percent >= 0) LinearProgressIndicator(progress = { row.percent / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp))
+                        else LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp))
+                    }
+                }
+            }
+        }
+        if (limitBlocks) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
+            Row(
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.setup_limit), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
+                    Text(stringResource(R.string.onboarding_limit_reason), fontSize = 13.sp, color = colors.onSurfaceVariant)
+                }
+                PrimaryButton(stringResource(R.string.onboarding_limit_action), compact = true, onClick = onSetUpLimit)
+            }
+        }
     }
 }

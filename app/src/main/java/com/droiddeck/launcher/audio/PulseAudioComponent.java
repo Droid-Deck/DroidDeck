@@ -12,12 +12,15 @@ import com.droiddeck.launcher.core.TarZst;
 import java.io.File;
 import java.io.InputStream;
 import java.net.URL;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 public class PulseAudioComponent extends SessionPart {
     private static final String TAG = "PulseAudio";
@@ -34,10 +37,17 @@ public class PulseAudioComponent extends SessionPart {
     private final HostLifecycle host = new HostLifecycle(Process::killProcess);
 
     static final class HostLifecycle {
+        static final int MAX_STARTUP_CRASH_RESTARTS = 4;
+        private static final long[] STARTUP_RESTART_DELAYS_MS = {250L, 1000L, 2000L, 4000L};
+
         volatile int pid = -1;
         private long generation;
         private long launches;
+        private boolean preferStandardPerformanceMode;
+        private boolean sinkReady;
+        private int startupCrashRestarts;
         private final IntConsumer terminate;
+        final ReentrantReadWriteLock commands = new ReentrantReadWriteLock();
 
         HostLifecycle(IntConsumer terminate) {
             this.terminate = terminate;
@@ -45,6 +55,9 @@ public class PulseAudioComponent extends SessionPart {
 
         synchronized long begin() {
             stop();
+            preferStandardPerformanceMode = false;
+            sinkReady = false;
+            startupCrashRestarts = 0;
             return generation;
         }
 
@@ -52,13 +65,31 @@ public class PulseAudioComponent extends SessionPart {
             generation++;
             if (pid > 1) terminate.accept(pid);
             pid = -1;
+            sinkReady = false;
         }
 
-        synchronized boolean launch(long expected, IntSupplier launch) {
-            if (expected != generation) return false;
-            launches++;
-            pid = launch.getAsInt();
-            return true;
+        boolean launch(long expected, IntSupplier launch) {
+            commands.writeLock().lock();
+            try {
+                synchronized (this) {
+                    if (expected != generation) return false;
+                    launches++;
+                    sinkReady = false;
+                    pid = launch.getAsInt();
+                    return true;
+                }
+            } finally {
+                commands.writeLock().unlock();
+            }
+        }
+
+        <T> T command(long token, Supplier<T> command) {
+            commands.readLock().lock();
+            try {
+                return live(token) ? command.get() : null;
+            } finally {
+                commands.readLock().unlock();
+            }
         }
 
         synchronized boolean current(long expected) {
@@ -74,10 +105,44 @@ public class PulseAudioComponent extends SessionPart {
             return token == launches && pid > 1;
         }
 
+        synchronized boolean preferStandardPerformanceMode() {
+            return preferStandardPerformanceMode;
+        }
+
+        synchronized void markLowLatencyFailed(long token) {
+            if (token == launches && pid > 1) preferStandardPerformanceMode = true;
+        }
+
+        synchronized void markSinkReady(long token) {
+            if (token == launches && pid > 1) {
+                sinkReady = true;
+                startupCrashRestarts = 0;
+            }
+        }
+
         synchronized boolean exited(long expected) {
             if (expected != generation || pid <= 1) return false;
             pid = -1;
             return true;
+        }
+
+        /**
+         * Decides whether a dead host should be restarted and after how many milliseconds.
+         * Returns 0 for immediate recovery of a host that had a working sink, a positive backoff
+         * while falling back to standard AAudio mode after a startup crash, or -1 to stop retrying.
+         */
+        synchronized long nextRestartDelayMs(long expected) {
+            if (expected != generation) return -1L;
+            if (sinkReady) {
+                sinkReady = false;
+                startupCrashRestarts = 0;
+                return 0L;
+            }
+            preferStandardPerformanceMode = true;
+            if (startupCrashRestarts >= MAX_STARTUP_CRASH_RESTARTS) return -1L;
+            long delay = STARTUP_RESTART_DELAYS_MS[Math.min(startupCrashRestarts, STARTUP_RESTART_DELAYS_MS.length - 1)];
+            startupCrashRestarts++;
+            return delay;
         }
     }
 
@@ -148,11 +213,14 @@ public class PulseAudioComponent extends SessionPart {
         if (micFifoPath != null && !micFifoPath.isEmpty()) {
             new File(micFifoPath).delete();
         }
+        boolean standardMode = host.preferStandardPerformanceMode();
+        String initialPerformanceMode = standardMode ? "0" : "1";
         ArrayList<String> config = new ArrayList<>();
         config.add("load-module module-native-protocol-unix auth-anonymous=1 auth-cookie-enabled=0 socket=\""
                 + socket().getAbsolutePath() + "\"");
         config.add(".nofail");
-        config.add("load-module module-directaudio-native-sink sink_name=DirectAudio performance_mode=1 adaptive=1 decay=0 limiter=1 watchdog=1 volume=1.0 control_dir=" + deviceControls);
+        config.add("load-module module-directaudio-native-sink sink_name=DirectAudio performance_mode="
+                + initialPerformanceMode + " adaptive=1 decay=0 limiter=1 watchdog=1 volume=1.0 control_dir=" + deviceControls);
         config.add("set-default-sink DirectAudio");
         config.add(".fail");
         if (micFifoPath != null && !micFifoPath.isEmpty()) {
@@ -167,15 +235,36 @@ public class PulseAudioComponent extends SessionPart {
         env.add("LD_LIBRARY_PATH=/system/lib64:" + modules + ":" + workingDir.getAbsolutePath());
         env.add("HOME=" + workingDir);
         env.add("TMPDIR=" + workingDir);
+        // The daemon closes every fd at start but this one; in a worker process it is the binder
+        // fd whose closing Android takes for the process's death.
+        env.add("PULSE_PASSED_FD=" + com.droiddeck.launcher.runtime.GuestWorker.BINDER_FD_TOKEN);
 
         String command = String.join(" ", HostProcess.dataExecutable(workingDir.getAbsolutePath() + "/libpulseaudio.so"))
                 + " --system=false --disable-shm=true --fail=false"
                 + " -n --file=default.pa --daemonize=false --use-pid-file=false --exit-idle-time=-1"
                 + " --log-level=info";
         final java.io.PrintWriter out = openLog();
-        if (!host.launch(generation, () -> HostProcess.start(command, env.toArray(new String[0]), workingDir, status -> {
+        if (!host.launch(generation, () -> HostProcess.startUncounted(command, env.toArray(new String[0]), workingDir, status -> {
                     if (host.exited(generation)) {
-                        Log.w(TAG, "audio host exited with status " + status + "; restarting");
+                        long delayMs = host.nextRestartDelayMs(generation);
+                        if (delayMs < 0) {
+                            String msg = "audio host exited with status " + status
+                                    + " before a client sink came up too many times; not restarting again in this session";
+                            Log.w(TAG, msg);
+                            note(out, msg);
+                            return;
+                        }
+                        Log.w(TAG, "audio host exited with status " + status + "; restarting"
+                                + (host.preferStandardPerformanceMode() ? " with standard AAudio mode" : "")
+                                + (delayMs > 0 ? " in " + delayMs + " ms" : ""));
+                        if (delayMs > 0) {
+                            try {
+                                Thread.sleep(delayMs);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                return;
+                            }
+                        }
                         start(generation);
                     }
                 },
@@ -187,6 +276,24 @@ public class PulseAudioComponent extends SessionPart {
         Thread guard = new Thread(() -> ensureClientSink(out, token), "pulse-sink-guard");
         guard.setDaemon(true);
         guard.start();
+    }
+
+    private boolean loadDirectAudioSink(long token, String performanceMode) {
+        if ("0".equals(performanceMode)) pactlOk(token, "unload-module", "module-directaudio-native-sink");
+        String loaded = pactlFor(token, "load-module", "module-directaudio-native-sink", "sink_name=DirectAudio",
+                "performance_mode=" + performanceMode,
+                "adaptive=1", "decay=0", "limiter=1", "watchdog=1", "volume=1.0", "control_dir=" + deviceControls);
+        if (loaded == null) return false;
+        if (pactlOk(token, "set-default-sink", "DirectAudio")) return true;
+        String moduleId = loaded.trim();
+        pactlOk(token, "unload-module", moduleId.matches("\\d+") ? moduleId : "module-directaudio-native-sink");
+        return false;
+    }
+
+    private boolean loadPlainAAudioSink(long token, String performanceMode) {
+        return pactlOk(token, "load-module", "module-aaudio-sink", "sink_name=AAudioSink",
+                "performance_mode=" + performanceMode, "adaptive=1", "volume=1.0", "control_dir=" + deviceControls)
+                && pactlOk(token, "set-default-sink", "AAudioSink");
     }
 
     private void ensureClientSink(java.io.PrintWriter out, long token) {
@@ -210,27 +317,42 @@ public class PulseAudioComponent extends SessionPart {
             if (sinks == null) {
                 line = "== client sink: the daemon did not answer in 30 s; no fallback attempted";
             } else if (sinks.contains("\tDirectAudio\t") || sinks.startsWith("DirectAudio\t") || sinks.contains("\tDirectAudio\n") || sinks.matches("(?s).*\\bDirectAudio\\b.*")) {
-                line = "== client sink: DirectAudio (module-directaudio-native-sink)";
+                host.markSinkReady(token);
+                line = "== client sink: DirectAudio (module-directaudio-native-sink"
+                        + (host.preferStandardPerformanceMode() ? ", standard mode" : "") + ")";
             } else {
                 // AAudio can refuse the first open with AAUDIO_ERROR_DISCONNECTED while Android is
-                // still switching the output route as the session starts (seen on a Galaxy S24 FE):
-                // try DirectAudio again, then the plain sink, a few times over ten seconds.
+                // still switching the output route (Galaxy S24 FE) or when low-latency MMAP output
+                // is rejected by the HAL (Samsung One UI). Retry low-latency once if it hasn't been
+                // disqualified yet, then fall back to performance_mode=0 (non-MMAP) on DirectAudio
+                // before trying the plain AAudio sink.
                 String loadedAs = null;
                 for (int attempt = 1; attempt <= 5 && loadedAs == null && host.live(token); attempt++) {
                     try { Thread.sleep(2000L); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
-                    if (pactlFor(token, "load-module", "module-directaudio-native-sink", "sink_name=DirectAudio", "performance_mode=1",
-                            "adaptive=1", "decay=0", "limiter=1", "watchdog=1", "volume=1.0", "control_dir=" + deviceControls) != null
-                            && pactlFor(token, "set-default-sink", "DirectAudio") != null) {
-                        loadedAs = "DirectAudio on attempt " + attempt;
-                    } else if (pactlFor(token, "load-module", "module-aaudio-sink", "sink_name=AAudioSink",
-                            "performance_mode=" + (attempt == 1 ? "1" : "0"), "adaptive=1", "volume=1.0", "control_dir=" + deviceControls) != null
-                            && pactlFor(token, "set-default-sink", "AAudioSink") != null) {
-                        loadedAs = "the plain AAudio sink (AAudioSink) on attempt " + attempt;
+                    if (!host.live(token)) break;
+                    if (attempt == 1 && !host.preferStandardPerformanceMode()) {
+                        if (loadDirectAudioSink(token, "1")) {
+                            loadedAs = "DirectAudio on attempt " + attempt;
+                            break;
+                        }
+                        if (!host.live(token)) break;
+                        host.markLowLatencyFailed(token);
+                    }
+                    if (loadDirectAudioSink(token, "0")) {
+                        loadedAs = "DirectAudio (standard mode) on attempt " + attempt;
+                    } else if (host.live(token) && loadPlainAAudioSink(token, "0")) {
+                        loadedAs = "the plain AAudio sink (AAudioSink, standard mode) on attempt " + attempt;
                     }
                 }
-                line = loadedAs != null ? "== client sink: DirectAudio did not come up at start; retried and got " + loadedAs
-                              : "== client sink: DirectAudio did not come up and the AAudio fallback failed too after 5 retries - no client sound."
-                                + " If audio.log shows AAUDIO_ERROR_DISCONNECTED, Android refused the audio output: rebooting the phone usually fixes this";
+                if (loadedAs != null) {
+                    host.markSinkReady(token);
+                    line = "== client sink: DirectAudio did not come up at start; retried and got " + loadedAs;
+                } else if (!host.live(token)) {
+                    line = "== client sink: audio host exited during sink recovery";
+                } else {
+                    line = "== client sink: DirectAudio did not come up and the AAudio fallback failed too after 5 retries - no client sound."
+                            + " If audio.log shows AAUDIO_ERROR_DISCONNECTED, Android refused the audio output: rebooting the phone usually fixes this";
+                }
                 Log.w(TAG, line);
             }
             Log.i(TAG, line);
@@ -248,14 +370,24 @@ public class PulseAudioComponent extends SessionPart {
     }
 
     private String pactlFor(long token, String... args) {
-        return host.live(token) ? pactl(args) : null;
+        return host.command(token, () -> pactl(true, args));
     }
 
-    /** Runs pactl against this daemon; its stdout, or null when it failed or timed out. */
-    private String pactl(String... args) {
+    private boolean pactlOk(long token, String... args) {
+        return host.command(token, () -> pactl(false, args)) != null;
+    }
+
+    private static void reap(java.lang.Process process) throws InterruptedException {
+        process.destroyForcibly();
+        process.waitFor(2, TimeUnit.SECONDS);
+    }
+
+    /** Runs pactl against this daemon; its stdout when captured (empty otherwise), or null when it failed or timed out. */
+    private String pactl(boolean capture, String... args) {
         File pactl = new File(workingDir, "pactl");
         if (!pactl.isFile() || host.pid <= 1) return null;
         java.lang.Process process = null;
+        File output = null;
         try {
             File modules = new File(workingDir, "modules/arm64");
             ArrayList<String> cmd = new ArrayList<>();
@@ -268,29 +400,33 @@ public class PulseAudioComponent extends SessionPart {
             builder.environment().put("HOME", workingDir.getAbsolutePath());
             builder.environment().put("TMPDIR", workingDir.getAbsolutePath());
             builder.environment().put("PULSE_SERVER", "unix:" + socket().getAbsolutePath());
-            process = builder.start();
-            String output;
-            try (InputStream in = process.getInputStream();
-                 java.io.ByteArrayOutputStream outStream = new java.io.ByteArrayOutputStream()) {
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    outStream.write(buf, 0, n);
-                }
-                output = outStream.toString(java.nio.charset.StandardCharsets.UTF_8.name());
+            if (capture) {
+                output = File.createTempFile("pactl", ".out", workingDir);
+                builder.redirectOutput(output);
+            } else {
+                builder.redirectOutput(new File("/dev/null"));
             }
+            process = builder.start();
             if (!process.waitFor(5, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
+                reap(process);
                 return null;
             }
-            return process.exitValue() == 0 ? output : null;
+            if (process.exitValue() != 0) return null;
+            return capture ? new String(Files.readAllBytes(output.toPath()), java.nio.charset.StandardCharsets.UTF_8) : "";
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return null;
         } catch (Throwable t) {
             return null;
         } finally {
-            if (process != null && process.isAlive()) process.destroyForcibly();
+            if (process != null && process.isAlive()) {
+                try {
+                    reap(process);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            if (output != null) output.delete();
         }
     }
 
@@ -371,11 +507,22 @@ public class PulseAudioComponent extends SessionPart {
                 continue;
             }
             File destination = new File(workingDir, lib);
+            File temp = null;
             try (InputStream in = resource.openStream()) {
-                Files.copy(in, destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                FileUtils.chmod(destination, 0771);
+                temp = File.createTempFile(lib + ".", ".tmp", workingDir);
+                Files.copy(in, temp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                FileUtils.chmod(temp, 0771);
+                try {
+                    Files.move(temp.toPath(), destination.toPath(),
+                            StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(temp.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+                temp = null;
             } catch (Exception e) {
                 Log.w(TAG, "copy " + lib, e);
+            } finally {
+                if (temp != null) temp.delete();
             }
         }
     }

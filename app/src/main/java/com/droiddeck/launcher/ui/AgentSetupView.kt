@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -44,9 +46,10 @@ import androidx.compose.ui.platform.testTag
 import com.droiddeck.launcher.agent.AgentSetup.Status
 import com.droiddeck.launcher.agent.AgentSetup.Step
 import com.droiddeck.launcher.core.WirelessAdbPairingService
+import com.droiddeck.launcher.session.QuestExperimental
 
 @Composable
-internal fun AgentSetupView(modifier: Modifier, onDone: () -> Unit = {}) {
+internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifier, onDone: () -> Unit = {}) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -76,7 +79,7 @@ internal fun AgentSetupView(modifier: Modifier, onDone: () -> Unit = {}) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             for (harness in AgentHarness.all) {
                 val chosen = harness == AgentHost.harness
-                if (chosen) PrimaryButton(harness.name, compact = true) {} else SecondaryButton(harness.name, enabled = !AgentSetup.busy, compact = true) { AgentHost.choose(context, harness) }
+                if (chosen) PrimaryButton(harness.name, compact = true, modifier = firstControl) {} else SecondaryButton(harness.name, enabled = !AgentSetup.busy, compact = true) { AgentHost.choose(context, harness) }
             }
         }
         val steps = Step.entries
@@ -97,21 +100,26 @@ internal fun AgentSetupView(modifier: Modifier, onDone: () -> Unit = {}) {
             steps.forEachIndexed { index, step ->
                 val status = AgentSetup.status[step] ?: Status.UNKNOWN
                 val harness = AgentHost.harness
-                // A harness that signs in with a pasted key: the sign-in opens its key page and this field takes the key.
-                val keyed = step == Step.SIGN_IN && harness.keyPage != null
+                // A harness that signs in with pasted keys: this row picks the provider and takes its key.
+                val keyed = step == Step.SIGN_IN && harness.providers.isNotEmpty()
                 var keyOpen by rememberSaveable(harness.id) { mutableStateOf(false) }
                 val (title, hint) = labels(step, harness.name, keyed)
                 val lab = AgentHost.lab?.takeIf { it.prepare && it.running }
+                val questConnection = step == Step.CONNECTION && status != Status.DONE && QuestExperimental.isSupported()
                 val detail = when {
                     step == Step.PREPARE && lab != null ->
                         stringResource(R.string.agent_prepare_progress, lab.permille / 10, clock(lab.etaSeconds.toLong().coerceAtLeast(0)))
-                    keyed && status == Status.DONE && !AgentSetup.keySaved -> stringResource(R.string.agent_step_free_models)
+                    keyed && status == Status.DONE && AgentSetup.detail[step] == null ->
+                        harness.providers.filter { it.id in AgentSetup.keys }.joinToString(" · ") { it.name }.ifEmpty { stringResource(R.string.agent_step_free_models) }
+                    // The Quest hint holds the one-time commands, so it stays under the status until the step passes.
+                    questConnection -> AgentSetup.detail[step]?.let { "$it\n$hint" } ?: hint
+                    // The Quest hint is setup instructions; once connected, the row says what it is for.
+                    step == Step.CONNECTION && QuestExperimental.isSupported() -> AgentSetup.detail[step] ?: stringResource(R.string.agent_step_connection_hint)
                     else -> AgentSetup.detail[step] ?: hint
                 }
                 // Shown while the sign-in is pending, so it is still there after a trip to the browser for the key.
                 val pending = (status == Status.TODO || status == Status.FAILED) && AgentSetup.status[Step.INSTALL] == Status.DONE
                 val showKey = keyed && (keyOpen || pending) && status != Status.WORKING
-                var key by remember(harness.id) { mutableStateOf("") }
                 CheckRow(
                     when (status) {
                         Status.DONE -> CheckState.OK
@@ -119,36 +127,21 @@ internal fun AgentSetupView(modifier: Modifier, onDone: () -> Unit = {}) {
                         Status.TODO, Status.FAILED -> CheckState.WARN
                     },
                     title, detail, divider = index < steps.lastIndex && !showKey,
+                    detailLines = if (questConnection) Int.MAX_VALUE else 2,
                 ) {
                     val blocked = (step in setOf(Step.SIGN_IN, Step.GITHUB, Step.BUILD_TOOLS) && AgentSetup.status[Step.INSTALL] != Status.DONE) ||
                         (step == Step.PREPARE && AgentSetup.status[Step.BUILD_TOOLS] != Status.DONE)
-                    val openKey = {
-                        keyOpen = true
-                        AgentSetup.run(context, step)
-                    }
-                    if ((status == Status.TODO || status == Status.FAILED) && !blocked) {
+                    if (keyed) {
+                        if (pending && harness.free) SecondaryButton(stringResource(R.string.agent_action_free), compact = true) { AgentSetup.useFree(context) }
+                        else if (status == Status.DONE) SecondaryButton(stringResource(if (keyOpen) R.string.common_hide else R.string.agent_action_add_key), compact = true) { keyOpen = !keyOpen }
+                    } else if ((status == Status.TODO || status == Status.FAILED) && !blocked) {
                         val label = stringResource(if (status == Status.FAILED) R.string.agent_setup_retry else action(step))
-                        val run = { if (step == Step.CONNECTION) pair(context) else if (keyed) openKey() else AgentSetup.run(context, step) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (keyed && harness.free) SecondaryButton(stringResource(R.string.agent_action_free), compact = true) { AgentSetup.useFree(context) }
-                            if (step.required) PrimaryButton(label, compact = true, onClick = run) else SecondaryButton(label, compact = true, onClick = run)
-                        }
-                    } else if (keyed && status == Status.DONE && !AgentSetup.keySaved && !keyOpen) {
-                        SecondaryButton(stringResource(R.string.agent_action_add_key), compact = true, onClick = openKey)
+                        val run = { if (step == Step.CONNECTION) pair(context) else AgentSetup.run(context, step) }
+                        if (step.required) PrimaryButton(label, compact = true, onClick = run) else SecondaryButton(label, compact = true, onClick = run)
                     }
                 }
                 if (showKey) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth().padding(start = 56.dp, end = 14.dp, bottom = 10.dp),
-                    ) {
-                        Box(Modifier.weight(1f)) { ToolsField(key, { key = it.trim() }, stringResource(R.string.agent_key_hint), "agent-key") }
-                        PrimaryButton(stringResource(R.string.agent_key_save), enabled = key.isNotBlank(), compact = true) {
-                            keyOpen = false
-                            AgentSetup.saveKey(context, key)
-                            key = ""
-                        }
-                    }
+                    KeyPanel(harness) { keyOpen = false }
                     if (index < steps.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
                 }
             }
@@ -164,6 +157,47 @@ internal fun AgentSetupView(modifier: Modifier, onDone: () -> Unit = {}) {
         }
         if (AgentSetup.ready || AgentSetup.completed(context)) PrimaryButton(stringResource(R.string.agent_setup_done), main = true, onClick = onDone)
         StorageCard()
+    }
+}
+
+/** Picks one of [harness]'s providers and saves its key, or a custom server's address. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KeyPanel(harness: AgentHarness, onSaved: () -> Unit) {
+    val context = LocalContext.current
+    val provider = harness.providers.firstOrNull { it.id == AgentSetup.provider } ?: harness.providers.first()
+    var key by remember(harness.id, provider.id) { mutableStateOf("") }
+    val saved = provider.id in AgentSetup.keys
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 56.dp, end = 14.dp, bottom = 12.dp),
+    ) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (option in harness.providers) {
+                val name = if (option.id in AgentSetup.keys) "${option.name} ✓" else option.name
+                if (option == provider) PrimaryButton(name, compact = true) {} else SecondaryButton(name, compact = true) { AgentSetup.provider = option.id }
+            }
+        }
+        if (provider.custom) ToolsField(AgentSetup.server, { AgentSetup.server = it.trim() }, stringResource(R.string.agent_key_server_hint), "agent-key-server")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) {
+                ToolsField(
+                    key, { key = it.trim() },
+                    if (provider.custom) stringResource(R.string.agent_key_optional_hint) else stringResource(R.string.agent_key_hint, provider.name),
+                    "agent-key",
+                )
+            }
+            provider.keyPage?.let { page -> SecondaryButton(stringResource(R.string.agent_key_get), compact = true) { AgentSetup.openKeyPage(context, page) } }
+            if (saved) SecondaryButton(stringResource(R.string.agent_storage_remove), compact = true) { AgentSetup.removeKey(context, provider) }
+            PrimaryButton(
+                stringResource(R.string.agent_key_save), compact = true,
+                enabled = if (provider.custom) AgentSetup.server.isNotBlank() else key.isNotBlank(),
+            ) {
+                AgentSetup.saveKey(context, provider, key, AgentSetup.server.takeIf { provider.custom })
+                key = ""
+                onSaved()
+            }
+        }
     }
 }
 
@@ -193,9 +227,9 @@ private fun StorageCard() {
                 modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(storageTitle(item)), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
+                    Text(stringResource(agentStorageTitle(item)), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
                     Text(
-                        if (armed) stringResource(storageWarning(item)) else Formatter.formatShortFileSize(context, AgentStorage.sizes[item] ?: 0L),
+                        if (armed) stringResource(agentStorageWarning(item)) else Formatter.formatShortFileSize(context, AgentStorage.sizes[item] ?: 0L),
                         fontSize = 13.sp, color = if (armed) AttentionAmber else pal.onSurfaceVariant,
                     )
                 }
@@ -214,7 +248,7 @@ private fun StorageCard() {
     }
 }
 
-private fun storageTitle(item: AgentStorage.Item) = when (item) {
+internal fun agentStorageTitle(item: AgentStorage.Item) = when (item) {
     AgentStorage.Item.CLAUDE_CODE -> R.string.agent_storage_claude
     AgentStorage.Item.CODEX -> R.string.agent_storage_codex
     AgentStorage.Item.OPENCODE -> R.string.agent_storage_opencode
@@ -223,7 +257,7 @@ private fun storageTitle(item: AgentStorage.Item) = when (item) {
     AgentStorage.Item.CACHES -> R.string.agent_storage_caches
 }
 
-private fun storageWarning(item: AgentStorage.Item) = when (item) {
+internal fun agentStorageWarning(item: AgentStorage.Item) = when (item) {
     AgentStorage.Item.SOURCE -> R.string.agent_storage_source_warning
     AgentStorage.Item.CACHES -> R.string.agent_storage_caches_warning
     else -> R.string.agent_storage_reinstall_warning
@@ -231,7 +265,9 @@ private fun storageWarning(item: AgentStorage.Item) = when (item) {
 
 @Composable
 private fun labels(step: Step, harness: String, keyed: Boolean = false): Pair<String, String> = when (step) {
-    Step.CONNECTION -> stringResource(R.string.agent_step_connection) to stringResource(R.string.agent_step_connection_hint)
+    Step.CONNECTION -> stringResource(R.string.agent_step_connection) to
+        if (QuestExperimental.isSupported()) stringResource(R.string.agent_step_connection_quest_hint, LocalContext.current.packageName)
+        else stringResource(R.string.agent_step_connection_hint)
     Step.INSTALL -> stringResource(R.string.agent_step_install, harness) to stringResource(R.string.agent_step_install_hint)
     Step.SIGN_IN -> stringResource(R.string.agent_step_sign_in, harness) to stringResource(if (keyed) R.string.agent_step_sign_in_key_hint else R.string.agent_step_sign_in_hint)
     Step.GITHUB -> stringResource(R.string.agent_step_github) to stringResource(R.string.agent_step_github_hint)
@@ -240,7 +276,7 @@ private fun labels(step: Step, harness: String, keyed: Boolean = false): Pair<St
 }
 
 private fun action(step: Step): Int = when (step) {
-    Step.CONNECTION -> R.string.agent_action_pair
+    Step.CONNECTION -> if (QuestExperimental.isSupported()) R.string.agent_action_allow else R.string.agent_action_pair
     Step.INSTALL -> R.string.agent_action_install
     Step.SIGN_IN, Step.GITHUB -> R.string.agent_action_sign_in
     Step.BUILD_TOOLS -> R.string.agent_action_install
@@ -249,6 +285,7 @@ private fun action(step: Step): Int = when (step) {
 
 /** The pairing DroidDeck already uses for the phantom process fix; the agent reuses its key. */
 private fun pair(context: android.content.Context) {
+    if (QuestExperimental.isSupported()) return AgentSetup.trustOnDevice(context)
     if (!WirelessAdbPairingService.notificationsEnabled(context)) {
         context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)

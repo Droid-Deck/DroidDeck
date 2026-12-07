@@ -50,7 +50,7 @@ class InputLayoutToolsTest {
         assertEquals(InputLibraries.DECK, independent.layout(InputProfile.GAME, InputRole.SECONDARY)!!.origin)
         val stock = InputStockLayouts.layouts().first { it.id == InputLibraries.DECK }.elements
         val dragged = mine.copy(elements = mine.elements.map { it.copy(x = 0f, y = 0f) })
-        assertEquals(stock, InputLibraries.defaultPositions(context, copied, dragged))
+        assertEquals(stock to InputStockLayouts.layouts().first { it.id == InputLibraries.DECK }.aspect, InputLibraries.defaultPositions(context, copied, dragged))
         assertEquals(mine.elements, dragged.elements.withPositionsOf(stock))
         assertEquals(copied, InputLibraries.decode(InputLibraries.encode(copied)))
     }
@@ -58,7 +58,7 @@ class InputLayoutToolsTest {
     @Test fun builtInGamepadDefaultsComeFromTheGamepadGenerator() {
         val library = InputLibraries.read(context)
         val gamepad = library.layouts.first { it.id == InputLibraries.OVERLAY }
-        val defaults = InputLibraries.defaultPositions(context, library, gamepad)!!
+        val defaults = InputLibraries.defaultPositions(context, library, gamepad)!!.first
         assertEquals(gamepad.elements.map { it.id }.toSet(), defaults.map { it.id }.toSet())
         assertNull(InputLibraries.defaultPositions(context, library, SavedInputLayout("new", "New")))
     }
@@ -132,6 +132,7 @@ class InputLayoutToolsTest {
     }
 
     @Test fun aScaledGamepadStaysGeneratedAndRegeneratesOnRotation() {
+        com.droiddeck.launcher.session.SessionPrefs.setSteamController(context, com.droiddeck.launcher.session.SessionPrefs.CONTROLLER_NONE)
         val (display, metrics) = InputLibraries.primaryDisplay(context)
         val long = maxOf(metrics.widthPixels, metrics.heightPixels)
         val short = minOf(metrics.widthPixels, metrics.heightPixels)
@@ -139,7 +140,18 @@ class InputLayoutToolsTest {
         val scaled = gamepad.copy(scale = 1.25f, elements = LegacyGamepadLayout(display, long, short, scale = 1.25f).regenerate(gamepad.elements))
         assertEquals(long to short, OnScreenLayout.generatedSize(context, scaled, long, short))
         val rotated = OnScreenLayout.elements(context, scaled, short, long, android.graphics.Rect())
-        assertEquals(LegacyGamepadLayout(context, short, long, scale = 1.25f).regenerate(scaled.elements), rotated)
+        val placed = LegacyGamepadLayout(context, short, long, scale = 1.25f).regenerate(scaled.elements)
+        assertEquals(placed.map { it.id }, rotated.map { it.id })
+        for ((old, now) in placed.zip(rotated)) {
+            if (old.kind == InputElementKind.STICK && long > short) {
+                assertEquals(old.width * .88f, now.width, .0001f)
+                assertEquals(old.height * .88f, now.height, .0001f)
+                assertEquals(old.x + old.width / 2f, now.x + now.width / 2f, .0001f)
+                assertEquals(old.y + old.height / 2f, now.y + now.height / 2f, .0001f)
+            } else {
+                assertEquals(old, now)
+            }
+        }
         assertNull(OnScreenLayout.generatedSize(context, scaled.copy(scale = 1f), long, short))
         InputLibraries.update(context) { it.withLayout(scaled) }
         assertEquals(1.25f, InputLibraries.read(context).layouts.first { it.id == gamepad.id }.scale)
