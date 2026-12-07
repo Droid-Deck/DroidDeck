@@ -318,8 +318,6 @@
     <string name="mode_background_downloads">Не прерывать загрузки</string>
     <string name="mode_background_downloads_hint">Откладывает приостановку в фоне, пока Steam что-то скачивает.</string>
     <string name="session_snapshots">Сохранять в хранилище</string>
-    <string name="snapshot_slots">Хранимые замороженные сеансы</string>
-    <string name="snapshot_slots_hint">По одному на игру. Заморозка ещё одного отбросит самый старый.</string>
     <string name="session_snapshots_hint">Добавляет в меню сеанса пункт «Сохранить и выйти». Весь сеанс вместе с игрой возвращается через «Продолжить» туда, где вы остановились, даже после перезагрузки. Действует со следующего запуска.</string>
     <string name="drawer_save_quit">Заморозить и выйти</string>
     <string name="snapshot_saving">Заморозка…</string>
@@ -328,11 +326,10 @@
     <string name="snapshot_thawing">Разморозка…</string>
     <string name="frozen_session">Заморожено</string>
     <string name="frozen_thaw">Разморозить</string>
-    <string name="frozen_thaw_named">Разморозить %1$s</string>
     <string name="frozen_discard">Отбросить</string>
     <string name="frozen_detail">Заморожено %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Эта игра заморожена. Повторный запуск отбросит замороженный сеанс.</string>
-    <string name="frozen_replace_go">Отбросить и запустить</string>
+    <string name="frozen_empty">Ничего не заморожено. Заморозьте сеанс из его меню, и он будет ждать здесь, пока вы не разморозите или не отбросите его.</string>
+    <string name="frozen_busy">Остановите запущенный сеанс, чтобы разморозить этот.</string>
     <string name="snapshot_save_failed">Не удалось сохранить сеанс: %1$s</string>
     <string name="mode_suspend_note">Авто: пауза в фоне и возобновление при показе. Вручную: ждет нажатия «Продолжить». Никогда: сессия продолжает работать.</string>
     <string name="mode_startup">Запуск</string>

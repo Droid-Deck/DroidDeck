@@ -318,8 +318,6 @@
     <string name="mode_background_downloads">Continuă descărcările</string>
     <string name="mode_background_downloads_hint">Întârzie suspendarea în fundal cât timp Steam descarcă activ.</string>
     <string name="session_snapshots">Salvează în stocare</string>
-    <string name="snapshot_slots">Sesiuni înghețate păstrate</string>
-    <string name="snapshot_slots_hint">Una pentru fiecare joc. Dacă mai îngheți una, cea mai veche se pierde.</string>
     <string name="session_snapshots_hint">Adaugă Salvează și ieși în meniul sesiunii. Întreaga sesiune, inclusiv jocul, revine de unde ai rămas din Reia, chiar și după o repornire. Se aplică la următoarea pornire.</string>
     <string name="drawer_save_quit">Îngheață și ieși</string>
     <string name="snapshot_saving">Se îngheață…</string>
@@ -328,11 +326,10 @@
     <string name="snapshot_thawing">Se dezgheață…</string>
     <string name="frozen_session">Înghețată</string>
     <string name="frozen_thaw">Dezgheață</string>
-    <string name="frozen_thaw_named">Dezgheață %1$s</string>
     <string name="frozen_discard">Renunță</string>
     <string name="frozen_detail">Înghețată %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Acest joc este înghețat. Dacă îl pornești din nou, sesiunea înghețată se pierde.</string>
-    <string name="frozen_replace_go">Renunță și pornește</string>
+    <string name="frozen_empty">Nimic nu este înghețat. Înghețați o sesiune din meniul ei și va aștepta aici până o dezghețați sau renunțați la ea.</string>
+    <string name="frozen_busy">Opriți sesiunea în desfășurare pentru a o dezgheța pe aceasta.</string>
     <string name="snapshot_save_failed">Sesiunea nu a putut fi salvată: %1$s</string>
     <string name="mode_suspend_note">Automat pune pe pauză în fundal și reia atunci când este afișată. Manual așteaptă Reluare. Niciodată continuă să ruleze.</string>
     <string name="mode_startup">Pornire</string>

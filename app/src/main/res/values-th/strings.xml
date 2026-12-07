@@ -318,8 +318,6 @@
     <string name="mode_background_downloads">ให้การดาวน์โหลดทำงานต่อไป</string>
     <string name="mode_background_downloads_hint">เลื่อนการหยุดพื้นหลังชั่วคราวออกไปขณะ Steam กำลังดาวน์โหลดอยู่</string>
     <string name="session_snapshots">บันทึกลงที่เก็บข้อมูล</string>
-    <string name="snapshot_slots">จำนวนเซสชันแช่แข็งที่เก็บไว้</string>
-    <string name="snapshot_slots_hint">เกมละหนึ่งเซสชัน การแช่แข็งเพิ่มอีกหนึ่งจะทิ้งเซสชันที่เก่าที่สุด</string>
     <string name="session_snapshots_hint">เพิ่ม บันทึกและออก ในเมนูเซสชัน ทั้งเซสชันรวมถึงเกมจะกลับมาที่เดิมจาก ดำเนินการต่อ แม้หลังรีสตาร์ต มีผลเมื่อเริ่มครั้งถัดไป</string>
     <string name="drawer_save_quit">แช่แข็งแล้วออก</string>
     <string name="snapshot_saving">กำลังแช่แข็ง…</string>
@@ -328,11 +326,10 @@
     <string name="snapshot_thawing">กำลังละลาย…</string>
     <string name="frozen_session">แช่แข็งแล้ว</string>
     <string name="frozen_thaw">ละลาย</string>
-    <string name="frozen_thaw_named">ละลาย %1$s</string>
     <string name="frozen_discard">ทิ้ง</string>
     <string name="frozen_detail">แช่แข็ง %1$s · %2$s</string>
-    <string name="frozen_replace_hint">เกมนี้ถูกแช่แข็งไว้ การเริ่มเกมอีกครั้งจะทิ้งเซสชันที่แช่แข็งไว้</string>
-    <string name="frozen_replace_go">ทิ้งแล้วเริ่ม</string>
+    <string name="frozen_empty">ไม่มีสิ่งใดถูกแช่แข็ง แช่แข็งเซสชันจากเมนูของเซสชัน แล้วเซสชันจะรออยู่ที่นี่จนกว่าคุณจะละลายหรือทิ้ง</string>
+    <string name="frozen_busy">หยุดเซสชันที่กำลังทำงานอยู่เพื่อละลายเซสชันนี้</string>
     <string name="snapshot_save_failed">บันทึกเซสชันไม่ได้: %1$s</string>
     <string name="mode_suspend_note">อัตโนมัติจะหยุดชั่วคราวเมื่ออยู่ในพื้นหลังและดำเนินการต่อเมื่อแสดงผล กำหนดเองรอการกดดำเนินการต่อ ไม่มีวันทำงานต่อเนื่องตลอด</string>
     <string name="mode_startup">การเริ่มทำงาน</string>

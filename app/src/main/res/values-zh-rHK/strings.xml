@@ -318,8 +318,6 @@
     <string name="mode_background_downloads">保持下載進行</string>
     <string name="mode_background_downloads_hint">Steam 正在下載時，延遲在背景暫停。</string>
     <string name="session_snapshots">儲存至儲存空間</string>
-    <string name="snapshot_slots">保留的凍結工作階段數量</string>
-    <string name="snapshot_slots_hint">每個遊戲一個。再多凍結一個會捨棄最舊的那個。</string>
     <string name="session_snapshots_hint">在工作階段選單加入「儲存並退出」。整個工作階段（包括遊戲）即使重新啟動後，亦可從「繼續」回到你離開的地方。下次啟動時生效。</string>
     <string name="drawer_save_quit">凍結並退出</string>
     <string name="snapshot_saving">正在凍結…</string>
@@ -328,11 +326,10 @@
     <string name="snapshot_thawing">正在解凍…</string>
     <string name="frozen_session">已凍結</string>
     <string name="frozen_thaw">解凍</string>
-    <string name="frozen_thaw_named">解凍 %1$s</string>
     <string name="frozen_discard">捨棄</string>
     <string name="frozen_detail">%1$s凍結 · %2$s</string>
-    <string name="frozen_replace_hint">此遊戲已凍結。再次啟動會捨棄已凍結的工作階段。</string>
-    <string name="frozen_replace_go">捨棄並啟動</string>
+    <string name="frozen_empty">沒有已凍結的內容。從工作階段選單凍結後，它會在此等候，直至你解凍或捨棄它。</string>
+    <string name="frozen_busy">請先停止正在執行的工作階段，才能解凍此工作階段。</string>
     <string name="snapshot_save_failed">無法儲存工作階段：%1$s</string>
     <string name="mode_suspend_note">「自動」會在背景時暫停，並在重新顯示時繼續；「手動」會等你按「繼續」；「從不」會保持執行。</string>
     <string name="mode_startup">啟動</string>

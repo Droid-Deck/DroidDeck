@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -82,6 +83,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -245,10 +247,13 @@ internal fun GameDetail(
         picked = next
         steppedTo = next
     }
-    val art: Any? = game?.hero ?: item?.imageUrl ?: installed?.sidecar?.hero ?: installed?.sidecar?.cover
+    // a session of this game waiting in ice: its last picture is the hero until it is thawed or discarded
+    val frozen = game?.let { g -> s.frozenSessions.firstOrNull { it.gameId != null && (it.gameId == g.appId.toString() || it.gameId == g.gameId.toString()) } }
+    val frozenHero = remember(frozen?.id, frozen?.picture) { frozen?.picture?.asAndroidBitmap() }
+    val art: Any? = frozenHero ?: game?.hero ?: item?.imageUrl ?: installed?.sidecar?.hero ?: installed?.sidecar?.cover
     val artModel: Any? = if (art is String) cardArtRequest(art, item?.tallImageUrl) else art
     val inset = LocalDetailInset.current
-    GameBackdrop(artModel, art ?: game?.art, hueOf(title), fadeTop = inset.top < 8.dp, onArtPlaced = { StoresMotion.heroAt = it }) {
+    GameBackdrop(artModel, art ?: game?.art, hueOf(title), fadeTop = inset.top < 8.dp, onArtPlaced = { StoresMotion.heroAt = it; frozen?.let { f -> if (it != null) FrozenHandoff.tiles[f.id] = it } }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = inset.horizontal).padding(top = inset.top).onFocusChanged { inPage = it.hasFocus }.bumpers(onPrevious = { cycle(-1) }, onNext = { cycle(1) })) {
             Rise(0) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -274,6 +279,13 @@ internal fun GameDetail(
                         color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(2.dp))
+                    if (frozen != null) CompositionLocalProvider(LocalPillButtons provides true) {
+                        PrimaryButton(
+                            stringResource(R.string.frozen_thaw) + " " + title, enabled = !s.sessionRunning && !s.busy, main = true,
+                            icon = Icons.Outlined.AcUnit, modifier = Modifier.testTag("thaw-game"),
+                            onClick = { a.onThawSlot(frozen.id) },
+                        )
+                    }
                     Column {
                         CompositionLocalProvider(LocalPillButtons provides true, LocalGradientOutline provides true) {
                             GameActions(store, id, game, item, installed, s, a, Modifier.focusRequester(lead), compactMenu = stacked, inStore = inStore, part = ActionPart.LEAD)

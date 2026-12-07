@@ -318,8 +318,6 @@
     <string name="mode_background_downloads">डाउनलोड चलते रहने दें</string>
     <string name="mode_background_downloads_hint">Steam के सक्रिय रूप से डाउनलोड करते समय बैकग्राउंड सस्पेंशन को टालें।</string>
     <string name="session_snapshots">स्टोरेज में सहेजें</string>
-    <string name="snapshot_slots">रखे जाने वाले फ़्रीज़ किए गए सेशन</string>
-    <string name="snapshot_slots_hint">हर गेम के लिए एक। एक और फ़्रीज़ करने पर सबसे पुराना हट जाएगा।</string>
     <string name="session_snapshots_hint">सत्र मेनू में सहेजें और बाहर निकलें जोड़ता है। पूरा सत्र, गेम सहित, फिर से शुरू करें से वहीं लौटता है जहाँ आपने छोड़ा था, रीस्टार्ट के बाद भी। अगली शुरुआत से लागू होता है।</string>
     <string name="drawer_save_quit">फ़्रीज़ करके बंद करें</string>
     <string name="snapshot_saving">फ़्रीज़ हो रहा है…</string>
@@ -328,11 +326,10 @@
     <string name="snapshot_thawing">वापस चालू हो रहा है…</string>
     <string name="frozen_session">फ़्रीज़ किया गया</string>
     <string name="frozen_thaw">वापस चालू करें</string>
-    <string name="frozen_thaw_named">%1$s वापस चालू करें</string>
     <string name="frozen_discard">हटाएँ</string>
     <string name="frozen_detail">%1$s फ़्रीज़ किया गया · %2$s</string>
-    <string name="frozen_replace_hint">यह गेम फ़्रीज़ किया गया है। इसे दोबारा शुरू करने पर फ़्रीज़ किया गया सेशन हट जाएगा।</string>
-    <string name="frozen_replace_go">हटाएँ और शुरू करें</string>
+    <string name="frozen_empty">कुछ भी फ़्रीज़ नहीं है। किसी सेशन को उसके मेनू से फ़्रीज़ करें, वह यहाँ तब तक रहेगा जब तक आप उसे वापस चालू नहीं करते या हटा नहीं देते।</string>
+    <string name="frozen_busy">इसे वापस चालू करने के लिए चल रहे सेशन को रोकें।</string>
     <string name="snapshot_save_failed">सत्र सहेजा नहीं जा सका: %1$s</string>
     <string name="mode_suspend_note">ऑटो बैकग्राउंड में रुकता है और दिखने पर फिर से शुरू होता है। मैनुअल फिर से शुरू करें का इंतज़ार करता है। कभी नहीं वाला चलता रहता है।</string>
     <string name="mode_startup">स्टार्टअप</string>

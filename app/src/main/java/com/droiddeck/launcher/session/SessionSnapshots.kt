@@ -10,16 +10,14 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Whole Steam sessions saved to storage (tools/snapshot, docs/development/session-snapshots.md): every
- * guest process with its memory, open files and GPU state. Each is kept in a slot named after the game it
- * was frozen in; freezing that game again replaces it, and the oldest goes when there are more than
- * [SessionPrefs.snapshotSlots].
+ * guest process with its memory, open files and GPU state. Each freeze of a new session gets a slot of its
+ * own, kept until the user discards it; a thawed session frozen again takes the place of the slot it came
+ * from.
  */
 object SessionSnapshots {
     private const val TAG = "SessionSnapshots"
     /** Where snapshots live, as the guest sees it (ddsnap takes guest paths). */
     const val GUEST_DIR = "/var/lib/droiddeck-snapshots"
-    /** The slot of a session frozen with no game in front. */
-    const val STEAM_SLOT = "steam"
     private const val DUMP_TIMEOUT_MS = 10 * 60_000L
     private const val PROGRESS = "ddsnap: progress "
     private const val FRAME = "frame.jpg"
@@ -44,9 +42,8 @@ object SessionSnapshots {
 
     fun guestPath(id: String): String = "$GUEST_DIR/$id"
 
-    /** The slot a session frozen with [gameId] in front goes to. */
-    fun slotOf(gameId: String?): String =
-        gameId?.filter { it.isLetterOrDigit() || it == '-' || it == '_' }?.take(40)?.takeIf { it.isNotEmpty() && it != STAGE } ?: STEAM_SLOT
+    /** A slot for a session that was not thawed from one. */
+    fun newSlot(): String = "f" + System.currentTimeMillis().toString(36)
 
     private fun read(dir: File): Saved? {
         val meta = File(dir, "meta.json")
@@ -112,13 +109,35 @@ object SessionSnapshots {
     }
 
     /**
+     * A controller a program of the session made (the client's own virtual pad, which games read) is three
+     * files in the session's input directory. Its ring is memory of the saved processes and comes back
+     * with them; the node and its description are plain files a new session clears.
+     */
+    private const val INPUT = "input"
+    private val VIRTUAL_PAD_FILE = Regex("""\.uinput-event\d+\.uevent|event(1[6-9]|[2-9]\d)""")
+
+    private fun keepInput(slot: File, nodes: File) {
+        val kept = File(slot, INPUT).apply { mkdirs() }
+        nodes.listFiles()?.filter { it.isFile && VIRTUAL_PAD_FILE.matches(it.name) }?.forEach { file ->
+            runCatching { file.copyTo(File(kept, file.name), overwrite = true) }
+        }
+    }
+
+    /** Puts the virtual pads of slot [id] back into [nodes], before its processes are restored. */
+    fun putBackInput(context: Context, id: String, nodes: File) {
+        File(hostDir(context), "$id/$INPUT").listFiles()?.forEach { file ->
+            runCatching { file.copyTo(File(nodes, file.name), overwrite = true) }
+        }
+    }
+
+    /**
      * Saves the running session into slot [id] and ends its processes. [root] is the pid the session was
      * started as, [spawnSession] the number its programs name when they ask the app for workers. Returns
      * null on success, else why it failed (the session is then still running, or partly ended).
      */
     fun save(
         context: Context, id: String, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?,
-        onProgress: (Float) -> Unit = {},
+        inputDir: File?, onProgress: (Float) -> Unit = {},
     ): String? {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return "the native userland is not available"
@@ -164,6 +183,7 @@ object SessionSnapshots {
             if (staged.isDirectory && !staged.renameTo(File(fresh, STAGE))) Log.w(TAG, "the staged GPU memory could not be moved into slot $id")
             if (isLink(stage)) stage.delete()
         }
+        inputDir?.let { keepInput(fresh, it) }
         val bytes = fresh.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         File(fresh, "meta.json").writeText(
             JSONObject()
@@ -183,7 +203,6 @@ object SessionSnapshots {
             if (!fresh.renameTo(current)) return "the snapshot could not be put in place"
         }
         Log.i(TAG, "session saved in $ms ms: ${bytes / (1024 * 1024)} MiB (slot $id)")
-        all(context).drop(SessionPrefs.snapshotSlots(context)).forEach { purge(context, it.id) }
         return null
     }
 }

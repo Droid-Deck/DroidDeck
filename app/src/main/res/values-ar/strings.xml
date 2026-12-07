@@ -318,8 +318,6 @@
     <string name="mode_background_downloads">مواصلة التنزيلات</string>
     <string name="mode_background_downloads_hint">تأخير التعليق في الخلفية أثناء قيام Steam بالتنزيل.</string>
     <string name="session_snapshots">الحفظ في التخزين</string>
-    <string name="snapshot_slots">الجلسات المجمَّدة المحتفَظ بها</string>
-    <string name="snapshot_slots_hint">واحدة لكل لعبة. تجميد جلسة إضافية يتجاهل الأقدم.</string>
     <string name="session_snapshots_hint">يضيف «حفظ وخروج» إلى قائمة الجلسة. تعود الجلسة كاملة، مع اللعبة، إلى حيث تركتها من «استئناف»، حتى بعد إعادة التشغيل. يسري عند البدء التالي.</string>
     <string name="drawer_save_quit">تجميد وخروج</string>
     <string name="snapshot_saving">جارٍ التجميد…</string>
@@ -328,11 +326,10 @@
     <string name="snapshot_thawing">جارٍ إذابة التجميد…</string>
     <string name="frozen_session">مُجمَّدة</string>
     <string name="frozen_thaw">إذابة</string>
-    <string name="frozen_thaw_named">إذابة %1$s</string>
     <string name="frozen_discard">تجاهل</string>
     <string name="frozen_detail">جُمّدت %1$s · %2$s</string>
-    <string name="frozen_replace_hint">هذه اللعبة مجمَّدة. بدؤها من جديد يتجاهل الجلسة المجمَّدة.</string>
-    <string name="frozen_replace_go">تجاهل وابدأ</string>
+    <string name="frozen_empty">لا شيء مُجمَّد. جمّد جلسة من قائمتها وستنتظر هنا إلى أن تُذيبها أو تتجاهلها.</string>
+    <string name="frozen_busy">أوقف الجلسة الجارية لإذابة هذه الجلسة.</string>
     <string name="snapshot_save_failed">تعذّر حفظ الجلسة: %1$s</string>
     <string name="mode_suspend_note">«تلقائي» يوقف مؤقتًا في الخلفية ويستأنف عند الظهور. «يدوي» ينتظر الضغط على «استئناف». «أبدًا» يُبقيه قيد التشغيل.</string>
     <string name="mode_startup">بدء التشغيل</string>

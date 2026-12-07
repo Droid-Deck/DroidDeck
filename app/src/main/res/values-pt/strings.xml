@@ -318,8 +318,6 @@
     <string name="mode_background_downloads">Manter downloads ativos</string>
     <string name="mode_background_downloads_hint">Adia a suspensão em segundo plano enquanto a Steam estiver baixando.</string>
     <string name="session_snapshots">Salvar no armazenamento</string>
-    <string name="snapshot_slots">Sessões congeladas mantidas</string>
-    <string name="snapshot_slots_hint">Uma por jogo. Congelar mais uma descarta a mais antiga.</string>
     <string name="session_snapshots_hint">Adiciona Salvar e sair ao menu da sessão. A sessão inteira, com o jogo, volta de onde você parou pelo Retomar, mesmo depois de reiniciar. Vale a partir do próximo início.</string>
     <string name="drawer_save_quit">Congelar e sair</string>
     <string name="snapshot_saving">Congelando…</string>
@@ -328,11 +326,10 @@
     <string name="snapshot_thawing">Descongelando…</string>
     <string name="frozen_session">Congelada</string>
     <string name="frozen_thaw">Descongelar</string>
-    <string name="frozen_thaw_named">Descongelar %1$s</string>
     <string name="frozen_discard">Descartar</string>
     <string name="frozen_detail">Congelada %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Este jogo está congelado. Iniciá-lo de novo descarta a sessão congelada.</string>
-    <string name="frozen_replace_go">Descartar e iniciar</string>
+    <string name="frozen_empty">Não há nada congelado. Congele uma sessão pelo menu dela e ela espera aqui até você descongelar ou descartar.</string>
+    <string name="frozen_busy">Pare a sessão em execução para descongelar esta.</string>
     <string name="snapshot_save_failed">Não foi possível salvar a sessão: %1$s</string>
     <string name="mode_suspend_note">Automático pausa em segundo plano e retoma quando o app reaparece. Manual aguarda Retomar. Nunca continua em execução.</string>
     <string name="mode_startup">Inicialização</string>

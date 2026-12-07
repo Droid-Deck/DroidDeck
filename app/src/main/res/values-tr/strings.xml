@@ -318,8 +318,6 @@
     <string name="mode_background_downloads">İndirmeleri sürdür</string>
     <string name="mode_background_downloads_hint">Steam etkin olarak indirme yaparken arka planda askıya almayı erteler.</string>
     <string name="session_snapshots">Depolamaya kaydet</string>
-    <string name="snapshot_slots">Saklanan dondurulmuş oturumlar</string>
-    <string name="snapshot_slots_hint">Oyun başına bir tane. Bir tane daha dondurmak en eskisini atar.</string>
     <string name="session_snapshots_hint">Oturum menüsüne Kaydet ve çık ekler. Oyun dahil tüm oturum, yeniden başlatmadan sonra bile Devam et ile kaldığınız yere döner. Bir sonraki başlatmada geçerli olur.</string>
     <string name="drawer_save_quit">Dondur ve çık</string>
     <string name="snapshot_saving">Donduruluyor…</string>
@@ -328,11 +326,10 @@
     <string name="snapshot_thawing">Çözülüyor…</string>
     <string name="frozen_session">Donduruldu</string>
     <string name="frozen_thaw">Çöz</string>
-    <string name="frozen_thaw_named">%1$s oturumunu çöz</string>
     <string name="frozen_discard">At</string>
     <string name="frozen_detail">%1$s donduruldu · %2$s</string>
-    <string name="frozen_replace_hint">Bu oyun dondurulmuş. Yeniden başlatmak dondurulmuş oturumu atar.</string>
-    <string name="frozen_replace_go">At ve başlat</string>
+    <string name="frozen_empty">Dondurulmuş bir şey yok. Bir oturumu menüsünden dondurun; siz çözene veya atana kadar burada bekler.</string>
+    <string name="frozen_busy">Bunu çözmek için çalışan oturumu durdurun.</string>
     <string name="snapshot_save_failed">Oturum kaydedilemedi: %1$s</string>
     <string name="mode_suspend_note">Otomatik: arka planda duraklatır, gösterilince devam eder. Manuel: Devam et\'i bekler. Asla: çalışmaya devam eder.</string>
     <string name="mode_startup">Başlangıç</string>

@@ -318,8 +318,6 @@
     <string name="mode_background_downloads">Downloads weiterlaufen lassen</string>
     <string name="mode_background_downloads_hint">Verzögert das Anhalten im Hintergrund, solange Steam aktiv herunterlädt.</string>
     <string name="session_snapshots">Im Speicher sichern</string>
-    <string name="snapshot_slots">Aufbewahrte eingefrorene Sitzungen</string>
-    <string name="snapshot_slots_hint">Eine pro Spiel. Wird eine weitere eingefroren, wird die älteste verworfen.</string>
     <string name="session_snapshots_hint">Fügt dem Sitzungsmenü „Speichern und beenden“ hinzu. Die ganze Sitzung samt Spiel kehrt über „Fortsetzen“ dorthin zurück, wo du aufgehört hast, auch nach einem Neustart. Gilt ab dem nächsten Start.</string>
     <string name="drawer_save_quit">Einfrieren und beenden</string>
     <string name="snapshot_saving">Wird eingefroren…</string>
@@ -328,11 +326,10 @@
     <string name="snapshot_thawing">Wird aufgetaut…</string>
     <string name="frozen_session">Eingefroren</string>
     <string name="frozen_thaw">Auftauen</string>
-    <string name="frozen_thaw_named">%1$s auftauen</string>
     <string name="frozen_discard">Verwerfen</string>
     <string name="frozen_detail">Eingefroren %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Dieses Spiel ist eingefroren. Wenn du es erneut startest, wird die eingefrorene Sitzung verworfen.</string>
-    <string name="frozen_replace_go">Verwerfen und starten</string>
+    <string name="frozen_empty">Nichts ist eingefroren. Friere eine Sitzung über ihr Menü ein, dann wartet sie hier, bis du sie auftaust oder verwirfst.</string>
+    <string name="frozen_busy">Beende die laufende Sitzung, um diese aufzutauen.</string>
     <string name="snapshot_save_failed">Die Sitzung konnte nicht gespeichert werden: %1$s</string>
     <string name="mode_suspend_note">Auto pausiert im Hintergrund und setzt fort, sobald die App wieder sichtbar ist. Manuell wartet auf „Fortsetzen“. Nie lässt alles weiterlaufen.</string>
     <string name="mode_startup">Start</string>

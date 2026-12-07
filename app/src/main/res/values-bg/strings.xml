@@ -318,8 +318,6 @@
     <string name="mode_background_downloads">Продължаване на изтеглянията</string>
     <string name="mode_background_downloads_hint">Отлага фоновото спиране, докато Steam активно изтегля.</string>
     <string name="session_snapshots">Запазване в паметта</string>
-    <string name="snapshot_slots">Пазени замразени сесии</string>
-    <string name="snapshot_slots_hint">По една на игра. Замразяването на още една отхвърля най-старата.</string>
     <string name="session_snapshots_hint">Добавя „Запази и излез“ в менюто на сесията. Цялата сесия, заедно с играта, се връща там, където сте я оставили, от „Продължи“, дори след рестартиране. Влиза в сила при следващото стартиране.</string>
     <string name="drawer_save_quit">Замразяване и изход</string>
     <string name="snapshot_saving">Замразяване…</string>
@@ -328,11 +326,10 @@
     <string name="snapshot_thawing">Размразяване…</string>
     <string name="frozen_session">Замразена</string>
     <string name="frozen_thaw">Размразяване</string>
-    <string name="frozen_thaw_named">Размразяване на %1$s</string>
     <string name="frozen_discard">Отхвърляне</string>
     <string name="frozen_detail">Замразена %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Тази игра е замразена. Повторното ѝ стартиране отхвърля замразената сесия.</string>
-    <string name="frozen_replace_go">Отхвърляне и старт</string>
+    <string name="frozen_empty">Нищо не е замразено. Замразете сесия от менюто ѝ и тя ще чака тук, докато я размразите или отхвърлите.</string>
+    <string name="frozen_busy">Спрете работещата сесия, за да размразите тази.</string>
     <string name="snapshot_save_failed">Сесията не можа да бъде запазена: %1$s</string>
     <string name="mode_suspend_note">Автоматично поставя на пауза във фонов режим и продължава при показване. Ръчно изчаква „Продължи“. Никога продължава да работи.</string>
     <string name="mode_startup">Стартиране</string>

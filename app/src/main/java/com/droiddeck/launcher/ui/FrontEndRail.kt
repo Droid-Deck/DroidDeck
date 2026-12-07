@@ -124,7 +124,7 @@ internal fun BottomBar(
                 }
             }
         }
-        if (s.running != null) ResumeRailItem(s.running, compact = true, iconOnly = true, frozen = s.frozen, onResume = a.onResume)
+        if (s.running != null) ResumeRailItem(s.running, compact = true, iconOnly = true, onResume = a.onResume)
     }
 }
 
@@ -189,7 +189,7 @@ internal fun SideRail(
             s.running != null,
             enter = expandVertically(Motion.sp(0.75f)) + fadeIn(Motion.tw(300)),
             exit = shrinkVertically(Motion.tw(220)) + fadeOut(Motion.tw(180)),
-        ) { ResumeRailItem(lastRunning, compact, iconOnly, frozen = s.frozen, onResume = a.onResume) }
+        ) { ResumeRailItem(lastRunning, compact, iconOnly, onResume = a.onResume) }
     }
 }
 
@@ -197,6 +197,7 @@ internal fun SideRail(
 internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "steam" -> R.string.rail_steam to Icons.Filled.SportsEsports
     "games" -> R.string.rail_games to Icons.Filled.GridView
+    "frozen" -> R.string.frozen_session to Icons.Outlined.AcUnit
     "soundtracks" -> R.string.rail_music to SoundtrackIcon
     "stores" -> R.string.rail_stores to Icons.Filled.LocalOffer
     "downloads" -> R.string.stores_tab_downloads to Icons.Filled.Download
@@ -320,11 +321,10 @@ private fun RailItem(
 }
 
 @Composable
-private fun ResumeRailItem(name: String, compact: Boolean, iconOnly: Boolean, frozen: Boolean = false, onResume: () -> Unit) {
+private fun ResumeRailItem(name: String, compact: Boolean, iconOnly: Boolean, onResume: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
-    // a session saved to storage waits in ice; a running one is live
-    val live = if (frozen) IceDeep else pal.good
+    val live = pal.good
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
     val hovered by src.collectIsHoveredAsState()
@@ -347,15 +347,11 @@ private fun ResumeRailItem(name: String, compact: Boolean, iconOnly: Boolean, fr
             .padding(vertical = if (iconOnly) 15.dp else if (compact) 6.dp else 9.dp, horizontal = 4.dp),
     ) {
         Box(modifier = Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-            if (frozen) {
-                Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = live, modifier = Modifier.size(14.dp))
-            } else {
-                if (!still) Box(modifier = Modifier.size(14.dp).graphicsLayer { scaleX = ringScale; scaleY = ringScale; alpha = (1.6f - ringScale) / 1.2f }.border(1.5.dp, live, CircleShape))
-                Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(live))
-            }
+            if (!still) Box(modifier = Modifier.size(14.dp).graphicsLayer { scaleX = ringScale; scaleY = ringScale; alpha = (1.6f - ringScale) / 1.2f }.border(1.5.dp, live, CircleShape))
+            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(live))
         }
         if (!iconOnly) {
-            Text(stringResource(if (frozen) R.string.frozen_session else R.string.resume_session), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1, softWrap = false)
+            Text(stringResource(R.string.resume_session), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1, softWrap = false)
             Text(name, fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

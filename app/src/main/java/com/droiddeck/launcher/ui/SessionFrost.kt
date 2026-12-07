@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
 
 internal val Ice = Color(0xFFCDEEFF)
 internal val IceDeep = Color(0xFF58B8FF)
-private const val FROST_CARD_SCALE = 0.82f
+internal const val FROST_CARD_SCALE = 0.82f
 private const val CRYSTALS = 34
 private const val SHARDS = 46
 
@@ -212,18 +212,24 @@ private fun cold(amount: Float): ColorMatrix = ColorMatrix().apply {
     timesAssign(ColorMatrix().apply { setToScale(1f - 0.32f * amount, 1f - 0.16f * amount, 1f, 1f) })
 }
 
-/** The session's picture as a card under ice: lifted by [lift], frozen by [frost], its ice broken off by [shatter]. */
+/** The dark, blurred, cold copy of the session's picture behind its card, [alpha] of the way in. */
 @Composable
-private fun BoxScope.FrostCard(image: ImageBitmap, bounds: android.graphics.Rect?, lift: Float, frost: Float, shatter: Float, flash: Float) {
-    val density = LocalDensity.current
-    val presence = lift.coerceIn(0f, 1f)
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = presence }.background(Color.Black)) {
+internal fun FrostBackdrop(image: ImageBitmap, alpha: Float) {
+    Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }.background(Color.Black)) {
         Image(
             image, contentDescription = null, contentScale = ContentScale.Crop,
             colorFilter = ColorFilter.colorMatrix(cold(1f).apply { timesAssign(ColorMatrix().apply { setToScale(0.3f, 0.34f, 0.42f, 1f) }) }),
             modifier = Modifier.fillMaxSize().then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(32.dp) else Modifier),
         )
     }
+}
+
+/** The session's picture as a card under ice: lifted by [lift], frozen by [frost], its ice broken off by [shatter]. */
+@Composable
+private fun BoxScope.FrostCard(image: ImageBitmap, bounds: android.graphics.Rect?, lift: Float, frost: Float, shatter: Float, flash: Float) {
+    val density = LocalDensity.current
+    val presence = lift.coerceIn(0f, 1f)
+    FrostBackdrop(image, presence)
     val ice = remember(image) { FrostCache(System.identityHashCode(image)) }
     val placed = if (bounds != null && !bounds.isEmpty) {
         Modifier.align(Alignment.TopStart).offset { IntOffset(bounds.left, bounds.top) }
@@ -316,75 +322,16 @@ fun SessionThawOverlay(image: ImageBitmap?, ready: Boolean, title: String, onGon
 
 /** A still, frozen picture of the saved session (the library's card for it). */
 @Composable
-fun FrozenPicture(image: ImageBitmap, modifier: Modifier = Modifier) {
+fun FrozenPicture(image: ImageBitmap, modifier: Modifier = Modifier, frost: Float = 1f, shatter: Float = 0f) {
     val ice = remember(image) { FrostCache(System.identityHashCode(image)) }
     Image(
         image, contentDescription = null, contentScale = ContentScale.Crop,
-        colorFilter = ColorFilter.colorMatrix(cold(1f)),
+        colorFilter = ColorFilter.colorMatrix(cold(frost)),
         modifier = modifier.drawWithContent {
             drawContent()
-            drawFrost(ice.at(size), 1f, 0f)
+            drawFrost(ice.at(size), frost, shatter)
         },
     )
-}
-
-/**
- * The saved session, shown for a choice: bring it back or discard it. With a [hint] it stands in the way of
- * starting something else, and [discard] names that.
- */
-@Composable
-fun FrozenSessionPanel(
-    picture: ImageBitmap?, name: String, detail: String, hint: String?, discard: String,
-    onThaw: () -> Unit, onDiscard: () -> Unit, onDismiss: () -> Unit,
-    others: List<String> = emptyList(), picked: Int = 0, onPick: (Int) -> Unit = {},
-) {
-    val colors = androidx.compose.material3.MaterialTheme.colorScheme
-    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-    val rise = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        launch { rise.animateTo(1f, Motion.tw(320)) }
-        androidx.compose.runtime.withFrameNanos { }
-        runCatching { focus.requestFocus() }
-    }
-    androidx.activity.compose.BackHandler(onBack = onDismiss)
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = rise.value }.background(colors.background.copy(alpha = 0.93f))
-            .blockTouches().controllerBack(onDismiss),
-    ) {
-        androidx.compose.foundation.layout.Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(24.dp).graphicsLayer { translationY = (1f - rise.value) * 24.dp.toPx() },
-        ) {
-            // several frozen sessions: one tab each, the bumpers go between them
-            if (others.size > 1) {
-                TabStrip(others, picked.coerceIn(0, others.size - 1), onPick, centered = true)
-                androidx.compose.foundation.layout.Spacer(Modifier.size(16.dp))
-            }
-            val shape = RoundedCornerShape(20.dp)
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxWidth(0.46f).aspectRatio(16f / 9f).graphicsLayer { this.shape = shape; clip = true; shadowElevation = 18.dp.toPx() }
-                    .background(Brush.linearGradient(listOf(IceDeep.copy(alpha = 0.5f), Color(0xFF10202C)))),
-            ) {
-                if (picture != null) FrozenPicture(picture, Modifier.fillMaxSize())
-                else Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = Ice, modifier = Modifier.size(56.dp))
-            }
-            androidx.compose.foundation.layout.Spacer(Modifier.size(18.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = IceDeep, modifier = Modifier.size(20.dp))
-                Text(name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1)
-            }
-            Text(detail, fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-            if (hint != null) Text(hint, fontSize = 13.sp, color = AttentionAmber, modifier = Modifier.padding(top = 10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 18.dp)) {
-                PrimaryButton(stringResource(R.string.frozen_thaw), main = true, icon = Icons.Outlined.AcUnit,
-                    modifier = Modifier.focusRequester(focus), onClick = onThaw)
-                SecondaryButton(discard, onClick = onDiscard)
-                SecondaryButton(stringResource(R.string.common_cancel), onClick = onDismiss)
-            }
-        }
-    }
 }
 
 /** One moment of the frozen card, for previews: [lift], [frost] and [shatter] as the overlays animate them. */

@@ -3242,7 +3242,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 // the saved session's own picture, under ice, in place of the loading screen
                 val picture = com.droiddeck.launcher.session.SessionSnapshots
                     .saved(this, intent.getStringExtra(SessionService.EXTRA_SNAPSHOT_SLOT))?.frame
-                if (picture != null) {
+                // the launcher already has it, when the thaw flew out of a tile: the first frame is then the same card
+                val handed = com.droiddeck.launcher.ui.FrozenHandoff.thawImage
+                com.droiddeck.launcher.ui.FrozenHandoff.thawImage = null
+                if (handed != null) {
+                    thawImage = handed
+                    thawing = true
+                } else if (picture != null) {
                     thawing = true
                     Thread({
                         val image = runCatching { android.graphics.BitmapFactory.decodeFile(picture.path)?.asImageBitmap() }.getOrNull()
@@ -6544,6 +6550,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 asked = true
                 holdComposedOutput(false)
                 val picture = pausedFrame?.image?.asAndroidBitmap()
+                rememberFrozenCard()
                 Thread({
                     com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = picture?.let { bitmap ->
                         runCatching {
@@ -6556,6 +6563,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         uiHandler.postDelayed({ if (!asked) capturePausedFrame(manual = true) { uiHandler.post(begin) } }, FREEZE_COMPOSE_MS)
         uiHandler.postDelayed(begin, FREEZE_FRAME_WAIT_MS)
+    }
+
+    /** Where the frozen card will stand as this window closes, for the launcher to drop it into its tile from there. */
+    private fun rememberFrozenCard() {
+        val frame = pausedFrame ?: return
+        val w = window.decorView.width.toFloat().coerceAtLeast(1f)
+        val h = window.decorView.height.toFloat().coerceAtLeast(1f)
+        val b = frame.bounds
+        val k = com.droiddeck.launcher.ui.FROST_CARD_SCALE
+        val cx = (b.left + b.right) / 2f
+        val cy = (b.top + b.bottom) / 2f
+        val halfW = b.width() * k / 2f
+        val halfH = b.height() * k / 2f
+        com.droiddeck.launcher.ui.FrozenHandoff.cardLeft(frame.image, androidx.compose.ui.geometry.Rect((cx - halfW) / w, (cy - halfH) / h, (cx + halfW) / w, (cy + halfH) / h))
     }
 
     private fun requestPausedFrame() {
@@ -7583,6 +7604,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun finish() {
         if (isFinishing) return
+        // a session that was just frozen leaves as its card, which the launcher takes over: no quit flood.
+        // Its processes end before the save is in place: it stays on the frozen picture until then.
+        if (com.droiddeck.launcher.ui.FrozenHandoff.saving()) {
+            uiHandler.postDelayed({ finish() }, 100)
+            return
+        }
+        if (com.droiddeck.launcher.ui.FrozenHandoff.justFroze()) quitFlooded = true
         if (!quitFlooded && !closeAtOnce && com.droiddeck.launcher.ui.Motion.scale != 0f &&
             lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
             if (!leaving) {

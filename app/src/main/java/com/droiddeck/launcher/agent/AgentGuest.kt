@@ -146,9 +146,6 @@ object AgentGuest {
         SessionEvents.record("game.ime.changed", mapOf("textField" to focused, "program" to program, "seq" to snapshot.optInt("seq")))
     }
 
-    /** Told the app in front whenever it changes (the session service's, while a session runs). */
-    @Volatile var onGameInFront: ((Long) -> Unit)? = null
-
     private fun recordFocus(snapshot: JSONObject) {
         val fields = linkedMapOf<String, Any?>(
             "focusedApp" to snapshot.opt("focusedApp"),
@@ -161,7 +158,6 @@ object AgentGuest {
             lastFocusKey = key
         }
         main.post { focusRevision++ }
-        snapshot.optLong("focusedApp", 0L).takeIf { it > 0 }?.let { app -> onGameInFront?.invoke(app) }
         SessionEvents.record("focus.changed", fields + ("seq" to snapshot.optInt("seq")))
     }
 

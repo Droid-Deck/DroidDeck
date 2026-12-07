@@ -34,10 +34,18 @@ Retail kernels are GKI: `CHECKPOINT_RESTORE` is off, so pids, tids, `PR_SET_MM_M
 
 ## Slots
 
-Each frozen session is a directory under `/var/lib/droiddeck-snapshots`, named after the game that was
-in front when it was frozen (`steam` when none was). Freezing that game again replaces its slot; one
-slot more than `SessionPrefs.snapshotSlots` (3) deletes the oldest. `droiddeckctl state` lists them
-under `session.snapshot.slots`, and `start steam --restore --slot <id>` thaws one.
+Each frozen session is a directory under `/var/lib/droiddeck-snapshots` with its own id. The user
+manages them: nothing is limited or evicted, and freezing a game twice makes two slots. `meta.json`
+holds the game, when it was frozen and its size; `frame.jpg` is its last picture. `droiddeckctl state`
+lists them under `session.snapshot.slots`, and `start steam --restore --slot <id>` thaws one.
+
+The Frozen tab lists them, each with its picture, age and size, a Thaw button and a two-step Discard
+(the first tap shows what it frees). A game's page uses its frozen picture as the hero and puts a
+"Thaw <game>" button above Play. Thawing flies the picture from its tile into the session, freezing
+lands it in the tile (`FrozenHandoff`), and discarding shatters it.
+
+The virtual pad's files (`SessionSnapshots.keepInput`) are kept with the slot and put back before a
+restore, so the controller works in a thawed session.
 
 Frozen sessions do not depend on each other or on what runs in between: with Sonic Mania and GRIS
 frozen side by side on the Thor, each was thawed and frozen again twice in turn, and a session started
@@ -51,9 +59,8 @@ do depend on:
   (`DD_VKSHIM_STAGE`, `…/vk`); a save moves that directory into the slot, and a thaw makes the path a
   link to the slot's copy.
 
-A slot goes when it is discarded, when its session is thawed and ends without being frozen again, and
-when a thawed session is frozen with another game in front (it then takes that game's slot). Starting a
-game that is frozen asks first: thaw it, or discard the frozen session and start.
+A slot goes when it is discarded and when its session is thawed and ends without being frozen again.
+A thawed session that is frozen again takes its own slot back.
 
 ## Save
 

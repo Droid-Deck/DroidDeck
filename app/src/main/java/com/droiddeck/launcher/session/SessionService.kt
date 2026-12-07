@@ -370,17 +370,6 @@ class SessionService : Service() {
         // The frozen sessions stay as they are; only the GPU memory staged for the last one running goes,
         // or is put where the one being thawed looks for it.
         restoreFrom?.let { SessionSnapshots.linkStage(this, it.id) } ?: SessionSnapshots.clearStage(this)
-        // A game started again while a session of it is frozen plays on past that session's saves: thawing
-        // it afterwards would write over them.
-        val app = applicationContext
-        val thawing = restoreFrom?.id
-        com.droiddeck.launcher.agent.AgentGuest.onGameInFront = { game ->
-            val slot = SessionSnapshots.slotOf(game.toString())
-            if (game != STEAM_UI_APP && slot != thawing && !snapshotSaving && !snapshotSaved && SessionSnapshots.saved(app, slot) != null) {
-                Log.i(TAG, "game $game runs again: its frozen session is left behind")
-                SessionSnapshots.purge(app, slot)
-            }
-        }
         SessionState.fpsLimit = 0
         suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
         steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
@@ -1328,6 +1317,7 @@ class SessionService : Service() {
             if (file.name.startsWith(".uinput-") || (node != null && node >= FIRST_VIRTUAL_PAD) ||
                 (hiddenPad && node == 0)) file.delete()
         }
+        restoreFrom?.let { SessionSnapshots.putBackInput(this, it.id, fakeInputDir) }
         guest.add("FAKE_EVDEV_DIR=" + fakeInputDir.path)
         val rings = FakeInputWriter.getRingEnv(fakeInputDir)
         val presented = if (hiddenPad) rings?.split(';')?.filterNot { it.startsWith("0=") }?.joinToString(";") else rings
@@ -1684,7 +1674,12 @@ class SessionService : Service() {
         // 769 is the client's own interface: a session frozen there has no game in front.
         val gameId = focusedApp?.takeIf { it != STEAM_UI_APP }?.toString() ?: restoreFrom?.gameId?.takeIf { it.isNotEmpty() }
         val thawed = restoreFrom?.id
-        val slot = if (gameId != null) SessionSnapshots.slotOf(gameId) else thawed ?: SessionSnapshots.STEAM_SLOT
+        // A thawed session frozen again takes the place of what it was thawed from; a new session gets a
+        // slot of its own.
+        val slot = thawed ?: SessionSnapshots.newSlot()
+        val inputDir = SessionState.fakeInputDir
+        // the processes end before the save is in place: the activity waits for it, then leaves as the card
+        com.droiddeck.launcher.ui.FrozenHandoff.freezing(slot)
         snapshotSaving = true
         SessionState.snapshotProgress = 0f
         SessionState.snapshotSealed = false
@@ -1701,12 +1696,12 @@ class SessionService : Service() {
             snapshotSaved = true
             // A process that ends while it is being saved fails the save; the session goes on (its GPU state
             // built again), so a second attempt usually gets it.
-            val failure = SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, progress)?.let { first ->
+            val failure = SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress)?.let { first ->
                 if (gen != sessionGen || !SessionState.running) first
-                else SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, progress)
+                else SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress)
             }
-            // A thawed session frozen with another game in front has moved on from the slot it came from.
-            if (failure == null && thawed != null && thawed != slot) SessionSnapshots.purge(this, thawed)
+            // tells the activity and the launcher this session left as a frozen card, for their hand-off
+            if (failure == null) com.droiddeck.launcher.ui.FrozenHandoff.frozen(slot) else com.droiddeck.launcher.ui.FrozenHandoff.failed()
             snapshotSaving = false
             SessionState.snapshotFailure = failure
             SessionState.snapshotSaves++

@@ -318,8 +318,6 @@
     <string name="mode_background_downloads">Håll nedladdningar igång</string>
     <string name="mode_background_downloads_hint">Skjut upp bakgrundspausning medan Steam aktivt laddar ned.</string>
     <string name="session_snapshots">Spara till lagring</string>
-    <string name="snapshot_slots">Frysta sessioner som behålls</string>
-    <string name="snapshot_slots_hint">En per spel. Fryser du en till slängs den äldsta.</string>
     <string name="session_snapshots_hint">Lägger till Spara och avsluta i sessionsmenyn. Hela sessionen, spelet inräknat, kommer tillbaka där du slutade från Återuppta, även efter en omstart. Gäller från nästa start.</string>
     <string name="drawer_save_quit">Frys och avsluta</string>
     <string name="snapshot_saving">Fryser…</string>
@@ -328,11 +326,10 @@
     <string name="snapshot_thawing">Tinar…</string>
     <string name="frozen_session">Fryst</string>
     <string name="frozen_thaw">Tina</string>
-    <string name="frozen_thaw_named">Tina %1$s</string>
     <string name="frozen_discard">Släng</string>
     <string name="frozen_detail">Fryst %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Det här spelet är fryst. Om du startar det igen slängs den frysta sessionen.</string>
-    <string name="frozen_replace_go">Släng och starta</string>
+    <string name="frozen_empty">Inget är fryst. Frys en session från dess meny så väntar den här tills du tinar eller slänger den.</string>
+    <string name="frozen_busy">Stoppa den pågående sessionen för att tina den här.</string>
     <string name="snapshot_save_failed">Sessionen kunde inte sparas: %1$s</string>
     <string name="mode_suspend_note">Auto pausar i bakgrunden och återupptar när den visas. Manuell väntar på Återuppta. Aldrig fortsätter köra.</string>
     <string name="mode_startup">Uppstart</string>
