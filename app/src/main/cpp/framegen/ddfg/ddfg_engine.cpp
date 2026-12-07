@@ -320,7 +320,10 @@ void Engine::updateGpuTiming() {
                 DDFG_LOGI("auto preset: gpu=%.2fms avg budget=%.2fms -> preset=%d",
                           gpuMsAverage_, frameBudgetMs_, activePreset_);
             } else {
-                DDFG_LOGE("auto preset: rebuild to preset=%d failed; retaining preset=%d and retrying",
+                // Avoid rebuilding the same preset on every valid timing sample.
+                // Require a fresh hysteresis window before attempting again.
+                overBudgetSamples_ = underBudgetSamples_ = 0;
+                DDFG_LOGE("auto preset: rebuild to preset=%d failed; retaining preset=%d; retry after fresh sample window",
                           nextPreset, activePreset_);
             }
         }
