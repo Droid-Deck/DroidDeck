@@ -382,6 +382,14 @@ void fge_forget_targets(void) {
     if (g_lsfg) g_lsfg->forgetTargets();
 }
 
+void fge_timing_submitted(void) {
+    if (g_kind == 1 && g_ddfg) g_ddfg->timingSubmitted();
+}
+
+void fge_timing_aborted(void) {
+    if (g_kind == 1 && g_ddfg) g_ddfg->timingAborted();
+}
+
 void fge_telemetry(float *accepted, float *source_rate, float *thermal) {
     *accepted = 0.0f; *source_rate = 0.0f; *thermal = -1.0f;
     if (g_kind == 0 && g_lsfg) {
