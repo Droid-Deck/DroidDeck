@@ -148,6 +148,7 @@ bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
                   activePreset_, cfg_.perfPreset);
     }
     updateGpuTiming();
+    if (configPending_) return false;
     if (builtW_ == w && builtH_ == h && builtFmt_ == fmt && fg_.valid()) return true;
 
     const bool formatChanged = fmt != builtFmt_;
