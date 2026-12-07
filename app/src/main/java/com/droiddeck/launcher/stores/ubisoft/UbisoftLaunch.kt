@@ -42,17 +42,22 @@ object UbisoftLaunch {
             ?: com.droiddeck.launcher.stores.StoreLanguage.ubisoftTag(com.droiddeck.launcher.stores.StoreLanguage.preferredCode(app))
         val cached = sidecar.extra[CHUNKS]?.let { runCatching { JSONArray(it) }.getOrNull() }
         var setup = sidecar.extra[SETUP]?.let { runCatching { JSONObject(it) }.getOrNull() }
+        var kept: String? = null
         val chunks = if (cached != null && setup != null) cached else
             UbisoftNative.call("chunks", JSONObject().put("ticket", s.ticket).put("sessionId", s.sessionId).put("productId", product)
                 .put("manifest", sidecar.extra["manifest"] ?: sidecar.installVersion).put("folder", folder.path).put("language", language))
                 ?.let { r ->
                     r.optString("error").takeIf { it.isNotEmpty() }?.let { StoresState.logLine("Ubisoft: manifest for $product: $it") }
                     setup = r.optJSONObject("setup")
+                    kept = r.optString("language").takeIf { it.isNotEmpty() }
                     r.optJSONArray("chunks")
                 }?.also { c ->
                     runCatching {
                         StoreGameSidecar.read(folder)?.let { sc ->
-                            sc.copy(extra = sc.extra + (CHUNKS to c.toString()) + listOfNotNull(setup?.let { SETUP to it.toString() })).write(folder)
+                            sc.copy(extra = sc.extra + (CHUNKS to c.toString()) + listOfNotNull(
+                                setup?.let { SETUP to it.toString() },
+                                kept?.let { LANGUAGE to it },
+                            )).write(folder)
                         }
                         com.droiddeck.launcher.stores.StoreLaunch.installedGame(app, Store.UBISOFT, id)
                             ?.let { com.droiddeck.launcher.frontend.AutoComponents.refreshLater(app, it) }
@@ -67,7 +72,7 @@ object UbisoftLaunch {
             .put("products", native.optJSONArray("products") ?: JSONArray())
             .put("account", account)
             .put("appId", appId)
-            .put("language", language)
+            .put("language", kept ?: language)
             .put("chunks", chunks ?: JSONArray())
             .put("registry", setup?.optJSONArray("registry") ?: JSONArray())
     }

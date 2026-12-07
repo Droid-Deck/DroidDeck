@@ -96,6 +96,16 @@ pub fn parse(decoded: &[u8], language: &str) -> Result<Manifest, String> {
     parse_owned(decoded, language, &[])
 }
 
+/// Whether the account may install this chunk: the game itself, or an optional add-on it owns.
+fn owned_chunk(c: &[(u32, pb::Value<'_>)], owned: &[u32]) -> bool {
+    if pb::num(c, 2) != Some(1) || owned.is_empty() {
+        return true;
+    }
+    let mut products: Vec<u32> = c.iter().filter_map(|(n, v)| match v { pb::Value::Varint(x) if *n == 8 => Some(*x as u32), _ => None }).collect();
+    products.extend(pb::num(c, 4).map(|v| v as u32));
+    products.is_empty() || products.iter().any(|p| owned.contains(p))
+}
+
 pub fn parse_owned(decoded: &[u8], language: &str, owned: &[u32]) -> Result<Manifest, String> {
     let m = pb::fields(decoded)?;
     let wanted = language.to_ascii_lowercase();
@@ -103,6 +113,7 @@ pub fn parse_owned(decoded: &[u8], language: &str, owned: &[u32]) -> Result<Mani
     let present: Vec<(String, String)> = pb::subs(&m, 4)
         .into_iter()
         .filter_map(|c| pb::fields(c).ok())
+        .filter(|c| owned_chunk(c, owned))
         .filter_map(|c| pb::string(&c, 5))
         .map(|l| (l.to_ascii_lowercase(), l))
         .collect();
@@ -116,15 +127,12 @@ pub fn parse_owned(decoded: &[u8], language: &str, owned: &[u32]) -> Result<Mani
     for c in pb::subs(&m, 4) {
         let c = pb::fields(c)?;
         let lang = pb::string(&c, 5).unwrap_or_default().to_ascii_lowercase();
-        let mut products: Vec<u32> = c.iter().filter_map(|(n, v)| match v { pb::Value::Varint(x) if *n == 8 => Some(*x as u32), _ => None }).collect();
-        products.extend(pb::num(&c, 4).map(|v| v as u32));
         let in_language = lang.is_empty() || match &kept_lower {
             // One Chinese script is installed, not both; a chunk tagged only `zh` is shared by them.
             Some(chosen) if prefix == "zh" => &lang == chosen || lang == "zh",
             _ => lang == wanted || (!prefix.is_empty() && lang.split(['-', '_']).next() == Some(prefix.as_str())),
         };
-        let optional = pb::num(&c, 2) == Some(1);
-        let owned_product = !optional || owned.is_empty() || products.is_empty() || products.iter().any(|p| owned.contains(p));
+        let owned_product = owned_chunk(&c, owned);
         if !(in_language && owned_product) {
             for f in pb::subs(&c, 3) {
                 skipped.push(file(f)?.name);
@@ -258,6 +266,21 @@ mod tests {
             .msg(4, Msg::new().uint(1, 3).uint(2, 1).msg(3, f("zh-tw.pak")).text(5, "zh-TW"))
             .uint(21, ZSTD);
         let parsed = parse(&traditional_only.0, "zh-CN").unwrap();
+        let names: Vec<_> = parsed.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["shared.pak", "zh-tw.pak"]);
+        assert_eq!(parsed.language, "zh-TW");
+    }
+
+    #[test]
+    fn an_add_on_the_account_does_not_own_does_not_pick_the_language() {
+        let f = |name: &str| Msg::new().text(1, name).uint(2, 10).flag(3, false)
+            .bytes(4, &[0xAA]).msg(7, Msg::new().uint(1, 10).uint(2, 4).bytes(3, &[0xBB]));
+        let m = Msg::new()
+            .msg(4, Msg::new().uint(1, 1).uint(2, 0).msg(3, f("shared.pak")))
+            .msg(4, Msg::new().uint(1, 3).uint(2, 1).msg(3, f("zh-tw.pak")).text(5, "zh-TW").uint(4, 5450))
+            .msg(4, Msg::new().uint(1, 2).uint(2, 1).msg(3, f("zh-cn.pak")).text(5, "zh-CN").uint(4, 5451))
+            .uint(21, ZSTD);
+        let parsed = parse_owned(&m.0, "zh-CN", &[5450]).unwrap();
         let names: Vec<_> = parsed.files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["shared.pak", "zh-tw.pak"]);
         assert_eq!(parsed.language, "zh-TW");
