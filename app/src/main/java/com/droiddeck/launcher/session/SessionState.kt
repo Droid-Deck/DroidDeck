@@ -47,6 +47,10 @@ object SessionState {
 
     @Volatile
     var running = false
+    /** True from a stop's STOPPING transition until finishSessionStop has run: Steam, wine and proot are still being
+     *  swept. The phase alone does not say it, since a late startup failure can turn STOPPING into FAILED mid-sweep. */
+    @Volatile
+    var tearingDown = false
     /** Zoom level retained across activity recreation for the active session. */
     @Volatile
     var gameZoom = 1.0f

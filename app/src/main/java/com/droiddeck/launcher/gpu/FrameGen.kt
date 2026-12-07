@@ -117,22 +117,26 @@ object FrameGen {
             activity.startActivity(Intent.makeRestartActivityTask(launch.component))
             Runtime.getRuntime().exit(0)
         }
-        if (!SessionState.running && SessionState.phase in SESSION_ENDED) {
+        if (sessionEnded()) {
             restart()
             return
         }
         activity.startService(Intent(activity, SessionService::class.java).setAction(SessionService.ACTION_STOP))
         Thread({
             val deadline = SystemClock.elapsedRealtime() + 15_000
-            while ((SessionState.running || SessionState.phase !in SESSION_ENDED) && SystemClock.elapsedRealtime() < deadline)
+            while (!sessionEnded() && SystemClock.elapsedRealtime() < deadline)
                 SystemClock.sleep(50)
             activity.runOnUiThread {
                 // Checked again here: a session started between the wait and this callback must not be cut.
-                if (!SessionState.running && SessionState.phase in SESSION_ENDED) restart()
+                if (sessionEnded()) restart()
                 else Toast.makeText(activity, R.string.frame_gen_gpu_priority_restart_wait, Toast.LENGTH_LONG).show()
             }
         }, "gpu-priority-restart").start()
     }
+
+    /** No session and no teardown left: FAILED alone can come from a late startup failure in the middle of a stop. */
+    private fun sessionEnded() =
+        !SessionState.running && !SessionState.tearingDown && SessionState.phase in SESSION_ENDED
 
     private val SESSION_ENDED = setOf(SessionPhase.IDLE, SessionPhase.FAILED)
 
