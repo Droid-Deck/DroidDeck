@@ -955,6 +955,7 @@ jobs:
     with:
       artifact: droiddeck-signed
       variant: standard
+      fail_on_detection: true
     secrets: inherit
 
   packs:

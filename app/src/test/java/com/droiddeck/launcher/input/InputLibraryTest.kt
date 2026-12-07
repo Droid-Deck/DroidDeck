@@ -487,6 +487,7 @@ class InputLibraryTest {
         val enabled = InputLibraries.read(context)
         val changed = enabled.layouts.single { it.id == overlay.id }
         assertEquals(true, changed.adaptiveSticks)
+        assertTrue(changed.elements.filter { it.kind == InputElementKind.STICK }.all { !it.hideStickAtRest && it.adaptiveCapture == true })
         assertTrue(ControllerPrefs.read(context).adaptiveSticks)
         assertEquals(overlay.elements.filter { it.kind != InputElementKind.STICK }, changed.elements.filter { it.kind != InputElementKind.STICK })
         assertEquals(library.layouts.filter { it.id != overlay.id }, enabled.layouts.filter { it.id != overlay.id })

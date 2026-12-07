@@ -277,6 +277,7 @@ static uintptr_t ns_handlers[_NSIG];
 static uint8_t ns_siginfo[_NSIG];
 
 int dd_from_ntdll(const void *caller) __attribute__((visibility("hidden")));
+int dd_fault_sigaction(const struct sigaction *act, struct sigaction *old) __attribute__((visibility("hidden")));
 
 static int ns_deferrable(int sig) {
   return sig > 0 && sig < _NSIG && sig != SIGKILL && sig != SIGSTOP && sig != SIGSEGV && sig != SIGBUS && sig != SIGILL
@@ -377,6 +378,7 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
     errno = ENOSYS;
     return -1;
   }
+  if (sig == SIGSEGV) return dd_fault_sigaction(act, old);
   if (!ns_deferrable(sig) || !ns_on()) return real(sig, act, old);
   uintptr_t prev = __atomic_load_n(&ns_handlers[sig], __ATOMIC_ACQUIRE);
   uint8_t prev_info = __atomic_load_n(&ns_siginfo[sig], __ATOMIC_RELAXED);

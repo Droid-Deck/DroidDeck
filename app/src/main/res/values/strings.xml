@@ -736,6 +736,8 @@
     <string name="hud_size_minimal">Minimal</string>
     <string name="hud_size_mega">Mega</string>
     <string name="hud_size_strip">Strip</string>
+    <string name="hud_size_side_strip">Side strip</string>
+    <string name="hud_size_side_strip_hint">Drag the column to either side of the game. Tap the HUD to cycle sizes.</string>
     <string name="hud_locked">Lock in place</string>
     <string name="hud_locked_hint">Drag the HUD to move it. While it is locked, on-screen controls under it still work.</string>
     <string name="hud_hold">Long press</string>
@@ -1502,6 +1504,7 @@
     <string name="ctrl_size">Button size</string>
     <string name="ctrl_adaptive">Adaptive sticks</string>
     <string name="ctrl_rumble">Game vibration</string>
+    <string name="ctrl_direct_controller">Direct controller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Open</string>
     <string name="air_triggers_use">Use Air Triggers</string>
@@ -2091,6 +2094,9 @@
     <string name="theme_color_hex">Hex color</string>
     <string name="theme_custom">Custom</string>
     <string name="theme_custom_detail">Choose each interface color independently.</string>
+    <string name="theme_custom_rgb">RGB mode</string>
+    <string name="theme_custom_rgb_hint">Cycle the primary and signal colors through the rainbow.</string>
+    <string name="theme_custom_rgb_locked">Controlled by RGB mode while enabled.</string>
     <string name="theme_custom_background">Background</string>
     <string name="theme_custom_surface">Panels</string>
     <string name="theme_custom_surface_variant">Raised panels</string>
@@ -2642,6 +2648,7 @@
     <string name="adbpair_waiting_text">Turn on Wireless debugging, then tap “Pair device with pairing code”.</string>
     <string name="adbpair_waiting_long">Turn on Wireless debugging, then tap “Pair device with pairing code”. Stay in Settings: the code goes in this notification.</string>
     <string name="adbpair_code_label">6-digit pairing code</string>
+    <string name="adbpair_reply_action">Enter code</string>
     <string name="adbpair_keypad_entered">%1$d of 6 digits entered</string>
     <string name="adbpair_keypad_delete">Delete last digit</string>
     <string name="adbpair_title_code">Enter the Wi-Fi pairing code</string>
@@ -2775,7 +2782,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK is provided by the system PowerVR runtime. Other DXVK packages can be stored but are not applied with this driver.</string>
     <string name="gpuinfo_supported">Supported</string>
     <string name="gpuinfo_experimental">Experimental: its drivers are test builds</string>
-    <string name="gpuinfo_a850_experimental">Experimental Adreno 850 support: requires compatible experimental display and game drivers; not verified on this device</string>
     <string name="gpuinfo_below_tested">Below tested hardware (Adreno 725 and newer): it may not run</string>
     <string name="gpuinfo_unsupported">Not supported: no compatible graphics backend is available for this GPU</string>
     <string name="gpuinfo_bridge">Runs through the Mali bridge, on the phone\'s own Vulkan driver</string>
@@ -3337,6 +3343,18 @@
     <string name="setup_ready_signed_in">signed in as %1$s</string>
     <string name="setup_needs_you">When something needs you</string>
     <string name="setup_group_look">Look</string>
+    <string name="setup_group_home_navigation">Home &amp; navigation</string>
+    <string name="setup_group_display">Display</string>
+    <string name="setup_group_input">Input</string>
+    <string name="setup_session_display">Session display</string>
+    <string name="setup_session_display_hint">Fullscreen and orientation for Steam and Desktop.</string>
+    <string name="setup_expand_open">Open</string>
+    <string name="setup_performance_cpu">CPU</string>
+    <string name="setup_performance_graphics">Graphics</string>
+    <string name="setup_performance_advanced">Advanced compatibility</string>
+    <string name="setup_performance_compatibility">Compatibility settings</string>
+    <string name="setup_performance_compatibility_hint">Wine synchronization and graphics workarounds.</string>
+    <string name="integration_manage_hint">Wi-Fi names, brightness, Home, system keys, and Bluetooth.</string>
     <string name="setup_group_device">This device</string>
     <string name="setup_group_art">Library art</string>
     <string name="setup_group_download">Downloads</string>
@@ -4456,6 +4474,8 @@
     <string name="settings_search">Search settings</string>
     <string name="settings_search_none">No setting matches \"%1$s\"</string>
     <string name="settings_search_clear">Clear search</string>
+    <string name="settings_search_history">Search history</string>
+    <string name="settings_search_history_clear">Clear search history</string>
     <string name="settings_place_settings">Settings</string>
     <string name="settings_place_drawer">In-game menu</string>
     <string name="settings_place_sheet">Steam or Desktop options (swipe up)</string>

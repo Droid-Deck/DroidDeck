@@ -1305,6 +1305,7 @@
     <string name="ctrl_size">Dimensione dei tasti</string>
     <string name="ctrl_adaptive">Levette adattive</string>
     <string name="ctrl_rumble">Vibrazione di gioco</string>
+    <string name="ctrl_direct_controller">Controller diretto</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Apri</string>
     <string name="air_triggers_use">Usa gli Air Triggers</string>
@@ -2454,7 +2455,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK è fornito dal runtime PowerVR di sistema. Gli altri pacchetti DXVK possono essere salvati ma non vengono applicati con questo driver.</string>
     <string name="gpuinfo_supported">Supportata</string>
     <string name="gpuinfo_experimental">Sperimentale: i suoi driver sono build di test</string>
-    <string name="gpuinfo_a850_experimental">Supporto sperimentale per Adreno 850: richiede driver di visualizzazione e di gioco sperimentali compatibili; non verificato su questo dispositivo</string>
     <string name="gpuinfo_below_tested">Inferiore all\'hardware testato (Adreno 725 e successive): potrebbe non funzionare</string>
     <string name="gpuinfo_unsupported">Non supportata: nessun backend grafico compatibile disponibile per questa GPU</string>
     <string name="gpuinfo_bridge">Funziona tramite il bridge Mali, sul driver Vulkan del telefono</string>
@@ -4234,4 +4234,9 @@
     <string name="glasses_show_shortcut_hint">Mostra il pulsante mobile Smart Glasses sopra il gioco.</string>
     <string name="display_filter_game_profile">Profilo %1$s in uso: %2$s</string>
     <string name="display_filter_default_profile">Profilo predefinito in uso: %1$s</string>
+    <string name="settings_search_history">Cronologia ricerche</string>
+    <string name="settings_search_history_clear">Cancella cronologia ricerche</string>
+    <string name="theme_custom_rgb">Modalità RGB</string>
+    <string name="theme_custom_rgb_hint">Alterna i colori principale e di evidenziazione lungo tutto l’arcobaleno.</string>
+    <string name="theme_custom_rgb_locked">Controllato dalla modalità RGB quando è attiva.</string>
 </resources>

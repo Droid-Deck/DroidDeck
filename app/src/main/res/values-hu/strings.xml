@@ -1307,6 +1307,7 @@
     <string name="ctrl_size">Gombméret</string>
     <string name="ctrl_adaptive">Adaptív karok</string>
     <string name="ctrl_rumble">Játékvibráció</string>
+    <string name="ctrl_direct_controller">Közvetlen kontroller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Megnyitás</string>
     <string name="air_triggers_use">Air Triggers használata</string>
@@ -2437,7 +2438,6 @@
     <string name="cmgr_powervr_dxvk_managed">A DXVK-t a rendszer PowerVR futtatókörnyezete biztosítja. Más DXVK-csomagok tárolhatók, de ezzel az illesztőprogrammal nem kerülnek alkalmazásra.</string>
     <string name="gpuinfo_supported">Támogatott</string>
     <string name="gpuinfo_experimental">Kísérleti: az illesztőprogramjai teszt buildek</string>
-    <string name="gpuinfo_a850_experimental">Kísérleti Adreno 850-támogatás: kompatibilis kísérleti kijelző- és játék-illesztőprogramokat igényel; ezen az eszközön nincs ellenőrizve</string>
     <string name="gpuinfo_below_tested">A tesztelt hardver alatt (Adreno 725 és újabb): lehet, hogy nem fut</string>
     <string name="gpuinfo_unsupported">Nem támogatott: nincs kompatibilis grafikus háttérrendszer ehhez a GPU-hoz</string>
     <string name="gpuinfo_bridge">A Mali hídon keresztül, a telefon saját Vulkan illesztőprogramján fut</string>
@@ -4195,4 +4195,9 @@
     <string name="glasses_show_shortcut_hint">A játék fölött lebegő Smart Glasses gomb megjelenítése.</string>
     <string name="display_filter_game_profile">Használt profil: %1$s – %2$s</string>
     <string name="display_filter_default_profile">Alapértelmezett profil használata: %1$s</string>
+    <string name="settings_search_history">Keresési előzmények</string>
+    <string name="settings_search_history_clear">Keresési előzmények törlése</string>
+    <string name="theme_custom_rgb">RGB mód</string>
+    <string name="theme_custom_rgb_hint">A fő- és kiemelőszínt végigváltja a szivárvány színein.</string>
+    <string name="theme_custom_rgb_locked">Bekapcsolt állapotban az RGB mód vezérli.</string>
 </resources>

@@ -1321,6 +1321,7 @@
     <string name="ctrl_size">Розмір кнопок</string>
     <string name="ctrl_adaptive">Адаптивні стики</string>
     <string name="ctrl_rumble">Вібрація гри</string>
+    <string name="ctrl_direct_controller">Прямий контролер</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Відкрити</string>
     <string name="air_triggers_use">Використовувати Air Triggers</string>
@@ -2489,7 +2490,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK надається системним середовищем виконання PowerVR. Інші пакети DXVK можна зберігати, але з цим драйвером вони не застосовуються.</string>
     <string name="gpuinfo_supported">Підтримується</string>
     <string name="gpuinfo_experimental">Експериментально: його драйвери - тестові збірки</string>
-    <string name="gpuinfo_a850_experimental">Експериментальна підтримка Adreno 850: потрібні сумісні експериментальні драйвери дисплея та ігор; не перевірено на цьому пристрої</string>
     <string name="gpuinfo_below_tested">Нижче за протестоване обладнання (Adreno 725 і новіші): може не запрацювати</string>
     <string name="gpuinfo_unsupported">Не підтримується: для цього GPU немає сумісного графічного бекенда</string>
     <string name="gpuinfo_bridge">Працює через міст Mali на власному драйвері Vulkan телефону</string>
@@ -4275,4 +4275,9 @@
     <string name="glasses_show_shortcut_hint">Показувати плаваючу кнопку Smart Glasses поверх гри.</string>
     <string name="display_filter_game_profile">Використовується профіль %1$s: %2$s</string>
     <string name="display_filter_default_profile">Використовується профіль за замовчуванням: %1$s</string>
+    <string name="settings_search_history">Історія пошуку</string>
+    <string name="settings_search_history_clear">Очистити історію пошуку</string>
+    <string name="theme_custom_rgb">Режим RGB</string>
+    <string name="theme_custom_rgb_hint">Змінює основний колір і колір виділення в усьому спектрі веселки.</string>
+    <string name="theme_custom_rgb_locked">Керується режимом RGB, коли його ввімкнено.</string>
 </resources>
