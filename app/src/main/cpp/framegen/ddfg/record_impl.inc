@@ -247,6 +247,7 @@ bool FrameGen::configure(const Config& c) {
     }
     if (want < 1) want = 1;
 
+    const Config prevCfg = cfg_;
     const int prevFinest = flowFinest_;
     const bool live = (want != prevFinest) && ready_;
     DDFG_LOGI("perf-preset=%d -> kFlowFinest=%d (was %d) live-rebuild=%d ready=%d",
@@ -279,7 +280,9 @@ bool FrameGen::configure(const Config& c) {
     ready_ = false;
     if (!onResize(extent_, VK_FORMAT_UNDEFINED, true)) {
         ready_ = false;
-        DDFG_LOGE("perf-preset live rebuild: onResize FAILED at %ux%u - frame generation unavailable",
+        cfg_ = prevCfg;
+        flowFinest_ = prevFinest;
+        DDFG_LOGE("perf-preset live rebuild: onResize FAILED at %ux%u - previous configuration restored for retry",
                   extent_.width, extent_.height);
         return false;
     }
