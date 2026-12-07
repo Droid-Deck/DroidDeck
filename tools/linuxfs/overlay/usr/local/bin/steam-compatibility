@@ -343,8 +343,8 @@ dd_anticheat_files() {
   [ -d "$DD_AC_GAME" ] || return 1
   markers=$(find "$DD_AC_GAME" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
     -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
-  DD_AC_EAC=$(printf '%s\\n' "$markers" | grep -i easyanticheat | head -n 1)
-  DD_AC_BATTLEYE=$(printf '%s\\n' "$markers" | grep -iv easyanticheat | grep . | head -n 1)
+  DD_AC_EAC=$(printf '%s\\n' "$markers" | grep -iE '/easyanticheat/settings[.]json$|/easyanticheat_x64[.]so$' | head -n 1)
+  DD_AC_BATTLEYE=$(printf '%s\\n' "$markers" | grep -iE '/beclient_x64[.]so$|/beservice_x64[.]exe$' | head -n 1)
   DD_AC_FOUND=${DD_AC_EAC:-$DD_AC_BATTLEYE}
   [ -n "$DD_AC_FOUND" ]
 }

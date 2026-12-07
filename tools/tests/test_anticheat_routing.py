@@ -113,17 +113,33 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertEqual((routed["eac"], routed["be"]), (None, None))
         self.assertIn("its Proton runtime is not installed", result.stderr)
 
-    def test_a_chosen_x86_64_tool_leaves_games_without_anti_cheat_and_other_verbs_alone(self):
+    def test_a_chosen_x86_64_tool_leaves_games_without_anti_cheat_alone(self):
         self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
         self.runtime("Proton BattlEye Runtime", "beclient_x64.so")
         self.file("Data/Settings.json")
         result, routed = self.chosen_x86_64()
         self.assertEqual((routed["eac"], routed["be"]), (None, None))
         self.assertNotIn("anti-cheat", result.stderr)
+
+    def test_a_chosen_x86_64_tool_leaves_other_verbs_alone(self):
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
         self.file("EasyAntiCheat/Settings.json")
         result, routed = self.chosen_x86_64(verb="getcompatpath")
         self.assertEqual((routed["eac"], routed["be"]), (None, None))
         self.assertNotIn("anti-cheat", result.stderr)
+
+    def test_markers_are_classified_by_their_own_name_not_a_parent_folder(self):
+        self.game = self.common / "easyanticheat-tests" / "Game"
+        self.game.mkdir(parents=True)
+        self.file("BattlEye/BEService_x64.exe")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        battleye = self.runtime("Proton BattlEye Runtime", "beclient_x64.so")
+        result, routed = self.chosen_x86_64()
+        self.assertEqual((routed["eac"], routed["be"]), (None, str(battleye)))
+        self.assertIn("anti-cheat files in BattlEye/BEService_x64.exe", result.stderr)
+        self.record.unlink()
+        _, routed = self.launch()
+        self.assertEqual((routed["eac"], routed["be"]), (None, str(battleye)))
 
     def test_eos_easy_anti_cheat_runs_the_newest_x86_64_build_under_fex(self):
         self.file("EasyAntiCheat/Settings.json")
