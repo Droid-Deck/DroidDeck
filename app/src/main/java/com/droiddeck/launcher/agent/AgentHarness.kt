@@ -875,6 +875,15 @@ object Hermes : AgentHarness {
     override val webapp = listOf("sh", "-c", """
         set -eu
         /root/.local/bin/hermes config set webapp.enabled true >/dev/null
+        i=0
+        while ! /root/.local/bin/hermes gateway status >/dev/null 2>&1; do
+          i=${'$'}((i + 1))
+          if [ "${'$'}i" -ge 120 ]; then
+            /root/.local/bin/hermes gateway status
+            exit 1
+          fi
+          sleep 0.5
+        done
         out=${'$'}(/root/.local/bin/hermes webapp --no-open)
         url=${'$'}(printf '%s\n' "${'$'}out" | sed -n 's/^  \(http.*\)${'$'}/\1/p' | tail -n 1)
         if [ -z "${'$'}url" ]; then

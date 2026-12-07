@@ -41,6 +41,8 @@ object AgentSetup {
         private set
     var webappError by mutableStateOf<String?>(null)
         private set
+    /** The Hermes gateway process the Webapp uses; it outlives the short link-minting command. */
+    @Volatile private var webappGateway: Process? = null
 
     /** Saves a pasted key for a harness that signs in with one, then checks the sign-in again. */
     fun saveKey(context: Context, provider: AgentHarness.Provider, key: String, endpoint: String? = null) = signInLocally(context) { harness, root ->
@@ -71,6 +73,7 @@ object AgentSetup {
         Thread({
             val result = runCatching {
                 installHelpers(app)
+                startWebappGateway(app)
                 val child = AgentHost.guest(app, command, connectAdb = false).start()
                 val pid = AgentProcesses.pidOf(child)
                 OrphanReaper.keep(pid)
@@ -96,6 +99,31 @@ object AgentSetup {
                 result.exceptionOrNull()?.let { webappError = it.message ?: "failed" }
             }
         }, "agent-webapp").start()
+    }
+
+    /**
+     * Keeps a gateway proot alive for the Webapp. The link command starts and exits, and a gateway
+     * it started would die with that proot, leaving the page unable to fetch its socket ticket.
+     */
+    private fun startWebappGateway(app: Context) {
+        val running = webappGateway
+        if (running?.isAlive == true) return
+        val child = AgentHost.guest(app, listOf("/bin/sh", "-c",
+            "/root/.local/bin/hermes config set webapp.enabled true >/dev/null && exec /root/.local/bin/hermes gateway run"),
+            connectAdb = false).start()
+        val pid = AgentProcesses.pidOf(child)
+        OrphanReaper.keep(pid)
+        webappGateway = child
+        Thread({
+            runCatching {
+                child.outputStream.close()
+                File(app.filesDir, "agent/webapp-gateway.log").apply { parentFile?.mkdirs() }.bufferedWriter().use { log ->
+                    child.inputStream.bufferedReader().forEachLine { log.appendLine(it) }
+                }
+            }.onFailure { android.util.Log.w("AgentSetup", "could not read the Webapp gateway's output", it) }
+            OrphanReaper.release(pid)
+            if (webappGateway === child) webappGateway = null
+        }, "agent-webapp-gateway").start()
     }
 
     private val signInLock = Any()
