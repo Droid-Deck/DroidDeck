@@ -205,6 +205,9 @@ static long call_orig_syscall(long number, unsigned long a1, unsigned long a2, u
 #ifndef MFD_EXEC
 #define MFD_EXEC 0x0010U
 #endif
+#ifndef MFD_NOEXEC_SEAL
+#define MFD_NOEXEC_SEAL 0x0008U
+#endif
 
 static int own_fd_of_path(const char *path) {
     if (!path) return -1;
@@ -271,6 +274,7 @@ static int copy_of_memfd(int src, int flags) {
     unsigned long mfd_flags = MFD_ALLOW_SEALING | ((flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
     long copy = -1;
     if (st.st_mode & 0111) copy = call_orig_syscall(SYS_memfd_create, (unsigned long)name, mfd_flags | MFD_EXEC, 0, 0, 0, 0);
+    else if (seals & F_SEAL_EXEC) copy = call_orig_syscall(SYS_memfd_create, (unsigned long)name, mfd_flags | MFD_NOEXEC_SEAL, 0, 0, 0, 0);
     if (copy < 0) copy = call_orig_syscall(SYS_memfd_create, (unsigned long)name, mfd_flags, 0, 0, 0, 0);
     if (copy < 0) return -1;
     struct stat made;
@@ -279,7 +283,7 @@ static int copy_of_memfd(int src, int flags) {
         call_orig_syscall(SYS_fstat, (unsigned long)copy, (unsigned long)&made, 0, 0, 0, 0) == 0;
     if (ok && (made.st_mode & 07777) != (st.st_mode & 07777) &&
         call_orig_syscall(SYS_fchmod, (unsigned long)copy, st.st_mode & 07777, 0, 0, 0, 0) != 0)
-        ok = errno == EACCES || errno == EPERM;
+        ok = (errno == EACCES || errno == EPERM) && (!(seals & F_SEAL_EXEC) || !((made.st_mode ^ st.st_mode) & 0111));
     ok = ok && call_orig_syscall(SYS_fcntl, (unsigned long)copy, F_ADD_SEALS, (unsigned long)(seals | F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK), 0, 0, 0) == 0;
     if (!ok) {
         call_orig_syscall(SYS_close, (unsigned long)copy, 0, 0, 0, 0, 0);

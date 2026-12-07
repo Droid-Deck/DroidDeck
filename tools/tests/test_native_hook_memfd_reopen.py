@@ -25,6 +25,12 @@ PROBE = r"""
 #include <unistd.h>
 
 #define SIZE 100003
+#ifndef F_SEAL_EXEC
+#define F_SEAL_EXEC 0x0020
+#endif
+#ifndef MFD_EXEC
+#define MFD_EXEC 0x0010U
+#endif
 
 static unsigned long sum_of(int fd) {
   unsigned long sum = 0;
@@ -67,6 +73,19 @@ static void report(const char *label, int fd, int src) {
   close(fd);
 }
 
+static void exec_sealed(const char *label, unsigned flags, mode_t mode, const unsigned char *data) {
+  int fd = memfd_create(label, MFD_ALLOW_SEALING | flags);
+  if (fd < 0) fd = memfd_create(label, MFD_ALLOW_SEALING);
+  if (fd < 0 || write(fd, data, SIZE) != SIZE || fchmod(fd, mode) != 0 || fcntl(fd, F_ADD_SEALS, F_SEAL_EXEC) != 0) {
+    printf("%s\tunsupported\n", label);
+    return;
+  }
+  char path[64];
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+  report(label, open(path, O_RDONLY | O_CLOEXEC), fd);
+  close(fd);
+}
+
 int main(int argc, char **argv) {
   int src = memfd_create("probe-module", MFD_ALLOW_SEALING);
   unsigned char *data = malloc(SIZE);
@@ -95,6 +114,8 @@ int main(int argc, char **argv) {
   report("keep-cloexec-off", open(path, O_RDONLY), src);
   printf("syscall-fchmod\t%d\n", syscall(SYS_fchmod, src, 0) == 0 ? 0 : errno);
   report("write", open(path, O_RDWR), src);
+  exec_sealed("sealed-noexec", 0, 0, data);
+  exec_sealed("sealed-exec", MFD_EXEC, 0100, data);
   int foreign = memfd_create("probe-foreign", 0);
   fchmod(foreign, 0);
   pid_t child = fork();
@@ -255,6 +276,29 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
                     self.assertEqual("1", cloexec)
         self.assertEqual(["err", str(errno.EACCES)], self.chmod_refused["write"])
         self.assertEqual(["err", str(errno.EACCES)], self.chmod_refused["plain-file"])
+
+    def exec_sealed(self, run, label):
+        if self.bare[label] == ["unsupported"]:
+            self.skipTest("the kernel has no exec seal")
+        self.assertEqual(["err", str(errno.EACCES)], self.bare[label])
+        return run[label]
+
+    def test_an_exec_sealed_copy_keeps_the_source_execute_bits(self):
+        sealed = str(0x2 | 0x4 | 0x8 | 0x20)
+        for run in (self.hooked, self.chmod_refused):
+            status, total, seals, name, cloexec, offset, mode, unwritable, fixed = self.exec_sealed(run, "sealed-noexec")
+            self.assertEqual("ok", status)
+            self.assertEqual(run["want"][0], total)
+            self.assertEqual(sealed, seals)
+            self.assertEqual(0, int(mode, 8) & 0o111)
+        self.assertEqual("0", self.hooked["sealed-noexec"][6])
+        status, total, seals, name, cloexec, offset, mode, unwritable, fixed = self.exec_sealed(self.hooked, "sealed-exec")
+        self.assertEqual("ok", status)
+        self.assertEqual(sealed, seals)
+        self.assertEqual("100", mode)
+
+    def test_an_exec_sealed_copy_whose_execute_bits_cannot_match_is_refused(self):
+        self.assertEqual(["err", str(errno.EACCES)], self.exec_sealed(self.chmod_refused, "sealed-exec"))
 
     def test_close_on_exec_follows_the_open_flags(self):
         self.assertEqual("0", self.hooked["keep-cloexec-off"][4])
