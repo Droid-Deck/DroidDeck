@@ -107,6 +107,16 @@ A thawed session that is frozen again takes its own slot back.
 Pids cannot be chosen: each process sees its old ids through the pid map, which also translates the
 pid arguments of raw `syscall()` calls and `process_vm_readv`/`process_vm_writev`.
 
+What a restored process remembers about the machine is from the boot it was saved in. Anything a
+preload keeps from the kernel must be looked up again when it stops matching: KGSL's device number
+is given out at boot, and a process that kept the old one (`preload/drm.c`) no longer knew its GPU
+descriptor after a restart, so gamescope's DRM calls reached the kernel and failed with `ENOTTY`
+and no frame was shown.
+
+A thaw that does not come up can be cancelled (the caption's Cancel after 12 s, or Back). The
+session's programs are then killed, not asked to end, and the slot stays: asked to end, a Python
+bundle (Decky's loader) deletes its temporary folder, which the frozen session maps.
+
 ## Freezing a thawed session again
 
 A restored session differs from a new one in three ways the next save accounts for:
@@ -169,6 +179,9 @@ save or restore makes memory move in a burst. What keeps that from happening:
 
 - On the KPF the game's processes end a few seconds after about one restore in six (Steam stops
   tracking them); the cause is not known.
+- In a thawed session, a program started afterwards can be reported to its parent as killed although
+  it exited cleanly (the focus watcher's `mv`, on the Thor after a restart). Once, a game started
+  from a thawed Steam ended a few seconds in. Not yet traced.
 - Network state does not survive: a game that is online is disconnected.
 - Sockets that left the session (the app's PulseAudio server, network connections) come back closed;
   clients reconnect.

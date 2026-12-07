@@ -238,6 +238,19 @@ class SessionService : Service() {
                 stopSession(0)
                 return START_NOT_STICKY
             }
+            ACTION_CANCEL_THAW -> {
+                if (restoreFrom != null && !SessionState.firstFrameSeen) {
+                    Log.i(TAG, "thaw cancelled; the frozen session stays")
+                    // killed, not asked to end: programs that clean up after themselves would take files the slot needs
+                    com.droiddeck.launcher.runtime.GuestWorkers.killGuests(guestWorkerSession)
+                    runCatching {
+                        val rootfs = File(filesDir, "linuxfs").canonicalPath + "/"
+                        GuestLeftovers.find(rootfs, null, OrphanReaper.spared() + android.os.Process.myPid()).forEach { android.os.Process.killProcess(it) }
+                    }
+                }
+                stopSession(0)
+                return START_NOT_STICKY
+            }
             ACTION_PIP_BEGIN -> {
                 pipTask = true
                 return START_NOT_STICKY
@@ -2873,6 +2886,7 @@ class SessionService : Service() {
         private const val CHANNEL_ID = "session"
         private const val NOTIFICATION_ID = 1001
         const val ACTION_STOP = "com.droiddeck.launcher.STOP_SESSION"
+        private const val ACTION_CANCEL_THAW = "com.droiddeck.launcher.CANCEL_THAW"
         const val ACTION_RESUME = "com.droiddeck.launcher.RESUME_SESSION"
         private const val ACTION_SAVE_SNAPSHOT = "com.droiddeck.launcher.SAVE_SESSION"
         /** Restores the session saved to storage (SessionSnapshots) instead of starting a new one. */
@@ -2983,6 +2997,12 @@ class SessionService : Service() {
                 return
             }
             context.startService(Intent(context, SessionService::class.java).setAction(ACTION_STOP))
+        }
+
+        /** Gives up a thaw that has not come up; the frozen session is kept. */
+        fun cancelThaw(context: Context) {
+            if (!SessionState.running) return stop(context)
+            context.startService(Intent(context, SessionService::class.java).setAction(ACTION_CANCEL_THAW))
         }
 
         fun beginPip(context: Context) {

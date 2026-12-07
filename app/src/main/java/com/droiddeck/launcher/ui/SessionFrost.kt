@@ -1,6 +1,13 @@
 package com.droiddeck.launcher.ui
 
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -10,6 +17,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -27,6 +35,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +57,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -256,13 +267,23 @@ private fun BoxScope.FrostCard(image: ImageBitmap, bounds: android.graphics.Rect
 }
 
 @Composable
-private fun BoxScope.FrostCaption(text: String, alpha: Float) {
+private fun BoxScope.FrostCaption(text: String, alpha: Float, action: String? = null, onAction: () -> Unit = {}) {
     Row(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp).graphicsLayer { this.alpha = alpha },
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 9.dp).height(46.dp).graphicsLayer { this.alpha = alpha },
     ) {
         Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = Ice, modifier = Modifier.size(18.dp))
         Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        // the caption's own way out: it slides in beside the words, so the line stays one centred piece
+        AnimatedVisibility(action != null, enter = fadeIn(Motion.tw(320)) + expandHorizontally(Motion.sp(0.8f, 300f))) {
+            Box(Modifier.testTag("cancel-thaw").clip(CircleShape).clickable(onClick = onAction).padding(vertical = 10.dp)) {
+                Text(
+                    action.orEmpty(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Ice, maxLines = 1,
+                    modifier = Modifier.padding(start = 6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))
+                        .border(1.dp, Ice.copy(alpha = 0.45f), CircleShape).padding(horizontal = 14.dp, vertical = 3.dp),
+                )
+            }
+        }
     }
 }
 
@@ -295,7 +316,14 @@ fun SessionFreezeOverlay(frame: PausedFrame?, progress: Float, sealed: Boolean, 
  * once [ready], breaks off as the card drops back to the full screen. [onGone] when nothing of it is left.
  */
 @Composable
-fun SessionThawOverlay(image: ImageBitmap?, ready: Boolean, title: String, onGone: () -> Unit) {
+fun SessionThawOverlay(image: ImageBitmap?, ready: Boolean, title: String, onCancel: (() -> Unit)? = null, onGone: () -> Unit) {
+    // a thaw that has not come up after this long can be given up on: the frozen session stays where it was
+    var stuck by remember { mutableStateOf(false) }
+    LaunchedEffect(ready) {
+        if (ready) return@LaunchedEffect
+        kotlinx.coroutines.delay(12_000)
+        stuck = true
+    }
     val lift = remember { Animatable(1f) }
     val frost = remember { Animatable(1f) }
     val shatter = remember { Animatable(0f) }
@@ -316,7 +344,10 @@ fun SessionThawOverlay(image: ImageBitmap?, ready: Boolean, title: String, onGon
     Box(Modifier.fillMaxSize().blockTouches().graphicsLayer { alpha = veil.value }.semantics { contentDescription = label }) {
         if (image != null) FrostCard(image, null, lift.value, frost.value, shatter.value, 0f)
         else Box(Modifier.fillMaxSize().background(Color.Black))
-        FrostCaption(label, (1f - shatter.value * 3f).coerceIn(0f, 1f))
+        FrostCaption(
+            label, (1f - shatter.value * 3f).coerceIn(0f, 1f),
+            action = stringResource(R.string.common_cancel).takeIf { stuck && !ready && onCancel != null }, onAction = { onCancel?.invoke() },
+        )
     }
 }
 

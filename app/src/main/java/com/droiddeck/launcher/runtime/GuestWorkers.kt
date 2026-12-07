@@ -708,6 +708,9 @@ object GuestWorkers {
     fun guestPids(of: Int = session): List<Int> =
         synchronized(slots) { slots.mapNotNull { s -> s?.takeIf { it.guest && it.session == of }?.pid?.takeIf { it > 0 } } }
 
+    /** Ends session [of]'s guest programs at once: asked to end, a Python bundle deletes the files a frozen session still maps. */
+    fun killGuests(of: Int = session) = guestPids(of).forEach { Process.killProcess(it) }
+
     /** Ends session [of]'s guest programs that are still running, and, for the latest session, the warm workers. */
     fun stopGuests(of: Int = session) {
         // the check and the reset together: a new session's serve() may be under way
