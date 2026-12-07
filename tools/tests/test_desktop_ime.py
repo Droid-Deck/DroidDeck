@@ -7,6 +7,7 @@ import socket
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 
@@ -108,16 +109,30 @@ class DesktopImeTest(unittest.TestCase):
                             + message(context, 4, struct.pack('<I', serial)))
         self.assertTrue(self.state(1)['textField'])
 
-    def send_text(self, text):
+    def open_text(self, text):
         data = text.encode('utf-8')
         client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            client.settimeout(5)
-            client.connect(str(self.session / 'ime-text.sock'))
-            client.sendall(struct.pack('>I', len(data)) + data)
+        self.addCleanup(client.close)
+        client.settimeout(5)
+        client.connect(str(self.session / 'ime-text.sock'))
+        client.sendall(struct.pack('>I', len(data)) + data)
+        return client
+
+    def send_text(self, text):
+        with self.open_text(text) as client:
             return client.recv(1)
-        finally:
-            client.close()
+
+    def answer_sync(self, callback):
+        self.assertEqual(message(1, 0, struct.pack('<I', callback)), self.read(12))
+        self.server.sendall(message(callback, 0, struct.pack('<I', 0)) + message(1, 1, struct.pack('<I', callback)))
+
+    def commit_text(self, text, expected, callback=4):
+        with self.open_text(text) as client:
+            self.assertEqual(expected, self.read(len(expected)))
+            readable, _, _ = select.select([client], [], [], 0.3)
+            self.assertEqual([], readable, 'the reply must wait until the compositor has processed the commit')
+            self.answer_sync(callback)
+            return client.recv(1)
 
     def commit_message(self, context, serial, text):
         return message(context, 1, struct.pack('<I', serial) + wl_string(text))
@@ -128,9 +143,26 @@ class DesktopImeTest(unittest.TestCase):
 
     def test_text_is_committed_to_the_focused_field(self):
         self.focus(serial=5)
-        self.assertEqual(b'\x01', self.send_text('中文 abc😀'))
         expected = self.commit_message(100, 5, '中文 abc😀')
-        self.assertEqual(expected, self.read(len(expected)))
+        self.assertEqual(b'\x01', self.commit_text('中文 abc😀', expected))
+        self.assertEqual(b'\x01', self.commit_text('d', self.commit_message(100, 5, 'd')))
+
+    def test_a_commit_after_the_compositor_closed_clears_the_field(self):
+        self.focus()
+        data = 'abc'.encode('utf-8')
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(client.close)
+        client.settimeout(5)
+        client.connect(str(self.session / 'ime-text.sock'))
+        client.sendall(struct.pack('>I', len(data)))
+        time.sleep(0.1)
+        self.server.close()
+        try:
+            client.sendall(data)
+        except OSError:
+            pass
+        self.assertEqual(self.proc.wait(5), 0)
+        self.assertFalse(self.state(2)['textField'])
 
     def test_text_is_refused_without_a_focused_field(self):
         self.assertEqual(b'\x00', self.send_text('abc'))
@@ -150,10 +182,9 @@ class DesktopImeTest(unittest.TestCase):
     def test_long_text_is_split_on_character_boundaries(self):
         self.focus(serial=2)
         text = 'a' * 3071 + '中' + 'b' * 2000
-        self.assertEqual(b'\x01', self.send_text(text))
         first = self.commit_message(100, 2, 'a' * 3071)
         second = self.commit_message(100, 2, '中' + 'b' * 2000)
-        self.assertEqual(first + second, self.read(len(first) + len(second)))
+        self.assertEqual(b'\x01', self.commit_text(text, first + second))
         self.assertLessEqual(max(len(first), len(second)), 4096)
 
     def test_text_socket_is_private_and_removed_on_exit(self):
@@ -176,12 +207,32 @@ class DesktopImeTest(unittest.TestCase):
         self.assertFalse(helper['deliver'](Bridge(), 'abc', None, path))
         self.assertEqual([True], targets, 'without a focused field the text must fall back to X11')
         self.focus(serial=1)
-        self.assertTrue(helper['deliver'](Bridge(), 'abc', None, path))
+        result = []
+        worker = threading.Thread(target=lambda: result.append(helper['deliver'](Bridge(), 'abc', None, path)))
+        worker.start()
         expected = self.commit_message(100, 1, 'abc')
         self.assertEqual(expected, self.read(len(expected)))
+        self.answer_sync(4)
+        worker.join(5)
+        self.assertEqual([True], result)
         self.assertEqual([True], targets, 'committed text must not also be typed through X11')
         self.assertFalse(helper['deliver'](Bridge(), 'abc', None, str(self.session / 'missing.sock')))
         self.assertEqual([True, True], targets)
+
+    def test_x11_helper_drops_text_cancelled_while_reaching_the_input_method(self):
+        helper = runpy.run_path(str(HELPER))
+        targets = []
+
+        class Bridge:
+            def target_display(self):
+                targets.append(True)
+                return None
+
+        self.focus()
+        answers = iter([False, True, True])
+        self.assertFalse(helper['deliver'](Bridge(), 'abc', lambda: next(answers), str(self.session / 'ime-text.sock')))
+        self.assert_compositor_quiet()
+        self.assertEqual([], targets, 'cancelled text must not fall back to X11')
 
 
 if __name__ == '__main__':

@@ -365,12 +365,14 @@ def _cancellation_probe(connection):
     return lambda: bool(poller.poll(0))
 
 
-def commit_to_input_method(path, text):
+def commit_to_input_method(path, text, cancelled=None):
     data = text.encode('utf-8')
     client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         client.settimeout(INPUT_METHOD_TIMEOUT)
         client.connect(path)
+        if cancelled is not None and cancelled():
+            return False
         client.sendall(struct.pack('>I', len(data)) + data)
         return client.recv(1) == b'\x01'
     except OSError:
@@ -382,8 +384,11 @@ def commit_to_input_method(path, text):
 def deliver(bridge, text, cancelled=None, input_method=None):
     if cancelled is not None and cancelled():
         return False
-    if input_method and commit_to_input_method(input_method, text):
-        return True
+    if input_method:
+        if commit_to_input_method(input_method, text, cancelled):
+            return True
+        if cancelled is not None and cancelled():
+            return False
     target = bridge.target_display()
     if target is None:
         return False

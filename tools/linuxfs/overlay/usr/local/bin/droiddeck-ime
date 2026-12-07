@@ -130,14 +130,20 @@ def serve_text(listener, conn, context, serial):
     try:
         client, _ = listener.accept()
     except OSError:
-        return
+        return None
+    try:
+        client.settimeout(CLIENT_TIMEOUT)
+        text = read_text(client)
+    except OSError:
+        text = None
+    if text is not None and commit(conn, context, serial, text):
+        return client
+    reply(client, False)
+    return None
+
+
+def reply(client, committed):
     with client:
-        try:
-            client.settimeout(CLIENT_TIMEOUT)
-            text = read_text(client)
-        except OSError:
-            return
-        committed = text is not None and commit(conn, context, serial, text)
         try:
             client.sendall(b"\x01" if committed else b"\x00")
         except OSError:
@@ -224,19 +230,29 @@ def main():
 
 
 def run(conn, report, listener):
+    waiting = {}
+    try:
+        return serve(conn, report, listener, waiting)
+    except (EOFError, ConnectionError):
+        report.write(False)
+        return 0
+    finally:
+        for client in waiting.values():
+            client.close()
+
+
+def serve(conn, report, listener, waiting):
     conn.send(DISPLAY_ID, 1, struct.pack("<I", REGISTRY_ID))
     sources = [conn.sock] + ([listener] if listener is not None else [])
     contexts = {}
     current = None
     pending = None
+    free = []
+    last = METHOD_ID
     while True:
         timeout = None if pending is None else max(0.0, pending - time.monotonic())
         ready, _, _ = select.select(sources, [], [], timeout)
-        try:
-            batch = conn.messages() if conn.sock in ready else []
-        except (EOFError, ConnectionError):
-            report.write(False)
-            return 0
+        batch = conn.messages() if conn.sock in ready else []
         for obj, opcode, payload in batch:
             if obj == DISPLAY_ID and opcode == 0:
                 _, code = struct.unpack_from("<II", payload)
@@ -244,7 +260,11 @@ def run(conn, report, listener):
                 print(f"droiddeck-ime: protocol error {code}: {message}", file=sys.stderr, flush=True)
                 report.write(False)
                 return 1
-            if obj == REGISTRY_ID and opcode == 0:
+            if obj == DISPLAY_ID and opcode == 1:
+                free.extend(struct.unpack_from("<I", payload))
+            elif obj in waiting and opcode == 0:
+                reply(waiting.pop(obj), True)
+            elif obj == REGISTRY_ID and opcode == 0:
                 (name,) = struct.unpack_from("<I", payload)
                 interface, offset = read_string(payload, 4)
                 (version,) = struct.unpack_from("<I", payload, offset)
@@ -272,7 +292,15 @@ def run(conn, report, listener):
             elif obj in contexts and opcode == 4:
                 (contexts[obj][2],) = struct.unpack_from("<I", payload)
         if listener in ready:
-            serve_text(listener, conn, current, contexts[current][2] if current in contexts else 0)
+            client = serve_text(listener, conn, current, contexts[current][2] if current in contexts else 0)
+            if client is not None:
+                if free:
+                    callback = free.pop()
+                else:
+                    last += 1
+                    callback = last
+                waiting[callback] = client
+                conn.send(DISPLAY_ID, 0, struct.pack("<I", callback))
         if pending is not None and time.monotonic() >= pending:
             pending = None
             if current is None:
