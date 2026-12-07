@@ -22,7 +22,7 @@ public:
     bool valid() const { return fg_.valid() && !unavailable_; }
     bool unavailable() const { return unavailable_; }
 
-    void configure(uint32_t multiplier, int model, int perfPreset, float flowScale);
+    void configure(uint32_t multiplier, uint32_t targetFps, int model, int perfPreset, float flowScale);
 
     bool prepare(uint32_t width, uint32_t height, VkFormat format);
 
