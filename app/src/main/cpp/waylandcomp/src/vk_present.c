@@ -2996,7 +2996,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             droiddeck_log("error", "present: image index %u exceeds semaphore count %u",
                           img, g_rnd_count);
             if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
-                    if (history_staged) zfg_discard_history_update();
+            if (history_staged) zfg_discard_history_update();
             destroy_swapchain();
             return -1;
         }
@@ -3006,7 +3006,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, last ? g_fence : VK_NULL_HANDLE);
         if (qr != VK_SUCCESS) {
             if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
-                    if (history_staged) zfg_discard_history_update();
+            if (history_staged) zfg_discard_history_update();
             if (qr == VK_ERROR_DEVICE_LOST) device_lost("submit");
             else LOGE("present: submit %d/%d failed (%d)", k + 1, presents, (int)qr);
             if (g_dev_state != -2) destroy_swapchain();
@@ -3028,7 +3028,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         if (k < ngen) presented_gen++;
         if (pr == VK_ERROR_DEVICE_LOST) {
             if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
-                    if (history_staged) zfg_discard_history_update();
+            if (history_staged) zfg_discard_history_update();
             device_lost("present");
             return -1;
         }
@@ -3039,7 +3039,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         VkResult marker = g_vk.QueueSubmit(g_queue, 1, &si, g_fence);
         if (marker != VK_SUCCESS) {
             if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
-                    if (history_staged) zfg_discard_history_update();
+            if (history_staged) zfg_discard_history_update();
             if (marker == VK_ERROR_DEVICE_LOST) device_lost("frame completion submit");
             else quarantine_pending_work(marker, "frame completion submit");
             return -1; /* no fence was submitted; never wait on its unsignalled state */
@@ -3056,13 +3056,13 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     }
     if (fr == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) {
         if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
-                    if (history_staged) zfg_discard_history_update();
+        if (history_staged) zfg_discard_history_update();
         device_lost("present");
         return -1;
     }
     if (fr != VK_SUCCESS) {
         if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
-                    if (history_staged) zfg_discard_history_update();
+        if (history_staged) zfg_discard_history_update();
         return -1;
     }
     vkp_effects_release_generated_sources();
