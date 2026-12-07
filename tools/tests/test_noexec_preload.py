@@ -154,6 +154,85 @@ int main(int argc, char **argv) {
 }
 """
 
+SIGNALS = r"""
+#include <signal.h>
+
+int dd_fault_sigaction(const struct sigaction *act, struct sigaction *old);
+int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
+  if (sig == SIGSEGV) return dd_fault_sigaction(act, old);
+  extern int __sigaction(int, const struct sigaction *, struct sigaction *);
+  return __sigaction(sig, act, old);
+}
+"""
+
+WRITERS = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#define THREADS 4
+static volatile long *slots;
+static long written[THREADS];
+static atomic_int stop;
+static sigjmp_buf escape;
+static volatile int faults;
+
+static void *writer(void *arg) {
+  long self = (long)arg, count = 0;
+  while (!atomic_load(&stop)) {
+    slots[self * 64]++;
+    count++;
+  }
+  written[self] = count;
+  return NULL;
+}
+
+static void on_fault(int sig, siginfo_t *info, void *context) {
+  faults++;
+  siglongjmp(escape, 1);
+}
+
+int main(int argc, char **argv) {
+  if (argc < 2) return 2;
+  size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  int fd = open(argv[1], O_RDONLY);
+  char *addr = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+  void (*arm)(void *) = dlsym(RTLD_DEFAULT, "arm");
+  struct sigaction mine = {0}, seen;
+  if (addr == MAP_FAILED || !arm) return 3;
+  mine.sa_sigaction = on_fault;
+  mine.sa_flags = SA_SIGINFO;
+  if (argc > 2) sigaction(SIGSEGV, &mine, NULL);
+  slots = (volatile long *)addr;
+  for (long i = 0; i < THREADS; i++) slots[i * 64] = 0;
+  arm(addr);
+  pthread_t threads[THREADS];
+  for (long i = 0; i < THREADS; i++) pthread_create(&threads[i], NULL, writer, (void *)i);
+  int failed = 0;
+  for (int i = 0; i < 3000; i++) failed += mprotect(addr, page, PROT_READ | PROT_WRITE) || mprotect(addr, page, PROT_READ | PROT_WRITE | PROT_EXEC);
+  atomic_store(&stop, 1);
+  long lost = 0;
+  for (long i = 0; i < THREADS; i++) {
+    pthread_join(threads[i], NULL);
+    lost += written[i] - slots[i * 64];
+  }
+  if (argc <= 2) sigaction(SIGSEGV, &mine, NULL);
+  sigaction(SIGSEGV, NULL, &seen);
+  arm(NULL);
+  mprotect(addr, page, PROT_READ);
+  if (!sigsetjmp(escape, 1)) addr[0] = 1;
+  printf("failed %d lost %ld handler %d faults %d\n", failed, lost, seen.sa_sigaction == on_fault, faults);
+  return 0;
+}
+"""
+
 RETURN_42 = {"x86_64": bytes.fromhex("b82a000000c3"), "aarch64": bytes.fromhex("40058052c0035fd6")}
 
 
@@ -173,8 +252,9 @@ class NoexecPreloadTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp())
         cls.lib = cls.tmp / "libnoexec.so"
+        (cls.tmp / "signals.c").write_text(SIGNALS)
         subprocess.run(["cc", "-O2", "-Wall", "-Werror", "-fPIC", "-shared", "-pthread", "-DNOEXEC_TEST", "-o", str(cls.lib),
-                        str(PRELOAD / "noexec.c"), str(PRELOAD / "fsync.c"), str(PRELOAD / "robust.c"), str(PRELOAD / "writewatch.c"), str(PRELOAD / "clockpause.c"), "-ldl"], check=True)
+                        str(PRELOAD / "noexec.c"), str(PRELOAD / "fsync.c"), str(PRELOAD / "robust.c"), str(PRELOAD / "writewatch.c"), str(PRELOAD / "clockpause.c"), str(cls.tmp / "signals.c"), "-ldl"], check=True)
         source = cls.tmp / "program.c"
         source.write_text(PROGRAM)
         for name in ("FEX", "game"):
@@ -189,6 +269,9 @@ class NoexecPreloadTest(unittest.TestCase):
         failure_image = cls.tmp / "failure_image.c"
         failure_image.write_text(FAILURE_IMAGE)
         subprocess.run(["cc", "-Wall", "-Werror", "-o", str(cls.tmp / "failure_image"), str(failure_image), "-ldl"], check=True)
+        writers = cls.tmp / "writers.c"
+        writers.write_text(WRITERS)
+        subprocess.run(["cc", "-O1", "-Wall", "-Werror", "-pthread", "-o", str(cls.tmp / "writers"), str(writers), "-ldl"], check=True)
         cls.target = Path(tempfile.mkdtemp(dir=noexec_folder())) / "Game.x86_64"
         cls.target.write_bytes(b"\x7fELF" + bytes(4092))
         cls.code = cls.target.parent / "game.exe"
@@ -229,6 +312,16 @@ class NoexecPreloadTest(unittest.TestCase):
                                 capture_output=True, text=True, check=True)
         self.assertIn("preserved 0 0 tail 73 calls 1 0 1", result.stdout)
         self.assertEqual(result.stdout.splitlines()[-1], "execute 42")
+
+    def writers(self, *args):
+        env = dict(os.environ, LD_PRELOAD=f"{self.lib}:{self.failures}", ALLOW_FIXED="1")
+        return subprocess.run([str(self.tmp / "writers"), str(self.code), *args], env=env, capture_output=True, text=True, check=True, timeout=120).stdout.strip()
+
+    def test_stores_from_other_threads_survive_the_replacement(self):
+        self.assertEqual(self.writers(), "failed 0 lost 0 handler 1 faults 1")
+
+    def test_a_handler_installed_before_the_first_copy_keeps_its_faults(self):
+        self.assertEqual(self.writers("early"), "failed 0 lost 0 handler 1 faults 1")
 
     @unittest.skipUnless(noexec_folder(), "needs a writable noexec mount")
     def test_fex_maps_a_program_on_noexec_storage(self):
