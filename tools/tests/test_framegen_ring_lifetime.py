@@ -31,6 +31,8 @@ static void destroy_image(int d, int image, const void *a) {
 static void destroy_view(int d, int view, const void *a) { assert(idle == 1); views++; }
 static void free_memory(int d, int mem, const void *a) { assert(images > memory); memory++; }
 static void fge_forget_targets(void) { assert(images == 3); engine++; }
+static void vkp_framegen_set_layer_timing(int layer) { (void)layer; }
+static void vkp_framegen_completed(void) {}
 static struct {
     void (*DeviceWaitIdle)(int);
     void (*DestroyImage)(int, int, const void *);

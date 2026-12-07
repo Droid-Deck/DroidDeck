@@ -16,6 +16,7 @@ object SessionDisplay {
     const val LINK_PORTRAIT = "link/portrait"
 
     const val DEFAULT_RESOLUTION = "720p"
+    const val DEFAULT_STEAM_PORTRAIT_RESOLUTION = "1280x800"
     private val PRESET_HEIGHTS = listOf(720, 900, 1080)
 
     fun presetHeight(choice: String): Int? =
