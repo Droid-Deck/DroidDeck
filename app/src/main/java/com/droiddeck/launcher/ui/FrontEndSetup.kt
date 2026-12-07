@@ -218,6 +218,8 @@ internal fun SetupPanel(
         onSave = { a.onDownloadProxy(it); editDownloadProxy = false },
     )
     val tabs = SettingsSection.entries.map { stringResource(it.title) }
+    val launcherTabLayout = rememberLauncherTabLayout()
+    val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
     var tab by rememberSaveable { mutableStateOf(SetupTabs.openSection?.ordinal ?: if (SetupTabs.openLauncher) LAUNCHER_TAB else OVERVIEW_TAB) }
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -264,10 +266,13 @@ internal fun SetupPanel(
                     m, searching, query, { query = it; fromHistory = false },
                     onOpen = { searching = true }, onClose = { keepSearch(); searching = false; query = "" },
                     keepOpen = SettingsSearchHistory.items.isNotEmpty(), onSearch = keepSearch,
-                ) { SheetChips(tabs, tab, chipFocus, onPick = pick) }
+                ) {
+                    SheetChips(tabs, tab, chipFocus, useDropdown = { width ->
+                        launcherTabLayout.usesDropdown(tabs.size, orientation, tabsAsMenu(width, tabs.size))
+                    }, onPick = pick)
+                }
             }
-            val portrait = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
-            if (portrait) {
+            if (orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) {
                 PageHeader(stringResource(R.string.setup_title))
                 Row(Modifier.fillMaxWidth().padding(bottom = 10.dp)) { sectionBar(Modifier.weight(1f)) }
             } else PageHeader(stringResource(R.string.setup_title)) { sectionBar(Modifier.weight(1f)) }
@@ -468,6 +473,7 @@ internal fun SetupPanel(
                                         }
                                     }
                                 }
+                                LauncherTabLayoutRow(launcherTabLayout, host)
                                 if (s.theme == Themes.INNER_GAMER) RgbSpeedRow()
                                 if (s.theme == Themes.GRADIENT) GradientColorRows()
                                 if (s.theme == Themes.CUSTOM) CustomColorRows()

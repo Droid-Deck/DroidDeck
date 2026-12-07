@@ -699,6 +699,7 @@ internal fun SheetChips(
     selected: Int,
     focus: List<FocusRequester>? = null,
     width: Dp = Dp.Unspecified,
+    useDropdown: ((Dp) -> Boolean)? = null,
     onPick: (Int) -> Unit,
 ) {
     val pal = LocalPalette.current
@@ -711,7 +712,7 @@ internal fun SheetChips(
         Modifier.fillMaxWidth().onFocusChanged { within = it.hasFocus },
         contentAlignment = Alignment.CenterStart,
     ) {
-        if (tabsAsMenu(maxWidth, labels.size)) {
+        if (useDropdown?.invoke(maxWidth) ?: tabsAsMenu(maxWidth, labels.size)) {
             TabMenu(labels, selected, onPick, focus = chips)
             return@BoxWithConstraints
         }
