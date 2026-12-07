@@ -873,6 +873,15 @@ case $mode in
     if [ "${DD_ZRAM:-0}" = 1 ]; then
       step "zRAM compression: on"
       _dd_job_zram() {
+        dd_proc_name() {
+          _args=() _fex=0 _name=
+          mapfile -d '' -t _args 2>/dev/null < "$1/cmdline" || true
+          [ "${#_args[@]}" -gt 0 ] || return 1
+          _name=${_args[0]}
+          if [ "${#_args[@]}" -gt 1 ]; then
+            case ${_name##*/} in FEX|FEXInterpreter) _name=${_args[1]} _fex=1 ;; esac
+          fi
+        }
         dd_zram_scan() {
           _dd_game=0 _dd_pids=() _dd_client=() _dd_others=() _dd_apps=
           local _d _c _args _name _a _id _fex _lower _p _bnet=() _bnet_game=0 _rest=()
@@ -880,13 +889,7 @@ case $mode in
           declare -gA _dd_image=()
           for _d in /proc/[0-9]*; do
             [ "${_d##*/}" != "$BASHPID" ] || continue
-            _args=()
-            mapfile -d '' -t _args 2>/dev/null < "$_d/cmdline" || true
-            [ "${#_args[@]}" -gt 0 ] || continue
-            _name=${_args[0]} _fex=0
-            if [ "${#_args[@]}" -gt 1 ]; then
-              case ${_name##*/} in FEX|FEXInterpreter) _name=${_args[1]} _fex=1 ;; esac
-            fi
+            dd_proc_name "$_d" || continue
             case ${_name##*/} in
               reaper)
                 for _a in "${_args[@]}"; do
@@ -947,23 +950,27 @@ case $mode in
           _dd_others=("${_rest[@]}")
         }
         dd_behind_game() {
-          [ -n "${_dd_image[$1]:-}" ] && [ -z "${_dd_front[$1]:-}" ] && [ -z "${_dd_front[${_dd_image[$1]}]:-}" ]
+          [ "$_dd_blind" = 0 ] && [ -n "${_dd_image[$1]:-}" ] && [ -z "${_dd_front[$1]:-}" ] && [ -z "${_dd_front[${_dd_image[$1]}]:-}" ]
         }
         dd_trim_group() {
           local _p
+          _dd_added=()
           _dd_group=("${_dd_pids[@]}")
           [ "${#_dd_pids[@]}" -gt "${#_dd_client[@]}" ] || return 0
           dd_game_windows
           _dd_group=("${_dd_client[@]}")
           [ "${#_dd_front[@]}" -gt 0 ] || return 0
           for _p in "${_dd_pids[@]:${#_dd_client[@]}}"; do
-            dd_behind_game "$_p" && _dd_group+=("$_p")
+            dd_behind_game "$_p" || continue
+            _dd_group+=("$_p")
+            _dd_added[$_p]=1
           done
         }
         dd_game_windows() {
-          local _json _focused= _p _re='"window":([0-9]+),"appId":([0-9]+),"pid":([0-9]+)'
+          local _json _focused= _p _re='"window":([0-9]+),"appId":([0-9]+),"pid":([0-9]+)' _args _name _fex _lower
           unset _dd_front
           declare -gA _dd_front=()
+          _dd_blind=0
           [ "$_dd_game" = 1 ] && [ -n "${DD_LAUNCH_DIR:-}" ] && [ -r "$DD_LAUNCH_DIR/agent/focus.json" ] || return 0
           _json=$(< "$DD_LAUNCH_DIR/agent/focus.json")
           [[ $_json =~ \"focusedWindow\":([0-9]+) ]] && _focused=${BASH_REMATCH[1]}
@@ -977,7 +984,14 @@ case $mode in
             _json=${_json#*"${BASH_REMATCH[0]}"}
           done
           for _p in "${!_dd_front[@]}"; do
-            [ -z "${_dd_image[$_p]:-}" ] || _dd_front[${_dd_image[$_p]}]=1
+            if [ -n "${_dd_image[$_p]:-}" ]; then
+              _dd_front[${_dd_image[$_p]}]=1
+            elif dd_proc_name "/proc/$_p"; then
+              _lower=${_name,,}
+              [[ $_lower != [a-z]:[\\/]* || $_lower == [a-z]:[\\/]windows[\\/]* ]] || _dd_front[$_lower]=1
+            else
+              _dd_blind=1
+            fi
           done
         }
         dd_zram_usage() {
@@ -1140,6 +1154,10 @@ case $mode in
             [ "${_dd_deaf[$_k]:-0}" -le "$SECONDS" ] || continue
             dd_zram_usage "$_p" > /dev/null
             [ "$_dd_anon" -ge 8192 ] || continue
+            if [ -n "${_dd_added[$_p]:-}" ]; then
+              dd_game_windows
+              dd_behind_game "$_p" || continue
+            fi
             printf %s - > "/tmp/.dd-zram.trim.$_p"
             _acks+=("/tmp/.dd-zram.trim.$_p")
             printf '%s %s\n' "$_mode" "$_left" > /tmp/.dd-zram
@@ -1193,6 +1211,7 @@ case $mode in
             dd_trim_group
             dd_largest_first "${_dd_group[@]}"
             dd_zram_trim "$_mode" "$_budget" "${_dd_sorted[@]}"
+            _dd_added=()
             _gain=$((_dd_trimmed * _dd_saving / 1000))
             _dd_swap_room=$((_dd_swap_room - _dd_trimmed)) _all=$((_all - _dd_trimmed))
             [ "$_cap" -le "$_all" ] || _cap=$_all
@@ -1274,7 +1293,8 @@ case $mode in
           dd_memory_note
           [ "$_dd_need" -gt 0 ] || dd_client_readback
         }
-        declare -A _dd_deaf=() _dd_preloaded=()
+        declare -A _dd_deaf=() _dd_preloaded=() _dd_added=()
+        _dd_blind=0
         _dd_scan_at=-5 _dd_session_at=-1 _dd_session=() _dd_focus=1 _dd_away=
         _dd_page_kb=$(($(getconf PAGESIZE 2>/dev/null || echo 4096) / 1024)) _dd_returned=0 _dd_polls=0 _dd_pass_at=0 _dd_goal=0
         _dd_sample_at= _dd_freed=0 _dd_client_out=0 _dd_note_client=0 _dd_note_session=0

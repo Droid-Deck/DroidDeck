@@ -29,7 +29,7 @@ STATE = state_source()
 
 
 def scan_source():
-    return '\n'.join(function_source(name) for name in ('dd_zram_scan', 'dd_game_windows', 'dd_behind_game', 'dd_trim_group'))
+    return '\n'.join(function_source(name) for name in ('dd_proc_name', 'dd_zram_scan', 'dd_game_windows', 'dd_behind_game', 'dd_trim_group'))
 
 
 class ClientZramFocusTest(unittest.TestCase):
@@ -196,7 +196,7 @@ check "" "" " 413150"
     BROWSER = 'C:\\Program Files\\Vendor\\Web\\WebHelper.exe'
     GAME = 'S:\\steamapps\\common\\Game\\Game.exe'
 
-    def scan_with_focus(self, tasks, focus, later=None):
+    def scan_with_focus(self, tasks, focus, later=None, born=()):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'proc'
             root.mkdir()
@@ -206,10 +206,12 @@ check "" "" " 413150"
             (launch / 'agent').mkdir(parents=True)
             if focus is not None:
                 (launch / 'agent' / 'focus.json').write_text(focus)
-            source = scan_source().replace('/proc/[0-9]*', str(root) + '/[0-9]*')
+            source = scan_source().replace('/proc/[0-9]*', str(root) + '/[0-9]*').replace('/proc/$_p', str(root) + '/$_p')
             show = 'echo "${_dd_pids[*]}|${_dd_client[*]}|${_dd_others[*]}"'
             if later is not None:
-                show = 'printf %%s %s > %s/agent/focus.json\ndd_trim_group\necho "${_dd_group[*]}"' % (shlex.quote(later), launch)
+                spawn = ''.join('mkdir %s; printf "%%s\\0" %s > %s/cmdline\n' % (root / str(pid), ' '.join(shlex.quote(arg) for arg in argv), root / str(pid))
+                                for pid, argv in born)
+                show = '%sprintf %%s %s > %s/agent/focus.json\ndd_trim_group\necho "${_dd_group[*]}|${!_dd_added[*]}"' % (spawn, shlex.quote(later), launch)
             result = run_bash('DD_LAUNCH_DIR=%s\n%s\ndd_zram_scan\n%s' % (launch, source, show))
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual('', result.stderr)
@@ -253,14 +255,36 @@ check "" "" " 413150"
         game = self.focus((5, 413150, 7000018), (7, 413150, 7000014))
         launcher = self.focus((5, 413150, 7000018), (7, 413150, 7000014), focused=7)
         other = self.focus((5, 413150, 7000018), (6, 769, 7000010), focused=6)
-        self.assertEqual('7000010 7000014 7000015 7000016 7000017',
+        self.assertEqual('7000010 7000014 7000015 7000016 7000017|7000014 7000015 7000016 7000017',
                          self.scan_with_focus(self.companion_tasks(), game, later=game))
-        self.assertEqual('7000010 7000015 7000016 7000017',
+        self.assertEqual('7000010 7000015 7000016 7000017|7000015 7000016 7000017',
                          self.scan_with_focus(self.companion_tasks(), game, later=launcher))
-        self.assertEqual('7000010 7000015 7000016 7000017',
+        self.assertEqual('7000010 7000015 7000016 7000017|7000015 7000016 7000017',
                          self.scan_with_focus(self.companion_tasks(), launcher, later=game))
-        self.assertEqual('7000010', self.scan_with_focus(self.companion_tasks(), game, later=other))
-        self.assertEqual('7000010', self.scan_with_focus(self.companion_tasks(), game, later='{}'))
+        self.assertEqual('7000010|', self.scan_with_focus(self.companion_tasks(), game, later=other))
+        self.assertEqual('7000010|', self.scan_with_focus(self.companion_tasks(), game, later='{}'))
+
+    def test_a_program_started_after_the_scan_protects_its_own_image(self):
+        launcher = self.focus((5, 413150, 7000018), (7, 413150, 7000014), focused=7)
+        fresh = self.focus((8, 413150, 7000020), (7, 413150, 7000014), focused=8)
+        self.assertEqual('7000010 7000015 7000016 7000017|7000015 7000016 7000017',
+                         self.scan_with_focus(self.companion_tasks(), launcher, later=fresh, born=[(7000020, [self.GAME, '-fullscreen'])]))
+        self.assertEqual('7000010 7000015 7000016 7000017|7000015 7000016 7000017',
+                         self.scan_with_focus(self.companion_tasks(), launcher, later=fresh,
+                                              born=[(7000020, ['/usr/bin/FEXInterpreter', self.GAME])]))
+
+    def test_a_focused_program_that_cannot_be_read_withholds_the_added_processes(self):
+        launcher = self.focus((5, 413150, 7000018), (7, 413150, 7000014), focused=7)
+        gone = self.focus((8, 413150, 7000020), (7, 413150, 7000014), focused=8)
+        self.assertEqual('7000010|', self.scan_with_focus(self.companion_tasks(), launcher, later=gone))
+        self.assertEqual('7000010|7000010|7000012 7000013 7000014 7000015 7000016 7000017 7000018 7000019',
+                         self.scan_with_focus(self.companion_tasks(), self.focus((8, 413150, 7000020))))
+
+    def test_a_native_program_in_front_protects_nothing_else(self):
+        tasks = self.companion_tasks() + [(7000021, ['/s/steamapps/common/Native/game.bin'])]
+        native = self.focus((5, 413150, 7000021))
+        self.assertEqual('7000010 7000014 7000015 7000016 7000017 7000018|7000014 7000015 7000016 7000017 7000018',
+                         self.scan_with_focus(tasks, native, later=native))
 
     def test_the_program_in_front_keeps_every_process_of_its_own(self):
         self.assertEqual('7000010 7000014 7000018|7000010|7000012 7000013 7000015 7000016 7000017 7000019',

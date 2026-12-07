@@ -248,6 +248,17 @@ anon=([10]=500000 [20]=500000 [30]=500000) reply=([10]=40000 [20]=60000 [30]=1)
 dd_zram_trim 2 100000 10 20 30
 echo $_dd_trimmed'''))
 
+    def test_focus_is_checked_again_before_each_added_process_is_signalled(self):
+        self.assertEqual(['signal:10:2 100000', 'focus', 'focus', 'signal:30:2 99999', '2', 'ctl', '2 0'], self.trim('''
+declare -A behind=([20]=1 [30]=1)
+dd_game_windows() { echo focus; }
+dd_behind_game() { [ -n "${behind[$1]:-}" ]; }
+kill() { echo "signal:$2:$(< "$ROOT/ctl")"; unset "behind[20]"; printf 1 > "$ROOT/ctl.trim.$2"; }
+anon=([10]=500000 [20]=500000 [30]=500000)
+_dd_added=([20]=1 [30]=1)
+dd_zram_trim 2 100000 10 20 30
+echo $_dd_trimmed'''))
+
     def test_a_trim_skips_small_and_gone_processes_and_stops_when_little_is_left(self):
         self.assertEqual(['signal:20:3 50000', 'signal:30:3 50000', 'signal:40:3 50000', '47000', 'ctl', '2 0'], self.trim('''
 anon=([10]=4096 [20]=500000 [30]=500000 [40]=500000 [50]=500000) reply=([20]=gone [30]=0 [40]=47000 [50]=1)
