@@ -99,22 +99,33 @@ bool Engine::init(const VkTable& table, VkPhysicalDevice phys, VkDevice dev,
 }
 
 void Engine::configure(uint32_t multiplier, uint32_t targetFps, float refreshHz, int model, int perfPreset, float flowScale) {
-    const int previousPreset = cfg_.perfPreset;
-    cfg_.enabled    = true;
-    cfg_.multiplier = (int)std::max<uint32_t>(2, multiplier);
-    cfg_.model      = (model == 3) ? 3 : 4;
-    cfg_.perfPreset = std::clamp(perfPreset, 0, 3);
-    cfg_.flowScale  = std::clamp(flowScale, 0.25f, 1.0f);
-    if (cfg_.perfPreset == 3) {
-        if (previousPreset < 3) activePreset_ = previousPreset;
-        const float budgetFps = targetFps ? (float)targetFps : (refreshHz > 1.0f ? refreshHz : 60.0f);
-        frameBudgetMs_ = std::clamp(1000.0f / budgetFps, 4.0f, 50.0f);
-    } else {
-        activePreset_ = cfg_.perfPreset;
-    }
-    Config effective = cfg_;
-    effective.perfPreset = activePreset_;
+    Config requested = cfg_;
+    requested.enabled = true;
+    requested.multiplier = (int)std::max<uint32_t>(2, multiplier);
+    requested.model = (model == 3) ? 3 : 4;
+    requested.perfPreset = std::clamp(perfPreset, 0, 3);
+    requested.flowScale = std::clamp(flowScale, 0.25f, 1.0f);
+
+    const int previousRequestedPreset = cfg_.perfPreset;
+    const int candidatePreset = requested.perfPreset == 3
+        ? (previousRequestedPreset == 3 ? activePreset_ : std::clamp(previousRequestedPreset, 0, 2))
+        : requested.perfPreset;
+    Config effective = requested;
+    effective.perfPreset = candidatePreset;
+
+    const float budgetFps = targetFps ? (float)targetFps : (refreshHz > 1.0f ? refreshHz : 60.0f);
+    const float candidateBudgetMs = std::clamp(1000.0f / budgetFps, 4.0f, 50.0f);
+    const int previousActivePreset = activePreset_;
     fg_.configure(effective);
+    if (!fg_.valid()) {
+        DDFG_LOGE("configure failed; retaining active preset=%d for retry", previousActivePreset);
+        return;
+    }
+
+    cfg_ = requested;
+    activePreset_ = candidatePreset;
+    if (requested.perfPreset == 3) frameBudgetMs_ = candidateBudgetMs;
+    DDFG_LOGI("configured preset=%d (requested=%d)", activePreset_, requested.perfPreset);
 }
 
 bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
