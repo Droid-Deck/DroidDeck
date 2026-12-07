@@ -4201,4 +4201,17 @@
     <string name="theme_custom_rgb">RGB-tila</string>
     <string name="theme_custom_rgb_hint">Vaihtaa pää- ja korostusväriä sateenkaaren koko värikirjossa.</string>
     <string name="theme_custom_rgb_locked">RGB-tila ohjaa tätä, kun se on käytössä.</string>
+    <string name="comp_overview_drivers">Grafiikkaajurit</string>
+    <string name="comp_overview_drivers_hint">Kaikki pelit, Steam ja työpöytä</string>
+    <string name="comp_overview_windows">Windows-pelit</string>
+    <string name="comp_overview_installed">%1$d asennettu</string>
+    <string name="comp_default_pill">Oletus</string>
+    <string name="comp_make_default">Aseta oletukseksi</string>
+    <string name="comp_default_hint">Jota jokainen peli käyttää, ellei sillä ole omaa</string>
+    <string name="comp_not_default_hint">Pelit käyttävät versiota %1$s, ellei niillä ole omaa</string>
+    <string name="comp_games_heading">Pelit, joilla on omat asetukset</string>
+    <string name="comp_games_hint">Kaikki, mitä ei aseteta tässä, noudattaa oletuksia.</string>
+    <string name="comp_games_none">Yhdelläkään pelillä ei ole vielä omia asetuksia.</string>
+    <string name="comp_games_add">Lisää peli</string>
+    <string name="comp_auto_other_protons">Autolla on versiot kohteelle %1$s</string>
 </resources>

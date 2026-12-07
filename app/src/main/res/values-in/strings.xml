@@ -4171,4 +4171,17 @@
     <string name="theme_custom_rgb">Mode RGB</string>
     <string name="theme_custom_rgb_hint">Menggilir warna utama dan sorotan melalui seluruh spektrum pelangi.</string>
     <string name="theme_custom_rgb_locked">Dikendalikan oleh mode RGB saat aktif.</string>
+    <string name="comp_overview_drivers">Driver grafis</string>
+    <string name="comp_overview_drivers_hint">Semua game, Steam, dan desktop</string>
+    <string name="comp_overview_windows">Game Windows</string>
+    <string name="comp_overview_installed">%1$d terpasang</string>
+    <string name="comp_default_pill">Default</string>
+    <string name="comp_make_default">Jadikan default</string>
+    <string name="comp_default_hint">Yang dipakai setiap game kecuali punya sendiri</string>
+    <string name="comp_not_default_hint">Game memakai %1$s kecuali punya sendiri</string>
+    <string name="comp_games_heading">Game dengan pengaturan sendiri</string>
+    <string name="comp_games_hint">Apa pun yang tidak diatur di sini mengikuti default.</string>
+    <string name="comp_games_none">Belum ada game dengan pengaturan sendiri.</string>
+    <string name="comp_games_add">Tambah game</string>
+    <string name="comp_auto_other_protons">Auto punya build untuk %1$s</string>
 </resources>

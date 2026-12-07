@@ -4201,4 +4201,17 @@
     <string name="theme_custom_rgb">RGB-läge</string>
     <string name="theme_custom_rgb_hint">Växlar huvudfärgen och markeringsfärgen genom regnbågens färger.</string>
     <string name="theme_custom_rgb_locked">Styrs av RGB-läget när det är aktiverat.</string>
+    <string name="comp_overview_drivers">Grafikdrivrutiner</string>
+    <string name="comp_overview_drivers_hint">Alla spel, Steam och skrivbordet</string>
+    <string name="comp_overview_windows">Windows-spel</string>
+    <string name="comp_overview_installed">%1$d installerade</string>
+    <string name="comp_default_pill">Standard</string>
+    <string name="comp_make_default">Gör till standard</string>
+    <string name="comp_default_hint">Det som alla spel använder om de inte har ett eget</string>
+    <string name="comp_not_default_hint">Spel använder %1$s om de inte har ett eget</string>
+    <string name="comp_games_heading">Spel med egna inställningar</string>
+    <string name="comp_games_hint">Allt som inte anges här följer standardinställningarna.</string>
+    <string name="comp_games_none">Inget spel har egna inställningar ännu.</string>
+    <string name="comp_games_add">Lägg till ett spel</string>
+    <string name="comp_auto_other_protons">Auto har byggen för %1$s</string>
 </resources>

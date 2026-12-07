@@ -4201,4 +4201,17 @@
     <string name="theme_custom_rgb">RGB modu</string>
     <string name="theme_custom_rgb_hint">Ana rengi ve vurgu rengini gökkuşağının tüm renkleri arasında döndürür.</string>
     <string name="theme_custom_rgb_locked">Etkin olduğunda RGB modu tarafından kontrol edilir.</string>
+    <string name="comp_overview_drivers">Grafik sürücüleri</string>
+    <string name="comp_overview_drivers_hint">Tüm oyunlar, Steam ve masaüstü</string>
+    <string name="comp_overview_windows">Windows oyunları</string>
+    <string name="comp_overview_installed">%1$d yüklü</string>
+    <string name="comp_default_pill">Varsayılan</string>
+    <string name="comp_make_default">Varsayılan yap</string>
+    <string name="comp_default_hint">Kendine ait olmadıkça her oyunun kullandığı</string>
+    <string name="comp_not_default_hint">Oyunlar, kendilerine ait olmadıkça %1$s kullanır</string>
+    <string name="comp_games_heading">Kendi ayarları olan oyunlar</string>
+    <string name="comp_games_hint">Burada ayarlanmayan her şey varsayılanları izler.</string>
+    <string name="comp_games_none">Henüz kendi ayarları olan bir oyun yok.</string>
+    <string name="comp_games_add">Oyun ekle</string>
+    <string name="comp_auto_other_protons">Otomatik\'in %1$s için derlemeleri var</string>
 </resources>

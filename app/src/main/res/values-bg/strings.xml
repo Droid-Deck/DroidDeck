@@ -4201,4 +4201,17 @@
     <string name="theme_custom_rgb">RGB режим</string>
     <string name="theme_custom_rgb_hint">Превключва основния цвят и цвета за акценти през дъгата.</string>
     <string name="theme_custom_rgb_locked">Управлява се от RGB режима, докато е включен.</string>
+    <string name="comp_overview_drivers">Графични драйвери</string>
+    <string name="comp_overview_drivers_hint">Всички игри, Steam и работният плот</string>
+    <string name="comp_overview_windows">Игри за Windows</string>
+    <string name="comp_overview_installed">%1$d инсталирани</string>
+    <string name="comp_default_pill">По подразбиране</string>
+    <string name="comp_make_default">Задай по подразбиране</string>
+    <string name="comp_default_hint">Използва се от всяка игра, освен ако няма собствен</string>
+    <string name="comp_not_default_hint">Игрите използват %1$s, освен ако нямат собствен</string>
+    <string name="comp_games_heading">Игри със собствени настройки</string>
+    <string name="comp_games_hint">Всичко, което не е зададено тук, следва настройките по подразбиране.</string>
+    <string name="comp_games_none">Още няма игра със собствени настройки.</string>
+    <string name="comp_games_add">Добави игра</string>
+    <string name="comp_auto_other_protons">Авто има версии за %1$s</string>
 </resources>

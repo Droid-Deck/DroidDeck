@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -108,12 +109,6 @@ const val GPU_TAB = "gpu"
 
 const val PROTON_TAB = "proton"
 
-internal val LAYERS = listOf(GPU_TAB, PROTON_TAB, "dxvk", "vkd3d", "fex")
-
-internal fun layerStep(current: String, by: Int): String {
-    val i = LAYERS.indexOf(current).coerceAtLeast(0)
-    return LAYERS[((i + by) % LAYERS.size + LAYERS.size) % LAYERS.size]
-}
 
 private class InstalledItem(
     val name: String, val detail: String, val tag: String,
@@ -134,7 +129,7 @@ private val QUEUED = Color(0xFFFFB86B)
 private val ROW_SHAPE = RoundedCornerShape(10.dp)
 private val LAYER_SHAPE = RoundedCornerShape(12.dp)
 
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ComponentsPage(
     snapshot: Snapshot?,
@@ -171,6 +166,8 @@ fun ComponentsPage(
     compAutoHeld: Set<String> = emptySet(),
     compAutoChecking: Boolean = false,
     onCompMode: (String, String) -> Unit = { _, _ -> },
+    defaultProtonId: String? = null,
+    onViewProton: (String) -> Unit = onProton,
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -178,7 +175,7 @@ fun ComponentsPage(
     val ctx = LocalContext.current
     val density = LocalDensity.current
     val inputMode = LocalInputModeManager.current
-    val layer = if (comp in LAYERS) comp else GPU_TAB
+    val openComp = comp.takeIf { it in ComponentsManager.COMPONENTS }
     BackHandler(onBack = onBack)
     var scopeMenu by remember { mutableStateOf(false) }
     var selectedGameKey by remember(initialGameKey) { mutableStateOf(initialGameKey) }
@@ -387,25 +384,11 @@ fun ComponentsPage(
     val views = snapshot?.protons ?: emptyList()
     val view = views.firstOrNull { it.proton.id == protonId } ?: views.firstOrNull()
 
-    val cardsAt = remember { mutableStateMapOf<String, Rect>() }
+    val defaultView = views.firstOrNull { it.proton.id == defaultProtonId } ?: view
     val rowsAt = remember { HashMap<String, Rect>() }
-    var stackAt by remember { mutableStateOf(Offset.Zero) }
     var pageAt by remember { mutableStateOf(Offset.Zero) }
-    val landed = remember { mutableStateMapOf<String, Int>() }
     val nightlyPicked = remember { mutableStateMapOf<String, Boolean>() }
-    val rings = remember { mutableStateMapOf<String, Int>() }
-    fun land(l: String) { landed[l] = (landed[l] ?: 0) + 1; rings[l] = (rings[l] ?: 0) + 1 }
-    val arrivedSeen = remember { intArrayOf(Hops.arrived) }
-    LaunchedEffect(Hops.arrived) {
-        if (Hops.arrived == arrivedSeen[0]) return@LaunchedEffect
-        arrivedSeen[0] = Hops.arrived
-        delay(Motion.ms(700).toLong())
-        rings[layer] = (rings[layer] ?: 0) + 1
-    }
-    fun flyHome(key: String, to: String) {
-        val from = rowsAt[key] ?: return land(to)
-        Flights.fly(Flight(from, to = { cardsAt[to]?.center }, onLand = { land(to) }))
-    }
+    @Suppress("UNUSED_PARAMETER") fun flyHome(key: String, to: String) = Unit
 
     fun ask(key: String, right: Boolean, title: String, note: String, verb: String, danger: Boolean, face: String = "", then: () -> Unit) {
         val at = rowsAt[key] ?: return then()
@@ -442,43 +425,51 @@ fun ComponentsPage(
             if (inputMode.inputMode == InputMode.Keyboard) focusSoon { slotFocus.getValue(closed) }
         }
     }
-    var narrowOpen by rememberSaveable { mutableStateOf<String?>(null) }
-    var narrowShown by remember { mutableStateOf<String?>(null) }
-    var narrowLeaving by remember { mutableStateOf(false) }
-    LaunchedEffect(narrowOpen) {
-        val d = narrowOpen
-        if (d != null) { narrowLeaving = false; narrowShown = d }
-        else if (narrowShown != null) {
-            narrowLeaving = true; delay(Motion.ms(PAGE_RETURN_MS).toLong())
-            narrowShown = null; narrowLeaving = false
-        }
+    var tab by remember { mutableStateOf(if (initialGameKey != null) COMP_GAMES_TAB else pageTab(comp)) }
+    val seenComp = remember { arrayOf(comp) }
+    LaunchedEffect(comp) {
+        if (seenComp[0] == comp) return@LaunchedEffect
+        seenComp[0] = comp
+        tab = pageTab(comp)
     }
-    if (!narrow && narrowOpen != null) narrowOpen = null
-    BackHandler(enabled = driverPage != null || narrowOpen != null) {
-        if (driverPage != null) driverPage = null else narrowOpen = null
+    LaunchedEffect(initialGameKey) { if (initialGameKey != null) { tab = COMP_GAMES_TAB; if (comp != COMP_GAMES_TAB) onComp(COMP_GAMES_TAB) } }
+    LaunchedEffect(tab) { if (tab != COMP_GAMES_TAB) selectedGameKey = null }
+    val tabFocus = remember { PAGE_TABS.associateWith { FocusRequester() } }
+    var travel by remember { mutableIntStateOf(1) }
+    fun pickTab(t: String) {
+        if (t == tab && comp == t) return
+        travel = if (PAGE_TABS.indexOf(t) >= PAGE_TABS.indexOf(tab)) 1 else -1
+        tab = t
+        onComp(t)
+    }
+    fun openComponent(p: String, l: String) {
+        if (p != view?.proton?.id) onViewProton(p)
+        tab = PROTON_TAB
+        onComp(l)
+    }
+    BackHandler(enabled = driverPage != null || (tab == PROTON_TAB && openComp != null) || (tab == COMP_GAMES_TAB && selectedGameKey != null)) {
+        when {
+            driverPage != null -> driverPage = null
+            tab == COMP_GAMES_TAB && selectedGameKey != null -> selectedGameKey = null
+            else -> onComp(PROTON_TAB)
+        }
     }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { Steps.drop() } }
 
     val checked = if (catalogAt > 0) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(catalogAt * 1000)) else stringResource(R.string.comp_never)
     val firstRow = remember { FocusRequester() }
-    val layerFocus = remember { LAYERS.associateWith { FocusRequester() } }
     LaunchedEffect(requestInitialFocus) {
         if (!requestInitialFocus || selectedGame != null || inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
         delay(Motion.ms(200).toLong())
-        focusSoon { layerFocus.getValue(layer) }
+        focusSoon { tabFocus.getValue(tab) }
     }
-    var travel by remember { mutableIntStateOf(1) }
     var pageFocused by remember { mutableStateOf(false) }
-    val seenLayer = remember { arrayOf(layer) }
-    LaunchedEffect(layer) {
-        if (seenLayer[0] == layer) return@LaunchedEffect
-        seenLayer[0] = layer
-        if (selectedGame != null || !pageFocused || inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
-        if (narrowOpen != null) runCatching { firstRow.requestFocus() }
-        else focusSoon { layerFocus.getValue(layer) }
-    }
-    val pick: (String) -> Unit = { l ->
-        if (l != layer) { travel = if (LAYERS.indexOf(l) > LAYERS.indexOf(layer)) 1 else -1; onComp(l) }
+    val seenTab = remember { arrayOf(tab) }
+    LaunchedEffect(tab) {
+        if (seenTab[0] == tab) return@LaunchedEffect
+        seenTab[0] = tab
+        if (!pageFocused || inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
+        focusSoon { tabFocus.getValue(tab) }
     }
 
     val compState = { l: String -> view?.components?.get(l) }
@@ -680,12 +671,11 @@ fun ComponentsPage(
             AnimatedContent(l, transitionSpec = { fadeIn(Motion.tw(240)) togetherWith fadeOut(Motion.tw(160)) }, label = "inUse") { k -> bar(k) }
             val detailScroll = androidx.compose.runtime.key(l) { rememberScrollState() }
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(detailScroll).padding(top = 12.dp, bottom = 16.dp)) {
-                if (l == PROTON_TAB) {
-                    if (!protons.runtimeReady) EmptyLine(stringResource(R.string.content_needs_runtime))
-                    if (protons.sessionRunning) EmptyLine(stringResource(R.string.proton_stop_first))
-                    SettingsGroup(stringResource(R.string.comp_for_every_proton)) { protonOptions() }
-                    Spacer(Modifier.height(12.dp))
-                }
+                val autoNames = if (automatic(l)) compAuto[l].orEmpty().flatMap { it.protons }.distinct() else emptyList()
+                if (autoNames.isNotEmpty() && view?.proton?.name !in autoNames) Text(
+                    stringResource(R.string.comp_auto_other_protons, autoNames.joinToString(", ")),
+                    fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp),
+                )
                 val slide: @Composable (@Composable (String) -> Unit) -> Unit = { body ->
                     AnimatedContent(
                         l,
@@ -738,157 +728,350 @@ fun ComponentsPage(
                         }
                     }
                 }
-                if (l == PROTON_TAB) {
-                    Spacer(Modifier.height(12.dp))
-                    ExperimentalProtonGroup(protons, protonActions)
-                    Spacer(Modifier.height(12.dp))
-                    Note(stringResource(R.string.comp_about_text))
+            }
+        }
+        }
+    }
+
+    val compOrder = listOf("dxvk", "vkd3d", "fex")
+    val original = stringResource(R.string.comp_tag_original)
+    val powerVrName = stringResource(R.string.gpu_system_powervr)
+    fun compValue(v: ComponentsManager.ProtonView?, l: String): String {
+        if (ComponentsManager.runtimeManaged(l, gpu.systemPowerVr)) return powerVrName
+        val st = v?.components?.get(l) ?: return ""
+        return if (st.activeFile == null) original else st.inUse
+    }
+    fun modeFor(v: ComponentsManager.ProtonView?, l: String): String? {
+        val p = v?.proton ?: return null
+        if (!ComponentUpdates.autoFollows(p, l) || l !in compModes || l in compAutoHeld || ComponentsManager.runtimeManaged(l, gpu.systemPowerVr)) return null
+        return compModes[l]
+    }
+    fun swappedIn(v: ComponentsManager.ProtonView?, l: String) =
+        v?.components?.get(l)?.activeFile != null && !ComponentsManager.runtimeManaged(l, gpu.systemPowerVr)
+    val defaultId = defaultView?.proton?.id
+    val protonSubtitle: @Composable (ComponentsManager.ProtonView) -> String = { v ->
+        val swaps = v.components.values.count { it.activeFile != null }
+        (if (swaps > 0) stringResource(R.string.comp_swapped, v.proton.version, swaps) else stringResource(R.string.comp_all_original, v.proton.version))
+            .let { if (v.inUseByGame) stringResource(R.string.comp_game_running_suffix, it) else it }
+    }
+    val driverName = when {
+        gpu.systemPowerVr -> powerVrName
+        gpu.activePair != null -> gpu.activePair!!.name
+        gpu.display.name.isEmpty() -> gpu.runtime.name
+        gpu.display.name == gpu.runtime.name || gpu.runtime.name.isEmpty() -> gpu.display.name
+        else -> "${gpu.display.name} · ${gpu.runtime.name}"
+    }
+    val checkedLine = if (busy != null) "$busy…" else stringResource(R.string.comp_checked, checked)
+
+    var gameSummaries by remember { mutableStateOf<List<Pair<Library.SteamGame, List<String>>>>(emptyList()) }
+    LaunchedEffect(games, environment, selectedGameKey, gameComponents, gameProtonChoice, winComponentsRevision, snapshot) {
+        val env = environment
+        val protonsNow = snapshot?.protons.orEmpty().map { it.proton }
+        gameSummaries = withContext(Dispatchers.IO) {
+            games.mapNotNull { g ->
+                val key = g.profileKey
+                runCatching {
+                    val chips = mutableListOf<String>()
+                    ProtonDefault.gameChoice(ctx, key)?.let { c ->
+                        chips += protonsNow.firstOrNull { it.valve == c.valve && it.dir.name == c.dir }?.name ?: c.dir
+                    }
+                    ComponentsManager.gameComponents(ctx, key).forEach { (c, f) -> chips += "${ComponentsManager.LABEL[c] ?: c}: ${f.removeSuffix(".wcp")}" }
+                    if (env != null && GameEnvironment.validScope(key)) {
+                        GameEnvironment.gameFexPreset(env, key)?.let { id ->
+                            val label = FexPreset.all.firstOrNull { it.id == id }?.let { ctx.getString(it.label) } ?: id
+                            chips += ctx.getString(R.string.fex_preset_title) + ": " + label
+                        }
+                        val extra = env.entries(key).keys.count { it !in FexPreset.environmentKeys }
+                        if (extra > 0) chips += ctx.getString(R.string.game_env_title) + " · " + extra
+                    }
+                    val picks = WinComponents.picks(ctx, key)
+                    if (picks.isNotEmpty()) chips += ctx.getString(R.string.wincomp_title) + " · " + picks.size
+                    chips
+                }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { g to it }
+            }.sortedBy { it.first.name.lowercase() }
+        }
+    }
+
+    val cardHeading: @Composable (String, (@Composable () -> Unit)?) -> Unit = { text, trailing ->
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
+            Text(text.uppercase(), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp, color = colors.onSurfaceVariant, maxLines = 1, modifier = Modifier.weight(1f))
+            trailing?.invoke()
+        }
+    }
+    val componentLines: @Composable (ComponentsManager.ProtonView, Boolean) -> Unit = { v, firstDivider ->
+        compOrder.forEachIndexed { i, l ->
+            ComponentLine(
+                ComponentsManager.LABEL[l] ?: l, compValue(v, l), modeFor(v, l), swappedIn(v, l), divider = i > 0 || firstDivider,
+                modifier = Modifier.padding(bottom = if (i == compOrder.lastIndex) 6.dp else 0.dp),
+            ) { openComponent(v.proton.id, l) }
+        }
+    }
+
+    val overviewTab: @Composable () -> Unit = {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth >= 640.dp
+            val driversCard: @Composable (Modifier) -> Unit = { m ->
+                TabCard(m, onClick = { pickTab(GPU_TAB) }) {
+                    cardHeading(stringResource(R.string.comp_overview_drivers)) { if (gpu.mode == GPU_MODE_AUTO && !gpu.systemPowerVr) TagPill(stringResource(R.string.common_auto), pal.signal) }
+                    TwoLine(driverName, stringResource(R.string.comp_overview_drivers_hint), titleSize = 17, modifier = Modifier.padding(top = 0.dp))
+                    Box(Modifier.padding(start = 12.dp, bottom = 14.dp)) { DeviceChip(gpu) }
+                }
+            }
+            val protonCard: @Composable (Modifier) -> Unit = { m ->
+                TabCard(m) {
+                    Column(Modifier.fillMaxWidth().pressable(RoundedCornerShape(16.dp)) { pickTab(PROTON_TAB) }) {
+                        cardHeading(stringResource(R.string.comp_overview_windows)) {
+                            Text(stringResource(R.string.comp_overview_installed, views.size), fontSize = 12.sp, color = colors.onSurfaceVariant)
+                        }
+                        TwoLine(defaultView?.proton?.name ?: stringResource(if (snapshot == null) R.string.comp_reading else R.string.comp_no_proton),
+                            stringResource(R.string.comp_default_hint), titleSize = 17)
+                    }
+                    defaultView?.let { componentLines(it, true) }
+                }
+            }
+            val gamesCard: @Composable (Modifier) -> Unit = { m ->
+                TabCard(m) {
+                    Column(Modifier.fillMaxWidth().pressable(RoundedCornerShape(16.dp)) { pickTab(COMP_GAMES_TAB) }) {
+                        cardHeading(stringResource(R.string.comp_games_heading)) {
+                            Text(gameSummaries.size.toString(), fontSize = 12.sp, color = colors.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    if (gameSummaries.isEmpty()) Text(
+                        stringResource(R.string.comp_games_none), fontSize = 13.sp, color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                    gameSummaries.take(3).forEach { (g, chips) ->
+                        TwoLine(g.name, chips.joinToString(" · "), modifier = Modifier.pressable(RoundedCornerShape(12.dp)) {
+                            pickTab(COMP_GAMES_TAB); selectedGameKey = g.profileKey
+                        })
+                    }
+                    if (games.isNotEmpty()) AddButton(stringResource(R.string.comp_games_add), Modifier.padding(16.dp)) { pickTab(COMP_GAMES_TAB); scopeMenu = true }
+                    else Spacer(Modifier.height(10.dp))
+                }
+            }
+            if (wide) Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top,
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+            ) {
+                Column(Modifier.weight(1f)) { driversCard(Modifier) }
+                Column(Modifier.weight(1f)) { protonCard(Modifier) }
+                Column(Modifier.weight(1f)) { gamesCard(Modifier) }
+            } else Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+            ) {
+                Text(checkedLine, fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.align(Alignment.End))
+                driversCard(Modifier)
+                protonCard(Modifier)
+                gamesCard(Modifier)
+            }
+        }
+    }
+
+    val driversTab: @Composable () -> Unit = {
+        Column(Modifier.fillMaxSize()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                DeviceChip(gpu)
+                Spacer(Modifier.weight(1f))
+                Text(checkedLine, fontSize = 12.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) { detail(GPU_TAB, narrow) }
+        }
+    }
+
+    val removeViewed: @Composable () -> Unit = {
+        view?.let { v ->
+            val key = "proton:${v.proton.id}"
+            val extra = protons.rows.firstOrNull { v.proton.dir.name in it.installedAll }
+            val experimental = v.proton.dir.name in protons.experimental
+            val removable = (extra != null || experimental) && protons.busyId == null && protons.runtimeReady && !protons.sessionRunning
+            if (removable) Box(Modifier.trackRow("remove:$key", rowsAt)) {
+                FocusText(stringResource(R.string.store_remove) + " " + v.proton.name, colors.error) {
+                    ask("remove:$key", false, ctx.getString(R.string.proton_remove_title, v.proton.name), ctx.getString(R.string.proton_remove_body), ctx.getString(R.string.store_remove), true, v.proton.name) {
+                        if (experimental) protonActions.onRemoveExperimental(v.proton.dir.name)
+                        else if (extra != null) protonActions.onRemove(extra.id, v.proton.dir.name)
+                    }
                 }
             }
         }
+    }
+    val protonExtras: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            RowGroup(availableTitle(PROTON_TAB)) { availableRows(PROTON_TAB) }
+            actions(PROTON_TAB)
+            SettingsGroup(stringResource(R.string.comp_for_every_proton)) { protonOptions() }
+            ExperimentalProtonGroup(protons, protonActions)
+            Note(stringResource(R.string.comp_about_text))
+        }
+    }
+    val protonCards: @Composable (Boolean) -> Unit = { inline ->
+        SectionLabel(stringResource(R.string.setup_installed))
+        if (!protons.runtimeReady) EmptyLine(stringResource(R.string.content_needs_runtime))
+        if (protons.sessionRunning) EmptyLine(stringResource(R.string.proton_stop_first))
+        if (views.isEmpty()) EmptyLine(stringResource(if (snapshot == null) R.string.comp_reading else R.string.comp_no_proton))
+        views.forEachIndexed { i, v ->
+            val viewed = v.proton.id == view?.proton?.id
+            val isDefault = v.proton.id == defaultId
+            TabCard(
+                Modifier.padding(bottom = 10.dp).trackRow("proton:${v.proton.id}", rowsAt).then(if (i == 0) Modifier.focusRequester(firstRow) else Modifier),
+                selected = viewed && (!inline || views.size > 1),
+                onClick = { if (!viewed) onViewProton(v.proton.id) },
+            ) {
+                TwoLine(v.proton.name, protonSubtitle(v), chevron = false) {
+                    if (isDefault) TagPill(stringResource(R.string.comp_default_pill), pal.good)
+                    else SmallButton(stringResource(R.string.comp_make_default), enabled = protons.busyId == null) { onProton(v.proton.id) }
+                }
+                if (inline && viewed) componentLines(v, true)
+            }
+        }
+    }
+    val componentPage: @Composable (String, Boolean) -> Unit = { l, single ->
+        Column(Modifier.fillMaxSize()) {
+            BackLink(view?.proton?.name ?: stringResource(R.string.comp_proton), compact = true) { onComp(PROTON_TAB) }
+            Text(
+                LayerTitle(l), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.onBackground,
+                modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 10.dp),
+            )
+            Box(Modifier.weight(1f).fillMaxWidth()) { detail(l, single) }
+        }
+    }
+    val protonTab: @Composable () -> Unit = {
+        val open = openComp
+        if (narrow) {
+            if (open != null) componentPage(open, true)
+            else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                protonCards(true)
+                removeViewed()
+                Spacer(Modifier.height(12.dp))
+                protonExtras()
+            }
+        } else Row(Modifier.fillMaxSize()) {
+            Column(Modifier.width(300.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                protonCards(false)
+            }
+            Spacer(Modifier.width(18.dp))
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                if (open != null) componentPage(open, false)
+                else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                    view?.let { v ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(v.proton.name, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            if (v.proton.id == defaultId) TagPill(stringResource(R.string.comp_default_pill), pal.good)
+                            else SmallButton(stringResource(R.string.comp_make_default), enabled = protons.busyId == null) { onProton(v.proton.id) }
+                        }
+                        Text(
+                            if (v.proton.id == defaultId) stringResource(R.string.comp_default_hint) else stringResource(R.string.comp_not_default_hint, defaultView?.proton?.name ?: ""),
+                            fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
+                        )
+                        TabCard { Spacer(Modifier.height(6.dp)); componentLines(v, false) }
+                        Spacer(Modifier.height(8.dp))
+                        removeViewed()
+                        Spacer(Modifier.height(14.dp))
+                    }
+                    protonExtras()
+                }
+            }
+        }
+    }
+
+    val gamesTab: @Composable () -> Unit = {
+        val g = selectedGame
+        if (g != null) Column(Modifier.fillMaxSize()) {
+            BackLink(g.name, compact = true) { selectedGameKey = null }
+            GameComponentOverrides(
+                game = g,
+                config = environment,
+                generalFexPreset = generalFexPreset,
+                generalProton = defaultView?.proton,
+                protons = views.map { it.proton },
+                protonId = gameProtonId,
+                protonChoice = gameProtonChoice,
+                packages = snapshot?.packages.orEmpty(),
+                componentChoices = gameComponents,
+                systemPowerVr = gpu.systemPowerVr,
+                componentMenu = gameComponentMenu,
+                protonMenu = gameProtonMenu,
+                fexMenu = fexMenu,
+                busy = environmentBusy || profileLoading,
+                error = environmentError,
+                notice = profileNotice,
+                winComponentsRevision = winComponentsRevision,
+                onFexMenu = { fexMenu = it },
+                onFexPreset = ::setGameFexPreset,
+                onProtonMenu = { gameProtonMenu = it },
+                onProton = ::setGameProton,
+                onComponentMenu = { gameComponentMenu = it },
+                onComponent = ::setGameComponent,
+                onEnvironment = { environmentEditor = true },
+                onWinComponents = { winComponentsOpen = false },
+                onReset = {
+                    ask(
+                        ctx.getString(R.string.comp_game_reset_title, g.name),
+                        ctx.getString(R.string.comp_game_reset_body),
+                        R.string.comp_game_reset,
+                        ::resetGameProfile,
+                    )
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+        } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Text(stringResource(R.string.comp_games_hint), fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
+            SectionLabel(stringResource(R.string.comp_games_heading), trailing = gameSummaries.size.toString())
+            if (gameSummaries.isEmpty()) EmptyLine(stringResource(R.string.comp_games_none))
+            gameSummaries.forEachIndexed { i, (game, chips) ->
+                TabCard(
+                    Modifier.padding(bottom = 10.dp).then(if (i == 0) Modifier.focusRequester(firstRow) else Modifier),
+                    onClick = { selectedGameKey = game.profileKey },
+                ) {
+                    TwoLine(game.name, null)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp).offset(y = (-4).dp),
+                    ) { chips.forEach { SettingChip(it) } }
+                }
+            }
+            if (games.isNotEmpty()) Box(Modifier.padding(top = 4.dp)) {
+                AddButton(stringResource(R.string.comp_games_add)) { scopeMenu = true }
+                AnchoredMenu(scopeMenu, onDismiss = { scopeMenu = false }, title = stringResource(R.string.comp_profile_configure)) { first ->
+                    games.sortedBy { it.name.lowercase() }.forEachIndexed { i, game ->
+                        MenuItem(game.name, checked = gameSummaries.any { it.first.profileKey == game.profileKey }, focusRequester = if (i == 0) first else null) {
+                            selectedGameKey = game.profileKey
+                            scopeMenu = false
+                        }
+                    }
+                }
+            }
         }
     }
 
     Box(Modifier.fillMaxSize().onGloballyPositioned { pageAt = it.positionInRoot() }.onFocusChanged { pageFocused = it.hasFocus }) {
         Column(
             Modifier.fillMaxSize().padding(horizontal = if (narrow) 16.dp else 22.dp).padding(top = if (narrow) 12.dp else 18.dp)
-                .then(if (selectedGame == null) Modifier.bumpers(
-                    onPrevious = { pick(layerStep(layer, -1)) },
-                    onNext = { pick(layerStep(layer, 1)) },
-                ) else Modifier),
+                .bumpers(onPrevious = { pickTab(layerStep(tab, -1)) }, onNext = { pickTab(layerStep(tab, 1)) }),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.comp_title), fontSize = if (narrow) 22.sp else 26.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1)
-                if (!narrow) DeviceChip(gpu)
+                if (!narrow) PageTabs(tab, tabFocus, fill = false, modifier = Modifier.padding(start = 10.dp)) { pickTab(it) }
                 Spacer(Modifier.weight(1f))
                 HopBackChip(onBack)
-                if (!narrow) Text(
-                    if (busy != null) "$busy…" else stringResource(R.string.comp_checked, checked),
-                    fontSize = 13.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
                 val refreshing = checking || gpu.checking
                 ToolIcon(Icons.Outlined.Refresh, stringResource(R.string.comp_check_all), busy = refreshing, enabled = !refreshing && gpu.busy == null) {
                     onRefresh(); gpuActions.onRefresh()
                 }
             }
-            if (narrow) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) { DeviceChip(gpu) }
+            if (narrow) PageTabs(tab, tabFocus, fill = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { pickTab(it) }
             Spacer(Modifier.height(14.dp))
-            if (games.isNotEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                ) {
-                    Text(stringResource(R.string.comp_profile), fontSize = 14.sp, color = colors.onSurfaceVariant)
-                    Box(Modifier.weight(1f, fill = false)) {
-                        ValueChip(
-                            selectedGame?.name ?: stringResource(R.string.comp_scope_general),
-                            scopeMenu,
-                            modifier = Modifier.widthIn(max = 320.dp).heightIn(min = 44.dp),
-                        ) { scopeMenu = !scopeMenu }
-                        AnchoredMenu(
-                            scopeMenu,
-                            onDismiss = { scopeMenu = false },
-                            title = stringResource(R.string.comp_profile_configure),
-                        ) { first ->
-                            MenuItem(
-                                stringResource(R.string.comp_scope_general),
-                                checked = selectedGame == null,
-                                detail = stringResource(R.string.comp_scope_general_detail),
-                                focusRequester = first,
-                            ) {
-                                selectedGameKey = null
-                                scopeMenu = false
-                            }
-                            games.sortedBy { it.name.lowercase() }.forEach { game ->
-                                MenuItem(game.name, checked = selectedGameKey == game.profileKey) {
-                                    selectedGameKey = game.profileKey
-                                    scopeMenu = false
-                                }
-                            }
-                        }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AnimatedContent(tab, transitionSpec = { fadeIn(Motion.tw(200)) togetherWith fadeOut(Motion.tw(120)) }, label = "compTab") { t ->
+                    when (t) {
+                        COMP_OVERVIEW_TAB -> overviewTab()
+                        GPU_TAB -> driversTab()
+                        PROTON_TAB -> protonTab()
+                        else -> gamesTab()
                     }
                 }
             }
-
-            if (selectedGame != null) {
-                GameComponentOverrides(
-                    game = selectedGame,
-                    config = environment,
-                    generalFexPreset = generalFexPreset,
-                    generalProton = view?.proton,
-                    protons = views.map { it.proton },
-                    protonId = gameProtonId,
-                    protonChoice = gameProtonChoice,
-                    packages = snapshot?.packages.orEmpty(),
-                    componentChoices = gameComponents,
-                    systemPowerVr = gpu.systemPowerVr,
-                    componentMenu = gameComponentMenu,
-                    protonMenu = gameProtonMenu,
-                    fexMenu = fexMenu,
-                    busy = environmentBusy || profileLoading,
-                    error = environmentError,
-                    notice = profileNotice,
-                    winComponentsRevision = winComponentsRevision,
-                    onFexMenu = { fexMenu = it },
-                    onFexPreset = ::setGameFexPreset,
-                    onProtonMenu = { gameProtonMenu = it },
-                    onProton = ::setGameProton,
-                    onComponentMenu = { gameComponentMenu = it },
-                    onComponent = ::setGameComponent,
-                    onEnvironment = { environmentEditor = true },
-                    onWinComponents = { winComponentsOpen = false },
-                    onReset = {
-                        ask(
-                            ctx.getString(R.string.comp_game_reset_title, selectedGame.name),
-                            ctx.getString(R.string.comp_game_reset_body),
-                            R.string.comp_game_reset,
-                            ::resetGameProfile,
-                        )
-                    },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-            } else {
-                Row(Modifier.weight(1f).fillMaxWidth()) {
-                    Box(
-                        (if (narrow) Modifier.fillMaxWidth() else Modifier.width(250.dp)).fillMaxHeight()
-                            .onGloballyPositioned { stackAt = it.positionInRoot() }
-                            .focusProperties { enter = { layerFocus.getValue(layer) } }.focusGroup(),
-                    ) {
-                        val tint = rememberUpdatedState(pal.signal)
-                        val local = cardsAt[layer]?.translate(-stackAt)
-                        Stack(
-                            layer, view, gpu, focus = layerFocus, landed = landed, rings = rings,
-                            onPlaced = { l, r -> cardsAt[l] = r },
-                            onFocus = { l -> pick(l) },
-                            onOpen = { l ->
-                                pick(l)
-                                if (narrow) narrowOpen = l
-                                else runCatching { firstRow.requestFocus() }
-                            },
-                        )
-                        ChipGlide(LAYERS.indexOf(layer), local, tint, GlideAxis.Vertical, corner = 12.dp)
-                    }
-                    if (!narrow) {
-                        Spacer(Modifier.width(16.dp))
-                        Box(Modifier.weight(1f).fillMaxHeight()) { detail(layer, false) }
-                    }
-                }
-            }
-        }
-        narrowShown?.let { l ->
-            val from = cardsAt[l]?.let { Origin(it.translate(-pageAt), 12f * density.density) }
-            val body: @Composable () -> Unit = {
-                Column(
-                    Modifier.fillMaxSize().background(colors.background).pointerInput(Unit) { detectTapGestures { } }
-                        .padding(horizontal = 16.dp, vertical = 12.dp).focusGroup(),
-                ) {
-                    BackLink(LayerTitle(l), compact = true) { narrowOpen = null }
-                    Spacer(Modifier.height(8.dp))
-                    detail(layer, true)
-                }
-            }
-            if (from == null) body() else PageFlood(from, narrowLeaving) { body() }
         }
         driverShown?.let { d ->
             val body: @Composable () -> Unit = {
@@ -999,91 +1182,6 @@ private fun LayerTitle(l: String): String = when (l) {
 }
 
 private fun Modifier.trackRow(key: String, into: HashMap<String, Rect>): Modifier = onGloballyPositioned { into[key] = it.boundsInRoot() }
-
-@Composable
-private fun Stack(
-    layer: String, view: ComponentsManager.ProtonView?, gpu: GpuDriversState,
-    focus: Map<String, FocusRequester>, landed: Map<String, Int>, rings: Map<String, Int>,
-    onPlaced: (String, Rect) -> Unit, onFocus: (String) -> Unit, onOpen: (String) -> Unit,
-) {
-    val pal = LocalPalette.current
-    val original = stringResource(R.string.comp_tag_original)
-    val auto = stringResource(R.string.common_auto)
-    val card: @Composable (String) -> Unit = { l ->
-        val st = view?.components?.get(l)
-        LayerCard(
-            title = LayerTitle(l),
-            value = when (l) {
-                GPU_TAB -> if (gpu.systemPowerVr) stringResource(R.string.gpu_system_powervr) else gpuCardValue(gpu, auto)
-                PROTON_TAB -> (view?.proton?.name ?: "") + " ▾"
-                else -> if (ComponentsManager.runtimeManaged(l, gpu.systemPowerVr)) stringResource(R.string.gpu_system_powervr)
-                    else st?.let { if (it.activeFile == null) original else it.inUse } ?: ""
-            },
-            swapped = l in ComponentsManager.COMPONENTS && st?.activeFile != null && !ComponentsManager.runtimeManaged(l, gpu.systemPowerVr),
-            selected = l == layer,
-            landed = landed[l] ?: 0, ring = rings[l] ?: 0,
-            modifier = Modifier.focusRequester(focus.getValue(l)).onGloballyPositioned { onPlaced(l, it.boundsInRoot()) },
-            onFocus = { onFocus(l) }, onClick = { onOpen(l) },
-        )
-    }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        StackHeading(stringResource(R.string.comp_this_device))
-        card(GPU_TAB)
-        Spacer(Modifier.height(6.dp))
-        StackHeading(stringResource(R.string.comp_this_proton))
-        card(PROTON_TAB)
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            Box(Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp).width(2.dp).fillMaxHeight().background(pal.line2))
-            Column(Modifier.weight(1f).padding(start = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                card("dxvk"); card("vkd3d"); card("fex")
-            }
-        }
-    }
-}
-
-@Composable
-private fun StackHeading(text: String) {
-    Text(
-        text.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp),
-    )
-}
-
-@Composable
-private fun LayerCard(
-    title: String, value: String, swapped: Boolean, selected: Boolean, landed: Int, ring: Int,
-    modifier: Modifier, onFocus: () -> Unit, onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val pal = LocalPalette.current
-    val src = remember { MutableInteractionSource() }
-    val hot = rememberHot(src)
-    val under = selected && androidx.compose.ui.platform.LocalInputModeManager.current.inputMode != androidx.compose.ui.input.InputMode.Keyboard
-    Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = modifier.fillMaxWidth().height(40.dp)
-                .landingPop(landed).pulseRing(ring, pal.signal)
-                .clip(LAYER_SHAPE)
-                .background(if (under) Color.Transparent else colors.surface)
-                .shownBar(selected, pal.signal, vertical = true)
-                .glideBorder(hot, LAYER_SHAPE, pal.signal, if (under) Color.Transparent else pal.line)
-                .onFocusChanged { if (it.isFocused) onFocus() }
-                .hoverable(src).clickable(interactionSource = src, indication = null, role = Role.Tab, onClick = onClick)
-                .controllerConfirm(onClick = onClick)
-                .padding(horizontal = 12.dp),
-        ) {
-            if (swapped) Box(Modifier.size(7.dp).clip(CircleShape).background(pal.signal))
-            Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = if (selected || hot) colors.onBackground else colors.onSurfaceVariant, maxLines = 1)
-            Spacer(Modifier.weight(1f))
-            AnimatedContent(
-                value,
-                transitionSpec = { (slideInVertically(Motion.tw(260)) { it / 2 } + fadeIn(Motion.tw(260))) togetherWith (slideOutVertically(Motion.tw(160)) { -it / 2 } + fadeOut(Motion.tw(160))) },
-                label = "layerValue",
-            ) { v -> Text(v, fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        }
-    }
-}
 
 @Composable
 private fun InUseBar(queued: Boolean, sentence: String, note: String, onCancel: (() -> Unit)? = null, maxLines: Int = 2) {

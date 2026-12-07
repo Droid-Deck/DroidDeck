@@ -4240,4 +4240,17 @@
     <string name="theme_custom_rgb">Modalità RGB</string>
     <string name="theme_custom_rgb_hint">Alterna i colori principale e di evidenziazione lungo tutto l’arcobaleno.</string>
     <string name="theme_custom_rgb_locked">Controllato dalla modalità RGB quando è attiva.</string>
+    <string name="comp_overview_drivers">Driver grafici</string>
+    <string name="comp_overview_drivers_hint">Tutti i giochi, Steam e il desktop</string>
+    <string name="comp_overview_windows">Giochi Windows</string>
+    <string name="comp_overview_installed">%1$d installati</string>
+    <string name="comp_default_pill">Predefinito</string>
+    <string name="comp_make_default">Imposta come predefinito</string>
+    <string name="comp_default_hint">Quello che usa ogni gioco, a meno che non ne abbia uno suo</string>
+    <string name="comp_not_default_hint">I giochi usano %1$s, a meno che non ne abbiano uno loro</string>
+    <string name="comp_games_heading">Giochi con impostazioni proprie</string>
+    <string name="comp_games_hint">Ciò che non è impostato qui segue le impostazioni predefinite.</string>
+    <string name="comp_games_none">Nessun gioco ha ancora impostazioni proprie.</string>
+    <string name="comp_games_add">Aggiungi un gioco</string>
+    <string name="comp_auto_other_protons">Auto ha build per %1$s</string>
 </resources>

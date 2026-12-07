@@ -4282,4 +4282,17 @@
     <string name="theme_custom_rgb">Режим RGB</string>
     <string name="theme_custom_rgb_hint">Переключает основной цвет и цвет выделения по всему спектру радуги.</string>
     <string name="theme_custom_rgb_locked">Управляется режимом RGB, пока он включён.</string>
+    <string name="comp_overview_drivers">Графические драйверы</string>
+    <string name="comp_overview_drivers_hint">Все игры, Steam и рабочий стол</string>
+    <string name="comp_overview_windows">Игры для Windows</string>
+    <string name="comp_overview_installed">Установлено: %1$d</string>
+    <string name="comp_default_pill">По умолчанию</string>
+    <string name="comp_make_default">Сделать основным</string>
+    <string name="comp_default_hint">Используется всеми играми, если у них нет своего</string>
+    <string name="comp_not_default_hint">Игры используют %1$s, если у них нет своего</string>
+    <string name="comp_games_heading">Игры со своими настройками</string>
+    <string name="comp_games_hint">Всё, что не задано здесь, берётся из настроек по умолчанию.</string>
+    <string name="comp_games_none">Пока ни у одной игры нет своих настроек.</string>
+    <string name="comp_games_add">Добавить игру</string>
+    <string name="comp_auto_other_protons">У «Авто» есть сборки для %1$s</string>
 </resources>

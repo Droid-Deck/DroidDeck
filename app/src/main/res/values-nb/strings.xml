@@ -4201,4 +4201,17 @@
     <string name="theme_custom_rgb">RGB-modus</string>
     <string name="theme_custom_rgb_hint">Veksler hovedfargen og fremhevingsfargen gjennom regnbuens farger.</string>
     <string name="theme_custom_rgb_locked">Styres av RGB-modus når den er aktivert.</string>
+    <string name="comp_overview_drivers">Grafikkdrivere</string>
+    <string name="comp_overview_drivers_hint">Alle spill, Steam og skrivebordet</string>
+    <string name="comp_overview_windows">Windows-spill</string>
+    <string name="comp_overview_installed">%1$d installert</string>
+    <string name="comp_default_pill">Standard</string>
+    <string name="comp_make_default">Gjør til standard</string>
+    <string name="comp_default_hint">Det alle spill bruker, med mindre de har sitt eget</string>
+    <string name="comp_not_default_hint">Spill bruker %1$s, med mindre de har sitt eget</string>
+    <string name="comp_games_heading">Spill med egne innstillinger</string>
+    <string name="comp_games_hint">Alt som ikke er angitt her, følger standarden.</string>
+    <string name="comp_games_none">Ingen spill har egne innstillinger ennå.</string>
+    <string name="comp_games_add">Legg til et spill</string>
+    <string name="comp_auto_other_protons">Auto har bygg for %1$s</string>
 </resources>

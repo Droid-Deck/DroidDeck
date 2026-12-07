@@ -34,35 +34,29 @@ class ComponentsPageProfileTest {
     private val gameA = Library.SteamGame(42, "Game A", null, "internal")
     private val gameB = Library.SteamGame(43, "Game B", null, "internal")
 
-    @Test fun gameProfilesCoexistWithTheDefaultComponentStack() {
+    @Test fun gameProfilesOpenFromTheGamesTab() {
         val context = RuntimeEnvironment.getApplication()
         show()
-        val stackHeading = context.getString(R.string.comp_this_proton).uppercase()
-        compose.onNodeWithText(stackHeading).assertExists()
-        compose.onNodeWithText(context.getString(R.string.comp_scope_general)).performClick()
-        compose.onNodeWithText("Game A").performClick()
+        openGame("Game A")
         compose.onNodeWithText(context.getString(R.string.comp_game_hint)).assertExists()
-        compose.onNodeWithText(stackHeading).assertDoesNotExist()
+        compose.onNodeWithText(gamesHeading()).assertDoesNotExist()
 
         compose.onNodeWithText("Game A").performClick()
-        compose.onNodeWithText(context.getString(R.string.comp_scope_general)).performClick()
-        compose.onNodeWithText(stackHeading).assertExists()
+        compose.onNodeWithText(gamesHeading()).assertExists()
+        compose.onNodeWithText(context.getString(R.string.comp_game_hint)).assertDoesNotExist()
     }
 
-    @Test fun opensTheRequestedGameProfileAndAllowsSwitchingToDefault() {
+    @Test fun opensTheRequestedGameProfileAndGoesBackToTheList() {
         val context = RuntimeEnvironment.getApplication()
         show { gameB.profileKey }
         compose.onNodeWithText("Game B").assertExists()
         compose.onNodeWithText(context.getString(R.string.comp_game_hint)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.comp_this_proton).uppercase()).assertDoesNotExist()
 
         compose.onNodeWithText("Game B").performClick()
-        compose.onNodeWithText(context.getString(R.string.comp_scope_general)).performClick()
-        compose.onNodeWithText(context.getString(R.string.comp_this_proton).uppercase()).assertExists()
+        compose.onNodeWithText(gamesHeading()).assertExists()
     }
 
     @Test fun aNewNavigationTargetReplacesThePreviousProfile() {
-        val context = RuntimeEnvironment.getApplication()
         val target = mutableStateOf<String?>(gameA.profileKey)
         show { target.value }
         compose.onNodeWithText("Game A").assertExists()
@@ -72,15 +66,38 @@ class ComponentsPageProfileTest {
         compose.onNodeWithText("Game A").assertDoesNotExist()
 
         compose.runOnIdle { target.value = null }
-        compose.onNodeWithText(context.getString(R.string.comp_scope_general)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.comp_this_proton).uppercase()).assertExists()
+        compose.onNodeWithText(gamesHeading()).assertExists()
     }
 
-    @Test fun anUnavailableGameFallsBackToTheDefaultProfile() {
+    @Test fun anUnavailableGameFallsBackToTheGamesList() {
         val context = RuntimeEnvironment.getApplication()
         show { "missing-game" }
-        compose.onNodeWithText(context.getString(R.string.comp_scope_general)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.comp_this_proton).uppercase()).assertExists()
+        compose.onNodeWithText(gamesHeading()).assertExists()
+        compose.onNodeWithText(context.getString(R.string.comp_game_hint)).assertDoesNotExist()
+    }
+
+    @Test fun tabsSwitchBetweenTheSections() {
+        val context = RuntimeEnvironment.getApplication()
+        show()
+        compose.onNodeWithText(context.getString(R.string.setup_installed).uppercase()).assertExists()
+        compose.onNodeWithText(context.getString(R.string.setup_tab_overview)).performClick()
+        compose.onNodeWithText(context.getString(R.string.comp_overview_drivers).uppercase()).assertExists()
+        compose.onNodeWithText(context.getString(R.string.mode_drivers)).performClick()
+        compose.onNodeWithText(context.getString(R.string.gpu_mode_title).uppercase()).assertExists()
+    }
+
+    private fun gamesHeading() = RuntimeEnvironment.getApplication().getString(R.string.comp_games_heading).uppercase()
+
+    private fun openGame(name: String) {
+        val context = RuntimeEnvironment.getApplication()
+        compose.onNodeWithText(context.getString(R.string.content_games)).performClick()
+        compose.waitForIdle()
+        if (compose.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithText(name).performClick()
+            return
+        }
+        compose.onNodeWithText(context.getString(R.string.comp_games_add), substring = true).performClick()
+        compose.onNodeWithText(name).performClick()
     }
 
     private fun show(initialGameKey: () -> String? = { null }) {
@@ -159,8 +176,7 @@ class ComponentsPageProfileTest {
     fun systemPowerVrGameProfileKeepsOtherComponentChoicesAndRuntimeOptionsAvailable() {
         val context = RuntimeEnvironment.getApplication()
         showDxvk(systemPowerVr = true)
-        compose.onNodeWithText(context.getString(R.string.comp_scope_general)).performClick()
-        compose.onNodeWithText("Game A").performClick()
+        openGame("Game A")
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText(context.getString(R.string.comp_game_reset)).fetchSemanticsNodes().isNotEmpty()
         }
@@ -173,19 +189,18 @@ class ComponentsPageProfileTest {
         val runtimeOptions = compose.onAllNodesWithText(context.getString(R.string.comp_game_runtime_options))
         runtimeOptions.assertCountEquals(2)
         repeat(2) { runtimeOptions[it].assertIsEnabled() }
-        compose.onNodeWithText(context.getString(R.string.comp_this_proton).uppercase()).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.setup_installed).uppercase()).assertDoesNotExist()
 
         compose.onNodeWithText("Game A").performClick()
-        compose.onNodeWithText(context.getString(R.string.comp_scope_general)).performClick()
-        compose.onNodeWithText(context.getString(R.string.comp_this_proton).uppercase()).assertExists()
+        compose.onNodeWithText(context.getString(R.string.comp_proton)).performClick()
+        compose.onNodeWithText(context.getString(R.string.setup_installed).uppercase()).assertExists()
     }
 
     @Test @Config(qualifiers = "w1280dp-h1000dp")
     fun systemPowerVrGameProfileCanClearAnExistingDxvkOverrideWithoutSelectingAnother() {
         val context = RuntimeEnvironment.getApplication()
         showDxvk(systemPowerVr = true, gameDxvkOverride = true)
-        compose.onNodeWithText(context.getString(R.string.comp_scope_general)).performClick()
-        compose.onNodeWithText("Game A").performClick()
+        openGame("Game A")
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText(context.getString(R.string.comp_game_reset)).fetchSemanticsNodes().isNotEmpty()
         }
