@@ -88,6 +88,15 @@ class RedmagicPerformanceTest {
         assertFalse(RedmagicPerformance.pickedMeanwhile("100", "300", "300"))
     }
 
+    @Test fun aModeDroidDeckSetItselfIsNotTakenForAnOverlayPickByTheNextGame() {
+        // Game A set Rise over Eco, and game B (Balance) was reported while that write was on its way.
+        // B reads Rise. Had B still compared against what A first saw (Eco), A's write would look picked:
+        assertTrue(RedmagicPerformance.pickedMeanwhile("100", "300", "200"))
+        // So a write of DroidDeck's own forgets that value, B's first look is the Rise it reads, and B is set.
+        assertFalse(RedmagicPerformance.pickedMeanwhile("300", "300", "200"))
+        assertEquals("a+1,$pkg+200,b+2,", RedmagicPerformance.change(RedmagicPerformance.Read("a+1,$pkg+300,b+2,", ""), pkg, "200"))
+    }
+
     @Test fun aGamesOwnChoiceBeatsTheDefaultIncludingLeavingItToRedmagic() {
         assertEquals(RedmagicPerformance.RISE, RedmagicPerformance.pick(RedmagicPerformance.RISE, RedmagicPerformance.BALANCE))
         assertEquals(RedmagicPerformance.BALANCE, RedmagicPerformance.pick(null, RedmagicPerformance.BALANCE))
