@@ -131,6 +131,39 @@ class SteamOwnedLibraryTest {
         assertEquals(setOf(620), incomplete.confirmedOwnedIds)
     }
 
+    @Test fun storesCanUseMatchingCachedGamesWhenFreshMetadataIsIncompleteButExportCannot() {
+        val incomplete = SteamOwnedLibrary.SyncResult(
+            3, "account-a", emptyList(), available = true,
+            confirmedOwnedIds = setOf(620), metadataComplete = false, cachedSnapshot = true,
+        )
+
+        assertTrue(ownedLibraryUsableForCatalog(incomplete))
+        assertFalse(ownedLibraryCompleteForExport(incomplete))
+        assertFalse(ownedLibraryUsableForCatalog(incomplete.copy(cachedSnapshot = false)))
+        assertFalse(ownedLibraryUsableForCatalog(incomplete.copy(available = false)))
+    }
+
+    @Test fun cachedGameRowsAreLimitedToTheLatestConfirmedOwnedIds() {
+        val cached = listOf(550 to "Left 4 Dead 2", 620 to "Portal 2", 440 to "Team Fortress 2")
+
+        assertEquals(listOf(620 to "Portal 2", 440 to "Team Fortress 2"), cachedSteamGamesForOwnedIds(cached, setOf(620, 440, 730)))
+    }
+
+    @Test fun aForcedOwnedPassKeepsTheNewestSameAccountStoreRequestForItsResult() {
+        val pendingRequest = listOf("newer-store-sync")
+        val forcedRequest = listOf("forced-sync")
+
+        val (deliverNow, followUp) = steamSyncCallbacksForNextPass(
+            matching = pendingRequest,
+            stale = emptyList(),
+            forced = forcedRequest,
+            forceAfterActive = true,
+        )
+
+        assertTrue(deliverNow.isEmpty())
+        assertEquals(listOf("newer-store-sync", "forced-sync"), followUp)
+    }
+
     @Test fun initialAccountBindingKeepsItsCallbackCurrentWithoutTreatingAccountChangesAsCurrent() {
         assertTrue(steamSyncCallbackMatches(4, null, 5, "account-a", 5, "account-a"))
         assertFalse(steamSyncCallbackMatches(4, "account-a", 5, "account-b", 5, "account-b"))

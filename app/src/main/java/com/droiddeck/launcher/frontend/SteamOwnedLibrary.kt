@@ -60,6 +60,7 @@ object SteamOwnedLibrary {
         val available: Boolean,
         val confirmedOwnedIds: Set<Int> = emptySet(),
         val metadataComplete: Boolean = true,
+        val cachedSnapshot: Boolean = false,
     )
     private data class PendingCallback(
         val generation: Long,
@@ -122,17 +123,17 @@ object SteamOwnedLibrary {
                     val stale = activeCallbacks.filterNot {
                         steamSyncCallbackMatches(it.generation, it.steamId, result.generation, result.steamId, currentAccount.first, currentAccount.second)
                     }
+                    val (completed, followUp) = steamSyncCallbacksForNextPass(done, stale, forcedCallbacks.toList(), forceAfterActive)
                     activeCallbacks.clear()
-                    if (forceAfterActive || stale.isNotEmpty()) {
-                        activeCallbacks += stale.map { it.copy(generation = currentAccount.first, steamId = currentAccount.second) }
-                        activeCallbacks += forcedCallbacks.map { it.copy(generation = currentAccount.first, steamId = currentAccount.second) }
+                    if (followUp.isNotEmpty()) {
+                        activeCallbacks += followUp.map { it.copy(generation = currentAccount.first, steamId = currentAccount.second) }
                         forcedCallbacks.clear()
                         forceAfterActive = false
                         true
                     } else {
                         asyncRunning = false
                         false
-                    }.let { done to it }
+                    }.let { completed to it }
                 }
                 publish(result, completed)
                 if (!runForcedPass) break
@@ -149,7 +150,10 @@ object SteamOwnedLibrary {
         return if (result.steamId == null || accountStillCurrent(app, result.generation, result.steamId)) {
             result
         } else {
-            result.copy(steamId = null, games = emptyList(), available = false, confirmedOwnedIds = emptySet(), metadataComplete = false)
+            result.copy(
+                steamId = null, games = emptyList(), available = false, confirmedOwnedIds = emptySet(),
+                metadataComplete = false, cachedSnapshot = false,
+            )
         }
     }
 
@@ -283,7 +287,11 @@ object SteamOwnedLibrary {
                 true
             }
         }
-        val visibleGames = if (metadataIncomplete) saved?.takeIf { it.steamId == session.steamId }?.games.toSteamGames() else freshGames.toSteamGames()
+        val usableSaved = saved?.takeIf { it.steamId == session.steamId && it.confirmedOwnedIds != null }
+        val cachedSnapshot = metadataIncomplete && usableSaved != null
+        val visibleGames = if (metadataIncomplete) {
+            cachedSteamGamesForOwnedIds(usableSaved?.games.orEmpty(), ids).toSteamGames()
+        } else freshGames.toSteamGames()
         SyncResult(
             runGeneration,
             session.steamId.takeIf { stillCurrent },
@@ -291,6 +299,7 @@ object SteamOwnedLibrary {
             stillCurrent && ownedLibraryAvailable(session.steamId, fetched = true, cachedSteamId = saved?.steamId),
             if (stillCurrent) ids.toSet() else emptySet(),
             !metadataIncomplete,
+            cachedSnapshot = stillCurrent && cachedSnapshot,
         )
     }
 
@@ -353,6 +362,7 @@ object SteamOwnedLibrary {
                         available = false,
                         confirmedOwnedIds = emptySet(),
                         metadataComplete = false,
+                        cachedSnapshot = false,
                     )
                     pending.callback to callbackResult
                 }
@@ -578,6 +588,23 @@ internal fun ownedGamesBelongToAccount(
 
 internal fun ownedLibraryCompleteForExport(result: SteamOwnedLibrary.SyncResult): Boolean =
     result.available && result.metadataComplete
+
+internal fun ownedLibraryUsableForCatalog(result: SteamOwnedLibrary.SyncResult): Boolean =
+    result.available && (result.metadataComplete || result.cachedSnapshot)
+
+internal fun cachedSteamGamesForOwnedIds(
+    cachedGames: List<Pair<Int, String>>, confirmedOwnedIds: Set<Int>,
+): List<Pair<Int, String>> = cachedGames.filter { (appId, _) -> appId in confirmedOwnedIds }
+
+internal fun <T> steamSyncCallbacksForNextPass(
+    matching: List<T>, stale: List<T>, forced: List<T>, forceAfterActive: Boolean,
+): Pair<List<T>, List<T>> {
+    val retry = forceAfterActive || stale.isNotEmpty() || forced.isNotEmpty()
+    if (!retry) return matching to emptyList()
+    val deliverNow = if (forceAfterActive) emptyList() else matching
+    val followUp = (if (forceAfterActive) matching + stale else stale) + forced
+    return deliverNow to followUp
+}
 
 internal fun steamSyncCallbackMatches(
     pendingGeneration: Long,

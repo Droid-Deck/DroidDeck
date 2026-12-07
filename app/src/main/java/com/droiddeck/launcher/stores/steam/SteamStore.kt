@@ -11,6 +11,7 @@ import androidx.annotation.StringRes
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.frontend.SteamOwnedLibrary
+import com.droiddeck.launcher.frontend.ownedLibraryUsableForCatalog
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.storage.SteamStorage
 import com.droiddeck.launcher.stores.CatalogItem
@@ -620,7 +621,7 @@ internal object SteamBackend : StoreBackend {
                 finishSync(request, pending)
             }
             SteamOwnedLibrary.syncAsyncResult(app, preparedForce) { result ->
-                if (result.available && result.metadataComplete && result.steamId != null) {
+                if (ownedLibraryUsableForCatalog(result) && result.steamId != null) {
                     val items = result.games.map { game ->
                         CatalogItem(
                             store = store,
