@@ -89,7 +89,7 @@ void main() {
     float fs  = dbg ? 1.0 : flowScale;
 
     if (!dbg && (alpha == 0.0 || alpha == 1.0)) {
-        vec3 source = texture(alpha == 0.0 ? uPrev : uCurr, uv).rgb;
+        vec3 source = alpha == 0.0 ? texture(uPrev, uv).rgb : texture(uCurr, uv).rgb;
         imageStore(uOut, gid, vec4(source, 1.0));
         return;
     }
