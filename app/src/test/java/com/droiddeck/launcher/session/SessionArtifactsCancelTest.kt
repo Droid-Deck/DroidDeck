@@ -138,6 +138,23 @@ class SessionArtifactsCancelTest {
         assertFalse(SessionArtifacts.isCancelled(dir))
     }
 
+    @Test fun bridgeFallbackStateUpdatesEvenWithoutFinishingTheReport() {
+        val app = RuntimeEnvironment.getApplication()
+        val dir = tmp.newFolder()
+        val report = File(dir, GraphicsReport.FILE).apply { writeText("header\n") }
+        val fallback = File(dir, "vkbridge-fallback").apply { writeText("  system\n\n memory \n") }
+
+        GraphicsReport.recordBridgeFallback(app, dir)
+        assertTrue(SessionPrefs.bridgeFellBack(app))
+        assertTrue(SessionPrefs.bridgeFellBackForMemory(app))
+
+        assertTrue(fallback.delete())
+        GraphicsReport.recordBridgeFallback(app, dir)
+        assertFalse(SessionPrefs.bridgeFellBack(app))
+        assertFalse(SessionPrefs.bridgeFellBackForMemory(app))
+        assertEquals("header\n", report.readText())
+    }
+
     @Test fun graphicsReportFinishAbortsWhenCancelled() {
         assertGraphicsScanStops("app.log", cancelAt = 1, checks = 1)
     }
