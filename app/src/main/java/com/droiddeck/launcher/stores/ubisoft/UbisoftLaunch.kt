@@ -54,10 +54,7 @@ object UbisoftLaunch {
                 }?.also { c ->
                     runCatching {
                         StoreGameSidecar.read(folder)?.let { sc ->
-                            sc.copy(extra = sc.extra + (CHUNKS to c.toString()) + listOfNotNull(
-                                setup?.let { SETUP to it.toString() },
-                                kept?.let { LANGUAGE to it },
-                            )).write(folder)
+                            sc.copy(extra = sc.extra + (CHUNKS to c.toString()) + listOfNotNull(setup?.let { SETUP to it.toString() })).write(folder)
                         }
                         com.droiddeck.launcher.stores.StoreLaunch.installedGame(app, Store.UBISOFT, id)
                             ?.let { com.droiddeck.launcher.frontend.AutoComponents.refreshLater(app, it) }

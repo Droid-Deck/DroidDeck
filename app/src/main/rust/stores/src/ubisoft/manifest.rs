@@ -124,9 +124,12 @@ pub fn parse_owned(decoded: &[u8], language: &str, owned: &[u32]) -> Result<Mani
     let mut files = Vec::new();
     let mut chunks = Vec::new();
     let mut skipped = Vec::new();
+    // The language a prefix-only match keeps, which is what the install really carries.
+    let mut retained: Option<String> = None;
     for c in pb::subs(&m, 4) {
         let c = pb::fields(c)?;
-        let lang = pb::string(&c, 5).unwrap_or_default().to_ascii_lowercase();
+        let tagged = pb::string(&c, 5).unwrap_or_default();
+        let lang = tagged.to_ascii_lowercase();
         let in_language = lang.is_empty() || match &kept_lower {
             // One Chinese script is installed, not both; a chunk tagged only `zh` is shared by them.
             Some(chosen) if prefix == "zh" => &lang == chosen || lang == "zh",
@@ -138,6 +141,9 @@ pub fn parse_owned(decoded: &[u8], language: &str, owned: &[u32]) -> Result<Mani
                 skipped.push(file(f)?.name);
             }
             continue;
+        }
+        if retained.is_none() && !lang.is_empty() {
+            retained = Some(tagged);
         }
         chunks.push(Chunk { id: pb::num(&c, 1).unwrap_or(0) as u32, tags: pb::string(&c, 7).unwrap_or_default() });
         for f in pb::subs(&c, 3) {
@@ -163,7 +169,7 @@ pub fn parse_owned(decoded: &[u8], language: &str, owned: &[u32]) -> Result<Mani
     }
     Ok(Manifest {
         compression: pb::num(&m, 21).unwrap_or(0),
-        language: kept_language.unwrap_or_else(|| language.to_string()),
+        language: kept_language.or(retained).unwrap_or_else(|| language.to_string()),
         files,
         chunks,
         skipped,
@@ -284,6 +290,20 @@ mod tests {
         let names: Vec<_> = parsed.files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["shared.pak", "zh-tw.pak"]);
         assert_eq!(parsed.language, "zh-TW");
+    }
+
+    #[test]
+    fn a_prefix_only_match_reports_the_language_it_kept() {
+        let f = |name: &str| Msg::new().text(1, name).uint(2, 10).flag(3, false)
+            .bytes(4, &[0xAA]).msg(7, Msg::new().uint(1, 10).uint(2, 4).bytes(3, &[0xBB]));
+        let m = Msg::new()
+            .msg(4, Msg::new().uint(1, 1).uint(2, 0).msg(3, f("shared.pak")))
+            .msg(4, Msg::new().uint(1, 2).uint(2, 1).msg(3, f("pt-pt.pak")).text(5, "pt-PT"))
+            .uint(21, ZSTD);
+        let parsed = parse(&m.0, "pt-BR").unwrap();
+        let names: Vec<_> = parsed.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["shared.pak", "pt-pt.pak"]);
+        assert_eq!(parsed.language, "pt-PT");
     }
 
     #[test]
