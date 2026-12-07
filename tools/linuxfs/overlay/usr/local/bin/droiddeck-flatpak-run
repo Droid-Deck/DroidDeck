@@ -12,6 +12,7 @@ if [ -n "${DD_INSIDE:-}" ] || [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]; then
   export XDG_SESSION_TYPE=x11
   socket=(--nosocket=wayland --socket=x11)
 fi
+[ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] && export DISABLE_GAMESCOPE_WSI=1 vk_xwayland_wait_ready=true
 app=
 for arg in "$@"; do
   case $arg in -*) ;; *) app=$arg; break ;; esac
