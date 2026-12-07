@@ -21,6 +21,8 @@ struct ScratchState {
     VkDescriptorSet sLumaCurr = VK_NULL_HANDLE, sLumaPrev = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> sDownA, sDownB, sFlow;
     VkDescriptorSet sExpand[ddfg::FrameGen::kGmSlots]{};
+    VkDescriptorSet sExpandRegA[ddfg::FrameGen::kGmSlots]{};
+    VkDescriptorSet sExpandRegB[ddfg::FrameGen::kGmSlots]{};
     VkDescriptorSet sFlowReg0 = VK_NULL_HANDLE, sFlowRegAB = VK_NULL_HANDLE, sFlowRegBA = VK_NULL_HANDLE;
     VkDescriptorSet sSynth[ddfg::FrameGen::kSynthSlots]{};
     VkDescriptorSet sGmReduce[ddfg::FrameGen::kGmSlots]{};
