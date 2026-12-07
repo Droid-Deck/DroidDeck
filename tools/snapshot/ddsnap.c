@@ -1720,6 +1720,7 @@ static pid_t parent_of(pid_t pid) {
 static pid_t excluded[17];
 static int nexcluded;
 static pid_t dump_root;  // --root: the process the session was started as
+#define ROOT_NAME "ddroot:"  // a restore's coordinator, named after the restored root it stands for
 
 // The session log's writer (droiddeck-log-writer, a bash script, and the gnudd it runs) stays out too: a
 // restored session's output goes to the restorer's log.
@@ -3655,6 +3656,11 @@ static int cmd_restore(void) {
   if (set.root >= 0 && set.root < set.nprocs && roots_real[set.root] > 0) {
     rootfd = (int)syscall(SYS_pidfd_open, roots_real[set.root], 0);
     say("restore: the session's root %d is %d now", procs[set.root].vpid, roots_real[set.root]);
+    // The app knows this process as the session's root. The next save finds the real one in this name and
+    // leaves this process out: restored, it would end at once and take the session with it.
+    char name[16];
+    snprintf(name, sizeof(name), ROOT_NAME "%d", roots_real[set.root]);
+    prctl(PR_SET_NAME, name);
   }
   broker_gpu_processes = 0;
   for (int i = 0; i < set.nprocs; i++)
@@ -3731,6 +3737,20 @@ int main(int argc, char **argv) {
         dump_root = (pid_t)atoi(argv[++i]);
       else if (n < MAX_PROCS)
         roots[n++] = (pid_t)atoi(argv[i]);
+    }
+    if (dump_root > 0) {
+      char path[64], name[32] = "";
+      snprintf(path, sizeof(path), "/proc/%d/comm", dump_root);
+      int fd = open(path, O_RDONLY | O_CLOEXEC);
+      if (fd >= 0) {
+        ssize_t got = read(fd, name, sizeof(name) - 1);
+        name[got > 0 ? got : 0] = 0;
+        close(fd);
+      }
+      if (!strncmp(name, ROOT_NAME, strlen(ROOT_NAME)) && atoi(name + strlen(ROOT_NAME)) > 0 && nexcluded < 17) {
+        excluded[nexcluded++] = dump_root;
+        dump_root = (pid_t)atoi(name + strlen(ROOT_NAME));
+      }
     }
     if (session) n = session_processes(roots, MAX_PROCS);
     if (!n) die("no processes to dump");
