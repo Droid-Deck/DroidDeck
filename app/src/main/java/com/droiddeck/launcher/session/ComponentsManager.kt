@@ -1347,6 +1347,8 @@ object ComponentsManager {
         if (changed) saveState(context, state)
     }
 
+    internal fun manualQueued(entry: JSONObject?): Boolean = entry != null && !entry.optBoolean("auto")
+
     internal fun autoChoiceStale(entry: JSONObject?, wantedFile: String?): Boolean =
         entry != null && entry.optBoolean("auto") && entry.optString("file") != wantedFile
 
@@ -1434,11 +1436,15 @@ object ComponentsManager {
             val targets = installed.filter { p ->
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
-                covers(p) && (forcedPackageWanted(active?.optString("file"), current) ||
+                val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
+                covers(p) && !manualQueued(queued) && (forcedPackageWanted(active?.optString("file"), current) ||
                     (auto && autoChoiceStale(active, rule.file)) || (replaces != null && current && active?.optString("file") == replaces))
             }
             if (targets.isEmpty()) continue
-            val missing = missingPackage(context, rule, lookup, fetch)
+            val missing = runCatching { missingPackage(context, rule, lookup, fetch) }.getOrElse { e ->
+                Log.w(TAG, "${rule.file}: ${e.message}", e)
+                "${rule.file} could not be downloaded: ${e.message ?: e.javaClass.simpleName}"
+            }
             if (missing != null) {
                 lines.add(missing)
                 continue

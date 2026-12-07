@@ -549,16 +549,55 @@ class ForcedPackageTest {
     @Test fun aFailedFetchIsLeftForTheSessionToLog() {
         proton("proton-exp")
         val applied = mutableListOf<String>()
-        val error = assertThrows(IllegalStateException::class.java) {
-            install(
-                gpu(650, GpuInfo.Family.A6XX),
-                lookup = { file, release -> item(file, release) },
-                fetch = { throw IllegalStateException("Download failed") },
-                apply = { id, _ -> applied += id; "" },
-            )
-        }
-        assertEquals("Download failed", error.message)
+        val result = install(
+            gpu(650, GpuInfo.Family.A6XX),
+            lookup = { file, release -> item(file, release) },
+            fetch = { throw IllegalStateException("Download failed") },
+            apply = { id, _ -> applied += id; "" },
+        )
+        assertEquals("$dxvk2 could not be downloaded: Download failed", result)
         assertTrue(applied.isEmpty())
+    }
+
+    @Test fun aFailedDownloadStillLetsTheNextRuleRun() {
+        proton("dd-proton")
+        proton("valve")
+        val auto = mutableListOf<String>()
+        val result = installAuto(
+            gpu(644, GpuInfo.Family.A6XX),
+            fetch = { if (it.file == dxvk2) throw IllegalStateException("offline") },
+            applyAuto = { id, file -> auto += "$id $file"; "" },
+        )
+        assertEquals(listOf("dd-proton $gplasync"), auto)
+        assertEquals("$dxvk2 could not be downloaded: offline", result)
+    }
+
+    @Test fun aQueuedUserChoiceIsKeptAndAQueuedAutomaticOneIsReplaced() {
+        proton("auto")
+        proton("fresh")
+        proton("picked")
+        proton("restored")
+        fun queued(file: String, auto: Boolean = false) = JSONObject().put("dxvk",
+            JSONObject().put("kind", "package").put("file", file).apply { if (auto) put("auto", true) })
+        File(context.filesDir, "components/state.json").apply {
+            parentFile!!.mkdirs()
+            writeText(JSONObject().put("active", JSONObject()).put("queued", JSONObject()
+                .put("auto", queued(ComponentsManager.DXVK_FOR_VULKAN_1_1, auto = true))
+                .put("picked", queued("dxvk-3.1-linux.wcp"))
+                .put("restored", JSONObject().put("dxvk", JSONObject().put("kind", "original").put("protonVersion", "experimental-11"))),
+            ).toString())
+        }
+        val applied = mutableListOf<String>()
+        install(
+            gpu(650, GpuInfo.Family.A6XX),
+            lookup = { file, release -> item(file, release) },
+            fetch = {},
+            apply = { id, _ -> applied += id; "" },
+        )
+        assertEquals(setOf("auto", "fresh"), applied.toSet())
+        assertFalse(ComponentsManager.manualQueued(null))
+        assertFalse(ComponentsManager.manualQueued(JSONObject().put("auto", true)))
+        assertTrue(ComponentsManager.manualQueued(JSONObject().put("kind", "original")))
     }
 
     @Test fun theCachedListingIsUsedBeforeRefreshing() {
