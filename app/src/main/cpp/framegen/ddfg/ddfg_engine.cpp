@@ -180,7 +180,7 @@ void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t w, uint32_t h
     timingActive_ = false;
     if (timingPool_ && dd_.CmdResetQueryPool && dd_.CmdWriteTimestamp) {
         activeTimingSlot_ = (uint32_t)(frames_ % kTimingSlots);
-        timingExpected_[activeTimingSlot_] = generations > 0;
+        timingExpected_[activeTimingSlot_] = false;
         dd_.CmdResetQueryPool(cmd, timingPool_, activeTimingSlot_ * 2, 2);
         dd_.CmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timingPool_, activeTimingSlot_ * 2);
         timingActive_ = true;
@@ -245,6 +245,7 @@ void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t cou
 void Engine::writeTimingEnd(VkCommandBuffer cmd) {
     if (!timingActive_ || !timingPool_ || !dd_.CmdWriteTimestamp) return;
     dd_.CmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timingPool_, activeTimingSlot_ * 2 + 1);
+    timingExpected_[activeTimingSlot_] = true;
     timingActive_ = false;
 }
 
