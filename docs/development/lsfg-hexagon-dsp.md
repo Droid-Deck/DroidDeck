@@ -48,8 +48,13 @@ With spatial upscaling on, the filter runs before frame generation.
 | Code | Purpose |
 |---|---|
 | `app/src/main/cpp/framegen/lsfg/lsfg_npu_host.*` | Connects LSFG to the engine |
-| `app/src/main/cpp/framegen/lsfg/npu/` | The engine's app side, copied from [lsfg-hexagon](https://github.com/daniel-h-0/lsfg-hexagon) |
+| `app/src/main/cpp/framegen/lsfg/npu/` | The engine's app side: `host/` of [lsfg-hexagon](https://github.com/daniel-h-0/lsfg-hexagon) at the pinned commit |
 | `tools/lsfg-npu/` | Builds the engine's NPU library from a pinned commit of that repository |
+
+`tools/lsfg-npu/release.env` pins the commit, the hash of its source archive and
+the hash of the library built from it, with Ubuntu 24.04's clang-18 and lld-18.
+If an update to those changes the library, the build stops with "the library is
+not the pinned one". The new hash goes in once that library has run on a device.
 
 The engine runs in the app's own process and needs no root. It does the same
 calculations as Lossless Scaling's motion estimation shaders and was written by
@@ -66,6 +71,11 @@ the first time.
 | A stock Thor | The NPU is switched off. |
 | Retroid Pocket Duo, AYANEO Pocket FIT Elite (Snapdragon 8 Elite) | Apps can't load Qualcomm's NPU library, according to [#3399](https://github.com/Droid-Deck/DroidDeck/pull/3399). It found another way in, which the engine doesn't use yet. |
 | Others | Not tested |
+
+[#3399](https://github.com/Droid-Deck/DroidDeck/pull/3399) lists the Thor as
+closed to apps. On this Thor, a plain test app with DroidDeck's
+`<uses-native-library>` line loads Qualcomm's library with SELinux permissive or
+enforcing. With enforcing, the system then refuses the session.
 
 The NPU library gives the same output in Qualcomm's simulator of the 8 Gen 3,
 8 Elite and 8 Elite Gen 5 as on the Thor.
@@ -141,4 +151,6 @@ build where it does. Same scene, no frame limit, flow scale 100 %:
 
 They cover when the switch is available, how the setting reaches the engine, the
 conversion of its results, and the order and timing of queued frames. They need
-no NPU.
+no NPU, but they need Linux, a C and C++ compiler and Vulkan headers (from
+`ANDROID_NDK_HOME` or the system). Without those they are skipped, and the run
+still prints OK.
