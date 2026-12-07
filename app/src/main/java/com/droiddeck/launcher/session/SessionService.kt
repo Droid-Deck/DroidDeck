@@ -505,10 +505,15 @@ class SessionService : Service() {
             resolvedGameId?.let { watchGameExit(it, gen, ++gameExitWatchToken) }
         }
         acquireLocks()
+        SessionState.workStarted()
         Thread({
-            OrphanReaper.reap("session starting")
-            ProtonExtras.awaitReplacement(120_000)
-            runSession(gen, launchSteamUrl, frontendSteamGame)
+            try {
+                OrphanReaper.reap("session starting")
+                ProtonExtras.awaitReplacement(120_000)
+                runSession(gen, launchSteamUrl, frontendSteamGame)
+            } finally {
+                SessionState.workFinished()
+            }
         }, "session-start").start()
         return START_NOT_STICKY
     }
@@ -1017,6 +1022,11 @@ class SessionService : Service() {
         val line = command.joinToString(" ") {
             it.replace("\\", "\\\\").replace(" ", "\\ ")
         }
+        if (!stillStarting()) {
+            Log.i(TAG, "session stopped before its guest was launched; stopping the ${started.size} components")
+            abandonStart(gen, sessionDir, started)
+            return
+        }
         watchLaunchRequests(sessionRoot)
         watchSyncWanted(root)
         EsyncPacks.fetchInBackground(this, root)
@@ -1055,8 +1065,20 @@ class SessionService : Service() {
             }
             abandonStart(gen, sessionDir, started)
             val workers = ownWorkers
-            if (pid > 1) Thread({ teardown(pid, workerSession = workers) }, "session-teardown").start()
-            else com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
+            // Counted until it is done: this sweep outlives the startup that launched the guest.
+            SessionState.workStarted()
+            if (pid > 1) Thread({
+                try {
+                    teardown(pid, workerSession = workers)
+                } finally {
+                    SessionState.workFinished()
+                }
+            }, "session-teardown").start()
+            else try {
+                com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
+            } finally {
+                SessionState.workFinished()
+            }
             return
         }
         sessionPid = pid
@@ -2624,7 +2646,8 @@ class SessionService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             } finally {
-                SessionState.tearingDown = false
+                // Also when a newer session started meanwhile: this stop's own sweep is over either way.
+                SessionState.workFinished()
                 afterStopped()
             }
         }
@@ -2693,7 +2716,7 @@ class SessionService : Service() {
             SessionEvents.record("guest.exited", mapOf("status" to status))
             SessionEvents.transition(SessionPhase.STOPPING, "session.stopping", mapOf("status" to status))
             SessionState.running = false
-            SessionState.tearingDown = true
+            SessionState.workStarted()
             val ended = SessionPaths.take()
             if (ended != null) SessionArtifacts.collectionStarted(ended)
             ended to SessionState.steamClientArch
