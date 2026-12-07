@@ -56,6 +56,13 @@ object RedmagicPerformance {
      * was already running and fails, it leaves the retrying to the newer piece.
      */
     @Volatile private var ticket = 0
+    /**
+     * What REDMAGIC held when a mode was first tried and could not be set. The next try compares against it,
+     * to tell a mode picked in the overlay in between from the one that was there all along.
+     */
+    @Volatile private var seen: String? = null
+    /** A mode picked in DroidDeck's own menu is set whatever the overlay was changed to before it. */
+    @Volatile private var insist = false
 
     /**
      * Goes up when what REDMAGIC holds may have changed (a mode was set or put back, or the Diablo list
@@ -136,6 +143,12 @@ object RedmagicPerformance {
         return withEntry(read.list, pkg, value)
     }
 
+    /**
+     * Between a try that could not set the mode and the next one, the entry changed to a value this was not
+     * going to write: it was picked in REDMAGIC's overlay. It is kept, like any overlay pick during a game.
+     */
+    internal fun pickedMeanwhile(first: String, current: String, mode: String): Boolean = current != first && current != mode
+
     internal sealed interface PutBack {
         data class Write(val list: String) : PutBack
         object Done : PutBack
@@ -191,6 +204,11 @@ object RedmagicPerformance {
             val want = pick(activeGame?.let { forGame(app, it) }, default(app))
             if (want == wanted || System.currentTimeMillis() < retryAfter) return
             wanted = want
+            if (want == LEAVE) {
+                // No mode is being tried any more, so what the last try saw says nothing about the next one.
+                seen = null
+                insist = false
+            }
             val mine = ++ticket
             worker.execute { if (want == LEAVE) restore(app, mine) else apply(app, want, mine) }
         }
@@ -209,6 +227,7 @@ object RedmagicPerformance {
             wanted = null
             retryAfter = 0L
             failures = 0
+            insist = inSession
             onActiveGame(app, activeGame, starts = false)
         }
     }
@@ -225,6 +244,8 @@ object RedmagicPerformance {
             retryAfter = 0L
             failures = 0
             activeGame = null
+            seen = null
+            insist = false
             val mine = ++ticket
             worker.execute { restore(app, mine) }
         }
@@ -235,17 +256,35 @@ object RedmagicPerformance {
         runCatching {
             val read = parse(WirelessAdbFix.shell(app, readCommand())) ?: error("the mode list could not be read")
             val current = entry(read.list, app.packageName) ?: error("no entry for ${app.packageName}")
+            // The value at the first of these tries, which is also the one to put back. Only the newest work keeps it.
+            val first = synchronized(gameLock) {
+                if (mine != ticket) return
+                seen ?: current.also { seen = it }
+            }
             check(!inDiablo(read.diablo, app.packageName)) { "Diablo is on" }
             val saved = state(app)
             if (!saved.getBoolean(APPLIED, false)) {
-                check(saved.edit().putBoolean(APPLIED, true).putString(PREVIOUS, current).commit()) { "previous mode not saved" }
+                check(saved.edit().putBoolean(APPLIED, true).putString(PREVIOUS, first).commit()) { "previous mode not saved" }
             }
-            change(read, app.packageName, mode.toString())?.let { WirelessAdbFix.shell(app, writeCommand(it)) }
-        }.onSuccess {
+            val kept = current.takeIf { !insist && pickedMeanwhile(first, it, mode.toString()) }
+            if (kept == null) change(read, app.packageName, mode.toString())?.let { WirelessAdbFix.shell(app, writeCommand(it)) }
+            kept
+        }.onSuccess { kept ->
             failures = 0
+            synchronized(gameLock) {
+                if (mine == ticket) {
+                    seen = null
+                    insist = false
+                }
+            }
             dropRetry()
-            Log.i(TAG, "performance mode $mode while this game runs")
-            SessionEvents.record("redmagic.mode_set", mapOf("mode" to mode, "game" to activeGame))
+            if (kept == null) {
+                Log.i(TAG, "performance mode $mode while this game runs")
+                SessionEvents.record("redmagic.mode_set", mapOf("mode" to mode, "game" to activeGame))
+            } else {
+                Log.i(TAG, "a mode picked in the overlay is kept ($kept), not $mode")
+                SessionEvents.record("redmagic.mode_kept", mapOf("mode" to kept, "wanted" to mode, "game" to activeGame))
+            }
         }.onFailure {
             Log.w(TAG, "mode not set: ${it.message}")
             if (failures == 0) SessionEvents.record("redmagic.mode_not_set", mapOf("mode" to mode, "why" to it.message))
