@@ -364,13 +364,15 @@ prepare_prefix
 fexid=$(cat "$F/lib/wine/aarch64-windows/libarm64ecfex.dll" "$F/lib/wine/aarch64-windows/libwow64fex.dll" \
   "$F/lib/wine/aarch64-unix/libarm64ecfex.so" "$F/lib/wine/aarch64-unix/libwow64fex.so" 2>/dev/null | md5sum | cut -c1-16)
 rm -f "$COMPAT/pfx/.droiddeck-fex-cache"
-for u in "$COMPAT/pfx/drive_c/users"/*; do
-  [ -L "$u" ] && continue
-  for c in "$u/AppData/Local/fex-emu/DiskCache-"*; do
-    [ -d "$c" ] && [ "${c##*/}" != "DiskCache-$fexid" ] && rm -rf "$c" && echo "$(date +%H:%M:%S) FEX code cache ${c##*/} of ${u##*/} removed (another FEX build)"
+if [ -z "${FEX_DISKCACHEPATH:-}" ]; then
+  for u in "$COMPAT/pfx/drive_c/users"/*; do
+    [ -L "$u" ] && continue
+    for c in "$u/AppData/Local/fex-emu/DiskCache-"*; do
+      [ -d "$c" ] && [ "${c##*/}" != "DiskCache-$fexid" ] && rm -rf "$c" && echo "$(date +%H:%M:%S) FEX code cache ${c##*/} of ${u##*/} removed (another FEX build)"
+    done
   done
-done
-export FEX_DISKCACHEPATH="${FEX_DISKCACHEPATH:-C:\\users\\steamuser\\AppData\\Local\\fex-emu\\DiskCache-$fexid\\}"
+  export FEX_DISKCACHEPATH="C:\\users\\steamuser\\AppData\\Local\\fex-emu\\DiskCache-$fexid\\"
+fi
 
 # Steam's Windows client files in the prefix, the ones Proton copies from Steam's legacycompat folder: a game's
 # steam_api loads C:\Program Files (x86)\Steam\steamclient64.dll, and a prefix this tool made has none.
