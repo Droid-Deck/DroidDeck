@@ -116,10 +116,7 @@ internal object NavTabs {
 
     fun more(s: FrontEndState) = listed(s).filter { place(s, it) == TabPlace.MORE }
 
-    fun bar(s: FrontEndState): List<String> {
-        val shown = listed(s).filter { place(s, it) == TabPlace.BAR }
-        return if (more(s).isEmpty()) shown else shown + MORE
-    }
+    fun bar(s: FrontEndState): List<String> = listed(s).filter { place(s, it) == TabPlace.BAR } + MORE
 
     fun setHidden(context: Context, key: String, hide: Boolean) {
         hidden = if (hide && hideable(key)) hidden + key else hidden - key
