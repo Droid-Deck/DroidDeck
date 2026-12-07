@@ -2120,6 +2120,8 @@
     <string name="bottom_bar_show">Näytä palkki</string>
     <string name="bottom_brightness">Alanäytön kirkkaus</string>
     <string name="bottom_screen_off">Sammuta alanäyttö</string>
+    <string name="phone_screen_off">Sammuta tämä näyttö</string>
+    <string name="phone_screen_keep_on">Pidä tämä näyttö päällä</string>
     <string name="bottom_page_guides">Oppaat</string>
     <string name="bottom_guides_no_game">Käynnistä peli nähdäksesi sen Steam-oppaat täällä.</string>
     <string name="bottom_guides_continue">Jatka lukemista</string>

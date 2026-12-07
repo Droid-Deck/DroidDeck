@@ -2120,6 +2120,8 @@
     <string name="bottom_bar_show">Показване на лентата</string>
     <string name="bottom_brightness">Яркост на долния екран</string>
     <string name="bottom_screen_off">Изключи долния екран</string>
+    <string name="phone_screen_off">Изключване на този екран</string>
+    <string name="phone_screen_keep_on">Този екран да остане включен</string>
     <string name="bottom_page_guides">Ръководства</string>
     <string name="bottom_guides_no_game">Пуснете игра, за да видите тук нейните ръководства в Steam.</string>
     <string name="bottom_guides_continue">Продължи четенето</string>

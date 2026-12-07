@@ -2095,6 +2095,8 @@
     <string name="bottom_bar_show">顯示列</string>
     <string name="bottom_brightness">下方螢幕亮度</string>
     <string name="bottom_screen_off">關閉下螢幕</string>
+    <string name="phone_screen_off">關閉這個螢幕</string>
+    <string name="phone_screen_keep_on">讓這個螢幕保持開啟</string>
     <string name="bottom_page_guides">指南</string>
     <string name="bottom_guides_no_game">啟動遊戲後，這裡會顯示它的 Steam 指南。</string>
     <string name="bottom_guides_continue">繼續閱讀</string>

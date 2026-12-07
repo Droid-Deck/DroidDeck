@@ -2145,6 +2145,8 @@
     <string name="bottom_bar_show">Afișează bara</string>
     <string name="bottom_brightness">Luminozitatea ecranului de jos</string>
     <string name="bottom_screen_off">Oprește ecranul de jos</string>
+    <string name="phone_screen_off">Oprește acest ecran</string>
+    <string name="phone_screen_keep_on">Menține acest ecran pornit</string>
     <string name="bottom_page_guides">Ghiduri</string>
     <string name="bottom_guides_no_game">Pornește un joc ca să-i vezi aici ghidurile Steam.</string>
     <string name="bottom_guides_continue">Continuă lectura</string>

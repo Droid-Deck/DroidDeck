@@ -2171,6 +2171,8 @@
     <string name="bottom_bar_show">Показать панель</string>
     <string name="bottom_brightness">Яркость нижнего экрана</string>
     <string name="bottom_screen_off">Выключить нижний экран</string>
+    <string name="phone_screen_off">Выключить этот экран</string>
+    <string name="phone_screen_keep_on">Не выключать этот экран</string>
     <string name="bottom_page_guides">Руководства</string>
     <string name="bottom_guides_no_game">Запустите игру, чтобы увидеть здесь её руководства Steam.</string>
     <string name="bottom_guides_continue">Продолжить чтение</string>

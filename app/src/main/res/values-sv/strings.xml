@@ -2120,6 +2120,8 @@
     <string name="bottom_bar_show">Visa fältet</string>
     <string name="bottom_brightness">Ljusstyrka för nedre skärmen</string>
     <string name="bottom_screen_off">Stäng av den nedre skärmen</string>
+    <string name="phone_screen_off">Stäng av den här skärmen</string>
+    <string name="phone_screen_keep_on">Håll den här skärmen på</string>
     <string name="bottom_page_guides">Guider</string>
     <string name="bottom_guides_no_game">Starta ett spel för att se dess Steam-guider här.</string>
     <string name="bottom_guides_continue">Fortsätt läsa</string>

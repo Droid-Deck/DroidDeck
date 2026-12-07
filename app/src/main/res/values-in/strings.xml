@@ -2096,6 +2096,8 @@
     <string name="bottom_bar_show">Tampilkan bilah</string>
     <string name="bottom_brightness">Kecerahan layar bawah</string>
     <string name="bottom_screen_off">Matikan layar bawah</string>
+    <string name="phone_screen_off">Matikan layar ini</string>
+    <string name="phone_screen_keep_on">Biarkan layar ini menyala</string>
     <string name="bottom_page_guides">Panduan</string>
     <string name="bottom_guides_no_game">Mulai game untuk melihat panduan Steam-nya di sini.</string>
     <string name="bottom_guides_continue">Lanjutkan membaca</string>

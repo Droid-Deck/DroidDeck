@@ -2144,6 +2144,8 @@
     <string name="bottom_bar_show">Afficher la barre</string>
     <string name="bottom_brightness">Luminosité de l’écran inférieur</string>
     <string name="bottom_screen_off">Éteindre l’écran du bas</string>
+    <string name="phone_screen_off">Éteindre cet écran</string>
+    <string name="phone_screen_keep_on">Garder cet écran allumé</string>
     <string name="bottom_page_guides">Guides</string>
     <string name="bottom_guides_no_game">Lancez un jeu pour voir ses guides Steam ici.</string>
     <string name="bottom_guides_continue">Reprendre la lecture</string>

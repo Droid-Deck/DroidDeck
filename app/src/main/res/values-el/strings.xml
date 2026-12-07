@@ -2120,6 +2120,8 @@
     <string name="bottom_bar_show">Εμφάνιση γραμμής</string>
     <string name="bottom_brightness">Φωτεινότητα κάτω οθόνης</string>
     <string name="bottom_screen_off">Απενεργοποίηση κάτω οθόνης</string>
+    <string name="phone_screen_off">Απενεργοποίηση αυτής της οθόνης</string>
+    <string name="phone_screen_keep_on">Διατήρηση αυτής της οθόνης ενεργής</string>
     <string name="bottom_page_guides">Οδηγοί</string>
     <string name="bottom_guides_no_game">Ξεκινήστε ένα παιχνίδι για να δείτε εδώ τους οδηγούς του στο Steam.</string>
     <string name="bottom_guides_continue">Συνέχεια ανάγνωσης</string>
