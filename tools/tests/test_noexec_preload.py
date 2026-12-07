@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -253,6 +254,17 @@ static void on_fault(int sig, siginfo_t *info, void *context) {
   siglongjmp(escape, 1);
 }
 
+static void once(int sig, siginfo_t *info, void *context) {
+  struct sigaction again = {0};
+  if (!faults) {
+    again.sa_sigaction = once;
+    again.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigaction(SIGSEGV, &again, NULL);
+  }
+  faults++;
+  siglongjmp(escape, 1);
+}
+
 int main(int argc, char **argv) {
   if (argc < 2) return 2;
   size_t page = (size_t)sysconf(_SC_PAGESIZE);
@@ -299,6 +311,19 @@ int main(int argc, char **argv) {
   printf("failed %d lost %ld windows %d handler %d faults %d", failed, lost, windows, seen.sa_sigaction == on_fault, faults);
   if (forking) printf(" forked %d stuck %d", atomic_load(&forked) > 0, stuck);
   printf("\n");
+  if (argc > 2 && !strcmp(argv[2], "oneshot")) {
+    struct sigaction one = {0}, after;
+    faults = 0;
+    one.sa_sigaction = once;
+    one.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigaction(SIGSEGV, &one, NULL);
+    if (!sigsetjmp(escape, 1)) addr[0] = 1;
+    if (!sigsetjmp(escape, 1)) addr[0] = 1;
+    sigaction(SIGSEGV, NULL, &after);
+    printf("oneshot %d reset %d\n", faults, after.sa_handler == SIG_DFL && !(after.sa_flags & SA_SIGINFO));
+    fflush(stdout);
+    addr[0] = 1;
+  }
   return 0;
 }
 """
@@ -392,6 +417,12 @@ class NoexecPreloadTest(unittest.TestCase):
 
     def test_a_handler_installed_before_the_first_copy_keeps_its_faults(self):
         self.assertEqual(self.writers("early"), "failed 0 lost 0 windows 3000 handler 1 faults 1")
+
+    def test_a_one_shot_handler_that_registers_itself_again_runs_once_per_registration(self):
+        env = dict(os.environ, LD_PRELOAD=f"{self.lib}:{self.failures}", ALLOW_FIXED="1")
+        result = subprocess.run([str(self.tmp / "writers"), str(self.code), "oneshot"], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.stdout.splitlines()[-1], "oneshot 2 reset 1")
+        self.assertEqual(result.returncode, -signal.SIGSEGV)
 
     def test_a_child_forked_during_a_replacement_is_not_left_waiting(self):
         self.assertEqual(self.writers("fork"), "failed 0 lost 0 windows 3000 handler 1 faults 1 forked 1 stuck 0")
