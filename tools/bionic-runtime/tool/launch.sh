@@ -355,30 +355,22 @@ fi
 
 prepare_prefix
 
-# FEX keeps translated code per program in the prefix (AppData/Local/fex-emu/DiskCache) and reuses it with whatever FEX
-# runs the prefix next. Code cached by another FEX build (DroidDeck-Proton's, or a different FEX picked in the
-# Components tab) made this FEX crash in Steam's install-script step, and Wine then looped on the crash, so Steam never
-# started the game. The cache is cleared when the FEX that runs the prefix is not the one that filled it.
-# The stamp holds this FEX's ID and what the caches held when this tool last finished with the prefix, so a cache that
-# another FEX wrote to since (DroidDeck-Proton running the same game) is cleared too.
+# FEX keeps translated code per program in the prefix and reuses it with whatever FEX runs the prefix next: its cache
+# folders tell host CPUs and code settings apart, not FEX builds. Code cached by another FEX build (DroidDeck-Proton's,
+# or a different FEX picked in the Components tab) made this FEX crash in Steam's install-script step, and Wine then
+# looped on the crash, so Steam never started the game. Each FEX build therefore keeps its cache in a folder of its own,
+# and folders of other builds this tool used are removed. A stamp written when the game ended did not work: the session
+# kills this script, so the stamp was never current and every launch threw the cache away.
 fexid=$(cat "$F/lib/wine/aarch64-windows/libarm64ecfex.dll" "$F/lib/wine/aarch64-windows/libwow64fex.dll" \
   "$F/lib/wine/aarch64-unix/libarm64ecfex.so" "$F/lib/wine/aarch64-unix/libwow64fex.so" 2>/dev/null | md5sum | cut -c1-16)
-fex_cache_sum() { # names, sizes and times of the files in the prefix's FEX code caches
-  for u in "$COMPAT/pfx/drive_c/users"/*; do
-    [ -L "$u" ] && continue
-    c=$u/AppData/Local/fex-emu/DiskCache
-    [ -d "$c" ] && find "$c" -type f -exec stat -c '%n %s %Y' {} + 2>/dev/null
-  done | sort | md5sum | cut -c1-16
-}
-save_fex_stamp() { echo "$fexid $(fex_cache_sum)" > "$COMPAT/pfx/.droiddeck-fex-cache" 2>/dev/null; }
-if [ "$(cat "$COMPAT/pfx/.droiddeck-fex-cache" 2>/dev/null)" != "$fexid $(fex_cache_sum)" ]; then
-  for u in "$COMPAT/pfx/drive_c/users"/*; do
-    c=$u/AppData/Local/fex-emu/DiskCache
-    [ -L "$u" ] || [ ! -d "$c" ] && continue
-    rm -rf "$c" && echo "$(date +%H:%M:%S) FEX code cache of ${u##*/} cleared (another FEX build wrote to it, or it is unknown)"
+rm -f "$COMPAT/pfx/.droiddeck-fex-cache"
+for u in "$COMPAT/pfx/drive_c/users"/*; do
+  [ -L "$u" ] && continue
+  for c in "$u/AppData/Local/fex-emu/DiskCache-"*; do
+    [ -d "$c" ] && [ "${c##*/}" != "DiskCache-$fexid" ] && rm -rf "$c" && echo "$(date +%H:%M:%S) FEX code cache ${c##*/} of ${u##*/} removed (another FEX build)"
   done
-  save_fex_stamp
-fi
+done
+export FEX_DISKCACHEPATH="${FEX_DISKCACHEPATH:-C:\\users\\steamuser\\AppData\\Local\\fex-emu\\DiskCache-$fexid\\}"
 
 # Steam's Windows client files in the prefix, the ones Proton copies from Steam's legacycompat folder: a game's
 # steam_api loads C:\Program Files (x86)\Steam\steamclient64.dll, and a prefix this tool made has none.
@@ -484,9 +476,7 @@ case "$EXE" in [A-Za-z]:[\\/]*) ;; *) cd "$(dirname "$EXE")" || exit 1 ;; esac
 
 if [ "$verb" = runinprefix ]; then
   wine_ "$EXE" "$@"
-  rc=$?
-  save_fex_stamp
-  exit $rc
+  exit $?
 fi
 
 name=${EXE##*/}; name=${name##*\\}
@@ -510,7 +500,7 @@ if [ "${SteamAppId:-0}" != 0 ]; then
   "$LINKER" "$PACK/bin/gstag" "${XD:-0}" "$SteamAppId" .exe 86400 > "$COMPAT/gstag.log" 2>&1 &
   GT=$!
 fi
-trap 'echo "$(date +%H:%M:%S) stopped by Steam"; [ -n "$GT" ] && kill $GT 2>/dev/null; stop_wine; save_fex_stamp; exit 0' TERM INT HUP
+trap 'echo "$(date +%H:%M:%S) stopped by Steam"; [ -n "$GT" ] && kill $GT 2>/dev/null; stop_wine; exit 0' TERM INT HUP
 n=0
 while [ $n -lt 90 ] && [ -z "$(game_pids)" ]; do
   # A program that ended before it was seen (Steam's install-script step takes about a second) leaves nothing
@@ -529,6 +519,5 @@ echo "$(date +%H:%M:%S) game exited"
 stop_wine
 wait $WP
 rc=$?
-save_fex_stamp
 echo "$(date +%H:%M:%S) done (exit $rc)"
 exit $rc
