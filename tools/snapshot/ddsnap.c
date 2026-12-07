@@ -132,6 +132,8 @@ struct snap_run {
 // session comes back larger than it was (a game's by hundreds of megabytes) on a device that has no room.
 #define RUN_SWAPPED (1ULL << 63)
 
+static int32_t seen_as(int32_t real);
+
 struct snap_fd {
   int32_t fd, kind, obj, status_flags, cloexec, pad;
   int64_t pos;
@@ -767,9 +769,9 @@ static void dump_process_info(struct snap_proc *p) {
     char *s = strrchr(text, ')');
     int ppid = 0, pgid = 0, sid = 0;
     if (s) sscanf(s + 2, "%*c %d %d %d", &ppid, &pgid, &sid);
-    p->vppid = ppid;
-    p->vpgid = pgid;
-    p->vsid = sid;
+    p->vppid = seen_as(ppid);
+    p->vpgid = seen_as(pgid);
+    p->vsid = seen_as(sid);
     // fields 26-28 and 45-51 of the line, counted from the state (field 3) after the name
     unsigned long long f[52] = {0};
     int n = 3;
@@ -1134,7 +1136,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
       if ((f = fdinfo_field(text, "sigmask:"))) o->sigmask = strtoull(f, NULL, 16);
       break;
     case OBJ_PIDFD:
-      if ((f = fdinfo_field(text, "Pid:"))) o->pidfd_vpid = atoi(f);
+      if ((f = fdinfo_field(text, "Pid:"))) o->pidfd_vpid = seen_as(atoi(f));
       break;
     case OBJ_MEMFILE:
       o->deleted = strstr(link, "(deleted)") != NULL || !strncmp(link, "/memfd:", 7);
@@ -1719,7 +1721,58 @@ static pid_t parent_of(pid_t pid) {
 // This process and the ones named with --exclude stay out of a dump, with their descendants.
 static pid_t excluded[17];
 static int nexcluded;
+// The preload's pid table (pidmap.c)
+struct pm_entry {
+  int32_t virt, real;
+};
+struct pm_table {
+  uint64_t magic;
+  int32_t count, fresh;
+  struct pm_entry e[16384];
+};
+#define PM_MAGIC 0x70616d6469706464ULL
+#define PM_FRESH_BASE 0x400000
+
 static pid_t dump_root;  // --root: the process the session was started as
+
+// A session that was restored before runs with new ids, while its programs go on seeing the ones they had
+// (the preload's pid table). Those are the ids to save: restored under the kernel's, every id a program
+// remembers (its own, its children's, an X client's) would name nobody.
+static struct pm_entry *seen_ids;
+static int32_t nseen_ids, seen_fresh;
+
+static void load_seen_ids(void) {
+  char path[PATH_LEN];
+  const char *root = getenv("DDNATV_ROOT");
+  snprintf(path, sizeof(path), "%s/tmp/.dd-pidmap", root ? root : "");
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return;
+  struct pm_table *t = malloc(sizeof(*t));
+  if (t && read(fd, t, sizeof(*t)) >= (ssize_t)offsetof(struct pm_table, e) && t->magic == PM_MAGIC) {
+    nseen_ids = t->count < 16384 ? t->count : 16384;
+    seen_fresh = t->fresh;
+    seen_ids = t->e;
+    say("ids as the programs see them: %d from the last restore", nseen_ids);
+  } else {
+    free(t);
+  }
+  close(fd);
+}
+
+static int32_t seen_as(int32_t real) {
+  if (real <= 0 || !seen_ids) return real;
+  for (int32_t i = 0; i < nseen_ids; i++)
+    if (seen_ids[i].real == real && seen_ids[i].virt) return seen_ids[i].virt;
+  for (int32_t i = 0; i < nseen_ids; i++)
+    if (seen_ids[i].virt == real) {
+      // a new process with an id an old one is seen as: a fresh one, as the preload would give it
+      if (nseen_ids >= 16384) return real;
+      seen_ids[nseen_ids].real = real;
+      seen_ids[nseen_ids].virt = PM_FRESH_BASE + seen_fresh++;
+      return seen_ids[nseen_ids++].virt;
+    }
+  return real;
+}
 #define ROOT_NAME "ddroot:"  // a restore's coordinator, named after the restored root it stands for
 
 // The session log's writer (droiddeck-log-writer, a bash script, and the gnudd it runs) stays out too: a
@@ -1904,7 +1957,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
       continue;
     }
     if (mem_fd < 0) die("open %s: %s", path, strerror(-mem_fd));
-    p->vpid = target;
+    p->vpid = seen_as(target);
     p->vk_control = vk_controls[i];
     pid_fd = (int)syscall(SYS_pidfd_open, target, 0);
     if (pid_fd < 0) die("pidfd of %d", target);
@@ -1938,12 +1991,13 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     dump_process_info(p);
     dump_fds(p, i);
     char name[64];
-    snprintf(name, sizeof(name), "p%d.pages", target);
+    snprintf(name, sizeof(name), "p%d.pages", p->vpid);
     int data = open_pages(dir, name);
     dump_memory(p, data);
     syscall(SYS_close, data);
-    snprintf(name, sizeof(name), "p%d.idx", target);
+    snprintf(name, sizeof(name), "p%d.idx", p->vpid);
     int idx = open_out(dir, name);
+    for (int t = 0; t < nthreads; t++) threads[t].tid = seen_as(threads[t].tid);
     write_all(idx, threads, sizeof(threads[0]) * (size_t)nthreads);
     write_all(idx, vmas, sizeof(vmas[0]) * (size_t)nvmas);
     write_all(idx, runs, sizeof(runs[0]) * (size_t)nruns);
@@ -2670,16 +2724,6 @@ static void move_special(uint64_t from, uint64_t from_end, uint64_t to, uint64_t
   if (from_end - from != to_end - to) die("vdso size changed: not the kernel that made the snapshot");
   if ((long)syscall(SYS_mremap, from, from_end - from, to_end - to, MREMAP_MAYMOVE | MREMAP_FIXED, to) < 0) die("move vdso");
 }
-
-struct pm_entry {
-  int32_t virt, real;
-};
-struct pm_table {
-  uint64_t magic;
-  int32_t count, fresh;
-  struct pm_entry e[16384];
-};
-#define PM_MAGIC 0x70616d6469706464ULL
 
 static struct pm_table *pm_table;
 
@@ -3598,6 +3642,9 @@ static int cmd_restore(void) {
   if (pmfd < 0) die("create %s", pmnew);
   struct pm_table *pm = calloc(1, sizeof(*pm));
   pm->magic = PM_MAGIC;
+  // fresh ids handed out from here on stay clear of the ones the saved processes already have
+  for (int i = 0; i < set.nprocs; i++)
+    if (procs[i].vpid >= PM_FRESH_BASE && procs[i].vpid - PM_FRESH_BASE + 65536 > pm->fresh) pm->fresh = procs[i].vpid - PM_FRESH_BASE + 65536;
   write_all(pmfd, pm, sizeof(*pm));
   free(pm);
   if (syscall(SYS_renameat, AT_FDCWD, pmnew, AT_FDCWD, pmpath) != 0) die("put %s in place", pmpath);
@@ -3752,6 +3799,7 @@ int main(int argc, char **argv) {
         dump_root = (pid_t)atoi(name + strlen(ROOT_NAME));
       }
     }
+    load_seen_ids();
     if (session) n = session_processes(roots, MAX_PROCS);
     if (!n) die("no processes to dump");
     return cmd_dump(argv[2], kill_after, roots, n);

@@ -1667,7 +1667,8 @@ class SessionService : Service() {
         if (!SessionState.running || !SessionState.snapshotsOn || snapshotSaving) return
         val gen = sessionGen
         val root = SessionState.guestPid
-        val spawnSession = guestWorkerSession
+        // A thawed session's programs still name the session they were first started in.
+        val spawnSession = restoreFrom?.spawnSession?.takeIf { it > 0 } ?: guestWorkerSession
         val focusedApp = com.droiddeck.launcher.agent.AgentGuest.focus(this)?.optLong("focusedApp", 0L)?.takeIf { it > 0 }
         snapshotSaving = true
         SessionState.snapshotProgress = 0f
