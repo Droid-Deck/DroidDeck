@@ -1005,6 +1005,23 @@ class GameEnvironmentTest(unittest.TestCase):
                                             text=True, capture_output=True, check=True)
                     self.assertEqual(result.stdout.splitlines(), expected)
 
+    def test_inside_a_gamescope_session_desktop_games_hand_off_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gpu = Path(tmp) / "droiddeck-gpu"
+            shutil.copyfile(BIN.parents[3] / "desktop/droiddeck-gpu", gpu)
+            gpu.chmod(0o755)
+            launcher = Path(tmp) / "launcher"
+            setup = COMPAT["DD_DESKTOP_GPU_SETUP"].replace("/usr/local/bin/droiddeck-gpu", str(gpu))
+            launcher.write_text("#!/bin/bash\nverb=$1; shift\n" + setup + "echo \"game $verb $* LD_PRELOAD=${LD_PRELOAD-unset} saved=${DD_GPU_SAVED_LD_PRELOAD-unset}\"\n")
+            launcher.chmod(0o755)
+            env = {key: value for key, value in os.environ.items() if not key.startswith("DD_")}
+            env.update(LD_PRELOAD="overlay.so", DD_DESKTOP="1", GAMESCOPE_WAYLAND_DISPLAY="gamescope-0")
+            result = subprocess.run([str(launcher), "waitforexitandrun", "game.exe"], env=env,
+                                    text=True, capture_output=True, check=True, timeout=30)
+            lines = result.stdout.splitlines()
+            self.assertEqual(sum("already in gamescope" in line for line in lines), 1)
+            self.assertEqual(lines[-1], "game waitforexitandrun game.exe LD_PRELOAD=overlay.so saved=unset")
+
     def test_the_install_script_evaluator_gets_its_scripts_marked_first(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -65,7 +65,7 @@ class DesktopGpuWindowTest(unittest.TestCase):
         self.assertEqual(child["WAYLAND_DISPLAY"], "")
         self.assertEqual(child["MESA_VK_WSI_DEBUG"], "linear")
         self.assertEqual(child["SDL_VIDEODRIVER"], "wayland")
-        self.assertIsNone(child["DD_DESKTOP_GPU_CHILD"])
+        self.assertEqual(child["DD_DESKTOP_GPU_CHILD"], "1")
 
     def test_the_game_inside_the_window_gets_its_own_settings_back(self):
         script = "import json, os; print(json.dumps({k: os.environ.get(k) for k in %r}))" % (KEYS,)

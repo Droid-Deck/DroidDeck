@@ -6,6 +6,7 @@ if [ -n "${DD_DEBUG_DIR:-}" ]; then
 fi
 if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]; then
   echo "== droiddeck-gpu $(date -u +%H:%M:%S): $* (already in gamescope on $GAMESCOPE_WAYLAND_DISPLAY)"
+  export DD_DESKTOP_GPU_CHILD=1
   exec "$@"
 fi
 width=${DD_WIDTH:-1280}
