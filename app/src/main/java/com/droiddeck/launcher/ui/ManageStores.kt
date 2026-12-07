@@ -80,8 +80,17 @@ internal object StoreTabsState {
 
     fun load(context: android.content.Context) {
         SessionPrefs.settleStoresTabOrder(context, Store.tabbed.map { it.id })
-        tabs = arrangeStoreTabs(SessionPrefs.storesTabOrder(context), SessionPrefs.storesTabHidden(context))
-        libraryPlaces = SessionPrefs.libraryTabPlaces(context)?.let(::migrateSteamLibraryTabPlaces) ?: DEFAULT_LIBRARY_PLACES
+        val hidden = SessionPrefs.storesTabHidden(context)
+        val savedOrder = SessionPrefs.storesTabOrder(context)
+        val savedPlaces = SessionPrefs.libraryTabPlaces(context)
+        val order = arrangeStoreTabs(savedOrder, hidden).map { it.store.id }
+        val (migratedOrder, migratedPlaces) = migrateLegacySteamTabPosition(
+            order, savedPlaces.orEmpty(), Store.STEAM.id in savedOrder,
+        )
+        if (migratedOrder != order) SessionPrefs.saveStoresTabs(context, migratedOrder, hidden, arranged = true)
+        if (savedPlaces != null && migratedPlaces != savedPlaces) SessionPrefs.setLibraryTabPlaces(context, migratedPlaces)
+        tabs = arrangeStoreTabs(migratedOrder, hidden)
+        libraryPlaces = if (savedPlaces == null) DEFAULT_LIBRARY_PLACES else migratedPlaces
         libraryHidden = SessionPrefs.libraryTabsHidden(context) + listOfNotNull(LIBRARY_HIDDEN.takeUnless { SessionPrefs.libraryShowHidden(context) })
     }
 
@@ -149,7 +158,32 @@ internal fun libraryPlacesOf(order: List<String>): List<Pair<String, String>> =
     order.mapIndexedNotNull { i, id -> if (id in LIBRARY_OWN_TABS) id to (order.getOrNull(i - 1) ?: "") else null }
 
 internal fun migrateSteamLibraryTabPlaces(places: List<Pair<String, String>>): List<Pair<String, String>> =
-    places.map { (id, after) -> id to (if (after == Library.SOURCE_STEAM) Store.STEAM.id else after) }
+    places.filterNot { it.first == Library.SOURCE_STEAM }
+        .map { (id, after) -> id to (if (after == Library.SOURCE_STEAM) Store.STEAM.id else after) }
+
+internal fun migrateLegacySteamTabPosition(
+    storeOrder: List<String>, places: List<Pair<String, String>>, steamStorePositionExplicit: Boolean,
+): Pair<List<String>, List<Pair<String, String>>> {
+    val migratedPlaces = migrateSteamLibraryTabPlaces(places)
+    if (steamStorePositionExplicit || places.none { it.first == Library.SOURCE_STEAM }) return storeOrder to migratedPlaces
+
+    var order = storeOrder.filterNot { it in LIBRARY_OWN_TABS || it == Library.SOURCE_STEAM || it == Store.STEAM.id }
+    val pending = (places.filter { it.first in LIBRARY_OWN_TABS || it.first == Library.SOURCE_STEAM }
+        .map { it.first to it.second as String? } + DEFAULT_LIBRARY_PLACES).toMutableList()
+    while (pending.isNotEmpty()) {
+        val ready = pending.indexOfFirst { (_, after) -> after == null || after == "" || after in order }
+        val (id, after) = pending.removeAt(if (ready >= 0) ready else 0)
+        if (id in order) continue
+        val at = when {
+            after == "" -> 0
+            after != null && after in order -> order.indexOf(after) + 1
+            else -> order.size
+        }
+        order = order.take(at) + id + order.drop(at)
+    }
+    val migrated = order.map { if (it == Library.SOURCE_STEAM) Store.STEAM.id else it }
+    return migrated.filterNot { it in LIBRARY_OWN_TABS } to libraryPlacesOf(migrated)
+}
 
 internal object ManageStores {
     var open by mutableStateOf(false)

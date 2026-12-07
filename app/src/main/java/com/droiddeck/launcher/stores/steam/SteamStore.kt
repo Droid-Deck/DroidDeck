@@ -229,7 +229,7 @@ internal object SteamStore {
         work.execute {
             val cacheGeneration = accountGeneration.get()
             if (clientRequestStillAuthorized(app, expectedSteamId, request, syncGeneration.get())) {
-                StoreLibraryCache.load(app, Store.STEAM)?.let { cached ->
+                StoreLibraryCache.loadSteam(app, expectedSteamId)?.let { cached ->
                     if (accountGeneration.get() == cacheGeneration &&
                         clientRequestStillAuthorized(app, expectedSteamId, request, syncGeneration.get())) {
                         onCached(cached)
@@ -265,9 +265,11 @@ internal object SteamStore {
                 return@execute
             }
             StoresState.logLine("Steam: library has ${items.size} games")
-            StoreLibraryCache.save(app, Store.STEAM, items) {
-                accountGeneration.get() == cacheGeneration &&
-                    clientRequestStillAuthorized(app, expectedSteamId, request, generation)
+            if (expectedSteamId != null) {
+                StoreLibraryCache.saveSteam(app, expectedSteamId, items) {
+                    accountGeneration.get() == cacheGeneration &&
+                        clientRequestStillAuthorized(app, expectedSteamId, request, generation)
+                }
             }
             onResult(items, null)
         }

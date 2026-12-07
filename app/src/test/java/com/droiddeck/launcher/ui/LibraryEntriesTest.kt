@@ -131,6 +131,37 @@ class LibraryEntriesTest {
         assertEquals(arranged.indexOf(Store.STEAM.id) + 1, arranged.indexOf("added"))
     }
 
+    @Test fun aLegacySteamPositionMovesIntoTheCustomStoreOrder() {
+        val legacyPlaces = listOf(
+            LIBRARY_FAVORITES to "",
+            Library.SOURCE_STEAM to "gog",
+            Library.ADDED to Library.SOURCE_STEAM,
+            LIBRARY_HIDDEN to Library.ADDED,
+        )
+        val (stores, places) = migrateLegacySteamTabPosition(
+            listOf("epic", "gog", Store.STEAM.id, "xbox"), legacyPlaces, steamStorePositionExplicit = false,
+        )
+
+        assertEquals(listOf("epic", "gog", Store.STEAM.id, "xbox"), stores)
+        assertEquals(
+            listOf(LIBRARY_FAVORITES, "epic", "gog", Store.STEAM.id, Library.ADDED, LIBRARY_HIDDEN, "xbox"),
+            placeLibraryTabs(stores, places),
+        )
+        assertFalse(places.any { it.first == Library.SOURCE_STEAM })
+    }
+
+    @Test fun anExplicitSteamStorePositionSurvivesLegacyPlacementMigration() {
+        val order = listOf("xbox", Store.STEAM.id, "gog")
+        val (stores, places) = migrateLegacySteamTabPosition(
+            order,
+            listOf(Library.SOURCE_STEAM to "gog", Library.ADDED to Library.SOURCE_STEAM),
+            steamStorePositionExplicit = true,
+        )
+
+        assertEquals(order, stores)
+        assertEquals(listOf(Library.ADDED to Store.STEAM.id), places)
+    }
+
     @Test fun hidingTheTabALibraryTabFollowsKeepsItInPlace() {
         val entries = listOf("added", "gog", "epic", "xbox").map { LibraryEntry(it, it, it, null, null, true) }
         assertEquals(listOf("xbox", "added", "gog"), librarySources(entries, listOf("xbox", "epic", "gog"), places = listOf("added" to "epic"), offStores = setOf("epic")))

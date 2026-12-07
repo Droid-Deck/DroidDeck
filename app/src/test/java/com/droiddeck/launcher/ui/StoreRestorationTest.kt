@@ -25,6 +25,7 @@ import com.droiddeck.launcher.stores.xbox.XboxBackend
 import com.droiddeck.launcher.stores.xbox.XboxContent
 import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -46,6 +47,7 @@ class StoreRestorationTest {
     @After fun clear() {
         StoresState.publishDownloads(emptyList())
         StoresState.unfinished = emptyList()
+        StoresState.steamPicking = null
         StoreSizes.onDisk.clear()
         XboxContent.dismiss()
     }
@@ -131,6 +133,18 @@ class StoreRestorationTest {
         compose.onNodeWithText(ctx.getString(R.string.stores_dl_resume)).assertExists()
         compose.onNodeWithText(ctx.getString(R.string.stores_dl_clear)).assertExists()
         compose.onNodeWithText(ctx.getString(R.string.stores_install)).assertDoesNotExist()
+    }
+
+    @Test fun anOwnedSteamGameOpenedFromStoresUsesTheDroidDeckInstallPicker() {
+        val game = Library.SteamGame(620, "Portal 2", null, Library.NOT_INSTALLED, installed = false)
+        val item = CatalogItem(Store.STEAM, "620", "Portal 2", null, owned = true)
+        compose.setContent {
+            DroidDeckTheme { GameActions(Store.STEAM, item.id, game, item, null, state(), actions(), Modifier, inStore = true) }
+        }
+
+        compose.onNodeWithText(ctx.getString(R.string.stores_install)).performClick()
+
+        compose.runOnIdle { assertEquals(item, StoresState.steamPicking) }
     }
 
     @Test fun aConsoleOnlyCloudGameDoesNotOfferAPcInstall() {

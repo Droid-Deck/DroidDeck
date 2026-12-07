@@ -18,11 +18,29 @@ internal object StoreLibraryCache {
 
     fun save(context: Context, store: Store, items: List<CatalogItem>, current: () -> Boolean) = synchronized(locks.getValue(store)) {
         if (!current()) return@synchronized
+        write(context, store, encode(items))
+    }
+
+    fun loadSteam(context: Context, expectedSteamId: String?): List<CatalogItem>? = synchronized(locks.getValue(Store.STEAM)) {
+        if (expectedSteamId.isNullOrBlank()) return@synchronized null
+        val f = file(context, Store.STEAM)
+        if (!f.isFile) return@synchronized null
+        val cached = runCatching { decodeSteam(expectedSteamId, f.readText()) }.getOrNull()
+        if (cached == null) f.delete()
+        cached
+    }
+
+    fun saveSteam(context: Context, steamId: String, items: List<CatalogItem>, current: () -> Boolean) = synchronized(locks.getValue(Store.STEAM)) {
+        if (steamId.isBlank() || !current()) return@synchronized
+        write(context, Store.STEAM, encodeSteam(steamId, items))
+    }
+
+    private fun write(context: Context, store: Store, contents: String) {
         val f = file(context, store)
         runCatching {
             f.parentFile?.mkdirs()
             val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(encode(items))
+            tmp.writeText(contents)
             if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
         }
     }
@@ -67,4 +85,13 @@ internal object StoreLibraryCache {
             )
         }
     }
+
+    internal fun encodeSteam(steamId: String, items: List<CatalogItem>): String =
+        JSONObject().put("steamId", steamId).put("games", JSONArray(encode(items))).toString()
+
+    internal fun decodeSteam(expectedSteamId: String, text: String): List<CatalogItem>? = runCatching {
+        val stored = JSONObject(text)
+        if (stored.optString("steamId") != expectedSteamId) null
+        else decode(Store.STEAM, stored.getJSONArray("games").toString())
+    }.getOrNull()
 }
