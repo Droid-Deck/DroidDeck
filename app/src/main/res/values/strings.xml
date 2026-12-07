@@ -1378,6 +1378,7 @@
     <string name="agent_permission_auto_hint">A safety check decides, blocking risky actions</string>
     <string name="agent_permission_dont_ask">Don\'t ask</string>
     <string name="agent_permission_dont_ask_hint">Denies anything your settings don\'t allow</string>
+    <string name="agent_permission_dont_ask_hermes_hint">Edits files this session without asking; sensitive files still ask</string>
     <string name="agent_permission_full">Full access</string>
     <string name="agent_permission_full_hint">Runs everything without asking</string>
     <string name="agent_approval_title">Allow %1$s?</string>

@@ -108,9 +108,15 @@ object AgentSetup {
     private fun startWebappGateway(app: Context) {
         val running = webappGateway
         if (running?.isAlive == true) return
-        val child = AgentHost.guest(app, listOf("/bin/sh", "-c",
-            "/root/.local/bin/hermes config set webapp.enabled true >/dev/null && exec /root/.local/bin/hermes gateway run"),
-            connectAdb = false).start()
+        AgentHostService.setupStarted(app)
+        val child = runCatching {
+            AgentHost.guest(app, listOf("/bin/sh", "-c",
+                "/root/.local/bin/hermes config set webapp.enabled true >/dev/null && exec /root/.local/bin/hermes gateway run"),
+                connectAdb = false).start()
+        }.getOrElse {
+            AgentHostService.setupEnded(app)
+            throw it
+        }
         val pid = AgentProcesses.pidOf(child)
         OrphanReaper.keep(pid)
         webappGateway = child
@@ -123,6 +129,7 @@ object AgentSetup {
             }.onFailure { android.util.Log.w("AgentSetup", "could not read the Webapp gateway's output", it) }
             OrphanReaper.release(pid)
             if (webappGateway === child) webappGateway = null
+            main.post { AgentHostService.setupEnded(app) }
         }, "agent-webapp-gateway").start()
     }
 

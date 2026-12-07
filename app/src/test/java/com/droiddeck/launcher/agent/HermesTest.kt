@@ -41,6 +41,8 @@ class HermesTest {
         val command = requireNotNull(Hermes.webapp).joinToString(" ")
         assertTrue(command.contains("hermes webapp --no-open"))
         assertTrue(command.contains("api/webapp/window-ticket"))
+        assertTrue(command.contains("--connect-timeout 2"))
+        assertTrue(command.contains("--max-time 10"))
         assertTrue(command.contains("exec /root/.local/bin/android-open"))
     }
 
@@ -135,6 +137,58 @@ class HermesTest {
         Hermes.removeKey(root, provider("openrouter"))
         assertEquals(setOf("anthropic"), Hermes.keys(root))
         assertFalse(File(root, "root/.hermes/.env").readText().contains("OPENROUTER_API_KEY=sk-or-1"))
+    }
+
+    @Test fun openAiKeepsItsSelectedModelEvenWhenItIsNotCurated() {
+        val root = Files.createTempDirectory("rootfs").toFile()
+        File(root, "root/.hermes").mkdirs()
+        File(root, "root/.hermes/.env").writeText("OPENAI_API_KEY=sk-openai\n")
+        File(root, "root/.hermes/config.yaml").writeText("""
+            model:
+              default: "gpt-5.5"
+              provider: "openai-api"
+        """.trimIndent())
+        assertEquals(setOf("openai"), Hermes.keys(root))
+        assertTrue(Hermes.models(root).any { it.id == "openai-api:gpt-5.5" })
+    }
+
+    @Test fun anInlineModelCommentStillUpdatesTheSameMapping() {
+        val root = Files.createTempDirectory("rootfs").toFile()
+        val config = File(root, "root/.hermes/config.yaml").apply { parentFile!!.mkdirs() }
+        config.writeText("""
+            model:  # managed by hand
+              default: "old"
+            # this comment stays inside the mapping
+              provider: "auto"
+
+            # next section
+            database:
+              journal_mode: "wal"
+        """.trimIndent())
+        Hermes.saveKey(root, provider("openrouter"), "sk-or-1")
+        assertEquals("openrouter", Hermes.configValue(config, "provider"))
+        assertEquals("anthropic/claude-opus-4.6", Hermes.configValue(config, "default"))
+        val text = config.readText()
+        assertEquals(1, text.lines().count { it.startsWith("model:") })
+        assertTrue(text.contains("# this comment stays inside the mapping"))
+        assertTrue(text.contains("# next section"))
+        assertTrue(text.contains("journal_mode"))
+    }
+
+    @Test fun dontAskUsesHermesSessionPolicy() {
+        val p = Hermes.Protocol()
+        val init = json(p.input("hi", null, AgentHarness.Options(permission = AgentHarness.DONT_ASK), started = true).single())
+        val new = json(p.parse("""{"jsonrpc":"2.0","id":${init.getInt("id")},"result":{"protocolVersion":1}}""")!!.reply.single())
+        val created = p.parse("""{"jsonrpc":"2.0","id":${new.getInt("id")},"result":{"sessionId":"$session","configOptions":[]}}""")!!
+        val values = mutableListOf<Pair<String, String>>()
+        var line = created.reply.single()
+        while (true) {
+            val request = json(line)
+            if (request.getString("method") == "session/prompt") break
+            values += request.getJSONObject("params").let { o -> o.getString("configId") to o.getString("value") }
+            line = p.parse("""{"jsonrpc":"2.0","id":${request.getInt("id")},"result":{}}""")!!.reply.single()
+        }
+        assertTrue(values.contains("edit_approval_policy" to "session"))
     }
 
     @Test fun aCustomServerIsSavedInConfigWithTheModelsItLists() {

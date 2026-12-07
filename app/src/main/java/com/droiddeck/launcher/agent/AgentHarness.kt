@@ -836,6 +836,7 @@ object Hermes : AgentHarness {
     private const val ENV = "root/.hermes/.env"
     private const val CONFIG = "root/.hermes/config.yaml"
     private const val CUSTOM = "custom"
+    private val MODEL_HEADER = Regex("^model:\\s*(#.*)?$")
     override val signedIn = listOf("sh", "-c",
         "grep -Eq '^(OPENROUTER_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|GEMINI_API_KEY|DEEPSEEK_API_KEY|XAI_API_KEY|GLM_API_KEY)=.+' /root/.hermes/.env 2>/dev/null || " +
             "grep -Eq '^[[:space:]]*api_key:[[:space:]]*[^#[:space:]]' /root/.hermes/config.yaml 2>/dev/null || " +
@@ -892,7 +893,7 @@ object Hermes : AgentHarness {
         fi
         base=${'$'}{url%%/webapp/launch*}
         token=${'$'}(cat /root/.hermes/webapp/session-token)
-        ticket=${'$'}(curl -fsS -X POST -H "X-Hermes-Session-Token: ${'$'}token" "${'$'}base/api/webapp/window-ticket" |
+        ticket=${'$'}(curl -fsS --connect-timeout 2 --max-time 10 -X POST -H "X-Hermes-Session-Token: ${'$'}token" "${'$'}base/api/webapp/window-ticket" |
           sed -n 's/.*"ticket":"\([^"]*\)".*/\1/p')
         [ -n "${'$'}ticket" ] || exit 1
         exec /root/.local/bin/android-open "${'$'}base/webapp/launch#ticket=${'$'}ticket"
@@ -952,7 +953,7 @@ object Hermes : AgentHarness {
             }
             val api = APIS[id] ?: continue
             val names = api.models.toMutableList()
-            if (id == provider) current?.takeIf { it !in names }?.let { names.add(0, it) }
+            if (api.provider == provider) current?.takeIf { it !in names }?.let { names.add(0, it) }
             names.forEach { models += AgentHarness.Model("${api.provider}:$it", it) }
         }
         return models.toList()
@@ -961,7 +962,7 @@ object Hermes : AgentHarness {
     override val permissions = listOf(
         AgentHarness.Permission(AgentHarness.ASK, R.string.agent_permission_ask, R.string.agent_permission_ask_hint),
         AgentHarness.Permission(AgentHarness.EDITS, R.string.agent_permission_edits, R.string.agent_permission_edits_hint),
-        AgentHarness.Permission(AgentHarness.DONT_ASK, R.string.agent_permission_dont_ask, R.string.agent_permission_dont_ask_hint),
+        AgentHarness.Permission(AgentHarness.DONT_ASK, R.string.agent_permission_dont_ask, R.string.agent_permission_dont_ask_hermes_hint),
     )
 
     override fun turn(message: String, conversation: String?, options: AgentHarness.Options) = withoutStderr("hermes", listOf(binary, "acp"))
@@ -977,7 +978,7 @@ object Hermes : AgentHarness {
         permissionValue = {
             when (it) {
                 AgentHarness.EDITS -> "workspace_session"
-                AgentHarness.DONT_ASK, AgentHarness.FULL -> "session"
+                AgentHarness.DONT_ASK -> "session"
                 else -> "ask"
             }
         },
@@ -1061,14 +1062,19 @@ object Hermes : AgentHarness {
         return runCatching { JSONObject("{\"v\":$value}").getString("v") }.getOrDefault(value.trim('"'))
     }
 
+    /** The header may carry an inline comment; top-level comments after the mapping belong to the next section. */
     private fun modelBlock(lines: List<String>): Pair<Int, Int>? {
-        val start = lines.indexOfFirst { it == "model:" }
+        val start = lines.indexOfFirst { MODEL_HEADER.matches(it) }
         if (start < 0) return null
         var end = start + 1
         while (end < lines.size) {
             val line = lines[end]
-            if (line.isNotEmpty() && !line.startsWith(" ") && !line.startsWith("\t")) break
+            if (line.isNotEmpty() && !line.startsWith(" ") && !line.startsWith("\t") && !line.trimStart().startsWith("#")) break
             end++
+        }
+        while (end > start + 1) {
+            val last = lines[end - 1]
+            if (last.isBlank() || (!last.startsWith(" ") && !last.startsWith("\t") && last.trimStart().startsWith("#"))) end-- else break
         }
         return start to end
     }
