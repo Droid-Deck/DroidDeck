@@ -270,7 +270,6 @@ void Engine::timingAborted() {
     timingActive_ = false;
     timingPendingSubmit_ = false;
     timingAwaitingCompletion_ = false;
-    timingAwaitingCompletion_ = false;
 }
 
 void Engine::updateGpuTiming() {
