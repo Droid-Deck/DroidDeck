@@ -1,10 +1,15 @@
 package com.droiddeck.launcher.core
 
 import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import com.droiddeck.launcher.HomeApp
 import com.droiddeck.launcher.session.SessionEvents
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 object RedmagicPerformance {
@@ -34,6 +39,10 @@ object RedmagicPerformance {
     @Volatile private var failures = 0
     private val RETRY_MS = longArrayOf(3_000L, 10_000L, 30_000L, 60_000L)
     private const val RESTORE_TRIES = 6
+    /** The one retry that is waiting. Only the worker thread touches it. */
+    private var pending: ScheduledFuture<*>? = null
+    private val watchLock = Any()
+    private var diabloWatch: ContentObserver? = null
 
     fun supported(context: Context): Boolean =
         supported ?: runCatching { HomeApp.hasGameSpace(context.applicationContext) }.getOrDefault(false).also { supported = it }
@@ -138,6 +147,7 @@ object RedmagicPerformance {
         activeGame = game?.takeIf { it.isNotBlank() }
         if (!supported(app)) return
         inSession = true
+        watchDiablo(app)
         val want = pick(activeGame?.let { forGame(app, it) }, default(app))
         if (want == wanted || System.currentTimeMillis() < retryAfter) return
         wanted = want
@@ -210,18 +220,54 @@ object RedmagicPerformance {
         } else if (failures > RESTORE_TRIES) {
             return
         }
-        worker.schedule({
-            if (!inSession) {
-                restore(app)
-            } else if (wanted == null) {
-                retryAfter = 0L
-                onActiveGame(app, activeGame)
+        pending?.cancel(false)
+        pending = worker.schedule({ retryNow(app) }, wait, TimeUnit.MILLISECONDS)
+    }
+
+    private fun retryNow(app: Context) {
+        if (!inSession) {
+            restore(app)
+        } else if (wanted == null) {
+            retryAfter = 0L
+            onActiveGame(app, activeGame)
+        }
+    }
+
+    /**
+     * REDMAGIC ignores an app's listed mode while the app is in Diablo. Watching the Diablo list lets a mode
+     * that was waiting for Diablo be set, or put back, as soon as it is turned off, not at the next timed retry.
+     * The watch is kept for as long as a session runs or a mode is still to be put back.
+     */
+    private fun watchDiablo(app: Context) {
+        synchronized(watchLock) {
+            if (diabloWatch != null) return
+            val watch = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    worker.execute {
+                        Log.i(TAG, "the Diablo list changed")
+                        retryNow(app)
+                    }
+                }
             }
-        }, wait, TimeUnit.MILLISECONDS)
+            runCatching { app.contentResolver.registerContentObserver(Settings.Global.getUriFor(DIABLO), false, watch) }
+                .onSuccess { diabloWatch = watch }
+                .onFailure { Log.w(TAG, "the Diablo list is not watched: ${it.message}") }
+        }
+    }
+
+    private fun unwatchDiablo(app: Context) {
+        synchronized(watchLock) {
+            if (inSession) return
+            diabloWatch?.let { runCatching { app.contentResolver.unregisterContentObserver(it) } }
+            diabloWatch = null
+        }
     }
 
     private fun restore(app: Context) {
-        if (!state(app).getBoolean(APPLIED, false)) return
+        if (!state(app).getBoolean(APPLIED, false)) {
+            unwatchDiablo(app)
+            return
+        }
         val previous = state(app).getString(PREVIOUS, null)
         val wrote = state(app).getString(WROTE, null)
         runCatching {
@@ -236,6 +282,7 @@ object RedmagicPerformance {
         }.onSuccess { putBack ->
             state(app).edit().putBoolean(APPLIED, false).remove(PREVIOUS).remove(WROTE).commit()
             failures = 0
+            unwatchDiablo(app)
             Log.i(TAG, if (putBack) "performance mode put back ($previous)" else "performance mode left as it is")
             SessionEvents.record("redmagic.mode_put_back", mapOf("mode" to previous, "left" to !putBack))
         }.onFailure {
