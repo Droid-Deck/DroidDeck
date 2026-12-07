@@ -84,7 +84,7 @@ FONT_RULES = "/etc/fonts/conf.d/66-droiddeck-device-fonts.conf"
 PROC_MAPS = "/proc/self/maps"
 JVM_DEPTH = 6
 X86_ZGC_ADDRESS_BITS = 45
-WITHOUT_ZGC = "-XX:+UnlockExperimentalVMOptions -XX:-UseZGC"
+WITHOUT_ZGC = "-XX:+IgnoreUnrecognizedVMOptions -XX:+UnlockExperimentalVMOptions -XX:-UseZGC"
 
 
 def say(message):
