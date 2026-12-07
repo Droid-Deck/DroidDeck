@@ -115,6 +115,8 @@ internal fun FrameGenMenu(
                     Text(stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
                 }
             }
+            // The switch lives in the in-session menu; after the session stops, the launcher's menu offers the restart.
+            if (priorityNeedsRestart) GpuPriorityRestart(sessionHost)
         }
         return
     }
@@ -276,29 +278,7 @@ internal fun FrameGenMenu(
             color = colors.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
         )
-        // The live device still has the other setting: offer the restart, as the display driver does, and only when
-        // no session runs (a restart would end it).
-        if (priorityNeedsRestart) {
-            val canRestart = !SessionState.running
-            Text(
-                stringResource(if (canRestart) R.string.frame_gen_gpu_priority_restart else R.string.frame_gen_gpu_priority_restart_blocked),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.primary,
-                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
-            )
-            val activity = context.findActivity()
-            if (canRestart && activity != null) {
-                val restart = { FrameGen.restartToApply(activity) }
-                OutlinedButton(
-                    onClick = restart,
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                        .controllerConfirm(onClick = restart).frameGenFocus(sessionHost),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Text(stringResource(R.string.gpu_restart_now))
-                }
-            }
-        }
+        if (priorityNeedsRestart) GpuPriorityRestart(sessionHost)
 
 
         if (selectedEngine == FrameGen.ENGINE_LSFG) {
@@ -355,6 +335,32 @@ internal fun FrameGenMenu(
                 Text(if (sessionHost != null) stringResource(R.string.frame_gen_use_global)
                 else stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
             }
+        }
+    }
+}
+
+// The live compositor device still has the other GPU priority: offer the restart, as the display driver does, and only
+// when no session runs (a restart would end it).
+@Composable
+private fun GpuPriorityRestart(sessionHost: MenuHost?) {
+    val context = LocalContext.current
+    val canRestart = !SessionState.running
+    Text(
+        stringResource(if (canRestart) R.string.frame_gen_gpu_priority_restart else R.string.frame_gen_gpu_priority_restart_blocked),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
+    )
+    val activity = context.findActivity()
+    if (canRestart && activity != null) {
+        val restart = { FrameGen.restartToApply(activity) }
+        OutlinedButton(
+            onClick = restart,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                .controllerConfirm(onClick = restart).frameGenFocus(sessionHost),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Text(stringResource(R.string.gpu_restart_now))
         }
     }
 }
