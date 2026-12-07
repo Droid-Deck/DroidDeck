@@ -178,7 +178,7 @@ object StoreLaunch {
 
     class CodeResult(val written: Boolean, val reason: String, val ownership: Boolean = false)
 
-    fun epicCode(context: Context, id: String): CodeResult {
+    fun epicCode(context: Context, id: String, claim: () -> Boolean = { true }): CodeResult {
         val app = context.applicationContext
         val result = try {
             val folder = StoreInstallRoot.gameFolders(app).firstOrNull { f -> StoreGameSidecar.read(f)?.let { it.store == Store.EPIC && it.id == id } == true }
@@ -201,9 +201,9 @@ object StoreLaunch {
                     support == null -> CodeResult(false, "no-backend")
                     code != null -> {
                         file.writeText(code)
-                        val ownership = sidecar?.let { runCatching { epicOwnership(app, folder, it, support) }.getOrNull() }
-                        ownership?.let { ownershipFile.writeBytes(it) }
-                        CodeResult(true, "ok", ownership != null)
+                        val ownership = sidecar != null && claim() &&
+                            runCatching { epicOwnership(app, folder, sidecar, support)?.let { publish(ownershipFile, it) } == true }.getOrDefault(false)
+                        CodeResult(true, "ok", ownership)
                     }
                     StoreAccounts.signedInAs(app, Store.EPIC) == null -> CodeResult(false, "signed-out")
                     support.signInExpired(app) -> { StoresState.markSignInExpired(Store.EPIC); CodeResult(false, "sign-in-expired") }
@@ -217,14 +217,26 @@ object StoreLaunch {
         return result
     }
 
+    private fun publish(target: File, bytes: ByteArray): Boolean {
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        return try {
+            tmp.writeBytes(bytes)
+            tmp.renameTo(target)
+        } finally {
+            tmp.delete()
+        }
+    }
+
     private fun epicOwnership(context: Context, folder: File, sidecar: StoreGameSidecar, support: EpicLaunchSupport): ByteArray? {
         val namespace = sidecar.extra["namespace"].orEmpty()
         val item = sidecar.extra["catalogItemId"].orEmpty()
         if (namespace.isEmpty() || item.isEmpty()) return null
         val required = sidecar.extra[EPIC_OWNERSHIP_REQUIRED]?.toBooleanStrictOrNull()
             ?: support.requiresOwnershipToken(context, namespace, item)?.also { known ->
-                StoreGameSidecar.read(folder)?.takeIf { it.store == Store.EPIC && it.id == sidecar.id }
-                    ?.let { it.copy(extra = it.extra + (EPIC_OWNERSHIP_REQUIRED to known.toString())).write(folder) }
+                StoreGameSidecar.update(folder) { current ->
+                    current.takeIf { it.store == Store.EPIC && it.id == sidecar.id }
+                        ?.let { it.copy(extra = it.extra + (EPIC_OWNERSHIP_REQUIRED to known.toString())) }
+                }
             }
         return if (required == true) support.ownershipToken(context, namespace, item) else null
     }

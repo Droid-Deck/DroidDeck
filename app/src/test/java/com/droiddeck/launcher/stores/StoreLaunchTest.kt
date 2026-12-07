@@ -96,6 +96,7 @@ class StoreLaunchTest {
             assertTrue(first.written && first.ownership)
             assertEquals("code", File(folder, StoreLaunch.EPIC_CODE).readText())
             assertEquals("ovt-item", File(folder, StoreLaunch.EPIC_OWNERSHIP).readText())
+            assertFalse(File(folder, StoreLaunch.EPIC_OWNERSHIP + ".tmp").exists())
             assertEquals("true", StoreGameSidecar.read(folder)!!.extra[StoreLaunch.EPIC_OWNERSHIP_REQUIRED])
             assertEquals("ns", StoreGameSidecar.read(folder)!!.extra["namespace"])
             StoreLaunch.epicCode(app, "OwnedTitle")
@@ -130,6 +131,29 @@ class StoreLaunchTest {
         assertNull(StoreGameSidecar.read(folder)!!.extra[StoreLaunch.EPIC_OWNERSHIP_REQUIRED])
         assertFalse(File(folder, StoreLaunch.EPIC_OWNERSHIP).exists())
         assertEquals(listOf("requires ns:item", "requires ns:item"), backend.asked)
+    }
+
+    @Test fun aLaunchThatStoppedWaitingKeepsItsCodeAndSkipsTheOwnershipToken() {
+        val folder = epicInstall("MovedOn")
+        val backend = FakeEpic(requires = true)
+        val result = withEpic(backend) { StoreLaunch.epicCode(app, "MovedOn") { false } }
+        assertTrue(result.written)
+        assertFalse(result.ownership)
+        assertEquals("code", File(folder, StoreLaunch.EPIC_CODE).readText())
+        assertFalse(File(folder, StoreLaunch.EPIC_OWNERSHIP).exists())
+        assertTrue(backend.asked.isEmpty())
+    }
+
+    @Test fun anOwnershipTokenThatCannotBePublishedLeavesNoPartialFileAndKeepsTheCode() {
+        val folder = epicInstall("Blocked")
+        val blocker = File(folder, StoreLaunch.EPIC_OWNERSHIP).apply { mkdirs() }
+        File(blocker, "keep").writeText("x")
+        val result = withEpic(FakeEpic(requires = true)) { StoreLaunch.epicCode(app, "Blocked") }
+        assertTrue(result.written)
+        assertFalse(result.ownership)
+        assertEquals("code", File(folder, StoreLaunch.EPIC_CODE).readText())
+        assertTrue(blocker.isDirectory)
+        assertFalse(File(folder, StoreLaunch.EPIC_OWNERSHIP + ".tmp").exists())
     }
 
     @Test fun noOwnershipTokenWithoutACodeOrCatalogIds() {

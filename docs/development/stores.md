@@ -229,7 +229,8 @@ The code is minted for every launch, wherever it starts. The game page calls
 client's Play button included. It finds the store launcher among Steam's arguments, reads the
 sidecar beside it, and for an Epic game asks the app through `<session>/stores/req` and `resp`
 (`StoreLaunchRequests` → `StoreLaunch.epicCode`), waiting up to 5 s; the app writes the code into
-the game's folder itself. Each attempt logs `epic launch id=… code=yes|no ownership=yes|no reason=…`, never the code.
+the game's folder itself, then claims the request so the wrapper keeps waiting while it fetches the
+ownership token, which is published by rename so the `.bat` never sees a partial file. Each attempt logs `epic launch id=… code=yes|no ownership=yes|no reason=…`, never the code.
 
 An Epic game's launch choices are the Epic card in its page's Launch tab - "Epic sign-in
 (EOS)" (on) and "Launch offline" (off), stored in the sidecar's `epic` block so both launch paths

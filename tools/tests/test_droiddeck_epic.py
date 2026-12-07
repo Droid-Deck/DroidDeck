@@ -1345,6 +1345,15 @@ class StoreLaunchClientTest(unittest.TestCase):
             S["main"]([str(self.folder / ".droiddeck-launch.bat")])
         self.assertEqual(["client", "epic-code", "cloud-down"], calls)
 
+    def test_epic_code_waits_for_a_claimed_answer(self):
+        claims = {}
+        env = {"DD_LAUNCH_DIR": str(self.tmp / "launch"), "STEAM_COMPAT_DATA_PATH": ""}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.dict(S, {"client_wanted": lambda: False,
+                                    "ask": lambda channel, request, timeout=0, claim=False: claims.__setitem__(request["op"], claim) or {"ok": True, "code": True}}):
+            S["main"]([str(self.folder / ".droiddeck-launch.bat")])
+        self.assertIs(True, claims["epic-code"])
+
     def test_epic_launch_through_client_skips_the_code(self):
         calls = []
 

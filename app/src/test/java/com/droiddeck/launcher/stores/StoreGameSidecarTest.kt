@@ -88,6 +88,38 @@ class StoreGameSidecarTest {
         assertTrue(StoreGameSidecar.read(folder)!!.cloud)
     }
 
+    @Test fun concurrentEditsOfOneSidecarAreAllKept() {
+        val folder = java.io.File(org.robolectric.RuntimeEnvironment.getApplication().filesDir, "concurrent-edits").apply { mkdirs() }
+        StoreGameSidecar(Store.EPIC, "c", "Game", "game.exe").write(folder)
+        val rounds = 40
+        val go = java.util.concurrent.CountDownLatch(1)
+        val writers = listOf("a", "b").map { name ->
+            Thread {
+                go.await()
+                repeat(rounds) { i -> StoreGameSidecar.update(folder) { it.copy(extra = it.extra + ("$name$i" to "1")) } }
+            }.apply { start() }
+        }
+        val toggler = Thread {
+            go.await()
+            repeat(rounds) { StoreGameSidecar.updateEpic(folder) { it.copy(offline = !it.offline) } }
+        }.apply { start() }
+        go.countDown()
+        (writers + toggler).forEach { it.join(30_000) }
+        val back = StoreGameSidecar.read(folder)!!
+        assertEquals(2 * rounds, back.extra.size)
+        assertFalse(back.epic.offline)
+        assertFalse(java.io.File(folder, StoreGameSidecar.FILE_NAME + ".tmp").exists())
+    }
+
+    @Test fun anUpdateThatDeclinesLeavesTheSidecarAlone() {
+        val folder = java.io.File(org.robolectric.RuntimeEnvironment.getApplication().filesDir, "declined-edit").apply { mkdirs() }
+        StoreGameSidecar(Store.GOG, "1", "Game", "game.exe").write(folder)
+        val before = java.io.File(folder, StoreGameSidecar.FILE_NAME).readText()
+        assertNull(StoreGameSidecar.update(folder) { null })
+        assertNull(StoreGameSidecar.update(java.io.File(folder, "missing")) { it })
+        assertEquals(before, java.io.File(folder, StoreGameSidecar.FILE_NAME).readText())
+    }
+
     @Test fun anInstallUnderWayHasNoExeYetAndIsNotInstalled() {
         val started = StoreGameSidecar(Store.EPIC, "Metalstorm", "Metalstorm", exe = "", state = StoreGameSidecar.STATE_INSTALLING)
         val back = StoreGameSidecar.parse(started.toJson().toString())!!
