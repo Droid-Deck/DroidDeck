@@ -65,8 +65,8 @@ This reduced contribution needs fresh Android XR end-to-end acceptance. Automate
 After starting a Steam session and installing SteamVR, a debug build can be checked with:
 
 ```sh
-python3 tools/test_xr.py --input controllers --package com.droiddeck.launcher.xr --serial <serial> --seconds 30
-python3 tools/test_xr.py --input hands --package com.droiddeck.launcher.xr --serial <serial> --seconds 30
+python3 tools/test_xr.py --input controllers --serial <serial> --seconds 30
+python3 tools/test_xr.py --input hands --serial <serial> --seconds 30
 ```
 
 Controller validation requires both runtime controllers active in the final sample as well as advancing guest images. It does not prove buttons, haptics or SteamVR input consumption. Automatic mode checks the runtime/image path without certifying a particular input source. Guest-frame stall timing starts when frames arrive; a run with no guest images still fails. A logcat capture error is recorded separately from the validation verdict.

@@ -528,9 +528,14 @@ private:
         EGLint found = 0;
         if (!eglChooseConfig(display_, attributes, &config, 1, &found) || found != 1)
             throw std::runtime_error("EGL config unavailable");
-        const EGLint contextAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3,
-            EGL_CONTEXT_MINOR_VERSION_KHR, static_cast<EGLint>(XR_VERSION_MINOR(glesVersion)), EGL_NONE};
-        context_ = eglCreateContext(display_, config, EGL_NO_CONTEXT, contextAttributes);
+        std::vector<EGLint> contextAttributes{EGL_CONTEXT_CLIENT_VERSION, 3};
+        if (XR_VERSION_MINOR(glesVersion) > 0) {
+            contextAttributes.push_back(EGL_CONTEXT_MINOR_VERSION_KHR);
+            contextAttributes.push_back(static_cast<EGLint>(XR_VERSION_MINOR(glesVersion)));
+        }
+        contextAttributes.push_back(EGL_NONE);
+        context_ = eglCreateContext(display_, config, EGL_NO_CONTEXT, contextAttributes.data());
+        if (context_ == EGL_NO_CONTEXT) throw std::runtime_error("eglCreateContext failed");
         const EGLint surfaceAttributes[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
         surface_ = eglCreatePbufferSurface(display_, config, surfaceAttributes);
         if (!eglMakeCurrent(display_, surface_, surface_, context_)) throw std::runtime_error("eglMakeCurrent failed");
@@ -730,6 +735,7 @@ private:
             if (nextMode != handMode_) {
                 handMode_ = nextMode;
                 handPacket_.hands[0] = {}; handPacket_.hands[1] = {};
+                skeleton_ = {};
                 neutralFrames_ = 1;
             }
         } else if (neutralFrames_) --neutralFrames_;
