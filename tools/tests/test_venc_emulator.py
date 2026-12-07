@@ -131,6 +131,7 @@ int main(void) {
 FORK_DRIVER = r'''
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -172,13 +173,16 @@ int main(void) {
     while (!holding) pthread_cond_wait(&held, &gate);
     pthread_mutex_unlock(&gate);
     pid_t child = fork();
+    if (child < 0) return 4;
     if (child == 0) {
         alarm(5);
         dd_venc_closed(fd);
         _exit(0);
     }
     int status = 0;
-    waitpid(child, &status, 0);
+    pid_t waited;
+    do waited = waitpid(child, &status, 0); while (waited < 0 && errno == EINTR);
+    if (waited != child) return 5;
     printf("%s\n", WIFEXITED(status) && WEXITSTATUS(status) == 0 ? "closed" : "stuck");
     return 0;
 }
