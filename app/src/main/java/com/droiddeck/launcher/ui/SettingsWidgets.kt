@@ -936,7 +936,18 @@ fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Mo
                         contentAlignment = Alignment.Center,
                         modifier = tabModifier(value).width(segment).fillMaxHeight()
                             .clip(pillShape)
-                            .glideBorder(hot, pillShape, if (chosen) selectedSegmentFocusColor(pal.signal, colors.onBackground, pal.onSignal) else pal.signal)
+                            .then(
+                                if (chosen) {
+                                    // Keep the selected pill fill unchanged so the ring retains its contrast.
+                                    Modifier.glideBorder(
+                                        hot, pillShape,
+                                        selectedSegmentFocusColor(pal.signal, colors.onBackground, pal.onSignal),
+                                        hotFillAlpha = 0f,
+                                    )
+                                } else {
+                                    Modifier.glideBorder(hot, pillShape, pal.signal)
+                                },
+                            )
                             .hoverable(src)
                             .selectable(selected = chosen, role = Role.Tab, interactionSource = src, indication = LocalIndication.current, onClick = pick)
                             .controllerConfirm(onClick = pick),
