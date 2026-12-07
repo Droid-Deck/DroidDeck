@@ -879,7 +879,6 @@
     <string name="setup_game_debug_logs_hint">Включва диагностика на Proton, Wine и графиката при следващото стартиране на игра. Може да намали производителността и да заеме повече място.</string>
     <string name="setup_game_debug_logs_restart">Рестартирайте тази сесия, за да запазите дневниците за дебъгване на игри</string>
     <string name="setup_logging_update_failed">Записването в дневник не можа да бъде променено. Проверете превключвателя и опитайте пак.</string>
-    <string name="setup_agent_commands">Инструменти за отстраняване на грешки</string>
     <string name="setup_graphics_logs">Подробни дневници за графиката</string>
     <string name="setup_steam_gpu_drawing">Интерфейс на Steam: изрисуване чрез GPU</string>
     <string name="setup_steam_gpu_drawing_hint">При двойката драйвери Xclipse Steam изрисува страниците си софтуерно (изрисуването чрез GPU даваше разбити плочки). Включи за по-бърз интерфейс на Steam, ако изглежда правилно на този телефон.</string>
@@ -1309,6 +1308,7 @@
     <string name="ctrl_size">Размер на бутоните</string>
     <string name="ctrl_adaptive">Адаптивни стикове</string>
     <string name="ctrl_rumble">Вибрация от играта</string>
+    <string name="ctrl_direct_controller">Директен контролер</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Отвори</string>
     <string name="air_triggers_use">Използвай Air Triggers</string>
@@ -2315,7 +2315,6 @@
     <string name="adbpair_waiting_text">Включи безжичното отстраняване на грешки, после докосни „Чифтосване на устройство с код за чифтосване“.</string>
     <string name="adbpair_waiting_long">Включи безжичното отстраняване на грешки, после докосни „Чифтосване на устройство с код за чифтосване“. Остани в Настройки: кодът ще се появи в това известие.</string>
     <string name="adbpair_code_label">6-цифрен код за чифтосване</string>
-    <string name="adbpair_code_hint">Докосни „Въвеждане на код“ и напиши 6-те цифри, показани в Настройки.</string>
     <string name="adbpair_title_code">Въведи кода за чифтосване по Wi-Fi</string>
     <string name="adbpair_title_retry">Опитай кода отново</string>
     <string name="adbpair_enter_code">Въвеждане на код</string>
@@ -4198,4 +4197,9 @@
     <string name="glasses_show_shortcut_hint">Показва плаващия бутон за Smart Glasses върху играта.</string>
     <string name="display_filter_game_profile">Използва се профил %1$s: %2$s</string>
     <string name="display_filter_default_profile">Използва се профилът по подразбиране: %1$s</string>
+    <string name="settings_search_history">История на търсенето</string>
+    <string name="settings_search_history_clear">Изчистване на историята на търсенето</string>
+    <string name="theme_custom_rgb">RGB режим</string>
+    <string name="theme_custom_rgb_hint">Превключва основния цвят и цвета за акценти през дъгата.</string>
+    <string name="theme_custom_rgb_locked">Управлява се от RGB режима, докато е включен.</string>
 </resources>

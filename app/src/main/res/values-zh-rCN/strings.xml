@@ -876,7 +876,6 @@
     <string name="setup_game_debug_logs_hint">在下次启动游戏时包含 Proton、Wine 和图形诊断信息。可能降低性能并占用更多存储空间。</string>
     <string name="setup_game_debug_logs_restart">重启此会话以保存游戏调试日志</string>
     <string name="setup_logging_update_failed">无法更新日志设置。请检查开关后重试。</string>
-    <string name="setup_agent_commands">调试工具</string>
     <string name="setup_graphics_logs">详细图形日志</string>
     <string name="setup_steam_gpu_drawing">Steam 界面：GPU 绘制</string>
     <string name="setup_steam_gpu_drawing_hint">使用 Xclipse 驱动组合时，Steam 以软件方式绘制页面（GPU 绘制会出现图块错乱）。若在这台手机上画面正常，开启即可获得更快的 Steam 界面。</string>
@@ -1386,6 +1385,7 @@
     <string name="ctrl_size">按钮大小</string>
     <string name="ctrl_adaptive">自适应摇杆</string>
     <string name="ctrl_rumble">游戏震动</string>
+    <string name="ctrl_direct_controller">直连手柄</string>
     <string name="air_triggers_title">红魔肩键</string>
     <string name="air_triggers_open">打开</string>
     <string name="air_triggers_use">使用肩键</string>
@@ -2367,7 +2367,6 @@
     <string name="adbpair_waiting_text">开启无线调试，然后点按“使用配对码配对设备”。</string>
     <string name="adbpair_waiting_long">开启无线调试，然后点按“使用配对码配对设备”。请停留在“设置”中：配对码在此通知中输入。</string>
     <string name="adbpair_code_label">6 位配对码</string>
-    <string name="adbpair_code_hint">点按“输入配对码”，然后输入“设置”中显示的 6 位数字。</string>
     <string name="adbpair_title_code">输入 Wi-Fi 配对码</string>
     <string name="adbpair_title_retry">请重新输入配对码</string>
     <string name="adbpair_enter_code">输入配对码</string>
@@ -4166,4 +4165,9 @@
     <string name="glasses_show_shortcut_hint">在游戏画面上显示悬浮的 Smart Glasses 按钮。</string>
     <string name="display_filter_game_profile">正在使用 %1$s 配置：%2$s</string>
     <string name="display_filter_default_profile">正在使用默认配置：%1$s</string>
+    <string name="settings_search_history">搜索历史</string>
+    <string name="settings_search_history_clear">清除搜索历史</string>
+    <string name="theme_custom_rgb">RGB 模式</string>
+    <string name="theme_custom_rgb_hint">让主色和强调色循环显示彩虹色谱。</string>
+    <string name="theme_custom_rgb_locked">启用时由 RGB 模式控制。</string>
 </resources>

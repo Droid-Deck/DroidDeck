@@ -882,7 +882,6 @@
     <string name="setup_game_debug_logs_hint">Includi la diagnostica di Proton, Wine e grafica al prossimo avvio di un gioco. Può ridurre le prestazioni e occupare più spazio.</string>
     <string name="setup_game_debug_logs_restart">Riavvia questa sessione per salvare i log di debug dei giochi</string>
     <string name="setup_logging_update_failed">Impossibile aggiornare i log. Controlla l\'interruttore e riprova.</string>
-    <string name="setup_agent_commands">Strumenti di debug</string>
     <string name="setup_graphics_logs">Log grafici dettagliati</string>
     <string name="setup_steam_gpu_drawing">Interfaccia Steam: rendering GPU</string>
     <string name="setup_steam_gpu_drawing_hint">Con la coppia di driver Xclipse, Steam disegna le pagine via software (il rendering GPU mostrava riquadri danneggiati). Attivala per un\'interfaccia Steam più veloce, se su questo telefono appare corretta.</string>
@@ -1307,6 +1306,7 @@
     <string name="ctrl_size">Dimensione dei tasti</string>
     <string name="ctrl_adaptive">Levette adattive</string>
     <string name="ctrl_rumble">Vibrazione di gioco</string>
+    <string name="ctrl_direct_controller">Controller diretto</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Apri</string>
     <string name="air_triggers_use">Usa gli Air Triggers</string>
@@ -2332,7 +2332,6 @@
     <string name="adbpair_waiting_text">Attiva Debug wireless, poi tocca “Accoppia dispositivo con codice di accoppiamento”.</string>
     <string name="adbpair_waiting_long">Attiva Debug wireless, poi tocca “Accoppia dispositivo con codice di accoppiamento”. Resta in Impostazioni: il codice va inserito in questa notifica.</string>
     <string name="adbpair_code_label">Codice di accoppiamento a 6 cifre</string>
-    <string name="adbpair_code_hint">Tocca Inserisci codice e digita le 6 cifre mostrate in Impostazioni.</string>
     <string name="adbpair_title_code">Inserisci il codice di accoppiamento Wi-Fi</string>
     <string name="adbpair_title_retry">Riprova con il codice</string>
     <string name="adbpair_enter_code">Inserisci codice</string>
@@ -4237,4 +4236,9 @@
     <string name="glasses_show_shortcut_hint">Mostra il pulsante mobile Smart Glasses sopra il gioco.</string>
     <string name="display_filter_game_profile">Profilo %1$s in uso: %2$s</string>
     <string name="display_filter_default_profile">Profilo predefinito in uso: %1$s</string>
+    <string name="settings_search_history">Cronologia ricerche</string>
+    <string name="settings_search_history_clear">Cancella cronologia ricerche</string>
+    <string name="theme_custom_rgb">Modalità RGB</string>
+    <string name="theme_custom_rgb_hint">Alterna i colori principale e di evidenziazione lungo tutto l’arcobaleno.</string>
+    <string name="theme_custom_rgb_locked">Controllato dalla modalità RGB quando è attiva.</string>
 </resources>

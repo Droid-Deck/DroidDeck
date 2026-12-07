@@ -499,7 +499,7 @@ handed-off daemons. With only the hook's handoffs off (`DD_SPAWN_DAEMONS=0`), RE
 runs in workers (`GuestWorkers.enabled`: the native userland, Android 11+, and the
 `childProcessHandoff` session preference, on by default). It does not block Steam. Turning the
 preference off (`droiddeckctl prefs set session childProcessHandoff false --type bool`, with
-Setup > Developer > Debugging tools on; see `docs/agent-control.md`) brings back
+Setup > Developer > droiddeckctl on; see `docs/agent-control.md`) brings back
 the old behavior and the old requirement.
 
 ### C. Plan

@@ -27,9 +27,6 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | droiddeck-esync | Settings › Performance (`droiddeck://settings/performance`) | esync, sync, wine |
 | droiddeck-fsync first | Settings › Performance (`droiddeck://settings/performance`) | fsync, sync, wine |
 | droiddeck-ntsync | Settings › Performance (`droiddeck://settings/performance`) | ntsync, sync, wine |
-| Run proot without seccomp | Settings › Performance (`droiddeck://settings/performance`) | proot |
-| proot fast path | Settings › Performance (`droiddeck://settings/performance`) | proot |
-| Run without proot (experimental) | Settings › Performance (`droiddeck://settings/performance`) | proot |
 | Draw the cursor inside gamescope | Settings › Performance (`droiddeck://settings/performance`) | mouse, cursor |
 | Host name | Settings › Performance (`droiddeck://settings/performance`) | name |
 | Desktop runs as a user | Settings › Performance (`droiddeck://settings/performance`) | root, user, sudo, fakeroot |
@@ -59,7 +56,8 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Game debug logs | Settings › Developer (`droiddeck://settings/developer`) | logs, wine, proton |
 | Enhanced diagnostics for next session | Settings › Developer (`droiddeck://settings/developer`) | logs |
 | Reset all settings | Settings › Developer (`droiddeck://settings/developer`) | default |
-| Developer tools | Settings › Developer (`droiddeck://settings/developer`) | agent, ai, claude, codex |
+| Show developer tools | Settings › Developer (`droiddeck://settings/developer`) | agent, ai, claude, codex |
+| droiddeckctl | Settings › Developer (`droiddeck://settings/developer`) | debugging tools, cli |
 | Detailed graphics logs | Settings › Developer (`droiddeck://settings/developer`) | logs, gpu |
 
 ## Tabs

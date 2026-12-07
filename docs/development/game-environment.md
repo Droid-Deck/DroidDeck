@@ -204,7 +204,7 @@ FEX preset or value chosen for the game itself still applies.
 An Inno Setup installer added as a game runs with the Stability preset's FEX
 settings (full TSO, full x87 precision, no multiblock). Under the default
 Performance + TSO preset the 32-bit setup stub corrupts its own paths and stops
-with Wine's "Path not fpund." dialog (#1277, #3067). The stub is found by the
+with Wine's "Path not found." dialog (#1277, #3067). The stub is found by the
 setup loader's offset-table ID in its resources, or by the `Inno` marker that
 loaders older than 5.1.5 keep at offset 0x30. GOG installs avoid the stub by
 extracting natively. A FEX preset chosen for the installer's own entry still
