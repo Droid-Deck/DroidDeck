@@ -1,0 +1,466 @@
+diff --git a/crates/xodus-cli/src/commands/extract_eappx.rs b/crates/xodus-cli/src/commands/extract_eappx.rs
+index e236002..6bdc624 100644
+--- a/crates/xodus-cli/src/commands/extract_eappx.rs
++++ b/crates/xodus-cli/src/commands/extract_eappx.rs
+@@ -430,8 +430,17 @@ impl Layout {
+         Self { bounds, len }
+     }
+ 
++    fn contains(&self, info: &eappx::FileInfo) -> bool {
++        let size = Self::entry_size(info);
++        size > 0 && self.stored(info) == size
++    }
++
++    fn entry_size(info: &eappx::FileInfo) -> u64 {
++        if info.compression_type == 1 { info.compressed_length } else { info.uncompressed_length }
++    }
++
+     fn stored(&self, info: &eappx::FileInfo) -> u64 {
+-        let size = if info.compression_type == 1 { info.compressed_length } else { info.uncompressed_length };
++        let size = Self::entry_size(info);
+         let next = self
+             .bounds
+             .get(self.bounds.partition_point(|&bound| bound <= info.offset_to_file))
+@@ -562,36 +571,40 @@ fn derive(
+         return Err(Failure::at("nesting", infile, "bundle nesting exceeds the limit"));
+     }
+ 
+-    let opened = nested
+-        .into_iter()
+-        .map(|path| {
+-            let file = std::fs::File::open(&path).map_err(|e| Failure::at("open", &path, &e.to_string()))?;
+-            let len = file.metadata().map_err(|e| Failure::at("open", &path, &e.to_string()))?.len();
+-            Ok((path, file, len))
+-        })
+-        .collect::<Result<Vec<_>, Failure>>()?;
+-    let children: Vec<Source> = opened
+-        .iter()
+-        .map(|(path, file, len)| Source { file, origin: source.origin, name: path.clone(), start: 0, len: *len })
+-        .collect();
+-
+     if let Some(meter) = meter {
+-        meter.expect(inner.iter().map(package_size).sum::<u64>() + children.iter().map(package_size).sum::<u64>());
++        let planned = nested.iter().try_fold(0u64, |total, path| {
++            with_copied_member(path, source.origin, |child| Ok(total.saturating_add(package_size(child))))
++        })?;
++        meter.expect(inner.iter().map(package_size).sum::<u64>().saturating_add(planned));
+     }
+     for member in &inner {
+         derive(member, &outdir.join(stem(&member.name)?), keys, depth + 1, meter, release)?;
+     }
+-    for child in &children {
+-        derive(child, &outdir.join(stem(&child.name)?), keys, depth + 1, meter, None)?;
++    for path in nested {
++        with_copied_member(&path, source.origin, |child| {
++            derive(child, &outdir.join(stem(&child.name)?), keys, depth + 1, meter, None)
++        })?;
+         // The member's bytes are no longer needed once its contents are on disk.
+         // A bundle of a full title holds tens of gigabytes, and keeping every
+         // member beside the decrypted copy doubles what the install occupies.
+-        std::fs::remove_file(&child.name).ok();
++        std::fs::remove_file(&path).ok();
+     }
+ 
+     Ok(())
+ }
+ 
++// Keep the descriptor scoped to this one read or extraction so unlinking a
++// completed copy actually frees its blocks before the next member starts.
++fn with_copied_member<T>(
++    path: &Path,
++    origin: &Path,
++    f: impl FnOnce(&Source<'_>) -> Result<T, Failure>,
++) -> Result<T, Failure> {
++    let file = std::fs::File::open(path).map_err(|e| Failure::at("open", path, &e.to_string()))?;
++    let len = file.metadata().map_err(|e| Failure::at("open", path, &e.to_string()))?.len();
++    f(&Source { file: &file, origin, name: path.to_path_buf(), start: 0, len })
++}
++
+ fn unbundle<'a>(
+     source: &Source<'a>,
+     eappx: &EAppxFile,
+@@ -601,6 +614,10 @@ fn unbundle<'a>(
+ ) -> Result<Vec<Source<'a>>, Failure> {
+     let infile = source.name.as_path();
+     let members = bundle_members(eappx, reader).map_err(|e| Failure::at("extract", infile, &e))?;
++    let layout = Layout::of(eappx, source.len);
++    if members.iter().any(|member| !layout.contains(&member.info)) {
++        return Err(Failure::at("extract", infile, "a bundle member overlaps another entry or extends outside the package"));
++    }
+     let shared: Vec<u64> = members.iter().map(|member| member.info.offset_to_file).collect();
+ 
+     let mut written = Vec::new();
+@@ -632,7 +649,6 @@ fn unbundle<'a>(
+     if let Some(meter) = meter {
+         meter.roll(written.iter().map(|(info, _)| info.uncompressed_length).sum());
+     }
+-    let layout = Layout::of(eappx, source.len);
+     for (info, name) in written {
+         save(eappx, &layout, reader, info, outdir, &name).map_err(|e| Failure::at("extract", infile, &e.to_string()))?;
+     }
+@@ -662,9 +678,15 @@ impl Footprint {
+         self.files = self.files.saturating_add(other.files);
+     }
+ 
++    pub fn allocated(&self) -> u64 {
++        // Upper bound for data blocks retained by the output after this container
++        // is gone. The planner must carry this allowance into later containers.
++        self.unpacked.saturating_add(self.files.saturating_mul(self.block.saturating_sub(1)))
++    }
++
+     pub fn extra(&self, releases: bool) -> u64 {
+         if !releases {
+-            return self.unpacked;
++            return self.allocated();
+         }
+         self.growth
+             .saturating_add(self.files.saturating_mul(2).saturating_mul(self.block))
+@@ -702,6 +724,9 @@ fn measure(source: &Source, depth: usize) -> Option<Footprint> {
+     let mut written = Vec::new();
+     if header.is_bundle() {
+         let members = bundle_members(&eappx, &mut reader).ok()?;
++        if members.iter().any(|member| !layout.contains(&member.info)) {
++            return None;
++        }
+         let shared: Vec<u64> = members.iter().map(|member| member.info.offset_to_file).collect();
+         for file in &eappx.blockmap.files {
+             let footer = eappx.find_footer_for_file(file.id())?;
+@@ -934,6 +959,16 @@ mod release_tests {
+         std::fs::remove_dir_all(&root).ok();
+     }
+ 
++    #[test]
++    fn bundle_members_must_end_before_the_next_entry() {
++        let layout = Layout { bounds: vec![0, 100, 300, 1000], len: 1200 };
++        assert!(layout.contains(&info(100, 200, 0, 0)));
++        assert!(!layout.contains(&info(100, 201, 0, 0)));
++        assert!(layout.contains(&info(100, 1000, 200, 1)));
++        assert!(!layout.contains(&info(100, 1000, 201, 1)));
++        assert!(!layout.contains(&info(1000, 201, 0, 0)));
++    }
++
+     #[test]
+     fn a_file_never_claims_bytes_past_the_next_entry() {
+         let layout = Layout { bounds: vec![0, 100, 300, 1000], len: 1200 };
+@@ -1032,7 +1067,8 @@ mod release_tests {
+     #[test]
+     fn the_extra_space_depends_on_whether_bytes_are_given_back() {
+         let footprint = Footprint { unpacked: 80_000_000_000, growth: 1_000, files: 10, block: 4096 };
+-        assert_eq!(footprint.extra(false), 80_000_000_000);
++        assert_eq!(footprint.allocated(), 80_000_000_000 + 10 * 4095);
++        assert_eq!(footprint.extra(false), footprint.allocated());
+         assert_eq!(footprint.extra(true), 1_000 + 10 * 2 * 4096 + in_flight());
+     }
+ }
+diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/src/commands/legacy_install.rs
+index a98d0fd..933554f 100755
+--- a/crates/xodus-cli/src/commands/legacy_install.rs
++++ b/crates/xodus-cli/src/commands/legacy_install.rs
+@@ -25,6 +25,12 @@ use xodus::tokens::TokenManager;
+ /// Downloaded containers live here until extraction succeeds. They are large and
+ /// useless afterwards, so they are removed on success and kept on failure.
+ const CONTAINER_DIR: &str = ".xodus-container";
++/// Extraction output is kept separate from both downloads and the live install.
++const UNPACK_DIR: &str = ".droiddeck-legacy-unpack";
++const UNPACK_MARKER: &str = ".owned-by-droiddeck";
++const UNPACK_CONTENT: &str = "output";
++const UNPACK_MARKER_VALUE: &[u8] = b"DroidDeck legacy install staging v1\n";
++const INSTALL_LOCK: &str = ".nexus-streaming.lock";
+ /// Content keys for the containers above, removed alongside them.
+ const KEYS_DIR: &str = ".xodus-keys";
+ /// The manifest the launcher resolves executables against, expected at the root.
+@@ -43,6 +49,62 @@ fn is_legacy_name(name: &str) -> bool {
+     name.ends_with(".eappx") || name.ends_with(".eappxbundle")
+ }
+ 
++/// Called under the destination lock, before measuring free space. Reclaim only
++/// output left by a previous extraction attempt, not an existing installation
++/// or otherwise unrecognised contents of the download directory.
++fn discard_unpack_output(store: &Path) -> std::io::Result<()> {
++    match std::fs::symlink_metadata(store) {
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
++        Err(error) => return Err(error),
++        Ok(meta) if !meta.is_dir() => return Err(std::io::Error::other("not a download directory")),
++        Ok(_) => (),
++    }
++    let work = store.join(UNPACK_DIR);
++    match std::fs::symlink_metadata(&work) {
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
++        Err(error) => return Err(error),
++        Ok(meta) if !meta.is_dir() => return Err(std::io::Error::other("not an extraction directory")),
++        Ok(_) => (),
++    }
++    let marker = work.join(UNPACK_MARKER);
++    if !std::fs::symlink_metadata(&marker).is_ok_and(|meta| {
++        meta.is_file() && meta.len() == UNPACK_MARKER_VALUE.len() as u64
++    }) || std::fs::read(&marker)? != UNPACK_MARKER_VALUE {
++        return Err(std::io::Error::other("unrecognised extraction directory"));
++    }
++    // The only owned children are the marker and the extracted output. Leave
++    // any unexpected siblings untouched and fail rather than clearing the work dir.
++    for entry in std::fs::read_dir(&work)? {
++        let name = entry?.file_name();
++        if name != UNPACK_MARKER && name != UNPACK_CONTENT {
++            return Err(std::io::Error::other("unexpected file in extraction directory"));
++        }
++    }
++    let output = work.join(UNPACK_CONTENT);
++    match std::fs::symlink_metadata(&output) {
++        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(&output)?,
++        Ok(_) => return Err(std::io::Error::other("not an extraction output directory")),
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
++        Err(error) => return Err(error),
++    }
++    std::fs::remove_file(marker)?;
++    std::fs::remove_dir(work)
++}
++
++fn prepare_unpack_output(store: &Path) -> std::io::Result<PathBuf> {
++    let work = store.join(UNPACK_DIR);
++    std::fs::create_dir(&work)?;
++    let marker = work.join(UNPACK_MARKER);
++    if let Err(error) = std::fs::write(&marker, UNPACK_MARKER_VALUE) {
++        let _ = std::fs::remove_file(marker);
++        let _ = std::fs::remove_dir(&work);
++        return Err(error);
++    }
++    let output = work.join(UNPACK_CONTENT);
++    std::fs::create_dir(&output)?;
++    Ok(output)
++}
++
+ /// Free bytes on the filesystem holding `path`, or `None` when it cannot be read.
+ ///
+ /// The install runs inside the device's own Linux environment, where `df -P -k` is
+@@ -332,7 +394,7 @@ pub async fn run(
+         .write(true)
+         .create(true)
+         .truncate(false)
+-        .open(destination.join(".nexus-streaming.lock"))
++        .open(destination.join(INSTALL_LOCK))
+         .and_then(|file| fs2::FileExt::try_lock_exclusive(&file).map(|()| file))
+     {
+         Ok(file) => file,
+@@ -453,11 +515,18 @@ pub async fn run(
+         let Some(name) = Path::new(&container.name).file_name() else {
+             return fail("unusable-name", "Microsoft returned an unusable package name");
+         };
++        if name.eq_ignore_ascii_case(UNPACK_DIR) {
++            return fail("unusable-name", "Microsoft returned a reserved package name");
++        }
+         if !names.insert(name.to_string_lossy().to_ascii_lowercase()) {
+             return fail("duplicate-container", "Microsoft listed two packages under one name");
+         }
+     }
+-    if let Ok(entries) = std::fs::read_dir(destination.join(CONTAINER_DIR)) {
++    let store = destination.join(CONTAINER_DIR);
++    if let Err(error) = discard_unpack_output(&store) {
++        return fail("staging-failed", &format!("Could not clear incomplete extraction output: {error}"));
++    }
++    if let Ok(entries) = std::fs::read_dir(&store) {
+         for entry in entries.flatten() {
+             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+             if !names.contains(&name) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+@@ -468,7 +537,7 @@ pub async fn run(
+     let mut held = 0u64;
+     for container in &install.containers {
+         let Some(name) = Path::new(&container.name).file_name() else { continue };
+-        let staged = destination.join(CONTAINER_DIR).join(name);
++        let staged = store.join(name);
+         let Ok(meta) = std::fs::symlink_metadata(&staged) else { continue };
+         if meta.is_file() && container.size > 0 && meta.len() == container.size {
+             held = held.saturating_add(meta.len());
+@@ -503,7 +572,6 @@ pub async fn run(
+         return fail("no-keys", "The license contained no content keys for this title");
+     }
+ 
+-    let store = destination.join(CONTAINER_DIR);
+     if let Err(error) = tokio::fs::create_dir_all(&store).await {
+         return fail("staging-folder-failed", &format!("Could not prepare the staging folder: {error}"));
+     }
+@@ -555,13 +623,18 @@ pub async fn run(
+         downloaded.push(target);
+     }
+ 
++    // Reuse a complete staged download for the network phase regardless of
++    // writability. Reclaiming its bytes during extraction is a separate decision.
++    let release_plan: Vec<bool> = downloaded.iter().map(|path| {
++        releases && std::fs::OpenOptions::new().write(true).open(path).is_ok()
++    }).collect();
+     if let Some(free) = free_bytes(&destination) {
+         let steps: Vec<Step> = downloaded
+-            .iter()
+-            .map(|container| {
++            .iter().zip(release_plan.iter().copied())
++            .map(|(container, releases)| {
+                 let size = std::fs::metadata(container).map_or(0, |meta| meta.len());
+                 match crate::commands::extract_eappx::footprint(container) {
+-                    Some(footprint) => Step { container: size, during: footprint.extra(releases), after: footprint.unpacked },
++                    Some(footprint) => Step { container: size, during: footprint.extra(releases), after: footprint.allocated() },
+                     None => Step { container: size, during: size.saturating_add(size / 10), after: size },
+                 }
+             })
+@@ -579,26 +652,29 @@ pub async fn run(
+         }
+     }
+ 
++    let unpack_output = match prepare_unpack_output(&store) {
++        Ok(path) => path,
++        Err(error) => return fail("staging-folder-failed", &format!("Could not prepare extraction output: {error}")),
++    };
+     progress.phase("installing");
+     let key_file_text = key_file.display().to_string();
+     let meter = std::sync::Arc::new(crate::commands::extract_eappx::Meter::default());
+     // Taken before the first byte is written, so growth of the folder is the
+     // progress of the unpack and not the container that was already downloaded.
+-    let baseline = crate::commands::extract_eappx::tree_size(&destination);
+     let mut high = 0u64;
+-    for container in &downloaded {
++    for (container, releases) in downloaded.iter().zip(release_plan) {
+         let source = container.display().to_string();
+         // Unpacking never yields, so it runs on a blocking thread and this task
+         // reports the counter while it works. Without that, the phase would only
+         // be visible once it had finished.
+         let unpacking = tokio::task::spawn_blocking({
+-            let destination = destination.clone();
++            let unpack_output = unpack_output.clone();
+             let key_file_text = key_file_text.clone();
+             let meter = meter.clone();
+             move || {
+                 crate::commands::extract_eappx::run_blocking(
+                     source,
+-                    destination.display().to_string(),
++                    unpack_output.display().to_string(),
+                     Some(key_file_text),
+                     Some(&meter),
+                     // A full title is tens of gigabytes. Holding the container
+@@ -618,7 +694,7 @@ pub async fn run(
+             }
+             // A bundle member is one file, so its bytes are only visible on disk.
+             if meter.written.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+-                let on_disk = crate::commands::extract_eappx::tree_size(&destination).saturating_sub(baseline);
++                let on_disk = crate::commands::extract_eappx::tree_size(&unpack_output);
+                 done = done.max(on_disk);
+             }
+             // Deleting the container takes bytes off the disk, so the reported
+@@ -641,7 +717,7 @@ pub async fn run(
+     // A bundle extracts each member into its own directory, so the manifest ends
+     // up one level down. The launcher resolves executables relative to the game
+     // folder and requires the manifest at its root, so lift a lone member up.
+-    if let Err(error) = hoist(&destination) {
++    if let Err(error) = publish_unpack_output(&unpack_output, &destination) {
+         return fail("hoist-failed", &error);
+     }
+ 
+@@ -1056,10 +1132,27 @@ fn hoist(destination: &Path) -> Result<(), String> {
+         ));
+     }
+     let inner = candidates.remove(0);
+-    let entries: Vec<_> = std::fs::read_dir(&inner)
++    move_package_entries(&inner, destination, updating, false)?;
++    std::fs::remove_dir(&inner).map_err(|error| format!("Could not remove the package folder: {error}"))?;
++    Ok(())
++}
++
++fn publish_unpack_output(output: &Path, destination: &Path) -> Result<(), String> {
++    hoist(output)?;
++    move_package_entries(output, destination, has_manifest(destination), true)
++}
++
++fn move_package_entries(inner: &Path, destination: &Path, updating: bool, publishing: bool) -> Result<(), String> {
++    let entries: Vec<_> = std::fs::read_dir(inner)
+         .map_err(|error| format!("Could not list the package folder: {error}"))?
+-        .filter_map(Result::ok)
+-        .collect();
++        .collect::<Result<_, _>>()
++        .map_err(|error| format!("Could not read a package entry: {error}"))?;
++    if publishing && entries.iter().any(|entry| {
++        let name = entry.file_name();
++        [CONTAINER_DIR, KEYS_DIR, INSTALL_LOCK, FRAMEWORK_DIR].iter().any(|reserved| name.eq_ignore_ascii_case(reserved))
++    }) {
++        return Err("Extraction would overwrite installer state".into());
++    }
+     if !updating {
+         for entry in &entries {
+             let name = entry.file_name();
+@@ -1124,7 +1217,6 @@ fn hoist(destination: &Path) -> Result<(), String> {
+             removed.map_err(|error| format!("Could not remove replaced backup: {error}"))?;
+         }
+     }
+-    std::fs::remove_dir(&inner).map_err(|error| format!("Could not remove the package folder: {error}"))?;
+     Ok(())
+ }
+ 
+@@ -1238,6 +1330,72 @@ mod tests {
+         path
+     }
+ 
++    #[test]
++    fn retry_discards_only_attempt_output_and_keeps_download_and_existing_game() {
++        let root = scratch("retry-output");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        std::fs::write(root.join("installed.exe"), b"installed").unwrap();
++        std::fs::write(store.join("held.eappx"), b"download").unwrap();
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(output.join("partial.exe"), b"partial").unwrap();
++
++        discard_unpack_output(&store).unwrap();
++        assert!(!output.exists());
++        assert_eq!(std::fs::read(root.join("installed.exe")).unwrap(), b"installed");
++        assert_eq!(std::fs::read(store.join("held.eappx")).unwrap(), b"download");
++        assert!(prepare_unpack_output(&store).unwrap().is_dir());
++        std::fs::remove_dir_all(&root).ok();
++    }
++
++    #[test]
++    fn retry_preserves_unrecognized_extraction_directories() {
++        let root = scratch("unknown-output");
++        let work = root.join(UNPACK_DIR);
++        std::fs::create_dir(&work).unwrap();
++        std::fs::write(work.join("unrelated"), b"keep").unwrap();
++
++        assert!(discard_unpack_output(&root).is_err());
++        assert_eq!(std::fs::read(work.join("unrelated")).unwrap(), b"keep");
++        std::fs::remove_dir_all(&root).ok();
++    }
++
++    #[test]
++    fn retry_does_not_follow_a_download_directory_symlink() {
++        let root = scratch("retry-link");
++        let actual = root.join("other");
++        std::fs::create_dir(&actual).unwrap();
++        let output = prepare_unpack_output(&actual).unwrap();
++        std::fs::write(output.join("partial.exe"), b"keep").unwrap();
++        let link = root.join(CONTAINER_DIR);
++        std::os::unix::fs::symlink(actual, &link).unwrap();
++
++        assert!(discard_unpack_output(&link).is_err());
++        assert_eq!(std::fs::read(output.join("partial.exe")).unwrap(), b"keep");
++        std::fs::remove_dir_all(&root).ok();
++    }
++
++    #[test]
++    fn publishing_a_staged_update_preserves_unrelated_game_files() {
++        let root = scratch("publish-output");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        std::fs::write(root.join(LEGACY_MANIFEST), b"<Package/>").unwrap();
++        std::fs::write(root.join("game.exe"), b"old").unwrap();
++        std::fs::write(root.join("unrelated"), b"keep").unwrap();
++        let output = prepare_unpack_output(&store).unwrap();
++        let member = output.join("member");
++        std::fs::create_dir(&member).unwrap();
++        std::fs::write(member.join(LEGACY_MANIFEST), b"<Package/>").unwrap();
++        std::fs::write(member.join("game.exe"), b"new").unwrap();
++
++        publish_unpack_output(&output, &root).unwrap();
++        assert_eq!(std::fs::read(root.join("game.exe")).unwrap(), b"new");
++        assert_eq!(std::fs::read(root.join("unrelated")).unwrap(), b"keep");
++        assert!(root.join(LEGACY_MANIFEST).is_file());
++        std::fs::remove_dir_all(&root).ok();
++    }
++
+     #[test]
+     fn only_eappx_containers_are_treated_as_legacy() {
+         for name in ["a.eappx", "A.EAPPX", "game.eappxbundle", "Game.EAppxBundle"] {
