@@ -152,8 +152,11 @@ class StoreRestorationTest {
             assertTrue(sentToSteam)
             assertNull(StoresState.steamPicking)
         }
-        assertTrue(shouldUseDroidDeckSteamInstaller(item, nativeInstallAvailable = true))
-        assertEquals(false, shouldUseDroidDeckSteamInstaller(item, nativeInstallAvailable = false))
+        var nativeInstallAvailable = false
+        val isNativeInstallerAvailable = { nativeInstallAvailable }
+        assertEquals(false, shouldUseDroidDeckSteamInstaller(item, isNativeInstallerAvailable))
+        nativeInstallAvailable = true
+        assertTrue(shouldUseDroidDeckSteamInstaller(item, isNativeInstallerAvailable))
     }
 
     @Test fun anUnfinishedOwnedSteamGameKeepsResumeAndClearActions() {

@@ -41,6 +41,10 @@ class SteamBackendCatalogTest {
         assertEquals(false, steamCatalogSelectionMatches("account-a", null, null, "account-b"))
         assertEquals(true, steamCatalogSelectionMatches("account-a", "account-a", "account-a", "account-a"))
         assertEquals(true, steamCatalogSelectionMatches(null, null, null, null))
+        assertEquals(false, steamAccountChangeShouldForgetCache(null, "account-a"))
+        assertEquals(false, steamAccountChangeShouldForgetCache("account-a", "account-a"))
+        assertEquals(true, steamAccountChangeShouldForgetCache("account-a", "account-b"))
+        assertEquals(true, steamAccountChangeShouldForgetCache("account-a", null))
     }
 
     @Test fun nativeInstallerRequiresTheSteamEngineToBeSignedIntoTheSelectedAccount() {

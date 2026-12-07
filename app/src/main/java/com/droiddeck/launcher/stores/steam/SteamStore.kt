@@ -759,8 +759,9 @@ internal object SteamBackend : StoreBackend {
     }
 
     internal fun accountChanged(steamId: String?): Boolean {
-        val (request, revision) = synchronized(catalogLock) {
+        val (request, revision, forgetCachedLibrary) = synchronized(catalogLock) {
             if (steamCatalogSelectionMatches(selectedSteamId, catalogSteamId, clientCatalogSteamId, steamId)) return false
+            val previousSteamId = selectedSteamId
             selectedSteamId = steamId
             val request = syncSequence.incrementAndGet()
             catalogSteamId = null
@@ -770,7 +771,7 @@ internal object SteamBackend : StoreBackend {
             hasClientCatalog = false
             hasOwnedCatalog = false
             SteamStore.cancelLibrarySync()
-            request to ++catalogRevision
+            Triple(request, ++catalogRevision, steamAccountChangeShouldForgetCache(previousSteamId, steamId))
         }
         StoresState.post {
             synchronized(catalogLock) {
@@ -780,7 +781,7 @@ internal object SteamBackend : StoreBackend {
                 }
             }
         }
-        return true
+        return forgetCachedLibrary
     }
 
     internal fun canUseDroidDeckInstaller(): Boolean = synchronized(catalogLock) {
@@ -823,6 +824,9 @@ internal fun steamCatalogAccountMatches(ownedSteamId: String?, clientSteamId: St
 internal fun steamCatalogSelectionMatches(
     previousSteamId: String?, ownedSteamId: String?, clientSteamId: String?, selectedSteamId: String?,
 ): Boolean = previousSteamId == selectedSteamId && steamCatalogAccountMatches(ownedSteamId, clientSteamId, selectedSteamId)
+
+internal fun steamAccountChangeShouldForgetCache(previousSteamId: String?, selectedSteamId: String?): Boolean =
+    previousSteamId != null && previousSteamId != selectedSteamId
 
 internal fun steamNativeInstallAvailable(signingOut: Boolean, selectedSteamId: String?, engineSteamId: String?): Boolean =
     !signingOut && !selectedSteamId.isNullOrBlank() && selectedSteamId == engineSteamId
