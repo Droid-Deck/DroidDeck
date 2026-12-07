@@ -3898,6 +3898,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             } else if (launchFailure == com.droiddeck.launcher.session.SessionLaunchFailure.GPU_DEVICE_LOST) {
                 val gpu = com.droiddeck.launcher.gpu.GpuInfo.detect()
                 val msgRes = if (!com.droiddeck.launcher.core.DeviceSupport.adreno() &&
+                    !com.droiddeck.launcher.gpu.SystemVulkanDriver.isAvailable() &&
                     !com.droiddeck.launcher.session.VenusComponent.wanted(this)
                 ) {
                     R.string.session_end_gpu_device_lost_venus
