@@ -3220,7 +3220,8 @@ static void render_scene(void) {
     g_scene_layer_only = hdr_route == 3 || layer_only;
     const int bfi = g_bfi_running && !g_scene_layer_only;
     /* Quest shows every scene on a display layer: its Android swapchain shows corrupt frames. */
-    const int sys_frc = !g_scene_layer_only && !vkp_quest_layer_presentation() && system_frc_active(now_ns());
+    const int frc_ok = !g_scene_layer_only && !vkp_quest_layer_presentation();
+    const int sys_frc = frc_ok && system_frc_active(now_ns());
     /* The compositor pass BFI and the system's interpolation need is route 2; a fullscreen HDR scene on route 0 would
      * lose its HDR there too. */
     if ((bfi || sys_frc) && (hdr_route == 1 || (hdr_route == 0 && hs.n_hdr > 0))) hdr_route = 2;
@@ -3284,28 +3285,33 @@ static void render_scene(void) {
     } else if (hdr_route == 0 || hdr_route == 3) {
     const int pass_on = fx_on || framegen;
     tell_overlay_planes();
+    /* Probes stay off HDR scenes and frame generation: those would change route, not just presentation. */
+    const int frc_probe = frc_ok && !sys_frc && !framegen && !bfi && hdr_route == 0 && hs.n_hdr == 0 &&
+                          system_frc_probe(now_ns());
     const int fg_layer = framegen && !sys_frc && !g_mirror_capture && hdr_route == 0 && framegen_fits_layer();
     g_framegen_layer = fg_layer;
-    int li = (g_zero_copy && !g_mirror_capture && (!framegen || fg_layer) && !bfi && !sys_frc && !cardboard && !cursor_on)
+    int li = (g_zero_copy && !g_mirror_capture && (!framegen || fg_layer) && !bfi && !sys_frc && !frc_probe && !cardboard &&
+                  !cursor_on)
                  ? layer_candidate(&dl, w, h) : -1;
     int over = li >= 0 ? dl.n - 1 - li : 0;
     const int fx_blocks = (li >= 0 && fx_on && over > 0);
     if (fx_blocks) { li = -1; over = 0; }
     const int ov_blocks = (li >= 0 && over > 0 && !fx_blocks && !sc_layer_overlay_affordable());
     if (ov_blocks) { li = -1; over = 0; }
-    const int blocked = sys_frc ? 5 : (framegen && !fg_layer) ? 1 : bfi ? 4 : (fx_blocks ? 2 : (ov_blocks ? 3 : 0));
-    if (g_zero_copy && !cursor_on && blocked != g_zero_copy_paused) {
-        g_zero_copy_paused = blocked;
-        if (blocked == 1)
+    const int blocked = sys_frc ? 5 : frc_probe ? 6 : (framegen && !fg_layer) ? 1 : bfi ? 4 : (fx_blocks ? 2 : (ov_blocks ? 3 : 0));
+    const int said = blocked == 6 ? 0 : blocked;
+    if (g_zero_copy && !cursor_on && said != g_zero_copy_paused) {
+        g_zero_copy_paused = said;
+        if (said == 1)
             droiddeck_log("framegen", "zero-copy paused: frame generation needs the compositor pass");
-        else if (blocked == 2)
+        else if (said == 2)
             droiddeck_log("effects", "zero-copy paused: a window above the game needs the compositor pass for the whole scene");
-        else if (blocked == 4)
+        else if (said == 4)
             droiddeck_log("bfi", "zero-copy paused: black frame insertion needs the compositor pass");
-        else if (blocked == 5)
+        else if (said == 5)
             droiddeck_log("layer", "zero-copy paused: the system's frame interpolation is on, and it only sees frames "
                                    "drawn on the app's own surface");
-        else if (blocked == 3) {
+        else if (said == 3) {
             const struct vkp_draw *top = &dl.d[dl.n - 1];
             struct surface *ts = surface_for_image(top->img);
             droiddeck_log("layer", "zero-copy paused: a window above the game (%dx%d at %d,%d%s, %s) would need a second "
@@ -3403,6 +3409,7 @@ static void render_scene(void) {
                  : !g_zero_copy ? "zero-copy presentation is off"
                  : framegen ? "frame generation needs the compositor pass"
                  : bfi ? "black frame insertion needs the compositor pass"
+                 : sys_frc || frc_probe ? "the system's frame interpolation only sees the app's own surface"
                  : "it is not the one fullscreen window (only that one gets its own display layer)";
     }
     }

@@ -1,10 +1,14 @@
 #include "system_frc.h"
 
 #include <stdlib.h>
+#include <string.h>
 #include <sys/system_properties.h>
 
 #define SYSTEM_FRC_PROP "vendor.gpp.gfrc.interp.rate"
 #define SYSTEM_FRC_CHECK_NS 500000000LL
+#define SYSTEM_FRC_GPP_PROP "vendor.gpp.create_frc_extension"
+#define SYSTEM_FRC_PROBE_PERIOD_NS 10000000000LL
+#define SYSTEM_FRC_PROBE_NS 1500000000LL
 
 struct rate_read {
     int active;
@@ -37,4 +41,13 @@ int system_frc_active(int64_t now_ns) {
     __system_property_read_callback(g_prop, read_rate, &r);
     g_serial = r.serial;
     return g_active = r.active;
+}
+
+int system_frc_probe(int64_t now_ns) {
+    static int gpp = -1;
+    if (gpp < 0) {
+        char v[PROP_VALUE_MAX] = {0};
+        gpp = __system_property_get(SYSTEM_FRC_GPP_PROP, v) > 0 && strcmp(v, "1") == 0;
+    }
+    return gpp && now_ns % SYSTEM_FRC_PROBE_PERIOD_NS < SYSTEM_FRC_PROBE_NS;
 }

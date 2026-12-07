@@ -8,7 +8,16 @@
 
 struct prop_info { char value[16]; uint32_t serial; };
 static struct prop_info g_fake;
-static int g_exists, g_finds, g_reads;
+static int g_exists, g_finds, g_reads, g_gpp_gets;
+static const char *g_gpp = "1";
+
+int __system_property_get(const char *name, char *value) {
+    g_gpp_gets++;
+    assert(!strcmp(name, "vendor.gpp.create_frc_extension"));
+    if (!g_gpp) { value[0] = 0; return 0; }
+    snprintf(value, PROP_VALUE_MAX, "%s", g_gpp);
+    return (int)strlen(value);
+}
 
 const prop_info *__system_property_find(const char *name) {
     g_finds++;
@@ -56,5 +65,13 @@ int main(void) {
     set_value("");
     assert(system_frc_active(4 * s) == 0);
     puts("PASS: system frame interpolation property");
+
+    assert(system_frc_probe(10 * s) == 1);
+    assert(system_frc_probe(10 * s + 3 * half - 1) == 1);
+    assert(system_frc_probe(10 * s + 3 * half) == 0);
+    assert(system_frc_probe(19 * s + half) == 0);
+    assert(system_frc_probe(20 * s) == 1);
+    assert(g_gpp_gets == 1);
+    puts("PASS: system frame interpolation probe");
     return 0;
 }
