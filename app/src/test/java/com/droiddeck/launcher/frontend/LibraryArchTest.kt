@@ -63,6 +63,14 @@ class LibraryArchTest {
         fun listed() = Library.launchableGames(app, arch = "arm64").map { it.library to it.gameFiles }
         assertTrue(AddedGames.addExe(app, launcher) is AddedGames.AddResult.Added)
         assertEquals(listOf("internal" to folder, Library.ADDED to folder), listed())
+        val previous = Library.launchableGames(app, arch = "arm64").filter { it.library == Library.ADDED }
+            .map { it.withArt(null, null, null) }
+        val quick = Library.steamGames(app, arch = "arm64")
+        assertEquals(quick.map { it.gameId } + previous.single().gameId,
+            Library.mergeQuickSteamGames(quick, previous, setOf(folder.absolutePath)).map { it.gameId })
+        val duplicate = Library.SteamGame(99, "Main executable", null, Library.ADDED, gameFiles = folder)
+        assertEquals(quick.map { it.gameId },
+            Library.mergeQuickSteamGames(quick, listOf(duplicate), setOf(folder.absolutePath)).map { it.gameId })
         assertTrue(AddedGames.addExe(app, main) is AddedGames.AddResult.Switched)
         assertEquals(listOf("internal" to folder), listed())
     }

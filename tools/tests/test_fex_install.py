@@ -117,6 +117,28 @@ class FexInstallTest(unittest.TestCase):
                 self.assertEqual("old thunk\n", (self.root / "usr/local" / side / name).read_text())
                 self.assertEqual("stale\n", (self.root / "usr/local" / side / "libwayland-client-thunk.so").read_text())
 
+    def test_a_build_without_a_patch_list_drops_the_old_one(self):
+        marker = self.root / "usr/local/share/fex-emu/.droiddeck-patches"
+        marker.write_text("fixed-guest-memory-above-host-address-limit\n")
+        self.assertEqual("OK", self.install(installed_loads=True)[0])
+        self.assertFalse(marker.exists())
+
+    def test_a_failed_install_keeps_the_old_patch_list(self):
+        marker = self.root / "usr/local/share/fex-emu/.droiddeck-patches"
+        marker.write_text("fixed-guest-memory-above-host-address-limit\n")
+        self.assertEqual("FAILED", self.install(installed_loads=False)[0])
+        self.assertEqual("fixed-guest-memory-above-host-address-limit\n", marker.read_text())
+
+    def test_a_build_with_a_patch_list_installs_it(self):
+        (self.root / "usr/local/share/fex-emu/.droiddeck-patches").write_text("openat2-enosys-fallback\n")
+        shipped = Path(self.temp.name) / "pkg/usr/local/share/fex-emu"
+        shipped.mkdir(parents=True)
+        (shipped / ".droiddeck-patches").write_text("fixed-guest-memory-above-host-address-limit\n")
+        self.pack()
+        self.assertEqual("OK", self.install(installed_loads=True)[0])
+        self.assertEqual("fixed-guest-memory-above-host-address-limit\n",
+                         (self.root / "usr/local/share/fex-emu/.droiddeck-patches").read_text())
+
     def test_an_archive_that_does_not_match_installs_nothing(self):
         result, err = self.install(installed_loads=True, sha="0" * 64)
         self.assertEqual("FAILED", result)

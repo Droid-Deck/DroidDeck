@@ -23,6 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -31,6 +34,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.getValue
+import com.droiddeck.launcher.session.SessionPrefs
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -65,6 +69,21 @@ internal val GlassesIcon: ImageVector by lazy {
             moveTo(21.5f, 10f); lineTo(22.2f, 7.6f)
         }
     }.build()
+}
+
+@Composable
+internal fun rememberShowGlassesShortcut(): Boolean {
+    val context = LocalContext.current
+    var show by remember(context) { mutableStateOf(SessionPrefs.showGlassesShortcut(context)) }
+    DisposableEffect(context) {
+        val preferences = context.getSharedPreferences("session", android.content.Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "showGlassesShortcut") show = SessionPrefs.showGlassesShortcut(context)
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return show
 }
 
 @Composable
@@ -133,6 +152,7 @@ internal fun GlassesGroups(
 ) {
     val display = tab == null || tab == GlassesTab.DISPLAY
     val vr = tab == null || tab == GlassesTab.VR
+    val showShortcut = rememberShowGlassesShortcut()
     val picture = GlassesRendering.picture(s, g.sbs, steamVrRunning)
     val usesGlasses = GlassesRendering.usesGlasses(g, outputActive, steamVrRunning)
     val spatialTracking = g.spatialConnected && s.positionalTracking
@@ -168,6 +188,12 @@ internal fun GlassesGroups(
         }
         ToggleRow(host, "glasses-game", stringResource(R.string.glasses_game_on), stringResource(R.string.glasses_game_on_hint),
             s.gameOnGlasses, chipModifier = track("glasses-game")) { Glasses.setGameOnGlasses(it) }
+        if (inSession) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            ToggleRow(host, "glasses-shortcut", stringResource(R.string.glasses_show_shortcut),
+                stringResource(R.string.glasses_show_shortcut_hint), showShortcut,
+                chipModifier = track("glasses-shortcut")) { SessionPrefs.setShowGlassesShortcut(context, it) }
+        }
     }
     if (display && g.canControl && g.supportsDisplayModeControl && (inSession || g.sbs || g.sbsSupport == GlassesState.SBS_FAILS)) {
         SettingsGroup(stringResource(R.string.glasses_display_mode), key = "vr-glasses-mode") {

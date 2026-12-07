@@ -12,11 +12,13 @@ import android.widget.TextView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsProperties.StateDescription
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
+import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.SecondScreenDisplay
 import com.droiddeck.launcher.input.SecondScreenMode
 import com.droiddeck.launcher.input.PadBridgeRoutingTest
@@ -93,6 +95,22 @@ class SessionSecondScreenTest {
         assertEquals(SecondScreenMode.CUSTOM_CONTROLS, selected)
     }
 
+    @Test fun onScreenOpacitySliderExposesTheRangeAndUpdatesTheLiveSetting() {
+        val changed = mutableListOf<Int>()
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.CONTROLLER, false, {},
+                    actions(true, emptyList(), controller = ControllerPrefs.read(context), onOpacity = { changed += it }))
+            }
+        }
+        val open = compose.runOnIdle { DrawerSectionState.isOpen("controller-osc") }
+        if (!open) compose.onNodeWithTag("drawer-section-controller-osc").performScrollTo().performClick()
+        val slider = compose.onNodeWithTag("controller-opacity").performScrollTo()
+        slider.assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(0f) }
+        slider.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(45f) }
+        assertEquals(listOf(10, 45), changed)
+    }
+
     @Test fun desktopWithoutASecondDisplayHasNoScreenPicker() {
         SessionState.mode = SessionService.MODE_DESKTOP
         compose.setContent {
@@ -134,6 +152,39 @@ class SessionSecondScreenTest {
         compose.openSection("display-second")
         compose.onNodeWithText(context.getString(R.string.swap_game_screen)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Bottom screen").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun steamDisplayCanChooseTopAndBottomLive() {
+        SessionState.mode = SessionService.MODE_STEAM
+        val position = mutableStateOf("center")
+        val choices = mutableListOf<String>()
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {}, actions(
+                    true, emptyList(), picturePosition = position.value,
+                    onPicturePosition = { choices += it; position.value = it },
+                ))
+            }
+        }
+        compose.openSection("display")
+        val picker = compose.onNodeWithTag("setting-picture-position")
+        picker.performScrollTo().assert(hasText(context.getString(R.string.display_position_center))).performClick()
+        compose.onNodeWithText(context.getString(R.string.display_position_top)).performClick()
+        picker.assert(hasText(context.getString(R.string.display_position_top))).performClick()
+        compose.onNodeWithText(context.getString(R.string.display_position_bottom)).performClick()
+        picker.assert(hasText(context.getString(R.string.display_position_bottom)))
+        assertEquals(listOf("top", "bottom"), choices)
+    }
+
+    @Test fun desktopDisplayDoesNotOfferSteamPicturePosition() {
+        SessionState.mode = SessionService.MODE_DESKTOP
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {}, actions(false, emptyList()))
+            }
+        }
+        compose.openSection("display")
+        compose.onNodeWithTag("setting-picture-position").assertDoesNotExist()
     }
 
     @Test fun provisionalBottomScreenPanelSettlesOnlyOnceTheSessionIsInFront() {
@@ -408,15 +459,19 @@ class SessionSecondScreenTest {
         micAvailable: Boolean = false, micEnabled: Boolean = false, onMic: (Boolean) -> Unit = {},
         desktop: Boolean = !steam, direct: Boolean = false, onInputSelection: (InputRole?) -> Unit = {},
         onClose: () -> Unit = {}, mode: SecondScreenMode = SecondScreenMode.NONE, gameSwap: Boolean = false,
+        picturePosition: String = "center", onPicturePosition: (String) -> Unit = {},
+        controller: ControllerPrefs.Settings? = null, onOpacity: (Int) -> Unit = {},
         select: (SecondScreenMode) -> Unit = {}) =
         DrawerActions(steam = steam, desktop = desktop, direct = direct, onInputSelection = onInputSelection,
+            picturePosition = picturePosition, onPicturePosition = onPicturePosition,
             isHomeApp = false, androidApps = emptyList(), hudOn = false,
+            controller = controller, onControllerOpacity = onOpacity,
             micAvailable = micAvailable, micEnabled = micEnabled, onMicEnabled = onMic,
             frameGen = FrameGen.Mode.OFF, lossless = Lossless.State.NONE, oscMode = "never",
             suspendPolicy = "auto", backActionsInverted = false,
             touchMode = "auto", touchAuto = "trackpad", fexPreset = "default",
             secondScreenMode = mode, secondScreenDisplays = displays, selectedSecondScreenDisplay = 1, gameSwapAvailable = gameSwap,
-            onHud = {}, onFrameGenPick = {}, onImportLossless = {}, onKeyboard = {}, onHardwareKeyboard = {},
+            onHud = {}, onFrameGenPick = {}, onKeyboard = {}, onHardwareKeyboard = {},
             onSteamMenu = null, onQam = null, onOsc = {}, onSuspendPolicy = {}, onBackActionsInverted = {},
             onTouch = {}, onFexPreset = {}, onSecondScreenMode = select, onSecondScreenDisplay = {},
             onLaunchAndroidApp = { _, _ -> }, onBackground = {}, onShareLogs = {}, onStop = {}, onClose = onClose)

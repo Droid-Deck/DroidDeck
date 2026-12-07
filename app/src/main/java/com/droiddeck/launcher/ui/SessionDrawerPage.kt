@@ -10,6 +10,7 @@ import com.droiddeck.launcher.session.SessionPrefs
 internal enum class SessionDrawerPage(val firstControl: String) {
     CONTROLLER("section-controller-input"),
     HUD("section-performance-pacing"),
+    FRAMEGEN("fg"),
     DISPLAY("section-display"),
     EFFECTS("section-effects-look"),
     GAMES("section-game-profile"),
@@ -21,7 +22,12 @@ internal enum class SessionDrawerPage(val firstControl: String) {
 }
 
 internal object DrawerPages {
-    var order by mutableStateOf(SessionDrawerPage.entries.toList())
+    private val defaultOrder = SessionDrawerPage.entries.toMutableList().apply {
+        remove(SessionDrawerPage.VR)
+        add(indexOf(SessionDrawerPage.MORE) + 1, SessionDrawerPage.VR)
+    }.toList()
+
+    var order by mutableStateOf(defaultOrder)
         private set
     var hidden by mutableStateOf(emptySet<SessionDrawerPage>())
         private set
@@ -38,6 +44,7 @@ internal object DrawerPages {
     }
 
     fun arrange(saved: List<String>): List<SessionDrawerPage> {
+        if (saved.isEmpty()) return defaultOrder
         val all = SessionDrawerPage.entries
         val out = saved.mapNotNull { name -> all.firstOrNull { it.name == name } }.distinct().toMutableList()
         for (page in all.filterNot { it in out }) {
@@ -61,14 +68,14 @@ internal object DrawerPages {
     }
 
     fun reset(context: Context) {
-        order = SessionDrawerPage.entries.toList()
+        order = defaultOrder
         hidden = emptySet()
         if (DevPreview.drawer != null) return
         SessionPrefs.setDrawerPageOrder(context, order.map { it.name })
         SessionPrefs.setDrawerPageHidden(context, emptySet())
     }
 
-    fun isDefault() = order == SessionDrawerPage.entries.toList() && hidden.isEmpty()
+    fun isDefault() = order == defaultOrder && hidden.isEmpty()
 }
 
 internal fun offeredDrawerPages(
