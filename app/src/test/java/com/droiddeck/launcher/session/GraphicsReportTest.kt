@@ -61,6 +61,14 @@ class GraphicsReportTest {
         assertEquals("x".repeat(100), other.readText())
     }
 
+    @Test fun linesLongerThanOneScanStillCutOnLineBoundaries() {
+        val log = tmp.newFile("steam-1.log")
+        val middle = (1..10).joinToString("") { "middle $it\n" }
+        log.writeText("first\n" + "x".repeat(200 * 1024) + "\n" + middle + "y".repeat(400 * 1024) + "\nlast\n")
+        GraphicsReport.keepHeadAndTail(log, 300L * 1024)
+        assertEquals("first\n" + EnhancedSessionLogShare.TRUNCATION_MARKER + "last\n", log.readText())
+    }
+
     @Test fun aLogWithoutLineBreaksIsStillCutToTheLimit() {
         val log = tmp.newFile("steam-1.log").apply { writeBytes(ByteArray(10_000) { 'a'.code.toByte() }) }
         GraphicsReport.keepHeadAndTail(log, 1_000)
