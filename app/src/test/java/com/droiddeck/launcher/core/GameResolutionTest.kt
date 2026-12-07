@@ -50,11 +50,26 @@ class GameResolutionTest {
         val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Fixed(1280, 800))
         val scope = NoSteamLaunch.scopeOf(NoSteamLaunch.PROTON_RUN, listOf("--app", "570"))
         assertEquals("570", scope)
-        assertEquals(1280 to 800, NoSteamLaunch.resolution(config, scope, 2560 to 1600))
-        assertNull(NoSteamLaunch.resolution(config, "440", 2560 to 1600))
+        assertEquals(1280 to 800, NoSteamLaunch.resolution(config, scope, 2560 to 1600, 2560 to 1600))
+        assertNull(NoSteamLaunch.resolution(config, "440", 2560 to 1600, 2560 to 1600))
         assertEquals("123", NoSteamLaunch.scopeOf(NoSteamLaunch.BATTLENET, listOf("launch", "WTCG")) { if (it == "WTCG") "123" else null })
         assertEquals(com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString(),
             NoSteamLaunch.scopeOf(NoSteamLaunch.BATTLENET, listOf("launch", "Pro")))
         assertNull(GameEnvironment.withGameResolution(config, "570", null).games["570"])
+    }
+
+    @Test
+    fun aScaledGameDividesTheScreenItsMenuShowsNotAScaledSessionOutput() {
+        val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Scaled(2f))
+        assertEquals(1092 to 984, NoSteamLaunch.resolution(config, "570", 1968 to 2184, 1092 to 984))
+        assertEquals(1092 to 984, NoSteamLaunch.resolution(config, "570", 2184 to 1968, 2184 to 1968))
+        assertEquals(984 to 1092, NoSteamLaunch.resolution(config, "570", 2184 to 1968, 984 to 1092))
+    }
+
+    @Test
+    fun fixedGameSizesAndGamesWithoutAChoiceIgnoreTheScreen() {
+        val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Fixed(1280, 720))
+        assertEquals(1280 to 720, NoSteamLaunch.resolution(config, "570", 2184 to 1968, 1092 to 984))
+        assertNull(NoSteamLaunch.resolution(config, "440", 2184 to 1968, 1092 to 984))
     }
 }
