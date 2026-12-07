@@ -69,7 +69,8 @@ def apply_game_debug_logs(env, config=None, debug_dir=None):
         "PROTON_CRASH_REPORT_DIR": debug_dir,
         "DXVK_LOG_PATH": debug_dir,
         "DXVK_LOG_LEVEL": "debug",
-        "VKD3D_DEBUG": "info",
+        "VKD3D_DEBUG": "warn",
+        "VKD3D_SHADER_DEBUG": "warn",
         "WINEDEBUG": game_debug_channels(env.get("WINEDEBUG"), env.get("PROTON_LOG")),
     })
     return result

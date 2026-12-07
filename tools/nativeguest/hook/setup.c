@@ -307,6 +307,7 @@ static ssize_t copy_guest_exe(const char *real_exe, char *buf, size_t bufsiz) {
     size_t len = strlen(out_path);
     size_t copy_len = (len < bufsiz) ? len : bufsiz;
     memcpy(buf, out_path, copy_len);
+    if (copy_len < bufsiz) buf[copy_len] = '\0';
     return (ssize_t)copy_len;
 }
 

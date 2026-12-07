@@ -88,6 +88,7 @@ import com.droiddeck.launcher.input.SecondScreenDisplay
 import com.droiddeck.launcher.core.DownloadSource
 import com.droiddeck.launcher.core.PhantomProcessLimit
 import com.droiddeck.launcher.core.PhantomProcessStatus
+import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withTimeoutOrNull
@@ -144,7 +145,7 @@ class FrontEndState(
     val homeScreenEnabled: Boolean = false,
     val defaultHomeLabel: String? = null,
     val integration: com.droiddeck.launcher.core.SteamIntegration.State = com.droiddeck.launcher.core.SteamIntegration.State(suggested = false),
-    val integrationFocus: com.droiddeck.launcher.core.SteamIntegration.Feature? = null,
+    val integrationFocus: SteamIntegrationFocusRequest? = null,
     val androidApps: List<HomeApp.LaunchableApp> = emptyList(),
     val secondScreenDisplays: List<SecondScreenDisplay> = emptyList(),
     val ownScreen: SecondScreenDisplay? = null,
@@ -178,7 +179,8 @@ class FrontEndState(
     val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val launcherOrientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER,
     val homePage: String = com.droiddeck.launcher.core.AppUiPrefs.HOME_PAGE_STEAM,
-    val launcherFullscreen: Boolean = true,
+    val launcherFullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
+    val sessionFullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
     val launcherFrost: Boolean = false,
     val frostWallpaper: Boolean = true,
     val frostCards: Boolean = true,
@@ -258,7 +260,7 @@ class FrontEndActions(
     val onAddonDelete: (com.droiddeck.launcher.runtime.WowAddons.Target, String) -> Unit = { _, _ -> },
     val onSaveExport: (Library.SteamGame, com.droiddeck.launcher.session.GameSaves.Layout) -> Unit = { _, _ -> },
     val onPerformance: () -> Unit,
-    val performancePanel: @Composable () -> Unit = {},
+    val performancePanel: @Composable (memory: @Composable () -> Unit) -> Unit = { memory -> memory() },
     val onRoms: () -> Unit,
     val onFiles: () -> Unit,
     val onBrowseFiles: (File) -> Unit = {},
@@ -279,7 +281,7 @@ class FrontEndActions(
     val onShareSessionLog: (File) -> Unit = {},
     val onSaveSessionLog: (File) -> Unit = {},
     val onDeleteSessionLog: (File, () -> Unit) -> Unit = { _, done -> done() },
-    val onClearLogs: () -> Unit = {},
+    val onClearLogs: (() -> Unit) -> Unit = {},
     val onResetSettings: () -> Unit = {},
     val onOffline: () -> Unit,
     val onOfflineAuto: () -> Unit = {},
@@ -291,7 +293,8 @@ class FrontEndActions(
     val onOrientation: (Int) -> Unit = {},
     val onLauncherOrientation: (Int) -> Unit = {},
     val onHomePage: (String) -> Unit = {},
-    val onLauncherFullscreen: (Boolean) -> Unit = {},
+    val onLauncherFullscreenMode: (FullscreenMode) -> Unit = {},
+    val onSessionFullscreenMode: (FullscreenMode) -> Unit = {},
     val onLauncherFrost: (Boolean) -> Unit = {},
     val onFrostWallpaper: (Boolean) -> Unit = {},
     val onFrostCards: (Boolean) -> Unit = {},
@@ -714,9 +717,12 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             if (anyFocused) return
         }
     }
+    val launcherFullscreen = s.launcherFullscreenMode.hidesSystemBars(
+        androidx.compose.ui.platform.LocalConfiguration.current.orientation,
+    )
     androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier.fillMaxSize().background(if (LocalFrost.current != null) Color.Transparent else colors.background)
-            .windowInsetsPadding(if (s.launcherFullscreen) WindowInsets.displayCutout else WindowInsets.systemBars)
+            .windowInsetsPadding(if (launcherFullscreen) WindowInsets.displayCutout else WindowInsets.systemBars)
             .onFocusChanged { anyFocused = it.hasFocus },
     ) {
         val bottomNavigation = maxHeight > maxWidth

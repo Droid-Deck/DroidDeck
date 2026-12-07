@@ -573,11 +573,11 @@ def inspector_url(url):
 
 
 def cdp_eval(agent_dir, expression, target=None, await_promise=True, timeout=15, inspector=None,
-             command_line_api=False):
+             command_line_api=False, connect_timeout=5):
     if inspector is not None:
         url, name = inspector_url(inspector), "inspector"
     else:
-        targets = [t for t in cdp_targets(agent_dir) if t.get("webSocketDebuggerUrl")]
+        targets = [t for t in cdp_targets(agent_dir, timeout=connect_timeout) if t.get("webSocketDebuggerUrl")]
         want = target or "SharedJSContext"
         match = [t for t in targets if want in (t.get("title") or "") or want in (t.get("url") or "")]
         if not match:
@@ -839,6 +839,75 @@ class KeyboardWatcher(threading.Thread):
                 self.dismiss()
             else:
                 self.report(params.get("payload") == "true")
+
+
+NATIVE_SUSPEND_JS = r"""/* Template arguments are inserted by Python after validation. */
+async (operation, token, value, order) => {
+    const root = globalThis;
+    const leases = root.__droiddeckNativeSleep ??= { current: null, order: 0n, canceled: false };
+    const sequence = BigInt(order);
+    if (sequence < leases.order) return operation === "wake" ? "miss" : "expired";
+    if (sequence > leases.order) {
+        // An older renderer evaluation can arrive after a newer one. Only
+        // the newest Android request may own a still-in-flight preparation,
+        // including when its own preparation cannot start before deadline.
+        leases.order = sequence;
+        leases.canceled = false;
+        if (leases.current && !leases.current.result) {
+            leases.current.owner = token;
+            leases.current.wake = false;
+        } else {
+            leases.current = null;
+        }
+    }
+    const busy = () => root.SuspendResumeStore?.m_bSuspending === true;
+    const user = root.SteamClient?.User;
+    async function recover(lease) {
+        if (leases.current !== lease || lease.recovered || !lease.wake || busy()) return;
+        if (typeof user?.ResumeSuspendedGames !== "function") return;
+        lease.recovered = true;
+        try { await user.ResumeSuspendedGames(false); } catch { /* no session kick or retry */ }
+    }
+
+    if (operation === "wake") {
+        leases.canceled = true;
+        const lease = leases.current;
+        if (lease?.owner !== token) return "miss";
+        lease.wake = true;
+        // If login1 already signaled sleep and preparation had settled before
+        // wake, its normal resume notification owns recovery. A late success
+        // must recover again only because that notification could precede it.
+        if (lease.result === "prepared" && value !== "signaled") void recover(lease);
+        return "ack";
+    }
+
+    if (leases.canceled) return "expired";
+    const active = leases.current;
+    // A reused in-flight call still requires wake recovery, even when
+    // this request is too late to issue its own call.
+    if (active && !active.result) return "coalesced";
+    if (Date.now() >= value) return "expired";
+    if (typeof user?.PrepareForSystemSuspend !== "function") return "unavailable";
+    if (busy()) return "steam-busy";
+    if (active) return active.result;
+    const lease = { owner: token, result: null, wake: false, recovered: false };
+    leases.current = lease;
+    try {
+        const reply = await user.PrepareForSystemSuspend();
+        lease.result = reply?.result === 1 ? "prepared" : "rejected";
+    } catch {
+        lease.result = "uncertain";
+    }
+    if (lease.result === "prepared" && lease.wake) void recover(lease);
+    return lease.result;
+}
+"""
+
+
+def native_suspend_lease(agent_dir, command, token, value, order):
+    expression = "(" + NATIVE_SUSPEND_JS + ")(" + ", ".join(map(json.dumps, (command, token, value, order))) + ")"
+    return cdp_eval(agent_dir, expression, timeout=1.45 if command == "prepare" else 0.75,
+                    connect_timeout=0.35).get("value")
 
 
 def steam_idle_inhibit(agent_dir, inhibit):
@@ -1355,6 +1424,23 @@ def main(argv):
                 time.sleep(0.5)
         print({True: "yes", False: "no"}.get(value, "unknown"))
         return {True: 0, False: 5}.get(value, 1)
+    if argv and argv[0] in ("--steam-prepare-native-suspend", "--steam-wake-native-suspend"):
+        if (len(argv) != 4 or re.fullmatch(r"[0-9a-f]{32}", argv[1]) is None or
+                re.fullmatch(r"[1-9][0-9]{0,19}", argv[3]) is None):
+            return 2
+        prepare = argv[0] == "--steam-prepare-native-suspend"
+        if prepare and (not argv[2].isascii() or not argv[2].isdigit() or len(argv[2]) > 14):
+            return 2
+        if not prepare and argv[2] not in ("signaled", "unsignaled", "uncertain"):
+            return 2
+        kind = "prepare" if prepare else "wake"
+        value = int(argv[2]) if prepare else argv[2]
+        try:
+            result = native_suspend_lease(Path(base) / "agent", kind, argv[1], value, argv[3])
+        except (AgentError, OSError, ValueError):
+            result = "uncertain"
+        print(result or "uncertain")
+        return 0 if result in ("prepared", "ack", "miss") else 1
     if argv and argv[0] == "--steam-asleep":
         expression = """(() => {
             const store = globalThis.SuspendResumeStore;
