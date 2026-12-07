@@ -1422,7 +1422,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                             id to activeGame
                         }
                         target.first?.takeIf { SessionState.running }?.let {
-                            com.droiddeck.launcher.core.RedmagicPerformance.onActiveGame(this@SessionActivity, it.toString())
+                            com.droiddeck.launcher.core.RedmagicPerformance.onActiveGame(this@SessionActivity, it.toString(), starts = false)
                         }
                         if (target.first != frameGenActiveGameId) {
                             val previousActiveGameId = frameGenActiveGameId
@@ -3844,7 +3844,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (!frameGenActivityActive || isFinishing || isDestroyed) return@Thread
                 // Reported under the lock, after the checks: a lookup that a newer one has overtaken says nothing.
                 if (target != null && target.gameKnown && SessionState.running) {
-                    com.droiddeck.launcher.core.RedmagicPerformance.onActiveGame(this, target.game)
+                    com.droiddeck.launcher.core.RedmagicPerformance.onActiveGame(this, target.game, starts = false)
                 }
                 val lastAppliedHz = appliedFrameGenHz
                 frameGenForcePending.get() || appliedFrameGenMode == null ||
