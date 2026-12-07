@@ -21,6 +21,8 @@ interface AgentHarness {
     val signedIn: List<String>
     /** A guest command that signs in through $BROWSER. */
     val signIn: List<String>
+    /** A guest command that opens the harness's browser app, when it has one. */
+    val webapp: List<String>? get() = null
     /**
      * APIs the CLI reaches with a key pasted into DroidDeck, for a CLI whose own sign-in is a terminal
      * prompt; empty when it signs in through [signIn].
@@ -870,6 +872,7 @@ object Hermes : AgentHarness {
         AgentHarness.Provider(CUSTOM, "Other server", custom = true),
     )
     override val signIn = listOf("/root/.local/bin/android-open", "https://hermes-agent.nousresearch.com/docs/getting-started/quickstart")
+    override val webapp = listOf("sh", "-c", "set -e; $binary config set webapp.enabled true >/dev/null; exec $binary webapp")
     override val plans = false
     override val efforts = listOf("minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 

@@ -157,6 +157,16 @@ internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifie
             }
         }
         if (AgentSetup.ready || AgentSetup.completed(context)) PrimaryButton(stringResource(R.string.agent_setup_done), main = true, onClick = onDone)
+        if (AgentHost.harness.webapp != null && AgentSetup.status[Step.INSTALL] == Status.DONE) {
+            SecondaryButton(
+                stringResource(if (AgentSetup.webappBusy) R.string.agent_webapp_opening else R.string.agent_webapp_open),
+                enabled = !AgentSetup.busy && !AgentSetup.webappBusy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { AgentSetup.openWebapp(context) }
+            AgentSetup.webappError?.let {
+                Text(stringResource(R.string.agent_failed, it), fontSize = 12.5.sp, color = AttentionAmber)
+            }
+        }
         StorageCard()
     }
 }

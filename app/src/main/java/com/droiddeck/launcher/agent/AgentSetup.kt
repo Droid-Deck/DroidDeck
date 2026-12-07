@@ -36,6 +36,11 @@ object AgentSetup {
     /** The provider and custom server picked in the key field, kept while a save is checked. */
     var provider by mutableStateOf<String?>(null)
     var server by mutableStateOf("")
+    /** The browser app's launch state, for a harness that has one. */
+    var webappBusy by mutableStateOf(false)
+        private set
+    var webappError by mutableStateOf<String?>(null)
+        private set
 
     /** Saves a pasted key for a harness that signs in with one, then checks the sign-in again. */
     fun saveKey(context: Context, provider: AgentHarness.Provider, key: String, endpoint: String? = null) = signInLocally(context) { harness, root ->
@@ -55,6 +60,43 @@ object AgentSetup {
     }
 
     fun useFree(context: Context) = signInLocally(context) { harness, root -> harness.useFree(root) }
+
+    /** Starts the harness's browser app; its last line of output is kept when it fails. */
+    fun openWebapp(context: Context) {
+        val app = context.applicationContext
+        val command = AgentHost.harness.webapp ?: return
+        if (webappBusy) return
+        webappBusy = true
+        webappError = null
+        Thread({
+            val result = runCatching {
+                installHelpers(app)
+                val child = AgentHost.guest(app, command, connectAdb = false).start()
+                val pid = AgentProcesses.pidOf(child)
+                OrphanReaper.keep(pid)
+                try {
+                    child.outputStream.close()
+                    var last = ""
+                    File(app.filesDir, "agent/webapp.log").apply { parentFile?.mkdirs() }.bufferedWriter().use { log ->
+                        child.inputStream.bufferedReader().forEachLine { line ->
+                            log.appendLine(line)
+                            val text = line.trim()
+                            if (text.isNotEmpty() && !noise(text)) last = text
+                        }
+                        val exit = child.waitFor()
+                        log.appendLine("exit $exit")
+                        check(exit == 0) { last.ifEmpty { "Hermes could not open the web app" } }
+                    }
+                } finally {
+                    OrphanReaper.release(pid)
+                }
+            }
+            main.post {
+                webappBusy = false
+                result.exceptionOrNull()?.let { webappError = it.message ?: "failed" }
+            }
+        }, "agent-webapp").start()
+    }
 
     private val signInLock = Any()
 
