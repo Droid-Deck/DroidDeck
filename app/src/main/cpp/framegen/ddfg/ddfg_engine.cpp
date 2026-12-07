@@ -51,6 +51,7 @@ void Engine::abandon() {
     ring_[1] = Slot{};
     timingPool_ = VK_NULL_HANDLE;
     timingActive_ = false;
+    timingPendingSubmit_ = false;
     dev_ = VK_NULL_HANDLE;
     queue_ = VK_NULL_HANDLE;
     phys_ = VK_NULL_HANDLE;
@@ -159,6 +160,7 @@ bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
     builtW_ = w; builtH_ = h; builtFmt_ = fmt;
     history_ = 0; curr_ = 0; frames_ = 0;
     timingActive_ = false;
+    timingPendingSubmit_ = false;
     for (bool& expected : timingExpected_) expected = false;
     DDFG_LOGI("native: built %ux%u fmt=%d model=%d preset=%d flow=%.2f",
              w, h, (int)fmt, cfg_.model, cfg_.perfPreset, (double)cfg_.flowScale);
@@ -244,8 +246,20 @@ void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t cou
 void Engine::writeTimingEnd(VkCommandBuffer cmd) {
     if (!timingActive_ || !timingPool_ || !dd_.CmdWriteTimestamp) return;
     dd_.CmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timingPool_, activeTimingSlot_ * 2 + 1);
-    timingExpected_[activeTimingSlot_] = true;
+    timingPendingSubmit_ = true;
     timingActive_ = false;
+}
+
+void Engine::timingSubmitted() {
+    if (!timingPendingSubmit_) return;
+    timingExpected_[activeTimingSlot_] = true;
+    timingPendingSubmit_ = false;
+}
+
+void Engine::timingAborted() {
+    if (timingActive_ || timingPendingSubmit_) timingExpected_[activeTimingSlot_] = false;
+    timingActive_ = false;
+    timingPendingSubmit_ = false;
 }
 
 void Engine::updateGpuTiming() {
@@ -308,6 +322,7 @@ void Engine::reset() {
     history_ = 0;
     frames_ = 0;
     timingActive_ = false;
+    timingPendingSubmit_ = false;
     for (bool& expected : timingExpected_) expected = false;
 }
 
