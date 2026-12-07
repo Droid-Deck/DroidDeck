@@ -802,7 +802,6 @@ static void zr_helper(void) {
       }
       zr_nap(&idle, 0, ZR_RESUME_POLL_MS);
     }
-    long start = zr_now_ms();
     char path[48] = "/proc/";
     size_t n = 6 + zr_digits(path + 6, zr_owner);
     for (const char *p = "/mem"; *p; p++) path[n++] = *p;
@@ -819,8 +818,9 @@ static void zr_helper(void) {
     zr_sys(SYS_close, fd);
     zr_helper_released = restored;
     zr_detach_all();
-    // after the detach, so a controller that sees the marker finds the process out of its tracing stop
-    if (restored) zr_ack(zr_now_ms() - start, ".restored.");
+    // After the detach, so a controller that sees the marker finds the process out of its tracing stop. It names
+    // the count the spill was asked under: a marker that lands late cannot complete a later spill.
+    if (restored) zr_ack((long)zr_baseline, ".restored.");
     return;
   }
   zr_helper_released = 1;

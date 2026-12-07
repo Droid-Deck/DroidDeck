@@ -251,9 +251,11 @@ int main(int argc, char **argv) {
   // a request asked under the current count, which the same handler answers
   put(".hold", stale ? "4 1" : "4 0");
   kill(child, SIGURG);
-  if (argc > 3 && (!strcmp(argv[3], "killspill") || !strcmp(argv[3], "killrestore"))) {
+  if (argc > 3 && (!strncmp(argv[3], "killspill", 9) || !strncmp(argv[3], "killrestore", 11))) {
     // The helper dies while it writes the pages out or reads them back: no owner thread may run after that.
-    int restore = !strcmp(argv[3], "killrestore");
+    // "-running" leaves the owner's worker running, so nothing but the helper's own state holds the readers.
+    int restore = !strncmp(argv[3], "killrestore", 11);
+    int stop_owner = strstr(argv[3], "-running") == NULL;
     long low = before, caught = 0;
     if (restore) {
       if (wait_for(".ack.", child, 20000) > 0) low = rss_kb(child);
@@ -271,8 +273,8 @@ int main(int argc, char **argv) {
     pid_t helper = caught ? find_helper(child) : -1;
     int stopped = 0;
     if (helper > 0) {
-      kill(child, SIGSTOP);
-      for (int waited = 0; !stopped && waited < 1000; waited++) {
+      if (stop_owner) kill(child, SIGSTOP);
+      for (int waited = 0; stop_owner && !stopped && waited < 1000; waited++) {
         stopped = thread_in_state(child, 'T');
         if (!stopped) nap(1);
       }
@@ -284,7 +286,9 @@ int main(int argc, char **argv) {
       }
       long rss = rss_kb(child);
       int done = (restore ? get(".restored.", child) : get(".ack.", child)) >= 0;
-      caught = held && !done && (restore ? rss > low + 16 * 1024 : rss < low - 16 * 1024);
+      // Some pages have moved and at least a 64 MB block has not: the helper is inside the phase, not past it.
+      caught = held && !done && (restore ? rss > low + 16 * 1024 && rss < low + 192 * 1024
+                                         : rss < low - 16 * 1024 && rss > low - 192 * 1024);
     }
     long at = shared->touched, errors = shared->errors;
     if (helper > 0) kill(helper, SIGKILL);
@@ -431,6 +435,24 @@ class ZramSpillPreloadTest(unittest.TestCase):
         r = self.run_spill("killspill")
         self.assertEqual(r["caught"], 1)  # the helper was killed while it was still writing
         self.assertEqual(r["stopped"], 1)
+        self.assertEqual(r["died"], 1)
+        self.assertEqual(r["exit"], 128 + 9)
+        self.assertEqual(r["moved"], 0)
+        self.assertEqual(r["errors"], 0)
+
+    def test_no_running_owner_thread_runs_after_its_helper_dies_mid_spill(self):
+        self.need_tracing()
+        r = self.run_spill("killspill-running")
+        self.assertEqual(r["caught"], 1)
+        self.assertEqual(r["died"], 1)
+        self.assertEqual(r["exit"], 128 + 9)
+        self.assertEqual(r["moved"], 0)
+        self.assertEqual(r["errors"], 0)
+
+    def test_no_running_owner_thread_runs_after_its_helper_dies_mid_read_back(self):
+        self.need_tracing()
+        r = self.run_spill("killrestore-running")
+        self.assertEqual(r["caught"], 1)
         self.assertEqual(r["died"], 1)
         self.assertEqual(r["exit"], 128 + 9)
         self.assertEqual(r["moved"], 0)
