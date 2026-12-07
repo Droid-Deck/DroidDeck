@@ -315,7 +315,7 @@ void Engine::reset() {
 uint32_t Engine::memType(uint32_t bits, VkMemoryPropertyFlags props) const {
     for (uint32_t i = 0; i < memProps_.memoryTypeCount; i++)
         if ((bits & (1u << i)) && (memProps_.memoryTypes[i].propertyFlags & props) == props) return i;
-    return 0;
+    return UINT32_MAX;
 }
 
 bool Engine::makeSlot(Slot& s, uint32_t w, uint32_t h, VkFormat fmt) {
@@ -326,16 +326,37 @@ bool Engine::makeSlot(Slot& s, uint32_t w, uint32_t h, VkFormat fmt) {
     ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     ii.samples = VK_SAMPLE_COUNT_1_BIT; ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     if (dd_.CreateImage(dev_, &ii, nullptr, &s.img) != VK_SUCCESS) return false;
-    VkMemoryRequirements req; dd_.GetImageMemoryRequirements(dev_, s.img, &req);
+
+    VkMemoryRequirements req{};
+    dd_.GetImageMemoryRequirements(dev_, s.img, &req);
+    const uint32_t type = memType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (type == UINT32_MAX) {
+        DDFG_LOGE("native: no compatible device-local memory type for input image");
+        destroySlot(s);
+        return false;
+    }
+
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = req.size;
-    ai.memoryTypeIndex = memType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (dd_.AllocateMemory(dev_, &ai, nullptr, &s.mem) != VK_SUCCESS) { destroySlot(s); return false; }
-    dd_.BindImageMemory(dev_, s.img, s.mem, 0);
+    ai.memoryTypeIndex = type;
+    if (dd_.AllocateMemory(dev_, &ai, nullptr, &s.mem) != VK_SUCCESS) {
+        destroySlot(s);
+        return false;
+    }
+    const VkResult bindResult = dd_.BindImageMemory(dev_, s.img, s.mem, 0);
+    if (bindResult != VK_SUCCESS) {
+        DDFG_LOGE("native: BindImageMemory for input image failed (%d)", (int)bindResult);
+        destroySlot(s);
+        return false;
+    }
+
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = s.img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
     vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    if (dd_.CreateImageView(dev_, &vi, nullptr, &s.view) != VK_SUCCESS) { destroySlot(s); return false; }
+    if (dd_.CreateImageView(dev_, &vi, nullptr, &s.view) != VK_SUCCESS) {
+        destroySlot(s);
+        return false;
+    }
     s.valid = false;
     return true;
 }
