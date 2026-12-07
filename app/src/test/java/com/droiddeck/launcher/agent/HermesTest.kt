@@ -37,10 +37,8 @@ class HermesTest {
         assertEquals(listOf("minimal", "low", "medium", "high", "xhigh", "max", "ultra"), Hermes.efforts)
     }
 
-    @Test fun theWebappCommandTurnsItOnAndOpensTheBrowserClient() {
-        val command = requireNotNull(Hermes.webapp).joinToString(" ")
-        assertTrue(command.contains("webapp.enabled true"))
-        assertTrue(command.contains("exec /root/.local/bin/hermes webapp"))
+    @Test fun theWebappCommandOpensTheBrowserClientThroughAWindowTicket() {
+        assertEquals(listOf("/root/.local/bin/hermes-webapp"), Hermes.webapp)
     }
 
     @Test fun aNewProcessOpensItsSessionAndSetsModelEffortAndPermissionBeforeThePrompt() {

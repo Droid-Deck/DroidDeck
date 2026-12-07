@@ -1,0 +1,19 @@
+#!/bin/sh
+# Opens the Hermes Webapp through a window ticket. A launch link from `hermes webapp` cannot be
+# redeemed through the Android browser: the gateway compares the connection's UID with its own,
+# and under proot the browser's UID never matches. A window ticket spends without that check.
+set -eu
+hermes=/root/.local/bin/hermes
+android_open=/root/.local/bin/android-open
+out=$("$hermes" config set webapp.enabled true >/dev/null; "$hermes" webapp --no-open)
+url=$(printf '%s\n' "$out" | sed -n 's/^  \(http.*\)$/\1/p' | tail -n 1)
+if [ -z "$url" ]; then
+  printf '%s\n' "$out"
+  exit 1
+fi
+base=${url%%/webapp/launch*}
+token=$(cat /root/.hermes/webapp/session-token)
+ticket=$(curl -fsS -X POST -H "X-Hermes-Session-Token: $token" "$base/api/webapp/window-ticket" |
+  sed -n 's/.*"ticket":"\([^"]*\)".*/\1/p')
+[ -n "$ticket" ] || exit 1
+exec "$android_open" "$base/webapp/launch#ticket=$ticket"

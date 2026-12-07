@@ -872,7 +872,7 @@ object Hermes : AgentHarness {
         AgentHarness.Provider(CUSTOM, "Other server", custom = true),
     )
     override val signIn = listOf("/root/.local/bin/android-open", "https://hermes-agent.nousresearch.com/docs/getting-started/quickstart")
-    override val webapp = listOf("sh", "-c", "set -e; $binary config set webapp.enabled true >/dev/null; exec $binary webapp")
+    override val webapp = listOf("/root/.local/bin/hermes-webapp")
     override val plans = false
     override val efforts = listOf("minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 
