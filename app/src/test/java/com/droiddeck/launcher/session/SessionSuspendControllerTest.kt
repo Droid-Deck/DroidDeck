@@ -374,6 +374,40 @@ class SessionSuspendControllerTest {
         assertTrue(fixture.controller.guestLost)
     }
 
+    @Test fun aLateFallbackStaysSettledAcrossAttempts() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.addSecondSpiller()
+        fixture.otherSilent = true
+        fixture.spillSilent = true
+        fixture.controller.freeze(pageOut = true, spill = true) { }
+        fixture.onAudioResume = {
+            File(fixture.control.parentFile, ".dd-zram.ack.$GAME").writeText("0")
+            fixture.onAudioResume = null
+        }
+        // the second guest stays parked past the running check
+        fixture.controller.resume { assertFalse(it) }
+        fixture.game.threads.forEach { it.state = 'Z' }
+        fixture.releaseSecondSpiller()
+        fixture.controller.resume { assertTrue(it) }
+        assertFalse(fixture.controller.guestLost)
+    }
+
+    @Test fun anAskedGuestWithoutAnAcknowledgementStaysWatchedUntilItHasAResult() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.handlerReplaced = true
+        fixture.addSecondSpiller()
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        // the second guest's read-back outlasts the wait
+        fixture.controller.resume { assertFalse(it) }
+        assertFalse(fixture.controller.guestLost)
+        fixture.game.threads.first().started++
+        fixture.releaseSecondSpiller()
+        fixture.controller.resume { assertFalse(it) }
+        assertTrue(fixture.controller.guestLost)
+    }
+
     @Test fun aMarkerFromAnEarlierSpillDoesNotCompleteTheNextOne() {
         val fixture = fixture(17)
         fixture.control.writeText("0")

@@ -419,7 +419,8 @@ internal class SessionSuspendController(
         spilledTargets = (spilledTargets + written + unanswered).distinct()
         spillWritten = (spillWritten + written).distinct()
         pagedOutTargets = (pagedOutTargets + targets.filter { acks[it] == 0L }).distinct()
-        targets.filterNot { it in unanswered }.forEach { ackFile(control, "ack", it).delete() }
+        // Only answers are cleared: a start acknowledgement written after the read above stays for adoption.
+        targets.filter { acks[it] != null }.forEach { ackFile(control, "ack", it).delete() }
         spilled(written.size, total, memoryKb(targets).first, nowMillis() - start)
     }
 
@@ -471,6 +472,7 @@ internal class SessionSuspendController(
         }
         if (answered.isNotEmpty()) {
             answeredLate = (answeredLate + answered).distinct()
+            lossWatch = lossWatch.filterNot { it in answered }
             spilledTargets = spilledTargets.filterNot { it in answered }
             release(control, answered)
         }
@@ -514,10 +516,16 @@ internal class SessionSuspendController(
             val ack = readAck(ackFile(control, "ack", record))
             ended(record) && !restoredMarker(control, record) && ack != 0L && ack != SPILL_CANCELLED
         }
+        // A watched guest stays watched until it has a result: its memory back, an answer of 0 or a
+        // cancellation, or a loss.
+        val finished = lost + targets.filterNot { it in waiting } + answeredLate + releasedWithoutMarker
+        lossWatch = lossWatch.filterNot { record ->
+            val ack = readAck(ackFile(control, "ack", record))
+            record in finished || ack == 0L || ack == SPILL_CANCELLED || restoredMarker(control, record)
+        }
         adopted = emptyList()
         answeredLate = emptyList()
         if (lost.isNotEmpty()) guestLost = true
-        lossWatch = lossWatch.filter { it in waiting }
         if (targets.isNotEmpty()) {
             release(control, targets.filterNot { it in waiting })
             spilledTargets = waiting.toList()

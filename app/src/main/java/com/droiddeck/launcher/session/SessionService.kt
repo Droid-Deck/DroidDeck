@@ -2279,6 +2279,7 @@ class SessionService : Service() {
                         SessionState.suspended = false
                         SessionState.resumeFailures++
                         SessionState.resumeFailed = true
+                        suspendAttemptFailed = false
                         resumeRecovery.reset()
                         mainHandler.removeCallbacks(retryResume)
                         SessionEvents.transition(SessionEvents.resumePhase(), "session.resume_lost_guest")
