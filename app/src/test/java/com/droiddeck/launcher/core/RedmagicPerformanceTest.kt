@@ -79,6 +79,15 @@ class RedmagicPerformanceTest {
         assertFalse(RedmagicPerformance.inDiablo("com.droiddeck.launcher.shortcuts,", pkg))
     }
 
+    @Test fun aModePickedInTheOverlayBetweenTwoTriesIsKept() {
+        // Eco was there at the first try; the next try finds Balance, which nobody here wrote.
+        assertTrue(RedmagicPerformance.pickedMeanwhile("100", "200", "300"))
+        // Nothing changed between the tries, so the game's mode is set.
+        assertFalse(RedmagicPerformance.pickedMeanwhile("100", "100", "300"))
+        // The overlay was set to the very mode the game wants: nothing to keep, nothing to write.
+        assertFalse(RedmagicPerformance.pickedMeanwhile("100", "300", "300"))
+    }
+
     @Test fun aGamesOwnChoiceBeatsTheDefaultIncludingLeavingItToRedmagic() {
         assertEquals(RedmagicPerformance.RISE, RedmagicPerformance.pick(RedmagicPerformance.RISE, RedmagicPerformance.BALANCE))
         assertEquals(RedmagicPerformance.BALANCE, RedmagicPerformance.pick(null, RedmagicPerformance.BALANCE))
