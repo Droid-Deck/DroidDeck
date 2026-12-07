@@ -115,13 +115,15 @@ class SteamPicsTest {
         val missingAppinfo = File(app.cacheDir, "missing-title-appinfo.vdf")
         val gameId = 991233
         val nonGameId = 991234
+        val entries = JSONObject()
         fun seed(id: Int, type: String) {
-            cache.writeText(JSONObject().put(id.toString(), JSONObject()
+            entries.put(id.toString(), JSONObject()
                 .put("at", 0).put("mtime", missingAppinfo.lastModified())
-                .put("name", "").put("depots", JSONArray()).put("type", type)).toString())
+                .put("name", "").put("depots", JSONArray()).put("type", type))
         }
         seed(gameId, "game")
         seed(nonGameId, "dlc")
+        cache.writeText(entries.toString())
         val calls = mutableListOf<List<Int>>()
         SteamAppInfo.pics = { ids ->
             calls += ids
