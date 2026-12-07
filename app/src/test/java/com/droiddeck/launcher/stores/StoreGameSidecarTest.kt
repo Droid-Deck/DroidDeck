@@ -195,10 +195,20 @@ class StoreGameSidecarTest {
         val plain = StoreGameSidecar(Store.GOG, "1", "T", "game.exe")
         val text = StoreLaunch.launcherText(plain.copy(args = listOf("-windowed")))
         assertFalse(text.contains("exchangecode"))
-        assertTrue(text.contains("\"%~dp0game.exe\" -windowed\r\n"))
+        assertTrue(text.contains("\"%~dp0game.exe\" -windowed %*\r\n"))
         assertFalse(text.contains("DD_X"))
         assertFalse(text.contains("droiddeck-epic-args"))
         assertEquals("\"two words\"", StoreLaunch.quoteArg("two words"))
         assertEquals("-x=\"a b\"", StoreLaunch.quoteArg("-x=\"a b\""))
+    }
+
+    @Test fun gogLauncherForwardsBatchArgumentsWhileOtherDefaultStoresStayUnchanged() {
+        val gogEnvOnly = StoreGameSidecar(Store.GOG, "1", "T", "SinglePlayer/Binaries/Win32/BatmanOrigins.exe", env = mapOf("FOO" to "bar"))
+        assertTrue(StoreLaunch.launcherText(gogEnvOnly).contains("\"%~dp0SinglePlayer\\Binaries\\Win32\\BatmanOrigins.exe\" %*\r\n"))
+
+        val amazon = StoreGameSidecar(Store.AMAZON, "1", "T", "game.exe", args = listOf("-windowed"))
+        val amazonText = StoreLaunch.launcherText(amazon)
+        assertTrue(amazonText.contains("\"%~dp0game.exe\" -windowed\r\n"))
+        assertFalse(amazonText.contains("%*"))
     }
 }

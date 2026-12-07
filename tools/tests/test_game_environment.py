@@ -1840,6 +1840,18 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertEqual(MODULE["engine_fixes"](exe, [choice], "209000"), ({}, [], []))
         self.assertEqual(MODULE["engine_fixes"]("/game/Other/Game.exe", [], "42"), ({}, [], []))
         self.assertEqual(MODULE["engine_fixes"]("/game/Batman Arkham Knight/Binaries/Win64/BatmanAK.exe", []), ({}, [], []))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "BatmanArkhamOrigins"
+            gog_exe = root / "SinglePlayer/Binaries/Win32/BatmanOrigins.exe"
+            gog_exe.parent.mkdir(parents=True)
+            gog_exe.touch()
+            launcher = root / ".droiddeck-launch.bat"
+            launcher.touch()
+            (root / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "gog", "id": "123", "title": "Batman: Arkham Origins",
+                "exe": "SinglePlayer/Binaries/Win32/BatmanOrigins.exe", "launcher": ".droiddeck-launch.bat",
+            }))
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350")[1], ["-d3d9"])
 
     def test_store_launcher_resolves_the_game_executable_from_the_sidecar(self):
         with tempfile.TemporaryDirectory() as tmp:
