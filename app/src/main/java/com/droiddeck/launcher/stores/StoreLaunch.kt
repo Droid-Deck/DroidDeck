@@ -218,7 +218,7 @@ object StoreLaunch {
     }
 
     private fun publish(target: File, bytes: ByteArray): Boolean {
-        val tmp = File(target.parentFile, target.name + ".tmp")
+        val tmp = File.createTempFile(target.name + ".", ".tmp", target.parentFile)
         return try {
             tmp.writeBytes(bytes)
             tmp.renameTo(target)

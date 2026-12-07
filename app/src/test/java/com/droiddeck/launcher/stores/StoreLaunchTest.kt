@@ -78,6 +78,9 @@ class StoreLaunchTest {
         return folder
     }
 
+    private fun ownershipTemps(folder: File): List<String> =
+        folder.list().orEmpty().filter { it.startsWith(StoreLaunch.EPIC_OWNERSHIP) && it != StoreLaunch.EPIC_OWNERSHIP }.sorted()
+
     private fun <T> withEpic(backend: FakeEpic, block: () -> T): T {
         val previous = StoresState.backend(Store.EPIC)
         StoresState.register(backend)
@@ -96,7 +99,7 @@ class StoreLaunchTest {
             assertTrue(first.written && first.ownership)
             assertEquals("code", File(folder, StoreLaunch.EPIC_CODE).readText())
             assertEquals("ovt-item", File(folder, StoreLaunch.EPIC_OWNERSHIP).readText())
-            assertFalse(File(folder, StoreLaunch.EPIC_OWNERSHIP + ".tmp").exists())
+            assertEquals(emptyList<String>(), ownershipTemps(folder))
             assertEquals("true", StoreGameSidecar.read(folder)!!.extra[StoreLaunch.EPIC_OWNERSHIP_REQUIRED])
             assertEquals("ns", StoreGameSidecar.read(folder)!!.extra["namespace"])
             StoreLaunch.epicCode(app, "OwnedTitle")
@@ -153,7 +156,17 @@ class StoreLaunchTest {
         assertFalse(result.ownership)
         assertEquals("code", File(folder, StoreLaunch.EPIC_CODE).readText())
         assertTrue(blocker.isDirectory)
-        assertFalse(File(folder, StoreLaunch.EPIC_OWNERSHIP + ".tmp").exists())
+        assertEquals(emptyList<String>(), ownershipTemps(folder))
+    }
+
+    @Test fun anotherPublishersTemporaryOwnershipFileIsLeftAlone() {
+        val folder = epicInstall("Overlap")
+        val inFlight = File(folder, StoreLaunch.EPIC_OWNERSHIP + ".tmp").apply { writeText("other") }
+        val result = withEpic(FakeEpic(requires = true)) { StoreLaunch.epicCode(app, "Overlap") }
+        assertTrue(result.ownership)
+        assertEquals("ovt-item", File(folder, StoreLaunch.EPIC_OWNERSHIP).readText())
+        assertEquals("other", inFlight.readText())
+        assertEquals(listOf(inFlight.name), ownershipTemps(folder))
     }
 
     @Test fun noOwnershipTokenWithoutACodeOrCatalogIds() {
