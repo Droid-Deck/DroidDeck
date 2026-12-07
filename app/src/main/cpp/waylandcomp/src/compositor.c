@@ -44,6 +44,7 @@
 #include <pthread.h>
 #include "effects_chain.h"
 #include "cardboard.h"
+#include "system_frc.h"
 #include "droiddeck_ext.h"
 #include "droiddeck_color.h"
 #include "compositor_internal.h"
@@ -3218,8 +3219,10 @@ static void render_scene(void) {
     struct surface *layer_only = ahb_only ? ahb_only : hdr_unimported_fullscreen(&dl, w, h);
     g_scene_layer_only = hdr_route == 3 || layer_only;
     const int bfi = g_bfi_running && !g_scene_layer_only;
-    /* The compositor pass BFI needs is route 2; a fullscreen HDR scene on route 0 would lose its HDR there too. */
-    if (bfi && (hdr_route == 1 || (hdr_route == 0 && hs.n_hdr > 0))) hdr_route = 2;
+    const int sys_frc = !g_scene_layer_only && system_frc_active(now_ns());
+    /* The compositor pass BFI and the system's interpolation need is route 2; a fullscreen HDR scene on route 0 would
+     * lose its HDR there too. */
+    if ((bfi || sys_frc) && (hdr_route == 1 || (hdr_route == 0 && hs.n_hdr > 0))) hdr_route = 2;
     const int cursor_on = hdr_route == 3 || layer_only ? 0 : add_cursor(&dl, w);
     static int cursor_layer_said;
     if (layer_only && atomic_load(&g_cursor_composite) && !cursor_layer_said) {
@@ -3280,15 +3283,16 @@ static void render_scene(void) {
     } else if (hdr_route == 0 || hdr_route == 3) {
     const int pass_on = fx_on || framegen;
     tell_overlay_planes();
-    const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 && framegen_fits_layer();
+    const int fg_layer = framegen && !sys_frc && !g_mirror_capture && hdr_route == 0 && framegen_fits_layer();
     g_framegen_layer = fg_layer;
-    int li = (g_zero_copy && !g_mirror_capture && (!framegen || fg_layer) && !bfi && !cardboard && !cursor_on) ? layer_candidate(&dl, w, h) : -1;
+    int li = (g_zero_copy && !g_mirror_capture && (!framegen || fg_layer) && !bfi && !sys_frc && !cardboard && !cursor_on)
+                 ? layer_candidate(&dl, w, h) : -1;
     int over = li >= 0 ? dl.n - 1 - li : 0;
     const int fx_blocks = (li >= 0 && fx_on && over > 0);
     if (fx_blocks) { li = -1; over = 0; }
     const int ov_blocks = (li >= 0 && over > 0 && !fx_blocks && !sc_layer_overlay_affordable());
     if (ov_blocks) { li = -1; over = 0; }
-    const int blocked = (framegen && !fg_layer) ? 1 : bfi ? 4 : (fx_blocks ? 2 : (ov_blocks ? 3 : 0));
+    const int blocked = sys_frc ? 5 : (framegen && !fg_layer) ? 1 : bfi ? 4 : (fx_blocks ? 2 : (ov_blocks ? 3 : 0));
     if (g_zero_copy && !cursor_on && blocked != g_zero_copy_paused) {
         g_zero_copy_paused = blocked;
         if (blocked == 1)
@@ -3297,6 +3301,9 @@ static void render_scene(void) {
             droiddeck_log("effects", "zero-copy paused: a window above the game needs the compositor pass for the whole scene");
         else if (blocked == 4)
             droiddeck_log("bfi", "zero-copy paused: black frame insertion needs the compositor pass");
+        else if (blocked == 5)
+            droiddeck_log("layer", "zero-copy paused: the system's frame interpolation is on, and it only sees frames "
+                                   "drawn on the app's own surface");
         else if (blocked == 3) {
             const struct vkp_draw *top = &dl.d[dl.n - 1];
             struct surface *ts = surface_for_image(top->img);
