@@ -229,7 +229,7 @@ class InputSurfaceView(
 
             override fun dispatchDraw(canvas: Canvas) {
                 val kit = artwork
-                if (kit != null && artworkDpad.isNotEmpty()) {
+                if (kit != null && artworkDpad.isNotEmpty() && artworkDpad.none { it.outlined }) {
                     val alpha = (artworkDpad.first().alpha * 255f).toInt()
                     val saved = if (alpha == 255) canvas.save()
                         else canvas.saveLayerAlpha(artworkDpadBounds, alpha)
@@ -457,12 +457,13 @@ class InputSurfaceView(
         private val imageRect = RectF()
 
         val highlighted get() = if (element.toggle) source?.latched == true else down
+        val outlined get() = element.buttonStyle == InputButtonStyle.OUTLINE
 
         override fun onDraw(canvas: Canvas) {
             val lit = highlighted
             val classic = classic(element)
             val kit = artwork
-            if (kit != null && element.image.isEmpty() && element.showLabel) {
+            if (kit != null && element.image.isEmpty() && element.showLabel && element.buttonStyle != InputButtonStyle.OUTLINE) {
                 if (this in artworkDpad) return
                 if (element.id == "builtin:keyboard" && element.icon == InputButtonIcons.KEYBOARD) {
                     art.system(canvas, width.toFloat(), height.toFloat(), PadArt.Shape.ROUND, PadArt.Icon.KEYBOARD, lit)
@@ -875,9 +876,10 @@ class InputSurfaceView(
         private fun drawKeys(canvas: Canvas, cx: Float, cy: Float, half: Float, thick: Float) {
             if (!element.showLabel) return
             val labelColors: (Pair<Float, Float>) -> Int = fun(unit: Pair<Float, Float>): Int {
-                if (tint == null) return TEXT
                 val index = CARDINAL.indexOfFirst { it.first == unit.first && it.second == unit.second }
-                return textColor(index >= 0 && (held and (1 shl index)) != 0)
+                val pressed = index >= 0 && (held and (1 shl index)) != 0
+                if (tint == null) return if (pressed) ACCENT else TEXT
+                return textColor(pressed)
             }
             labelPaint.color = if (tint != null) textColor(false) else TEXT
             if (drawDirectionLabels(canvas, source, element.dpadWays == InputDpadWays.FOUR, cx, cy, (half + thick) / 2f, thick * 1.7f, labelPaint, labelColors)) return
@@ -966,6 +968,9 @@ class InputSurfaceView(
                     set(sectors(event.getX(0) - width / 2f, event.getY(0) - height / 2f))
                 }
                 MotionEvent.ACTION_MOVE -> if (index >= 0) {
+                    for (sample in 0 until event.historySize) {
+                        travel = maxOf(travel, hypot(event.getHistoricalX(index, sample) - downX, event.getHistoricalY(index, sample) - downY))
+                    }
                     travel = maxOf(travel, hypot(event.getX(index) - downX, event.getY(index) - downY))
                     set(sectors(event.getX(index) - width / 2f, event.getY(index) - height / 2f))
                 }
