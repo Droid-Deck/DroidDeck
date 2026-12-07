@@ -670,8 +670,23 @@ object GuestWorkers {
 
     private fun reportEnd(app: Context, slot: Slot) {
         val onExit = slot.onExit ?: return
-        Thread({ onExit(exitStatus(app, slot.pid)) }, "guest-worker-exit").start()
+        Thread({
+            val status = exitStatus(app, slot.pid)
+            logEnd(app, slot)
+            onExit(status)
+        }, "guest-worker-exit").start()
     }
+
+    private fun logEnd(app: Context, slot: Slot) {
+        if (slot.pid <= 0 || android.os.Build.VERSION.SDK_INT < 30) return
+        runCatching { app.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(app.packageName, slot.pid, 1).firstOrNull() }
+            .getOrNull()?.let { Log.i(TAG, endLine(slot.index, slot.pid, it.processName, it.reason, it.status, it.description, it.importance)) }
+    }
+
+    internal fun endLine(index: Int, pid: Int, processName: String?, reason: Int, status: Int, description: String?, importance: Int): String =
+        "worker $index (pid $pid) ended: " +
+            com.droiddeck.launcher.core.DeviceReport.exitSummary(processName, reason, status, description) +
+            "  importance=$importance"
 
     /** The worker's exit as a wait status (exit code << 8, or the signal), -1 when unknown. */
     private fun exitStatus(app: Context, pid: Int): Int {
