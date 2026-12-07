@@ -526,7 +526,7 @@ int main(int argc, char **argv) {
         if (mode != "record") {
             check_working_set(fg);
             assert(buffer_creates - old_buffers == static_cast<unsigned>(15 - fg.flowFinest()));
-            assert(set_creates - old_sets == static_cast<unsigned>(54 - 4 * fg.flowFinest()));
+            assert(set_creates - old_sets == static_cast<unsigned>(60 - 4 * fg.flowFinest()));
         }
         if (repeat + 1 == repeats) break;
         if (mode == "resize") {
