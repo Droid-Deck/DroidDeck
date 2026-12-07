@@ -706,6 +706,7 @@ internal fun SheetChips(
     focus: List<FocusRequester>? = null,
     forceTabs: Boolean = false,
     width: Dp = Dp.Unspecified,
+    useDropdown: ((Dp) -> Boolean)? = null,
     onPick: (Int) -> Unit,
 ) {
     val pal = LocalPalette.current
@@ -718,7 +719,16 @@ internal fun SheetChips(
         Modifier.fillMaxWidth().onFocusChanged { within = it.hasFocus },
         contentAlignment = Alignment.CenterStart,
     ) {
-        if (!forceTabs && tabsAsMenu(maxWidth, labels.size)) {
+        val dropdown = !forceTabs && (useDropdown?.invoke(maxWidth) ?: tabsAsMenu(maxWidth, labels.size))
+        // Capture focus ownership before the old row or trigger leaves composition.
+        val restoreFocus = remember(dropdown) { within }
+        LaunchedEffect(dropdown) {
+            if (restoreFocus) {
+                androidx.compose.runtime.withFrameNanos { }
+                chips.getOrNull(selected)?.requestFocus()
+            }
+        }
+        if (dropdown) {
             TabMenu(labels, selected, onPick, focus = chips)
             return@BoxWithConstraints
         }
