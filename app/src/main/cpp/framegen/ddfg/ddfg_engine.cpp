@@ -236,46 +236,51 @@ void Engine::writeTimingEnd(VkCommandBuffer cmd) {
 
 void Engine::updateGpuTiming() {
     if (cfg_.perfPreset != 3 || !timingPool_ || frames_ < 2 || !dd_.GetQueryPoolResults) return;
-    const uint32_t slot = (uint32_t)((frames_ - 2) % kTimingSlots);
-    if (!timingExpected_[slot]) return;
-    uint64_t values[4]{};
-    const VkResult result = dd_.GetQueryPoolResults(
-        dev_, timingPool_, slot * 2, 2, sizeof(values), values, 2 * sizeof(uint64_t),
-        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-    if (result != VK_SUCCESS || !values[1] || !values[3]) return;
-    timingExpected_[slot] = false;
-    const uint64_t mask = timestampValidBits_ >= 64 ? UINT64_MAX : ((uint64_t{1} << timestampValidBits_) - 1);
-    const uint64_t ticks = (values[2] - values[0]) & mask;
-    const float gpuMs = (float)((double)ticks * timestampPeriodNs_ / 1000000.0);
-    if (!(gpuMs > 0.0f && gpuMs < 100.0f)) return;
-    gpuMsAverage_ = gpuTimingHaveAverage_ ? gpuMsAverage_ * 0.85f + gpuMs * 0.15f : gpuMs;
-    gpuTimingHaveAverage_ = true;
+    const uint64_t first = frames_ > kTimingSlots ? frames_ - kTimingSlots : 0;
+    const uint64_t last = frames_ - 2;
+    for (uint64_t frame = first; frame <= last; ++frame) {
+        const uint32_t slot = (uint32_t)(frame % kTimingSlots);
+        if (!timingExpected_[slot]) continue;
+        uint64_t values[4]{};
+        const VkResult result = dd_.GetQueryPoolResults(
+            dev_, timingPool_, slot * 2, 2, sizeof(values), values, 2 * sizeof(uint64_t),
+            VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        if (result != VK_SUCCESS || !values[1] || !values[3]) continue;
+        timingExpected_[slot] = false;
+        const uint64_t mask = timestampValidBits_ >= 64 ? UINT64_MAX : ((uint64_t{1} << timestampValidBits_) - 1);
+        const uint64_t ticks = (values[2] - values[0]) & mask;
+        const float gpuMs = (float)((double)ticks * timestampPeriodNs_ / 1000000.0);
+        if (!(gpuMs > 0.0f && gpuMs < 100.0f)) continue;
+        gpuMsAverage_ = gpuTimingHaveAverage_ ? gpuMsAverage_ * 0.85f + gpuMs * 0.15f : gpuMs;
+        gpuTimingHaveAverage_ = true;
 
-    if (gpuMsAverage_ > frameBudgetMs_ * 0.80f) {
-        ++overBudgetSamples_;
-        underBudgetSamples_ = 0;
-    } else if (gpuMsAverage_ < frameBudgetMs_ * 0.58f) {
-        ++underBudgetSamples_;
-        overBudgetSamples_ = 0;
-    } else {
-        overBudgetSamples_ = underBudgetSamples_ = 0;
-    }
+        if (gpuMsAverage_ > frameBudgetMs_ * 0.80f) {
+            ++overBudgetSamples_;
+            underBudgetSamples_ = 0;
+        } else if (gpuMsAverage_ < frameBudgetMs_ * 0.58f) {
+            ++underBudgetSamples_;
+            overBudgetSamples_ = 0;
+        } else {
+            overBudgetSamples_ = underBudgetSamples_ = 0;
+        }
 
-    int nextPreset = activePreset_;
-    if (overBudgetSamples_ >= 12 && activePreset_ < 2) {
-        nextPreset = activePreset_ + 1;
-        overBudgetSamples_ = underBudgetSamples_ = 0;
-    } else if (underBudgetSamples_ >= 90 && activePreset_ > 0) {
-        nextPreset = activePreset_ - 1;
-        overBudgetSamples_ = underBudgetSamples_ = 0;
-    }
-    if (nextPreset != activePreset_) {
-        activePreset_ = nextPreset;
-        Config effective = cfg_;
-        effective.perfPreset = activePreset_;
-        DDFG_LOGI("auto preset: gpu=%.2fms avg budget=%.2fms -> preset=%d",
-                  gpuMsAverage_, frameBudgetMs_, activePreset_);
-        fg_.configure(effective);
+        int nextPreset = activePreset_;
+        if (overBudgetSamples_ >= 12) {
+            if (activePreset_ < 2) nextPreset = activePreset_ + 1;
+            overBudgetSamples_ = 0;
+        } else if (underBudgetSamples_ >= 90) {
+            if (activePreset_ > 0) nextPreset = activePreset_ - 1;
+            underBudgetSamples_ = 0;
+        }
+        if (nextPreset != activePreset_) {
+            activePreset_ = nextPreset;
+            Config effective = cfg_;
+            effective.perfPreset = activePreset_;
+            DDFG_LOGI("auto preset: gpu=%.2fms avg budget=%.2fms -> preset=%d",
+                      gpuMsAverage_, frameBudgetMs_, activePreset_);
+            fg_.configure(effective);
+        }
+        return;
     }
 }
 
