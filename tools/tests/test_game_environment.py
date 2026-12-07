@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from unittest import mock
 import unittest
 from unittest.mock import patch
@@ -699,6 +700,7 @@ class GameDebugLoggingTest(unittest.TestCase):
             inherited = {"DD_DEBUG_DIR": debug_dir, "PROTON_LOG": "0", "WINEDEBUG": "-all,+relay",
                          "PROTON_LOG_DIR": "/old", "PROTON_CRASH_REPORT_DIR": "/old-crashes",
                          "DXVK_LOG_PATH": "/old-dxvk", "DXVK_LOG_LEVEL": "none", "VKD3D_DEBUG": "none",
+                         "VKD3D_SHADER_DEBUG": "none",
                          "CUSTOM": "$(touch never); 'quoted' = literal", "DXVK_CONFIG": "dxvk.tearFree = True"}
             config = {"version": 1, "gameDebugLogs": True,
                       "shared": {"PROTON_LOG": "0", "DD_DEBUG_DIR": "/profile-redirect"},
@@ -709,7 +711,8 @@ class GameDebugLoggingTest(unittest.TestCase):
             for key in ("PROTON_LOG_DIR", "PROTON_CRASH_REPORT_DIR", "DXVK_LOG_PATH"):
                 self.assertEqual(debug[key], debug_dir)
             self.assertEqual(debug["DXVK_LOG_LEVEL"], "debug")
-            self.assertEqual(debug["VKD3D_DEBUG"], "info")
+            self.assertEqual(debug["VKD3D_DEBUG"], "warn")
+            self.assertEqual(debug["VKD3D_SHADER_DEBUG"], "warn")
             self.assertIn("+relay", debug["WINEDEBUG"].split(","))
             self.assertTrue(debug["WINEDEBUG"].endswith("+loaddll,+mscoree"))
             for key in ("CUSTOM", "DXVK_CONFIG", "DD_DEBUG_DIR"):
@@ -1793,6 +1796,38 @@ class GameEnvironmentTest(unittest.TestCase):
                 (asylum / name).touch()
             self.assertEqual(MODULE["engine_fixes"](str(asylum / "BmLauncher.exe"), []), ({}, [], []))
 
+    def test_playstation_pc_sdk_games_get_full_x87_precision_over_the_preset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            unreal = Path(tmp) / "StellarBlade"
+            binaries = unreal / "SB/Binaries/Win64"
+            binaries.mkdir(parents=True)
+            for name in ("SB-Win64-Shipping.exe", "PsPcSdkRuntimeInstaller.msi"):
+                (binaries / name).touch()
+            (unreal / "SB.exe").touch()
+            for exe in (unreal / "SB.exe", binaries / "SB-Win64-Shipping.exe"):
+                env, extra, notes = MODULE["engine_fixes"](str(exe), [])
+                self.assertEqual((env, extra), ({"FEX_X87REDUCEDPRECISION": "0"}, []))
+                self.assertIn("PlayStation PC SDK: FEX with full x87 precision", notes)
+            config = {"version": 1, "shared": {"FEX_X87REDUCEDPRECISION": "1"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "3489700", env)["FEX_X87REDUCEDPRECISION"], "0")
+            config["games"] = {"3489700": {"FEX_X87REDUCEDPRECISION": "1"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "3489700", env)["FEX_X87REDUCEDPRECISION"], "1")
+
+            port = Path(tmp) / "Port"
+            port.mkdir()
+            for name in ("Game.exe", "install_pspc_sdk_runtime.bat"):
+                (port / name).touch()
+            self.assertEqual(MODULE["engine_fixes"](str(port / "Game.exe"), [])[0], {"FEX_X87REDUCEDPRECISION": "0"})
+
+            other = Path(tmp) / "OtherUnreal"
+            other_binaries = other / "Other/Binaries/Win64"
+            other_binaries.mkdir(parents=True)
+            (other_binaries / "Other-Win64-Shipping.exe").touch()
+            (other / "Other.exe").touch()
+            (other / "Other/Binaries/Win64/PsPcSdkRuntimeInstaller.txt").touch()
+            for exe in (other / "Other.exe", other_binaries / "Other-Win64-Shipping.exe"):
+                self.assertEqual(MODULE["engine_fixes"](str(exe), []), ({}, [], []))
+
     def test_arkham_origins_uses_directx_9_unless_a_renderer_is_chosen(self):
         exe = "/game/Batman Arkham Origins/SinglePlayer/Binaries/Win32/BatmanOrigins.exe"
         for app_id in ("209000", ""):
@@ -2478,6 +2513,65 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertIn("exe: first.exe", (Path(first["PROTON_LOG_DIR"]) / "launch.txt").read_text())
             self.assertIn("exe: second.exe", (Path(second["PROTON_LOG_DIR"]) / "launch.txt").read_text())
 
+    def test_audio_probe_watches_this_launch(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("subprocess.Popen") as popen:
+            env = {"DD_GAME_LOGS": "1", "DD_DEBUG_DIR": tmp}
+            result = MODULE["game_logs"](["/proton", "waitforexitandrun", "game.exe"], env, "42", now=0)
+            self.assertEqual(popen.call_args.args[0], [
+                "sh", "-c", MODULE["AUDIO_STREAMS_PROBE"], "audio", result["PROTON_LOG_DIR"], str(os.getpid()), "20", "60",
+            ])
+
+    def test_audio_probe_ends_with_the_game_and_keeps_its_samples_while_it_runs(self):
+        probe = ["sh", "-c", MODULE["AUDIO_STREAMS_PROBE"], "audio"]
+
+        def samples(folder):
+            path = Path(folder) / "audio-streams.txt"
+            return sum(line.startswith("== ") for line in path.read_text().splitlines()) if path.exists() else 0
+
+        with tempfile.TemporaryDirectory() as tmp:
+            game = subprocess.Popen(["sleep", "60"])
+            try:
+                subprocess.run(probe + [tmp, str(game.pid), "1", "2"], timeout=15, check=True)
+                self.assertEqual(samples(tmp), 2)
+            finally:
+                game.kill()
+                game.wait()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            game = subprocess.Popen(["sleep", "60"])
+            running = subprocess.Popen(probe + [tmp, str(game.pid), "1", "600"])
+            try:
+                deadline = time.monotonic() + 15
+                while samples(tmp) < 1 and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                self.assertEqual(samples(tmp), 1)
+                game.kill()
+                game.wait()
+                self.assertEqual(running.wait(timeout=10), 0)
+                self.assertEqual(samples(tmp), 1)
+            finally:
+                game.kill()
+                game.wait()
+                running.kill()
+                running.wait()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ended = subprocess.Popen(["true"])
+            ended.wait()
+            subprocess.run(probe + [tmp, str(ended.pid), "20", "60"], timeout=10, check=True)
+            self.assertEqual(samples(tmp), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            game = subprocess.Popen(["sleep", "0.5"])
+            running = subprocess.Popen(probe + [tmp, str(game.pid), "1"])
+            try:
+                game.wait()
+                self.assertEqual(running.wait(timeout=10), 0)
+                self.assertEqual(samples(tmp), 0)
+            finally:
+                running.kill()
+                running.wait()
+
     def test_open_driver_pairs_report_the_drivers_own_vkd3d_caps(self):
         apply = MODULE["apply_config"]
         config = {"version": 1, "shared": {"VKD3D_FEATURE_LEVEL": "12_2", "VKD3D_SHADER_MODEL": "6_9"},
@@ -2677,8 +2771,8 @@ class GameEnvironmentTest(unittest.TestCase):
 
     def test_both_proton_wrappers_call_environment_launcher(self):
         self.assertIn('dd_directaudio "$depot" "$@"', COMPAT["LAUNCHER_SH"])
-        self.assertIn('dd_directaudio "$here" "$@"', COMPAT["EXTRA_WRAPPER_SH"] % "proton")
-        for script in (COMPAT["LAUNCHER_SH"], COMPAT["EXTRA_WRAPPER_SH"] % "proton"):
+        self.assertIn('dd_directaudio "$here" "$@"', COMPAT["extra_wrapper_sh"]("proton"))
+        for script in (COMPAT["LAUNCHER_SH"], COMPAT["extra_wrapper_sh"]("proton")):
             subprocess.run(["bash", "-n"], input=script, text=True, check=True)
             self.assertIn('dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env', script)
 
@@ -2686,9 +2780,11 @@ class GameEnvironmentTest(unittest.TestCase):
         scripts = (COMPAT["launcher_sh"](), COMPAT["extra_wrapper_sh"]("proton"))
         query = "/root/.local/share/Steam/steamrtarm64/../bin/d3ddriverquery64.exe"
         probe = "/root/.local/share/Steam/steamapps/compatdata/0"
-        for script in scripts:
+        for script, here in zip(scripts, ("$depot", "$here")):
             subprocess.run(["bash", "-n"], input=script, text=True, check=True)
-            self.assertLess(script.index('case "$verb:${1##*/}:'), script.index("dd_components "))
+            answered = script.index('case "$verb:${1##*/}:')
+            self.assertLess(answered, script.index('dd_components "%s"' % here))
+            self.assertLess(answered, script.index('dd_anticheat "$@"'))
             for args, prefix in (([query, "-d3d12"], probe), ([query], probe + "/"),
                                  ([query.replace("64.exe", ".exe")], probe)):
                 result = subprocess.run(["bash", "-s", "run"] + args, input=script, text=True, capture_output=True,
@@ -2757,7 +2853,7 @@ class GameEnvironmentTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for name in ("libddsession.so", "libfakeinput.so"):
                 (Path(tmp) / name).write_bytes(b"")
-            for script in (COMPAT["LAUNCHER_SH"], COMPAT["EXTRA_WRAPPER_SH"] % "proton"):
+            for script in (COMPAT["LAUNCHER_SH"], COMPAT["extra_wrapper_sh"]("proton")):
                 start = script.index("for fake in ")
                 block = script[start:script.index("\ndone\n", start) + 6].replace("/usr/local/lib/", tmp + "/")
                 for inherited, expected in (
