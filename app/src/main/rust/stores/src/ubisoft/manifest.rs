@@ -77,6 +77,11 @@ fn file(b: &[u8]) -> Result<File, String> {
     })
 }
 
+/// Whether a tag names a region Connect can be told: `pt-PT` does, `zh` and `zh-Hans` do not.
+fn regional(tag: &str) -> bool {
+    tag.split(['-', '_']).skip(1).any(|p| p.len() == 2 || (p.len() == 3 && p.chars().all(|c| c.is_ascii_digit())))
+}
+
 /// The language asked for, then the one that still reads as the same language when the manifest
 /// carries no chunks for it: Chinese ships as either script.
 fn language_tiers(wanted: &str) -> Vec<String> {
@@ -142,7 +147,7 @@ pub fn parse_owned(decoded: &[u8], language: &str, owned: &[u32]) -> Result<Mani
             }
             continue;
         }
-        if retained.is_none() && !lang.is_empty() {
+        if retained.is_none() && regional(&tagged) {
             retained = Some(tagged);
         }
         chunks.push(Chunk { id: pb::num(&c, 1).unwrap_or(0) as u32, tags: pb::string(&c, 7).unwrap_or_default() });
@@ -304,6 +309,20 @@ mod tests {
         let names: Vec<_> = parsed.files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["shared.pak", "pt-pt.pak"]);
         assert_eq!(parsed.language, "pt-PT");
+    }
+
+    #[test]
+    fn a_shared_chinese_chunk_keeps_the_region_of_the_request() {
+        let f = |name: &str| Msg::new().text(1, name).uint(2, 10).flag(3, false)
+            .bytes(4, &[0xAA]).msg(7, Msg::new().uint(1, 10).uint(2, 4).bytes(3, &[0xBB]));
+        let m = Msg::new()
+            .msg(4, Msg::new().uint(1, 1).uint(2, 0).msg(3, f("shared.pak")))
+            .msg(4, Msg::new().uint(1, 2).uint(2, 1).msg(3, f("zh.pak")).text(5, "zh"))
+            .uint(21, ZSTD);
+        let parsed = parse(&m.0, "zh-CN").unwrap();
+        let names: Vec<_> = parsed.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["shared.pak", "zh.pak"]);
+        assert_eq!(parsed.language, "zh-CN");
     }
 
     #[test]
