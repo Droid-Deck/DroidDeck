@@ -76,6 +76,7 @@ class InputLibraryTest {
             assertEquals(raw, prefs.getString("library-before-controller-revert", null))
             assertEquals(restored, InputLibraries.read(context))
             assertEquals(restored, InputLibraries.update(context) { it })
+            assertFalse(InputLibraries.hasLibraryRecovery(context))
         }
     }
 
