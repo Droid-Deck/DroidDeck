@@ -139,19 +139,28 @@ class SessionArtifactsCancelTest {
     }
 
     @Test fun graphicsReportFinishAbortsWhenCancelled() {
-        val dir = tmp.newFolder("2026-12-04-04-steam")
+        assertGraphicsScanStops("app.log", cancelAt = 1, checks = 1)
+    }
+
+    @Test fun graphicsReportFinishChecksCancellationInsideAppLogScan() {
+        // Initial check, then the scan's first line, then the post-scan guard.
+        assertGraphicsScanStops("app.log", cancelAt = 2, checks = 3)
+    }
+
+    @Test fun graphicsReportFinishChecksCancellationInsideSessionLogScan() {
+        // No app log: initial check and post-app guard, then the session scan and its guard.
+        assertGraphicsScanStops("session.log", cancelAt = 3, checks = 4)
+    }
+
+    private fun assertGraphicsScanStops(file: String, cancelAt: Int, checks: Int) {
+        val dir = tmp.newFolder()
         val report = File(dir, GraphicsReport.FILE).apply { writeText("header\n") }
-        File(dir, "app.log").writeText((1..20).joinToString("\n") { "vkbridge line $it" } + "\n")
-        File(dir, "session.log").writeText("vkbridge FAIL\n")
+        File(dir, file).writeText("vkbridge FAIL\n".repeat(20))
+        val observed = AtomicInteger(0)
 
-        val immediateChecks = AtomicInteger(0)
-        GraphicsReport.finish(dir) { immediateChecks.incrementAndGet() >= 1 }
-        assertEquals(1, immediateChecks.get())
-        assertEquals("header\n", report.readText())
+        GraphicsReport.finish(dir) { observed.incrementAndGet() >= cancelAt }
 
-        val midScanChecks = AtomicInteger(0)
-        GraphicsReport.finish(dir) { midScanChecks.incrementAndGet() >= 3 }
-        assertTrue(midScanChecks.get() in 3..5)
+        assertEquals(checks, observed.get())
         assertEquals("header\n", report.readText())
     }
 
