@@ -153,8 +153,7 @@ bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
 
     const bool formatChanged = fmt != builtFmt_;
     if (!fg_.onResize(VkExtent2D{w, h}, fmt, formatChanged)) {
-        DDFG_LOGE("native: onResize %ux%u failed; frame generation unavailable", w, h);
-        unavailable_ = true;
+        DDFG_LOGE("native: onResize %ux%u failed; will retry on the next frame", w, h);
         return false;
     }
     bool deviceLost = false;
