@@ -37,6 +37,7 @@ public:
 
     void reset();
     void timingSubmitted();
+    void timingCompleted();
     void timingAborted();
     bool destroy();
     void abandon();
@@ -77,6 +78,7 @@ private:
     uint32_t activeTimingSlot_ = 0;
     bool timingActive_ = false;
     bool timingPendingSubmit_ = false;
+    bool timingAwaitingCompletion_ = false;
     bool timingExpected_[kTimingSlots]{};
     float gpuMsAverage_ = 0.0f;
     bool gpuTimingHaveAverage_ = false;
