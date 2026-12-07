@@ -3,6 +3,8 @@
 # processes), ddwlrelay (carries gamescope's Wayland state across a restore) and the Vulkan shim.
 # usage: tools/snapshot/build.sh <assets linuxfs directory> [compiler, default aarch64-linux-gnu-gcc]
 # VULKAN_HEADERS_DIR: a checkout of Khronos Vulkan-Headers to use instead of fetching the pinned one.
+# STRIP: the strip to use; by default the one named like the compiler (aarch64-linux-gnu-gcc-14 gives
+# aarch64-linux-gnu-strip).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -61,6 +63,6 @@ python3 "$here/wlrelay/gen.py" "$work/wlproto_gen.c" "$here/wlrelay/protocols/wa
 "$cc" -O2 -Wall -Wextra -Wno-unused-parameter -mbranch-protection=standard -I"$here/wlrelay" \
   -o "$out/usr/local/bin/ddwlrelay" "$here/wlrelay/wlrelay.c" "$work/wlproto_gen.c"
 
-strip=${cc%gcc}strip
+strip=${STRIP:-${cc%gcc*}strip}
 "$strip" --strip-unneeded "$out/usr/local/bin/ddsnap" "$out/usr/local/bin/ddwlrelay" \
   "$out/usr/local/lib/droiddeck-snapshot/libvkshim.so"

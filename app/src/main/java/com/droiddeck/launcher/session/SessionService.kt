@@ -378,8 +378,11 @@ class SessionService : Service() {
         }
         SessionState.mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_STEAM
         snapshotSaved = false
-        restoreFrom = if (intent?.getBooleanExtra(EXTRA_RESTORE_SNAPSHOT, false) == true && SessionState.mode == MODE_STEAM)
-            SessionSnapshots.saved(this, intent.getStringExtra(EXTRA_SNAPSHOT_SLOT)) else null
+        val thaw = intent?.getBooleanExtra(EXTRA_RESTORE_SNAPSHOT, false) == true && SessionState.mode == MODE_STEAM
+        val thawSlot = if (thaw) intent?.getStringExtra(EXTRA_SNAPSHOT_SLOT) else null
+        restoreFrom = if (thaw) SessionSnapshots.saved(this, thawSlot) else null
+        restoreMissing = thawSlot != null && restoreFrom == null
+        SessionSnapshots.held = restoreFrom?.id
         // The frozen sessions stay as they are; only the GPU memory staged for the last one running goes,
         // or is put where the one being thawed looks for it.
         restoreFrom?.let { SessionSnapshots.linkStage(this, it.id) } ?: SessionSnapshots.clearStage(this)
@@ -532,6 +535,12 @@ class SessionService : Service() {
 
 
     private fun runSession(gen: Int, launchSteamUrl: String?, frontendSteamGame: Boolean) {
+        if (restoreMissing) {
+            Log.w(TAG, "the frozen session to thaw is not there")
+            failSession(gen, "SNAPSHOT_MISSING", "The frozen session is no longer available", -1)
+            stopSession(-1, gen)
+            return
+        }
         SessionPrefs.ensurePowerVrAutoDriversAfterGpuQuery(this)
         if (!com.droiddeck.launcher.core.DeviceSupport.adreno()) {
             com.droiddeck.launcher.gpu.VulkanInfo.query()["api"]?.let { SessionPrefs.setHostVulkanApi(this, it) }
@@ -1673,6 +1682,8 @@ class SessionService : Service() {
     @Volatile private var guestWorkerSession = 0
     // The saved session this one restores, null for a new session
     @Volatile private var restoreFrom: SessionSnapshots.Saved? = null
+    // A thaw was asked for by slot and the slot is not there: the start fails instead of opening a new session
+    @Volatile private var restoreMissing = false
     // Set once the session's processes were saved and ended: their exit is the session's normal end
     @Volatile private var snapshotSaved = false
     @Volatile private var snapshotSaving = false
@@ -1709,9 +1720,15 @@ class SessionService : Service() {
             snapshotSaved = true
             // A process that ends while it is being saved fails the save; the session goes on (its GPU state
             // built again), so a second attempt usually gets it.
-            val failure = SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress)?.let { first ->
-                if (gen != sessionGen || !SessionState.running) first
-                else SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress)
+            // The activity waits on the hand-off until this thread reports the end of the save, whatever it was.
+            val failure = runCatching {
+                SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress)?.let { first ->
+                    if (gen != sessionGen || !SessionState.running) first
+                    else SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress)
+                }
+            }.getOrElse { e ->
+                Log.w(TAG, "saving the session failed", e)
+                e.message ?: e.javaClass.simpleName
             }
             // tells the activity and the launcher this session left as a frozen card, for their hand-off
             if (failure == null) com.droiddeck.launcher.ui.FrozenHandoff.frozen(slot) else com.droiddeck.launcher.ui.FrozenHandoff.failed()
@@ -2536,6 +2553,7 @@ class SessionService : Service() {
         File(LinuxRuntime.rootDir(this), "tmp/.dd-clock-shift").delete()
         // A thawed session that ran and ends without being frozen again has moved on from what was saved.
         // One that never came up keeps it, to be thawed again or discarded.
+        SessionSnapshots.held = null
         restoreFrom?.takeIf { !snapshotSaved && SessionState.firstFrameSeen }?.let { thawed ->
             restoreFrom = null
             val app = applicationContext

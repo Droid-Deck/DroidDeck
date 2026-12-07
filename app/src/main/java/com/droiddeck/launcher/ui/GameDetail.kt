@@ -248,7 +248,7 @@ internal fun GameDetail(
         steppedTo = next
     }
     // a session of this game waiting in ice: its last picture is the hero until it is thawed or discarded
-    val frozen = game?.let { g -> s.frozenSessions.firstOrNull { it.gameId != null && (it.gameId == g.appId.toString() || it.gameId == g.gameId.toString()) } }
+    val frozen = game?.let { g -> s.frozenSessions.firstOrNull { it.gameId != null && (it.gameId == Integer.toUnsignedString(g.appId) || it.gameId == g.gameIdString) } }
     val frozenHero = remember(frozen?.id, frozen?.picture) { frozen?.picture?.asAndroidBitmap() }
     val art: Any? = frozenHero ?: game?.hero ?: item?.imageUrl ?: installed?.sidecar?.hero ?: installed?.sidecar?.cover
     val artModel: Any? = if (art is String) cardArtRequest(art, item?.tallImageUrl) else art

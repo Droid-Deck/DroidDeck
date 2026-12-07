@@ -6573,7 +6573,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     /** Where the frozen card will stand as this window closes, for the launcher to drop it into its tile from there. */
     private fun rememberFrozenCard() {
-        val frame = pausedFrame ?: return
+        val frame = pausedFrame ?: run {
+            com.droiddeck.launcher.ui.FrozenHandoff.cardLeft(null, null)
+            return
+        }
         val w = window.decorView.width.toFloat().coerceAtLeast(1f)
         val h = window.decorView.height.toFloat().coerceAtLeast(1f)
         val b = frame.bounds

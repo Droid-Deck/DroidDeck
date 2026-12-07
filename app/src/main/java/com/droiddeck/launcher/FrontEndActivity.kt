@@ -124,6 +124,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     /** A frozen session tile lifting out of the Frozen tab to be thawed. */
     private class ThawFlight(val slot: String, val image: androidx.compose.ui.graphics.ImageBitmap?, val from: androidx.compose.ui.geometry.Rect)
     private var thawFlight by mutableStateOf<ThawFlight?>(null)
+    // Counts session windows opened: a start can be put off (a compatibility tool installing) or refused.
+    private var sessionLaunches = 0
     private class ReturningFlood(val color: Int, val to: androidx.compose.ui.geometry.Rect?)
     private var ready by mutableStateOf(false)
     private var removalPending by mutableStateOf(false)
@@ -797,6 +799,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         super.startActivity(intent)
         if (intent?.component?.className == SessionActivity::class.java.name) {
+            sessionLaunches++
             // a thaw arrives as the card it was frozen as, not as a rising window
             if (intent.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false)) overridePendingTransition(0, 0)
             else overridePendingTransition(R.anim.session_rise, R.anim.session_hold)
@@ -1464,7 +1467,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         tpUbwcMode = drivers.tpUbwcModeForDevice(), tpUbwcRestartRequired = drivers.tpUbwcRestartRequired(), canRestartApp = !runtimeChangesBlocked(),
                         steamGames = steamGames, steamGamesX64 = steamGamesX64, emulators = emulatorList, running = runningLabel,
                         frozenSessions = frozenSessions.map {
-                            com.droiddeck.launcher.ui.FrozenEntry(it.id, frozenName(it), it.savedAt, it.bytes, frozenPictures["${it.id}@${it.savedAt}"], it.gameId)
+                            com.droiddeck.launcher.ui.FrozenEntry(
+                                it.id, frozenName(it), it.savedAt, it.bytes, frozenPictures["${it.id}@${it.savedAt}"], it.gameId,
+                                held = SessionState.running && it.id == com.droiddeck.launcher.session.SessionSnapshots.held,
+                            )
                         },
                         sessionSnapshots = sessionSnapshots,
                         frameGen = FrameGen.mode(this),
@@ -2042,7 +2048,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 thawFlight?.let { t ->
                     com.droiddeck.launcher.ui.FrozenThawFlight(t.image, t.from) {
                         com.droiddeck.launcher.ui.FrozenHandoff.thawImage = t.image
-                        if (!thawSession(t.slot)) { thawFlight = null; com.droiddeck.launcher.ui.FrozenHandoff.inFlight = null }
+                        val opened = sessionLaunches
+                        // the card stays up only for a session window that opens now
+                        if (!thawSession(t.slot) || sessionLaunches == opened) { thawFlight = null; com.droiddeck.launcher.ui.FrozenHandoff.inFlight = null }
                     }
                 }
                 com.droiddeck.launcher.ui.FrozenHandoff.landing?.let { l ->
@@ -2441,6 +2449,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 com.droiddeck.launcher.ui.FrozenHandoff.inFlight = landing.slot
                 com.droiddeck.launcher.ui.FrozenHandoff.landing = landing
             }
+            com.droiddeck.launcher.ui.FrozenHandoff.openPending = true
             com.droiddeck.launcher.ui.FrozenHandoff.openRequests++
         }
         com.droiddeck.launcher.ui.QuitFlood.take()?.let { c ->
@@ -3586,6 +3595,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         adbPaired = WirelessAdbFix.hasSavedPairing(this)
         memoryHud = SessionPrefs.memoryHud(this)
         backgroundAppLimit = SessionPrefs.backgroundAppLimit(this)
+        sessionSnapshots = SessionPrefs.sessionSnapshots(this)
         frozenSessions = com.droiddeck.launcher.session.SessionSnapshots.all(this)
         val pictured = frozenSessions.filter { it.frame != null }.associate { "${it.id}@${it.savedAt}" to it.frame!! }
         if (pictured.keys != frozenPictures.keys) Thread({
@@ -3725,6 +3735,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             .putExtra(SessionService.EXTRA_SNAPSHOT_SLOT, slot), steamSession = true)
 
     private fun discardFrozen(slot: String) {
+        if (slot == com.droiddeck.launcher.session.SessionSnapshots.held) return
         val app = applicationContext
         frozenSessions = frozenSessions.filter { it.id != slot }
         Thread({
@@ -3735,7 +3746,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     /** The name a frozen session goes by: the game that was in front, else the session itself. */
     private fun frozenName(saved: com.droiddeck.launcher.session.SessionSnapshots.Saved): String =
-        steamGames.firstOrNull { it.gameId.toString() == saved.gameId || it.appId.toString() == saved.gameId }?.name ?: "Steam"
+        steamGames.firstOrNull { it.gameIdString == saved.gameId || Integer.toUnsignedString(it.appId) == saved.gameId }?.name ?: "Steam"
 
     private fun startSession(intent: Intent, steamSession: Boolean = false, queueIfBlocked: Boolean = false): Boolean {
         if (busy || LinuxRuntimeInstaller.isBusy()) return false

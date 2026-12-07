@@ -662,7 +662,10 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         }
     }
     LaunchedEffect(FrozenHandoff.openRequests) {
-        if (FrozenHandoff.openRequests > 0) showRailPage("frozen", false)
+        if (FrozenHandoff.openPending) {
+            FrozenHandoff.openPending = false
+            showRailPage("frozen", false)
+        }
     }
     LaunchedEffect(com.droiddeck.launcher.storage.StorageState.openRequests) {
         if (com.droiddeck.launcher.storage.StorageState.openPending) {

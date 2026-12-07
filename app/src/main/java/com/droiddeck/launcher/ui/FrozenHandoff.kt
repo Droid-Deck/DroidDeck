@@ -62,8 +62,9 @@ object FrozenHandoff {
     /** A frozen session landing in its tile. */
     internal var landing by mutableStateOf<Landing?>(null)
 
-    /** Counts requests to show the Frozen tab. */
+    /** Counts requests to show the Frozen tab; [openPending] until the newest one was acted on. */
     internal var openRequests by mutableIntStateOf(0)
+    @Volatile internal var openPending = false
 
     /** The picture of the session being thawed, for the session activity's overlay to start from. */
     @Volatile internal var thawImage: ImageBitmap? = null
@@ -96,7 +97,7 @@ object FrozenHandoff {
     }
 
     /** Whether a save is still being finished (the session processes are gone by then, the slot is not yet in place). */
-    fun saving(): Boolean = pending && SystemClock.uptimeMillis() - exitAt < 60_000
+    fun saving(): Boolean = pending
 
     internal fun cardLeft(image: ImageBitmap?, card: Rect?) {
         exitImage = image

@@ -372,9 +372,10 @@ object ComponentsManager {
         ?: throw IllegalStateException("No Proton with id $id")
 
     // A frozen session's programs have these files mapped by path and find them again when it is thawed:
-    // while one is saved, every tool counts as in use.
+    // while one is saved, every tool counts as in use. A save ends the session's programs before its slot is
+    // in place.
     fun inUse(context: Context, proton: Proton): Boolean =
-        SessionSnapshots.any(context) ||
+        SessionState.savingSnapshot || SessionSnapshots.any(context) ||
             anyProcess(context, proton) { paths, text -> processUsesProton(paths, text, gameOnly = false) }
 
     fun gameRunning(context: Context, proton: Proton): Boolean =

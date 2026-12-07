@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -52,7 +53,7 @@ import com.droiddeck.launcher.R
 import kotlin.math.roundToInt
 
 /** A session saved to storage, as the Frozen tab lists it. */
-data class FrozenEntry(val id: String, val name: String, val savedAt: Long, val bytes: Long, val picture: ImageBitmap?, val gameId: String? = null)
+data class FrozenEntry(val id: String, val name: String, val savedAt: Long, val bytes: Long, val picture: ImageBitmap?, val gameId: String? = null, val held: Boolean = false)
 
 /** The frozen sessions: each with its last picture, when it was frozen and what it takes, to thaw or discard. */
 @Composable
@@ -69,12 +70,15 @@ internal fun FrozenTabPage(s: FrontEndState, a: FrontEndActions, modifier: Modif
         val total = android.text.format.Formatter.formatShortFileSize(context, sessions.sumOf { it.bytes })
         SettingsGroup(stringResource(R.string.frozen_session), detail = total) {
             sessions.forEachIndexed { index, entry ->
-                FrozenRow(
-                    entry, divider = index > 0, thawEnabled = !s.sessionRunning && !s.busy && shattering == null, busyHint = s.sessionRunning,
-                    shattering = shattering == entry.id,
-                    onThaw = { a.onThawSlot(entry.id) }, onDiscard = { shattering = entry.id },
-                    onShattered = { shattering = null; a.onDiscardSlot(entry.id) },
-                )
+                key(entry.id) {
+                    FrozenRow(
+                        entry, divider = index > 0, thawEnabled = !s.sessionRunning && !s.busy && shattering == null,
+                        discardEnabled = shattering == null && !entry.held, busyHint = s.sessionRunning,
+                        shattering = shattering == entry.id,
+                        onThaw = { a.onThawSlot(entry.id) }, onDiscard = { shattering = entry.id },
+                        onShattered = { shattering = null; a.onDiscardSlot(entry.id) },
+                    )
+                }
             }
         }
     }
@@ -86,7 +90,7 @@ internal fun FrozenTabPage(s: FrontEndState, a: FrontEndActions, modifier: Modif
  */
 @Composable
 private fun FrozenRow(
-    entry: FrozenEntry, divider: Boolean, thawEnabled: Boolean, busyHint: Boolean, shattering: Boolean,
+    entry: FrozenEntry, divider: Boolean, thawEnabled: Boolean, discardEnabled: Boolean, busyHint: Boolean, shattering: Boolean,
     onThaw: () -> Unit, onDiscard: () -> Unit, onShattered: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -171,7 +175,7 @@ private fun FrozenRow(
             SecondaryButton(
                 if (armed) stringResource(R.string.frozen_discard) + " " + android.text.format.Formatter.formatShortFileSize(context, entry.bytes)
                 else stringResource(R.string.frozen_discard),
-                enabled = !shattering, compact = true, modifier = Modifier.testTag("discard-${entry.id}"),
+                enabled = discardEnabled, compact = true, modifier = Modifier.testTag("discard-${entry.id}"),
                 onClick = { if (armed) { armed = false; onDiscard() } else armed = true },
             )
         }

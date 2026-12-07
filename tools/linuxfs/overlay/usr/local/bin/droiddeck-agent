@@ -405,7 +405,8 @@ class FocusWatcher(threading.Thread):
 
     def publish(self, snap):
         body = {k: v for k, v in snap.items() if k != "t"}
-        if body == self.last:
+        # A session restored from a snapshot starts with the directory cleared: the same focus is published again.
+        if body == self.last and self.path.exists():
             return
         try:
             write_json(self.path, dict(snap, seq=self.seq + 1))

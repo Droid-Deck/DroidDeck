@@ -60,7 +60,9 @@ do depend on:
   link to the slot's copy.
 
 A slot goes when it is discarded and when its session is thawed and ends without being frozen again.
-A thawed session that is frozen again takes its own slot back.
+A thawed session that is frozen again takes its own slot back. While it runs its slot cannot be
+discarded (`SessionSnapshots.held`): the restore reads the slot's files, and the staged GPU memory
+path points into it.
 
 ## Save
 

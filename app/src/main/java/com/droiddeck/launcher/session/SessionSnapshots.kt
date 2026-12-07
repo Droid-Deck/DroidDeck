@@ -30,6 +30,17 @@ object SessionSnapshots {
     private const val STAGE = "vk"
     private val lock = Any()
 
+    /**
+     * The slot the running session was thawed from. Its files are read while the session comes up, and its
+     * staged GPU memory is where the session's programs write at the next freeze: it cannot be discarded.
+     */
+    @Volatile var held: String? = null
+
+    // The slot a save is writing, from the start of its dump until it is in place or has failed.
+    @Volatile private var saving: String? = null
+    // The stage a new session's start moved out of its way while a save still had to take it (under lock).
+    private var stageAside: File? = null
+
     data class Saved(
         val id: String, val savedAt: Long, val spawnSession: Int, val gameId: String?, val gameTitle: String?,
         val bytes: Long, val frame: File?,
@@ -66,26 +77,41 @@ object SessionSnapshots {
         (hostDir(context).listFiles() ?: emptyArray()).filter { it.isDirectory && it.name != STAGE && !it.name.endsWith(".new") }
             .mapNotNull { read(it) }.sortedByDescending { it.savedAt }
 
-    /** The frozen session in slot [id], or the newest one. */
+    /** The frozen session in slot [id], or the newest one. A slot a save is replacing is not there to thaw. */
     fun saved(context: Context, id: String? = null): Saved? =
-        if (id == null) all(context).firstOrNull() else read(File(hostDir(context), id))
+        if (id == null) all(context).firstOrNull() else if (id == saving) null else read(File(hostDir(context), id))
 
     fun any(context: Context): Boolean = all(context).isNotEmpty()
 
-    /** Deletes the frozen session in slot [id] (discarded, moved on from, or thawed and not frozen again). */
-    fun purge(context: Context, id: String) = synchronized(lock) {
-        val base = hostDir(context)
-        val stage = File(base, STAGE)
-        if (runCatching { stage.canonicalFile == File(base, "$id/$STAGE").canonicalFile }.getOrDefault(false)) stage.delete()
-        File(base, id).deleteRecursively()
-        File(base, "$id.new").deleteRecursively()
-        Log.i(TAG, "frozen session $id deleted")
+    /**
+     * Deletes the frozen session in slot [id] (discarded, moved on from, or thawed and not frozen again).
+     * False when the slot is in use: the running session was thawed from it, or a save is writing it.
+     */
+    fun purge(context: Context, id: String): Boolean {
+        synchronized(lock) {
+            if (id == held || id == saving) {
+                Log.i(TAG, "frozen session $id is in use and stays")
+                return false
+            }
+            val base = hostDir(context)
+            val stage = File(base, STAGE)
+            if (runCatching { stage.canonicalFile == File(base, "$id/$STAGE").canonicalFile }.getOrDefault(false)) stage.delete()
+            File(base, id).deleteRecursively()
+            File(base, "$id.new").deleteRecursively()
+            Log.i(TAG, "frozen session $id deleted")
+            return true
+        }
     }
 
     /** Deletes what this build of the app cannot thaw: slots of other builds and saves that never finished. */
     fun sweep(context: Context) = synchronized(lock) {
         val kept = all(context).map { it.id }.toSet()
-        (hostDir(context).listFiles() ?: emptyArray()).filter { it.isDirectory && it.name != STAGE && it.name !in kept }.forEach {
+        val busy = saving
+        val aside = stageAside?.name
+        (hostDir(context).listFiles() ?: emptyArray()).filter {
+            it.isDirectory && it.name != STAGE && it.name !in kept && it.name != held && it.name != aside &&
+                (busy == null || (it.name != busy && it.name != "$busy.new"))
+        }.forEach {
             it.deleteRecursively()
             Log.i(TAG, "leftover ${it.name} deleted")
         }
@@ -95,9 +121,24 @@ object SessionSnapshots {
         runCatching { android.system.OsConstants.S_ISLNK(android.system.Os.lstat(file.path).st_mode) }.getOrDefault(false)
 
     /** A new session starts with no GPU memory staged: a frozen session's copy stays in its slot. */
-    fun clearStage(context: Context) = synchronized(lock) {
-        val stage = File(hostDir(context), STAGE)
-        if (isLink(stage)) stage.delete() else stage.deleteRecursively()
+    fun clearStage(context: Context) {
+        synchronized(lock) {
+            val stage = File(hostDir(context), STAGE)
+            val busy = saving
+            if (isLink(stage)) {
+                stage.delete()
+            } else if (busy != null && stageAside == null && stage.isDirectory) {
+                // The session a save is still putting in place staged this, and the save has yet to take it.
+                val aside = File(stage.parentFile, "$busy.stage").apply { deleteRecursively() }
+                if (stage.renameTo(aside)) {
+                    stageAside = aside
+                } else {
+                    stage.deleteRecursively()
+                }
+            } else {
+                stage.deleteRecursively()
+            }
+        }
     }
 
     /** Puts slot [id]'s staged GPU memory where its programs look for it. */
@@ -139,9 +180,35 @@ object SessionSnapshots {
         context: Context, id: String, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?,
         inputDir: File?, onProgress: (Float) -> Unit = {},
     ): String? {
+        val base = hostDir(context).apply { mkdirs() }
+        val stage = File(base, STAGE)
+        // Where the session's programs stage, as it is now: a session started while this save finishes
+        // puts its own stage under the name.
+        val staged = synchronized(lock) {
+            saving = id
+            runCatching { stage.canonicalFile }.getOrDefault(stage)
+        }
+        return try {
+            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress)
+        } catch (e: Exception) {
+            Log.w(TAG, "saving the session failed", e)
+            File(base, "$id.new").deleteRecursively()
+            "the snapshot could not be written: ${e.message}"
+        } finally {
+            synchronized(lock) {
+                stageAside?.deleteRecursively()
+                stageAside = null
+                saving = null
+            }
+        }
+    }
+
+    private fun dump(
+        context: Context, base: File, staged: File, id: String, root: Int, spawnSession: Int, gameId: String?,
+        gameTitle: String?, inputDir: File?, onProgress: (Float) -> Unit,
+    ): String? {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return "the native userland is not available"
-        val base = hostDir(context).apply { mkdirs() }
         val fresh = File(base, "$id.new").apply { deleteRecursively() }
         val argv = mutableListOf("/usr/local/bin/ddsnap", "dump", "$GUEST_DIR/$id.new", "--kill", "--session")
         if (root > 0) argv += listOf("--root", root.toString())
@@ -178,10 +245,16 @@ object SessionSnapshots {
             // What the shims staged goes into the slot with the rest: the files of this save, not what an
             // earlier save of the same session left.
             val stage = File(base, STAGE)
-            val staged = runCatching { stage.canonicalFile }.getOrDefault(stage)
-            staged.listFiles()?.filter { it.lastModified() < startedAt - 60_000 }?.forEach { it.delete() }
-            if (staged.isDirectory && !staged.renameTo(File(fresh, STAGE))) Log.w(TAG, "the staged GPU memory could not be moved into slot $id")
-            if (isLink(stage)) stage.delete()
+            val from = stageAside ?: staged
+            val linked = isLink(stage) && runCatching { stage.canonicalFile == staged }.getOrDefault(false)
+            from.listFiles()?.filter { it.lastModified() < startedAt - 60_000 }?.forEach { it.delete() }
+            if (from.isDirectory && !from.renameTo(File(fresh, STAGE))) {
+                // Without it the slot would thaw with no GPU memory.
+                fresh.deleteRecursively()
+                return "the staged GPU memory could not be moved into slot $id"
+            }
+            stageAside = null
+            if (linked) stage.delete()
         }
         inputDir?.let { keepInput(fresh, it) }
         val bytes = fresh.walkTopDown().filter { it.isFile }.sumOf { it.length() }
