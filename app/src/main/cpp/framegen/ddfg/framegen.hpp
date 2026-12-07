@@ -17,7 +17,7 @@ public:
 
     bool init(const DeviceDispatch* dd, const InstanceDispatch* id,
               VkPhysicalDevice phys, VkDevice dev, uint32_t queueFamily, VkQueue queue);
-    void configure(const Config& c);
+    bool configure(const Config& c);
     bool onResize(VkExtent2D extent, VkFormat colorFormat, bool force = false);
     void record(VkCommandBuffer cmd, VkImageView prevView, VkImageView currView,
                 VkImageView outView, float alpha, uint32_t gmSlot = 0,
