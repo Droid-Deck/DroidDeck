@@ -520,22 +520,11 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
                 if (it + 1 < cfg_.frIters) bar(*outImg);
                 last = outImg;
             }
-            VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            mb.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-            mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-            dd_->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                    0, 1, &mb, 0, nullptr, 0, nullptr);
-            VkImageCopy region{};
-            region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            region.extent = {fe.width, fe.height, 1};
-            dd_->CmdCopyImage(cmd, last->image, VK_IMAGE_LAYOUT_GENERAL,
-                              flowLvl_[F].image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
-            VkMemoryBarrier mb2{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            mb2.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            mb2.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            dd_->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                    0, 1, &mb2, 0, nullptr, 0, nullptr);
+            // Make the final regularization write visible to the expansion pass.
+            bar(*last);
+            // Expansion reads the final regularization image directly through
+            // a descriptor set selected for the final ping-pong target.
+            // Avoid the intermediate image copy into flowLvl_[F].
         }
         {
             static int lastFr = -1;
@@ -547,7 +536,12 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
             }
         }
 
-        disp(expandP, S.sExpand[gmSlot], levelExtent(extent_, 0));
+        VkDescriptorSet expandSet = S.sExpand[gmSlot];
+        if (frEngaged) {
+            expandSet = (cfg_.frIters % 2 == 1)
+                ? S.sExpandRegA[gmSlot] : S.sExpandRegB[gmSlot];
+        }
+        disp(expandP, expandSet, levelExtent(extent_, 0));
         barPair(flowExpA_, flowExpB_);
         S.flowReady = true;
     }
@@ -635,12 +629,21 @@ static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* d
     }
 
     for (int s = 0; s < FrameGen::kGmSlots; ++s) {
-        S.sExpand[s] = allocSet(dd, dev, pool, pExpand.setLayout);
-        wUbo(dd, dev, S.sExpand[s], 0, S.expandUbo, sizeof(FlowUBO));
-        wUbo(dd, dev, S.sExpand[s], 1, S.gmUbo[s], sizeof(GMUBO));
-        wImg(dd, dev, S.sExpand[s], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowLvl[fg->flowFinest()].view, samp, GEN);
-        wImg(dd, dev, S.sExpand[s], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, expA.view, VK_NULL_HANDLE, GEN);
-        wImg(dd, dev, S.sExpand[s], 49, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, expB.view, VK_NULL_HANDLE, GEN);
+        const VkDescriptorSet expandSets[] = {
+            S.sExpand[s] = allocSet(dd, dev, pool, pExpand.setLayout),
+            S.sExpandRegA[s] = allocSet(dd, dev, pool, pExpand.setLayout),
+            S.sExpandRegB[s] = allocSet(dd, dev, pool, pExpand.setLayout),
+        };
+        const VkImageView flowSources[] = {
+            flowLvl[fg->flowFinest()].view, flowRegA.view, flowRegB.view
+        };
+        for (int i = 0; i < 3; ++i) {
+            wUbo(dd, dev, expandSets[i], 0, S.expandUbo, sizeof(FlowUBO));
+            wUbo(dd, dev, expandSets[i], 1, S.gmUbo[s], sizeof(GMUBO));
+            wImg(dd, dev, expandSets[i], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowSources[i], samp, GEN);
+            wImg(dd, dev, expandSets[i], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, expA.view, VK_NULL_HANDLE, GEN);
+            wImg(dd, dev, expandSets[i], 49, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, expB.view, VK_NULL_HANDLE, GEN);
+        }
     }
 
     {
