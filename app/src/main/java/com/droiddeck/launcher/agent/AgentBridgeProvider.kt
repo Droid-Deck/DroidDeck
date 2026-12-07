@@ -286,7 +286,10 @@ class AgentBridgeProvider : ContentProvider() {
         session.put("snapshot", JSONObject()
             .put("saving", SessionState.savingSnapshot)
             .put("saves", SessionState.snapshotSaves)
-            .put("lastFailure", SessionState.snapshotFailure ?: JSONObject.NULL))
+            .put("lastFailure", SessionState.snapshotFailure ?: JSONObject.NULL)
+            .put("slots", org.json.JSONArray(com.droiddeck.launcher.session.SessionSnapshots.all(context).map {
+                JSONObject().put("id", it.id).put("gameId", it.gameId ?: JSONObject.NULL).put("savedAt", it.savedAt).put("bytes", it.bytes)
+            })))
 
         val focus = AgentGuest.focus(context)?.let { snap ->
             JSONObject()

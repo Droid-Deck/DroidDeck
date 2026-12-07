@@ -366,11 +366,20 @@ class SessionService : Service() {
         SessionState.mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_STEAM
         snapshotSaved = false
         restoreFrom = if (intent?.getBooleanExtra(EXTRA_RESTORE_SNAPSHOT, false) == true && SessionState.mode == MODE_STEAM)
-            SessionSnapshots.saved(this) else null
-        // A new session leaves nothing for a saved one to come back to.
-        if (restoreFrom == null && SessionSnapshots.saved(this) != null) {
-            val app = applicationContext
-            Thread({ SessionSnapshots.purge(app) }, "snapshot-purge").start()
+            SessionSnapshots.saved(this, intent.getStringExtra(EXTRA_SNAPSHOT_SLOT)) else null
+        // The frozen sessions stay as they are; only the GPU memory staged for the last one running goes,
+        // or is put where the one being thawed looks for it.
+        restoreFrom?.let { SessionSnapshots.linkStage(this, it.id) } ?: SessionSnapshots.clearStage(this)
+        // A game started again while a session of it is frozen plays on past that session's saves: thawing
+        // it afterwards would write over them.
+        val app = applicationContext
+        val thawing = restoreFrom?.id
+        com.droiddeck.launcher.agent.AgentGuest.onGameInFront = { game ->
+            val slot = SessionSnapshots.slotOf(game.toString())
+            if (game != STEAM_UI_APP && slot != thawing && !snapshotSaving && !snapshotSaved && SessionSnapshots.saved(app, slot) != null) {
+                Log.i(TAG, "game $game runs again: its frozen session is left behind")
+                SessionSnapshots.purge(app, slot)
+            }
         }
         SessionState.fpsLimit = 0
         suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
@@ -787,8 +796,8 @@ class SessionService : Service() {
             guest.add("DDSNAP_VERBOSE=1")
             guest.add("/usr/local/bin/ddsnap")
             guest.add("restore")
-            guest.add(SessionSnapshots.guestPath())
-            Log.i(TAG, "restoring the session saved ${java.util.Date(restoring.savedAt)}")
+            guest.add(SessionSnapshots.guestPath(restoring.id))
+            Log.i(TAG, "restoring the session saved ${java.util.Date(restoring.savedAt)} (slot ${restoring.id})")
         } else {
             guest.add(LinuxRuntime.SESSION_SCRIPT)
             guest.add(SessionState.mode)
@@ -1672,7 +1681,10 @@ class SessionService : Service() {
         // A thawed session's programs still name the session they were first started in.
         val spawnSession = restoreFrom?.spawnSession?.takeIf { it > 0 } ?: guestWorkerSession
         val focusedApp = com.droiddeck.launcher.agent.AgentGuest.focus(this)?.optLong("focusedApp", 0L)?.takeIf { it > 0 }
-        val gameId = focusedApp?.toString() ?: restoreFrom?.gameId?.takeIf { it.isNotEmpty() }
+        // 769 is the client's own interface: a session frozen there has no game in front.
+        val gameId = focusedApp?.takeIf { it != STEAM_UI_APP }?.toString() ?: restoreFrom?.gameId?.takeIf { it.isNotEmpty() }
+        val thawed = restoreFrom?.id
+        val slot = if (gameId != null) SessionSnapshots.slotOf(gameId) else thawed ?: SessionSnapshots.STEAM_SLOT
         snapshotSaving = true
         SessionState.snapshotProgress = 0f
         SessionState.snapshotSealed = false
@@ -1689,10 +1701,12 @@ class SessionService : Service() {
             snapshotSaved = true
             // A process that ends while it is being saved fails the save; the session goes on (its GPU state
             // built again), so a second attempt usually gets it.
-            val failure = SessionSnapshots.save(this, root, spawnSession, gameId, null, progress)?.let { first ->
+            val failure = SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, progress)?.let { first ->
                 if (gen != sessionGen || !SessionState.running) first
-                else SessionSnapshots.save(this, root, spawnSession, gameId, null, progress)
+                else SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, progress)
             }
+            // A thawed session frozen with another game in front has moved on from the slot it came from.
+            if (failure == null && thawed != null && thawed != slot) SessionSnapshots.purge(this, thawed)
             snapshotSaving = false
             SessionState.snapshotFailure = failure
             SessionState.snapshotSaves++
@@ -2514,10 +2528,10 @@ class SessionService : Service() {
         File(LinuxRuntime.rootDir(this), "tmp/.dd-clock-shift").delete()
         // A thawed session that ran and ends without being frozen again has moved on from what was saved.
         // One that never came up keeps it, to be thawed again or discarded.
-        if (restoreFrom != null && !snapshotSaved && SessionState.firstFrameSeen) {
+        restoreFrom?.takeIf { !snapshotSaved && SessionState.firstFrameSeen }?.let { thawed ->
             restoreFrom = null
             val app = applicationContext
-            Thread({ SessionSnapshots.purge(app) }, "snapshot-purge").start()
+            Thread({ SessionSnapshots.purge(app, thawed.id) }, "snapshot-purge").start()
         }
         var workers = 0
         val (ended, endedArch) = synchronized(stopLock) {
@@ -2868,6 +2882,9 @@ class SessionService : Service() {
         private const val ACTION_SAVE_SNAPSHOT = "com.droiddeck.launcher.SAVE_SESSION"
         /** Restores the session saved to storage (SessionSnapshots) instead of starting a new one. */
         const val EXTRA_RESTORE_SNAPSHOT = "com.droiddeck.launcher.RESTORE_SNAPSHOT"
+        /** Which frozen session to restore; the newest without it. */
+        const val EXTRA_SNAPSHOT_SLOT = "com.droiddeck.launcher.SNAPSHOT_SLOT"
+        private const val STEAM_UI_APP = 769L
         private const val SNAPSHOT_SEALED_MS = 900L
         const val ACTION_SUSPEND_NOW = "com.droiddeck.launcher.SUSPEND_NOW"
         private const val ACTION_PAUSE_NOW = "com.droiddeck.launcher.PAUSE_NOW"
@@ -2934,6 +2951,7 @@ class SessionService : Service() {
             displayId: Int = Display.DEFAULT_DISPLAY,
             frontendSteamGame: Boolean = false,
             restore: Boolean = false,
+            restoreSlot: String? = null,
         ) {
             SteamClientPrefetch.cancel()
             SessionState.activityDisplayId = displayId
@@ -2941,6 +2959,7 @@ class SessionService : Service() {
                 .putExtra(EXTRA_DISPLAY_ID, displayId)
                 .putExtra(EXTRA_ACTIVITY_DISPLAY_ID, displayId)
             if (restore) intent.putExtra(EXTRA_RESTORE_SNAPSHOT, true)
+            if (restore && restoreSlot != null) intent.putExtra(EXTRA_SNAPSHOT_SLOT, restoreSlot)
             if (program != null) intent.putExtra(EXTRA_PROGRAM, program)
             if (programArgs != null) intent.putExtra(EXTRA_PROGRAM_ARGS, programArgs)
             if (steamUi != null) intent.putExtra(EXTRA_STEAM_UI, steamUi)

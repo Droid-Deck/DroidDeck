@@ -318,6 +318,8 @@
     <string name="mode_background_downloads">Teruskan muat turun</string>
     <string name="mode_background_downloads_hint">Lambatkan penjedaan latar belakang semasa Steam aktif memuat turun.</string>
     <string name="session_snapshots">Simpan ke storan</string>
+    <string name="snapshot_slots">Sesi dibekukan yang disimpan</string>
+    <string name="snapshot_slots_hint">Satu bagi setiap permainan. Membekukan satu lagi akan membuang yang paling lama.</string>
     <string name="session_snapshots_hint">Menambah Simpan dan keluar pada menu sesi. Seluruh sesi, termasuk permainan, kembali ke tempat anda tinggalkan dari Sambung semula, walaupun selepas mula semula. Berkuat kuasa pada permulaan seterusnya.</string>
     <string name="drawer_save_quit">Bekukan dan keluar</string>
     <string name="snapshot_saving">Membekukan…</string>
@@ -329,7 +331,7 @@
     <string name="frozen_thaw_named">Cairkan %1$s</string>
     <string name="frozen_discard">Buang</string>
     <string name="frozen_detail">Dibekukan %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Memulakan yang lain akan membuang sesi yang dibekukan.</string>
+    <string name="frozen_replace_hint">Permainan ini dibekukan. Memulakannya semula akan membuang sesi yang dibekukan.</string>
     <string name="frozen_replace_go">Buang dan mula</string>
     <string name="snapshot_save_failed">Sesi tidak dapat disimpan: %1$s</string>
     <string name="mode_suspend_note">Auto menjeda di latar belakang dan menyambung semula apabila dipaparkan. Manual menunggu Sambung. Jangan sekali-kali terus berjalan.</string>

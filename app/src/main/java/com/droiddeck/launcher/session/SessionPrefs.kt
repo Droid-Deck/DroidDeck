@@ -1005,6 +1005,15 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("sessionSnapshots", on).apply()
     }
 
+    /** How many frozen sessions are kept; freezing one more deletes the oldest. */
+    fun snapshotSlots(context: Context): Int = prefs(context).getInt("snapshotSlots", 3).coerceIn(1, SNAPSHOT_SLOTS_MAX)
+
+    fun setSnapshotSlots(context: Context, slots: Int) {
+        prefs(context).edit().putInt("snapshotSlots", slots.coerceIn(1, SNAPSHOT_SLOTS_MAX)).apply()
+    }
+
+    const val SNAPSHOT_SLOTS_MAX = 6
+
     fun valveProtonOnDemand(context: Context): Boolean = prefs(context).getBoolean("valveProtonOnDemand", true)
 
     fun setValveProtonOnDemand(context: Context, on: Boolean) {

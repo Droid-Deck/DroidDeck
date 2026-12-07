@@ -318,6 +318,8 @@
     <string name="mode_background_downloads">Mantener las descargas activas</string>
     <string name="mode_background_downloads_hint">Retrasa la suspensión en segundo plano mientras Steam esté descargando.</string>
     <string name="session_snapshots">Guardar en el almacenamiento</string>
+    <string name="snapshot_slots">Sesiones congeladas que se conservan</string>
+    <string name="snapshot_slots_hint">Una por juego. Congelar una más descarta la más antigua.</string>
     <string name="session_snapshots_hint">Agrega Guardar y salir al menú de la sesión. Toda la sesión, juego incluido, vuelve a donde la dejaste desde Reanudar, incluso después de reiniciar. Se aplica en el próximo inicio.</string>
     <string name="drawer_save_quit">Congelar y salir</string>
     <string name="snapshot_saving">Congelando…</string>
@@ -329,7 +331,7 @@
     <string name="frozen_thaw_named">Descongelar %1$s</string>
     <string name="frozen_discard">Descartar</string>
     <string name="frozen_detail">Congelada %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Iniciar otra cosa descarta la sesión congelada.</string>
+    <string name="frozen_replace_hint">Este juego está congelado. Iniciarlo de nuevo descarta la sesión congelada.</string>
     <string name="frozen_replace_go">Descartar e iniciar</string>
     <string name="snapshot_save_failed">No se pudo guardar la sesión: %1$s</string>
     <string name="mode_suspend_note">Auto pausa en segundo plano y reanuda al mostrarse. Manual espera a Reanudar. Nunca sigue ejecutándose.</string>

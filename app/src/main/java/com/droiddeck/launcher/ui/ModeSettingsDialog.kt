@@ -71,6 +71,7 @@ class ModeSettings(
     val suspendPolicy: String,
     val steamDownloadsInBackground: Boolean = false,
     val sessionSnapshots: Boolean = false,
+    val snapshotSlots: Int = 3,
     val pipSupported: Boolean = false,
     val pipAutoEnter: Boolean = false,
     val oscMode: String?,
@@ -137,6 +138,7 @@ class ModeSettingsActions(
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
     val onSessionSnapshots: (Boolean) -> Unit = {},
+    val onSnapshotSlots: (Int) -> Unit = {},
     val onPipAutoEnter: (Boolean) -> Unit = {},
     val onOsc: (String) -> Unit,
     val onInputSettings: () -> Unit,
@@ -421,6 +423,10 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             if (steam) ToggleRow(
                 host, "session-snapshots", stringResource(R.string.session_snapshots),
                 stringResource(R.string.session_snapshots_hint), s.sessionSnapshots, onChange = a.onSessionSnapshots,
+            )
+            if (steam && s.sessionSnapshots) ChoiceRow(
+                host, "snapshot-slots", stringResource(R.string.snapshot_slots), stringResource(R.string.snapshot_slots_hint),
+                (1..SessionPrefs.SNAPSHOT_SLOTS_MAX).map { it to it.toString() }, s.snapshotSlots, onPick = a.onSnapshotSlots,
             )
             if (s.syncBackend != null) ChoiceRow(
                 host, "sync", stringResource(R.string.sync_backend_title), stringResource(R.string.sync_backend_hint),

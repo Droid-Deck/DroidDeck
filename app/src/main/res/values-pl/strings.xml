@@ -318,6 +318,8 @@
     <string name="mode_background_downloads">Nie przerywaj pobierania</string>
     <string name="mode_background_downloads_hint">Opóźnia wstrzymanie w tle, gdy Steam aktywnie pobiera.</string>
     <string name="session_snapshots">Zapisz w pamięci</string>
+    <string name="snapshot_slots">Przechowywane zamrożone sesje</string>
+    <string name="snapshot_slots_hint">Jedna na grę. Zamrożenie kolejnej odrzuca najstarszą.</string>
     <string name="session_snapshots_hint">Dodaje Zapisz i wyjdź do menu sesji. Cała sesja wraz z grą wraca z Wznów tam, gdzie ją przerwano, nawet po ponownym uruchomieniu. Działa od następnego uruchomienia.</string>
     <string name="drawer_save_quit">Zamroź i zakończ</string>
     <string name="snapshot_saving">Zamrażanie…</string>
@@ -329,7 +331,7 @@
     <string name="frozen_thaw_named">Rozmroź %1$s</string>
     <string name="frozen_discard">Odrzuć</string>
     <string name="frozen_detail">Zamrożona %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Uruchomienie czegoś innego odrzuca zamrożoną sesję.</string>
+    <string name="frozen_replace_hint">Ta gra jest zamrożona. Ponowne uruchomienie odrzuca zamrożoną sesję.</string>
     <string name="frozen_replace_go">Odrzuć i uruchom</string>
     <string name="snapshot_save_failed">Nie udało się zapisać sesji: %1$s</string>
     <string name="mode_suspend_note">„Auto” wstrzymuje w tle i wznawia po powrocie. „Ręcznie” czeka na „Wznów”. „Nigdy” nie przerywa działania.</string>

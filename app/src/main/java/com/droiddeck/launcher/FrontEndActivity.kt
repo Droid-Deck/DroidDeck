@@ -623,10 +623,16 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var suspendPolicy by mutableStateOf(SessionPrefs.SUSPEND_MANUAL)
     private var steamDownloadsInBackground by mutableStateOf(false)
     private var sessionSnapshots by mutableStateOf(false)
+    private var snapshotSlots by mutableStateOf(3)
     // The Steam session saved to storage, offered by the rail's Resume while no session runs
     private var savedSession by mutableStateOf<com.droiddeck.launcher.session.SessionSnapshots.Saved?>(null)
     /** The frozen session's panel: opened for it, or in the way of [pending] (something else being started). */
-    private class FrozenPrompt(val pending: Intent?)
+    // every frozen session, newest first; savedSession is the first
+    private var frozenSessions by mutableStateOf<List<com.droiddeck.launcher.session.SessionSnapshots.Saved>>(emptyList())
+    private var frozenPictures by mutableStateOf<Map<String, androidx.compose.ui.graphics.ImageBitmap>>(emptyMap())
+    private var frozenPicked by mutableStateOf(0)
+    /** [pending] waits on the choice about [slot]: the frozen session of the game it would start. Without a slot, all are shown. */
+    private class FrozenPrompt(val pending: Intent?, val slot: String? = null)
     private var frozenPrompt by mutableStateOf<FrozenPrompt?>(null)
     private var frozenPicture by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     private var frozenPictureOf: java.io.File? = null
@@ -1985,10 +1991,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     onDismiss = { showRoms = false },
                 )
                 frozenPrompt?.let { prompt ->
-                    val saved = savedSession
+                    val shown = if (prompt.slot != null) frozenSessions.filter { it.id == prompt.slot } else frozenSessions
+                    val saved = shown.getOrNull(frozenPicked.coerceIn(0, (shown.size - 1).coerceAtLeast(0)))
                     if (saved == null) frozenPrompt = null
                     else com.droiddeck.launcher.ui.FrozenSessionPanel(
-                        picture = frozenPicture, name = runningLabel ?: "Steam",
+                        picture = frozenPictures["${saved.id}@${saved.savedAt}"], name = frozenName(saved),
                         detail = androidx.compose.ui.res.stringResource(
                             R.string.frozen_detail,
                             android.text.format.DateUtils.getRelativeTimeSpanString(saved.savedAt, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString(),
@@ -1996,9 +2003,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         ),
                         hint = if (prompt.pending != null) androidx.compose.ui.res.stringResource(R.string.frozen_replace_hint) else null,
                         discard = androidx.compose.ui.res.stringResource(if (prompt.pending != null) R.string.frozen_replace_go else R.string.frozen_discard),
-                        onThaw = { frozenPrompt = null; thawSession() },
-                        onDiscard = { frozenPrompt = null; discardFrozen(prompt.pending) },
-                        onDismiss = { frozenPrompt = null },
+                        others = shown.map { frozenName(it) }, picked = shown.indexOf(saved), onPick = { frozenPicked = it },
+                        onThaw = { frozenPrompt = null; frozenPicked = 0; thawSession(saved.id) },
+                        onDiscard = {
+                            // with others left, the panel stays for them
+                            if (prompt.pending != null || shown.size <= 1) frozenPrompt = null
+                            discardFrozen(saved.id, prompt.pending)
+                        },
+                        onDismiss = { frozenPrompt = null; frozenPicked = 0 },
                     )
                 }
                 showNonAdreno?.let { release ->
@@ -2973,6 +2985,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 suspendPolicy = suspendPolicy,
                 steamDownloadsInBackground = steamDownloadsInBackground,
                 sessionSnapshots = sessionSnapshots,
+                snapshotSlots = snapshotSlots,
                 pipSupported = com.droiddeck.launcher.session.SessionPipController.supported(this),
                 pipAutoEnter = pipAutoEnter,
                 unfoldedControls = if (mode == SessionService.MODE_STEAM) unfoldedControls else null,
@@ -3047,6 +3060,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     steamDownloadsInBackground = enabled
                 },
                 onSessionSnapshots = { on -> SessionPrefs.setSessionSnapshots(this, on); sessionSnapshots = on },
+                onSnapshotSlots = { n -> SessionPrefs.setSnapshotSlots(this, n); snapshotSlots = n },
                 onPipAutoEnter = { on -> SessionPrefs.setPipAutoEnter(this, on); pipAutoEnter = on },
                 onUnfoldedControls = { on -> SessionPrefs.setUnfoldedControls(this, on); unfoldedControls = on },
                 onUnfoldedControlsWithController = { on ->
@@ -3415,6 +3429,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         suspendPolicy = SessionPrefs.suspendPolicy(this, mode)
         steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
         sessionSnapshots = SessionPrefs.sessionSnapshots(this)
+        snapshotSlots = SessionPrefs.snapshotSlots(this)
         oscMode = SessionPrefs.oscMode(this)
         backHold = SessionPrefs.backHold(this)
         backActionsInverted = SessionPrefs.backActionsInverted(this)
@@ -3577,7 +3592,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         adbPaired = WirelessAdbFix.hasSavedPairing(this)
         memoryHud = SessionPrefs.memoryHud(this)
         backgroundAppLimit = SessionPrefs.backgroundAppLimit(this)
-        savedSession = if (SessionState.running) null else com.droiddeck.launcher.session.SessionSnapshots.saved(this)
+        frozenSessions = if (SessionState.running) emptyList() else com.droiddeck.launcher.session.SessionSnapshots.all(this)
+        savedSession = frozenSessions.firstOrNull()
+        val pictured = frozenSessions.filter { it.frame != null }.associate { "${it.id}@${it.savedAt}" to it.frame!! }
+        if (pictured.keys != frozenPictures.keys) Thread({
+            val images = pictured.mapNotNull { (key, file) ->
+                runCatching { android.graphics.BitmapFactory.decodeFile(file.path)?.asImageBitmap() }.getOrNull()?.let { key to it }
+            }.toMap()
+            ui.post { frozenPictures = images }
+        }, "snapshot-pictures").start()
         val picture = savedSession?.frame
         if (picture != frozenPictureOf) {
             frozenPictureOf = picture
@@ -3698,26 +3721,49 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         install(release)
     }
 
-    private fun thawSession() {
+    private fun thawSession(slot: String? = savedSession?.id) {
         startSession(Intent(this, SessionActivity::class.java)
             .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_STEAM)
-            .putExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, true), steamSession = true)
+            .putExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, true)
+            .putExtra(SessionService.EXTRA_SNAPSHOT_SLOT, slot), steamSession = true)
     }
 
-    private fun discardFrozen(next: Intent?) {
+    private fun discardFrozen(slot: String, next: Intent?) {
         val app = applicationContext
-        savedSession = null
-        if (!SessionState.running) runningLabel = null
+        frozenSessions = frozenSessions.filter { it.id != slot }
+        savedSession = frozenSessions.firstOrNull()
+        frozenPicked = 0
+        if (!SessionState.running && savedSession == null) runningLabel = null
         Thread({
-            com.droiddeck.launcher.session.SessionSnapshots.purge(app)
-            if (next != null) ui.post { if (!isDestroyed) startSession(next, steamSession = next.getStringExtra(SessionService.EXTRA_MODE) != SessionService.MODE_RUN) }
+            com.droiddeck.launcher.session.SessionSnapshots.purge(app, slot)
+            ui.post {
+                if (isDestroyed) return@post
+                if (next != null) startSession(next, steamSession = next.getStringExtra(SessionService.EXTRA_MODE) != SessionService.MODE_RUN)
+                else refresh()
+            }
         }, "snapshot-discard").start()
     }
 
-    /** Whether starting [intent] waits for a choice about the frozen session it would discard. */
+    /** The name a frozen session goes by: the game that was in front, else the session itself. */
+    private fun frozenName(saved: com.droiddeck.launcher.session.SessionSnapshots.Saved): String =
+        steamGames.firstOrNull { it.gameId.toString() == saved.gameId || it.appId.toString() == saved.gameId }?.name ?: "Steam"
+
+    /**
+     * Whether starting [intent] waits for a choice: the game it starts is frozen, and running it again
+     * would leave that frozen session behind its own saves. Anything else starts beside the frozen ones.
+     */
     private fun frozenBlocks(intent: Intent): Boolean {
-        if (SessionState.running || savedSession == null || intent.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false)) return false
-        frozenPrompt = FrozenPrompt(intent)
+        if (SessionState.running || intent.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false)) return false
+        val asked = listOfNotNull(
+            intent.getStringExtra(SessionService.EXTRA_GAME_ID),
+            intent.getStringExtra(SessionService.EXTRA_STEAM_URL)?.substringAfterLast('/')?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() },
+        )
+        if (asked.isEmpty()) return false
+        val hit = frozenSessions.firstOrNull { saved ->
+            val game = steamGames.firstOrNull { it.gameId.toString() == saved.gameId || it.appId.toString() == saved.gameId }
+            saved.gameId in asked || (game != null && (game.gameId.toString() in asked || game.appId.toString() in asked))
+        } ?: return false
+        frozenPrompt = FrozenPrompt(intent, hit.id)
         return true
     }
 

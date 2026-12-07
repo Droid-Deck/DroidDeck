@@ -336,6 +336,7 @@ fun FrozenPicture(image: ImageBitmap, modifier: Modifier = Modifier) {
 fun FrozenSessionPanel(
     picture: ImageBitmap?, name: String, detail: String, hint: String?, discard: String,
     onThaw: () -> Unit, onDiscard: () -> Unit, onDismiss: () -> Unit,
+    others: List<String> = emptyList(), picked: Int = 0, onPick: (Int) -> Unit = {},
 ) {
     val colors = androidx.compose.material3.MaterialTheme.colorScheme
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -355,6 +356,11 @@ fun FrozenSessionPanel(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.padding(24.dp).graphicsLayer { translationY = (1f - rise.value) * 24.dp.toPx() },
         ) {
+            // several frozen sessions: one tab each, the bumpers go between them
+            if (others.size > 1) {
+                TabStrip(others, picked.coerceIn(0, others.size - 1), onPick, centered = true)
+                androidx.compose.foundation.layout.Spacer(Modifier.size(16.dp))
+            }
             val shape = RoundedCornerShape(20.dp)
             Box(
                 contentAlignment = Alignment.Center,

@@ -318,6 +318,8 @@
     <string name="mode_background_downloads">Fortsæt downloads</string>
     <string name="mode_background_downloads_hint">Udskyder baggrundspause, mens Steam aktivt downloader.</string>
     <string name="session_snapshots">Gem på lager</string>
+    <string name="snapshot_slots">Frosne sessioner, der beholdes</string>
+    <string name="snapshot_slots_hint">Én pr. spil. Fryser du én mere, kasseres den ældste.</string>
     <string name="session_snapshots_hint">Tilføjer Gem og afslut til sessionsmenuen. Hele sessionen, inklusive spillet, vender tilbage til hvor du slap fra Genoptag, også efter en genstart. Træder i kraft ved næste start.</string>
     <string name="drawer_save_quit">Frys og afslut</string>
     <string name="snapshot_saving">Fryser…</string>
@@ -329,7 +331,7 @@
     <string name="frozen_thaw_named">Tø %1$s op</string>
     <string name="frozen_discard">Kassér</string>
     <string name="frozen_detail">Frosset %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Hvis du starter noget andet, kasseres den frosne session.</string>
+    <string name="frozen_replace_hint">Dette spil er frosset. Hvis du starter det igen, kasseres den frosne session.</string>
     <string name="frozen_replace_go">Kassér og start</string>
     <string name="snapshot_save_failed">Sessionen kunne ikke gemmes: %1$s</string>
     <string name="mode_suspend_note">Auto sætter på pause i baggrunden og genoptager, når den vises. Manuel venter på Genoptag. Aldrig fortsætter med at køre.</string>

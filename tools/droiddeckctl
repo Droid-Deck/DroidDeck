@@ -1061,6 +1061,8 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
                 request["steamVr"] = True
             if args.restore:
                 request["restore"] = True
+                if args.slot:
+                    request["slot"] = args.slot
         if args.reuse:
             current = get_state(adb, serial)["session"]
             wanted = {"steam": "steam", "desktop": "lxqt"}[args.mode]
@@ -1416,7 +1418,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--steamvr", action="store_true", help="start SteamVR with the session (VITURE glasses)")
     start.add_argument("--url", help="steam:// URL to pass to the client")
     start.add_argument("--restore", action="store_true",
-                       help="restore the Steam session saved to storage instead of starting a new one")
+                       help="restore a frozen Steam session instead of starting a new one")
+    start.add_argument("--slot", help="with --restore: which frozen session (state lists session.snapshot.slots); the newest by default")
     start.add_argument("--wait", action="store_true", help="wait for READY after starting")
     start.add_argument("--reuse", action="store_true", help="keep a running session of this mode instead of failing")
     start.add_argument("--timeout", type=float, default=90)

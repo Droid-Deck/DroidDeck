@@ -318,6 +318,8 @@
     <string name="mode_background_downloads">Manter transferências ativas</string>
     <string name="mode_background_downloads_hint">Adia a suspensão em segundo plano enquanto o Steam está a transferir.</string>
     <string name="session_snapshots">Guardar no armazenamento</string>
+    <string name="snapshot_slots">Sessões congeladas mantidas</string>
+    <string name="snapshot_slots_hint">Uma por jogo. Congelar mais uma descarta a mais antiga.</string>
     <string name="session_snapshots_hint">Adiciona Guardar e sair ao menu da sessão. A sessão inteira, com o jogo, volta ao ponto onde a deixou a partir de Retomar, mesmo após reiniciar. Aplica-se no próximo arranque.</string>
     <string name="drawer_save_quit">Congelar e sair</string>
     <string name="snapshot_saving">A congelar…</string>
@@ -329,7 +331,7 @@
     <string name="frozen_thaw_named">Descongelar %1$s</string>
     <string name="frozen_discard">Descartar</string>
     <string name="frozen_detail">Congelada %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Iniciar outra coisa descarta a sessão congelada.</string>
+    <string name="frozen_replace_hint">Este jogo está congelado. Iniciá-lo de novo descarta a sessão congelada.</string>
     <string name="frozen_replace_go">Descartar e iniciar</string>
     <string name="snapshot_save_failed">Não foi possível guardar a sessão: %1$s</string>
     <string name="mode_suspend_note">Automático: pausa em segundo plano e retoma ao voltar a ser apresentada. Manual: aguarda por Retomar. Nunca: continua em execução.</string>

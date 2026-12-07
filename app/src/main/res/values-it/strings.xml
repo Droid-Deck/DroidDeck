@@ -318,6 +318,8 @@
     <string name="mode_background_downloads">Continua i download</string>
     <string name="mode_background_downloads_hint">Ritarda la sospensione in background mentre Steam sta scaricando.</string>
     <string name="session_snapshots">Salva nella memoria</string>
+    <string name="snapshot_slots">Sessioni congelate conservate</string>
+    <string name="snapshot_slots_hint">Una per gioco. Congelandone una in più, la più vecchia viene scartata.</string>
     <string name="session_snapshots_hint">Aggiunge Salva ed esci al menu della sessione. L’intera sessione, gioco compreso, riprende da dove l’hai lasciata da Riprendi, anche dopo un riavvio. Ha effetto al prossimo avvio.</string>
     <string name="drawer_save_quit">Congela ed esci</string>
     <string name="snapshot_saving">Congelamento…</string>
@@ -329,7 +331,7 @@
     <string name="frozen_thaw_named">Scongela %1$s</string>
     <string name="frozen_discard">Scarta</string>
     <string name="frozen_detail">Congelata %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Avviando altro, la sessione congelata viene scartata.</string>
+    <string name="frozen_replace_hint">Questo gioco è congelato. Avviandolo di nuovo, la sessione congelata viene scartata.</string>
     <string name="frozen_replace_go">Scarta e avvia</string>
     <string name="snapshot_save_failed">Impossibile salvare la sessione: %1$s</string>
     <string name="mode_suspend_note">Auto mette in pausa in background e riprende quando l\'app torna visibile. Manuale attende Riprendi. Mai lascia tutto in esecuzione.</string>

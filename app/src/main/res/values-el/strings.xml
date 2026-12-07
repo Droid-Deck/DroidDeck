@@ -318,6 +318,8 @@
     <string name="mode_background_downloads">Διατήρηση των λήψεων σε εξέλιξη</string>
     <string name="mode_background_downloads_hint">Καθυστερεί την αναστολή παρασκηνίου όσο το Steam κάνει ενεργά λήψη.</string>
     <string name="session_snapshots">Αποθήκευση στον χώρο αποθήκευσης</string>
+    <string name="snapshot_slots">Παγωμένες συνεδρίες που διατηρούνται</string>
+    <string name="snapshot_slots_hint">Μία ανά παιχνίδι. Το πάγωμα μίας ακόμη απορρίπτει την παλαιότερη.</string>
     <string name="session_snapshots_hint">Προσθέτει το «Αποθήκευση και έξοδος» στο μενού της συνεδρίας. Ολόκληρη η συνεδρία, μαζί με το παιχνίδι, επιστρέφει εκεί που την άφησες από τη «Συνέχιση», ακόμη και μετά από επανεκκίνηση. Ισχύει από την επόμενη έναρξη.</string>
     <string name="drawer_save_quit">Πάγωμα και έξοδος</string>
     <string name="snapshot_saving">Πάγωμα…</string>
@@ -329,7 +331,7 @@
     <string name="frozen_thaw_named">Ξεπάγωμα %1$s</string>
     <string name="frozen_discard">Απόρριψη</string>
     <string name="frozen_detail">Πάγωσε %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Η εκκίνηση κάτι άλλου απορρίπτει την παγωμένη συνεδρία.</string>
+    <string name="frozen_replace_hint">Αυτό το παιχνίδι είναι παγωμένο. Η εκ νέου εκκίνησή του απορρίπτει την παγωμένη συνεδρία.</string>
     <string name="frozen_replace_go">Απόρριψη και εκκίνηση</string>
     <string name="snapshot_save_failed">Δεν ήταν δυνατή η αποθήκευση της συνεδρίας: %1$s</string>
     <string name="mode_suspend_note">Το Αυτόματο θέτει σε παύση στο παρασκήνιο και συνεχίζει όταν εμφανίζεται. Το Μη αυτόματο περιμένει το Συνέχιση. Το Ποτέ συνεχίζει να εκτελείται.</string>

@@ -234,7 +234,8 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
             ) else if (s.frozen && s.running != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 PrimaryButton(stringResource(R.string.frozen_thaw_named, s.running), enabled = !s.busy, main = true, large = true,
                     icon = androidx.compose.material.icons.Icons.Outlined.AcUnit, modifier = Modifier.testTag("thaw-session"), onClick = a.onThaw)
-                SecondaryButton(stringResource(R.string.frozen_discard), modifier = Modifier.testTag("discard-frozen"), onClick = a.onResume)
+                SecondaryButton(stringResource(R.string.games_play_steam), enabled = !s.busy, modifier = Modifier.testTag("play-steam"), onClick = click)
+                SecondaryButton(stringResource(R.string.frozen_session), modifier = Modifier.testTag("frozen-sessions"), onClick = a.onResume)
             } else PrimaryButton(stringResource(R.string.games_play_steam), enabled = !s.busy, main = true, large = true, icon = Icons.Filled.PlayArrow, modifier = Modifier.testTag("play-steam"), onClick = click)
         },
         rows = { tab -> a.modeSheet(mode, tab, extras) },

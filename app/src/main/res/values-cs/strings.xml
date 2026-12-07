@@ -318,6 +318,8 @@
     <string name="mode_background_downloads">Nechat stahování běžet</string>
     <string name="mode_background_downloads_hint">Oddálí pozastavení na pozadí, pokud Steam aktivně stahuje.</string>
     <string name="session_snapshots">Ukládat do úložiště</string>
+    <string name="snapshot_slots">Uchovávané zmrazené relace</string>
+    <string name="snapshot_slots_hint">Jedna na hru. Zmrazením další se zahodí ta nejstarší.</string>
     <string name="session_snapshots_hint">Přidá do nabídky relace Uložit a ukončit. Celá relace i se hrou se z Pokračovat vrátí tam, kde jste skončili, i po restartu. Projeví se při příštím spuštění.</string>
     <string name="drawer_save_quit">Zmrazit a ukončit</string>
     <string name="snapshot_saving">Zmrazování…</string>
@@ -329,7 +331,7 @@
     <string name="frozen_thaw_named">Rozmrazit %1$s</string>
     <string name="frozen_discard">Zahodit</string>
     <string name="frozen_detail">Zmrazeno %1$s · %2$s</string>
-    <string name="frozen_replace_hint">Spuštěním něčeho jiného se zmrazená relace zahodí.</string>
+    <string name="frozen_replace_hint">Tato hra je zmrazená. Novým spuštěním se zmrazená relace zahodí.</string>
     <string name="frozen_replace_go">Zahodit a spustit</string>
     <string name="snapshot_save_failed">Relaci se nepodařilo uložit: %1$s</string>
     <string name="mode_suspend_note">Automaticky pozastaví na pozadí a obnoví při zobrazení. Manuálně čeká na Obnovit. Nikdy běh nezastavuje.</string>

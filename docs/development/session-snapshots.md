@@ -1,8 +1,8 @@
 # Session snapshots
 
 A Steam session (Steam, gamescope, Xwayland, Wine and the game, about 55 processes) can be saved to
-storage ("frozen") from the session menu and brought back ("thawed") from the library. Starting
-anything else discards the snapshot, after asking. With Sonic Mania running on the Thor (Snapdragon 8
+storage ("frozen") from the session menu and brought back ("thawed") from the library. Several can be
+frozen at once (see Slots). With Sonic Mania running on the Thor (Snapdragon 8
 Gen 2, 12 GB), a save takes 6 to 12 s and 2 GB, a restore 3 s; with Geometry Wars on the KPF both
 take about 10 s. The game keeps animating and takes gamepad, built-in controls and keyboard.
 
@@ -31,6 +31,29 @@ Retail kernels are GKI: `CHECKPOINT_RESTORE` is off, so pids, tids, `PR_SET_MM_M
   that ices over as the dump reports its progress, is kept beside the snapshot (`frame.jpg`), stands
   in for the Steam page and the rail's resume item while the session is frozen, and breaks out of its
   ice when the restored session is ready.
+
+## Slots
+
+Each frozen session is a directory under `/var/lib/droiddeck-snapshots`, named after the game that was
+in front when it was frozen (`steam` when none was). Freezing that game again replaces its slot; one
+slot more than `SessionPrefs.snapshotSlots` (3) deletes the oldest. `droiddeckctl state` lists them
+under `session.snapshot.slots`, and `start steam --restore --slot <id>` thaws one.
+
+Frozen sessions do not depend on each other or on what runs in between: with Sonic Mania and GRIS
+frozen side by side on the Thor, each was thawed and frozen again twice in turn, and a session started
+and quit in between left a frozen one thawable (the restore made two runtime files again). What they
+do depend on:
+
+- The app build (`meta.json` names it): slots of another build are not offered.
+- The files their programs have mapped. Proton tools count as in use while any session is frozen, so
+  queued component changes wait.
+- The staged GPU memory. The shims of a session write it to the one path they were started with
+  (`DD_VKSHIM_STAGE`, `…/vk`); a save moves that directory into the slot, and a thaw makes the path a
+  link to the slot's copy.
+
+A slot goes when it is discarded, when its session is thawed and ends without being frozen again, and
+when a thawed session is frozen with another game in front (it then takes that game's slot). Starting a
+game that is frozen asks first: thaw it, or discard the frozen session and start.
 
 ## Save
 

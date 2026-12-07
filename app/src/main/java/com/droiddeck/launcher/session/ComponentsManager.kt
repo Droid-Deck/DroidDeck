@@ -374,7 +374,7 @@ object ComponentsManager {
     // A frozen session's programs have these files mapped by path and find them again when it is thawed:
     // while one is saved, every tool counts as in use.
     fun inUse(context: Context, proton: Proton): Boolean =
-        SessionSnapshots.saved(context) != null ||
+        SessionSnapshots.any(context) ||
             anyProcess(context, proton) { paths, text -> processUsesProton(paths, text, gameOnly = false) }
 
     fun gameRunning(context: Context, proton: Proton): Boolean =

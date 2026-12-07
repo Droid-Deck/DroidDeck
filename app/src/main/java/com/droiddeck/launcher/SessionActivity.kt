@@ -3240,7 +3240,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!SessionState.running) {
             if (intent.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false)) {
                 // the saved session's own picture, under ice, in place of the loading screen
-                val picture = com.droiddeck.launcher.session.SessionSnapshots.saved(this)?.frame
+                val picture = com.droiddeck.launcher.session.SessionSnapshots
+                    .saved(this, intent.getStringExtra(SessionService.EXTRA_SNAPSHOT_SLOT))?.frame
                 if (picture != null) {
                     thawing = true
                     Thread({
@@ -3260,6 +3261,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 sessionActivityDisplayId,
                 frontendSteamGame = intent.getBooleanExtra(SessionService.EXTRA_FRONTEND_STEAM_GAME, false),
                 restore = intent.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false),
+                restoreSlot = intent.getStringExtra(SessionService.EXTRA_SNAPSHOT_SLOT),
             )
             intent.getStringExtra(EXTRA_PLAYED_GAME)?.let { com.droiddeck.launcher.frontend.Library.recordPlayed(this, it) }
         }

@@ -9,34 +9,46 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * A whole Steam session saved to storage (tools/snapshot, docs/development/session-snapshots.md): every
- * guest process with its memory, open files and GPU state. One snapshot is kept; the next session either
- * restores it or deletes it.
+ * Whole Steam sessions saved to storage (tools/snapshot, docs/development/session-snapshots.md): every
+ * guest process with its memory, open files and GPU state. Each is kept in a slot named after the game it
+ * was frozen in; freezing that game again replaces it, and the oldest goes when there are more than
+ * [SessionPrefs.snapshotSlots].
  */
 object SessionSnapshots {
     private const val TAG = "SessionSnapshots"
     /** Where snapshots live, as the guest sees it (ddsnap takes guest paths). */
     const val GUEST_DIR = "/var/lib/droiddeck-snapshots"
-    private const val NAME = "session"
+    /** The slot of a session frozen with no game in front. */
+    const val STEAM_SLOT = "steam"
     private const val DUMP_TIMEOUT_MS = 10 * 60_000L
     private const val PROGRESS = "ddsnap: progress "
     private const val FRAME = "frame.jpg"
 
-    /** Where the Vulkan shim of each process keeps the GPU memory it copied for the saved session. */
+    /**
+     * Where the Vulkan shim of each process keeps the GPU memory it copied: the running session's programs
+     * were started with this path. A frozen session's copy is kept in its slot, and this is a link to it
+     * while that session is thawed.
+     */
     private const val STAGE = "vk"
+    private val lock = Any()
 
-    data class Saved(val savedAt: Long, val spawnSession: Int, val gameId: String?, val gameTitle: String?, val bytes: Long, val frame: File?)
+    data class Saved(
+        val id: String, val savedAt: Long, val spawnSession: Int, val gameId: String?, val gameTitle: String?,
+        val bytes: Long, val frame: File?,
+    )
 
     /** The session's last picture (JPEG), set before a save is asked for; the save keeps it beside the snapshot. */
     @Volatile var pendingFrame: ByteArray? = null
 
     fun hostDir(context: Context): File = File(LinuxRuntime.rootDir(context), GUEST_DIR.removePrefix("/"))
 
-    fun guestPath(): String = "$GUEST_DIR/$NAME"
+    fun guestPath(id: String): String = "$GUEST_DIR/$id"
 
-    /** The saved session, or null when there is none or it is incomplete. */
-    fun saved(context: Context): Saved? {
-        val dir = File(hostDir(context), NAME)
+    /** The slot a session frozen with [gameId] in front goes to. */
+    fun slotOf(gameId: String?): String =
+        gameId?.filter { it.isLetterOrDigit() || it == '-' || it == '_' }?.take(40)?.takeIf { it.isNotEmpty() && it != STAGE } ?: STEAM_SLOT
+
+    private fun read(dir: File): Saved? {
         val meta = File(dir, "meta.json")
         if (!meta.isFile || !File(dir, "set").isFile) return null
         return runCatching {
@@ -45,33 +57,74 @@ object SessionSnapshots {
             // app stages others.
             if (o.optString("build") != com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT) return null
             Saved(
-                o.getLong("savedAt"), o.optInt("spawnSession", 0),
+                dir.name, o.getLong("savedAt"), o.optInt("spawnSession", 0),
                 o.optString("gameId").takeIf { it.isNotEmpty() }, o.optString("gameTitle").takeIf { it.isNotEmpty() },
                 o.optLong("bytes", 0L), File(dir, FRAME).takeIf { it.isFile },
             )
         }.getOrNull()
     }
 
-    /** Deletes the saved session (starting fresh, or after a restore that failed). */
-    fun purge(context: Context) {
-        val dir = hostDir(context)
-        File(dir, NAME).deleteRecursively()
-        File(dir, "$NAME.new").deleteRecursively()
-        File(dir, STAGE).deleteRecursively()
-        Log.i(TAG, "saved session deleted")
+    /** The frozen sessions that can be thawed, newest first. */
+    fun all(context: Context): List<Saved> =
+        (hostDir(context).listFiles() ?: emptyArray()).filter { it.isDirectory && it.name != STAGE && !it.name.endsWith(".new") }
+            .mapNotNull { read(it) }.sortedByDescending { it.savedAt }
+
+    /** The frozen session in slot [id], or the newest one. */
+    fun saved(context: Context, id: String? = null): Saved? =
+        if (id == null) all(context).firstOrNull() else read(File(hostDir(context), id))
+
+    fun any(context: Context): Boolean = all(context).isNotEmpty()
+
+    /** Deletes the frozen session in slot [id] (discarded, moved on from, or thawed and not frozen again). */
+    fun purge(context: Context, id: String) = synchronized(lock) {
+        val base = hostDir(context)
+        val stage = File(base, STAGE)
+        if (runCatching { stage.canonicalFile == File(base, "$id/$STAGE").canonicalFile }.getOrDefault(false)) stage.delete()
+        File(base, id).deleteRecursively()
+        File(base, "$id.new").deleteRecursively()
+        Log.i(TAG, "frozen session $id deleted")
+    }
+
+    /** Deletes what this build of the app cannot thaw: slots of other builds and saves that never finished. */
+    fun sweep(context: Context) = synchronized(lock) {
+        val kept = all(context).map { it.id }.toSet()
+        (hostDir(context).listFiles() ?: emptyArray()).filter { it.isDirectory && it.name != STAGE && it.name !in kept }.forEach {
+            it.deleteRecursively()
+            Log.i(TAG, "leftover ${it.name} deleted")
+        }
+    }
+
+    private fun isLink(file: File): Boolean =
+        runCatching { android.system.OsConstants.S_ISLNK(android.system.Os.lstat(file.path).st_mode) }.getOrDefault(false)
+
+    /** A new session starts with no GPU memory staged: a frozen session's copy stays in its slot. */
+    fun clearStage(context: Context) = synchronized(lock) {
+        val stage = File(hostDir(context), STAGE)
+        if (isLink(stage)) stage.delete() else stage.deleteRecursively()
+    }
+
+    /** Puts slot [id]'s staged GPU memory where its programs look for it. */
+    fun linkStage(context: Context, id: String): Boolean = synchronized(lock) {
+        clearStage(context)
+        val base = hostDir(context)
+        val kept = File(base, "$id/$STAGE").apply { mkdirs() }
+        runCatching { android.system.Os.symlink(kept.path, File(base, STAGE).path) }.isSuccess
     }
 
     /**
-     * Saves the running session and ends its processes. [root] is the pid the session was started as,
-     * [spawnSession] the number its programs name when they ask the app for workers. Returns null on
-     * success, else why it failed (the session is then still running, or partly ended).
+     * Saves the running session into slot [id] and ends its processes. [root] is the pid the session was
+     * started as, [spawnSession] the number its programs name when they ask the app for workers. Returns
+     * null on success, else why it failed (the session is then still running, or partly ended).
      */
-    fun save(context: Context, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?, onProgress: (Float) -> Unit = {}): String? {
+    fun save(
+        context: Context, id: String, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?,
+        onProgress: (Float) -> Unit = {},
+    ): String? {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return "the native userland is not available"
         val base = hostDir(context).apply { mkdirs() }
-        val fresh = File(base, "$NAME.new").apply { deleteRecursively() }
-        val argv = mutableListOf("/usr/local/bin/ddsnap", "dump", "$GUEST_DIR/$NAME.new", "--kill", "--session")
+        val fresh = File(base, "$id.new").apply { deleteRecursively() }
+        val argv = mutableListOf("/usr/local/bin/ddsnap", "dump", "$GUEST_DIR/$id.new", "--kill", "--session")
         if (root > 0) argv += listOf("--root", root.toString())
         val started = System.nanoTime()
         val startedAt = System.currentTimeMillis()
@@ -102,6 +155,15 @@ object SessionSnapshots {
             Log.w(TAG, "saving the session failed after $ms ms: $why")
             return why
         }
+        synchronized(lock) {
+            // What the shims staged goes into the slot with the rest: the files of this save, not what an
+            // earlier save of the same session left.
+            val stage = File(base, STAGE)
+            val staged = runCatching { stage.canonicalFile }.getOrDefault(stage)
+            staged.listFiles()?.filter { it.lastModified() < startedAt - 60_000 }?.forEach { it.delete() }
+            if (staged.isDirectory && !staged.renameTo(File(fresh, STAGE))) Log.w(TAG, "the staged GPU memory could not be moved into slot $id")
+            if (isLink(stage)) stage.delete()
+        }
         val bytes = fresh.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         File(fresh, "meta.json").writeText(
             JSONObject()
@@ -115,11 +177,13 @@ object SessionSnapshots {
         )
         pendingFrame?.let { runCatching { File(fresh, FRAME).writeBytes(it) } }
         pendingFrame = null
-        val current = File(base, NAME)
-        current.deleteRecursively()
-        if (!fresh.renameTo(current)) return "the snapshot could not be put in place"
-        File(base, STAGE).listFiles()?.filter { it.lastModified() < startedAt - 60_000 }?.forEach { it.delete() }
-        Log.i(TAG, "session saved in $ms ms: ${bytes / (1024 * 1024)} MiB")
+        synchronized(lock) {
+            val current = File(base, id)
+            current.deleteRecursively()
+            if (!fresh.renameTo(current)) return "the snapshot could not be put in place"
+        }
+        Log.i(TAG, "session saved in $ms ms: ${bytes / (1024 * 1024)} MiB (slot $id)")
+        all(context).drop(SessionPrefs.snapshotSlots(context)).forEach { purge(context, it.id) }
         return null
     }
 }

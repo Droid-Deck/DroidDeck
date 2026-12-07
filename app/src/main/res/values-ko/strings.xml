@@ -318,6 +318,8 @@
     <string name="mode_background_downloads">다운로드 계속 진행</string>
     <string name="mode_background_downloads_hint">Steam이 다운로드 중일 때는 백그라운드 일시 중지를 미룹니다.</string>
     <string name="session_snapshots">저장소에 저장</string>
+    <string name="snapshot_slots">보관할 얼린 세션 수</string>
+    <string name="snapshot_slots_hint">게임당 하나입니다. 하나 더 얼리면 가장 오래된 세션이 버려집니다.</string>
     <string name="session_snapshots_hint">세션 메뉴에 저장 후 종료를 추가합니다. 게임을 포함한 세션 전체가 다시 시작해도 재개에서 중단한 곳으로 돌아옵니다. 다음 시작부터 적용됩니다.</string>
     <string name="drawer_save_quit">얼리고 종료</string>
     <string name="snapshot_saving">얼리는 중…</string>
@@ -329,7 +331,7 @@
     <string name="frozen_thaw_named">%1$s 녹이기</string>
     <string name="frozen_discard">버리기</string>
     <string name="frozen_detail">%1$s 얼림 · %2$s</string>
-    <string name="frozen_replace_hint">다른 것을 시작하면 얼린 세션이 버려집니다.</string>
+    <string name="frozen_replace_hint">이 게임은 얼려져 있습니다. 다시 시작하면 얼린 세션이 버려집니다.</string>
     <string name="frozen_replace_go">버리고 시작</string>
     <string name="snapshot_save_failed">세션을 저장하지 못했습니다: %1$s</string>
     <string name="mode_suspend_note">자동: 백그라운드에서 일시 중지되고 다시 표시되면 재개됩니다. 수동: \"재개\"를 탭할 때까지 기다립니다. 안 함: 계속 실행됩니다.</string>
