@@ -2,6 +2,7 @@
  * fences the cases signal. test_lsfg_npu_queue.py puts the small classes below in the place of the LSFG chain's headers. */
 #include "lsfg_npu_host.hpp"
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -91,8 +92,11 @@ static std::vector<uint32_t> numbers;   // the frames' numbers as the service wa
 static uint32_t history;
 extern "C" {
 void lsfg_npu_local_config_init(lsfg_npu_local_config* c) { std::memset(c, 0, sizeof *c); }
-int lsfg_npu_local_probe(const lsfg_npu_local_config*, lsfg_npu_local_status*) { return 0; }
-int lsfg_npu_local_check_dll(const lsfg_npu_local_config*, char*, size_t) { return 1; }
+int lsfg_npu_local_probe(const lsfg_npu_local_config*, lsfg_npu_local_status* s) {
+    std::memset(s, 0, sizeof *s);
+    return s->state = LSFG_NPU_LOCAL_OK;
+}
+int lsfg_npu_local_check_dll(const lsfg_npu_local_config*, char*, size_t) { return 0; }   // every Lossless.dll is refused
 lsfg_npu* lsfg_npu_local_open(void*, uint32_t w, uint32_t h) {
     if (!openable) return nullptr;
     auto* n = new lsfg_npu{};
@@ -332,6 +336,40 @@ static void between() {
     assert(generated.back() == 2);
 }
 
+/* An engine that does not open: the switch's row is told so once it has had the time to, and asks again later. */
+static void unopened() {
+    char why[192];
+    openable = 0;
+    assert(!frame());
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == NpuHost::kBusy);
+    clockMs += 9000;
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == NpuHost::kBusy);
+    clockMs += 2000;
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == LSFG_NPU_LOCAL_FAILED && std::strstr(why, "not opened"));
+    openable = 1;
+    host.release();
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == LSFG_NPU_LOCAL_OK);
+    run(10);
+    drain();
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == LSFG_NPU_LOCAL_OK);
+}
+
+/* No Lossless.dll: the row answers for the NPU alone, and LSFG's own row says that Lossless Scaling is needed. */
+static void nodll() {
+    char why[192];
+    assert(NpuHost::probe("/dsp", "/nowhere/lsfg/npu/params", why, sizeof why) == LSFG_NPU_LOCAL_OK);
+    char dir[] = "/tmp/lsfg-npu-dll-XXXXXX";
+    assert(mkdtemp(dir));
+    const std::string lsfg = std::string(dir) + "/lsfg", dll = lsfg + "/Lossless.dll";
+    assert(mkdir(lsfg.c_str(), 0700) == 0);
+    FILE* f = std::fopen(dll.c_str(), "w");
+    assert(f && std::fclose(f) == 0);
+    assert(NpuHost::probe("/dsp", (lsfg + "/npu/params").c_str(), why, sizeof why) == NpuHost::kDllRefused);
+    unlink(dll.c_str());
+    rmdir(lsfg.c_str());
+    rmdir(dir);
+}
+
 /* More images than the panel has refreshes are never asked for, and no fewer than one a game frame. */
 static void fit() {
     const float refresh = 120.0f;
@@ -378,6 +416,8 @@ int main(int argc, char** argv) {
     else if (name == "off") off();
     else if (name == "between") between();
     else if (name == "fit") fit();
+    else if (name == "unopened") unopened();
+    else if (name == "nodll") nodll();
     else return 2;
     return 0;
 }

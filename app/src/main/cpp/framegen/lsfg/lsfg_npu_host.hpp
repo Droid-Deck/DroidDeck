@@ -42,7 +42,8 @@ public:
     // Asks the engine whether this process can run it, from any thread but the compositor's: it opens a session on
     // the DSP, which takes tens of milliseconds.
     // Returns the engine's lsfg_npu_local_state with its one-line reason, or kBusy without asking while an engine of
-    // this process is open: a probe must not run beside it.
+    // this process is open or opening: a probe must not run beside it. An engine that has not opened for 10 s is
+    // LSFG_NPU_LOCAL_FAILED.
     static constexpr int kBusy = -1;
     static constexpr int kDllRefused = -3;
     static int probe(const char* dspDir, const char* paramsDir, char* reason, size_t n);

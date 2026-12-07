@@ -53,6 +53,10 @@ VkFence g_inputsDone[NpuHost::kFlights]{};
 std::atomic<bool> g_engaged{false};
 // The engine of this process has answered.
 std::atomic<bool> g_open{false};
+// Since when an engaged engine has not been open (nowMs()), 0 while it is. The time it may take to open: the DSP
+// process's start, the first decoding of Lossless.dll and a retry.
+std::atomic<double> g_closedSince{0};
+constexpr double kOpenMs = 10000.0;
 std::mutex g_gate;
 
 // The user's Lossless.dll is kept in the folder that holds the engine's own (files/lsfg, beside files/lsfg/npu).
@@ -111,6 +115,12 @@ double nowMs() {
     return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
 }
 
+void setOpen(bool open) {
+    g_open.store(open);
+    if (open) g_closedSince.store(0);
+    else if (g_closedSince.load() == 0) g_closedSince.store(nowMs());
+}
+
 VkDeviceSize align64(VkDeviceSize v) { return (v + 63) & ~(VkDeviceSize)63; }
 
 VkImageMemoryBarrier bar(VkImage image, VkAccessFlags from, VkAccessFlags to, VkImageLayout oldLayout,
@@ -149,7 +159,13 @@ NpuHost::~NpuHost() { detach(); }
 int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size_t n) {
     std::lock_guard<std::mutex> lock(g_gate);
     if (reason && n) reason[0] = 0;
-    if (g_engaged.load()) return g_open.load() ? (int)LSFG_NPU_LOCAL_OK : kBusy;
+    if (g_engaged.load()) {
+        if (g_open.load()) return (int)LSFG_NPU_LOCAL_OK;
+        const double closed = g_closedSince.load();
+        if (closed == 0 || nowMs() - closed < kOpenMs) return kBusy;
+        if (reason && n) std::snprintf(reason, n, "The engine has not opened for %.0f s.", (nowMs() - closed) / 1e3);
+        return (int)LSFG_NPU_LOCAL_FAILED;
+    }
     lsfg_npu_local_config config;
     lsfg_npu_local_config_init(&config);
     config.dsp_dir = dspDir;
@@ -158,6 +174,8 @@ int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size
     if (reason && n) std::snprintf(reason, n, "%s", status.reason);
     if (status.state != LSFG_NPU_LOCAL_OK) return (int)status.state;
     const std::string dll = dllBeside(paramsDir ? paramsDir : "");
+    // Without a Lossless.dll, LSFG's own row says that it is needed.
+    if (access(dll.c_str(), F_OK) != 0) return (int)status.state;
     config.params_dir = paramsDir;
     config.dll_path = dll.c_str();
     return lsfg_npu_local_check_dll(&config, reason, n) ? (int)status.state : kDllRefused;
@@ -283,7 +301,7 @@ bool NpuHost::engineReady() {
     uint32_t ow = 0, oh = 0;
     const bool ready = lsfg_npu_pipe_service(g_pipe, &x_, 1, &ow, &oh) && lsfg_npu_pipe_motion_ok(g_pipe)
         && lsfg_npu_pipe_start(g_pipe);
-    g_open.store(ready);
+    setOpen(ready);
     if (ow && oh) {
         fit_ = VkExtent2D{ow, oh};
         fitFor_ = extent_;
@@ -308,6 +326,7 @@ void NpuHost::release() {
     quiesce();
     lsfg_npu_pipe_close(g_pipe);
     g_open.store(false);
+    g_closedSince.store(0);
     g_engaged.store(false);
 }
 
@@ -594,7 +613,7 @@ void NpuHost::queueBare() {
 void NpuHost::letGo() {
     if (!failed_ || owed_ > 0) return;
     failed_ = false;
-    g_open.store(false);
+    setOpen(false);
     lsfg_npu_pipe_drop(g_pipe, "late or failed", 1);
 }
 
@@ -660,7 +679,7 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
         lsfg_npu_pipe_account(p, &a, (int)gn, joinMs);
         if (lsfg_npu_pipe_frames(p) >= 120) lsfg_npu_pipe_log(p, kOverlappedLog);
         if (!ok) {
-            g_open.store(false);
+            setOpen(false);
             lsfg_npu_pipe_drop(p, "late or failed", 1);
         }
         if (ok && keep) {

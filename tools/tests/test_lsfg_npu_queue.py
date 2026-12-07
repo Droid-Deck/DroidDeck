@@ -132,6 +132,12 @@ class LsfgNpuQueueTest(unittest.TestCase):
     def test_no_more_images_are_asked_for_than_the_panel_has_refreshes(self):
         self.check('fit')
 
+    def test_an_engine_that_does_not_open_is_reported(self):
+        self.check('unopened')
+
+    def test_a_missing_lossless_dll_is_left_to_lsfgs_own_row(self):
+        self.check('nodll')
+
     def test_nothing_of_the_queue_runs_with_the_option_off(self):
         self.check('disabled')
 
