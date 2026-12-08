@@ -176,7 +176,15 @@ def member_copy(m, src, dst, prefix):
         cnt = n or '0'
         return [f'{dst}->{m.name} = dc_strs(a, {src}->{m.name}, {cnt});']
     if m.ptr == 2:
-        return []  # arrays of pointers to structs: kept as they are (not used by the commands replayed)
+        # an array of pointers to one structure each (ppGeometries): both levels are copied
+        if n and len(m.len) > 1 and m.len[1] == '1' and t in structs and t not in unions:
+            one = f'dc_{t}(a, {src}->{m.name}[k], 1)' if needs_copy(t) else f'dc_bytes(a, {src}->{m.name}[k], sizeof({t}))'
+            return [f'if ({src}->{m.name}) {{',
+                    f'  const {t} **pp = dc_alloc(a, sizeof(*pp) * (size_t)({n}));',
+                    f'  for (size_t k = 0; pp && k < (size_t)({n}); k++) pp[k] = {src}->{m.name}[k] ? {one} : NULL;',
+                    f'  {dst}->{m.name} = pp;',
+                    '}']
+        return []
     if t == 'void':
         if n:
             return [f'{dst}->{m.name} = dc_bytes(a, {src}->{m.name}, (size_t)({n}));']
@@ -261,6 +269,7 @@ for t in struct_order:
     out_c.append(f'static void *dc_{t}(struct dc *a, const {t} *s, size_t n) {{')
     out_c.append('  if (!s || !n) return NULL;')
     out_c.append(f'  {t} *d = dc_alloc(a, sizeof({t}) * n);')
+    out_c.append('  if (!d) return NULL;')
     out_c.append(f'  memcpy(d, s, sizeof({t}) * n);')
     out_c.append(f'  for (size_t i = 0; i < n; i++) dcin_{t}(a, &d[i], &s[i]);')
     out_c.append('  return d;')
@@ -278,7 +287,7 @@ for t in sorted(stype_of):
     if t in present:
         out_c.append(f'    case {stype_of[t]}: return dc_{t}(a, (const {t} *)in, 1);')
     else:
-        out_c.append(f'    case {stype_of[t]}: n = dc_bytes(a, in, sizeof({t})); n->pNext = (void *)dc_chain(a, in->pNext); return n;')
+        out_c.append(f'    case {stype_of[t]}: n = dc_bytes(a, in, sizeof({t})); if (n) n->pNext = (void *)dc_chain(a, in->pNext); return n;')
 out_c.append('    default: dc_unknown(in->sType); break;')
 out_c.append('    }')
 out_c.append('  }')
@@ -352,10 +361,18 @@ def copies(c):
     return kind(c) in ('CMD', 'CREATE', 'STATE')
 
 
+# Arrays of arrays whose inner lengths vk.xml does not give: each is as long as its build info's geometries.
+INNER_LEN = {'ppBuildRangeInfos': 'pInfos[k].geometryCount', 'ppMaxPrimitiveCounts': 'pInfos[k].geometryCount'}
+
+
 def param_copy(c, p):
     """Expression giving the copy of parameter p (stored in the record)."""
     t = resolve(p.type)
     if not p.ptr:
+        if p.array:
+            # a fixed-size array parameter (blendConstants[4]) is the caller's storage
+            size = re.search(r'\[\s*(\w+)\s*\]', p.decl).group(1)
+            return f'dc_bytes(&r->base.dc, {p.name}, sizeof({p.type}) * (size_t)({size}))'
         return f'{p.name}'
     if t == 'VkAllocationCallbacks':
         return 'NULL'
@@ -371,6 +388,14 @@ def param_copy(c, p):
         return f'dc_str(&r->base.dc, {p.name})'
     if not p.const:
         return f'{p.name}'
+    if p.ptr == 2 and p.name in INNER_LEN and n:
+        inner = INNER_LEN[p.name]
+        if t in structs and t not in unions and needs_copy(t):
+            one = f'dc_{t}(&r->base.dc, {p.name}[k], (size_t)({inner}))'
+        else:
+            one = f'dc_bytes(&r->base.dc, {p.name}[k], sizeof({p.type}) * (size_t)({inner}))'
+        return (f'({{ {p.type} **pp = {p.name} ? dc_alloc(&r->base.dc, sizeof(*pp) * (size_t)({n})) : NULL; '
+                f'for (size_t k = 0; pp && k < (size_t)({n}); k++) pp[k] = {one}; pp; }})')
     cnt = n or '1'
     if t in structs and t not in unions and needs_copy(t):
         return f'dc_{t}(&r->base.dc, {p.name}, (size_t)({cnt}))'
@@ -492,10 +517,12 @@ for n in core_names:
     out_c.append(f'  shim_enter_cmd(SHIM_{n});')
     if copies(c):
         out_c.append(f'  struct rec_{n} *r = shim_rec_new(SHIM_{n}, sizeof(*r), {owner});')
+        out_c.append('  if (r) {')
         for p in c.params:
-            out_c.append(f'  r->{p.name} = {param_copy(c, p)};')
+            out_c.append(f'    r->{p.name} = {param_copy(c, p)};')
+        out_c.append('  }')
     if k == 'CREATE' or n in HANDS_OUT:
-        out_c.append('  shim_create_begin(&r->base);')
+        out_c.append('  shim_create_begin(r ? &r->base : NULL);')
     down_at = len(out_c)
     if c.ret == 'void':
         out_c.append(f'  down.{n}({", ".join(call_args)});')
@@ -507,7 +534,7 @@ for n in core_names:
         for p in c.params:
             oc = out_copy(c, p)
             if oc:
-                out_c.append(f'  r->{p.name} = {oc};')
+                out_c.append(f'  if (r) r->{p.name} = {oc};')
     if k == 'CREATE' or n in HANDS_OUT:
         cp = created(c)
         cnt = len_expr(cp, '') if cp.len else '1'
@@ -515,7 +542,7 @@ for n in core_names:
             cnt = cp.len[0]
         if n in ('vkEnumeratePhysicalDevices', 'vkGetSwapchainImagesKHR'):
             cnt = f'({cp.name} && {c.params[-2].name}) ? *{c.params[-2].name} : 0'
-        out_c.append(f'  shim_created(&r->base, {res}, (const uint64_t *)(const void *){cp.name}, sizeof(*{cp.name}), (size_t)({cnt}));')
+        out_c.append(f'  shim_created(r ? &r->base : NULL, {res}, (const uint64_t *)(const void *){cp.name}, sizeof(*{cp.name}), (size_t)({cnt}));')
     elif k == 'DESTROY':
         # The records let go before the driver does: once it has, another thread's create may be given the
         # same address, and its new record would be taken for the one that died.
@@ -531,7 +558,7 @@ for n in core_names:
         elif c.params and resolve(first_t) in handles:
             out_c.insert(down_at, f'  {{ uint64_t h = (uint64_t)(uintptr_t){first}; shim_destroyed(0, &h, sizeof(h), 1); }}')
     elif k in ('CMD', 'STATE'):
-        out_c.append(f'  shim_recorded(&r->base, {res});')
+        out_c.append(f'  shim_recorded(r ? &r->base : NULL, {res});')
     if n in HANDS_OUT:
         out_c[-1] = out_c[-1]  # recorded through shim_created above
     out_c.append('  shim_leave();')

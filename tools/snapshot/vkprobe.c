@@ -10,6 +10,8 @@
 #include <vulkan/vulkan.h>
 
 static PFN_vkGetInstanceProcAddr gipa;
+#define MARKER "old contents"
+static int marked;  // the marker was written to the reserved address
 #define IFN(i, name) PFN_##name name = (PFN_##name)gipa(i, #name)
 
 static int round_trip(int round, void *want, size_t size, int *placed_ok) {
@@ -75,7 +77,13 @@ static int round_trip(int round, void *want, size_t size, int *placed_ok) {
     }
   VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = size, .memoryTypeIndex = type};
   VkDeviceMemory mem;
-  vkAllocateMemory(dev, &mai, NULL, &mem);
+  r = vkAllocateMemory(dev, &mai, NULL, &mem);
+  if (r != VK_SUCCESS) {
+    printf("round %d: allocation failed %d\n", round, r);
+    vkDestroyDevice(dev, NULL);
+    vkDestroyInstance(inst, NULL);
+    return 1;
+  }
   void *ptr = NULL;
   if (want && has_placed && vkMapMemory2KHR) {
     VkMemoryMapPlacedInfoEXT pi = {.sType = VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT, .pPlacedAddress = want};
@@ -84,10 +92,18 @@ static int round_trip(int round, void *want, size_t size, int *placed_ok) {
     r = vkMapMemory2KHR(dev, &mi, &ptr);
     *placed_ok = r == VK_SUCCESS && ptr == want;
     printf("round %d: placed map at %p -> %p (%d)\n", round, want, ptr, r);
-    if (*placed_ok) printf("round %d: placed memory still reads '%s'\n", round, (char *)ptr);
+    if (*placed_ok && marked)
+      printf("round %d: the reserved bytes %s\n", round, memcmp(ptr, MARKER, sizeof(MARKER)) ? "were replaced" : "survived");
   } else {
-    vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, 0, &ptr);
-    printf("round %d: mapped at %p\n", round, ptr);
+    r = vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, 0, &ptr);
+    printf("round %d: mapped at %p (%d)\n", round, ptr, r);
+  }
+  if (r != VK_SUCCESS || !ptr) {
+    printf("round %d: mapping failed\n", round);
+    vkFreeMemory(dev, mem, NULL);
+    vkDestroyDevice(dev, NULL);
+    vkDestroyInstance(inst, NULL);
+    return 1;
   }
   strcpy(ptr, "written in round 1");
   if (!want) {
@@ -111,7 +127,10 @@ int main(void) {
   if (round_trip(1, NULL, size, (int *)&first)) return 1;
   // reserve the old address, as a restored process would have it
   void *hold = mmap(first, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-  if (hold == first) strcpy(hold, "old contents");
+  if (hold == first) {
+    memcpy(hold, MARKER, sizeof(MARKER));
+    marked = 1;
+  }
   printf("reserved %p: %s\n", first, hold == first ? "yes" : "no");
   if (round_trip(2, first, size, &ok)) return 1;
   printf("result: second instance and device %s, placed mapping %s\n", "worked", ok ? "landed at the old address" : "FAILED");

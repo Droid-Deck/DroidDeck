@@ -63,6 +63,7 @@ int main(int argc, char **argv) {
   D(vkCmdDispatch);
   D(vkCmdPipelineBarrier);
   D(vkCmdCopyBuffer);
+  D(vkCmdFillBuffer);
   D(vkEndCommandBuffer);
   D(vkCreateFence);
   D(vkQueueSubmit);
@@ -140,6 +141,19 @@ int main(int argc, char **argv) {
   VkFenceCreateInfo fci = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, 0};
   VkFence fence;
   vkCreateFence(dev, &fci, NULL, &fence);
+  // The shader adds to what the buffer holds, and new memory holds anything: it starts at zero, once.
+  VkCommandBuffer clear;
+  vkAllocateCommandBuffers(dev, &cbai, &clear);
+  vkBeginCommandBuffer(clear, &cbbi);
+  vkCmdFillBuffer(clear, bufs[0], 0, VK_WHOLE_SIZE, 0);
+  VkMemoryBarrier cleared = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT,
+                             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
+  vkCmdPipelineBarrier(clear, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &cleared, 0, NULL, 0, NULL);
+  vkEndCommandBuffer(clear);
+  VkSubmitInfo csi = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 1, &clear, 0, NULL};
+  vkQueueSubmit(q, 1, &csi, fence);
+  vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX);
+  vkResetFences(dev, 1, &fence);
   for (long frame = 1;; frame++) {
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 1, &cb, 0, NULL};
     vkQueueSubmit(q, 1, &si, fence);

@@ -12,6 +12,7 @@ struct dc {
   struct dc_chunk *head;
   size_t left;
   char *at;
+  int failed;  // a copy did not get memory: the record is incomplete
 };
 void *dc_alloc(struct dc *a, size_t n);
 void *dc_bytes(struct dc *a, const void *p, size_t n);
