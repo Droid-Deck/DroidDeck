@@ -994,6 +994,19 @@ static struct {
 /* rumble_once has run (worker or not). Loading Wine's xinput takes ~0.4 s, so the background thread does it as soon
  * as it starts; until then XInputSetState only records the speeds and the thread sends them when it is done. */
 static volatile LONG g_rumble_done;
+/* Without a worker, rumble goes out from the preload thread and from game threads: each picks the speeds to send
+ * and sends them under this lock, so a later stop is never overtaken by an earlier start. */
+static SRWLOCK g_rumble_send = SRWLOCK_INIT;
+
+static void rumble_send_now(DWORD i) {
+    AcquireSRWLockExclusive(&g_rumble_send);
+    AcquireSRWLockExclusive(&g_rumble.lock);
+    int on = __atomic_load_n(&g_enabled, __ATOMIC_ACQUIRE) != 0;
+    DDC_VIBRATION v = {on ? g_rumble.game_l[i] : 0, on ? g_rumble.game_r[i] : 0};
+    ReleaseSRWLockExclusive(&g_rumble.lock);
+    g_fwd.set_state(i, &v);
+    ReleaseSRWLockExclusive(&g_rumble_send);
+}
 
 static DWORD WINAPI rumble_worker(LPVOID param) {
     (void)param;
@@ -1180,9 +1193,9 @@ static DWORD WINAPI rumble_preload(LPVOID param) {
     } else if (__atomic_load_n(&g_mode, __ATOMIC_ACQUIRE) == MODE_DIRECT) {
         for (DWORD i = 0; i < DDC_SLOTS; i++) { /* no worker: the recorded speeds go out here, once */
             AcquireSRWLockExclusive(&g_rumble.lock);
-            DDC_VIBRATION v = {g_rumble.game_l[i], g_rumble.game_r[i]};
+            int set = g_rumble.game_l[i] || g_rumble.game_r[i];
             ReleaseSRWLockExclusive(&g_rumble.lock);
-            if (v.wLeftMotorSpeed || v.wRightMotorSpeed) g_fwd.set_state(i, &v);
+            if (set) rumble_send_now(i);
         }
     }
     return 0;
@@ -1325,8 +1338,7 @@ DWORD WINAPI XInputSetState(DWORD dwUserIndex, DDC_VIBRATION *pVibration) {
         if (!__atomic_load_n(&g_rumble.wake, __ATOMIC_ACQUIRE) && conn && fwd_ready()) {
             /* no worker: Wine's own synchronous way; XInputEnable reaches Wine's xinput too, which holds the
              * speeds while disabled and sends the latest again when enabled */
-            DDC_VIBRATION v = {l, r};
-            g_fwd.set_state(dwUserIndex, &v);
+            rumble_send_now(dwUserIndex);
         }
     }
     return conn ? ERROR_SUCCESS : ERROR_DEVICE_NOT_CONNECTED;
@@ -1491,6 +1503,23 @@ static DWORD keystroke_one(DWORD idx, DDC_KEYSTROKE *k) {
     DWORD ret = ERROR_EMPTY;
     AcquireSRWLockExclusive(&s->lock);
     if (!slot_read(s, &snap)) {
+        /* gone, or briefly without a view during a source change: keys still held are released first, one per call */
+        if (s->ks_valid && (s->ks_mask || s->ks_ldir || s->ks_rdir)) {
+            if (s->ks_mask) {
+                uint32_t b = 0;
+                while (!(s->ks_mask & (1u << b))) b++;
+                s->ks_mask &= ~(1u << b);
+                key_event(k, KEY_VK[b], 0, idx);
+            } else if (s->ks_ldir) {
+                key_event(k, s->ks_ldir, 0, idx);
+                s->ks_ldir = 0;
+            } else {
+                key_event(k, s->ks_rdir, 0, idx);
+                s->ks_rdir = 0;
+            }
+            ReleaseSRWLockExclusive(&s->lock);
+            return ERROR_SUCCESS;
+        }
         s->ks_valid = 0;
         ReleaseSRWLockExclusive(&s->lock);
         return ERROR_DEVICE_NOT_CONNECTED;
