@@ -55,6 +55,7 @@ class LsfgChain {
 public:
     LsfgImage flow[7], motion[3], input[2], queued[6], levels[3][7];
     uint64_t shown{};
+    uint32_t queueDrops{};
     LsfgChain() {
         for (int i = 0; i < 7; i++) flow[i].extent = {std::max(1u, 64u >> i), std::max(1u, 32u >> i)};
         for (auto& m : motion) m.extent = {16, 8};
@@ -66,6 +67,7 @@ public:
     LsfgImage& Queued(size_t s) { return queued[s]; }
     LsfgImage& QueuedLevel(size_t s, size_t l) { return levels[s / 2][l]; }
     bool MakeQueue(const Device&, const LsfgShaders&, VkFormat) { return true; }
+    void DropQueue() { ++queueDrops; }
     void DispatchQueued(VkCommandBuffer, size_t) {}
     void DispatchMipmaps(VkCommandBuffer, uint64_t) {}
     void SetTarget(const Device&, size_t, size_t, uint32_t, VkImageView) {}

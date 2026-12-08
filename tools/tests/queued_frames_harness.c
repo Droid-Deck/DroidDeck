@@ -580,6 +580,16 @@ static void scene_quarantine(void) {
     assert(present_render(32, 32, &draw) == -1 && submitted == before);
 }
 
+static void framegen_resize_quarantine(void) {
+    frame();
+    fail_idle = frozen = 1;
+    const int before = submitted, idles_before = idles;
+    assert(!vkp_framegen_wait_idle());
+    assert(idles == idles_before + 1 && present_quarantined());
+    assert(!vkp_framegen_wait_idle() && idles == idles_before + 1);
+    assert(present_render(64, 64, &draw) == -1 && submitted == before);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     const char *name = argv[1];
@@ -604,6 +614,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "no-engine")) no_engine();
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);
     else if (!strcmp(name, "scene-quarantine")) scene_quarantine();
+    else if (!strcmp(name, "framegen-resize-quarantine")) framegen_resize_quarantine();
     else if (!strcmp(name, "recording-refused")) recording_refused();
     else if (!strcmp(name, "undrawable")) undrawable();
     else return 2;

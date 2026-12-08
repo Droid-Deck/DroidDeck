@@ -308,8 +308,9 @@ static void off() {
     run(10);
     drain();
     assert(numbers[before] > numbers[before - 1] + 1 && generated[generated.size() - 10] == 0 && generated.back() == 2);
+    const uint32_t drops = chain.queueDrops;
     host.detach();
-    assert(settles > 0);
+    assert(settles > 0 && chain.queueDrops == drops + 1);
 }
 
 /* Frames that cannot be queued in between: neither order is left waiting for the other. */
