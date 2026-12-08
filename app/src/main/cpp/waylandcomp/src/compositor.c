@@ -3154,6 +3154,21 @@ static int64_t scene_next_due(int64_t now, int64_t due, int limit) {
     return due > 0 && now - due < interval ? due + interval : now + interval;
 }
 
+static int g_layer_hide_wait;
+
+/* The app's surface holds a black base frame while the game is on its own layer. A layer hide takes effect at the
+ * next vsync, a swapchain frame only once SurfaceFlinger latches it, so hiding before the first composed frame shows
+ * that black base for a frame. Keep the layer up until the composed frame has had a frame to land. */
+static void hide_layer_for_copy(void) {
+    if (!sc_layer_game_shown()) {
+        g_layer_hide_wait = 0;
+        sc_layer_hide();
+        return;
+    }
+    if (g_layer_hide_wait == 0) g_layer_hide_wait = 2;
+    if (--g_layer_hide_wait == 0) sc_layer_hide();
+}
+
 static void render_scene(void) {
     g_scene_due_ns = scene_next_due(now_ns(), g_scene_due_ns, g_fps_limit);
     if (atomic_load(&g_stream_on)) {
@@ -3382,24 +3397,25 @@ static void render_scene(void) {
             if (ov <= 0) sc_layer_hide_overlay();
             if (ov < 0) {
                 settle_unwaited();
-                sc_layer_hide();
+                hide_layer_for_copy();
                 rendered = vkp_render(w, h, dl.d, dl.n) == 0;
                 copy = 1;
                 hdr_copy = "the overlay layer refused the window above it";
             } else {
+                g_layer_hide_wait = 0;
                 rendered = vkp_base_black(w, h) == 0;
                 g_scene_queues = sc_layer_queues();
             }
         } else {
             settle_unwaited();
-            sc_layer_hide();
+            hide_layer_for_copy();
             rendered = vkp_render(w, h, dl.d, dl.n) == 0;
             copy = 1;
             hdr_copy = "its display layer was unavailable this frame";
         }
     } else {
         settle_unwaited();
-        sc_layer_hide();
+        hide_layer_for_copy();
         rendered = vkp_render(w, h, dl.d, dl.n) == 0;
         copy = 1;
         hdr_copy = ov_blocks ? "a window is above it and this display cannot compose a second layer in hardware"

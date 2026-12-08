@@ -1337,6 +1337,11 @@ static int hide_layer(struct layer *l) {
     return 0;
 }
 
+int sc_layer_game_shown(void) {
+    layers_init();
+    return g_layers[SC_LAYER_GAME].shown;
+}
+
 void sc_layer_hide(void) {
     layers_init();
     int said = g_layers[SC_LAYER_GAME].shown || g_layers[SC_LAYER_OVERLAY].sc;
