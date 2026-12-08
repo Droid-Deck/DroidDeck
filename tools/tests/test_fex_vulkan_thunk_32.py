@@ -31,6 +31,7 @@ int main() {
 """
 
 RELEASE_HARNESS = r"""
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <sys/mman.h>
@@ -48,6 +49,14 @@ struct host_layout {
 template<typename T>
 struct guest_layout {
   T data;
+};
+
+template<typename T>
+struct guest_layout<T*> {
+  guest_layout<T>* data;
+  guest_layout<T>* get_pointer() {
+    return data;
+  }
 };
 
 template<typename T>
@@ -86,15 +95,28 @@ static void CountedFree(void* p) {
 }
 #define free CountedFree
 RELEASE_INPUT
+template<typename T>
+DELETE_ARRAY
 #undef free
 
 int main() {
-  auto page = static_cast<char*>(mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  void* mapping = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (mapping == MAP_FAILED) {
+    perror("mmap");
+    return 2;
+  }
+  auto page = static_cast<char*>(mapping);
   auto guest_chained = reinterpret_cast<guest_layout<Chained>*>(page);
   auto guest_plain = reinterpret_cast<guest_layout<Plain>*>(page + 256);
+  auto guest_array = reinterpret_cast<guest_layout<Plain>*>(page + 512);
   guest_chained->data = {1, nullptr, 7};
   guest_plain->data = {9};
-  mprotect(page, 4096, PROT_READ);
+  guest_array[0].data = {20};
+  guest_array[1].data = {21};
+  if (mprotect(page, 4096, PROT_READ)) {
+    perror("mprotect");
+    return 2;
+  }
 
   auto second = static_cast<VkBaseInStructure*>(malloc(sizeof(VkBaseInStructure)));
   *second = {3, nullptr};
@@ -102,7 +124,11 @@ int main() {
   *first = {2, second};
   ReleaseRepackedInput(*guest_chained, Chained {1, first, 8});
   ReleaseRepackedInput(*guest_plain, Plain {10});
-  printf("%d %d %d %d %d\n", Exits, Freed, ExitNext == nullptr, guest_chained->data.value, guest_plain->data.value);
+  guest_layout<Plain*> present {guest_array}, absent {nullptr};
+  DeleteRepackedStructArray(2, new Plain[2] {{30}, {31}}, present);
+  DeleteRepackedStructArray(3, static_cast<Plain*>(nullptr), absent);
+  printf("%d %d %d %d %d %d %d\n", Exits, Freed, ExitNext == nullptr, guest_chained->data.value, guest_plain->data.value,
+         guest_array[0].data.value, guest_array[1].data.value);
 }
 """
 
@@ -219,8 +245,9 @@ class VulkanThunk32HostCodeTest(unittest.TestCase):
 
     def test_released_inputs_leave_read_only_guest_structs_alone_and_free_the_host_chain(self):
         release = host_code("static void FreeHostChain(const void* next) {", "static void ReleaseRepackedInput(Guest guest, HostT host) {")
-        out = self.run_harness("release", RELEASE_HARNESS.replace("RELEASE_INPUT", release))
-        self.assertEqual(["2", "2", "1", "7", "9"], out)
+        delete = "void DeleteRepackedStructArray(uint32_t Count, T* HostData, guest_layout<T*>& GuestData) {"
+        source = RELEASE_HARNESS.replace("RELEASE_INPUT", release).replace("DELETE_ARRAY", host_code(delete, delete))
+        self.assertEqual(["4", "2", "1", "7", "9", "20", "21"], self.run_harness("release", source))
 
 
 if __name__ == "__main__":
