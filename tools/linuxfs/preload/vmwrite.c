@@ -35,7 +35,8 @@ ssize_t process_vm_writev(pid_t pid, const struct iovec *local, unsigned long li
     errno = ENOSYS;
     return -1;
   }
-  ssize_t result = real((pid_t)(dd_pid_arg ? dd_pid_arg(pid) : pid), local, liovcnt, remote, riovcnt, flags);  // a restored session's ids are its saved ones
+  pid = (pid_t)(dd_pid_arg ? dd_pid_arg(pid) : pid);  // a restored session's ids are its saved ones
+  ssize_t result = real(pid, local, liovcnt, remote, riovcnt, flags);
   if (result >= 0 || errno != EFAULT || liovcnt != 1 || riovcnt != 1 || flags || !in_wineserver()) return result;
   struct iovec ends[2];
   struct iovec into = {ends, sizeof ends};

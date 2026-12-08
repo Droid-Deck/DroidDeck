@@ -94,15 +94,21 @@ static void wait_for(uint64_t bytes) {
         pthread_mutex_lock(&lock);
         uint64_t now = now_ns();
         if (refilled_ns == 0) refilled_ns = now;
-        tokens += (now - refilled_ns) * RATE / 1000000000ull;
+        if (now > refilled_ns) {
+            uint64_t elapsed = now - refilled_ns;
+            tokens += (elapsed > 1000000000ull ? 1000000000ull : elapsed) * RATE / 1000000000ull;
+            refilled_ns = now;
+        }
         if (tokens > BURST) tokens = BURST;
-        refilled_ns = now;
         if (tokens >= bytes || bytes > BURST) {
-            /* more than a burst is never there to wait for: it is taken as a debt the next caller waits out */
+            /* more than a burst is never there to wait for: it is taken as a debt, which moves the refill
+             * past the time that pays it, so the next caller waits it out instead of being credited it */
             uint64_t short_by = tokens >= bytes ? 0 : bytes - tokens;
             tokens = tokens >= bytes ? tokens - bytes : 0;
+            refilled_ns += short_by * 1000000000ull / RATE;
+            uint64_t until = refilled_ns > now ? refilled_ns - now : 0;
             pthread_mutex_unlock(&lock);
-            if (short_by) usleep((useconds_t) (short_by * 1000000ull / RATE));
+            if (short_by && until) usleep((useconds_t) (until / 1000ull));
             return;
         }
         uint64_t missing = bytes - tokens;
@@ -111,7 +117,8 @@ static void wait_for(uint64_t bytes) {
     }
 }
 
-static void empty_ahead(int (*real)(int, unsigned long, void *), int fd, uint64_t size) {
+/* Returns what was emptied; the share of it beyond size is left ready for the objects that follow. */
+static uint64_t empty_ahead(int (*real)(int, unsigned long, void *), int fd, uint64_t size) {
     static unsigned int ids[MAX_PIECES];
     uint64_t want = size > AHEAD ? size : AHEAD;
     if (want > MAX_PIECES * PIECE) want = MAX_PIECES * PIECE;
@@ -129,9 +136,11 @@ static void empty_ahead(int (*real)(int, unsigned long, void *), int fd, uint64_
     }
     if (n > 0) usleep(SETTLE_US);
     errno = saved;
+    uint64_t prepared = (uint64_t) n * PIECE;
     pthread_mutex_lock(&lock);
-    ready = (uint64_t) n * PIECE;
+    ready = prepared > size ? prepared - size : 0;
     pthread_mutex_unlock(&lock);
+    return prepared;
 }
 
 __attribute__((visibility("hidden")))
@@ -163,10 +172,8 @@ void dd_kgsl_pace(int (*real)(int, unsigned long, void *), int fd, unsigned long
         if (memory_tight()) {
             wait_for(size);
         } else {
-            empty_ahead(real, fd, size);
-            pthread_mutex_lock(&lock);
-            ready = ready >= size ? ready - size : 0;
-            pthread_mutex_unlock(&lock);
+            uint64_t prepared = empty_ahead(real, fd, size);
+            if (prepared < size) wait_for(size - prepared);
         }
     }
     pthread_mutex_unlock(&emptying);

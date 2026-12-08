@@ -107,7 +107,8 @@ available.
 ## Writing a sleeping session to storage
 
 With the `diskSpill` session pref on, the suspend for sleep writes each preloaded process's
-private memory to storage instead of zram (request `4`). The preload's worker starts a helper
+private memory to storage instead of zram (request `4`). Only the AArch64 preload does this; the
+x86_64 and i386 preloads take request `4` as a page-out to zram. The preload's worker starts a helper
 process that shares the process's memory, stops every other thread with ptrace (which also holds
 threads that block every signal, as Mesa's queue threads do, and which `SIGCONT` does not undo),
 writes readable private anonymous memory to an unlinked file next to the control file, drops it,
@@ -115,7 +116,9 @@ and answers the kB it wrote in `/tmp/.dd-zram.ack.<pid>`. Regions registered wit
 locked or I/O memory and the preload's own memory stay. The app adds one to
 `/tmp/.dd-zram.resume` before it continues any process; the helper then reads everything back
 (through `/proc/<pid>/mem` where the pages are not writable), answers `/tmp/.dd-zram.restored.<pid>`
-and lets the threads go. A process that cannot be traced answers `0` and pages out to zram instead.
+and lets the threads go. A process that cannot be traced, or whose spill wrote nothing, answers `0`
+and pages out to zram instead. A helper that ends before it puts everything back takes the
+process with it, and a restore that fails kills the process without answering.
 
 On an AYN Thor with Bully at its menu, 30 processes wrote 1,227 MB in 2.1 seconds and read it
 back in 1.3 seconds; system anonymous memory fell from 2.53 to 1.21 GB while asleep.

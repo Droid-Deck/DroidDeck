@@ -11,8 +11,11 @@
 
 #if defined(__aarch64__)
 
-static uintptr_t pf_handlers[_NSIG];
-static uint8_t pf_siginfo[_NSIG];
+// Each signal's handler with its SA_SIGINFO and SA_RESETHAND in the top bits, which no user address
+// has: one word, so the trampoline never sees a handler with another one's flags.
+#define PF_INFO (1ULL << 63)
+#define PF_RESET (1ULL << 62)
+static uint64_t pf_handlers[_NSIG];
 static uint64_t pf_canary;
 
 static uint64_t pf_sign(void) {
@@ -275,7 +278,8 @@ static void pf_trampoline(int sig, siginfo_t *si, void *ctx) {
     if (n < 3) pf_report_abort(ctx);  // where, too
     if (n < 1 && ctx) pf_report_state(ctx);
   }
-  uintptr_t h = __atomic_load_n(&pf_handlers[sig], __ATOMIC_ACQUIRE);
+  uint64_t word = __atomic_load_n(&pf_handlers[sig], __ATOMIC_ACQUIRE);
+  uintptr_t h = (uintptr_t)(word & ~(PF_INFO | PF_RESET));
   if (h == (uintptr_t)SIG_IGN) return;
   if (h == (uintptr_t)SIG_DFL) {
     struct sigaction dfl;
@@ -284,7 +288,7 @@ static void pf_trampoline(int sig, siginfo_t *si, void *ctx) {
     sigaction(sig, &dfl, NULL);
     return;  // the instruction faults again and takes the default action
   }
-  if (__atomic_load_n(&pf_siginfo[sig], __ATOMIC_RELAXED)) ((void (*)(int, siginfo_t *, void *))h)(sig, si, ctx);
+  if (word & PF_INFO) ((void (*)(int, siginfo_t *, void *))h)(sig, si, ctx);
   else ((void (*)(int))h)(sig);
 }
 
@@ -295,23 +299,28 @@ int dd_pac_sigaction(int sig, const struct sigaction *act, struct sigaction *old
                      int (*real)(int, const struct sigaction *, struct sigaction *)) __attribute__((visibility("hidden")));
 int dd_pac_sigaction(int sig, const struct sigaction *act, struct sigaction *old,
                      int (*real)(int, const struct sigaction *, struct sigaction *)) {
-  uintptr_t prev = __atomic_load_n(&pf_handlers[sig], __ATOMIC_ACQUIRE);
-  uint8_t prev_info = pf_siginfo[sig];
+  uint64_t prev = __atomic_load_n(&pf_handlers[sig], __ATOMIC_ACQUIRE);
   struct sigaction current;
   if (real(sig, NULL, &current) != 0) return -1;
   if (act) {
     struct sigaction mine = *act;
     mine.sa_sigaction = pf_trampoline;
     mine.sa_flags = (act->sa_flags | SA_SIGINFO) & ~SA_RESETHAND;
-    if (real(sig, &mine, NULL) != 0) return -1;
-    pf_siginfo[sig] = (act->sa_flags & SA_SIGINFO) ? 1 : 0;
-    __atomic_store_n(&pf_handlers[sig], (uintptr_t)act->sa_sigaction, __ATOMIC_RELEASE);
+    uint64_t word = (uint64_t)(uintptr_t)act->sa_sigaction | ((act->sa_flags & SA_SIGINFO) ? PF_INFO : 0) |
+                    ((act->sa_flags & SA_RESETHAND) ? PF_RESET : 0);
+    // published before the kernel can enter the trampoline for it
+    __atomic_store_n(&pf_handlers[sig], word, __ATOMIC_RELEASE);
+    if (real(sig, &mine, NULL) != 0) {
+      __atomic_compare_exchange_n(&pf_handlers[sig], &word, prev, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+      return -1;
+    }
   }
   if (old) {
     *old = current;
     if (current.sa_sigaction == pf_trampoline) {
-      old->sa_sigaction = (void (*)(int, siginfo_t *, void *))prev;
-      if (!prev_info) old->sa_flags &= ~SA_SIGINFO;
+      old->sa_sigaction = (void (*)(int, siginfo_t *, void *))(uintptr_t)(prev & ~(PF_INFO | PF_RESET));
+      if (!(prev & PF_INFO)) old->sa_flags &= ~SA_SIGINFO;
+      if (prev & PF_RESET) old->sa_flags |= SA_RESETHAND;
     }
   }
   return 0;

@@ -160,6 +160,22 @@ def _fields(text):
     return {k: int(v) for k, v in (part.split("=") for part in text.split())}
 
 
+def _child_can_trace_parent():
+    """Whether a child may seize its parent, as the spill helper does (Yama's ptrace_scope 1 refuses it)."""
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    parent = os.getpid()
+    child = os.fork()
+    if child == 0:
+        ok = libc.ptrace(0x4206, parent, None, None) == 0  # PTRACE_SEIZE
+        if ok:
+            libc.ptrace(17, parent, None, None)  # PTRACE_DETACH
+        os._exit(0 if ok else 1)
+    _, status = os.waitpid(child, 0)
+    return os.waitstatus_to_exitcode(status) == 0
+
+
 @unittest.skipUnless(platform.machine() == "aarch64" and shutil.which("cc"), "the spill runs only on arm64")
 class ZramSpillPreloadTest(unittest.TestCase):
     @classmethod
@@ -173,6 +189,7 @@ class ZramSpillPreloadTest(unittest.TestCase):
                         str(PRELOAD / "zram.c")], check=True)
         subprocess.run(["cc", "-O2", "-pthread", "-o", str(prog), str(cls.dir / "spill.c")], check=True)
         cls.lib, cls.prog = lib, prog
+        cls.can_trace = _child_can_trace_parent()
 
     @classmethod
     def tearDownClass(cls):
@@ -186,7 +203,12 @@ class ZramSpillPreloadTest(unittest.TestCase):
                              capture_output=True, text=True, timeout=90).stdout
         return _fields(out)
 
+    def require_tracing(self):
+        if not self.can_trace:
+            self.skipTest("this host does not let a child trace its parent")
+
     def test_spills_to_disk_holds_every_thread_and_restores_intact(self):
+        self.require_tracing()
         r = self.run_spill()
         self.assertEqual(r["exit"], 0)
         self.assertGreater(r["spilled"], 200 * 1024)
@@ -197,6 +219,7 @@ class ZramSpillPreloadTest(unittest.TestCase):
         self.assertEqual(r["errors"], 0)
 
     def test_a_thread_that_blocks_every_signal_is_held_too(self):
+        self.require_tracing()
         r = self.run_spill("block")
         self.assertEqual(r["exit"], 0)
         self.assertGreater(r["spilled"], 200 * 1024)

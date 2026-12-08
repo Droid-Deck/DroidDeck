@@ -46,6 +46,7 @@
 #define ZR_PTRACE_DETACH 17
 #define ZR_PTRACE_SEIZE 0x4206
 #define ZR_PTRACE_INTERRUPT 0x4207
+#define ZR_PTRACE_O_EXITKILL 0x100000
 #define ZR_SPILL_CHUNK (8UL << 20)
 #define ZR_SPILL_RUNS ((16UL << 20) / sizeof(struct zr_run))
 #define ZR_SPILL_TIDS 8192
@@ -525,7 +526,8 @@ static long zr_seize_new(void) {
         added = -1;
         break;
       }
-      long r = zr_sys(SYS_ptrace, ZR_PTRACE_SEIZE, tid, 0, 0);
+      // a helper that ends before it detaches takes the owner with it: its discarded pages may have no copy
+      long r = zr_sys(SYS_ptrace, ZR_PTRACE_SEIZE, tid, 0, ZR_PTRACE_O_EXITKILL);
       if (r == -ESRCH) continue;
       if (r < 0) {
         added = -1;
@@ -620,8 +622,12 @@ static long zr_io(long call, int fd, unsigned long addr, unsigned long len, unsi
       continue;
     }
     if (n <= 0) return -1;
-    // f2fs on an encrypted volume may serve O_DIRECT through the page cache without saying so.
-    if (call == SYS_pwrite64) zr_sys(SYS_sync_file_range, fd, off + done, n, 7);
+    // f2fs on an encrypted volume may serve O_DIRECT through the page cache without saying so; a failed
+    // writeback (EIO, ENOSPC) leaves the run in memory.
+    if (call == SYS_pwrite64) {
+      long synced = zr_sys(SYS_sync_file_range, fd, off + done, n, 7);
+      if (synced < 0 && synced != -ENOSYS && synced != -EINVAL) return -1;
+    }
     zr_sys(SYS_fadvise64, fd, off + done, n, 4);
     done += (unsigned long)n;
   }
@@ -751,20 +757,29 @@ static void zr_helper(void) {
   int direct = 1, idle = 0;
   zr_run_count = 0;
   unsigned long spilled = zr_spill_all(fd, &direct);
+  if (spilled == 0) {
+    // nothing discarded: the worker pages out to zram instead and says so
+    zr_sys(SYS_close, fd);
+    zr_detach_all();
+    return;
+  }
   zr_helper_done = 1;
   zr_ack((long)(spilled / 1024), ".ack.");
-  if (spilled > 0) {
-    while (!zr_resumed()) zr_nap(&idle, 0, ZR_RESUME_POLL_MS);
-    long start = zr_now_ms();
-    char path[48] = "/proc/";
-    size_t n = 6 + zr_digits(path + 6, zr_owner);
-    for (const char *p = "/mem"; *p; p++) path[n++] = *p;
-    path[n] = 0;
-    int mem = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDWR | O_CLOEXEC, 0);
-    for (unsigned long i = 0; i < zr_run_count; i++) {
-      if (zr_restore_run(fd, mem, &zr_runs[i], &direct) < 0) zr_sys(SYS_kill, zr_owner, SIGKILL);
-    }
-    if (mem >= 0) zr_sys(SYS_close, mem);
+  while (!zr_resumed()) zr_nap(&idle, 0, ZR_RESUME_POLL_MS);
+  long start = zr_now_ms();
+  char path[48] = "/proc/";
+  size_t n = 6 + zr_digits(path + 6, zr_owner);
+  for (const char *p = "/mem"; *p; p++) path[n++] = *p;
+  path[n] = 0;
+  int mem = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDWR | O_CLOEXEC, 0);
+  int failed = 0;
+  for (unsigned long i = 0; i < zr_run_count && !failed; i++) failed = zr_restore_run(fd, mem, &zr_runs[i], &direct) < 0;
+  if (mem >= 0) zr_sys(SYS_close, mem);
+  if (failed) {
+    // no acknowledgement: the controller sees the owner gone
+    zr_sys(SYS_kill, zr_owner, SIGKILL);
+  } else {
+    zr_run_count = 0;
     zr_ack(zr_now_ms() - start, ".restored.");
   }
   zr_sys(SYS_close, fd);
@@ -792,6 +807,8 @@ static int zr_spill(void) {
     int status;
     while (zr_sys(SYS_wait4, child, &status, __WALL, NULL) == -EINTR) {
     }
+    // the helper ended with runs discarded and never put back
+    if (zr_run_count > 0) zr_sys(SYS_kill, zr_sys(SYS_getpid), SIGKILL);
   }
   __atomic_store_n(&zr_owner, 0, __ATOMIC_RELEASE);
   return child > 0 && zr_helper_done;
