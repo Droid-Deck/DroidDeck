@@ -538,14 +538,14 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
             dd_->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                                     0, 1, &mb, 0, nullptr, 0, nullptr);
         }
-        if (gmEngaged) {
+        if (gmEngaged_) {
             for (int l = flowFinest_; l < kLevels; ++l) {
                 disp(pGmPrewarp_, S.sGmPrewarp[gmSlot][l], levelExtent(extent_, l));
                 bar(pyrAs_[l]);
             }
         }
         for (int l = kLevels - 1; l >= flowFinest_; --l) {
-            disp(flowP, gmEngaged ? S.sFlow[l] : S.sFlowRaw[l], levelExtent(extent_, l));
+            disp(flowP, gmEngaged_ ? S.sFlow[l] : S.sFlowRaw[l], levelExtent(extent_, l));
             bar(flowLvl_[l]);
         }
 
