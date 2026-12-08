@@ -3155,6 +3155,7 @@ static int64_t scene_next_due(int64_t now, int64_t due, int limit) {
 }
 
 static int g_layer_hide_wait;
+static int g_overlay_refused;
 
 /* The app's surface holds a black base frame while the game is on its own layer. A layer hide takes effect at the
  * next vsync, a swapchain frame only once SurfaceFlinger latches it, so hiding before the first composed frame shows
@@ -3273,6 +3274,7 @@ static void render_scene(void) {
             droiddeck_log("framegen", "generated frames and the composed HDR picture go on the game's display layer");
         }
         if (framegen ? generated >= 0 : sc_layer_present_hdr_scene(dl.d, dl.n, &hs.hf, w, h, hs.color) == 0) {
+            g_layer_hide_wait = 0;
             rendered = vkp_base_black(w, h) == 0;
             if (fell_back) { fell_back = 0; droiddeck_log("color", "the composed picture is on the game's display layer again"); }
         } else {
@@ -3397,12 +3399,19 @@ static void render_scene(void) {
             if (ov <= 0) sc_layer_hide_overlay();
             if (ov < 0) {
                 settle_unwaited();
-                hide_layer_for_copy();
+                if (g_overlay_refused) {
+                    g_layer_hide_wait = 0;
+                    sc_layer_hide();
+                } else {
+                    hide_layer_for_copy();
+                }
+                g_overlay_refused = 1;
                 rendered = vkp_render(w, h, dl.d, dl.n) == 0;
                 copy = 1;
                 hdr_copy = "the overlay layer refused the window above it";
             } else {
                 g_layer_hide_wait = 0;
+                g_overlay_refused = 0;
                 rendered = vkp_base_black(w, h) == 0;
                 g_scene_queues = sc_layer_queues();
             }
@@ -3583,6 +3592,7 @@ static void on_vsync(int64_t frame_time_ns) {
     if (vkp_apply_window_request()) tick_change = 1;
     if (vkp_effects_sync()) tick_change = 1;
     if (vkp_cardboard_pose_changed()) tick_change = 1;
+    if (g_layer_hide_wait) tick_change = 1;
     if (tick_change) g_dirty = 1;
     bfi_update();
     if (g_bfi_running) {
