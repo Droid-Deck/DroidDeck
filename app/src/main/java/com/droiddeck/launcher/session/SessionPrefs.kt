@@ -209,7 +209,20 @@ object SessionPrefs {
     }
 
     fun setSecondScreenPanel(context: Context, desktop: Boolean, mode: String) {
-        prefs(context).edit().putString(secondScreenPanelKey(desktop), mode).apply()
+        val store = prefs(context)
+        val editor = store.edit()
+        // Keep per-game Dashboard tabs that still inherit the old global Dashboard.
+        // Save them in the same write that replaces that global preference.
+        if (!desktop && mode != "dashboard" && secondScreenPanel(context, desktop = false) == "dashboard") {
+            for ((key, value) in store.all) {
+                if (!key.startsWith("bottomPage.app.") || value !is String) continue
+                val panelKey = "secondScreenPanel.app." + key.removePrefix("bottomPage.app.")
+                if (!store.contains(panelKey)) {
+                    editor.putString(panelKey, SecondScreenMode.savedPanelId("dashboard", value))
+                }
+            }
+        }
+        editor.putString(secondScreenPanelKey(desktop), mode).apply()
     }
 
     private fun secondScreenPanelKey(desktop: Boolean) = if (desktop) "secondScreenPanel.desktop" else "secondScreenPanel.game"
