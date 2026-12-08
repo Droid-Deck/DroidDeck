@@ -10,6 +10,7 @@ import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
+import com.droiddeck.launcher.input.SecondScreenMode
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -208,21 +209,32 @@ object SessionPrefs {
     }
 
     fun setSecondScreenPanel(context: Context, desktop: Boolean, mode: String) {
-        prefs(context).edit().putString(secondScreenPanelKey(desktop), mode).apply()
+        val store = prefs(context)
+        val editor = store.edit()
+        // Keep per-game Dashboard tabs that still inherit the old global Dashboard.
+        // Save them in the same write that replaces that global preference.
+        if (!desktop && mode != "dashboard" && secondScreenPanel(context, desktop = false) == "dashboard") {
+            for ((key, value) in store.all) {
+                if (!key.startsWith("bottomPage.app.") || value !is String) continue
+                val panelKey = "secondScreenPanel.app." + key.removePrefix("bottomPage.app.")
+                if (!store.contains(panelKey)) {
+                    editor.putString(panelKey, SecondScreenMode.savedPanelId("dashboard", value))
+                }
+            }
+        }
+        editor.putString(secondScreenPanelKey(desktop), mode).apply()
     }
 
     private fun secondScreenPanelKey(desktop: Boolean) = if (desktop) "secondScreenPanel.desktop" else "secondScreenPanel.game"
 
-    fun gameSecondScreenPanel(context: Context, game: String): String? = prefs(context).getString("secondScreenPanel.app.$game", null)
+    fun gameSecondScreenPanel(context: Context, game: String, global: String? = null): String? = prefs(context).let {
+        val saved = it.getString("secondScreenPanel.app.$game", null)
+        val legacy = it.getString("bottomPage.app.$game", null)
+        SecondScreenMode.gamePanelId(saved, global, legacy)
+    }
 
     fun setGameSecondScreenPanel(context: Context, game: String, mode: String) {
         prefs(context).edit().putString("secondScreenPanel.app.$game", mode).apply()
-    }
-
-    fun gameBottomPage(context: Context, game: String): String? = prefs(context).getString("bottomPage.app.$game", null)
-
-    fun setGameBottomPage(context: Context, game: String, page: String) {
-        prefs(context).edit().putString("bottomPage.app.$game", page).apply()
     }
 
     /** The bottom screen's brightness in percent, or null to follow the system. */
@@ -230,12 +242,6 @@ object SessionPrefs {
 
     fun setBottomBrightness(context: Context, percent: Int) {
         prefs(context).edit().putInt("bottomBrightness", percent).apply()
-    }
-
-    fun bottomAutoDim(context: Context): Boolean = prefs(context).getBoolean("bottomAutoDim", true)
-
-    fun setBottomAutoDim(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("bottomAutoDim", on).apply()
     }
 
     fun mirrorRegion(context: Context, game: String): String? = prefs(context).getString("mirrorRegion.app.$game", null)
@@ -286,12 +292,6 @@ object SessionPrefs {
 
     fun setBottomHud(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("bottomHud", on).apply()
-    }
-
-    fun bottomStripOnTabs(context: Context): Boolean = prefs(context).getBoolean("bottomStripTabs", true)
-
-    fun setBottomStripOnTabs(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("bottomStripTabs", on).apply()
     }
 
     fun statsHud(context: Context): String? = prefs(context).getString("statsHud", null)
