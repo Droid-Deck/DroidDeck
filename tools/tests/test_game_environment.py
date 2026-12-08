@@ -662,6 +662,56 @@ class SystemGraphicsLaunchTest(unittest.TestCase):
             self.assertEqual(actual_env["DD_SYNC_PACK"], "selected")
 
 
+class LaunchSettingsRecordTest(unittest.TestCase):
+    def test_names_only_the_launched_game_settings_tool_arguments_and_effective_fex(self):
+        config = {"version": 1, "shared": {"DXVK_HUD": "fps"},
+                  "games": {"42": {"FEX_MULTIBLOCK": "0", "WINEDLLOVERRIDES": "a b", "PROTON_LOG": None},
+                            "43": {"FEX_TSOENABLED": "0"}}}
+        command = ["/compat/DroidDeck-Proton/proton", "waitforexitandrun", "/games/My Game/game.exe", "-dx11"]
+        env = {"FEX_MULTIBLOCK": "0", "FEX_TSOENABLED": "1", "DXVK_HUD": "fps"}
+        self.assertEqual([
+            "game 42 settings: FEX_MULTIBLOCK=0 PROTON_LOG unset WINEDLLOVERRIDES='a b'",
+            "game 42 tool: /compat/DroidDeck-Proton/proton",
+            "game 42 launch: '/games/My Game/game.exe' -dx11",
+            "game 42 FEX: FEX_MULTIBLOCK=0 FEX_TSOENABLED=1",
+        ], MODULE["launch_settings"]("42", config, command, env))
+
+    def test_a_game_without_own_settings_or_valid_configuration_says_so(self):
+        for config in (None, {"version": 1}, {"version": 1, "games": []}, [], {"version": 1, "games": {"42": "x"}}):
+            with self.subTest(config=config):
+                self.assertEqual([
+                    "game 42 settings: none",
+                    "game 42 tool: /proton",
+                    "game 42 launch: none",
+                    "game 42 FEX: FEX defaults",
+                ], MODULE["launch_settings"]("42", config, ["/proton", "waitforexitandrun"], {}))
+
+    def test_game_launch_writes_the_record_and_installer_runs_do_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = home / ".config/droiddeck/game-environment.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps({"version": 1, "shared": {"FEX_MULTIBLOCK": "1", "FEX_TSOENABLED": "0"},
+                                          "games": {"42": {"FEX_MULTIBLOCK": "0", "FEX_TSOENABLED": "1"},
+                                                    "43": {"FEX_X87REDUCEDPRECISION": "1"}}}))
+            probe = home / "proton"
+            probe.write_text("#!" + sys.executable + "\nimport os\nprint(os.environ['FEX_MULTIBLOCK'])\n")
+            probe.chmod(0o755)
+            env = {key: value for key, value in os.environ.items() if not key.startswith("FEX_")}
+            env.update(HOME=tmp, STEAM_COMPAT_DATA_PATH=str(home / "compatdata/42"))
+            game = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                  env=env, text=True, capture_output=True, check=True)
+            installer = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "run"],
+                                       env=env, text=True, capture_output=True, check=True)
+        self.assertEqual("0", game.stdout.strip())
+        self.assertIn("droiddeck-game-env: game 42 settings: FEX_MULTIBLOCK=0 FEX_TSOENABLED=1\n", game.stderr)
+        self.assertIn("droiddeck-game-env: game 42 tool: %s\n" % probe, game.stderr)
+        self.assertIn("droiddeck-game-env: game 42 launch: none\n", game.stderr)
+        self.assertIn("droiddeck-game-env: game 42 FEX: FEX_MULTIBLOCK=0 FEX_TSOENABLED=1\n", game.stderr)
+        self.assertNotIn("FEX_X87REDUCEDPRECISION", game.stderr)
+        self.assertNotIn("game 42 settings", installer.stderr)
+
+
 class GameDebugLoggingTest(unittest.TestCase):
     def test_maintenance_precision_survives_run_with_performance_game_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
