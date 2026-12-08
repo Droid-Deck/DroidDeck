@@ -599,6 +599,11 @@
     <string name="perf_pace_cores">Kararlı oyunlarda güç tasarrufu</string>
     <string name="perf_pace_cores_hint">Oyun kare hızını sabit tutarken onu yavaş çekirdeklerde çalıştırır, geride kalınca her zamanki çekirdeklerine geri döndürür.</string>
     <string name="perf_client_ui">İstemci arayüzü</string>
+    <string name="perf_steam_ui">Steam arayüzü</string>
+    <string name="perf_steam_ui_lite">Daha hafif Steam arayüzü</string>
+    <string name="perf_steam_ui_lite_hint">Steam’in bulanıklığını ve uzun dekoratif animasyonlarını kapatır; bunlar Steam GPU olmadan çizerken (çoğu Mali cihaz) Big Picture’ı yavaşlatır. Otomatik bu durumda kapatır. Steam başlatıldığında uygulanır.</string>
+    <string name="perf_steam_download_pause">Kontrolleri kullanırken indirmeleri duraklat</string>
+    <string name="perf_steam_download_pause_hint">Bir düğmeye bastığınızda Steam indirmeleri duraklar ve son basıştan 30 saniye sonra devam eder, böylece Big Picture akıcı kalır. İndirilenler sayfası açıkken olmaz. Otomatik, Steam GPU olmadan çizerken bunu yapar. Steam başlatıldığında uygulanır.</string>
     <string name="perf_glthread">İş parçacıklı GL</string>
     <string name="perf_glthread_hint">Steam menülerinin daha hızlı tepki vermesini sağlayabilir.</string>
     <string name="perf_zink">Zink: tembel tanımlayıcılar</string>
