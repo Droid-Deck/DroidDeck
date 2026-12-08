@@ -28,6 +28,13 @@ jobs:
         with:
           path: ~/.cache/llvm-mingw-bylaws-20250920
           key: llvm-mingw-bylaws-20250920-x86_64
+      # dd-directcontroller's DirectInput DLLs: the Rust release dd-directcontroller/dinput/build.sh pins (no crates to
+      # cache), with the Windows targets it links
+      - name: Rust 1.99.1 for dd-directcontroller dinput
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.99.1 --profile minimal --target i686-pc-windows-gnullvm,aarch64-pc-windows-gnullvm,arm64ec-pc-windows-msvc
+          rustup run 1.99.1 rustc -V
       - name: Build
         run: |
           set -euo pipefail
