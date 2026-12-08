@@ -154,12 +154,17 @@ object DriverBundle {
     fun active(context: Context): Bundle? {
         val android = SessionPrefs.androidDriver(context)
         val linux = SessionPrefs.linuxDriver(context)
-        return all(context).firstOrNull { effectiveDisplay(context, it) == android && it.linuxId == linux }
+        return all(context).firstOrNull {
+            (effectiveDisplay(context, it) == android || it.androidId == android) && it.linuxId == linux
+        }
     }
 
-    fun select(context: Context, bundle: Bundle) {
-        // Match DriverMenus.installPair: PanVK's Android half can rebuild Mali swapchains endlessly.
-        SessionPrefs.setAndroidDriver(context, effectiveDisplay(context, bundle))
+    fun select(context: Context, bundle: Bundle, explicitAndroidPick: Boolean = false) {
+        // Explicit Android-row picks retain their own driver; whole-bundle picks use AUTO on Mali.
+        val androidId = if (com.droiddeck.launcher.core.DeviceSupport.mali() && !explicitAndroidPick) {
+            TurnipDriver.AUTO
+        } else bundle.androidId
+        SessionPrefs.setAndroidDriver(context, androidId)
         SessionPrefs.setLinuxDriver(context, bundle.linuxId)
     }
 

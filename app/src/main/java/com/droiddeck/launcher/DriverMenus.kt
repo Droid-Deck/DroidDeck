@@ -431,12 +431,11 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     private fun useMaliFallback(missing: String?): String {
         val oldVulkan = com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(activity)
         val venusByUser = venusExplicit()
-        val bridgeNoFrame = SessionPrefs.bridgeNoFrame(activity) &&
-            com.droiddeck.launcher.session.VenusComponent.available(activity) && oldVulkan == null
-        val venus = if (venusByUser) SessionPrefs.venus(activity) else bridgeNoFrame || MaliAutoRoute.venusStandsIn(
-            com.droiddeck.launcher.session.VenusComponent.available(activity), oldVulkan == null,
-            SessionPrefs.venus(activity), venusByUser, gpu.name,
-        )
+        val venusAvailable = com.droiddeck.launcher.session.VenusComponent.available(activity) && oldVulkan == null
+        val bridgeNoFrame = SessionPrefs.bridgeNoFrame(activity) && venusAvailable
+        val venus = venusAvailable && (if (venusByUser) SessionPrefs.venus(activity) else bridgeNoFrame || MaliAutoRoute.venusStandsIn(
+            true, true, SessionPrefs.venus(activity), venusByUser, gpu.name,
+        ))
         if (oldVulkan != null) Log.i(TAG, "auto: Mali driver reports Vulkan $oldVulkan; Venus needs 1.2, the bridge stands in")
         val ownership = MaliAutoRoute.fallbackOwnership(
             venus,
@@ -656,7 +655,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         }
         val bundle = DriverBundle.containing(activity, id, linux)
         when {
-            bundle != null -> useBundle(bundle)
+            bundle != null -> useBundle(bundle, explicitAndroidPick = !linux)
             linux -> SessionPrefs.setLinuxDriver(activity, id)
             else -> DriverBundle.selectDisplay(activity, id)
         }
@@ -665,9 +664,9 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         refreshDrivers()
     }
 
-    private fun useBundle(bundle: DriverBundle.Bundle): String {
+    private fun useBundle(bundle: DriverBundle.Bundle, explicitAndroidPick: Boolean = false): String {
         val displayBefore = SessionPrefs.androidDriver(activity)
-        DriverBundle.select(activity, bundle)
+        DriverBundle.select(activity, bundle, explicitAndroidPick)
         val displayChanged = displayBefore != SessionPrefs.androidDriver(activity)
         if (mode == SessionPrefs.GPU_DRIVERS_AUTO) setMode(auto = false, mix = true)
         return activity.getString(

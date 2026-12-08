@@ -1179,9 +1179,13 @@ class SessionService : Service() {
     }
 
     private var bridgeStartedAt = 0L
+    private var clientInstallPendingNow = false
+    private var clientInstallWasPending = false
 
     private fun startVkBridge(guest: MutableList<String>, sessionDir: File) {
         if (!com.droiddeck.launcher.core.DeviceSupport.vkBridge(this)) return
+        clientInstallPendingNow = false
+        clientInstallWasPending = false
         bridgeStartedAt = android.os.SystemClock.elapsedRealtime()
         val socket = File(filesDir, "vkbridge/server.sock")
         val bridge = com.droiddeck.launcher.gpu.VkBridgeComponent(socket, File(sessionDir, "vkbridge-server.log"))
@@ -2411,7 +2415,8 @@ class SessionService : Service() {
             if (!SessionState.running) return
             if (relaunch) SessionState.confirmRelaunchStop()
             if (bridgeStartedAt > 0L) {
-                if (!SessionState.firstFrameSeen && !clientInstallActive &&
+                if (!SessionState.firstFrameSeen && !clientInstallPendingNow && !clientInstallWasPending &&
+                    !SteamDownloadMonitor.clientInstallPending(LinuxRuntime.rootDir(this)) &&
                     android.os.SystemClock.elapsedRealtime() - bridgeStartedAt > BRIDGE_NO_FRAME_MS) {
                     Log.w(TAG, "Mali bridge: no first frame in ${BRIDGE_NO_FRAME_MS / 1000} s after client bootstrap; Auto will use Venus")
                     SessionPrefs.setBridgeNoFrame(this, true)
@@ -2690,8 +2695,16 @@ class SessionService : Service() {
                 val root = LinuxRuntime.rootDir(this@SessionService)
                 val wasActive = downloadActive
                 val wasInstalling = clientInstallActive
+                clientInstallWasPending = clientInstallPendingNow
+                clientInstallPendingNow = SteamDownloadMonitor.clientInstallPending(root)
+                if (clientInstallPendingNow) {
+                    clientInstallWasPending = true
+                } else if (clientInstallWasPending && bridgeStartedAt > 0L) {
+                    bridgeStartedAt = android.os.SystemClock.elapsedRealtime()
+                    clientInstallWasPending = false
+                }
                 clientInstallActive = !SessionState.firstFrameSeen &&
-                    (clientInstallActive || SteamDownloadMonitor.clientInstallPending(root))
+                    (clientInstallActive || clientInstallPendingNow)
                 val receivedBytes = TrafficStats.getUidRxBytes(android.os.Process.myUid())
                 val client = SessionState.steamClientArch
                 val mounts = steamLibraryMounts

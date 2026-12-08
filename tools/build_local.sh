@@ -285,17 +285,27 @@ else
     fi
 
     cached() {
-        local sha=$1 name=$2 out
+        local sha=$1 name=$2 out part
         shift 2
         out="${cache_dir}/${sha}-${name}"
-        if [[ -f "${out}" ]] && printf '%s  %s\n' "${sha}" "${out}" | shasum -a 256 -c - >/dev/null 2>&1; then
+        if [[ -f "${out}" ]] && printf '%s  %s\\n' "${sha}" "${out}" | shasum -a 256 -c - >/dev/null 2>&1; then
             echo "${out}"
             return 0
         fi
-        rm -f "${out}.part"
-        out="${out}.part" "$@" >&2
-        printf '%s  %s\n' "${sha}" "${out}.part" | shasum -a 256 -c - >&2
-        mv "${out}.part" "${out}"
+        part="${out}.part"
+        rm -f "${part}"
+        if ! out="${part}" "$@" >&2; then
+            rm -f "${part}"
+            return 1
+        fi
+        if ! printf '%s  %s\\n' "${sha}" "${part}" | shasum -a 256 -c - >&2; then
+            rm -f "${part}"
+            return 1
+        fi
+        if ! mv "${part}" "${out}"; then
+            rm -f "${part}"
+            return 1
+        fi
         echo "${out}"
     }
 
