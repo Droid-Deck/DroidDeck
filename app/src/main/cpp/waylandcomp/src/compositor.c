@@ -3167,15 +3167,18 @@ static void hide_layer_for_copy(void) {
         return;
     }
     if (g_layer_hide_wait == 0) g_layer_hide_wait = 2;
-    if (--g_layer_hide_wait == 0) sc_layer_hide();
+    if (--g_layer_hide_wait == 0) {
+        sc_layer_hide();
+        g_layer_hide_wait = sc_layer_game_shown();
+    }
 }
 
 /* The game layer is presented before the overlay is tried, so after the first refusal the composed frame is already
  * on screen and a deferred hide would let the game layer cover the window above it on alternate frames. */
 static void hide_layer_for_refused_overlay(void) {
     if (g_overlay_refused) {
-        g_layer_hide_wait = 0;
         sc_layer_hide();
+        g_layer_hide_wait = sc_layer_game_shown();
     } else {
         hide_layer_for_copy();
     }
@@ -3300,8 +3303,8 @@ static void render_scene(void) {
     }
     if (hdr_route == 2) {
         int how = 0;
-        g_layer_hide_wait = 0;
         sc_layer_hide();
+        g_layer_hide_wait = sc_layer_game_shown();
         rendered = vkp_render_hdr(w, h, dl.d, dl.n, &hs.hf, &how) == 0;
         copy = 1;
         if (rendered && how == 1) droiddeck_color_frame_shown(hs.color, DROIDDECK_HDR_SWAPCHAIN, 0);
