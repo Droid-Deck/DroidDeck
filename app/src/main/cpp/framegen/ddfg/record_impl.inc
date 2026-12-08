@@ -538,12 +538,14 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
             dd_->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                                     0, 1, &mb, 0, nullptr, 0, nullptr);
         }
-        for (int l = flowFinest_; l < kLevels; ++l) {
-            disp(pGmPrewarp_, S.sGmPrewarp[gmSlot][l], levelExtent(extent_, l));
-            bar(pyrAs_[l]);
+        if (gmEngaged_) {
+            for (int l = flowFinest_; l < kLevels; ++l) {
+                disp(pGmPrewarp_, S.sGmPrewarp[gmSlot][l], levelExtent(extent_, l));
+                bar(pyrAs_[l]);
+            }
         }
         for (int l = kLevels - 1; l >= flowFinest_; --l) {
-            disp(flowP, S.sFlow[l], levelExtent(extent_, l));
+            disp(flowP, gmEngaged_ ? S.sFlow[l] : S.sFlowRaw[l], levelExtent(extent_, l));
             bar(flowLvl_[l]);
         }
 
@@ -653,15 +655,20 @@ static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* d
     }
 
     S.sFlow.resize(kLevels);
+    S.sFlowRaw.resize(kLevels);
     for (int l = fg->flowFinest(); l < kLevels; ++l) {
-        S.sFlow[l] = allocSet(dd, dev, pool, pFlow.setLayout);
-        if (!S.sFlow[l]) return false;
         int pred = (l + 1 < kLevels) ? l + 1 : l;
-        wUbo(dd, dev, S.sFlow[l], 0, S.flowUbo[l], sizeof(FlowUBO));
-        wImg(dd, dev, S.sFlow[l], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrB[l].view, samp, GEN);
+        S.sFlow[l] = allocSet(dd, dev, pool, pFlow.setLayout);
+        S.sFlowRaw[l] = allocSet(dd, dev, pool, pFlow.setLayout);
+        if (!S.sFlow[l] || !S.sFlowRaw[l]) return false;
+        for (VkDescriptorSet set : {S.sFlow[l], S.sFlowRaw[l]}) {
+            wUbo(dd, dev, set, 0, S.flowUbo[l], sizeof(FlowUBO));
+            wImg(dd, dev, set, 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrB[l].view, samp, GEN);
+            wImg(dd, dev, set, 34, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowLvl[pred].view, samp, GEN);
+            wImg(dd, dev, set, 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, flowLvl[l].view, VK_NULL_HANDLE, GEN);
+        }
         wImg(dd, dev, S.sFlow[l], 33, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrAs[l].view, samp, GEN);
-        wImg(dd, dev, S.sFlow[l], 34, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowLvl[pred].view, samp, GEN);
-        wImg(dd, dev, S.sFlow[l], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, flowLvl[l].view, VK_NULL_HANDLE, GEN);
+        wImg(dd, dev, S.sFlowRaw[l], 33, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrA[l].view, samp, GEN);
     }
 
     if (gmSsbo) {
