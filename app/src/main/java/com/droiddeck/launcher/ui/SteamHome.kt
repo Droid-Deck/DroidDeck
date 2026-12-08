@@ -77,6 +77,7 @@ import coil.request.ImageRequest
 import coil.size.Scale
 import coil.transform.RoundedCornersTransformation
 import kotlin.math.roundToInt
+import com.droiddeck.launcher.session.OfflineMode.Mode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -135,12 +136,16 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
         drivers = { summary -> DriversLink(a, summary, "steam", back) },
         account = { host ->
             SettingsGroup(stringResource(R.string.setup_account)) {
-                ToggleRow(
-                    host, "offline-auto", stringResource(R.string.setup_offline_auto),
+                ChoiceRow(
+                    host, "offline-mode", stringResource(R.string.setup_offline),
                     s.offlineAccount?.let { if (it.isEmpty()) stringResource(R.string.setup_signed_in_unnamed) else stringResource(R.string.setup_signed_in, it) } ?: stringResource(R.string.setup_sign_in_first),
-                    s.offlineAuto, enabled = s.offlineAccount != null,
-                ) { a.onOfflineAuto() }
-                if (!s.offlineAuto) ToggleRow(host, "offline", stringResource(R.string.setup_offline), null, s.offline, enabled = s.offlineAccount != null) { a.onOffline() }
+                    listOf(
+                        Mode.AUTO to stringResource(R.string.common_auto),
+                        Mode.ON to stringResource(R.string.drawer_relative_mouse_on),
+                        Mode.OFF to stringResource(R.string.drawer_relative_mouse_off),
+                    ),
+                    s.offlineMode, enabled = s.offlineAccount != null, onPick = a.onOfflineMode,
+                )
             }
         },
     )

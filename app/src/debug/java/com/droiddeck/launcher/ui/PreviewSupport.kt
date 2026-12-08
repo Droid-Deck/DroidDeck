@@ -52,7 +52,7 @@ internal fun sampleState(
     ready: Boolean = true,
 ): FrontEndState = FrontEndState(
     installed = "ubuntu-r1", ready = ready, available = "ubuntu-r1", busy = false, stage = "", percent = 0,
-    desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "Off", romsDir = null, logsEnabled = true,
+    desktopInstalled = true, offlineAccount = null, frameGenLabel = "Off", romsDir = null, logsEnabled = true,
     steamGames = games, emulators = emptyList(), running = null, navigate = navigate,
 )
 
@@ -60,7 +60,7 @@ internal val sampleActions: FrontEndActions = FrontEndActions(
     onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {}, onRom = {}, onResume = {},
     onSteamSettings = {}, onDesktopSettings = {}, onInstallPackage = {}, onRemovePackage = {}, onRuntime = {},
     onFrameGenPick = {}, onProtons = {}, onComponents = {}, onPerformance = {}, onRoms = {},
-    onFiles = {}, onLogs = {}, onOffline = {},
+    onFiles = {}, onLogs = {},
     onSetPhantomProcessLimit = { _, _ -> },
 )
 
