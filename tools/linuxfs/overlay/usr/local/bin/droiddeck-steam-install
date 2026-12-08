@@ -46,11 +46,13 @@ repair=""
 fallback=""
 starts=0
 [ -f "$unconfirmed" ] && starts=$(grep -cx start "$unconfirmed" || true)
-if [ -e "$repair_request" ]; then
+if [ "${1:-}" = --sync ]; then
+  :
+elif [ -e "$repair_request" ]; then
   repair="requested"
 elif [ "$starts" -ge 2 ] && ! grep -qx repaired "$unconfirmed"; then
   repair="the client was started $starts times without showing anything"
-elif [ "$starts" -ge 2 ] && [ -z "$pinned" ] && [ "$steam_channel" = "$beta_channel" ] && [ "${1:-}" != --sync ]; then
+elif [ "$starts" -ge 2 ] && [ -z "$pinned" ] && [ "$steam_channel" = "$beta_channel" ]; then
   repair="the repaired $beta_channel client was started $starts more times without showing anything"
   fallback=1
 fi

@@ -805,6 +805,17 @@ with open(log, 'a') as out:
         self.assertEqual('123456', self.build())
         self.assertEqual(before, client.read_text())
 
+    def test_a_failed_sync_leaves_a_pending_repair_and_the_installed_build_alone(self):
+        self.assertEqual(0, self.install().returncode)
+        request = self.home / '.dd-steam-repair'
+        request.write_text('')
+        result = self.install(None, '--sync', '999')
+        self.assertNotEqual(0, result.returncode)
+        self.assertNotIn('repairing', result.stdout)
+        self.assertEqual('123456', self.build())
+        self.assertTrue(request.exists())
+        self.assertTrue((self.steam / 'package/droiddeck-installed').exists())
+
     def test_sync_fails_when_no_cdn_answers(self):
         self.assertEqual(0, self.install().returncode)
         result = self.install('steam', '--sync', '777')
