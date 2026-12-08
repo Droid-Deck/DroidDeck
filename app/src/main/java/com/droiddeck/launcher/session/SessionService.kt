@@ -1179,6 +1179,17 @@ class SessionService : Service() {
     }
 
     private var bridgeStartedAt = 0L
+    private var bridgeSuspendedAt = 0L
+    private var bridgeSuspendedMs = 0L
+    private fun resetBridgeNoFrameTimer() {
+        bridgeStartedAt = android.os.SystemClock.elapsedRealtime()
+        bridgeSuspendedMs = 0L
+        bridgeSuspendedAt = if (SessionState.suspended) bridgeStartedAt else 0L
+    }
+    private fun bridgeNoFrameElapsedMs(now: Long): Long =
+        now - bridgeStartedAt - bridgeSuspendedMs -
+            if (bridgeSuspendedAt > 0L) now - bridgeSuspendedAt else 0L
+
     private var clientInstallPendingNow = false
     private var clientInstallWasPending = false
 
@@ -1186,7 +1197,7 @@ class SessionService : Service() {
         if (!com.droiddeck.launcher.core.DeviceSupport.vkBridge(this)) return
         clientInstallPendingNow = false
         clientInstallWasPending = false
-        bridgeStartedAt = android.os.SystemClock.elapsedRealtime()
+        resetBridgeNoFrameTimer()
         val socket = File(filesDir, "vkbridge/server.sock")
         val bridge = com.droiddeck.launcher.gpu.VkBridgeComponent(socket, File(sessionDir, "vkbridge-server.log"))
         bridge.attach(this)
@@ -2202,6 +2213,9 @@ class SessionService : Service() {
                     freezePending = false
                     if (success) {
                         SessionState.suspended = true
+                        if (bridgeStartedAt > 0L && !SessionState.firstFrameSeen) {
+                            bridgeSuspendedAt = android.os.SystemClock.elapsedRealtime()
+                        }
                         SessionState.resumeFailed = false
                         SessionEvents.transition(SessionPhase.SUSPENDED, "session.suspended")
                         releaseLocks()
@@ -2232,6 +2246,10 @@ class SessionService : Service() {
                     SessionState.resumeRequested = false
                     if (success) {
                         SessionState.suspended = false
+                        if (bridgeSuspendedAt > 0L) {
+                            bridgeSuspendedMs += android.os.SystemClock.elapsedRealtime() - bridgeSuspendedAt
+                            bridgeSuspendedAt = 0L
+                        }
                         SessionState.resumeFailed = false
                         SessionEvents.transition(SessionEvents.resumePhase(), "session.resumed")
                         refreshNotification()
@@ -2417,7 +2435,7 @@ class SessionService : Service() {
             if (bridgeStartedAt > 0L) {
                 if (!SessionState.firstFrameSeen && !clientInstallPendingNow && !clientInstallWasPending &&
                     !(SessionState.mode == MODE_STEAM && SteamDownloadMonitor.clientInstallPending(LinuxRuntime.rootDir(this))) &&
-                    android.os.SystemClock.elapsedRealtime() - bridgeStartedAt > BRIDGE_NO_FRAME_MS) {
+                    bridgeNoFrameElapsedMs(android.os.SystemClock.elapsedRealtime()) > BRIDGE_NO_FRAME_MS) {
                     Log.w(TAG, "Mali bridge: no first frame in ${BRIDGE_NO_FRAME_MS / 1000} s after client bootstrap; Auto will use Venus")
                     SessionPrefs.setBridgeNoFrame(this, true)
                 }
@@ -2700,7 +2718,7 @@ class SessionService : Service() {
                 if (clientInstallPendingNow) {
                     clientInstallWasPending = true
                 } else if (clientInstallWasPending && bridgeStartedAt > 0L) {
-                    bridgeStartedAt = android.os.SystemClock.elapsedRealtime()
+                    resetBridgeNoFrameTimer()
                     clientInstallWasPending = false
                 }
                 clientInstallActive = !SessionState.firstFrameSeen &&
@@ -2715,7 +2733,7 @@ class SessionService : Service() {
                         if (wasInstalling != clientInstallActive) {
                             SessionEvents.record("steam.client_download", mapOf("active" to clientInstallActive))
                             if (wasInstalling && !clientInstallActive && bridgeStartedAt > 0L) {
-                                bridgeStartedAt = android.os.SystemClock.elapsedRealtime()
+                                resetBridgeNoFrameTimer()
                             }
                         }
                         if (wasActive != downloadActive) refreshNotification()
