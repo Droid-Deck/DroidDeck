@@ -1273,13 +1273,8 @@ static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf
   }
   // Shared memory is kept as the pieces that hold something: what was never written stays a hole in the
   // snapshot and in the memory a restore makes.
-  o->flags = shared ? MEMFILE_SPARSE : MEMFILE_PARTIAL;
+  o->flags = shared ? MEMFILE_SPARSE : MEMFILE_SPARSE | MEMFILE_PARTIAL;
   o->size = v->offset + (v->end - v->start);
-  for (uint64_t a = 0; !shared && a < v->offset; a += CHUNK) {
-    size_t step = v->offset - a > CHUNK ? CHUNK : v->offset - a;
-    memset(buf, 0, step);
-    obj_append(o, buf, step);
-  }
   // GPU memory (the driver's buffers, most of them abandoned by now): only the pages the process has in its
   // page table. Reading the others would have the driver back them, with memory that cannot move and that a
   // device may be short of; what the GPU alone wrote is the shim's to save.
@@ -1343,10 +1338,6 @@ static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf
       }
     } else if (peek_mem(a, buf, step) != (long)step) {
       memset(buf, 0, step);
-    }
-    if (!shared) {
-      obj_append(o, buf, step);
-      continue;
     }
     for (size_t b = 0; b < step; b += 65536) {
       size_t len = step - b > 65536 ? 65536 : step - b;
@@ -1455,9 +1446,12 @@ static void dump_memory(struct snap_proc *p, int data) {
       if (v->obj >= 0) v->kind = VMA_SHARED_OBJ;
       else if (!strncmp(v->path, "/dev/", 5)) v->kind = VMA_SKIP;
       else v->kind = VMA_FILE_SHARED;
-    } else if (ino != 0 && (!strncmp(v->path, "/memfd:", 7) || (strstr(v->path, "(deleted)") && strstr(v->path, "/shm/")))) {
-      // A private view of shared memory (Wine maps its session memory so, read-only): where it was never
-      // written it shows what the memory holds now, so it is mapped from the memory again, its written pages on top.
+    } else if (ino != 0 && (!strncmp(v->path, "/memfd:", 7) ||
+                            (strstr(v->path, "(deleted)") && (strstr(v->path, "/shm/") || !(v->prot & PROT_EXEC))))) {
+      // A private view of shared memory (Wine maps its session memory so, read-only, from a deleted file in its
+      // server directory): where it was never written it shows what the memory holds now, so it is mapped from
+      // the memory again, its written pages on top. A copy would miss what wineserver writes there later, the
+      // flag that a thread's X connection has input among it.
       v->obj = obj_find(devno, ino);
       if (v->obj < 0) v->obj = memfile_of_mapping(v, devno, ino, buf, 0);
       v->kind = v->obj >= 0 && objs[v->obj].kind == OBJ_MEMFILE ? VMA_PRIVATE_OBJ : VMA_ANON;

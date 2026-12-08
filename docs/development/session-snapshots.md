@@ -77,8 +77,11 @@ path points into it.
    kernel's layout fields; every descriptor, classified into shared objects by identity (pipes,
    socket pairs, TCP pairs, eventfds, timerfds with their pending expiries, epoll sets, pidfds,
    netlink sockets with protocol and groups, memfds and other shared memory); memory, with private
-   file pages only where written. Shared memory is saved sparsely. A private view of a memfd
-   (Wine's session memory) is kept as a view of the object with its written pages on top.
+   file pages only where written. Shared memory is saved sparsely. A private view of a memfd or of
+   a deleted file (Wine's session memory, a deleted `tmpmap-*` in wineserver's directory) is kept as
+   a view of the object with its written pages on top. Kept as a copy, a game would never see the
+   flag wineserver sets there when its X connection has input, and wineserver stops watching that
+   connection until the game drains it: no keyboard or mouse after a thaw.
    Shared memory reached only through a mapping is read without making it grow: swapped pages are
    called back (`MADV_WILLNEED`), `mincore()` then tells written pages from holes, and holes are not
    read. The native hook maps a 32 MB table in every process and writes a few pages of it; read
