@@ -748,8 +748,15 @@ static int zr_resumed(void) {
 
 // Whether every thread this helper holds has died. Not the leader alone: a program whose main thread
 // returned early has a zombie leader while its other threads run on.
+// A thread or file that cannot be read counts as alive: leaving wrongly would drop memory the owner needs.
 static int zr_owner_gone(void) {
   if (zr_seized == 0) return 0;
+  char dir[40] = "/proc/";
+  size_t d = 6 + zr_digits(dir + 6, zr_owner);
+  dir[d] = 0;
+  int at = zr_open(dir);
+  if (at == -ENOENT) return 1;  // reaped: nothing of the owner is left
+  if (at >= 0) zr_sys(SYS_close, at);
   for (int i = 0; i < zr_seized; i++) {
     char path[64] = "/proc/", text[160];
     size_t n = 6 + zr_digits(path + 6, zr_owner);
@@ -758,7 +765,7 @@ static int zr_owner_gone(void) {
     for (const char *p = "/stat"; *p; p++) path[n++] = *p;
     path[n] = 0;
     int got = zr_read_small(path, text, sizeof(text) - 1);
-    if (got <= 0) continue;
+    if (got <= 0) return 0;
     text[got] = 0;
     char *close = NULL;
     for (char *p = text; *p; p++)

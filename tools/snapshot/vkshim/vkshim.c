@@ -603,7 +603,11 @@ static struct obj_state *state_of(struct shim_rec *r, uint32_t index) { return s
 
 void *shim_rec_new(int cmd, size_t size, uint64_t owner) {
   struct shim_rec *r = calloc(1, size);
-  if (!r) return NULL;
+  if (!r) {
+    // whatever the driver makes now has no record to be rebuilt from, even on an error result
+    recs_incomplete = 1;
+    return NULL;
+  }
   r->cmd = cmd;
   r->owner = owner;
   return r;
