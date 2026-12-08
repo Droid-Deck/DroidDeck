@@ -35,6 +35,4 @@
     <string name="input_read_timing">讀取測量結果</string>
     <string name="input_latency_hint">測量從 Android 派送到發佈至現有輸入通道的時間。不含藍牙接收、客體輪詢、繪製與顯示延遲。預設不記錄。</string>
     <string name="input_normal_binding">使用一般輸入綁定</string>
-    <string name="input_command_zoom_in">放大遊戲</string>
-    <string name="input_command_zoom_out">縮小遊戲</string>
 </resources>

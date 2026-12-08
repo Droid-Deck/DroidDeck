@@ -35,6 +35,4 @@
     <string name="input_read_timing">Metingen lezen</string>
     <string name="input_latency_hint">Meet de verzending van Android tot publicatie in het bestaande invoertransport. Bluetooth-aankomst, gastpolling, weergave en schermvertraging vallen er niet onder. Opnemen staat standaard uit.</string>
     <string name="input_normal_binding">Normale invoertoewijzing gebruiken</string>
-    <string name="input_command_zoom_in">Spel vergroten</string>
-    <string name="input_command_zoom_out">Spel verkleinen</string>
 </resources>

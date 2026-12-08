@@ -35,6 +35,4 @@
     <string name="input_read_timing">Lue mittaukset</string>
     <string name="input_latency_hint">Mittaa lähetyksen Androidista julkaisuun olemassa olevaan syöttökanavaan. Bluetoothin saapuminen, vieraan kysely, renderöinti ja näytön viive eivät sisälly. Tallennus on oletuksena pois.</string>
     <string name="input_normal_binding">Käytä tavallista syöttömääritystä</string>
-    <string name="input_command_zoom_in">Suurenna peliä</string>
-    <string name="input_command_zoom_out">Pienennä peliä</string>
 </resources>

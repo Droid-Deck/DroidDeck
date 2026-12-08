@@ -35,6 +35,4 @@
     <string name="input_read_timing">Прочитати вимірювання</string>
     <string name="input_latency_hint">Вимірює шлях від диспетчеризації Android до публікації в наявному транспорті введення. Не враховує надходження через Bluetooth, опитування гостьової системи, рендеринг і затримку екрана. Запис вимкнено за замовчуванням.</string>
     <string name="input_normal_binding">Використовувати звичайне призначення введення</string>
-    <string name="input_command_zoom_in">Збільшити гру</string>
-    <string name="input_command_zoom_out">Зменшити гру</string>
 </resources>

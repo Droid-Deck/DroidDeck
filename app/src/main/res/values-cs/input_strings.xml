@@ -35,6 +35,4 @@
     <string name="input_read_timing">Přečíst měření</string>
     <string name="input_latency_hint">Měří cestu od odeslání v Androidu po publikaci ve stávajícím vstupním přenosu. Nezahrnuje příchod přes Bluetooth, dotazování hosta, vykreslování ani zpoždění displeje. Záznam je ve výchozím nastavení vypnutý.</string>
     <string name="input_normal_binding">Použít běžné přiřazení vstupu</string>
-    <string name="input_command_zoom_in">Zvětšit hru</string>
-    <string name="input_command_zoom_out">Zmenšit hru</string>
 </resources>

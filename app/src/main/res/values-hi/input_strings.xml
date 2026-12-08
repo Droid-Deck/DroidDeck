@@ -35,6 +35,4 @@
     <string name="input_read_timing">माप पढ़ें</string>
     <string name="input_latency_hint">Android से मौजूदा इनपुट ट्रांसपोर्ट में प्रकाशन तक मापता है। इसमें Bluetooth आगमन, गेस्ट पोलिंग, रेंडरिंग और डिस्प्ले विलंब शामिल नहीं हैं। रिकॉर्डिंग डिफ़ॉल्ट रूप से बंद है।</string>
     <string name="input_normal_binding">सामान्य इनपुट असाइनमेंट का उपयोग करें</string>
-    <string name="input_command_zoom_in">गेम बड़ा करें</string>
-    <string name="input_command_zoom_out">गेम छोटा करें</string>
 </resources>

@@ -35,6 +35,4 @@
     <string name="input_read_timing">Прочитане на измерванията</string>
     <string name="input_latency_hint">Измерва пътя от изпращането в Android до публикуването в съществуващия входен транспорт. Не включва пристигането по Bluetooth, запитването на госта, изобразяването и закъснението на екрана. Записът е изключен по подразбиране.</string>
     <string name="input_normal_binding">Използване на обичайното задаване на вход</string>
-    <string name="input_command_zoom_in">Увеличи играта</string>
-    <string name="input_command_zoom_out">Намали играта</string>
 </resources>

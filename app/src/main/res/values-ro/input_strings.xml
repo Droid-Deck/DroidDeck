@@ -35,6 +35,4 @@
     <string name="input_read_timing">Citește măsurătorile</string>
     <string name="input_latency_hint">Măsoară trimiterea de la Android până la publicarea în transportul de intrare existent. Nu include sosirea prin Bluetooth, interogarea invitatului, randarea și latența ecranului. Înregistrarea este oprită implicit.</string>
     <string name="input_normal_binding">Folosește atribuirea normală de intrare</string>
-    <string name="input_command_zoom_in">Mărește jocul</string>
-    <string name="input_command_zoom_out">Micșorează jocul</string>
 </resources>

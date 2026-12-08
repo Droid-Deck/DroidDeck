@@ -35,6 +35,4 @@
     <string name="input_read_timing">測定値を読み取る</string>
     <string name="input_latency_hint">Android のディスパッチから既存の入力トランスポートへの公開までの時間を測定します。Bluetooth の到着、ゲストのポーリング、描画、表示の遅延は含みません。記録は既定でオフです。</string>
     <string name="input_normal_binding">通常の入力割り当てを使用</string>
-    <string name="input_command_zoom_in">ゲームを拡大</string>
-    <string name="input_command_zoom_out">ゲームを縮小</string>
 </resources>

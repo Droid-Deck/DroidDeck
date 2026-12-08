@@ -35,6 +35,4 @@
     <string name="input_read_timing">读取测量结果</string>
     <string name="input_latency_hint">测量从 Android 派发到发送至现有输入通道的耗时。不含蓝牙接收、客户机轮询、渲染和显示延迟。默认不记录。</string>
     <string name="input_normal_binding">使用普通输入绑定</string>
-    <string name="input_command_zoom_in">放大游戏</string>
-    <string name="input_command_zoom_out">缩小游戏</string>
 </resources>

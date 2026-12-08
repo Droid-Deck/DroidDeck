@@ -35,6 +35,4 @@
     <string name="input_read_timing">Đọc số đo</string>
     <string name="input_latency_hint">Đo quá trình gửi từ Android đến khi công bố vào kênh đầu vào hiện có. Không gồm việc đến qua Bluetooth, thăm dò khách, kết xuất và độ trễ màn hình. Ghi mặc định tắt.</string>
     <string name="input_normal_binding">Dùng gán đầu vào thông thường</string>
-    <string name="input_command_zoom_in">Phóng to trò chơi</string>
-    <string name="input_command_zoom_out">Thu nhỏ trò chơi</string>
 </resources>
