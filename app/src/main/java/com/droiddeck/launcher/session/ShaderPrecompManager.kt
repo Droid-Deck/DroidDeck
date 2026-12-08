@@ -118,6 +118,9 @@ object ShaderPrecompManager {
             shaderDirs(context, game.profileKey).mapNotNull { dir ->
                 val env = readEnv(File(dir, ENV_FILE))
                 val archives = findArchives(dir)
+                if (archives.isNotEmpty() && env.isNotEmpty() && !usesSingleFileCache(env)) {
+                    Log.i(TAG, "${game.name}: recorded launch does not use Mesa's single-file cache; skipped")
+                }
                 if (!usesSingleFileCache(env) || archives.isEmpty()) null else Game(game.profileKey, game.name, dir, archives, env)
             }
         }
