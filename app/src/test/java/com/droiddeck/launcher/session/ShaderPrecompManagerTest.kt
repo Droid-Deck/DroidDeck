@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -26,19 +27,31 @@ class ShaderPrecompManagerTest {
         assertEquals(emptyList<File>(), ShaderPrecompManager.findArchives(temp.newFolder("none")))
     }
 
-    @Test fun recordedEnvKeepsDriverKeysAndDropsTheCacheLocation() {
+    @Test fun recordedEnvKeepsDriverAndCacheModeKeysAndDropsTheCacheLocation() {
         val file = temp.newFile("env").apply {
-            writeText("MESA_SHADER_CACHE_DIR=/old\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/d/icd.json\nPATH=/bin\nMESA_DISK_CACHE_READ_ONLY_FOZ_DBS=a,b\nbroken\n")
+            writeText("MESA_SHADER_CACHE_DIR=/old\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/d/icd.json\nPATH=/bin\nMESA_DISK_CACHE_SINGLE_FILE=1\nMESA_DISK_CACHE_DATABASE=1\nbroken\n")
         }
         val env = ShaderPrecompManager.readEnv(file)
-        assertEquals(mapOf("TU_DEBUG" to "sysmem", "VK_DRIVER_FILES" to "/d/icd.json", "MESA_DISK_CACHE_READ_ONLY_FOZ_DBS" to "a,b"), env)
+        assertEquals(
+            mapOf("TU_DEBUG" to "sysmem", "VK_DRIVER_FILES" to "/d/icd.json", "MESA_DISK_CACHE_SINGLE_FILE" to "1", "MESA_DISK_CACHE_DATABASE" to "1"),
+            env,
+        )
 
         val replay = ShaderPrecompManager.replayEnv(env, "/guest/440")
         assertEquals("/guest/440", replay["MESA_SHADER_CACHE_DIR"])
         assertEquals("1", replay["MESA_DISK_CACHE_SINGLE_FILE"])
+        assertEquals("1", replay["MESA_DISK_CACHE_DATABASE"])
         assertEquals("1", replay["DISABLE_GAMESCOPE_WSI"])
         assertEquals("~implicit~", replay["VK_LOADER_LAYERS_DISABLE"])
         assertEquals("sysmem", replay["TU_DEBUG"])
+    }
+
+    @Test fun onlyGamesThatUseTheSingleFileCacheCanBePrepared() {
+        assertTrue(ShaderPrecompManager.usesSingleFileCache(mapOf("MESA_DISK_CACHE_SINGLE_FILE" to "1")))
+        assertTrue(ShaderPrecompManager.usesSingleFileCache(mapOf("MESA_DISK_CACHE_SINGLE_FILE" to "true")))
+        assertFalse(ShaderPrecompManager.usesSingleFileCache(mapOf("MESA_DISK_CACHE_DATABASE" to "1")))
+        assertFalse(ShaderPrecompManager.usesSingleFileCache(mapOf("MESA_DISK_CACHE_SINGLE_FILE" to "0")))
+        assertEquals(null, ShaderPrecompManager.replayEnv(mapOf("MESA_DISK_CACHE_DATABASE" to "1"), "/g")["MESA_DISK_CACHE_SINGLE_FILE"])
     }
 
     @Test fun missingOrLinkedEnvFilesReadAsEmpty() {

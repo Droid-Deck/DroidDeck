@@ -65,13 +65,15 @@ object ShaderPrecompManager {
     }
 
     private val ENV_KEY = Regex("""(VK_ICD_FILENAMES|VK_DRIVER_FILES|(TU|FD|IR3|MESA)_[A-Z0-9_]+)""")
-    private val OWN_KEYS = setOf("MESA_SHADER_CACHE_DIR", "MESA_SHADER_CACHE_DISABLE", "MESA_DISK_CACHE_SINGLE_FILE")
+    private val OWN_KEYS = setOf("MESA_SHADER_CACHE_DIR", "MESA_SHADER_CACHE_DISABLE")
+
+    internal fun usesSingleFileCache(env: Map<String, String>): Boolean =
+        env["MESA_DISK_CACHE_SINGLE_FILE"]?.trim()?.lowercase() in setOf("1", "true", "yes", "y")
 
     internal fun replayEnv(recorded: Map<String, String>, guestShaderDir: String): Map<String, String> =
         recorded + mapOf(
             "MESA_SHADER_CACHE_DIR" to guestShaderDir,
             "MESA_SHADER_CACHE_DISABLE" to "false",
-            "MESA_DISK_CACHE_SINGLE_FILE" to "1",
             "DISABLE_GAMESCOPE_WSI" to "1",
             "VK_LOADER_LAYERS_DISABLE" to "~implicit~",
         )
@@ -116,7 +118,7 @@ object ShaderPrecompManager {
                 bytes += dirBytes(File(dir, CACHE_DIR))
                 val env = readEnv(File(dir, ENV_FILE))
                 val archives = findArchives(dir)
-                if (env.isEmpty() || archives.isEmpty()) null else Game(game.profileKey, game.name, dir, archives, env)
+                if (!usesSingleFileCache(env) || archives.isEmpty()) null else Game(game.profileKey, game.name, dir, archives, env)
             }
         }
         return UiState(ready = ready, cacheBytes = bytes, supported = supported(context))
