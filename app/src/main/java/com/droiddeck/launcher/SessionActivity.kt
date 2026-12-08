@@ -7568,6 +7568,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val endListener: (Int) -> Unit = { status -> onSessionEnded(status) }
     private val firstFrameListener = Runnable {
         SessionEvents.firstFrame()
+        // a thawed session that is up has begun to use its slot's staged GPU memory
+        Thread({ com.droiddeck.launcher.session.SessionSnapshots.markUsed(applicationContext) }, "snapshot-mark").start()
         if (SessionState.mode == SessionService.MODE_STEAM) SteamRepair.clientShown(this)
         runOnUiThread {
             if (isFinishing || isDestroyed) return@runOnUiThread

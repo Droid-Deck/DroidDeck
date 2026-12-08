@@ -74,7 +74,20 @@ object SessionSnapshots {
     /** A slot for a session that was not thawed from one. */
     fun newSlot(): String = "f" + System.currentTimeMillis().toString(36)
 
+    private const val USED = ".used"
+
+    /**
+     * A thawed game writes its GPU memory into its slot's own staging directory, so once it has run the slot is
+     * no longer what was frozen. Freezing again replaces the slot and ending the session deletes it; this mark
+     * is what remains if the app is killed in between, and the slot is then gone at the next start.
+     */
+    fun markUsed(context: Context) {
+        val id = held ?: return
+        runCatching { File(hostDir(context), "$id$USED").createNewFile() }
+    }
+
     private fun read(dir: File): Saved? {
+        if (dir.name != held && File(dir.parentFile, "${dir.name}$USED").exists()) return null
         val meta = File(dir, "meta.json")
         if (!meta.isFile || !File(dir, "set").isFile) return null
         return runCatching {
@@ -116,6 +129,7 @@ object SessionSnapshots {
             if (runCatching { stage.canonicalFile == File(base, "$id/$STAGE").canonicalFile }.getOrDefault(false)) stage.delete()
             File(base, id).deleteRecursively()
             File(base, "$id.new").deleteRecursively()
+            File(base, "$id$USED").delete()
             Log.i(TAG, "frozen session $id deleted")
             return true
         }
@@ -133,6 +147,10 @@ object SessionSnapshots {
             it.deleteRecursively()
             Log.i(TAG, "leftover ${it.name} deleted")
         }
+        // the marks of slots that are gone
+        (hostDir(context).listFiles() ?: emptyArray()).filter {
+            it.isFile && it.name.endsWith(USED) && !File(it.parentFile, it.name.removeSuffix(USED)).exists()
+        }.forEach { it.delete() }
     }
 
     private fun isLink(file: File): Boolean =
@@ -374,6 +392,7 @@ object SessionSnapshots {
             val current = File(base, id)
             current.deleteRecursively()
             if (!fresh.renameTo(current)) return Failure("the snapshot could not be put in place", untouched = false)
+            File(base, "$id$USED").delete()
         }
         Log.i(TAG, "slot $id: ${bytes / (1024 * 1024)} MiB")
         return null

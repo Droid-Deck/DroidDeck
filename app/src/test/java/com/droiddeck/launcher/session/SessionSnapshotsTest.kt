@@ -90,6 +90,38 @@ class SessionSnapshotsTest {
         assertEquals("exit timeout", SessionSnapshots.dumpFailure(null, "").why)
     }
 
+    @Test fun aSlotAThawedGameHasRunInIsGoneAtTheNextStart() {
+        slot("fA", 1L)
+        slot("fB", 2L)
+        SessionSnapshots.held = "fA"
+        SessionSnapshots.markUsed(app)
+        // while that session lives the slot is still its own
+        assertEquals(setOf("fA", "fB"), SessionSnapshots.all(app).map { it.id }.toSet())
+
+        // the app was killed: nothing holds the slot at the next start
+        SessionSnapshots.held = null
+        assertEquals(setOf("fB"), SessionSnapshots.all(app).map { it.id }.toSet())
+        assertNull(SessionSnapshots.saved(app, "fA"))
+        SessionSnapshots.sweep(app)
+        assertFalse(File(base, "fA").exists())
+        assertFalse(File(base, "fA.used").exists())
+        assertEquals(2L, SessionSnapshots.saved(app, "fB")?.savedAt)
+    }
+
+    @Test fun freezingAThawedSessionAgainMakesItsSlotNewAndUnused() {
+        slot("fA", 1L)
+        SessionSnapshots.held = "fA"
+        SessionSnapshots.markUsed(app)
+        assertTrue(File(base, "fA.used").exists())
+        val staged = SessionSnapshots.beginSave(base, "fA")
+        dumped("fA")
+        assertNull(SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input")))
+        SessionSnapshots.endSave(base, "fA")
+        SessionSnapshots.held = null
+        assertFalse(File(base, "fA.used").exists())
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
+    }
+
     @Test fun aRetryAfterADumpThatEndedProcessesStaysDestructive() {
         val dumpFailed = SessionSnapshots.Failure("ddsnap: dump failed", untouched = false)
         val preflight = SessionSnapshots.Failure("the native userland is not available", untouched = true)
