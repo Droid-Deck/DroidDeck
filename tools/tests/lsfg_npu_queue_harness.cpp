@@ -93,7 +93,7 @@ struct lsfg_npu {
     int t2_last_gen;
 };
 static std::atomic<int> failNext, opened, openable{1};
-static std::atomic<int> advertiseF16{0}, advertiseTier2{0}, refuseT2Map{0};
+static std::atomic<int> advertiseF16{0}, advertiseTier2{0}, refuseT2Map{0}, advertiseThreads{4};
 static std::atomic<int> t2Maps{0}, t2Unmaps{0}, t2Runs{0}, nextT2Slot{1};
 static std::vector<uint32_t> numbers;   // the frames' numbers as the service was told them
 static uint32_t history;
@@ -124,6 +124,7 @@ lsfg_npu* lsfg_npu_local_open(void*, uint32_t w, uint32_t h) {
     l.plan = 1u << LSFG_NPU_PLAN_MOTION | 1u << LSFG_NPU_PLAN_AGAIN;
     if (advertiseF16) l.plan |= 1u << LSFG_NPU_PLAN_F16;
     if (advertiseTier2) l.plan |= 1u << LSFG_NPU_PLAN_TIER2;
+    l.t2[0] = advertiseThreads.load();
     l.status = 4 | 8 | 16;
     l.mem_size = off;
     n->mem = new uint8_t[off]();
@@ -584,6 +585,53 @@ static void tier2_fallback() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
+/* Tier 2 DSP frame-budget gate: 4-HVX vs 6-HVX across 1080p/720p, x2/x3, 60/90/120 Hz. */
+static void tier2_budget() {
+    advertiseF16 = 1;
+    advertiseTier2 = 1;
+    T2Pool pool{};
+    lsfg_npu_t2_cb cb{&pool, mockAcquire, mockAbort};
+    host.setT2Callbacks(&cb);
+
+    const VkExtent2D e1080{1920, 1080}, e720{1280, 720};
+
+    // 4-HVX (Snapdragon 8 Gen 2): 1080p stays on Tier 1 (leaves thermal headroom); 720p x2 @ 60/120 Hz use Tier 2.
+    advertiseThreads = 4;
+    host.detach();
+    host.ensure(&chain, e1080, shaders, VK_FORMAT_R8G8B8A8_UNORM);
+    host.configureBudget(3, 0, 120.0f);
+    assert(!host.t2Supported(e1080));
+    host.configureBudget(2, 0, 120.0f);
+    assert(!host.t2Supported(e1080));
+    host.configureBudget(2, 0, 60.0f);
+    assert(!host.t2Supported(e1080));
+
+    host.detach();
+    host.ensure(&chain, e720, shaders, VK_FORMAT_R8G8B8A8_UNORM);
+    host.configureBudget(2, 0, 120.0f);
+    assert(host.t2Supported(e720));
+    host.configureBudget(2, 60, 120.0f);   // target cap 60 fps on 120 Hz panel fits Tier 2
+    assert(host.t2Supported(e720));
+    host.configureBudget(3, 0, 120.0f);
+    assert(!host.t2Supported(e720));
+
+    // 6-HVX (Snapdragon 8 Gen 3 / 8 Elite): 720p x3 @ 120 Hz and 1080p x2 @ 60 Hz use Tier 2; 1080p x3 @ 120 Hz stays Tier 1.
+    advertiseThreads = 6;
+    host.detach();
+    host.ensure(&chain, e720, shaders, VK_FORMAT_R8G8B8A8_UNORM);
+    host.configureBudget(3, 0, 120.0f);
+    assert(host.t2Supported(e720));
+
+    host.detach();
+    host.ensure(&chain, e1080, shaders, VK_FORMAT_R8G8B8A8_UNORM);
+    host.configureBudget(2, 0, 60.0f);
+    assert(host.t2Supported(e1080));
+    host.configureBudget(2, 0, 90.0f);
+    assert(!host.t2Supported(e1080));
+    host.configureBudget(3, 0, 120.0f);
+    assert(!host.t2Supported(e1080));
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     const std::string name = argv[1];
@@ -614,6 +662,7 @@ int main(int argc, char** argv) {
     else if (name == "linear_mips") linear_mips();
     else if (name == "tier2") tier2();
     else if (name == "tier2_fallback") tier2_fallback();
+    else if (name == "tier2_budget") tier2_budget();
     else return 2;
     return 0;
 }

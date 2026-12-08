@@ -520,9 +520,12 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     if (s->mem_size > LSFG_NPU_LOCAL_MEM_MAX) { say(s, "%ux%u needs %zu bytes of shared memory: too much", w, h, s->mem_size); s->mem_size = 0; return 0; }
     if (!handle_begin(&s->gen)) { say(s, "the DSP session killed after a call that did not return still has handles open: %ux%u not prepared", w, h); return 0; }
     s->counted = 1;
-    // map_static: FastRPC maps the block into the DSP session once instead of at every call (it falls back to per-call
-    // mapping by itself)
-    s->mem = s->rpc->mem_alloc(LSFG_NPU_RPCMEM_HEAP_SYSTEM, LSFG_NPU_RPCMEM_DEFAULT_FLAGS | (s->map_static ? LSFG_NPU_RPCMEM_TRY_MAP_STATIC : 0u), (int)s->mem_size);
+    // Omit TRY_MAP_STATIC when fastrpc_mmap is available: persistent slot 0 maps the fd once for the session
+    // directly via fastrpc_mmap + HAP_mmap_get (TRY_MAP_STATIC causes fastrpc_mmap to return AEE_EFAILED).
+    const int use_static = s->map_static && !(s->rpc->fastrpc_mmap && s->rpc->fastrpc_munmap);
+    s->mem = s->rpc->mem_alloc(LSFG_NPU_RPCMEM_HEAP_SYSTEM,
+                               LSFG_NPU_RPCMEM_DEFAULT_FLAGS | (use_static ? LSFG_NPU_RPCMEM_TRY_MAP_STATIC : 0u),
+                               (int)s->mem_size);
     s->fd = s->mem ? s->rpc->mem_to_fd(s->mem) : -1;
     if (!s->mem || s->fd < 0) { say(s, "rpcmem refused %zu bytes", s->mem_size); if (s->mem) s->rpc->mem_free(s->mem); s->mem = NULL; s->fd = -1; return 0; }
     memset(s->mem, 0, s->mem_size);
@@ -567,6 +570,7 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     L->plan = (1u << LSFG_NPU_PLAN_PRE) | (1u << LSFG_NPU_PLAN_FULL) | (1u << LSFG_NPU_PLAN_MOTION);
     if (lsfg_npu_engine_out_f16(s->eng)) L->plan |= 1u << LSFG_NPU_PLAN_F16;
     if (s->t2_ok) L->plan |= 1u << LSFG_NPU_PLAN_TIER2;
+    L->t2[0] = lsfg_npu_engine_threads(s->eng);
     // the other timestamps: offered only when the parameter file has every timestamp of a multiplier above 2
     { int tn[8], td[8]; const int nts = lsfg_npu_engine_timesteps(s->eng, tn, td); s->mult_bits = mult_bits_of(nts, tn, td); }
     if (s->mult_bits) { L->plan |= 1u << LSFG_NPU_PLAN_AGAIN; L->status = s->mult_bits; }

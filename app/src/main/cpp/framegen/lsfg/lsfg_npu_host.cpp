@@ -212,6 +212,12 @@ void NpuHost::configure(bool on, const char* dspDir, const char* paramsDir) {
     on_ = want;
 }
 
+void NpuHost::configureBudget(uint32_t multiplier, uint32_t targetRate, float refreshHz) {
+    budgetMult_ = multiplier;
+    budgetTarget_ = targetRate;
+    budgetRefreshHz_ = refreshHz;
+}
+
 bool NpuHost::enabled() const { return on_ && vkd.CmdCopyImageToBuffer && vkd.CmdCopyBufferToImage; }
 
 VkExtent2D NpuHost::fit(VkExtent2D extent, VkExtent2D asked) const {
@@ -708,6 +714,7 @@ bool NpuHost::queueFrame(VkCommandBuffer cmd, VkImage source, uint64_t count, ui
     quiet_ = asked ? 0 : quiet_ + 1;
     if (!asked && !going && !(follows && quiet_ < kQuietFrames)) return false;
     if (!going) {
+        if (t2Out_ != t2In_) t2Drop();
         if (inside_) skip_ += 2;
         quiesce();
     }
@@ -986,7 +993,34 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
         if (inside_ || queueOut_ != queueIn_ || t2Out_ != t2In_) return false;
         if (!engineReady()) return false;
     }
-    return lsfg_npu_pipe_t2_ok(g_pipe) != 0;
+    if (!lsfg_npu_pipe_t2_ok(g_pipe)) return false;
+    // Gate Tier 2 on estimated DSP frame time (measured on 4-HVX Hexagon V73 @ 1080p:
+    // 3.4 ms mipmaps + 5.3 ms flow + 19.6 ms/gen + 4.5 ms/extra delta, scaled by pixels and HVX threads).
+    const int threads = std::max(lsfg_npu_pipe_threads(g_pipe), 4);
+    const uint32_t ngen = budgetMult_ >= 2
+        ? std::min<uint32_t>(budgetMult_ - 1, (uint32_t)LSFG_NPU_GENS)
+        : 2u;
+    const float hz = (budgetTarget_ > 0 && (budgetRefreshHz_ <= 0.0f || (float)budgetTarget_ < budgetRefreshHz_))
+        ? (float)budgetTarget_
+        : (budgetRefreshHz_ > 0.0f ? budgetRefreshHz_ : 60.0f);
+    const double pxScale = ((double)extent.width * (double)extent.height) / (1920.0 * 1080.0);
+    const double thrScale = 4.0 / (double)threads;
+    const double estMs = (3.4 + 5.3 + (double)ngen * 19.6 + (double)(ngen - 1) * 4.5) * pxScale * thrScale;
+    const double budgetMs = (1000.0 * (double)(ngen + 1) / (double)hz) * 0.80;
+    if (estMs > budgetMs) {
+        const int hzInt = (int)(hz + 0.5f);
+        if (t2BudgetLoggedExt_.width != extent.width || t2BudgetLoggedExt_.height != extent.height ||
+            t2BudgetLoggedNgen_ != ngen || t2BudgetLoggedHz_ != hzInt || t2BudgetLoggedThreads_ != threads) {
+            t2BudgetLoggedExt_ = extent;
+            t2BudgetLoggedNgen_ = ngen;
+            t2BudgetLoggedHz_ = hzInt;
+            t2BudgetLoggedThreads_ = threads;
+            NLOG("LSFG Native: Tier 2 DSP estimate %.1f ms exceeds %.1f ms frame budget (%ux%u x%u @ %d Hz, %d HVX); using Tier 1",
+                 estMs, budgetMs, extent.width, extent.height, ngen + 1, hzInt, threads);
+        }
+        return false;
+    }
+    return true;
 }
 
 void NpuHost::t2Feed() {

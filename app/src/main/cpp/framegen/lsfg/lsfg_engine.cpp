@@ -122,6 +122,7 @@ void Engine::configure(uint32_t multiplier, uint32_t targetRate, float flowScale
     config.refresh_rate = refreshRate;
     pacer_.SetConfig(config);
     flowScale_ = std::clamp(flowScale, kFlowScaleMin, kFlowScaleMax);
+    npu_.configureBudget(multiplier, targetRate, refreshRate);
 }
 
 void Engine::setRefreshRate(float refreshRate) {
@@ -129,6 +130,7 @@ void Engine::setRefreshRate(float refreshRate) {
     if (config.refresh_rate == refreshRate) return;
     config.refresh_rate = refreshRate;
     pacer_.SetConfig(config);
+    npu_.configureBudget(config.multiplier, config.target_rate, refreshRate);
 }
 
 void Engine::setGuestExtent(uint32_t width, uint32_t height) {
@@ -314,10 +316,14 @@ bool Engine::npuT2Submit(const lsfg_npu_t2_buf* in, VkFence gpuFence, uint32_t w
     const LsfgPacerStats rates = pacer_.Stats();
     if (rates.source_rate >= 1.0f)
         planned = npu_.fitRefresh(planned, rates.refresh_rate / rates.source_rate);
+    const uint32_t want = warm_ ? planned : 0u;
+    if (!npu_.t2Submit(in, gpuFence, VkExtent2D{w, h}, want, serial)) return false;
     const uint64_t count = frameCount_++;
     lastCount_ = count;
-    lastGenerations_ = warm_ ? planned : 0;
-    return npu_.t2Submit(in, gpuFence, VkExtent2D{w, h}, warm_ ? planned : 0u, serial);
+    lastGenerations_ = want;
+    lastCopiedCount_ = count;
+    haveCopied_ = true;
+    return true;
 }
 
 float Engine::sourceRate() const { return pacer_.Stats().source_rate; }

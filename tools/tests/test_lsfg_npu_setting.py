@@ -184,6 +184,12 @@ class LsfgNpuSettingTest(unittest.TestCase):
             self.assertLess(configure, run.index('fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu)'))
             self.assertLess(run.index('fge_configure_lsfg_npu('), run.index('fge_prepare('))
 
+    def test_tier2_submit_keeps_engine_history_fresh(self):
+        engine = (HOST.parent / 'lsfg_engine.cpp').read_text()
+        fn = function(engine, 'Engine::npuT2Submit')
+        self.assertIn('lastCopiedCount_ = count;', fn)
+        self.assertIn('haveCopied_ = true;', fn)
+
 
 if __name__ == '__main__':
     unittest.main()

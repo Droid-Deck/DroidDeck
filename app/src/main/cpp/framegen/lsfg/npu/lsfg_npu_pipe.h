@@ -52,6 +52,7 @@ int lsfg_npu_pipe_connected(const lsfg_npu_pipe *p);    // a service is connecte
 int lsfg_npu_pipe_motion_ok(const lsfg_npu_pipe *p);
 int lsfg_npu_pipe_out_f16(const lsfg_npu_pipe *p);      // 1 when READY.plan advertises LSFG_NPU_PLAN_F16
 int lsfg_npu_pipe_t2_ok(const lsfg_npu_pipe *p);        // 1 when READY.plan advertises LSFG_NPU_PLAN_TIER2 and not refused
+int lsfg_npu_pipe_threads(const lsfg_npu_pipe *p);      // active HVX worker threads advertised in READY (default 4)
 int lsfg_npu_pipe_mem_fd(const lsfg_npu_pipe *p);       // shared rpcmem DMA-BUF fd (-1 if unavailable)
 const lsfg_npu_msg *lsfg_npu_pipe_layout(const lsfg_npu_pipe *p);   // READY layout when connected, else NULL
 size_t lsfg_npu_pipe_gen_cap(const lsfg_npu_pipe *p);   // generated frames a game frame it can give: 1, or more with a service that offers the timestamps (AGAIN)

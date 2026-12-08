@@ -9,6 +9,7 @@
 #include <string.h>
 #if defined(__ANDROID__) || defined(__linux__)
 #include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 // eopen's configuration (ints), as the DSP side reads it
@@ -340,40 +341,53 @@ int lsfg_npu_engine_fd_map(lsfg_npu_engine *f, int slot, int fd, void *addr, siz
         return LSFG_NPU_AEE_EBADPARM;
     if (!f->rpc->fastrpc_mmap || !f->rpc->fastrpc_munmap) return LSFG_NPU_AEE_EUNSUPPORTED;
     if (f->fds[slot].fd >= 0) return LSFG_NPU_AEE_EBADPARM;
+    size_t map_len = len;
+#if defined(__ANDROID__) || defined(__linux__)
+    {
+        const off_t end = lseek(fd, 0, SEEK_END);
+        if (end >= 0) (void)lseek(fd, 0, SEEK_SET);
+        if (end > (off_t)map_len && end <= (off_t)INT_MAX) map_len = (size_t)end;
+    }
+#endif
     void *va = addr;
     int own_mmap = 0;
-    int rc = f->rpc->fastrpc_mmap(LSFG_NPU_RPC_CDSP, fd, addr, 0, len, LSFG_NPU_FASTRPC_MAP_FD);
-    if (rc != 0) {
-        rc = f->rpc->fastrpc_mmap(LSFG_NPU_RPC_CDSP, fd, NULL, 0, len, LSFG_NPU_FASTRPC_MAP_FD_NOMAP);
-        if (rc == 0) va = NULL;
+    int rc;
+    if (addr) {
+        rc = f->rpc->fastrpc_mmap(LSFG_NPU_RPC_CDSP, fd, addr, 0, map_len, LSFG_NPU_FASTRPC_MAP_FD);
+        if (rc != 0) {
+            rc = f->rpc->fastrpc_mmap(LSFG_NPU_RPC_CDSP, fd, NULL, 0, map_len, LSFG_NPU_FASTRPC_MAP_FD_NOMAP);
+            if (rc == 0) va = NULL;
+        }
+    } else {
+        rc = f->rpc->fastrpc_mmap(LSFG_NPU_RPC_CDSP, fd, NULL, 0, map_len, LSFG_NPU_FASTRPC_MAP_FD_NOMAP);
     }
 #if defined(__ANDROID__) || defined(__linux__)
     if (rc != 0 && !addr) {
-        void *m = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        void *m = mmap(NULL, map_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         if (m != MAP_FAILED) {
-            rc = f->rpc->fastrpc_mmap(LSFG_NPU_RPC_CDSP, fd, m, 0, len, LSFG_NPU_FASTRPC_MAP_FD);
+            rc = f->rpc->fastrpc_mmap(LSFG_NPU_RPC_CDSP, fd, m, 0, map_len, LSFG_NPU_FASTRPC_MAP_FD);
             if (rc == 0) {
                 va = m;
                 own_mmap = 1;
             } else {
-                munmap(m, len);
+                munmap(m, map_len);
             }
         }
     }
 #endif
     if (rc != 0) return rc;
     int64_t res[4] = {0};
-    rc = lsfg_npu_thorflow_fdop(f->rpc, f->h, TF_FDOP_MAP, slot, fd, (int)len, 0, res, 4);
+    rc = lsfg_npu_thorflow_fdop(f->rpc, f->h, TF_FDOP_MAP, slot, fd, (int)map_len, 0, res, 4);
     if (rc != 0) {
-        f->rpc->fastrpc_munmap(LSFG_NPU_RPC_CDSP, fd, va, len);
+        f->rpc->fastrpc_munmap(LSFG_NPU_RPC_CDSP, fd, va, map_len);
 #if defined(__ANDROID__) || defined(__linux__)
-        if (own_mmap && va) munmap(va, len);
+        if (own_mmap && va) munmap(va, map_len);
 #endif
         return rc;
     }
     f->fds[slot].fd = fd;
     f->fds[slot].va = va;
-    f->fds[slot].len = len;
+    f->fds[slot].len = map_len;
     f->fds[slot].own_mmap = own_mmap;
     if (used_va) *used_va = va;
     if (used_mmap) *used_mmap = own_mmap;

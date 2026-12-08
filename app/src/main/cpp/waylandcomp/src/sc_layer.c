@@ -9,6 +9,7 @@
 #include <android/rect.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <poll.h>
 #include <pthread.h>
@@ -602,6 +603,12 @@ static int handle_fd(const struct droiddeck_native_handle *h, off_t need, int *w
 
 int sc_layer_ahb_fd(AHardwareBuffer *ahb, uint64_t need) {
     return load_api() == 0 ? handle_fd(api.getNativeHandle(ahb), (off_t)need, NULL) : -1;
+}
+
+static uint32_t dmabuf_size(int fd, uint32_t min_size) {
+    const off_t sz = lseek(fd, 0, SEEK_END);
+    if (sz >= 0) lseek(fd, 0, SEEK_SET);
+    return (sz > (off_t)min_size && sz <= (off_t)INT_MAX) ? (uint32_t)sz : min_size;
 }
 
 static int g_alloc_failed;
@@ -1372,11 +1379,14 @@ static void t2_flush_retired(void) {
     }
 }
 
+static int g_t2_live;
+
 static void t2_in_clear_npu_refs(void) {
     pthread_mutex_lock(&g_lock);
     for (int i = 0; i < T2_IN_RING; i++) g_t2_in[i].npu_refs = 0;
     g_t2_taken_prev = -1;
     pthread_mutex_unlock(&g_lock);
+    g_t2_live = 0;
 }
 
 static void t2_in_release(struct layer *l, int force_all) {
@@ -1523,7 +1533,7 @@ static int t2_in_take_slot(struct layer *l, int w, int h) {
             return -1;
         }
         s->ahb = ahb; s->img = img; s->fd = fd;
-        s->stride = stride_bytes; s->size = buf_size;
+        s->stride = stride_bytes; s->size = dmabuf_size(fd, buf_size);
         s->w = w; s->h = h;
     }
     return idx;
@@ -1640,7 +1650,7 @@ static int t2_acquire_out(void *ctx, uint32_t w, uint32_t h, int want, fge_t2_bu
             s->linear = 1;
             s->dmabuf_fd = fd;
             s->stride = stride_bytes;
-            s->size = buf_size;
+            s->size = dmabuf_size(fd, buf_size);
             pthread_mutex_unlock(&g_lock);
         }
 
@@ -1968,6 +1978,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
                         pthread_mutex_lock(&g_lock);
                         l->pool_n = POOL_MAX;
                         pthread_mutex_unlock(&g_lock);
+                        g_t2_live = 1;
                         g_queue_w = scene_w;
                         g_queue_h = scene_h;
                         sc_layer_queue_pump(0);
@@ -1979,6 +1990,10 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
                 pthread_mutex_unlock(&g_lock);
             }
         }
+    }
+    if (g_t2_live) {
+        vkp_framegen_queue_drop();
+        t2_in_clear_npu_refs();
     }
 
     int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, &rw, &rh);

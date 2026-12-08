@@ -188,6 +188,9 @@ class LsfgNpuQueueTest(unittest.TestCase):
     def test_tier2_refused_map_falls_back_cleanly_to_tier1(self):
         self.check('tier2_fallback')
 
+    def test_tier2_dsp_frame_budget_gates_by_resolution_and_threads(self):
+        self.check('tier2_budget')
+
 
 if __name__ == '__main__':
     unittest.main()

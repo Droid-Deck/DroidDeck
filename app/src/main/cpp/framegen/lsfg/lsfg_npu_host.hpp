@@ -50,6 +50,7 @@ public:
 
     void init(const Device& device) { device_ = &device; }
     void configure(bool on, const char* dspDir, const char* paramsDir);
+    void configureBudget(uint32_t multiplier, uint32_t targetRate, float refreshHz);
     bool enabled() const;
 
     // The flow size the engine offered for a chain of this size that asked for `asked` ({0, 0}: none)
@@ -214,6 +215,13 @@ private:
     uint64_t t2In_{}, t2Posted_{}, t2Out_{}, t2Count_{};
     int t2Owed_{};
     bool t2Failed_{}, t2Refused_{}, t2Last_{};
+    uint32_t budgetMult_{2};
+    uint32_t budgetTarget_{};
+    float budgetRefreshHz_{};
+    VkExtent2D t2BudgetLoggedExt_{};
+    uint32_t t2BudgetLoggedNgen_{};
+    int t2BudgetLoggedHz_{};
+    int t2BudgetLoggedThreads_{};
 };
 
 }
