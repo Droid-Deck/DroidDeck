@@ -37,11 +37,20 @@ unsafe impl Send for DInput {}
 unsafe impl Sync for DInput {}
 
 impl DInput {
-    /// Wine's own device list and device creation (for working out which pad a device is).
+    /// Wine's own device list and device creation (for working out which pad a device is), through
+    /// the vtable type of the interface `real_w` is (IDirectInput7W's table is one entry shorter).
     fn enumerator(&self) -> device::Enumerator {
-        // IDirectInput7W and 8W share QueryInterface..EnumDevices
-        let v = unsafe { vt::<DI8Vtbl>(self.real_w) };
-        device::Enumerator { di_w: self.real_w, enum_devices: v.EnumDevices, create: v.CreateDevice }
+        let (enum_devices, create) = match self.flavor {
+            Flavor::D7 => {
+                let v = unsafe { vt::<DI7Vtbl>(self.real_w) };
+                (v.EnumDevices, v.CreateDevice)
+            }
+            Flavor::D8 => {
+                let v = unsafe { vt::<DI8Vtbl>(self.real_w) };
+                (v.EnumDevices, v.CreateDevice)
+            }
+        };
+        device::Enumerator { di_w: self.real_w, enum_devices, create }
     }
 
     fn i7a(&self) -> P {
