@@ -341,6 +341,55 @@ class SteamEmulatorTest(Temp):
         (folder / "ColdClientLoader.exe").write_bytes(b"MZ")
         self.assertTrue(RUN["steam_emulator"](self.target(folder)))
 
+    def test_a_settings_folder_link_inside_the_game_names_an_emulator(self):
+        folder = self.game()
+        (folder / "settings").mkdir()
+        (folder / "steam_settings").symlink_to(folder / "settings")
+        self.assertTrue(RUN["steam_emulator"](self.target(folder)))
+
+    def test_a_settings_folder_link_inside_the_start_folder_names_an_emulator(self):
+        start = self.tmp / "Shelf"
+        folder = start / "A"
+        folder.mkdir(parents=True)
+        (folder / "A.exe").write_bytes(b"MZ")
+        (start / "settings").mkdir()
+        (folder / "steam_settings").symlink_to(start / "settings")
+        self.assertTrue(RUN["steam_emulator"](self.target(folder, start)))
+
+    def test_a_settings_folder_link_out_of_the_game_names_no_emulator(self):
+        folder = self.game()
+        other = self.tmp / "Other"
+        other.mkdir()
+        (folder / "steam_settings").symlink_to(other)
+        target = self.target(folder)
+        self.assertEqual(RUN["steam_state"](target), (set(), False, False))
+        inherited = {"SteamAppId": "999", "SteamGameId": "999", "SteamOverlayGameId": "999"}
+        env = RUN["environment"](inherited, target, "/tool", str(self.root))
+        self.assertEqual(env["SteamAppId"], "0")
+        for name in ("SteamGameId", "SteamOverlayGameId"):
+            self.assertIn(name, env)
+        overrides = {}
+        RUN["prefer_game_steam_client"](overrides, (set(), False, False))
+        self.assertNotIn("WINEDLLOVERRIDES", overrides)
+
+    def test_a_loader_or_client_names_an_emulator_by_its_program_extension(self):
+        for name in ("SteamClient.exe", "steamclient_loader.exe", "steamclient.dll", "steamclient64.dll"):
+            with self.subTest(name=name):
+                folder = self.tmp / ("Case-" + name)
+                folder.mkdir()
+                (folder / "Game.exe").write_bytes(b"MZ")
+                (folder / name).write_bytes(b"MZ")
+                self.assertTrue(RUN["steam_emulator"](self.target(folder)))
+
+    def test_a_program_name_with_another_extension_names_no_emulator(self):
+        for name in ("steamclient.log", "steamclient.txt", "steamclient_loader.log", "steamclient"):
+            with self.subTest(name=name):
+                folder = self.tmp / ("Case-" + name)
+                folder.mkdir()
+                (folder / "Game.exe").write_bytes(b"MZ")
+                (folder / name).write_bytes(b"nothing of a program")
+                self.assertEqual(RUN["steam_state"](self.target(folder)), (set(), False, False))
+
     def test_a_steamworks_wrapper_is_not_an_emulator(self):
         folder = self.game()
         self.write("Game/steam_api64.dll", b"MZ SteamAPI_Init")

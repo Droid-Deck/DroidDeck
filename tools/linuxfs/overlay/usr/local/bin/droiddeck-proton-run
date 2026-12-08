@@ -657,22 +657,28 @@ STEAM_EMULATOR_DIRS = ("steam_settings",)
 STEAM_EMULATOR_PROGRAMS = (
     "steamclient_loader", "coldclientloader", "smartsteamloader", "smartsteamemu", "steamclient", "steamclient64",
 )
+# A loader or client beside a game is a program; a log or text file carrying the same stem is not.
+STEAM_EMULATOR_SUFFIXES = ("exe", "dll")
 # The Steam client's own libraries never sit beside a game, so one there is an emulator whatever it holds.
 STEAM_BUNDLED_CLIENTS = ("steamclient", "steamclient64")
 
 
 def steam_emulator(target, folders=None, budget=None):
-    """Whether a shortcut ships its own Steam emulator, by the settings file, loader or client library beside it."""
+    """Whether a shortcut ships its own Steam emulator, by the settings file, loader or client library beside
+    it. A settings folder counts only while it stays inside the game, and a loader or client library by its
+    program extension: a settings link into another game, and a log beside this one, name no emulator."""
+    roots = [os.path.realpath(root) for root in (target.install, target.start) if root]
     for folder in steam_folders(target, budget) if folders is None else folders:
         for entry in scan_entries(folder, budget):
             name = entry.name.lower()
             if name in STEAM_EMULATOR_FILES:
                 return True
             if entry.is_dir():
-                if name in STEAM_EMULATOR_DIRS:
+                if name in STEAM_EMULATOR_DIRS and any(game_folder(root, entry.path) for root in roots):
                     return True
                 continue
-            if name.rsplit(".", 1)[0] in STEAM_EMULATOR_PROGRAMS:
+            stem, dot, suffix = name.rpartition(".")
+            if dot and suffix in STEAM_EMULATOR_SUFFIXES and stem in STEAM_EMULATOR_PROGRAMS:
                 return True
     return False
 
