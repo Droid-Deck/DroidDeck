@@ -1314,6 +1314,7 @@
     <string name="ctrl_size">बटन का आकार</string>
     <string name="ctrl_adaptive">एडैप्टिव स्टिक</string>
     <string name="ctrl_rumble">गेम वाइब्रेशन</string>
+    <string name="ctrl_direct_controller">डायरेक्ट कंट्रोलर</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">खोलें</string>
     <string name="air_triggers_use">Air Triggers इस्तेमाल करें</string>
@@ -2444,7 +2445,6 @@
     <string name="cmgr_powervr_dxvk_managed">सिस्टम का PowerVR रनटाइम DXVK उपलब्ध कराता है। दूसरे DXVK पैकेज सहेजे जा सकते हैं, लेकिन इस ड्राइवर के साथ लागू नहीं होते।</string>
     <string name="gpuinfo_supported">समर्थित</string>
     <string name="gpuinfo_experimental">एक्सपेरिमेंटल: इसके ड्राइवर टेस्ट बिल्ड हैं</string>
-    <string name="gpuinfo_a850_experimental">प्रयोगात्मक Adreno 850 समर्थन: कम्पैटिबल प्रयोगात्मक डिस्प्ले और गेम ड्राइवर चाहिए; इस डिवाइस पर जांचा नहीं गया</string>
     <string name="gpuinfo_below_tested">जांचे गए हार्डवेयर से नीचे (Adreno 725 और नए): यह शायद न चले</string>
     <string name="gpuinfo_unsupported">समर्थित नहीं: इस GPU के लिए कोई संगत ग्राफ़िक्स बैकएंड उपलब्ध नहीं है</string>
     <string name="gpuinfo_bridge">Mali ब्रिज से होकर, फ़ोन के अपने Vulkan ड्राइवर पर चलता है</string>
@@ -4202,4 +4202,9 @@
     <string name="glasses_show_shortcut_hint">गेम के ऊपर तैरता हुआ Smart Glasses बटन दिखाएँ।</string>
     <string name="display_filter_game_profile">%1$s प्रोफ़ाइल का उपयोग: %2$s</string>
     <string name="display_filter_default_profile">डिफ़ॉल्ट प्रोफ़ाइल का उपयोग: %1$s</string>
+    <string name="settings_search_history">खोज इतिहास</string>
+    <string name="settings_search_history_clear">खोज इतिहास मिटाएं</string>
+    <string name="theme_custom_rgb">RGB मोड</string>
+    <string name="theme_custom_rgb_hint">मुख्य और हाइलाइट रंगों को इंद्रधनुष के रंगों में बदलता है।</string>
+    <string name="theme_custom_rgb_locked">सक्रिय रहने पर RGB मोड द्वारा नियंत्रित।</string>
 </resources>

@@ -1314,6 +1314,7 @@
     <string name="ctrl_size">Knappstorlek</string>
     <string name="ctrl_adaptive">Adaptiva spakar</string>
     <string name="ctrl_rumble">Spelvibration</string>
+    <string name="ctrl_direct_controller">Direkt handkontroll</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Öppna</string>
     <string name="air_triggers_use">Använd Air Triggers</string>
@@ -2444,7 +2445,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK tillhandahålls av systemets PowerVR-körmiljö. Andra DXVK-paket kan lagras men tillämpas inte med den här drivrutinen.</string>
     <string name="gpuinfo_supported">Stöds</string>
     <string name="gpuinfo_experimental">Experimentell: dess drivrutiner är testversioner</string>
-    <string name="gpuinfo_a850_experimental">Experimentellt stöd för Adreno 850: kräver kompatibla experimentella skärm- och speldrivrutiner; inte verifierat på den här enheten</string>
     <string name="gpuinfo_below_tested">Under testad maskinvara (Adreno 725 och nyare): det kan hända att det inte fungerar</string>
     <string name="gpuinfo_unsupported">Stöds inte: ingen kompatibel grafikbackend är tillgänglig för denna GPU</string>
     <string name="gpuinfo_bridge">Körs via Mali-bryggan, på telefonens egen Vulkan-drivrutin</string>
@@ -4202,4 +4202,9 @@
     <string name="glasses_show_shortcut_hint">Visa den flytande Smart Glasses-knappen ovanpå spelet.</string>
     <string name="display_filter_game_profile">Använder profilen %1$s: %2$s</string>
     <string name="display_filter_default_profile">Använder standardprofilen: %1$s</string>
+    <string name="settings_search_history">Sökhistorik</string>
+    <string name="settings_search_history_clear">Rensa sökhistorik</string>
+    <string name="theme_custom_rgb">RGB-läge</string>
+    <string name="theme_custom_rgb_hint">Växlar huvudfärgen och markeringsfärgen genom regnbågens färger.</string>
+    <string name="theme_custom_rgb_locked">Styrs av RGB-läget när det är aktiverat.</string>
 </resources>

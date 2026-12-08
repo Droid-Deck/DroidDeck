@@ -10,6 +10,7 @@ import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -315,6 +316,14 @@ object SessionPrefs {
 
     fun setTelemetryAuto(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("telemetryAuto", on).apply()
+    }
+
+    fun settingsSearches(context: Context): List<String> = runCatching {
+        JSONArray(prefs(context).getString("settingsSearches", null) ?: "[]").let { a -> List(a.length()) { a.getString(it) } }
+    }.getOrDefault(emptyList())
+
+    fun setSettingsSearches(context: Context, searches: List<String>) {
+        prefs(context).edit().putString("settingsSearches", JSONArray(searches).toString()).apply()
     }
 
     fun telemetryOff(context: Context): Set<String> = prefs(context).getStringSet("telemetryOff", null)?.toSet().orEmpty()
@@ -1594,7 +1603,7 @@ object SessionPrefs {
     )
 
     fun bootMovie(context: Context): String =
-        prefs(context).getString("bootMovie", BootMovie.DROIDDECK_30) ?: BootMovie.DROIDDECK_30
+        prefs(context).getString("bootMovie", BootMovie.DEFAULT) ?: BootMovie.DEFAULT
     fun setBootMovie(context: Context, id: String) { prefs(context).edit().putString("bootMovie", id).apply() }
     fun bootMovieSound(context: Context): Boolean = prefs(context).getBoolean("bootMovieSound", true)
     fun setBootMovieSound(context: Context, on: Boolean) { prefs(context).edit().putBoolean("bootMovieSound", on).apply() }
@@ -1808,6 +1817,13 @@ object SessionPrefs {
         prefs(context).edit().putInt("innerGamerSpeed", speed.coerceIn(1, com.droiddeck.launcher.ui.Themes.RGB_SPEEDS)).apply()
     }
 
+    fun customRgbEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("customThemeRgb", false)
+
+    fun setCustomRgbEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("customThemeRgb", enabled).apply()
+    }
+
     fun setGradientColors(context: Context, primary: Int, secondary: Int) {
         prefs(context).edit().putInt("gradientPrimary", primary).putInt("gradientSecondary", secondary).apply()
     }
@@ -1898,12 +1914,8 @@ object SessionPrefs {
     const val FPS_LIMIT_OFF = 15
     const val FPS_LIMIT_MAX = 165
 
-    const val PIP_FPS = 30
-
-    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, pip: Boolean = false, hostCap: Int = 0): Int {
-        val limit = listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
-        return if (pip && mirrorRefreshLimit <= 0 && (limit <= 0 || limit > PIP_FPS)) PIP_FPS else limit
-    }
+    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, hostCap: Int = 0): Int =
+        listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
 
     fun layerFrameRate(ownLimit: Int, refreshHz: Float, blackFrameInsertion: Boolean): Float =
         if (ownLimit > 0 && !blackFrameInsertion) ownLimit.toFloat() else refreshHz

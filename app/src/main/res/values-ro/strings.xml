@@ -1321,6 +1321,7 @@
     <string name="ctrl_size">Dimensiunea butoanelor</string>
     <string name="ctrl_adaptive">Manșe adaptive</string>
     <string name="ctrl_rumble">Vibrații de joc</string>
+    <string name="ctrl_direct_controller">Controller direct</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Deschide</string>
     <string name="air_triggers_use">Folosește Air Triggers</string>
@@ -2470,7 +2471,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK este furnizat de runtime-ul PowerVR de sistem. Alte pachete DXVK pot fi stocate, dar nu sunt aplicate cu acest driver.</string>
     <string name="gpuinfo_supported">Acceptat</string>
     <string name="gpuinfo_experimental">Experimental: driverele sale sunt versiuni de test</string>
-    <string name="gpuinfo_a850_experimental">Suport experimental pentru Adreno 850: necesită drivere experimentale compatibile de afișaj și de jocuri; neverificat pe acest dispozitiv</string>
     <string name="gpuinfo_below_tested">Sub hardware-ul testat (Adreno 725 și mai nou): poate să nu ruleze</string>
     <string name="gpuinfo_unsupported">Neacceptat: nu este disponibil un backend grafic compatibil pentru acest GPU</string>
     <string name="gpuinfo_bridge">Rulează prin puntea Mali, pe driverul Vulkan propriu al telefonului</string>
@@ -4242,4 +4242,9 @@
     <string name="glasses_show_shortcut_hint">Afișează butonul plutitor Smart Glasses peste joc.</string>
     <string name="display_filter_game_profile">Se folosește profilul %1$s: %2$s</string>
     <string name="display_filter_default_profile">Se folosește profilul implicit: %1$s</string>
+    <string name="settings_search_history">Istoricul căutărilor</string>
+    <string name="settings_search_history_clear">Șterge istoricul căutărilor</string>
+    <string name="theme_custom_rgb">Mod RGB</string>
+    <string name="theme_custom_rgb_hint">Parcurge culorile curcubeului pentru culoarea principală și cea de evidențiere.</string>
+    <string name="theme_custom_rgb_locked">Este controlat de modul RGB cât timp este activat.</string>
 </resources>

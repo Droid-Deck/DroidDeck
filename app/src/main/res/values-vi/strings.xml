@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Kích thước nút</string>
     <string name="ctrl_adaptive">Cần thích ứng</string>
     <string name="ctrl_rumble">Rung khi chơi game</string>
+    <string name="ctrl_direct_controller">Tay cầm trực tiếp</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Mở</string>
     <string name="air_triggers_use">Dùng Air Triggers</string>
@@ -2419,7 +2420,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK được cung cấp bởi runtime PowerVR của hệ thống. Các gói DXVK khác vẫn có thể được lưu nhưng không được áp dụng với trình điều khiển này.</string>
     <string name="gpuinfo_supported">Được hỗ trợ</string>
     <string name="gpuinfo_experimental">Thử nghiệm: driver của nó là bản build thử nghiệm</string>
-    <string name="gpuinfo_a850_experimental">Hỗ trợ thử nghiệm Adreno 850: cần driver hiển thị và driver game thử nghiệm tương thích; chưa được xác minh trên thiết bị này</string>
     <string name="gpuinfo_below_tested">Dưới mức phần cứng đã kiểm thử (Adreno 725 và mới hơn): có thể không chạy được</string>
     <string name="gpuinfo_unsupported">Không được hỗ trợ: không có backend đồ họa tương thích cho GPU này</string>
     <string name="gpuinfo_bridge">Chạy qua cầu nối Mali, trên trình điều khiển Vulkan gốc của máy</string>
@@ -4172,4 +4172,9 @@
     <string name="glasses_show_shortcut_hint">Hiển thị nút Smart Glasses nổi phía trên trò chơi.</string>
     <string name="display_filter_game_profile">Đang dùng hồ sơ %1$s: %2$s</string>
     <string name="display_filter_default_profile">Đang dùng hồ sơ mặc định: %1$s</string>
+    <string name="settings_search_history">Lịch sử tìm kiếm</string>
+    <string name="settings_search_history_clear">Xóa lịch sử tìm kiếm</string>
+    <string name="theme_custom_rgb">Chế độ RGB</string>
+    <string name="theme_custom_rgb_hint">Luân phiên màu chính và màu nhấn qua toàn bộ dải màu cầu vồng.</string>
+    <string name="theme_custom_rgb_locked">Được điều khiển bởi chế độ RGB khi bật.</string>
 </resources>

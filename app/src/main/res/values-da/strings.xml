@@ -1314,6 +1314,7 @@
     <string name="ctrl_size">Knapstørrelse</string>
     <string name="ctrl_adaptive">Adaptive styrepinde</string>
     <string name="ctrl_rumble">Spilvibration</string>
+    <string name="ctrl_direct_controller">Direkte controller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Åbn</string>
     <string name="air_triggers_use">Brug Air Triggers</string>
@@ -2444,7 +2445,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK leveres af systemets PowerVR-runtime. Andre DXVK-pakker kan gemmes, men bliver ikke anvendt med denne driver.</string>
     <string name="gpuinfo_supported">Understøttet</string>
     <string name="gpuinfo_experimental">Eksperimentel: dens drivere er testversioner</string>
-    <string name="gpuinfo_a850_experimental">Eksperimentel Adreno 850-understøttelse: kræver kompatible eksperimentelle skærm- og spildrivere; ikke bekræftet på denne enhed</string>
     <string name="gpuinfo_below_tested">Under testet hardware (Adreno 725 og nyere): kører muligvis ikke</string>
     <string name="gpuinfo_unsupported">Understøttes ikke: ingen kompatibel grafikbackend er tilgængelig for denne GPU</string>
     <string name="gpuinfo_bridge">Kører via Mali-broen på telefonens egen Vulkan-driver</string>
@@ -4202,4 +4202,9 @@
     <string name="glasses_show_shortcut_hint">Vis den flydende Smart Glasses-knap oven på spillet.</string>
     <string name="display_filter_game_profile">Bruger profilen %1$s: %2$s</string>
     <string name="display_filter_default_profile">Bruger standardprofilen: %1$s</string>
+    <string name="settings_search_history">Søgehistorik</string>
+    <string name="settings_search_history_clear">Ryd søgehistorik</string>
+    <string name="theme_custom_rgb">RGB-tilstand</string>
+    <string name="theme_custom_rgb_hint">Skifter primærfarven og fremhævningsfarven gennem regnbuen.</string>
+    <string name="theme_custom_rgb_locked">Styres af RGB-tilstand, når den er aktiveret.</string>
 </resources>

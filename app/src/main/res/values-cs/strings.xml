@@ -1328,6 +1328,7 @@
     <string name="ctrl_size">Velikost tlačítek</string>
     <string name="ctrl_adaptive">Adaptivní páčky</string>
     <string name="ctrl_rumble">Vibrace ve hře</string>
+    <string name="ctrl_direct_controller">Přímý ovladač</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Otevřít</string>
     <string name="air_triggers_use">Používat Air Triggers</string>
@@ -2496,7 +2497,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK dodává systémové běhové prostředí PowerVR. Ostatní balíčky DXVK lze uložit, ale s tímto ovladačem se nepoužijí.</string>
     <string name="gpuinfo_supported">Podporováno</string>
     <string name="gpuinfo_experimental">Experimentální: jeho ovladače jsou testovací sestavení</string>
-    <string name="gpuinfo_a850_experimental">Experimentální podpora Adreno 850: vyžaduje kompatibilní experimentální ovladače displeje a her; na tomto zařízení neověřeno</string>
     <string name="gpuinfo_below_tested">Pod testovaným hardwarem (Adreno 725 a novější): nemusí fungovat</string>
     <string name="gpuinfo_unsupported">Nepodporováno: pro tento GPU není k dispozici kompatibilní grafický backend</string>
     <string name="gpuinfo_bridge">Běží přes most Mali na vlastním ovladači Vulkan telefonu</string>
@@ -4282,4 +4282,9 @@
     <string name="glasses_show_shortcut_hint">Zobrazit plovoucí tlačítko Smart Glasses nad hrou.</string>
     <string name="display_filter_game_profile">Používá se profil %1$s: %2$s</string>
     <string name="display_filter_default_profile">Používá se výchozí profil: %1$s</string>
+    <string name="settings_search_history">Historie hledání</string>
+    <string name="settings_search_history_clear">Vymazat historii hledání</string>
+    <string name="theme_custom_rgb">Režim RGB</string>
+    <string name="theme_custom_rgb_hint">Mění hlavní barvu a barvu zvýraznění v celém spektru duhy.</string>
+    <string name="theme_custom_rgb_locked">Při zapnutí je řízeno režimem RGB.</string>
 </resources>
