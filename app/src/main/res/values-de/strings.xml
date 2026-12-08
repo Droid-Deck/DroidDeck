@@ -4213,5 +4213,5 @@
         <item quantity="other">%d Spiele bereit</item>
     </plurals>
     <string name="shader_prep_failed">Fehlgeschlagen: %1$s</string>
-    <string name="shader_prep_clear">Vorbereitete Shader löschen</string>
+    <string name="shader_prep_clear">Shader-Cache löschen</string>
 </resources>

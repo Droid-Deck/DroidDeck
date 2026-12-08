@@ -4180,5 +4180,5 @@
         <item quantity="other">%d 個遊戲已就緒</item>
     </plurals>
     <string name="shader_prep_failed">失敗：%1$s</string>
-    <string name="shader_prep_clear">清除已準備的著色器</string>
+    <string name="shader_prep_clear">清除著色器快取</string>
 </resources>

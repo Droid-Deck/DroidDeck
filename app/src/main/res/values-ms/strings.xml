@@ -4182,5 +4182,5 @@
         <item quantity="other">%d permainan sedia</item>
     </plurals>
     <string name="shader_prep_failed">Gagal: %1$s</string>
-    <string name="shader_prep_clear">Kosongkan shader yang disediakan</string>
+    <string name="shader_prep_clear">Kosongkan cache shader</string>
 </resources>

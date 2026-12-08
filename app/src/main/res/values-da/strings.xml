@@ -4213,5 +4213,5 @@
         <item quantity="other">%d spil klar</item>
     </plurals>
     <string name="shader_prep_failed">Mislykkedes: %1$s</string>
-    <string name="shader_prep_clear">Ryd forberedte shadere</string>
+    <string name="shader_prep_clear">Ryd shader-cache</string>
 </resources>

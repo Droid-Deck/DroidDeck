@@ -4182,5 +4182,5 @@
         <item quantity="other">%d game siap</item>
     </plurals>
     <string name="shader_prep_failed">Gagal: %1$s</string>
-    <string name="shader_prep_clear">Hapus shader yang disiapkan</string>
+    <string name="shader_prep_clear">Hapus cache shader</string>
 </resources>

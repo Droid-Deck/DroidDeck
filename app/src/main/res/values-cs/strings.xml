@@ -4295,5 +4295,5 @@
         <item quantity="other">%d her připraveno</item>
     </plurals>
     <string name="shader_prep_failed">Selhalo: %1$s</string>
-    <string name="shader_prep_clear">Vymazat připravené shadery</string>
+    <string name="shader_prep_clear">Vymazat mezipaměť shaderů</string>
 </resources>

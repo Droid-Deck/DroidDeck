@@ -157,6 +157,7 @@ object ShaderPrecompManager {
         synchronized(lock) {
             if (worker?.isAlive == true) return
             cancelFlag = flag
+            uiState = uiState.copy(running = uiState.ready.firstOrNull()?.name.orEmpty(), failed = null)
             launch("shader-precomp-run") { run(app, games, flag) }
         }
     }

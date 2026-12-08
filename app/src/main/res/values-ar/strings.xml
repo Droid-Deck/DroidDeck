@@ -4377,5 +4377,5 @@
         <item quantity="other">%d لعبة جاهزة</item>
     </plurals>
     <string name="shader_prep_failed">فشل: %1$s</string>
-    <string name="shader_prep_clear">مسح المظللات المحضّرة</string>
+    <string name="shader_prep_clear">مسح ذاكرة المظللات المؤقتة</string>
 </resources>

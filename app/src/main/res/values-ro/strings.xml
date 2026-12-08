@@ -4254,5 +4254,5 @@
         <item quantity="other">%d de jocuri pregătite</item>
     </plurals>
     <string name="shader_prep_failed">Eșuat: %1$s</string>
-    <string name="shader_prep_clear">Șterge shaderele pregătite</string>
+    <string name="shader_prep_clear">Șterge memoria cache a shaderelor</string>
 </resources>

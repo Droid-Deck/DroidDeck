@@ -4295,5 +4295,5 @@
         <item quantity="other">%d gry gotowej</item>
     </plurals>
     <string name="shader_prep_failed">Niepowodzenie: %1$s</string>
-    <string name="shader_prep_clear">Wyczyść przygotowane shadery</string>
+    <string name="shader_prep_clear">Wyczyść pamięć podręczną shaderów</string>
 </resources>

@@ -4182,5 +4182,5 @@
         <item quantity="other">%d trò chơi sẵn sàng</item>
     </plurals>
     <string name="shader_prep_failed">Thất bại: %1$s</string>
-    <string name="shader_prep_clear">Xóa shader đã chuẩn bị</string>
+    <string name="shader_prep_clear">Xóa bộ nhớ đệm shader</string>
 </resources>

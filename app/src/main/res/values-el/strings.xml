@@ -4213,5 +4213,5 @@
         <item quantity="other">%d παιχνίδια έτοιμα</item>
     </plurals>
     <string name="shader_prep_failed">Απέτυχε: %1$s</string>
-    <string name="shader_prep_clear">Διαγραφή έτοιμων shader</string>
+    <string name="shader_prep_clear">Διαγραφή κρυφής μνήμης shader</string>
 </resources>

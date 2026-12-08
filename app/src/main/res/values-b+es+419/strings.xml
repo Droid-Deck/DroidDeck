@@ -4252,5 +4252,5 @@
         <item quantity="many">%d de juegos listos</item>
     </plurals>
     <string name="shader_prep_failed">Falló: %1$s</string>
-    <string name="shader_prep_clear">Borrar sombreadores preparados</string>
+    <string name="shader_prep_clear">Borrar caché de sombreadores</string>
 </resources>

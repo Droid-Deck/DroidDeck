@@ -4213,5 +4213,5 @@
         <item quantity="other">%d spill klare</item>
     </plurals>
     <string name="shader_prep_failed">Mislyktes: %1$s</string>
-    <string name="shader_prep_clear">Tøm forberedte shadere</string>
+    <string name="shader_prep_clear">Tøm shader-hurtigbuffer</string>
 </resources>

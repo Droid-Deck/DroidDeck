@@ -4213,5 +4213,5 @@
         <item quantity="other">%d games klaar</item>
     </plurals>
     <string name="shader_prep_failed">Mislukt: %1$s</string>
-    <string name="shader_prep_clear">Voorbereide shaders wissen</string>
+    <string name="shader_prep_clear">Shadercache wissen</string>
 </resources>

@@ -4182,5 +4182,5 @@
         <item quantity="other">เกมพร้อม %d เกม</item>
     </plurals>
     <string name="shader_prep_failed">ล้มเหลว: %1$s</string>
-    <string name="shader_prep_clear">ล้างเชเดอร์ที่เตรียมไว้</string>
+    <string name="shader_prep_clear">ล้างแคชเชเดอร์</string>
 </resources>

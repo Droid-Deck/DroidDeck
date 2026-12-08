@@ -4213,5 +4213,5 @@
         <item quantity="other">%d गेम तैयार</item>
     </plurals>
     <string name="shader_prep_failed">विफल: %1$s</string>
-    <string name="shader_prep_clear">तैयार शेडर हटाएँ</string>
+    <string name="shader_prep_clear">शेडर कैश हटाएँ</string>
 </resources>

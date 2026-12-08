@@ -4620,5 +4620,5 @@
         <item quantity="other">%d games ready</item>
     </plurals>
     <string name="shader_prep_failed">Failed: %1$s</string>
-    <string name="shader_prep_clear">Clear prepared shaders</string>
+    <string name="shader_prep_clear">Clear shader cache</string>
 </resources>

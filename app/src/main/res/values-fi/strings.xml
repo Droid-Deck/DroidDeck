@@ -4213,5 +4213,5 @@
         <item quantity="other">%d peliä valmiina</item>
     </plurals>
     <string name="shader_prep_failed">Epäonnistui: %1$s</string>
-    <string name="shader_prep_clear">Tyhjennä valmistellut varjostimet</string>
+    <string name="shader_prep_clear">Tyhjennä varjostinvälimuisti</string>
 </resources>

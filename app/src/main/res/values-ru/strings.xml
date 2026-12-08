@@ -4296,5 +4296,5 @@
         <item quantity="other">%d игры готово</item>
     </plurals>
     <string name="shader_prep_failed">Ошибка: %1$s</string>
-    <string name="shader_prep_clear">Очистить подготовленные шейдеры</string>
+    <string name="shader_prep_clear">Очистить кеш шейдеров</string>
 </resources>

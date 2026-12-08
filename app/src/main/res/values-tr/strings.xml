@@ -4213,5 +4213,5 @@
         <item quantity="other">%d oyun hazır</item>
     </plurals>
     <string name="shader_prep_failed">Başarısız: %1$s</string>
-    <string name="shader_prep_clear">Hazırlanan gölgelendiricileri temizle</string>
+    <string name="shader_prep_clear">Gölgelendirici önbelleğini temizle</string>
 </resources>

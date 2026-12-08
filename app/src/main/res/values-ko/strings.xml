@@ -4182,5 +4182,5 @@
         <item quantity="other">게임 %d개 준비됨</item>
     </plurals>
     <string name="shader_prep_failed">실패: %1$s</string>
-    <string name="shader_prep_clear">준비된 셰이더 지우기</string>
+    <string name="shader_prep_clear">셰이더 캐시 지우기</string>
 </resources>
