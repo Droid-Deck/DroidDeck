@@ -199,6 +199,14 @@ void main() {
     // When neither candidate is trustworthy (newly revealed content that no flow
     // explains), degrade to a straight cross-fade of the untouched frames rather
     // than smear along a wrong vector. This is the ghosting fix.
+    // Fully trusted pixels use the warped result; skip fallback texture reads.
+    float trust = max(trustA, trustB);
+    trust *= smoothstep(0.0, epsilon, Wsum);      // both-unreliable -> 0
+    if (trust >= 1.0) {
+        imageStore(uOut, gid, vec4(warped, 1.0));
+        return;
+    }
+
     vec3 prevC = texture(uPrev, uv).rgb;
     vec3 currC = texture(uCurr, uv).rgb;
     vec3 crossfade = mix(prevC, currC, alpha);
@@ -212,9 +220,6 @@ void main() {
     // on device at flowScale>=1.0 + a loose gate). Keep this tight: warp only where
     // the residual is genuinely small, cross-fade everything else. Blur-on-uncertainty
     // is the safe failure; melt is not.
-    float trust = max(trustA, trustB);
-    trust *= smoothstep(0.0, epsilon, Wsum);      // both-unreliable -> 0
-
     // ── Content-diff double-exposure fallback ─────────────────────────────────
     // Video-analysis 2026-08-17 (Kratos hand-gesture melts at t=50/60/80):
     // when the flow gate rejects a pixel AND prev+curr LOOK VERY DIFFERENT at
