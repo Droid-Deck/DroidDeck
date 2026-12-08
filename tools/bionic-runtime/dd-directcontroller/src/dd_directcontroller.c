@@ -177,6 +177,7 @@ typedef struct ddc_slot {
     char *node_path;         /* UTF-8 unix path of FAKE_EVDEV_DIR/eventN, or NULL (no node check) */
     const uint8_t *view;     /* read-only MAP_SHARED view of the ring header, or NULL */
     uint32_t view_len;       /* DDC_RING_FULL_SIZE when the events are mapped too, else the header only */
+    uint32_t view_gen;       /* the ring's generation when the view was made: a new one = the file was replaced */
     int virt;                /* ring_path / node_path name a Steam virtual pad (allocated by sources_check) */
     ULONGLONG next_check;    /* earliest next open / node check (GetTickCount64), 0 = now */
     int node_present;
@@ -193,8 +194,9 @@ typedef struct ddc_slot {
     int ks_valid;
     volatile LONG guide_cancel;
     /* DD_DIRECTCONTROLLER_MEASURE: the newest pad state seen and whether an answer has matched it yet */
-    ddc_pad m_target;
+    ddc_pad m_target, m_base;    /* newest values / the values the current change was detected against */
     int64_t m_t0;
+    int m_t0_known;
     ULONGLONG m_since;
     int m_valid, m_delivered;
 } ddc_slot;
@@ -518,11 +520,18 @@ static void set_node(ddc_slot *s, int present) {
 
 /* The once-a-second checks of slot s: a view that no longer holds a ring goes, a missing one is opened,
  * the pad node is looked up. The file work happens outside s->lock, so a game thread never waits on it. */
+/* Under s->lock: whether the view still shows the ring it was made for. A producer that retires a ring (fakeinput's
+ * unpublish_uinput, a Steam pad that is destroyed and made again under the same node) bumps its generation and
+ * unlinks the file, leaving a valid header behind. */
+static int view_current(const ddc_slot *s) {
+    return ddc_valid(s->view) && ddc_ld32(s->view, DDC_OFF_GENERATION, __ATOMIC_ACQUIRE) == s->view_gen;
+}
+
 static void slot_check(ddc_slot *s) {
     if (!s->configured) return;
     AcquireSRWLockExclusive(&s->lock);
-    if (s->view && !ddc_valid(s->view)) {
-        ddc_log("slot %u: its ring file no longer holds a controller ring, re-opening", s->index);
+    if (s->view && !view_current(s)) {
+        ddc_log("slot %u: its ring file no longer holds the controller ring it had, re-opening", s->index);
         slot_close(s);
     }
     int need = !s->view;
@@ -534,6 +543,7 @@ static void slot_check(ddc_slot *s) {
     if (v && !s->view) {
         s->view = v;
         s->view_len = len;
+        s->view_gen = ddc_ld32(v, DDC_OFF_GENERATION, __ATOMIC_ACQUIRE);
         s->have_last = 0;
         v = NULL;
     }
@@ -550,9 +560,10 @@ static int slot_read(ddc_slot *s, ddc_snap *out) {
         ULONGLONG now = GetTickCount64();
         if (!s->next_check || now >= s->next_check) {
             s->next_check = now + DDC_RECHECK_MS;
-            if (s->view && !ddc_valid(s->view)) slot_close(s);
+            if (s->view && !view_current(s)) slot_close(s);
             if (!s->view) {
                 s->view = slot_map(s, &s->view_len);
+                if (s->view) s->view_gen = ddc_ld32(s->view, DDC_OFF_GENERATION, __ATOMIC_ACQUIRE);
                 s->have_last = 0;
             }
             set_node(s, node_exists(s));
@@ -629,24 +640,27 @@ static void measure_call(ddc_slot *s, const ddc_snap *snap, const DDC_GAMEPAD *g
     int64_t t = now_unix_us();
     int change = 0, replaced = 0, seen = 0, behind = 0;
     int64_t lag = 0;
-    if (!s->m_valid || !ddc_pad_same(&cur, &s->m_target)) {
+    if (!s->m_valid || !ddc_pad_same(&cur, &s->m_base)) {
         if (s->m_valid) {
             change = 1;
             replaced = !s->m_delivered;
         }
         int64_t ev = s->view_len >= DDC_RING_FULL_SIZE ? ddc_newest_event_us(s->view) : 0;
-        s->m_t0 = ev && ev <= t + 1000000 && ev >= t - 10000000 ? ev : t;
-        s->m_target = cur;
+        s->m_t0_known = ev && ev <= t + 1000000 && ev >= t - 10000000;
+        s->m_t0 = s->m_t0_known ? ev : t;
+        s->m_target = s->m_base = cur;
         s->m_valid = 1;
         s->m_delivered = !change; /* the state at the first call is no change */
         s->m_since = GetTickCount64();
     } else if (!pad_equal(&cur, &s->m_target)) {
-        s->m_target = cur; /* drift inside the tolerance: compare with the newest values */
+        /* movement inside the tolerance: answers are matched against the newest values, while a change is still
+         * measured from where the last one started, so a slow sweep is counted once it has moved far enough */
+        s->m_target = cur;
     }
     if (ddc_pad_same(&got, &s->m_target)) {
         if (!s->m_delivered) {
             s->m_delivered = 1;
-            seen = 1;
+            seen = s->m_t0_known; /* without the event's own time the lag is unknown: no sample */
             lag = t - s->m_t0;
             if (lag < 0) lag = 0;
         }
@@ -677,9 +691,9 @@ static void measure_call(ddc_slot *s, const ddc_snap *snap, const DDC_GAMEPAD *g
  * change: each line covers one mode and one set of pads). Never on a game thread. */
 static void measure_flush(int force) {
     if (!g_measure) return;
-    ULONGLONG now = GetTickCount64();
     uint32_t hist[DDC_MEASURE_BUCKETS];
     AcquireSRWLockExclusive(&g_meas.lock);
+    ULONGLONG now = GetTickCount64();
     ULONGLONG span = g_meas.start ? now - g_meas.start : 0;
     if (!g_meas.start || (!force && span < DDC_MEASURE_WINDOW_MS)) {
         ReleaseSRWLockExclusive(&g_meas.lock);
@@ -797,12 +811,19 @@ static void sources_check(void) {
     if (on == g_virt_on && (!on || (count == g_virt_count && !memcmp(nodes, g_virt_nodes, count * sizeof nodes[0]))))
         return;
     if (g_virt_on >= 0) measure_flush(1);
+    int short_of_memory = 0;
     for (uint32_t i = 0; i < DDC_SLOTS; i++) {
         ddc_slot *s = &g_slots[i];
         char *new_ring = NULL, *new_node = NULL;
         if (on && i < count) {
             new_ring = path_dup("%s/.uinput-event%u", nodes[i]);
             new_node = path_dup("%s/event%u", nodes[i]);
+            if (!new_ring || !new_node) {
+                if (new_ring) HeapFree(GetProcessHeap(), 0, new_ring);
+                if (new_node) HeapFree(GetProcessHeap(), 0, new_node);
+                new_ring = new_node = NULL;
+                short_of_memory = 1;
+            }
         }
         AcquireSRWLockExclusive(&s->lock);
         slot_close(s);
@@ -821,14 +842,10 @@ static void sources_check(void) {
         s->next_check = 0;
         s->node_present = 0;
         s->missing_logged = s->absent_logged = 0;
-        s->seen_valid = s->ks_valid = s->m_valid = 0;
+        s->seen_valid = s->m_valid = 0; /* XInputGetKeystroke keeps its state: keys held now still get their release */
         ReleaseSRWLockExclusive(&s->lock);
         if (old_ring) HeapFree(GetProcessHeap(), 0, old_ring);
         if (old_node) HeapFree(GetProcessHeap(), 0, old_node);
-        if (on && !s->virt) {
-            if (new_ring) HeapFree(GetProcessHeap(), 0, new_ring);
-            if (new_node) HeapFree(GetProcessHeap(), 0, new_node);
-        }
     }
     if (on) {
         char list[128] = "";
@@ -841,7 +858,8 @@ static void sources_check(void) {
         ddc_log("source: DroidDeck's pads (FAKE_EVDEV_MEMFD_PATHS)%s",
                 g_source == SRC_APP ? ", as DD_DIRECTCONTROLLER_SOURCE asks" : ": no Steam virtual pad");
     }
-    g_virt_on = on;
+    /* a slot left without its paths is tried again at the next check */
+    g_virt_on = short_of_memory ? -1 : on;
     g_virt_count = count;
     memcpy(g_virt_nodes, nodes, count * sizeof nodes[0]);
 }
@@ -1120,6 +1138,14 @@ static void measure_rest_checks(void) {
         DDC_STATE w;
         memset(&w, 0, sizeof w);
         if (g_fwd.get_state(i, &w) != ERROR_SUCCESS) continue;
+        ddc_snap again;
+        AcquireSRWLockExclusive(&s->lock);
+        ok = slot_read(s, &again);
+        ReleaseSRWLockExclusive(&s->lock);
+        if (!ok || again.seq != snap.seq || again.generation != snap.generation) {
+            have[i] = 0; /* it moved while Wine answered: not a state at rest */
+            continue;
+        }
         ddc_pad cur, got = {(uint16_t)(w.Gamepad.wButtons & ~DDC_XI_GUIDE), w.Gamepad.bLeftTrigger,
                             w.Gamepad.bRightTrigger, w.Gamepad.sThumbLX, w.Gamepad.sThumbLY, w.Gamepad.sThumbRX,
                             w.Gamepad.sThumbRY};
@@ -1137,19 +1163,36 @@ static void measure_rest_checks(void) {
     }
 }
 
-static DWORD WINAPI watch_thread(LPVOID param) {
+/* Loads Wine's xinput and lets it set itself up (its update thread, the pad list, a desktop process for a program
+ * without one happen on its first call, not when it loads), then sends the speeds a game set meanwhile. On its own
+ * thread, so the watch thread keeps reading the mode file even if Wine's xinput stalls. */
+static DWORD WINAPI rumble_preload(LPVOID param) {
     (void)param;
     InitOnceExecuteOnce(&g_rumble.once, rumble_once, NULL, NULL);
-    if (__atomic_load_n(&g_fwd.ok, __ATOMIC_ACQUIRE)) {
-        /* Wine's xinput sets itself up (its update thread, the pad list, a desktop process for a program
-         * without one) on its first call, not when it loads: one state read here does that before a rumble */
-        for (DWORD i = 0; i < DDC_SLOTS; i++) {
-            DDC_STATE st;
-            g_fwd.get_state(i, &st);
-        }
+    if (!__atomic_load_n(&g_fwd.ok, __ATOMIC_ACQUIRE)) return 0;
+    for (DWORD i = 0; i < DDC_SLOTS; i++) {
+        DDC_STATE st;
+        g_fwd.get_state(i, &st);
     }
     HANDLE w = __atomic_load_n(&g_rumble.wake, __ATOMIC_ACQUIRE);
-    if (w) SetEvent(w); /* speeds a game set while Wine's xinput was loading */
+    if (w) {
+        SetEvent(w);
+    } else if (__atomic_load_n(&g_mode, __ATOMIC_ACQUIRE) == MODE_DIRECT) {
+        for (DWORD i = 0; i < DDC_SLOTS; i++) { /* no worker: the recorded speeds go out here, once */
+            AcquireSRWLockExclusive(&g_rumble.lock);
+            DDC_VIBRATION v = {g_rumble.game_l[i], g_rumble.game_r[i]};
+            ReleaseSRWLockExclusive(&g_rumble.lock);
+            if (v.wLeftMotorSpeed || v.wRightMotorSpeed) g_fwd.set_state(i, &v);
+        }
+    }
+    return 0;
+}
+
+static DWORD WINAPI watch_thread(LPVOID param) {
+    (void)param;
+    HANDLE pre = CreateThread(NULL, 0, rumble_preload, NULL, 0, NULL);
+    if (pre) CloseHandle(pre);
+    else rumble_preload(NULL);
     ULONGLONG next_slots = GetTickCount64() + DDC_RECHECK_MS;
     for (;;) {
         Sleep(DDC_CTL_POLL_MS);
