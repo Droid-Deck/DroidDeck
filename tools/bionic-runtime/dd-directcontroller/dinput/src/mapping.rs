@@ -10,6 +10,10 @@
 //!   one pad and one source, that one;
 //! * the generic pad identity (1234:5678 + slot, without FAKE_EVDEV_IDENTITY): that app slot;
 //! * anything else is not a DroidDeck pad and stays Wine's.
+//!
+//! A wrapped device is bound to the source identity of its pad in the same table read the pad was
+//! chosen from (`Sources::ids`), so a change of the table between choosing and wrapping cannot bind
+//! it to the replacement; from then on `Binding` checks the pad's source before every read.
 
 use crate::ring::Kind;
 
@@ -36,6 +40,9 @@ pub fn serial_from_path<C: Copy + Into<u32>>(path: &[C]) -> Option<u32> {
     None
 }
 
+/// A pad's source identity: its kind and the token of the opened file (win/sources.rs Src::token).
+pub type SrcId = (Kind, u32);
+
 /// The pads that are sources now, in pad order (crate::ring::select).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Sources {
@@ -44,16 +51,29 @@ pub struct Sources {
     pub n: usize,
     /// Pad indices in order.
     pub pads: [usize; 4],
+    /// Each pad's source identity in this table, by pad index.
+    pub ids: [Option<SrcId>; 4],
 }
 
 impl Sources {
     pub fn from_list(list: &[(usize, Kind)]) -> Sources {
-        let mut s = Sources { steam: list.first().is_some_and(|(_, k)| matches!(k, Kind::Steam(_))), n: 0, pads: [0; 4] };
+        let mut s = Sources { steam: list.first().is_some_and(|(_, k)| matches!(k, Kind::Steam(_))), n: 0, pads: [0; 4], ids: [None; 4] };
         for (p, _) in list.iter().take(4) {
             s.pads[s.n] = *p;
             s.n += 1;
         }
         s
+    }
+
+    /// The same table with each pad's source identity.
+    pub fn with_ids(mut self, ids: [Option<SrcId>; 4]) -> Sources {
+        self.ids = ids;
+        self
+    }
+
+    /// The source identity of `pad` in this table.
+    pub fn id(&self, pad: usize) -> Option<SrcId> {
+        self.ids.get(pad).copied().flatten()
     }
 
     pub fn list(&self) -> &[usize] {
@@ -99,6 +119,59 @@ pub fn map(vid: u16, pid: u16, serial: Option<u32>, order: Option<(usize, usize)
     }
 }
 
+/// Whether `now` is still the source `bound`: an app ring is the same slot (its generation moves
+/// in the same file when the pad reconnects), a Steam virtual pad the same node and file (Steam
+/// makes a new file for a new pad).
+pub fn same_source(bound: SrcId, now: SrcId) -> bool {
+    bound.0 == now.0 && (matches!(bound.0, Kind::App(_)) || bound.1 == now.1)
+}
+
+/// What a check of a device's binding found.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Check {
+    Same,
+    /// The pad's source is another one now; `first` = this check found it (the device was bound to
+    /// `was`). Lost for good.
+    Lost { first: bool, was: Option<SrcId> },
+}
+
+/// An open device's binding to the source of its pad when it was resolved.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Binding {
+    bound: Option<SrcId>,
+    lost: bool,
+}
+
+impl Binding {
+    /// `bound` = the pad's identity in the table the pad was chosen from (None: the first source a
+    /// check sees binds it).
+    pub fn new(bound: Option<SrcId>) -> Binding {
+        Binding { bound, lost: false }
+    }
+
+    pub fn lost(&self) -> bool {
+        self.lost
+    }
+
+    /// The pad's source as it is now.
+    pub fn check(&mut self, now: SrcId) -> Check {
+        if self.lost {
+            return Check::Lost { first: false, was: self.bound };
+        }
+        match self.bound {
+            None => {
+                self.bound = Some(now);
+                Check::Same
+            }
+            Some(b) if same_source(b, now) => Check::Same,
+            Some(_) => {
+                self.lost = true;
+                Check::Lost { first: true, was: self.bound }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,5 +210,37 @@ mod tests {
         assert!(map(GENERIC_VID + 1, GENERIC_PID + 2, None, None, &src).is_err());
         assert!(map(0x28de, 0x11ff, None, Some((0, 1)), &src).is_err());
         assert!(map(X360_VID, X360_PID, None, Some((0, 1)), &Sources::default()).is_err());
+    }
+
+    /// win/device.rs try_wrap: the pad and its identity come from one table read; the binding is
+    /// checked against the pad's source before every read.
+    fn resolve_and_bind(src: &Sources, serial: Option<u32>, order: Option<(usize, usize)>) -> (usize, Binding) {
+        let (pad, _) = map(X360_VID, X360_PID, serial, order, src).unwrap();
+        (pad, Binding::new(src.id(pad)))
+    }
+
+    #[test]
+    fn a_device_is_bound_to_the_source_of_the_table_it_was_resolved_from() {
+        let app = Sources::from_list(&[(0, Kind::App(0))]).with_ids([Some((Kind::App(0), 5)), None, None, None]);
+        let steam = Sources::from_list(&[(0, Kind::Steam(16))]).with_ids([Some((Kind::Steam(16), 9)), None, None, None]);
+        // the app pad (serial 0) resolved from the app table; Steam's virtual pad takes pad 0 before
+        // the wrapper is made: the binding is still the app ring's, the first check finds Steam's
+        let (pad, mut b) = resolve_and_bind(&app, Some(0), None);
+        assert_eq!(pad, 0);
+        assert_eq!(b.check(steam.id(0).unwrap()), Check::Lost { first: true, was: Some((Kind::App(0), 5)) }, "swapped during creation: Wine");
+        assert_eq!(b.check(app.id(0).unwrap()), Check::Lost { first: false, was: Some((Kind::App(0), 5)) }, "for good, said once");
+        assert!(b.lost());
+        // unchanged: stays bound; an app ring re-opened (another token) is the same slot
+        let (_, mut b) = resolve_and_bind(&app, Some(0), None);
+        assert_eq!(b.check((Kind::App(0), 5)), Check::Same);
+        assert_eq!(b.check((Kind::App(0), 6)), Check::Same, "app ring: the slot is the identity");
+        // a Steam device: the same node in a new file is a new pad
+        let (_, mut b) = resolve_and_bind(&steam, None, Some((0, 1)));
+        assert_eq!(b.check((Kind::Steam(16), 9)), Check::Same);
+        assert!(matches!(b.check((Kind::Steam(16), 10)), Check::Lost { first: true, .. }));
+        // a table without identities: the first source seen binds
+        let mut b = Binding::new(Sources::from_list(&[(0, Kind::App(0))]).id(0));
+        assert_eq!(b.check((Kind::App(0), 1)), Check::Same);
+        assert!(matches!(b.check((Kind::Steam(16), 2)), Check::Lost { first: true, .. }));
     }
 }
