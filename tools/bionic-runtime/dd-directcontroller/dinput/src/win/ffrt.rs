@@ -8,8 +8,9 @@
 //! waits for a kick with no timeout) and calls XInputSetState with no lock held: Wine's holds its own
 //! lock across a synchronous output report, so it is never called from a game thread. The engine's
 //! output policy applies (a change of SEND_STEP or more, at most one non-zero update per
-//! SEND_GAP_NS, the same levels again every REFRESH_NS while they run, a stop at once); failures are
-//! logged at most once per FAIL_LOG_NS.
+//! SEND_GAP_NS while the motors run, a start from off at once, a refresh every REFRESH_NS while they
+//! run with one motor a step off so Wine's xinput writes it, a stop at once); failures are logged at
+//! most once per FAIL_LOG_NS.
 
 use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use core::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, AtomicUsize};

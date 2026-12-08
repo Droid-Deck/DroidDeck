@@ -754,12 +754,14 @@ fn effects_reach_wines_xinput_as_motor_levels() {
     }
     turn(&mut en, t0, &mut sent, true);
     assert_eq!(sent, vec![(PADN as u8, 0xFFFF, 0)], "full constant force on the low-frequency motor of pad 2");
-    // unchanged: the same levels again only after REFRESH_NS
+    // unchanged: a refresh only after REFRESH_NS, a step off so Wine's xinput writes a new report
     sent.clear();
-    turn(&mut en, t0 + 500 * MS, &mut sent, true);
+    turn(&mut en, t0 + 250 * MS, &mut sent, true);
     assert!(sent.is_empty());
+    turn(&mut en, t0 + 500 * MS, &mut sent, true);
+    assert_eq!(sent, vec![(PADN as u8, 0xFFFE, 0)]);
     turn(&mut en, t0 + 1000 * MS, &mut sent, true);
-    assert_eq!(sent, vec![(PADN as u8, 0xFFFF, 0)]);
+    assert_eq!(sent, vec![(PADN as u8, 0xFFFE, 0), (PADN as u8, 0xFFFF, 0)]);
     // Wine's path takes the pad (mode '0'): the motors stop at once
     sent.clear();
     {
