@@ -529,7 +529,7 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
             disp(pDown_, S.sDownB[l - 1], levelExtent(extent_, l));
             barPair(pyrA_[l], pyrB_[l]);
         }
-        if (gmBuffersReady_ && S.sGmReduce[gmSlot]) {
+        if (gmBuffersReady_ && cfg_.gmMode != 2 && S.sGmReduce[gmSlot]) {
             dd_->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pGmReduce_.pipeline);
             dd_->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pGmReduce_.layout, 0, 1, &S.sGmReduce[gmSlot], 0, nullptr);
             dd_->CmdDispatch(cmd, (uint32_t)(kGmThreads / 64), 1, 1);
