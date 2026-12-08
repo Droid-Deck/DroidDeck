@@ -203,6 +203,17 @@ fn set_state_fn() -> Option<SetStateFn> {
         SET_STATE.store(1, Release);
         return None;
     }
+    // Wine's xinput sets itself up (its update thread, the pad list, a desktop process for a program
+    // without one) on its first call, not when it loads: one state read per pad does that here, on the
+    // ticker, before the first effect.
+    let g = unsafe { GetProcAddress(m, b"XInputGetState\0".as_ptr()) };
+    if !g.is_null() {
+        let get: unsafe extern "system" fn(u32, *mut u8) -> u32 = unsafe { core::mem::transmute(g) };
+        let mut st = [0u8; 16];
+        for pad in 0..4u32 {
+            unsafe { get(pad, st.as_mut_ptr()) };
+        }
+    }
     let p = unsafe { GetProcAddress(m, b"XInputSetState\0".as_ptr()) };
     if p.is_null() {
         crate::log!("force feedback: {} has no XInputSetState: no motor turns", super::rt::W(&path[..n]));

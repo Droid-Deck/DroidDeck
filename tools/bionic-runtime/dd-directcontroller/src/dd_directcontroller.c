@@ -1140,6 +1140,14 @@ static void measure_rest_checks(void) {
 static DWORD WINAPI watch_thread(LPVOID param) {
     (void)param;
     InitOnceExecuteOnce(&g_rumble.once, rumble_once, NULL, NULL);
+    if (__atomic_load_n(&g_fwd.ok, __ATOMIC_ACQUIRE)) {
+        /* Wine's xinput sets itself up (its update thread, the pad list, a desktop process for a program
+         * without one) on its first call, not when it loads: one state read here does that before a rumble */
+        for (DWORD i = 0; i < DDC_SLOTS; i++) {
+            DDC_STATE st;
+            g_fwd.get_state(i, &st);
+        }
+    }
     HANDLE w = __atomic_load_n(&g_rumble.wake, __ATOMIC_ACQUIRE);
     if (w) SetEvent(w); /* speeds a game set while Wine's xinput was loading */
     ULONGLONG next_slots = GetTickCount64() + DDC_RECHECK_MS;
