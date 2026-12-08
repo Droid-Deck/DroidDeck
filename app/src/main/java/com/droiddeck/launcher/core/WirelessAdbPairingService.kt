@@ -404,6 +404,7 @@ class WirelessAdbPairingService : Service() {
         private fun publish(stage: Stage) { current.value = stage }
 
         fun start(context: Context, enableLimit: Boolean = false) {
+            if (!com.droiddeck.launcher.core.Features.current.selfAdb) return
             context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
             publish(Stage.Waiting)
             val intent = Intent(context, WirelessAdbPairingService::class.java).putExtra(EXTRA_ENABLE_LIMIT, enableLimit)

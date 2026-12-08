@@ -90,8 +90,9 @@ internal object NavTabs {
         return out
     }
 
-    fun available(s: FrontEndState, key: String): Boolean = when (key) {
-        "agent" -> AgentHost.available
+    fun available(s: FrontEndState, key: String): Boolean = when {
+        com.droiddeck.launcher.core.Features.current.tabOff(key) -> false
+        key == "agent" -> AgentHost.available
         else -> true
     }
 

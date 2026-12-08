@@ -341,6 +341,7 @@ object AddedGames {
     private val EXE_BUILD = Regex("([-_. ](x64|x86|win64|win32|64|32|shipping))+$")
 
     fun addExe(context: Context, exe: File): AddResult {
+        if (!com.droiddeck.launcher.core.Features.current.customGames) return AddResult.NotFound
         val app = context.applicationContext
         if (!exe.isFile) return AddResult.NotFound
         val path = canonical(exe)
@@ -373,6 +374,7 @@ object AddedGames {
 
     fun addFolder(context: Context, dir: File, onGame: (Game) -> Unit = {}, onChecking: (String?) -> Unit = {}, showHidden: Boolean = false): FolderResult {
         val app = context.applicationContext
+        if (!com.droiddeck.launcher.core.Features.current.customGames) return FolderResult(emptyList(), 0)
         if (guestPath(app, dir) == null) bindFolder(app, dir)
         val removed = SessionPrefs.removedAddedGames(app).toSet()
         val listed = listedFolders(app, removed)

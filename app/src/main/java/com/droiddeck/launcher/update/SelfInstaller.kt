@@ -27,6 +27,7 @@ object SelfInstaller {
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
 
     fun download(context: Context, apk: AppUpdates.Apk, progress: (Int) -> Unit): File {
+        check(com.droiddeck.launcher.core.Features.current.selfUpdate) { "Updates come from Google Play" }
         val dir = File(context.cacheDir, "updates")
         dir.listFiles()?.forEach { if (it.name != apk.name) FileUtils.delete(it) }
         dir.mkdirs()
@@ -92,6 +93,7 @@ object SelfInstaller {
 
     fun install(context: Context, apk: File, packageName: String = context.packageName, action: String = ACTION_STATUS,
                 onSession: (Int) -> Unit = {}) {
+        check(com.droiddeck.launcher.core.Features.current.bundledApkInstall) { "This build does not install other APKs" }
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(packageName)

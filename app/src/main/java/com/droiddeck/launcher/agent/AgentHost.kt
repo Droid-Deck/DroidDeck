@@ -186,7 +186,7 @@ object AgentHost {
         permission = prefs(app).getString(permissionKey(harness), null)?.takeIf { id -> harness.permissions.any { it.id == id } }
             ?: harness.permissions.first().id
         limits = decodeLimits(prefs(app).getString(limitsKey(harness), null))
-        available = LinuxRuntime.hasRootfs(app)
+        available = com.droiddeck.launcher.core.Features.current.agent && LinuxRuntime.hasRootfs(app)
         installed = harness.files.all { guestFileExists(app, it) }
         if (!installed) state = State.MISSING else if (state == State.MISSING) state = State.IDLE
         if (!loaded) {
@@ -713,7 +713,7 @@ object AgentHost {
             claimOpenUrl(app)
             claimDeviceCode(app)
             // proot comes from an add-on pack fetched after the app starts, so the runtime can become usable later.
-            if (!available && state != State.WORKING) available = LinuxRuntime.hasRootfs(app)
+            if (!available && state != State.WORKING) available = com.droiddeck.launcher.core.Features.current.agent && LinuxRuntime.hasRootfs(app)
             lab = LabProgress.read(LinuxRuntime.rootDir(app))
             AgentHostService.update(app)
         }

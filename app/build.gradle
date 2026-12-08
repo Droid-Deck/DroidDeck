@@ -126,6 +126,10 @@ def variantSuffixes = rootProject.file('tools/release/variants.txt').readLines()
     .collect { def f = it.trim().split(/\s+/); "${f[1]}=${f[2] == '-' ? '' : f[2]}" }
     .join(';')
 
+def playUploadKey = System.getenv('DROIDDECK_PLAY_UPLOAD_KEYSTORE')
+// The Play bundle must not carry the Steam shortcuts helper APK: Play bars apps from bundling other APKs as assets.
+def playRequested = gradle.startParameter.taskNames.any { it =~ /(assemble|bundle|package|lint|lintVital|test|install)Play/ }
+
 android {
     namespace 'com.droiddeck.launcher'
     compileSdk 34
@@ -138,6 +142,7 @@ android {
         targetSdkVersion 34
         versionCode 21
         versionName "0.8.0"
+        buildConfigField "boolean", "PLAY_STORE", "false"
         buildConfigField "String", "BUILD_LABEL", "\"${escapedBuildLabel}\""
         buildConfigField "String", "SOURCE_COMMIT", "\"${sourceCommit}\""
         buildConfigField "int", "PR_NUMBER", "${prNumber}"
@@ -178,6 +183,14 @@ android {
     }
 
     signingConfigs {
+        playUpload {
+            if (playUploadKey) {
+                storeFile file(playUploadKey)
+                storePassword System.getenv('DROIDDECK_PLAY_STORE_PASSWORD')
+                keyAlias System.getenv('DROIDDECK_PLAY_KEY_ALIAS')
+                keyPassword System.getenv('DROIDDECK_PLAY_KEY_PASSWORD') ?: System.getenv('DROIDDECK_PLAY_STORE_PASSWORD')
+            }
+        }
         testkey {
             storeFile file("${rootDir}/keystore/testkey.p12")
             storeType "PKCS12"
@@ -203,6 +216,15 @@ android {
         release {
             minifyEnabled false
             signingConfig signingConfigs.testkey
+        }
+        // The Google Play build: `./gradlew :app:bundlePlay`. Features Play policy disallows are off through
+        // BuildConfig.PLAY_STORE (core/Features.kt) and src/play/AndroidManifest.xml; see docs/play-store.md.
+        play {
+            initWith release
+            matchingFallbacks = ['release']
+            buildConfigField "boolean", "PLAY_STORE", "true"
+            // Play re-signs with the app signing key, so this is only the upload key; unsigned without it.
+            signingConfig playUploadKey ? signingConfigs.playUpload : null
         }
     }
 
@@ -309,14 +331,16 @@ if (uvcDir) {
 tasks.named('preBuild').configure { dependsOn(stageRuntimeAssets) }
 
 android.sourceSets.main.java.srcDir(rootProject.file('shortcuts/src/protocol/java'))
-def stageShortcuts = tasks.register('stageShortcuts', Copy) {
-    dependsOn(':shortcuts:assembleRelease')
-    from(project(':shortcuts').layout.buildDirectory.file('outputs/apk/release/shortcuts-release.apk'))
-    into(layout.buildDirectory.dir('shortcutsAssets'))
-    rename { 'shortcuts.apk' }
+if (!playRequested) {
+    def stageShortcuts = tasks.register('stageShortcuts', Copy) {
+        dependsOn(':shortcuts:assembleRelease')
+        from(project(':shortcuts').layout.buildDirectory.file('outputs/apk/release/shortcuts-release.apk'))
+        into(layout.buildDirectory.dir('shortcutsAssets'))
+        rename { 'shortcuts.apk' }
+    }
+    android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('shortcutsAssets'))
+    tasks.named('preBuild').configure { dependsOn(stageShortcuts) }
 }
-android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('shortcutsAssets'))
-tasks.named('preBuild').configure { dependsOn(stageShortcuts) }
 
 def stageGogNotices = tasks.register('stageGogNotices', Copy) {
     from(layout.projectDirectory.dir('src/main/rust/stores/vendor/xdelta3')) { include 'LICENSE', 'README.droiddeck.md' }
@@ -342,7 +366,7 @@ def verifyRuntimeInputs = tasks.register('verifyRuntimeInputs', Exec) {
     commandLine([pythonExecutable, 'tools/release/runtime_inputs.py', 'verify'] + (allowStale ? ['--allow-stale-sources'] : []))
 }
 tasks.configureEach { task ->
-    if (task.name in ['packageDebug', 'packageRelease']) task.dependsOn(verifyRuntimeInputs)
+    if (task.name in ['packageDebug', 'packageRelease', 'packagePlay', 'packagePlayBundle']) task.dependsOn(verifyRuntimeInputs)
 }
 
 def rustCrateDir = layout.projectDirectory.dir('src/main/rust/stores')

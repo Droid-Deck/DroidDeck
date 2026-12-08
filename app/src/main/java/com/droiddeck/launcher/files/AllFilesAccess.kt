@@ -12,7 +12,7 @@ object AllFilesAccess {
     private val APP_FOLDERS = listOf("/Android/data", "/Android/obb")
 
     fun missing(sdk: Int = Build.VERSION.SDK_INT, granted: () -> Boolean = { Environment.isExternalStorageManager() }): Boolean =
-        sdk >= Build.VERSION_CODES.R && !granted()
+        com.droiddeck.launcher.core.Features.current.allFilesAccess && sdk >= Build.VERSION_CODES.R && !granted()
 
     fun state(sdk: Int = Build.VERSION.SDK_INT, granted: () -> Boolean = { Environment.isExternalStorageManager() }): String = when {
         sdk < Build.VERSION_CODES.R -> "not needed"

@@ -66,7 +66,7 @@ internal fun SteamIntegration.State.enabled(feature: Feature) = when (feature) {
     Feature.BLUETOOTH -> bluetooth
 }
 
-internal fun SteamIntegration.State.enabledCount() = Feature.entries.count { enabled(it) }
+internal fun SteamIntegration.State.enabledCount() = SteamIntegration.offered.count { enabled(it) }
 
 class SteamIntegrationFocusRequest(val feature: Feature?) {
     private var pending = true
@@ -93,7 +93,7 @@ internal fun SteamIntegrationGroup(
         revealRequest = focus?.takeIf { it.consume() }
         if (revealRequest != null) expanded = true
     }
-    val count = stringResource(R.string.integration_count, state.enabledCount(), Feature.entries.size)
+    val count = stringResource(R.string.integration_count, state.enabledCount(), SteamIntegration.offered.size)
     SettingsGroup(
         stringResource(R.string.integration_title),
         detail = count.takeUnless { collapsible },
@@ -107,8 +107,8 @@ internal fun SteamIntegrationGroup(
             }, sideBySide = true,
         )
         if (!collapsible || expanded) {
-            Feature.entries.forEachIndexed { i, feature ->
-                IntegrationRow(state, feature, revealRequest?.takeIf { it.feature == feature }, i < Feature.entries.lastIndex, onFeature, onAppInfo, onLocation)
+            SteamIntegration.offered.forEachIndexed { i, feature ->
+                IntegrationRow(state, feature, revealRequest?.takeIf { it.feature == feature }, i < SteamIntegration.offered.lastIndex, onFeature, onAppInfo, onLocation)
             }
         }
     }
@@ -228,7 +228,7 @@ internal fun IntegrationSuggestion(state: SteamIntegration.State, onOpen: () -> 
         ) {
             Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = pal.signal, modifier = Modifier.size(16.dp))
             Text(stringResource(R.string.integration_title), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1)
-            Text(stringResource(R.string.integration_count, state.enabledCount(), Feature.entries.size), fontSize = 12.sp,
+            Text(stringResource(R.string.integration_count, state.enabledCount(), SteamIntegration.offered.size), fontSize = 12.sp,
                 color = colors.onSurfaceVariant, maxLines = 1)
         }
         val closeSrc = remember { MutableInteractionSource() }
