@@ -234,7 +234,8 @@ static void read_clock_shift(int64_t shift[2]) {
 #define HOOK_SHIFT_MARK 0x000044c55ca1ab1eULL
 #define SVC_0 0xd4000001u
 
-// Where the deadline of such a call is, 0 for any other; *kind: its clock, 0 monotonic, 1 boot, -1 neither.
+// Where the deadline of such a call is, 0 for any other; *kind: its clock, 0 monotonic, 1 boot, -1 neither,
+// -2 the clock of the timerfd in the call's first argument.
 static uint64_t marked_deadline(const struct user_pt_regs *r, uint32_t insn, int *kind) {
   if (insn != SVC_0) return 0;
   uint64_t clock, at;
@@ -244,6 +245,10 @@ static uint64_t marked_deadline(const struct user_pt_regs *r, uint32_t insn, int
     return r->regs[3];
   }
   if (r->regs[5] != HOOK_SHIFT_MARK) return 0;
+  if (r->regs[8] == 86 && (r->regs[1] & 1)) {  // timerfd_settime(fd, TFD_TIMER_ABSTIME, new, old): the timer's clock
+    *kind = -2;
+    return r->regs[2] + 16;  // new->it_value
+  }
   if (r->regs[8] == 115 && (r->regs[1] & 1)) {  // clock_nanosleep(clock, TIMER_ABSTIME, deadline, remain)
     clock = r->regs[0];
     at = r->regs[2];
@@ -341,6 +346,27 @@ static void die(const char *fmt, ...) {
     syscall(SYS_futex, restore_ready_word, FUTEX_WAKE, 1, NULL, NULL, 0);
   }
   syscall(SYS_exit_group, 1);
+  __builtin_unreachable();
+}
+
+// A save given up before anything of the session was saved or ended: its processes run on as they were, and
+// the app keeps the session (SessionSnapshots.kt knows the code).
+#define EXIT_UNTOUCHED 75
+
+static void give_up(const char *fmt, ...) {
+  char line[512];
+  va_list ap;
+  va_start(ap, fmt);
+  int n = vsnprintf(line, sizeof(line) - 1, fmt, ap);
+  va_end(ap);
+  if (n < 0) n = 0;
+  if (n > (int)sizeof(line) - 2) n = (int)sizeof(line) - 2;
+  line[n++] = '\n';
+  syscall(SYS_write, 2, "ddsnap: ", 8);
+  syscall(SYS_write, 2, line, n);
+  syscall(SYS_write, TRACE_FD, line, n);
+  if (vk_nasked && !dump_committed) vk_rebuild_asked();
+  syscall(SYS_exit_group, EXIT_UNTOUCHED);
   __builtin_unreachable();
 }
 
@@ -826,29 +852,34 @@ static int hook_code(uint64_t ranges[][2], int max) {
 
 // A thread stopped in the hook short of such a call is stepped on to it (and stopped before it), so that the
 // restore finds the deadline in the call's arguments and moves it (marked_deadline()). Left where it was, it
-// would make the call after the restore with a deadline it worked out on the old kernel's clock.
+// would make the call after the restore with a deadline it worked out on the old kernel's clock. A thread
+// that cannot be brought there gives the save up (give_up()): the session runs on, and pending signals are
+// not part of a snapshot, so one the stepping took from the thread is given back first.
 static void step_to_call(pid_t tid, struct user_pt_regs *r, uint64_t ranges[][2], int nranges) {
   int inside = 0;
   for (int i = 0; i < nranges; i++) inside |= r->pc >= ranges[i][0] && r->pc < ranges[i][1];
-  for (int n = 0; inside && n < 4096; n++) {
+  if (!inside) return;
+  for (int n = 0; n < 4096; n++) {
     uint32_t insn = 0;
     int status;
-    if (peek_mem(r->pc, &insn, sizeof(insn)) != (long)sizeof(insn) || insn == SVC_0) {
+    if (peek_mem(r->pc, &insn, sizeof(insn)) != (long)sizeof(insn))
+      give_up("thread %d: its code could not be read while stepping it to a call", tid);
+    if (insn == SVC_0) {
       if (n) say("thread %d stepped %d instructions on to a call (nr %llu)", tid, n, (unsigned long long)r->regs[8]);
       return;
     }
-    if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) != 0) return;
-    if (waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status)) return;
+    if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) != 0 || waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status))
+      give_up("thread %d could not be stepped to a call: %s", tid, strerror(errno));
     if (WSTOPSIG(status) != SIGTRAP) {
-      // a signal came for the thread meanwhile: queued again as it came, not lost to the step
+      int sig = WSTOPSIG(status);
       siginfo_t info;
-      if (ptrace(PTRACE_GETSIGINFO, tid, 0, &info) == 0)
-        syscall(SYS_rt_tgsigqueueinfo, target, tid, WSTOPSIG(status), &info);
-      return;
+      if (ptrace(PTRACE_GETSIGINFO, tid, 0, &info) != 0 || syscall(SYS_rt_tgsigqueueinfo, target, tid, sig, &info) != 0)
+        syscall(SYS_tgkill, target, tid, sig);
+      give_up("thread %d took signal %d while being stepped to a call; the session runs on, try again", tid, sig);
     }
-    if (regs_get(tid, NT_PRSTATUS, r, sizeof(*r)) != 0) return;
+    if (regs_get(tid, NT_PRSTATUS, r, sizeof(*r)) != 0) give_up("thread %d: registers unreadable while stepping", tid);
   }
-  if (inside) say("thread %d stepped 4096 instructions without coming to a call", tid);
+  give_up("thread %d did not come to a call within 4096 instructions; the session runs on, try again", tid);
 }
 
 // Every thread of the set stepped on before anything is saved: what a stepped thread writes (shared memory
@@ -2897,10 +2928,11 @@ static void resume_directaudio(void) {
       cm->cmsg_len = CMSG_LEN(sizeof(int));
       int ring = obj_fd(r);
       memcpy(CMSG_DATA(cm), &ring, sizeof(int));
-      if (sendmsg(obj_fd(s), &msg, MSG_NOSIGNAL) == (ssize_t)sizeof(hello))
-        say("process %d's sound: the relay has its ring again", procs[so->holder].vpid);
-      else
-        say("process %d's sound: the relay could not be given its ring: %s", procs[so->holder].vpid, strerror(errno));
+      // Nothing has run yet: a thaw that stops here leaves the slot as it was, to be thawed again. Going on, the
+      // game's sound ring would fill with no reader and stop the game's mixer.
+      if (sendmsg(obj_fd(s), &msg, MSG_NOSIGNAL) != (ssize_t)sizeof(hello))
+        die("process %d's sound: the relay could not be given its ring: %s", procs[so->holder].vpid, strerror(errno));
+      say("process %d's sound: the relay has its ring again", procs[so->holder].vpid);
       break;
     }
   }
@@ -3214,6 +3246,16 @@ static int mapped_with(uint64_t at, uint64_t len, uint32_t prot) {
 }
 
 static int pc_in_code(uint64_t pc) { return mapped_with(pc, 4, PROT_READ | PROT_EXEC); }
+
+// The clock of the restored process's timerfd at `fd`, as marked_deadline() counts clocks.
+static int timerfd_kind(int fd) {
+  for (int f = 0; f < nfds; f++) {
+    if (fds[f].fd != fd || fds[f].kind != FD_OBJ || objs[fds[f].obj].kind != OBJ_TIMERFD) continue;
+    int clock = objs[fds[f].obj].clockid;
+    return clock == CLOCK_MONOTONIC ? 0 : clock == CLOCK_BOOTTIME || clock == CLOCK_BOOTTIME_ALARM ? 1 : -1;
+  }
+  return -1;
+}
 static int writable(uint64_t at, uint64_t len) { return mapped_with(at, len, PROT_READ | PROT_WRITE); }
 
 static void leave_kernel_stack(int index) __attribute__((noreturn));
@@ -3503,6 +3545,7 @@ static void restore_in_place(int index) {
     const struct user_pt_regs *r = &threads[i].regs;
     if (!pc_in_code(r->pc)) continue;
     uint64_t at = marked_deadline(r, *(const uint32_t *)(uintptr_t)r->pc, &kind);
+    if (kind == -2) kind = timerfd_kind((int)r->regs[0]);
     if (!at || kind < 0 || !writable(at, 2 * sizeof(int64_t))) continue;
     deadline_add((int64_t *)(uintptr_t)at, set.shift_ns[kind] - clock_shift[kind]);
   }
