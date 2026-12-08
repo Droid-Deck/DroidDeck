@@ -173,6 +173,13 @@ class NativeHookProcPidsTest(unittest.TestCase):
         self.assertTrue(got[f"at:/proc/{old}|stat"].startswith(f"{old} ("))
         self.assertEqual(got[f"/proc/{old}/stat"].split(" ")[0], got[f"at:/proc/{old}|stat"].split(" ")[0])
 
+    def test_a_task_below_a_process_directory_is_named_by_its_old_id(self):
+        real = self.start("session")
+        old = unused_pid()
+        got = self.probe([(old, real)], f"at:/proc/{old}|task/{old}/status", f"at:/proc/{old}|task/{old}/stat")
+        self.assertEqual([str(old)], self.field(got[f"at:/proc/{old}|task/{old}/status"], "Pid"))
+        self.assertTrue(got[f"at:/proc/{old}|task/{old}/stat"].startswith(f"{old} ("))
+
     def test_a_process_monitor_is_shown_root_ids_with_old_pids(self):
         if os.getuid() == 0:
             self.skipTest("the app's ids are root's already")

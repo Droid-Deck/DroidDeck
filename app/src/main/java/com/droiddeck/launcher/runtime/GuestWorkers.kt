@@ -405,6 +405,8 @@ object GuestWorkers {
     private val aliases = java.util.concurrent.ConcurrentHashMap<Int, Int>()
     // An alias whose number an older session of this run still owns: taken up once that one's teardown ends
     private val pendingAliases = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    // The numbers serve() handed out in this run (it skips alias keys)
+    private val issued = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
     // The sessions of this run whose teardown (stopGuests) has ended
     private val retired = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
     // Held for a launch's last word, for marking a session stopped, and for registering an alias
@@ -416,16 +418,25 @@ object GuestWorkers {
         synchronized(authorizing) {
             // a startup that was stopped before it got here must not take the alias from the next one
             if (current <= stopped) return
-            if (old <= session && old !in retired) {
-                // That older session has stopped running but may still be sending requests: they are refused
-                // from now on, and the alias waits until its teardown has ended its programs.
-                synchronized(slots) { stopped = maxOf(stopped, old) }
-                pendingAliases[old] = current
-            } else aliases[old] = current
+            synchronized(slots) {
+                if (old in issued && old !in retired) {
+                    // That older session has stopped running but may still be sending requests: they are refused
+                    // from now on, and the alias waits until its teardown has ended its programs.
+                    stopped = maxOf(stopped, old)
+                    pendingAliases[old] = current
+                } else aliases[old] = current
+            }
         }
     }
 
-    private fun ownerOf(named: Int): Int = aliases[named] ?: named
+    internal fun ownerOf(named: Int): Int = aliases[named] ?: named
+
+    /** The next session's number: never one a restored session's requests name. */
+    internal fun nextSession(): Int = synchronized(slots) {
+        do ++session while (aliases.containsKey(session))
+        issued += session
+        session
+    }
     private val warming = java.util.concurrent.atomic.AtomicBoolean(false)
     private const val WARM_WORKERS = 2
     // A game's start hands off a burst of programs (Wine's services, the agent's checks) within a few
@@ -819,8 +830,7 @@ object GuestWorkers {
         this.context = app
         val number = synchronized(slots) {
             warmTarget = WARM_WORKERS
-            do ++session while (aliases.containsKey(session))
-            session
+            nextSession()
         }
         refill(app)
         keepPriorities()

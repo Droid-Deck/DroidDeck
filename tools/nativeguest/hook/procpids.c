@@ -193,7 +193,7 @@ static int open_proc_pid_file(const char *path, int flags, int real_ids) {
 }
 
 // open_proc_pid_file() for name relative to dirfd: the directory's own ids are the kernel's, an id that
-// name starts with below /proc or a task directory is the caller's.
+// name starts with below /proc or a task directory, or after a process directory's "task/", is the caller's.
 static int open_proc_pid_file_at(int dirfd, const char *name, int flags) {
     if (dirfd < 0 || !name || name[0] == '/' || (flags & O_ACCMODE) != O_RDONLY) return -2;
     const char *base = strrchr(name, '/');
@@ -211,15 +211,21 @@ static int open_proc_pid_file_at(int dirfd, const char *name, int flags) {
         memcpy(path + n + 1, name, strlen(name) + 1);
         return open_proc_pid_file(path, flags, 0);
     }
-    const char *rest = name;
+    const char *rest = name, *task = NULL;
+    if (n > 5 && strcmp(path + n - 5, "/task") == 0) task = name;
+    else if (n > 6 && strspn(path + 6, "0123456789") == (size_t)n - 6 && strncmp(name, "task/", 5) == 0) task = name + 5;
     long id = -1;
-    if (n > 5 && strcmp(path + n - 5, "/task") == 0 && name[0] >= '1' && name[0] <= '9') {
+    if (task && task[0] >= '1' && task[0] <= '9') {
         char *end;
-        id = strtol(name, &end, 10);
-        rest = end;
+        long tid = strtol(task, &end, 10);
+        if (*end == '/' || *end == '\0') {
+            id = tid;
+            rest = end;
+        }
     }
     int used = id < 0 ? snprintf(path + n, sizeof(path) - (size_t)n, "/%s", rest)
-                      : snprintf(path + n, sizeof(path) - (size_t)n, "/%d%s", g_pid_real((int)id), rest);
+                      : snprintf(path + n, sizeof(path) - (size_t)n, "%s/%d%s", task == name ? "" : "/task",
+                                 g_pid_real((int)id), rest);
     if (used < 0 || (size_t)used >= sizeof(path) - (size_t)n) return -2;
     return open_proc_pid_file(path, flags, 1);
 }
