@@ -82,8 +82,9 @@ static void sleep_us(uint64_t us) {
 
 static int enabled(void) {
     if (state == 0) {
-        const char *v = getenv("DD_KGSL_PACE");
-        state = v != NULL && v[0] == '0' ? -1 : 1;
+        // only in a session that can be frozen, where a thaw writes its memory back at once; others allocate as before
+        const char *on = getenv("DD_SNAPSHOTS"), *v = getenv("DD_KGSL_PACE");
+        state = on == NULL || on[0] != '1' || (v != NULL && v[0] == '0') ? -1 : 1;
     }
     return state > 0;
 }

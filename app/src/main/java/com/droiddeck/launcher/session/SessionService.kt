@@ -1003,10 +1003,12 @@ class SessionService : Service() {
             // saved to storage: its processes were ended on purpose. ddsnap ends them before the save is in
             // place, so a session that ends while it saves is stopped once the save has reported.
             val code = program ?: status ?: -1
-            mainHandler.post {
-                if (snapshotSaving && savingGen == gen) exitDuringSave = code
-                else stopSession(if (snapshotSaved) 0 else code, gen)
-            }
+            if (snapshotSaving && savingGen == gen) {
+                mainHandler.post {
+                    if (snapshotSaving && savingGen == gen) exitDuringSave = code
+                    else stopSession(if (snapshotSaved) 0 else code, gen)
+                }
+            } else stopSession(if (snapshotSaved) 0 else code, gen)
         }, null, sessionLog.takeIf { "PROOT_PROFILE=1" in hostEnv.asArray() }) }
         Log.i(TAG, "session pid $pid, log ${sessionLog.path}")
         if (gen != sessionGen || !SessionState.running) {
@@ -1732,8 +1734,8 @@ class SessionService : Service() {
     @Volatile private var snapshotSaving = false
     // How the session's process ended while a save was under way (main thread)
     private var exitDuringSave: Int? = null
-    // The session generation the running save belongs to (main thread)
-    private var savingGen = 0
+    // The session generation the running save belongs to
+    @Volatile private var savingGen = 0
 
     private fun saveSnapshot() {
         if (!SessionState.running || !SessionState.snapshotsOn || snapshotSaving) return

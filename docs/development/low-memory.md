@@ -281,5 +281,6 @@ A thaw of Trails in the Sky takes 1.4 GB of GPU memory in 1.3 s.
 `preload/kgslpace.c` therefore holds a process's GPU memory growth to 480 MB/s after a 48 MB burst.
 Before an object larger than 12 MB it takes 192 MB (or the object's size) in 2 MB pieces at
 320 MB/s, gives them back and waits 150 ms (the driver frees on a worker), so the object and those
-after it find the zone free. It does not do that with less than 1.5 GB available. `DD_KGSL_PACE=0`
-turns it off.
+after it find the zone free. It does not do that with less than 1.5 GB available. It is on only in a
+session with snapshots on (`DD_SNAPSHOTS=1`); any other session allocates as it always did.
+`DD_KGSL_PACE=0` turns it off there too.
