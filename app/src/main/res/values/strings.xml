@@ -1438,6 +1438,11 @@
     <string name="agent_action_sign_in">Sign in</string>
     <string name="agent_action_free">Free models</string>
     <string name="agent_action_add_key">Add key</string>
+    <string name="agent_action_manage_keys">Manage API keys</string>
+    <string name="agent_action_sign_out">Sign out</string>
+    <string name="agent_sign_out_title">Sign out of %1$s?</string>
+    <string name="agent_sign_out_message">This clears credentials saved by this CLI on this device. Your chats and files stay here, and your browser stays signed in. Keys set through environment variables are unchanged.</string>
+    <string name="agent_sign_out_failed">Could not sign out. Try again.</string>
     <string name="agent_key_hint">Paste your %1$s key</string>
     <string name="agent_key_optional_hint">API key, if the server needs one</string>
     <string name="agent_key_server_hint">Server address, like 192.168.1.20:11434</string>
