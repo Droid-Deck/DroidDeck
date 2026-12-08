@@ -29,6 +29,7 @@ FEX_DEPENDENCIES = (FEX_APPID, SNIPER_APPID, SLR4_APPID)
 REQUIRED_TOOLS = (PROTON_ARM64_APPID,) + FEX_DEPENDENCIES
 ARM64_TOOL_DEPENDENCIES = (("1826330", "Proton EasyAntiCheat Runtime"),
                            ("1070560", "Steam Linux Runtime 1.0 (scout)"))
+ANTICHEAT_RUNTIMES = (("1826330", "easyanticheat_x64.so"), ("1161040", "beclient_x64.so"))
 # "0" = the app's "Valve Proton only when needed": Valve's ARM64 Proton is fetched only for a title or
 # default set to a tool built from it, or while no own Proton build is installed.
 VALVE_PROTON_ENV = "DD_VALVE_PROTON"
@@ -1104,13 +1105,17 @@ def app_manifest(steam_root, app):
     return None
 
 
-def manifest_number(tokens, key):
+def manifest_string(tokens, key):
     quoted = '"%s"' % key.lower()
     for i in range(len(tokens) - 1):
         if tokens[i].lower() == quoted:
-            value = tokens[i + 1].strip('"')
-            return int(value) if value.isdigit() else 0
-    return 0
+            return tokens[i + 1].strip('"')
+    return ""
+
+
+def manifest_number(tokens, key):
+    value = manifest_string(tokens, key)
+    return int(value) if value.isdigit() else 0
 
 
 def manifest_flags(tokens):
@@ -1198,7 +1203,29 @@ def tool_downloads(steam_root, valve_needed=None):
             wanted.append((app, "install"))
         elif not manifest_flags(tokens) & FULLY_INSTALLED or manifest_flags(tokens) & UPDATE_REQUIRED:
             wanted.append((app, "update"))
-    return wanted
+    return wanted + anticheat_runtime_downloads(steam_root)
+
+
+def holds_file(folder, name):
+    name = name.lower()
+    return any(name in (f.lower() for f in files) for _, _, files in os.walk(folder))
+
+
+def anticheat_runtime_downloads(steam_root):
+    wanted = []
+    for app, bridge in ANTICHEAT_RUNTIMES:
+        for path in manifest_paths(steam_root, app):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    installdir = manifest_string(tokenize(f.read()), "installdir")
+            except OSError:
+                continue
+            if not installdir or not holds_file(os.path.join(os.path.dirname(path), "common", installdir), bridge):
+                wanted.append((app, "update"))
+            break
+    if wanted and any(t.get("x86_64") and t["dir"].startswith(OWN_PROTON) for t in tool_catalog(steam_root)):
+        return wanted
+    return []
 
 
 def fex_missing(steam_root):

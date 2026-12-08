@@ -200,6 +200,53 @@ class SteamToolManifestSeedTest(unittest.TestCase):
         self.assertIn('steam-compatibility "$steam_root" --seed-arm64-tools', arm64)
         self.assertNotIn("--seed-arm64-tools", x64)
 
+    def proton(self, name, x86_64=True):
+        folder = self.steam / "compatibilitytools.d" / name
+        (folder / ("files/lib/wine/x86_64-unix" if x86_64 else "files/bin-arm64")).mkdir(parents=True)
+        (folder / "droiddeck-proton-wrap").write_text("")
+        return folder
+
+    def runtime_downloads(self):
+        return COMPAT["anticheat_runtime_downloads"](str(self.steam))
+
+    def test_a_seeded_runtime_without_files_is_updated_once_x86_64_proton_is_installed(self):
+        self.seed()
+        self.proton("DroidDeck-Proton 11-14.5")
+        self.assertEqual(self.runtime_downloads(), [])
+        self.proton("DroidDeck-Proton 11-14.5 x86-64")
+        self.assertEqual(self.runtime_downloads(), [(EAC_ID, "update")])
+        with mock.patch.dict(COMPAT["os"].environ, {"DD_VALVE_PROTON": "1"}):
+            self.assertIn((EAC_ID, "update"), COMPAT["tool_downloads"](str(self.steam)))
+        bridge = self.steam / "steamapps/common" / EAC_NAME / "v2/lib64/EasyAntiCheat_x64.so"
+        bridge.parent.mkdir(parents=True)
+        bridge.write_bytes(b"")
+        self.assertEqual(self.runtime_downloads(), [])
+        with mock.patch.dict(COMPAT["os"].environ, {"DD_VALVE_PROTON": "1"}):
+            self.assertNotIn((EAC_ID, "update"), COMPAT["tool_downloads"](str(self.steam)))
+
+    def test_runtimes_are_never_installed_without_a_manifest(self):
+        self.proton("DroidDeck-Proton 11-14.5 x86-64")
+        self.assertEqual(self.runtime_downloads(), [])
+        self.manifest(SCOUT_ID).write_text(COMPAT["manifest_text"](SCOUT_ID, SCOUT_NAME, SCOUT_NAME, True))
+        self.assertEqual(self.runtime_downloads(), [])
+
+    def test_other_x86_64_tools_do_not_request_runtimes(self):
+        self.seed()
+        self.proton("GE-Proton10-25")
+        self.assertEqual(self.runtime_downloads(), [])
+
+    def test_a_battleye_runtime_without_files_in_another_library_is_updated(self):
+        other = self.root / "SD"
+        (other / "steamapps/common/Proton BattlEye Runtime").mkdir(parents=True)
+        (other / "steamapps/appmanifest_1161040.acf").write_text(
+            COMPAT["manifest_text"]("1161040", "Proton BattlEye Runtime", "Proton BattlEye Runtime"))
+        (self.steam / "steamapps/libraryfolders.vdf").write_text(
+            '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n}\n' % other)
+        self.proton("DroidDeck-Proton 11-14.5 x86-64")
+        self.assertEqual(self.runtime_downloads(), [("1161040", "update")])
+        (other / "steamapps/common/Proton BattlEye Runtime/BEClient_x64.so").write_bytes(b"")
+        self.assertEqual(self.runtime_downloads(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
