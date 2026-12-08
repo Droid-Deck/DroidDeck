@@ -22,6 +22,7 @@ if [ "${1:-}" = --channel ]; then
 fi
 installed_build() {
   local newest
+  [ -e "$steam_root/package/droiddeck-syncing" ] && return 0
   newest=$(ls -t "$steam_root"/package/steam_client_*linuxarm64.manifest "$steam_root/package/droiddeck-installed" 2>/dev/null | head -n 1)
   case $newest in
     "") ;;
@@ -38,6 +39,7 @@ stamp=$steam_root/package/droiddeck-installed
 legacy_stamp=$steam_root/package/bannerlator-installed
 unconfirmed=$steam_root/package/droiddeck-unconfirmed
 repair_request=$HOME/.dd-steam-repair
+syncing=$steam_root/package/droiddeck-syncing
 parts=$steam_root/package/droiddeck-download
 if [ -f "$legacy_stamp" ] && [ ! -f "$stamp" ]; then
   mv -f "$legacy_stamp" "$stamp" || true
@@ -93,7 +95,7 @@ if [ "${1:-}" = --sync ]; then
     exit 0
   fi
 fi
-[ -z "$sync" ] && [ -z "$cache_only" ] && [ -x "$steam_root/steamrtarm64/steam" ] && [ -f "$stamp" ] && exit 0
+[ -z "$sync" ] && [ -z "$cache_only" ] && [ -x "$steam_root/steamrtarm64/steam" ] && [ -f "$stamp" ] && [ ! -e "$syncing" ] && exit 0
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -304,13 +306,16 @@ run_parallel() {
 }
 
 fetch_manifest() {
+  local http
   cdn=""
+  manifest_missing=""
   for candidate in $cdn_list; do
-    if curl -fsSL --connect-timeout 10 --max-time 30 --retry 2 --retry-connrefused --retry-delay 3 \
-        "$candidate/$manifest" -o "$work/manifest"; then
+    if http=$(curl -fsSL --connect-timeout 10 --max-time 30 --retry 2 --retry-connrefused --retry-delay 3 \
+        -w '%{http_code}' "$candidate/$manifest" -o "$work/manifest"); then
       cdn=$candidate
       break
     fi
+    [ "$http" = 404 ] && manifest_missing=1
   done
   if [ -z "$cdn" ]; then
     echo "droiddeck-steam-install: no Steam client CDN answered for $manifest" >&2
@@ -336,14 +341,24 @@ fetch_manifest() {
 }
 if [ -n "$sync" ]; then
   matched=""
+  unchecked=()
   for branch in "$beta_channel" publicbeta "$stable_channel" ""; do
     manifest=steam_client_${branch:+${branch}_}linuxarm64
-    if fetch_manifest 2>/dev/null && [ "$version" = "$sync" ]; then
-      matched=1
-      break
+    if fetch_manifest 2>>"$work/search.log"; then
+      [ "$version" = "$sync" ] && { matched=1; break; }
+    elif [ -z "$manifest_missing" ]; then
+      unchecked+=("${branch:-plain}")
     fi
   done
-  [ -n "$matched" ] || { echo "droiddeck-steam-install: Valve has no arm64 Steam client of build $sync" >&2; exit 1; }
+  if [ -z "$matched" ]; then
+    if [ ${#unchecked[@]} -gt 0 ]; then
+      cat "$work/search.log" >&2
+      echo "droiddeck-steam-install: could not check the ${unchecked[*]} channel(s); no arm64 Steam client of build $sync among the others" >&2
+    else
+      echo "droiddeck-steam-install: Valve has no arm64 Steam client of build $sync" >&2
+    fi
+    exit 1
+  fi
 elif ! fetch_manifest; then
   if [ -n "$pinned" ] || [ "$steam_channel" = "$stable_channel" ]; then
     exit 1
@@ -416,6 +431,8 @@ if [ -n "$cache_only" ]; then
 fi
 if [ -n "$sync" ]; then
   echo "== STEP $(date -u +%H:%M:%S) updating the arm64 Steam client to $version (was ${installed:-none}) for the x86-64 client"
+  mkdir -p "$steam_root/package"
+  echo "$version" > "$syncing"
 fi
 if [ -z "$applied" ]; then
 total=$(grep -c . "$work/parts" 2>/dev/null || echo 0)
@@ -480,6 +497,7 @@ ln -sfn "$steam_root/linuxarm64" "$HOME/.steam/sdkarm64"
 ln -sfn "$steam_root/steamrtarm64" "$HOME/.steam/binarm64"
 ln -sfn "$steam_root/linux32" "$HOME/.steam/sdk32"
 echo "$version" > "$stamp"
+rm -f "$syncing"
 rm -rf "$parts"
 if [ -n "$fallback" ]; then
   echo "$stable_channel" > "$channel_state"

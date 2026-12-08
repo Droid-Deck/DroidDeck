@@ -74,7 +74,10 @@ if action[:1] == ['norange'] and offset:
     done(33)
 import time
 time.sleep(float(os.environ.get('TEST_SLEEP', '0')))
-data = open(os.path.join(os.environ['TEST_CDN'], name), 'rb').read()
+source = os.path.join(os.environ['TEST_CDN'], name)
+if not os.path.exists(source):
+    done(22, '404')
+data = open(source, 'rb').read()
 end = int(action[1]) if action[:1] == ['cut'] else len(data)
 with open(out, 'ab' if offset else 'wb') as target:
     target.write(data[offset:end])
@@ -820,7 +823,22 @@ with open(log, 'a') as out:
         self.assertEqual(0, self.install().returncode)
         result = self.install('steam', '--sync', '777')
         self.assertNotEqual(0, result.returncode)
+        self.assertIn('could not check the steamdeck_publicbeta publicbeta steamdeck_stable plain channel(s)', result.stderr)
+        self.assertIn('no Steam client CDN answered', result.stderr)
         self.assertEqual('123456', self.build())
+
+    def test_an_interrupted_sync_is_not_taken_for_either_build(self):
+        self.publish_client('publicbeta', '777')
+        self.plan_for('publicbeta.zip', 'http 404', 'http 404', 'http 404')
+        result = self.sync('777')
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual('', self.build())
+        self.requests.write_text('')
+        self.install(None, '--sync', '123456')
+        self.assertNotEqual('', self.requests.read_text())
+        self.assertEqual(0, self.install().returncode)
+        self.assertEqual('123456', self.build())
+        self.assertFalse((self.steam / 'package/droiddeck-syncing').exists())
 
     def test_sync_without_a_build_is_refused(self):
         result = self.install(None, '--sync')
