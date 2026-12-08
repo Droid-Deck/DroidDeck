@@ -8,6 +8,8 @@
 #   build.sh host             the Rust unit tests and the ring reader against DroidDeck-style writers (cargo test)
 #   build.sh wine-check <dlls dir> <root>...  our exports against the Wine builtin dinput.dll / dinput8.dll found
 #                             under <root> (and every Wine module importing from one resolved against ours)
+#   build.sh smoke <dlls dir> the i386 dinput8.dll under the host's Wine (test/smoke.sh): forwarding, pad sources,
+#                             the mode file
 #
 # The code is Rust (src/, no_std), compiled once per Windows target into a static library and linked with the
 # pinned bylaws/llvm-mingw like ../build.sh: i686-pc-windows-gnullvm for syswow64, and for the ARM64X image
@@ -257,6 +259,15 @@ host() {
   (cd "$HERE" && cargo_ test --locked --no-fail-fast -- --test-threads=1)
 }
 
+smoke() {
+  local dlls="${1:?usage: build.sh smoke <dlls dir>}" tmp
+  LLVM_MINGW="$LLVM_MINGW" "$PARENT/build.sh" toolchain >/dev/null
+  export PATH="$LLVM_MINGW/bin:$PATH"
+  tmp="$(mktemp -d)"
+  i686-w64-mingw32-clang -std=gnu11 -O2 -Wall -Wextra -Werror -o "$tmp/smoke.exe" "$HERE/test/smoke.c" -ldxguid
+  bash "$HERE/test/smoke.sh" "$dlls" "$tmp/smoke.exe"
+}
+
 wine_check() {
   local ours="${1:?usage: build.sh wine-check <dlls dir> <root>...}"
   shift
@@ -271,5 +282,6 @@ case "${1:-}" in
   dlls) dlls "${2:-}" ;;
   host) host ;;
   wine-check) shift; wine_check "$@" ;;
-  *) die "usage: $0 toolchain | dlls <outdir> | host | wine-check <dlls dir> <root>..." ;;
+  smoke) smoke "${2:-}" ;;
+  *) die "usage: $0 toolchain | dlls <outdir> | host | wine-check <dlls dir> <root>... | smoke <dlls dir>" ;;
 esac
