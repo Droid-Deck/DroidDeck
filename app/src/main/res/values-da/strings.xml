@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">Auto sætter på pause og genoptager, når den vises. Native forbereder Steam til dvale først. Manuel venter på Genoptag. Aldrig fortsætter med at køre.</string>
     <string name="mode_background_downloads">Fortsæt downloads</string>
     <string name="mode_background_downloads_hint">Udskyder baggrundspause, mens Steam aktivt downloader.</string>
+    <string name="mode_disk_spill">Sov til lager</string>
+    <string name="mode_disk_spill_hint">Mens en session sover, skrives dens hukommelse til lageret i stedet for at blive i RAM, så Android er mindre tilbøjelig til at afslutte den. Det tager lidt længere tid at vågne.</string>
     <string name="mode_suspend_note">Auto sætter på pause i baggrunden og genoptager, når den vises. Manuel venter på Genoptag. Aldrig fortsætter med at køre.</string>
     <string name="mode_startup">Opstart</string>
     <string name="mode_startup_session">Åbn ved start</string>

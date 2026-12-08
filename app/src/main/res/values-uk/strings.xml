@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">«Авто» призупиняє сеанс і відновлює його, коли додаток знову на екрані. «Нативний» спершу готує Steam до сну. «Вручну» чекає на «Відновити». «Ніколи» — сеанс працює далі.</string>
     <string name="mode_background_downloads">Не переривати завантаження</string>
     <string name="mode_background_downloads_hint">Відкладає призупинення у фоні, поки Steam активно щось завантажує.</string>
+    <string name="mode_disk_spill">Сон у сховище</string>
+    <string name="mode_disk_spill_hint">Поки сеанс спить, його пам\'ять записується у сховище, а не залишається в ОЗП, тому Android рідше його завершує. Пробудження триває трохи довше.</string>
     <string name="mode_suspend_note">«Авто» призупиняє сеанс у фоні й відновлює, коли додаток знову на екрані. «Вручну» чекає на «Відновити». «Ніколи» — сеанс працює далі.</string>
     <string name="mode_startup">Запуск</string>
     <string name="mode_startup_session">Відкривати під час запуску</string>

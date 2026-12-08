@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">Auto pausiert und setzt fort, sobald die App wieder sichtbar ist. Nativ bereitet Steam zuerst auf den Ruhemodus vor. Manuell wartet auf „Fortsetzen“. Nie lässt alles weiterlaufen.</string>
     <string name="mode_background_downloads">Downloads weiterlaufen lassen</string>
     <string name="mode_background_downloads_hint">Verzögert das Anhalten im Hintergrund, solange Steam aktiv herunterlädt.</string>
+    <string name="mode_disk_spill">Ruhezustand im Speicher</string>
+    <string name="mode_disk_spill_hint">Während eine Sitzung schläft, wird ihr Arbeitsspeicher in den Speicher geschrieben statt im RAM zu bleiben, sodass Android sie seltener beendet. Das Aufwachen dauert etwas länger.</string>
     <string name="mode_suspend_note">Auto pausiert im Hintergrund und setzt fort, sobald die App wieder sichtbar ist. Manuell wartet auf „Fortsetzen“. Nie lässt alles weiterlaufen.</string>
     <string name="mode_startup">Start</string>
     <string name="mode_startup_session">Beim Start öffnen</string>

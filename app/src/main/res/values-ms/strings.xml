@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">Auto menjeda dan menyambung semula apabila dipaparkan. Asli menyediakan Steam untuk tidur dahulu. Manual menunggu Sambung. Jangan sekali-kali terus berjalan.</string>
     <string name="mode_background_downloads">Teruskan muat turun</string>
     <string name="mode_background_downloads_hint">Lambatkan penjedaan latar belakang semasa Steam aktif memuat turun.</string>
+    <string name="mode_disk_spill">Tidur ke storan</string>
+    <string name="mode_disk_spill_hint">Semasa sesi tidur, memorinya ditulis ke storan dan bukan kekal dalam RAM, jadi Android kurang berkemungkinan menamatkannya. Bangun mengambil masa sedikit lebih lama.</string>
     <string name="mode_suspend_note">Auto menjeda di latar belakang dan menyambung semula apabila dipaparkan. Manual menunggu Sambung. Jangan sekali-kali terus berjalan.</string>
     <string name="mode_startup">Permulaan</string>
     <string name="mode_startup_session">Buka semasa pelancaran</string>

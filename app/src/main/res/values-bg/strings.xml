@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">Автоматично поставя на пауза и продължава, когато се покаже отново. Системно подготвя Steam за заспиване първо. Ръчно изчаква „Продължи“. Никога продължава да работи.</string>
     <string name="mode_background_downloads">Продължаване на изтеглянията</string>
     <string name="mode_background_downloads_hint">Отлага фоновото спиране, докато Steam активно изтегля.</string>
+    <string name="mode_disk_spill">Заспиване в хранилището</string>
+    <string name="mode_disk_spill_hint">Докато сесията спи, паметта ѝ се записва в хранилището вместо да остава в RAM, така че Android по-трудно я прекратява. Събуждането отнема малко повече време.</string>
     <string name="mode_suspend_note">Автоматично поставя на пауза във фонов режим и продължава при показване. Ръчно изчаква „Продължи“. Никога продължава да работи.</string>
     <string name="mode_startup">Стартиране</string>
     <string name="mode_startup_session">Отваряне при стартиране</string>

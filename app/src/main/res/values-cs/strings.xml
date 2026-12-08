@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">Automaticky pozastaví relaci a obnoví ji při zobrazení. Nativně nejprve připraví Steam na spánek. Manuálně čeká na Obnovit. Nikdy běh nezastavuje.</string>
     <string name="mode_background_downloads">Nechat stahování běžet</string>
     <string name="mode_background_downloads_hint">Oddálí pozastavení na pozadí, pokud Steam aktivně stahuje.</string>
+    <string name="mode_disk_spill">Uspání do úložiště</string>
+    <string name="mode_disk_spill_hint">Když relace spí, její paměť se zapíše do úložiště místo toho, aby zůstala v RAM, takže ji Android ukončí méně pravděpodobně. Probuzení trvá o něco déle.</string>
     <string name="mode_suspend_note">Automaticky pozastaví na pozadí a obnoví při zobrazení. Manuálně čeká na Obnovit. Nikdy běh nezastavuje.</string>
     <string name="mode_startup">Spouštění</string>
     <string name="mode_startup_session">Otevřít při spuštění</string>

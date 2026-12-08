@@ -995,6 +995,10 @@ object SessionPrefs {
     /** A sleeping session writes its memory to storage instead of zram. */
     fun diskSpill(context: Context): Boolean = prefs(context).getBoolean("diskSpill", false)
 
+    fun setDiskSpill(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("diskSpill", on).apply()
+    }
+
     fun valveProtonOnDemand(context: Context): Boolean = prefs(context).getBoolean("valveProtonOnDemand", true)
 
     fun setValveProtonOnDemand(context: Context, on: Boolean) {

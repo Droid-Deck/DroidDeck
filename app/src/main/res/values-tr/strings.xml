@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">Otomatik: duraklatır, gösterilince devam eder. Yerel: önce Steam\'i uykuya hazırlar. Manuel: Devam et\'i bekler. Asla: çalışmaya devam eder.</string>
     <string name="mode_background_downloads">İndirmeleri sürdür</string>
     <string name="mode_background_downloads_hint">Steam etkin olarak indirme yaparken arka planda askıya almayı erteler.</string>
+    <string name="mode_disk_spill">Depolamaya uyku</string>
+    <string name="mode_disk_spill_hint">Bir oturum uyurken belleği RAM\'de kalmak yerine depolamaya yazılır; böylece Android onu daha az sonlandırır. Uyanmak biraz daha uzun sürer.</string>
     <string name="mode_suspend_note">Otomatik: arka planda duraklatır, gösterilince devam eder. Manuel: Devam et\'i bekler. Asla: çalışmaya devam eder.</string>
     <string name="mode_startup">Başlangıç</string>
     <string name="mode_startup_session">Açılışta başlat</string>

@@ -88,6 +88,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | PC keyboard | In-game menu › Controller | keyboard, typing |
 | Report a problem | In-game menu › Session | logs, log, bug, crash, share, zip |
 | Background behavior | In-game menu › Session | sleep, background, native, resume |
+| Sleep to storage | In-game menu › Session | sleep, memory, ram, zram, storage, disk |
 
 ## Steam quick menu (•••)
 
@@ -105,5 +106,6 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Offline mode | Steam or Desktop options (swipe up) › Steam | offline, steam |
 | Microphone | Steam or Desktop options (swipe up) › Audio | microphone, voice |
 | Background behavior | Steam or Desktop options (swipe up) › Session | sleep, background |
+| Sleep to storage | Steam or Desktop options (swipe up) › Session | sleep, memory, ram, zram, storage, disk |
 | Library | Steam or Desktop options (swipe up) › Library | second library, sd card, steam library |
 

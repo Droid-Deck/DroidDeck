@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">Авто: пауза и возобновление при показе. Штатный: сначала подготавливает Steam к переходу в режим сна. Вручную: ждет нажатия «Продолжить». Никогда: сессия продолжает работать.</string>
     <string name="mode_background_downloads">Не прерывать загрузки</string>
     <string name="mode_background_downloads_hint">Откладывает приостановку в фоне, пока Steam что-то скачивает.</string>
+    <string name="mode_disk_spill">Сон в хранилище</string>
+    <string name="mode_disk_spill_hint">Пока сеанс спит, его память записывается в хранилище, а не остаётся в ОЗУ, поэтому Android реже его завершает. Пробуждение занимает чуть больше времени.</string>
     <string name="mode_suspend_note">Авто: пауза в фоне и возобновление при показе. Вручную: ждет нажатия «Продолжить». Никогда: сессия продолжает работать.</string>
     <string name="mode_startup">Запуск</string>
     <string name="mode_startup_session">Открывать при запуске</string>

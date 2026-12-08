@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">「自動」會暫停，並在重新顯示時繼續。「原生」會先讓 Steam 做好睡眠準備。「手動」會等你點擊「繼續」。「從不」則會持續執行。</string>
     <string name="mode_background_downloads">讓下載持續進行</string>
     <string name="mode_background_downloads_hint">Steam 正在下載時，延後在背景暫停。</string>
+    <string name="mode_disk_spill">休眠到儲存空間</string>
+    <string name="mode_disk_spill_hint">工作階段休眠時，其記憶體會寫入儲存空間，而不是留在 RAM 中，因此 Android 較不容易將其結束。喚醒會稍慢一些。</string>
     <string name="mode_suspend_note">「自動」會在背景時暫停，並在重新顯示時繼續。「手動」會等你點擊「繼續」。「從不」則會持續執行。</string>
     <string name="mode_startup">啟動</string>
     <string name="mode_startup_session">啟動時開啟</string>

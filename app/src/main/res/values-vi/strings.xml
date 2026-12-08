@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">Tự động tạm dừng và tiếp tục khi được hiển thị lại. Gốc chuẩn bị Steam để ngủ trước. Thủ công chờ nhấn Tiếp tục. Không bao giờ giữ nó luôn chạy.</string>
     <string name="mode_background_downloads">Giữ tải xuống tiếp tục chạy</string>
     <string name="mode_background_downloads_hint">Trì hoãn tạm dừng nền khi Steam đang tải xuống.</string>
+    <string name="mode_disk_spill">Ngủ vào bộ nhớ lưu trữ</string>
+    <string name="mode_disk_spill_hint">Khi phiên ngủ, bộ nhớ của phiên được ghi vào bộ nhớ lưu trữ thay vì nằm trong RAM, nên Android ít có khả năng kết thúc nó hơn. Việc đánh thức mất lâu hơn một chút.</string>
     <string name="mode_suspend_note">Tự động tạm dừng ở nền và tiếp tục khi hiển thị lại. Thủ công chờ nhấn Tiếp tục. Không bao giờ giữ nó luôn chạy.</string>
     <string name="mode_startup">Khởi động</string>
     <string name="mode_startup_session">Mở khi khởi chạy</string>
