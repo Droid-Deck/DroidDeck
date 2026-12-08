@@ -63,9 +63,14 @@ int main(int argc, char **argv) {
     int n = 0, ffn = 0;
     hr = IDirectInput8_EnumDevices(di, DI8DEVCLASS_GAMECTRL, count_dev, &n, DIEDFL_ATTACHEDONLY);
     printf("smoke: EnumDevices(game controllers) -> %#lx, %d\n", hr, n);
+    if (FAILED(hr)) {
+        fflush(stdout);
+        return 1;
+    }
     hr = IDirectInput8_EnumDevices(di, DI8DEVCLASS_GAMECTRL, count_dev, &ffn, DIEDFL_ATTACHEDONLY | DIEDFL_FORCEFEEDBACK);
     printf("smoke: EnumDevices(force feedback) -> %#lx, %d\n", hr, ffn);
     fflush(stdout);
+    if (FAILED(hr)) return 1;
     Sleep(ms / 4);
     put_mode(mode, '0');
     Sleep(ms / 4);

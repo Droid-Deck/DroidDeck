@@ -1,7 +1,8 @@
 //! The pad sources, the mode file and the background thread.
 //!
-//! SOURCES (crate::ring::select, the same rule as the XInput DLL; pad = XInput user = DirectInput
-//! pad 0..3): Steam's virtual pads when there are any, else the app rings.
+//! SOURCES (crate::ring::select_for, the same rule as the XInput DLL; pad = XInput user = DirectInput
+//! pad 0..3): Steam's virtual pads when there are any, else the app rings; DD_DIRECTCONTROLLER_SOURCE
+//! steam = Steam's virtual pads only (with FAKE_EVDEV_DIR), droiddeck = the app rings only.
 //! * Steam: "<FAKE_EVDEV_DIR>/.uinput-event<K>", K 16..63 ascending, is one while the file holds a
 //!   version-2 ring and a gamepad UinputDescription and fakeinput's node "<FAKE_EVDEV_DIR>/event<K>"
 //!   exists; the first four are pads 0..3.
@@ -14,9 +15,12 @@
 //!
 //! MODE: DD_DIRECTCONTROLLER_CONTROL names a mode file (unix path) whose first byte is '1' (direct)
 //! or '0' (every call to Wine's DirectInput); the background thread reads it every 250 ms. Without the
-//! file the mode stays as it is (direct at start).
+//! file the mode stays as it is (direct at start). The same thread also checks, every 250 ms, the
+//! exclusive acquisition of devices whose effects play, and retries a failed start of the effect
+//! engine's thread.
 //!
 //! DD_DIRECTCONTROLLER_PATHMODE   auto (default) | wine | unix | z
+//! DD_DIRECTCONTROLLER_SOURCE     auto (default) | steam | droiddeck (as the XInput DLL)
 //! DD_DIRECTCONTROLLER_MEASURE=1  the measurement (crate::measure, win/meter.rs)
 //! DD_DIRECTCONTROLLER_DINPUT_FF  0 = no force feedback from this DLL
 
@@ -29,7 +33,7 @@ use super::ffi::*;
 use super::rt::{env, env_is, Lock, Text, W};
 use crate::mapping::Sources;
 use crate::pad::{Ranges, ABS_CNT};
-use crate::ring::{self, Kind, Snap, View};
+use crate::ring::{self, Kind, Snap, SourcePref, View};
 
 pub const PADS: usize = 4;
 const RECHECK_MS: u64 = 1000;
@@ -94,6 +98,7 @@ impl Mapped {
 struct Eval {
     app_paths: [Option<Vec<u8>>; PADS],
     dir: Option<Vec<u8>>,
+    pref: SourcePref,
     app: [Option<Mapped>; PADS],
     app_logged: [u8; PADS],
     steam: Vec<(u32, Mapped)>,
@@ -386,11 +391,19 @@ pub fn init() {
     }
     let dir = env(wide!("FAKE_EVDEV_DIR")).map(|w| utf16_to_utf8(&w)).filter(|d| !d.is_empty());
     let ctl = env(wide!("DD_DIRECTCONTROLLER_CONTROL")).map(|w| utf16_to_utf8(&w)).filter(|d| !d.is_empty());
+    let pref = if env_is(wide!("DD_DIRECTCONTROLLER_SOURCE"), "steam") {
+        SourcePref::Steam
+    } else if env_is(wide!("DD_DIRECTCONTROLLER_SOURCE"), "droiddeck") {
+        SourcePref::App
+    } else {
+        SourcePref::Auto
+    };
     let modes = ["auto", "wine", "unix", "z"];
     log!(
-        "app rings {:#x} from FAKE_EVDEV_MEMFD_PATHS, pad nodes and Steam's virtual pads in {}, mode file {}, paths {}{}, force feedback {}, measure {}",
+        "app rings {:#x} from FAKE_EVDEV_MEMFD_PATHS, pad nodes and Steam's virtual pads in {}, source {}, mode file {}, paths {}{}, force feedback {}, measure {}",
         mask,
         dir.as_deref().and_then(|d| core::str::from_utf8(d).ok()).unwrap_or("(no FAKE_EVDEV_DIR: no Steam pads, nodes not checked)"),
+        pref.name(),
         ctl.as_deref().and_then(|d| core::str::from_utf8(d).ok()).unwrap_or("(none: direct only)"),
         modes[pm as usize],
         if WINE_DOS.load(Ordering::Relaxed) == 0 { " (no wine_get_dos_file_name)" } else { "" },
@@ -400,6 +413,7 @@ pub fn init() {
     *EVAL.lock() = Some(Eval {
         app_paths,
         dir,
+        pref,
         app: [None, None, None, None],
         app_logged: [0; PADS],
         steam: Vec::new(),
@@ -475,7 +489,7 @@ pub fn snapshot(s: &Src, last: &mut Option<Snap>) -> Option<Snap> {
     }
 }
 
-fn kind_text(k: &Kind) -> Text<24> {
+pub(super) fn kind_text(k: &Kind) -> Text<24> {
     match k {
         Kind::App(n) => text!(24, "app ring {}", n),
         Kind::Steam(n) => text!(24, "Steam pad event{}", n),
@@ -489,9 +503,9 @@ fn evaluate() {
     LAST_EVAL.store(now_ms(), Ordering::Relaxed);
     let mut retired: Vec<Mapped> = Vec::new();
 
-    // Steam's virtual pads
+    // Steam's virtual pads (not looked for with DD_DIRECTCONTROLLER_SOURCE=droiddeck)
     let mut steam_ok: Vec<u32> = Vec::new();
-    if let Some(dir) = e.dir.clone() {
+    if let Some(dir) = e.dir.clone().filter(|_| e.pref != SourcePref::App) {
         let found = list_steam(&dir);
         // files that went (or were replaced: the writer bumps the old file's generation when it goes)
         let mut keep = Vec::new();
@@ -561,7 +575,7 @@ fn evaluate() {
         }
     }
 
-    let list = ring::select(&steam_ok, &app_ok);
+    let list = ring::select_for(e.pref, e.dir.is_some(), &steam_ok, &app_ok);
     let mut table: [Option<Kind>; PADS] = [None; PADS];
     for (p, k) in &list {
         table[*p] = Some(*k);
@@ -592,7 +606,11 @@ fn evaluate() {
         SET_GEN.fetch_add(1, Ordering::AcqRel);
         let mut t = Text::<400>::new();
         if list.is_empty() {
-            let _ = write!(t, "none (no Steam virtual pad, no connected app ring)");
+            let _ = match e.pref {
+                SourcePref::Steam if e.dir.is_some() => write!(t, "none (no Steam virtual pad; DD_DIRECTCONTROLLER_SOURCE=steam)"),
+                SourcePref::App => write!(t, "none (no connected app ring; DD_DIRECTCONTROLLER_SOURCE=droiddeck)"),
+                _ => write!(t, "none (no Steam virtual pad, no connected app ring)"),
+            };
         }
         for (p, k) in &list {
             let name = match k {
@@ -634,7 +652,7 @@ fn apply_mode(want_direct: bool) {
     MODE.store(want, Ordering::Release);
     log!("mode: {}", if want_direct { "direct (pads from their ring files)" } else { "Wine's DirectInput (every call goes to Wine)" });
     super::meter::start(want_direct);
-    super::device::mode_changed(want_direct);
+    super::device::mode_changed();
 }
 
 fn start_thread() {
@@ -671,6 +689,8 @@ unsafe extern "system" fn watch_proc(_arg: *mut c_void) -> u32 {
             next_eval = now + RECHECK_MS;
             evaluate();
         }
+        super::device::ff_checks();
+        super::ffrt::retry();
         if super::meter::on() {
             if now >= next_rest {
                 next_rest = now + RECHECK_MS;

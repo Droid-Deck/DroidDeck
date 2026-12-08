@@ -24,9 +24,12 @@
 //! motor flat out for the whole race.
 //!
 //! **Output.** One motor update ("datagram") per slot when a motor moved by SEND_STEP or crossed to
-//! or from zero, at most one non-zero update per SEND_GAP_NS (a pending change goes out when the gap
-//! allows), the same levels again every REFRESH_NS while the motors run unchanged, and a stop at once,
-//! once.
+//! or from zero, at most one non-zero update per SEND_GAP_NS while the motors run (a pending change
+//! goes out when the gap allows; a start while they are off goes at once), a refresh every REFRESH_NS
+//! while the motors run unchanged, and a stop at once, once. A refresh differs from the update before
+//! it by the least step of one motor (see `nudge`): Wine's XInputSetState writes no report for the
+//! levels it already has (xinput1_3 HID_set_state), and winebus runs each report's motors for 1000 ms
+//! only (hid.c cutoff_time_ms), so a refresh of identical levels would let a held effect stop.
 //!
 //! [`Engine`] is the whole state machine with the clock passed in: tests drive it with an injected
 //! clock and look at what it would send. Nothing here allocates; API calls never block on I/O.
@@ -75,10 +78,12 @@ pub const GUARD_FADE_NS: u64 = 500 * MS;
 pub const GUARD_BAND: u32 = 1311;
 /// Output: a motor change worth a datagram (1/32 of full scale).
 pub const SEND_STEP: u32 = 2048;
-/// At most one non-zero datagram per SEND_GAP_NS (25 a second); a pending change waits for it.
+/// At most one non-zero datagram per SEND_GAP_NS (25 a second) while the motors run; a pending change
+/// waits for it.
 pub const SEND_GAP_NS: u64 = 40 * MS;
-/// While the motors run unchanged: a refresh this often.
-pub const REFRESH_NS: u64 = 1000 * MS;
+/// While the motors run unchanged: a refresh this often, well inside the 1000 ms winebus runs the
+/// motors for after each report.
+pub const REFRESH_NS: u64 = 500 * MS;
 /// A failed stop is given up once this long after the last update that went out (ms).
 pub const DURATION_MS: u16 = 1500;
 /// Failed sends: logged the first time, then at most once per FAIL_LOG_NS.
@@ -519,6 +524,16 @@ fn moved(a: u16, b: u16) -> bool {
     a.abs_diff(b) as u32 >= SEND_STEP || (a == 0) != (b == 0)
 }
 
+/// A running motor level moved by the least step that is still another value and still running
+/// (bit 0 flipped; 1 becomes 2): a refresh Wine's xinput passes on as a new report.
+fn nudge(v: u16) -> u16 {
+    if v == 1 {
+        2
+    } else {
+        v ^ 1
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct SlotFx {
     fx: [Fx; MAX_EFFECTS],
@@ -577,12 +592,23 @@ impl SlotFx {
         let send = if zero {
             !o.is_zero() // the stop: at once, once
         } else {
-            let gap_ok = o.nonzero_at.map_or(true, |t| now.saturating_sub(t) >= SEND_GAP_NS);
+            // the gap limits changes to running motors; a start from off goes at once (a short
+            // effect after a stop would otherwise end before the gap opens and never be sent)
+            let gap_ok = o.is_zero() || o.nonzero_at.map_or(true, |t| now.saturating_sub(t) >= SEND_GAP_NS);
             let refresh = o.at.map_or(true, |t| now.saturating_sub(t) >= REFRESH_NS);
             gap_ok && (moved(strong, o.strong) || moved(weak, o.weak) || refresh)
         };
         if !send {
             return None;
+        }
+        let (mut strong, mut weak) = (strong, weak);
+        if !zero && (strong, weak) == (o.strong, o.weak) {
+            // a refresh of the levels Wine's xinput has: one motor a step off, so it writes a report
+            if strong != 0 {
+                strong = nudge(strong);
+            } else {
+                weak = nudge(weak);
+            }
         }
         self.undo = o;
         self.out = Out { strong, weak, at: Some(now), nonzero_at: if zero { o.nonzero_at } else { Some(now) }, ..o };
@@ -759,12 +785,13 @@ impl Engine {
     }
 
     /// When the engine needs its next tick: within TICK_NS while anything runs, at the next run of
-    /// an effect in its replay delay, or when a stop that failed may be retried; None = idle.
+    /// an effect in its replay delay, or when a stop that failed may be retried (also during a
+    /// replay delay); None = idle.
     pub fn wake_at(&mut self, now: u64) -> Option<u64> {
         let mut w = None;
         for s in self.slots.iter() {
             w = earliest(w, s.next);
-            if s.next.is_none() && !s.out.is_zero() {
+            if s.motors == (0, 0) && !s.out.is_zero() {
                 w = earliest(w, Some(s.out.hold_until.max(now)));
             }
         }
@@ -1093,10 +1120,14 @@ mod tests {
         set(&mut en, 0x8000 + 6000, 1);
         assert!(at(&mut en, 110).is_empty(), "a motor leaving zero is a change, but within the gap");
         assert_eq!(at(&mut en, 140), vec![(0x8000 + 6000, 1)]);
-        for ms in (150..1140).step_by(10) {
-            assert!(at(&mut en, ms).is_empty(), "no refresh before 1000 ms ({} ms)", ms);
+        for ms in (150..640).step_by(10) {
+            assert!(at(&mut en, ms).is_empty(), "no refresh before 500 ms ({} ms)", ms);
         }
-        assert_eq!(at(&mut en, 1140), vec![(0x8000 + 6000, 1)], "the 1000 ms refresh");
+        assert_eq!(at(&mut en, 640), vec![(0x8000 + 6001, 1)], "the 500 ms refresh, the strong motor a step off");
+        for ms in (650..1140).step_by(10) {
+            assert!(at(&mut en, ms).is_empty(), "a step off is no change ({} ms)", ms);
+        }
+        assert_eq!(at(&mut en, 1140), vec![(0x8000 + 6000, 1)], "the next refresh: the mixed levels again");
         en.play(0, r as i32, 0, T0 + 1145 * MS).unwrap();
         assert_eq!(at(&mut en, 1145), vec![(0, 0)], "the stop goes at once, inside the gap");
         assert!(at(&mut en, 1155).is_empty() && at(&mut en, 5000).is_empty(), "once");
@@ -1109,6 +1140,65 @@ mod tests {
             n += at(&mut en, ms).len();
         }
         assert_eq!(n, 25);
+    }
+
+    #[test]
+    fn a_start_while_the_motors_are_off_is_not_held_by_the_gap() {
+        let mut en = Engine::new();
+        let a = up(&mut en, 1, FfEffect::rumble(0x8000, 0)).unwrap();
+        let b = up(&mut en, 1, FfEffect::rumble(0, 0x6000).replay(20, 0)).unwrap();
+        let at = |en: &mut Engine, ms: u64| sent(&tick_ok(en, T0 + ms * MS));
+        en.play(0, a as i32, 1, T0).unwrap();
+        assert_eq!(at(&mut en, 0), vec![(0x8000, 0)]);
+        en.play(0, a as i32, 0, T0 + 10 * MS).unwrap();
+        assert_eq!(at(&mut en, 10), vec![(0, 0)], "the stop");
+        // a 20 ms effect 15 ms after the last non-zero update: it would end before the gap opens
+        en.play(0, b as i32, 1, T0 + 15 * MS).unwrap();
+        assert_eq!(at(&mut en, 15), vec![(0, 0x6000)], "a start from off goes at once");
+        // a change to the running motors still waits for the gap
+        en.play(0, a as i32, 1, T0 + 25 * MS).unwrap();
+        assert!(at(&mut en, 25).is_empty(), "running: within 40 ms of the start");
+        assert_eq!(at(&mut en, 55), vec![(0x8000, 0)], "b ended at 35 ms; a's change once the gap allows");
+    }
+
+    #[test]
+    fn refreshes_differ_from_the_update_before_them() {
+        // Wine's XInputSetState writes nothing for the levels it has: every refresh must differ
+        for (strong, weak) in [(0x8000u16, 0x1234u16), (0, 0x4001), (1, 0), (0xFFFF, 0xFFFF)] {
+            let mut en = Engine::new();
+            let r = up(&mut en, 1, FfEffect::rumble(strong, weak)).unwrap();
+            en.play(0, r as i32, 1, T0).unwrap();
+            let mut out = Vec::new();
+            for ms in (0..=3000).step_by(10) {
+                out.extend(sent(&tick_ok(&mut en, T0 + ms * MS)));
+            }
+            assert_eq!(out.len(), 7, "the start and a refresh every 500 ms: {:?}", out);
+            assert_eq!(out[0], (strong, weak), "the start as mixed");
+            for w in out.windows(2) {
+                assert_ne!(w[0], w[1], "{:?}", out);
+            }
+            for (s, w) in &out {
+                assert_eq!((*s == 0, *w == 0), (strong == 0, weak == 0), "a running motor stays running, an off one off");
+                assert!(s.abs_diff(strong) <= 1 && w.abs_diff(weak) <= 1);
+            }
+        }
+        assert_eq!((nudge(1), nudge(2), nudge(3), nudge(0xFFFF), nudge(0xFFFE)), (2, 3, 2, 0xFFFE, 0xFFFF));
+    }
+
+    #[test]
+    fn a_failed_stop_in_a_replay_delay_is_retried_before_the_next_run() {
+        let mut en = Engine::new();
+        let r = up(&mut en, 1, FfEffect::rumble(0x8000, 0).replay(500, 500)).unwrap();
+        en.play(0, r as i32, 2, T0).unwrap();
+        assert_eq!(sent(&tick_ok(&mut en, T0 + 500 * MS)), vec![(0x8000, 0)], "first run");
+        let t = en.tick(T0 + 1000 * MS);
+        assert_eq!(sent(&t), vec![(0, 0)], "the run ends: the stop");
+        en.sent(0, false, T0 + 1000 * MS);
+        assert_eq!(en.wake_at(T0 + 1000 * MS), Some(T0 + 1040 * MS), "retry once the gap allows, not at the next run (1500 ms)");
+        let t = en.tick(T0 + 1040 * MS);
+        assert_eq!(sent(&t), vec![(0, 0)], "retried in the delay");
+        en.sent(0, true, T0 + 1040 * MS);
+        assert_eq!(en.wake_at(T0 + 1040 * MS), Some(T0 + 1500 * MS), "a stop that went out needs no retry");
     }
 
     #[test]

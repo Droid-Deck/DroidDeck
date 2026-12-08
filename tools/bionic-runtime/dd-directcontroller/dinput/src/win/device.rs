@@ -15,11 +15,19 @@
 //!   over from the snapshot and the next read says DI_BUFFEROVERFLOW (DirectInput 8).
 //! * Poll: Wine's result, plus the frames since the last read queued.
 //! * With an event handle set, a watcher thread looks at the ring every millisecond while acquired
-//!   and signals the event when something changed (Wine signals on its reports as well).
+//!   and signals the event when something changed (Wine signals on its reports as well). It holds
+//!   its own references to the wrapper and to Wine's device until it ends.
 //!
-//! In Wine mode (the mode file says '0') the data path is Wine's too. The mode is read at every data
-//! call; a switch empties the queue of the path being left. A device whose objects are not one of
-//! the known layouts, or whose data format this code cannot reproduce, is left to Wine entirely.
+//! In Wine mode (the mode file says '0') the data path is Wine's too. A switch is made when the
+//! background thread publishes the new mode (mode_changed), under the device's lock, so it is
+//! serialised with the data calls (which also look at the mode); it empties the queue of the path
+//! being left. A device whose objects are not one of the known layouts, or whose data format this
+//! code cannot reproduce, is left to Wine entirely.
+//!
+//! A device stays bound to the source it was opened on (the pad's source then: an app ring slot, or a
+//! Steam virtual pad's node and file). If the pad's source changes to another one (the app pad was
+//! opened before Steam's virtual pad took pad 0, Steam made a new virtual pad), the device answers
+//! through Wine from then on instead of reading the other controller.
 //!
 //! Force feedback: Wine's DirectInput opens winexinput's &IG_ device for these pads, which has no PID
 //! collection, so Wine offers no force feedback on it. Unless DD_DIRECTCONTROLLER_DINPUT_FF=0 or
@@ -28,6 +36,8 @@
 //! FFGAIN / AUTOCENTER / FFLOAD properties answer the way Wine's DirectInput answers for a pad with a
 //! PID collection (crate::fx), and the effects play on this DLL's effect engine (win/ffrt.rs), whose
 //! motor levels go to Wine's xinput. In Wine mode the motors stop and come back with direct mode.
+//! While effects play, the background thread checks the exclusive acquisition through Wine every
+//! 250 ms (a game that lost the foreground may make no call that would notice).
 //!
 //! DD_DIRECTCONTROLLER_MEASURE=1 (win/meter.rs): every GetDeviceState answer, in either mode, is
 //! compared with what Wine's scaling gives for the ring snapshot; the background thread also compares
@@ -55,7 +65,7 @@ use crate::hid::{PAGE_GENERIC, U_HAT};
 use crate::mapping;
 use crate::pad::{canonical, Pad};
 use crate::queue::INFINITE;
-use crate::ring::{Cursor, Snap};
+use crate::ring::{Cursor, Kind as SrcKind, Snap};
 use crate::scale::ObjProps;
 
 /// Set in DllMain(PROCESS_DETACH): other threads are gone, never wait for them.
@@ -78,6 +88,10 @@ struct State {
     event: usize,
     /// The source the cursors and the engine's ranges belong to (sources::Src::token).
     token: u32,
+    /// The source the device was opened on (kind, file token); None until one is seen.
+    bound: Option<(SrcKind, u32)>,
+    /// The pad's source became another one: Wine's path from then on.
+    unbound: bool,
     /// The buffered-data reader (GetDeviceData, Poll, the watcher).
     data: Cursor,
     /// GetDeviceState's reader: buttons pressed since the previous call.
@@ -116,7 +130,8 @@ pub struct Proxy {
     seq: Arc<AtomicU32>,
     name: Text<128>,
     st: Lock<State>,
-    run: AtomicBool,
+    /// Bumped to end the watcher (each watcher runs while it equals the value it started with).
+    watch_gen: AtomicU32,
     thread: Lock<usize>,
     /// This wrapper offers force feedback itself (decided when the device was opened).
     ff_on: bool,
@@ -130,8 +145,6 @@ pub struct Proxy {
     internal: AtomicU32,
     /// The game released the device: Wine's objects are gone, effects read it as not acquired.
     released: AtomicBool,
-    /// The watcher ended when the device was released (else the wrapper must stay allocated).
-    watcher_ok: AtomicBool,
 }
 
 unsafe impl Send for Proxy {}
@@ -187,20 +200,64 @@ impl Proxy {
         &self.vtbl_a as *const _ as P
     }
 
-    /// Under the pad lock: a new source (another file) restarts the readers and takes its ranges.
-    fn follow_source(&self, st: &mut State, s: &Src) {
+    /// Under the pad lock: whether `s` is still the source the device was opened on (an app ring: the
+    /// same slot, whose generation moves when the pad reconnects; a Steam virtual pad: the same node
+    /// and file, as Steam makes a new file for a new pad). The first source seen binds a device that
+    /// had none. Another one unbinds the device for good (said once).
+    fn source_matches(&self, st: &mut State, s: &Src) -> bool {
+        if st.unbound {
+            return false;
+        }
+        let Some((kind, token)) = st.bound else {
+            st.bound = Some((s.kind, s.token));
+            return true;
+        };
+        if kind == s.kind && (matches!(kind, SrcKind::App(_)) || token == s.token) {
+            return true;
+        }
+        st.unbound = true;
+        let was = sources::kind_text(&kind);
+        let now = sources::kind_text(&s.kind);
+        log!(
+            "pad {}: {}: opened on {}, the pad is now {}{}: this device answers through Wine's DirectInput from now on",
+            self.pad,
+            self.name.as_str(),
+            was.as_str(),
+            now.as_str(),
+            if kind == s.kind { " (a new file)" } else { "" }
+        );
+        false
+    }
+
+    /// The binding against the pad's current source (no source right now: unchanged).
+    fn check_bound(&self, st: &mut State) {
+        if !st.unbound {
+            sources::with(self.pad, |s, _| self.source_matches(st, s));
+        }
+    }
+
+    /// Under the pad lock: false if `s` is not the device's source; a new file of its source restarts
+    /// the readers and takes its ranges.
+    fn follow_source(&self, st: &mut State, s: &Src) -> bool {
+        if !self.source_matches(st, s) {
+            return false;
+        }
         if st.token != s.token {
             st.token = s.token;
             st.eng.ranges = s.ranges;
             st.data.invalidate();
             st.taps.invalidate();
         }
+        true
     }
 
-    /// The pad's snapshot (the last one seen if its source is gone for now).
+    /// The pad's snapshot (the last one seen if its source is gone for now); None for a device whose
+    /// pad is another controller now.
     fn look(&self, st: &mut State, with_ts: bool) -> Option<Look> {
         let r = sources::with(self.pad, |s, last| {
-            self.follow_source(st, s);
+            if !self.follow_source(st, s) {
+                return None;
+            }
             let snap = sources::snapshot(s, last)?;
             let ts = if with_ts { s.view.newest_event_us() } else { None };
             Some(Look { snap: Some(snap), pad: canonical(snap.pad.buttons, &snap.pad.axes), ts })
@@ -212,7 +269,7 @@ impl Proxy {
                 st.have_pad = true;
                 Some(l)
             }
-            None if st.have_pad => Some(Look { snap: None, pad: st.pad, ts: None }),
+            None if st.have_pad && !st.unbound => Some(Look { snap: None, pad: st.pad, ts: None }),
             None => None,
         }
     }
@@ -229,7 +286,9 @@ impl Proxy {
         let mut changed = false;
         let mut lost = false;
         sources::with(self.pad, |s, _| {
-            self.follow_source(st, s);
+            if !self.follow_source(st, s) {
+                return;
+            }
             let State { data, eng, .. } = st;
             let d = data.drain(&s.view, &mut |raw| {
                 changed |= eng.sample(&canonical(raw.buttons, &raw.axes), overlay, time, &mut next);
@@ -257,20 +316,29 @@ impl Proxy {
     fn look_with_taps(&self, st: &mut State, with_ts: bool) -> Option<(Look, u16)> {
         let mut seen = 0u16;
         let mut fresh = false;
+        let mut from = None;
         sources::with(self.pad, |s, _| {
-            self.follow_source(st, s);
+            if !self.follow_source(st, s) {
+                return;
+            }
+            from = Some(s.token);
             let d = st.taps.drain(&s.view, &mut |raw| seen |= canonical(raw.buttons, &raw.axes).pressed);
             fresh = d.resynced;
         });
         let l = self.look(st, with_ts)?;
-        let taps = if fresh { 0 } else { seen & !l.pad.pressed & !st.prev_pressed };
+        // taps drained from one file are no presses on another (the source changed in between)
+        let same = from.is_some() && from == Some(st.token);
+        let taps = if fresh || !same { 0 } else { seen & !l.pad.pressed & !st.prev_pressed };
         st.prev_pressed = l.pad.pressed;
         Some((l, taps))
     }
 
-    /// The current mode (true = direct), switching if the mode file said the other one.
+    /// The current mode (true = direct), switching if the mode file said the other one (normally done
+    /// already when the background thread published it: mode_changed) or the pad's source is another
+    /// controller now.
     fn mode(&self, st: &mut State) -> bool {
-        let want = sources::direct();
+        self.check_bound(st);
+        let want = sources::direct() && !st.unbound;
         if self.ff_on {
             self.ff_follow(st, want);
         }
@@ -343,7 +411,7 @@ impl Proxy {
     fn measure(&self, st: &mut State, snap: Snap, l: &Look, overlay: bool, given: &[u8], direct: bool) {
         let Some(want) = st.eng.state_bytes(&l.pad, overlay) else { return };
         let same = st.eng.differences(given, &want, |_, _, _| {}) == 0;
-        meter::answer(self.pad, snap.id(), l.ts, same);
+        meter::answer(self.pad, st.token, snap.id(), l.ts, same);
         let now = now_ms();
         if snap.id() != st.diff_id {
             st.diff_id = snap.id();
@@ -371,7 +439,7 @@ impl Proxy {
     fn at_rest(&self) {
         let mut guard = self.st.lock();
         let st = &mut *guard;
-        if self.released.load(Ordering::Acquire) || st.forced_wine || !st.acquired {
+        if self.released.load(Ordering::Acquire) || st.forced_wine || st.unbound || !st.acquired {
             return;
         }
         let Some(user) = st.eng.user.clone() else { return };
@@ -650,10 +718,14 @@ impl Proxy {
         }
     }
 
-    /// Effects follow the mode (the mode file).
+    /// Effects follow the mode (the mode file, and the device's binding to its source). Before they
+    /// resume, the exclusive acquisition is checked through Wine (lost meanwhile: they are unloaded).
     fn ff_follow(&self, st: &mut State, direct: bool) {
         if st.ff.direct == direct {
             return;
+        }
+        if direct {
+            self.ff_exclusive(st);
         }
         let (stopped, resumed) = st.ff.set_direct(direct, &mut self.rt());
         if stopped == 0 && resumed == 0 {
@@ -672,7 +744,8 @@ impl Proxy {
         let mut guard = self.st.lock();
         let st = &mut *guard;
         let exclusive = self.ff_exclusive(st);
-        let direct = sources::direct();
+        self.check_bound(st);
+        let direct = sources::direct() && !st.unbound;
         self.ff_follow(st, direct);
         let State { ff, eng, .. } = st;
         let ctx = Ctx { exclusive, objs: &self.objrefs, user: eng.user.as_ref() };
@@ -875,14 +948,13 @@ impl Proxy {
         if cb.is_null() || flags != 0 {
             return DIERR_INVALIDPARAM;
         }
-        // a snapshot, each held for the callback (which may release it, and commonly does)
+        // a snapshot, each held for the callback (which may release it, and commonly does); the
+        // references are taken under the lock, which keeps a listed effect from being freed, and only
+        // on effects whose count is not 0 yet (one at 0 is in its last Release, waiting for the lock)
         let list: Vec<P> = {
             let st = self.st.lock();
-            st.ff.effects.iter().map(|e| e.com as P).collect()
+            st.ff.effects.iter().map(|e| e.com as P).filter(|o| effect::try_addref(*o)).collect()
         };
-        for o in &list {
-            addref(*o);
-        }
         let f = core::mem::transmute::<P, EnumCreatedCb>(cb);
         let mut go = true;
         for o in &list {
@@ -1010,17 +1082,28 @@ impl Proxy {
         if *t != 0 {
             return;
         }
-        self.run.store(true, Ordering::Release);
-        let h = unsafe { CreateThread(core::ptr::null_mut(), 0, watch_proc, self as *const Proxy as P, 0, core::ptr::null_mut()) };
+        let gen = self.watch_gen.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        // the watcher's own references (the wrapper's memory, Wine's device it polls), dropped when it
+        // ends, however long after a stop that stopped waiting for it
+        self.internal.fetch_add(1, Ordering::AcqRel);
+        unsafe { addref(self.real_w) };
+        let arg = Box::into_raw(Box::new(WatchArg { p: self as *const Proxy, gen }));
+        let h = unsafe { CreateThread(core::ptr::null_mut(), 0, watch_proc, arg as P, 0, core::ptr::null_mut()) };
         if h.is_null() {
-            self.run.store(false, Ordering::Release);
+            unsafe {
+                drop(Box::from_raw(arg));
+                release(self.real_w);
+                // never the last internal reference: the game's references hold one
+                Proxy::internal_release(self);
+            }
             log!("pad {}: no watcher thread; the event is signalled by Wine's reports only", self.pad);
             return;
         }
         *t = h as usize;
     }
 
-    /// Stops the watcher; false if it did not end within 2 s (then the wrapper must stay allocated).
+    /// Stops the watcher (and any earlier one still running); false if it did not end within 2 s (it
+    /// still ends, and drops its own references then).
     fn stop_watcher(&self) -> bool {
         let h = {
             let mut t = self.thread.lock();
@@ -1029,7 +1112,7 @@ impl Proxy {
         if h == 0 {
             return true;
         }
-        self.run.store(false, Ordering::Release);
+        self.watch_gen.fetch_add(1, Ordering::AcqRel);
         let mut ended = true;
         unsafe {
             if !DETACHING.load(Ordering::Acquire) {
@@ -1041,11 +1124,19 @@ impl Proxy {
     }
 }
 
+/// What a watcher thread gets: its wrapper (with an internal reference and a reference to Wine's
+/// device taken for it) and the watch_gen it runs under.
+struct WatchArg {
+    p: *const Proxy,
+    gen: u32,
+}
+
 unsafe extern "system" fn watch_proc(arg: P) -> u32 {
-    let p = &*(arg as *const Proxy);
+    let a = Box::from_raw(arg as *mut WatchArg);
+    let p = &*a.p;
     let mut last_full = 0u64;
     let mut seen: Option<(u32, u32, u32)> = None;
-    while p.run.load(Ordering::Acquire) {
+    while p.watch_gen.load(Ordering::Acquire) == a.gen && !p.released.load(Ordering::Acquire) {
         // Wine's Poll: its acquisition state (the game may have lost the foreground)
         let hr = (vt::<DevVtbl>(p.real_w).Poll)(p.real_w);
         p.ff_lost_check(hr);
@@ -1062,6 +1153,8 @@ unsafe extern "system" fn watch_proc(arg: P) -> u32 {
         }
         Sleep(1);
     }
+    release(p.real_w);
+    Proxy::internal_release(a.p);
     0
 }
 
@@ -1423,6 +1516,8 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
     }
     let direct = sources::direct();
     let nobj = eng.objs.len();
+    // the source the device is opened on (resolve chose the pad from the same table)
+    let bound = sources::with(pad, |s, _| (s.kind, s.token));
 
     // force feedback: offered here unless switched off or Wine's device has its own (then it stays
     // Wine's, as before)
@@ -1456,6 +1551,8 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
             acquired: false,
             event: 0,
             token: 0,
+            bound,
+            unbound: false,
             data: Cursor::default(),
             taps: Cursor::default(),
             prev_pressed: 0,
@@ -1471,7 +1568,7 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
             coop_exclusive: false,
             ff_excl: false,
         }),
-        run: AtomicBool::new(false),
+        watch_gen: AtomicU32::new(0),
         thread: Lock::new(0),
         ff_on,
         owner: NEXT_OWNER.fetch_add(1, Ordering::Relaxed),
@@ -1479,7 +1576,6 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
         act,
         internal: AtomicU32::new(1),
         released: AtomicBool::new(false),
-        watcher_ok: AtomicBool::new(true),
     });
     log!(
         "pad {} ({}): wrapped {} ({:04x}:{:04x}, {} layout, {} objects, DirectInput {:#06x}, {}), source {}; path {}",
@@ -1536,15 +1632,31 @@ fn visit(mut f: impl FnMut(&Proxy)) {
     }
 }
 
-/// The mode file changed: effects follow at once (also for a game that makes no call meanwhile).
-pub fn mode_changed(direct: bool) {
+/// The mode file changed (sources::apply_mode, right after it published the mode): every device
+/// switches now, under its lock, so the switch is serialised with its data calls: Wine's queue is
+/// emptied of what it collected while this DLL answered here, not at the game's next read (which
+/// would also drop what came after the switch); effects follow at once.
+pub fn mode_changed() {
+    visit(|p| {
+        let mut st = p.st.lock();
+        if !p.released.load(Ordering::Acquire) {
+            p.mode(&mut st);
+        }
+    });
+}
+
+/// The background thread, every 250 ms: a device whose effects play on the engine has its exclusive
+/// acquisition checked through Wine (Wine unacquires it when the window loses the foreground; a game
+/// that makes no call meanwhile would keep its effects playing). Lost: they are unloaded.
+pub fn ff_checks() {
     visit(|p| {
         if !p.ff_on {
             return;
         }
-        let mut st = p.st.lock();
-        if !p.released.load(Ordering::Acquire) {
-            p.ff_follow(&mut st, direct);
+        let mut guard = p.st.lock();
+        let st = &mut *guard;
+        if st.ff_excl && st.ff.direct && st.ff.effects.iter().any(|e| e.play.is_some_and(|pl| !pl.suspended)) {
+            p.ff_exclusive(st);
         }
     });
 }
@@ -1600,12 +1712,11 @@ unsafe fn release_proxy(p: &Proxy) -> u32 {
             REGISTRY.lock().retain(|x| *x != me);
         }
         let watcher_ended = p.stop_watcher();
-        p.watcher_ok.store(watcher_ended, Ordering::Release);
         let pad = p.pad;
         release(p.real_a);
         release(p.real_w);
         if !watcher_ended {
-            log!("pad {}: the watcher thread did not end; its wrapper is left allocated", pad);
+            log!("pad {}: the watcher thread did not end within 2 s; it frees the wrapper when it does", pad);
         }
         Proxy::internal_release(p);
     }
@@ -1613,13 +1724,13 @@ unsafe fn release_proxy(p: &Proxy) -> u32 {
 }
 
 impl Proxy {
-    /// Drops an internal reference (the game's references together, or one effect object's); the
-    /// last one frees the wrapper.
+    /// Drops an internal reference (the game's references together, one effect object's, a watcher's
+    /// or a background visit's); the last one frees the wrapper.
     ///
     /// # Safety
     /// `p` is a live wrapper and the caller owns the reference it drops.
     pub(super) unsafe fn internal_release(p: *const Proxy) {
-        if (*p).internal.fetch_sub(1, Ordering::AcqRel) == 1 && (*p).watcher_ok.load(Ordering::Acquire) {
+        if (*p).internal.fetch_sub(1, Ordering::AcqRel) == 1 {
             drop(Box::from_raw(p as *mut Proxy));
         }
     }

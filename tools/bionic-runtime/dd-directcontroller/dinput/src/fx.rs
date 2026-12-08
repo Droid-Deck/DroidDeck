@@ -40,7 +40,16 @@
 //!   (Wine's chain: 65535 ms = INFINITE, longer than 32767 ms cut to 32767, 65536 and more wraps).
 //!   Start delays, envelope times and periods up to 65535 ms as given; a period under 1 ms is 1 ms.
 //! * A change of effect type through Initialize unloads the effect (Wine keeps the slot, whose type
-//!   the device then refuses to change).
+//!   the device then refuses to change); a change to another base type (constant, ramp, periodic,
+//!   condition) also drops the type-specific parameters, so Download needs the new type's (Wine keeps
+//!   them counted as set and downloads the new type's never-set values).
+//! * No trigger buttons: GetEffectInfo offers neither DIEP_TRIGGERBUTTON nor
+//!   DIEP_TRIGGERREPEATINTERVAL (Wine's does for periodic, constant and ramp effects), as no button
+//!   starts an effect here; SetParameters still stores both values for GetParameters.
+//! * DIEFF_OBJECTOFFSETS in SetParameters are offsets in the game's data format (DirectInput's
+//!   meaning, and what GetParameters answers in); Wine compares them with its device format's
+//!   offsets, which differ for a game that moves an object. Without a data format: the device
+//!   format's, as Wine.
 //! * A SetParameters that fails half way still counts the axes, direction and type-specific values it
 //!   stored as set (Wine marks none of them, after which the axes can never be set again).
 //! * Type-specific parameters for a condition with no axes yet: at most two DICONDITIONs (Wine copies
@@ -230,9 +239,9 @@ pub fn lookup(g: &Guid) -> Lookup {
 /// direction.
 const PARAMS_BASE: u32 =
     DIEP_TYPESPECIFICPARAMS | DIEP_AXES | DIEP_DURATION | DIEP_GAIN | DIEP_SAMPLEPERIOD | DIEP_STARTDELAY | DIEP_DIRECTION;
-/// Periodic, constant and ramp effects add the envelope, trigger button and trigger repeat interval
-/// (joystick_hid.c:1316-1327).
-const PARAMS_ENVELOPED: u32 = PARAMS_BASE | DIEP_ENVELOPE | DIEP_TRIGGERBUTTON | DIEP_TRIGGERREPEATINTERVAL;
+/// Periodic, constant and ramp effects add the envelope (joystick_hid.c:1316-1327 adds the trigger
+/// button and repeat interval as well: not offered here, see DIFFERENCES).
+const PARAMS_ENVELOPED: u32 = PARAMS_BASE | DIEP_ENVELOPE;
 /// What Wine leaves in dwDynamicParams before it fails GetEffectInfo for a type the device lacks
 /// (custom: joystick_hid.c:1283-1307).
 pub const NOT_ON_DEVICE_PARAMS: u32 = PARAMS_BASE;
@@ -872,6 +881,18 @@ pub fn find_obj(objs: &[ObjRef], by_id: bool, key: u32, button: bool) -> Option<
     })
 }
 
+/// The axis or button SetParameters means by `key`: with DIEFF_OBJECTIDS (`by_id`) Wine's lookup;
+/// with DIEFF_OBJECTOFFSETS the object at that offset of the game's data format (`user`; entry i is
+/// device object i), the device format's offset without one (see DIFFERENCES).
+pub fn find_param_obj(objs: &[ObjRef], user: Option<&UserFormat>, by_id: bool, key: u32, button: bool) -> Option<usize> {
+    match user {
+        Some(u) if !by_id => objs.iter().enumerate().position(|(i, o)| {
+            (if button { o.is_button() } else { o.is_axis() }) && u.objs.get(i).is_some_and(|x| x.ty != 0 && x.ofs == key)
+        }),
+        _ => find_obj(objs, by_id, key, button),
+    }
+}
+
 /// The same with DIPH_BYUSAGE (MAKELONG(usage, page)).
 pub fn find_usage(objs: &[ObjRef], usage_long: u32, button: bool) -> Option<usize> {
     objs.iter().position(|o| (if button { o.is_button() } else { o.is_axis() }) && o.usage_long() == usage_long)
@@ -892,7 +913,7 @@ pub struct Ctx<'a> {
     /// Acquired with DISCL_EXCLUSIVE right now.
     pub exclusive: bool,
     pub objs: &'a [ObjRef],
-    /// The game's data format (offsets for DIEFF_OBJECTOFFSETS in GetParameters).
+    /// The game's data format (the offsets DIEFF_OBJECTOFFSETS name).
     pub user: Option<&'a UserFormat>,
 }
 
@@ -1029,12 +1050,19 @@ impl FfDev {
         Some(e.com)
     }
 
-    /// Initialize with a type (an existing effect changing type is unloaded).
+    /// Initialize with a type (an existing effect changing type is unloaded; to another base type it
+    /// needs new type-specific parameters).
     pub fn initialize(&mut self, h: u32, kind: Kind, be: &mut dyn Backend) {
         if let Some(i) = self.idx(h) {
             let e = &mut self.effects[i];
             if e.kind != kind {
                 e.unload_engine(be);
+                if e.kind.base_type() != kind.base_type() {
+                    // the stored bytes are another structure (a constant's level is no ramp)
+                    e.p.ts = [0; TS_MAX];
+                    e.p.cb_ts = 0;
+                    e.set &= !DIEP_TYPESPECIFICPARAMS;
+                }
             }
             e.kind = kind;
         }
@@ -1076,7 +1104,7 @@ impl FfDev {
             e.p.c_axes = n;
             for k in 0..n as usize {
                 let key = *(*params).rgdwAxes.add(k);
-                e.p.axes[k] = find_obj(ctx.objs, by_id, key, false).map(|o| ctx.objs[o].usage_long()).unwrap_or(0);
+                e.p.axes[k] = find_param_obj(ctx.objs, ctx.user, by_id, key, false).map(|o| ctx.objs[o].usage_long()).unwrap_or(0);
             }
             e.modified |= DIEP_AXES;
             e.set |= DIEP_AXES;
@@ -1184,7 +1212,8 @@ impl FfDev {
                 return DIERR_INVALIDPARAM;
             }
             let old = e.p.trigger_button;
-            e.p.trigger_button = find_obj(ctx.objs, by_id, (*params).dwTriggerButton, true).map(|o| ctx.objs[o].usage_long()).unwrap_or(0xFFFF_FFFF);
+            e.p.trigger_button =
+                find_param_obj(ctx.objs, ctx.user, by_id, (*params).dwTriggerButton, true).map(|o| ctx.objs[o].usage_long()).unwrap_or(0xFFFF_FFFF);
             if e.p.trigger_button != old {
                 e.modified |= DIEP_TRIGGERBUTTON;
             }
@@ -1874,9 +1903,11 @@ mod tests {
     #[test]
     fn caps_and_effect_info_are_wines() {
         assert_eq!(CAPS_FLAGS, 0xCF00);
-        assert_eq!(info(Kind::Sine), Info { eff_type: 0x8603, params: 0x3FF });
-        assert_eq!(info(Kind::Constant), Info { eff_type: 0x8601, params: 0x3FF });
-        assert_eq!(info(Kind::Ramp), Info { eff_type: 0x8602, params: 0x3FF });
+        // Wine's 0x3FF without DIEP_TRIGGERBUTTON / DIEP_TRIGGERREPEATINTERVAL (no button starts an effect here)
+        assert_eq!(info(Kind::Sine), Info { eff_type: 0x8603, params: 0x3E7 });
+        assert_eq!(info(Kind::Constant), Info { eff_type: 0x8601, params: 0x3E7 });
+        assert_eq!(info(Kind::Ramp), Info { eff_type: 0x8602, params: 0x3E7 });
+        assert_eq!(info(Kind::Sine).params & (DIEP_TRIGGERBUTTON | DIEP_TRIGGERREPEATINTERVAL), 0);
         assert_eq!(info(Kind::Spring), Info { eff_type: 0xC804, params: 0x367 });
         assert_eq!(NOT_ON_DEVICE_PARAMS, 0x367);
         assert_eq!(Kind::ALL.iter().filter(|k| enum_matches(DIEFT_ALL, **k)).count(), 11);
@@ -2098,6 +2129,69 @@ mod tests {
         d.initialize(h, Kind::Ramp, &mut be);
         assert_eq!(d.status(h, true, &mut be), Err(DIERR_NOTDOWNLOADED));
         assert_eq!(FfDev::load_percent(&mut be), 93);
+        // ... and a constant's level is no ramp: Download needs the ramp's own parameters
+        assert_eq!(d.download(h, true, &mut be), DIERR_INCOMPLETEEFFECT);
+        let mut r = Fx::new();
+        r.words(&[(-5000i32) as u32, 5000]);
+        unsafe {
+            assert_eq!(d.set_parameters(h, r.p(), DIEP_TYPESPECIFICPARAMS, &ctx(&o, true), &mut be), DI_OK);
+        }
+        assert_eq!(d.effect(h).unwrap().p.cb_ts, DIRAMPFORCE_SIZE);
+        // within a base type the parameters stay valid: sine -> square downloads as it is
+        let p = d.add(Kind::Sine, |h| h as usize);
+        let f = Fx::periodic(5000, 0, 0, 100_000);
+        unsafe {
+            assert_eq!(d.set_parameters(p, f.p(), DIEP_ALLPARAMS, &ctx(&o, true), &mut be), DIERR_DEVICEFULL);
+        }
+        assert_eq!(d.unload(hs[1], true, &mut be), DI_OK);
+        d.initialize(p, Kind::Square, &mut be);
+        assert_eq!(d.download(p, true, &mut be), DI_OK);
+        assert_eq!(d.effect(p).unwrap().p.cb_ts, DIPERIODIC_SIZE);
+    }
+
+    #[test]
+    fn object_offsets_are_the_games_data_format_offsets() {
+        let o = objs();
+        let (mut d, mut be, h) = dev_with(Kind::Constant);
+        // the game's format puts X at 12 and Y at 16 (Wine's device format has them at 0 and 4), button 3 at 40
+        let mut objs_u = vec![crate::format::UserObj::default(); o.len()];
+        objs_u[0] = crate::format::UserObj { ty: o[0].ty, ofs: 12 };
+        objs_u[1] = crate::format::UserObj { ty: o[1].ty, ofs: 16 };
+        objs_u[7 + 3] = crate::format::UserObj { ty: o[7 + 3].ty, ofs: 40 };
+        let user = UserFormat { objs: objs_u, dev_count: o.len(), flags: 1, data_size: 44 };
+        let c = Ctx { exclusive: true, objs: &o, user: Some(&user) };
+        let mut f = Fx::constant(10000);
+        f.axes = [12, 16];
+        f.d.dwTriggerButton = 40;
+        unsafe {
+            assert_eq!(d.set_parameters(h, f.p(), DIEP_ALLPARAMS, &c, &mut be), DI_OK);
+        }
+        let e = d.effect(h).unwrap();
+        assert_eq!(e.p.axes, [0x0001_0030, 0x0001_0031], "offsets 12 / 16 of the game's format are X / Y");
+        assert_eq!(e.p.trigger_button, 0x0009_0004, "offset 40 is button 3");
+        // and they read back as given
+        let mut g = Fx::new();
+        g.axes = [0, 0];
+        unsafe {
+            assert_eq!(d.get_parameters(h, &mut g.d, DIEP_AXES | DIEP_TRIGGERBUTTON, &c), DI_OK);
+        }
+        assert_eq!((g.axes, g.d.dwTriggerButton), ([12, 16], 40));
+        // offset 0 is nothing in that format; ids still name Wine's objects
+        let (mut d2, mut be2, h2) = dev_with(Kind::Constant);
+        let mut z = Fx::constant(10000);
+        z.axes = [0, 16];
+        unsafe {
+            assert_eq!(d2.set_parameters(h2, z.p(), DIEP_AXES | DIEP_NODOWNLOAD, &c, &mut be2), DI_DOWNLOADSKIPPED);
+        }
+        assert_eq!(d2.effect(h2).unwrap().p.axes, [0, 0x0001_0031]);
+        let (mut d3, mut be3, h3) = dev_with(Kind::Constant);
+        let mut i = Fx::constant(10000);
+        i.d.dwFlags = DIEFF_OBJECTIDS | DIEFF_CARTESIAN;
+        i.axes = [o[0].ty, o[1].ty];
+        unsafe {
+            assert_eq!(d3.set_parameters(h3, i.p(), DIEP_AXES | DIEP_NODOWNLOAD, &c, &mut be3), DI_DOWNLOADSKIPPED);
+        }
+        assert_eq!(d3.effect(h3).unwrap().p.axes, [0x0001_0030, 0x0001_0031]);
     }
 
     #[test]

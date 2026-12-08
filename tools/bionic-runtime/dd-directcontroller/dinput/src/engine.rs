@@ -257,10 +257,14 @@ impl Engine {
         n
     }
 
-    /// SetDataFormat succeeded: Wine resets every object's app data to -1.
+    /// SetDataFormat succeeded: Wine resets every object's app data to -1. Events still queued carry
+    /// offsets of the old format: a different format drops them (the same one keeps them).
     pub fn set_user_format(&mut self, user: UserFormat) {
         for o in self.objs.iter_mut() {
             o.app_data = usize::MAX;
+        }
+        if self.user.as_ref() != Some(&user) {
+            self.queue.clear();
         }
         self.user = Some(user);
     }
@@ -380,6 +384,34 @@ mod tests {
     }
 
     const INFINITE_ALL: u32 = 0xffff_ffff;
+
+    #[test]
+    fn a_new_data_format_drops_events_of_the_old_one() {
+        let mut e = gamepad_engine();
+        whole_format(&mut e);
+        let mut seq = 0u32;
+        let mut next = || {
+            seq += 1;
+            seq
+        };
+        let mut p = Pad::NEUTRAL;
+        e.sample(&p, false, 100, &mut next);
+        let mut c = INFINITE_ALL;
+        e.queue.get(24, None, &mut c, 0, 0x0800);
+        p.pressed = 1 << B_A;
+        e.sample(&p, false, 200, &mut next);
+        assert_eq!(e.queue.pending(), 1, "A down, unread");
+        let same = e.user.clone().unwrap();
+        e.set_user_format(same);
+        assert_eq!(e.queue.pending(), 1, "the same format again: kept");
+        // A and the last button swap offsets: an unread event at 28 would now name the last button
+        let mut app: Vec<AppObj> = e.dev.iter().map(|d| AppObj { guid: Some(d.guid), ofs: d.ofs, ty: d.ty }).collect();
+        app[7].ofs = 41;
+        app[20].ofs = 28;
+        let u = init_user_format(&e.dev, DIDF_ABSAXIS, 44, &app, 0x0800).unwrap();
+        e.set_user_format(u);
+        assert_eq!(e.queue.pending(), 0, "another format: dropped");
+    }
 
     #[test]
     fn state_shows_a_tap_once() {

@@ -8,8 +8,9 @@
 //! waits for a kick with no timeout) and calls XInputSetState with no lock held: Wine's holds its own
 //! lock across a synchronous output report, so it is never called from a game thread. The engine's
 //! output policy applies (a change of SEND_STEP or more, at most one non-zero update per
-//! SEND_GAP_NS, the same levels again every REFRESH_NS while they run, a stop at once); failures are
-//! logged at most once per FAIL_LOG_NS.
+//! SEND_GAP_NS while the motors run, a start from off at once, a refresh every REFRESH_NS while they
+//! run with one motor a step off so Wine's xinput writes it, a stop at once); failures are logged at
+//! most once per FAIL_LOG_NS.
 
 use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use core::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, AtomicUsize};
@@ -22,10 +23,12 @@ use super::rt::Lock;
 pub const WINE_XINPUT: &str = "dd-directcontroller-wine-xinput.dll";
 
 static ENGINE: Lock<Engine> = Lock::new(Engine::new());
-/// 0 = no thread, 1 = running, 2 = start failed (retried after `RETRY_AT`), 3 = starting.
+/// 0 = no thread, 1 = running, 2 = start failed (retried after `RETRY_AT`, by the next API call or
+/// the background thread's `retry`), 3 = starting.
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static RETRY_AT: AtomicU64 = AtomicU64::new(0);
-/// The ticker's auto-reset kick event (0 until the thread starts).
+/// The ticker's auto-reset kick event: made once (by the one starter, state 3) and kept for the
+/// process, also across failed starts; 0 until then (a kick before it has nothing to wake).
 static KICK: AtomicUsize = AtomicUsize::new(0);
 /// Wine's XInputSetState (0 = not loaded yet, 1 = not available).
 static SET_STATE: AtomicUsize = AtomicUsize::new(0);
@@ -69,17 +72,21 @@ fn ensure_thread() {
         // Pin this DLL: the ticker runs our code until the process ends, so it must never be unloaded.
         let mut m: HMODULE = core::ptr::null_mut();
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, ensure_thread as *const u16, &mut m);
-        let ev = CreateEventA(core::ptr::null_mut(), 0, 0, core::ptr::null());
-        let h = if ev.is_null() {
+        if KICK.load(Acquire) == 0 {
+            let ev = CreateEventA(core::ptr::null_mut(), 0, 0, core::ptr::null());
+            if !ev.is_null() {
+                KICK.store(ev as usize, Release);
+            }
+        }
+        let h = if KICK.load(Acquire) == 0 {
             core::ptr::null_mut()
         } else {
-            KICK.store(ev as usize, Release);
             CreateThread(core::ptr::null_mut(), 0, ticker, core::ptr::null_mut(), 0, core::ptr::null_mut())
         };
         if h.is_null() {
             RETRY_AT.store(mono_ns().wrapping_add(1_000_000_000), Relaxed);
             THREAD.store(2, Release);
-            crate::log!("force feedback: no engine thread (retried in 1 s); effects are stored but do not play yet");
+            crate::log!("force feedback: no engine thread (retried in 1 s, also without a game call); effects are stored and play once it runs");
             return;
         }
         CloseHandle(h);
@@ -135,6 +142,14 @@ pub fn detach(slot: usize, owner: u32) {
 /// Starts the engine thread now (outside any lock of the caller's), so later calls find it running.
 pub fn start() {
     ensure_thread();
+}
+
+/// The background thread, every 250 ms: a failed start is tried again once due, so effects accepted
+/// meanwhile play without waiting for another game call (the thread's first tick plays them).
+pub fn retry() {
+    if THREAD.load(Acquire) == 2 {
+        ensure_thread();
+    }
 }
 
 /// The engine plays effect `id` right now (also during its replay delay).

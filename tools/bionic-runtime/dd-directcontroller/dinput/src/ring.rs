@@ -261,26 +261,35 @@ impl Cursor {
         self.valid = false;
     }
 
-    /// Start over at the ring's current end, with the snapshot as the state. Snapshot after
-    /// write_seq: the snapshot then holds at least every event before that position (the writer
-    /// stores it before it publishes write_seq); events after it carry absolute values, so applying
-    /// one the snapshot already holds changes nothing.
+    /// Start over at the ring's current end, with the snapshot as the state: the snapshot and the
+    /// position belong together when write_seq reads the same before and after it (else the writer
+    /// published in between, and the snapshot would hold frames the next drain replays: a release
+    /// and press of a button already down would be queued again; tried again, SNAP_ATTEMPTS times).
+    /// The snapshot holds at least every event before the position (the writer stores it before it
+    /// publishes write_seq). What it can still hold beyond it: the one publish whose snapshot is
+    /// stored but whose write_seq is not yet; its events carry absolute values, so replaying them
+    /// over the snapshot changes nothing unless that publish has several frames.
     pub fn resync(&mut self, v: &View) -> bool {
-        let gen = v.generation();
-        let w = v.write_seq();
-        let Some(s) = v.snapshot(SNAP_ATTEMPTS) else {
-            self.valid = false;
-            return false;
-        };
-        if v.generation() != gen || s.gen != gen {
-            self.valid = false;
-            return false;
+        for _ in 0..SNAP_ATTEMPTS {
+            let gen = v.generation();
+            let w = v.write_seq();
+            let Some(s) = v.snapshot(SNAP_ATTEMPTS) else { break };
+            fence(Ordering::SeqCst);
+            if v.generation() != gen || s.gen != gen {
+                break;
+            }
+            if v.write_seq() != w {
+                core::hint::spin_loop();
+                continue;
+            }
+            self.gen = gen;
+            self.pos = w;
+            self.state = s.pad;
+            self.valid = true;
+            return true;
         }
-        self.gen = gen;
-        self.pos = w;
-        self.state = s.pad;
-        self.valid = true;
-        true
+        self.valid = false;
+        false
     }
 
     /// Every frame published since the last drain, in order, to `frame` (the state after it).
@@ -488,9 +497,44 @@ pub enum Kind {
 /// Returns (pad index, kind) in pad order.
 pub fn select(steam: &[u32], app: &[u32]) -> Vec<(usize, Kind)> {
     if !steam.is_empty() {
-        return steam.iter().take(4).enumerate().map(|(i, k)| (i, Kind::Steam(*k))).collect();
+        return steam_pads(steam);
     }
     app.iter().filter(|s| **s < 4).map(|s| (*s as usize, Kind::App(*s))).collect()
+}
+
+fn steam_pads(steam: &[u32]) -> Vec<(usize, Kind)> {
+    steam.iter().take(4).enumerate().map(|(i, k)| (i, Kind::Steam(*k))).collect()
+}
+
+/// DD_DIRECTCONTROLLER_SOURCE: auto (default) | steam | droiddeck, as in the XInput DLL.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SourcePref {
+    /// Steam's virtual pads when there are any, else the app rings (`select`).
+    Auto,
+    /// Steam's virtual pads only, also while there are none (with FAKE_EVDEV_DIR; without one there
+    /// can be none, and the app rings are the sources, as in the XInput DLL).
+    Steam,
+    /// The app rings only (Steam's virtual pads are not looked for).
+    App,
+}
+
+impl SourcePref {
+    pub fn name(self) -> &'static str {
+        match self {
+            SourcePref::Auto => "auto",
+            SourcePref::Steam => "steam",
+            SourcePref::App => "droiddeck",
+        }
+    }
+}
+
+/// `select` under DD_DIRECTCONTROLLER_SOURCE; `have_dir` = FAKE_EVDEV_DIR is set.
+pub fn select_for(pref: SourcePref, have_dir: bool, steam: &[u32], app: &[u32]) -> Vec<(usize, Kind)> {
+    match pref {
+        SourcePref::App => select(&[], app),
+        SourcePref::Steam if have_dir => steam_pads(steam),
+        _ => select(steam, app),
+    }
 }
 
 #[cfg(test)]
@@ -527,6 +571,19 @@ mod tests {
         assert_eq!(select(&[], &[1, 2]), [(1, Kind::App(1)), (2, Kind::App(2))]);
         assert_eq!(select(&[16, 18, 19, 20, 21], &[]).len(), 4, "first four");
         assert_eq!(select(&[], &[]), []);
+    }
+
+    #[test]
+    fn source_override_is_the_xinput_dlls() {
+        let (s, a) = (&[16u32, 17][..], &[0u32, 1][..]);
+        let app = [(0, Kind::App(0)), (1, Kind::App(1))];
+        let steam = [(0, Kind::Steam(16)), (1, Kind::Steam(17))];
+        assert_eq!(select_for(SourcePref::App, true, s, a), app, "droiddeck: the app rings, Steam pads or not");
+        assert_eq!(select_for(SourcePref::Steam, true, s, a), steam);
+        assert_eq!(select_for(SourcePref::Steam, true, &[], a), [], "steam with FAKE_EVDEV_DIR: no fallback to the app rings");
+        assert_eq!(select_for(SourcePref::Steam, false, &[], a), app, "steam without FAKE_EVDEV_DIR: there can be no Steam pad");
+        assert_eq!(select_for(SourcePref::Auto, true, s, a), steam);
+        assert_eq!(select_for(SourcePref::Auto, true, &[], a), app, "auto: the app rings while there is no Steam pad");
     }
 
     #[test]

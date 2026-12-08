@@ -51,13 +51,14 @@ pub fn start(direct: bool) {
     }
 }
 
-/// One GetDeviceState answer for pad `pad` (see crate::measure::Target::answer).
-pub fn answer(pad: usize, id: (u32, u32), ts: Option<i64>, matches: bool) {
+/// One GetDeviceState answer for pad `pad` from ring `src` (sources::Src::token; see
+/// crate::measure::Target::answer).
+pub fn answer(pad: usize, src: u32, id: (u32, u32), ts: Option<i64>, matches: bool) {
     let now = now_us();
     let mut m = M.lock();
     let Meter { w, targets, .. } = &mut *m;
     if let Some(t) = targets.get_mut(pad) {
-        t.answer(w, id, ts, now, matches);
+        t.answer(w, src, id, ts, now, matches);
     }
 }
 

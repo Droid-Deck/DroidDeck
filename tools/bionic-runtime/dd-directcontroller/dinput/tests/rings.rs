@@ -604,11 +604,18 @@ fn a_replaced_steam_pad_file_shows_in_its_generation() {
 
 #[test]
 fn frames_read_while_the_writer_runs_are_ones_it_wrote() {
+    use std::cell::Cell;
     let d = tmpdir("race");
     let mut w = AppWriter::create(&d.join("ring0"));
     w.write(AppPad::default());
+    let r = Reader::open(&d.join("ring0"));
+    let mut c = Cursor::default();
+    // the cursor is set before the writer runs, and its first drain comes before the writer can lap
+    // it (a handshake after the writer's first frame); the stress phase after that is unsynchronised
+    assert!(c.drain(&r.view, &mut |_| {}).resynced);
     let stop = Arc::new(AtomicBool::new(false));
-    let st = stop.clone();
+    let step = Arc::new(AtomicU32::new(0)); // 1: the writer wrote its first frame; 2: the reader drained it
+    let (st, sp) = (stop.clone(), step.clone());
     let writer = thread::spawn(move || {
         let mut s = AppPad::default();
         let mut i = 0u32;
@@ -618,34 +625,45 @@ fn frames_read_while_the_writer_runs_are_ones_it_wrote() {
             s.lx = ((i % 30000) as f32) / 32767.0;
             s.buttons[0] = i % 2 == 1;
             w.write(s);
+            if i == 1 {
+                sp.store(1, Ordering::Release);
+                while sp.load(Ordering::Acquire) != 2 {
+                    thread::yield_now();
+                }
+            }
         }
         w
     });
-    let r = Reader::open(&d.join("ring0"));
-    let mut c = Cursor::default();
-    let (mut frames, mut resyncs, mut bad) = (0u64, 0u64, 0u64);
-    let mut last = -1i32;
+    let (bad, last) = (Cell::new(0u64), Cell::new(-1i32));
+    let mut check = |raw: &ring::RawPad| {
+        let lx = raw.axes[0] as i32;
+        let a = raw.buttons & 1 != 0;
+        if (lx % 2 == 1) != a && lx != 0 {
+            bad.set(bad.get() + 1);
+        }
+        if lx < last.get() && lx > 100 {
+            bad.set(bad.get() + 1);
+        }
+        last.set(lx);
+    };
+    while step.load(Ordering::Acquire) != 1 {
+        thread::yield_now();
+    }
+    let first = c.drain(&r.view, &mut check);
+    step.store(2, Ordering::Release);
+    assert!(first.frames == 1 && !first.resynced, "the synchronised first drain: {:?}", first);
+    let (mut frames, mut resyncs) = (first.frames as u64, 0u64);
     for _ in 0..20_000 {
-        let dr = c.drain(&r.view, &mut |raw| {
-            let lx = raw.axes[0] as i32;
-            let a = raw.buttons & 1 != 0;
-            if (lx % 2 == 1) != a && lx != 0 {
-                bad += 1;
-            }
-            if lx < last && lx > 100 {
-                bad += 1;
-            }
-            last = lx;
-        });
+        let dr = c.drain(&r.view, &mut check);
         frames += dr.frames as u64;
         if dr.resynced {
             resyncs += 1;
-            last = -1;
+            last.set(-1);
         }
         if let Some(snap) = r.view.snapshot(ring::SNAP_ATTEMPTS) {
             let lx = snap.pad.axes[0] as i32;
             if (lx % 2 == 1) != (snap.pad.buttons & 1 != 0) && lx != 0 {
-                bad += 1;
+                bad.set(bad.get() + 1);
             }
         }
     }
@@ -653,7 +671,7 @@ fn frames_read_while_the_writer_runs_are_ones_it_wrote() {
     writer.join().unwrap();
     c.drain(&r.view, &mut |_| {});
     eprintln!("race: {} frames, {} resyncs", frames, resyncs);
-    assert_eq!(bad, 0, "torn frames or snapshots");
+    assert_eq!(bad.get(), 0, "torn frames or snapshots");
     assert!(frames > 0, "the reader saw frames ({} resyncs)", resyncs);
     assert_eq!(c.state, r.view.snapshot(ring::SNAP_ATTEMPTS).unwrap().pad, "caught up with the snapshot");
 }
@@ -754,12 +772,14 @@ fn effects_reach_wines_xinput_as_motor_levels() {
     }
     turn(&mut en, t0, &mut sent, true);
     assert_eq!(sent, vec![(PADN as u8, 0xFFFF, 0)], "full constant force on the low-frequency motor of pad 2");
-    // unchanged: the same levels again only after REFRESH_NS
+    // unchanged: a refresh only after REFRESH_NS, a step off so Wine's xinput writes a new report
     sent.clear();
-    turn(&mut en, t0 + 500 * MS, &mut sent, true);
+    turn(&mut en, t0 + 250 * MS, &mut sent, true);
     assert!(sent.is_empty());
+    turn(&mut en, t0 + 500 * MS, &mut sent, true);
+    assert_eq!(sent, vec![(PADN as u8, 0xFFFE, 0)]);
     turn(&mut en, t0 + 1000 * MS, &mut sent, true);
-    assert_eq!(sent, vec![(PADN as u8, 0xFFFF, 0)]);
+    assert_eq!(sent, vec![(PADN as u8, 0xFFFE, 0), (PADN as u8, 0xFFFF, 0)]);
     // Wine's path takes the pad (mode '0'): the motors stop at once
     sent.clear();
     {
