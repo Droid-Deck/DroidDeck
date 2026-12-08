@@ -3170,6 +3170,18 @@ static void hide_layer_for_copy(void) {
     if (--g_layer_hide_wait == 0) sc_layer_hide();
 }
 
+/* The game layer is presented before the overlay is tried, so after the first refusal the composed frame is already
+ * on screen and a deferred hide would let the game layer cover the window above it on alternate frames. */
+static void hide_layer_for_refused_overlay(void) {
+    if (g_overlay_refused) {
+        g_layer_hide_wait = 0;
+        sc_layer_hide();
+    } else {
+        hide_layer_for_copy();
+    }
+    g_overlay_refused = 1;
+}
+
 static void render_scene(void) {
     g_scene_due_ns = scene_next_due(now_ns(), g_scene_due_ns, g_fps_limit);
     if (atomic_load(&g_stream_on)) {
@@ -3399,13 +3411,7 @@ static void render_scene(void) {
             if (ov <= 0) sc_layer_hide_overlay();
             if (ov < 0) {
                 settle_unwaited();
-                if (g_overlay_refused) {
-                    g_layer_hide_wait = 0;
-                    sc_layer_hide();
-                } else {
-                    hide_layer_for_copy();
-                }
-                g_overlay_refused = 1;
+                hide_layer_for_refused_overlay();
                 rendered = vkp_render(w, h, dl.d, dl.n) == 0;
                 copy = 1;
                 hdr_copy = "the overlay layer refused the window above it";

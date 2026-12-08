@@ -26,7 +26,7 @@ static struct wl_event_source *g_render_idle, *g_fallback_timer;
 static int g_fallback_armed, g_dirty, g_hud_fresh, framegen;
 static void *g_hud_surface;
 static int64_t g_dirty_since_ns, g_last_vsync_ns, g_tick_vsync_ns, g_hud_last_ns, g_rendered_tick_ns;
-static int g_tick_held, g_tick_spare, g_scene_queues;
+static int g_tick_held, g_tick_spare, g_scene_queues, g_layer_hide_wait;
 static int64_t g_hold_missed_ns;
 #define HOLD_RETRY_NS 1000000000LL
 static int64_t g_refresh_ns = 16666667;
