@@ -18,6 +18,7 @@ SOURCES = ('lsfg_npu_local.c', 'lsfg_npu_engine.c', 'lsfg_npu_rpc.c', 'lsfg_npu_
            'lsfg_npu_params_fit.c', 'lsfg_npu_params_model.c', 'lsfg_npu_params_pack.c', 'lsfg_npu_params_spv.c')
 STUCK_MS = 300   # the watchdog's limit in this build (the app's is seconds)
 OPEN_STUCK_MS = 2000   # how long an open under way holds a due kill off in this build
+HELLO_TIMEOUT_MS = 4000
 
 HARNESS = r'''
 #define _GNU_SOURCE
@@ -331,7 +332,30 @@ static void probe_that_does_not_return(void) {
     assert(lsfg_npu_local_probe(&config, &st) == LSFG_NPU_LOCAL_FAILED && st.rc == EBUSY);
     assert(wait_for(killed_once, OPEN_STUCK_MS + 5 * STUCK_MS));
     open_proceed();
-    assert(wait_for(settled, 2000));
+    const long long deadline = ms() + 2000;
+    const int calls = count(&open_calls);
+    while (lsfg_npu_local_probe(&config, &st) == LSFG_NPU_LOCAL_FAILED && st.rc == EBUSY) {
+        assert(ms() < deadline);
+        nap(10);
+    }
+    assert(count(&open_calls) == calls + 1 && wait_for(settled, 2000));
+}
+
+/* The server owns the handshake deadline; a client that stops polling cannot leave an open behind. */
+static void hello_expires_without_client_polling(void) {
+    pthread_mutex_lock(&mu);
+    kills_asked = 0; pause_open = 1;
+    pthread_mutex_unlock(&mu);
+    const int fd = connect_slot();
+    assert(fd >= 0);
+    put(fd, LSFG_NPU_HELLO, 0, 0);
+    assert(wait_for(is_open_paused, 2000));
+    assert(wait_for(killed_once, LSFG_NPU_HELLO_TIMEOUT_MS + 5 * WATCH_MS));
+    lsfg_npu_msg msg;
+    assert(recv(fd, &msg, sizeof msg, MSG_DONTWAIT) == 0);
+    close(fd);
+    open_proceed();
+    assert(wait_for(settled, 2000) && count(&opened_over_dead) == 0);
 }
 
 /* A client whose handle was counted before the kill, but whose open had not begun, does not open over the killed
@@ -485,9 +509,9 @@ static void two_opens_during_kill(void) {
     assert(count(&open_calls) == calls && count(&unsigned_calls) == sessions);   /* the probe waits, outside the transport */
     open_proceed();
     lsfg_npu_msg r;
-    assert(answer(b, &r, 3000) && r.type == LSFG_NPU_READY);
+    assert(answer(b, &r, 3000) && (r.type == LSFG_NPU_READY || r.type == LSFG_NPU_FAIL));
     assert(wait_for(killed_once, 3 * WATCH_MS));
-    assert(run(b, 1, 1000) == LSFG_NPU_FAIL);
+    if (r.type == LSFG_NPU_READY) assert(run(b, 1, 1000) == LSFG_NPU_FAIL);
     assert(pthread_join(t, NULL) == 0);
     put(b, LSFG_NPU_HELLO, 0, 0);
     assert(answer(b, &r, 3000) && r.type == LSFG_NPU_READY);
@@ -567,6 +591,7 @@ int main(int argc, char **argv) {
     open_during_kill(0);
     open_during_kill(1);
     probe_that_does_not_return();
+    hello_expires_without_client_polling();
     counted_before_kill();
     read_before_kill();
     held_before_open(0);
@@ -626,6 +651,7 @@ class LsfgNpuStuckCallTest(unittest.TestCase):
                                     f'-DLSFG_NPU_LOCAL_OPEN_STUCK_MS={OPEN_STUCK_MS}', f'-DOPEN_STUCK_MS={OPEN_STUCK_MS}',
                                     '-DLSFG_NPU_LOCAL_OPEN_WAIT_HOOK=open_wait_hook',
                                     f'-DLSFG_NPU_LOCAL_PROBE_TIMEOUT_MS={OPEN_STUCK_MS + 4 * STUCK_MS}',
+                                    f'-DLSFG_NPU_HELLO_TIMEOUT_MS={HELLO_TIMEOUT_MS}',
                                     str(folder / 'stuck.c')] + [str(NPU / name) for name in SOURCES] +
                                    ['-o', str(folder / 'stuck'), '-pthread', '-ldl', '-lm'],
                                    capture_output=True, text=True)

@@ -282,6 +282,11 @@ static void motion() {
         if (a.sets) for (uint16_t v : images[n % 2][0]) assert(lsfg_npu_half_to(v) == (float)n);
         lsfg_npu_pipe_mot_release(p, 0);
     }
+    lsfg_npu_answer final{};
+    assert(lsfg_npu_pipe_join(p, &final) && final.sets == 1);
+    for (uint16_t v : images[1][0]) assert(lsfg_npu_half_to(v) == 301.0f);
+    lsfg_npu_pipe_mot_release(p, 0);
+    lsfg_npu_pipe_close(p);
 }
 
 /* The game stood still: what it showed last is old, and the engine's history begins anew. */

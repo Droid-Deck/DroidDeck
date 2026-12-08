@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -173,6 +174,7 @@ int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size
     lsfg_npu_local_status status;
     lsfg_npu_local_probe(&config, &status);
     if (reason && n) std::snprintf(reason, n, "%s", status.reason);
+    if (status.state == LSFG_NPU_LOCAL_FAILED && status.rc == EBUSY) return kBusy;
     if (status.state != LSFG_NPU_LOCAL_OK) return (int)status.state;
     const std::string dll = dllBeside(paramsDir ? paramsDir : "");
     // Without a Lossless.dll, LSFG's own row says that it is needed.
@@ -643,8 +645,9 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
         pending_ = false;
         lsfg_npu_pipe_mot_release(p, 0);
     }
-    // An old motion answer is no longer useful, but its real picture still needs to be presented.
-    const bool stale = inside_ && (serial != lastSerial_ + 1 || nowMs() - postMs_ > kStaleMs);
+    // A late motion answer can leave a real picture behind. A skipped frame can already have shown a newer one.
+    const bool consecutive = serial == lastSerial_ + 1 && pendingCount_ + 1 == count;
+    const bool stale = inside_ && (!consecutive || nowMs() - postMs_ > kStaleMs);
     if (stale) {
         skip_ += 2;
         if (breaks_++ % 60 == 0)
@@ -686,7 +689,7 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
         if (ok && keep) {
             shown = gn;
             late = true;
-        } else if (capacity >= 1) {
+        } else if (consecutive && capacity >= 1) {
             // The path is left: the frame that was with the worker is shown first, then this one as it is.
             LsfgImage& prev = chain_->Input(count - 1);
             copyFrame(cmd, prev.Handle(), prev.Layout(), kShader, images[0], VK_IMAGE_LAYOUT_GENERAL, kShader);

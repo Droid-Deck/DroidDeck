@@ -34,9 +34,6 @@ struct lsfg_npu_pipe {
     lsfg_npu_connect_fn connect; void *connect_ctx;
 };
 
-#ifndef LSFG_NPU_HELLO_TIMEOUT_S
-#define LSFG_NPU_HELLO_TIMEOUT_S 12.0
-#endif
 
 static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec / 1e9; }
 static void say(const lsfg_npu_pipe *p, const char *fmt, ...) {
@@ -92,7 +89,7 @@ int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, ui
         if (t < p->retry_at) return 0;
         p->retry_at = t + 2.0;
         if (!(p->n = p->connect ? p->connect(p->connect_ctx, x->w[0], x->h[0]) : NULL)) return 0;
-        p->hello_deadline = t + LSFG_NPU_HELLO_TIMEOUT_S;
+        p->hello_deadline = t + LSFG_NPU_HELLO_TIMEOUT_MS / 1000.0;
         p->w = x->w[0]; p->h = x->h[0];
         say(p, "frame generation: NPU service found, asked for a %ux%u flow input", p->w, p->h);
     }

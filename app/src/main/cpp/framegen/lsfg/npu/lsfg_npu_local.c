@@ -129,6 +129,7 @@ typedef struct {
     lsfg_npu_msg lay; uint32_t w, h; int made;
     int counted; unsigned gen;                   // this server's DSP handle is counted (handle_begin), opened after the gen-th kill
     int opening;                                 // its open is the one under way (open_begin to open_done)
+    _Atomic long long hello_until;               // HELLO deadline; -1 once the watcher has cancelled this connection
     _Atomic long long busy_ms;                   // when the DSP call under way began (now_ms; 0: none)
     int wake; _Atomic int done;                  // the watchdog's stop signal (an eventfd; -1: no watchdog) and its flag
     int killed, put_off;                         // the watchdog asked for the kill; it put the kill off for an open (its thread only)
@@ -722,6 +723,12 @@ static void *watch(void *arg) {
         if (r < 0 && errno != EINTR) break;
         if (r > 0 && p[0].revents) break;   // the serving thread is finishing
         if (r > 0 && !gone && (p[1].revents & (POLLRDHUP | POLLHUP | POLLERR))) gone = 1;
+        long long until = atomic_load(&s->hello_until);
+        if (!gone && until > 0 && now_ms() >= until &&
+            atomic_compare_exchange_strong(&s->hello_until, &until, -1)) {
+            shutdown(s->sock, SHUT_RDWR);
+            gone = 1;
+        }
         const long long b = atomic_load(&s->busy_ms), ms = b ? now_ms() - b : 0;
         if (gone && b && !s->killed && ms >= LSFG_NPU_LOCAL_STUCK_MS && kill_session(s, b)) s->killed = 1;
     }
@@ -752,20 +759,24 @@ static void *serve(void *arg) {
         }
         if (m.type == LSFG_NPU_HELLO) {
             if (m.w < LSFG_NPU_LOCAL_FLOW_MIN || m.h < LSFG_NPU_LOCAL_FLOW_MIN || m.w > LSFG_NPU_LOCAL_FLOW_MAX || m.h > LSFG_NPU_LOCAL_FLOW_MAX) { fail(fd, 0, 1, 0, 0); continue; }
+            atomic_store(&s->hello_until, now_ms() + LSFG_NPU_HELLO_TIMEOUT_MS);
             if (s->made && (s->w != m.w || s->h != m.h || (s->counted && handle_dead(s->gen)))) net_free(s);
             if (!s->made && !net_make(s, m.w, m.h)) {
                 net_free(s);
                 uint32_t ow = 0, oh = 0;
                 if (s->no_params) frame_offer(s, m.w, m.h, &ow, &oh);
                 if (ow && (ow != m.w || oh != m.h)) say(s, "offered a %ux%u flow instead of %ux%u", ow, oh, m.w, m.h); else ow = oh = 0;
+                if (atomic_exchange(&s->hello_until, 0) < 0) break;
                 fail(fd, 0, 2, ow, oh);
                 continue;
             }
             if (s->counted && handle_dead(s->gen)) {
                 net_free(s);
+                if (atomic_exchange(&s->hello_until, 0) < 0) break;
                 fail(fd, 0, 2, 0, 0);
                 continue;
             }
+            if (atomic_exchange(&s->hello_until, 0) < 0) break;
             s->history = 0; s->rs.gen_ready = 0;
             if (!send_msg(fd, &s->lay, s->fd)) say(s, "READY not sent: %s", strerror(errno));
         } else if (m.type == LSFG_NPU_RUN) {
