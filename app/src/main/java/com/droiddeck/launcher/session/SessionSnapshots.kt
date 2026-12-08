@@ -172,12 +172,35 @@ object SessionSnapshots {
         return null
     }
 
+    /**
+     * Brings [kept] to the virtual pads in [nodes] once the session's processes are stopped for good: killed,
+     * they leave these files as they were. A pad that cannot be copied keeps its earlier copy.
+     */
+    private fun refreshInput(kept: File, nodes: File) {
+        val now = nodes.listFiles()?.filter { it.isFile && VIRTUAL_PAD_FILE.matches(it.name) } ?: return
+        val names = now.mapTo(HashSet()) { it.name }
+        kept.listFiles()?.filter { it.name !in names }?.forEach { it.delete() }
+        now.forEach { file ->
+            val part = File(kept, file.name + ".part")
+            runCatching {
+                file.copyTo(part, overwrite = true)
+                check(part.renameTo(File(kept, file.name))) { "rename failed" }
+            }.onFailure {
+                part.delete()
+                Log.w(TAG, "controller ${file.name} saved as it was before the dump: ${it.message}")
+            }
+        }
+    }
+
     /** Puts the virtual pads of slot [id] back into [nodes], before its processes are restored. */
     fun putBackInput(context: Context, id: String, nodes: File) {
         File(hostDir(context), "$id/$INPUT").listFiles()?.forEach { file ->
             runCatching { file.copyTo(File(nodes, file.name), overwrite = true) }
         }
     }
+
+    /** Why a save failed; [untouched]: it failed before ddsnap was started, and the session runs on as it was. */
+    class Failure(val why: String, val untouched: Boolean)
 
     /**
      * Saves the running session into slot [id] and ends its processes. [root] is the pid the session was
@@ -187,7 +210,7 @@ object SessionSnapshots {
     fun save(
         context: Context, id: String, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?,
         inputDir: File?, onProgress: (Float) -> Unit = {},
-    ): String? {
+    ): Failure? {
         val base = hostDir(context).apply { mkdirs() }
         val stage = File(base, STAGE)
         // Where the session's programs stage, as it is now: a session started while this save finishes
@@ -201,7 +224,7 @@ object SessionSnapshots {
         } catch (e: Exception) {
             Log.w(TAG, "saving the session failed", e)
             File(base, "$id.new").deleteRecursively()
-            "the snapshot could not be written: ${e.message}"
+            Failure("the snapshot could not be written: ${e.message}", untouched = false)
         } finally {
             File(base, "$id$INPUT_SUFFIX").deleteRecursively()
             synchronized(lock) {
@@ -215,15 +238,16 @@ object SessionSnapshots {
     private fun dump(
         context: Context, base: File, staged: File, id: String, root: Int, spawnSession: Int, gameId: String?,
         gameTitle: String?, inputDir: File?, onProgress: (Float) -> Unit,
-    ): String? {
+    ): Failure? {
         val rootfs = LinuxRuntime.rootDir(context)
-        if (!NativeGuest.available(rootfs)) return "the native userland is not available"
+        if (!NativeGuest.available(rootfs)) return Failure("the native userland is not available", untouched = true)
         val fresh = File(base, "$id.new").apply { deleteRecursively() }
-        // Taken while the session still runs: once ddsnap has ended its processes, a save that fails loses it.
+        // Taken while the session still runs, to find out whether the pads can be saved at all: once ddsnap
+        // has ended its processes, a save that fails loses it. Brought up to date after the dump.
         val input = File(base, "$id$INPUT_SUFFIX").apply { deleteRecursively() }
         inputDir?.let { keepInput(input, it) }?.let { why ->
             Log.w(TAG, "saving the session failed: $why")
-            return why
+            return Failure(why, untouched = true)
         }
         val argv = mutableListOf("/usr/local/bin/ddsnap", "dump", "$GUEST_DIR/$id.new", "--kill", "--session")
         if (root > 0) argv += listOf("--root", root.toString())
@@ -233,7 +257,7 @@ object SessionSnapshots {
             NativeGuest.builder(rootfs, "/", argv, linkedMapOf("DDSNAP_VERBOSE" to "1"), emptyList())
                 .redirectErrorStream(true).start()
         } catch (e: Exception) {
-            return "ddsnap did not start: ${e.message}"
+            return Failure("ddsnap did not start: ${e.message}", untouched = true)
         }
         val output = StringBuilder()
         val reader = Thread {
@@ -254,8 +278,9 @@ object SessionSnapshots {
             fresh.deleteRecursively()
             val why = output.lines().lastOrNull { it.startsWith("ddsnap:") } ?: "exit ${if (finished) process.exitValue() else "timeout"}"
             Log.w(TAG, "saving the session failed after $ms ms: $why")
-            return why
+            return Failure(why, untouched = false)
         }
+        if (inputDir != null && input.isDirectory) refreshInput(input, inputDir)
         synchronized(lock) {
             // What the shims staged goes into the slot with the rest: the files of this save, not what an
             // earlier save of the same session left.
@@ -266,14 +291,14 @@ object SessionSnapshots {
             if (from.isDirectory && !from.renameTo(File(fresh, STAGE))) {
                 // Without it the slot would thaw with no GPU memory.
                 fresh.deleteRecursively()
-                return "the staged GPU memory could not be moved into slot $id"
+                return Failure("the staged GPU memory could not be moved into slot $id", untouched = false)
             }
             stageAside = null
             if (linked) stage.delete()
         }
         if (input.isDirectory && !input.renameTo(File(fresh, INPUT))) {
             fresh.deleteRecursively()
-            return "the controllers could not be moved into slot $id"
+            return Failure("the controllers could not be moved into slot $id", untouched = false)
         }
         val bytes = fresh.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         File(fresh, "meta.json").writeText(
@@ -291,7 +316,7 @@ object SessionSnapshots {
         synchronized(lock) {
             val current = File(base, id)
             current.deleteRecursively()
-            if (!fresh.renameTo(current)) return "the snapshot could not be put in place"
+            if (!fresh.renameTo(current)) return Failure("the snapshot could not be put in place", untouched = false)
         }
         Log.i(TAG, "session saved in $ms ms: ${bytes / (1024 * 1024)} MiB (slot $id)")
         return null

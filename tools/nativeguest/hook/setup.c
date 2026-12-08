@@ -375,9 +375,12 @@ static int proc_env_value(pid_t pid, const char *key, char *out, size_t outsz) {
     return found;
 }
 
+// "/proc/<pid>/root..." or proc_root_at()'s "/proc/./<pid>/root..."
 static pid_t proc_root_pid(const char *path, const char **rest) {
-    if (!path || strncmp(path, "/proc/", 6) != 0 || path[6] < '1' || path[6] > '9') return 0;
+    if (!path || strncmp(path, "/proc/", 6) != 0) return 0;
     const char *p = path + 6;
+    if (p[0] == '.' && p[1] == '/') p += 2;
+    if (*p < '1' || *p > '9') return 0;
     long pid = 0;
     while (*p >= '0' && *p <= '9') {
         pid = pid * 10 + (*p++ - '0');
@@ -390,7 +393,8 @@ static pid_t proc_root_pid(const char *path, const char **rest) {
 
 static int proc_view_of(pid_t pid, char **root, char **binds) {
     char path[64];
-    snprintf(path, sizeof(path), "/proc/%d/environ", (int)pid);
+    // pid is the kernel's, which the hook's openat (read_proc_file goes through it) leaves alone in this form
+    snprintf(path, sizeof(path), "/proc/./%d/environ", (int)pid);
     size_t used;
     int whole;
     *root = NULL;
@@ -565,7 +569,8 @@ static const char *proc_root_at(int dirfd, const char *rel, char *buf, size_t si
     pthread_mutex_unlock(&g_proc_root_mutex);
     struct stat st;
     if (pid <= 0 || syscall(SYS_fstat, dirfd, &st) != 0 || (unsigned long)st.st_dev != dev || (unsigned long)st.st_ino != ino) return NULL;
-    if (snprintf(buf, size, "/proc/%d/root/%s", (int)pid, rel) >= (int)size) return NULL;
+    // pid is the kernel's: written as /proc/./<pid>, which proc_pid_path() does not translate a second time
+    if (snprintf(buf, size, "/proc/./%d/root/%s", (int)pid, rel) >= (int)size) return NULL;
     return buf;
 }
 
@@ -767,7 +772,7 @@ static const char *rewrite_real_path(const char *path, char *buffer, size_t bufs
 }
 
 static const char *rewrite_path(const char *path, char *buffer, size_t bufsize) {
-    char pid[64];
+    char pid[PATH_MAX];
     const char *real = proc_pid_path(path, pid, sizeof(pid));
     if (!real) return rewrite_real_path(path, buffer, bufsize);
     return pid_path_result(rewrite_real_path(real, buffer, bufsize), pid, sizeof(pid), buffer, bufsize);
@@ -781,7 +786,7 @@ static const char *rewrite_real_path_follow(const char *path, char *buffer, size
     if (!path) return NULL;
     if (path[0] != '/') return rewrite_real_path(path, buffer, bufsize);
     init_ddnatv_hook();
-    if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && path[6] >= '1' && path[6] <= '9') {
+    if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && (path[6] == '.' || (path[6] >= '1' && path[6] <= '9'))) {
         const char *other = proc_root_host(path, buffer, bufsize, 0, 1);
         if (other) return other;
     }
@@ -843,7 +848,7 @@ static const char *rewrite_real_path_follow(const char *path, char *buffer, size
 }
 
 static const char *rewrite_path_follow(const char *path, char *buffer, size_t bufsize) {
-    char pid[64];
+    char pid[PATH_MAX];
     const char *real = proc_pid_path(path, pid, sizeof(pid));
     if (!real) return rewrite_real_path_follow(path, buffer, bufsize);
     return pid_path_result(rewrite_real_path_follow(real, buffer, bufsize), pid, sizeof(pid), buffer, bufsize);

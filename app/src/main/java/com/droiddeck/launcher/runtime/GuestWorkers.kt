@@ -403,14 +403,26 @@ object GuestWorkers {
     // saved from, which may be stopped, or not yet reached, in this run of the app. Kept once that
     // session stops, so that its late requests resolve to a stopped owner; serve() never hands out a key.
     private val aliases = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    // An alias whose number an older session of this run still owns: taken up once that one's teardown ends
+    private val pendingAliases = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    // The sessions of this run whose teardown (stopGuests) has ended
+    private val retired = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
     // Held for a launch's last word, for marking a session stopped, and for registering an alias
     private val authorizing = Any()
 
     /** Treats requests naming [old] (a restored session's number when it was saved) as [current]'s. */
     fun alias(old: Int, current: Int) {
         if (old <= 0 || old == current) return
-        // a startup that was stopped before it got here must not take the alias from the next one
-        synchronized(authorizing) { if (current > stopped) aliases[old] = current }
+        synchronized(authorizing) {
+            // a startup that was stopped before it got here must not take the alias from the next one
+            if (current <= stopped) return
+            if (old <= session && old !in retired) {
+                // That older session has stopped running but may still be sending requests: they are refused
+                // from now on, and the alias waits until its teardown has ended its programs.
+                synchronized(slots) { stopped = maxOf(stopped, old) }
+                pendingAliases[old] = current
+            } else aliases[old] = current
+        }
     }
 
     private fun ownerOf(named: Int): Int = aliases[named] ?: named
@@ -763,10 +775,15 @@ object GuestWorkers {
         context?.let { app -> drained.forEach { release(app, it) } }
         FrameAcquireWorkerProbe.revoke(of)
         val pids = guestPids(of)
-        if (pids.isEmpty()) return
-        pids.forEach { Process.sendSignal(it, OsConstants.SIGTERM) }
-        Thread.sleep(500)
-        pids.forEach { Process.killProcess(it) }
+        if (pids.isNotEmpty()) {
+            pids.forEach { Process.sendSignal(it, OsConstants.SIGTERM) }
+            Thread.sleep(500)
+            pids.forEach { Process.killProcess(it) }
+        }
+        synchronized(authorizing) {
+            retired += of
+            pendingAliases.remove(of)?.let { current -> if (current > stopped) aliases[of] = current }
+        }
     }
 
     /** Listens for `droiddeck-spawn` requests from the session's guests. */

@@ -17,7 +17,17 @@ static int proc_pids_on(void) {
     return dd_pid_translating && dd_pid_virtual && dd_pid_real && dd_pid_translating();
 }
 
-// "/proc/<id>[/task/<id>]..." with old ids made real; NULL when there is nothing to change.
+#ifndef DDNATV_HOST_TEST
+// files.c: a status file's ids as the reader is shown them outside a restored session
+static void proc_status_as_root(char *text, size_t *len);
+// files.c: to the kernel past the hook's own syscall(), whose openat would take a real id for an old one
+static long call_orig_syscall(long number, unsigned long a1, unsigned long a2, unsigned long a3, unsigned long a4, unsigned long a5, unsigned long a6);
+#else
+#define call_orig_syscall(n, a1, a2, a3, a4, a5, a6) syscall(n, a1, a2, a3, a4, a5, a6)
+#endif
+
+// "/proc/<id>[/task/<id>]..." with old ids made real; NULL when there is nothing to change, and "" (which
+// nothing opens) when the result does not fit in buf: the path as given would name another process.
 static const char *proc_pid_path(const char *path, char *buf, size_t size) {
     if (!path || path[0] != '/' || strncmp(path, "/proc/", 6) != 0 || path[6] < '1' || path[6] > '9' || !proc_pids_on())
         return NULL;
@@ -38,7 +48,7 @@ static const char *proc_pid_path(const char *path, char *buf, size_t size) {
     }
     if (real == pid && (tid < 0 || real_tid == tid)) return NULL;
     int n = tid < 0 ? snprintf(buf, size, "/proc/%ld%s", real, rest) : snprintf(buf, size, "/proc/%ld/task/%ld%s", real, real_tid, rest);
-    return n > 0 && (size_t)n < size ? buf : NULL;
+    return n > 0 && (size_t)n < size ? buf : "";
 }
 
 // Whether path is a process's (or thread's) stat or status file: 1 stat, 2 status.
@@ -146,13 +156,13 @@ static size_t proc_pid_text(int kind, const char *in, size_t len, char *out, siz
 }
 
 // A process's stat or status file in old ids, in a memory file; -2 when path is no such file, nothing
-// is translated here, or it is opened for writing.
-static int open_proc_pid_file(const char *path, int flags) {
+// is translated here, or it is opened for writing. [real_ids]: the ids in path are the kernel's already.
+static int open_proc_pid_file(const char *path, int flags, int real_ids) {
     int kind = proc_pid_file(path);
     if (!kind || (flags & O_ACCMODE) != O_RDONLY || !proc_pids_on()) return -2;
-    char real_path[64];
-    const char *real = proc_pid_path(path, real_path, sizeof(real_path));
-    int fd = (int)syscall(SYS_openat, AT_FDCWD, real ? real : path, O_RDONLY | O_CLOEXEC);
+    char real_path[PATH_MAX];
+    const char *real = real_ids ? NULL : proc_pid_path(path, real_path, sizeof(real_path));
+    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)(real ? real : path), O_RDONLY | O_CLOEXEC, 0, 0, 0);
     if (fd < 0) return -1;
     char in[8192], out[8448];
     size_t len = 0;
@@ -163,8 +173,14 @@ static int open_proc_pid_file(const char *path, int flags) {
         if (len >= sizeof(in) - 1) break;
     }
     syscall(SYS_close, fd);
-    size_t used = proc_pid_text(kind, in, len, out, sizeof(out));
+    size_t used = proc_pid_text(kind, in, len, out, sizeof(out) - 1);
     if (!used) return -2;
+#ifndef DDNATV_HOST_TEST
+    if (kind == 2) {
+        out[used] = '\0';
+        proc_status_as_root(out, &used);
+    }
+#endif
     int mfd = (int)syscall(SYS_memfd_create, kind == 1 ? "stat" : "status", (flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
     if (mfd < 0) return -2;
     for (size_t written = 0; written < used;) {
@@ -174,4 +190,36 @@ static int open_proc_pid_file(const char *path, int flags) {
     }
     syscall(SYS_lseek, mfd, 0, SEEK_SET);
     return mfd;
+}
+
+// open_proc_pid_file() for name relative to dirfd: the directory's own ids are the kernel's, an id that
+// name starts with below /proc or a task directory is the caller's.
+static int open_proc_pid_file_at(int dirfd, const char *name, int flags) {
+    if (dirfd < 0 || !name || name[0] == '/' || (flags & O_ACCMODE) != O_RDONLY) return -2;
+    const char *base = strrchr(name, '/');
+    base = base ? base + 1 : name;
+    if ((strcmp(base, "stat") != 0 && strcmp(base, "status") != 0) || !proc_pids_on()) return -2;
+    char link[48], path[PATH_MAX];
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", dirfd);
+    long n = call_orig_syscall(SYS_readlinkat, (unsigned long)AT_FDCWD, (unsigned long)link, (unsigned long)path, sizeof(path) - 1, 0, 0);
+    if (n <= 0) return -2;
+    path[n] = '\0';
+    if (strcmp(path, "/proc") != 0 && strncmp(path, "/proc/", 6) != 0) return -2;
+    if (strcmp(path, "/proc") == 0) {
+        if ((size_t)n + 1 + strlen(name) >= sizeof(path)) return -2;
+        path[n] = '/';
+        memcpy(path + n + 1, name, strlen(name) + 1);
+        return open_proc_pid_file(path, flags, 0);
+    }
+    const char *rest = name;
+    long id = -1;
+    if (n > 5 && strcmp(path + n - 5, "/task") == 0 && name[0] >= '1' && name[0] <= '9') {
+        char *end;
+        id = strtol(name, &end, 10);
+        rest = end;
+    }
+    int used = id < 0 ? snprintf(path + n, sizeof(path) - (size_t)n, "/%s", rest)
+                      : snprintf(path + n, sizeof(path) - (size_t)n, "/%d%s", g_pid_real((int)id), rest);
+    if (used < 0 || (size_t)used >= sizeof(path) - (size_t)n) return -2;
+    return open_proc_pid_file(path, flags, 1);
 }

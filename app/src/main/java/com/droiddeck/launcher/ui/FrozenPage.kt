@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -131,56 +132,85 @@ private fun FrozenRow(
             .graphicsLayer { alpha = fold.value; clip = true },
     ) {
         if (divider) Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).size(1.dp).background(LocalPalette.current.line))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.fillMaxWidth().padding(12.dp).testTag("frozen-${entry.id}"),
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.width(144.dp).aspectRatio(16f / 9f)
-                    .onGloballyPositioned { FrozenHandoff.tiles[entry.id] = it.boundsInRoot() },
-            ) {
-                // the picture breaks up and drops while its ice goes; nothing of the tile stays behind it
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // a narrow pane puts the buttons under the picture and the title, which keep the width
+            val stacked = maxWidth < 520.dp
+            val picture: @Composable () -> Unit = {
                 Box(
-                    Modifier.matchParentSize()
-                        .graphicsLayer {
-                            val gone = ((shatter.value - 0.3f) / 0.7f).coerceIn(0f, 1f)
-                            alpha = if (hidden) 0f else 1f - gone
-                            translationY = shatter.value * shatter.value * 26.dp.toPx()
-                            rotationZ = shatter.value * 4f
-                            val k = 1f - 0.06f * shatter.value
-                            scaleX = k
-                            scaleY = k
-                            shape = tileShape
-                            clip = true
-                        }
-                        .background(Brush.linearGradient(listOf(IceDeep.copy(alpha = 0.5f), Color(0xFF10202C)))),
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.width(if (stacked) 120.dp else 144.dp).aspectRatio(16f / 9f)
+                        .onGloballyPositioned { FrozenHandoff.tiles[entry.id] = it.boundsInRoot() },
                 ) {
-                    if (entry.picture != null) FrozenPicture(entry.picture, Modifier.matchParentSize(), shatter = shatter.value)
-                    else Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = Ice, modifier = Modifier.size(28.dp).align(Alignment.Center))
+                    // the picture breaks up and drops while its ice goes; nothing of the tile stays behind it
+                    Box(
+                        Modifier.matchParentSize()
+                            .graphicsLayer {
+                                val gone = ((shatter.value - 0.3f) / 0.7f).coerceIn(0f, 1f)
+                                alpha = if (hidden) 0f else 1f - gone
+                                translationY = shatter.value * shatter.value * 26.dp.toPx()
+                                rotationZ = shatter.value * 4f
+                                val k = 1f - 0.06f * shatter.value
+                                scaleX = k
+                                scaleY = k
+                                shape = tileShape
+                                clip = true
+                            }
+                            .background(Brush.linearGradient(listOf(IceDeep.copy(alpha = 0.5f), Color(0xFF10202C)))),
+                    ) {
+                        if (entry.picture != null) FrozenPicture(entry.picture, Modifier.matchParentSize(), shatter = shatter.value)
+                        else Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = Ice, modifier = Modifier.size(28.dp).align(Alignment.Center))
+                    }
                 }
             }
-            Column(Modifier.weight(1f)) {
-                Text(entry.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    stringResource(
-                        R.string.frozen_detail,
-                        android.text.format.DateUtils.getRelativeTimeSpanString(entry.savedAt, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString(),
-                        android.text.format.Formatter.formatShortFileSize(context, entry.bytes),
-                    ),
-                    fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
-                )
-                if (busyHint) Text(stringResource(R.string.frozen_busy), fontSize = 12.sp, color = AttentionAmber, modifier = Modifier.padding(top = 4.dp))
+            val info: @Composable (Modifier) -> Unit = { infoModifier ->
+                Column(infoModifier) {
+                    Text(entry.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = if (stacked) 2 else 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        stringResource(
+                            R.string.frozen_detail,
+                            android.text.format.DateUtils.getRelativeTimeSpanString(entry.savedAt, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString(),
+                            android.text.format.Formatter.formatShortFileSize(context, entry.bytes),
+                        ),
+                        fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
+                    )
+                    if (busyHint) Text(stringResource(R.string.frozen_busy), fontSize = 12.sp, color = AttentionAmber, modifier = Modifier.padding(top = 4.dp))
+                }
             }
-            PrimaryButton(stringResource(R.string.frozen_thaw), enabled = thawEnabled, main = true, compact = true,
-                icon = Icons.Outlined.AcUnit, modifier = Modifier.testTag("thaw-${entry.id}"), onClick = onThaw)
-            SecondaryButton(
-                if (armed) stringResource(R.string.frozen_discard) + " " + android.text.format.Formatter.formatShortFileSize(context, entry.bytes)
-                else stringResource(R.string.frozen_discard),
-                enabled = discardEnabled && !hidden, compact = true, modifier = Modifier.testTag("discard-${entry.id}"),
-                onClick = { if (armed) { armed = false; onDiscard() } else armed = true },
-            )
+            val buttons: @Composable () -> Unit = {
+                PrimaryButton(stringResource(R.string.frozen_thaw), enabled = thawEnabled, main = true, compact = true,
+                    icon = Icons.Outlined.AcUnit, modifier = Modifier.testTag("thaw-${entry.id}"), onClick = onThaw)
+                SecondaryButton(
+                    if (armed) stringResource(R.string.frozen_discard) + " " + android.text.format.Formatter.formatShortFileSize(context, entry.bytes)
+                    else stringResource(R.string.frozen_discard),
+                    enabled = discardEnabled && !hidden, compact = true, modifier = Modifier.testTag("discard-${entry.id}"),
+                    onClick = { if (armed) { armed = false; onDiscard() } else armed = true },
+                )
+            }
+            if (stacked) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(12.dp).testTag("frozen-${entry.id}"),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        picture()
+                        info(Modifier.weight(1f))
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { buttons() }
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(12.dp).testTag("frozen-${entry.id}"),
+                ) {
+                    picture()
+                    info(Modifier.weight(1f))
+                    buttons()
+                }
+            }
         }
     }
 }
