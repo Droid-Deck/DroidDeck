@@ -312,8 +312,25 @@ bool FrameGen::updateGlobalMotion(uint32_t gmSlot, VkExtent2D fullExtent) {
     return gmEngaged_;
 }
 
+void FrameGen::commitRecorded() {
+    if (!pyrPending_) return;
+    pyrFrameId_[pyrPendingCurrBank_] = pyrPendingCurrId_;
+    pyrFrameId_[1 - pyrPendingCurrBank_] = pyrPendingPrevId_;
+    pyrPending_ = false;
+}
+
+void FrameGen::invalidatePyramids() {
+    pyrFrameId_[0] = 0;
+    pyrFrameId_[1] = 0;
+    pyrPending_ = false;
+    pyrPendingCurrBank_ = 0;
+    pyrPendingCurrId_ = 0;
+    pyrPendingPrevId_ = 0;
+}
+
 void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView currView,
-                      VkImageView outView, float alpha, uint32_t gmSlot, uint32_t synthSlot, bool reuseFlow) {
+                      VkImageView outView, float alpha, uint32_t gmSlot, uint32_t synthSlot,
+                      bool reuseFlow, uint64_t prevFrameId, uint64_t currFrameId) {
     if (!valid()) return;
     auto& S = *scratch_;
     if (gmSlot >= (uint32_t)kGmSlots) gmSlot = 0;
@@ -330,6 +347,7 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
             DDFG_LOGE("framegen record: scratch cleanup failed; skipping this frame");
             return;
         }
+        invalidatePyramids();
         if (!ensureScratch(S, this, dd_, device_, memProps_, descPool_, linear_, extent_,
                            pyrA_, pyrB_, pyrAs_, flowLvl_, flowExpA_, flowExpB_,
                            pLuma_, pDown_, flowP, expandP, pSynth_, pGmReduce_, pGmPrewarp_,
@@ -339,7 +357,24 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
 
     if (S.ownerDevice != device_) return;
     if (reuseFlow && !S.flowReady) return;
+    int currBank = 0;
+    bool reusePrev = false;
     if (!reuseFlow) {
+        if (pyrPending_) {
+            // Uncommitted prior recording (e.g. aborted command buffer): rebuild both pyramids.
+            invalidatePyramids();
+        }
+        if (prevFrameId != 0 && prevFrameId != currFrameId) {
+            if (pyrFrameId_[0] == prevFrameId) {
+                currBank = 1;
+                reusePrev = true;
+            } else if (pyrFrameId_[1] == prevFrameId) {
+                currBank = 0;
+                reusePrev = true;
+            }
+        }
+        const int prevBank = 1 - currBank;
+
         bool gmEngaged = updateGlobalMotion(gmSlot, extent_);
         if (S.gmUboPtr[gmSlot]) {
             GMUBO g{};
@@ -360,16 +395,21 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
             }
         }
 
-        const VkDescriptorSet lumaSets[] = {S.sLumaCurr, S.sLumaPrev};
-        const uint32_t lumaBindings[] = {32, 32};
-        const VkDescriptorType lumaTypes[] = {
-            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
-        const VkImageView lumaViews[] = {currView, prevView};
-        const VkSampler lumaSamplers[] = {linear_, linear_};
-        const VkImageLayout lumaLayouts[] = {
-            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        wImgBatch(dd_, device_, lumaSets, lumaBindings, lumaTypes, lumaViews,
-                  lumaSamplers, lumaLayouts, 2);
+        if (reusePrev) {
+            wImg(dd_, device_, S.sLuma[currBank], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                 currView, linear_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        } else {
+            const VkDescriptorSet lumaSets[] = {S.sLuma[currBank], S.sLuma[prevBank]};
+            const uint32_t lumaBindings[] = {32, 32};
+            const VkDescriptorType lumaTypes[] = {
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+            const VkImageView lumaViews[] = {currView, prevView};
+            const VkSampler lumaSamplers[] = {linear_, linear_};
+            const VkImageLayout lumaLayouts[] = {
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            wImgBatch(dd_, device_, lumaSets, lumaBindings, lumaTypes, lumaViews,
+                      lumaSamplers, lumaLayouts, 2);
+        }
     }
 
     SynthUBO su{cfg_.flowScale, alpha, cfg_.beta, cfg_.lambda, cfg_.epsilon, cfg_.photoScale, 0, 0,
@@ -419,6 +459,10 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
     const bool frEngaged = (cfg_.frMode != 2) && (cfg_.frIters > 0);
 
     if (!reuseFlow) {
+        const int prevBank = 1 - currBank;
+        auto& currPyr = (currBank == 0) ? pyrA_ : pyrB_;
+        auto& prevPyr = (currBank == 0) ? pyrB_ : pyrA_;
+
         // Batch fresh-image transitions that share the same stage and access masks.
         std::array<VkImageMemoryBarrier, 4 * kLevels + 1> initBarriers{};
         size_t initBarrierCount = 0;
@@ -433,8 +477,10 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
             b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             initBarriers[initBarrierCount++] = b;
         };
-        for (auto& i : pyrA_) addInitBarrier(i.image);
-        for (auto& i : pyrB_) addInitBarrier(i.image);
+        for (auto& i : currPyr) addInitBarrier(i.image);
+        if (!reusePrev) {
+            for (auto& i : prevPyr) addInitBarrier(i.image);
+        }
         for (int l = flowFinest_; l < kLevels; ++l) addInitBarrier(pyrAs_[l].image);
         addInitBarrier(flowExpA_.image);
         addInitBarrier(flowExpB_.image);
@@ -475,17 +521,26 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
         }
 
-        disp(pLuma_, S.sLumaCurr, levelExtent(extent_, 0));
-        disp(pLuma_, S.sLumaPrev, levelExtent(extent_, 0));
-        barPair(pyrA_[0], pyrB_[0]);
-        for (int l = 1; l < kLevels; ++l) {
-            disp(pDown_, S.sDownA[l - 1], levelExtent(extent_, l));
-            disp(pDown_, S.sDownB[l - 1], levelExtent(extent_, l));
-            barPair(pyrA_[l], pyrB_[l]);
+        if (!reusePrev) {
+            disp(pLuma_, S.sLuma[currBank], levelExtent(extent_, 0));
+            disp(pLuma_, S.sLuma[prevBank], levelExtent(extent_, 0));
+            barPair(currPyr[0], prevPyr[0]);
+            for (int l = 1; l < kLevels; ++l) {
+                disp(pDown_, S.sDown[currBank][l - 1], levelExtent(extent_, l));
+                disp(pDown_, S.sDown[prevBank][l - 1], levelExtent(extent_, l));
+                barPair(currPyr[l], prevPyr[l]);
+            }
+        } else {
+            disp(pLuma_, S.sLuma[currBank], levelExtent(extent_, 0));
+            bar(currPyr[0]);
+            for (int l = 1; l < kLevels; ++l) {
+                disp(pDown_, S.sDown[currBank][l - 1], levelExtent(extent_, l));
+                bar(currPyr[l]);
+            }
         }
-        if (gmBuffersReady_ && S.sGmReduce[gmSlot]) {
+        if (gmBuffersReady_ && S.sGmReduce[currBank][gmSlot]) {
             dd_->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pGmReduce_.pipeline);
-            dd_->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pGmReduce_.layout, 0, 1, &S.sGmReduce[gmSlot], 0, nullptr);
+            dd_->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pGmReduce_.layout, 0, 1, &S.sGmReduce[currBank][gmSlot], 0, nullptr);
             dd_->CmdDispatch(cmd, (uint32_t)(kGmThreads / 64), 1, 1);
             VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT; mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
@@ -493,11 +548,11 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
                                     0, 1, &mb, 0, nullptr, 0, nullptr);
         }
         for (int l = flowFinest_; l < kLevels; ++l) {
-            disp(pGmPrewarp_, S.sGmPrewarp[gmSlot][l], levelExtent(extent_, l));
+            disp(pGmPrewarp_, S.sGmPrewarp[currBank][gmSlot][l], levelExtent(extent_, l));
             bar(pyrAs_[l]);
         }
         for (int l = kLevels - 1; l >= flowFinest_; --l) {
-            disp(flowP, S.sFlow[l], levelExtent(extent_, l));
+            disp(flowP, S.sFlow[currBank][l], levelExtent(extent_, l));
             bar(flowLvl_[l]);
         }
 
@@ -511,9 +566,9 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
             FrameGen::Img* last = nullptr;
             for (int it = 0; it < cfg_.frIters; ++it) {
                 VkDescriptorSet set; FrameGen::Img* outImg;
-                if      (it == 0)      { set = S.sFlowReg0;  outImg = &flowRegA_; }
-                else if (it % 2 == 1)  { set = S.sFlowRegAB; outImg = &flowRegB_; }
-                else                   { set = S.sFlowRegBA; outImg = &flowRegA_; }
+                if      (it == 0)      { set = S.sFlowReg0[currBank];  outImg = &flowRegA_; }
+                else if (it % 2 == 1)  { set = S.sFlowRegAB[currBank]; outImg = &flowRegB_; }
+                else                   { set = S.sFlowRegBA[currBank]; outImg = &flowRegA_; }
                 dd_->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pFlowReg_.pipeline);
                 dd_->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pFlowReg_.layout, 0, 1, &set, 0, nullptr);
                 dd_->CmdDispatch(cmd, (fe.width + 15) / 16, (fe.height + 15) / 16, 1);
@@ -550,6 +605,12 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
         disp(expandP, S.sExpand[gmSlot], levelExtent(extent_, 0));
         barPair(flowExpA_, flowExpB_);
         S.flowReady = true;
+        if (currFrameId != 0 || prevFrameId != 0) {
+            pyrPending_ = true;
+            pyrPendingCurrBank_ = currBank;
+            pyrPendingCurrId_ = currFrameId;
+            pyrPendingPrevId_ = (prevFrameId != currFrameId) ? prevFrameId : 0;
+        }
     }
     disp(pSynth_, synthSet, levelExtent(extent_, 0));
 }
@@ -587,50 +648,72 @@ static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* d
         if (S.gmUboPtr[s]) { GMUBO g{}; std::memcpy(S.gmUboPtr[s], &g, sizeof(g)); }
     }
 
-    S.sLumaCurr = allocSet(dd, dev, pool, pLuma.setLayout);
-    S.sLumaPrev = allocSet(dd, dev, pool, pLuma.setLayout);
-    wImg(dd, dev, S.sLumaCurr, 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, pyrA[0].view, VK_NULL_HANDLE, GEN);
-    wImg(dd, dev, S.sLumaPrev, 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, pyrB[0].view, VK_NULL_HANDLE, GEN);
+    std::vector<FrameGen::Img>* pyr[2] = {&pyrA, &pyrB};
+    for (int bank = 0; bank < 2; ++bank) {
+        S.sLuma[bank] = allocSet(dd, dev, pool, pLuma.setLayout);
+        wImg(dd, dev, S.sLuma[bank], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, (*pyr[bank])[0].view, VK_NULL_HANDLE, GEN);
 
-    S.sDownA.resize(kLevels - 1); S.sDownB.resize(kLevels - 1);
-    for (int l = 1; l < kLevels; ++l) {
-        S.sDownA[l-1] = allocSet(dd, dev, pool, pDown.setLayout);
-        S.sDownB[l-1] = allocSet(dd, dev, pool, pDown.setLayout);
-        wImg(dd, dev, S.sDownA[l-1], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrA[l-1].view, samp, GEN);
-        wImg(dd, dev, S.sDownA[l-1], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, pyrA[l].view, VK_NULL_HANDLE, GEN);
-        wImg(dd, dev, S.sDownB[l-1], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrB[l-1].view, samp, GEN);
-        wImg(dd, dev, S.sDownB[l-1], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, pyrB[l].view, VK_NULL_HANDLE, GEN);
-    }
-
-    S.sFlow.resize(kLevels);
-    for (int l = fg->flowFinest(); l < kLevels; ++l) {
-        S.sFlow[l] = allocSet(dd, dev, pool, pFlow.setLayout);
-        int pred = (l + 1 < kLevels) ? l + 1 : l;
-        wUbo(dd, dev, S.sFlow[l], 0, S.flowUbo[l], sizeof(FlowUBO));
-        wImg(dd, dev, S.sFlow[l], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrB[l].view, samp, GEN);
-        wImg(dd, dev, S.sFlow[l], 33, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrAs[l].view, samp, GEN);
-        wImg(dd, dev, S.sFlow[l], 34, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowLvl[pred].view, samp, GEN);
-        wImg(dd, dev, S.sFlow[l], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, flowLvl[l].view, VK_NULL_HANDLE, GEN);
-    }
-
-    if (gmSsbo) {
-        for (int s = 0; s < FrameGen::kGmSlots; ++s) {
-            if (!gmSsbo[s]) continue;
-            S.sGmReduce[s] = allocSet(dd, dev, pool, pGmReduce.setLayout);
-            wUbo (dd, dev, S.sGmReduce[s], 1,  S.gmUbo[s], sizeof(GMUBO));
-            wSsbo(dd, dev, S.sGmReduce[s], 16, gmSsbo[s], VK_WHOLE_SIZE);
-            wImg (dd, dev, S.sGmReduce[s], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrB[FrameGen::kGmLevel].view, samp, GEN);
-            wImg (dd, dev, S.sGmReduce[s], 33, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrA[FrameGen::kGmLevel].view, samp, GEN);
+        S.sDown[bank].resize(kLevels - 1);
+        for (int l = 1; l < kLevels; ++l) {
+            S.sDown[bank][l - 1] = allocSet(dd, dev, pool, pDown.setLayout);
+            wImg(dd, dev, S.sDown[bank][l - 1], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (*pyr[bank])[l - 1].view, samp, GEN);
+            wImg(dd, dev, S.sDown[bank][l - 1], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, (*pyr[bank])[l].view, VK_NULL_HANDLE, GEN);
         }
     }
 
-    for (int s = 0; s < FrameGen::kGmSlots; ++s) {
-        S.sGmPrewarp[s].assign(kLevels, VK_NULL_HANDLE);
+    for (int currBank = 0; currBank < 2; ++currBank) {
+        const auto& currPyr = *pyr[currBank];
+        const auto& prevPyr = *pyr[1 - currBank];
+
+        S.sFlow[currBank].resize(kLevels);
         for (int l = fg->flowFinest(); l < kLevels; ++l) {
-            S.sGmPrewarp[s][l] = allocSet(dd, dev, pool, pGmPrewarp.setLayout);
-            wUbo(dd, dev, S.sGmPrewarp[s][l], 1,  S.gmUbo[s], sizeof(GMUBO));
-            wImg(dd, dev, S.sGmPrewarp[s][l], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrA[l].view, samp, GEN);
-            wImg(dd, dev, S.sGmPrewarp[s][l], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, pyrAs[l].view, VK_NULL_HANDLE, GEN);
+            S.sFlow[currBank][l] = allocSet(dd, dev, pool, pFlow.setLayout);
+            int pred = (l + 1 < kLevels) ? l + 1 : l;
+            wUbo(dd, dev, S.sFlow[currBank][l], 0, S.flowUbo[l], sizeof(FlowUBO));
+            wImg(dd, dev, S.sFlow[currBank][l], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, prevPyr[l].view, samp, GEN);
+            wImg(dd, dev, S.sFlow[currBank][l], 33, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrAs[l].view, samp, GEN);
+            wImg(dd, dev, S.sFlow[currBank][l], 34, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowLvl[pred].view, samp, GEN);
+            wImg(dd, dev, S.sFlow[currBank][l], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, flowLvl[l].view, VK_NULL_HANDLE, GEN);
+        }
+
+        if (gmSsbo) {
+            for (int s = 0; s < FrameGen::kGmSlots; ++s) {
+                if (!gmSsbo[s]) continue;
+                S.sGmReduce[currBank][s] = allocSet(dd, dev, pool, pGmReduce.setLayout);
+                wUbo (dd, dev, S.sGmReduce[currBank][s], 1,  S.gmUbo[s], sizeof(GMUBO));
+                wSsbo(dd, dev, S.sGmReduce[currBank][s], 16, gmSsbo[s], VK_WHOLE_SIZE);
+                wImg (dd, dev, S.sGmReduce[currBank][s], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, prevPyr[FrameGen::kGmLevel].view, samp, GEN);
+                wImg (dd, dev, S.sGmReduce[currBank][s], 33, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, currPyr[FrameGen::kGmLevel].view, samp, GEN);
+            }
+        }
+
+        for (int s = 0; s < FrameGen::kGmSlots; ++s) {
+            S.sGmPrewarp[currBank][s].assign(kLevels, VK_NULL_HANDLE);
+            for (int l = fg->flowFinest(); l < kLevels; ++l) {
+                S.sGmPrewarp[currBank][s][l] = allocSet(dd, dev, pool, pGmPrewarp.setLayout);
+                wUbo(dd, dev, S.sGmPrewarp[currBank][s][l], 1,  S.gmUbo[s], sizeof(GMUBO));
+                wImg(dd, dev, S.sGmPrewarp[currBank][s][l], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, currPyr[l].view, samp, GEN);
+                wImg(dd, dev, S.sGmPrewarp[currBank][s][l], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, pyrAs[l].view, VK_NULL_HANDLE, GEN);
+            }
+        }
+
+        {
+            const int F = fg->flowFinest();
+            S.sFlowReg0[currBank]  = allocSet(dd, dev, pool, pFlowReg.setLayout);
+            S.sFlowRegAB[currBank] = allocSet(dd, dev, pool, pFlowReg.setLayout);
+            S.sFlowRegBA[currBank] = allocSet(dd, dev, pool, pFlowReg.setLayout);
+            VkDescriptorSet all3[3] = {S.sFlowReg0[currBank], S.sFlowRegAB[currBank], S.sFlowRegBA[currBank]};
+            for (VkDescriptorSet s : all3) {
+                wUbo(dd, dev, s, 0,  S.flowRegUbo, sizeof(FlowRegUBO));
+                wImg(dd, dev, s, 33, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowLvl[F].view, samp, GEN);
+                wImg(dd, dev, s, 34, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, prevPyr[F].view, samp, GEN);
+            }
+            wImg(dd, dev, S.sFlowReg0[currBank],  32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowLvl[F].view, samp, GEN);
+            wImg(dd, dev, S.sFlowReg0[currBank],  48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          flowRegA.view,   VK_NULL_HANDLE, GEN);
+            wImg(dd, dev, S.sFlowRegAB[currBank], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowRegA.view,   samp, GEN);
+            wImg(dd, dev, S.sFlowRegAB[currBank], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          flowRegB.view,   VK_NULL_HANDLE, GEN);
+            wImg(dd, dev, S.sFlowRegBA[currBank], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowRegB.view,   samp, GEN);
+            wImg(dd, dev, S.sFlowRegBA[currBank], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          flowRegA.view,   VK_NULL_HANDLE, GEN);
         }
     }
 
@@ -641,25 +724,6 @@ static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* d
         wImg(dd, dev, S.sExpand[s], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowLvl[fg->flowFinest()].view, samp, GEN);
         wImg(dd, dev, S.sExpand[s], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, expA.view, VK_NULL_HANDLE, GEN);
         wImg(dd, dev, S.sExpand[s], 49, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, expB.view, VK_NULL_HANDLE, GEN);
-    }
-
-    {
-        const int F = fg->flowFinest();
-        S.sFlowReg0  = allocSet(dd, dev, pool, pFlowReg.setLayout);
-        S.sFlowRegAB = allocSet(dd, dev, pool, pFlowReg.setLayout);
-        S.sFlowRegBA = allocSet(dd, dev, pool, pFlowReg.setLayout);
-        VkDescriptorSet all3[3] = {S.sFlowReg0, S.sFlowRegAB, S.sFlowRegBA};
-        for (VkDescriptorSet s : all3) {
-            wUbo(dd, dev, s, 0,  S.flowRegUbo, sizeof(FlowRegUBO));
-            wImg(dd, dev, s, 33, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowLvl[F].view, samp, GEN);
-            wImg(dd, dev, s, 34, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrB[F].view,    samp, GEN);
-        }
-        wImg(dd, dev, S.sFlowReg0,  32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowLvl[F].view, samp, GEN);
-        wImg(dd, dev, S.sFlowReg0,  48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          flowRegA.view,   VK_NULL_HANDLE, GEN);
-        wImg(dd, dev, S.sFlowRegAB, 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowRegA.view,   samp, GEN);
-        wImg(dd, dev, S.sFlowRegAB, 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          flowRegB.view,   VK_NULL_HANDLE, GEN);
-        wImg(dd, dev, S.sFlowRegBA, 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, flowRegB.view,   samp, GEN);
-        wImg(dd, dev, S.sFlowRegBA, 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          flowRegA.view,   VK_NULL_HANDLE, GEN);
     }
 
     for (int s = 0; s < FrameGen::kSynthSlots; ++s) {

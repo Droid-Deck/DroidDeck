@@ -35,6 +35,7 @@ void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, 
                   uint32_t w, uint32_t h) {
     (void)cmd; (void)g; (void)count; (void)img; (void)view; (void)w; (void)h;
 }
+void fge_presented(void) {}
 void fge_forget_targets(void) {}
 void fge_set_layer_timing(int layer) { (void)layer; }
 void fge_set_phases(const float *phases, uint32_t count) { (void)phases; (void)count; }

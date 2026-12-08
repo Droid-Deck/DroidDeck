@@ -155,6 +155,7 @@ void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t w, uint32_t h
         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
         0, 0, nullptr, 0, nullptr, 2, post);
     dst.valid = true;
+    dst.frameId = ++nextFrameId_;
     if (history_ < 2) history_++;
     frames_++;
 }
@@ -172,13 +173,23 @@ void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t cou
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toWrite);
 
     fg_.record(cmd, prev.view, curr.view, targetView, alphaFor(generation, count), gmSlot_,
-               generation, generation > 0);
+               generation, generation > 0, prev.frameId, curr.frameId);
     if (generation + 1 == count) gmSlot_ = (gmSlot_ + 1) % (uint32_t)FrameGen::kGmSlots;
 
     (void)w; (void)h;
 }
 
-void Engine::reset() { history_ = 0; frames_ = 0; }
+void Engine::commitRecorded() { fg_.commitRecorded(); }
+
+void Engine::reset() {
+    history_ = 0;
+    frames_ = 0;
+    ring_[0].valid = false;
+    ring_[0].frameId = 0;
+    ring_[1].valid = false;
+    ring_[1].frameId = 0;
+    fg_.invalidatePyramids();
+}
 
 
 uint32_t Engine::memType(uint32_t bits, VkMemoryPropertyFlags props) const {

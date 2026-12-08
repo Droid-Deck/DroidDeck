@@ -604,6 +604,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
 }
 
 void vkp_framegen_presented(int generated) {
+    fge_presented();
     if (generated < 0) generated = 0;
     int64_t now = now_ns();
     if (!g_window_start_ns) { g_window_start_ns = now; g_present_accum = 0; g_source_accum = 0; }

@@ -62,7 +62,7 @@ class DdfgFlowLevelsTest(unittest.TestCase):
                     values = self.run_case(model=model, preset=preset)
                     self.assertEqual(int(values["images"]), 32 - 2 * finest)
                     self.assertEqual(int(values["buffers"]), 18 - finest)
-                    self.assertEqual(int(values["sets"]), 54 - 4 * finest)
+                    self.assertEqual(int(values["sets"]), 88 - 8 * finest)
 
     def test_default_preset_saves_the_exact_high_resolution_flow_payload(self):
         for width, height in ((1280, 720), (1920, 1080), (2560, 1440)):
@@ -129,6 +129,27 @@ class DdfgFlowLevelsTest(unittest.TestCase):
 
     def test_scope_exit_releases_resources_without_an_explicit_destroy(self):
         self.run_case("automatic", generations=3, repeats=3)
+
+    def test_steady_engine_frames_reuse_previous_luminance_pyramid(self):
+        for model in (3, 4):
+            for preset, finest in enumerate((1, 2, 3)):
+                for generations in (1, 2, 3):
+                    with self.subTest(model=model, preset=preset, generations=generations):
+                        values = self.run_case("reuse", model=model, preset=preset,
+                                               generations=generations, repeats=4)
+                        expected_cold = 34 - 2 * finest + generations
+                        self.assertEqual(int(values["cold"]), expected_cold)
+                        self.assertEqual(int(values["steady"]), expected_cold - 7)
+                        self.assertEqual(int(values["steady_barriers"]),
+                                         int(values["cold_barriers"]) - 7)
+
+    def test_pyramid_reuse_recovers_from_aborts_skips_resets_preset_and_resize(self):
+        for model in (3, 4):
+            for preset in range(3):
+                for generations in (1, 3):
+                    with self.subTest(model=model, preset=preset, generations=generations):
+                        self.run_case("reuse-edge-cases", model=model, preset=preset,
+                                      generations=generations, repeats=3)
 
 
 if __name__ == "__main__":

@@ -27,7 +27,10 @@ std::map<VkDeviceMemory, Allocation> allocations;
 std::map<VkBuffer, VkDeviceMemory> buffer_memory;
 std::map<VkDescriptorSet, std::map<uint32_t, Binding>> descriptors;
 std::map<VkDescriptorSet, VkDescriptorPool> set_pools;
+std::map<VkDescriptorSetLayout, std::map<VkDescriptorType, uint32_t>> layout_types;
 std::map<VkDescriptorPool, uint32_t> pool_capacities;
+std::map<VkDescriptorPool, std::map<VkDescriptorType, uint32_t>> pool_type_limits;
+std::map<VkDescriptorPool, std::map<VkDescriptorType, uint32_t>> pool_type_used;
 std::map<VkPipeline, unsigned> pipelines;
 std::map<VkImage, unsigned> image_ids;
 std::map<VkBuffer, unsigned> buffer_ids;
@@ -35,6 +38,7 @@ std::vector<Dispatch> dispatches;
 std::vector<VkImageView> external_views;
 uintptr_t serial = 100;
 unsigned buffer_creates, set_creates, pipeline_creates, idle_calls, image_creates, fail_image_at;
+unsigned descriptor_writes, undef_to_general_barriers;
 bool gpu_pending;
 VkResult idle_result = VK_SUCCESS, reset_result = VK_SUCCESS;
 const ddfg::DeviceDispatch *engine_dispatch;
@@ -42,6 +46,29 @@ const ddfg::InstanceDispatch *engine_instance;
 VkPipeline bound_pipeline;
 VkDescriptorSet bound_set;
 uint64_t command_hash = 14695981039346656037ull;
+
+struct RecordedOp {
+    enum Kind { BARRIER, COPY, DISPATCH } kind;
+    VkImage src = VK_NULL_HANDLE, dst = VK_NULL_HANDLE;
+    VkImageLayout oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, newLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    unsigned pipeline = 0;
+    std::map<uint32_t, Binding> bindings;
+};
+bool record_ops;
+std::vector<RecordedOp> recorded_ops;
+std::map<VkImage, VkImageLayout> gpu_layout;
+std::map<VkImage, uint64_t> gpu_content;
+
+uint64_t mix64(uint64_t a, uint64_t b) {
+    uint64_t h = (a ^ (b * 1099511628211ull)) * 14695981039346656037ull;
+    return h ? h : 1ull;
+}
+
+uint64_t expected_pyr_content(int level, uint64_t source_content) {
+    uint64_t v = mix64(0x4c554d41ull, source_content);
+    for (int l = 1; l <= level; l++) v = mix64(0x444f574eull, v);
+    return v;
+}
 
 template<class T> T handle() { return reinterpret_cast<T>(++serial); }
 
@@ -72,6 +99,8 @@ VkResult VKAPI_CALL create_image(VkDevice, const VkImageCreateInfo *info,
     if (++image_creates == fail_image_at) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     *out = handle<VkImage>();
     images[*out] = {info->extent, info->format, info->usage};
+    gpu_layout[*out] = info->initialLayout;
+    gpu_content[*out] = 0;
     return VK_SUCCESS;
 }
 VkResult VKAPI_CALL create_view(VkDevice, const VkImageViewCreateInfo *info,
@@ -84,6 +113,8 @@ VkResult VKAPI_CALL create_view(VkDevice, const VkImageViewCreateInfo *info,
 void VKAPI_CALL destroy_image(VkDevice, VkImage image, const VkAllocationCallbacks *) {
     assert(!gpu_pending);
     assert(images.erase(image) == 1);
+    gpu_layout.erase(image);
+    gpu_content.erase(image);
 }
 void VKAPI_CALL destroy_view(VkDevice, VkImageView view, const VkAllocationCallbacks *) {
     assert(!gpu_pending);
@@ -150,13 +181,32 @@ void VKAPI_CALL memory_properties(VkPhysicalDevice, VkPhysicalDeviceMemoryProper
     out->memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 }
+VkResult VKAPI_CALL create_set_layout(VkDevice, const VkDescriptorSetLayoutCreateInfo *info,
+                                      const VkAllocationCallbacks *, VkDescriptorSetLayout *out) {
+    *out = handle<VkDescriptorSetLayout>();
+    auto &counts = layout_types[*out];
+    for (uint32_t i = 0; i < info->bindingCount; i++)
+        counts[info->pBindings[i].descriptorType] += info->pBindings[i].descriptorCount;
+    return VK_SUCCESS;
+}
+void VKAPI_CALL destroy_set_layout(VkDevice, VkDescriptorSetLayout layout, const VkAllocationCallbacks *) {
+    layout_types.erase(layout);
+}
 VkResult VKAPI_CALL allocate_sets(VkDevice, const VkDescriptorSetAllocateInfo *info, VkDescriptorSet *out) {
     const auto used = std::count_if(set_pools.begin(), set_pools.end(), [&](const auto &entry) {
         return entry.second == info->descriptorPool;
     });
     if (used + info->descriptorSetCount > pool_capacities.at(info->descriptorPool))
         return VK_ERROR_OUT_OF_POOL_MEMORY;
+    auto &limits = pool_type_limits.at(info->descriptorPool);
+    auto &type_used = pool_type_used[info->descriptorPool];
     for (uint32_t i = 0; i < info->descriptorSetCount; i++) {
+        for (const auto &[type, count] : layout_types.at(info->pSetLayouts[i])) {
+            if (type_used[type] + count > limits[type]) return VK_ERROR_OUT_OF_POOL_MEMORY;
+        }
+    }
+    for (uint32_t i = 0; i < info->descriptorSetCount; i++) {
+        for (const auto &[type, count] : layout_types.at(info->pSetLayouts[i])) type_used[type] += count;
         out[i] = handle<VkDescriptorSet>();
         descriptors[out[i]] = {};
         set_pools[out[i]] = info->descriptorPool;
@@ -168,6 +218,8 @@ VkResult VKAPI_CALL create_pool(VkDevice, const VkDescriptorPoolCreateInfo *info
                                 const VkAllocationCallbacks *, VkDescriptorPool *out) {
     *out = handle<VkDescriptorPool>();
     pool_capacities[*out] = info->maxSets;
+    for (uint32_t i = 0; i < info->poolSizeCount; i++)
+        pool_type_limits[*out][info->pPoolSizes[i].type] += info->pPoolSizes[i].descriptorCount;
     return VK_SUCCESS;
 }
 void drop_sets(VkDescriptorPool pool) {
@@ -178,9 +230,12 @@ void drop_sets(VkDescriptorPool pool) {
             it = set_pools.erase(it);
         } else ++it;
     }
+    pool_type_used[pool].clear();
 }
 void VKAPI_CALL destroy_pool(VkDevice, VkDescriptorPool pool, const VkAllocationCallbacks *) {
     drop_sets(pool);
+    pool_type_limits.erase(pool);
+    pool_type_used.erase(pool);
     assert(pool_capacities.erase(pool) == 1);
 }
 VkResult VKAPI_CALL reset_pool(VkDevice, VkDescriptorPool pool, VkDescriptorPoolResetFlags) {
@@ -191,6 +246,7 @@ VkResult VKAPI_CALL reset_pool(VkDevice, VkDescriptorPool pool, VkDescriptorPool
 }
 void VKAPI_CALL update_sets(VkDevice, uint32_t count, const VkWriteDescriptorSet *writes,
                             uint32_t, const VkCopyDescriptorSet *) {
+    descriptor_writes += count;
     for (uint32_t i = 0; i < count; i++) {
         const auto &write = writes[i];
         assert(descriptors.count(write.dstSet) && write.descriptorCount == 1);
@@ -232,6 +288,9 @@ void VKAPI_CALL bind_sets(VkCommandBuffer, VkPipelineBindPoint, VkPipelineLayout
 void VKAPI_CALL dispatch(VkCommandBuffer, uint32_t x, uint32_t y, uint32_t z) {
     const unsigned pipeline = pipelines.at(bound_pipeline);
     dispatches.push_back({pipeline, x, y, z});
+    if (record_ops) recorded_ops.push_back({RecordedOp::DISPATCH, VK_NULL_HANDLE, VK_NULL_HANDLE,
+                                            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_UNDEFINED,
+                                            pipeline, descriptors.at(bound_set)});
     hash(1); hash(pipeline); hash(x); hash(y); hash(z);
     for (const auto &[slot, binding] : descriptors.at(bound_set)) {
         hash(slot); hash(binding.type);
@@ -258,6 +317,12 @@ void VKAPI_CALL barrier(VkCommandBuffer, VkPipelineStageFlags src, VkPipelineSta
         hash(memory[i].srcAccessMask); hash(memory[i].dstAccessMask);
     }
     for (uint32_t i = 0; i < ni; i++) {
+        if (image[i].oldLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
+            image[i].newLayout == VK_IMAGE_LAYOUT_GENERAL) undef_to_general_barriers++;
+        if (record_ops) {
+            recorded_ops.push_back({RecordedOp::BARRIER, image[i].image, VK_NULL_HANDLE,
+                                    image[i].oldLayout, image[i].newLayout, 0, {}});
+        }
         hash_image(image[i].image);
         hash(image[i].oldLayout); hash(image[i].newLayout);
         hash(image[i].srcAccessMask); hash(image[i].dstAccessMask);
@@ -273,6 +338,9 @@ void VKAPI_CALL clear_image(VkCommandBuffer, VkImage image, VkImageLayout layout
 void VKAPI_CALL copy_image(VkCommandBuffer, VkImage src, VkImageLayout sl, VkImage dst,
                            VkImageLayout dl, uint32_t count, const VkImageCopy *region) {
     assert(count == 1);
+    if (record_ops) {
+        recorded_ops.push_back({RecordedOp::COPY, src, dst, sl, dl, 0, {}});
+    }
     hash(4); hash_image(src); hash(sl); hash_image(dst); hash(dl);
     hash(region->extent.width); hash(region->extent.height); hash(region->extent.depth);
 }
@@ -291,22 +359,98 @@ void check_images(uint32_t width, uint32_t height, int finest) {
     }
 }
 
-VkImageView external_image(uint32_t width, uint32_t height) {
+VkImageView external_image(uint32_t width, uint32_t height, uint64_t content = 0) {
     VkImage image = handle<VkImage>();
     VkImageView view = handle<VkImageView>();
     images[image] = {{width, height, 1}, VK_FORMAT_R8G8B8A8_UNORM,
                      VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT};
     views[view] = image;
+    gpu_layout[image] = VK_IMAGE_LAYOUT_GENERAL;
+    gpu_content[image] = content;
     external_views.push_back(view);
     return view;
 }
 
 void clear_external_images() {
     for (auto view : external_views) {
-        images.erase(views.at(view));
+        const VkImage img = views.at(view);
+        images.erase(img);
+        gpu_layout.erase(img);
+        gpu_content.erase(img);
         views.erase(view);
     }
     external_views.clear();
+}
+
+void execute_recorded_ops(int finest) {
+    VkImage prev_img = VK_NULL_HANDLE, curr_img = VK_NULL_HANDLE;
+    for (const auto &op : recorded_ops) {
+        if (op.kind == RecordedOp::DISPATCH && op.pipeline == SYNTH) {
+            prev_img = views.at(op.bindings.at(32).view);
+            curr_img = views.at(op.bindings.at(33).view);
+            break;
+        }
+    }
+    int prewarp_level = finest;
+    int flow_level = levels - 1;
+    for (const auto &op : recorded_ops) {
+        if (op.kind == RecordedOp::BARRIER) {
+            if (op.oldLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
+                gpu_content[op.src] = 0;
+            } else {
+                assert(gpu_layout.at(op.src) == op.oldLayout);
+            }
+            gpu_layout[op.src] = op.newLayout;
+        } else if (op.kind == RecordedOp::COPY) {
+            assert(gpu_layout.at(op.src) == op.oldLayout);
+            assert(gpu_layout.at(op.dst) == op.newLayout);
+            gpu_content[op.dst] = gpu_content.at(op.src);
+        } else if (op.kind == RecordedOp::DISPATCH) {
+            if (op.pipeline == LUMA) {
+                const VkImage in_img = views.at(op.bindings.at(32).view);
+                const VkImage out_img = views.at(op.bindings.at(48).view);
+                assert(gpu_layout.at(in_img) == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                assert(gpu_layout.at(out_img) == VK_IMAGE_LAYOUT_GENERAL);
+                assert(gpu_content.at(in_img) != 0);
+                gpu_content[out_img] = mix64(0x4c554d41ull, gpu_content.at(in_img));
+            } else if (op.pipeline == DOWNSAMPLE) {
+                const VkImage in_img = views.at(op.bindings.at(32).view);
+                const VkImage out_img = views.at(op.bindings.at(48).view);
+                assert(gpu_layout.at(in_img) == VK_IMAGE_LAYOUT_GENERAL);
+                assert(gpu_layout.at(out_img) == VK_IMAGE_LAYOUT_GENERAL);
+                assert(gpu_content.at(in_img) != 0);
+                gpu_content[out_img] = mix64(0x444f574eull, gpu_content.at(in_img));
+            } else if (op.pipeline == GLOBAL_MOTION) {
+                const uint64_t prev_src = gpu_content.at(prev_img);
+                const uint64_t curr_src = gpu_content.at(curr_img);
+                assert(prev_src != 0 && curr_src != 0);
+                const VkImage prev_pyr = views.at(op.bindings.at(32).view);
+                const VkImage curr_pyr = views.at(op.bindings.at(33).view);
+                assert(gpu_layout.at(prev_pyr) == VK_IMAGE_LAYOUT_GENERAL);
+                assert(gpu_layout.at(curr_pyr) == VK_IMAGE_LAYOUT_GENERAL);
+                assert(gpu_content.at(prev_pyr) == expected_pyr_content(3, prev_src));
+                assert(gpu_content.at(curr_pyr) == expected_pyr_content(3, curr_src));
+            } else if (op.pipeline == PREWARP) {
+                const uint64_t curr_src = gpu_content.at(curr_img);
+                const VkImage curr_pyr = views.at(op.bindings.at(32).view);
+                assert(gpu_layout.at(curr_pyr) == VK_IMAGE_LAYOUT_GENERAL);
+                assert(gpu_content.at(curr_pyr) == expected_pyr_content(prewarp_level, curr_src));
+                prewarp_level++;
+            } else if (op.pipeline == FLOW3 || op.pipeline == FLOW4) {
+                const uint64_t prev_src = gpu_content.at(prev_img);
+                const VkImage prev_pyr = views.at(op.bindings.at(32).view);
+                assert(gpu_layout.at(prev_pyr) == VK_IMAGE_LAYOUT_GENERAL);
+                assert(gpu_content.at(prev_pyr) == expected_pyr_content(flow_level, prev_src));
+                flow_level--;
+            } else if (op.pipeline == FLOW_REG) {
+                const uint64_t prev_src = gpu_content.at(prev_img);
+                const VkImage prev_pyr = views.at(op.bindings.at(34).view);
+                assert(gpu_layout.at(prev_pyr) == VK_IMAGE_LAYOUT_GENERAL);
+                assert(gpu_content.at(prev_pyr) == expected_pyr_content(finest, prev_src));
+            }
+        }
+    }
+    recorded_ops.clear();
 }
 
 void record(ddfg::FrameGen &fg, int model, uint32_t width, uint32_t height, unsigned generations) {
@@ -341,12 +485,13 @@ void record(ddfg::FrameGen &fg, int model, uint32_t width, uint32_t height, unsi
 void check_empty() {
     assert(images.empty() && views.empty() && buffers.empty() && allocations.empty());
     assert(descriptors.empty() && set_pools.empty() && pool_capacities.empty() && pipelines.empty());
+    assert(layout_types.empty() && pool_type_limits.empty() && pool_type_used.empty());
 }
 
 void check_working_set(const ddfg::FrameGen &fg) {
     assert(images.size() == static_cast<size_t>(32 - 2 * fg.flowFinest()));
     assert(buffers.size() == static_cast<size_t>(18 - fg.flowFinest()));
-    assert(descriptors.size() == static_cast<size_t>(54 - 4 * fg.flowFinest()));
+    assert(descriptors.size() == static_cast<size_t>(88 - 8 * fg.flowFinest()));
     assert(allocations.size() == images.size() + buffers.size());
 }
 
@@ -382,8 +527,8 @@ int main(int argc, char **argv) {
     dd.CreateSampler = create<VkSamplerCreateInfo, VkSampler>; dd.DestroySampler = destroy<VkSampler>;
     dd.CreateShaderModule = create<VkShaderModuleCreateInfo, VkShaderModule>;
     dd.DestroyShaderModule = destroy<VkShaderModule>;
-    dd.CreateDescriptorSetLayout = create<VkDescriptorSetLayoutCreateInfo, VkDescriptorSetLayout>;
-    dd.DestroyDescriptorSetLayout = destroy<VkDescriptorSetLayout>;
+    dd.CreateDescriptorSetLayout = create_set_layout;
+    dd.DestroyDescriptorSetLayout = destroy_set_layout;
     dd.CreatePipelineLayout = create<VkPipelineLayoutCreateInfo, VkPipelineLayout>;
     dd.DestroyPipelineLayout = destroy<VkPipelineLayout>;
     dd.CreateDescriptorPool = create_pool;
@@ -475,6 +620,114 @@ int main(int argc, char **argv) {
         std::puts("PASS lifecycle=engine-ownership");
         return 0;
     }
+    if (mode == "reuse" || mode == "reuse-edge-cases") {
+        record_ops = true;
+        uint64_t next_content = 1000;
+        unsigned cold_dispatches = 0, steady_dispatches = 0;
+        unsigned cold_undef_barriers = 0, steady_undef_barriers = 0;
+        {
+            ddfg::Engine engine;
+            assert(engine.init(VkTable{}, reinterpret_cast<VkPhysicalDevice>(1),
+                               reinterpret_cast<VkDevice>(2), 0, reinterpret_cast<VkQueue>(3)));
+            int active_preset = preset;
+            auto expected_full = [&](int p, unsigned gens) {
+                const int f = ddfg::FrameGen::flowFinestForPreset(p);
+                return static_cast<unsigned>(34 - 2 * f + gens);
+            };
+            auto expected_reused = [&](int p, unsigned gens) {
+                return expected_full(p, gens) - 7u;
+            };
+            auto step = [&](uint32_t w, uint32_t h, bool generate, bool commit) -> unsigned {
+                gpu_pending = false;
+                recorded_ops.clear();
+                const auto first_disp = dispatches.size();
+                const auto source = external_image(w, h, ++next_content);
+                std::vector<VkImageView> outs;
+                const auto count = generate ? engine.plan(generations) : 0u;
+                engine.process(reinterpret_cast<VkCommandBuffer>(1), views.at(source), w, h, count);
+                for (unsigned g = 0; g < count; g++) {
+                    const auto out = external_image(w, h, 0);
+                    outs.push_back(out);
+                    engine.generateInto(reinterpret_cast<VkCommandBuffer>(1), g, count,
+                                        views.at(out), out, w, h);
+                }
+                const auto ran = static_cast<unsigned>(dispatches.size() - first_disp);
+                if (commit) {
+                    execute_recorded_ops(ddfg::FrameGen::flowFinestForPreset(active_preset));
+                    engine.commitRecorded();
+                } else {
+                    recorded_ops.clear();
+                }
+                clear_external_images();
+                gpu_pending = true;
+                return ran;
+            };
+
+            engine.configure(generations + 1, model, active_preset, 0.6f);
+            assert(engine.prepare(width, height, VK_FORMAT_R8G8B8A8_UNORM));
+            assert(step(width, height, true, true) == 0);
+            assert(step(width, height, true, true) == 0);
+
+            const auto b0 = undef_to_general_barriers;
+            cold_dispatches = step(width, height, true, true);
+            cold_undef_barriers = undef_to_general_barriers - b0;
+            assert(cold_dispatches == expected_full(active_preset, generations));
+
+            for (unsigned i = 0; i < repeats; i++) {
+                const auto ws = descriptor_writes, bs = undef_to_general_barriers;
+                const auto d = step(width, height, true, true);
+                steady_dispatches = d;
+                const auto steady_writes = descriptor_writes - ws;
+                steady_undef_barriers = undef_to_general_barriers - bs;
+                assert(d == expected_reused(active_preset, generations));
+                assert(steady_undef_barriers + 7 == cold_undef_barriers);
+                assert(steady_writes == 1 + 3 * generations);
+            }
+
+            if (mode == "reuse-edge-cases") {
+                // 1. Aborted/uncommitted pass must fail safe on the next frame, then resume reuse.
+                assert(step(width, height, true, false) == expected_reused(active_preset, generations));
+                const auto wa = descriptor_writes;
+                assert(step(width, height, true, true) == expected_full(active_preset, generations));
+                assert(descriptor_writes - wa == 2 + 3 * generations);
+                assert(step(width, height, true, true) == expected_reused(active_preset, generations));
+
+                // 2. Skipped generation frame (plan == 0) invalidates direct reuse cleanly.
+                assert(step(width, height, false, true) == 0);
+                assert(step(width, height, true, true) == expected_full(active_preset, generations));
+                assert(step(width, height, true, true) == expected_reused(active_preset, generations));
+
+                // 3. Engine::reset() drops history and rebuilds both pyramids on the next pair.
+                engine.reset();
+                assert(step(width, height, true, true) == 0);
+                assert(step(width, height, true, true) == 0);
+                assert(step(width, height, true, true) == expected_full(active_preset, generations));
+                assert(step(width, height, true, true) == expected_reused(active_preset, generations));
+
+                // 4. Live preset switch rebuilds scratch/images and resumes reuse.
+                gpu_pending = false;
+                active_preset = (active_preset + 1) % 3;
+                engine.configure(generations + 1, model, active_preset, 0.6f);
+                assert(step(width, height, true, true) == expected_full(active_preset, generations));
+                assert(step(width, height, true, true) == expected_reused(active_preset, generations));
+
+                // 5. Resize rebuilds ring and pyramids, then resumes reuse.
+                gpu_pending = false;
+                width += 16; height += 8;
+                assert(engine.prepare(width, height, VK_FORMAT_R8G8B8A8_UNORM));
+                assert(step(width, height, true, true) == 0);
+                assert(step(width, height, true, true) == 0);
+                assert(step(width, height, true, true) == expected_full(active_preset, generations));
+                assert(step(width, height, true, true) == expected_reused(active_preset, generations));
+            }
+            gpu_pending = false;
+        }
+        record_ops = false;
+        check_empty();
+        std::printf("PASS cold=%u steady=%u cold_barriers=%u steady_barriers=%u\n",
+                    cold_dispatches, steady_dispatches, cold_undef_barriers, steady_undef_barriers);
+        return 0;
+    }
     if (mode == "idle-failure" || mode == "destroy-failure" || mode == "reset-failure" || mode == "partial") {
         {
             ddfg::FrameGen fg;
@@ -526,7 +779,7 @@ int main(int argc, char **argv) {
         if (mode != "record") {
             check_working_set(fg);
             assert(buffer_creates - old_buffers == static_cast<unsigned>(15 - fg.flowFinest()));
-            assert(set_creates - old_sets == static_cast<unsigned>(54 - 4 * fg.flowFinest()));
+            assert(set_creates - old_sets == static_cast<unsigned>(88 - 8 * fg.flowFinest()));
         }
         if (repeat + 1 == repeats) break;
         if (mode == "resize") {
