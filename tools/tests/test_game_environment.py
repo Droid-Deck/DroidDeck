@@ -25,6 +25,20 @@ STATE = tempfile.TemporaryDirectory()
 COMPAT["main"].__globals__["COMPAT_DIR"] = STATE.name
 
 
+def loader(path, resources=b"", machine=0x14C, section=b".rsrc", legacy=False, tail=b""):
+    dos = bytearray(0x80)
+    dos[:2] = b"MZ"
+    dos[0x3C:0x40] = (0x80).to_bytes(4, "little")
+    if legacy:
+        dos[0x30:0x34] = b"Inno"
+    header = b"PE\0\0" + machine.to_bytes(2, "little") + (1).to_bytes(2, "little") + bytes(12) \
+        + (0xE0).to_bytes(2, "little") + bytes(2)
+    entry = section.ljust(8, b"\0") + bytes(8) + len(resources).to_bytes(4, "little") \
+        + (0x400).to_bytes(4, "little") + bytes(16)
+    path.write_bytes((bytes(dos) + header + bytes(0xE0) + entry).ljust(0x400, b"\0") + resources + tail)
+    return str(path)
+
+
 class ProducerAcquireGameEnvironmentTest(unittest.TestCase):
     def test_prefixed_opt_in_enters_only_the_game_environment(self):
         key = "DROIDDECK_GAME_FRAME_ACQUIRE"
@@ -1595,6 +1609,35 @@ class GameEnvironmentTest(unittest.TestCase):
             (other / "Other.exe").touch()
             self.assertEqual(MODULE["engine_fixes"](str(other / "Other.exe"), []), ({}, [], []))
 
+    def test_godot_vulkan_only_for_executables_built_with_the_vulkan_driver(self):
+        vulkan = ["--rendering-driver", "vulkan"]
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / "Godot Game"
+            game.mkdir()
+            (game / "Game.pck").touch()
+            exe = game / "Game.exe"
+            for name, kwargs, expected in (
+                ("volk loader", {"resources": bytes(64) + b"vulkan-1.dll\0" + bytes(64)}, vulkan),
+                ("x86 volk loader", {"resources": b"vulkan-1.dll", "machine": 0x14C}, vulkan),
+                ("no Vulkan driver", {"resources": bytes(64) + b"opengl32.dll\0" + bytes(64)}, []),
+                ("name only in the appended pack", {"resources": bytes(256), "tail": b"vulkan-1.dll"}, []),
+            ):
+                with self.subTest(name):
+                    loader(exe, machine=kwargs.pop("machine", 0x8664), section=b".rdata", **kwargs)
+                    env, extra, notes = MODULE["engine_fixes"](str(exe), [])
+                    self.assertEqual(extra, expected)
+                    self.assertEqual("Godot: Vulkan renderer" in notes, bool(expected))
+                    self.assertEqual(MODULE["engine_fixes"](str(exe), ["--rendering-driver", "opengl3"])[1], [])
+            for name, content in (("empty", b""), ("not a PE image", b"MZ" + bytes(256)), ("truncated header", b"MZ")):
+                with self.subTest(name):
+                    exe.write_bytes(content)
+                    self.assertEqual(MODULE["engine_fixes"](str(exe), [])[1], vulkan)
+            exe.unlink()
+            self.assertEqual(MODULE["engine_fixes"](str(exe), [])[1], vulkan)
+            other = Path(tmp) / "Other"
+            other.mkdir()
+            self.assertEqual(MODULE["engine_fixes"](loader(other / "Other.exe", bytes(256), machine=0x8664), []), ({}, [], []))
+
     def test_original_xbox_games_get_the_emulator_fixes_instead_of_the_dotnet_preset(self):
         expected = {"FEX_TSOENABLED": "1", "FEX_VECTORTSOENABLED": "0", "FEX_MEMCPYSETTSOENABLED": "0",
                     "FEX_HALFBARRIERTSOENABLED": "1", "FEX_X87REDUCEDPRECISION": "1", "WINE_SPECIAL_APC_INTERRUPT": "1",
@@ -1942,19 +1985,6 @@ class GameEnvironmentTest(unittest.TestCase):
                      "FEX_HALFBARRIERTSOENABLED": "1", "FEX_X87REDUCEDPRECISION": "0", "FEX_MULTIBLOCK": "0"}
         performance_tso = {"FEX_TSOENABLED": "1", "FEX_VECTORTSOENABLED": "0", "FEX_MEMCPYSETTSOENABLED": "0",
                            "FEX_HALFBARRIERTSOENABLED": "0", "FEX_X87REDUCEDPRECISION": "1", "FEX_MULTIBLOCK": "1"}
-
-        def loader(path, resources=b"", machine=0x14C, section=b".rsrc", legacy=False):
-            dos = bytearray(0x80)
-            dos[:2] = b"MZ"
-            dos[0x3C:0x40] = (0x80).to_bytes(4, "little")
-            if legacy:
-                dos[0x30:0x34] = b"Inno"
-            header = b"PE\0\0" + machine.to_bytes(2, "little") + (1).to_bytes(2, "little") + bytes(12) \
-                + (0xE0).to_bytes(2, "little") + bytes(2)
-            entry = section.ljust(8, b"\0") + bytes(8) + len(resources).to_bytes(4, "little") \
-                + (0x400).to_bytes(4, "little") + bytes(16)
-            path.write_bytes((bytes(dos) + header + bytes(0xE0) + entry).ljust(0x400, b"\0") + resources)
-            return str(path)
 
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
