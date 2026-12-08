@@ -663,18 +663,28 @@ STEAM_EMULATOR_SUFFIXES = ("exe", "dll")
 STEAM_BUNDLED_CLIENTS = ("steamclient", "steamclient64")
 
 
+def settings_folder(folder, path, install, start):
+    """Whether a settings folder found in `folder` belongs to this game: it must resolve inside the exe's
+    folder, while one at the top of the start folder, the shelf a shortcut shares with the games on it, may
+    sit anywhere on that shelf. A link from the exe's folder into a sibling is that sibling's settings."""
+    root = start if start and folder == start else (install or start)
+    return bool(root) and game_folder(root, path) is not None
+
+
 def steam_emulator(target, folders=None, budget=None):
     """Whether a shortcut ships its own Steam emulator, by the settings file, loader or client library beside
-    it. A settings folder counts only while it stays inside the game, and a loader or client library by its
-    program extension: a settings link into another game, and a log beside this one, name no emulator."""
-    roots = [os.path.realpath(root) for root in (target.install, target.start) if root]
+    it. A settings folder counts only while it stays with this game or with the shelf it is started from,
+    and a loader or client library by its program extension: a settings link into another game, and a log
+    beside this one, name no emulator."""
+    install = os.path.realpath(target.install) if target.install else None
+    start = os.path.realpath(target.start) if target.start else None
     for folder in steam_folders(target, budget) if folders is None else folders:
         for entry in scan_entries(folder, budget):
             name = entry.name.lower()
             if name in STEAM_EMULATOR_FILES:
                 return True
             if entry.is_dir():
-                if name in STEAM_EMULATOR_DIRS and any(game_folder(root, entry.path) for root in roots):
+                if name in STEAM_EMULATOR_DIRS and settings_folder(folder, entry.path, install, start):
                     return True
                 continue
             stem, dot, suffix = name.rpartition(".")

@@ -347,14 +347,39 @@ class SteamEmulatorTest(Temp):
         (folder / "steam_settings").symlink_to(folder / "settings")
         self.assertTrue(RUN["steam_emulator"](self.target(folder)))
 
-    def test_a_settings_folder_link_inside_the_start_folder_names_an_emulator(self):
-        start = self.tmp / "Shelf"
-        folder = start / "A"
-        folder.mkdir(parents=True)
-        (folder / "A.exe").write_bytes(b"MZ")
-        (start / "settings").mkdir()
-        (folder / "steam_settings").symlink_to(start / "settings")
-        self.assertTrue(RUN["steam_emulator"](self.target(folder, start)))
+    def test_a_settings_folder_at_the_top_of_the_start_folder_names_an_emulator(self):
+        for link in (False, True):
+            with self.subTest(link=link):
+                start = self.tmp / ("Shelf-link" if link else "Shelf-folder")
+                folder = start / "A"
+                folder.mkdir(parents=True)
+                (folder / "A.exe").write_bytes(b"MZ")
+                (start / "settings").mkdir()
+                if link:
+                    (start / "steam_settings").symlink_to(start / "settings")
+                else:
+                    (start / "steam_settings").mkdir()
+                self.assertTrue(RUN["steam_emulator"](self.target(folder, start)))
+
+    def test_a_settings_folder_link_out_of_the_exe_folder_names_no_emulator(self):
+        for reach in ("B", "B/settings", "settings"):
+            with self.subTest(reach=reach):
+                start = self.tmp / ("Shelf-" + reach.replace("/", "-"))
+                folder = start / "A"
+                folder.mkdir(parents=True)
+                (folder / "A.exe").write_bytes(b"MZ")
+                (start / reach).mkdir(parents=True)
+                (folder / "steam_settings").symlink_to(os.path.join("..", reach))
+                target = self.target(folder, start)
+                self.assertEqual(RUN["steam_state"](target), (set(), False, False))
+                inherited = {"SteamAppId": "999", "SteamGameId": "999", "SteamOverlayGameId": "999"}
+                env = RUN["environment"](inherited, target, "/tool", str(self.root))
+                self.assertEqual(env["SteamAppId"], "0")
+                for name in ("SteamGameId", "SteamOverlayGameId"):
+                    self.assertIn(name, env)
+                overrides = {}
+                RUN["prefer_game_steam_client"](overrides, (set(), False, False))
+                self.assertNotIn("WINEDLLOVERRIDES", overrides)
 
     def test_a_settings_folder_link_out_of_the_game_names_no_emulator(self):
         folder = self.game()
