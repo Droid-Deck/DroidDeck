@@ -1338,10 +1338,8 @@ object SessionPrefs {
     fun setVkBridge(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("vkBridge", on).putBoolean("bridgeFellBack", false)
             .apply()
-        if (on) {
-            setBridgeNoFrame(context, false)
-            setMaliFallbackByAuto(context, "")
-        }
+        setMaliFallbackByAuto(context, "")
+        if (on) setBridgeNoFrame(context, false)
     }
 
     @JvmStatic
