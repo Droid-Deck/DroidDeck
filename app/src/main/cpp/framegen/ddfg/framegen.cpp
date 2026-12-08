@@ -19,7 +19,7 @@ struct ScratchState {
     VkDeviceMemory gmUboMem[ddfg::FrameGen::kGmSlots]{};
     void* gmUboPtr[ddfg::FrameGen::kGmSlots]{};
     VkDescriptorSet sLumaCurr = VK_NULL_HANDLE, sLumaPrev = VK_NULL_HANDLE;
-    std::vector<VkDescriptorSet> sDownA, sDownB, sFlow;
+    std::vector<VkDescriptorSet> sDownA, sDownB, sFlow, sFlowRaw;
     VkDescriptorSet sExpand[ddfg::FrameGen::kGmSlots]{};
     VkDescriptorSet sExpandRegA[ddfg::FrameGen::kGmSlots]{};
     VkDescriptorSet sExpandRegB[ddfg::FrameGen::kGmSlots]{};
