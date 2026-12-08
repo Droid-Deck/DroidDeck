@@ -253,6 +253,22 @@ class DirectController(unittest.TestCase):
         self.assertIn('dd-directcontroller on: XInput (starts direct)', out)
         self.assert_xinput_copies()
 
+    def test_a_copy_that_fails_halfway_leaves_no_partial_file(self):
+        self.add_dinput()
+        stub = self.root / 'stub'
+        stub.mkdir()
+        # a cp that writes part of a DirectInput wrapper (without the marker) and then fails
+        (stub / 'cp').write_text('#!/bin/sh\ncase "$1" in *dinput8.dll) printf MZ-partial > "$2"; exit 1 ;; esac\n'
+                                 'exec /bin/cp "$@"\n')
+        (stub / 'cp').chmod(0o755)
+        out = self.run_step(PATH=f'{stub}:{os.environ["PATH"]}')
+        for pfx in ('system32', 'syswow64'):
+            self.assertEqual([], [p.name for p in (self.win / pfx).iterdir() if p.name.endswith('.ddc-new')])
+            for n in DDC_DI_NAMES:
+                self.assertTrue((self.win / pfx / f'{n}.dll').is_symlink(), f'{pfx}/{n}.dll')
+        self.assertIn("a DirectInput copy failed (storage full?): Wine's DirectInput kept", out)
+        self.assertNotIn('dinput,dinput8=n,b', out)
+
     def test_a_failed_xinput_copy_keeps_wines_xinput(self):
         (self.tool / 'bionic/dd-directcontroller/i386/xinput1_3.dll').unlink()
         out = self.run_step()

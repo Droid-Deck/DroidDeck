@@ -435,9 +435,12 @@ fi
 DDC=$TOOL/bionic/dd-directcontroller
 ddc_names="xinput1_1 xinput1_2 xinput1_3 xinput1_4 xinput9_1_0 xinputuap"
 ddc_di_names="dinput dinput8"
-ddc_put() { # src dst: dst becomes a copy of src; a link there is removed first, so the file it names stays as it was
+ddc_put() { # src dst: dst becomes a copy of src, swapped in only once the copy is complete; a link there is replaced
+  # by the rename, so the file it names stays as it was, and a failed copy leaves dst as it was
   [ ! -L "$2" ] && cmp -s "$1" "$2" && return 0
-  rm -f "$2" && cp "$1" "$2"
+  rm -f "$2.ddc-new" && cp "$1" "$2.ddc-new" && mv -f "$2.ddc-new" "$2" && return 0
+  rm -f "$2.ddc-new"
+  return 1
 }
 ddc_ours() { [ -f "$1" ] && [ ! -L "$1" ] && grep -qF "dd-directcontroller" "$1"; }
 # ddc_install <names> <copy of Wine's: "wine-dll:copy-name ..."> - our DLLs for each name into system32 / syswow64;
@@ -466,7 +469,7 @@ ddc_remove() {
   for a in system32:aarch64-windows syswow64:i386-windows; do
     dir=$DDCW/${a%%:*}; wine=$F/lib/wine/${a#*:}
     for n in $1; do
-      # ours, or gone (a failed copy removes the old file first)
+      # ours, or gone
       if ddc_ours "$dir/$n.dll" || { [ -d "$dir" ] && [ ! -e "$dir/$n.dll" ] && [ ! -L "$dir/$n.dll" ]; }; then
         rm -f "$dir/$n.dll" && ln -s "$wine/$n.dll" "$dir/$n.dll" && back=$((back + 1))
       fi
