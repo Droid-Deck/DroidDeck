@@ -3166,11 +3166,14 @@ static void hide_layer_for_copy(void) {
         sc_layer_hide();
         return;
     }
-    if (g_layer_hide_wait == 0) g_layer_hide_wait = 2;
-    if (--g_layer_hide_wait == 0) {
+    if (g_layer_hide_wait) {
         sc_layer_hide();
         g_layer_hide_wait = sc_layer_game_shown();
     }
+}
+
+static void copy_frame_queued(int ok) {
+    if (ok && !g_layer_hide_wait && sc_layer_game_shown()) g_layer_hide_wait = 1;
 }
 
 /* The game layer is presented before the overlay is tried, so after the first refusal the composed frame is already
@@ -3190,6 +3193,7 @@ static void render_scene(void) {
     if (atomic_load(&g_stream_on)) {
         g_dirty_since_ns = 0;
         g_zero_copy_shown = NULL;
+        g_layer_hide_wait = 0;
         settle_unwaited();
         render_stream();
         return;
@@ -3417,6 +3421,7 @@ static void render_scene(void) {
                 settle_unwaited();
                 hide_layer_for_refused_overlay();
                 rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+                copy_frame_queued(rendered);
                 copy = 1;
                 hdr_copy = "the overlay layer refused the window above it";
             } else {
@@ -3429,6 +3434,7 @@ static void render_scene(void) {
             settle_unwaited();
             hide_layer_for_copy();
             rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+            copy_frame_queued(rendered);
             copy = 1;
             hdr_copy = "its display layer was unavailable this frame";
         }
@@ -3436,6 +3442,7 @@ static void render_scene(void) {
         settle_unwaited();
         hide_layer_for_copy();
         rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+        copy_frame_queued(rendered);
         copy = 1;
         hdr_copy = ov_blocks ? "a window is above it and this display cannot compose a second layer in hardware"
                  : fx_blocks ? "a window is above it and screen effects need the whole scene"
