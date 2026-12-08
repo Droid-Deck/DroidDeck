@@ -1178,17 +1178,22 @@ class SessionService : Service() {
             .takeIf { it.isNotEmpty() }?.let { guest.add("DD_GAME_CPUS=$it") }
     }
 
+    private val bridgeNoFrameLock = Any()
     private var bridgeStartedAt = 0L
     private var bridgeSuspendedAt = 0L
     private var bridgeSuspendedMs = 0L
     private fun resetBridgeNoFrameTimer() {
-        bridgeStartedAt = android.os.SystemClock.elapsedRealtime()
-        bridgeSuspendedMs = 0L
-        bridgeSuspendedAt = if (SessionState.suspended) bridgeStartedAt else 0L
+        synchronized(bridgeNoFrameLock) {
+            bridgeStartedAt = android.os.SystemClock.elapsedRealtime()
+            bridgeSuspendedMs = 0L
+            bridgeSuspendedAt = if (SessionState.suspended) bridgeStartedAt else 0L
+        }
     }
-    private fun bridgeNoFrameElapsedMs(now: Long): Long =
+    private fun bridgeNoFrameElapsedMs(): Long = synchronized(bridgeNoFrameLock) {
+        val now = android.os.SystemClock.elapsedRealtime()
         now - bridgeStartedAt - bridgeSuspendedMs -
             (if (bridgeSuspendedAt > 0L) now - bridgeSuspendedAt else 0L)
+    }
 
     private var clientInstallPendingNow = false
     private var clientInstallWasPending = false
@@ -2213,8 +2218,10 @@ class SessionService : Service() {
                     freezePending = false
                     if (success) {
                         SessionState.suspended = true
-                        if (bridgeStartedAt > 0L && !SessionState.firstFrameSeen) {
-                            bridgeSuspendedAt = android.os.SystemClock.elapsedRealtime()
+                        synchronized(bridgeNoFrameLock) {
+                            if (bridgeStartedAt > 0L && !SessionState.firstFrameSeen) {
+                                bridgeSuspendedAt = android.os.SystemClock.elapsedRealtime()
+                            }
                         }
                         SessionState.resumeFailed = false
                         SessionEvents.transition(SessionPhase.SUSPENDED, "session.suspended")
@@ -2246,9 +2253,11 @@ class SessionService : Service() {
                     SessionState.resumeRequested = false
                     if (success) {
                         SessionState.suspended = false
-                        if (bridgeSuspendedAt > 0L) {
-                            bridgeSuspendedMs += android.os.SystemClock.elapsedRealtime() - bridgeSuspendedAt
-                            bridgeSuspendedAt = 0L
+                        synchronized(bridgeNoFrameLock) {
+                            if (bridgeSuspendedAt > 0L) {
+                                bridgeSuspendedMs += android.os.SystemClock.elapsedRealtime() - bridgeSuspendedAt
+                                bridgeSuspendedAt = 0L
+                            }
                         }
                         SessionState.resumeFailed = false
                         SessionEvents.transition(SessionEvents.resumePhase(), "session.resumed")
@@ -2432,14 +2441,16 @@ class SessionService : Service() {
             com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = null
             if (!SessionState.running) return
             if (relaunch) SessionState.confirmRelaunchStop()
-            if (bridgeStartedAt > 0L) {
-                if (!SessionState.firstFrameSeen && !clientInstallPendingNow && !clientInstallWasPending &&
-                    !(SessionState.mode == MODE_STEAM && SteamDownloadMonitor.clientInstallPending(LinuxRuntime.rootDir(this))) &&
-                    bridgeNoFrameElapsedMs(android.os.SystemClock.elapsedRealtime()) > BRIDGE_NO_FRAME_MS) {
-                    Log.w(TAG, "Mali bridge: no first frame in ${BRIDGE_NO_FRAME_MS / 1000} s after client bootstrap; Auto will use Venus")
-                    SessionPrefs.setBridgeNoFrame(this, true)
+            synchronized(bridgeNoFrameLock) {
+                if (bridgeStartedAt > 0L) {
+                    if (!SessionState.firstFrameSeen && !clientInstallPendingNow && !clientInstallWasPending &&
+                        !(SessionState.mode == MODE_STEAM && SteamDownloadMonitor.clientInstallPending(LinuxRuntime.rootDir(this))) &&
+                        bridgeNoFrameElapsedMs() > BRIDGE_NO_FRAME_MS) {
+                        Log.w(TAG, "Mali bridge: no first frame in ${BRIDGE_NO_FRAME_MS / 1000} s after client bootstrap; Auto will use Venus")
+                        SessionPrefs.setBridgeNoFrame(this, true)
+                    }
+                    bridgeStartedAt = 0L
                 }
-                bridgeStartedAt = 0L
             }
             SessionEvents.record("guest.exited", mapOf("status" to status))
             SessionEvents.transition(SessionPhase.STOPPING, "session.stopping", mapOf("status" to status))
