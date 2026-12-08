@@ -35,7 +35,7 @@ class SessionActivityProtonSeedTest {
         assertTrue(own.contains("val tool = ownProtonTool()"))
         val tool = body("SessionActivity.kt", "private fun ownProtonTool(")
         assertTrue(tool.contains("extras.tools.first { it.id == extras.OWN }"))
-        assertTrue(own.contains("extras.install(this, tool, cancellation, skipIfInstalled = true)"))
+        assertTrue(own.contains("extras.install(this, tool, cancellation, startingSession = true)"))
     }
 
     @Test fun theStartupLabelDoesNotCallDroidDeckProtonValveProton() {
@@ -60,6 +60,17 @@ class SessionActivityProtonSeedTest {
         assertTrue(install.contains("Downloader.downloadDirect(asset.sha512, cancelled)"))
         val discovery = body(file, "internal fun releases(tool: Tool, cancelled:")
         assertTrue(discovery.contains("tool.repo, page), cancelled)"))
+    }
+
+    @Test fun optionalSyncPacksDoNotBlockTheStartupInstall() {
+        val file = "session/ProtonExtras.kt"
+        val entry = body(file, "fun install(context:")
+        val install = body(file, "private fun installNow(")
+        assertTrue(entry.contains("installNow(context, tool, cancelled, startingSession, onProgress)"))
+        val guard = install.indexOf("if (!startingSession && EsyncPacks.enabled(context))")
+        assertTrue(guard >= 0 && guard < install.indexOf("EsyncPacks.fetchWanted("))
+        val service = File("src/main/java/com/droiddeck/launcher/session/SessionService.kt").readText()
+        assertTrue(service.contains("EsyncPacks.fetchInBackground(this, root)"))
     }
 
     @Test fun stoppingDuringVerificationDoesNotExtractTheArchive() {

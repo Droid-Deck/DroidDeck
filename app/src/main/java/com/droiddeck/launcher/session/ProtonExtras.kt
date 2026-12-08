@@ -276,13 +276,13 @@ object ProtonExtras {
     }
 
     fun install(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier? = null,
-                skipIfInstalled: Boolean = false, onProgress: (String, Int) -> Unit): String? {
+                startingSession: Boolean = false, onProgress: (String, Int) -> Unit): String? {
         if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
         return try {
             if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
-            if (skipIfInstalled && installed(context, tool) != null) return null
+            if (startingSession && installed(context, tool) != null) return null
             installInProgress = true
-            try { installNow(context, tool, cancelled, onProgress) } finally { installInProgress = false }
+            try { installNow(context, tool, cancelled, startingSession, onProgress) } finally { installInProgress = false }
         } finally {
             installLock.unlock()
         }
@@ -337,7 +337,7 @@ object ProtonExtras {
     }
 
     private fun installNow(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier?,
-                           onProgress: (String, Int) -> Unit): String? {
+                           startingSession: Boolean, onProgress: (String, Int) -> Unit): String? {
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
 
@@ -416,7 +416,9 @@ object ProtonExtras {
                 unqueue(context, tool)
                 record(context, tool, placed, asset.tag)
                 if (tool.id == OWN || tool.id == BIONIC || tool.id == ANTICHEAT) replaceOlder(context, tool)
-                if (EsyncPacks.enabled(context)) {
+                // SessionService fetches these in the background once startup reaches the service.
+                // The optional network fetch should not hold the startup worker or its install lock.
+                if (!startingSession && EsyncPacks.enabled(context)) {
                     onProgress(context.getString(R.string.esync_fetching), -1)
                     try {
                         EsyncPacks.fetchWanted(context, root, onProgress)

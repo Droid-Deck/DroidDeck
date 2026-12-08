@@ -3147,7 +3147,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val release = installService.holdForPackage(this, label)
         SessionState.installCancellation = cancellation
         return try {
-            extras.install(this, tool, cancellation, skipIfInstalled = true) { label, percent ->
+            extras.install(this, tool, cancellation, startingSession = true) { label, percent ->
                 installService.packageProgress(label, percent)
                 uiHandler.post { loading.percent = percent; loading.say(label, PROTON_LINES.topic, readable = true) }
             }.also { if (it == null) com.droiddeck.launcher.session.Onboarding.recheck(this) }
