@@ -39,7 +39,9 @@ internal fun InputActionEditor(
     var direction by remember { mutableStateOf<Int?>(null) }
     fun valid(action: InputAction) = if (click) action.validForClick() else if (element != null) action.validFor(element) else action.validFor(control)
     val nativeOptions = remember(control, element, nativeTargets, click) {
-        (listOf(InputAction.Native()) + if (nativeTargets) InputControl.entries.map { InputAction.Native(it) } else emptyList()).filter(::valid)
+        (listOf(InputAction.Native()) + if (nativeTargets) InputControl.entries.map { InputAction.Native(it) } else emptyList())
+            .filter { action -> valid(action) || !click && element?.kind == InputElementKind.BUTTON &&
+                (action as? InputAction.Native)?.target in setOf(InputControl.L3, InputControl.R3) }
     }
     val route = when (draft) { is InputAction.Native -> 0; InputAction.Disabled -> 2; else -> 1 }
     BackHandler(onBack = onBack)
