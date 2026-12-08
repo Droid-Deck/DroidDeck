@@ -14,6 +14,8 @@ HEADER = 64
 EVENT = 24
 CAPACITY = 4096
 DESCRIPTION = 1824
+MISSED_OVERLAP = 6
+ATTEMPTS = 3
 
 # The program's connect() and fork handler stand in for libddsession, which takes its own locks in
 # both. Its fork handler is registered after fakeinput's, so it runs first, as it does in Steam.
@@ -32,7 +34,7 @@ PROGRAM = r"""
 #include <unistd.h>
 
 static pthread_mutex_t other = PTHREAD_MUTEX_INITIALIZER;
-static int armed, sending, forking, fd;
+static int armed, sending, forking, calling_fork, missed, fd;
 static short effect;
 
 static void other_prepare(void) {
@@ -57,6 +59,7 @@ int connect(int s, const struct sockaddr *addr, socklen_t len) {
     return real(s, addr, len);
   __atomic_store_n(&sending, 1, __ATOMIC_RELEASE);
   wait_for(&forking, 100);
+  if (!__atomic_load_n(&calling_fork, __ATOMIC_ACQUIRE)) __atomic_store_n(&missed, 1, __ATOMIC_RELEASE);
   pthread_mutex_lock(&other);
   pthread_mutex_unlock(&other);
   return real(s, addr, len);
@@ -87,11 +90,12 @@ int main(void) {
   pthread_t thread;
   pthread_create(&thread, NULL, rumble, NULL);
   if (!wait_for(&sending, 500)) return 5;
+  __atomic_store_n(&calling_fork, 1, __ATOMIC_RELEASE);
   pid_t child = fork();
   if (child == 0) _exit(0);
   if (child < 0 || waitpid(child, NULL, 0) != child) return 4;
   pthread_join(thread, NULL);
-  return 0;
+  return __atomic_load_n(&missed, __ATOMIC_ACQUIRE) ? MISSED_OVERLAP : 0;
 }
 """
 
@@ -106,8 +110,8 @@ class FakeinputForkLockTest(unittest.TestCase):
                             "-static-libstdc++", "-static-libgcc", "-Wl,--exclude-libs,ALL", "-o", str(library),
                             str(SOURCE), "-ldl"], check=True)
             (path / "program.c").write_text(PROGRAM)
-            subprocess.run(["gcc", "-rdynamic", "-pthread", "-o", str(path / "program"), str(path / "program.c"),
-                            "-ldl"], check=True)
+            subprocess.run(["gcc", "-rdynamic", "-pthread", f"-DMISSED_OVERLAP={MISSED_OVERLAP}", "-o",
+                            str(path / "program"), str(path / "program.c"), "-ldl"], check=True)
             hooks = path / "hooks"
             hooks.mkdir()
             (hooks / "event16").touch()
@@ -117,10 +121,14 @@ class FakeinputForkLockTest(unittest.TestCase):
                              3, 0x28de, 0x11ff, 1, 16, b"Microsoft X-Box 360 pad 0")
             (hooks / ".uinput-event16").write_bytes(bytes(ring))
             env = dict(os.environ, LD_PRELOAD=str(library), FAKE_EVDEV_DIR=str(hooks), FAKE_EVDEV_VIBRATION="1")
-            try:
-                run = subprocess.run([str(path / "program")], env=env, capture_output=True, timeout=15)
-            except subprocess.TimeoutExpired:
-                self.fail("fork and the rumble send deadlocked")
+            for _ in range(ATTEMPTS):
+                try:
+                    run = subprocess.run([str(path / "program")], env=env, capture_output=True, timeout=15)
+                except subprocess.TimeoutExpired:
+                    self.fail("fork and the rumble send deadlocked")
+                if run.returncode != MISSED_OVERLAP:
+                    break
+            self.assertNotEqual(run.returncode, MISSED_OVERLAP, "the rumble send never overlapped the fork")
             self.assertEqual(run.returncode, 0, run.stderr)
 
 
