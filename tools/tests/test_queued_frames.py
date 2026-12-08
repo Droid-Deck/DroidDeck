@@ -119,6 +119,9 @@ class QueuedFramesTest(unittest.TestCase):
     def test_nothing_is_drawn_to_the_screen_once_a_failed_wait_quarantines_the_gpu(self):
         self.check('scene-quarantine')
 
+    def test_invalid_queued_recording_is_not_submitted(self):
+        self.check('recording-refused')
+
     def test_a_frame_not_shown_still_updates_the_engines_pictures(self):
         self.check('undrawable')
 

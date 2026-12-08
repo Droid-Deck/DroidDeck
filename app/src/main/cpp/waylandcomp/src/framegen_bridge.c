@@ -3,6 +3,7 @@
 #include "framegen_engine.h"
 #include "effects_chain.h"
 #include "vk_loader.h"
+#include "vk_present.h"
 #include "sc_layer.h"
 #include <pthread.h>
 #include <stdatomic.h>
@@ -51,7 +52,6 @@ static struct {
     PFN_vkFreeMemory FreeMemory;
     PFN_vkBindImageMemory BindImageMemory;
     PFN_vkCmdPipelineBarrier CmdPipelineBarrier;
-    PFN_vkDeviceWaitIdle DeviceWaitIdle;
 } vk;
 
 
@@ -275,7 +275,7 @@ void vkp_framegen_device_ready(VkDevice dev, VkQueue queue, uint32_t qfam, int f
 #define R(n) vk.n = (PFN_vk##n)g_vk.GetDeviceProcAddr(dev, "vk" #n)
     R(CreateImage); R(DestroyImage); R(CreateImageView); R(DestroyImageView);
     R(GetImageMemoryRequirements); R(AllocateMemory); R(FreeMemory); R(BindImageMemory);
-    R(CmdPipelineBarrier); R(DeviceWaitIdle);
+    R(CmdPipelineBarrier);
 #undef R
     g_vk.GetPhysicalDeviceMemoryProperties(g_pd, &g_memprops);
     fge_device_ready(g_gipa, g_inst, g_pd, dev, queue, qfam, features_enabled);
@@ -333,9 +333,10 @@ void vkp_framegen_device_lost(void) {
 }
 
 
-static void destroy_ring(void) {
-    if (!g_ring_n) return;
-    if (vk.DeviceWaitIdle) vk.DeviceWaitIdle(g_dev);
+static int destroy_ring(void) {
+    if (vkp_completion_unknown()) return 0;
+    if (!g_ring_n) return 1;
+    if (!vkp_framegen_wait_idle()) return 0;
     for (uint32_t i = 0; i < g_ring_n; i++) {
         if (g_ring[i].view) vk.DestroyImageView(g_dev, g_ring[i].view, NULL);
         if (g_ring[i].img) {
@@ -347,6 +348,7 @@ static void destroy_ring(void) {
     }
     g_ring_n = 0;
     if (g_engine_ok) fge_forget_targets();
+    return 1;
 }
 
 static int memory_type(uint32_t bits, VkMemoryPropertyFlags want) {
@@ -358,7 +360,7 @@ static int memory_type(uint32_t bits, VkMemoryPropertyFlags want) {
 static int ensure_ring(uint32_t w, uint32_t h, VkFormat fmt, uint32_t n) {
     if (n > VKP_FG_MAX_GENERATIONS) n = VKP_FG_MAX_GENERATIONS;
     if (g_ring_n == n && g_ring_w == w && g_ring_h == h && g_ring_fmt == fmt) return 1;
-    destroy_ring();
+    if (!destroy_ring()) return 0;
     for (uint32_t i = 0; i < n; i++) {
         struct ring_image *r = &g_ring[i];
         VkImageCreateInfo ici = {
@@ -369,20 +371,20 @@ static int ensure_ring(uint32_t w, uint32_t h, VkFormat fmt, uint32_t n) {
                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
             .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
         if (vk.CreateImage(g_dev, &ici, NULL, &r->img) != VK_SUCCESS) { destroy_ring(); return 0; }
+        g_ring_n = i + 1;   // include the current image if a later allocation fails
         VkMemoryRequirements req;
         vk.GetImageMemoryRequirements(g_dev, r->img, &req);
         int idx = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
                                     .allocationSize = req.size, .memoryTypeIndex = (uint32_t)idx};
         if (idx < 0 || vk.AllocateMemory(g_dev, &mai, NULL, &r->mem) != VK_SUCCESS) { destroy_ring(); return 0; }
-        vk.BindImageMemory(g_dev, r->img, r->mem, 0);
+        if (vk.BindImageMemory(g_dev, r->img, r->mem, 0) != VK_SUCCESS) { destroy_ring(); return 0; }
         VkImageViewCreateInfo vci = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = r->img,
             .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt,
             .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
         if (vk.CreateImageView(g_dev, &vci, NULL, &r->view) != VK_SUCCESS) { destroy_ring(); return 0; }
         r->fresh = 1;
-        g_ring_n = i + 1;
     }
     g_ring_w = w; g_ring_h = h; g_ring_fmt = fmt;
     LOGD("framegen: generation ring %ux%u x%u", w, h, n);
@@ -412,7 +414,7 @@ static void refuse_format(VkFormat fmt, int kind, int w, int h, const char *what
     if (g_refused_n < (int)(sizeof(g_refused_fmt) / sizeof(g_refused_fmt[0]))) g_refused_fmt[g_refused_n++] = fmt;
     FGLOG("%s could not %s in format %d (the HDR picture's FP16) at %dx%d: it restarts, and HDR frames go through "
           "it in 8 bits from the next frame", fge_engine_name(kind), what, (int)fmt, w, h);
-    destroy_ring();
+    if (!destroy_ring()) return;
     fge_stop();
     g_engine_ok = 0; g_engine_kind = -1;
 }
@@ -432,7 +434,10 @@ static int ensure_engine(int kind) {
     if (g_engine_ok && g_engine_kind == kind && (kind != VKP_FG_ENGINE_LSFG || g_engine_cache_gen == cache_gen))
         return 1;
     if (start_failed_for(kind)) return 0;
-    if (g_engine_ok) { destroy_ring(); fge_stop(); g_engine_ok = 0; g_engine_kind = -1; }
+    if (g_engine_ok) {
+        if (!destroy_ring()) return 0;
+        fge_stop(); g_engine_ok = 0; g_engine_kind = -1;
+    }
     char *path = NULL;
     pthread_mutex_lock(&g_lock);
     if (g_cache_path) path = strdup(g_cache_path);
@@ -529,6 +534,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     }
     const int size_changed = g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != fmt;
     if (!fge_prepare((uint32_t)w, (uint32_t)h, fmt)) {
+        if (vkp_completion_unknown()) return 0;
         if (fmt != VK_FORMAT_R8G8B8A8_UNORM && fge_unavailable()) {
             refuse_format(fmt, kind, w, h, "build its chain");
             return 0;
@@ -546,6 +552,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     uint32_t want = (uint32_t)(mult - 1);
     const int ring = ensure_ring((uint32_t)w, (uint32_t)h, fmt, want);
     if (!ring) {
+        if (vkp_completion_unknown()) return 0;
         if (fmt != VK_FORMAT_R8G8B8A8_UNORM) { refuse_format(fmt, kind, w, h, "make its generation ring"); return 0; }
         FGLOG("no memory for the generation ring (%dx%d x%u); frame generation stays off", w, h, want);
         mark_failed(kind);

@@ -19,7 +19,7 @@ typedef struct { int have, ok; lsfg_npu_msg done; const lsfg_npu_xfer *x; double
 struct lsfg_npu_pipe {
     lsfg_npu_host host;
     // The service (present thread; the worker reads n and mo while a frame is inside)
-    lsfg_npu *n; uint32_t w, h; double retry_at; int fails, told;
+    lsfg_npu *n; uint32_t w, h; double retry_at, hello_deadline; int fails, told;
     int motion_ok; struct { const lsfg_npu_region *r; int img, ch0; } mo[LSFG_NPU_MOTIONS]; int nmo;
     // Since the last log line
     int frames, fallbacks, moved, early, gens; double wait_ms, in_ms, run_ms, exec_ms[2], out_ms, join_ms, mot_ms;
@@ -33,6 +33,10 @@ struct lsfg_npu_pipe {
     // how the engine is reached
     lsfg_npu_connect_fn connect; void *connect_ctx;
 };
+
+#ifndef LSFG_NPU_HELLO_TIMEOUT_S
+#define LSFG_NPU_HELLO_TIMEOUT_S 12.0
+#endif
 
 static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec / 1e9; }
 static void say(const lsfg_npu_pipe *p, const char *fmt, ...) {
@@ -88,10 +92,15 @@ int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, ui
         if (t < p->retry_at) return 0;
         p->retry_at = t + 2.0;
         if (!(p->n = p->connect ? p->connect(p->connect_ctx, x->w[0], x->h[0]) : NULL)) return 0;
+        p->hello_deadline = t + LSFG_NPU_HELLO_TIMEOUT_S;
         p->w = x->w[0]; p->h = x->h[0];
         say(p, "frame generation: NPU service found, asked for a %ux%u flow input", p->w, p->h);
     }
     int r = lsfg_npu_ready(p->n);
+    if (!r && mono_s() >= p->hello_deadline) {
+        lsfg_npu_pipe_drop(p, "the NPU did not finish opening", only);
+        return 0;
+    }
     if (r < 0) {
         // It has no parameters for this flow size and says which size it has: in the NPU mode the host makes its chain again with that flow, and asks at once
         uint32_t ow = 0, oh = 0; lsfg_npu_offer(p->n, &ow, &oh);

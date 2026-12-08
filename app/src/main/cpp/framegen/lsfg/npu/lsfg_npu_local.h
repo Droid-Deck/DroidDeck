@@ -54,7 +54,7 @@ lsfg_npu *lsfg_npu_local_open(void *ctx, uint32_t w, uint32_t h);
 
 // Can this process run the engine now, and if not, why. It does the real thing the cheapest way: the transport library,
 // an unsigned session on the compute DSP, the engine's handle (the DSP loads its library), the library's word on the DSP
-// (HVX, VTCM), close. Every step is tried once; nothing waits in a loop. It takes on the order of 100 ms (the DSP
+// (HVX, VTCM), close. The caller stops waiting at a deadline while a worker owns cleanup. It normally takes about 100 ms (the DSP
 // process may be started): never call it on a UI thread. Neither parameter files nor the DLL are looked at.
 typedef enum {
     LSFG_NPU_LOCAL_OK = 0,

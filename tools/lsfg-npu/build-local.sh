@@ -3,6 +3,7 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 . "$repo/tools/docker_platform.sh"
+mkdir -p "$repo/app/build/prepared-assets/lsfg-npu"
 docker run --rm --platform "$DROIDDECK_DOCKER_PLATFORM" -v "$repo:/src" -w /src "$DROIDDECK_BUILD_IMAGE" bash -lc '
     set -euo pipefail
     trap "chown -R '"$(id -u):$(id -g)"' app/build/prepared-assets/lsfg-npu 2>/dev/null || true" EXIT

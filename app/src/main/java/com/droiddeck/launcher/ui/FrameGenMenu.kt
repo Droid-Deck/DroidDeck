@@ -92,7 +92,7 @@ internal fun FrameGenMenu(
                     ),
                 ) { Text(FrameGen.label(context, option)) }
             }
-            if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode)
+            if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
             if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
                 Text(
                     need,
@@ -274,7 +274,7 @@ internal fun FrameGenMenu(
             }
         }
 
-        if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode)
+        if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
 
         if (sessionHost == null && selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
             Text(need, color = colors.onSurfaceVariant,
@@ -305,10 +305,14 @@ internal fun FrameGenMenu(
 }
 
 @Composable
-private fun LsfgNpuRow(mode: FrameGen.Mode, onPick: (FrameGen.Mode) -> Unit) {
+private fun LsfgNpuRow(mode: FrameGen.Mode, onPick: (FrameGen.Mode) -> Unit, live: Boolean) {
     val context = LocalContext.current
-    LaunchedEffect(Unit) {
-        while (!withContext(Dispatchers.IO) { LsfgNpu.refresh(context.applicationContext) }) delay(1000)
+    LaunchedEffect(mode.npu, live) {
+        repeat(15) {
+            val answered = withContext(Dispatchers.IO) { LsfgNpu.refresh(context.applicationContext) }
+            if (answered && !(live && mode.npu)) return@LaunchedEffect
+            delay(1000)
+        }
     }
     val title = stringResource(R.string.lsfg_npu_title)
     val reason = LsfgNpu.blocked(context, LsfgNpu.state)

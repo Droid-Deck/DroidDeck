@@ -115,6 +115,7 @@ typedef struct { size_t off, bytes; uint32_t h, w, ch, bpv; float scale; int32_t
 typedef struct {
     // the configuration (own copies)
     char *dsp_dir, *params_dir, *dll_path; int corner, map_static, allow_sleep; const lsfg_npu_rpc *rpc;
+    lsfg_npu_rpc rpc_copy;                      // optional injected transport; survives worker timeout
     void (*log)(void *ctx, const char *line); void *log_ctx;
     char *report; size_t report_n, report_len;   // the self-test also gathers its lines here
     int sock;                                    // the served end (-1: none)
@@ -261,7 +262,8 @@ static server *server_new(const lsfg_npu_local_config *c) {
     s->dsp_dir = dup_or_null(c->dsp_dir); s->params_dir = dup_or_null(c->params_dir ? c->params_dir : ".");
     s->dll_path = dup_or_null(c->dll_path);
     if ((c->dsp_dir && !s->dsp_dir) || !s->params_dir || (c->dll_path && !s->dll_path)) { free(s->dsp_dir); free(s->params_dir); free(s->dll_path); free(s); errno = ENOMEM; return NULL; }
-    s->corner = c->corner; s->map_static = c->map_static; s->allow_sleep = c->allow_sleep; s->rpc = c->rpc;
+    s->corner = c->corner; s->map_static = c->map_static; s->allow_sleep = c->allow_sleep;
+    if (c->rpc) { s->rpc_copy = *c->rpc; s->rpc = &s->rpc_copy; }
     s->log = c->log; s->log_ctx = c->log_ctx;
     s->sock = -1; s->fd = -1; s->wake = -1; s->page = (size_t)pg;
     s->word_wait_ms = s->word_idle_ms = -1; s->word_least_ms = 1e9;
@@ -527,7 +529,7 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
         say(s, g.entered ? "another DSP open is still under way: %ux%u not prepared" : "the DSP session was killed while %ux%u was being prepared: not opened", w, h);
         return 0;
     }
-    if (g.killed) { say(s, "the DSP session was killed while %ux%u was being opened: not opened", w, h); return 0; }
+    if (g.killed || (g.entered == 1 && handle_dead(s->gen))) { say(s, "the DSP session was killed while %ux%u was being opened: not opened", w, h); return 0; }
     if (rc) { say(s, "the engine's frame pipeline did not open for %ux%u (%d: %s)", w, h, rc, err); s->eng = NULL; return 0; }
     int fw[7], fh[7], bw[6], bh[6];
     lsfg_npu_engine_sizes(s->eng, fw, fh, bw, bh);
@@ -689,12 +691,13 @@ static void server_free(server *s) {
 // handle is opened between the kill and the count of those that must be closed first, and none is being opened at the
 // kill unless that open has run LSFG_NPU_LOCAL_OPEN_STUCK_MS. Whether that call is still under way is read again under
 // the lock (a call that began later has a later time). 1: the kill was asked for (granted or refused); 0: not now, for
-// an open under way or because the call has returned
+// an open under way or because the call has returned. A generation already closed needs no second kill.
 static int kill_session(server *s, long long b) {
     lsfg_npu_rpc_process_kill k = {LSFG_NPU_RPC_CDSP};
     pthread_mutex_lock(&kill_mu);
     const long long ms = now_ms() - b;
     if (atomic_load(&s->busy_ms) != b) { pthread_mutex_unlock(&kill_mu); return 0; }
+    if (s->gen != kills) { pthread_mutex_unlock(&kill_mu); return 1; }
     if (open_ms && now_ms() - open_ms < LSFG_NPU_LOCAL_OPEN_STUCK_MS) {
         pthread_mutex_unlock(&kill_mu);
         if (!s->put_off) say(s, "a DSP call has not returned in %lld ms and its client has gone: the kill waits for a DSP open under way", ms);
@@ -756,6 +759,11 @@ static void *serve(void *arg) {
                 if (s->no_params) frame_offer(s, m.w, m.h, &ow, &oh);
                 if (ow && (ow != m.w || oh != m.h)) say(s, "offered a %ux%u flow instead of %ux%u", ow, oh, m.w, m.h); else ow = oh = 0;
                 fail(fd, 0, 2, ow, oh);
+                continue;
+            }
+            if (s->counted && handle_dead(s->gen)) {
+                net_free(s);
+                fail(fd, 0, 2, 0, 0);
                 continue;
             }
             s->history = 0; s->rs.gen_ready = 0;
@@ -841,36 +849,37 @@ static lsfg_npu_local_state settle(lsfg_npu_local_status *out, lsfg_npu_local_st
     return st;
 }
 
-int lsfg_npu_local_probe(const lsfg_npu_local_config *cfg, lsfg_npu_local_status *out) {
-    lsfg_npu_local_status dummy;
-    if (!out) out = &dummy;
-    memset(out, 0, sizeof *out);
-    if (!cfg) return settle(out, LSFG_NPU_LOCAL_FAILED, LSFG_NPU_AEE_EBADPARM, "No configuration was given.");
-    env_once(cfg->dsp_dir);   // (before the transport library is loaded: a library may read the path then)
+static int probe_once(server *s, lsfg_npu_local_status *out) {
+    env_once(s->dsp_dir);   // (before the transport library is loaded: a library may read the path then)
     char why[256] = "";
-    const lsfg_npu_rpc *p = cfg->rpc ? cfg->rpc : lsfg_npu_rpc_get(why, sizeof why);
+    const lsfg_npu_rpc *p = s->rpc ? s->rpc : lsfg_npu_rpc_get(why, sizeof why);
     if (!p) return settle(out, LSFG_NPU_LOCAL_NO_TRANSPORT, 0, "No DSP transport in this app (%s).", why);
     // the engine's library where this app keeps it (the DSP reads it from there)
     int lib_here = -1;   // -1: no folder was given
-    if (cfg->dsp_dir && *cfg->dsp_dir) {
+    if (s->dsp_dir && *s->dsp_dir) {
         char path[PATH_MAX];
-        lib_here = snprintf(path, sizeof path, "%s/libthorflow_skel.so", cfg->dsp_dir) < (int)sizeof path && access(path, R_OK) == 0;
+        lib_here = snprintf(path, sizeof path, "%s/libthorflow_skel.so", s->dsp_dir) < (int)sizeof path && access(path, R_OK) == 0;
         if (!lib_here) return settle(out, LSFG_NPU_LOCAL_NO_DSP_LIBRARY, 0, "The engine's DSP library is not installed.");
     }
-    unsigned gen = 0;
+    s->rpc = p;
     int opening = 0;
-    if (!handle_begin(&gen)) return settle(out, LSFG_NPU_LOCAL_FAILED, 0, "The DSP session is still being closed after a call that did not return.");
+    if (!handle_begin(&s->gen)) return settle(out, LSFG_NPU_LOCAL_FAILED, 0, "The DSP session is still being closed after a call that did not return.");
+    const unsigned gen = s->gen;
     const int entered = open_begin(gen, &opening);
     if (entered != 1) {
         handle_end(gen, &opening);
         return settle(out, LSFG_NPU_LOCAL_FAILED, 0, entered ? "Another DSP open is still under way." : "The DSP session is still being closed after a call that did not return.");
     }
     lsfg_npu_rpc_unsigned u = {LSFG_NPU_RPC_CDSP, 1};
+    call_begin(s);
     int rc = p->session_control(LSFG_NPU_RPC_SESSION_UNSIGNED_MODULE, &u, (uint32_t)sizeof u);
+    call_end(s);
     if (rc) { handle_end(gen, &opening); return settle(out, LSFG_NPU_LOCAL_NO_DSP, rc, "The compute DSP refused an app session (0x%x).", (unsigned)rc); }
     if (!open_recheck(gen)) { handle_end(gen, &opening); return settle(out, LSFG_NPU_LOCAL_FAILED, 0, "The DSP session was killed while it was being opened."); }
     uint64_t h = 0;
+    call_begin(s);
     rc = lsfg_npu_thorflow_open(p, LSFG_NPU_THORFLOW_URI_CDSP, &h);
+    call_end(s);
     open_done(&opening);
     if (rc) handle_end(gen, &opening);
     if (rc) {
@@ -888,9 +897,18 @@ int lsfg_npu_local_probe(const lsfg_npu_local_config *cfg, lsfg_npu_local_status
             return settle(out, LSFG_NPU_LOCAL_NO_DSP, rc, "No compute DSP answered (0x%x).", (unsigned)rc);
         return settle(out, LSFG_NPU_LOCAL_FAILED, rc, "The DSP refused the session (0x%x).", (unsigned)rc);
     }
-    rc = lsfg_npu_engine_query_dsp(p, h, &out->dsp);
+    const int invalidated = handle_dead(gen);
+    if (!invalidated) {
+        call_begin(s);
+        rc = lsfg_npu_engine_query_dsp(p, h, &out->dsp);
+        call_end(s);
+    }
+    call_begin(s);
     lsfg_npu_thorflow_close(p, h);
+    call_end(s);
+    const int dead = handle_dead(gen);
     handle_end(gen, &opening);
+    if (invalidated || dead) return settle(out, LSFG_NPU_LOCAL_FAILED, 0, "The DSP session closed during the settings check.");
     if (rc) return settle(out, LSFG_NPU_LOCAL_FAILED, rc, "The engine's DSP library did not answer (0x%x).", (unsigned)rc);
     out->have_dsp = 1;
     // (only "no HVX at all" is refused here: the layout of the units word is known from one DSP, and the engine's open decides the rest)
@@ -900,6 +918,89 @@ int lsfg_npu_local_probe(const lsfg_npu_local_config *cfg, lsfg_npu_local_status
         return settle(out, LSFG_NPU_LOCAL_DSP_UNSUITABLE, 0, "The compute DSP has %lld KB of VTCM; the engine needs %d KB.", (long long)(out->dsp.vtcm_bytes > 0 ? out->dsp.vtcm_bytes / 1024 : 0),
                       LSFG_NPU_ENGINE_VTCM_NEED / 1024);
     return settle(out, LSFG_NPU_LOCAL_OK, 0, "Ready: HVX 0x%llx, %lld MB of VTCM.", (unsigned long long)out->dsp.hvx_units, (long long)(out->dsp.vtcm_bytes >> 20));
+}
+
+#ifndef LSFG_NPU_LOCAL_PROBE_TIMEOUT_MS
+#define LSFG_NPU_LOCAL_PROBE_TIMEOUT_MS 7000
+#endif
+
+static _Atomic int probe_running;
+
+static void *probe_service(void *arg) {
+    server *s = arg;
+    lsfg_npu_local_status status = {0};
+    pthread_t watchdog;
+    s->wake = eventfd(0, EFD_CLOEXEC);
+    const int error = s->wake < 0 ? errno : pthread_create(&watchdog, NULL, watch, s);
+    if (error) {
+        settle(&status, LSFG_NPU_LOCAL_FAILED, error, "Could not start the DSP watchdog.");
+    } else {
+        probe_once(s, &status);
+        const uint64_t one = 1;
+        atomic_store(&s->done, 1);
+        (void)!write(s->wake, &one, sizeof one);
+        pthread_join(watchdog, NULL);
+    }
+    if (s->wake >= 0) close(s->wake);
+    const int fd = s->sock;
+    s->sock = -1;
+    server_free(s);
+    atomic_store(&probe_running, 0);
+    (void)!send(fd, &status, sizeof status, MSG_NOSIGNAL);
+    close(fd);
+    return NULL;
+}
+
+int lsfg_npu_local_probe(const lsfg_npu_local_config *cfg, lsfg_npu_local_status *out) {
+    lsfg_npu_local_status dummy;
+    if (!out) out = &dummy;
+    memset(out, 0, sizeof *out);
+    if (!cfg) return settle(out, LSFG_NPU_LOCAL_FAILED, LSFG_NPU_AEE_EBADPARM, "No configuration was given.");
+    if (atomic_exchange(&probe_running, 1))
+        return settle(out, LSFG_NPU_LOCAL_FAILED, EBUSY, "The previous DSP settings check is still being closed.");
+
+    lsfg_npu_local_config copy = *cfg;
+    copy.log = NULL;
+    copy.log_ctx = NULL;
+    server *s = server_new(&copy);
+    int sv[2];
+    if (!s || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) {
+        const int e = errno;
+        if (s) server_free(s);
+        atomic_store(&probe_running, 0);
+        return settle(out, LSFG_NPU_LOCAL_FAILED, e, "Could not start the DSP settings check.");
+    }
+    s->sock = sv[1];
+    pthread_attr_t attr;
+    pthread_t worker;
+    int error = pthread_attr_init(&attr);
+    if (!error) {
+        error = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (!error) error = pthread_create(&worker, &attr, probe_service, s);
+        pthread_attr_destroy(&attr);
+    }
+    if (error) {
+        close(sv[0]); server_free(s);
+        atomic_store(&probe_running, 0);
+        return settle(out, LSFG_NPU_LOCAL_FAILED, error, "Could not start the DSP settings check.");
+    }
+
+    const long long deadline = now_ms() + LSFG_NPU_LOCAL_PROBE_TIMEOUT_MS;
+    struct pollfd result = {sv[0], POLLIN, 0};
+    for (;;) {
+        const long long left = deadline - now_ms();
+        if (left <= 0) break;
+        const int ready = poll(&result, 1, (int)left);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready > 0 && (result.revents & POLLIN) && recv(sv[0], out, sizeof *out, MSG_DONTWAIT) == (ssize_t)sizeof *out) {
+            close(sv[0]);
+            return out->state;
+        }
+        break;
+    }
+    close(sv[0]);
+    memset(out, 0, sizeof *out);
+    return settle(out, LSFG_NPU_LOCAL_FAILED, ETIMEDOUT, "The DSP settings check timed out.");
 }
 
 // ---------- The self-test ----------

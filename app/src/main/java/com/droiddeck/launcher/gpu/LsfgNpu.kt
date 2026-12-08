@@ -53,7 +53,6 @@ object LsfgNpu {
      * Asks the engine. It opens a session on the DSP, and decodes a Lossless.dll it has not seen, which takes seconds:
      * never on the main thread. False: an engine is just starting and can't be asked, so the last answer stands.
      */
-    @Synchronized
     fun refresh(context: Context): Boolean {
         install(context)
         val detail = arrayOfNulls<String>(1)

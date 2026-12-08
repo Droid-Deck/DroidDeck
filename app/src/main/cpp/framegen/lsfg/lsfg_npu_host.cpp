@@ -157,8 +157,9 @@ constexpr VkPipelineStageFlags kAll = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
 NpuHost::~NpuHost() { detach(); }
 
 int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size_t n) {
-    std::lock_guard<std::mutex> lock(g_gate);
     if (reason && n) reason[0] = 0;
+    std::unique_lock<std::mutex> lock(g_gate, std::try_to_lock);
+    if (!lock.owns_lock()) return kBusy;
     if (g_engaged.load()) {
         if (g_open.load()) return (int)LSFG_NPU_LOCAL_OK;
         const double closed = g_closedSince.load();
@@ -342,6 +343,7 @@ bool NpuHost::detach() {
     }
     freeMem(in_);
     freeMem(out_);
+    if (done && queueMade_ && chain_) chain_->DropQueue();
     if (queueMade_)
         for (Flight& f : flight_) {
             freeMem(f.in);
@@ -461,11 +463,13 @@ bool NpuHost::makeQueue() {
             for (int i = 0; i < LSFG_NPU_IMAGES; i++)
                 f.x.mot[g][i] = reinterpret_cast<uint16_t*>(f.out.map + motOff_[g][i]);
     }
-    if (!ok)
+    if (!ok) {
+        chain_->DropQueue();
         for (Flight& f : flight_) {
             freeMem(f.in);
             freeMem(f.out);
         }
+    }
     queueMade_ = ok;
     queueRefused_ = !ok;
     NLOG(ok ? "LSFG Native: frames are queued on the GPU for the compute DSP"
@@ -639,12 +643,9 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
         pending_ = false;
         lsfg_npu_pipe_mot_release(p, 0);
     }
-    // Compositor frames went by without this path while a frame was with the worker: that frame is stale. Its answer
-    // is taken and dropped, and the gap in the frame numbers makes the engine start its history again.
-    if (inside_ && (serial != lastSerial_ + 1 || nowMs() - postMs_ > kStaleMs)) {
-        lsfg_npu_answer a{};
-        lsfg_npu_pipe_join(p, &a);
-        inside_ = false;
+    // An old motion answer is no longer useful, but its real picture still needs to be presented.
+    const bool stale = inside_ && (serial != lastSerial_ + 1 || nowMs() - postMs_ > kStaleMs);
+    if (stale) {
         skip_ += 2;
         if (breaks_++ % 60 == 0)
             NLOG("LSFG Native: the frame with the compute DSP was left behind (%u compositor frame(s), %.0f ms): "
@@ -660,7 +661,7 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
     // them so that its history stays whole.
     const bool asked = planned >= 1 && warm;
     const bool stay = had && planned == 0 && warm && target;
-    const bool keep = buffers && (stay || (asked && service));
+    const bool keep = !stale && buffers && (stay || (asked && service));
     uint32_t shown = 0;
     bool late = false, ok = true;
     if (had) {

@@ -71,18 +71,8 @@ public:
     }
 
     // Frames queued on the GPU: a picture for each, and the mipmaps pass and its levels for two in turn.
-    bool MakeQueue(const Device& device, const LsfgShaders& shaders, VkFormat format) {
-        for (size_t pair = 0; pair < queue_frames.size(); ++pair) {
-            for (auto& image : queue_frames[pair]) {
-                image = LsfgImage(device, frames[0].Extent(), format);
-                if (!image.Valid()) return false;
-            }
-            queue_mipmaps[pair] = LsfgMipmaps(device, shaders, resources, descriptor_pool,
-                                              queue_frames[pair], 1.0f, mipmaps.Output(0).Extent());
-            if (!queue_mipmaps[pair].Valid()) return false;
-        }
-        return true;
-    }
+    bool MakeQueue(const Device& device, const LsfgShaders& shaders, VkFormat format);
+    void DropQueue();
 
     [[nodiscard]] LsfgImage& Queued(size_t slot) { return queue_frames[slot / 2][slot % 2]; }
     [[nodiscard]] LsfgImage& QueuedLevel(size_t slot, size_t level) {
@@ -111,6 +101,7 @@ private:
     std::array<LsfgGamma, LSFG_MIP_LEVELS> gamma;
     std::array<LsfgDelta, LSFG_DELTA_INSTANCES> delta;
     LsfgGenerate generate;
+    VkDescriptorPool queue_pool{VK_NULL_HANDLE};
     std::array<LsfgImagePair, 3> queue_frames;
     std::array<LsfgMipmaps, 3> queue_mipmaps;
     bool valid{};

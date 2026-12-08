@@ -2951,6 +2951,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             result = post_upscale
                          ? vkp_effects_run_before_generated(cmd, scene_img, input_w, input_h, &rw, &rh)
                          : vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h, &rw, &rh);
+            if (!result) return -1;
             effects_overlay_draws(cmd, result, rw, rh, scene_w, scene_h,
                                   draws ? draws + overlay_start : NULL, n - overlay_start);
             release_external_client_draws(cmd, draws, n);
@@ -2971,6 +2972,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             vkp_framegen_set_layer_timing(0);
             history_staged = 1;
             ngen = vkp_framegen_run(cmd, result, VK_NULL_HANDLE, rw, rh, scene_fmt, gens);
+            if (g_dev_state != 1) { zfg_discard_history_update(); return -1; }
             if (ngen < 0) ngen = 0;
             if (ngen > VKP_FG_MAX_GENERATIONS) ngen = VKP_FG_MAX_GENERATIONS;
         }
@@ -2980,6 +2982,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         if (post_upscale)
             screen = vkp_effects_run_generated(cmd, screen, rw, rh, upscale_w, upscale_h,
                                                0, &screen_w, &screen_h);
+        if (!screen) { if (history_staged) zfg_discard_history_update(); return -1; }
         record_screen_blit(cmd, screen, screen_w, screen_h, scene_w, scene_h, img, blit_filter, cb);
     }
     g_vk.EndCommandBuffer(cmd);
@@ -3012,6 +3015,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             if (post_upscale)
                 screen = vkp_effects_run_generated(ck, screen, rw, rh, upscale_w, upscale_h,
                                                    k, &screen_w, &screen_h);
+            if (!screen) { if (history_staged) zfg_discard_history_update(); return -1; }
             record_screen_blit(ck, screen, screen_w, screen_h, scene_w, scene_h, img, blit_filter, cb);
             g_vk.EndCommandBuffer(ck);
         }
@@ -3473,6 +3477,18 @@ void vkp_queue_settle(void) {
     if (idle != VK_SUCCESS && idle != VK_ERROR_DEVICE_LOST) quarantine_pending_work(idle, "queued frames");
 }
 
+int vkp_framegen_wait_idle(void) {
+    if (g_dev_state != 1) return 0;
+    const VkResult idle = g_vk.DeviceWaitIdle(g_dev);
+    if (idle == VK_SUCCESS) {
+        g_unsettled = 0;
+        return 1;
+    }
+    // Leave real device-loss recovery to the submit path; it owns teardown.
+    if (idle != VK_ERROR_DEVICE_LOST) quarantine_pending_work(idle, "frame generation resize");
+    return 0;
+}
+
 static void refuse_queue(void) {
     g_flights_state = -1;
     vkp_queue_settle();
@@ -3572,6 +3588,7 @@ int vkp_pass_take_finished(void) {
 }
 
 static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
+    if (g_dev_state != 1) return -1;
     const int k = (int)(g_flights_out % FLIGHTS);
     const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd,
@@ -3579,8 +3596,8 @@ static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
                              .pWaitDstStageMask = gpu_wait ? &stage : NULL,
                              .signalSemaphoreCount = 1, .pSignalSemaphores = &g_flight[k].finished};
     barrier_all(cmd);
-    g_vk.EndCommandBuffer(cmd);
-    VkResult r = timed_wait(g_flight[k].out_done, 1000000000ULL);
+    VkResult r = g_vk.EndCommandBuffer(cmd);
+    if (r == VK_SUCCESS) r = timed_wait(g_flight[k].out_done, 1000000000ULL);
     if (r == VK_SUCCESS) r = g_vk.ResetFences(g_dev, 1, &g_flight[k].out_done);
     if (r == VK_SUCCESS) r = g_vk.QueueSubmit(g_queue, 1, &si, g_flight[k].out_done);
     if (r != VK_SUCCESS) {
@@ -3747,6 +3764,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
         g_pass.ow = g_pass.rw;
         g_pass.oh = g_pass.rh;
     }
+    if (!g_pass.result) return -1;
     effects_overlay_draws(cmd, g_pass.result, g_pass.rw, g_pass.rh, scene_w, scene_h,
                           draws ? draws + overlay_start : NULL, n - overlay_start);
     release_external_client_draws(cmd, draws, n);
@@ -3763,6 +3781,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
                                 0, 0, NULL, 0, NULL, 1, &b);
         vkp_framegen_set_layer_timing(1);
         int ngen = vkp_framegen_run(cmd, g_pass.result, VK_NULL_HANDLE, g_pass.rw, g_pass.rh, scene_fmt, g_pass.gens);
+        if (g_dev_state != 1) { zfg_discard_history_update(); return -1; }
         if (ngen < 0) ngen = 0;
         g_pass.ngen = ngen > VKP_FG_MAX_GENERATIONS ? VKP_FG_MAX_GENERATIONS : ngen;
     }
@@ -3807,6 +3826,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         int sw = g_pass.rw, sh = g_pass.rh;
         if (post_upscale)
             src = vkp_effects_run_generated(cmd, src, g_pass.rw, g_pass.rh, g_pass.ow, g_pass.oh, i, &sw, &sh);
+        if (!src) { zfg_discard_history_update(); return -1; }
         VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                             .srcOffsets = {{0, 0, 0}, {sw, sh, 1}},
                             .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},

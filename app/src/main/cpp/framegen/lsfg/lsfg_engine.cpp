@@ -165,8 +165,10 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
         fitNow_ = npu_.fit(VkExtent2D{width, height},
                            VkExtent2D{std::max(1u, (uint32_t)((float)width * asked)),
                                       std::max(1u, (uint32_t)((float)height * asked))});
-    } else {
-        npu_.detach();
+    } else if (!npu_.detach()) {
+        (void)chain_.release();
+        unavailable_ = true;
+        return false;
     }
     if (!needsRebuild(width, height, format)) {
         if (npuOn_ && chain_ && chain_->Valid()) npu_.ensure(chain_.get(), builtExtent_, *shaders_, builtFormat_);
@@ -175,7 +177,11 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
 
     const float scale = effectiveFlowScale(width);
 
-    if (!npu_.detach()) (void)chain_.release();
+    if (!npu_.detach()) {
+        (void)chain_.release();
+        unavailable_ = true;
+        return false;
+    }
     chain_.reset();
     chain_ = std::make_unique<LsfgChain>(device_, *shaders_, VkExtent2D{width, height}, format,
                                          fitNow_.width ? (float)fitNow_.width / (float)width : scale,

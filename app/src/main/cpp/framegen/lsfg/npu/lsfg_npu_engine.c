@@ -23,7 +23,6 @@ struct lsfg_npu_engine {
     int w[7], hh[7], bw[6], bh[6];   // the parameter file's level sizes
     int W, H;                        // the flow size
     int nts, ts_num[8], ts_den[8];   // the parameter file's timestamp records
-    int gen_span;                    // what a TFR_GEN_ONLY call sends as input: 0 not tried, 2 the smallest mip, 1 all of them (an older library)
 };
 
 static void say(char *err, size_t n, const char *fmt, int v) {
@@ -252,18 +251,13 @@ int lsfg_npu_engine_frame_n(lsfg_npu_engine *f, const uint8_t *const mips[7], ui
     memset(st0, 0, sizeof st0);
     int64_t *st = nst > TFF_ST_N ? stats : st0;   // a longer stats array also gets the task timeline
     const int ns = nst > TFF_ST_N ? nst : TFF_ST_N;
-    // a TFR_GEN_ONLY call reads no mip: only the smallest goes with it. A library that refuses that (before it runs
-    // anything) gets all of them, from then on.
+    // The pinned DSP does not read mip inputs for TFR_GEN_ONLY. An execution failure invalidates its history.
     const unsigned char *in = (const unsigned char *)ilo;
     size_t in_len = (size_t)(ihi - ilo);
-    if ((flags & TFR_GEN_ONLY) && f->gen_span != 1) { in = mips[6]; in_len = (size_t)(f->H >> 6) * (size_t)(f->W >> 6); }
+    if (flags & TFR_GEN_ONLY) { in = mips[6]; in_len = (size_t)(f->H >> 6) * (size_t)(f->W >> 6); }
     unsigned char *outp = (unsigned char *)lo;
     const int out_len = lo ? (int)(hi - lo) : 0;
-    int rc = lsfg_npu_thorflow_frun(f->rpc, f->h, in, (int)in_len, outp, out_len, offs, TFR_OFFS_N, flags, st, ns);
-    if ((flags & TFR_GEN_ONLY) && f->gen_span == 0) {
-        if (!rc) f->gen_span = 2;
-        else if (!(rc = lsfg_npu_thorflow_frun(f->rpc, f->h, (const unsigned char *)ilo, (int)(ihi - ilo), outp, out_len, offs, TFR_OFFS_N, flags, st, ns))) f->gen_span = 1;
-    }
+    const int rc = lsfg_npu_thorflow_frun(f->rpc, f->h, in, (int)in_len, outp, out_len, offs, TFR_OFFS_N, flags, st, ns);
     if (stats && st == st0) for (int i = 0; i < TFF_ST_N; i++) stats[i] = rc ? 0 : st[i];
     return rc;
 }

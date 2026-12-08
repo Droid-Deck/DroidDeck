@@ -79,7 +79,31 @@ LsfgChain::LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2
     valid = true;
 }
 
+bool LsfgChain::MakeQueue(const Device& device, const LsfgShaders& shaders, VkFormat format) {
+    queue_pool = CreateLsfgDescriptorPool(device, static_cast<uint32_t>(queue_frames.size() * 2));
+    if (!queue_pool) return false;
+    for (size_t pair = 0; pair < queue_frames.size(); ++pair) {
+        for (auto& image : queue_frames[pair]) {
+            image = LsfgImage(device, frames[0].Extent(), format);
+            if (!image.Valid()) { DropQueue(); return false; }
+        }
+        queue_mipmaps[pair] = LsfgMipmaps(device, shaders, resources, queue_pool,
+                                          queue_frames[pair], 1.0f, mipmaps.Output(0).Extent());
+        if (!queue_mipmaps[pair].Valid()) { DropQueue(); return false; }
+    }
+    return true;
+}
+
+void LsfgChain::DropQueue() {
+    if (!queue_pool) return;
+    vkd.DestroyDescriptorPool(owner, queue_pool, nullptr);
+    queue_pool = VK_NULL_HANDLE;
+    queue_mipmaps = {};
+    queue_frames = {};
+}
+
 LsfgChain::~LsfgChain() {
+    DropQueue();
     if (descriptor_pool != VK_NULL_HANDLE) {
         vkd.DestroyDescriptorPool(owner, descriptor_pool, nullptr);
         descriptor_pool = VK_NULL_HANDLE;

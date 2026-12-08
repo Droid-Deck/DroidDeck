@@ -141,7 +141,7 @@ static struct { int signalled, pending; } fences[HANDLES];
 static struct { int signalled, pending, imported, fd; } sems[HANDLES];
 static struct { uintptr_t cmd, fence, sem; } subs[SUBMITS];
 static int next_cmd = 1, next_fence = 1, next_sem = 1, submitted, completed;
-static int blocked, idles, exports, fail_export, fail_submit, fail_idle;
+static int blocked, idles, exports, fail_export, fail_submit, fail_idle, fail_end;
 static int frozen;                            /* nothing may be recorded or submitted any more */
 static int tags[IMAGES], last_use[IMAGES];    /* what an image holds, and the submission that used it last */
 static struct { uintptr_t cmd; uintptr_t image; } uses[64];
@@ -196,7 +196,12 @@ static VkResult begin_cmd(VkCommandBuffer c, const VkCommandBufferBeginInfo *b) 
     cmds[(uintptr_t)c].recording = 1;
     return VK_SUCCESS;
 }
-static VkResult end_cmd(VkCommandBuffer c) { assert(cmds[(uintptr_t)c].recording); cmds[(uintptr_t)c].recording = 0; return VK_SUCCESS; }
+static VkResult end_cmd(VkCommandBuffer c) {
+    assert(cmds[(uintptr_t)c].recording);
+    cmds[(uintptr_t)c].recording = 0;
+    if (fail_end) { fail_end = 0; return VK_ERROR_OUT_OF_HOST_MEMORY; }
+    return VK_SUCCESS;
+}
 static void record(VkCommandBuffer c) { assert(cmds[(uintptr_t)c].recording && !cmds[(uintptr_t)c].pending); }
 static void barrier(VkCommandBuffer c, VkPipelineStageFlags s, VkPipelineStageFlags d, VkDependencyFlags f, uint32_t nm,
                     const VkMemoryBarrier *m, uint32_t nb, const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *i) { record(c); }
@@ -552,6 +557,17 @@ static void undrawable(void) {
     in_order();
 }
 
+static void recording_refused(void) {
+    for (int i = 0; i < 5; i++) { frame(); finish(3); sc_layer_queue_pump(0); refresh(); }
+    frame();
+    finish(3);
+    assert(vkp_queue_supported());
+    fail_end = 1;
+    const int before = submitted;
+    sc_layer_queue_pump(0);
+    assert(!fail_end && submitted == before && !vkp_queue_supported());
+}
+
 /* The wait for the queued frames fails while the screen's scene image is resized: completion is unknown, so nothing more
    is recorded or submitted, and the frame is not drawn straight to the screen instead. */
 static void scene_quarantine(void) {
@@ -588,6 +604,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "no-engine")) no_engine();
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);
     else if (!strcmp(name, "scene-quarantine")) scene_quarantine();
+    else if (!strcmp(name, "recording-refused")) recording_refused();
     else if (!strcmp(name, "undrawable")) undrawable();
     else return 2;
     return 0;

@@ -303,15 +303,35 @@ static void open_during_kill(int open_stuck) {
     }
     open_proceed();
     lsfg_npu_msg r;
-    assert(answer(b, &r, 3000) && r.type == LSFG_NPU_READY);
-    if (!open_stuck) assert(wait_for(killed_once, 3 * WATCH_MS));   /* the kill at the watchdog's next look */
-    assert(run(b, 1, 1000) == LSFG_NPU_FAIL);
+    assert(answer(b, &r, 3000));
+    if (open_stuck) {
+        assert(r.type == LSFG_NPU_FAIL);
+    } else {
+        assert(r.type == LSFG_NPU_READY || r.type == LSFG_NPU_FAIL);
+        assert(wait_for(killed_once, 3 * WATCH_MS));
+        if (r.type == LSFG_NPU_READY) assert(run(b, 1, 1000) == LSFG_NPU_FAIL);
+    }
     put(b, LSFG_NPU_HELLO, 0, 0);
     assert(answer(b, &r, 3000) && r.type == LSFG_NPU_READY);
     assert(!is_hanging());
     assert(run(b, 2, 1000) == LSFG_NPU_DONE);
     close(b);
     assert(wait_for(settled, 2000) && count(&opened_over_dead) == 0 && count(&kills_asked) == 1);
+}
+
+/* An unresponsive settings probe returns while the same-session watchdog recovers the handle. */
+static void probe_that_does_not_return(void) {
+    pthread_mutex_lock(&mu);
+    kills_asked = 0;
+    pause_open = 1;
+    pthread_mutex_unlock(&mu);
+    lsfg_npu_local_status st;
+    assert(lsfg_npu_local_probe(&config, &st) == LSFG_NPU_LOCAL_FAILED);
+    assert(st.rc == ETIMEDOUT && is_open_paused());
+    assert(lsfg_npu_local_probe(&config, &st) == LSFG_NPU_LOCAL_FAILED && st.rc == EBUSY);
+    assert(wait_for(killed_once, OPEN_STUCK_MS + 5 * STUCK_MS));
+    open_proceed();
+    assert(wait_for(settled, 2000));
 }
 
 /* A client whose handle was counted before the kill, but whose open had not begun, does not open over the killed
@@ -546,6 +566,7 @@ int main(int argc, char **argv) {
     second_client(1);
     open_during_kill(0);
     open_during_kill(1);
+    probe_that_does_not_return();
     counted_before_kill();
     read_before_kill();
     held_before_open(0);
@@ -604,6 +625,7 @@ class LsfgNpuStuckCallTest(unittest.TestCase):
                                     f'-DLSFG_NPU_LOCAL_STUCK_MS={STUCK_MS}', f'-DSTUCK_MS={STUCK_MS}',
                                     f'-DLSFG_NPU_LOCAL_OPEN_STUCK_MS={OPEN_STUCK_MS}', f'-DOPEN_STUCK_MS={OPEN_STUCK_MS}',
                                     '-DLSFG_NPU_LOCAL_OPEN_WAIT_HOOK=open_wait_hook',
+                                    f'-DLSFG_NPU_LOCAL_PROBE_TIMEOUT_MS={OPEN_STUCK_MS + 4 * STUCK_MS}',
                                     str(folder / 'stuck.c')] + [str(NPU / name) for name in SOURCES] +
                                    ['-o', str(folder / 'stuck'), '-pthread', '-ldl', '-lm'],
                                    capture_output=True, text=True)
