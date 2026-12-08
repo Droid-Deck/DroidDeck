@@ -4334,7 +4334,7 @@
     <string name="upd_installed_label">ZAINSTALOWANA</string>
     <string name="upd_testers">DLA TESTERÓW</string>
     <string name="upd_kind_test">Kompilacja testowa</string>
-    <string name="upd_kind_lab">Kompilacja testowa</string>
+    <string name="upd_kind_lab">Kompilacja Lab</string>
     <string name="upd_lab_on_pr">Na kompilacji testowej PR #%1$d</string>
     <string name="upd_lab_on_version">Na DroidDeck %1$s</string>
     <string name="upd_droiddeck_version">DroidDeck %1$s</string>

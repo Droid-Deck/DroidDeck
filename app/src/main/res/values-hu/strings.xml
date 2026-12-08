@@ -4506,7 +4506,7 @@
     <string name="onboarding_steam_downloading_mb">Steam-ügyfél letöltése (%1$d MB)</string>
     <string name="onboarding_steam_failed">A Steam-ügyfél letöltése újrapróbálkozik</string>
     <string name="onboarding_limit_reason">Az Android leállíthatja a Steam segédfolyamatait. Kapcsolja ki ezt most, amíg a letöltések futnak, és a Play kész lesz, mihelyt azok végeztek.</string>
-    <string name="onboarding_limit_action">Megteszem helyette</string>
+    <string name="onboarding_limit_action">Végezze el helyettem</string>
     <string name="onboarding_limit_while_waiting">Beállítás várakozás közben</string>
     <string name="onboarding_chip">Előkészítés · %1$d%% · %2$s</string>
     <string name="onboarding_button_getting_ready">Előkészítés · %1$d%%</string>

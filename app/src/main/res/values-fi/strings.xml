@@ -4510,7 +4510,7 @@
     <string name="onboarding_limit_while_waiting">Määritä odottaessasi</string>
     <string name="onboarding_chip">Valmistellaan · %1$d%% · %2$s</string>
     <string name="onboarding_button_getting_ready">Valmistellaan · %1$d%%</string>
-    <string name="onboarding_button_finish">Viimeistle asennus · %1$d%%</string>
+    <string name="onboarding_button_finish">Viimeistele asennus · %1$d%%</string>
     <string name="producer_acquire_fences">Suorat pelikuvat (kokeellinen)</string>
     <string name="producer_acquire_fences_summary">Kun Zero-copy on käytössä, yhteensopivat Steam-pelit voivat välttää kuvan kopioinnin. Tulee voimaan seuraavassa istunnossa.</string>
     <string name="agent_action_manage_keys">Hallitse API-avaimia</string>

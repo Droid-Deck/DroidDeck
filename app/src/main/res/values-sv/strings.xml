@@ -4247,7 +4247,7 @@
     <string name="setup_session_fullscreen">Helskärm för sessionen</string>
     <string name="setup_fullscreen_landscape_only">Endast liggande</string>
     <string name="setup_controller_haptics">Handkontrollsvibration</string>
-    <string name="setup_controller_haptics_hint">Ett lätt tack när styrkorset, A eller axelknapparna flyttar eller väljer i startprogrammet. Pekstyrningen förblir tyst</string>
+    <string name="setup_controller_haptics_hint">En lätt vibration när styrkorset, A eller axelknapparna flyttar eller väljer i startprogrammet. Pekstyrningen förblir tyst</string>
     <string name="setup_dual_screen_swapped">På, spelet på den andra skärmen</string>
     <string name="upd_installed_label">INSTALLERAT</string>
     <string name="upd_testers">FÖR TESTARE</string>

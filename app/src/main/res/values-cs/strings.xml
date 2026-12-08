@@ -4329,7 +4329,7 @@
     <string name="setup_session_fullscreen">Celá obrazovka relace</string>
     <string name="setup_fullscreen_landscape_only">Jen na šířku</string>
     <string name="setup_controller_haptics">Haptika ovladače</string>
-    <string name="setup_controller_haptics_hint">Jemné zakňucení, když se D-pad, A nebo ramenní tlačítka v launcheru pohybují nebo něco vyberou. Dotyk zůstává tichý</string>
+    <string name="setup_controller_haptics_hint">Jemné zavibrování, když se D-pad, A nebo ramenní tlačítka v launcheru pohybují nebo něco vyberou. Dotyk zůstává tichý</string>
     <string name="setup_dual_screen_swapped">Zapnuto, hra na druhé obrazovce</string>
     <string name="upd_installed_label">NAINSTALOVÁNO</string>
     <string name="upd_testers">PRO TESTERY</string>
