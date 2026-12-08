@@ -1365,6 +1365,7 @@ def serve(agent_dir, focus=True, poll=0.1):
     # The client's DevTools port: the session script wrote it here at the start, and a restored session's
     # client still listens on it. Its command line no longer names it.
     known_port = os.environ.get("DD_CDP_PORT", "")
+    announce_failed = False
     while True:
         try:
             known_port = (agent_dir / "cdp-port").read_text().strip() or known_port
@@ -1373,10 +1374,21 @@ def serve(agent_dir, focus=True, poll=0.1):
         if not (agent_dir / "hello.json").exists():
             # A new session of the app adopted this one (restored from a snapshot) and cleared the
             # directory: announce again, with what the session script wrote there at its start.
-            announce(agent_dir, can_focus)
-            port = steam_cdp_port() or (known_port if known_port.isdigit() else None)
-            if port and not (agent_dir / "cdp-port").exists():
-                (agent_dir / "cdp-port").write_text(port + "\n")
+            try:
+                port = steam_cdp_port() or (known_port if known_port.isdigit() else None)
+                if port and not (agent_dir / "cdp-port").exists():
+                    agent_dir.mkdir(parents=True, exist_ok=True)
+                    (agent_dir / "cdp-port").write_text(port + "\n")
+                # last: the app takes hello.json for the agent being ready
+                announce(agent_dir, can_focus)
+            except OSError as error:
+                # tried again on the next round, until it can be written
+                if not announce_failed:
+                    log("could not announce again: %s" % error)
+                announce_failed = True
+                time.sleep(poll)
+                continue
+            announce_failed = False
             taken.clear()
             log("announced again to a new session of the app")
         for path in sorted((agent_dir / "req").glob("*.json")):

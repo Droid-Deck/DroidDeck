@@ -318,7 +318,7 @@
     <string name="mode_background_downloads">Nechat stahování běžet</string>
     <string name="mode_background_downloads_hint">Oddálí pozastavení na pozadí, pokud Steam aktivně stahuje.</string>
     <string name="session_snapshots">Ukládat do úložiště</string>
-    <string name="session_snapshots_hint">Přidá do nabídky relace Uložit a ukončit. Celá relace i se hrou se z Pokračovat vrátí tam, kde jste skončili, i po restartu. Projeví se při příštím spuštění.</string>
+    <string name="session_snapshots_hint">Přidá do nabídky relace Zmrazit a ukončit. Celá relace i se hrou čeká v Zmrazeno, dokud ji nerozmrazíte, i po restartu. Projeví se při příštím spuštění.</string>
     <string name="drawer_save_quit">Zmrazit a ukončit</string>
     <string name="snapshot_saving">Zmrazování…</string>
     <string name="snapshot_freezing">Zmrazování…</string>
@@ -328,7 +328,7 @@
     <string name="frozen_thaw">Rozmrazit</string>
     <string name="frozen_discard">Zahodit</string>
     <string name="frozen_detail">Zmrazeno %1$s · %2$s</string>
-    <string name="frozen_empty">Nic není zmrazeno. Zmrazte relaci z její nabídky a bude tu čekat, dokud ji nerozmrazíte nebo nezahodíte.</string>
+    <string name="frozen_empty">Nic není zmrazeno. Zmrazte relaci z její nabídky a bude tu čekat, dokud ji nerozmrazíte nebo nezahodíte. Aktualizace aplikace zmrazené relace smaže.</string>
     <string name="frozen_busy">Ukončete běžící relaci, abyste mohli tuto rozmrazit.</string>
     <string name="snapshot_save_failed">Relaci se nepodařilo uložit: %1$s</string>
     <string name="mode_suspend_note">Automaticky pozastaví na pozadí a obnoví při zobrazení. Manuálně čeká na Obnovit. Nikdy běh nezastavuje.</string>

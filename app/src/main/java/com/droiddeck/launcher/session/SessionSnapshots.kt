@@ -110,7 +110,7 @@ object SessionSnapshots {
         val aside = stageAside?.name
         (hostDir(context).listFiles() ?: emptyArray()).filter {
             it.isDirectory && it.name != STAGE && it.name !in kept && it.name != held && it.name != aside &&
-                (busy == null || (it.name != busy && it.name != "$busy.new"))
+                (busy == null || (it.name != busy && it.name != "$busy.new" && it.name != "$busy$INPUT_SUFFIX"))
         }.forEach {
             it.deleteRecursively()
             Log.i(TAG, "leftover ${it.name} deleted")
@@ -155,13 +155,21 @@ object SessionSnapshots {
      * with them; the node and its description are plain files a new session clears.
      */
     private const val INPUT = "input"
+    private const val INPUT_SUFFIX = ".input"
     private val VIRTUAL_PAD_FILE = Regex("""\.uinput-event\d+\.uevent|event(1[6-9]|[2-9]\d)""")
 
-    private fun keepInput(slot: File, nodes: File) {
-        val kept = File(slot, INPUT).apply { mkdirs() }
+    /** Copies the virtual pads in [nodes] into [kept]; returns why it could not, else null. */
+    private fun keepInput(kept: File, nodes: File): String? {
+        if (!kept.mkdirs() && !kept.isDirectory) return "the controllers could not be saved"
         nodes.listFiles()?.filter { it.isFile && VIRTUAL_PAD_FILE.matches(it.name) }?.forEach { file ->
-            runCatching { file.copyTo(File(kept, file.name), overwrite = true) }
+            try {
+                file.copyTo(File(kept, file.name), overwrite = true)
+            } catch (e: java.io.IOException) {
+                // a pad that went away meanwhile is not one to save
+                if (file.exists()) return "controller ${file.name} could not be saved: ${e.message}"
+            }
         }
+        return null
     }
 
     /** Puts the virtual pads of slot [id] back into [nodes], before its processes are restored. */
@@ -195,6 +203,7 @@ object SessionSnapshots {
             File(base, "$id.new").deleteRecursively()
             "the snapshot could not be written: ${e.message}"
         } finally {
+            File(base, "$id$INPUT_SUFFIX").deleteRecursively()
             synchronized(lock) {
                 stageAside?.deleteRecursively()
                 stageAside = null
@@ -210,6 +219,12 @@ object SessionSnapshots {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return "the native userland is not available"
         val fresh = File(base, "$id.new").apply { deleteRecursively() }
+        // Taken while the session still runs: once ddsnap has ended its processes, a save that fails loses it.
+        val input = File(base, "$id$INPUT_SUFFIX").apply { deleteRecursively() }
+        inputDir?.let { keepInput(input, it) }?.let { why ->
+            Log.w(TAG, "saving the session failed: $why")
+            return why
+        }
         val argv = mutableListOf("/usr/local/bin/ddsnap", "dump", "$GUEST_DIR/$id.new", "--kill", "--session")
         if (root > 0) argv += listOf("--root", root.toString())
         val started = System.nanoTime()
@@ -256,7 +271,10 @@ object SessionSnapshots {
             stageAside = null
             if (linked) stage.delete()
         }
-        inputDir?.let { keepInput(fresh, it) }
+        if (input.isDirectory && !input.renameTo(File(fresh, INPUT))) {
+            fresh.deleteRecursively()
+            return "the controllers could not be moved into slot $id"
+        }
         val bytes = fresh.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         File(fresh, "meta.json").writeText(
             JSONObject()

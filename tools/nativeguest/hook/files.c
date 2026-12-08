@@ -329,7 +329,7 @@ int open(const char *pathname, int flags, ...) {
     if (status_fd != -2) return status_fd;
     char buf[PATH_MAX];
     const char *target = proc_root_host(pathname, buf, sizeof(buf), !(flags & O_NOFOLLOW), !(flags & O_NOFOLLOW));
-    if (!target) target = ((flags & O_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf));
+    if (!target) target = ((flags & O_NOFOLLOW) ? rewrite_real_path : rewrite_real_path_follow)(pathname, buf, sizeof(buf));
     if (open_needs_mode(flags)) {
         va_list args;
         va_start(args, flags);
@@ -368,7 +368,7 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     if (status_fd != -2) return status_fd;
     char buf[PATH_MAX];
     const char *target = proc_root_host(pathname, buf, sizeof(buf), !(flags & O_NOFOLLOW), !(flags & O_NOFOLLOW));
-    if (!target) target = (pathname && pathname[0] == '/') ? ((flags & O_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf)) : pathname;
+    if (!target) target = (pathname && pathname[0] == '/') ? ((flags & O_NOFOLLOW) ? rewrite_real_path : rewrite_real_path_follow)(pathname, buf, sizeof(buf)) : pathname;
     if (open_needs_mode(flags)) {
         va_list args;
         va_start(args, flags);
@@ -544,7 +544,7 @@ FILE *fopen(const char *pathname, const char *mode) {
         if (status_fd == -1) return NULL;
     }
     char buf[PATH_MAX];
-    const char *target = rewrite_path_follow(pathname, buf, sizeof(buf));
+    const char *target = rewrite_real_path_follow(pathname, buf, sizeof(buf));
     return orig_fopen(target, mode);
 }
 

@@ -239,7 +239,13 @@ class SessionService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_CANCEL_THAW -> {
-                if (restoreFrom != null && !SessionState.firstFrameSeen) {
+                // The screen offers Cancel until it hears of the first frame, a moment after it came: stopped
+                // now, the thawed session would count as having run, and its slot would be purged.
+                if (restoreFrom != null && SessionState.firstFrameSeen) {
+                    Log.i(TAG, "thaw cancelled after it came up: it keeps running")
+                    return START_NOT_STICKY
+                }
+                if (restoreFrom != null) {
                     Log.i(TAG, "thaw cancelled; the frozen session stays")
                     // killed, not asked to end: programs that clean up after themselves would take files the slot needs
                     com.droiddeck.launcher.runtime.GuestWorkers.killGuests(guestWorkerSession)
@@ -3017,7 +3023,7 @@ class SessionService : Service() {
             context.startService(Intent(context, SessionService::class.java).setAction(ACTION_STOP))
         }
 
-        /** Gives up a thaw that has not come up; the frozen session is kept. */
+        /** Gives up a start that has not come up: a thaw keeps its frozen session, any other start is stopped as by [stop]. */
         fun cancelThaw(context: Context) {
             if (!SessionState.running) return stop(context)
             context.startService(Intent(context, SessionService::class.java).setAction(ACTION_CANCEL_THAW))

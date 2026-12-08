@@ -253,7 +253,20 @@ internal fun GameDetail(
     val art: Any? = frozenHero ?: game?.hero ?: item?.imageUrl ?: installed?.sidecar?.hero ?: installed?.sidecar?.cover
     val artModel: Any? = if (art is String) cardArtRequest(art, item?.tallImageUrl) else art
     val inset = LocalDetailInset.current
-    GameBackdrop(artModel, art ?: game?.art, hueOf(title), fadeTop = inset.top < 8.dp, onArtPlaced = { StoresMotion.heroAt = it; frozen?.let { f -> if (it != null) FrozenHandoff.tiles[f.id] = it } }) {
+    // The hero stands in for the slot's tile while this page shows: gone with the page, unless the Frozen row has placed its own since.
+    val heroTile = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
+    DisposableEffect(frozen?.id) {
+        val id = frozen?.id
+        onDispose {
+            val placed = heroTile[0]
+            if (id != null && placed != null && FrozenHandoff.tiles[id] == placed) FrozenHandoff.tiles.remove(id)
+            heroTile[0] = null
+        }
+    }
+    GameBackdrop(artModel, art ?: game?.art, hueOf(title), fadeTop = inset.top < 8.dp, onArtPlaced = {
+        StoresMotion.heroAt = it
+        frozen?.let { f -> if (it != null) { FrozenHandoff.tiles[f.id] = it; heroTile[0] = it } }
+    }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = inset.horizontal).padding(top = inset.top).onFocusChanged { inPage = it.hasFocus }.bumpers(onPrevious = { cycle(-1) }, onNext = { cycle(1) })) {
             Rise(0) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -279,7 +292,7 @@ internal fun GameDetail(
                         color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(2.dp))
-                    if (frozen != null) CompositionLocalProvider(LocalPillButtons provides true) {
+                    if (frozen != null && !s.shortcutPicker) CompositionLocalProvider(LocalPillButtons provides true) {
                         PrimaryButton(
                             stringResource(R.string.frozen_thaw) + " " + title, enabled = !s.sessionRunning && !s.busy, main = true,
                             icon = Icons.Outlined.AcUnit, modifier = Modifier.testTag("thaw-game"),

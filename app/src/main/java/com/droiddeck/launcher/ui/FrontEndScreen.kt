@@ -630,6 +630,11 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
     LaunchedEffect(s.soundtracksEnabled) {
         if (!s.soundtracksEnabled && (selected == "soundtracks" || selected.startsWith("sound:"))) selected = "games"
     }
+    val frozenAvailable = NavTabs.available(s, "frozen")
+    LaunchedEffect(frozenAvailable, FrozenHandoff.landing) {
+        if (!frozenAvailable && selected == "frozen" && FrozenHandoff.landing == null)
+            selected = if (NavTabs.place(s, "steam") == TabPlace.HIDDEN) navigationKeys(s).first { it != "components" } else "steam"
+    }
     LaunchedEffect(s.steamGames.isEmpty(), s.soundtracks, s.soundtracksLoaded) {
         if (s.steamGames.isEmpty() && selected.startsWith("app:")) {
             val id = GameRef.parse(selected).appId

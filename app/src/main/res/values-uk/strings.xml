@@ -318,7 +318,7 @@
     <string name="mode_background_downloads">Не переривати завантаження</string>
     <string name="mode_background_downloads_hint">Відкладає призупинення у фоні, поки Steam активно щось завантажує.</string>
     <string name="session_snapshots">Зберігати у сховище</string>
-    <string name="session_snapshots_hint">Додає до меню сеансу пункт «Зберегти й вийти». Увесь сеанс разом із грою повертається через «Продовжити» туди, де ви зупинилися, навіть після перезапуску. Діє з наступного запуску.</string>
+    <string name="session_snapshots_hint">Додає до меню сеансу пункт «Заморозити й вийти». Увесь сеанс разом із грою чекає в розділі «Заморожено», доки ви його не розморозите, навіть після перезапуску. Діє з наступного запуску.</string>
     <string name="drawer_save_quit">Заморозити й вийти</string>
     <string name="snapshot_saving">Заморожування…</string>
     <string name="snapshot_freezing">Заморожування…</string>
@@ -328,7 +328,7 @@
     <string name="frozen_thaw">Розморозити</string>
     <string name="frozen_discard">Відкинути</string>
     <string name="frozen_detail">Заморожено %1$s · %2$s</string>
-    <string name="frozen_empty">Нічого не заморожено. Заморозьте сеанс із його меню, і він чекатиме тут, доки ви не розморозите або не відкинете його.</string>
+    <string name="frozen_empty">Нічого не заморожено. Заморозьте сеанс із його меню, і він чекатиме тут, доки ви не розморозите або не відкинете його. Оновлення застосунку видаляє заморожені сеанси.</string>
     <string name="frozen_busy">Зупиніть запущений сеанс, щоб розморозити цей.</string>
     <string name="snapshot_save_failed">Не вдалося зберегти сеанс: %1$s</string>
     <string name="mode_suspend_note">«Авто» призупиняє сеанс у фоні й відновлює, коли додаток знову на екрані. «Вручну» чекає на «Відновити». «Ніколи» — сеанс працює далі.</string>

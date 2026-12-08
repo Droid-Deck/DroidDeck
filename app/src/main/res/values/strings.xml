@@ -349,7 +349,7 @@
     <string name="mode_background_downloads">Keep downloads running</string>
     <string name="mode_background_downloads_hint">Delay background suspension while Steam is actively downloading.</string>
     <string name="session_snapshots">Save to storage</string>
-    <string name="session_snapshots_hint">Adds Save and quit to the session menu. The whole session, game included, comes back where you left it from Resume, even after a restart. Takes effect at the next start.</string>
+    <string name="session_snapshots_hint">Adds Freeze and quit to the session menu. The whole session, game included, waits in Frozen until you thaw it, even after a restart. Takes effect at the next start.</string>
     <string name="drawer_save_quit">Freeze and quit</string>
     <string name="snapshot_saving">Freezing…</string>
     <string name="snapshot_freezing">Freezing…</string>
@@ -359,7 +359,7 @@
     <string name="frozen_thaw">Thaw</string>
     <string name="frozen_discard">Discard</string>
     <string name="frozen_detail">Frozen %1$s · %2$s</string>
-    <string name="frozen_empty">Nothing is frozen. Freeze a session from its menu and it waits here until you thaw or discard it.</string>
+    <string name="frozen_empty">Nothing is frozen. Freeze a session from its menu and it waits here until you thaw or discard it. An app update discards frozen sessions.</string>
     <string name="frozen_busy">Stop the running session to thaw this.</string>
     <string name="snapshot_save_failed">The session could not be saved: %1$s</string>
     <string name="mode_suspend_note">Auto pauses in the background and resumes when shown. Manual waits for Resume. Never keeps running.</string>

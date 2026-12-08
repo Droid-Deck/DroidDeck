@@ -47,9 +47,11 @@ static int is_kgsl(int fd) {
     kgsl_state = stat("/dev/kgsl-3d0", &st) == 0 || (standin && *standin && stat(standin, &st) == 0) ? 1 : -1;
     if (kgsl_state > 0) kgsl_dev = st.st_rdev;
   }
+  int state = kgsl_state;
+  dev_t dev = kgsl_dev;
   pthread_mutex_unlock(&lock);
-  if (kgsl_state <= 0 || fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode)) return 0;
-  if (st.st_rdev == kgsl_dev) return 1;
+  if (state <= 0 || fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode)) return 0;
+  if (st.st_rdev == dev) return 1;
   /* The device's number is given out at boot: a session restored after a restart finds another one. */
   struct stat node;
   const char *standin = getenv("DD_DRM_STANDIN");

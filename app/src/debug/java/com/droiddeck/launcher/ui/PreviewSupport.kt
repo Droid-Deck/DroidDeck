@@ -56,7 +56,7 @@ internal fun sampleState(
     desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "Off", romsDir = null, logsEnabled = true,
     steamGames = games, emulators = emptyList(), running = if (frozen != null) "Sonic Mania" else null, navigate = navigate,
     frozenSessions = if (frozen != null) listOf(FrozenEntry("slot-1", "Sonic Mania", System.currentTimeMillis() - 12 * 60_000, 2_100_000_000L, frozen)) else emptyList(),
-    sessionSnapshots = frozen != null,
+    sessionSnapshots = frozen != null, sessionRunning = frozen != null,
 )
 
 internal val sampleActions: FrontEndActions = FrontEndActions(

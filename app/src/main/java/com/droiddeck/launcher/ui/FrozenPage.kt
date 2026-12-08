@@ -60,6 +60,9 @@ data class FrozenEntry(val id: String, val name: String, val savedAt: Long, val 
 internal fun FrozenTabPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier) {
     val context = LocalContext.current
     var shattering by remember { mutableStateOf<String?>(null) }
+    val actions by rememberUpdatedState(a)
+    // a discard confirmed while its row still breaks up is done when the page goes (another tab), not dropped
+    DisposableEffect(Unit) { onDispose { shattering?.let { actions.onDiscardSlot(it) } } }
     Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         PageHeader(stringResource(R.string.frozen_session))
         val sessions = s.frozenSessions
@@ -175,7 +178,7 @@ private fun FrozenRow(
             SecondaryButton(
                 if (armed) stringResource(R.string.frozen_discard) + " " + android.text.format.Formatter.formatShortFileSize(context, entry.bytes)
                 else stringResource(R.string.frozen_discard),
-                enabled = discardEnabled, compact = true, modifier = Modifier.testTag("discard-${entry.id}"),
+                enabled = discardEnabled && !hidden, compact = true, modifier = Modifier.testTag("discard-${entry.id}"),
                 onClick = { if (armed) { armed = false; onDiscard() } else armed = true },
             )
         }

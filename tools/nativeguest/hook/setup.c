@@ -745,21 +745,20 @@ static ssize_t handle_proc_exe_at(int dirfd, const char *pathname, char *buf, si
     return handle_proc_other_exe(full, buf, bufsiz);
 }
 
-static __thread char t_pid_path[64];
-
-// The thread-local buffer is reached only for a numbered /proc path: its first use in a thread can allocate,
-// and an allocator that opens a file from inside malloc must not come back in here.
-static const char *proc_pid_path_of(const char *path) {
-    if (path[0] != '/' || path[1] != 'p' || strncmp(path, "/proc/", 6) != 0 || path[6] < '1' || path[6] > '9') return NULL;
-    return proc_pid_path(path, t_pid_path, sizeof(t_pid_path));
+// A result that points into the caller's [pid, pid + size), copied into buffer: the caller's storage
+// for the translated path ends with it, and two-path calls (rename) need each result in its own buffer.
+static const char *pid_path_result(const char *result, const char *pid, size_t size, char *buffer, size_t bufsize) {
+    if (!result || (uintptr_t)result < (uintptr_t)pid || (uintptr_t)result >= (uintptr_t)pid + size) return result;
+    ddnatv_copy_cstr(buffer, bufsize, result);
+    return buffer;
 }
 
-static const char *rewrite_path(const char *path, char *buffer, size_t bufsize) {
+// rewrite_path() for a path whose /proc ids are real already (open, openat and fopen translate first):
+// translated twice, an old id that is also another process's real one would name that other process.
+static const char *rewrite_real_path(const char *path, char *buffer, size_t bufsize) {
     if (!path) return NULL;
     // Relative paths must NEVER be rewritten to rootfs root
     init_ddnatv_hook();
-    const char *pid_path = proc_pid_path_of(path);
-    if (pid_path) path = pid_path;
     if (path[0] != '/') {
         const char *walked = map_at(AT_FDCWD, path, buffer, bufsize);
         return walked ? walked : path;
@@ -767,16 +766,21 @@ static const char *rewrite_path(const char *path, char *buffer, size_t bufsize) 
     return rewrite_path_in_root(path, buffer, bufsize);
 }
 
+static const char *rewrite_path(const char *path, char *buffer, size_t bufsize) {
+    char pid[64];
+    const char *real = proc_pid_path(path, pid, sizeof(pid));
+    if (!real) return rewrite_real_path(path, buffer, bufsize);
+    return pid_path_result(rewrite_real_path(real, buffer, bufsize), pid, sizeof(pid), buffer, bufsize);
+}
+
 // rewrite_path() for calls that follow a symbolic link in the last component. In a mount whose
 // source is elsewhere the kernel would follow the link's absolute guest target on Android's own
 // tree (a Flatpak app's /app/bin/PINBALL.DAT -> /app/extra/Pinball/PINBALL.DAT), so the link is
 // followed in the guest's view first. The rootfs's own links were made relative already.
-static const char *rewrite_path_follow(const char *path, char *buffer, size_t bufsize) {
+static const char *rewrite_real_path_follow(const char *path, char *buffer, size_t bufsize) {
     if (!path) return NULL;
-    if (path[0] != '/') return rewrite_path(path, buffer, bufsize);
+    if (path[0] != '/') return rewrite_real_path(path, buffer, bufsize);
     init_ddnatv_hook();
-    const char *pid_path = proc_pid_path_of(path);
-    if (pid_path) path = pid_path;
     if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && path[6] >= '1' && path[6] <= '9') {
         const char *other = proc_root_host(path, buffer, bufsize, 0, 1);
         if (other) return other;
@@ -836,6 +840,13 @@ static const char *rewrite_path_follow(const char *path, char *buffer, size_t bu
     // the result may be `followed` or `path` itself, which can live here
     ddnatv_copy_cstr(buffer, bufsize, host);
     return buffer;
+}
+
+static const char *rewrite_path_follow(const char *path, char *buffer, size_t bufsize) {
+    char pid[64];
+    const char *real = proc_pid_path(path, pid, sizeof(pid));
+    if (!real) return rewrite_real_path_follow(path, buffer, bufsize);
+    return pid_path_result(rewrite_real_path_follow(real, buffer, bufsize), pid, sizeof(pid), buffer, bufsize);
 }
 
 // Whether the rootfs keeps bin (pair DDNATV_USRMERGE_BIN) or sbin as a symlink into /usr, as

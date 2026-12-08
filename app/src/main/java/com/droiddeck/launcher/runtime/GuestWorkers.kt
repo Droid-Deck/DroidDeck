@@ -400,17 +400,20 @@ object GuestWorkers {
     // The latest session whose teardown has begun
     @Volatile private var stopped = 0
     // A session restored from a snapshot: its programs still name the number of the session they were
-    // saved from, which may be stopped, or not yet reached, in this run of the app.
+    // saved from, which may be stopped, or not yet reached, in this run of the app. Kept once that
+    // session stops, so that its late requests resolve to a stopped owner; serve() never hands out a key.
     private val aliases = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    // Held for a launch's last word, for marking a session stopped, and for registering an alias
+    private val authorizing = Any()
 
     /** Treats requests naming [old] (a restored session's number when it was saved) as [current]'s. */
     fun alias(old: Int, current: Int) {
-        if (old > 0 && old != current) aliases[old] = current
+        if (old <= 0 || old == current) return
+        // a startup that was stopped before it got here must not take the alias from the next one
+        synchronized(authorizing) { if (current > stopped) aliases[old] = current }
     }
 
     private fun ownerOf(named: Int): Int = aliases[named] ?: named
-    // Held for a launch's last word and for marking a session stopped
-    private val authorizing = Any()
     private val warming = java.util.concurrent.atomic.AtomicBoolean(false)
     private const val WARM_WORKERS = 2
     // A game's start hands off a burst of programs (Wine's services, the agent's checks) within a few
@@ -741,7 +744,12 @@ object GuestWorkers {
         synchronized(slots) { slots.mapNotNull { s -> s?.takeIf { it.guest && it.session == of }?.pid?.takeIf { it > 0 } } }
 
     /** Ends session [of]'s guest programs at once: asked to end, a Python bundle deletes the files a frozen session still maps. */
-    fun killGuests(of: Int = session) = guestPids(of).forEach { Process.killProcess(it) }
+    fun killGuests(of: Int = session) {
+        // Stopped first: no launch of the session is authorized after this, and one authorized before
+        // already has its pid recorded, so the list below has it.
+        synchronized(authorizing) { synchronized(slots) { stopped = maxOf(stopped, of) } }
+        guestPids(of).forEach { Process.killProcess(it) }
+    }
 
     /** Ends session [of]'s guest programs that are still running, and, for the latest session, the warm workers. */
     fun stopGuests(of: Int = session) {
@@ -754,7 +762,6 @@ object GuestWorkers {
         }
         context?.let { app -> drained.forEach { release(app, it) } }
         FrameAcquireWorkerProbe.revoke(of)
-        aliases.entries.removeIf { it.value == of }
         val pids = guestPids(of)
         if (pids.isEmpty()) return
         pids.forEach { Process.sendSignal(it, OsConstants.SIGTERM) }
@@ -793,7 +800,11 @@ object GuestWorkers {
     fun serve(context: Context): Int {
         val app = context.applicationContext
         this.context = app
-        val number = synchronized(slots) { warmTarget = WARM_WORKERS; ++session }
+        val number = synchronized(slots) {
+            warmTarget = WARM_WORKERS
+            do ++session while (aliases.containsKey(session))
+            session
+        }
         refill(app)
         keepPriorities()
         synchronized(this) {
