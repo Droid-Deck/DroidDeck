@@ -490,6 +490,12 @@ class OverrideTest(Temp):
         RUN["prefer_game_steam_client"](env, self.state())
         self.assertEqual(env["WINEDLLOVERRIDES"], "lsteamclient=n,b;steam_api64=n,b")
 
+    def test_a_bare_name_list_still_gets_the_defaults(self):
+        env = {"WINEDLLOVERRIDES": "steam_api64;lsteamclient"}
+        RUN["prefer_game_steam_client"](env, self.state())
+        self.assertEqual(env["WINEDLLOVERRIDES"],
+                         "steam_api64;lsteamclient;steam_api64=n,b;lsteamclient=d")
+
     def test_a_stored_override_is_appended_once(self):
         result = GAME_ENV["apply_config"](
             {"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"},

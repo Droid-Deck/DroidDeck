@@ -798,7 +798,9 @@ def prefer_game_steam_client(env, state):
     if not steam and not emulator:
         return
     entries = merge_overrides(env.get("WINEDLLOVERRIDES", ""))
-    named = {part.split("=", 1)[0] for part in entries.split(";") if part}
+    # Only an assignment names a DLL to Wine: a bare name carries no load order, so it must not keep
+    # the launcher's own entries out.
+    named = {part.split("=", 1)[0] for part in entries.split(";") if "=" in part}
     added = [name.lower() + "=n,b" for name in sorted(steam) if name.lower() not in named]
     if "lsteamclient" not in named:
         added.append("lsteamclient=d")
