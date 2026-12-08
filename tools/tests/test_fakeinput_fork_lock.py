@@ -42,8 +42,9 @@ static void other_prepare(void) {
 static void other_parent(void) { pthread_mutex_unlock(&other); }
 static void other_child(void) { pthread_mutex_init(&other, NULL); }
 
-static void wait_for(int *flag) {
-  for (int i = 0; i < 100 && !__atomic_load_n(flag, __ATOMIC_ACQUIRE); i++) usleep(10000);
+static int wait_for(int *flag, int tries) {
+  for (int i = 0; i < tries && !__atomic_load_n(flag, __ATOMIC_ACQUIRE); i++) usleep(10000);
+  return __atomic_load_n(flag, __ATOMIC_ACQUIRE);
 }
 
 int connect(int s, const struct sockaddr *addr, socklen_t len) {
@@ -55,7 +56,7 @@ int connect(int s, const struct sockaddr *addr, socklen_t len) {
       memcmp(unix_addr->sun_path, rumble_name, sizeof(rumble_name) - 1) != 0)
     return real(s, addr, len);
   __atomic_store_n(&sending, 1, __ATOMIC_RELEASE);
-  wait_for(&forking);
+  wait_for(&forking, 100);
   pthread_mutex_lock(&other);
   pthread_mutex_unlock(&other);
   return real(s, addr, len);
@@ -85,7 +86,7 @@ int main(void) {
   __atomic_store_n(&armed, 1, __ATOMIC_RELEASE);
   pthread_t thread;
   pthread_create(&thread, NULL, rumble, NULL);
-  wait_for(&sending);
+  if (!wait_for(&sending, 500)) return 5;
   pid_t child = fork();
   if (child == 0) _exit(0);
   if (child < 0 || waitpid(child, NULL, 0) != child) return 4;
