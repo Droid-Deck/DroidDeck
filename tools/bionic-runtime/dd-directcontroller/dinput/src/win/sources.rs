@@ -15,7 +15,9 @@
 //!
 //! MODE: DD_DIRECTCONTROLLER_CONTROL names a mode file (unix path) whose first byte is '1' (direct)
 //! or '0' (every call to Wine's DirectInput); the background thread reads it every 250 ms. Without the
-//! file the mode stays as it is (direct at start).
+//! file the mode stays as it is (direct at start). The same thread also checks, every 250 ms, the
+//! exclusive acquisition of devices whose effects play, and retries a failed start of the effect
+//! engine's thread.
 //!
 //! DD_DIRECTCONTROLLER_PATHMODE   auto (default) | wine | unix | z
 //! DD_DIRECTCONTROLLER_SOURCE     auto (default) | steam | droiddeck (as the XInput DLL)
@@ -650,7 +652,7 @@ fn apply_mode(want_direct: bool) {
     MODE.store(want, Ordering::Release);
     log!("mode: {}", if want_direct { "direct (pads from their ring files)" } else { "Wine's DirectInput (every call goes to Wine)" });
     super::meter::start(want_direct);
-    super::device::mode_changed(want_direct);
+    super::device::mode_changed();
 }
 
 fn start_thread() {
@@ -687,6 +689,8 @@ unsafe extern "system" fn watch_proc(_arg: *mut c_void) -> u32 {
             next_eval = now + RECHECK_MS;
             evaluate();
         }
+        super::device::ff_checks();
+        super::ffrt::retry();
         if super::meter::on() {
             if now >= next_rest {
                 next_rest = now + RECHECK_MS;

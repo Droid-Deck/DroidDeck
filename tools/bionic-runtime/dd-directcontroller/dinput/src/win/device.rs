@@ -36,6 +36,8 @@
 //! FFGAIN / AUTOCENTER / FFLOAD properties answer the way Wine's DirectInput answers for a pad with a
 //! PID collection (crate::fx), and the effects play on this DLL's effect engine (win/ffrt.rs), whose
 //! motor levels go to Wine's xinput. In Wine mode the motors stop and come back with direct mode.
+//! While effects play, the background thread checks the exclusive acquisition through Wine every
+//! 250 ms (a game that lost the foreground may make no call that would notice).
 //!
 //! DD_DIRECTCONTROLLER_MEASURE=1 (win/meter.rs): every GetDeviceState answer, in either mode, is
 //! compared with what Wine's scaling gives for the ring snapshot; the background thread also compares
@@ -716,10 +718,14 @@ impl Proxy {
         }
     }
 
-    /// Effects follow the mode (the mode file).
+    /// Effects follow the mode (the mode file, and the device's binding to its source). Before they
+    /// resume, the exclusive acquisition is checked through Wine (lost meanwhile: they are unloaded).
     fn ff_follow(&self, st: &mut State, direct: bool) {
         if st.ff.direct == direct {
             return;
+        }
+        if direct {
+            self.ff_exclusive(st);
         }
         let (stopped, resumed) = st.ff.set_direct(direct, &mut self.rt());
         if stopped == 0 && resumed == 0 {
@@ -1626,15 +1632,31 @@ fn visit(mut f: impl FnMut(&Proxy)) {
     }
 }
 
-/// The mode file changed: effects follow at once (also for a game that makes no call meanwhile).
-pub fn mode_changed(direct: bool) {
+/// The mode file changed (sources::apply_mode, right after it published the mode): every device
+/// switches now, under its lock, so the switch is serialised with its data calls: Wine's queue is
+/// emptied of what it collected while this DLL answered here, not at the game's next read (which
+/// would also drop what came after the switch); effects follow at once.
+pub fn mode_changed() {
+    visit(|p| {
+        let mut st = p.st.lock();
+        if !p.released.load(Ordering::Acquire) {
+            p.mode(&mut st);
+        }
+    });
+}
+
+/// The background thread, every 250 ms: a device whose effects play on the engine has its exclusive
+/// acquisition checked through Wine (Wine unacquires it when the window loses the foreground; a game
+/// that makes no call meanwhile would keep its effects playing). Lost: they are unloaded.
+pub fn ff_checks() {
     visit(|p| {
         if !p.ff_on {
             return;
         }
-        let mut st = p.st.lock();
-        if !p.released.load(Ordering::Acquire) {
-            p.ff_follow(&mut st, direct);
+        let mut guard = p.st.lock();
+        let st = &mut *guard;
+        if st.ff_excl && st.ff.direct && st.ff.effects.iter().any(|e| e.play.is_some_and(|pl| !pl.suspended)) {
+            p.ff_exclusive(st);
         }
     });
 }
