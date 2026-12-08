@@ -2219,12 +2219,15 @@ static int map_draw(const struct vkp_draw *d, float kx, float ky, float off_x, f
     float x0 = off_x + d->dx * kx, y0 = off_y + d->dy * ky;
     float x1 = off_x + (d->dx + d->dw) * kx, y1 = off_y + (d->dy + d->dh) * ky;
     float sx0 = d->sx, sy0 = d->sy, sx1 = d->sx + d->sw, sy1 = d->sy + d->sh;
+    const float orig_x0 = x0, orig_y0 = y0;
+    const float dst_w = x1 - x0, dst_h = y1 - y0;
+    const float src_w = sx1 - sx0, src_h = sy1 - sy0;
 
-    if (x1 <= x0 || y1 <= y0 || sx1 <= sx0 || sy1 <= sy0) return 0;
-    if (x0 < L) { sx0 += (L - x0) / (x1 - x0) * (sx1 - sx0); x0 = L; }
-    if (y0 < T) { sy0 += (T - y0) / (y1 - y0) * (sy1 - sy0); y0 = T; }
-    if (x1 > R) { sx1 -= (x1 - R) / (x1 - x0) * (sx1 - sx0); x1 = R; }
-    if (y1 > B) { sy1 -= (y1 - B) / (y1 - y0) * (sy1 - sy0); y1 = B; }
+    if (dst_w <= 0 || dst_h <= 0 || src_w <= 0 || src_h <= 0) return 0;
+    if (x0 < L) { sx0 = d->sx + (L - orig_x0) / dst_w * src_w; x0 = L; }
+    if (y0 < T) { sy0 = d->sy + (T - orig_y0) / dst_h * src_h; y0 = T; }
+    if (x1 > R) { sx1 = d->sx + (R - orig_x0) / dst_w * src_w; x1 = R; }
+    if (y1 > B) { sy1 = d->sy + (B - orig_y0) / dst_h * src_h; y1 = B; }
 
     int ix0 = (int)(x0 + 0.5f), iy0 = (int)(y0 + 0.5f), ix1 = (int)(x1 + 0.5f), iy1 = (int)(y1 + 0.5f);
     int isx0 = (int)sx0, isy0 = (int)sy0, isx1 = (int)(sx1 + 0.5f), isy1 = (int)(sy1 + 0.5f);
