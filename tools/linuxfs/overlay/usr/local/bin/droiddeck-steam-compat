@@ -375,16 +375,17 @@ UI_LITE_JS = r"""
   if (window.__droiddeckUiLite) return "present";
   window.__droiddeckUiLite = true;
   const BLUR = "*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;filter:none!important}";
+  // One entry per animation name: CSS repeats shorter duration and count lists to match the names.
   const total = s => {
-    const d = s.animationDuration.split(","), n = s.animationIterationCount.split(",");
-    return d.map((x, i) => {
-      const it = n[i % n.length].trim();
-      return parseFloat(x) * (x.trim().endsWith("ms") ? 0.001 : 1) * (it === "infinite" ? Infinity : (parseFloat(it) || 1));
+    const names = s.animationName.split(","), d = s.animationDuration.split(","), n = s.animationIterationCount.split(",");
+    return names.map((_, i) => {
+      const x = d[i % d.length].trim(), it = n[i % n.length].trim();
+      return parseFloat(x) * (x.endsWith("ms") ? 0.001 : 1) * (it === "infinite" ? Infinity : (parseFloat(it) || 1));
     });
   };
   const longAnimations = () => {
     const out = new Set();
-    const walk = (rules, cond) => {
+    const walk = (rules, conds) => {
       for (const r of rules) {
         if (r instanceof CSSStyleRule) {
           const s = r.style;
@@ -393,16 +394,16 @@ UI_LITE_JS = r"""
           let decl = null;
           if (long.length === 1 && long[0]) decl = "animation:none!important";
           else if (long.some(Boolean)) decl = "animation-play-state:" + long.map(x => x ? "paused" : "running").join(",") + "!important";
-          if (decl) out.add(cond ? `${cond}{${r.selectorText}{${decl}}}` : `${r.selectorText}{${decl}}`);
+          if (decl) out.add(conds.reduceRight((body, c) => `${c}{${body}}`, `${r.selectorText}{${decl}}`));
         } else if (r.cssRules && !(r instanceof CSSKeyframesRule)) {
           const c = r instanceof CSSMediaRule ? "@media " + r.conditionText : r instanceof CSSSupportsRule ? "@supports " + r.conditionText : null;
-          walk(r.cssRules, c || cond);
+          walk(r.cssRules, c ? [...conds, c] : conds);
         }
       }
     };
     for (const sheet of document.styleSheets) {
       if (sheet.ownerNode && (sheet.ownerNode.id || "").startsWith("droiddeck-lite")) continue;
-      try { walk(sheet.cssRules, null); } catch (e) {}
+      try { walk(sheet.cssRules, []); } catch (e) {}
     }
     return [...out].join("\n");
   };
@@ -432,9 +433,10 @@ UI_LITE_JS = r"""
 """
 # A running download leaves a software-drawn Big Picture too short of processor and memory to follow the controls.
 # Downloads pause, with Steam's own Pause, at the first button press and continue 30 s after the last. Left alone:
-# the Downloads page, a download the user resumed, and anything already paused. Steam reports a pause late under
-# load, so the user counts as having resumed only once the pause has shown and gone. The shared context's own timers
-# run minutes late (Chromium's budget for a hidden page), so the helper drives the resume through tick().
+# the Downloads page, a download the user resumed (that app only), and anything already paused. Steam reports a pause
+# late under load, so the user counts as having resumed only once the pause has shown and gone; Steam's download
+# updates are watched for that, so a resume between two ticks is seen too. The shared context's own timers run
+# minutes late (Chromium's budget for a hidden page), so the helper drives the resume through tick().
 DOWNLOAD_PAUSE_JS = r"""
 (() => {
   if (window.__droiddeckDlPause) return "present";
@@ -445,7 +447,7 @@ DOWNLOAD_PAUSE_JS = r"""
   if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function" ||
       typeof SteamClient?.Input?.RegisterForControllerInputMessages !== "function" || !overview()) return "unavailable";
   const IDLE = 30000, KEY = "droiddeckDownloadsPaused";
-  const self = { last: 0, ours: false, sawPaused: false, left: false };
+  const self = { last: 0, ours: false, sawPaused: false, appid: 0, left: 0, note: "" };
   const downloadsPage = () => [...(window.g_PopupManager?.GetPopups?.() || [])]
     .some(p => (p?.window?.location?.pathname || "").includes("/downloads"));
   const enable = on => {
@@ -454,26 +456,34 @@ DOWNLOAD_PAUSE_JS = r"""
     self.sawPaused = false;
     try { on ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, "1"); } catch (e) {}
   };
+  const watch = () => {
+    const o = overview();
+    if (!self.ours || !o) return;
+    if (o.paused) self.sawPaused = true;
+    else if (self.sawPaused) {
+      self.ours = false;
+      self.left = self.appid;
+      self.note = "left to the user";
+      try { localStorage.removeItem(KEY); } catch (e) {}
+    }
+  };
   let flag = null;
   try { flag = localStorage.getItem(KEY); } catch (e) {}
   if (flag) enable(true);
+  // Steam's own handler updates the store for the same message; the check runs after it.
+  SteamClient.Downloads.RegisterForDownloadOverview?.(() => Promise.resolve().then(watch));
   SteamClient.Input.RegisterForControllerInputMessages(() => {
     self.last = Date.now();
     const o = overview();
-    if (!o || !o.update_appid) { self.left = false; return; }
-    if (self.ours || self.left || o.paused || !(o.update_network_bytes_per_second > 0) || downloadsPage()) return;
+    if (!o || !o.update_appid || self.ours || o.update_appid === self.left || o.paused ||
+        !(o.update_network_bytes_per_second > 0) || downloadsPage()) return;
+    self.appid = o.update_appid;
     enable(false);
   });
   self.tick = () => {
+    watch();
+    if (self.note) { const note = self.note; self.note = ""; return note; }
     if (!self.ours) return "";
-    const o = overview();
-    if (o && o.paused) self.sawPaused = true;
-    if (self.sawPaused && o && !o.paused) {
-      self.ours = false;
-      self.left = true;
-      try { localStorage.removeItem(KEY); } catch (e) {}
-      return "left to the user";
-    }
     if (Date.now() - self.last > IDLE || downloadsPage()) { enable(true); return "resumed"; }
     return "paused";
   };
@@ -484,6 +494,26 @@ DOWNLOAD_PAUSE_JS = r"""
 DOWNLOAD_PAUSE_TICK_JS = "window.__droiddeckDlPause ? window.__droiddeckDlPause.tick() : 'missing'"
 # Big Picture, Quick Access and the other UI windows are popups of the shared context, opened as about:blank.
 STEAM_UI_PAGES = ("https://steamloopback.host/", "about:blank?")
+
+
+def software_ui(proc="/proc"):
+    """Whether the web helper's browser process runs with --disable-gpu; None until it runs. The session and the
+    x86-64 client each pick software drawing in their own way, so the running process is what counts."""
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit()]
+    except OSError:
+        return None
+    for pid in pids:
+        try:
+            with open(os.path.join(proc, pid, "cmdline"), "rb") as f:
+                args = f.read().split(b"\0")
+        except OSError:
+            continue
+        # argv[0], or argv[1] under FEX for the x86-64 client's helper
+        if not any(a.startswith(b"/") and a.endswith(b"/steamwebhelper") for a in args[:2]) or any(a.startswith(b"--type=") for a in args):
+            continue
+        return b"--disable-gpu" in args
+    return None
 WINDOW_BINDING = "droiddeckWindowAction"
 WINDOW_TARGET = "createflags=18"
 WINDOW_MOVES = {"nw": 0, "n": 1, "ne": 2, "e": 3, "se": 4, "s": 5, "sw": 6, "w": 7, "move": 8}
@@ -1096,10 +1126,11 @@ class Helper:
         self.hdr_retry = 0
         self.windows = {}
         self.windows_retry = 0
-        self.ui_lite = os.environ.get("DD_STEAM_UI_LITE") == "1"
+        self.ui_lite = os.environ.get("DD_STEAM_UI_LITE", "auto")
         self.lite_pages = {}
         self.lite_retry = 0
-        self.download_pause = os.environ.get("DD_STEAM_DOWNLOAD_PAUSE") == "1"
+        self.download_pause = os.environ.get("DD_STEAM_DOWNLOAD_PAUSE", "auto")
+        self.software_ui = None
         self.download_pause_state = None
         self.download_pause_next = 0
 
@@ -1160,10 +1191,22 @@ class Helper:
             except (Closed, OSError, ValueError):
                 del self.windows[ident]
 
+    def wants(self, setting):
+        """An explicit 1 or 0, or automatic: on once the web helper turns out to draw without the GPU."""
+        if setting in ("0", "1"):
+            return setting == "1"
+        if self.software_ui is None:
+            self.software_ui = software_ui()
+            if self.software_ui is not None:
+                say("Steam's web helper draws %s" % ("in software" if self.software_ui else "on the GPU"))
+        return bool(self.software_ui)
+
     def sync_ui_lite(self):
-        if not self.ui_lite or time.monotonic() < self.lite_retry:
+        if time.monotonic() < self.lite_retry:
             return
         self.lite_retry = time.monotonic() + 2
+        if not self.wants(self.ui_lite):
+            return
         try:
             targets = http_get(self.port, "/json/list")
         except (OSError, ValueError):
@@ -1189,9 +1232,11 @@ class Helper:
             self.lite_pages.pop(ident).ws.close()
 
     def sync_download_pause(self):
-        if not self.download_pause or time.monotonic() < self.download_pause_next:
+        if time.monotonic() < self.download_pause_next:
             return
         self.download_pause_next = time.monotonic() + 6
+        if not self.wants(self.download_pause):
+            return
         try:
             state = self.page.evaluate(DOWNLOAD_PAUSE_JS)
             if state == "installed":

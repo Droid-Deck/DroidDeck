@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import runpy
 import shutil
 import subprocess
@@ -10,7 +9,6 @@ from pathlib import Path
 from unittest import mock
 
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
-SESSION = BIN / "droiddeck-session"
 LIVE = runpy.run_path(str(BIN / "droiddeck-steam-compat"))
 
 # Steam's shared context with a download whose pause Steam reports late, as it does under load.
@@ -18,7 +16,7 @@ DOWNLOAD_HARNESS = r"""
 let now = 1000;
 Date.now = () => now;
 const calls = [], store = {}, steps = [];
-let paused = false, reported = false, rate = 3000000, appid = 7, inputCb = null, page = "/routes/library/home";
+let paused = false, reported = false, rate = 3000000, appid = 7, inputCb = null, overviewCb = null, page = "/routes/library/home";
 const entry = { get paused() { return reported; }, get update_appid() { return appid; },
   get update_network_bytes_per_second() { return rate; } };
 globalThis.window = globalThis;
@@ -26,16 +24,29 @@ globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => {
 globalThis.downloadsStore = { m_DownloadOverview: { get: k => (k === "0" ? entry : null) } };
 globalThis.g_PopupManager = { GetPopups: () => [{ window: { location: { get pathname() { return page; } } } }] };
 globalThis.SteamClient = {
-  Downloads: { EnableAllDownloads: (on, id) => { calls.push((on ? "resume:" : "pause:") + id); paused = !on; rate = on ? 3000000 : 0; } },
+  Downloads: { EnableAllDownloads: (on, id) => { calls.push((on ? "resume:" : "pause:") + id); paused = !on; rate = on ? 3000000 : 0; },
+    RegisterForDownloadOverview: cb => { overviewCb = cb; } },
   Input: { RegisterForControllerInputMessages: cb => { inputCb = cb; } },
 };
 const press = () => inputCb(0, 21, true);
 const tick = () => window.__droiddeckDlPause.tick();
 const report = () => { reported = paused; };
+// Steam's download update, then the microtask the script queues after it
+const update = async () => { report(); overviewCb(); await null; await null; };
 const [script, scenario, flag] = process.argv.slice(1);
 if (flag) store.droiddeckDownloadsPaused = "1";
 const first = eval(require("fs").readFileSync(script, "utf8"));
-if (scenario === "late-report") {
+(async () => {
+if (scenario === "quick-resume") {
+  press(); await update();
+  paused = false; rate = 3000000; await update();
+  now += 6000; steps.push(tick());
+  press(); now += 40000; steps.push(tick());
+} else if (scenario === "next-download") {
+  press(); await update();
+  paused = false; rate = 3000000; await update();
+  appid = 8; press(); steps.push(tick());
+} else if (scenario === "late-report") {
   press();
   now += 15000; steps.push(tick());
   report(); now += 5000; steps.push(tick());
@@ -52,6 +63,7 @@ if (scenario === "late-report") {
   appid = 0; press();
 }
 console.log(JSON.stringify({ first, calls, steps, flag: store.droiddeckDownloadsPaused ?? null }));
+})();
 """
 
 # A page with Steam's kinds of rules: a long decorative animation, a long and a short one on one rule, a spinner,
@@ -75,6 +87,8 @@ globalThis.document = {
     new CSSStyleRule(".toast", anim("slide", "300ms", "1")),
     new CSSStyleRule(".plain", anim("none", "0s", "1")),
     new CSSMediaRule("(max-width: 800px)", [new CSSStyleRule(".narrow", anim("drift", "12s", "1"))]),
+    new CSSSupportsRule("(display: grid)", [new CSSMediaRule("(hover: none)", [new CSSStyleRule(".deep", anim("sway", "15s", "1"))])]),
+    new CSSStyleRule(".mixed", anim("zoom, spin", "25s", "20, infinite")),
     new CSSKeyframesRule(),
   ] }],
   getElementById: id => elements[id] || null,
@@ -120,6 +134,17 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["calls"], ["pause:0", "resume:0"])
         self.assertEqual(r["steps"], ["resumed"])
 
+    def test_a_resume_between_two_ticks_is_seen(self):
+        r = self.download("quick-resume")
+        self.assertEqual(r["calls"], ["pause:0"])
+        self.assertEqual(r["steps"], ["left to the user", ""])
+        self.assertIsNone(r["flag"])
+
+    def test_the_next_download_pauses_again(self):
+        r = self.download("next-download")
+        self.assertEqual(r["calls"], ["pause:0", "pause:0"])
+        self.assertEqual(r["steps"], ["left to the user"])
+
     def test_nothing_happens_without_a_download(self):
         self.assertEqual(self.download("nothing-downloading")["calls"], [])
 
@@ -137,6 +162,8 @@ class ScriptTest(unittest.TestCase):
             ".hero{animation:none!important}",
             ".focus{animation-play-state:paused,running!important}",
             "@media (max-width: 800px){.narrow{animation:none!important}}",
+            "@supports (display: grid){@media (hover: none){.deep{animation:none!important}}}",
+            ".mixed{animation-play-state:paused,running!important}",
         ]))
 
 
@@ -148,17 +175,29 @@ class Target:
 
 class HelperTest(unittest.TestCase):
     def helper(self, **env):
-        with mock.patch.dict(os.environ, env):
+        with mock.patch.dict(os.environ, env, clear=True):
             return LIVE["Helper"]("/steam", 1)
 
-    def test_off_unless_the_session_asks(self):
-        helper = self.helper()
-        self.assertFalse(helper.ui_lite)
-        self.assertFalse(helper.download_pause)
-        with mock.patch.dict(helper.sync_ui_lite.__globals__, {"http_get": mock.Mock(side_effect=AssertionError)}):
+    def assert_idle(self, helper, software=None):
+        with mock.patch.dict(helper.sync_ui_lite.__globals__, {"http_get": mock.Mock(side_effect=AssertionError),
+                                                               "software_ui": mock.Mock(return_value=software), "say": mock.Mock()}):
             helper.sync_ui_lite()
-        helper.page = mock.Mock(evaluate=mock.Mock(side_effect=AssertionError))
-        helper.sync_download_pause()
+            helper.page = mock.Mock(evaluate=mock.Mock(side_effect=AssertionError))
+            helper.sync_download_pause()
+
+    def test_off_when_the_user_turns_them_off(self):
+        self.assert_idle(self.helper(DD_STEAM_UI_LITE="0", DD_STEAM_DOWNLOAD_PAUSE="0"), software=True)
+
+    def test_auto_stays_off_on_the_gpu_and_until_the_web_helper_runs(self):
+        self.assert_idle(self.helper(), software=False)
+        self.assert_idle(self.helper(), software=None)
+
+    def test_auto_turns_both_on_for_a_software_web_helper(self):
+        helper = self.helper()
+        with mock.patch.dict(helper.wants.__globals__, {"software_ui": mock.Mock(return_value=True), "say": mock.Mock()}):
+            self.assertTrue(helper.wants(helper.ui_lite))
+            self.assertTrue(helper.wants(helper.download_pause))
+        self.assertTrue(helper.wants("auto"), "the answer is kept once the web helper has run")
 
     def test_every_steam_ui_window_gets_the_lighter_ui(self):
         helper = self.helper(DD_STEAM_UI_LITE="1")
@@ -201,23 +240,28 @@ class HelperTest(unittest.TestCase):
         self.assertIn(mock.call("download pause: resumed"), said.call_args_list)
 
 
-class SessionTest(unittest.TestCase):
-    def software_ui(self, *args):
-        function = re.search(r"^dd_software_ui\(\) \{\n.*?^\}\n", SESSION.read_text(), re.M | re.S).group(0)
-        return subprocess.run(["bash", "-c", function + 'dd_software_ui "$@"', "-", *args],
-                              capture_output=True, text=True, check=True).stdout.strip()
+class SoftwareUiTest(unittest.TestCase):
+    def proc(self, *processes):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        os.makedirs(os.path.join(root, "self"))
+        for pid, args in enumerate(processes, 100):
+            os.makedirs(os.path.join(root, str(pid)))
+            Path(root, str(pid), "cmdline").write_bytes(b"\0".join(a.encode() for a in args) + b"\0")
+        return LIVE["software_ui"](root)
 
-    def test_automatic_follows_the_browser_ui(self):
-        self.assertEqual(self.software_ui("-cef-disable-gpu", "-cef-disable-gpu-compositing"), "1")
-        self.assertEqual(self.software_ui("-cef-force-gpu", "-cef-use-gl=angle", "-cef-use-angle=vulkan"), "0")
-        self.assertEqual(self.software_ui("-cef-force-gpu", "-cef-disable-gpu-compositing"), "0")
+    HELPER = "/root/.local/share/Steam/steamrtarm64/steamwebhelper"
 
-    def test_the_helper_starts_after_the_decision(self):
-        text = SESSION.read_text()
-        decided = text.index('_dd_soft_ui=$(dd_software_ui "${_dd_cef[@]}")')
-        self.assertLess(text.index("-cef-disable-gpu -cef-disable-gpu-compositing)"), decided)
-        self.assertGreater(text.index('droiddeck-steam-compat "$steam_root"'), decided)
-        self.assertIn("DD_STEAM_UI_LITE=${DD_STEAM_UI_LITE:-$_dd_soft_ui}", text)
+    def test_the_browser_process_decides(self):
+        self.assertTrue(self.proc([self.HELPER, "--disable-gpu-compositing", "--disable-gpu"],
+                                  [self.HELPER, "--type=renderer"]))
+        self.assertFalse(self.proc([self.HELPER, "--disable-gpu-compositing", "--use-angle=vulkan"]))
+
+    def test_children_and_other_programs_do_not_count(self):
+        self.assertIsNone(self.proc([self.HELPER, "--type=gpu-process", "--disable-gpu"], ["/usr/bin/python3", "steamwebhelper"]))
+
+    def test_the_x86_64_helper_runs_under_fex(self):
+        self.assertTrue(self.proc(["/usr/bin/FEXInterpreter", "/root/.droiddeck-x64/steamwebhelper", "--disable-gpu"]))
 
 
 if __name__ == "__main__":

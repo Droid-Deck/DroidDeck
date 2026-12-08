@@ -319,10 +319,6 @@ dd_webhelper_layout() {
   fi
   printf '%s\n' "$layout"
 }
-# 1 when the Steam client switches (arguments) keep its browser UI off the GPU.
-dd_software_ui() {
-  case " $* " in *" -cef-disable-gpu "*) echo 1 ;; *) echo 0 ;; esac
-}
 dd_now_ms() {
   if [ -n "${EPOCHREALTIME:-}" ]; then
     local t=${EPOCHREALTIME/[.,]/}
@@ -1689,6 +1685,11 @@ case $mode in
       echo "== steam: devtools port $DD_CDP_PORT, guest processes only"
     fi
     [ -n "${DD_LAUNCH_DIR:-}" ] && mkdir -p "$DD_LAUNCH_DIR/agent" && echo "$DD_CDP_PORT" > "$DD_LAUNCH_DIR/agent/cdp-port"
+    if [ "$steam_x64" = 1 ]; then
+      { droiddeck-steam-compat --files-only "$steam_root" 2>&1 & }
+    else
+      { "${_dd_compat_env[@]}" droiddeck-steam-compat "$steam_root" 2>&1 & }
+    fi
     _dd_ui=(-gamepadui)
     [ "${DD_STEAM_UI:-}" = desktop ] && _dd_ui=()
     # dd_steam_angle / dd_steam_presentation (set above) default to the Adreno values (vulkan,
@@ -1723,15 +1724,6 @@ case $mode in
       DD_WEBHELPER_ARGS=$(dd_webhelper_layout)
       export DD_WEBHELPER_ARGS
       echo "== steam: web helper process layout: $DD_WEBHELPER_ARGS (Mali bridge)"
-    fi
-    # Unset means automatic: on where the browser UI draws in software.
-    _dd_soft_ui=$(dd_software_ui "${_dd_cef[@]}")
-    export DD_STEAM_UI_LITE=${DD_STEAM_UI_LITE:-$_dd_soft_ui} DD_STEAM_DOWNLOAD_PAUSE=${DD_STEAM_DOWNLOAD_PAUSE:-$_dd_soft_ui}
-    echo "== steam: lighter UI $DD_STEAM_UI_LITE, downloads pause on input $DD_STEAM_DOWNLOAD_PAUSE"
-    if [ "$steam_x64" = 1 ]; then
-      { droiddeck-steam-compat --files-only "$steam_root" 2>&1 & }
-    else
-      { "${_dd_compat_env[@]}" droiddeck-steam-compat "$steam_root" 2>&1 & }
     fi
     if [ "${DD_STEAM_UI:-}" != desktop ]; then
       if [ "$steam_x64" = 0 ] || [ "${DD_X64_DECK:-1}" != 0 ]; then
