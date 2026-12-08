@@ -19,12 +19,16 @@ public:
     LsfgMipmaps() = default;
     LsfgMipmaps(const Device& device, const LsfgShaders& shaders, LsfgResources& resources,
                 VkDescriptorPool descriptor_pool, LsfgImagePair& frames, float flow_scale,
-                VkExtent2D flow_override = {});
+                VkExtent2D flow_override = {}, bool allow_linear_host = false);
 
     void Dispatch(VkCommandBuffer cmdbuf, uint64_t frame_count);
 
-    [[nodiscard]] LsfgImage& Output(size_t level) {
-        return out_images[level];
+    [[nodiscard]] LsfgImage& Output(size_t level, size_t slot = 0) {
+        return out_images[linear_host ? (slot % 2) : 0][level];
+    }
+
+    [[nodiscard]] bool IsLinearHost() const {
+        return linear_host;
     }
 
     [[nodiscard]] VkExtent2D FlowExtent() const {
@@ -42,7 +46,8 @@ private:
     std::array<VkDescriptorSet, 2> descriptor_sets{};
 
     VkExtent2D flow_extent{};
-    std::array<LsfgImage, LSFG_MIP_LEVELS> out_images;
+    std::array<std::array<LsfgImage, LSFG_MIP_LEVELS>, 2> out_images;
+    bool linear_host{};
 };
 
 }

@@ -2,6 +2,7 @@
 
 #include "lsfg_npu_host.hpp"
 
+#include <fcntl.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
 
@@ -27,6 +28,7 @@ int vkp_pass_can_queue(void);
 VkFence vkp_pass_queue(void);
 void vkp_queue_settle(void);
 int vkp_completion_unknown(void);
+void vkp_effects_forget_image(VkImage img);
 }
 #define NLOG(...) droiddeck_log("framegen", __VA_ARGS__)
 
@@ -50,6 +52,7 @@ int g_answerFd = -1;
 // The queued frames' fences (vkp_pass_queue), by their place in the queue's ring. The worker waits for the one it was given.
 VkDevice g_device{VK_NULL_HANDLE};
 VkFence g_inputsDone[NpuHost::kFlights]{};
+VkFence g_t2InputsDone[NpuHost::kFlights]{};
 // An engine of this process may be open. The gate keeps a probe and an engine's start from overlapping.
 std::atomic<bool> g_engaged{false};
 // The engine of this process has answered.
@@ -69,12 +72,19 @@ std::string dllBeside(const std::string& paramsDir) {
 
 void logLine(void*, const char* line) { droiddeck_log("framegen", "%s", line); }
 
-// `token` is the fence's place from 1; 0 means that the inputs are there already.
+// `token` is 1..kFlights for Tier 1 fences, kFlights+1..2*kFlights for Tier 2 fences; 0 means ready already.
 int waitInputs(void*, uint64_t token, int ms) {
     if (token == 0) return 1;
-    return token <= NpuHost::kFlights
-        && vkd.WaitForFences(g_device, 1, &g_inputsDone[token - 1], VK_TRUE, (uint64_t)(ms > 0 ? ms : 0) * 1000000ULL)
-               == VK_SUCCESS;
+    const uint64_t ns = (uint64_t)(ms > 0 ? ms : 0) * 1000000ULL;
+    if (token <= NpuHost::kFlights) {
+        return vkd.WaitForFences(g_device, 1, &g_inputsDone[token - 1], VK_TRUE, ns) == VK_SUCCESS;
+    }
+    if (token <= 2 * NpuHost::kFlights) {
+        const VkFence f = g_t2InputsDone[token - NpuHost::kFlights - 1];
+        if (f == VK_NULL_HANDLE) return 1;
+        return vkd.WaitForFences(g_device, 1, &f, VK_TRUE, ns) == VK_SUCCESS;
+    }
+    return 0;
 }
 
 void answered(void*) {
@@ -141,9 +151,10 @@ VkImageMemoryBarrier bar(VkImage image, VkAccessFlags from, VkAccessFlags to, Vk
     return b;
 }
 
-VkBufferImageCopy whole(VkDeviceSize offset, VkExtent2D e) {
+VkBufferImageCopy whole(VkDeviceSize offset, VkExtent2D e, uint32_t rowLength = 0) {
     VkBufferImageCopy r{};
     r.bufferOffset = offset;
+    r.bufferRowLength = rowLength;
     r.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     r.imageSubresource.layerCount = 1;
     r.imageExtent = {e.width, e.height, 1};
@@ -259,6 +270,88 @@ void NpuHost::freeMem(Mem& m) {
     m = Mem{};
 }
 
+bool NpuHost::tryImportRpcmem(int memFd, VkDeviceSize size) {
+    freeRpcmem();
+    rpcMem_.srcFd = memFd;
+    rpcMem_.tried = true;
+    if (!device_ || memFd < 0 || size == 0 || !vkd.GetMemoryFdPropertiesKHR) return false;
+    const VkDevice dev = device_->Handle();
+    VkExternalMemoryBufferCreateInfo extBuf{};
+    extBuf.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO;
+    extBuf.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+    VkBufferCreateInfo bci{};
+    bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bci.pNext = &extBuf;
+    bci.size = size;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VkBuffer buf = VK_NULL_HANDLE;
+    if (vkd.CreateBuffer(dev, &bci, nullptr, &buf) != VK_SUCCESS) return false;
+
+    VkMemoryRequirements req{};
+    vkd.GetBufferMemoryRequirements(dev, buf, &req);
+    VkMemoryFdPropertiesKHR fdProps{};
+    fdProps.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR;
+    if (vkd.GetMemoryFdPropertiesKHR(dev, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, memFd, &fdProps) != VK_SUCCESS) {
+        vkd.DestroyBuffer(dev, buf, nullptr);
+        NLOG("LSFG Native: rpcmem DMA-BUF import unsupported by driver; using host-cached staging buffers");
+        return false;
+    }
+    const uint32_t bits = req.memoryTypeBits & fdProps.memoryTypeBits;
+    uint32_t memType = device_->FindMemoryType(bits, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (memType == UINT32_MAX) memType = device_->FindMemoryType(bits, 0);
+    if (memType == UINT32_MAX) {
+        vkd.DestroyBuffer(dev, buf, nullptr);
+        NLOG("LSFG Native: rpcmem DMA-BUF has no compatible Vulkan memory type; using staging buffers");
+        return false;
+    }
+    const int dupFd = fcntl(memFd, F_DUPFD_CLOEXEC, 0);
+    if (dupFd < 0) {
+        vkd.DestroyBuffer(dev, buf, nullptr);
+        return false;
+    }
+    VkImportMemoryFdInfoKHR imp{};
+    imp.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR;
+    imp.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+    imp.fd = dupFd;
+    VkMemoryAllocateInfo mai{};
+    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    mai.pNext = &imp;
+    mai.allocationSize = std::max(req.size, size);
+    mai.memoryTypeIndex = memType;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    if (vkd.AllocateMemory(dev, &mai, nullptr, &mem) != VK_SUCCESS) {
+        close(dupFd);
+        vkd.DestroyBuffer(dev, buf, nullptr);
+        NLOG("LSFG Native: rpcmem DMA-BUF vkAllocateMemory refused; using staging buffers");
+        return false;
+    }
+    if (vkd.BindBufferMemory(dev, buf, mem, 0) != VK_SUCCESS) {
+        vkd.FreeMemory(dev, mem, nullptr);
+        vkd.DestroyBuffer(dev, buf, nullptr);
+        return false;
+    }
+    rpcMem_.buffer = buf;
+    rpcMem_.memory = mem;
+    rpcMem_.size = size;
+    rpcMem_.ok = true;
+    NLOG("LSFG Native: imported rpcmem DMA-BUF (%llu bytes) into Vulkan for zero-copy Tier 1",
+         (unsigned long long)size);
+    return true;
+}
+
+void NpuHost::freeRpcmem() {
+    if (!device_) { rpcMem_ = RpcmemImport{}; return; }
+    const VkDevice dev = device_->Handle();
+    if (rpcMem_.buffer) vkd.DestroyBuffer(dev, rpcMem_.buffer, nullptr);
+    if (rpcMem_.memory) vkd.FreeMemory(dev, rpcMem_.memory, nullptr);
+    rpcMem_ = RpcmemImport{};
+}
+
+bool NpuHost::hasInputs() const {
+    return chain_ && (chain_->HasLinearMips() || in_.map != nullptr);
+}
+
 bool NpuHost::attach(LsfgChain* chain, VkExtent2D extent) {
     detach();
     if (!device_ || !chain || !enabled()) return false;
@@ -267,9 +360,11 @@ bool NpuHost::attach(LsfgChain* chain, VkExtent2D extent) {
         const VkExtent2D e = chain->FlowLevel((size_t)l).Extent();
         x_.w[l] = e.width;
         x_.h[l] = e.height;
+        mipStride_[l] = (e.width + 63u) & ~63u;
         mipOff_[l] = in;
-        in += align64((VkDeviceSize)e.width * e.height);
+        in += align64((VkDeviceSize)mipStride_[l] * e.height);
     }
+    inSize_ = in;
     const VkExtent2D m = chain->Motion(0).Extent();
     x_.ow = m.width;
     x_.oh = m.height;
@@ -281,7 +376,8 @@ bool NpuHost::attach(LsfgChain* chain, VkExtent2D extent) {
         }
     // The engine's motion images are ((w + 1) / 2 + 1) / 2 a side; a chain whose images differ cannot be fed.
     const bool shape = m.width == ((x_.w[0] + 1) / 2 + 1) / 2 && m.height == ((x_.h[0] + 1) / 2 + 1) / 2;
-    if (!shape || !makeMem(in_, in, VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+    const bool needIn = !chain->HasLinearMips();
+    if (!shape || (needIn && !makeMem(in_, in, VK_BUFFER_USAGE_TRANSFER_DST_BIT))
         || !makeMem(out_, out, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) {
         NLOG("LSFG Native: no exchange buffers with the compute DSP for a %ux%u flow (%s)", x_.w[0], x_.h[0],
              shape ? "no memory" : "the motion images have another size");
@@ -289,7 +385,18 @@ bool NpuHost::attach(LsfgChain* chain, VkExtent2D extent) {
         freeMem(out_);
         return false;
     }
-    for (int l = 0; l < LSFG_NPU_LEVELS; l++) x_.mip[l] = in_.map + mipOff_[l];
+    for (int l = 0; l < LSFG_NPU_LEVELS; l++) {
+        if (chain->HasLinearMips()) {
+            const LsfgImage& img = chain->FlowLevel((size_t)l, 0);
+            x_.mip[l] = img.LinearHostData();
+            x_.mip_stride[l] = img.LinearRowPitch();
+        } else {
+            x_.mip[l] = in_.map + mipOff_[l];
+            x_.mip_stride[l] = mipStride_[l];
+        }
+    }
+    x_.mip_direct = 0;
+    x_.mot_direct = 0;
     for (int g = 0; g < LSFG_NPU_GENS; g++)
         for (int i = 0; i < LSFG_NPU_IMAGES; i++)
             x_.mot[g][i] = reinterpret_cast<uint16_t*>(out_.map + motOff_[g][i]);
@@ -305,6 +412,13 @@ bool NpuHost::engineReady() {
     const bool ready = lsfg_npu_pipe_service(g_pipe, &x_, 1, &ow, &oh) && lsfg_npu_pipe_motion_ok(g_pipe)
         && lsfg_npu_pipe_start(g_pipe);
     setOpen(ready);
+    if (ready) {
+        const int mfd = lsfg_npu_pipe_mem_fd(g_pipe);
+        const lsfg_npu_msg* L = lsfg_npu_pipe_layout(g_pipe);
+        if (mfd >= 0 && L && (!rpcMem_.tried || rpcMem_.srcFd != mfd)) {
+            tryImportRpcmem(mfd, (VkDeviceSize)L->mem_size);
+        }
+    }
     if (ow && oh) {
         fit_ = VkExtent2D{ow, oh};
         fitFor_ = extent_;
@@ -325,6 +439,7 @@ void NpuHost::quiesce() {
 
 void NpuHost::release() {
     queueDrop(nullptr);
+    t2Drop();
     if (!g_engaged.load()) return;
     quiesce();
     lsfg_npu_pipe_close(g_pipe);
@@ -338,11 +453,16 @@ bool NpuHost::detach() {
     // Frames that were not waited for may still use the chain's images and these buffers.
     vkp_queue_settle();
     const bool done = !vkp_completion_unknown();
+    if (queueMade_ && chain_) {
+        for (uint64_t k = 0; k < kFlights; k++) vkp_effects_forget_image(chain_->Queued((size_t)k).Handle());
+    }
     if (!done) {
         // Left to the device's own teardown.
         in_ = out_ = Mem{};
+        rpcMem_ = RpcmemImport{};
         for (Flight& f : flight_) f.in = f.out = Mem{};
     }
+    freeRpcmem();
     freeMem(in_);
     freeMem(out_);
     if (done && queueMade_ && chain_) chain_->DropQueue();
@@ -358,18 +478,32 @@ bool NpuHost::detach() {
 }
 
 void NpuHost::readMips(VkCommandBuffer cmd, int flight) {
+    const bool linear = flight < 0 ? chain_->HasLinearMips() : chain_->HasLinearQueuedMips();
+    if (linear) {
+        VkMemoryBarrier host{};
+        host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        host.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        vkd.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                               0, 1, &host, 0, nullptr, 0, nullptr);
+        return;
+    }
     VkImageMemoryBarrier b[LSFG_NPU_LEVELS];
     const auto level = [&](int l) {
         return (flight < 0 ? chain_->FlowLevel((size_t)l) : chain_->QueuedLevel((size_t)flight, (size_t)l)).Handle();
     };
-    const VkBuffer to = flight < 0 ? in_.buffer : flight_[flight].in.buffer;
+    const lsfg_npu_msg* L = (flight < 0 && rpcMem_.ok && g_pipe) ? lsfg_npu_pipe_layout(g_pipe) : nullptr;
+    const bool directRpc = (L != nullptr);
+    const VkBuffer to = flight < 0 ? (directRpc ? rpcMem_.buffer : in_.buffer) : flight_[flight].in.buffer;
     for (int l = 0; l < LSFG_NPU_LEVELS; l++)
         b[l] = bar(level(l), VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_GENERAL,
                    VK_IMAGE_LAYOUT_GENERAL);
     vkd.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
                            0, nullptr, LSFG_NPU_LEVELS, b);
     for (int l = 0; l < LSFG_NPU_LEVELS; l++) {
-        const VkBufferImageCopy r = whole(mipOff_[l], VkExtent2D{x_.w[l], x_.h[l]});
+        const VkDeviceSize off = directRpc ? (VkDeviceSize)L->mip[l].off : mipOff_[l];
+        const uint32_t rowLen = directRpc ? 0u : mipStride_[l];
+        const VkBufferImageCopy r = whole(off, VkExtent2D{x_.w[l], x_.h[l]}, rowLen);
         vkd.CmdCopyImageToBuffer(cmd, level(l), VK_IMAGE_LAYOUT_GENERAL, to, 1, &r);
     }
     for (int l = 0; l < LSFG_NPU_LEVELS; l++) {
@@ -396,6 +530,42 @@ void NpuHost::writeMotion(VkCommandBuffer cmd, uint32_t generation, VkBuffer fro
     vkd.CmdPipelineBarrier(cmd, kAll, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, LSFG_NPU_IMAGES, b);
     for (int i = 0; i < LSFG_NPU_IMAGES; i++) {
         const VkBufferImageCopy r = whole(motOff_[generation][i], VkExtent2D{x_.ow, x_.oh});
+        vkd.CmdCopyBufferToImage(cmd, from, chain_->Motion((size_t)i).Handle(), VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    }
+    for (int i = 0; i < LSFG_NPU_IMAGES; i++) {
+        b[i].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        b[i].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        b[i].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    }
+    vkd.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr,
+                           0, nullptr, LSFG_NPU_IMAGES, b);
+}
+
+void NpuHost::writeMotionDirect(VkCommandBuffer cmd, VkBuffer from, const lsfg_npu_msg* layout) {
+    VkDeviceSize offs[LSFG_NPU_IMAGES]{};
+    bool have[LSFG_NPU_IMAGES]{};
+    for (uint32_t k = 0; k < layout->nmotion; k++) {
+        int img = -1, ch0 = -1;
+        if (lsfg_npu_motion_place(layout->motion[k].name, layout->motion[k].ch, &img, &ch0) &&
+            layout->motion[k].ch == 4 && ch0 == 0 && img >= 0 && img < LSFG_NPU_IMAGES) {
+            offs[img] = (VkDeviceSize)layout->motion[k].off;
+            have[img] = true;
+        }
+    }
+    if (!have[0] || !have[1] || !have[2]) {
+        writeMotion(cmd, 0, out_.buffer);
+        return;
+    }
+    VkImageMemoryBarrier b[LSFG_NPU_IMAGES];
+    for (int i = 0; i < LSFG_NPU_IMAGES; i++) {
+        LsfgImage& im = chain_->Motion((size_t)i);
+        b[i] = bar(im.Handle(), im.Layout() == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : kShader, VK_ACCESS_TRANSFER_WRITE_BIT,
+                   im.Layout(), VK_IMAGE_LAYOUT_GENERAL);
+        im.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
+    }
+    vkd.CmdPipelineBarrier(cmd, kAll, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, LSFG_NPU_IMAGES, b);
+    for (int i = 0; i < LSFG_NPU_IMAGES; i++) {
+        const VkBufferImageCopy r = whole(offs[i], VkExtent2D{x_.ow, x_.oh});
         vkd.CmdCopyBufferToImage(cmd, from, chain_->Motion((size_t)i).Handle(), VK_IMAGE_LAYOUT_GENERAL, 1, &r);
     }
     for (int i = 0; i < LSFG_NPU_IMAGES; i++) {
@@ -449,18 +619,39 @@ void NpuHost::idle(bool wanted, const char* why) {
 
 int NpuHost::answerFd() { return g_answerFd; }
 
-bool NpuHost::queues() const { return chain_ && in_.map && !queueRefused_ && vkp_queue_supported(); }
+bool NpuHost::queues() const { return hasInputs() && !queueRefused_ && vkp_queue_supported(); }
+
+VkImage NpuHost::queuedImage(VkExtent2D extent, VkFormat format) const {
+    if (!queues() || !queueMade_ || queueFull() || failed_ || !chain_) return VK_NULL_HANDLE;
+    if (extent_.width != extent.width || extent_.height != extent.height || format_ != format)
+        return VK_NULL_HANDLE;
+    if (owed_ == 0 && !(g_pipe && lsfg_npu_pipe_connected(g_pipe))) return VK_NULL_HANDLE;
+    return chain_->Queued((size_t)(queueIn_ % kFlights)).Handle();
+}
 
 bool NpuHost::makeQueue() {
     if (queueMade_ || queueRefused_) return queueMade_;
     g_device = device_->Handle();
     bool ok = vkd.WaitForFences && chain_->MakeQueue(*device_, *shaders_, format_);
-    for (Flight& f : flight_) {
-        ok = ok && makeMem(f.in, in_.size, VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+    const bool linearMips = ok && chain_->HasLinearQueuedMips();
+    for (uint64_t k = 0; k < kFlights && ok; k++) {
+        Flight& f = flight_[k];
+        ok = (linearMips || makeMem(f.in, inSize_, VK_BUFFER_USAGE_TRANSFER_DST_BIT))
             && makeMem(f.out, out_.size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         if (!ok) break;
         f.x = x_;
-        for (int l = 0; l < LSFG_NPU_LEVELS; l++) f.x.mip[l] = f.in.map + mipOff_[l];
+        f.x.mip_direct = 0;
+        f.x.mot_direct = 0;
+        for (int l = 0; l < LSFG_NPU_LEVELS; l++) {
+            if (linearMips) {
+                const LsfgImage& img = chain_->QueuedLevel((size_t)k, (size_t)l);
+                f.x.mip[l] = img.LinearHostData();
+                f.x.mip_stride[l] = img.LinearRowPitch();
+            } else {
+                f.x.mip[l] = f.in.map + mipOff_[l];
+                f.x.mip_stride[l] = mipStride_[l];
+            }
+        }
         for (int g = 0; g < LSFG_NPU_GENS; g++)
             for (int i = 0; i < LSFG_NPU_IMAGES; i++)
                 f.x.mot[g][i] = reinterpret_cast<uint16_t*>(f.out.map + motOff_[g][i]);
@@ -474,7 +665,8 @@ bool NpuHost::makeQueue() {
     }
     queueMade_ = ok;
     queueRefused_ = !ok;
-    NLOG(ok ? "LSFG Native: frames are queued on the GPU for the compute DSP"
+    NLOG(ok ? (linearMips ? "LSFG Native: frames are queued on the GPU for the compute DSP (linear R8 mipmaps)"
+                          : "LSFG Native: frames are queued on the GPU for the compute DSP")
             : "LSFG Native: no memory to queue frames for the compute DSP: each one is waited for");
     return ok;
 }
@@ -527,9 +719,19 @@ bool NpuHost::queueFrame(VkCommandBuffer cmd, VkImage source, uint64_t count, ui
 
     const uint64_t k = queueIn_ % kFlights;
     LsfgImage& picture = chain_->Queued(k);
-    copyFrame(cmd, source, VK_IMAGE_LAYOUT_GENERAL,
-              VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | kShader, picture.Handle(),
-              picture.Layout(), picture.Layout() == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : kShader | VK_ACCESS_TRANSFER_READ_BIT);
+    if (source != picture.Handle()) {
+        copyFrame(cmd, source, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | kShader, picture.Handle(),
+                  picture.Layout(), picture.Layout() == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : kShader | VK_ACCESS_TRANSFER_READ_BIT);
+    } else {
+        const VkImageMemoryBarrier b = bar(picture.Handle(),
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | kShader,
+            VK_ACCESS_SHADER_READ_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+        vkd.CmdPipelineBarrier(cmd,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    }
     picture.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
     if (service) {
         chain_->DispatchQueued(cmd, k);
@@ -559,6 +761,25 @@ bool NpuHost::queueReady(bool makeRoom) {
     return queueOut_ < queuePosted_ && (lsfg_npu_pipe_answered(g_pipe) || (makeRoom && queueFull()));
 }
 
+bool NpuHost::queuePeek(bool makeRoom, VkExtent2D* extent, uint32_t* ngen) {
+    if (!queueReady(makeRoom)) return false;
+    const uint64_t k = queueOut_ % kFlights;
+    const Flight& f = flight_[k];
+    if (f.bare) {
+        if (extent) *extent = extent_;
+        if (ngen) *ngen = 0;
+        return true;
+    }
+    lsfg_npu_answer a{};
+    if (!lsfg_npu_pipe_peek(g_pipe, &a)) {
+        if (!(makeRoom && queueFull())) return false;
+        lsfg_npu_pipe_peek_wait(g_pipe, &a);
+    }
+    if (extent) *extent = extent_;
+    if (ngen) *ngen = (a.ok && !failed_ && f.asked && a.sets > 0) ? (uint32_t)a.sets : 0;
+    return true;
+}
+
 uint32_t NpuHost::queueOut(VkCommandBuffer cmd, const VkImage* images, const VkImageView* views, uint32_t capacity,
                            VkImage* real, VkExtent2D* extent) {
     lsfg_npu_pipe* p = g_pipe;
@@ -579,17 +800,12 @@ uint32_t NpuHost::queueOut(VkCommandBuffer cmd, const VkImage* images, const VkI
     letGo();
     queueFeed();
     LsfgImage& picture = chain_->Queued(k);
-    LsfgImage& now = chain_->Input(f.count);
-    copyFrame(cmd, picture.Handle(), picture.Layout(), kShader | VK_ACCESS_TRANSFER_WRITE_BIT, now.Handle(), now.Layout(),
-              now.Layout() == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : kShader);
     picture.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
-    now.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
     uint32_t gn = ok && f.asked && a.sets > 0 ? (uint32_t)a.sets : 0;
     if (gn > capacity) gn = 0;
     for (uint32_t g = 0; g < gn; g++) {
         writeMotion(cmd, g, f.out.buffer);
-        chain_->SetTarget(*device_, gn, g, g, views[g]);
-        chain_->DispatchGenerate(cmd, f.count, gn, g, g, images[g], extent_);
+        chain_->DispatchGenerateQueued(*device_, cmd, (size_t)k, gn, g, images[g], views[g], extent_);
     }
     if (posted) {
         lsfg_npu_pipe_account(p, &a, (int)gn, joinMs);
@@ -641,6 +857,7 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
     lsfg_npu_pipe* p = g_pipe;
     if (!p) return 0;
     queueDrop("a frame could not be queued");
+    t2Drop();
     if (pending_) {
         pending_ = false;
         lsfg_npu_pipe_mot_release(p, 0);
@@ -656,7 +873,7 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
     }
     lastSerial_ = serial;
     const bool had = inside_;
-    const bool buffers = chain_ && in_.map && out_.map;
+    const bool buffers = hasInputs() && out_.map;
     const bool service = had || (buffers && engineReady());
     const uint32_t cap = std::min<uint32_t>(std::min<uint32_t>(capacity, genCap()), LSFG_NPU_GENS);
     if (planned > cap) planned = cap;
@@ -676,7 +893,11 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
         uint32_t gn = ok && keep && insideAsked_ && a.sets > 0 ? (uint32_t)a.sets : 0;
         if (gn > capacity) gn = 0;
         for (uint32_t g = 0; g < gn; g++) {
-            writeMotion(cmd, g, out_.buffer);
+            if (gn == 1 && a.mot_direct && rpcMem_.ok && lsfg_npu_pipe_layout(p)) {
+                writeMotionDirect(cmd, rpcMem_.buffer, lsfg_npu_pipe_layout(p));
+            } else {
+                writeMotion(cmd, g, out_.buffer);
+            }
             chain_->SetTarget(*device_, gn, g, g, views[g]);
             chain_->DispatchGenerate(cmd, count - 1, gn, g, g, images[g], extent_);
         }
@@ -730,11 +951,163 @@ void NpuHost::frameDone() {
     if (!pending_) return;
     pending_ = false;
     lsfg_npu_pipe* p = g_pipe;
+    if (chain_ && chain_->HasLinearMips()) {
+        for (int l = 0; l < LSFG_NPU_LEVELS; l++) {
+            const LsfgImage& img = chain_->FlowLevel((size_t)l, (size_t)(pendingCount_ % 2));
+            x_.mip[l] = img.LinearHostData();
+            x_.mip_stride[l] = img.LinearRowPitch();
+        }
+        x_.mip_direct = 0;
+    } else {
+        x_.mip_direct = (rpcMem_.ok && lsfg_npu_pipe_layout(p) != nullptr) ? 1 : 0;
+    }
+    x_.mot_direct = (rpcMem_.ok && lsfg_npu_pipe_out_f16(p) && pendingNg_ == 1) ? 1 : 0;
     lsfg_npu_pipe_mot_release(p, 0);
     lsfg_npu_pipe_post(p, 0, pendingCount_ + skip_, &x_, 0, kDeadlineMs, 0, pendingNg_);
     postMs_ = nowMs();
     inside_ = true;
     insideAsked_ = pendingAsked_;
+}
+
+// ---------- Tier 2: unified DSP mipmaps + flow + generate -> direct linear AHB ----------
+
+void NpuHost::setT2Callbacks(const lsfg_npu_t2_cb* cb) {
+    if (cb) t2Cb_ = *cb;
+    else t2Cb_ = lsfg_npu_t2_cb{};
+    if (lsfg_npu_pipe* p = pipe()) lsfg_npu_pipe_t2_set_cb(p, cb);
+}
+
+bool NpuHost::t2Supported(VkExtent2D extent) {
+    if (!enabled() || !chain_ || !device_ || !vkd.WaitForFences) return false;
+    if (extent_.width != extent.width || extent_.height != extent.height) return false;
+    if (!t2Cb_.acquire_out || t2Refused_ || t2Failed_ || failed_) return false;
+    if (!g_pipe) return false;
+    if (!lsfg_npu_pipe_connected(g_pipe)) {
+        if (inside_ || queueOut_ != queueIn_ || t2Out_ != t2In_) return false;
+        if (!engineReady()) return false;
+    }
+    return lsfg_npu_pipe_t2_ok(g_pipe) != 0;
+}
+
+void NpuHost::t2Feed() {
+    for (; t2Posted_ < t2In_; t2Posted_++) {
+        const uint64_t k = t2Posted_ % kFlights;
+        const T2Flight& f = t2Flight_[k];
+        if (f.bare) continue;
+        if (!lsfg_npu_pipe_room(g_pipe)) return;
+        const uint64_t tok = g_t2InputsDone[k] != VK_NULL_HANDLE ? (kFlights + k + 1) : 0;
+        if (!lsfg_npu_pipe_t2_post(g_pipe, tok, f.number, f.hasPrev ? &f.prev : nullptr, &f.in,
+                                   f.extent.width, f.extent.height, kInputsMs, kDeadlineMs, f.generations)) {
+            t2Flight_[k].bare = true;
+            continue;
+        }
+        t2Owed_++;
+    }
+}
+
+void NpuHost::t2Bare() {
+    for (uint64_t i = t2Posted_; i < t2In_; i++) t2Flight_[i % kFlights].bare = true;
+}
+
+bool NpuHost::t2Submit(const lsfg_npu_t2_buf* in, VkFence gpuFence, VkExtent2D extent, uint32_t planned,
+                       uint32_t serial) {
+    if (!in || in->fd < 0 || in->stride < extent.width * 4u || (uint64_t)in->stride * extent.height > in->size)
+        return false;
+    if (!t2Supported(extent) || t2Full()) return false;
+    if (queueOut_ != queueIn_) queueDrop("switching to Tier 2");
+    if (inside_) { skip_ += 2; quiesce(); }
+    g_device = device_->Handle();
+    const bool follows = t2Last_ && serial == lastSerial_ + 1;
+    if (!follows || (t2In_ && nowMs() - t2Flight_[(t2In_ - 1) % kFlights].sentMs > kStaleMs)) skip_ += 2;
+    lastSerial_ = serial;
+    planned = std::min({planned, genCap(), (uint32_t)LSFG_NPU_GENS});
+    const uint64_t k = t2In_ % kFlights;
+    T2Flight& f = t2Flight_[k];
+    f.in = *in;
+    f.hasPrev = follows && t2In_ > 0;
+    if (f.hasPrev) f.prev = t2Flight_[(t2In_ - 1) % kFlights].in;
+    f.number = t2Count_++ + skip_;
+    f.generations = (int)planned;
+    f.bare = false;
+    f.extent = extent;
+    f.sentMs = nowMs();
+    g_t2InputsDone[k] = gpuFence;
+    t2In_++;
+    t2Feed();
+    t2Last_ = true;
+    return true;
+}
+
+bool NpuHost::t2Take(bool makeRoom, T2Done* out) {
+    if (t2Out_ == t2In_) return false;
+    const uint64_t k = t2Out_ % kFlights;
+    const T2Flight& f = t2Flight_[k];
+    if (!f.bare) {
+        t2Feed();
+        if (t2Out_ >= t2Posted_ || (!lsfg_npu_pipe_t2_answered(g_pipe) && !(makeRoom && t2Full())))
+            return false;
+        lsfg_npu_t2_answer a{};
+        const bool ok = lsfg_npu_pipe_t2_join(g_pipe, &a) != 0 && !t2Failed_;
+        t2Owed_--;
+        if (a.map_failed) {
+            if (!t2Refused_) {
+                t2Refused_ = true;
+                NLOG("LSFG Native: Tier 2 AHB DMA-BUF map refused by FastRPC/gralloc; falling back to Tier 1");
+            }
+            t2Bare();
+        } else if (!ok) {
+            t2Failed_ = true;
+            t2Bare();
+        }
+        if (out) {
+            *out = T2Done{};
+            out->extent = f.extent;
+            out->real = f.in;
+            out->ngen = (ok && !a.map_failed && a.ngen > 0) ? std::min(a.ngen, (int)LSFG_NPU_GENS) : 0;
+            for (int g = 0; g < out->ngen; g++) out->gen[g] = a.gen[g];
+        } else if (ok && !a.map_failed && a.ngen > 0 && t2Cb_.abort_out) {
+            t2Cb_.abort_out(t2Cb_.ctx, a.gen, a.ngen);
+        }
+    } else {
+        if (g_t2InputsDone[k] != VK_NULL_HANDLE && vkd.WaitForFences) {
+            vkd.WaitForFences(g_device, 1, &g_t2InputsDone[k], VK_TRUE, (uint64_t)kInputsMs * 1000000ULL);
+        }
+        if (out) {
+            *out = T2Done{};
+            out->extent = f.extent;
+            out->real = f.in;
+            out->ngen = 0;
+        }
+    }
+    t2Out_++;
+    if (t2Failed_ && t2Owed_ == 0) {
+        t2Failed_ = false;
+        setOpen(false);
+        lsfg_npu_pipe_drop(g_pipe, "Tier 2 late or failed", 1);
+    }
+    t2Feed();
+    return true;
+}
+
+void NpuHost::t2ForgetFd(int fd) {
+    if (g_pipe && fd >= 0) lsfg_npu_pipe_t2_forget_fd(g_pipe, fd);
+}
+
+void NpuHost::t2Drop() {
+    if (t2Out_ == t2In_ && t2Owed_ == 0) return;
+    for (; t2Owed_ > 0; t2Owed_--) {
+        lsfg_npu_t2_answer a{};
+        lsfg_npu_pipe_t2_join(g_pipe, &a);
+        if (a.ngen > 0 && t2Cb_.abort_out) t2Cb_.abort_out(t2Cb_.ctx, a.gen, a.ngen);
+    }
+    if (t2Failed_) {
+        t2Failed_ = false;
+        setOpen(false);
+        lsfg_npu_pipe_drop(g_pipe, "Tier 2 late or failed", 1);
+    }
+    t2Posted_ = t2Out_ = t2In_;
+    t2Last_ = false;
+    skip_ += 2;
 }
 
 }  // namespace lsfg

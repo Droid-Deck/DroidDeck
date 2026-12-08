@@ -49,11 +49,48 @@ int fge_lsfg_npu_active(void);
 uint32_t fge_lsfg_npu_frame(VkCommandBuffer cmd, VkImage source, uint32_t planned, const VkImage *images,
                             const VkImageView *views, uint32_t capacity, uint32_t serial);
 int fge_lsfg_npu_queues(void);
+VkImage fge_lsfg_npu_queued_image(uint32_t w, uint32_t h, VkFormat fmt);
 int fge_lsfg_npu_queue_ready(int make_room);
+int fge_lsfg_npu_queue_peek(int make_room, uint32_t *w, uint32_t *h, uint32_t *ngen);
 uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer cmd, const VkImage *images, const VkImageView *views, uint32_t capacity,
                                 VkImage *real, uint32_t *w, uint32_t *h);
 void fge_lsfg_npu_queue_drop(void);
 int fge_lsfg_npu_answer_fd(void);
+
+#ifndef FGE_T2_TYPES_DEFINED
+#define FGE_T2_TYPES_DEFINED
+typedef struct fge_t2_buf {
+    int fd;               /* DMA-BUF fd of linear RGBA8 AHardwareBuffer (borrowed; engine dups on register) */
+    uint32_t stride;      /* row stride in bytes */
+    uint32_t size;        /* total buffer bytes (>= stride * h) */
+    int32_t slot_id;      /* caller-owned pool/ring index */
+    void *handle;         /* caller-owned opaque handle (e.g. AHardwareBuffer *) */
+} fge_t2_buf;
+
+typedef struct fge_t2_callbacks {
+    void *ctx;
+    /* Called on NPU worker thread: acquire up to `want` free linear RGBA8 display AHB slots of size w x h
+     * (waiting on SF release_fd). Returns count acquired (0..want) and populates out[0..count-1]. */
+    int (*acquire_out)(void *ctx, uint32_t w, uint32_t h, int want, fge_t2_buf *out);
+    /* Called on NPU worker thread if a frame fails after acquire_out so display slots are returned idle. */
+    void (*abort_out)(void *ctx, const fge_t2_buf *out, int n);
+} fge_t2_callbacks;
+
+typedef struct fge_t2_done {
+    uint32_t w, h;
+    int ngen;                         /* 0..VKP_FG_MAX_GENERATIONS generated linear AHBs finished by DSP */
+    fge_t2_buf gen[3];                /* finished generated display AHBs (cache-flushed by DSP) */
+    fge_t2_buf real;                  /* the real linear input AHB (finished by GPU detile blit) */
+} fge_t2_done;
+#endif
+
+void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb);
+int  fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h);
+int  fge_lsfg_npu_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, uint32_t w, uint32_t h,
+                            uint32_t planned, uint32_t serial);
+int  fge_lsfg_npu_t2_take(int make_room, fge_t2_done *out);
+void fge_lsfg_npu_t2_forget_fd(int fd);
+
 void fge_frame_done(void);
 void fge_idle(void);
 const char *fge_engine_name(int kind);

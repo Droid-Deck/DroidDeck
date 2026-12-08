@@ -185,7 +185,7 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
     chain_.reset();
     chain_ = std::make_unique<LsfgChain>(device_, *shaders_, VkExtent2D{width, height}, format,
                                          fitNow_.width ? (float)fitNow_.width / (float)width : scale,
-                                         fitNow_);
+                                         fitNow_, npuOn_);
     if (!chain_->Valid()) {
         LSFG_LOGW("chain build failed at %ux%u; frame generation unavailable", width, height);
         chain_.reset();
@@ -306,6 +306,18 @@ uint32_t Engine::npuFrame(VkCommandBuffer cmd, VkImage source, uint32_t planned,
     if (npu_.queueFrame(cmd, source, count, planned, warm_, capacity, serial)) return 0;
     return npu_.frame(cmd, source, count, planned, warm_, pacer_.Config().target_rate != 0, images,
                       views, capacity, serial);
+}
+
+bool Engine::npuT2Submit(const lsfg_npu_t2_buf* in, VkFence gpuFence, uint32_t w, uint32_t h,
+                         uint32_t planned, uint32_t serial) {
+    if (!chain_ || !chain_->Valid() || !npuOn_) return false;
+    const LsfgPacerStats rates = pacer_.Stats();
+    if (rates.source_rate >= 1.0f)
+        planned = npu_.fitRefresh(planned, rates.refresh_rate / rates.source_rate);
+    const uint64_t count = frameCount_++;
+    lastCount_ = count;
+    lastGenerations_ = warm_ ? planned : 0;
+    return npu_.t2Submit(in, gpuFence, VkExtent2D{w, h}, warm_ ? planned : 0u, serial);
 }
 
 float Engine::sourceRate() const { return pacer_.Stats().source_rate; }

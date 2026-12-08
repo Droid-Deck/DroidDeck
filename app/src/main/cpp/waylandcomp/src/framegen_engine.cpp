@@ -47,10 +47,65 @@ std::unique_ptr<ddfg::Engine> g_ddfg;
 std::vector<std::unique_ptr<ddfg::Engine>> g_retained_ddfg;
 int g_kind = -1;
 char g_build[96] = "";
+fge_t2_callbacks g_t2_cb{};
+bool g_has_t2_cb = false;
+
+lsfg_npu_t2_buf toNpuT2Buf(const fge_t2_buf &b) {
+    lsfg_npu_t2_buf out{};
+    out.fd = b.fd;
+    out.stride = b.stride;
+    out.size = b.size;
+    out.slot_id = b.slot_id;
+    out.handle = b.handle;
+    return out;
+}
+
+fge_t2_buf toFgeT2Buf(const lsfg_npu_t2_buf &b) {
+    fge_t2_buf out{};
+    out.fd = b.fd;
+    out.stride = b.stride;
+    out.size = b.size;
+    out.slot_id = b.slot_id;
+    out.handle = b.handle;
+    return out;
+}
+
+int t2AcquireTrampoline(void *, uint32_t w, uint32_t h, int want, lsfg_npu_t2_buf *out) {
+    if (!g_has_t2_cb || !g_t2_cb.acquire_out || want <= 0) return 0;
+    if (want > LSFG_NPU_GENS) want = LSFG_NPU_GENS;
+    fge_t2_buf tmp[LSFG_NPU_GENS]{};
+    int got = g_t2_cb.acquire_out(g_t2_cb.ctx, w, h, want, tmp);
+    if (got < 0) got = 0;
+    if (got > want) got = want;
+    for (int i = 0; i < got; i++) out[i] = toNpuT2Buf(tmp[i]);
+    return got;
+}
+
+void t2AbortTrampoline(void *, const lsfg_npu_t2_buf *out, int n) {
+    if (!g_has_t2_cb || !g_t2_cb.abort_out || !out || n <= 0) return;
+    if (n > LSFG_NPU_GENS) n = LSFG_NPU_GENS;
+    fge_t2_buf tmp[LSFG_NPU_GENS]{};
+    for (int i = 0; i < n; i++) tmp[i] = toFgeT2Buf(out[i]);
+    g_t2_cb.abort_out(g_t2_cb.ctx, tmp, n);
+}
+
+void applyT2CallbacksToLsfg() {
+    if (!g_lsfg) return;
+    if (g_has_t2_cb && g_t2_cb.acquire_out) {
+        lsfg_npu_t2_cb cb{};
+        cb.ctx = nullptr;
+        cb.acquire_out = t2AcquireTrampoline;
+        cb.abort_out = t2AbortTrampoline;
+        g_lsfg->npu().setT2Callbacks(&cb);
+    } else {
+        g_lsfg->npu().setT2Callbacks(nullptr);
+    }
+}
 
 #define FGE_INSTANCE_FUNCS(X)                                                              \
     X(GetPhysicalDeviceProperties) X(GetPhysicalDeviceMemoryProperties)                    \
     X(GetPhysicalDeviceFeatures2) X(GetPhysicalDeviceFormatProperties)                     \
+    X(GetPhysicalDeviceImageFormatProperties)                                              \
     X(GetPhysicalDeviceQueueFamilyProperties) X(GetDeviceProcAddr)
 #define FGE_DEVICE_FUNCS(X)                                                                \
     X(AllocateDescriptorSets) X(AllocateMemory) X(BindBufferMemory) X(BindImageMemory)     \
@@ -60,7 +115,8 @@ char g_build[96] = "";
     X(CreateSampler) X(CreateShaderModule) X(DestroyBuffer) X(DestroyDescriptorPool)        \
     X(DestroyDescriptorSetLayout) X(DestroyImage) X(DestroyImageView) X(DestroyPipeline)    \
     X(DestroyPipelineLayout) X(DestroySampler) X(DestroyShaderModule) X(FreeMemory)         \
-    X(GetBufferMemoryRequirements) X(GetImageMemoryRequirements) X(MapMemory) X(UnmapMemory) \
+    X(GetBufferMemoryRequirements) X(GetImageMemoryRequirements) X(GetImageSubresourceLayout) \
+    X(GetMemoryFdPropertiesKHR) X(MapMemory) X(UnmapMemory)                                 \
     X(UpdateDescriptorSets) X(CmdClearColorImage) X(DeviceWaitIdle) X(ResetDescriptorPool)  \
     X(QueueSubmit) X(CreateFence) X(DestroyFence) X(WaitForFences)        \
     X(ResetFences) X(GetFenceStatus) X(CreateSemaphore) X(DestroySemaphore)                 \
@@ -264,6 +320,7 @@ int fge_start(int kind, const char *cache_path) {
         return -1;
     }
     g_lsfg = std::move(e);
+    applyT2CallbacksToLsfg();
     g_kind = 0;
     std::snprintf(g_build, sizeof(g_build), "spirv target 0x%x, cache %s",
                   g_caps.features.spirvTarget, cache_path);
@@ -411,8 +468,23 @@ uint32_t fge_lsfg_npu_frame(VkCommandBuffer cmd, VkImage source, uint32_t planne
 
 int fge_lsfg_npu_queues(void) { return fge_lsfg_npu_active() && g_lsfg->npu().queues() ? 1 : 0; }
 
+VkImage fge_lsfg_npu_queued_image(uint32_t w, uint32_t h, VkFormat fmt) {
+    return fge_lsfg_npu_active() ? g_lsfg->npu().queuedImage(VkExtent2D{w, h}, fmt) : VK_NULL_HANDLE;
+}
+
 int fge_lsfg_npu_queue_ready(int make_room) {
     return fge_lsfg_npu_active() && g_lsfg->npu().queueReady(make_room != 0) ? 1 : 0;
+}
+
+int fge_lsfg_npu_queue_peek(int make_room, uint32_t *w, uint32_t *h, uint32_t *ngen) {
+    if (!fge_lsfg_npu_active()) return 0;
+    VkExtent2D e{};
+    uint32_t n = 0;
+    if (!g_lsfg->npu().queuePeek(make_room != 0, &e, &n)) return 0;
+    if (w) *w = e.width;
+    if (h) *h = e.height;
+    if (ngen) *ngen = n;
+    return 1;
 }
 
 uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer cmd, const VkImage *images, const VkImageView *views, uint32_t capacity,
@@ -425,10 +497,49 @@ uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer cmd, const VkImage *images, cons
 }
 
 void fge_lsfg_npu_queue_drop(void) {
-    if (g_kind == 0 && g_lsfg) g_lsfg->npu().queueDrop("the game is shown another way now");
+    if (g_kind == 0 && g_lsfg) {
+        g_lsfg->npu().queueDrop("the game is shown another way now");
+        g_lsfg->npu().t2Drop();
+    }
 }
 
 int fge_lsfg_npu_answer_fd(void) { return lsfg::NpuHost::answerFd(); }
+
+void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) {
+    if (cb) { g_t2_cb = *cb; g_has_t2_cb = true; }
+    else { g_t2_cb = fge_t2_callbacks{}; g_has_t2_cb = false; }
+    applyT2CallbacksToLsfg();
+}
+
+int fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h) {
+    return fge_lsfg_npu_active() && g_lsfg->npu().t2Supported(VkExtent2D{w, h}) ? 1 : 0;
+}
+
+int fge_lsfg_npu_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, uint32_t w, uint32_t h,
+                           uint32_t planned, uint32_t serial) {
+    if (!fge_lsfg_npu_active() || !in) return 0;
+    const lsfg_npu_t2_buf nb = toNpuT2Buf(*in);
+    return g_lsfg->npuT2Submit(&nb, gpu_fence, w, h, planned, serial) ? 1 : 0;
+}
+
+int fge_lsfg_npu_t2_take(int make_room, fge_t2_done *out) {
+    if (!fge_lsfg_npu_active()) return 0;
+    lsfg::NpuHost::T2Done done{};
+    if (!g_lsfg->npu().t2Take(make_room != 0, &done)) return 0;
+    if (out) {
+        std::memset(out, 0, sizeof *out);
+        out->w = done.extent.width;
+        out->h = done.extent.height;
+        out->ngen = done.ngen;
+        out->real = toFgeT2Buf(done.real);
+        for (int g = 0; g < done.ngen && g < 3; g++) out->gen[g] = toFgeT2Buf(done.gen[g]);
+    }
+    return 1;
+}
+
+void fge_lsfg_npu_t2_forget_fd(int fd) {
+    if (g_kind == 0 && g_lsfg) g_lsfg->npu().t2ForgetFd(fd);
+}
 
 void fge_frame_done(void) { if (g_kind == 0 && g_lsfg) g_lsfg->frameDone(); }
 

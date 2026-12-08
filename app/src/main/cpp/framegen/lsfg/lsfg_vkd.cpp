@@ -60,6 +60,10 @@ bool lsfgVkdInit(const VkTable& table) {
     vkd.CmdCopyBufferToImage = table.CmdCopyBufferToImage;
     vkd.CmdCopyImageToBuffer = table.CmdCopyImageToBuffer;
     vkd.WaitForFences = table.WaitForFences;
+    vkd.GetPhysicalDeviceFormatProperties = table.GetPhysicalDeviceFormatProperties;
+    vkd.GetPhysicalDeviceImageFormatProperties = table.GetPhysicalDeviceImageFormatProperties;
+    vkd.GetImageSubresourceLayout = table.GetImageSubresourceLayout;
+    vkd.GetMemoryFdPropertiesKHR = table.GetMemoryFdPropertiesKHR;
 
     g_ready = ok;
     return ok;

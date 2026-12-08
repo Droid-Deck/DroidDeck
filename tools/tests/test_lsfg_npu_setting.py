@@ -171,11 +171,18 @@ class LsfgNpuSettingTest(unittest.TestCase):
             subprocess.run([str(folder / 'folders')], check=True, capture_output=True, timeout=10)
 
     def test_the_engine_gets_the_option_with_the_rest_of_the_configuration(self):
-        run = function(SOURCE.read_text(), 'vkp_framegen_run')
-        configure = run.index('fge_configure(')
-        self.assertLess(run.index('atomic_exchange(&g_cfg_dirty, 0)'), configure)
-        self.assertLess(configure, run.index('fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu)'))
-        self.assertLess(run.index('fge_configure_lsfg_npu('), run.index('fge_prepare('))
+        text = SOURCE.read_text()
+        run = function(text, 'vkp_framegen_run')
+        if 'sync_engine_config(' in run:
+            sync = function(text, 'sync_engine_config')
+            self.assertLess(sync.index('fge_configure('), sync.index('fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu)'))
+            self.assertLess(run.index('atomic_exchange(&g_cfg_dirty, 0)'), run.index('sync_engine_config('))
+            self.assertLess(run.index('sync_engine_config('), run.index('fge_prepare('))
+        else:
+            configure = run.index('fge_configure(')
+            self.assertLess(run.index('atomic_exchange(&g_cfg_dirty, 0)'), configure)
+            self.assertLess(configure, run.index('fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu)'))
+            self.assertLess(run.index('fge_configure_lsfg_npu('), run.index('fge_prepare('))
 
 
 if __name__ == '__main__':

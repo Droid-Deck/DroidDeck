@@ -66,6 +66,8 @@ public:
     bool npuActive() const { return npuOn_; }
     uint32_t npuFrame(VkCommandBuffer cmd, VkImage source, uint32_t planned, const VkImage* images,
                       const VkImageView* views, uint32_t capacity, uint32_t serial);
+    bool npuT2Submit(const lsfg_npu_t2_buf* in, VkFence gpuFence, uint32_t w, uint32_t h,
+                     uint32_t planned, uint32_t serial);
     void frameDone() { if (npuOn_) npu_.frameDone(); }
     void idle() { npu_.release(); }
     NpuHost& npu() { return npu_; }

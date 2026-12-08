@@ -13,11 +13,13 @@ LSFG = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/framegen/lsfg'
 HEADERS = {
     'lsfg_common.hpp': '''#pragma once
 #include <cstdint>
+#include <vector>
 #include <vulkan/vulkan.h>
 namespace lsfg {
 class Device {
 public:
     VkDevice Handle() const { return (VkDevice)(uintptr_t)1; }
+    VkPhysicalDevice PhysicalHandle() const { return (VkPhysicalDevice)(uintptr_t)1; }
     uint32_t FindMemoryType(uint32_t, VkMemoryPropertyFlags) const { return 0; }
 };
 class LsfgImage {
@@ -25,9 +27,15 @@ public:
     VkExtent2D extent{};
     uintptr_t id{};
     VkImageLayout layout{};
+    bool linearHost{};
+    uint32_t rowPitch{};
+    std::vector<uint8_t> linearBuf;
     VkImage Handle() const { return (VkImage)id; }
     VkExtent2D Extent() const { return extent; }
     VkImageLayout Layout() const { return layout; }
+    bool IsLinearHost() const { return linearHost; }
+    const uint8_t* LinearHostData() const { return linearBuf.empty() ? nullptr : linearBuf.data(); }
+    uint32_t LinearRowPitch() const { return rowPitch; }
     void SetLayout(VkImageLayout l) { layout = l; }
 };
 }
@@ -42,6 +50,10 @@ struct LsfgVkDispatch {
     PFN_vkFreeMemory FreeMemory; PFN_vkBindBufferMemory BindBufferMemory; PFN_vkMapMemory MapMemory;
     PFN_vkUnmapMemory UnmapMemory; PFN_vkCmdPipelineBarrier CmdPipelineBarrier; PFN_vkCmdCopyImage CmdCopyImage;
     PFN_vkCmdCopyImageToBuffer CmdCopyImageToBuffer; PFN_vkCmdCopyBufferToImage CmdCopyBufferToImage;
+    PFN_vkGetPhysicalDeviceFormatProperties GetPhysicalDeviceFormatProperties;
+    PFN_vkGetPhysicalDeviceImageFormatProperties GetPhysicalDeviceImageFormatProperties;
+    PFN_vkGetImageSubresourceLayout GetImageSubresourceLayout;
+    PFN_vkGetMemoryFdPropertiesKHR GetMemoryFdPropertiesKHR;
 };
 extern LsfgVkDispatch vkd;
 }
@@ -53,25 +65,46 @@ namespace lsfg {
 class LsfgShaders;
 class LsfgChain {
 public:
-    LsfgImage flow[7], motion[3], input[2], queued[6], levels[3][7];
+    LsfgImage flow[2][7], motion[3], input[2], queued[6], levels[6][7];
     uint64_t shown{};
     uint32_t queueDrops{};
+    bool linearMips{}, linearQueuedMips{};
+    int queuedGenCalls{};
     LsfgChain() {
-        for (int i = 0; i < 7; i++) flow[i].extent = {std::max(1u, 64u >> i), std::max(1u, 32u >> i)};
+        for (int s = 0; s < 2; s++)
+            for (int i = 0; i < 7; i++) flow[s][i].extent = {std::max(1u, 64u >> i), std::max(1u, 32u >> i)};
         for (auto& m : motion) m.extent = {16, 8};
-        for (int i = 0; i < 6; i++) queued[i].id = 100 + i;
+        for (int i = 0; i < 6; i++) {
+            queued[i].id = 100 + i;
+            for (int l = 0; l < 7; l++) levels[i][l].extent = {std::max(1u, 64u >> l), std::max(1u, 32u >> l)};
+        }
     }
-    LsfgImage& FlowLevel(size_t l) { return flow[l]; }
+    void EnableLinearQueued() {
+        linearQueuedMips = true;
+        for (int i = 0; i < 6; i++)
+            for (int l = 0; l < 7; l++) {
+                uint32_t w = levels[i][l].extent.width, h = levels[i][l].extent.height;
+                levels[i][l].linearHost = true;
+                levels[i][l].rowPitch = (w + 63u) & ~63u;
+                levels[i][l].linearBuf.assign((size_t)levels[i][l].rowPitch * h, (uint8_t)(0x40 + i));
+            }
+    }
+    LsfgImage& FlowLevel(size_t l, size_t s = 0) { return flow[linearMips ? (s % 2) : 0][l]; }
+    bool HasLinearMips() const { return linearMips; }
+    bool HasLinearQueuedMips() const { return linearQueuedMips; }
     LsfgImage& Motion(size_t i) { return motion[i]; }
     LsfgImage& Input(uint64_t n) { return input[n % 2]; }
     LsfgImage& Queued(size_t s) { return queued[s]; }
-    LsfgImage& QueuedLevel(size_t s, size_t l) { return levels[s / 2][l]; }
+    LsfgImage& QueuedLevel(size_t s, size_t l) { return levels[s][l]; }
     bool MakeQueue(const Device&, const LsfgShaders&, VkFormat) { return true; }
     void DropQueue() { ++queueDrops; }
     void DispatchQueued(VkCommandBuffer, size_t) {}
     void DispatchMipmaps(VkCommandBuffer, uint64_t) {}
     void SetTarget(const Device&, size_t, size_t, uint32_t, VkImageView) {}
     void DispatchGenerate(VkCommandBuffer, uint64_t, size_t, size_t, uint32_t, VkImage, VkExtent2D) {}
+    void DispatchGenerateQueued(const Device&, VkCommandBuffer, size_t, size_t, size_t, VkImage, VkImageView, VkExtent2D) {
+        queuedGenCalls++;
+    }
 };
 }
 ''',
@@ -142,6 +175,18 @@ class LsfgNpuQueueTest(unittest.TestCase):
 
     def test_nothing_of_the_queue_runs_with_the_option_off(self):
         self.check('disabled')
+
+    def test_tier1_f16_direct_compose_direct_ring_and_peek(self):
+        self.check('t1_direct')
+
+    def test_tier1_linear_r8_mipmaps_skip_copy_to_buffer(self):
+        self.check('linear_mips')
+
+    def test_tier2_submit_take_and_forget_fd(self):
+        self.check('tier2')
+
+    def test_tier2_refused_map_falls_back_cleanly_to_tier1(self):
+        self.check('tier2_fallback')
 
 
 if __name__ == '__main__':

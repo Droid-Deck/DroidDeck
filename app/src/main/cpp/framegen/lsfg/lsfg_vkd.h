@@ -44,6 +44,10 @@ struct LsfgVkDispatch {
     PFN_vkCmdCopyBufferToImage        CmdCopyBufferToImage        = nullptr;
     PFN_vkCmdCopyImageToBuffer        CmdCopyImageToBuffer        = nullptr;
     PFN_vkWaitForFences               WaitForFences               = nullptr;
+    PFN_vkGetPhysicalDeviceFormatProperties GetPhysicalDeviceFormatProperties = nullptr;
+    PFN_vkGetPhysicalDeviceImageFormatProperties GetPhysicalDeviceImageFormatProperties = nullptr;
+    PFN_vkGetImageSubresourceLayout   GetImageSubresourceLayout   = nullptr;
+    PFN_vkGetMemoryFdPropertiesKHR    GetMemoryFdPropertiesKHR    = nullptr;
 };
 
 extern LsfgVkDispatch vkd;

@@ -2,6 +2,7 @@
  * fences the cases signal. test_lsfg_npu_queue.py puts the small classes below in the place of the LSFG chain's headers. */
 #include "lsfg_npu_host.hpp"
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -28,6 +29,8 @@ static constexpr int kPlaces = 6;
 static std::atomic<int> signalled[kPlaces + 1], waiting[kPlaces + 1];
 static uint64_t sent, finished;
 static int supported = 1, supportedAsked, canQueue = 1, settles, lastFence;
+static int copyImageCalls, toBufferCalls, forgotImages;
+static std::vector<VkImage> forgotList;
 /* The host's clock (the build renames its clock_gettime to this one): a paused test machine is no pause of the game. */
 static double clockMs = 1000;
 extern "C" int clock_gettime(clockid_t, struct timespec* t) noexcept {
@@ -51,6 +54,7 @@ VkFence vkp_pass_queue(void) {
     lastFence = f;
     return (VkFence)(uintptr_t)f;
 }
+void vkp_effects_forget_image(VkImage img) { forgotImages++; forgotList.push_back(img); }
 void droiddeck_log(const char*, const char*, ...) {}
 }
 static VkResult waitFences(VkDevice, uint32_t, const VkFence* f, VkBool32, uint64_t ns) {
@@ -76,8 +80,8 @@ static VkResult map(VkDevice, VkDeviceMemory m, VkDeviceSize, VkDeviceSize, VkMe
 static void unmap(VkDevice, VkDeviceMemory) {}
 static void barrier(VkCommandBuffer, VkPipelineStageFlags, VkPipelineStageFlags, VkDependencyFlags, uint32_t,
                     const VkMemoryBarrier*, uint32_t, const VkBufferMemoryBarrier*, uint32_t, const VkImageMemoryBarrier*) {}
-static void copyImage(VkCommandBuffer, VkImage, VkImageLayout, VkImage, VkImageLayout, uint32_t, const VkImageCopy*) {}
-static void toBuffer(VkCommandBuffer, VkImage, VkImageLayout, VkBuffer, uint32_t, const VkBufferImageCopy*) {}
+static void copyImage(VkCommandBuffer, VkImage, VkImageLayout, VkImage, VkImageLayout, uint32_t, const VkImageCopy*) { copyImageCalls++; }
+static void toBuffer(VkCommandBuffer, VkImage, VkImageLayout, VkBuffer, uint32_t, const VkBufferImageCopy*) { toBufferCalls++; }
 static void toImage(VkCommandBuffer, VkBuffer, VkImage, VkImageLayout, uint32_t, const VkBufferImageCopy*) {}
 namespace lsfg { LsfgVkDispatch vkd; }
 
@@ -86,8 +90,11 @@ struct lsfg_npu {
     lsfg_npu_msg layout;
     uint8_t* mem;
     uint32_t ts;
+    int t2_last_gen;
 };
 static std::atomic<int> failNext, opened, openable{1};
+static std::atomic<int> advertiseF16{0}, advertiseTier2{0}, refuseT2Map{0};
+static std::atomic<int> t2Maps{0}, t2Unmaps{0}, t2Runs{0}, nextT2Slot{1};
 static std::vector<uint32_t> numbers;   // the frames' numbers as the service was told them
 static uint32_t history;
 extern "C" {
@@ -115,7 +122,10 @@ lsfg_npu* lsfg_npu_local_open(void*, uint32_t w, uint32_t h) {
     }
     l.nmotion = 3;
     l.plan = 1u << LSFG_NPU_PLAN_MOTION | 1u << LSFG_NPU_PLAN_AGAIN;
+    if (advertiseF16) l.plan |= 1u << LSFG_NPU_PLAN_F16;
+    if (advertiseTier2) l.plan |= 1u << LSFG_NPU_PLAN_TIER2;
     l.status = 4 | 8 | 16;
+    l.mem_size = off;
     n->mem = new uint8_t[off]();
     opened++;
     return n;
@@ -124,15 +134,42 @@ int lsfg_npu_ready(lsfg_npu*) { return 1; }
 void lsfg_npu_offer(const lsfg_npu*, uint32_t* w, uint32_t* h) { *w = *h = 0; }
 const lsfg_npu_msg* lsfg_npu_layout(const lsfg_npu* n) { return &n->layout; }
 uint8_t* lsfg_npu_mem(const lsfg_npu* n) { return n->mem; }
+int lsfg_npu_mem_fd(const lsfg_npu*) { return -1; }
+int lsfg_npu_t2_map(lsfg_npu*, int fd, size_t size, int) {
+    assert(fd >= 0 && size > 0);
+    if (refuseT2Map) return -1;
+    t2Maps++;
+    return nextT2Slot++;
+}
+int lsfg_npu_t2_unmap(lsfg_npu*, int slot, int) {
+    assert(slot >= 1);
+    t2Unmaps++;
+    return 1;
+}
+int lsfg_npu_t2_send(lsfg_npu* n, uint32_t plan, uint32_t frame, uint32_t ts, const int32_t t2[16], uint32_t, uint32_t) {
+    n->ts = ts;
+    t2Runs++;
+    if (plan == LSFG_NPU_PLAN_AGAIN) {
+        n->t2_last_gen = 1;
+        return 1;
+    }
+    assert(numbers.empty() || frame > numbers.back());
+    history = !numbers.empty() && frame == numbers.back() + 1 ? history + 1 : 1;
+    numbers.push_back(frame);
+    n->t2_last_gen = (history >= 3 && t2[7] >= 1) ? 1 : 0;
+    return 1;
+}
 int lsfg_npu_send_ts(lsfg_npu* n, uint32_t plan, uint32_t frame, uint32_t ts, uint32_t, uint32_t) {
     n->ts = ts;
+    n->t2_last_gen = -1;
     if (plan == LSFG_NPU_PLAN_AGAIN) return 1;
     assert(numbers.empty() || frame > numbers.back());
     history = !numbers.empty() && frame == numbers.back() + 1 ? history + 1 : 1;
     numbers.push_back(frame);
+    const uint16_t val = advertiseF16 ? lsfg_npu_half_of((float)frame) : (uint16_t)frame;
     for (int i = 0; i < 3; i++) {   /* as early as a run can rewrite them */
         const lsfg_npu_region& r = n->layout.motion[i];
-        std::fill_n(reinterpret_cast<uint16_t*>(n->mem + r.off), r.w * r.h * 4, (uint16_t)frame);
+        std::fill_n(reinterpret_cast<uint16_t*>(n->mem + r.off), r.w * r.h * 4, val);
     }
     return 1;
 }
@@ -142,7 +179,7 @@ int lsfg_npu_recv(lsfg_npu* n, int, lsfg_npu_msg* done) {
     if (failNext.exchange(0)) return 0;
     done->status = n->ts;
     done->history = history;
-    done->has_motion = history >= 2;
+    done->has_motion = n->t2_last_gen >= 0 ? (uint32_t)n->t2_last_gen : (uint32_t)(history >= 2);
     return 1;
 }
 void lsfg_npu_close(lsfg_npu* n) { delete[] n->mem; delete n; }
@@ -398,6 +435,155 @@ static void fit() {
     assert(host.fitRefresh(2, 0.0f) == 2 && host.fitRefresh(0, 1.0f) == 0);
 }
 
+/* Tier 1: LSFG_NPU_PLAN_F16 zero-conversion, direct-compose (queuedImage skips copy), direct ring (no queueOut copy), queuePeek, detach forget. */
+static void t1_direct() {
+    advertiseF16 = 1;
+    // Prime queueMade_ with frame 0 (first frame builds queue).
+    assert(frame());
+    gpu(1);
+    usleep(500);
+    take(false);
+    // Now queueMade_ is true and service is connected -> queuedImage returns next Queued(k)!
+    copyImageCalls = 0;
+    chain.queuedGenCalls = 0;
+    for (int i = 0; i < 6; i++) {
+        VkImage qimg = host.queuedImage(extent, VK_FORMAT_R8G8B8A8_UNORM);
+        assert(qimg != VK_NULL_HANDLE);
+        const uint64_t n = count++;
+        clockMs += 16;
+        assert(host.queueFrame(VK_NULL_HANDLE, qimg, n, planned, true, 3, ++serial));
+        in.push_back(n);
+        gpu(1);
+        for (int w = 0; w < 200 && !host.queueReady(false); w++) usleep(500);
+        VkExtent2D pe{};
+        uint32_t pngen = 99;
+        assert(host.queuePeek(false, &pe, &pngen) && pe.width == extent.width && pe.height == extent.height);
+        // Peeking again must be idempotent (does not pop!).
+        uint32_t pngen2 = 77;
+        assert(host.queuePeek(false, &pe, &pngen2) && pngen2 == pngen);
+        const VkImage images[3]{};
+        const VkImageView views[3]{};
+        VkImage real{};
+        VkExtent2D e{};
+        const uint32_t gn = host.queueOut(VK_NULL_HANDLE, images, views, 3, &real, &e);
+        assert(gn == pngen);
+        assert(real == qimg);
+        out.push_back(n);
+        generated.push_back(gn);
+    }
+    // Zero VkCmdCopyImage calls for all 6 direct-compose + direct-ring frames!
+    assert(copyImageCalls == 0);
+    assert(chain.queuedGenCalls > 0);
+    assert(generated.back() == 2);
+    forgotImages = 0;
+    forgotList.clear();
+    host.detach();
+    assert(forgotImages == (int)NpuHost::kFlights);
+}
+
+/* Tier 1: linear host-cached R8 mipmaps skip vkCmdCopyImageToBuffer completely. */
+static void linear_mips() {
+    advertiseF16 = 1;
+    chain.EnableLinearQueued();
+    toBufferCalls = 0;
+    run(10);
+    drain();
+    assert(toBufferCalls == 0);
+    assert(generated.back() == 2);
+}
+
+/* Tier 2: submit -> worker acquire_out -> take (x2 and x3) -> forget_fd. */
+struct T2Pool {
+    int outFds[4];
+    int nextOut;
+    int acquired, aborted;
+};
+static int mockAcquire(void* ctx, uint32_t w, uint32_t h, int want, lsfg_npu_t2_buf* out) {
+    auto* pool = static_cast<T2Pool*>(ctx);
+    for (int i = 0; i < want; i++) {
+        out[i] = {};
+        out[i].fd = pool->outFds[(pool->nextOut++) % 4];
+        out[i].stride = w * 4;
+        out[i].size = w * h * 4;
+        out[i].slot_id = i;
+        out[i].handle = (void*)(uintptr_t)(0x1000 + i);
+    }
+    pool->acquired += want;
+    return want;
+}
+static void mockAbort(void* ctx, const lsfg_npu_t2_buf*, int n) {
+    static_cast<T2Pool*>(ctx)->aborted += n;
+}
+
+static void tier2() {
+    advertiseF16 = 1;
+    advertiseTier2 = 1;
+    T2Pool pool{};
+    for (int i = 0; i < 4; i++) { pool.outFds[i] = open("/dev/null", O_RDONLY | O_CLOEXEC); assert(pool.outFds[i] >= 0); }
+    lsfg_npu_t2_cb cb{&pool, mockAcquire, mockAbort};
+    host.setT2Callbacks(&cb);
+    assert(host.t2Supported(extent));
+
+    int inFds[6];
+    for (int i = 0; i < 6; i++) { inFds[i] = open("/dev/null", O_RDONLY | O_CLOEXEC); assert(inFds[i] >= 0); }
+    std::vector<int> ngens;
+    for (int i = 0; i < 8; i++) {
+        lsfg_npu_t2_buf inBuf{};
+        inBuf.fd = inFds[i % 6];
+        inBuf.stride = extent.width * 4;
+        inBuf.size = extent.width * extent.height * 4;
+        inBuf.slot_id = i % 6;
+        inBuf.handle = (void*)(uintptr_t)(0x2000 + i);
+        const VkFence f = vkp_pass_queue();
+        clockMs += 16;
+        assert(host.t2Submit(&inBuf, f, extent, 2, ++serial));
+        gpu(1);
+        NpuHost::T2Done done{};
+        for (int w = 0; w < 400 && !host.t2Take(false, &done); w++) usleep(500);
+        assert(done.real.handle == inBuf.handle && done.extent.width == extent.width);
+        ngens.push_back(done.ngen);
+    }
+    assert(ngens[0] == 0 && ngens[1] == 0 && ngens[2] == 2 && ngens.back() == 2);
+    assert(t2Maps > 0 && t2Runs > 0);
+    for (int i = 0; i < 6; i++) host.t2ForgetFd(inFds[i]);
+    for (int i = 0; i < 4; i++) host.t2ForgetFd(pool.outFds[i]);
+    for (int w = 0; w < 200 && t2Unmaps < t2Maps; w++) usleep(1000);
+    assert(t2Unmaps == t2Maps);
+    for (int i = 0; i < 6; i++) close(inFds[i]);
+    for (int i = 0; i < 4; i++) close(pool.outFds[i]);
+}
+
+/* Tier 2: refused T2_MAP delivers real frame with ngen=0, disables Tier 2, and leaves Tier 1 working! */
+static void tier2_fallback() {
+    advertiseF16 = 1;
+    advertiseTier2 = 1;
+    refuseT2Map = 1;
+    T2Pool pool{};
+    for (int i = 0; i < 4; i++) { pool.outFds[i] = open("/dev/null", O_RDONLY | O_CLOEXEC); assert(pool.outFds[i] >= 0); }
+    lsfg_npu_t2_cb cb{&pool, mockAcquire, mockAbort};
+    host.setT2Callbacks(&cb);
+    assert(host.t2Supported(extent));
+
+    int inFd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    assert(inFd >= 0);
+    lsfg_npu_t2_buf inBuf{inFd, extent.width * 4, extent.width * extent.height * 4, 0, (void*)(uintptr_t)0x3000};
+    const VkFence f = vkp_pass_queue();
+    clockMs += 16;
+    assert(host.t2Submit(&inBuf, f, extent, 1, ++serial));
+    gpu(1);
+    NpuHost::T2Done done{};
+    for (int w = 0; w < 400 && !host.t2Take(false, &done); w++) usleep(500);
+    assert(done.real.handle == inBuf.handle && done.ngen == 0);
+    // Tier 2 is now disabled, and Tier 1 continues seamlessly on the SAME session!
+    assert(!host.t2Supported(extent));
+    const int beforeOpens = opened;
+    run(8);
+    drain();
+    assert(opened == beforeOpens && generated.back() == 2);
+    close(inFd);
+    for (int i = 0; i < 4; i++) close(pool.outFds[i]);
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     const std::string name = argv[1];
@@ -424,6 +610,10 @@ int main(int argc, char** argv) {
     else if (name == "fit") fit();
     else if (name == "unopened") unopened();
     else if (name == "nodll") nodll();
+    else if (name == "t1_direct") t1_direct();
+    else if (name == "linear_mips") linear_mips();
+    else if (name == "tier2") tier2();
+    else if (name == "tier2_fallback") tier2_fallback();
     else return 2;
     return 0;
 }

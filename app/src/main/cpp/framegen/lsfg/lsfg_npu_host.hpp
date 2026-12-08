@@ -69,6 +69,8 @@ public:
     static constexpr uint64_t kFlights = 6;
     // Frames of this session are queued wherever they can be.
     bool queues() const;
+    // Returns the next queued NPU picture VkImage for direct composition at extent/format, or VK_NULL_HANDLE.
+    VkImage queuedImage(VkExtent2D extent, VkFormat format) const;
     // The generated frames to ask for when a game frame has `room` panel refreshes (0: not known).
     uint32_t fitRefresh(uint32_t planned, float room);
     // Takes a frame in, or returns false when it has to go through frame().
@@ -76,6 +78,8 @@ public:
                     uint32_t serial);
     // The oldest frame on its way has its answer. With `makeRoom` a full queue counts as well, and queueOut then waits.
     bool queueReady(bool makeRoom);
+    // Peeks the oldest ready queued frame's dimensions and generated count WITHOUT popping it.
+    bool queuePeek(bool makeRoom, VkExtent2D* extent, uint32_t* ngen);
     // Records the frames generated before the oldest frame into images[0 ..] and returns their number; *real is that
     // frame's own picture, in GENERAL.
     uint32_t queueOut(VkCommandBuffer cmd, const VkImage* images, const VkImageView* views, uint32_t capacity,
@@ -84,6 +88,20 @@ public:
     void queueDrop(const char* why);
     // Readable when the engine has answered (-1 before there is an engine to answer).
     static int answerFd();
+
+    // Tier 2: unified DSP mipmaps + flow + generate -> direct linear RGBA8 AHB scanout.
+    struct T2Done {
+        VkExtent2D extent{};
+        int ngen{};
+        lsfg_npu_t2_buf gen[LSFG_NPU_GENS]{};
+        lsfg_npu_t2_buf real{};
+    };
+    void setT2Callbacks(const lsfg_npu_t2_cb* cb);
+    bool t2Supported(VkExtent2D extent);
+    bool t2Submit(const lsfg_npu_t2_buf* in, VkFence gpuFence, VkExtent2D extent, uint32_t planned, uint32_t serial);
+    bool t2Take(bool makeRoom, T2Done* out);
+    void t2ForgetFd(int fd);
+    void t2Drop();
 
     // A frame that is not queued: `count` is this frame's number, `planned` the generated frames the pacer wants for it
     // (shown with the next frame). Records the frames generated between count - 2 and count - 1 into images[0 ..], this frame's
@@ -101,8 +119,19 @@ private:
         uint8_t* map{};
         VkDeviceSize size{};
     };
+    struct RpcmemImport {
+        int srcFd{-1};
+        VkBuffer buffer{VK_NULL_HANDLE};
+        VkDeviceMemory memory{VK_NULL_HANDLE};
+        VkDeviceSize size{};
+        bool tried{};
+        bool ok{};
+    };
     bool makeMem(Mem& m, VkDeviceSize size, VkBufferUsageFlags usage);
     void freeMem(Mem& m);
+    bool tryImportRpcmem(int memFd, VkDeviceSize size);
+    void freeRpcmem();
+    bool hasInputs() const;
     bool attach(LsfgChain* chain, VkExtent2D extent);
     bool engineReady();
     bool makeQueue();
@@ -111,8 +140,12 @@ private:
     void takeOwed();
     void queueBare();
     void letGo();
+    bool t2Full() const { return t2In_ - t2Out_ >= kFlights - 1; }
+    void t2Feed();
+    void t2Bare();
     void readMips(VkCommandBuffer cmd, int flight = -1);
     void writeMotion(VkCommandBuffer cmd, uint32_t generation, VkBuffer from);
+    void writeMotionDirect(VkCommandBuffer cmd, VkBuffer from, const lsfg_npu_msg* layout);
     void copyFrame(VkCommandBuffer cmd, VkImage from, VkImageLayout fromOld, VkAccessFlags fromAccess,
                    VkImage to, VkImageLayout toOld, VkAccessFlags toAccess);
     void quiesce();
@@ -125,6 +158,9 @@ private:
     LsfgChain* refused_{};
     VkExtent2D extent_{};
     Mem in_{}, out_{};
+    RpcmemImport rpcMem_{};
+    VkDeviceSize inSize_{};
+    uint32_t mipStride_[LSFG_NPU_LEVELS]{};
     VkDeviceSize mipOff_[LSFG_NPU_LEVELS]{}, motOff_[LSFG_NPU_GENS][LSFG_NPU_IMAGES]{};
     lsfg_npu_xfer x_{};
 
@@ -161,6 +197,23 @@ private:
     float room_{};
     const LsfgShaders* shaders_{};
     VkFormat format_{};
+
+    // Tier 2 direct linear AHB ring.
+    struct T2Flight {
+        lsfg_npu_t2_buf in{};
+        lsfg_npu_t2_buf prev{};
+        bool hasPrev{};
+        uint64_t number{};
+        int generations{1};
+        bool bare{};
+        VkExtent2D extent{};
+        double sentMs{};
+    };
+    T2Flight t2Flight_[kFlights]{};
+    lsfg_npu_t2_cb t2Cb_{};
+    uint64_t t2In_{}, t2Posted_{}, t2Out_{}, t2Count_{};
+    int t2Owed_{};
+    bool t2Failed_{}, t2Refused_{}, t2Last_{};
 };
 
 }
