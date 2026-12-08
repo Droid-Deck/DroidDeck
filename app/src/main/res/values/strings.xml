@@ -631,6 +631,11 @@
     <string name="perf_pace_cores">Save power on steady games</string>
     <string name="perf_pace_cores_hint">Runs a game on the slower cores while it holds a steady frame rate, and back on its usual cores once it falls behind.</string>
     <string name="perf_client_ui">Client interface</string>
+    <string name="perf_steam_ui">Steam interface</string>
+    <string name="perf_steam_ui_lite">Lighter Steam interface</string>
+    <string name="perf_steam_ui_lite_hint">Turns off Steam’s blur and long decorative animations, which slow Big Picture down where Steam draws without the GPU (most Mali devices). Auto turns them off there. Applies when Steam starts.</string>
+    <string name="perf_steam_download_pause">Pause downloads while you use the controls</string>
+    <string name="perf_steam_download_pause_hint">Steam downloads pause when you press a button and continue 30 seconds after your last press, so Big Picture keeps up. Not while the Downloads page is open. Auto does this where Steam draws without the GPU. Applies when Steam starts.</string>
     <string name="perf_glthread">Threaded GL</string>
     <string name="perf_glthread_hint">May make Steam menus more responsive.</string>
     <string name="perf_zink">Zink: lazy descriptors</string>

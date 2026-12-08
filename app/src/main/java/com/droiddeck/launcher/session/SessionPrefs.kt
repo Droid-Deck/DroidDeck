@@ -1297,6 +1297,34 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("steamGpuCompositing", on && steamGpuCompositingAllowed()).apply()
     }
 
+    const val STEAM_UI_AUTO = "auto"
+    const val STEAM_UI_ON = "on"
+    const val STEAM_UI_OFF = "off"
+
+    private fun steamUiChoice(context: Context, key: String): String =
+        prefs(context).getString(key, STEAM_UI_AUTO)?.takeIf { it == STEAM_UI_ON || it == STEAM_UI_OFF } ?: STEAM_UI_AUTO
+
+    private fun setSteamUiChoice(context: Context, key: String, value: String) {
+        require(value == STEAM_UI_AUTO || value == STEAM_UI_ON || value == STEAM_UI_OFF)
+        prefs(context).edit().putString(key, value).apply()
+    }
+
+    /** Steam's blur and long decorative animations; automatic turns them off where its UI draws in software. */
+    fun steamUiLite(context: Context): String = steamUiChoice(context, "steamUiLite")
+
+    fun setSteamUiLite(context: Context, value: String) = setSteamUiChoice(context, "steamUiLite", value)
+
+    /** Steam downloads pausing while the controls are in use; automatic does so where its UI draws in software. */
+    fun steamDownloadPause(context: Context): String = steamUiChoice(context, "steamDownloadPause")
+
+    fun setSteamDownloadPause(context: Context, value: String) = setSteamUiChoice(context, "steamDownloadPause", value)
+
+    /** The session's environment for [steamUiLite] and [steamDownloadPause]: nothing when automatic. */
+    fun steamUiEnvironment(context: Context): List<String> = listOfNotNull(
+        steamUiLite(context).takeIf { it != STEAM_UI_AUTO }?.let { "DD_STEAM_UI_LITE=" + if (it == STEAM_UI_ON) "1" else "0" },
+        steamDownloadPause(context).takeIf { it != STEAM_UI_AUTO }?.let { "DD_STEAM_DOWNLOAD_PAUSE=" + if (it == STEAM_UI_ON) "1" else "0" },
+    )
+
     fun takeMemoryKillNotice(context: Context): Boolean {
         val on = prefs(context).getBoolean("memoryKillNotice", false)
         if (on) prefs(context).edit().putBoolean("memoryKillNotice", false).apply()
