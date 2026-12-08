@@ -202,12 +202,13 @@ void main() {
     // the source colour is blended with the current alpha.
     vec3 zeroA = texture(uPrev, uv).rgb;
     vec3 zeroB = texture(uCurr, uv).rgb;
-    float baseAgreement = abs(luma(C0) - luma(C1));
-    float zeroAgreement = abs(luma(zeroA) - luma(zeroB));
+    float basePhotometricError = min(eA, eB);
+    float zeroPhotometricError = abs(luma(zeroA) - luma(zeroB));
     const float d5Margin = 0.03;
     const float d5ErrorCap = 0.18;
-    bool zeroWins = zeroAgreement < d5ErrorCap
-                 && zeroAgreement + d5Margin < baseAgreement;
+    bool zeroWins = basePhotometricError > d5ErrorCap
+                 && zeroPhotometricError < d5ErrorCap
+                 && zeroPhotometricError + d5Margin < basePhotometricError;
     if (zeroWins) {
         warped = mix(zeroA, zeroB, alpha);
     }
