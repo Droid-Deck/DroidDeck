@@ -67,7 +67,7 @@ object SettingsReset {
         }
 
         QuestExperimental.initialize(context)
-        runCatching { OfflineMode.setEnabled(context, false) }
+        runCatching { OfflineMode.setMode(context, OfflineMode.Mode.AUTO) }
             .onFailure { ok = false; Log.w(TAG, "Could not turn offline mode off", it) }
         runCatching { GameEnvironmentStore.publish(context) }
             .onFailure { ok = false; Log.w(TAG, "Could not update game environment", it) }
