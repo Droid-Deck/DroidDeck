@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -291,7 +292,7 @@ private fun BoxScope.FrostCaption(text: String, alpha: Float, action: String? = 
  * [sealed] (the save finished) flashes the ice once.
  */
 @Composable
-fun SessionFreezeOverlay(frame: PausedFrame?, progress: Float, sealed: Boolean, title: String) {
+fun SessionFreezeOverlay(frame: PausedFrame?, progress: Float, sealed: Boolean, title: String, onCovered: () -> Unit = {}) {
     val dim = remember { Animatable(0f) }
     val lift = remember { Animatable(0f) }
     val frost = remember { Animatable(0f) }
@@ -299,7 +300,12 @@ fun SessionFreezeOverlay(frame: PausedFrame?, progress: Float, sealed: Boolean, 
     LaunchedEffect(Unit) { dim.animateTo(1f, Motion.tw(320)) }
     // the picture is taken a moment after the freeze is asked for: the card lifts and ices over from then on
     val shown = frame != null
-    LaunchedEffect(shown) { if (shown) lift.animateTo(1f, Motion.tw(520)) }
+    val covered by rememberUpdatedState(onCovered)
+    LaunchedEffect(shown) {
+        if (!shown) return@LaunchedEffect
+        lift.animateTo(1f, Motion.tw(520))
+        covered()
+    }
     // the save's own steps arrive in jumps (and a retried save starts over): the ice follows them smoothly and only grows
     val target = if (sealed) 1f else (0.08f + 0.86f * progress).coerceIn(0f, 0.94f)
     LaunchedEffect(shown, target) {

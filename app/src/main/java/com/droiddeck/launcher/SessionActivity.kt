@@ -1327,6 +1327,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (freezing || SessionState.savingSnapshot || SessionState.snapshotSealed || leavingFrozen) com.droiddeck.launcher.ui.SessionFreezeOverlay(
                     // the last save's progress stays behind until the next save begins
                     pausedFrame, if (SessionState.savingSnapshot) SessionState.snapshotProgress else 0f, SessionState.snapshotSealed || leavingFrozen, "",
+                    onCovered = { releaseFreezeHold() },
                 )
                 LaunchedEffect(SessionState.savingSnapshot) { if (!SessionState.savingSnapshot) freezing = false }
                 // the session ends a moment before this window does: its frozen card stays up until the launcher takes it over
@@ -6539,6 +6540,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         mask.visibility = android.view.View.VISIBLE
     }
 
+    private var freezeHold = false
+
+    private fun releaseFreezeHold() {
+        if (!freezeHold) return
+        freezeHold = false
+        holdComposedOutput(false)
+    }
+
     private fun holdComposedOutput(hold: Boolean) {
         val wasHeld = composedHolds > 0
         composedHolds = (composedHolds + if (hold) 1 else -1).coerceAtLeast(0)
@@ -6580,7 +6589,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (!asked) {
                 asked = true
                 // the game goes back to its own layer only once the card covers it: sooner, the emptied surface shows for a frame
-                uiHandler.postDelayed({ holdComposedOutput(false) }, FREEZE_HOLD_MS)
+                // released once the card has lifted over the whole screen; the fallback covers a capture that never came
+                freezeHold = true
+                uiHandler.postDelayed({ releaseFreezeHold() }, FREEZE_HOLD_MS)
                 val shown = pausedFrame?.image?.asAndroidBitmap()
                 val picture = shown ?: external
                 rememberFrozenCard()
@@ -7571,6 +7582,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     override fun onDestroy() {
+        releaseFreezeHold()
         com.droiddeck.launcher.session.xr.XrPanels.clearMenuHost(this)
         if (drawerXr) com.droiddeck.launcher.session.xr.XrPanels.hideMenu()
         uiHandler.removeCallbacks(panelHeldCheck)
@@ -7723,8 +7735,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val ZERO_COPY_RESTORE_MS = 1200L
         private const val BFI_PICTURE_SETTLE_MS = 50L
         private const val FREEZE_COMPOSE_MS = 300L
-        // past the freeze card's lift (SessionFreezeOverlay), when its backdrop is opaque
-        private const val FREEZE_HOLD_MS = 600L
+        // the freeze's composed-output hold when the card never covers the screen (no picture was taken)
+        private const val FREEZE_HOLD_MS = 3000L
         private const val PAUSED_FRAME_REDRAW_MS = 150L
         private const val BOTTOM_RECOVERY_MS = 1_000L
         private const val BOTTOM_RECOVERY_TRIES = 3
