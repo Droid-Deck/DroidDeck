@@ -287,6 +287,14 @@ class OwnSteamIdTest(Temp):
         self.write("Shelf/B/steam_appid.txt", "456")
         self.assertFalse(RUN["own_steam_id"](self.target(folder, start)))
 
+    def test_a_steam_settings_link_out_of_the_game_does_not_count(self):
+        folder = self.game(app_id=None)
+        other = self.tmp / "Other"
+        other.mkdir()
+        self.write("Other/steam_settings/steam_appid.txt", "456")
+        (folder / "steam_settings").symlink_to(other / "steam_settings")
+        self.assertFalse(RUN["own_steam_id"](self.target(folder)))
+
     def test_a_zero_app_id_does_not_count(self):
         self.assertFalse(RUN["own_steam_id"](self.target(self.game("0"))))
 

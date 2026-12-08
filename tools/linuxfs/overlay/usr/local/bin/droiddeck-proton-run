@@ -736,9 +736,15 @@ def steam_id_folders(target):
 def own_steam_id(target):
     """A game that brings its own Steam service names the app id beside its exe or in the folder the
     shortcut starts in; a zeroed SteamAppId in the environment takes precedence over that file and
-    fails its Steam init."""
-    return any(steam_app_id(os.path.join(folder, name)) is not None
-               for folder in steam_id_folders(target) for name in STEAM_ID_FILES)
+    fails its Steam init. The file is resolved first and only counts inside the folder it was looked
+    for, the same boundary a folder entry gets: a steam_settings link into another game must not hand
+    this game that game's app id."""
+    for folder in steam_id_folders(target):
+        for name in STEAM_ID_FILES:
+            path = game_folder(folder, os.path.join(folder, name))
+            if path and steam_app_id(path) is not None:
+                return True
+    return False
 
 
 def steam_state(target):
