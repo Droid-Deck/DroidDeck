@@ -501,6 +501,11 @@ class OverrideTest(Temp):
         RUN["prefer_game_steam_client"](env, self.state())
         self.assertEqual(env["WINEDLLOVERRIDES"], "steam_api64.dll, lsteamclient=b")
 
+    def test_a_dll_suffix_alias_keeps_the_last_assignment(self):
+        env = {"WINEDLLOVERRIDES": "d3d11.dll=b;d3d11=n;d3d11.dll=b"}
+        RUN["prefer_game_steam_client"](env, self.state())
+        self.assertEqual(env["WINEDLLOVERRIDES"], "d3d11=b;steam_api64=n,b;lsteamclient=d")
+
     def test_a_stored_override_is_appended_once(self):
         result = GAME_ENV["apply_config"](
             {"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"},
