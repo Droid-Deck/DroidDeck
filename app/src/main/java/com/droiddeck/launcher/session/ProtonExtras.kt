@@ -26,6 +26,8 @@ object ProtonExtras {
     const val CHECK_EVERY_MS = 60L * 60 * 1000
     @Volatile
     var installInProgress = false
+        private set
+    private val installLock = java.util.concurrent.locks.ReentrantLock()
     @Volatile var prefetching = false
         private set
     @Volatile private var checkedArchive: Triple<String, Long, Long>? = null
@@ -273,12 +275,17 @@ object ProtonExtras {
         }
     }
 
-    @Synchronized
     fun install(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier? = null,
-                onProgress: (String, Int) -> Unit): String? {
-        if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
-        installInProgress = true
-        return try { installNow(context, tool, cancelled, onProgress) } finally { installInProgress = false }
+                skipIfInstalled: Boolean = false, onProgress: (String, Int) -> Unit): String? {
+        if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
+        return try {
+            if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
+            if (skipIfInstalled && installed(context, tool) != null) return null
+            installInProgress = true
+            try { installNow(context, tool, cancelled, onProgress) } finally { installInProgress = false }
+        } finally {
+            installLock.unlock()
+        }
     }
 
     private fun fetchArchive(context: Context, tool: Tool, asset: Asset, archive: File, onProgress: (String, Int) -> Unit,
@@ -305,11 +312,15 @@ object ProtonExtras {
     }
 
     /** Downloads the newest build of [tool] ahead of the runtime it installs into; [install] verifies and unpacks it later. */
-    @Synchronized
     fun prefetch(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
-        if (installInProgress) return context.getString(R.string.pextra_busy)
-        prefetching = true
-        try { return prefetchNow(context, tool, onProgress) } finally { prefetching = false }
+        installLock.lock()
+        return try {
+            if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
+            prefetching = true
+            try { prefetchNow(context, tool, onProgress) } finally { prefetching = false }
+        } finally {
+            installLock.unlock()
+        }
     }
 
     private fun prefetchNow(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {

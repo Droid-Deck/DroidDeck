@@ -3137,9 +3137,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun installOwnProton(): String? {
         val extras = com.droiddeck.launcher.session.ProtonExtras
-        while ((extras.prefetching || extras.installInProgress) && !SessionState.stopRequested) {
-            try { Thread.sleep(250) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); return "interrupted" }
-        }
         if (SessionState.stopRequested) return "cancelled"
         if (!com.droiddeck.launcher.runtime.DesktopCatalog.ownProtonMissing(this)) return null
         val cancellation = com.droiddeck.launcher.core.Downloader.Cancellation { SessionState.stopRequested }
@@ -3150,7 +3147,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val release = installService.holdForPackage(this, label)
         SessionState.installCancellation = cancellation
         return try {
-            extras.install(this, tool, cancellation) { label, percent ->
+            extras.install(this, tool, cancellation, skipIfInstalled = true) { label, percent ->
                 installService.packageProgress(label, percent)
                 uiHandler.post { loading.percent = percent; loading.say(label, PROTON_LINES.topic, readable = true) }
             }.also { if (it == null) com.droiddeck.launcher.session.Onboarding.recheck(this) }

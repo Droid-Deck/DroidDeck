@@ -35,7 +35,7 @@ class SessionActivityProtonSeedTest {
         assertTrue(own.contains("val tool = ownProtonTool()"))
         val tool = body("SessionActivity.kt", "private fun ownProtonTool(")
         assertTrue(tool.contains("extras.tools.first { it.id == extras.OWN }"))
-        assertTrue(own.contains("extras.install(this, tool, cancellation)"))
+        assertTrue(own.contains("extras.install(this, tool, cancellation, skipIfInstalled = true)"))
     }
 
     @Test fun theStartupLabelDoesNotCallDroidDeckProtonValveProton() {
