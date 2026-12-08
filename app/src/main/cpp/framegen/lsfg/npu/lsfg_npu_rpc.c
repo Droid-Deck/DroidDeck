@@ -48,6 +48,8 @@ static void vendor_load(void) {
     v.mem_alloc = (__typeof__(v.mem_alloc))dlsym(lib, "rpcmem_alloc");
     v.mem_free = (__typeof__(v.mem_free))dlsym(lib, "rpcmem_free");
     v.mem_to_fd = (__typeof__(v.mem_to_fd))dlsym(lib, "rpcmem_to_fd");
+    v.fastrpc_mmap = (__typeof__(v.fastrpc_mmap))dlsym(lib, "fastrpc_mmap");
+    v.fastrpc_munmap = (__typeof__(v.fastrpc_munmap))dlsym(lib, "fastrpc_munmap");
     const char *missing = !v.session_control ? "remote_session_control" : !v.handle_open ? "remote_handle64_open" : !v.handle_invoke ? "remote_handle64_invoke"
                           : !v.handle_close ? "remote_handle64_close" : !v.handle_control ? "remote_handle64_control" : !v.mem_alloc ? "rpcmem_alloc"
                           : !v.mem_free ? "rpcmem_free" : !v.mem_to_fd ? "rpcmem_to_fd" : NULL;
@@ -93,6 +95,15 @@ static void begin(lsfg_npu_rpc_call *c, int method, int in, int out, int nprim, 
     if (nargs) put_buf(&c->arg[0], c->prim, (size_t)nprim * sizeof(uint32_t));
 }
 
+int lsfg_npu_rpc_pack_fdop(lsfg_npu_rpc_call *c, int op, int slot, int fd, int len, int arg, int64_t *res, int resLen) {
+    if (!c || !seq_ok(res, resLen)) return LSFG_NPU_AEE_EBADPARM;
+    begin(c, LSFG_NPU_MID_FDOP, 1, 1, 6, 2);
+    c->prim[0] = (uint32_t)op; c->prim[1] = (uint32_t)slot; c->prim[2] = (uint32_t)fd;
+    c->prim[3] = (uint32_t)len; c->prim[4] = (uint32_t)arg; c->prim[5] = (uint32_t)resLen;
+    put_buf(&c->arg[1], res, 8 * (size_t)resLen);
+    return 0;
+}
+
 int lsfg_npu_rpc_pack_bench(lsfg_npu_rpc_call *c, int id, const int *args, int argsLen, int64_t *res, int resLen) {
     if (!c || !seq_ok(args, argsLen) || !seq_ok(res, resLen)) return LSFG_NPU_AEE_EBADPARM;
     begin(c, LSFG_NPU_MID_BENCH, 2, 1, 3, 3);
@@ -130,6 +141,27 @@ int lsfg_npu_rpc_pack_frun(lsfg_npu_rpc_call *c, const unsigned char *inp, int i
     return 0;
 }
 
+int lsfg_npu_rpc_pack_frun_fd(lsfg_npu_rpc_call *c, int in_slot, int in_off, int in_len, int out_slot, int out_off, int out_len,
+                              const int *offs, int offsLen, int part, int64_t *stats, int statsLen) {
+    if (!c || !seq_ok(offs, offsLen) || !seq_ok(stats, statsLen)) return LSFG_NPU_AEE_EBADPARM;
+    begin(c, LSFG_NPU_MID_FRUN_FD, 2, 1, 9, 3);
+    c->prim[0] = (uint32_t)in_slot; c->prim[1] = (uint32_t)in_off; c->prim[2] = (uint32_t)in_len;
+    c->prim[3] = (uint32_t)out_slot; c->prim[4] = (uint32_t)out_off; c->prim[5] = (uint32_t)out_len;
+    c->prim[6] = (uint32_t)offsLen; c->prim[7] = (uint32_t)part; c->prim[8] = (uint32_t)statsLen;
+    put_buf(&c->arg[1], offs, 4 * (size_t)offsLen);
+    put_buf(&c->arg[2], stats, 8 * (size_t)statsLen);
+    return 0;
+}
+
+int lsfg_npu_rpc_pack_frame_gen_fd(lsfg_npu_rpc_call *c, const int *args, int argsLen, int64_t *stats, int statsLen) {
+    if (!c || !seq_ok(args, argsLen) || !seq_ok(stats, statsLen)) return LSFG_NPU_AEE_EBADPARM;
+    begin(c, LSFG_NPU_MID_FRAME_GEN_FD, 2, 1, 2, 3);
+    c->prim[0] = (uint32_t)argsLen; c->prim[1] = (uint32_t)statsLen;
+    put_buf(&c->arg[1], args, 4 * (size_t)argsLen);
+    put_buf(&c->arg[2], stats, 8 * (size_t)statsLen);
+    return 0;
+}
+
 int lsfg_npu_rpc_invoke(const lsfg_npu_rpc *p, uint64_t h, lsfg_npu_rpc_call *c) {
     if (!p || !p->handle_invoke || !c) return LSFG_NPU_AEE_EBADPARM;
     return p->handle_invoke(h, c->scalars, c->nargs ? c->arg : NULL);
@@ -143,6 +175,11 @@ int lsfg_npu_thorflow_open(const lsfg_npu_rpc *p, const char *uri, uint64_t *h) 
 int lsfg_npu_thorflow_close(const lsfg_npu_rpc *p, uint64_t h) {
     if (!p || !p->handle_close) return LSFG_NPU_AEE_EBADPARM;
     return p->handle_close(h);
+}
+int lsfg_npu_thorflow_fdop(const lsfg_npu_rpc *p, uint64_t h, int op, int slot, int fd, int len, int arg, int64_t *res, int resLen) {
+    lsfg_npu_rpc_call c;
+    int rc = lsfg_npu_rpc_pack_fdop(&c, op, slot, fd, len, arg, res, resLen);
+    return rc ? rc : lsfg_npu_rpc_invoke(p, h, &c);
 }
 int lsfg_npu_thorflow_bench(const lsfg_npu_rpc *p, uint64_t h, int id, const int *args, int argsLen, int64_t *res, int resLen) {
     lsfg_npu_rpc_call c;
@@ -163,5 +200,16 @@ int lsfg_npu_thorflow_frun(const lsfg_npu_rpc *p, uint64_t h, const unsigned cha
                            int offsLen, int part, int64_t *stats, int statsLen) {
     lsfg_npu_rpc_call c;
     int rc = lsfg_npu_rpc_pack_frun(&c, inp, inpLen, outp, outpLen, offs, offsLen, part, stats, statsLen);
+    return rc ? rc : lsfg_npu_rpc_invoke(p, h, &c);
+}
+int lsfg_npu_thorflow_frun_fd(const lsfg_npu_rpc *p, uint64_t h, int in_slot, int in_off, int in_len, int out_slot, int out_off, int out_len,
+                              const int *offs, int offsLen, int part, int64_t *stats, int statsLen) {
+    lsfg_npu_rpc_call c;
+    int rc = lsfg_npu_rpc_pack_frun_fd(&c, in_slot, in_off, in_len, out_slot, out_off, out_len, offs, offsLen, part, stats, statsLen);
+    return rc ? rc : lsfg_npu_rpc_invoke(p, h, &c);
+}
+int lsfg_npu_thorflow_frame_gen_fd(const lsfg_npu_rpc *p, uint64_t h, const int *args, int argsLen, int64_t *stats, int statsLen) {
+    lsfg_npu_rpc_call c;
+    int rc = lsfg_npu_rpc_pack_frame_gen_fd(&c, args, argsLen, stats, statsLen);
     return rc ? rc : lsfg_npu_rpc_invoke(p, h, &c);
 }

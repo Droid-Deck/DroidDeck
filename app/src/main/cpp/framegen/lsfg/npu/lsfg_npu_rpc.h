@@ -42,6 +42,7 @@ typedef struct { int domain, enable; } lsfg_npu_rpc_unsigned;
 enum { LSFG_NPU_RPCMEM_HEAP_SYSTEM = 25 };
 #define LSFG_NPU_RPCMEM_DEFAULT_FLAGS 1u
 #define LSFG_NPU_RPCMEM_TRY_MAP_STATIC 0x04000000u
+enum { LSFG_NPU_FASTRPC_MAP_FD = 2, LSFG_NPU_FASTRPC_MAP_FD_NOMAP = 16 };
 
 // Error codes as the CPU side returns them; a code the DSP returns has LSFG_NPU_AEE_DSP_OFFSET added
 enum {
@@ -64,6 +65,8 @@ typedef struct {
     void *(*mem_alloc)(int heap, uint32_t flags, int size);
     void (*mem_free)(void *p);
     int (*mem_to_fd)(void *p);
+    int (*fastrpc_mmap)(int domain, int fd, void *addr, int offset, size_t length, int flags);
+    int (*fastrpc_munmap)(int domain, int fd, void *addr, size_t length);
 } lsfg_npu_rpc;
 
 // The provider this process can use, loaded once (thread-safe), or NULL with the reason in why (n bytes, may be NULL).
@@ -74,34 +77,45 @@ const lsfg_npu_rpc *lsfg_npu_rpc_get(char *why, size_t n);
 // ---- the remote interface
 #define LSFG_NPU_THORFLOW_URI "file:///libthorflow_skel.so?thorflow_skel_handle_invoke&_modver=1.0"
 #define LSFG_NPU_THORFLOW_URI_CDSP LSFG_NPU_THORFLOW_URI "&_dom=cdsp"
-enum { LSFG_NPU_MID_BENCH = 5, LSFG_NPU_MID_EOPEN = 6, LSFG_NPU_MID_ECLOSE = 9, LSFG_NPU_MID_FRUN = 10 };
+enum {
+    LSFG_NPU_MID_FDOP = 4, LSFG_NPU_MID_BENCH = 5, LSFG_NPU_MID_EOPEN = 6, LSFG_NPU_MID_ECLOSE = 9,
+    LSFG_NPU_MID_FRUN = 10, LSFG_NPU_MID_FRUN_FD = 11, LSFG_NPU_MID_FRAME_GEN_FD = 12
+};
 
 // One marshalled call: prim holds the scalar inputs (lengths and plain ints), arg the argument array (arg[0] points at
 // prim, so a call must not be copied or moved between packing and invoking), scalars the word to invoke it with.
 typedef struct {
     uint32_t scalars;
     int nargs;                 // 0: the invocation gets no argument array (NULL)
-    uint32_t prim[5];
+    uint32_t prim[10];
     lsfg_npu_rpc_arg arg[5];
 } lsfg_npu_rpc_call;
 
 // The marshalling (pure: nothing is called). 0, or LSFG_NPU_AEE_EBADPARM for a negative length or a NULL buffer with a
 // non-zero length.
+int lsfg_npu_rpc_pack_fdop(lsfg_npu_rpc_call *c, int op, int slot, int fd, int len, int arg, int64_t *res, int resLen);
 int lsfg_npu_rpc_pack_bench(lsfg_npu_rpc_call *c, int id, const int *args, int argsLen, int64_t *res, int resLen);
 int lsfg_npu_rpc_pack_eopen(lsfg_npu_rpc_call *c, const int *cfg, int cfgLen, const unsigned char *blob, int blobLen, int64_t *info, int infoLen);
 int lsfg_npu_rpc_pack_eclose(lsfg_npu_rpc_call *c);
 int lsfg_npu_rpc_pack_frun(lsfg_npu_rpc_call *c, const unsigned char *inp, int inpLen, unsigned char *outp, int outpLen, const int *offs, int offsLen,
                            int part, int64_t *stats, int statsLen);
+int lsfg_npu_rpc_pack_frun_fd(lsfg_npu_rpc_call *c, int in_slot, int in_off, int in_len, int out_slot, int out_off, int out_len,
+                              const int *offs, int offsLen, int part, int64_t *stats, int statsLen);
+int lsfg_npu_rpc_pack_frame_gen_fd(lsfg_npu_rpc_call *c, const int *args, int argsLen, int64_t *stats, int statsLen);
 int lsfg_npu_rpc_invoke(const lsfg_npu_rpc *p, uint64_t h, lsfg_npu_rpc_call *c);
 
 // The calls themselves
 int lsfg_npu_thorflow_open(const lsfg_npu_rpc *p, const char *uri, uint64_t *h);
 int lsfg_npu_thorflow_close(const lsfg_npu_rpc *p, uint64_t h);
+int lsfg_npu_thorflow_fdop(const lsfg_npu_rpc *p, uint64_t h, int op, int slot, int fd, int len, int arg, int64_t *res, int resLen);
 int lsfg_npu_thorflow_bench(const lsfg_npu_rpc *p, uint64_t h, int id, const int *args, int argsLen, int64_t *res, int resLen);
 int lsfg_npu_thorflow_eopen(const lsfg_npu_rpc *p, uint64_t h, const int *cfg, int cfgLen, const unsigned char *blob, int blobLen, int64_t *info, int infoLen);
 int lsfg_npu_thorflow_eclose(const lsfg_npu_rpc *p, uint64_t h);
 int lsfg_npu_thorflow_frun(const lsfg_npu_rpc *p, uint64_t h, const unsigned char *inp, int inpLen, unsigned char *outp, int outpLen, const int *offs,
                            int offsLen, int part, int64_t *stats, int statsLen);
+int lsfg_npu_thorflow_frun_fd(const lsfg_npu_rpc *p, uint64_t h, int in_slot, int in_off, int in_len, int out_slot, int out_off, int out_len,
+                              const int *offs, int offsLen, int part, int64_t *stats, int statsLen);
+int lsfg_npu_thorflow_frame_gen_fd(const lsfg_npu_rpc *p, uint64_t h, const int *args, int argsLen, int64_t *stats, int statsLen);
 
 #ifdef __cplusplus
 }

@@ -185,7 +185,7 @@ static int mem_to_fd(void *p) {
     return fd;
 }
 static const lsfg_npu_rpc transport = {"stand-in", session_control, handle_open, handle_invoke, handle_close, handle_control,
-                                       mem_alloc, mem_free, mem_to_fd};
+                                       mem_alloc, mem_free, mem_to_fd, NULL, NULL};
 
 /* ---- the client's side: the raw protocol ---- */
 static void log_line(void *ctx, const char *line) { (void)ctx; fprintf(stderr, "  [serve] %s\n", line); }

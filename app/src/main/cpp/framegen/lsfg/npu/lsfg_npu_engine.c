@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__ANDROID__) || defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 // eopen's configuration (ints), as the DSP side reads it
 enum {
@@ -16,6 +19,13 @@ enum {
 enum { TFE_PIPE_FRAME = 3 };
 enum { TAG_TSTEP = 34 };   // a parameter-file record: the generated frame's timestamp (u32 num, den first)
 
+typedef struct {
+    int fd;
+    void *va;
+    size_t len;
+    int own_mmap;
+} engine_fd_slot;
+
 struct lsfg_npu_engine {
     const lsfg_npu_rpc *rpc;
     uint64_t h;
@@ -23,7 +33,28 @@ struct lsfg_npu_engine {
     int w[7], hh[7], bw[6], bh[6];   // the parameter file's level sizes
     int W, H;                        // the flow size
     int nts, ts_num[8], ts_den[8];   // the parameter file's timestamp records
+    int threads;                     // active HVX worker threads configured in eopen
+    int out_f16;                     // 1 when opened with TFE_CFG_OUT_F16 = 1
+    int frun_fd_state;               // 0 untested, 1 supported, -1 AEE_EUNSUPPORTED
+    int frame_gen_fd_state;          // 0 untested, 1 supported, -1 AEE_EUNSUPPORTED
+    engine_fd_slot fds[TF_FD_SLOTS];
 };
+
+static int is_unsupported(int rc) {
+    const uint32_t u = (uint32_t)rc;
+    if (rc == LSFG_NPU_AEE_EUNSUPPORTED) return 1;
+    if (u >= LSFG_NPU_AEE_DSP_OFFSET && u < LSFG_NPU_AEE_DSP_OFFSET + 0x400u)
+        return (int)(u - LSFG_NPU_AEE_DSP_OFFSET) == LSFG_NPU_AEE_EUNSUPPORTED;
+    return 0;
+}
+
+static int is_badparm(int rc) {
+    const uint32_t u = (uint32_t)rc;
+    if (rc == LSFG_NPU_AEE_EBADPARM) return 1;
+    if (u >= LSFG_NPU_AEE_DSP_OFFSET && u < LSFG_NPU_AEE_DSP_OFFSET + 0x400u)
+        return (int)(u - LSFG_NPU_AEE_DSP_OFFSET) == LSFG_NPU_AEE_EBADPARM;
+    return 0;
+}
 
 static void say(char *err, size_t n, const char *fmt, int v) {
     if (err && n) snprintf(err, n, fmt, v);
@@ -148,6 +179,7 @@ static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, 
     lsfg_npu_engine *t = calloc(1, sizeof *t);
     if (!t) { free(blob); return LSFG_NPU_AEE_ENOMEMORY; }
     t->rpc = p;
+    for (int i = 0; i < TF_FD_SLOTS; i++) t->fds[i].fd = -1;
     int sizes_ok = 1;
     for (int i = 0; i < 26; i++) {
         const int32_t v = (int32_t)u32_at(blob + 24 + 4 * i);
@@ -180,6 +212,13 @@ static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, 
         l.latency = o.qos == 2 ? (uint32_t)o.poll_us : 100;
         p->handle_control(t->h, LSFG_NPU_RPC_HANDLE_LATENCY, &l, (uint32_t)sizeof l);   // best effort
     }
+    if (o.threads <= 0) {
+        lsfg_npu_dsp_info di;
+        if (!lsfg_npu_engine_query_dsp(p, t->h, &di) && di.hvx128 > 0)
+            o.threads = di.hvx128 >= 6 ? 6 : di.hvx128;
+        else
+            o.threads = 4;
+    }
     int cfg[TFE_CFG_N];
     memset(cfg, 0, sizeof cfg);
     cfg[TFE_CFG_VERSION] = 1;
@@ -189,10 +228,12 @@ static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, 
     cfg[TFE_CFG_C] = o.debug_phases;
     cfg[TFE_CFG_BAND_ROWS] = o.debug_bits;
     cfg[TFE_CFG_THREADS] = o.threads < 1 ? 1 : o.threads > 8 ? 8 : o.threads;
+    t->threads = cfg[TFE_CFG_THREADS];
     cfg[TFE_CFG_HOLD_HVX] = o.hold_hvx;
     cfg[TFE_CFG_POWER] = lsfg_npu_engine_power_bits_opt(&o);
     cfg[TFE_CFG_VTCM_PER_RUN] = 0;   // the per-frame pipeline holds its VTCM from open to close
-    cfg[TFE_CFG_OUT_F16] = o.out_f16;
+    cfg[TFE_CFG_OUT_F16] = o.out_f16 ? 1 : 0;
+    t->out_f16 = cfg[TFE_CFG_OUT_F16];
     int64_t info[12];
     memset(info, 0, sizeof info);
     rc = lsfg_npu_thorflow_eopen(p, t->h, cfg, TFE_CFG_N, blob, (int)n, info, 12);
@@ -294,10 +335,188 @@ void lsfg_npu_engine_sizes(const lsfg_npu_engine *f, int w[7], int h[7], int bw[
     for (int k = 0; k < 6; k++) { bw[k] = f->bw[k]; bh[k] = f->bh[k]; }
 }
 
+int lsfg_npu_engine_fd_map(lsfg_npu_engine *f, int slot, int fd, void *addr, size_t len, void **used_va, int *used_mmap) {
+    if (!f || !f->open || !f->rpc || slot < 0 || slot >= TF_FD_SLOTS || fd < 0 || len == 0 || len > (size_t)INT_MAX)
+        return LSFG_NPU_AEE_EBADPARM;
+    if (!f->rpc->fastrpc_mmap || !f->rpc->fastrpc_munmap) return LSFG_NPU_AEE_EUNSUPPORTED;
+    if (f->fds[slot].fd >= 0) return LSFG_NPU_AEE_EBADPARM;
+    void *va = addr;
+    int own_mmap = 0;
+    int rc = f->rpc->fastrpc_mmap(LSFG_NPU_RPC_CDSP, fd, addr, 0, len, LSFG_NPU_FASTRPC_MAP_FD);
+    if (rc != 0) {
+        rc = f->rpc->fastrpc_mmap(LSFG_NPU_RPC_CDSP, fd, NULL, 0, len, LSFG_NPU_FASTRPC_MAP_FD_NOMAP);
+        if (rc == 0) va = NULL;
+    }
+#if defined(__ANDROID__) || defined(__linux__)
+    if (rc != 0 && !addr) {
+        void *m = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (m != MAP_FAILED) {
+            rc = f->rpc->fastrpc_mmap(LSFG_NPU_RPC_CDSP, fd, m, 0, len, LSFG_NPU_FASTRPC_MAP_FD);
+            if (rc == 0) {
+                va = m;
+                own_mmap = 1;
+            } else {
+                munmap(m, len);
+            }
+        }
+    }
+#endif
+    if (rc != 0) return rc;
+    int64_t res[4] = {0};
+    rc = lsfg_npu_thorflow_fdop(f->rpc, f->h, TF_FDOP_MAP, slot, fd, (int)len, 0, res, 4);
+    if (rc != 0) {
+        f->rpc->fastrpc_munmap(LSFG_NPU_RPC_CDSP, fd, va, len);
+#if defined(__ANDROID__) || defined(__linux__)
+        if (own_mmap && va) munmap(va, len);
+#endif
+        return rc;
+    }
+    f->fds[slot].fd = fd;
+    f->fds[slot].va = va;
+    f->fds[slot].len = len;
+    f->fds[slot].own_mmap = own_mmap;
+    if (used_va) *used_va = va;
+    if (used_mmap) *used_mmap = own_mmap;
+    return 0;
+}
+
+int lsfg_npu_engine_fd_unmap(lsfg_npu_engine *f, int slot) {
+    if (!f || slot < 0 || slot >= TF_FD_SLOTS) return LSFG_NPU_AEE_EBADPARM;
+    if (f->fds[slot].fd < 0) return 0;
+    const int fd = f->fds[slot].fd;
+    void *va = f->fds[slot].va;
+    const size_t len = f->fds[slot].len;
+    const int own_mmap = f->fds[slot].own_mmap;
+    int rc = 0;
+    if (f->open) {
+        int64_t res[4] = {0};
+        rc = lsfg_npu_thorflow_fdop(f->rpc, f->h, TF_FDOP_UNMAP, slot, 0, 0, 0, res, 4);
+    }
+    if (f->rpc && f->rpc->fastrpc_munmap) {
+        const int mrc = f->rpc->fastrpc_munmap(LSFG_NPU_RPC_CDSP, fd, va, len);
+        if (!rc) rc = mrc;
+    }
+#if defined(__ANDROID__) || defined(__linux__)
+    if (own_mmap && va) munmap(va, len);
+#else
+    (void)own_mmap;
+#endif
+    f->fds[slot].fd = -1;
+    f->fds[slot].va = NULL;
+    f->fds[slot].len = 0;
+    f->fds[slot].own_mmap = 0;
+    return rc;
+}
+
+int lsfg_npu_engine_fd_unmap_all(lsfg_npu_engine *f) {
+    if (!f) return LSFG_NPU_AEE_EBADPARM;
+    int any = 0;
+    for (int i = 0; i < TF_FD_SLOTS; i++) if (f->fds[i].fd >= 0) any = 1;
+    if (!any) return 0;
+    int rc = 0;
+    if (f->open) {
+        int64_t res[4] = {0};
+        rc = lsfg_npu_thorflow_fdop(f->rpc, f->h, TF_FDOP_UNMAP_ALL, 0, 0, 0, 0, res, 4);
+        if (is_unsupported(rc)) {
+            rc = 0;
+            for (int i = 0; i < TF_FD_SLOTS; i++) {
+                if (f->fds[i].fd >= 0) {
+                    const int urc = lsfg_npu_thorflow_fdop(f->rpc, f->h, TF_FDOP_UNMAP, i, 0, 0, 0, res, 4);
+                    if (!rc) rc = urc;
+                }
+            }
+        }
+    }
+    for (int i = 0; i < TF_FD_SLOTS; i++) {
+        if (f->fds[i].fd < 0) continue;
+        if (f->rpc && f->rpc->fastrpc_munmap) {
+            const int mrc = f->rpc->fastrpc_munmap(LSFG_NPU_RPC_CDSP, f->fds[i].fd, f->fds[i].va, f->fds[i].len);
+            if (!rc) rc = mrc;
+        }
+#if defined(__ANDROID__) || defined(__linux__)
+        if (f->fds[i].own_mmap && f->fds[i].va) munmap(f->fds[i].va, f->fds[i].len);
+#endif
+        f->fds[i].fd = -1;
+        f->fds[i].va = NULL;
+        f->fds[i].len = 0;
+        f->fds[i].own_mmap = 0;
+    }
+    return rc;
+}
+
+int lsfg_npu_engine_frame_fd(lsfg_npu_engine *f, int in_slot, int in_off, int in_len, int out_slot, int out_off, int out_len,
+                             const int *offs, int flags, int64_t *stats, int nst) {
+    if (!f || !f->open || !offs || (nst > TFF_ST_N && !stats)) return LSFG_NPU_AEE_EBADPARM;
+    if (f->frun_fd_state < 0) return LSFG_NPU_AEE_EUNSUPPORTED;
+    if (in_slot >= 0) {
+        if (in_slot >= TF_FD_SLOTS || f->fds[in_slot].fd < 0 || in_off < 0 || in_len < 0 ||
+            (uint64_t)in_off + (uint64_t)in_len > f->fds[in_slot].len)
+            return LSFG_NPU_AEE_EBADPARM;
+    } else if (in_slot != -1 || !(flags & TFR_GEN_ONLY) || in_len != 0) {
+        return LSFG_NPU_AEE_EBADPARM;
+    }
+    if (out_slot >= 0) {
+        if (out_slot >= TF_FD_SLOTS || f->fds[out_slot].fd < 0 || out_off < 0 || out_len < 0 ||
+            (uint64_t)out_off + (uint64_t)out_len > f->fds[out_slot].len)
+            return LSFG_NPU_AEE_EBADPARM;
+    } else if (out_slot != -1 || out_len != 0) {
+        return LSFG_NPU_AEE_EBADPARM;
+    }
+    int64_t st0[TFF_ST_N];
+    memset(st0, 0, sizeof st0);
+    int64_t *st = nst > TFF_ST_N ? stats : st0;
+    const int ns = nst > TFF_ST_N ? nst : TFF_ST_N;
+    int rc = lsfg_npu_thorflow_frun_fd(f->rpc, f->h, in_slot, in_off, in_len, out_slot, out_off, out_len, offs, TFR_OFFS_N, flags, st, ns);
+    if (is_unsupported(rc)) {
+        f->frun_fd_state = -1;
+        return LSFG_NPU_AEE_EUNSUPPORTED;
+    }
+    if (rc == 0) f->frun_fd_state = 1;
+    if (stats && st == st0) for (int i = 0; i < TFF_ST_N; i++) stats[i] = rc ? 0 : st[i];
+    return rc;
+}
+
+int lsfg_npu_engine_frame_gen_fd(lsfg_npu_engine *f, const int args[TFG_ARGS_N], int64_t *stats, int nst) {
+    if (!f || !f->open || !args || (nst > TFF_ST_N && !stats)) return LSFG_NPU_AEE_EBADPARM;
+    if (f->frame_gen_fd_state < 0) return LSFG_NPU_AEE_EUNSUPPORTED;
+    int64_t st0[TFF_ST_N];
+    memset(st0, 0, sizeof st0);
+    int64_t *st = nst > TFF_ST_N ? stats : st0;
+    const int ns = nst > TFF_ST_N ? nst : TFF_ST_N;
+    int rc = lsfg_npu_thorflow_frame_gen_fd(f->rpc, f->h, args, TFG_ARGS_N, st, ns);
+    if (is_unsupported(rc)) {
+        f->frame_gen_fd_state = -1;
+        return LSFG_NPU_AEE_EUNSUPPORTED;
+    }
+    if (rc == 0) f->frame_gen_fd_state = 1;
+    if (stats && st == st0) for (int i = 0; i < TFF_ST_N; i++) stats[i] = rc ? 0 : st[i];
+    return rc;
+}
+
+int lsfg_npu_engine_probe_tier2(lsfg_npu_engine *f) {
+    if (!f || !f->open || !f->rpc || !f->rpc->fastrpc_mmap || !f->rpc->fastrpc_munmap) return 0;
+    if (f->frame_gen_fd_state != 0) return f->frame_gen_fd_state > 0;
+    const int dummy_arg = 0;
+    int64_t dummy_stat = 0;
+    const int rc = lsfg_npu_thorflow_frame_gen_fd(f->rpc, f->h, &dummy_arg, 1, &dummy_stat, 1);
+    if (is_unsupported(rc)) { f->frame_gen_fd_state = -1; return 0; }
+    if (rc == 0 || is_badparm(rc)) { f->frame_gen_fd_state = 1; return 1; }
+    return 0;
+}
+
+int lsfg_npu_engine_out_f16(const lsfg_npu_engine *f) { return f ? f->out_f16 : 0; }
+
+int lsfg_npu_engine_supports_fd(const lsfg_npu_engine *f) {
+    return f && f->open && f->rpc && f->rpc->fastrpc_mmap && f->rpc->fastrpc_munmap && f->frun_fd_state >= 0;
+}
+
+int lsfg_npu_engine_threads(const lsfg_npu_engine *f) { return f ? f->threads : 0; }
+
 int lsfg_npu_engine_close(lsfg_npu_engine *f) {
     if (!f) return 0;
     int rc = 0;
     if (f->open) {
+        lsfg_npu_engine_fd_unmap_all(f);
         lsfg_npu_thorflow_eclose(f->rpc, f->h);
         rc = lsfg_npu_thorflow_close(f->rpc, f->h);
     }

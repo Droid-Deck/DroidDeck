@@ -57,7 +57,7 @@ static void *mem_alloc(int heap, uint32_t flags, int size) { (void)heap; (void)f
 static void mem_free(void *p) { (void)p; }
 static int mem_to_fd(void *p) { (void)p; return -1; }
 static const lsfg_npu_rpc transport = {"stand-in", session_control, handle_open, handle_invoke, handle_close, handle_control,
-                                       mem_alloc, mem_free, mem_to_fd};
+                                       mem_alloc, mem_free, mem_to_fd, NULL, NULL};
 
 static lsfg_npu_local_state probe(const char *dsp_dir) {
     lsfg_npu_local_config config;

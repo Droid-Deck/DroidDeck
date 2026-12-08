@@ -12,7 +12,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-struct lsfg_npu { int fd, ready; uint32_t w, h, seq, offer_w, offer_h; lsfg_npu_msg lay; uint8_t *mem; };
+struct lsfg_npu { int fd, mem_fd, ready; uint32_t w, h, seq, offer_w, offer_h; lsfg_npu_msg lay; uint8_t *mem; };
 
 static uint32_t dim(uint32_t v, int l) { v >>= l; return v ? v : 1; }
 
@@ -65,8 +65,8 @@ int lsfg_npu_ready(lsfg_npu *n) {
     if (r == -1) return 0;
     if (r == 0 && m.type == LSFG_NPU_READY && fd >= 0 && layout_ok(n, &m)) {
         void *p = mmap(NULL, (size_t)m.mem_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (p != MAP_FAILED) { n->mem = p; n->mem_fd = fd; n->lay = m; return n->ready = 1; }
         close(fd);
-        if (p != MAP_FAILED) { n->mem = p; n->lay = m; return n->ready = 1; }
     } else if (fd >= 0) close(fd);
     if (r == 0 && m.type == LSFG_NPU_FAIL) { n->offer_w = m.w; n->offer_h = m.h; }   // (refused: what it has instead)
     return n->ready = -1;
@@ -75,6 +75,7 @@ void lsfg_npu_offer(const lsfg_npu *n, uint32_t *w, uint32_t *h) { *w = n->offer
 
 const lsfg_npu_msg *lsfg_npu_layout(const lsfg_npu *n) { return &n->lay; }
 uint8_t *lsfg_npu_mem(const lsfg_npu *n) { return n->mem; }
+int lsfg_npu_mem_fd(const lsfg_npu *n) { return n ? n->mem_fd : -1; }
 
 int lsfg_npu_send(lsfg_npu *n, uint32_t plan, uint32_t frame) {
     if (n->ready != 1) return 0;
@@ -106,9 +107,56 @@ int lsfg_npu_run(lsfg_npu *n, uint32_t plan, uint32_t frame, int timeout_ms, lsf
     return lsfg_npu_send(n, plan, frame) && lsfg_npu_recv(n, timeout_ms, done);
 }
 
+static int send_fd_msg(int sock, const lsfg_npu_msg *m, int pass_fd) {
+    union { char buf[CMSG_SPACE(sizeof(int))]; struct cmsghdr align; } cbuf;
+    memset(&cbuf, 0, sizeof cbuf);
+    struct iovec io = {(void *)(uintptr_t)m, sizeof *m};
+    struct msghdr h;
+    memset(&h, 0, sizeof h);
+    h.msg_iov = &io; h.msg_iovlen = 1;
+    if (pass_fd >= 0) {
+        h.msg_control = cbuf.buf; h.msg_controllen = sizeof cbuf.buf;
+        struct cmsghdr *c = CMSG_FIRSTHDR(&h);
+        c->cmsg_level = SOL_SOCKET; c->cmsg_type = SCM_RIGHTS; c->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(c), &pass_fd, sizeof(int));
+    }
+    return sendmsg(sock, &h, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)sizeof *m;
+}
+
+int lsfg_npu_t2_map(lsfg_npu *n, int fd, size_t size, int timeout_ms) {
+    if (!n || n->ready != 1 || fd < 0 || size == 0 || !((n->lay.plan >> LSFG_NPU_PLAN_TIER2) & 1u)) return -1;
+    lsfg_npu_msg m = {.magic = LSFG_NPU_MAGIC, .version = LSFG_NPU_VERSION, .type = LSFG_NPU_T2_MAP, .seq = ++n->seq, .mem_size = (uint64_t)size};
+    if (!send_fd_msg(n->fd, &m, fd)) return -1;
+    lsfg_npu_msg r; int rfd = -1;
+    if (take(n, &r, &rfd, timeout_ms)) return -1;
+    if (rfd >= 0) close(rfd);
+    if (r.type != LSFG_NPU_DONE || r.seq != n->seq || r.status < 1u) return -1;
+    return (int)r.status;
+}
+
+int lsfg_npu_t2_unmap(lsfg_npu *n, int slot, int timeout_ms) {
+    if (!n || n->ready != 1 || slot < 1) return 0;
+    lsfg_npu_msg m = {.magic = LSFG_NPU_MAGIC, .version = LSFG_NPU_VERSION, .type = LSFG_NPU_T2_UNMAP, .seq = ++n->seq, .status = (uint32_t)slot};
+    if (send(n->fd, &m, sizeof m, MSG_NOSIGNAL | MSG_DONTWAIT) != (ssize_t)sizeof m) return 0;
+    lsfg_npu_msg r; int rfd = -1;
+    if (take(n, &r, &rfd, timeout_ms)) return 0;
+    if (rfd >= 0) close(rfd);
+    return r.type == LSFG_NPU_DONE && r.seq == n->seq;
+}
+
+int lsfg_npu_t2_send(lsfg_npu *n, uint32_t plan, uint32_t frame, uint32_t ts, const int32_t t2[16], uint32_t wait_us, uint32_t idle_us) {
+    if (!n || n->ready != 1 || !t2 || !((n->lay.plan >> LSFG_NPU_PLAN_TIER2) & 1u)) return 0;
+    if (ts && !((n->lay.plan >> LSFG_NPU_PLAN_AGAIN) & 1u)) return 0;
+    lsfg_npu_msg m = {.magic = LSFG_NPU_MAGIC, .version = LSFG_NPU_VERSION, .type = LSFG_NPU_T2_RUN, .seq = ++n->seq, .plan = plan,
+                      .frame = frame, .status = ts, .exec_us = {1u + wait_us, 1u + idle_us}};
+    memcpy(m.t2, t2, sizeof m.t2);
+    return send(n->fd, &m, sizeof m, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)sizeof m;
+}
+
 void lsfg_npu_close(lsfg_npu *n) {
     if (!n) return;
     if (n->mem) munmap(n->mem, (size_t)n->lay.mem_size);
+    if (n->mem_fd >= 0) close(n->mem_fd);
     if (n->fd >= 0) close(n->fd);
     free(n);
 }
@@ -121,7 +169,7 @@ lsfg_npu *lsfg_npu_open_fd(int fd, uint32_t w, uint32_t h) {
     lsfg_npu_msg m = {.magic = LSFG_NPU_MAGIC, .version = LSFG_NPU_VERSION, .type = LSFG_NPU_HELLO, .w = w, .h = h};
     lsfg_npu *n = calloc(1, sizeof *n);
     if (!n || send(fd, &m, sizeof m, MSG_NOSIGNAL | MSG_DONTWAIT) != (ssize_t)sizeof m) { close(fd); free(n); return NULL; }
-    n->fd = fd; n->w = w; n->h = h;
+    n->fd = fd; n->mem_fd = -1; n->w = w; n->h = h;
     return n;
 }
 #endif

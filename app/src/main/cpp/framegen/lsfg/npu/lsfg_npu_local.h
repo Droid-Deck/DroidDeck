@@ -25,7 +25,7 @@ typedef struct {
                               // file gets one made from it, on the serving thread, into params_dir (made if it is not there; it must be
                               // private to the app). The first one takes seconds, the next ones use the decoded model kept beside them. Each
                               // DLL has a folder of its own in params_dir, so an updated DLL gets its own files
-    int corner;               // the DSP's voltage corner, 0 (MAX) .. 6. Default 3 (NOM)
+    int corner;               // the DSP's voltage corner: -1 (default) auto-adapted, or 0 (MAX) .. 6 pinned
     int map_static;           // 1 (default): the shared block is mapped into the DSP session once, not at every call
     int allow_sleep;          // 0 (default): the DSP is held awake between calls
     const lsfg_npu_rpc *rpc;  // NULL (default): lsfg_npu_rpc_get()

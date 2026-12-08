@@ -25,6 +25,7 @@
 // AGAIN: gamma and delta again on the pair the frame's own RUN generated for (the same frame number, after its DONE with has_motion); only the motion regions are
 // written and the history does not change.
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 #ifndef LSFG_NPU_HELLO_TIMEOUT_MS
@@ -34,9 +35,9 @@
 #define LSFG_NPU_MAGIC 0x55504e54u        // "TNPU"
 #define LSFG_NPU_VERSION 2u
 enum { LSFG_NPU_LEVELS = 7, LSFG_NPU_BETAS = 6, LSFG_NPU_MOTIONS = 8 };
-enum { LSFG_NPU_HELLO = 1, LSFG_NPU_READY, LSFG_NPU_RUN, LSFG_NPU_DONE, LSFG_NPU_FAIL };
+enum { LSFG_NPU_HELLO = 1, LSFG_NPU_READY, LSFG_NPU_RUN, LSFG_NPU_DONE, LSFG_NPU_FAIL, LSFG_NPU_T2_MAP = 6, LSFG_NPU_T2_UNMAP = 7, LSFG_NPU_T2_RUN = 8 };
 enum { LSFG_NPU_PLAN_PRE = 1, LSFG_NPU_PLAN_FULL = 2, LSFG_NPU_PLAN_MOTION = 3 };   // MOTION: as FULL, and the alpha and beta regions may be left unwritten (asked only of a service whose READY.plan has its bit)
-enum { LSFG_NPU_PLAN_AGAIN = 4 };   // gamma and delta again at another timestamp (above; asked only of a service whose READY.plan has its bit)
+enum { LSFG_NPU_PLAN_AGAIN = 4, LSFG_NPU_PLAN_F16 = 5, LSFG_NPU_PLAN_TIER2 = 6 };   // AGAIN: other timestamps; F16: motion regions already IEEE FP16; TIER2: CALL 12 direct linear AHB mipmaps+flow+generate
 #define LSFG_NPU_TS(k, n) ((uint32_t)(k) << 8 | (uint32_t)(n))   // RUN.status, DONE.status: generated frame k of a multiplier n (0 < k < n <= 8)
 static inline uint32_t lsfg_npu_ts_num(uint32_t ts) { return ts ? (ts >> 8) & 255u : 1u; }
 static inline uint32_t lsfg_npu_ts_den(uint32_t ts) { return ts ? ts & 255u : 2u; }
@@ -62,7 +63,8 @@ typedef struct {
     lsfg_npu_region mip[LSFG_NPU_LEVELS];          // READY: flow input l: bytes, row after row
     lsfg_npu_region alpha[LSFG_NPU_LEVELS][2];     // READY: alpha output l, images a and b: RGBA8
     lsfg_npu_region beta[LSFG_NPU_BETAS];          // READY: beta's masks: R8
-    lsfg_npu_region motion[LSFG_NPU_MOTIONS];      // READY: gamma's and delta's outputs for the generate pass: 16-bit codes
+    lsfg_npu_region motion[LSFG_NPU_MOTIONS];      // READY: gamma's and delta's outputs for the generate pass: 16-bit codes or FP16
+    int32_t t2[16];                                // T2_RUN: TFG_ARGS_N arguments (slots, offsets, strides, img_w/h, ris_f32)
 } lsfg_npu_msg;
 
 typedef struct lsfg_npu lsfg_npu;
@@ -71,10 +73,15 @@ int lsfg_npu_ready(lsfg_npu *n);                    // 1 ready, 0 still preparin
 void lsfg_npu_offer(const lsfg_npu *n, uint32_t *w, uint32_t *h);   // after -1: the flow size the service offered instead (0: none)
 const lsfg_npu_msg *lsfg_npu_layout(const lsfg_npu *n);   // once ready
 uint8_t *lsfg_npu_mem(const lsfg_npu *n);                 // once ready
+int lsfg_npu_mem_fd(const lsfg_npu *n);                   // once ready: shared rpcmem DMA-BUF fd (-1 if unavailable)
 int lsfg_npu_run(lsfg_npu *n, uint32_t plan, uint32_t frame, int timeout_ms, lsfg_npu_msg *done);   // 1: the outputs are in the memory; 0: failed or late (close it)
 // The same in two steps, so the caller can use the time the service works: lsfg_npu_send (1: sent), then lsfg_npu_recv for that answer
 int lsfg_npu_send(lsfg_npu *n, uint32_t plan, uint32_t frame);
 int lsfg_npu_send_word(lsfg_npu *n, uint32_t plan, uint32_t frame, uint32_t wait_us, uint32_t idle_us);   // with the sender's word about its room (RUN's exec_us)
 int lsfg_npu_send_ts(lsfg_npu *n, uint32_t plan, uint32_t frame, uint32_t ts, uint32_t wait_us, uint32_t idle_us);   // and a timestamp (RUN's status): only to a service with the AGAIN bit
 int lsfg_npu_recv(lsfg_npu *n, int timeout_ms, lsfg_npu_msg *done);
+// Tier 2 persistent AHB fd mapping and unified mipmaps+flow+generate run (only when READY.plan has LSFG_NPU_PLAN_TIER2)
+int lsfg_npu_t2_map(lsfg_npu *n, int fd, size_t size, int timeout_ms);   // returns allocated DSP slot (>= 1), or -1 on failure
+int lsfg_npu_t2_unmap(lsfg_npu *n, int slot, int timeout_ms);            // 1: unmapped; 0: failed
+int lsfg_npu_t2_send(lsfg_npu *n, uint32_t plan, uint32_t frame, uint32_t ts, const int32_t t2[16], uint32_t wait_us, uint32_t idle_us);
 void lsfg_npu_close(lsfg_npu *n);

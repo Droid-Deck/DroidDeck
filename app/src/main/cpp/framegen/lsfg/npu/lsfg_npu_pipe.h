@@ -25,6 +25,9 @@ typedef struct {
     uint32_t ow, oh;                                    // the motion images: ((w[0] + 1) / 2 + 1) / 2 and the same of h[0]
     const uint8_t *mip[LSFG_NPU_LEVELS];               // level l as the GPU's mipmaps pass wrote it: h[l] rows of w[l] bytes
     uint16_t *mot[LSFG_NPU_GENS][LSFG_NPU_IMAGES];     // generation g's three images: oh rows of ow RGBA16F texels
+    uint32_t mip_stride[LSFG_NPU_LEVELS];              // optional row stride in bytes of mip[l] (0: tightly packed w[l])
+    int mip_direct;                                     // 1: GPU already placed flow inputs in rpcmem (skip CPU copy in)
+    int mot_direct;                                     // 1: host reads FP16 motion directly from rpcmem when sets == 1
 } lsfg_npu_xfer;
 
 typedef struct {
@@ -47,6 +50,10 @@ lsfg_npu_pipe *lsfg_npu_pipe_new(const lsfg_npu_host *host);   // lives as long 
 int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, uint32_t *offer_w, uint32_t *offer_h);
 int lsfg_npu_pipe_connected(const lsfg_npu_pipe *p);    // a service is connected and has said READY
 int lsfg_npu_pipe_motion_ok(const lsfg_npu_pipe *p);
+int lsfg_npu_pipe_out_f16(const lsfg_npu_pipe *p);      // 1 when READY.plan advertises LSFG_NPU_PLAN_F16
+int lsfg_npu_pipe_t2_ok(const lsfg_npu_pipe *p);        // 1 when READY.plan advertises LSFG_NPU_PLAN_TIER2 and not refused
+int lsfg_npu_pipe_mem_fd(const lsfg_npu_pipe *p);       // shared rpcmem DMA-BUF fd (-1 if unavailable)
+const lsfg_npu_msg *lsfg_npu_pipe_layout(const lsfg_npu_pipe *p);   // READY layout when connected, else NULL
 size_t lsfg_npu_pipe_gen_cap(const lsfg_npu_pipe *p);   // generated frames a game frame it can give: 1, or more with a service that offers the timestamps (AGAIN)
 void lsfg_npu_pipe_drop(lsfg_npu_pipe *p, const char *why, int only);   // after a late or failed answer: closed, asked again later
 void lsfg_npu_pipe_close(lsfg_npu_pipe *p);                             // quietly (the chain goes away, the mode is switched off): asked again at once
@@ -67,9 +74,46 @@ typedef struct {
     lsfg_npu_msg done;           // the frame's own DONE (exec_us[1] summed over its AGAIN calls)
     double ms[4];                // the wait for the inputs, copy in, the service, copy out (the conversion)
     int early; double mot_ms;    // converted before the wait for the next frame's inputs; the worker's wait for the motion area
+    int mot_direct;              // 1: FP16 motion remained in rpcmem (no CPU copy out; host reads rpcmem directly)
 } lsfg_npu_answer;
+int lsfg_npu_pipe_peek(lsfg_npu_pipe *p, lsfg_npu_answer *a);        // 1 if an answer is ready (copied into *a without consuming it)
+int lsfg_npu_pipe_peek_wait(lsfg_npu_pipe *p, lsfg_npu_answer *a);   // blocks until an answer is ready and copies it without consuming it
 int lsfg_npu_pipe_join(lsfg_npu_pipe *p, lsfg_npu_answer *a);   // 1: the service answered
 void lsfg_npu_pipe_mot_release(lsfg_npu_pipe *p, uint64_t token);
+
+// Tier 2: unified DSP mipmaps + flow + generate on linear RGBA8 DMA-BUF fds (runs on the same worker thread).
+typedef struct {
+    int fd;
+    uint32_t stride;
+    uint32_t size;
+    int32_t slot_id;
+    void *handle;
+} lsfg_npu_t2_buf;
+
+typedef struct {
+    void *ctx;
+    int (*acquire_out)(void *ctx, uint32_t w, uint32_t h, int want, lsfg_npu_t2_buf *out);
+    void (*abort_out)(void *ctx, const lsfg_npu_t2_buf *out, int n);
+} lsfg_npu_t2_cb;
+
+typedef struct {
+    uint32_t w, h;
+    int ok;
+    int map_failed;
+    int ngen;
+    lsfg_npu_t2_buf gen[LSFG_NPU_GENS];
+    lsfg_npu_msg done;
+    double ms[3];
+} lsfg_npu_t2_answer;
+
+void lsfg_npu_pipe_t2_set_cb(lsfg_npu_pipe *p, const lsfg_npu_t2_cb *cb);
+int lsfg_npu_pipe_t2_map(lsfg_npu_pipe *p, int fd, size_t size, int timeout_ms);
+int lsfg_npu_pipe_t2_unmap(lsfg_npu_pipe *p, int slot, int timeout_ms);
+int lsfg_npu_pipe_t2_post(lsfg_npu_pipe *p, uint64_t token, uint64_t count, const lsfg_npu_t2_buf *prev,
+                          const lsfg_npu_t2_buf *cur, uint32_t img_w, uint32_t img_h, int wait_ms, int deadline_ms, int ng);
+int lsfg_npu_pipe_t2_answered(const lsfg_npu_pipe *p);
+int lsfg_npu_pipe_t2_join(lsfg_npu_pipe *p, lsfg_npu_t2_answer *a);
+void lsfg_npu_pipe_t2_forget_fd(lsfg_npu_pipe *p, int fd);
 
 // Since the last line: one game frame's figures in, and the line Peanuts' host logs every 120 frames (the same words, so the same scripts read both hosts)
 void lsfg_npu_pipe_account(lsfg_npu_pipe *p, const lsfg_npu_answer *a, int generated, double join_ms);

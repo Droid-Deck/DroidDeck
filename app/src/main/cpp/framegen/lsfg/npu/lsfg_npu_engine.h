@@ -19,11 +19,44 @@ extern "C" {
 
 // ---- the engine's call ABI (as its DSP side defines it)
 #define TFR_OFFS_N 30
+enum { TF_FD_SLOTS = 24 };
+enum { TF_FDOP_MAP = 0, TF_FDOP_UNMAP = 1, TF_FDOP_UNMAP_ALL = 4 };
 enum { TFR_RESET = 1, TFR_ALPHA_ONLY = 2, TFR_GEN_ONLY = 4 };
 #define TFR_TS(num, den) ((int)(((unsigned)(num) & 255u) << 8 | ((unsigned)(den) & 255u) << 16))
 enum { TFF_ST_TOTAL = 0, TFF_ST_N = 32 };
 enum { TFR_ST_ALPHA0 = 24, TFR_ST_PRE, TFR_ST_POOLS, TFR_ST_RAN, TFR_ST_HISTORY, TFR_ST_IDLE, TFR_ST_TASKS, TFR_ST_TSTEP };
 enum { TFB_INFO = 0, TFB_ENGINE_POWER = 12 };   // bench ids used here
+enum {
+    TFG_ARG_FLAGS = 0,
+    TFG_ARG_PREV_SLOT = 1,
+    TFG_ARG_PREV_OFF = 2,
+    TFG_ARG_PREV_STRIDE = 3,
+    TFG_ARG_CUR_SLOT = 4,
+    TFG_ARG_CUR_OFF = 5,
+    TFG_ARG_CUR_STRIDE = 6,
+    TFG_ARG_OUT_SLOT = 7,
+    TFG_ARG_OUT_OFF = 8,
+    TFG_ARG_OUT_STRIDE = 9,
+    TFG_ARG_IMG_W = 10,
+    TFG_ARG_IMG_H = 11,
+    TFG_ARG_RIS_F32 = 12,
+    TFG_ARG_RESERVED0 = 13,
+    TFG_ARG_RESERVED1 = 14,
+    TFG_ARG_RESERVED2 = 15,
+    TFG_ARGS_N = 16
+};
+enum {
+    TFG_DO_MIPMAPS = (1 << 24),
+    TFG_DO_GENERATE = (1 << 25),
+    TFG_CACHE_INV_CUR = (1 << 26),
+    TFG_CACHE_INV_PREV = (1 << 27),
+    TFG_CACHE_FLUSH_OUT = (1 << 28)
+};
+enum {
+    TFG_ST_CACHE_TICKS = 5,
+    TFG_ST_MIP_TICKS = 6,
+    TFG_ST_GEN_TICKS = 7
+};
 
 typedef struct lsfg_npu_engine lsfg_npu_engine;
 
@@ -98,6 +131,23 @@ void lsfg_npu_engine_sizes(const lsfg_npu_engine *f, int w[7], int h[7], int bw[
 int lsfg_npu_engine_set_power(lsfg_npu_engine *f, int corner, int allow_sleep);
 int lsfg_npu_engine_set_power_ex(lsfg_npu_engine *f, int corner, int allow_sleep, int bus_max);
 int lsfg_npu_engine_set_power_opt(lsfg_npu_engine *f, const lsfg_npu_engine_options *o, int64_t rcs[4]);
+
+// Persistent DMA-BUF fd slot mapping into the DSP session (slots 0..TF_FD_SLOTS-1).
+int lsfg_npu_engine_fd_map(lsfg_npu_engine *f, int slot, int fd, void *addr, size_t len, void **used_va, int *used_mmap);
+int lsfg_npu_engine_fd_unmap(lsfg_npu_engine *f, int slot);
+int lsfg_npu_engine_fd_unmap_all(lsfg_npu_engine *f);
+
+// Tier 1 persistent-FD frame run (CALL 11) and Tier 2 unified mipmaps+flow+generate (CALL 12).
+// Both detect AEE_EUNSUPPORTED transparently so callers can fall back to older libthorflow_skel.so builds.
+int lsfg_npu_engine_frame_fd(lsfg_npu_engine *f, int in_slot, int in_off, int in_len, int out_slot, int out_off, int out_len,
+                             const int *offs, int flags, int64_t *stats, int nst);
+int lsfg_npu_engine_frame_gen_fd(lsfg_npu_engine *f, const int args[TFG_ARGS_N], int64_t *stats, int nst);
+int lsfg_npu_engine_probe_tier2(lsfg_npu_engine *f);
+
+int lsfg_npu_engine_out_f16(const lsfg_npu_engine *f);
+int lsfg_npu_engine_supports_fd(const lsfg_npu_engine *f);
+int lsfg_npu_engine_threads(const lsfg_npu_engine *f);
+
 int lsfg_npu_engine_close(lsfg_npu_engine *f);
 
 #ifdef __cplusplus
