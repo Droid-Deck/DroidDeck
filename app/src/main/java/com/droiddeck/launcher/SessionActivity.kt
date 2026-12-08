@@ -481,7 +481,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     private val uiHandler = Handler(Looper.getMainLooper())
     private var backTapOpenedDrawer = false
-    private val backTapsAtOnce: Boolean get() = SessionState.mode != SessionService.MODE_STEAM || !backActionsInverted
+    private val backTapsAtOnce: Boolean get() = SessionState.mode != SessionService.MODE_STEAM
     private val backTaps = com.droiddeck.launcher.input.BackTaps(
         windowMs = { backDoubleTapMs.toLong() },
         atOnce = { backTapsAtOnce },
