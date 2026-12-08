@@ -26,15 +26,21 @@ static long call_orig_syscall(long number, unsigned long a1, unsigned long a2, u
 #define call_orig_syscall(n, a1, a2, a3, a4, a5, a6) syscall(n, a1, a2, a3, a4, a5, a6)
 #endif
 
-// "/proc/<id>[/task/<id>]..." with old ids made real; NULL when there is nothing to change, and "" (which
-// nothing opens) when the result does not fit in buf: the path as given would name another process.
+// "/proc/<id>[/task/<id>]..." or "/proc/self/task/<id>..." with old ids made real; NULL when there is nothing
+// to change, and "" (which nothing opens) when the result does not fit in buf: the path as given would name
+// another process.
 static const char *proc_pid_path(const char *path, char *buf, size_t size) {
-    if (!path || path[0] != '/' || strncmp(path, "/proc/", 6) != 0 || path[6] < '1' || path[6] > '9' || !proc_pids_on())
-        return NULL;
-    char *p;
-    long pid = strtol(path + 6, &p, 10);
-    if (*p != '/' && *p != '\0') return NULL;
-    long real = g_pid_real((int)pid), tid = -1, real_tid = -1;
+    if (!path || strncmp(path, "/proc/", 6) != 0) return NULL;
+    int self = strncmp(path + 6, "self/task/", 10) == 0;
+    if ((!self && (path[6] < '1' || path[6] > '9')) || !proc_pids_on()) return NULL;
+    char *p = (char *)path + 10;
+    long pid = -1, real = -1;
+    if (!self) {
+        pid = strtol(path + 6, &p, 10);
+        if (*p != '/' && *p != '\0') return NULL;
+        real = g_pid_real((int)pid);
+    }
+    long tid = -1, real_tid = -1;
     const char *rest = p;
     if (strncmp(rest, "/task/", 6) == 0 && rest[6] >= '1' && rest[6] <= '9') {
         char *q;
@@ -47,7 +53,9 @@ static const char *proc_pid_path(const char *path, char *buf, size_t size) {
         }
     }
     if (real == pid && (tid < 0 || real_tid == tid)) return NULL;
-    int n = tid < 0 ? snprintf(buf, size, "/proc/%ld%s", real, rest) : snprintf(buf, size, "/proc/%ld/task/%ld%s", real, real_tid, rest);
+    char dir[24] = "self";
+    if (!self) snprintf(dir, sizeof(dir), "%ld", real);
+    int n = tid < 0 ? snprintf(buf, size, "/proc/%s%s", dir, rest) : snprintf(buf, size, "/proc/%s/task/%ld%s", dir, real_tid, rest);
     return n > 0 && (size_t)n < size ? buf : "";
 }
 
@@ -55,12 +63,14 @@ static const char *proc_pid_path(const char *path, char *buf, size_t size) {
 static int proc_pid_file(const char *path) {
     if (!path || strncmp(path, "/proc/", 6) != 0) return 0;
     const char *p = path + 6;
-    if (strncmp(p, "self/", 5) == 0) p += 5;
-    else if (strncmp(p, "thread-self/", 12) == 0) p += 12;
+    if (strncmp(p, "thread-self/", 12) == 0) p += 12;
     else {
-        if (*p < '1' || *p > '9') return 0;
-        while (*p >= '0' && *p <= '9') p++;
-        if (*p++ != '/') return 0;
+        if (strncmp(p, "self/", 5) == 0) p += 5;
+        else {
+            if (*p < '1' || *p > '9') return 0;
+            while (*p >= '0' && *p <= '9') p++;
+            if (*p++ != '/') return 0;
+        }
         if (strncmp(p, "task/", 5) == 0) {
             p += 5;
             if (*p < '1' || *p > '9') return 0;

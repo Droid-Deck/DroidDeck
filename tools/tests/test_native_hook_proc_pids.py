@@ -36,6 +36,7 @@ PROBE = r"""
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -59,7 +60,11 @@ static void show(const char *what, int fd) {
 int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     char *bar = strchr(argv[i], '|');
-    if (strncmp(argv[i], "at:", 3) == 0 && bar) {
+    if (strncmp(argv[i], "self:", 5) == 0) {
+      char map[32];
+      snprintf(map, sizeof(map), "%s=%d", argv[i] + 5, (int)getpid());
+      setenv("DD_TEST_PIDS", map, 1);
+    } else if (strncmp(argv[i], "at:", 3) == 0 && bar) {
       *bar = 0;
       int dir = open(argv[i] + 3, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
       int fd = dir >= 0 ? openat(dir, bar + 1, O_RDONLY | O_CLOEXEC) : -1;
@@ -179,6 +184,15 @@ class NativeHookProcPidsTest(unittest.TestCase):
         got = self.probe([(old, real)], f"at:/proc/{old}|task/{old}/status", f"at:/proc/{old}|task/{old}/stat")
         self.assertEqual([str(old)], self.field(got[f"at:/proc/{old}|task/{old}/status"], "Pid"))
         self.assertTrue(got[f"at:/proc/{old}|task/{old}/stat"].startswith(f"{old} ("))
+
+    def test_a_task_below_proc_self_is_named_by_its_old_id(self):
+        old = unused_pid()
+        status, stat = f"/proc/self/task/{old}/status", f"/proc/self/task/{old}/stat"
+        paths = (status, f"fopen:{status}", f"at:/proc/self|task/{old}/status")
+        got = self.probe([], f"self:{old}", *paths, stat)
+        for path in paths:
+            self.assertEqual([str(old)], self.field(got[path], "Pid"), path)
+        self.assertTrue(got[stat].startswith(f"{old} ("))
 
     def test_a_process_monitor_is_shown_root_ids_with_old_pids(self):
         if os.getuid() == 0:
