@@ -216,4 +216,86 @@ class SteamPicsTest {
         assertEquals("From Backup", SteamAppInfo.info(app, 777)?.name)
         assertFalse(backup.exists())
     }
+
+    @Test fun stateAndInfoDoNotBlockOnPicsNetworkWaitAndPreserveConcurrentHits() {
+        val vdf = SteamAppInfo.appinfoFile(app)
+        writeMultiV29Appinfo(vdf, listOf(Triple(1145360, "Hades", 10)))
+        vdf.setLastModified(1_000_000_000_000L)
+        assertEquals("Hades", SteamAppInfo.info(app, 1145360)?.name)
+
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val lookupResult = java.util.concurrent.atomic.AtomicBoolean(false)
+        SteamAppInfo.pics = {
+            entered.countDown()
+            assertTrue(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            mapOf(2054970 to SteamPics.infoFromKeyValues(recorded), 888 to null)
+        }
+
+        val worker = Thread { lookupResult.set(SteamAppInfo.lookup(app, listOf(2054970, 888))) }
+        worker.start()
+        assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+        // state() and info() must proceed while PICS I/O is blocked, and a concurrent local hit must survive a PICS miss.
+        assertEquals("hit", SteamAppInfo.state(app, 1145360))
+        writeMultiV29Appinfo(vdf, listOf(Triple(1145360, "Hades", 10), Triple(888, "Resolved Locally", 10)))
+        vdf.setLastModified(1_000_000_100_000L)
+        assertEquals("Resolved Locally", SteamAppInfo.info(app, 888)?.name)
+
+        release.countDown()
+        worker.join(5_000)
+        assertFalse(worker.isAlive)
+        assertTrue(lookupResult.get())
+        assertEquals("Dragon's Dogma 2", SteamAppInfo.info(app, 2054970)?.name)
+        assertEquals("Resolved Locally", SteamAppInfo.info(app, 888)?.name)
+        assertEquals("hit", SteamAppInfo.state(app, 888))
+    }
+
+    @Test fun unreadableCacheIsNotCachedAsEmptyOrOverwrittenAndUnwritableCacheKeepsResolvedInfos() {
+        val vdf = SteamAppInfo.appinfoFile(app)
+        writeMultiV29Appinfo(vdf, listOf(Triple(1145360, "Hades", 10), Triple(2054970, "DD2", 10)))
+        val cacheFile = File(app.filesDir, "steam-appinfo.json")
+        assertTrue(cacheFile.mkdirs())
+
+        SteamAppInfo.pics = { ids -> ids.associateWith { SteamAppInfo.Info("From PICS", emptyList()) } }
+        assertEquals("none", SteamAppInfo.state(app, 1145360))
+        assertEquals("Hades", SteamAppInfo.info(app, 1145360)?.name)
+        assertFalse(SteamAppInfo.lookup(app, listOf(999)))
+        assertTrue(cacheFile.isDirectory)
+
+        assertTrue(cacheFile.delete())
+        cacheFile.writeText("""{"1145360":{"at":1,"mtime":0,"name":"Cached Hades","depots":[]}}""")
+        assertEquals("hit", SteamAppInfo.state(app, 1145360))
+
+        // Block AtomicFile.startWrite() by placing a non-empty directory at the .new path; resolved batch names must survive.
+        val blocker = File(cacheFile.path + ".new").apply { mkdirs(); File(this, "keep").writeText("x") }
+        try {
+            val resolved = SteamAppInfo.infos(app, listOf(1145360, 2054970))
+            assertEquals("Cached Hades", resolved[1145360]?.name)
+            assertEquals("DD2", resolved[2054970]?.name)
+        } finally {
+            blocker.deleteRecursively()
+        }
+    }
+
+    @Test fun unreadableV29StringTableDoesNotCacheEmptyHit() {
+        val vdf = SteamAppInfo.appinfoFile(app)
+        val kv = ByteArrayOutputStream().apply {
+            write(0x00); write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(0).array())
+            write(0x08)
+        }.toByteArray()
+        val body = ByteArray(60) + kv
+        val recs = ByteBuffer.allocate(8 + body.size + 4).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(1145360).putInt(body.size).put(body).putInt(0).array()
+        val head = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x07564429).putInt(1).putLong(16L + recs.size).array()
+        // count = 1 with 0 trailing bytes -> unreadable v29 string table.
+        val brokenTable = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(1).array()
+        vdf.parentFile!!.mkdirs()
+        vdf.writeBytes(head + recs + brokenTable)
+
+        assertTrue(SteamAppInfo.readAll(vdf, setOf(1145360)).isEmpty())
+        assertNull(SteamAppInfo.info(app, 1145360))
+        assertEquals("miss", SteamAppInfo.state(app, 1145360))
+    }
 }

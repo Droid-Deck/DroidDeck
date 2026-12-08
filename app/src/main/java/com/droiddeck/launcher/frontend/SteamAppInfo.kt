@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.EOFException
 import java.io.File
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
@@ -37,93 +38,103 @@ object SteamAppInfo {
 
     private class CacheSnapshot(val stamp: FileStamp, val json: JSONObject)
 
+    private class LoadedCache(val json: JSONObject, val writable: Boolean)
+
+    private val cacheLock = Any()
+    private val picsLock = Any()
     private var cached: CacheSnapshot? = null
 
     fun appinfoFile(context: Context) = File(com.droiddeck.launcher.session.SessionPrefs.activeSteamRoot(context), "appcache/appinfo.vdf")
 
-    @Synchronized
     fun info(context: Context, appId: Int, appinfo: File = appinfoFile(context)): Info? =
         infos(context, listOf(appId), appinfo)[appId]
 
-    @Synchronized
-    fun infos(context: Context, appIds: Collection<Int>, appinfo: File = appinfoFile(context)): Map<Int, Info> {
-        if (appIds.isEmpty()) return emptyMap()
-        val cache = loadCache(context)
-        val now = System.currentTimeMillis()
-        val mtime = appinfo.lastModified()
-        val result = LinkedHashMap<Int, Info>()
-        val seen = HashSet<Int>(appIds.size)
-        val toRead = LinkedHashSet<Int>()
-        val previousEntries = HashMap<Int, JSONObject>()
-        for (appId in appIds) {
-            if (!seen.add(appId)) continue
-            val known = cache.optJSONObject(appId.toString())
-            if (known != null) {
-                if (!known.optBoolean("miss")) {
-                    result[appId] = Info(known.optString("name"), known.optJSONArray("depots").strings())
-                    continue
+    fun infos(context: Context, appIds: Collection<Int>, appinfo: File = appinfoFile(context)): Map<Int, Info> =
+        synchronized(cacheLock) {
+            if (appIds.isEmpty()) return emptyMap()
+            val loaded = loadCache(context)
+            val cache = loaded.json
+            val now = System.currentTimeMillis()
+            val mtime = appinfo.lastModified()
+            val result = LinkedHashMap<Int, Info>()
+            val seen = HashSet<Int>(appIds.size)
+            val toRead = LinkedHashSet<Int>()
+            val previousEntries = HashMap<Int, JSONObject>()
+            for (appId in appIds) {
+                if (!seen.add(appId)) continue
+                val known = cache.optJSONObject(appId.toString())
+                if (known != null) {
+                    if (!known.optBoolean("miss")) {
+                        result[appId] = Info(known.optString("name"), known.optJSONArray("depots").strings())
+                        continue
+                    }
+                    if (now - known.optLong("at") < RETRY_AFTER_MS && known.optLong("mtime") == mtime) continue
+                    previousEntries[appId] = known
                 }
-                if (now - known.optLong("at") < RETRY_AFTER_MS && known.optLong("mtime") == mtime) continue
-                previousEntries[appId] = known
+                toRead.add(appId)
             }
-            toRead.add(appId)
-        }
-        if (toRead.isEmpty()) return result
-        val read = runCatching { readAll(appinfo, toRead) }
-            .onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }
-            .getOrDefault(emptyMap())
-        for (appId in toRead) {
-            val info = read[appId]
-            val entry = JSONObject().put("at", now).put("mtime", mtime)
-            previousEntries[appId]?.optLong("picsAt")?.takeIf { it > 0 }?.let { entry.put("picsAt", it) }
-            if (info == null) {
-                entry.put("miss", true)
-            } else {
-                entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots))
-                result[appId] = info
+            if (toRead.isEmpty()) return result
+            val read = runCatching { readAll(appinfo, toRead) }
+                .onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }
+                .getOrDefault(emptyMap())
+            for (appId in toRead) {
+                val info = read[appId]
+                if (info != null) result[appId] = info
+                if (!loaded.writable) continue
+                val entry = JSONObject().put("at", now).put("mtime", mtime)
+                previousEntries[appId]?.optLong("picsAt")?.takeIf { it > 0 }?.let { entry.put("picsAt", it) }
+                if (info == null) {
+                    entry.put("miss", true)
+                } else {
+                    entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots))
+                }
+                cache.put(appId.toString(), entry)
             }
-            cache.put(appId.toString(), entry)
+            if (loaded.writable) writeCache(context, cache)
+            result
         }
-        writeCache(context, cache)
-        return result
-    }
 
     @androidx.annotation.VisibleForTesting
     internal var pics: (List<Int>) -> Map<Int, Info?>? = { SteamPics.lookup(it) }
 
-    @Synchronized
-    fun needLookup(context: Context, appIds: List<Int>): List<Int> {
+    fun needLookup(context: Context, appIds: List<Int>): List<Int> = synchronized(cacheLock) {
         val distinct = appIds.distinct().filter { it > 0 }
         if (distinct.isEmpty()) return emptyList()
         val resolved = infos(context, distinct)
         val wanted = distinct.filter { it !in resolved }
         if (wanted.isEmpty()) return emptyList()
-        val cache = loadCache(context)
+        val cache = loadCache(context).json
         val now = System.currentTimeMillis()
-        return wanted.filter { now - (cache.optJSONObject(it.toString())?.optLong("picsAt") ?: 0L) >= RETRY_AFTER_MS }
+        wanted.filter { now - (cache.optJSONObject(it.toString())?.optLong("picsAt") ?: 0L) >= RETRY_AFTER_MS }
     }
 
-    @Synchronized
-    fun lookup(context: Context, appIds: List<Int>): Boolean {
+    fun lookup(context: Context, appIds: List<Int>): Boolean = synchronized(picsLock) {
         val need = needLookup(context, appIds)
         if (need.isEmpty()) return false
         val answers = pics(need) ?: return false
-        val cache = loadCache(context)
-        val now = System.currentTimeMillis()
-        val mtime = appinfoFile(context).lastModified()
-        for (id in need) {
-            val info = answers[id]
-            val entry = JSONObject().put("at", now).put("mtime", mtime).put("picsAt", now)
-            if (info == null) entry.put("miss", true) else entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots)).put("source", "pics")
-            cache.put(id.toString(), entry)
+        synchronized(cacheLock) {
+            val loaded = loadCache(context)
+            if (!loaded.writable) return false
+            val cache = loaded.json
+            val now = System.currentTimeMillis()
+            val mtime = appinfoFile(context).lastModified()
+            var changed = false
+            for (id in need) {
+                val existing = cache.optJSONObject(id.toString())
+                if (existing != null && !existing.optBoolean("miss")) continue
+                val info = answers[id]
+                val entry = JSONObject().put("at", now).put("mtime", mtime).put("picsAt", now)
+                if (info == null) entry.put("miss", true) else entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots)).put("source", "pics")
+                cache.put(id.toString(), entry)
+                changed = true
+            }
+            if (!changed) false else writeCache(context, cache)
         }
-        writeCache(context, cache)
-        return true
     }
 
-    @Synchronized
-    fun state(context: Context, appId: Int): String =
-        loadCache(context).optJSONObject(appId.toString())?.let { if (it.optBoolean("miss")) "miss" else "hit" } ?: "none"
+    fun state(context: Context, appId: Int): String = synchronized(cacheLock) {
+        loadCache(context).json.optJSONObject(appId.toString())?.let { if (it.optBoolean("miss")) "miss" else "hit" } ?: "none"
+    }
 
     private fun fileStamp(file: File): FileStamp? {
         // AtomicFile restores from .bak on openRead(), so bypass the cache whenever a backup exists.
@@ -141,34 +152,51 @@ object SteamAppInfo {
         )
     }
 
-    private fun loadCache(context: Context): JSONObject {
+    private fun loadCache(context: Context): LoadedCache {
         val file = File(context.filesDir, CACHE)
         val stamp = fileStamp(file)
         val current = cached
-        if (stamp != null && current != null && current.stamp == stamp) return current.json
-        val json = if (stamp != null && !stamp.exists) {
-            JSONObject()
-        } else {
-            runCatching { JSONObject(AtomicFile(file).readFully().toString(Charsets.UTF_8)) }.getOrDefault(JSONObject())
+        if (stamp != null && current != null && current.stamp == stamp) return LoadedCache(current.json, writable = true)
+        if (stamp != null && !stamp.exists) {
+            val empty = JSONObject()
+            cached = CacheSnapshot(stamp, empty)
+            return LoadedCache(empty, writable = true)
+        }
+        val raw = try {
+            AtomicFile(file).readFully().toString(Charsets.UTF_8)
+        } catch (e: Exception) {
+            Log.w(TAG, "cache read: ${e.javaClass.simpleName}")
+            cached = null
+            return LoadedCache(JSONObject(), writable = false)
+        }
+        val parsed = try {
+            JSONObject(raw)
+        } catch (e: Exception) {
+            Log.w(TAG, "cache parse: ${e.javaClass.simpleName}")
+            cached = null
+            return LoadedCache(JSONObject(), writable = true)
         }
         val after = stamp ?: fileStamp(file)
-        cached = if (after != null) CacheSnapshot(after, json) else null
-        return json
+        cached = if (after != null) CacheSnapshot(after, parsed) else null
+        return LoadedCache(parsed, writable = true)
     }
 
-    private fun writeCache(context: Context, cache: JSONObject) {
+    private fun writeCache(context: Context, cache: JSONObject): Boolean {
         val file = File(context.filesDir, CACHE)
+        // Leave cached invalidated after finishWrite() so the next read observes only what was committed on disk.
         cached = null
         val atomic = AtomicFile(file)
-        val out = atomic.startWrite()
-        try {
+        var out: FileOutputStream? = null
+        return try {
+            out = atomic.startWrite()
             out.write(cache.toString().toByteArray())
             atomic.finishWrite(out)
-            val stamp = fileStamp(file)
-            cached = if (stamp != null) CacheSnapshot(stamp, cache) else null
+            true
         } catch (e: Exception) {
+            Log.w(TAG, "cache write: ${e.javaClass.simpleName}")
+            out?.let { atomic.failWrite(it) }
             cached = null
-            atomic.failWrite(out)
+            false
         }
     }
 
@@ -215,7 +243,7 @@ object SteamAppInfo {
             }
             if (rawBodies.isEmpty()) return emptyMap()
             val keyAt: ((Int) -> String)? = if (version >= 0x29) {
-                val table = readStringTable(channel, fileLen, tableAt)
+                val table = readStringTable(channel, fileLen, tableAt) ?: return emptyMap()
                 table::get
             } else null
             val out = LinkedHashMap<Int, Info>(rawBodies.size)
@@ -319,7 +347,7 @@ object SteamAppInfo {
         return Info(name, shared)
     }
 
-    private fun readStringTable(channel: FileChannel, fileLen: Long, at: Long): StringTable {
+    private fun readStringTable(channel: FileChannel, fileLen: Long, at: Long): StringTable? {
         channel.position(at)
         val countBuf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
         while (countBuf.hasRemaining()) {
@@ -328,9 +356,10 @@ object SteamAppInfo {
         countBuf.flip()
         val count = countBuf.int
         val restLen = fileLen - at - 4L
-        if (count <= 0 || restLen <= 0L || restLen > MAX_STRING_TABLE_BYTES) {
-            return StringTable(ByteArray(0), IntArray(1), 0)
+        if (count < 0 || restLen < 0L || restLen > MAX_STRING_TABLE_BYTES || (count > 0 && restLen == 0L)) {
+            return null
         }
+        if (count == 0) return StringTable(ByteArray(0), IntArray(1), 0)
         val rest = ByteArray(restLen.toInt())
         val restBuf = ByteBuffer.wrap(rest)
         while (restBuf.hasRemaining()) {
