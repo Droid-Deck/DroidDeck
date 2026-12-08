@@ -35,6 +35,4 @@
     <string name="input_read_timing">Ανάγνωση μετρήσεων</string>
     <string name="input_latency_hint">Μετρά την αποστολή από το Android έως τη δημοσίευση στη μεταφορά εισόδου. Δεν περιλαμβάνει άφιξη Bluetooth, δειγματοληψία επισκέπτη, απόδοση και καθυστέρηση οθόνης. Η καταγραφή είναι απενεργοποιημένη από προεπιλογή.</string>
     <string name="input_normal_binding">Χρήση κανονικής αντιστοίχισης εισόδου</string>
-    <string name="input_command_zoom_in">Μεγέθυνση παιχνιδιού</string>
-    <string name="input_command_zoom_out">Σμίκρυνση παιχνιδιού</string>
 </resources>

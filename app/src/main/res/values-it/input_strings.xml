@@ -35,6 +35,4 @@
     <string name="input_read_timing">Leggi le misurazioni</string>
     <string name="input_latency_hint">Misura l\'invio di Android fino alla pubblicazione nel trasporto di input esistente. Esclude l\'arrivo Bluetooth, il polling dell\'ospite, il rendering e la latenza dello schermo. La registrazione è disattivata per impostazione predefinita.</string>
     <string name="input_normal_binding">Usa l\'assegnazione di input normale</string>
-    <string name="input_command_zoom_in">Ingrandisci il gioco</string>
-    <string name="input_command_zoom_out">Riduci il gioco</string>
 </resources>
