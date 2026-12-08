@@ -7,11 +7,13 @@ on:
     paths:
       - "app/src/main/cpp/framegen/ddfg/synth_fallback.comp"
       - "app/src/main/cpp/framegen/ddfg/synth_rc4_d5_experimental.comp"
+      - "tools/tests/test_ddfg_d5_ab.py"
       - ".github/workflows/ddfg-experimental-shader.yml"
   pull_request:
     paths:
       - "app/src/main/cpp/framegen/ddfg/synth_fallback.comp"
       - "app/src/main/cpp/framegen/ddfg/synth_rc4_d5_experimental.comp"
+      - "tools/tests/test_ddfg_d5_ab.py"
       - ".github/workflows/ddfg-experimental-shader.yml"
   workflow_dispatch:
 
@@ -38,3 +40,5 @@ jobs:
             spirv-dis "${RUNNER_TEMP}/${shader}.spv" -o "${RUNNER_TEMP}/${shader}.spvasm"
             grep -Eq 'OpExecutionMode %main LocalSize 16 16 1' "${RUNNER_TEMP}/${shader}.spvasm"
           done
+      - name: Run D5 A/B regression checks
+        run: python3 -m unittest tools.tests.test_ddfg_d5_ab -v
