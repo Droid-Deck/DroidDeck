@@ -1,0 +1,40 @@
+name: DDFG experimental shader validation
+
+on:
+  push:
+    branches:
+      - Perf/ddfg-synth-optimizations
+    paths:
+      - "app/src/main/cpp/framegen/ddfg/synth_fallback.comp"
+      - "app/src/main/cpp/framegen/ddfg/synth_rc4_d5_experimental.comp"
+      - ".github/workflows/ddfg-experimental-shader.yml"
+  pull_request:
+    paths:
+      - "app/src/main/cpp/framegen/ddfg/synth_fallback.comp"
+      - "app/src/main/cpp/framegen/ddfg/synth_rc4_d5_experimental.comp"
+      - ".github/workflows/ddfg-experimental-shader.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile-and-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shader tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes glslang-tools spirv-tools
+      - name: Compile and validate production and experimental shaders
+        run: |
+          set -eu
+          for shader in synth_fallback synth_rc4_d5_experimental; do
+            glslangValidator -V --target-env vulkan1.1 \
+              "app/src/main/cpp/framegen/ddfg/${shader}.comp" \
+              -o "${RUNNER_TEMP}/${shader}.spv"
+            spirv-val --target-env vulkan1.1 "${RUNNER_TEMP}/${shader}.spv"
+            spirv-dis "${RUNNER_TEMP}/${shader}.spv" -o "${RUNNER_TEMP}/${shader}.spvasm"
+            grep -Eq 'OpExecutionMode %main LocalSize 16 16 1' "${RUNNER_TEMP}/${shader}.spvasm"
+          done
