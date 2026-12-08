@@ -157,6 +157,7 @@ struct snap_obj {
   uint64_t sigmask;
   int32_t pidfd_vpid, deleted;
   int32_t sockproto, nodelay;  // OBJ_SOCKET: the socket's protocol (a netlink family), TCP_NODELAY
+  int32_t holder, pad3;        // the process (index in the set) it was first met in through a descriptor, -1 if none
   char path[PATH_LEN];
 };
 
@@ -1021,6 +1022,7 @@ static int obj_new(int kind, uint64_t dev, uint64_t ino) {
   o->ino = ino;
   o->peer = -1;
   o->pidfd_vpid = 0;
+  o->holder = -1;
   return set.nobjs++;
 }
 
@@ -1104,7 +1106,10 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
     objs[existing].data_len = 0;
     save_contents(&objs[existing], ofd);  // first seen through a private view of it
   }
-  if (existing >= 0) return existing;
+  if (existing >= 0) {
+    if (objs[existing].holder < 0) objs[existing].holder = owner_index;
+    return existing;
+  }
   char text[8192];
   snprintf(text, sizeof(text), "%.8000s", info);  // the fields read here come first
   int kind = OBJ_NULL;
@@ -1239,7 +1244,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
     default:
       break;
   }
-  (void)owner_index;
+  o->holder = owner_index;
   return id;
 }
 
@@ -2516,10 +2521,11 @@ static void send_pending(int fd, struct snap_obj *o, int data) {
 
 // Creates every object once, at OBJ_FD_BASE + id, before any process is started.
 // Servers outside the set whose protocol has no state across requests: a restored client is connected
-// to the server of the new session under the same name. Every other connection out of the set comes back
-// closed, which its client sees as the server going away.
+// to the server of the new session under the same name. The DirectAudio relay's state is taken back after
+// (resume_directaudio()). Every other connection out of the set comes back closed, which its client sees as
+// the server going away.
 static int reconnectable(const struct snap_obj *o) {
-  static const char *names[] = {"/droiddeck-display-buffers"};
+  static const char *names[] = {"/droiddeck-display-buffers", "/directaudio/relay.sock"};
   if (o->peer_namelen <= 0 || o->peer_name[0] == 0) return 0;
   for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
     size_t n = strlen(names[i]);
@@ -2764,6 +2770,50 @@ static void create_objects(void) {
     if (objs[i].kind == OBJ_SOCKET && objs[i].nodelay)
       setsockopt(obj_fd(i), IPPROTO_TCP, TCP_NODELAY, &(int){1}, sizeof(int));
   syscall(SYS_close, data);
+}
+
+// A game's sound goes to the app's DirectAudio relay (tools/directaudio) through a shared ring the relay
+// made, which the game holds and fills. A restored game keeps that ring, but no relay reads it: the ring
+// fills, the game's mixer stops, and so does every clock the game takes from its sound (a video's). The
+// relay keeps the game's hello past the ring's end (relay-resume.patch); the game's connection, made to the
+// new session's relay again, gets it back under the resume magic with the ring attached.
+#define DA_RING_MAGIC 0x44415247u
+#define DA_HELLO_MAGIC 0x44414831u
+#define DA_RESUME_MAGIC 0x44415231u
+#define DA_RING_HEADER 76u  // struct da_ring before its samples
+#define DA_HELLO_SIZE 376u  // struct da_hello
+
+static void resume_directaudio(void) {
+  for (int s = 0; s < set.nobjs; s++) {
+    const struct snap_obj *so = &objs[s];
+    if (so->kind != OBJ_UNIX || so->external != 1 || so->holder < 0 || !reconnectable(so) ||
+        !strstr(so->peer_name, "/directaudio/"))
+      continue;
+    for (int r = 0; r < set.nobjs; r++) {
+      if (objs[r].kind != OBJ_MEMFILE || objs[r].holder != so->holder) continue;
+      uint32_t head[5], hello[DA_HELLO_SIZE / 4];
+      if (pread(obj_fd(r), head, sizeof(head), 0) != (ssize_t)sizeof(head) || head[0] != DA_RING_MAGIC || head[1] != 1 || !head[2])
+        continue;
+      off_t at = (off_t)DA_RING_HEADER + (off_t)head[2] * 2 * sizeof(float);
+      if (pread(obj_fd(r), hello, sizeof(hello), at) != (ssize_t)sizeof(hello) || hello[0] != DA_HELLO_MAGIC) continue;
+      hello[0] = DA_RESUME_MAGIC;
+      struct iovec iov = {hello, sizeof(hello)};
+      char cbuf[CMSG_SPACE(sizeof(int))];
+      memset(cbuf, 0, sizeof(cbuf));
+      struct msghdr msg = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = sizeof(cbuf)};
+      struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+      cm->cmsg_level = SOL_SOCKET;
+      cm->cmsg_type = SCM_RIGHTS;
+      cm->cmsg_len = CMSG_LEN(sizeof(int));
+      int ring = obj_fd(r);
+      memcpy(CMSG_DATA(cm), &ring, sizeof(int));
+      if (sendmsg(obj_fd(s), &msg, MSG_NOSIGNAL) == (ssize_t)sizeof(hello))
+        say("process %d's sound: the relay has its ring again", procs[so->holder].vpid);
+      else
+        say("process %d's sound: the relay could not be given its ring: %s", procs[so->holder].vpid, strerror(errno));
+      break;
+    }
+  }
 }
 
 /* ------------------------------------------------- one process's restore */
@@ -3991,6 +4041,7 @@ static int cmd_restore(void) {
   syscall(SYS_close, bfd);
   bar = mmap(NULL, sizeof(struct barrier), PROT_READ | PROT_WRITE, MAP_SHARED, BARRIER_FD, 0);
   create_objects();
+  resume_directaudio();
   int broker = broker_listen();
   for (int i = 0; i < set.nobjs; i++)
     say("object %d kind %d at %d: %ld (%s)", i, objs[i].kind, obj_fd(i), syscall(SYS_fcntl, obj_fd(i), F_GETFD), objs[i].path);

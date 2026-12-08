@@ -198,6 +198,10 @@ save or restore makes memory move in a burst. What keeps that from happening:
   from a thawed Steam ended a few seconds in. Not yet traced.
 - Network state does not survive: a game that is online is disconnected.
 - Sockets that left the session (the app's PulseAudio server, network connections) come back closed;
-  clients reconnect.
+  clients reconnect. A game's DirectAudio connection is made to the new session's relay again and
+  the relay is handed back the game's ring with the game's hello, which the relay keeps past the
+  ring's end (`tools/directaudio/relay-resume.patch`). Without it the ring filled, the game's mixer
+  stopped, and a video timed by the sound (Sonic Mania's intro) stood still. A game's microphone is
+  not taken back.
 - A restore waits up to 20 s per dma-buf no process offers, which makes a restore that went wrong
   slow.
