@@ -1,35 +1,37 @@
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
+//!
 //! The controller wrapper: an IDirectInputDevice8A/W around Wine's own device object for a
-//! BANNERIN pad. Every method goes to Wine's device unchanged (objects, capabilities, properties,
-//! effects, cooperative level, acquisition, action maps), so the game sees Wine's device exactly.
-//! Only the data path differs while the slot is in direct mode:
+//! DroidDeck pad. Every method goes to Wine's device unchanged (objects, capabilities, properties,
+//! cooperative level, acquisition, action maps), so the game sees Wine's device exactly. Only the
+//! data path differs while the mode is direct:
 //!
 //! * GetDeviceState: Wine's call first (its checks and error codes: not acquired, input lost,
-//!   wrong size), then the buffer is filled again from the slot's live state, the same bytes at the
-//!   same offsets Wine's copy would write (format.rs copy_state over Wine's scaling).
+//!   wrong size), then the buffer is filled again from the pad's ring snapshot, the same bytes at the
+//!   same offsets Wine's copy would write (format.rs copy_state over Wine's scaling), plus a button
+//!   pressed and released since the previous call (the ring's events show it) as pressed this once.
 //! * GetDeviceData: Wine's call first with no buffer (its checks; it empties Wine's own queue, whose
-//!   events would be stale), then the events come from this wrapper's queue, filled from the slot.
-//! * Poll: Wine's result, plus a sample of the slot (events for what changed).
-//! * With an event handle set, a watcher thread samples the slot every millisecond while acquired
+//!   events would be stale), then the events come from this wrapper's queue, filled from the ring's
+//!   events: one report per evdev frame, as Wine gets them. A reader more than the ring behind starts
+//!   over from the snapshot and the next read says DI_BUFFEROVERFLOW (DirectInput 8).
+//! * Poll: Wine's result, plus the frames since the last read queued.
+//! * With an event handle set, a watcher thread looks at the ring every millisecond while acquired
 //!   and signals the event when something changed (Wine signals on its reports as well).
 //!
-//! In forward mode (control block `dinput_mode` = 2) the data path is Wine's too. The mode is read
-//! at every data call; a switch empties the queue of the path being left. A device whose objects
-//! are not one of the known layouts, or whose data format this code cannot reproduce, is left to
-//! Wine entirely.
+//! In Wine mode (the mode file says '0') the data path is Wine's too. The mode is read at every data
+//! call; a switch empties the queue of the path being left. A device whose objects are not one of
+//! the known layouts, or whose data format this code cannot reproduce, is left to Wine entirely.
 //!
-//! Force feedback: Wine's DirectInput opens winexinput's &IG_ device for a BANNERIN pad, which has no
-//! PID collection, so Wine offers no force feedback on it. While DirectInput vibration is on for the
-//! slot (control block `ff_mode` / BANNERIN_DINPUT_FF, taken when the device is opened) and Wine's
-//! device has none of its own, this wrapper offers it itself: capabilities, actuator objects,
-//! effect types and information, effect objects (win/effect.rs), commands, state and the FFGAIN /
-//! AUTOCENTER / FFLOAD properties answer the way Wine's DirectInput answers for a pad with a PID
-//! collection (crate::fx), and the effects play on the app's effect engine (win/ffrt.rs). They
-//! follow the live switch: on Wine's path the motors stop (it has no force feedback here) and come
-//! back with the switch. With vibration off, or a Wine device that has force feedback, every one of
-//! these calls goes to Wine as before.
+//! Force feedback: Wine's DirectInput opens winexinput's &IG_ device for these pads, which has no PID
+//! collection, so Wine offers no force feedback on it. Unless DD_DIRECTCONTROLLER_DINPUT_FF=0 or
+//! Wine's device has force feedback of its own, this wrapper offers it itself: capabilities, actuator
+//! objects, effect types and information, effect objects (win/effect.rs), commands, state and the
+//! FFGAIN / AUTOCENTER / FFLOAD properties answer the way Wine's DirectInput answers for a pad with a
+//! PID collection (crate::fx), and the effects play on this DLL's effect engine (win/ffrt.rs), whose
+//! motor levels go to Wine's xinput. In Wine mode the motors stop and come back with direct mode.
 //!
-//! BANNERIN_DINPUT_VERIFY=1: compare Wine's state with this wrapper's whenever the slot has not
-//! changed for 250 ms (Wine's report long delivered) and log differences and a summary.
+//! DD_DIRECTCONTROLLER_MEASURE=1 (win/meter.rs): every GetDeviceState answer, in either mode, is
+//! compared with what Wine's scaling gives for the ring snapshot; the background thread also compares
+//! Wine's own device state with a snapshot at rest.
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -42,16 +44,19 @@ use super::com::*;
 use super::effect::{self, EffectObj, Rt};
 use super::ffi::*;
 use super::ffrt;
-use super::rt::{env, env_is, wlen, Lock, Text, W};
-use super::slots;
+use super::meter;
+use super::rt::{wlen, Lock, Text, W};
+use super::sources::{self, Src};
 use crate::engine::{classify, EngObj, Engine, Source};
 use crate::format::{action_map_format, copy_state, init_user_format, Action, AppObj, DevObj};
 use crate::fx::{self, Ctx, FfDev, Kind, Lookup, ObjRef};
 use crate::guid::*;
 use crate::hid::{PAGE_GENERIC, U_HAT};
+use crate::mapping;
+use crate::pad::{canonical, Pad};
 use crate::queue::INFINITE;
+use crate::ring::{Cursor, Snap};
 use crate::scale::ObjProps;
-use crate::slot::Pad;
 
 /// Set in DllMain(PROCESS_DETACH): other threads are gone, never wait for them.
 pub static DETACHING: AtomicBool = AtomicBool::new(false);
@@ -59,17 +64,11 @@ pub static DETACHING: AtomicBool = AtomicBool::new(false);
 /// The engine owner of each wrapper (its effects are detached by it).
 static NEXT_OWNER: AtomicU32 = AtomicU32::new(1);
 
-const VERIFY_SETTLE_MS: u64 = 250;
-const VERIFY_SUMMARY_MS: u64 = 30_000;
-const VERIFY_LOG_LIMIT: u32 = 20;
+/// Every live wrapper (for the background thread: mode switches, at-rest checks).
+static REGISTRY: Lock<Vec<usize>> = Lock::new(Vec::new());
 
-#[derive(Default)]
-struct Verify {
-    compared: u64,
-    differed: u64,
-    logged: u32,
-    last_summary: u64,
-}
+/// Wine-mode measurement differences: logged when the snapshot has been still this long.
+const DIFF_SETTLE_MS: u64 = 1000;
 
 struct State {
     eng: Engine,
@@ -77,12 +76,23 @@ struct State {
     forced_wine: bool,
     acquired: bool,
     event: usize,
+    /// The source the cursors and the engine's ranges belong to (sources::Src::token).
+    token: u32,
+    /// The buffered-data reader (GetDeviceData, Poll, the watcher).
+    data: Cursor,
+    /// GetDeviceState's reader: buttons pressed since the previous call.
+    taps: Cursor,
+    prev_pressed: u16,
     pad: Pad,
     have_pad: bool,
-    last_pub: u32,
-    changed_at: u64,
     size_warned: bool,
-    verify: Verify,
+    /// Measurement: the snapshot GetDeviceState last saw and since when (Wine-mode differences), the
+    /// snapshot the background thread last saw, since when, and its last check.
+    diff_id: (u32, u32),
+    diff_since: u64,
+    rest_id: Option<(u32, u32)>,
+    rest_since: u64,
+    rest_last: u64,
     /// Force feedback (used while `Proxy::ff_on`).
     ff: FfDev,
     /// The last SetCooperativeLevel Wine accepted asked for DISCL_EXCLUSIVE.
@@ -99,7 +109,8 @@ pub struct Proxy {
     refs: AtomicU32,
     real_w: P,
     real_a: P,
-    slot: usize,
+    /// The pad (= XInput user) this device reads.
+    pad: usize,
     guid: Guid,
     version: u32,
     seq: Arc<AtomicU32>,
@@ -114,8 +125,8 @@ pub struct Proxy {
     objrefs: Vec<ObjRef>,
     /// dwType of the X and Y axes (the actuators), 0 = none.
     act: [u32; 2],
-    /// 1 for the game's references (all of them), +1 per live effect object: the memory goes with
-    /// the last of them.
+    /// 1 for the game's references (all of them), +1 per live effect object and per background
+    /// visit: the memory goes with the last of them.
     internal: AtomicU32,
     /// The game released the device: Wine's objects are gone, effects read it as not acquired.
     released: AtomicBool,
@@ -125,17 +136,6 @@ pub struct Proxy {
 
 unsafe impl Send for Proxy {}
 unsafe impl Sync for Proxy {}
-
-fn verify_on() -> bool {
-    static V: AtomicU32 = AtomicU32::new(0);
-    let v = V.load(Ordering::Relaxed);
-    if v != 0 {
-        return v == 2;
-    }
-    let on = env_is(wide!("BANNERIN_DINPUT_VERIFY"), "1");
-    V.store(if on { 2 } else { 1 }, Ordering::Relaxed);
-    on
-}
 
 /// Steam's overlay event (proton-wine dlls/dinput/dinput_main.c): while it is set, Wine reports
 /// every object at its reset value.
@@ -158,12 +158,25 @@ fn overlay_active() -> bool {
     unsafe { WaitForSingleObject(h as HANDLE, 0) == WAIT_OBJECT_0 }
 }
 
+fn now_ms() -> u64 {
+    unsafe { GetTickCount64() }
+}
+
 unsafe fn from_w<'a>(this: P) -> &'a Proxy {
     &*(this as *const Proxy)
 }
 
 unsafe fn from_a<'a>(this: P) -> &'a Proxy {
     &*((this as *const u8).sub(offset_of!(Proxy, vtbl_a)) as *const Proxy)
+}
+
+/// What one look at the pad's ring gave.
+struct Look {
+    /// None: the pad has no source right now (`pad` is the last state seen).
+    snap: Option<Snap>,
+    pad: Pad,
+    /// The ring's newest event time stamp (measurement only).
+    ts: Option<i64>,
 }
 
 impl Proxy {
@@ -174,39 +187,90 @@ impl Proxy {
         &self.vtbl_a as *const _ as P
     }
 
-    /// The slot's current state (the last one seen if its file is gone for now).
-    fn read_pad(&self, st: &mut State) -> Option<Pad> {
-        match slots::pad(self.slot) {
-            Some(p) => {
-                if !st.have_pad || p.pub_seq != st.last_pub {
-                    st.last_pub = p.pub_seq;
-                    st.changed_at = unsafe { GetTickCount64() };
-                }
-                st.pad = p;
+    /// Under the pad lock: a new source (another file) restarts the readers and takes its ranges.
+    fn follow_source(&self, st: &mut State, s: &Src) {
+        if st.token != s.token {
+            st.token = s.token;
+            st.eng.ranges = s.ranges;
+            st.data.invalidate();
+            st.taps.invalidate();
+        }
+    }
+
+    /// The pad's snapshot (the last one seen if its source is gone for now).
+    fn look(&self, st: &mut State, with_ts: bool) -> Option<Look> {
+        let r = sources::with(self.pad, |s, last| {
+            self.follow_source(st, s);
+            let snap = sources::snapshot(s, last)?;
+            let ts = if with_ts { s.view.newest_event_us() } else { None };
+            Some(Look { snap: Some(snap), pad: canonical(snap.pad.buttons, &snap.pad.axes), ts })
+        })
+        .flatten();
+        match r {
+            Some(l) => {
+                st.pad = l.pad;
                 st.have_pad = true;
-                Some(p)
+                Some(l)
             }
-            None if st.have_pad => Some(st.pad),
+            None if st.have_pad => Some(Look { snap: None, pad: st.pad, ts: None }),
             None => None,
         }
     }
 
-    /// Bring the engine up to `pad`; signal the game's event if something changed (direct mode).
-    fn sample(&self, st: &mut State, pad: &Pad, overlay: bool) {
+    /// Queue every frame the ring got since the last read (direct mode); signal the game's event if
+    /// something changed.
+    fn sample(&self, st: &mut State, overlay: bool) {
         if st.eng.user.is_none() {
             return;
         }
         let time = unsafe { GetTickCount() };
         let seq = &self.seq;
-        let changed = st.eng.sample(pad, overlay, time, &mut || seq.fetch_add(1, Ordering::Relaxed));
+        let mut next = || seq.fetch_add(1, Ordering::Relaxed);
+        let mut changed = false;
+        let mut lost = false;
+        sources::with(self.pad, |s, _| {
+            self.follow_source(st, s);
+            let State { data, eng, .. } = st;
+            let d = data.drain(&s.view, &mut |raw| {
+                changed |= eng.sample(&canonical(raw.buttons, &raw.axes), overlay, time, &mut next);
+            });
+            if d.resynced {
+                // first look, a new generation, or lost events: the state as it is now, one report
+                changed |= eng.sample(&canonical(data.state.buttons, &data.state.axes), overlay, time, &mut next);
+            }
+            lost = d.overflow;
+        });
+        if lost {
+            st.eng.queue.mark_overflow();
+            static LOST_LOGS: AtomicU32 = AtomicU32::new(0);
+            if LOST_LOGS.fetch_add(1, Ordering::Relaxed) < 3 {
+                log!("pad {}: {}: the game read buffered data more than the ring (4096 events) late: started over from the pad's state, DI_BUFFEROVERFLOW", self.pad, self.name.as_str());
+            }
+        }
         if changed && st.event != 0 {
             unsafe { SetEvent(st.event as HANDLE) };
         }
     }
 
-    /// The current mode (true = direct), switching if the app asked for the other one.
+    /// GetDeviceState's look: the snapshot plus the buttons pressed and released since the previous
+    /// call (from the ring's events).
+    fn look_with_taps(&self, st: &mut State, with_ts: bool) -> Option<(Look, u16)> {
+        let mut seen = 0u16;
+        let mut fresh = false;
+        sources::with(self.pad, |s, _| {
+            self.follow_source(st, s);
+            let d = st.taps.drain(&s.view, &mut |raw| seen |= canonical(raw.buttons, &raw.axes).pressed);
+            fresh = d.resynced;
+        });
+        let l = self.look(st, with_ts)?;
+        let taps = if fresh { 0 } else { seen & !l.pad.pressed & !st.prev_pressed };
+        st.prev_pressed = l.pad.pressed;
+        Some((l, taps))
+    }
+
+    /// The current mode (true = direct), switching if the mode file said the other one.
     fn mode(&self, st: &mut State) -> bool {
-        let want = !slots::ctl(self.slot).map(|c| c.forward()).unwrap_or(false);
+        let want = sources::direct();
         if self.ff_on {
             self.ff_follow(st, want);
         }
@@ -216,8 +280,11 @@ impl Proxy {
         if want != st.direct {
             st.direct = want;
             if want {
-                if let Some(p) = self.read_pad(st) {
-                    st.eng.resync(&p, overlay_active());
+                st.data.invalidate();
+                st.taps.invalidate();
+                if let Some(l) = self.look(st, false) {
+                    st.eng.resync(&l.pad, overlay_active());
+                    st.prev_pressed = l.pad.pressed;
                 } else {
                     st.eng.queue.clear();
                 }
@@ -226,7 +293,7 @@ impl Proxy {
                 let mut n = INFINITE;
                 unsafe { (vt::<DevVtbl>(self.real_w).GetDeviceData)(self.real_w, DIDEVICEOBJECTDATA_SIZE, core::ptr::null_mut(), &mut n, 0) };
             }
-            log!("slot {}: {}: DirectInput source -> {}", self.slot, self.name.as_str(), if want { "direct (slot file)" } else { "Wine" });
+            log!("pad {}: {}: DirectInput source -> {}", self.pad, self.name.as_str(), if want { "direct (ring file)" } else { "Wine" });
         }
         st.direct
     }
@@ -240,67 +307,97 @@ impl Proxy {
         let mut guard = self.st.lock();
         let st = &mut *guard;
         let direct = self.mode(st);
-        let verify = verify_on();
-        if !direct && !verify {
+        let measure = meter::on();
+        if !direct && !measure {
             return hr;
         }
         let Some(user) = st.eng.user.clone() else { return hr };
         if user.data_size != size {
             if !st.size_warned {
                 st.size_warned = true;
-                log!("slot {}: {}: state size {} but the data format says {}; Wine's state kept", self.slot, self.name.as_str(), size, user.data_size);
+                log!("pad {}: {}: state size {} but the data format says {}; Wine's state kept", self.pad, self.name.as_str(), size, user.data_size);
             }
             return hr;
         }
-        let Some(pad) = self.read_pad(st) else { return hr };
         let overlay = overlay_active();
         let buf = core::slice::from_raw_parts_mut(data as *mut u8, size as usize);
-        if verify {
-            self.verify(st, &user, &pad, overlay, buf);
-        }
-        if direct {
-            self.sample(st, &pad, overlay);
-            let vals = st.eng.state_values(&pad, overlay);
+        let look = if direct {
+            self.sample(st, overlay);
+            let Some((l, taps)) = self.look_with_taps(st, measure) else { return hr };
+            let vals = st.eng.state_values(&l.pad, taps, overlay);
             copy_state(&user, &vals, buf);
+            l
+        } else {
+            let Some(l) = self.look(st, true) else { return hr };
+            l
+        };
+        if measure {
+            if let Some(snap) = look.snap {
+                self.measure(st, snap, &look, overlay, buf, direct);
+            }
         }
         hr
     }
 
-    /// BANNERIN_DINPUT_VERIFY: Wine's bytes (in `wine`) against this wrapper's for the same state,
-    /// only when the slot has been still long enough for Wine's report to have arrived.
-    fn verify(&self, st: &mut State, user: &crate::format::UserFormat, pad: &Pad, overlay: bool, wine: &[u8]) {
-        let now = unsafe { GetTickCount64() };
-        if now.saturating_sub(st.changed_at) < VERIFY_SETTLE_MS || !st.acquired {
+    /// DD_DIRECTCONTROLLER_MEASURE: the answer the game got (`given`) against the snapshot.
+    fn measure(&self, st: &mut State, snap: Snap, l: &Look, overlay: bool, given: &[u8], direct: bool) {
+        let Some(want) = st.eng.state_bytes(&l.pad, overlay) else { return };
+        let same = st.eng.differences(given, &want, |_, _, _| {}) == 0;
+        meter::answer(self.pad, snap.id(), l.ts, same);
+        let now = now_ms();
+        if snap.id() != st.diff_id {
+            st.diff_id = snap.id();
+            st.diff_since = now;
             return;
         }
-        let vals = if overlay { st.eng.reset_values() } else { st.eng.values_for(pad.pressed(), &pad.axes) };
-        let mut ours = alloc::vec![0u8; wine.len()];
-        copy_state(user, &vals, &mut ours);
-        st.verify.compared += 1;
-        if ours != wine {
-            st.verify.differed += 1;
-            if st.verify.logged < VERIFY_LOG_LIMIT {
-                st.verify.logged += 1;
-                let mut t = Text::<900>::new();
-                for (i, o) in st.eng.objs.iter().enumerate() {
-                    let Some(u) = user.objs.get(i) else { continue };
-                    if u.ty == 0 {
-                        continue;
-                    }
-                    let n = if matches!(o.source, Source::Button(_)) { 1 } else { 4 };
-                    let at = u.ofs as usize;
-                    let (Some(a), Some(b)) = (wine.get(at..at + n), ours.get(at..at + n)) else { continue };
-                    if a != b {
-                        let rd = |s: &[u8]| if n == 1 { s[0] as i64 } else { i32::from_le_bytes([s[0], s[1], s[2], s[3]]) as i64 };
-                        let _ = core::fmt::Write::write_fmt(&mut t, format_args!(" [{} wine {} ours {}]", obj_name(o), rd(a), rd(b)));
-                    }
-                }
-                log!("verify slot {}: still for {} ms, differs:{}", self.slot, now - st.changed_at, t.as_str());
-            }
+        if !direct && !same && now.saturating_sub(st.diff_since) > DIFF_SETTLE_MS && meter::diff_log() {
+            let t = self.diff_text(st, given, &want);
+            log!("measure: pad {}: {}: the snapshot is {} ms old but Wine's GetDeviceState still differs:{}", self.pad, self.name.as_str(), now - st.diff_since, t);
         }
-        if now.saturating_sub(st.verify.last_summary) >= VERIFY_SUMMARY_MS {
-            st.verify.last_summary = now;
-            log!("verify slot {}: {} settled comparisons, {} differed", self.slot, st.verify.compared, st.verify.differed);
+    }
+
+    fn diff_text(&self, st: &State, wine: &[u8], ours: &[u8]) -> Text<900> {
+        let mut t = Text::<900>::new();
+        st.eng.differences(wine, ours, |i, a, b| {
+            let _ = core::fmt::Write::write_fmt(&mut t, format_args!(" [{} Wine {} snapshot {}]", obj_name(&st.eng.objs[i]), a, b));
+        });
+        t
+    }
+
+    /// The background thread's at-rest check (about once a second): with the snapshot unchanged for a
+    /// second, Wine's own device state against what Wine's scaling gives for it. Wine's GetDeviceState
+    /// only copies its state under its lock (no Poll of its own for HID pads, nothing consumed); it
+    /// runs only while the device is acquired and has the game's data format.
+    fn at_rest(&self) {
+        let mut guard = self.st.lock();
+        let st = &mut *guard;
+        if self.released.load(Ordering::Acquire) || st.forced_wine || !st.acquired {
+            return;
+        }
+        let Some(user) = st.eng.user.clone() else { return };
+        let now = now_ms();
+        let Some(l) = self.look(st, false) else { return };
+        let Some(snap) = l.snap else { return };
+        if st.rest_id != Some(snap.id()) {
+            st.rest_id = Some(snap.id());
+            st.rest_since = now;
+            return;
+        }
+        if now.saturating_sub(st.rest_since) < crate::measure::AT_REST_MS || now.saturating_sub(st.rest_last) < crate::measure::AT_REST_MS {
+            return;
+        }
+        st.rest_last = now;
+        let mut wine = alloc::vec![0u8; user.data_size as usize];
+        let hr = unsafe { (vt::<DevVtbl>(self.real_w).GetDeviceState)(self.real_w, user.data_size, wine.as_mut_ptr() as P) };
+        if hr < 0 {
+            return;
+        }
+        let Some(want) = st.eng.state_bytes(&l.pad, overlay_active()) else { return };
+        let agree = st.eng.differences(&wine, &want, |_, _, _| {}) == 0;
+        meter::rest(agree);
+        if !agree && meter::rest_log() {
+            let t = self.diff_text(st, &wine, &want);
+            log!("measure: pad {}: {}: at rest for {} ms, Wine's own state differs from the snapshot:{}", self.pad, self.name.as_str(), now - st.rest_since, t);
         }
     }
 
@@ -327,9 +424,7 @@ impl Proxy {
         if st.eng.queue.len_cap() == 0 {
             return DI_OK; // not buffered, before DirectInput 8: Wine returns DI_OK and leaves *count
         }
-        if let Some(pad) = self.read_pad(st) {
-            self.sample(st, &pad, overlay_active());
-        }
+        self.sample(st, overlay_active());
         let pending = st.eng.queue.pending() as u32;
         let take = if *count == INFINITE { pending } else { pending.min(*count) };
         let out = if data.is_null() { None } else { Some(core::slice::from_raw_parts_mut(data as *mut u8, (take as usize) * size as usize)) };
@@ -348,9 +443,7 @@ impl Proxy {
         let mut guard = self.st.lock();
         let st = &mut *guard;
         if self.mode(st) {
-            if let Some(pad) = self.read_pad(st) {
-                self.sample(st, &pad, overlay_active());
-            }
+            self.sample(st, overlay_active());
         }
         hr
     }
@@ -523,11 +616,11 @@ impl Proxy {
     // ---- force feedback --------------------------------------------------------------------
 
     pub(super) fn slot(&self) -> usize {
-        self.slot
+        self.pad
     }
 
     fn rt(&self) -> Rt {
-        Rt { slot: self.slot, owner: self.owner }
+        Rt { slot: self.pad, owner: self.owner }
     }
 
     /// Exclusively acquired right now (Wine's is_exclusively_acquired: the cooperative level Wine
@@ -541,7 +634,7 @@ impl Proxy {
         let now = st.coop_exclusive && unsafe { (vt::<DevVtbl>(self.real_w).Poll)(self.real_w) } >= 0;
         if st.ff_excl && !now {
             st.ff.reset(&mut self.rt(), true);
-            log!("slot {}: {}: force feedback: the device is no longer acquired; its effects are unloaded", self.slot, self.name.as_str());
+            log!("pad {}: {}: force feedback: the device is no longer acquired; its effects are unloaded", self.pad, self.name.as_str());
         }
         st.ff_excl = now;
         now
@@ -557,7 +650,7 @@ impl Proxy {
         }
     }
 
-    /// Effects follow the controller's DirectInput source (control block `dinput_mode`).
+    /// Effects follow the mode (the mode file).
     fn ff_follow(&self, st: &mut State, direct: bool) {
         if st.ff.direct == direct {
             return;
@@ -567,9 +660,9 @@ impl Proxy {
             return; // the "DirectInput source ->" line says it
         }
         if direct {
-            log!("slot {}: {}: force feedback back on the effect engine ({} effect(s) resumed)", self.slot, self.name.as_str(), resumed);
+            log!("pad {}: {}: force feedback back on the effect engine ({} effect(s) resumed)", self.pad, self.name.as_str(), resumed);
         } else {
-            log!("slot {}: {}: force feedback silent while Wine's path has the controller ({} effect(s) stopped)", self.slot, self.name.as_str(), stopped);
+            log!("pad {}: {}: force feedback silent while Wine's path has the controller ({} effect(s) stopped)", self.pad, self.name.as_str(), stopped);
         }
     }
 
@@ -579,7 +672,7 @@ impl Proxy {
         let mut guard = self.st.lock();
         let st = &mut *guard;
         let exclusive = self.ff_exclusive(st);
-        let direct = !slots::ctl(self.slot).map(|c| c.forward()).unwrap_or(false);
+        let direct = sources::direct();
         self.ff_follow(st, direct);
         let State { ff, eng, .. } = st;
         let ctx = Ctx { exclusive, objs: &self.objrefs, user: eng.user.as_ref() };
@@ -682,7 +775,7 @@ impl Proxy {
             Err((o, hr)) => {
                 effect::free(o);
                 Proxy::internal_release(me);
-                effect::note(self.slot, hr)
+                effect::note(self.pad, hr)
             }
         }
     }
@@ -817,7 +910,7 @@ impl Proxy {
         if !st.forced_wine {
             st.forced_wine = true;
             st.direct = false;
-            log!("slot {}: {}: {}; this device stays on Wine's DirectInput", self.slot, self.name.as_str(), why);
+            log!("pad {}: {}: {}; this device stays on Wine's DirectInput", self.pad, self.name.as_str(), why);
         }
     }
 
@@ -921,7 +1014,7 @@ impl Proxy {
         let h = unsafe { CreateThread(core::ptr::null_mut(), 0, watch_proc, self as *const Proxy as P, 0, core::ptr::null_mut()) };
         if h.is_null() {
             self.run.store(false, Ordering::Release);
-            log!("slot {}: no watcher thread; the event is signalled by Wine's reports only", self.slot);
+            log!("pad {}: no watcher thread; the event is signalled by Wine's reports only", self.pad);
             return;
         }
         *t = h as usize;
@@ -951,22 +1044,20 @@ impl Proxy {
 unsafe extern "system" fn watch_proc(arg: P) -> u32 {
     let p = &*(arg as *const Proxy);
     let mut last_full = 0u64;
-    let mut seen: Option<u32> = None;
+    let mut seen: Option<(u32, u32, u32)> = None;
     while p.run.load(Ordering::Acquire) {
         // Wine's Poll: its acquisition state (the game may have lost the foreground)
         let hr = (vt::<DevVtbl>(p.real_w).Poll)(p.real_w);
         p.ff_lost_check(hr);
         let now = GetTickCount64();
-        let pubn = slots::published(p.slot);
-        if hr >= 0 && (pubn != seen || now.saturating_sub(last_full) >= 50) {
-            seen = pubn;
+        let wseq = sources::with(p.pad, |s, _| (s.token, s.view.write_seq(), s.view.generation()));
+        if hr >= 0 && (wseq != seen || now.saturating_sub(last_full) >= 50) {
+            seen = wseq;
             last_full = now;
             let mut guard = p.st.lock();
             let st = &mut *guard;
             if st.acquired && p.mode(st) {
-                if let Some(pad) = p.read_pad(st) {
-                    p.sample(st, &pad, overlay_active());
-                }
+                p.sample(st, overlay_active());
             }
         }
         Sleep(1);
@@ -1089,12 +1180,6 @@ unsafe fn effect_info_wtoa(w: &DIEFFECTINFOW, a: *mut DIEFFECTINFOA) {
     }
 }
 
-/// BANNERIN_DINPUT_FF as core's force-feedback mode (CTL_FF_*).
-fn ff_env() -> u32 {
-    let v = env(wide!("BANNERIN_DINPUT_FF")).map(|w| w.iter().map(|c| if *c < 0x80 { *c as u8 } else { b'?' }).collect::<Vec<u8>>());
-    bannerin_core::ff::parse_env_mode(v.as_deref())
-}
-
 fn get_range(real_w: P, prop: usize, obj: u32) -> Option<(i32, i32)> {
     let mut p = DIPROPRANGE { diph: DIPROPHEADER { dwSize: 24, dwHeaderSize: 16, dwObj: obj, dwHow: DIPH_BYID }, lMin: 0, lMax: 0 };
     let hr = unsafe { (vt::<DevVtbl>(real_w).GetProperty)(real_w, prop as *const Guid, &mut p as *mut _ as P) };
@@ -1105,53 +1190,96 @@ fn get_range(real_w: P, prop: usize, obj: u32) -> Option<(i32, i32)> {
     }
 }
 
-// ---- recognising a BANNERIN pad ------------------------------------------------------------
+// ---- recognising a DroidDeck pad -----------------------------------------------------------
 
-/// The slot the evdev layer's serial names in a HID device path ("&0000000000NN&", fakeinput's
-/// EVIOCGUNIQ "0000000000%02d" that winebus takes as the serial number).
-fn slot_from_path(path: &[WCHAR]) -> Option<usize> {
-    let p: Vec<u8> = path.iter().map(|c| if *c < 0x80 { *c as u8 } else { b'?' }).collect();
-    let sep = |c: u8| c == b'&' || c == b'#' || c == b'\\';
-    let mut i = 0;
-    while i + 14 <= p.len() {
-        if sep(p[i]) && p[i + 1..i + 11].iter().all(|c| *c == b'0') && p[i + 11].is_ascii_digit() && p[i + 12].is_ascii_digit() && sep(p[i + 13]) {
-            let n = ((p[i + 11] - b'0') * 10 + (p[i + 12] - b'0')) as usize;
-            if n < slots::SLOTS {
-                return Some(n);
-            }
-        }
-        i += 1;
-    }
-    None
+/// Wine's own device list and device creation, from the IDirectInput object a device came from.
+pub struct Enumerator {
+    pub di_w: P,
+    pub enum_devices: unsafe extern "system" fn(P, u32, P, P, u32) -> HResult,
+    pub create: unsafe extern "system" fn(P, *const Guid, *mut P, P) -> HResult,
 }
 
-/// The VID/PID the pad in `slot` reports: its control block identity, else the generic pad's
-/// 1234:5678 + slot (app core/ControllerIdentity.java slotVendor / slotProduct).
-fn slot_vid_pid(slot: usize) -> (u16, u16) {
-    match slots::ctl(slot) {
-        Some(c) if c.id_valid => (c.id_vendor, c.id_product),
-        _ => (0x1234 + slot as u16, 0x5678 + slot as u16),
+/// DI8DEVCLASS_GAMECTRL / DIDEVTYPE_JOYSTICK: the same value for both enumerations.
+const GAME_CONTROLLERS: u32 = 4;
+const DIEDFL_ATTACHEDONLY: u32 = 1;
+
+unsafe extern "system" fn collect_ids(inst: P, ctx: P) -> i32 {
+    if !inst.is_null() {
+        // guidInstance at 4, guidProduct at 20 (DIDEVICEINSTANCEA and W alike)
+        let g = core::ptr::read_unaligned((inst as *const u8).add(4) as *const Guid);
+        let p = core::ptr::read_unaligned((inst as *const u8).add(20) as *const Guid);
+        (*(ctx as *mut Vec<(Guid, Guid)>)).push((g, p));
+    }
+    1 // DIENUM_CONTINUE
+}
+
+/// A HID device's VID / PID from its guidProduct.
+fn vid_pid(product: &Guid) -> Option<(u16, u16)> {
+    (product.d4 == PIDVID_D4).then_some(((product.d1 & 0xffff) as u16, (product.d1 >> 16) as u16))
+}
+
+/// The device path Wine gives a device (DIPROP_GUIDANDPATH).
+unsafe fn device_path(real_w: P) -> Vec<WCHAR> {
+    let mut gp: DIPROPGUIDANDPATH = core::mem::zeroed();
+    gp.diph = DIPROPHEADER { dwSize: core::mem::size_of::<DIPROPGUIDANDPATH>() as u32, dwHeaderSize: 16, dwObj: 0, dwHow: DIPH_DEVICE };
+    if (vt::<DevVtbl>(real_w).GetProperty)(real_w, DIPROP_GUIDANDPATH as *const Guid, &mut gp as *mut _ as P) >= 0 {
+        gp.wszPath[..wlen(gp.wszPath.as_ptr(), MAX_PATH)].to_vec()
+    } else {
+        Vec::new()
     }
 }
 
-fn resolve_slot(vid: u16, pid: u16, path: &[WCHAR]) -> Option<(usize, &'static str)> {
-    if let Some(s) = slot_from_path(path) {
-        if slots::configured(s) {
-            let (v, p) = slot_vid_pid(s);
-            if (v, p) == (vid, pid) {
-                return Some((s, "serial + VID/PID"));
+/// Where device `me` stands among the order candidates (mapping::order_candidate) of Wine's attached
+/// game controllers: (k, n). Every other candidate is opened for its path and released again.
+unsafe fn order_of(en: &Enumerator, me: &Guid) -> Option<(usize, usize)> {
+    let mut ids: Vec<(Guid, Guid)> = Vec::new();
+    if (en.enum_devices)(en.di_w, GAME_CONTROLLERS, collect_ids as P, &mut ids as *mut _ as P, DIEDFL_ATTACHEDONLY) < 0 {
+        return None;
+    }
+    let (mut k, mut n, mut found) = (0usize, 0usize, false);
+    for (g, product) in &ids {
+        let Some((vid, pid)) = vid_pid(product) else { continue };
+        if (vid, pid) != (mapping::X360_VID, mapping::X360_PID) {
+            continue;
+        }
+        if g == me {
+            found = true;
+            k = n;
+            n += 1;
+            continue;
+        }
+        let mut dev: P = core::ptr::null_mut();
+        if (en.create)(en.di_w, g, &mut dev, core::ptr::null_mut()) < 0 || dev.is_null() {
+            continue;
+        }
+        let serial = match qi(dev, &IID_IDIRECTINPUTDEVICE8W) {
+            Some(w) => {
+                let s = mapping::serial_from_path(&device_path(w));
+                release(w);
+                s
             }
-            if slots::ctl(s).map(|c| !c.id_valid).unwrap_or(true) {
-                return Some((s, "serial"));
-            }
+            None => None,
+        };
+        release(dev);
+        if serial.is_none() {
+            n += 1;
         }
     }
-    let matches: Vec<usize> = (0..slots::SLOTS).filter(|s| slots::configured(*s) && slot_vid_pid(*s) == (vid, pid)).collect();
-    match matches.len() {
-        0 => None,
-        1 => Some((matches[0], "VID/PID")),
-        _ => Some((matches[0], "VID/PID, ambiguous: first slot")),
+    found.then_some((k, n))
+}
+
+/// The pad Wine's device `real_w` (created with instance GUID `inst_guid`) is, and how that was
+/// decided; Err(why) for a device left to Wine.
+unsafe fn resolve(real_w: P, inst: &DIDEVICEINSTANCEW, path: &[WCHAR], en: &Enumerator) -> Result<(usize, &'static str), &'static str> {
+    let Some((vid, pid)) = vid_pid(&inst.guidProduct) else { return Err("not a HID device") };
+    let serial = mapping::serial_from_path(path);
+    let candidate = mapping::order_candidate(vid, pid, serial);
+    if candidate || serial.is_some() || vid.wrapping_sub(mapping::GENERIC_VID) < 4 {
+        sources::refresh(); // a pad that appeared within the last second is in the list now
     }
+    let order = if candidate { order_of(en, &inst.guidInstance) } else { None };
+    let _ = real_w;
+    mapping::map(vid, pid, serial, order, &sources::sources().0)
 }
 
 unsafe extern "system" fn collect_object(inst: *const DIDEVICEOBJECTINSTANCEW, ctx: P) -> BOOL {
@@ -1175,36 +1303,28 @@ pub unsafe fn set_ff_driver(inst: P, ansi: bool) {
     }
 }
 
-/// The slot whose pad Wine's device `dev` is (any device interface, the caller keeps its
-/// reference) when this DLL would offer force feedback for it: a BANNERIN pad try_wrap wraps, Wine's
-/// device without force feedback of its own, DirectInput vibration on for the slot. For
-/// EnumDevices with DIEDFL_FORCEFEEDBACK, which Wine answers from its own devices only.
-pub unsafe fn ff_offered(dev: P) -> Option<usize> {
-    if slots::mask() == 0 {
+/// The pad Wine's device `dev` is (any device interface, the caller keeps its reference) when this
+/// DLL would offer force feedback for it: a pad try_wrap wraps, Wine's device without force feedback
+/// of its own, this DLL's force feedback on. For EnumDevices with DIEDFL_FORCEFEEDBACK, which Wine
+/// answers from its own devices only.
+pub unsafe fn ff_offered(dev: P, en: &Enumerator) -> Option<usize> {
+    if !sources::ff_on_init() {
         return None;
     }
     let real_w = qi(dev, &IID_IDIRECTINPUTDEVICE8W)?;
-    let r = ff_slot(real_w);
+    let r = ff_pad(real_w, en);
     release(real_w);
     r
 }
 
-unsafe fn ff_slot(real_w: P) -> Option<usize> {
+unsafe fn ff_pad(real_w: P, en: &Enumerator) -> Option<usize> {
     let mut inst: DIDEVICEINSTANCEW = core::mem::zeroed();
     inst.dwSize = core::mem::size_of::<DIDEVICEINSTANCEW>() as u32;
-    if (vt::<DevVtbl>(real_w).GetDeviceInfo)(real_w, &mut inst as *mut _ as P) < 0 || inst.guidProduct.d4 != PIDVID_D4 {
+    if (vt::<DevVtbl>(real_w).GetDeviceInfo)(real_w, &mut inst as *mut _ as P) < 0 {
         return None;
     }
-    let vid = (inst.guidProduct.d1 & 0xffff) as u16;
-    let pid = (inst.guidProduct.d1 >> 16) as u16;
-    let mut gp: DIPROPGUIDANDPATH = core::mem::zeroed();
-    gp.diph = DIPROPHEADER { dwSize: core::mem::size_of::<DIPROPGUIDANDPATH>() as u32, dwHeaderSize: 16, dwObj: 0, dwHow: DIPH_DEVICE };
-    let path_len = if (vt::<DevVtbl>(real_w).GetProperty)(real_w, DIPROP_GUIDANDPATH as *const Guid, &mut gp as *mut _ as P) >= 0 {
-        wlen(gp.wszPath.as_ptr(), MAX_PATH)
-    } else {
-        0
-    };
-    let (slot, _) = resolve_slot(vid, pid, &gp.wszPath[..path_len])?;
+    let path = device_path(real_w);
+    let (pad, _) = resolve(real_w, &inst, &path, en).ok()?;
     let mut objs: Vec<(u32, u32, Guid, u16, u16)> = Vec::new();
     for kind in [DIDFT_AXIS, DIDFT_POV, DIDFT_BUTTON] {
         if (vt::<DevVtbl>(real_w).EnumObjects)(real_w, collect_object as *mut c_void, &mut objs as *mut _ as P, kind) < 0 {
@@ -1217,24 +1337,19 @@ unsafe fn ff_slot(real_w: P) -> Option<usize> {
     if (vt::<DevVtbl>(real_w).GetCapabilities)(real_w, &mut caps as *mut _ as P) >= 0 && caps.dwFlags & fx::DIDC_FORCEFEEDBACK != 0 {
         return None; // Wine's own force feedback: Wine lists it itself
     }
-    if !bannerin_core::ff::mode_on(ff_env(), slots::ctl(slot).map(|c| c.ff_mode)) {
-        return None;
-    }
-    Some(slot)
+    Some(pad)
 }
 
 /// Wrap Wine's device `dev` (any device interface, the caller keeps its reference) if it is a
-/// BANNERIN pad this code can answer for. Returns our interface (A if `ansi`) with one reference.
-pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<AtomicU32>) -> Option<P> {
-    if slots::mask() == 0 {
-        return None;
-    }
+/// DroidDeck pad this code can answer for. Returns our interface (A if `ansi`) with one reference.
+pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<AtomicU32>, en: &Enumerator) -> Option<P> {
+    sources::init();
     let real_w = qi(dev, &IID_IDIRECTINPUTDEVICE8W)?;
     let Some(real_a) = qi(dev, &IID_IDIRECTINPUTDEVICE8A) else {
         release(real_w);
         return None;
     };
-    let fail = |why: Option<Text<300>>| {
+    let fail = |why: Option<Text<400>>| {
         if let Some(w) = why {
             log!("{}", w.as_str());
         }
@@ -1247,47 +1362,39 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
     if (vt::<DevVtbl>(real_w).GetDeviceInfo)(real_w, &mut inst as *mut _ as P) < 0 {
         return fail(None);
     }
-    if inst.guidProduct.d4 != PIDVID_D4 {
+    let Some((vid, pid)) = vid_pid(&inst.guidProduct) else {
         return fail(None); // not a HID device (keyboard, mouse)
-    }
-    let vid = (inst.guidProduct.d1 & 0xffff) as u16;
-    let pid = (inst.guidProduct.d1 >> 16) as u16;
-    let name = &inst.tszProductName[..wlen(inst.tszProductName.as_ptr(), MAX_PATH)];
-    let mut gp: DIPROPGUIDANDPATH = core::mem::zeroed();
-    gp.diph = DIPROPHEADER { dwSize: core::mem::size_of::<DIPROPGUIDANDPATH>() as u32, dwHeaderSize: 16, dwObj: 0, dwHow: DIPH_DEVICE };
-    let path_len = if (vt::<DevVtbl>(real_w).GetProperty)(real_w, DIPROP_GUIDANDPATH as *const Guid, &mut gp as *mut _ as P) >= 0 {
-        wlen(gp.wszPath.as_ptr(), MAX_PATH)
-    } else {
-        0
     };
-    let path = &gp.wszPath[..path_len];
-    let Some((slot, how)) = resolve_slot(vid, pid, path) else {
-        return fail(Some(text!(300, "{} ({:04x}:{:04x}) is not a BANNERIN controller; left to Wine", W(name), vid, pid)));
+    let name = &inst.tszProductName[..wlen(inst.tszProductName.as_ptr(), MAX_PATH)];
+    let path = device_path(real_w);
+    let (pad, how) = match resolve(real_w, &inst, &path, en) {
+        Ok(x) => x,
+        Err(why) => return fail(Some(text!(400, "{} ({:04x}:{:04x}) left to Wine: {}; path {}", W(name), vid, pid, why, W(&path)))),
     };
 
     let mut objs: Vec<(u32, u32, Guid, u16, u16)> = Vec::new();
     for kind in [DIDFT_AXIS, DIDFT_POV, DIDFT_BUTTON] {
         let hr = (vt::<DevVtbl>(real_w).EnumObjects)(real_w, collect_object as *mut c_void, &mut objs as *mut _ as P, kind);
         if hr < 0 {
-            return fail(Some(text!(300, "slot {}: {}: EnumObjects failed {:#x}; left to Wine", slot, W(name), hr)));
+            return fail(Some(text!(400, "pad {}: {}: EnumObjects failed {:#x}; left to Wine", pad, W(name), hr)));
         }
     }
-    let (layout, sources) = match classify(&objs) {
+    let (layout, sources_of) = match classify(&objs) {
         Ok(x) => x,
-        Err(e) => return fail(Some(text!(300, "slot {}: {}: unknown object layout {:?} ({} objects); left to Wine", slot, W(name), e, objs.len()))),
+        Err(e) => return fail(Some(text!(400, "pad {}: {}: unknown object layout {:?} ({} objects); left to Wine", pad, W(name), e, objs.len()))),
     };
     let mut eobjs = Vec::with_capacity(objs.len());
-    for (o, src) in objs.iter().zip(sources) {
+    for (o, src) in objs.iter().zip(sources_of) {
         let mut props = ObjProps { bit_size: 1, logical_min: 0, logical_max: 1, range_min: 0, range_max: 0, deadzone: 0, saturation: 10000 };
         if !matches!(src, Source::Button(_)) {
             let usage = if matches!(src, Source::Pov) { U_HAT } else { o.4 };
             let Some((bits, lmin, lmax)) = layout.logical(PAGE_GENERIC, usage) else {
-                return fail(Some(text!(300, "slot {}: {}: no logical range for usage {:#x}; left to Wine", slot, W(name), usage)));
+                return fail(Some(text!(400, "pad {}: {}: no logical range for usage {:#x}; left to Wine", pad, W(name), usage)));
             };
             if version >= 0x0800 {
                 if let Some((wl, wh)) = get_range(real_w, DIPROP_LOGICALRANGE, o.0) {
                     if (wl, wh) != (lmin, lmax) {
-                        return fail(Some(text!(300, "slot {}: {}: usage {:#x} logical range {}..{}, expected {}..{} ({}); left to Wine", slot, W(name), usage, wl, wh, lmin, lmax, layout.name())));
+                        return fail(Some(text!(400, "pad {}: {}: usage {:#x} logical range {}..{}, expected {}..{} ({}); left to Wine", pad, W(name), usage, wl, wh, lmin, lmax, layout.name())));
                     }
                 }
             }
@@ -1308,22 +1415,21 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
         });
     }
     let is_gamepad = is_gamepad_type(inst.dwDevType, version);
-    let mut eng = Engine::new(layout, eobjs, version, is_gamepad);
+    // the ranges come with the pad's source at the first read (follow_source)
+    let mut eng = Engine::new(layout, eobjs, version, is_gamepad, crate::pad::Ranges::APP);
     let mut b = DIPROPDWORD { diph: DIPROPHEADER { dwSize: 20, dwHeaderSize: 16, dwObj: 0, dwHow: DIPH_DEVICE }, dwData: 0 };
     if (vt::<DevVtbl>(real_w).GetProperty)(real_w, DIPROP_BUFFERSIZE as *const Guid, &mut b as *mut _ as P) >= 0 {
         eng.queue.set_buffer_size(b.dwData);
     }
-    let ctl = slots::ctl(slot);
-    let direct = !ctl.map(|c| c.forward()).unwrap_or(false);
+    let direct = sources::direct();
     let nobj = eng.objs.len();
 
-    // force feedback: offered here while DirectInput vibration is on for the slot and Wine's device
-    // has none of its own (then it stays Wine's, as before)
+    // force feedback: offered here unless switched off or Wine's device has its own (then it stays
+    // Wine's, as before)
     let mut caps: DIDEVCAPS = core::mem::zeroed();
     caps.dwSize = core::mem::size_of::<DIDEVCAPS>() as u32;
     let wine_ff = (vt::<DevVtbl>(real_w).GetCapabilities)(real_w, &mut caps as *mut _ as P) >= 0 && caps.dwFlags & fx::DIDC_FORCEFEEDBACK != 0;
-    let env_ff = ff_env();
-    let setting_on = bannerin_core::ff::mode_on(env_ff, ctl.map(|c| c.ff_mode));
+    let setting_on = sources::ff_on();
     let ff_on = !wine_ff && setting_on;
     let mut g = DIPROPDWORD { diph: DIPROPHEADER { dwSize: 20, dwHeaderSize: 16, dwObj: 0, dwHow: DIPH_DEVICE }, dwData: 10000 };
     let gain = if (vt::<DevVtbl>(real_w).GetProperty)(real_w, DIPROP_FFGAIN as *const Guid, &mut g as *mut _ as P) >= 0 { g.dwData } else { 10000 };
@@ -1338,7 +1444,7 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
         refs: AtomicU32::new(1),
         real_w,
         real_a,
-        slot,
+        pad,
         guid: *guid,
         version,
         seq: seq.clone(),
@@ -1349,12 +1455,18 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
             forced_wine: false,
             acquired: false,
             event: 0,
+            token: 0,
+            data: Cursor::default(),
+            taps: Cursor::default(),
+            prev_pressed: 0,
             pad: Pad::NEUTRAL,
             have_pad: false,
-            last_pub: 0,
-            changed_at: 0,
             size_warned: false,
-            verify: Verify::default(),
+            diff_id: (0, 0),
+            diff_since: 0,
+            rest_id: None,
+            rest_since: 0,
+            rest_last: 0,
             ff: FfDev::new(gain, direct),
             coop_exclusive: false,
             ff_excl: false,
@@ -1370,8 +1482,8 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
         watcher_ok: AtomicBool::new(true),
     });
     log!(
-        "slot {} ({}): wrapped {} ({:04x}:{:04x}, {} layout, {} objects, DirectInput {:#06x}, {}), source {}; path {}",
-        slot,
+        "pad {} ({}): wrapped {} ({:04x}:{:04x}, {} layout, {} objects, DirectInput {:#06x}, {}), source {}; path {}",
+        pad,
         how,
         p.name.as_str(),
         vid,
@@ -1380,26 +1492,66 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
         nobj,
         version,
         if ansi { "A" } else { "W" },
-        if direct { "direct (slot file)" } else { "Wine" },
-        W(path)
+        if direct { "direct (ring file)" } else { "Wine" },
+        W(&path)
     );
     let why = if wine_ff {
         "left to Wine (its device has force feedback)"
     } else if !setting_on {
-        if env_ff == bannerin_core::layout::CTL_FF_OFF { "off (BANNERIN_DINPUT_FF=0)" } else { "off (DirectInput vibration setting)" }
-    } else if env_ff == bannerin_core::layout::CTL_FF_ON {
-        "offered by this DLL (BANNERIN_DINPUT_FF=1): 11 effect types, X/Y actuators, the effect engine"
-    } else if ctl.is_none() {
-        "offered by this DLL (no control block: on by default): 11 effect types, X/Y actuators, the effect engine"
+        "off (DD_DIRECTCONTROLLER_DINPUT_FF=0)"
     } else {
-        "offered by this DLL (DirectInput vibration setting): 11 effect types, X/Y actuators, the effect engine"
+        "offered by this DLL: 11 effect types, X/Y actuators, motor levels to Wine's xinput"
     };
-    log!("slot {}: {}: DirectInput force feedback {}", slot, p.name.as_str(), why);
+    log!("pad {}: {}: DirectInput force feedback {}", pad, p.name.as_str(), why);
     if ff_on {
         ffrt::start();
     }
     let raw = Box::into_raw(p);
+    REGISTRY.lock().push(raw as usize);
     Some(if ansi { (*raw).iface_a() } else { (*raw).iface_w() })
+}
+
+// ---- the background thread's visits ----------------------------------------------------------
+
+/// Every live wrapper, each held (an internal reference) until `f` returns.
+fn visit(mut f: impl FnMut(&Proxy)) {
+    let list: Vec<usize> = {
+        let r = REGISTRY.lock();
+        r.iter()
+            .copied()
+            .filter(|p| {
+                let p = unsafe { &*(*p as *const Proxy) };
+                if p.released.load(Ordering::Acquire) {
+                    return false;
+                }
+                p.internal.fetch_add(1, Ordering::AcqRel);
+                true
+            })
+            .collect()
+    };
+    for p in list {
+        let p = p as *const Proxy;
+        f(unsafe { &*p });
+        unsafe { Proxy::internal_release(p) };
+    }
+}
+
+/// The mode file changed: effects follow at once (also for a game that makes no call meanwhile).
+pub fn mode_changed(direct: bool) {
+    visit(|p| {
+        if !p.ff_on {
+            return;
+        }
+        let mut st = p.st.lock();
+        if !p.released.load(Ordering::Acquire) {
+            p.ff_follow(&mut st, direct);
+        }
+    });
+}
+
+/// DD_DIRECTCONTROLLER_MEASURE: the at-rest checks (background thread, about once a second).
+pub fn at_rest_checks() {
+    visit(|p| p.at_rest());
 }
 
 // ---- the vtables -----------------------------------------------------------------------------
@@ -1434,8 +1586,8 @@ unsafe fn release_proxy(p: &Proxy) -> u32 {
     if n == 0 {
         {
             // Wine: Release unacquires (unloading the effects of an exclusive device) and its effect
-            // objects keep the device alive; here its effects leave the engine and the objects that
-            // are still around read the device as not acquired from now on
+            // objects keep the device alive; here its effects leave the engine (their motors stop)
+            // and the objects that are still around read the device as not acquired from now on
             let mut st = p.st.lock();
             if p.ff_on {
                 st.ff.detach(&mut p.rt());
@@ -1443,18 +1595,17 @@ unsafe fn release_proxy(p: &Proxy) -> u32 {
             }
             p.released.store(true, Ordering::Release);
         }
+        {
+            let me = p as *const Proxy as usize;
+            REGISTRY.lock().retain(|x| *x != me);
+        }
         let watcher_ended = p.stop_watcher();
         p.watcher_ok.store(watcher_ended, Ordering::Release);
-        let slot = p.slot;
+        let pad = p.pad;
         release(p.real_a);
         release(p.real_w);
-        let v = p.st.lock().verify.compared;
-        if v > 0 {
-            let st = p.st.lock();
-            log!("verify slot {}: {} settled comparisons, {} differed (device released)", slot, st.verify.compared, st.verify.differed);
-        }
         if !watcher_ended {
-            log!("slot {}: the watcher thread did not end; its wrapper is left allocated", slot);
+            log!("pad {}: the watcher thread did not end; its wrapper is left allocated", pad);
         }
         Proxy::internal_release(p);
     }

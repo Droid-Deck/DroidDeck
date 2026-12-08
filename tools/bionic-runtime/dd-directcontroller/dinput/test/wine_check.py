@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """wine_check.py <our dlls dir> <search root>...  (needs llvm-readobj on PATH; build.sh wine-check)
 
-Interface check of BANNERIN-DInput (adapted from ../../xinput/test/wine_check.py) against the Wine installed on the CI runner. Only the export and
-import TABLES of Wine's built modules are read (names and ordinals), nothing else.
+Interface check of dd-directcontroller's DirectInput DLLs against a Wine tree (DroidDeck-Bionic's layer).
+Based on Bannerlator's BANNERIN-DInput test/wine_check.py (The412Banner/Bannerlator, GPL-3.0). Only the export
+and import TABLES of Wine's built modules are read (names and ordinals), nothing else.
 
-For every Wine "<arch>-windows" directory found under the search roots (x86_64-windows -> our
-x86_64 build, i386-windows -> i386, aarch64-windows -> arm64x; an ARM64X Wine module is compared view
-by view: native view with our native view, EC view with our EC view):
+For every Wine "<arch>-windows" directory found under the search roots (i386-windows -> our i386 build,
+aarch64-windows -> arm64x; an ARM64X Wine module is compared view by view: native view with our native
+view, EC view with our EC view; x86_64-windows is not built here and is skipped):
 
 1. Exports, per DirectInput DLL and view: every NAME Wine's builtin exports must be exported by ours, and
    every ORDINAL Wine exports must be exported by ours at the same number, under the same name when
@@ -21,7 +22,7 @@ import subprocess
 import sys
 
 DLLS = ["dinput", "dinput8"]
-ARCH = {"x86_64-windows": "x86_64", "i386-windows": "i386", "aarch64-windows": "arm64x"}
+ARCH = {"i386-windows": "i386", "aarch64-windows": "arm64x"}
 PE_SUFFIXES = (".dll", ".exe", ".cpl", ".drv", ".sys", ".ocx", ".acm", ".ax", ".tlb", ".ds", ".msstyles")
 
 
@@ -138,7 +139,7 @@ def main():
         for f in sorted(os.listdir(wdir)):
             p = os.path.join(wdir, f)
             lf = f.lower()
-            if not lf.endswith(PE_SUFFIXES) or lf.startswith(("dinput", "bannerin_wine_dinput")) or not os.path.isfile(p):
+            if not lf.endswith(PE_SUFFIXES) or lf.startswith(("dinput", "dd-directcontroller-wine-dinput")) or not os.path.isfile(p):
                 continue
             with open(p, "rb") as fh:
                 if b"dinput" not in fh.read().lower():

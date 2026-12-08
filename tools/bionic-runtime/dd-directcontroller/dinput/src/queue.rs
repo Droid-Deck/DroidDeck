@@ -1,3 +1,5 @@
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
+//!
 //! The buffered-data queue, ported from proton-wine dlls/dinput/device.c (queue_event, the
 //! DIPROP_BUFFERSIZE handling and dinput_device_GetDeviceData; LGPL-2.1-or-later, see format.rs):
 //! a ring of min(buffer size, 1024) entries with one always empty, new events dropped (and the
@@ -28,6 +30,8 @@ pub struct Queue {
     head: usize,
     tail: usize,
     overflow: bool,
+    /// Events lost before they reached the queue (DI_BUFFEROVERFLOW once, nothing dropped here).
+    lost: bool,
     pub buffersize: u32,
 }
 
@@ -46,6 +50,15 @@ impl Queue {
         self.head = 0;
         self.tail = 0;
         self.overflow = false;
+        self.lost = false;
+    }
+
+    /// Events were lost before they reached the queue (the reader fell behind the ring): the next
+    /// read reports DI_BUFFEROVERFLOW like a full queue does.
+    pub fn mark_overflow(&mut self) {
+        if !self.buf.is_empty() {
+            self.lost = true;
+        }
     }
 
     /// Drop everything queued (a mode switch: the other path's events are stale).
@@ -53,6 +66,7 @@ impl Queue {
         self.head = 0;
         self.tail = 0;
         self.overflow = false;
+        self.lost = false;
     }
 
     pub fn pending(&self) -> usize {
@@ -105,10 +119,11 @@ impl Queue {
             }
         }
         *count = len as u32;
-        let ret = if self.overflow && version == 0x0800 { DI_BUFFEROVERFLOW } else { DI_OK };
+        let ret = if (self.overflow || self.lost) && version == 0x0800 { DI_BUFFEROVERFLOW } else { DI_OK };
         if flags & DIGDD_PEEK == 0 {
             self.tail = (self.tail + len) % qlen;
             self.overflow = false;
+            self.lost = false;
         }
         ret
     }
@@ -142,6 +157,19 @@ mod tests {
         assert_eq!((count, q.pending()), (3, 0));
         q.push(ev(9), true);
         assert_eq!(q.pending(), 1, "overflow cleared by the read");
+    }
+
+    #[test]
+    fn lost_ring_events_report_overflow_once_without_dropping() {
+        let mut q = Queue::default();
+        q.set_buffer_size(8);
+        q.mark_overflow();
+        q.push(ev(1), true);
+        assert_eq!(q.pending(), 1, "nothing dropped");
+        let mut count = INFINITE;
+        assert_eq!(q.get(DX3_SIZE, None, &mut count, DIGDD_PEEK, 0x0800), DI_BUFFEROVERFLOW);
+        assert_eq!(q.get(DX3_SIZE, None, &mut count, 0, 0x0800), DI_BUFFEROVERFLOW);
+        assert_eq!(q.get(DX3_SIZE, None, &mut count, 0, 0x0800), DI_OK, "once");
     }
 
     #[test]

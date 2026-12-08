@@ -1,3 +1,5 @@
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
+//!
 //! GUIDs and constants of the DirectInput API (values from proton-wine include/dinput.h).
 
 #[repr(C)]

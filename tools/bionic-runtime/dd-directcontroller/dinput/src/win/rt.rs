@@ -1,3 +1,5 @@
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
+//!
 //! Runtime pieces a no_std DLL needs: the heap allocator, the panic handler, a lock, a fixed-size
 //! text buffer for log lines, and small UTF-16 helpers.
 

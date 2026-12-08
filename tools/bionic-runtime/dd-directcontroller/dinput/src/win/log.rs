@@ -1,11 +1,13 @@
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
+//!
 //! Diagnostics, the way the XInput DLL writes them: one line per load, per wrapped controller,
 //! per mode switch and per problem. Under Wine they go through ntdll's __wine_dbg_output, which
 //! writes to the process's unix stderr whatever WINEDEBUG says and whether or not the process has
-//! Windows std handles, so they land in the app's Wine log. Elsewhere, or when asked: the Windows
+//! Windows std handles, so they land in the game's log. Elsewhere, or when asked: the Windows
 //! stderr handle, or OutputDebugStringA.
 //!
-//! BANNERIN_DINPUT_LOG=0       no diagnostics
-//! BANNERIN_DINPUT_LOGVIA      auto (default) | wine | stderr | ods
+//! DD_DIRECTCONTROLLER_LOG=0     no diagnostics
+//! DD_DIRECTCONTROLLER_LOGVIA    auto (default) | stderr | ods
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -32,11 +34,11 @@ fn via() -> u32 {
     let nt = unsafe { GetModuleHandleW(wide!("ntdll.dll")) };
     let f = if nt.is_null() { core::ptr::null_mut() } else { unsafe { GetProcAddress(nt, b"__wine_dbg_output\0".as_ptr()) } };
     DBG_OUTPUT.store(f as usize, Ordering::Release);
-    let v = if env_is(wide!("BANNERIN_DINPUT_LOG"), "0") {
+    let v = if env_is(wide!("DD_DIRECTCONTROLLER_LOG"), "0") {
         OFF
-    } else if env_is(wide!("BANNERIN_DINPUT_LOGVIA"), "stderr") {
+    } else if env_is(wide!("DD_DIRECTCONTROLLER_LOGVIA"), "stderr") {
         STDERR
-    } else if env_is(wide!("BANNERIN_DINPUT_LOGVIA"), "ods") {
+    } else if env_is(wide!("DD_DIRECTCONTROLLER_LOGVIA"), "ods") {
         ODS
     } else if !f.is_null() {
         WINE
@@ -60,14 +62,17 @@ pub fn enabled() -> bool {
     via() != OFF
 }
 
-/// One diagnostics line ("BANNERIN-DInput: " + text + newline).
+/// The prefix of every line, also the marker launch.sh and the build look for in the DLLs.
+pub const PREFIX: &str = "dd-directcontroller-dinput: ";
+
+/// One diagnostics line (PREFIX + text + newline).
 pub fn line(s: &str) {
     let v = via();
     if v == OFF {
         return;
     }
     let mut t = Text::<1400>::new();
-    let _ = core::fmt::Write::write_str(&mut t, "BANNERIN-DInput: ");
+    let _ = core::fmt::Write::write_str(&mut t, PREFIX);
     let _ = core::fmt::Write::write_str(&mut t, s);
     let p = t.c_line();
     let n = t.as_bytes().len() as u32;

@@ -1,6 +1,8 @@
-//! Force feedback (API 3): the effects a guest's evdev layer uploads for a BANNERIN pad (the Linux
-//! EV_FF interface: upload, erase, play, gain), mixed into the pad's two motors and sent to the app
-//! as BXR1 rumble datagrams, the same datagram the BANNERIN-XInput DLL sends.
+//! The force-feedback engine: effects (in the Linux EV_FF model: upload, erase, play, gain) mixed
+//! into a pad's two motors. The DirectInput DLL feeds it from its IDirectInputEffect objects
+//! (crate::fx) and hands the motor levels to Wine's xinput (win/ffrt.rs).
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0): core/src/ff.rs, without
+//! its Linux runtime and its UDP datagrams.
 //!
 //! **Effects.** Per slot up to `MAX_EFFECTS`, shared by every handle of the slot; the handle that
 //! uploaded one owns it, and detaching that handle stops and erases it. Rumble, periodic (square,
@@ -21,24 +23,20 @@
 //! is uploaded or played again: a racing game's steady centring force would otherwise run a rumble
 //! motor flat out for the whole race.
 //!
-//! **Output.** One datagram per slot when a motor moved by SEND_STEP or crossed to or from zero, at
-//! most one non-zero datagram per SEND_GAP_NS (a pending change goes out when the gap allows), a
-//! refresh every REFRESH_NS while the motors run unchanged (the app plays one-shots of DURATION_MS,
-//! so a guest that dies mid-rumble stops by itself), and a stop at once, once.
+//! **Output.** One motor update ("datagram") per slot when a motor moved by SEND_STEP or crossed to
+//! or from zero, at most one non-zero update per SEND_GAP_NS (a pending change goes out when the gap
+//! allows), the same levels again every REFRESH_NS while the motors run unchanged, and a stop at once,
+//! once.
 //!
 //! [`Engine`] is the whole state machine with the clock passed in: tests drive it with an injected
-//! clock and look at what it would send. The runtime below it keeps one engine per process behind a
-//! short spin lock and one thread that ticks it, only while something plays (idle: no wake-ups), and
-//! sends the datagrams with no lock held. Nothing here allocates; API calls never block on I/O.
+//! clock and look at what it would send. Nothing here allocates; API calls never block on I/O.
 
-use crate::layout::{CTL_FF_OFF, CTL_FF_ON, CTL_FF_UNSET, MAX_SLOTS};
-use crate::msg::trim;
+/// Pads (DirectInput pad = XInput user 0..3).
+pub const MAX_SLOTS: usize = 4;
 
-/// The errno values the engine returns (Linux's; the evdev layer hands them back as -errno).
+/// The errno values the engine returns (Linux's).
 pub const EINVAL: i32 = 22;
 pub const ENOSPC: i32 = 28;
-#[cfg(not(windows))]
-const _: () = assert!(EINVAL == crate::sys::EINVAL && ENOSPC == crate::sys::ENOSPC);
 
 pub const MAX_EFFECTS: usize = 16;
 
@@ -81,26 +79,17 @@ pub const SEND_STEP: u32 = 2048;
 pub const SEND_GAP_NS: u64 = 40 * MS;
 /// While the motors run unchanged: a refresh this often.
 pub const REFRESH_NS: u64 = 1000 * MS;
-/// The one-shot duration every datagram asks the app for (ms).
+/// A failed stop is given up once this long after the last update that went out (ms).
 pub const DURATION_MS: u16 = 1500;
 /// Failed sends: logged the first time, then at most once per FAIL_LOG_NS.
 pub const FAIL_LOG_NS: u64 = 10_000 * MS;
-/// The app's rumble listener on 127.0.0.1 (BANNERIN_XINPUT_RUMBLE_PORT overrides).
-pub const DEFAULT_PORT: u16 = 7947;
-pub const BXR1_CODE: u8 = 14;
-pub const BXR1_SIZE: usize = 12;
 
-/// Motor scale: 0..=FULL (the datagram's u16 per motor).
+/// Motor scale: 0..=FULL (XInput's u16 per motor).
 pub const FULL: u32 = 0xFFFF;
 /// Effect values and envelope levels: -LEVEL_MAX..=LEVEL_MAX.
 pub const LEVEL_MAX: i32 = 0x7FFF;
 pub const GAIN_DEFAULT: u16 = 0xFFFF;
 
-pub const ENV_FF: &[u8] = b"BANNERIN_DINPUT_FF\0";
-pub const ENV_PORT: &[u8] = b"BANNERIN_XINPUT_RUMBLE_PORT\0";
-
-#[cfg(not(windows))]
-const THREAD_STACK: usize = 128 * 1024;
 
 // ---------------------------------------------------------------------------------------------
 // the C structure and its decoding
@@ -236,39 +225,21 @@ pub fn bits(all: bool) -> [u8; BITS_LEN] {
     b
 }
 
-/// BANNERIN_DINPUT_FF: "1" on, "0" off (CTL_FF_*); unset or anything else leaves it to the app.
-pub fn parse_env_mode(v: Option<&[u8]>) -> u32 {
-    match v.map(trim) {
-        Some(b"1") => CTL_FF_ON,
-        Some(b"0") => CTL_FF_OFF,
-        _ => CTL_FF_UNSET,
+/// ASCII whitespace trimmed from both ends (environment values).
+fn trim(mut s: &[u8]) -> &[u8] {
+    while let [b' ' | b'\t' | b'\n' | b'\r', rest @ ..] = s {
+        s = rest;
     }
+    while let [rest @ .., b' ' | b'\t' | b'\n' | b'\r'] = s {
+        s = rest;
+    }
+    s
 }
 
-/// On (true: every effect type) or Off (rumble only) for a handle: the environment's choice wins,
-/// then the control block's ff_mode (None: the file has no control block); unset or an unknown
-/// value means on.
-pub fn mode_on(env: u32, ctl: Option<u32>) -> bool {
-    match env {
-        CTL_FF_ON => true,
-        CTL_FF_OFF => false,
-        _ => ctl != Some(CTL_FF_OFF),
-    }
-}
-
-/// BANNERIN_XINPUT_RUMBLE_PORT: a port 1..65535, else DEFAULT_PORT.
-pub fn parse_port(v: Option<&[u8]>) -> u16 {
-    let v = match v {
-        Some(v) => trim(v),
-        None => return DEFAULT_PORT,
-    };
-    if v.is_empty() || v.len() > 5 || !v.iter().all(|c| c.is_ascii_digit()) {
-        return DEFAULT_PORT;
-    }
-    match v.iter().fold(0u32, |n, c| n * 10 + (c - b'0') as u32) {
-        p @ 1..=65535 => p as u16,
-        _ => DEFAULT_PORT,
-    }
+/// DD_DIRECTCONTROLLER_DINPUT_FF: "0" turns this DLL's force feedback off; unset or anything else
+/// leaves it on.
+pub fn ff_enabled(v: Option<&[u8]>) -> bool {
+    v.map(trim) != Some(b"0")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -604,7 +575,7 @@ fn earliest(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     }
 }
 
-/// One BXR1 rumble datagram.
+/// One motor update for a pad.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Datagram {
     pub slot: u8,
@@ -614,19 +585,6 @@ pub struct Datagram {
     pub weak: u16,
 }
 
-impl Datagram {
-    /// The 12 bytes on the wire: code 14, "BXR1", slot, strong, weak, duration (ms); u16 LE.
-    pub fn bytes(&self) -> [u8; BXR1_SIZE] {
-        let mut p = [0u8; BXR1_SIZE];
-        p[0] = BXR1_CODE;
-        p[1..5].copy_from_slice(b"BXR1");
-        p[5] = self.slot;
-        p[6..8].copy_from_slice(&self.strong.to_le_bytes());
-        p[8..10].copy_from_slice(&self.weak.to_le_bytes());
-        p[10..12].copy_from_slice(&DURATION_MS.to_le_bytes());
-        p
-    }
-}
 
 /// What one tick produced.
 #[derive(Clone, Copy, Debug, Default)]
@@ -822,249 +780,9 @@ impl Engine {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// runtime: one engine per process, ticked by one thread (the Linux/Android guest; a Windows DLL
-// runs the Engine above with its own runtime)
-
-#[cfg(not(windows))]
-pub use runtime::*;
-
-#[cfg(not(windows))]
-mod runtime {
-    use super::*;
-    use core::cell::UnsafeCell;
-    use core::ffi::c_void;
-    use core::ptr;
-    use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
-    use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64};
-
-    use crate::guest::{self, STATS};
-    use crate::msg::Msg;
-    use crate::sys;
-
-
-    struct Rt {
-        lock: AtomicU32,
-        engine: UnsafeCell<Engine>,
-        /// 0 = no thread, 1 = running, 2 = start failed (retried after `retry_at`).
-        thread: AtomicU32,
-        retry_at: AtomicU64,
-        /// Bumped and woken by an API call that needs the thread now (see `Engine::wants_kick`).
-        kick: AtomicU32,
-        /// The thread's UDP socket (-1 until the first datagram).
-        sock: AtomicI32,
-        port: AtomicU32,
-        failures: AtomicU64,
-        fail_logged: AtomicU64,
-    }
-    unsafe impl Sync for Rt {}
-
-    static RT: Rt = Rt {
-        lock: AtomicU32::new(0),
-        engine: UnsafeCell::new(Engine::new()),
-        thread: AtomicU32::new(0),
-        retry_at: AtomicU64::new(0),
-        kick: AtomicU32::new(0),
-        sock: AtomicI32::new(-1),
-        port: AtomicU32::new(DEFAULT_PORT as u32),
-        failures: AtomicU64::new(0),
-        fail_logged: AtomicU64::new(0),
-    };
-
-    /// Per-slot counters not yet added to a slot file (the handles flush them into its control block:
-    /// they hold the mapping, the engine thread does not). Indices P_*.
-    pub const P_UPLOADS: usize = 0;
-    pub const P_PLAYS: usize = 1;
-    pub const P_DATAGRAMS: usize = 2;
-    pub const P_FADES: usize = 3;
-    const PZ: AtomicU32 = AtomicU32::new(0);
-    const PENDING_SLOT: [AtomicU32; 4] = [PZ; 4];
-    pub static PENDING: [[AtomicU32; 4]; MAX_SLOTS] = [PENDING_SLOT; MAX_SLOTS];
-
-    fn count(slot: usize, which: usize, n: u32) {
-        if let Some(p) = PENDING.get(slot) {
-            p[which].fetch_add(n, Relaxed);
-        }
-    }
-
-    /// The engine under its lock (held only for in-memory work: never across I/O, a sleep or the
-    /// logger).
-    fn locked<R>(f: impl FnOnce(&mut Engine) -> R) -> R {
-        let mut n = 0u32;
-        while RT.lock.compare_exchange_weak(0, 1, Acquire, Relaxed).is_err() {
-            n += 1;
-            if n < 64 {
-                core::hint::spin_loop();
-            } else {
-                sys::sched_yield();
-            }
-        }
-        let r = f(unsafe { &mut *RT.engine.get() });
-        RT.lock.store(0, Release);
-        r
-    }
-
-    /// An API call: starts the thread on first use, runs `f` under the lock, and wakes the thread if
-    /// it is not ticking anyway and has something to do now.
-    fn api<R>(f: impl FnOnce(&mut Engine) -> R) -> R {
-        ensure_thread();
-        let (r, kick) = locked(|en| {
-            let r = f(en);
-            (r, en.wants_kick())
-        });
-        if kick {
-            RT.kick.fetch_add(1, Release);
-            sys::futex_wake(&RT.kick, 1, false);
-        }
-        r
-    }
-
-    fn ensure_thread() {
-        let st = RT.thread.load(Acquire);
-        if st == 1 {
-            return;
-        }
-        if st == 2 && sys::mono_ns() < RT.retry_at.load(Relaxed) {
-            return;
-        }
-        if RT.thread.compare_exchange(st, 1, AcqRel, Relaxed).is_err() {
-            return;
-        }
-        if !sys::spawn_detached(engine_main, ptr::null_mut(), THREAD_STACK) {
-            RT.retry_at.store(sys::mono_ns().wrapping_add(1_000_000_000), Relaxed);
-            RT.thread.store(2, Release);
-        }
-    }
-
-    pub fn set_port(port: u16) {
-        RT.port.store(port as u32, Relaxed);
-    }
-
-    pub fn upload(slot: usize, owner: u32, e: &mut FfEffect, all: bool) -> Result<(), i32> {
-        let r = api(|en| en.upload(slot, owner, e, all));
-        if r.is_ok() {
-            count(slot, P_UPLOADS, 1);
-            STATS.ff_uploads.fetch_add(1, Relaxed);
-        }
-        r
-    }
-
-    pub fn erase(slot: usize, id: i32) -> Result<(), i32> {
-        api(|en| en.erase(slot, id))
-    }
-
-    pub fn play(slot: usize, id: i32, n: i32) -> Result<(), i32> {
-        let now = sys::mono_ns();
-        let r = api(|en| en.play(slot, id, n, now));
-        if r.is_ok() && n > 0 {
-            count(slot, P_PLAYS, 1);
-            STATS.ff_plays.fetch_add(1, Relaxed);
-        }
-        r
-    }
-
-    pub fn set_gain(slot: usize, gain: u16) -> Result<(), i32> {
-        api(|en| en.set_gain(slot, gain))
-    }
-
-    /// A handle went away: stop and erase what it uploaded.
-    pub fn detach(slot: usize, owner: u32) {
-        api(|en| en.detach(slot, owner));
-    }
-
-    fn send(d: &Datagram) -> Result<(), i32> {
-        let mut fd = RT.sock.load(Relaxed);
-        if fd < 0 {
-            fd = sys::udp_socket()?;
-            RT.sock.store(fd, Relaxed);
-        }
-        sys::send_loopback(fd, &d.bytes(), RT.port.load(Relaxed) as u16).map(|_| ())
-    }
-
-    /// Count a failed send; log the first, then at most one line per FAIL_LOG_NS.
-    fn note_failure(d: &Datagram, err: i32, now: u64) {
-        let n = RT.failures.fetch_add(1, Relaxed) + 1;
-        STATS.ff_send_failures.fetch_add(1, Relaxed);
-        let last = RT.fail_logged.load(Relaxed);
-        if n != 1 && now.saturating_sub(last) < FAIL_LOG_NS {
-            return;
-        }
-        RT.fail_logged.store(now, Relaxed);
-        let mut m = Msg::new();
-        m.s(b"bannerin: force feedback: datagram to 127.0.0.1:")
-            .u(RT.port.load(Relaxed) as u64)
-            .s(b" for slot ")
-            .u(d.slot as u64)
-            .s(b" failed, errno ")
-            .u(err as u64)
-            .s(b" (")
-            .u(n)
-            .s(b" failure(s) so far)");
-        guest::log(1, &mut m);
-    }
-
-    extern "C" fn engine_main(_arg: *mut c_void) -> *mut c_void {
-        sys::set_thread_name(b"bannerin-ff\0");
-        loop {
-            // Read before ticking: a kick that lands after the tick makes the wait return at once.
-            let k = RT.kick.load(Acquire);
-            let now = sys::mono_ns();
-            let t = locked(|en| en.tick(now));
-            for (slot, f) in t.fades.iter().enumerate() {
-                if *f != 0 {
-                    count(slot, P_FADES, *f);
-                    STATS.ff_guard_fades.fetch_add(*f as u64, Relaxed);
-                }
-            }
-            let mut wake = t.wake;
-            if !t.datagrams().is_empty() {
-                let mut ok = [false; MAX_SLOTS];
-                for (i, d) in t.datagrams().iter().enumerate() {
-                    match send(d) {
-                        Ok(()) => {
-                            ok[i] = true;
-                            count(d.slot as usize, P_DATAGRAMS, 1);
-                            STATS.ff_datagrams.fetch_add(1, Relaxed);
-                        }
-                        Err(e) => note_failure(d, e, now),
-                    }
-                }
-                wake = locked(|en| {
-                    for (i, d) in t.datagrams().iter().enumerate() {
-                        en.sent(d.slot as usize, ok[i], now);
-                    }
-                    en.wake_at(now)
-                });
-            }
-            // Idle: no timeout, the next API call that matters kicks.
-            let timeout = wake.map(|w| w.saturating_sub(sys::mono_ns()).max(100_000));
-            let _ = sys::futex_wait(&RT.kick, k, timeout, false);
-        }
-    }
-
-    /// fork(): the child starts clean (no effects, no thread, its own socket on first use).
-    ///
-    /// # Safety
-    /// Only from the pthread_atfork child handler (the child is single-threaded there).
-    pub unsafe fn atfork_child() {
-        RT.lock.store(0, Relaxed);
-        *RT.engine.get() = Engine::new();
-        RT.thread.store(0, Relaxed);
-        RT.retry_at.store(0, Relaxed);
-        // The parent's socket (a shared open file description): the child's thread opens its own.
-        sys::close(RT.sock.swap(-1, Relaxed));
-        for p in PENDING.iter() {
-            for c in p.iter() {
-                c.store(0, Relaxed);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sys;
 
     /// An arbitrary clock origin (1000 s), so "never" and "at 0" cannot be confused.
     const T0: u64 = 1_000_000 * MS;
@@ -1094,13 +812,6 @@ mod tests {
 
     fn near(a: i64, b: i64, tol: i64) -> bool {
         (a - b).abs() <= tol
-    }
-
-    #[test]
-    fn bxr1_encoding() {
-        let d = Datagram { slot: 3, strong: 0x1234, weak: 0xABCD };
-        assert_eq!(d.bytes(), [14, b'B', b'X', b'R', b'1', 3, 0x34, 0x12, 0xCD, 0xAB, 0xDC, 0x05]);
-        assert_eq!(DURATION_MS, 1500);
     }
 
     #[test]
@@ -1269,7 +980,7 @@ mod tests {
         assert_eq!(en.motors(0), (0, 0x4000));
         en.play(0, e as i32, 0, T0 + 3_600_000 * MS).unwrap();
         assert!(!en.is_playing(0, e as usize));
-        assert_eq!(en.play(0, e as i32, -1, T0), Err(sys::EINVAL));
+        assert_eq!(en.play(0, e as i32, -1, T0), Err(EINVAL));
     }
 
     #[test]
@@ -1428,21 +1139,21 @@ mod tests {
         for i in 0..16 {
             assert_eq!(up(&mut en, 1 + (i % 2), FfEffect::rumble(1, 1)), Ok(i as i16), "lowest free id");
         }
-        assert_eq!(up(&mut en, 1, FfEffect::rumble(1, 1)), Err(sys::ENOSPC));
+        assert_eq!(up(&mut en, 1, FfEffect::rumble(1, 1)), Err(ENOSPC));
         en.erase(0, 3).unwrap();
         en.erase(0, 9).unwrap();
         assert_eq!(up(&mut en, 1, FfEffect::rumble(1, 1)), Ok(3), "a freed id is reused, lowest first");
         // update in place: the type must not change, the id must exist
         let mut e = FfEffect::constant(5, Envelope::NONE);
         e.id = 0;
-        assert_eq!(en.upload(0, 1, &mut e, true), Err(sys::EINVAL), "type change");
+        assert_eq!(en.upload(0, 1, &mut e, true), Err(EINVAL), "type change");
         let mut e = FfEffect::rumble(7, 7);
         e.id = 9;
-        assert_eq!(en.upload(0, 1, &mut e, true), Err(sys::EINVAL), "erased id");
+        assert_eq!(en.upload(0, 1, &mut e, true), Err(EINVAL), "erased id");
         e.id = 16;
-        assert_eq!(en.upload(0, 1, &mut e, true), Err(sys::EINVAL), "id out of range");
+        assert_eq!(en.upload(0, 1, &mut e, true), Err(EINVAL), "id out of range");
         e.id = -2;
-        assert_eq!(en.upload(0, 1, &mut e, true), Err(sys::EINVAL), "negative id");
+        assert_eq!(en.upload(0, 1, &mut e, true), Err(EINVAL), "negative id");
         // a playing effect keeps playing with the new parameters
         en.play(0, 0, 1, T0).unwrap();
         let mut e = FfEffect::rumble(0x9000, 0x100);
@@ -1452,13 +1163,13 @@ mod tests {
         tick_ok(&mut en, T0 + 10 * MS);
         assert_eq!(en.motors(0), (0x9000, 0x100));
         // unknown types and waveforms, unknown ids
-        assert_eq!(up(&mut en, 1, FfEffect::new(0x5d, &[])), Err(sys::EINVAL), "FF_CUSTOM is not offered");
-        assert_eq!(up(&mut en, 1, FfEffect::new(0x40, &[])), Err(sys::EINVAL));
-        assert_eq!(up(&mut en, 1, FfEffect::periodic(0x5d, 100, 1, 0, 0, Envelope::NONE)), Err(sys::EINVAL));
-        assert_eq!(en.erase(0, 9), Err(sys::EINVAL));
-        assert_eq!(en.erase(0, -1), Err(sys::EINVAL));
-        assert_eq!(en.play(0, 99, 1, T0), Err(sys::EINVAL));
-        assert_eq!(en.play(7, 0, 1, T0), Err(sys::EINVAL), "bad slot");
+        assert_eq!(up(&mut en, 1, FfEffect::new(0x5d, &[])), Err(EINVAL), "FF_CUSTOM is not offered");
+        assert_eq!(up(&mut en, 1, FfEffect::new(0x40, &[])), Err(EINVAL));
+        assert_eq!(up(&mut en, 1, FfEffect::periodic(0x5d, 100, 1, 0, 0, Envelope::NONE)), Err(EINVAL));
+        assert_eq!(en.erase(0, 9), Err(EINVAL));
+        assert_eq!(en.erase(0, -1), Err(EINVAL));
+        assert_eq!(en.play(0, 99, 1, T0), Err(EINVAL));
+        assert_eq!(en.play(7, 0, 1, T0), Err(EINVAL), "bad slot");
         // detach stops and erases the owner's effects only (owner 1: the even ids, and 3)
         en.play(0, 3, 1, T0).unwrap();
         assert_eq!(en.detach(0, 1), 9);
@@ -1480,7 +1191,7 @@ mod tests {
             FfEffect::ramp(1, 2, Envelope::NONE),
             FfEffect::new(FF_SPRING, &[]),
         ] {
-            assert_eq!(en.upload(1, 9, &mut e, false), Err(sys::EINVAL), "{:#x} in mode Off", e.kind);
+            assert_eq!(en.upload(1, 9, &mut e, false), Err(EINVAL), "{:#x} in mode Off", e.kind);
             assert_eq!(e.id, -1, "no id written on failure");
         }
         let has = |b: &[u8; BITS_LEN], c: u16| b[(c / 8) as usize] & (1u8 << (c % 8)) != 0;
@@ -1499,27 +1210,13 @@ mod tests {
     }
 
     #[test]
-    fn mode_and_port_parsing() {
-        assert_eq!(parse_env_mode(None), CTL_FF_UNSET);
-        assert_eq!(parse_env_mode(Some(b"1")), CTL_FF_ON);
-        assert_eq!(parse_env_mode(Some(b" 0 ")), CTL_FF_OFF);
-        assert_eq!(parse_env_mode(Some(b"yes")), CTL_FF_UNSET);
-        assert_eq!(parse_env_mode(Some(b"")), CTL_FF_UNSET);
-        // the environment wins; then the control block; unset / unknown / no block = on
-        assert!(mode_on(CTL_FF_ON, Some(CTL_FF_OFF)));
-        assert!(!mode_on(CTL_FF_OFF, Some(CTL_FF_ON)));
-        assert!(!mode_on(CTL_FF_OFF, None));
-        assert!(!mode_on(CTL_FF_UNSET, Some(CTL_FF_OFF)));
-        assert!(mode_on(CTL_FF_UNSET, Some(CTL_FF_ON)));
-        assert!(mode_on(CTL_FF_UNSET, Some(CTL_FF_UNSET)));
-        assert!(mode_on(CTL_FF_UNSET, Some(9)));
-        assert!(mode_on(CTL_FF_UNSET, None));
-        assert_eq!(parse_port(None), 7947);
-        assert_eq!(parse_port(Some(b" 9000 ")), 9000);
-        assert_eq!(parse_port(Some(b"0")), 7947);
-        assert_eq!(parse_port(Some(b"65536")), 7947);
-        assert_eq!(parse_port(Some(b"65535")), 65535);
-        assert_eq!(parse_port(Some(b"x1")), 7947);
+    fn ff_switch_parsing() {
+        assert!(ff_enabled(None));
+        assert!(ff_enabled(Some(b"1")));
+        assert!(!ff_enabled(Some(b"0")));
+        assert!(!ff_enabled(Some(b" 0 ")));
+        assert!(ff_enabled(Some(b"yes")));
+        assert!(ff_enabled(Some(b"")));
     }
 
     #[test]

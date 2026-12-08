@@ -1,3 +1,5 @@
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
+//!
 //! The DLL's exports: DllMain, dinput8.dll's DirectInput8Create, dinput.dll's DirectInputCreateA /
 //! W / Ex, and the COM entry points of both. Each creation goes to Wine's own entry point first
 //! (its checks and error codes, its quirks) and the object it returns is handed out wrapped.
@@ -17,7 +19,7 @@ use super::real::{self, DirectInput8CreateFn, DirectInputCreateExFn, DllGetClass
 use super::rt::W;
 use crate::guid::*;
 
-pub const VERSION: &str = "1.0";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(target_arch = "arm64ec")]
 pub const BUILD: &str = "arm64ec half of ARM64X";
@@ -40,9 +42,14 @@ fn own_flavor() -> Flavor {
     }
 }
 
-/// Marker the build checks for in every DLL.
+/// The marker launch.sh and the build look for in every DLL (= log::PREFIX).
 #[used]
-static MARKER: [u8; 16] = *b"BANNERIN-DInput\0";
+static MARKER: [u8; 29] = *b"dd-directcontroller-dinput: \0";
+
+/// This DLL's module handle.
+pub fn module() -> HMODULE {
+    MODULE.load(Ordering::Relaxed) as HMODULE
+}
 
 #[no_mangle]
 pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, reserved: *mut c_void) -> BOOL {

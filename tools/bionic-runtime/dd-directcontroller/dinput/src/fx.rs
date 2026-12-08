@@ -1,10 +1,12 @@
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
+//!
 //! Direct DirectInput force feedback, model half (no Windows calls; host-tested): what Wine's
 //! DirectInput answers for a pad with a PID force-feedback collection (proton-wine 11.14.1
-//! dlls/dinput/joystick_hid.c, device.c), and how each effect becomes one bannerin-core `FfEffect`
-//! for the app's own effect engine, the mixer Wine's path feeds through the evdev layer.
+//! dlls/dinput/joystick_hid.c, device.c), and how each effect becomes one `crate::ff::FfEffect`
+//! for this DLL's effect engine (crate::ff), whose motor levels go to Wine's xinput (win/ffrt.rs).
 //!
 //! Why: with a mapped controller identity Wine's DirectInput opens winexinput's &IG_ device, which
-//! has no PID collection, so DirectInput games get no force feedback at all on BANNERIN pads. The
+//! has no PID collection, so DirectInput games get no force feedback at all on DroidDeck pads. The
 //! device wrapper (win/device.rs) answers the force-feedback half of the API itself, from here.
 //!
 //! * Capabilities and effect information: the values joystick_hid.c derives from the PID collection
@@ -47,7 +49,7 @@
 use alloc::vec::Vec;
 use core::mem::{offset_of, size_of};
 
-use bannerin_core::ff::{
+use crate::ff::{
     Envelope, FfEffect, ENOSPC, FF_DAMPER, FF_FRICTION, FF_INERTIA, FF_SAW_DOWN, FF_SAW_UP, FF_SINE, FF_SPRING, FF_SQUARE,
     FF_TRIANGLE,
     MAX_EFFECTS,
@@ -1576,7 +1578,7 @@ impl FfDev {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bannerin_core::ff::Engine;
+    use crate::ff::Engine;
     use std::vec;
     use std::vec::Vec;
 
@@ -1843,7 +1845,7 @@ mod tests {
         let mut p = Params { gain: 10000, cb_ts: 4, ..Params::NEW };
         p.ts[..4].copy_from_slice(&10000u32.to_le_bytes());
         let e = to_ff(Kind::Constant, &p);
-        assert_eq!((e.kind, e.u[0] as i16, e.replay_length, e.replay_delay), (bannerin_core::ff::FF_CONSTANT, 32767, 1, 0));
+        assert_eq!((e.kind, e.u[0] as i16, e.replay_length, e.replay_delay), (crate::ff::FF_CONSTANT, 32767, 1, 0));
         p.gain = 5000;
         assert_eq!(to_ff(Kind::Constant, &p).u[0] as i16, 16383, "per-effect gain scales the level");
         p.ts[..4].copy_from_slice(&(-10000i32).to_le_bytes());
@@ -1858,7 +1860,7 @@ mod tests {
         }
         q.env = DIENVELOPE { dwSize: 20, dwAttackLevel: 5000, dwAttackTime: 100_000, dwFadeLevel: 10000, dwFadeTime: INFINITE };
         let e = to_ff(Kind::Sine, &q);
-        assert_eq!(e.kind, bannerin_core::ff::FF_PERIODIC);
+        assert_eq!(e.kind, crate::ff::FF_PERIODIC);
         assert_eq!(e.u[..9], [FF_SINE, 200, 16383, 16383, 16384, 100, 16383, 32767, 32767]);
         assert_eq!((e.replay_length, e.replay_delay), (2000, 300));
         // a ramp's INFINITE duration

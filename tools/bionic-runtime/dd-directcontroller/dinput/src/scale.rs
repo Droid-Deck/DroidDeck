@@ -1,3 +1,5 @@
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
+//!
 //! Wine's DirectInput value scaling, ported line for line from proton-wine dlls/dinput/joystick_hid.c
 //! (scale_value, scale_axis_value, sign_extend; copyright 2021 Rémi Bernon for CodeWeavers,
 //! LGPL-2.1-or-later) and MulDiv from dlls/kernelbase/main.c, so a value read here is the value

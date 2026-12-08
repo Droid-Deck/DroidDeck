@@ -1,3 +1,5 @@
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
+//!
 //! COM interface layouts (method order from proton-wine include/dinput.h). One vtable type serves
 //! the A and the W flavour of an interface: they differ only in what their pointer arguments point
 //! to, and every such argument is passed through untouched here.

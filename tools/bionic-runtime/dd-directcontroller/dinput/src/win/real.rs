@@ -1,8 +1,11 @@
-//! Wine's own DirectInput, loaded from the renamed copy of its builtin DLL the app installs next
-//! to ours (system32 / syswow64): bannerin_wine_dinput8.dll for dinput8.dll, bannerin_wine_dinput.dll
-//! for dinput.dll. Loaded on first use, never unloaded (it owns every object we hand out).
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
 //!
-//! BANNERIN_DINPUT_WINE8 / BANNERIN_DINPUT_WINE7   other DLL names (diagnosis and tests)
+//! Wine's own DirectInput, loaded from the renamed copy of its builtin DLL launch.sh puts next to
+//! ours (system32 / syswow64): dd-directcontroller-wine-dinput8.dll for dinput8.dll,
+//! dd-directcontroller-wine-dinput.dll for dinput.dll. Loaded on first use, never unloaded (it owns
+//! every object we hand out). A copy that turns out to be one of our own DLLs is refused.
+//!
+//! DD_DIRECTCONTROLLER_DINPUT_WINE8 / _WINE7   other DLL names (diagnosis and tests)
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -28,6 +31,39 @@ impl Flavor {
     }
 }
 
+pub const WINE_DINPUT8: &str = "dd-directcontroller-wine-dinput8.dll";
+pub const WINE_DINPUT: &str = "dd-directcontroller-wine-dinput.dll";
+
+/// The file carries our log prefix (only our DLLs do).
+fn is_ours(path: &[WCHAR]) -> bool {
+    let f = unsafe {
+        CreateFileW(path.as_ptr(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, core::ptr::null_mut(), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, core::ptr::null_mut())
+    };
+    if f == INVALID_HANDLE_VALUE {
+        return false;
+    }
+    let marker = super::log::PREFIX.as_bytes();
+    let mut buf = alloc::vec![0u8; 65536 + marker.len()];
+    let mut keep = 0usize;
+    let mut found = false;
+    loop {
+        let mut got = 0u32;
+        let ok = unsafe { ReadFile(f, buf.as_mut_ptr().add(keep) as *mut c_void, 65536, &mut got, core::ptr::null_mut()) };
+        if ok == 0 || got == 0 {
+            break;
+        }
+        let n = keep + got as usize;
+        if buf[..n].windows(marker.len()).any(|w| w == marker) {
+            found = true;
+            break;
+        }
+        keep = (marker.len() - 1).min(n);
+        buf.copy_within(n - keep..n, 0);
+    }
+    unsafe { CloseHandle(f) };
+    found
+}
+
 pub type DirectInput8CreateFn = unsafe extern "system" fn(P, u32, *const Guid, *mut P, P) -> HResult;
 pub type DirectInputCreateExFn = unsafe extern "system" fn(P, u32, *const Guid, *mut P, P) -> HResult;
 pub type DllGetClassObjectFn = unsafe extern "system" fn(*const Guid, *const Guid, *mut P) -> HResult;
@@ -51,8 +87,8 @@ static D8: Slot = Slot { state: AtomicU32::new(0), module: AtomicUsize::new(0), 
 
 fn load(flavor: Flavor, s: &Slot) {
     let (default, var, create_name): (&str, *const u16, &[u8]) = match flavor {
-        Flavor::D8 => ("bannerin_wine_dinput8.dll", wide!("BANNERIN_DINPUT_WINE8"), b"DirectInput8Create\0"),
-        Flavor::D7 => ("bannerin_wine_dinput.dll", wide!("BANNERIN_DINPUT_WINE7"), b"DirectInputCreateEx\0"),
+        Flavor::D8 => (WINE_DINPUT8, wide!("DD_DIRECTCONTROLLER_DINPUT_WINE8"), b"DirectInput8Create\0"),
+        Flavor::D7 => (WINE_DINPUT, wide!("DD_DIRECTCONTROLLER_DINPUT_WINE7"), b"DirectInputCreateEx\0"),
     };
     let mut name: alloc::vec::Vec<u16> = env(var).unwrap_or_else(|| default.encode_utf16().collect());
     name.push(0);
@@ -65,10 +101,15 @@ fn load(flavor: Flavor, s: &Slot) {
         log!("{}: Wine's DirectInput ({}) did not load; DirectInput is unavailable in this process", flavor.dll(), shown);
         return;
     }
+    let mut path = [0u16; MAX_PATH];
+    let n = (unsafe { GetModuleFileNameW(m, path.as_mut_ptr(), MAX_PATH as u32) } as usize).min(MAX_PATH - 1);
+    if m == super::exports::module() || (n > 0 && is_ours(&path[..n + 1])) {
+        log!("{}: {} is one of our own DLLs, not Wine's DirectInput; DirectInput is unavailable in this process", flavor.dll(), W(&path[..n]));
+        unsafe { FreeLibrary(m) };
+        return;
+    }
     let c = unsafe { GetProcAddress(m, create_name.as_ptr()) };
     let g = unsafe { GetProcAddress(m, b"DllGetClassObject\0".as_ptr()) };
-    let mut path = [0u16; MAX_PATH];
-    let n = unsafe { GetModuleFileNameW(m, path.as_mut_ptr(), MAX_PATH as u32) } as usize;
     log!(
         "{}: forwarding to Wine's DirectInput {}{}{}",
         flavor.dll(),

@@ -1,5 +1,7 @@
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
+//!
 //! The force-feedback effect object (IDirectInputEffect) a wrapped pad's CreateEffect hands out
-//! while DirectInput vibration is on for its slot. Its state lives in the device's FfDev (crate::fx)
+//! while this DLL's force feedback is on. Its state lives in the device's FfDev (crate::fx)
 //! under the device's lock; the object holds the device (an internal reference, like Wine's effects
 //! hold theirs: the device's memory stays until its last effect is gone, while releasing the device
 //! itself detaches the effects from the engine). Every call goes to crate::fx with the device's live
@@ -10,7 +12,7 @@
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use bannerin_core::ff::FfEffect;
+use crate::ff::FfEffect;
 
 use super::com::P;
 use super::device::Proxy;
@@ -46,7 +48,7 @@ pub struct EffectObj {
 unsafe impl Send for EffectObj {}
 unsafe impl Sync for EffectObj {}
 
-/// The engine for one device: its slot, and the device as the owner of what it uploads.
+/// The engine for one device: its pad, and the device as the owner of what it uploads.
 pub struct Rt {
     pub slot: usize,
     pub owner: u32,
@@ -94,7 +96,7 @@ static FULL_LOGS: AtomicU32 = AtomicU32::new(0);
 /// One line for the first few downloads that found the pad's 16 engine slots taken.
 pub fn note(slot: usize, hr: HResult) -> HResult {
     if hr == DIERR_DEVICEFULL && FULL_LOGS.fetch_add(1, Ordering::Relaxed) < 3 {
-        crate::log!("slot {}: force feedback: all 16 effect slots of the pad are in use; DIERR_DEVICEFULL", slot);
+        crate::log!("pad {}: force feedback: all 16 effect slots of the pad are in use; DIERR_DEVICEFULL", slot);
     }
     hr
 }

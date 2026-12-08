@@ -1,3 +1,5 @@
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
+//!
 //! The Win32 API this DLL uses (kernel32 only) and the DirectInput structures it reads, laid out
 //! like the Windows SDK / Wine headers declare them for the target's pointer size.
 
@@ -33,25 +35,30 @@ pub const EVENT_MODIFY_STATE: u32 = 2;
 pub const INFINITE: u32 = 0xFFFF_FFFF;
 pub const GET_MODULE_HANDLE_EX_FLAG_PIN: u32 = 1;
 pub const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 4;
-pub const INVALID_SOCKET: usize = usize::MAX;
-pub const AF_INET: i32 = 2;
-pub const SOCK_DGRAM: i32 = 2;
-pub const IPPROTO_UDP: i32 = 17;
+pub const INVALID_FILE_ATTRIBUTES: u32 = 0xFFFF_FFFF;
+pub const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+pub const ERROR_FILE_NOT_FOUND: u32 = 2;
+pub const ERROR_NO_MORE_FILES: u32 = 18;
 
-/// Large enough for WSADATA on every target (400 bytes on x64, 398 on x86).
 #[repr(C)]
-pub struct WSADATA {
-    pub _data: [u8; 512],
+pub struct WIN32_FIND_DATAW {
+    pub dwFileAttributes: u32,
+    pub ftCreationTime: [u32; 2],
+    pub ftLastAccessTime: [u32; 2],
+    pub ftLastWriteTime: [u32; 2],
+    pub nFileSizeHigh: u32,
+    pub nFileSizeLow: u32,
+    pub dwReserved0: u32,
+    pub dwReserved1: u32,
+    pub cFileName: [WCHAR; 260],
+    pub cAlternateFileName: [WCHAR; 14],
 }
 
+/// XINPUT_VIBRATION
 #[repr(C)]
-pub struct SOCKADDR_IN {
-    pub family: u16,
-    /// Network byte order.
-    pub port: u16,
-    /// Network byte order.
-    pub addr: u32,
-    pub zero: [u8; 8],
+pub struct XINPUT_VIBRATION {
+    pub wLeftMotorSpeed: u16,
+    pub wRightMotorSpeed: u16,
 }
 
 #[repr(C)]
@@ -99,6 +106,14 @@ extern "system" {
     pub fn QueryPerformanceCounter(c: *mut i64) -> BOOL;
     pub fn QueryPerformanceFrequency(f: *mut i64) -> BOOL;
     pub fn GetModuleHandleExW(flags: u32, name: *const u16, out: *mut HMODULE) -> BOOL;
+    pub fn FindFirstFileW(name: *const WCHAR, data: *mut WIN32_FIND_DATAW) -> HANDLE;
+    pub fn FindNextFileW(h: HANDLE, data: *mut WIN32_FIND_DATAW) -> BOOL;
+    pub fn FindClose(h: HANDLE) -> BOOL;
+    pub fn GetFileAttributesW(name: *const WCHAR) -> u32;
+    pub fn ReadFile(f: HANDLE, buf: *mut c_void, n: u32, read: *mut u32, ov: *mut c_void) -> BOOL;
+    pub fn GetLastError() -> u32;
+    pub fn GetSystemTimePreciseAsFileTime(ft: *mut u64);
+    pub fn FreeLibrary(m: HMODULE) -> BOOL;
 }
 
 pub const MAX_PATH: usize = 260;
@@ -256,6 +271,7 @@ pub const DIOBJECTDATAFORMAT_SIZE: u32 = core::mem::size_of::<DIOBJECTDATAFORMAT
 pub const DIDEVICEOBJECTDATA_SIZE: u32 = core::mem::size_of::<crate::queue::ObjData>() as u32;
 
 const _: () = {
+    assert!(core::mem::size_of::<WIN32_FIND_DATAW>() == 592);
     assert!(core::mem::size_of::<DIDEVICEINSTANCEW>() == 1100);
     assert!(core::mem::size_of::<DIDEVICEOBJECTINSTANCEW>() == 576);
     assert!(core::mem::size_of::<DIPROPGUIDANDPATH>() == 552);
@@ -300,12 +316,4 @@ macro_rules! wide {
         };
         W.as_ptr()
     }};
-}
-
-#[link(name = "ws2_32")]
-extern "system" {
-    pub fn WSAStartup(version: u16, data: *mut WSADATA) -> i32;
-    pub fn WSAGetLastError() -> i32;
-    pub fn socket(af: i32, ty: i32, proto: i32) -> usize;
-    pub fn sendto(s: usize, buf: *const u8, len: i32, flags: i32, to: *const c_void, tolen: i32) -> i32;
 }

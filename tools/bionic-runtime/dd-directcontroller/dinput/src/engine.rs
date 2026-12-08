@@ -1,3 +1,5 @@
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
+//!
 //! One wrapped controller: the device objects Wine's DirectInput listed, their properties (as Wine
 //! holds them), the game's data format, the current values and the buffered-event queue.
 //!
@@ -5,10 +7,9 @@
 //! gets one sequence number and one time stamp; axes and POVs are scaled (scale_axis_value /
 //! scale_value) and buttons read 0x80 / 0; an object queues an event when its value changes, axes
 //! and POVs first, then buttons, each in device-object order; while Steam's overlay is up every
-//! object reads its reset value instead. Where Wine sees one HID report per evdev frame, this
-//! samples the slot state when the game asks (and from a watcher thread when the game waits on an
-//! event); the edge counters still give every button press its own report, so a tap shorter than
-//! the sampling interval queues its press and its release like on Wine's path.
+//! object reads its reset value instead. Wine gets one HID report per evdev frame; here each frame
+//! the ring holds is one report (`sample`), so a tap between two reads still queues its press and
+//! its release in order.
 
 use alloc::vec::Vec;
 
@@ -16,8 +17,8 @@ use crate::format::{DevObj, UserFormat};
 use crate::guid::*;
 use crate::hid::{self, Layout, PAGE_BUTTON, PAGE_GENERIC, U_HAT, U_RZ, U_Z};
 use crate::queue::{ObjData, Queue};
+use crate::pad::{Pad, Ranges, AXES};
 use crate::scale::{round_half, scale_axis_value, scale_value, ObjProps};
-use crate::slot::{Pad, BUTTONS};
 
 /// Where an object's value comes from in the HID report.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,9 +39,6 @@ pub struct EngObj {
     pub app_data: usize,
 }
 
-/// The most synthetic reports one sample makes for repeated taps of the same button.
-pub const MAX_TAP_REPORTS: u32 = 8;
-
 pub struct Engine {
     pub layout: Layout,
     pub objs: Vec<EngObj>,
@@ -51,8 +49,8 @@ pub struct Engine {
     pub queue: Queue,
     pub is_gamepad: bool,
     pub version: u32,
-    last: Option<Pad>,
-    seen_state: Option<[u32; BUTTONS]>,
+    /// The evdev ranges Wine's SDL bus scales the pad's axes by.
+    pub ranges: Ranges,
 }
 
 /// Why an object list is not one this DLL can answer for.
@@ -114,7 +112,7 @@ pub fn classify(objs: &[(u32, u32, Guid, u16, u16)]) -> Result<(Layout, Vec<Sour
 }
 
 impl Engine {
-    pub fn new(layout: Layout, objs: Vec<EngObj>, version: u32, is_gamepad: bool) -> Engine {
+    pub fn new(layout: Layout, objs: Vec<EngObj>, version: u32, is_gamepad: bool, ranges: Ranges) -> Engine {
         let dev: Vec<DevObj> = objs.iter().map(|o| o.dev).collect();
         // Wine's device state before its first report (device.c reset_object_value with the
         // default NOMIN/NOMAX range): axes 32767, POVs -1, buttons 0.
@@ -126,12 +124,12 @@ impl Engine {
                 Source::Button(_) => 0,
             })
             .collect();
-        Engine { layout, objs, dev, user: None, values, queue: Queue::default(), is_gamepad, version, last: None, seen_state: None }
+        Engine { layout, objs, dev, user: None, values, queue: Queue::default(), is_gamepad, version, ranges }
     }
 
     /// The value each object reports for this pad state (`pressed` = canonical button mask).
-    pub fn values_for(&self, pressed: u16, axes: &[i32; crate::slot::AXES]) -> Vec<i32> {
-        let r = hid::report(self.layout, pressed, axes);
+    pub fn values_for(&self, pressed: u16, axes: &[i32; AXES]) -> Vec<i32> {
+        let r = hid::report(self.layout, pressed, axes, &self.ranges);
         self.objs
             .iter()
             .map(|o| match o.source {
@@ -194,67 +192,69 @@ impl Engine {
         changed
     }
 
-    /// Bring the values up to `pad` (or the overlay reset), queueing events for every change.
-    /// `next_seq` hands out sequence numbers (one per report). Returns true if anything changed.
+    /// One report: the values become `pad`'s (or the overlay reset), with an event queued for every
+    /// object that changed. `next_seq` hands out the report's sequence number when something did.
     pub fn sample(&mut self, pad: &Pad, overlay: bool, time: u32, next_seq: &mut dyn FnMut() -> u32) -> bool {
-        let mut changed = false;
-        if overlay {
-            let v = self.reset_values();
-            if v != self.values {
-                let seq = next_seq();
-                changed |= self.queue_report(&v, time, seq);
-            }
-        } else {
-            // presses and releases a sample would otherwise merge: one report per edge, buttons
-            // only, the axes as they were; the final report carries the new axes
-            if let Some(last) = self.last {
-                let mut reports = 1u32;
-                for b in 0..BUTTONS {
-                    reports = reports.max(pad.counts[b].wrapping_sub(last.counts[b]).min(MAX_TAP_REPORTS));
-                }
-                for r in 1..reports {
-                    let mut mask = 0u16;
-                    for b in 0..BUTTONS {
-                        let d = pad.counts[b].wrapping_sub(last.counts[b]);
-                        let c = if d <= MAX_TAP_REPORTS { last.counts[b].wrapping_add(d.min(r)) } else { pad.counts[b] };
-                        mask |= ((c & 1) as u16) << b;
-                    }
-                    let v = self.values_for(mask, &last.axes);
-                    if v != self.values {
-                        let seq = next_seq();
-                        changed |= self.queue_report(&v, time, seq);
-                    }
-                }
-            }
-            let v = self.values_for(pad.pressed(), &pad.axes);
-            if v != self.values {
-                let seq = next_seq();
-                changed |= self.queue_report(&v, time, seq);
-            }
+        let v = if overlay { self.reset_values() } else { self.values_for(pad.pressed, &pad.axes) };
+        if v == self.values {
+            return false;
         }
-        self.last = Some(*pad);
-        changed
+        let seq = next_seq();
+        self.queue_report(&v, time, seq)
     }
 
-    /// The values GetDeviceState shows for `pad`: the current state, plus any button that was
-    /// pressed and released again since the previous GetDeviceState (shown pressed this once, as
-    /// the XInput DLL does), so a game polling once a frame sees short taps.
-    pub fn state_values(&mut self, pad: &Pad, overlay: bool) -> Vec<i32> {
-        let seen = self.seen_state.unwrap_or(pad.counts);
-        self.seen_state = Some(pad.counts);
+    /// The values GetDeviceState shows for `pad`: the current state, plus the buttons in `taps`
+    /// (pressed and released again since the previous GetDeviceState, shown pressed this once), so a
+    /// game polling once a frame sees short taps.
+    pub fn state_values(&self, pad: &Pad, taps: u16, overlay: bool) -> Vec<i32> {
         if overlay {
             return self.reset_values();
         }
-        self.values_for(pad.pressed() | pad.missed_taps(&seen), &pad.axes)
+        self.values_for(pad.pressed | taps, &pad.axes)
     }
 
     /// Start over from `pad` without events (after a switch from Wine's path, whose events the
-    /// game already had): the values become the pad's, nothing is queued.
+    /// game already had, or lost events): the values become the pad's, nothing is queued.
     pub fn resync(&mut self, pad: &Pad, overlay: bool) {
-        self.values = if overlay { self.reset_values() } else { self.values_for(pad.pressed(), &pad.axes) };
-        self.last = Some(*pad);
-        self.seen_state = Some(pad.counts);
+        self.values = if overlay { self.reset_values() } else { self.values_for(pad.pressed, &pad.axes) };
         self.queue.clear();
+    }
+
+    /// The bytes GetDeviceState gives for `pad` in the game's data format (None without one).
+    pub fn state_bytes(&self, pad: &Pad, overlay: bool) -> Option<Vec<u8>> {
+        let user = self.user.as_ref()?;
+        let mut b = alloc::vec![0u8; user.data_size as usize];
+        let v = if overlay { self.reset_values() } else { self.values_for(pad.pressed, &pad.axes) };
+        crate::format::copy_state(user, &v, &mut b);
+        Some(b)
+    }
+
+    /// Each object of the game's data format whose value differs between two GetDeviceState buffers:
+    /// buttons and POVs at all, axes by more than measure::axis_tolerance of their range. Calls
+    /// `f(index, a, b)` per difference; returns how many.
+    pub fn differences(&self, a: &[u8], b: &[u8], mut f: impl FnMut(usize, i64, i64)) -> usize {
+        let Some(user) = &self.user else { return 0 };
+        let mut n = 0;
+        for (i, o) in self.objs.iter().enumerate() {
+            let Some(u) = user.objs.get(i) else { continue };
+            if u.ty == 0 {
+                continue;
+            }
+            let at = u.ofs as usize;
+            let width = if matches!(o.source, Source::Button(_)) { 1 } else { 4 };
+            let (Some(x), Some(y)) = (a.get(at..at + width), b.get(at..at + width)) else { continue };
+            let rd = |s: &[u8]| if width == 1 { s[0] as i64 } else { i32::from_le_bytes([s[0], s[1], s[2], s[3]]) as i64 };
+            let (x, y) = (rd(x), rd(y));
+            let tol = match o.source {
+                Source::Axis(_) => crate::measure::axis_tolerance(o.props.range_min, o.props.range_max),
+                _ => 0,
+            };
+            if (x - y).abs() > tol {
+                n += 1;
+                f(i, x, y);
+            }
+        }
+        n
     }
 
     /// SetDataFormat succeeded: Wine resets every object's app data to -1.
@@ -271,7 +271,7 @@ mod tests {
     use super::*;
     use crate::format::{init_user_format, AppObj};
     use crate::hid::*;
-    use crate::slot::*;
+    use crate::pad::*;
     use alloc::vec;
 
     fn props(bits: u32, lmin: i32, lmax: i32, rmax: i32) -> ObjProps {
@@ -303,7 +303,7 @@ mod tests {
                 app_data: usize::MAX,
             });
         }
-        Engine::new(Layout::Gamepad, objs, 0x0800, true)
+        Engine::new(Layout::Gamepad, objs, 0x0800, true, Ranges::APP)
     }
 
     fn whole_format(e: &mut Engine) {
@@ -348,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn events_follow_wine_order_and_taps_are_not_merged() {
+    fn events_follow_wine_order_one_report_per_frame() {
         let mut e = gamepad_engine();
         whole_format(&mut e);
         let mut seq = 0u32;
@@ -357,36 +357,58 @@ mod tests {
             seq
         };
         let mut p = Pad::NEUTRAL;
-        p.connected = true;
         e.sample(&p, false, 100, &mut next);
-        let first = e.queue.pending();
-        assert!(first >= 2, "the first sample reports the axes that left Wine's initial centre");
+        assert!(e.queue.pending() >= 2, "the first report has the axes that left Wine's initial centre");
         let mut c = INFINITE_ALL;
         e.queue.get(24, None, &mut c, 0, 0x0800);
-        // A tapped twice (4 edges) and the left stick moved, all between two samples
-        p.counts[B_A] = 4;
-        p.axes[A_LX] = 32767;
-        e.sample(&p, false, 200, &mut next);
+        // frames: A down; A up; A down + stick right; A up
+        for (a, lx) in [(true, 0), (false, 0), (true, 32767), (false, 32767)] {
+            p.pressed = if a { 1 << B_A } else { 0 };
+            p.axes[A_LX] = lx;
+            e.sample(&p, false, 200, &mut next);
+        }
+        assert!(!e.sample(&p, false, 300, &mut next), "no change, no report");
         let sz = core::mem::size_of::<ObjData>();
         let mut buf = vec![0u8; 16 * sz];
         let mut count = INFINITE_ALL;
         e.queue.get(sz as u32, Some(&mut buf), &mut count, 0, 0x0800);
         let evs: Vec<ObjData> = (0..count as usize).map(|i| unsafe { core::ptr::read_unaligned(buf.as_ptr().add(i * sz) as *const ObjData) }).collect();
         let a: Vec<(u32, u32)> = evs.iter().map(|e| (e.ofs, e.data)).collect();
-        assert_eq!(a, vec![(28, 0x80), (28, 0), (28, 0x80), (0, 65535), (28, 0)], "press, release, press, then the stick and the last release");
-        assert!(evs.windows(2).all(|w| w[0].seq <= w[1].seq));
+        assert_eq!(a, vec![(28, 0x80), (28, 0), (0, 65535), (28, 0x80), (28, 0)], "axes before buttons within a report");
+        let seqs: Vec<u32> = evs.iter().map(|e| e.seq).collect();
+        assert_eq!(seqs, vec![2, 3, 4, 4, 5], "one sequence number per report");
     }
 
     const INFINITE_ALL: u32 = 0xffff_ffff;
 
     #[test]
-    fn state_shows_a_missed_tap_once() {
+    fn state_shows_a_tap_once() {
+        let e = gamepad_engine();
+        let p = Pad::NEUTRAL;
+        assert_eq!(e.state_values(&p, 0, false)[7], 0);
+        assert_eq!(e.state_values(&p, 1 << B_A, false)[7], 0x80, "pressed and released since the last read");
+    }
+
+    #[test]
+    fn measure_comparison_tolerates_axis_noise_only() {
         let mut e = gamepad_engine();
+        whole_format(&mut e);
         let mut p = Pad::NEUTRAL;
-        assert_eq!(e.state_values(&p, false)[7], 0);
-        p.counts[B_A] = 2;
-        assert_eq!(e.state_values(&p, false)[7], 0x80, "pressed and released since the last read");
-        assert_eq!(e.state_values(&p, false)[7], 0, "only once");
+        p.axes[A_LX] = 1000;
+        let a = e.state_bytes(&p, false).unwrap();
+        let mut b = a.clone();
+        b[0..4].copy_from_slice(&(i32::from_le_bytes([a[0], a[1], a[2], a[3]]) + 15).to_le_bytes());
+        assert_eq!(e.differences(&a, &b, |_, _, _| {}), 0, "15 of 65535 is noise");
+        b[0..4].copy_from_slice(&(i32::from_le_bytes([a[0], a[1], a[2], a[3]]) + 16).to_le_bytes());
+        assert_eq!(e.differences(&a, &b, |_, _, _| {}), 1);
+        let mut c = a.clone();
+        c[28] = 0x80;
+        let mut seen = Vec::new();
+        assert_eq!(e.differences(&a, &c, |i, x, y| seen.push((i, x, y))), 1);
+        assert_eq!(seen, vec![(7, 0, 0x80)], "button A, exact");
+        let mut d = a.clone();
+        d[24..28].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(e.differences(&a, &d, |_, _, _| {}), 1, "POV exact");
     }
 
     #[test]

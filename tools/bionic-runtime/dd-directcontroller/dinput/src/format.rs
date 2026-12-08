@@ -1,3 +1,5 @@
+//! Based on Bannerlator's BANNERIN-DInput (The412Banner/Bannerlator, GPL-3.0).
+//!
 //! Data formats: how the game's DIDATAFORMAT maps onto the device's objects, and how a state is
 //! copied into the game's buffer. Ported from proton-wine dlls/dinput/device.c
 //! (match_device_object, dinput_device_init_user_format, dinput_device_GetDeviceState,
