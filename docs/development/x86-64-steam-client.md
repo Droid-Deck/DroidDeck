@@ -581,6 +581,13 @@ alone would then read as an installed client.
   as cancelled and ignores its unref and cancel. The session passes `-steamdeck -steamos3` unless
   `DD_X64_DECK=0`. Switch to Desktop is expected to need no change (an x86 shell under FEX runs
   `steamos-session-select`); the full switch has not been tested on a device.
+- **Privately loaded libraries.** Client 1796257707 loads GTK2 and its libX11 with `RTLD_LOCAL`, so
+  `dlsym(RTLD_NEXT)` in a session preload finds no libX11. The `XChangeProperty` hook in
+  `preload/xmode.c` then dropped every request, GDK waited forever for the property change of its
+  server-time probe, and the client's main thread (which also serves the UI's websocket) never
+  returned: the session stayed on "Waiting for Steam's first frame" with either web helper.
+  `preload/realsym.c` falls back to the library already loaded under its soname
+  (`RTLD_NOLOAD`), for the X11 hooks and the SDL hooks in `preload/vdec.c`.
 - **Process names.** Under FEX a process's argv[0] is FEX and the program is its first argument. The
   session's game detection, CPU pinning and the zRAM watcher read that argument. Steam pins itself and
   its web helper to a few cores, so the session's CPU set is applied again every 5 s.
