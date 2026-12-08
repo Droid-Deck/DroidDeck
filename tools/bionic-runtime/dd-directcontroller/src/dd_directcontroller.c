@@ -973,6 +973,9 @@ static struct {
     int logged_on[DDC_SLOTS];
     DWORD log_tick[DDC_SLOTS];
 } g_rumble = {INIT_ONCE_STATIC_INIT, SRWLOCK_INIT, NULL, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}};
+/* rumble_once has run (worker or not). Loading Wine's xinput takes ~0.4 s, so the background thread does it as soon
+ * as it starts; until then XInputSetState only records the speeds and the thread sends them when it is done. */
+static volatile LONG g_rumble_done;
 
 static DWORD WINAPI rumble_worker(LPVOID param) {
     (void)param;
@@ -1009,19 +1012,24 @@ static DWORD WINAPI rumble_worker(LPVOID param) {
     return 0;
 }
 
-static BOOL CALLBACK rumble_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
-    (void)once; (void)param; (void)ctx;
-    if (!fwd_ready() || !pinned()) return TRUE;
+static void rumble_start(void) {
+    if (!fwd_ready() || !pinned()) return;
     HANDLE wake = CreateEventW(NULL, FALSE, FALSE, NULL);
     HANDLE t = wake ? CreateThread(NULL, 0, rumble_worker, NULL, 0, NULL) : NULL;
     if (!t) {
         ddc_log("rumble off: no worker thread (error %lu)", (unsigned long)GetLastError());
         if (wake) CloseHandle(wake);
-        return TRUE;
+        return;
     }
     CloseHandle(t);
     __atomic_store_n(&g_rumble.wake, wake, __ATOMIC_RELEASE);
     ddc_log("rumble through Wine's xinput on a worker thread (%s, %s)", g_dllname, DDC_BUILD);
+}
+
+static BOOL CALLBACK rumble_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once; (void)param; (void)ctx;
+    rumble_start();
+    __atomic_store_n(&g_rumble_done, 1, __ATOMIC_SEQ_CST);
     return TRUE;
 }
 
@@ -1131,6 +1139,9 @@ static void measure_rest_checks(void) {
 
 static DWORD WINAPI watch_thread(LPVOID param) {
     (void)param;
+    InitOnceExecuteOnce(&g_rumble.once, rumble_once, NULL, NULL);
+    HANDLE w = __atomic_load_n(&g_rumble.wake, __ATOMIC_ACQUIRE);
+    if (w) SetEvent(w); /* speeds a game set while Wine's xinput was loading */
     ULONGLONG next_slots = GetTickCount64() + DDC_RECHECK_MS;
     for (;;) {
         Sleep(DDC_CTL_POLL_MS);
@@ -1256,7 +1267,9 @@ DWORD WINAPI XInputSetState(DWORD dwUserIndex, DDC_VIBRATION *pVibration) {
         ddc_log("slot %u: first XInputSetState in this process (%s, %s): low %u, high %u -> %s", (unsigned)dwUserIndex,
                 g_dllname, DDC_BUILD, (unsigned)pVibration->wLeftMotorSpeed, (unsigned)pVibration->wRightMotorSpeed,
                 conn ? "ERROR_SUCCESS" : "ERROR_DEVICE_NOT_CONNECTED (no pad on this slot)");
-    if (changed || first) {
+    /* while the background thread is still loading Wine's xinput, it sends the recorded speeds when done */
+    if ((changed || first) &&
+        (__atomic_load_n(&g_rumble_done, __ATOMIC_SEQ_CST) || !__atomic_load_n(&g_watching, __ATOMIC_ACQUIRE))) {
         rumble_wake();
         if (!__atomic_load_n(&g_rumble.wake, __ATOMIC_ACQUIRE) && conn && fwd_ready()) {
             /* no worker: Wine's own synchronous way; XInputEnable reaches Wine's xinput too, which holds the

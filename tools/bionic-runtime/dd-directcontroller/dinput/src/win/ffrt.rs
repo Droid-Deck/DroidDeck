@@ -215,6 +215,9 @@ fn set_state_fn() -> Option<SetStateFn> {
 }
 
 unsafe extern "system" fn ticker(_arg: *mut core::ffi::c_void) -> u32 {
+    // Loading Wine's xinput takes ~0.4 s: done now, when a pad with our force feedback is wrapped, so
+    // the first effect plays at once.
+    let _ = set_state_fn();
     loop {
         let now = mono_ns();
         let wake = ff::pump(&mut |f| f(&mut ENGINE.lock()), now, &mut |d| match send(d) {
