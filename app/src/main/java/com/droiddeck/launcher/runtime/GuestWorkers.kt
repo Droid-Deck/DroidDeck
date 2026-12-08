@@ -411,8 +411,10 @@ object GuestWorkers {
     private const val MAX_REQUEST_BYTES = 8 shl 20
     private const val MAX_RECEIVING = 32
     /** The spawn shell's first step: the fds the worker could not place before its exec (GuestWorker.FD_MOVES_VAR). */
-    private const val PLACE_FDS = "for m in \${${GuestWorker.FD_MOVES_VAR}-}; do eval \"exec \${m%%:*}<&\${m#*:} \${m#*:}<&-\"; done; " +
-        "unset ${GuestWorker.FD_MOVES_VAR};"
+    // Its own names are DDH_ ones, which a request cannot set: the program keeps the environment it asked for.
+    private const val PLACE_FDS = "for DDH_FD_MOVE in \${${GuestWorker.FD_MOVES_VAR}-}; do " +
+        "eval \"exec \${DDH_FD_MOVE%%:*}<&\${DDH_FD_MOVE#*:} \${DDH_FD_MOVE#*:}<&-\"; done; " +
+        "unset ${GuestWorker.FD_MOVES_VAR} DDH_FD_MOVE;"
     private val receiving = java.util.concurrent.atomic.AtomicInteger()
     private val connections = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "guest-worker-binder").apply { isDaemon = true } }
     @Volatile private var server: Thread? = null
