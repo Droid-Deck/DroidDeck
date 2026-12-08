@@ -343,7 +343,7 @@ impl Proxy {
     fn measure(&self, st: &mut State, snap: Snap, l: &Look, overlay: bool, given: &[u8], direct: bool) {
         let Some(want) = st.eng.state_bytes(&l.pad, overlay) else { return };
         let same = st.eng.differences(given, &want, |_, _, _| {}) == 0;
-        meter::answer(self.pad, snap.id(), l.ts, same);
+        meter::answer(self.pad, st.token, snap.id(), l.ts, same);
         let now = now_ms();
         if snap.id() != st.diff_id {
             st.diff_id = snap.id();

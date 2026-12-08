@@ -2,7 +2,7 @@
 //! either mode, for comparing direct mode with Wine's path (the XInput DLL counts the same way and
 //! writes the same line).
 //!
-//! Per pad the "target" is the latest ring snapshot (seq + generation) seen; T0 is the time stamp of
+//! Per pad the "target" is the latest ring snapshot (its ring + seq + generation) seen; T0 is the time stamp of
 //! the ring's newest event when the target changed (the writers' wall clock; outside now - 10 s ..
 //! now + 1 s the time the change was first seen instead). Each GetDeviceState answer is compared
 //! with what Wine's scaling gives for the target (buttons and POVs exact, axes within
@@ -117,16 +117,18 @@ pub fn t0(ts: Option<i64>, now_us: i64) -> i64 {
 /// The latest snapshot of one pad and whether an answer delivered it yet.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Target {
-    pub id: Option<(u32, u32)>,
+    /// (ring, seq, generation): an app ring and a Steam ring can both be at the same seq and
+    /// generation with different snapshots.
+    pub id: Option<(u32, u32, u32)>,
     pub t0_us: i64,
     pub delivered: bool,
 }
 
 impl Target {
-    /// One GetDeviceState answer: the snapshot `id` read with it (`ts` = the newest event's time
-    /// stamp then), whether the answer matches it.
-    pub fn answer(&mut self, w: &mut Window, id: (u32, u32), ts: Option<i64>, now_us: i64, matches: bool) {
-        self.see(w, id, ts, now_us);
+    /// One GetDeviceState answer: the snapshot `id` of ring `src` read with it (`ts` = the newest
+    /// event's time stamp then), whether the answer matches it.
+    pub fn answer(&mut self, w: &mut Window, src: u32, id: (u32, u32), ts: Option<i64>, now_us: i64, matches: bool) {
+        self.see(w, src, id, ts, now_us);
         w.calls += 1;
         if matches {
             if !self.delivered {
@@ -138,8 +140,9 @@ impl Target {
         }
     }
 
-    /// The snapshot as seen now (a new one replaces the target).
-    pub fn see(&mut self, w: &mut Window, id: (u32, u32), ts: Option<i64>, now_us: i64) {
+    /// The snapshot as seen now (a new one, or one of another ring, replaces the target).
+    pub fn see(&mut self, w: &mut Window, src: u32, id: (u32, u32), ts: Option<i64>, now_us: i64) {
+        let id = (src, id.0, id.1);
         if self.id == Some(id) {
             return;
         }
@@ -175,19 +178,23 @@ mod tests {
         let mut t = Target::default();
         let now = 1_000_000_000_000i64;
         // target A appears 5 ms after its event; Wine answers it 7 ms later
-        t.answer(&mut w, (2, 1), Some(now - 5_000), now, false);
-        t.answer(&mut w, (2, 1), None, now + 7_000, true);
-        t.answer(&mut w, (2, 1), None, now + 8_000, true);
+        t.answer(&mut w, 1, (2, 1), Some(now - 5_000), now, false);
+        t.answer(&mut w, 1, (2, 1), None, now + 7_000, true);
+        t.answer(&mut w, 1, (2, 1), None, now + 8_000, true);
         assert_eq!((w.calls, w.changes, w.seen, w.behind, w.replaced), (3, 1, 1, 1, 0));
         assert_eq!(w.hist[12], 1, "lag = 7 ms + the 5 ms before it was seen");
         // B replaced by C before any answer matched it
-        t.answer(&mut w, (4, 1), Some(now + 20_000), now + 21_000, false);
-        t.answer(&mut w, (6, 1), Some(now + 30_000), now + 31_000, true);
+        t.answer(&mut w, 1, (4, 1), Some(now + 20_000), now + 21_000, false);
+        t.answer(&mut w, 1, (6, 1), Some(now + 30_000), now + 31_000, true);
         assert_eq!((w.changes, w.replaced, w.seen, w.behind), (3, 1, 2, 2));
         assert_eq!(w.hist[1], 1);
         // a time stamp from another clock: the first-seen time
-        t.answer(&mut w, (6, 2), Some(5), now + 40_000, true);
+        t.answer(&mut w, 1, (6, 2), Some(5), now + 40_000, true);
         assert_eq!(w.hist[0], 1);
+        // another ring at the same seq and generation is another target: its first match is a sample
+        t.answer(&mut w, 2, (6, 2), Some(now + 50_000), now + 53_000, true);
+        assert_eq!((w.changes, w.seen), (5, 4));
+        assert_eq!(w.hist[3], 1);
         assert_eq!(t0(Some(now + 2_000_000), now), now);
         assert_eq!(t0(Some(now - 9_000_000), now), now - 9_000_000);
     }
