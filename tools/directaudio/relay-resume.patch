@@ -87,7 +87,15 @@
          /* Usually the driver's test_connect probe: connect, close, no hello. */
          RLOG("connection closed before a hello (probe?)");
          close(c->fd); c->fd = -1;
-@@ -1304,6 +1370,32 @@
+@@ -1263,6 +1329,7 @@
+     }
+     if (h.version != DA_RELAY_VERSION)
+     {
++        while (ngiven > 0) close(given[--ngiven]);
+         REVENT("protocol mismatch: driver %u, helper %u - refusing", h.version, DA_RELAY_VERSION);
+         memset(&ack, 0, sizeof(ack));
+         ack.magic = DA_ACK_MAGIC;
+@@ -1304,6 +1371,32 @@
             " ms=%d maxms=%d bf=%d mbf=%d", c->pid, c->name, h.perf, c->share, c->adaptive,
             c->decay, c->watchdog, c->mic, c->target_ms, c->max_ms, c->target_frames, c->max_frames);
  
@@ -120,7 +128,7 @@
      memset(&ack, 0, sizeof(ack));
      ack.magic = DA_ACK_MAGIC;
  
-@@ -1313,6 +1405,7 @@
+@@ -1313,6 +1406,7 @@
          ack.status = AAUDIO_ERROR_NO_MEMORY;
          goto reply;
      }
@@ -128,7 +136,7 @@
      r = open_output(c, &c->aq);
      if (r != AAUDIO_OK)
      {
-@@ -1351,6 +1444,7 @@
+@@ -1351,6 +1445,7 @@
      REVENT("[%d] serving: out ring %d frames, in ring %d frames @ %d", c->pid,
             ack.out_cap_frames, ack.in_cap_frames, ack.in_rate);
  

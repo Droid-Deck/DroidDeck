@@ -2581,13 +2581,25 @@ static int reconnect(const struct snap_obj *o) {
   memset(&a, 0, sizeof(a));
   a.sun_family = AF_UNIX;
   memcpy(a.sun_path, o->peer_name, (size_t)o->peer_namelen < sizeof(a.sun_path) ? (size_t)o->peer_namelen : sizeof(a.sun_path) - 1);
-  int fd = socket(AF_UNIX, o->sotype, 0);
-  if (fd >= 0 && connect(fd, (struct sockaddr *)&a, sizeof(a)) == 0) {
-    say("reconnected to %s", a.sun_path);
-    return fd;
+  // The new session's servers start beside the restore: one not listening yet is given a few seconds, once.
+  static char gave_up[8][sizeof(a.sun_path)];
+  static int ngave_up;
+  int waited = 0;
+  for (int i = 0; i < ngave_up; i++) waited |= !strcmp(gave_up[i], a.sun_path);
+  int err = 0;
+  for (int tries = 0; tries < (waited ? 1 : 30); tries++) {
+    int fd = socket(AF_UNIX, o->sotype, 0);
+    if (fd >= 0 && connect(fd, (struct sockaddr *)&a, sizeof(a)) == 0) {
+      say("reconnected to %s", a.sun_path);
+      return fd;
+    }
+    err = errno;
+    if (fd >= 0) close(fd);
+    if (err != ENOENT && err != ECONNREFUSED) break;
+    if (tries + 1 < (waited ? 1 : 30)) usleep(100 * 1000);
   }
-  say("could not reconnect to %s: %s", a.sun_path, strerror(errno));
-  if (fd >= 0) close(fd);
+  if (!waited && ngave_up < 8) snprintf(gave_up[ngave_up++], sizeof(gave_up[0]), "%s", a.sun_path);
+  say("could not reconnect to %s: %s", a.sun_path, strerror(err));
   int sv[2];
   if (socketpair(AF_UNIX, o->sotype, 0, sv) != 0) return -1;
   close(sv[1]);
