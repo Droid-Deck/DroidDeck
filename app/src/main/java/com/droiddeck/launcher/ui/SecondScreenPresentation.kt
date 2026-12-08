@@ -212,7 +212,7 @@ class SecondScreenPresentation(
                 isFocusableInTouchMode = true
                 defaultFocusHighlightEnabled = false
                 setContent { PresentationWindows(content) }
-                frame.addView(this, FrameLayout.LayoutParams(-1, -1))
+                frame.addView(this, frame.indexOfChild(sleepView), FrameLayout.LayoutParams(-1, -1))
                 menuView = this
             }
             view.visibility = View.VISIBLE
