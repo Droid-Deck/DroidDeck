@@ -22,6 +22,10 @@ Steam on the desktop). The app installs it into `files/linuxfs` and runs it unde
   `desktop-pack.py` packs only what that stage added or changed as `<tag>-desktop.tar.zst`, so the
   desktop shares every runtime file instead of shipping its own copy. The runtime carries
   `usr/share/droiddeck/desktop-pack.json` (tag, URL, hash, size) naming its matching desktop pack.
+- Ubuntu's base image drops every package's `.mo` translations; the desktop stage keeps them, and
+  `desktop-pack.py i18n` moves each non-English catalog it added into `<tag>-desktop-i18n-<locale>.tar.zst`,
+  listed with its hash and size in `<tag>-desktop.i18n.txt`. The app downloads the pack for its language
+  from the release of the installed desktop pack.
 - `setup.sh runtime` installs `packages-runtime.txt` without recommends and the `+droiddeck` debs from
   a local repository in `/var/lib/droiddeck/apt` (pinned at 1001 and held), then builds the
   `droiddeck-runtime` package from `overlay-runtime/`. `setup.sh desktop` installs

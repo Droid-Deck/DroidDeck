@@ -78,6 +78,7 @@ jobs:
             out/*.tar.zst
             out/*.sha256
             out/*.packages.txt
+            out/*.i18n.txt
       - name: Publish
         if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
         env:
@@ -91,5 +92,6 @@ jobs:
           gh release create "$TAG" --latest=false --prerelease="$prerelease" --title "$TAG" \
             --notes "Ubuntu 26.04 LTS arm64 runtime for DroidDeck ($GITHUB_REPOSITORY tools/ubuntu, $GITHUB_SHA): size $(stat -c %s "out/$TAG.tar.zst"), sha256 $(cat "out/$TAG.sha256"). $TAG-desktop.tar.zst is the Kubuntu Plasma desktop built on top of it, holding only what the runtime does not already have: size $(stat -c %s "out/$TAG-desktop.tar.zst"), sha256 $(cat "out/$TAG-desktop.sha256"). The .packages.txt files list every installed package and version." \
             "out/$TAG.tar.zst" "out/$TAG.sha256" "out/$TAG.packages.txt" \
-            "out/$TAG-desktop.tar.zst" "out/$TAG-desktop.sha256" "out/$TAG-desktop.packages.txt" out/debs/*.deb
+            "out/$TAG-desktop.tar.zst" "out/$TAG-desktop.sha256" "out/$TAG-desktop.packages.txt" \
+            "out/$TAG-desktop.i18n.txt" out/$TAG-desktop-i18n-*.tar.zst out/debs/*.deb
           gh release edit "$TAG" --latest=false --prerelease="$prerelease"

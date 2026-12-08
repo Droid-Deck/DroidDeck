@@ -29,4 +29,10 @@ class DesktopLanguageTest {
     @Test fun packsLiveBesideTheKdeArchive() {
         assertEquals("https://h/r/t/", DesktopLanguage.baseUrl("https://h/r/t/desktop-kde.tar.zst"))
     }
+
+    @Test fun packsAreNamedAfterTheInstalledDesktopArchive() {
+        assertEquals("desktop-kde", DesktopLanguage.packPrefix("https://h/r/desktop-kde-r3/desktop-kde.tar.zst"))
+        assertEquals("ubuntu-r2-desktop", DesktopLanguage.packPrefix("https://h/r/ubuntu-r2/ubuntu-r2-desktop.tar.zst"))
+        assertEquals("https://h/r/ubuntu-r2/", DesktopLanguage.baseUrl("https://h/r/ubuntu-r2/ubuntu-r2-desktop.tar.zst"))
+    }
 }
