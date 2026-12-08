@@ -2411,9 +2411,9 @@ class SessionService : Service() {
             if (!SessionState.running) return
             if (relaunch) SessionState.confirmRelaunchStop()
             if (bridgeStartedAt > 0L) {
-                if (!SessionState.firstFrameSeen &&
+                if (!SessionState.firstFrameSeen && !clientInstallActive &&
                     android.os.SystemClock.elapsedRealtime() - bridgeStartedAt > BRIDGE_NO_FRAME_MS) {
-                    Log.w(TAG, "Mali bridge: no first frame in ${BRIDGE_NO_FRAME_MS / 1000} s; Auto will use Venus")
+                    Log.w(TAG, "Mali bridge: no first frame in ${BRIDGE_NO_FRAME_MS / 1000} s after client bootstrap; Auto will use Venus")
                     SessionPrefs.setBridgeNoFrame(this, true)
                 }
                 bridgeStartedAt = 0L
