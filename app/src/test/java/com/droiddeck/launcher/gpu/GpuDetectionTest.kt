@@ -94,6 +94,8 @@ class GpuDetectionTest {
         assertEquals(830, GpuInfo.platformModel("Sun"))
         assertEquals(0, GpuInfo.platformModel(""))
         assertEquals(0, GpuInfo.platformModel("exynos2400"))
+        assertEquals(0, GpuInfo.platformModel("sm6150"))
+        assertEquals(0, GpuInfo.platformModel("sm7150"))
         assertEquals(0, GpuInfo.platformModel(" kona "))
     }
 }
