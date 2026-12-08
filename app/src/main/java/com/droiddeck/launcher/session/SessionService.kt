@@ -1178,8 +1178,11 @@ class SessionService : Service() {
             .takeIf { it.isNotEmpty() }?.let { guest.add("DD_GAME_CPUS=$it") }
     }
 
+    private var bridgeStartedAt = 0L
+
     private fun startVkBridge(guest: MutableList<String>, sessionDir: File) {
         if (!com.droiddeck.launcher.core.DeviceSupport.vkBridge(this)) return
+        bridgeStartedAt = android.os.SystemClock.elapsedRealtime()
         val socket = File(filesDir, "vkbridge/server.sock")
         val bridge = com.droiddeck.launcher.gpu.VkBridgeComponent(socket, File(sessionDir, "vkbridge-server.log"))
         bridge.attach(this)
@@ -2407,6 +2410,14 @@ class SessionService : Service() {
             com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = null
             if (!SessionState.running) return
             if (relaunch) SessionState.confirmRelaunchStop()
+            if (bridgeStartedAt > 0L) {
+                if (!SessionState.firstFrameSeen &&
+                    android.os.SystemClock.elapsedRealtime() - bridgeStartedAt > BRIDGE_NO_FRAME_MS) {
+                    Log.w(TAG, "Mali bridge: no first frame in ${BRIDGE_NO_FRAME_MS / 1000} s; Auto will use Venus")
+                    SessionPrefs.setBridgeNoFrame(this, true)
+                }
+                bridgeStartedAt = 0L
+            }
             SessionEvents.record("guest.exited", mapOf("status" to status))
             SessionEvents.transition(SessionPhase.STOPPING, "session.stopping", mapOf("status" to status))
             SessionState.running = false
@@ -2768,6 +2779,7 @@ class SessionService : Service() {
         private val STRAGGLERS = listOf("droiddeck-session", "gamescope", "Xwayland", "steamrtarm64",
             "steamwebhelper", "linuxfs/opt/android-host/proot", "/libproot.so", "pulseaudio/libpulseaudio.so")
         private const val GRACE_MS = 1200L
+        private const val BRIDGE_NO_FRAME_MS = 60_000L
         private const val WINE_SAVE_MS = 3000L
         private const val STEAM_PICKUP_MS = 1500L
         private const val STEAM_EXIT_MS = 10_000L
