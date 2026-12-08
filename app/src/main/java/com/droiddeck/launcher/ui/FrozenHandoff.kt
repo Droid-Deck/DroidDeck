@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -26,7 +27,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -135,6 +135,18 @@ internal fun thawCardRect(image: ImageBitmap?, page: Size): Rect {
 
 private fun lerp(a: Rect, b: Rect, t: Float) = Rect(lerp(a.left, b.left, t), lerp(a.top, b.top, t), lerp(a.right, b.right, t), lerp(a.bottom, b.bottom, t))
 
+/**
+ * [from] brought down onto the smaller [to] by [t]. A spring's overshoot past 1 only dips the card a little about
+ * [to]: carried on along the way it came, a card many times the tile's size would shrink far below it.
+ */
+private fun settle(from: Rect, to: Rect, t: Float): Rect {
+    if (t <= 1f) return lerp(from, to, t)
+    val k = 1f - 0.5f * (t - 1f)
+    val w = to.width * k
+    val h = to.height * k
+    return Rect(Offset(to.center.x - w / 2f, to.center.y - h / 2f), Size(w, h))
+}
+
 @Composable
 private fun CardAt(image: ImageBitmap?, rect: Rect, corner: Dp, shadow: Dp, alpha: Float = 1f) {
     val density = LocalDensity.current
@@ -158,15 +170,14 @@ private fun CardAt(image: ImageBitmap?, rect: Rect, corner: Dp, shadow: Dp, alph
 @Composable
 internal fun FrozenThawFlight(image: ImageBitmap?, from: Rect, onLanded: () -> Unit) {
     val progress = remember { Animatable(0f) }
-    var page by remember { mutableStateOf(Size.Zero) }
     val landed by rememberUpdatedState(onLanded)
-    LaunchedEffect(page != Size.Zero) {
-        if (page == Size.Zero) return@LaunchedEffect
+    LaunchedEffect(Unit) {
         progress.animateTo(1f, Motion.sp(0.74f, 240f))
         landed()
     }
-    Box(Modifier.fillMaxSize().onSizeChanged { page = Size(it.width.toFloat(), it.height.toFloat()) }.blockTouches()) {
-        if (page == Size.Zero) return@Box
+    // sized in its first frame: the tile it hides is gone from that frame on
+    BoxWithConstraints(Modifier.fillMaxSize().blockTouches()) {
+        val page = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val p = progress.value
         val shown = p.coerceIn(0f, 1f)
         if (image != null) FrostBackdrop(image, shown) else Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = shown)))
@@ -182,10 +193,8 @@ internal fun FrozenThawFlight(image: ImageBitmap?, from: Rect, onLanded: () -> U
 internal fun FrozenLanding(landing: Landing, onLanded: () -> Unit) {
     val progress = remember { Animatable(0f) }
     val backdrop = remember { Animatable(1f) }
-    var page by remember { mutableStateOf(Size.Zero) }
     val landed by rememberUpdatedState(onLanded)
-    LaunchedEffect(page != Size.Zero) {
-        if (page == Size.Zero) return@LaunchedEffect
+    LaunchedEffect(Unit) {
         // the tab has to have laid out its tile (and the picture decoded) for the card to know where it goes
         withTimeoutOrNull(900) { snapshotFlow { FrozenHandoff.tiles[landing.slot] }.first { it != null } }
         val hasTile = FrozenHandoff.tiles[landing.slot] != null
@@ -197,15 +206,16 @@ internal fun FrozenLanding(landing: Landing, onLanded: () -> Unit) {
         FrozenHandoff.enter = 1f
         landed()
     }
-    Box(Modifier.fillMaxSize().onSizeChanged { page = Size(it.width.toFloat(), it.height.toFloat()) }.blockTouches()) {
-        if (page == Size.Zero) return@Box
+    // sized in its first frame: the launcher's own first frame is the card, not the page under it
+    BoxWithConstraints(Modifier.fillMaxSize().blockTouches()) {
+        val page = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val p = progress.value
         val shown = p.coerceIn(0f, 1f)
         val image = landing.image
         val card = Rect(landing.card.left * page.width, landing.card.top * page.height, landing.card.right * page.width, landing.card.bottom * page.height)
         if (image != null) FrostBackdrop(image, backdrop.value) else Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = backdrop.value)))
         val tile = FrozenHandoff.tiles[landing.slot]
-        if (tile != null) CardAt(image, lerp(card, tile, p), dpLerp(20.dp, 10.dp, shown), 24.dp * (1f - shown))
+        if (tile != null) CardAt(image, settle(card, tile, p), dpLerp(20.dp, 10.dp, shown), 24.dp * (1f - shown))
         else CardAt(image, card, 20.dp, 24.dp * backdrop.value, alpha = backdrop.value)
     }
 }

@@ -12,7 +12,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -293,11 +292,19 @@ private fun BoxScope.FrostCaption(text: String, alpha: Float, action: String? = 
  */
 @Composable
 fun SessionFreezeOverlay(frame: PausedFrame?, progress: Float, sealed: Boolean, title: String) {
+    val dim = remember { Animatable(0f) }
     val lift = remember { Animatable(0f) }
+    val frost = remember { Animatable(0f) }
     val flash = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { lift.animateTo(1f, Motion.tw(520)) }
-    // the save's own steps arrive in jumps: the ice follows them smoothly, and keeps creeping while one is slow
-    val frost by animateFloatAsState(if (sealed) 1f else (0.08f + 0.86f * progress).coerceIn(0f, 0.94f), Motion.tw(700, easing = LinearOutSlowInEasing), label = "frost")
+    LaunchedEffect(Unit) { dim.animateTo(1f, Motion.tw(320)) }
+    // the picture is taken a moment after the freeze is asked for: the card lifts and ices over from then on
+    val shown = frame != null
+    LaunchedEffect(shown) { if (shown) lift.animateTo(1f, Motion.tw(520)) }
+    // the save's own steps arrive in jumps (and a retried save starts over): the ice follows them smoothly and only grows
+    val target = if (sealed) 1f else (0.08f + 0.86f * progress).coerceIn(0f, 0.94f)
+    LaunchedEffect(shown, target) {
+        if (shown) frost.animateTo(maxOf(target, frost.value), Motion.tw(700, easing = LinearOutSlowInEasing))
+    }
     LaunchedEffect(sealed) {
         if (!sealed) return@LaunchedEffect
         flash.snapTo(1f)
@@ -305,9 +312,10 @@ fun SessionFreezeOverlay(frame: PausedFrame?, progress: Float, sealed: Boolean, 
     }
     val label = stringResource(if (sealed) R.string.snapshot_frozen else R.string.snapshot_freezing, title)
     Box(Modifier.fillMaxSize().blockTouches().semantics { contentDescription = label }) {
-        if (frame != null) FrostCard(frame.image, frame.bounds, lift.value, frost, 0f, flash.value)
-        else Box(Modifier.fillMaxSize().graphicsLayer { alpha = lift.value }.background(Color.Black.copy(alpha = 0.7f)))
-        FrostCaption(label, lift.value)
+        if (frame != null) FrostCard(frame.image, frame.bounds, lift.value, frost.value, 0f, flash.value)
+        // the dimmed screen the freeze starts on hands over to the card's own backdrop as it lifts
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim.value * (1f - lift.value) }.background(Color.Black.copy(alpha = 0.7f)))
+        FrostCaption(label, dim.value)
     }
 }
 

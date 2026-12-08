@@ -697,6 +697,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var pausedFrameWanted = false
     private var pauseAnimated by mutableStateOf(false)
     private var freezing by mutableStateOf(false)
+    private var leavingFrozen by mutableStateOf(false)
     private var thawing by mutableStateOf(false)
     private var thawImage by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     private var trackingRecovery by mutableStateOf<TrackingRecovery?>(null)
@@ -884,6 +885,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.session.xr.XrPanels.setMenuHost(this)
         AgentGuest.readyListener = agentReadyListener
         com.droiddeck.launcher.agent.AgentAttachments.gameFrame = gameFrame
+        // A thaw shows its ice from the first frame: the surface the rest waits for comes a few frames later, and
+        // until then the plain loading screen would flash between the launcher's card and the thaw.
+        if (!SessionState.running && intent.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false)) {
+            com.droiddeck.launcher.ui.FrozenHandoff.thawImage?.let { thawImage = it }
+            thawing = true
+        }
         if (com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.isRemoving() ||
             com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.isMaintaining()) {
             runtimeRemovalBlocked = true
@@ -1315,10 +1322,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (com.droiddeck.launcher.session.QuestExperimental.isSupported())
                         com.droiddeck.launcher.ui.DrawerEdgeSwipe { onBackPressedDispatcher.onBackPressed() }
                 }
-                if (freezing || SessionState.savingSnapshot || SessionState.snapshotSealed) com.droiddeck.launcher.ui.SessionFreezeOverlay(
-                    pausedFrame, SessionState.snapshotProgress, SessionState.snapshotSealed, "",
+                if (freezing || SessionState.savingSnapshot || SessionState.snapshotSealed || leavingFrozen) com.droiddeck.launcher.ui.SessionFreezeOverlay(
+                    // the last save's progress stays behind until the next save begins
+                    pausedFrame, if (SessionState.savingSnapshot) SessionState.snapshotProgress else 0f, SessionState.snapshotSealed || leavingFrozen, "",
                 )
                 LaunchedEffect(SessionState.savingSnapshot) { if (!SessionState.savingSnapshot) freezing = false }
+                // the session ends a moment before this window does: its frozen card stays up until the launcher takes it over
+                LaunchedEffect(SessionState.snapshotSealed) { if (SessionState.snapshotSealed) leavingFrozen = true }
+                LaunchedEffect(SessionState.running) { if (SessionState.running && !SessionState.snapshotSealed) leavingFrozen = false }
                 if (thawing) com.droiddeck.launcher.ui.SessionThawOverlay(thawImage, ready = !loading.visible, title = "", onCancel = { SessionService.cancelThaw(this@SessionActivity) }) { thawing = false }
                 if (loading.visible && !(thawing && !loading.ended)) LoadingOverlay(
                     loading.step, loading.percent, loading.elapsed, loading.hint, loading.ended,
@@ -3285,6 +3296,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         val image = runCatching { android.graphics.BitmapFactory.decodeFile(picture.path)?.asImageBitmap() }.getOrNull()
                         uiHandler.post { if (image != null) thawImage = image else thawing = false }
                     }, "snapshot-picture").start()
+                } else if (thawImage == null) {
+                    thawing = false
                 }
             }
             SessionEvents.transition(SessionPhase.STARTING_GUEST, "guest.starting")
@@ -6565,7 +6578,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val begin = Runnable {
             if (!asked) {
                 asked = true
-                holdComposedOutput(false)
+                // the game goes back to its own layer only once the card covers it: sooner, the emptied surface shows for a frame
+                uiHandler.postDelayed({ holdComposedOutput(false) }, FREEZE_COMPOSE_MS)
                 val shown = pausedFrame?.image?.asAndroidBitmap()
                 val picture = shown ?: external
                 rememberFrozenCard()
