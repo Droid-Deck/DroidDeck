@@ -550,12 +550,14 @@ internal fun GameActions(
                 val gone = storeKey?.let { StoresState.uninstalling[it] }
                 val xboxBusy = store == Store.XBOX && id != null && XboxContent.busy(id)
                 val preparing = (game?.launchKey ?: storeKey)?.let { it in s.preparingGames } == true
-                if (lead) PrimaryButton(
-                    stringResource(if (preparing) R.string.store_starting else R.string.stores_play),
-                    enabled = !s.busy && !preparing && gone == null && download == null && !xboxBusy && (store != Store.GOG || installed?.sidecar?.isInstalled != false),
-                    main = true, icon = Icons.Filled.PlayArrow, modifier = leadOn,
-                ) {
-                    if (game != null) a.onSteamGame(game) else if (store != null && id != null) launchStoreGame(store, id, s, a)
+                if (lead) CompositionLocalProvider(LocalRingBeckon provides true) {
+                    PrimaryButton(
+                        stringResource(if (preparing) R.string.store_starting else R.string.stores_play),
+                        enabled = !s.busy && !preparing && gone == null && download == null && !xboxBusy && (store != Store.GOG || installed?.sidecar?.isInstalled != false),
+                        main = true, icon = Icons.Filled.PlayArrow, modifier = leadOn,
+                    ) {
+                        if (game != null) a.onSteamGame(game) else if (store != null && id != null) launchStoreGame(store, id, s, a)
+                    }
                 }
                 if (rest) {
                     if (game != null) {
