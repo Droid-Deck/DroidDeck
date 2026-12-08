@@ -783,8 +783,10 @@ def merge_overrides(*values):
                 if entry:
                     kept.append(entry)
                 continue
-            for part in name.split(","):
+            for part in re.split(r"[, \t]+", name):
                 part = part.strip().lower()
+                if part.endswith(".dll"):
+                    part = part[:-4]
                 if part:
                     modes[part] = mode.strip()
     return ";".join(kept + [name + "=" + mode for name, mode in modes.items()])
@@ -798,18 +800,10 @@ def prefer_game_steam_client(env, state):
     if not steam and not emulator:
         return
     entries = merge_overrides(env.get("WINEDLLOVERRIDES", ""))
-    # Only an assignment names a DLL to Wine: a bare name carries no load order, so it must not keep
-    # the launcher's own entries out. Wine strips a `.dll` suffix and ignores case, so the caller's
-    # `steam_api64.dll=b` has to count for `steam_api64` or the launcher's own entry replaces it.
-    named = set()
-    for entry in entries.split(";"):
-        name, equals, _ = entry.partition("=")
-        if not equals:
-            continue
-        for part in re.split(r"[, \t]+", name.lower()):
-            part = part[:-4] if part.endswith(".dll") else part
-            if part:
-                named.add(part)
+    # merge_overrides answers with one canonical name per entry, so an entry names a DLL to Wine
+    # exactly when it carries a mode; a bare name keeps no load order and must not hold the
+    # launcher's own entry back.
+    named = {entry.partition("=")[0] for entry in entries.split(";") if "=" in entry}
     added = [name.lower() + "=n,b" for name in sorted(steam) if name.lower() not in named]
     if "lsteamclient" not in named:
         added.append("lsteamclient=d")
