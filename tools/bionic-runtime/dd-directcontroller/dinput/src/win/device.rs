@@ -746,6 +746,9 @@ impl Proxy {
         self.check_bound(st);
         let direct = sources::direct() && !st.unbound;
         self.ff_follow(st, direct);
+        // the acquisition as it is after ff_follow, whose check before resuming effects may have found
+        // it lost (and unloaded them): the call must not download or start anything then
+        let exclusive = exclusive && st.ff_excl;
         let State { ff, eng, .. } = st;
         let ctx = Ctx { exclusive, objs: &self.objrefs, user: eng.user.as_ref() };
         f(ff, &ctx, &mut self.rt())
@@ -1104,14 +1107,16 @@ impl Proxy {
     /// Stops the watcher (and any earlier one still running); false if it did not end within 2 s (it
     /// still ends, and drops its own references then).
     fn stop_watcher(&self) -> bool {
+        // the generation moves with the handle, under the lock start_watcher holds: a start in between
+        // cannot get a generation this stop then ends
         let h = {
             let mut t = self.thread.lock();
+            self.watch_gen.fetch_add(1, Ordering::AcqRel);
             core::mem::replace(&mut *t, 0)
         };
         if h == 0 {
             return true;
         }
-        self.watch_gen.fetch_add(1, Ordering::AcqRel);
         let mut ended = true;
         unsafe {
             if !DETACHING.load(Ordering::Acquire) {
