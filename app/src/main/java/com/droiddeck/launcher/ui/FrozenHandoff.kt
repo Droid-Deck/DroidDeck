@@ -108,6 +108,8 @@ object FrozenHandoff {
     fun justFroze(): Boolean = exitSlot != null && (saving() || SystemClock.uptimeMillis() - exitAt < 8_000)
 
     internal fun takeExit(): Landing? {
+        // a save that is still running may yet fail: nothing has frozen to land
+        if (saving()) return null
         val slot = exitSlot ?: return null
         val landing = if (justFroze()) Landing(exitImage, slot, exitCard ?: Rect(0.09f, 0.09f, 0.91f, 0.91f)) else null
         exitSlot = null

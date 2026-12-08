@@ -6556,26 +6556,50 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         freezing = true
         drawerOpen = false
         pausedFrame = null
+        val session = SessionState.sessionId
         var asked = false
+        // The game's own display (glasses, bottom screen) is captured for the saved picture only.
+        var external: android.graphics.Bitmap? = null
         // A game on its own display layer is not in the surface a capture copies: composed into it for the picture.
         holdComposedOutput(true)
         val begin = Runnable {
             if (!asked) {
                 asked = true
                 holdComposedOutput(false)
-                val picture = pausedFrame?.image?.asAndroidBitmap()
+                val shown = pausedFrame?.image?.asAndroidBitmap()
+                val picture = shown ?: external
                 rememberFrozenCard()
                 Thread({
-                    com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = picture?.let { bitmap ->
+                    com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = picture?.let { full ->
                         runCatching {
+                            val scale = minOf(1f, PAUSED_FRAME_MAX_EDGE / maxOf(full.width, full.height).toFloat())
+                            val bitmap = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(
+                                full, maxOf(1, (full.width * scale).toInt()), maxOf(1, (full.height * scale).toInt()), true,
+                            ) else full
                             java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
+                                .also { if (bitmap !== full) bitmap.recycle() }
                         }.getOrNull()
                     }
-                    uiHandler.post { SessionService.saveNow(this) }
+                    if (picture != null && picture !== shown) picture.recycle()
+                    uiHandler.post {
+                        // only for the session the freeze was asked in, and only while it can still be saved
+                        if (SessionState.running && SessionState.sessionId == session && SessionState.snapshotsOn &&
+                            !SessionState.savingSnapshot) SessionService.saveNow(this)
+                        else {
+                            com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = null
+                            freezing = false
+                        }
+                    }
                 }, "snapshot-frame").start()
             }
         }
-        uiHandler.postDelayed({ if (!asked) capturePausedFrame(manual = true) { uiHandler.post(begin) } }, FREEZE_COMPOSE_MS)
+        uiHandler.postDelayed({
+            if (asked) return@postDelayed
+            if (glassesOutputActive || bottomOutputActive) copyGameFrame { bitmap ->
+                if (asked) bitmap?.recycle() else external = bitmap
+                uiHandler.post(begin)
+            } else capturePausedFrame(manual = true) { uiHandler.post(begin) }
+        }, FREEZE_COMPOSE_MS)
         uiHandler.postDelayed(begin, FREEZE_FRAME_WAIT_MS)
     }
 

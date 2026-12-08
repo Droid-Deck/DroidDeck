@@ -3598,12 +3598,19 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         sessionSnapshots = SessionPrefs.sessionSnapshots(this)
         frozenSessions = com.droiddeck.launcher.session.SessionSnapshots.all(this)
         val pictured = frozenSessions.filter { it.frame != null }.associate { "${it.id}@${it.savedAt}" to it.frame!! }
-        if (pictured.keys != frozenPictures.keys) Thread({
-            val images = pictured.mapNotNull { (key, file) ->
-                runCatching { android.graphics.BitmapFactory.decodeFile(file.path)?.asImageBitmap() }.getOrNull()?.let { key to it }
-            }.toMap()
-            ui.post { frozenPictures = images }
-        }, "snapshot-pictures").start()
+        if (pictured.keys != frozenPictures.keys) {
+            val kept = frozenPictures.filterKeys { it in pictured }
+            Thread({
+                // pictures already decoded are kept; only new slots are read
+                val images = pictured.mapNotNull { (key, file) ->
+                    (kept[key] ?: runCatching { android.graphics.BitmapFactory.decodeFile(file.path)?.asImageBitmap() }.getOrNull())?.let { key to it }
+                }.toMap()
+                ui.post {
+                    val now = frozenSessions.filter { it.frame != null }.mapTo(HashSet()) { "${it.id}@${it.savedAt}" }
+                    if (now == pictured.keys) frozenPictures = images
+                }
+            }, "snapshot-pictures").start()
+        }
         runningLabel = if (SessionState.running) when (SessionState.mode) {
             SessionService.MODE_DESKTOP -> getString(R.string.rail_desktop)
             SessionService.MODE_RUN -> Library.nameForProgram(SessionState.program)

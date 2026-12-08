@@ -109,6 +109,14 @@ private fun BottomPanelBar() = PreviewHost {
 @DroidDeckPreviews @Composable private fun SessionMenuDockedDisplayPreview() = DockedMenu(SessionDrawerPage.DISPLAY)
 @DroidDeckPreviews @Composable private fun BottomPanelBarPreview() = BottomPanelBar()
 
+@Composable private fun FrozenTab() = PreviewHost { FrontEndScreen(sampleState(navigate = "frozen", frozen = samplePicture()), sampleActions) }
+@Composable private fun FrostMoment(lift: Float, frost: Float, shatter: Float = 0f) = PreviewHost { FrostStill(samplePicture(), lift = lift, frost = frost, shatter = shatter) }
+
+@DroidDeckPreviews @Composable private fun FrozenTabPreview() = FrozenTab()
+@DroidDeckPreviews @Composable private fun FrostGrowingPreview() = FrostMoment(1f, 0.5f)
+@DroidDeckPreviews @Composable private fun FrostFrozenPreview() = FrostMoment(1f, 1f)
+@DroidDeckPreviews @Composable private fun FrostBreakingPreview() = FrostMoment(0.5f, 0.62f, 0.45f)
+
 /** The Library and Stores tabs read store accounts, which load on a background thread. */
 private val storesLoaded = { com.droiddeck.launcher.stores.StoresState.accountsLoaded }
 
@@ -134,10 +142,10 @@ internal val previewCases: List<PreviewCase> = listOf(
     PreviewCase("session-menu-docked") { DockedMenu(SessionDrawerPage.CONTROLLER) },
     PreviewCase("session-menu-docked-display") { DockedMenu(SessionDrawerPage.DISPLAY) },
     PreviewCase("bottom-panel-bar") { BottomPanelBar() },
-    PreviewCase("frozen-tab") { PreviewHost { FrontEndScreen(sampleState(navigate = "frozen", frozen = samplePicture()), sampleActions) } },
-    PreviewCase("frost-growing") { PreviewHost { FrostStill(samplePicture(), lift = 1f, frost = 0.5f) } },
-    PreviewCase("frost-frozen") { PreviewHost { FrostStill(samplePicture(), lift = 1f, frost = 1f) } },
-    PreviewCase("frost-breaking") { PreviewHost { FrostStill(samplePicture(), lift = 0.5f, frost = 0.62f, shatter = 0.45f) } },
+    PreviewCase("frozen-tab") { FrozenTab() },
+    PreviewCase("frost-growing") { FrostMoment(1f, 0.5f) },
+    PreviewCase("frost-frozen") { FrostMoment(1f, 1f) },
+    PreviewCase("frost-breaking") { FrostMoment(0.5f, 0.62f, 0.45f) },
 )
 
 /** A stand-in for a game's picture: sky, hills and a sun. */
