@@ -101,6 +101,26 @@ pub fn note(slot: usize, hr: HResult) -> HResult {
     hr
 }
 
+/// One more reference to a listed effect object, unless its count already reached 0 (its last Release
+/// is waiting for the device's lock to remove it). Call with the device's lock held: it keeps the
+/// object from being freed meanwhile.
+///
+/// # Safety
+/// `o` is an effect object in the device's FfDev.
+pub unsafe fn try_addref(o: P) -> bool {
+    let r = &obj(o).refs;
+    let mut n = r.load(Ordering::Acquire);
+    loop {
+        if n == 0 {
+            return false;
+        }
+        match r.compare_exchange_weak(n, n + 1, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return true,
+            Err(x) => n = x,
+        }
+    }
+}
+
 unsafe fn obj<'a>(this: P) -> &'a EffectObj {
     &*(this as *const EffectObj)
 }

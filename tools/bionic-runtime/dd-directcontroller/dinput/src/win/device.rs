@@ -116,7 +116,8 @@ pub struct Proxy {
     seq: Arc<AtomicU32>,
     name: Text<128>,
     st: Lock<State>,
-    run: AtomicBool,
+    /// Bumped to end the watcher (each watcher runs while it equals the value it started with).
+    watch_gen: AtomicU32,
     thread: Lock<usize>,
     /// This wrapper offers force feedback itself (decided when the device was opened).
     ff_on: bool,
@@ -130,8 +131,6 @@ pub struct Proxy {
     internal: AtomicU32,
     /// The game released the device: Wine's objects are gone, effects read it as not acquired.
     released: AtomicBool,
-    /// The watcher ended when the device was released (else the wrapper must stay allocated).
-    watcher_ok: AtomicBool,
 }
 
 unsafe impl Send for Proxy {}
@@ -875,14 +874,13 @@ impl Proxy {
         if cb.is_null() || flags != 0 {
             return DIERR_INVALIDPARAM;
         }
-        // a snapshot, each held for the callback (which may release it, and commonly does)
+        // a snapshot, each held for the callback (which may release it, and commonly does); the
+        // references are taken under the lock, which keeps a listed effect from being freed, and only
+        // on effects whose count is not 0 yet (one at 0 is in its last Release, waiting for the lock)
         let list: Vec<P> = {
             let st = self.st.lock();
-            st.ff.effects.iter().map(|e| e.com as P).collect()
+            st.ff.effects.iter().map(|e| e.com as P).filter(|o| effect::try_addref(*o)).collect()
         };
-        for o in &list {
-            addref(*o);
-        }
         let f = core::mem::transmute::<P, EnumCreatedCb>(cb);
         let mut go = true;
         for o in &list {
@@ -1010,17 +1008,28 @@ impl Proxy {
         if *t != 0 {
             return;
         }
-        self.run.store(true, Ordering::Release);
-        let h = unsafe { CreateThread(core::ptr::null_mut(), 0, watch_proc, self as *const Proxy as P, 0, core::ptr::null_mut()) };
+        let gen = self.watch_gen.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        // the watcher's own references (the wrapper's memory, Wine's device it polls), dropped when it
+        // ends, however long after a stop that stopped waiting for it
+        self.internal.fetch_add(1, Ordering::AcqRel);
+        unsafe { addref(self.real_w) };
+        let arg = Box::into_raw(Box::new(WatchArg { p: self as *const Proxy, gen }));
+        let h = unsafe { CreateThread(core::ptr::null_mut(), 0, watch_proc, arg as P, 0, core::ptr::null_mut()) };
         if h.is_null() {
-            self.run.store(false, Ordering::Release);
+            unsafe {
+                drop(Box::from_raw(arg));
+                release(self.real_w);
+                // never the last internal reference: the game's references hold one
+                Proxy::internal_release(self);
+            }
             log!("pad {}: no watcher thread; the event is signalled by Wine's reports only", self.pad);
             return;
         }
         *t = h as usize;
     }
 
-    /// Stops the watcher; false if it did not end within 2 s (then the wrapper must stay allocated).
+    /// Stops the watcher (and any earlier one still running); false if it did not end within 2 s (it
+    /// still ends, and drops its own references then).
     fn stop_watcher(&self) -> bool {
         let h = {
             let mut t = self.thread.lock();
@@ -1029,7 +1038,7 @@ impl Proxy {
         if h == 0 {
             return true;
         }
-        self.run.store(false, Ordering::Release);
+        self.watch_gen.fetch_add(1, Ordering::AcqRel);
         let mut ended = true;
         unsafe {
             if !DETACHING.load(Ordering::Acquire) {
@@ -1041,11 +1050,19 @@ impl Proxy {
     }
 }
 
+/// What a watcher thread gets: its wrapper (with an internal reference and a reference to Wine's
+/// device taken for it) and the watch_gen it runs under.
+struct WatchArg {
+    p: *const Proxy,
+    gen: u32,
+}
+
 unsafe extern "system" fn watch_proc(arg: P) -> u32 {
-    let p = &*(arg as *const Proxy);
+    let a = Box::from_raw(arg as *mut WatchArg);
+    let p = &*a.p;
     let mut last_full = 0u64;
     let mut seen: Option<(u32, u32, u32)> = None;
-    while p.run.load(Ordering::Acquire) {
+    while p.watch_gen.load(Ordering::Acquire) == a.gen && !p.released.load(Ordering::Acquire) {
         // Wine's Poll: its acquisition state (the game may have lost the foreground)
         let hr = (vt::<DevVtbl>(p.real_w).Poll)(p.real_w);
         p.ff_lost_check(hr);
@@ -1062,6 +1079,8 @@ unsafe extern "system" fn watch_proc(arg: P) -> u32 {
         }
         Sleep(1);
     }
+    release(p.real_w);
+    Proxy::internal_release(a.p);
     0
 }
 
@@ -1471,7 +1490,7 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
             coop_exclusive: false,
             ff_excl: false,
         }),
-        run: AtomicBool::new(false),
+        watch_gen: AtomicU32::new(0),
         thread: Lock::new(0),
         ff_on,
         owner: NEXT_OWNER.fetch_add(1, Ordering::Relaxed),
@@ -1479,7 +1498,6 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
         act,
         internal: AtomicU32::new(1),
         released: AtomicBool::new(false),
-        watcher_ok: AtomicBool::new(true),
     });
     log!(
         "pad {} ({}): wrapped {} ({:04x}:{:04x}, {} layout, {} objects, DirectInput {:#06x}, {}), source {}; path {}",
@@ -1600,12 +1618,11 @@ unsafe fn release_proxy(p: &Proxy) -> u32 {
             REGISTRY.lock().retain(|x| *x != me);
         }
         let watcher_ended = p.stop_watcher();
-        p.watcher_ok.store(watcher_ended, Ordering::Release);
         let pad = p.pad;
         release(p.real_a);
         release(p.real_w);
         if !watcher_ended {
-            log!("pad {}: the watcher thread did not end; its wrapper is left allocated", pad);
+            log!("pad {}: the watcher thread did not end within 2 s; it frees the wrapper when it does", pad);
         }
         Proxy::internal_release(p);
     }
@@ -1613,13 +1630,13 @@ unsafe fn release_proxy(p: &Proxy) -> u32 {
 }
 
 impl Proxy {
-    /// Drops an internal reference (the game's references together, or one effect object's); the
-    /// last one frees the wrapper.
+    /// Drops an internal reference (the game's references together, one effect object's, a watcher's
+    /// or a background visit's); the last one frees the wrapper.
     ///
     /// # Safety
     /// `p` is a live wrapper and the caller owns the reference it drops.
     pub(super) unsafe fn internal_release(p: *const Proxy) {
-        if (*p).internal.fetch_sub(1, Ordering::AcqRel) == 1 && (*p).watcher_ok.load(Ordering::Acquire) {
+        if (*p).internal.fetch_sub(1, Ordering::AcqRel) == 1 {
             drop(Box::from_raw(p as *mut Proxy));
         }
     }
