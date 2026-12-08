@@ -2901,6 +2901,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     if (!(pass && fx)) release_external_client_draws(cmd, draws, n);
     int ngen = 0;
     int history_staged = 0;
+    int fg_submitted = 0;
     VkImage gens[VKP_FG_MAX_GENERATIONS] = {VK_NULL_HANDLE};
     VkImage result = scene_img;
     int rw = input_w, rh = input_h;
@@ -2968,6 +2969,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                  * a completion-marker submit or another fence wait. */
                 if (g_dev_state != 1) {
                     if (history_staged) zfg_discard_history_update();
+                    vkp_framegen_discard();
                     return -1;
                 }
                 droiddeck_log("framegen", "present %d/%d: no swapchain image; the frame ends early", k + 1, presents);
@@ -2994,6 +2996,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             droiddeck_log("error", "present: image index %u exceeds semaphore count %u",
                           img, g_rnd_count);
             if (history_staged) zfg_discard_history_update();
+            vkp_framegen_discard();
             destroy_swapchain();
             return -1;
         }
@@ -3003,6 +3006,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, last ? g_fence : VK_NULL_HANDLE);
         if (qr != VK_SUCCESS) {
             if (history_staged) zfg_discard_history_update();
+            vkp_framegen_discard();
             if (qr == VK_ERROR_DEVICE_LOST) device_lost("submit");
             else LOGE("present: submit %d/%d failed (%d)", k + 1, presents, (int)qr);
             if (g_dev_state != -2) destroy_swapchain();
@@ -3012,6 +3016,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         if (k == 0 && history_staged) {
             zfg_commit_history_update();
             history_staged = 0;
+            fg_submitted = 1;
         }
         VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1,
                                .pWaitSemaphores = &g_rnds[img], .swapchainCount = 1,
@@ -3022,6 +3027,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         if (k < ngen) presented_gen++;
         if (pr == VK_ERROR_DEVICE_LOST) {
             if (history_staged) zfg_discard_history_update();
+            vkp_framegen_discard();
             device_lost("present");
             return -1;
         }
@@ -3032,25 +3038,30 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         VkResult marker = g_vk.QueueSubmit(g_queue, 1, &si, g_fence);
         if (marker != VK_SUCCESS) {
             if (history_staged) zfg_discard_history_update();
+            vkp_framegen_discard();
             if (marker == VK_ERROR_DEVICE_LOST) device_lost("frame completion submit");
             else quarantine_pending_work(marker, "frame completion submit");
             return -1; /* no fence was submitted; never wait on its unsignalled state */
         }
         if (history_staged) {
             zfg_discard_history_update();
+            vkp_framegen_discard();
             history_staged = 0;
         }
     }
     VkResult fr = timed_wait(g_fence, UINT64_MAX);
     if (fr == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) {
         if (history_staged) zfg_discard_history_update();
+        vkp_framegen_discard();
         device_lost("present");
         return -1;
     }
     if (fr != VK_SUCCESS) {
         if (history_staged) zfg_discard_history_update();
+        vkp_framegen_discard();
         return -1;
     }
+    if (fg_submitted) vkp_framegen_completed();
     vkp_effects_release_generated_sources();
     if (fg) vkp_framegen_presented(presented_gen);
     if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) {
@@ -3595,19 +3606,20 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
 
 static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp_image *const *dsts, int n,
                        int wait_fd) {
-    if (!g_pass.active) { zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
+    if (!g_pass.active) { zfg_discard_history_update(); vkp_framegen_discard(); if (wait_fd >= 0) close(wait_fd); return -1; }
     g_pass.active = 0;
-    if (g_dev_state != 1) { zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
+    if (g_dev_state != 1) { zfg_discard_history_update(); vkp_framegen_discard(); if (wait_fd >= 0) close(wait_fd); return -1; }
     VkCommandBuffer cmd = g_cmds[0];
     for (int i = 0; i < n; i++) {
         if (dsts[i] && dsts[i]->blit_dst) continue;
         if (wait_fd >= 0) close(wait_fd);
         g_vk.EndCommandBuffer(cmd);
         zfg_discard_history_update();
+        vkp_framegen_discard();
         return -1;
     }
     const int gpu_wait = take_wait_fd(wait_fd);
-    if (gpu_wait < 0) { zfg_discard_history_update(); g_vk.EndCommandBuffer(cmd); return -1; }
+    if (gpu_wait < 0) { zfg_discard_history_update(); vkp_framegen_discard(); g_vk.EndCommandBuffer(cmd); return -1; }
     const int post_upscale = g_pass.post_upscale && src_layout == VK_IMAGE_LAYOUT_GENERAL;
     for (int i = 0; i < n; i++) {
         struct vkp_image *dst = dsts[i];
@@ -3632,14 +3644,15 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
     VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, g_fence);
     if (qr != VK_SUCCESS) {
         zfg_discard_history_update();
+        vkp_framegen_discard();
         if (qr == VK_ERROR_DEVICE_LOST) device_lost("layer pass");
         else LOGE("layer: effects pass submit failed (%d)", (int)qr);
         return -1;
     }
     zfg_commit_history_update();
     VkResult fr = timed_wait(g_fence, 1000000000ULL);
-    if (fr == VK_ERROR_DEVICE_LOST) { device_lost("layer pass"); return -1; }
-    if (fr != VK_SUCCESS) { LOGE("layer: effects pass fence wait -> %s", vk_result_name(fr)); return -1; }
+    if (fr == VK_ERROR_DEVICE_LOST) { vkp_framegen_discard(); device_lost("layer pass"); return -1; }
+    if (fr != VK_SUCCESS) { vkp_framegen_discard(); LOGE("layer: effects pass fence wait -> %s", vk_result_name(fr)); return -1; }
     if (post_upscale) vkp_effects_release_generated_sources();
     vkp_framegen_completed();
     return 0;
@@ -3660,6 +3673,7 @@ int vkp_pass_copy_generated(struct vkp_image *const *dsts, int n, struct vkp_ima
 
 void vkp_pass_abort(void) {
     zfg_discard_history_update();
+    vkp_framegen_discard();
     if (!g_pass.active) return;
     g_pass.active = 0;
     if (g_dev_state == 1)

@@ -31,7 +31,8 @@ void fge_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
                   uint32_t w, uint32_t h, VkFormat fmt, uint64_t sequence, uint32_t gens);
 void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
                   uint32_t w, uint32_t h);
-void fge_presented(void);
+void fge_commit_recorded(void);
+void fge_discard_recorded(void);
 void fge_forget_targets(void);
 void fge_set_layer_timing(int layer);
 /* The phases the pacer chose for the next pair's generated frames (engines that can take any phase). */

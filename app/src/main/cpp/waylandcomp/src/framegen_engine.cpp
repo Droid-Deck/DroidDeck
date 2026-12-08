@@ -335,8 +335,12 @@ void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, 
     if (g_lsfg) g_lsfg->generateInto(cmd, g, g, img, view, w, h);
 }
 
-void fge_presented(void) {
+void fge_commit_recorded(void) {
     if (g_kind == 1 && g_ddfg) g_ddfg->commitRecorded();
+}
+
+void fge_discard_recorded(void) {
+    if (g_kind == 1 && g_ddfg) g_ddfg->discardRecorded();
 }
 
 void fge_set_layer_timing(int layer) { zfg_set_layer_timing(layer); }

@@ -181,6 +181,8 @@ void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t cou
 
 void Engine::commitRecorded() { fg_.commitRecorded(); }
 
+void Engine::discardRecorded() { fg_.discardRecorded(); }
+
 void Engine::reset() {
     history_ = 0;
     frames_ = 0;

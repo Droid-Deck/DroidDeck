@@ -316,6 +316,7 @@ static void blit_to_layer(int cmd, VkImage src, VkImageLayout layout, struct vkp
     blit_count++;
 }
 static void vkp_framegen_completed(void) {}
+static void vkp_framegen_discard(void) {}
 static VkImage vkp_effects_run_generated(int cmd, int source, int w, int h, int ow, int oh,
                                          int slot, int *rw, int *rh) {
     assert(slot == post_count && slot < 4);

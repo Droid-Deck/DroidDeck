@@ -319,6 +319,11 @@ void FrameGen::commitRecorded() {
     pyrPending_ = false;
 }
 
+void FrameGen::discardRecorded() {
+    if (!pyrPending_) return;
+    invalidatePyramids();
+}
+
 void FrameGen::invalidatePyramids() {
     pyrFrameId_[0] = 0;
     pyrFrameId_[1] = 0;

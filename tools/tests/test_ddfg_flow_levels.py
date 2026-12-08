@@ -151,6 +151,221 @@ class DdfgFlowLevelsTest(unittest.TestCase):
                         self.run_case("reuse-edge-cases", model=model, preset=preset,
                                       generations=generations, repeats=3)
 
+    def test_bridge_aborted_recording_is_not_committed_after_ring_rebuild(self):
+        compiler = shutil.which(os.environ.get("CC", "cc"))
+        if compiler is None:
+            self.skipTest("A host C compiler is required")
+        src = ROOT / "app/src/main/cpp/waylandcomp/src"
+        harness = r'''
+#include <assert.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <string.h>
+#include "framegen_bridge.h"
+#include "framegen_engine.h"
+#include "vk_loader.h"
+
+static uintptr_t next_handle = 1;
+static int commits, discards, pacer_completions, generated_calls;
+static uint32_t plan_count;
+
+void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
+uint64_t droiddeck_game_frames(void) { return 0; }
+void vkp_effects_forget_image(VkImage img) { (void)img; }
+VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt) {
+    (void)img; (void)w; (void)h; (void)fmt; return VK_NULL_HANDLE;
+}
+void sc_layer_timeline(int64_t *vsync, int64_t *period) { *vsync = 0; *period = 0; }
+
+const void *fge_probe(PFN_vkGetInstanceProcAddr g, VkInstance i, VkPhysicalDevice p, VkFormat f) {
+    (void)g; (void)i; (void)p; (void)f; return &next_handle;
+}
+void fge_device_lost(void) {}
+void fge_device_ready(PFN_vkGetInstanceProcAddr g, VkInstance i, VkPhysicalDevice p,
+                      VkDevice d, VkQueue q, uint32_t qf, int fe) {
+    (void)g; (void)i; (void)p; (void)d; (void)q; (void)qf; (void)fe;
+}
+int fge_caps_ok(int kind) { (void)kind; return 1; }
+const char *fge_caps_reason(int kind) { (void)kind; return "ok"; }
+int fge_format_ok(int kind, VkFormat fmt) { (void)kind; (void)fmt; return 1; }
+int fge_engine_available(int kind) { (void)kind; return 1; }
+int fge_start(int kind, const char *cache) { (void)kind; (void)cache; return 0; }
+void fge_stop(void) {}
+int fge_unavailable(void) { return 0; }
+void fge_configure(uint32_t m, uint32_t t, float f, float hz, int model, int preset) {
+    (void)m; (void)t; (void)f; (void)hz; (void)model; (void)preset;
+}
+int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) { (void)w; (void)h; (void)fmt; return 1; }
+uint32_t fge_plan(uint32_t cap, uint64_t seq, float rate) {
+    (void)seq; (void)rate; return plan_count < cap ? plan_count : cap;
+}
+void fge_process(VkCommandBuffer cmd, VkImage s, VkImageView sv, uint32_t w, uint32_t h,
+                 VkFormat fmt, uint64_t seq, uint32_t gens) {
+    (void)cmd; (void)s; (void)sv; (void)w; (void)h; (void)fmt; (void)seq; (void)gens;
+}
+void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
+                  uint32_t w, uint32_t h) {
+    (void)cmd; (void)g; (void)count; (void)img; (void)view; (void)w; (void)h;
+    generated_calls++;
+}
+void fge_commit_recorded(void) { commits++; }
+void fge_discard_recorded(void) { discards++; }
+void fge_forget_targets(void) {}
+void fge_set_layer_timing(int layer) { (void)layer; }
+void fge_set_phases(const float *phases, uint32_t count) { (void)phases; (void)count; }
+float fge_phase(uint32_t index, uint32_t count) { return (float)(index + 1) / (float)(count + 1); }
+uint32_t fge_pacer_plan(uint32_t m, int64_t p, int64_t v, int64_t i, uint32_t max_g,
+                        int64_t *pn, float *ph) {
+    (void)m; (void)p; (void)v; (void)i; (void)max_g; (void)pn; (void)ph; return 0;
+}
+void fge_pacer_completed(int64_t issue, int64_t done) { (void)issue; (void)done; pacer_completions++; }
+void fge_pacer_shown(int64_t planned, int64_t shown) { (void)planned; (void)shown; }
+void fge_pacer_reset(void) {}
+void fge_telemetry(float *a, float *s, float *t) { *a = 0; *s = 0; *t = -1; }
+const char *fge_engine_name(int kind) { (void)kind; return "DD-FG Native"; }
+const char *fge_build_info(void) { return "test"; }
+
+static VkResult create_image(VkDevice d, const VkImageCreateInfo *ci, const VkAllocationCallbacks *a, VkImage *out) {
+    (void)d; (void)ci; (void)a; *out = (VkImage)++next_handle; return VK_SUCCESS;
+}
+static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a) { (void)d; (void)i; (void)a; }
+static VkResult create_view(VkDevice d, const VkImageViewCreateInfo *ci, const VkAllocationCallbacks *a, VkImageView *out) {
+    (void)d; (void)ci; (void)a; *out = (VkImageView)++next_handle; return VK_SUCCESS;
+}
+static void destroy_view(VkDevice d, VkImageView v, const VkAllocationCallbacks *a) { (void)d; (void)v; (void)a; }
+static void image_reqs(VkDevice d, VkImage i, VkMemoryRequirements *r) {
+    (void)d; (void)i; memset(r, 0, sizeof(*r)); r->size = 64; r->memoryTypeBits = 1;
+}
+static VkResult alloc_mem(VkDevice d, const VkMemoryAllocateInfo *ai, const VkAllocationCallbacks *a, VkDeviceMemory *out) {
+    (void)d; (void)ai; (void)a; *out = (VkDeviceMemory)++next_handle; return VK_SUCCESS;
+}
+static void free_mem(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *a) { (void)d; (void)m; (void)a; }
+static VkResult bind_img(VkDevice d, VkImage i, VkDeviceMemory m, VkDeviceSize o) {
+    (void)d; (void)i; (void)m; (void)o; return VK_SUCCESS;
+}
+static void barrier(VkCommandBuffer c, VkPipelineStageFlags s, VkPipelineStageFlags d, VkDependencyFlags f,
+                    uint32_t mc, const VkMemoryBarrier *m, uint32_t bc, const VkBufferMemoryBarrier *b,
+                    uint32_t ic, const VkImageMemoryBarrier *i) {
+    (void)c; (void)s; (void)d; (void)f; (void)mc; (void)m; (void)bc; (void)b; (void)ic; (void)i;
+}
+static VkResult wait_idle(VkDevice d) { (void)d; return VK_SUCCESS; }
+
+static PFN_vkVoidFunction device_proc(VkDevice d, const char *name) {
+    (void)d;
+    if (!strcmp(name, "vkCreateImage")) return (PFN_vkVoidFunction)create_image;
+    if (!strcmp(name, "vkDestroyImage")) return (PFN_vkVoidFunction)destroy_image;
+    if (!strcmp(name, "vkCreateImageView")) return (PFN_vkVoidFunction)create_view;
+    if (!strcmp(name, "vkDestroyImageView")) return (PFN_vkVoidFunction)destroy_view;
+    if (!strcmp(name, "vkGetImageMemoryRequirements")) return (PFN_vkVoidFunction)image_reqs;
+    if (!strcmp(name, "vkAllocateMemory")) return (PFN_vkVoidFunction)alloc_mem;
+    if (!strcmp(name, "vkFreeMemory")) return (PFN_vkVoidFunction)free_mem;
+    if (!strcmp(name, "vkBindImageMemory")) return (PFN_vkVoidFunction)bind_img;
+    if (!strcmp(name, "vkCmdPipelineBarrier")) return (PFN_vkVoidFunction)barrier;
+    if (!strcmp(name, "vkDeviceWaitIdle")) return (PFN_vkVoidFunction)wait_idle;
+    return NULL;
+}
+static void mem_props(VkPhysicalDevice pd, VkPhysicalDeviceMemoryProperties *p) {
+    (void)pd; memset(p, 0, sizeof(*p));
+    p->memoryTypeCount = 1;
+    p->memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+}
+struct vk_api g_vk = {device_proc, mem_props};
+
+int main(void) {
+    VkImage gens[VKP_FG_MAX_GENERATIONS];
+    VkDevice dev = (VkDevice)++next_handle;
+    VkQueue queue = (VkQueue)++next_handle;
+    vkp_framegen_device_ready(dev, queue, 0, 1);
+    vkp_framegen_set_engine(VKP_FG_ENGINE_DDFG);
+    vkp_framegen_set_armed(1, 2, 0);
+    vkp_framegen_set_layer_timing(1);
+
+    // Initial catch-up frame (size_changed -> returns 0) must not commit anything.
+    plan_count = 1;
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
+    vkp_framegen_completed();
+    vkp_framegen_presented(0);
+    assert(commits == 0 && discards == 0 && pacer_completions == 0);
+
+    // Aborted recording followed by multiplier 2x -> 3x ring rebuild (returns 0) and presentation
+    // must discard the aborted recording and never commit it.
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 1);
+    vkp_framegen_discard();
+    assert(discards == 1 && commits == 0);
+    vkp_framegen_set_armed(1, 3, 0);
+    plan_count = 2;
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
+    vkp_framegen_completed();
+    vkp_framegen_presented(0);
+    assert(commits == 0 && discards == 1);
+
+    // Even if a caller misses vkp_framegen_discard(), the next vkp_framegen_run() discards stale
+    // pending state before an early return (ring rebuild).
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 2);
+    vkp_framegen_set_armed(1, 4, 0);
+    plan_count = 3;
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
+    vkp_framegen_completed();
+    vkp_framegen_presented(0);
+    assert(commits == 0 && discards == 2);
+
+    // A completed recording commits on GPU fence completion even if outputs are never presented.
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 3);
+    vkp_framegen_completed();
+    assert(commits == 1 && discards == 2 && pacer_completions == 1);
+
+    // Swapchain-path completion commits DD-FG without feeding the display-layer pacer.
+    vkp_framegen_set_layer_timing(0);
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 3);
+    vkp_framegen_completed();
+    assert(commits == 2 && discards == 2 && pacer_completions == 1);
+    vkp_framegen_presented(3);
+    assert(commits == 2);
+
+    vkp_framegen_device_lost();
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="droiddeck-ddfg-bridge-") as tmp:
+            folder = Path(tmp)
+            for name in ("framegen_bridge.c", "framegen_bridge.h", "framegen_engine.h"):
+                shutil.copy(src / name, folder / name)
+            (folder / "vk_loader.h").write_text(
+                "#include <vulkan/vulkan.h>\n"
+                "struct vk_api {\n"
+                "    PFN_vkGetDeviceProcAddr GetDeviceProcAddr;\n"
+                "    PFN_vkGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties;\n"
+                "};\n"
+                "extern struct vk_api g_vk;\n"
+            )
+            (folder / "effects_chain.h").write_text(
+                "#include <vulkan/vulkan.h>\n"
+                "void vkp_effects_forget_image(VkImage img);\n"
+                "VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt);\n"
+            )
+            (folder / "sc_layer.h").write_text(
+                "#include <stdint.h>\n"
+                "void sc_layer_timeline(int64_t *vsync, int64_t *period);\n"
+            )
+            (folder / "android").mkdir()
+            (folder / "android/log.h").write_text(
+                "#define ANDROID_LOG_DEBUG 3\n#define __android_log_print(...) ((void)0)\n"
+            )
+            (folder / "android/native_window.h").write_text("typedef struct ANativeWindow ANativeWindow;\n")
+            (folder / "android/hardware_buffer.h").write_text("typedef struct AHardwareBuffer AHardwareBuffer;\n")
+            (folder / "harness.c").write_text(harness)
+            binary = folder / "bridge_test"
+            build = subprocess.run([
+                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                "-Wno-unused-parameter", "-Wno-missing-field-initializers",
+                "-I", str(folder), "-I", str(Path(self.temp.name) / "include"),
+                str(folder / "framegen_bridge.c"), str(folder / "harness.c"),
+                "-o", str(binary), "-lpthread",
+            ], capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+            run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

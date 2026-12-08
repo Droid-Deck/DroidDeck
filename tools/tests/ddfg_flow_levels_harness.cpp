@@ -685,11 +685,19 @@ int main(int argc, char **argv) {
             }
 
             if (mode == "reuse-edge-cases") {
-                // 1. Aborted/uncommitted pass must fail safe on the next frame, then resume reuse.
+                // 1a. Aborted/uncommitted pass without discard must still fail safe on the next frame.
                 assert(step(width, height, true, false) == expected_reused(active_preset, generations));
                 const auto wa = descriptor_writes;
                 assert(step(width, height, true, true) == expected_full(active_preset, generations));
                 assert(descriptor_writes - wa == 2 + 3 * generations);
+                assert(step(width, height, true, true) == expected_reused(active_preset, generations));
+
+                // 1b. Aborted pass followed by discardRecorded() + a stray commitRecorded() must not
+                // promote the aborted pyramid metadata, even on a brand-new UNDEFINED bank.
+                assert(step(width, height, true, false) == expected_reused(active_preset, generations));
+                engine.discardRecorded();
+                engine.commitRecorded();
+                assert(step(width, height, true, true) == expected_full(active_preset, generations));
                 assert(step(width, height, true, true) == expected_reused(active_preset, generations));
 
                 // 2. Skipped generation frame (plan == 0) invalidates direct reuse cleanly.

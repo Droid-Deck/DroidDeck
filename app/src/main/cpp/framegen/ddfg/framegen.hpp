@@ -24,6 +24,7 @@ public:
                 uint32_t synthSlot = 0, bool reuseFlow = false,
                 uint64_t prevFrameId = 0, uint64_t currFrameId = 0);
     void commitRecorded();
+    void discardRecorded();
     void invalidatePyramids();
     bool destroy();
     void abandon();

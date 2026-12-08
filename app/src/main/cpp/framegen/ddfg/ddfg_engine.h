@@ -36,6 +36,7 @@ public:
                       uint32_t width, uint32_t height);
 
     void commitRecorded();
+    void discardRecorded();
     void reset();
     bool destroy();
     void abandon();

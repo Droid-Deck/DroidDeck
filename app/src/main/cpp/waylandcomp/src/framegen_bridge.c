@@ -114,6 +114,7 @@ static int g_out_gens;
 static int64_t g_out_planned[VKP_FG_MAX_GENERATIONS + 1];
 static int64_t g_completion_issue;
 static int g_paced_route = 1;
+static int g_recorded_pending;
 
 void vkp_framegen_set_pacer(int on) {
     if (atomic_exchange(&g_pacer_on, on ? 1 : 0) != (on ? 1 : 0)) {
@@ -135,8 +136,23 @@ void vkp_framegen_output_planned(int k, int gens, int64_t *planned) {
 }
 
 void vkp_framegen_completed(void) {
-    if (!g_completion_issue) return;
+    if (g_recorded_pending) {
+        fge_commit_recorded();
+        g_recorded_pending = 0;
+    }
+    if (!g_layer_path || !g_completion_issue) {
+        g_completion_issue = 0;
+        return;
+    }
     fge_pacer_completed(g_completion_issue, now_ns());
+    g_completion_issue = 0;
+}
+
+void vkp_framegen_discard(void) {
+    if (g_recorded_pending) {
+        fge_discard_recorded();
+        g_recorded_pending = 0;
+    }
     g_completion_issue = 0;
 }
 
@@ -262,6 +278,7 @@ void vkp_framegen_device_ready(VkDevice dev, VkQueue queue, uint32_t qfam, int f
     atomic_store(&g_caps_zero_ok, fge_caps_ok(VKP_FG_ENGINE_ZEROFG));
     atomic_store(&g_dev_lost, 0);
     g_submitted_since_ready = 0;
+    g_recorded_pending = 0;
     g_generated_at_ready = g_total_generated;
     atomic_store(&g_dev_ready,
         vk.CreateImage && vk.CreateImageView && vk.CmdPipelineBarrier);
@@ -304,6 +321,8 @@ void vkp_framegen_device_lost(void) {
     g_built_w = g_built_h = 0;
     g_built_fmt = VK_FORMAT_UNDEFINED;
     g_planned = 0;
+    g_recorded_pending = 0;
+    g_completion_issue = 0;
     memset(&vk, 0, sizeof(vk));
     g_dev = VK_NULL_HANDLE;
     g_queue = VK_NULL_HANDLE;
@@ -431,6 +450,7 @@ static int ensure_engine(int kind) {
     g_engine_ok = 1; g_engine_kind = kind; g_engine_cache_gen = cache_gen;
     atomic_store(&g_cfg_dirty, 1);
     g_built_w = g_built_h = 0;
+    g_recorded_pending = 0;
     FGLOG("%s engine ready (%s)", fge_engine_name(kind), fge_build_info());
     return 1;
 }
@@ -468,6 +488,10 @@ static void log_arm_transition(int armed, int kind, int mult) {
 
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
                      VkFormat fmt, VkImage gens[VKP_FG_MAX_GENERATIONS]) {
+    if (g_recorded_pending) {
+        fge_discard_recorded();
+        g_recorded_pending = 0;
+    }
     int kind = atomic_load(&g_kind);
     int armed = atomic_load(&g_armed);
     int mult = atomic_load(&g_mult);
@@ -599,12 +623,14 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         }
     }
     g_out_gens = (int)n_gen;
-    if (n_gen > 0) g_completion_issue = issue;
+    if (n_gen > 0) {
+        g_recorded_pending = 1;
+        g_completion_issue = issue;
+    }
     return (int)n_gen;
 }
 
 void vkp_framegen_presented(int generated) {
-    fge_presented();
     if (generated < 0) generated = 0;
     int64_t now = now_ns();
     if (!g_window_start_ns) { g_window_start_ns = now; g_present_accum = 0; g_source_accum = 0; }
