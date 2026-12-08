@@ -35,4 +35,6 @@
     <string name="input_read_timing">قراءة القياسات</string>
     <string name="input_latency_hint">يقيس الإرسال من Android حتى النشر في ناقل الإدخال الحالي. لا يشمل وصول Bluetooth أو استعلام الضيف أو العرض أو زمن استجابة الشاشة. التسجيل متوقف افتراضيًا.</string>
     <string name="input_normal_binding">استخدام تعيين الإدخال العادي</string>
+    <string name="input_command_zoom_in">تكبير اللعبة</string>
+    <string name="input_command_zoom_out">تصغير اللعبة</string>
 </resources>

@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Sousední směry</string>
     <string name="input_imported_keys_hint">Vaše staré klávesy na obrazovce jsou uloženy níže jako importované profily. Vyberte jeden k použití nebo úpravě. Vaše aktuální volby profilu byly zachovány.</string>
     <string name="input_import_failed">Staré klávesy na obrazovce se nepodařilo importovat automaticky. Původní nastavení bylo zachováno.</string>
+    <string name="input_adaptive_capture">Adaptivní dotyková oblast</string>
+    <string name="input_library_recovery_saved">Předchozí nastavení ovladače bylo uloženo do záložní kopie. Můžete dál upravovat své aktuální profily.</string>
 </resources>

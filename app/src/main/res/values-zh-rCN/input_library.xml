@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">相邻方向</string>
     <string name="input_imported_keys_hint">旧的屏幕按键已存为下方的导入配置。选一个使用或编辑。当前选中的配置保持不变。</string>
     <string name="input_import_failed">无法自动导入旧的屏幕按键。原设置已保留。</string>
+    <string name="input_adaptive_capture">自适应触控区域</string>
+    <string name="input_library_recovery_saved">之前的控制器设置已保存到恢复副本中。你可以继续编辑当前的配置。</string>
 </resources>

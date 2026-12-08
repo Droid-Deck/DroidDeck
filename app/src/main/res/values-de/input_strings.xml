@@ -35,4 +35,6 @@
     <string name="input_read_timing">Messwerte lesen</string>
     <string name="input_latency_hint">Misst den Android-Dispatch bis zur Veröffentlichung im vorhandenen Eingabetransport. Bluetooth-Ankunft, Gast-Polling, Rendering und Anzeigelatenz sind ausgenommen. Die Aufzeichnung ist standardmäßig aus.</string>
     <string name="input_normal_binding">Normale Eingabezuweisung verwenden</string>
+    <string name="input_command_zoom_in">Spiel vergrößern</string>
+    <string name="input_command_zoom_out">Spiel verkleinern</string>
 </resources>

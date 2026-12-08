@@ -35,4 +35,6 @@
     <string name="input_read_timing">Mérések beolvasása</string>
     <string name="input_latency_hint">Az Androidról a meglévő bemeneti átvitelbe történő közzétételig mér. Nem tartalmazza a Bluetooth-érkezést, a vendég lekérdezését, a renderelést és a kijelző késleltetését. A rögzítés alapértelmezés szerint ki van kapcsolva.</string>
     <string name="input_normal_binding">Normál bemeneti hozzárendelés használata</string>
+    <string name="input_command_zoom_in">Játék nagyítása</string>
+    <string name="input_command_zoom_out">Játék kicsinyítése</string>
 </resources>
