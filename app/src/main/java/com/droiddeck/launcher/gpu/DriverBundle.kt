@@ -170,8 +170,9 @@ object DriverBundle {
 
     fun selectDisplay(context: Context, id: String) {
         val left = active(context)
+        val previousDisplay = SessionPrefs.androidDriver(context)
         SessionPrefs.setAndroidDriver(context, id)
-        if (left != null && effectiveDisplay(context, left) != id) SessionPrefs.setLinuxDriver(context, "")
+        if (left != null && previousDisplay != id) SessionPrefs.setLinuxDriver(context, "")
     }
 
     fun remove(context: Context, bundle: Bundle) {
