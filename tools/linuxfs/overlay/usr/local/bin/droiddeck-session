@@ -650,7 +650,11 @@ if [ -z "${DD_INSIDE:-}" ]; then
   fi
   if [ "$dd_refresh" -gt 0 ]; then
     args+=(-r "$dd_refresh")
-    export GAMESCOPE_NESTED_REFRESH_FOLLOWS_HOST=1
+    if [ "${DD_VENUS:-0}" = 1 ]; then
+      unset GAMESCOPE_NESTED_REFRESH_FOLLOWS_HOST
+    else
+      export GAMESCOPE_NESTED_REFRESH_FOLLOWS_HOST=1
+    fi
   fi
   unset dd_refresh
   [ "$mode" = steam ] && [ "${DD_STEAM_UI:-}" != desktop ] && args+=(-e)
