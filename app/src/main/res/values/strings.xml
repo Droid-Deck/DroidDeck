@@ -630,6 +630,11 @@
     <string name="perf_pace_cores">Save power on steady games</string>
     <string name="perf_pace_cores_hint">Runs a game on the slower cores while it holds a steady frame rate, and back on its usual cores once it falls behind.</string>
     <string name="perf_client_ui">Client interface</string>
+    <string name="perf_steam_ui">Steam interface</string>
+    <string name="perf_steam_ui_lite">Lighter Steam interface</string>
+    <string name="perf_steam_ui_lite_hint">Turns off Steam’s blur and long decorative animations, which slow Big Picture down where Steam draws without the GPU (most Mali devices). Auto turns them off there. Applies when Steam starts.</string>
+    <string name="perf_steam_download_pause">Pause downloads while you use the controls</string>
+    <string name="perf_steam_download_pause_hint">Steam downloads pause when you press a button and continue 30 seconds after your last press, so Big Picture keeps up. Not while the Downloads page is open. Auto does this where Steam draws without the GPU. Applies when Steam starts.</string>
     <string name="perf_glthread">Threaded GL</string>
     <string name="perf_glthread_hint">May make Steam menus more responsive.</string>
     <string name="perf_zink">Zink: lazy descriptors</string>
@@ -1437,6 +1442,11 @@
     <string name="agent_action_sign_in">Sign in</string>
     <string name="agent_action_free">Free models</string>
     <string name="agent_action_add_key">Add key</string>
+    <string name="agent_action_manage_keys">Manage API keys</string>
+    <string name="agent_action_sign_out">Sign out</string>
+    <string name="agent_sign_out_title">Sign out of %1$s?</string>
+    <string name="agent_sign_out_message">This clears credentials saved by this CLI on this device. Your chats and files stay here, and your browser stays signed in. Keys set through environment variables are unchanged.</string>
+    <string name="agent_sign_out_failed">Could not sign out. Try again.</string>
     <string name="agent_key_hint">Paste your %1$s key</string>
     <string name="agent_key_optional_hint">API key, if the server needs one</string>
     <string name="agent_key_server_hint">Server address, like 192.168.1.20:11434</string>
@@ -4593,4 +4603,11 @@
     <string name="steam_store_linux_build">This game installs its Linux build. Install it from Steam.</string>
     <string name="producer_acquire_fences">Direct game frames (experimental)</string>
     <string name="producer_acquire_fences_summary">With Zero-copy enabled, compatible Steam games can avoid a frame copy. Takes effect next session.</string>
+    <string name="setup_launcher_tab_layout">Tab layout</string>
+    <string name="setup_launcher_tab_layout_hint">When to use dropdowns in Settings, Library, Stores, and the Steam and Desktop swipe-up menus.</string>
+    <string name="setup_launcher_tab_auto">Automatic</string>
+    <string name="setup_launcher_tab_portrait">Dropdown in portrait</string>
+    <string name="setup_launcher_tab_landscape">Dropdown in landscape</string>
+    <string name="setup_launcher_tab_dropdown">Always dropdown</string>
+    <string name="setup_launcher_tab_row">Always tabs</string>
 </resources>

@@ -596,6 +596,11 @@
     <string name="perf_pace_cores">穩定的遊戲省電執行</string>
     <string name="perf_pace_cores_hint">遊戲影格率穩定時在較慢的核心上執行，一旦跟不上就回到原本的核心。</string>
     <string name="perf_client_ui">用戶端介面</string>
+    <string name="perf_steam_ui">Steam 介面</string>
+    <string name="perf_steam_ui_lite">更輕量的 Steam 介面</string>
+    <string name="perf_steam_ui_lite_hint">關閉 Steam 的模糊效果和較長的裝飾動畫。當 Steam 不使用 GPU 繪製時（大多數 Mali 裝置），它們會拖慢 Big Picture。自動會在這種情況下關閉它們。在 Steam 啟動時生效。</string>
+    <string name="perf_steam_download_pause">使用按鍵時暫停下載</string>
+    <string name="perf_steam_download_pause_hint">按下按鍵時 Steam 下載會暫停，並在最後一次按下 30 秒後繼續，讓 Big Picture 保持流暢。下載頁面開啟時除外。自動會在 Steam 不使用 GPU 繪製時這樣做。在 Steam 啟動時生效。</string>
     <string name="perf_glthread">GL 多執行緒</string>
     <string name="perf_glthread_hint">可能讓 Steam 選單回應更快。</string>
     <string name="perf_zink">Zink：延遲描述元</string>

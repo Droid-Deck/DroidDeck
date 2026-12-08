@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="input_library_recovered">Unreadable input settings were preserved in a recovery copy. You can continue editing the restored profiles.</string>
+    <string name="input_library_recovery_saved">Previous controller settings were saved in a recovery copy. You can keep editing your current profiles.</string>
     <string name="input_properties">Properties</string>
     <string name="input_click_properties">Click properties</string>
     <string name="input_click_name">%1$s · Click</string>

@@ -596,6 +596,11 @@
     <string name="perf_pace_cores">ประหยัดพลังงานในเกมที่นิ่ง</string>
     <string name="perf_pace_cores_hint">รันเกมบนคอร์ที่ช้ากว่าขณะที่เฟรมเรตคงที่ และย้ายกลับไปยังคอร์ปกติทันทีที่ตามไม่ทัน</string>
     <string name="perf_client_ui">อินเทอร์เฟซไคลเอนต์</string>
+    <string name="perf_steam_ui">อินเทอร์เฟซ Steam</string>
+    <string name="perf_steam_ui_lite">อินเทอร์เฟซ Steam แบบเบา</string>
+    <string name="perf_steam_ui_lite_hint">ปิดเอฟเฟกต์เบลอและแอนิเมชันตกแต่งที่ยาวของ Steam ซึ่งทำให้ Big Picture ช้าเมื่อ Steam วาดโดยไม่ใช้ GPU (อุปกรณ์ Mali ส่วนใหญ่) อัตโนมัติจะปิดในกรณีนั้น มีผลเมื่อ Steam เริ่มทำงาน</string>
+    <string name="perf_steam_download_pause">หยุดดาวน์โหลดชั่วคราวขณะใช้ปุ่มควบคุม</string>
+    <string name="perf_steam_download_pause_hint">การดาวน์โหลดของ Steam จะหยุดชั่วคราวเมื่อคุณกดปุ่ม และดำเนินต่อ 30 วินาทีหลังการกดครั้งสุดท้าย เพื่อให้ Big Picture ตอบสนองได้ทัน ยกเว้นขณะเปิดหน้าดาวน์โหลด อัตโนมัติจะทำเช่นนี้เมื่อ Steam วาดโดยไม่ใช้ GPU มีผลเมื่อ Steam เริ่มทำงาน</string>
     <string name="perf_glthread">GL แบบเธรด</string>
     <string name="perf_glthread_hint">อาจทำให้เมนู Steam ตอบสนองไวขึ้น</string>
     <string name="perf_zink">Zink: descriptor แบบเลซี่</string>

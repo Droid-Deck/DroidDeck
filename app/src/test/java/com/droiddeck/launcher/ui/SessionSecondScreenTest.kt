@@ -237,13 +237,20 @@ class SessionSecondScreenTest {
         }
     }
 
-    @Test fun profileRefreshLeavesTerminalAndDashboardIntact() {
+    @Test fun theBottomScreenPickerListsEachFormerDashboardPage() {
+        val modes = secondScreenModes(none = false, deckPad = false, sessionPanels = true, desktop = false, steam = true)
+        assertEquals(SecondScreenMode.dashboardPanels, modes.filter { it.dashboardPanel })
+        assertEquals(modes.size, modes.distinct().size)
+        assertTrue(modes.none { it.id == "dashboard" })
+    }
+
+    @Test fun profileRefreshLeavesTerminalAndStandalonePanelsIntact() {
         val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
         val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
-        val panel = SecondScreenPresentation(activity, display, {}, {}, {}, dashboard = { androidx.compose.material3.Text("Dashboard") })
+        val panel = SecondScreenPresentation(activity, display, {}, {}, {}, panel = { { androidx.compose.material3.Text("Panel") } })
         try {
             panel.show()
-            for (mode in listOf(SecondScreenMode.TERMINAL, SecondScreenMode.DASHBOARD)) {
+            for (mode in listOf(SecondScreenMode.TERMINAL) + SecondScreenMode.dashboardPanels) {
                 panel.showMode(mode)
                 val root = panel.window!!.decorView
                 val before = descendants(root).toList()

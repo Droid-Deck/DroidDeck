@@ -600,6 +600,11 @@
     <string name="perf_pace_cores">Économiser l\'énergie dans les jeux stables</string>
     <string name="perf_pace_cores_hint">Fait tourner un jeu sur les cœurs plus lents tant qu\'il tient une fréquence d\'images stable, et le remet sur ses cœurs habituels dès qu\'il prend du retard.</string>
     <string name="perf_client_ui">Interface du client</string>
+    <string name="perf_steam_ui">Interface de Steam</string>
+    <string name="perf_steam_ui_lite">Interface de Steam allégée</string>
+    <string name="perf_steam_ui_lite_hint">Désactive le flou et les longues animations décoratives de Steam, qui ralentissent Big Picture quand Steam dessine sans le GPU (la plupart des appareils Mali). Auto les désactive dans ce cas. S’applique au démarrage de Steam.</string>
+    <string name="perf_steam_download_pause">Suspendre les téléchargements pendant l’utilisation des commandes</string>
+    <string name="perf_steam_download_pause_hint">Les téléchargements Steam se mettent en pause quand vous appuyez sur un bouton et reprennent 30 secondes après votre dernier appui, pour que Big Picture reste fluide. Pas quand la page Téléchargements est ouverte. Auto le fait quand Steam dessine sans le GPU. S’applique au démarrage de Steam.</string>
     <string name="perf_glthread">Multithread GL</string>
     <string name="perf_glthread_hint">Peut rendre les menus Steam plus réactifs.</string>
     <string name="perf_zink">Zink : descripteurs différés</string>
