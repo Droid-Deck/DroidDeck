@@ -97,13 +97,18 @@ open class GuestWorker : Service() {
             val above = maxOf(MOVED_FDS, top + 1, binderTop + 1)
             val moved = fds.map { pfd -> pfd?.let { Os.fcntlInt(it.fileDescriptor, OsConstants.F_DUPFD, above) } }
             val deferred = ArrayList<String>()
+            // The exit report table is found by the number DDH_TABLE names, before the spawn shell runs
+            // (hook/handoff.c closes other tables): when it cannot be placed, DDH_TABLE names where it is.
+            val tableSpec = env.firstOrNull { it.startsWith("DDH_TABLE=") }
+            val tableTarget = tableSpec?.removePrefix("DDH_TABLE=")?.substringBefore(':')?.toIntOrNull()
+            var tableAt: Int? = null
             moved.forEachIndexed { i, fd ->
                 if (fd == null || i >= targets.size) return@forEachIndexed
                 val source = ParcelFileDescriptor.adoptFd(fd).also { kept.add(it) }.fileDescriptor
                 // Replacing the fd libbinder's threads use wakes them onto the program's fd, and libbinder
                 // aborts the process before the exec. A guest's shell places these after the exec instead.
                 if (!fillBinderFd && targets[i] in liveBinderFds) {
-                    deferred.add("${targets[i]}:$fd")
+                    if (targets[i] == tableTarget) tableAt = fd else deferred.add("${targets[i]}:$fd")
                     return@forEachIndexed
                 }
                 Os.dup2(source, targets[i])
@@ -128,8 +133,10 @@ open class GuestWorker : Service() {
             // BIND_IMPORTANT is scheduled as the top app); the program and its threads would keep it and
             // run ahead of the game. They get the asker's priority instead, as a forked child would.
             runCatching { Process.setThreadPriority(nice) }
+            val table = tableAt?.let { at -> "DDH_TABLE=$at:" + tableSpec!!.removePrefix("DDH_TABLE=").substringAfter(':') }
             Os.execve(argv[0], argv.map(fill).toTypedArray(),
-                env.filterNot { it.startsWith("DDH_WORKER_PID=") }.map(fill).toTypedArray() + mask + moves +
+                env.filterNot { it.startsWith("DDH_WORKER_PID=") || (table != null && it.startsWith("DDH_TABLE=")) }
+                    .map(fill).toTypedArray() + listOfNotNull(table) + mask + moves +
                     "DDH_WORKER_PID=${Process.myPid()}")
         } catch (e: ErrnoException) {
             Log.e(TAG, "could not exec ${argv.firstOrNull()}", e)
