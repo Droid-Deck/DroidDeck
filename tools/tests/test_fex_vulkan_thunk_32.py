@@ -30,6 +30,103 @@ int main() {
 }
 """
 
+COMMAND_POOL_HARNESS = r"""
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <mutex>
+#include <span>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+struct VkDevice_T;
+struct VkCommandPool_T;
+struct VkCommandBuffer_T;
+struct VkAllocationCallbacks;
+using VkDevice = VkDevice_T*;
+using VkCommandPool = VkCommandPool_T*;
+using VkCommandBuffer = VkCommandBuffer_T*;
+using PFN_vkVoidFunction = void (*)();
+using PFN_vkFreeCommandBuffers = void (*)(VkDevice, VkCommandPool, uint32_t, const VkCommandBuffer*);
+using PFN_vkDestroyCommandPool = void (*)(VkDevice, VkCommandPool, const VkAllocationCallbacks*);
+
+HANDLE_TABLE
+
+#define LDR_PTR(name) fexldr_ptr_libvulkan_##name
+static void DriverFreeCommandBuffers(VkDevice, VkCommandPool, uint32_t, const VkCommandBuffer*);
+static void DriverDestroyCommandPool(VkDevice, VkCommandPool, const VkAllocationCallbacks*);
+static PFN_vkVoidFunction fexldr_ptr_libvulkan_vkGetDeviceProcAddr(VkDevice, const char*) {
+  return reinterpret_cast<PFN_vkVoidFunction>(DriverFreeCommandBuffers);
+}
+static PFN_vkDestroyCommandPool fexldr_ptr_libvulkan_vkDestroyCommandPool = DriverDestroyCommandPool;
+static PFN_vkDestroyCommandPool Host32_vkDestroyCommandPool;
+
+template<typename Fn>
+HOST32
+
+template<bool NeedsRepack>
+static std::span<VkCommandBuffer> RepackStructArray(uint32_t count, const uint32_t* guest) {
+  auto host = new VkCommandBuffer[count];
+  for (uint32_t i = 0; i < count; ++i) {
+    host[i] = static_cast<VkCommandBuffer>(GuestToHostObject(guest[i]));
+  }
+  return {host, count};
+}
+
+COMMAND_POOLS
+
+static void FreeCommandBuffers(VkDevice device, VkCommandPool pool, uint32_t num_buffers, const uint32_t* buffers) {
+FREE_BODY
+
+static VkDevice Device = reinterpret_cast<VkDevice>(0x1000);
+static VkCommandPool ReusingPool;
+static uint32_t Reused;
+static std::vector<VkCommandBuffer> PoolBuffers;
+
+// Like another thread allocating from ReusingPool and getting the address the driver just freed
+static void Reuse(VkCommandBuffer buffer) {
+  Reused = HostObjectToGuest(buffer);
+  const VkCommandBuffer allocated[] = {buffer};
+  TrackCommandBuffers32(Device, ReusingPool, allocated);
+}
+
+static void DriverFreeCommandBuffers(VkDevice, VkCommandPool, uint32_t count, const VkCommandBuffer* buffers) {
+  for (uint32_t i = 0; i < count; ++i) {
+    Reuse(buffers[i]);
+  }
+}
+
+static void DriverDestroyCommandPool(VkDevice, VkCommandPool, const VkAllocationCallbacks*) {
+  for (auto buffer : PoolBuffers) {
+    Reuse(buffer);
+  }
+}
+
+int main() {
+  static char objects[2];
+  auto first = reinterpret_cast<VkCommandBuffer>(&objects[0]);
+  auto second = reinterpret_cast<VkCommandBuffer>(&objects[1]);
+  auto pool = reinterpret_cast<VkCommandPool>(0x10);
+  const VkCommandBuffer allocated[] = {first, second};
+  const uint32_t handles[] = {HostObjectToGuest(first), HostObjectToGuest(second)};
+  TrackCommandBuffers32(Device, pool, allocated);
+
+  ReusingPool = reinterpret_cast<VkCommandPool>(0x20);
+  FreeCommandBuffers(Device, pool, 1, handles);
+  const bool freed = GuestToHostObject(Reused) == first;
+
+  ReusingPool = reinterpret_cast<VkCommandPool>(0x30);
+  PoolBuffers = {second};
+  fexfn_impl_libvulkan_vkDestroyCommandPool(Device, pool, nullptr);
+  const bool destroyed = GuestToHostObject(Reused) == second;
+  printf("%d %d\n", freed, destroyed);
+}
+"""
+
 RELEASE_HARNESS = r"""
 #include <cstdint>
 #include <cstdio>
@@ -210,6 +307,13 @@ class VulkanThunk32Test(unittest.TestCase):
         host = blocks()["ThunkLibs/libvulkan/Host.cpp"]
         self.assertIn("+  const bool has_placed = FEX::HLE::MapGuestMemory && ", host)
 
+    def test_nested_input_attachments_are_released_like_top_level_inputs(self):
+        new = [line for hunk in hunks("ThunkLibs/libvulkan/Host.cpp") for line in view(hunk, "new")]
+        for name in ("pDepthStencilAttachment", "pDepthAttachment", "pStencilAttachment"):
+            release = f"    ReleaseRepackedInput(*into.data.{name}.get_pointer(), *from.data.{name});"
+            self.assertTrue(release in new, release)
+        self.assertEqual([], [line for line in new if "fex_apply_custom_repacking_exit(*into." in line])
+
 
 def host_code(first, last_function):
     lines = [line[1:] for hunk in hunks("ThunkLibs/libvulkan/Host.cpp") for line in hunk.splitlines() if line[:1] in (" ", "+")]
@@ -242,6 +346,17 @@ class VulkanThunk32HostCodeTest(unittest.TestCase):
         table = host_code("static constexpr uint32_t MaxHostObjects = 1 << 20;", "void* GuestToHostObject(uint32_t guest) {")
         out = self.run_harness("handles", HANDLES_HARNESS.replace("HANDLE_TABLE", table))
         self.assertEqual(["16", "32", "16", "1", "16", "1", "1"], out)
+
+    def test_a_command_buffer_address_the_driver_reuses_while_freeing_keeps_its_new_handle(self):
+        table = host_code("static constexpr uint32_t MaxHostObjects = 1 << 20;", "void* GuestToHostObject(uint32_t guest) {")
+        host32 = host_code("static Fn Host32(Fn& resolved, Fn exported) {",
+                           "static Fn Host32(Fn& resolved, Fn exported, VkDevice device, const char* name) {")
+        pools = host_code("static std::mutex CommandPools32Mutex;",
+                          "void fexfn_impl_libvulkan_vkDestroyCommandPool(VkDevice device, VkCommandPool pool, const VkAllocationCallbacks*) {")
+        free_body = "  auto HostBuffers = RepackStructArray<false>(num_buffers, buffers);"
+        source = (COMMAND_POOL_HARNESS.replace("HANDLE_TABLE", table).replace("HOST32", host32)
+                  .replace("COMMAND_POOLS", pools).replace("FREE_BODY", host_code(free_body, free_body)))
+        self.assertEqual(["1", "1"], self.run_harness("command_pools", source))
 
     def test_released_inputs_leave_read_only_guest_structs_alone_and_free_the_host_chain(self):
         release = host_code("static void FreeHostChain(const void* next) {", "static void ReleaseRepackedInput(Guest guest, HostT host) {")

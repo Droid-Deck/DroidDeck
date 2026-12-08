@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: K11MCH1 <81425424+K11MCH1@users.noreply.github.com>
-Date: Wed, 9 Dec 2026 00:01:45 +0900
+Date: Wed, 9 Dec 2026 01:01:55 +0900
 Subject: [PATCH] Vulkan thunk for 32-bit guests
 
 FEX builds the Vulkan guest thunk for 64-bit guests only, so a 32-bit
@@ -35,9 +35,9 @@ VkXcbSurfaceCreateInfoKHR and VkXlibSurfaceCreateInfoKHR.
  ThunkLibs/GuestLibs/CMakeLists.txt          |   10 +-
  ThunkLibs/include/common/Host.h             |   33 +-
  ThunkLibs/libvulkan/Guest.cpp               |   10 +
- ThunkLibs/libvulkan/Host.cpp                | 2240 +++++++++++++++++--
- ThunkLibs/libvulkan/libvulkan_interface.cpp |  748 +++++++
- 6 files changed, 2887 insertions(+), 173 deletions(-)
+ ThunkLibs/libvulkan/Host.cpp                | 2280 +++++++++++++++++--
+ ThunkLibs/libvulkan/libvulkan_interface.cpp |  748 ++++++
+ 6 files changed, 2916 insertions(+), 184 deletions(-)
 
 diff --git a/Source/Tools/LinuxEmulation/Thunks.cpp b/Source/Tools/LinuxEmulation/Thunks.cpp
 index ae14c25..1647fdb 100644
@@ -207,7 +207,7 @@ index 553518e..94c13e1 100644
  
  PFN_vkVoidFunction vkGetDeviceProcAddr(VkDevice a_0, const char* a_1) {
 diff --git a/ThunkLibs/libvulkan/Host.cpp b/ThunkLibs/libvulkan/Host.cpp
-index 592248e..19c7192 100644
+index 592248e..7f8eb60 100644
 --- a/ThunkLibs/libvulkan/Host.cpp
 +++ b/ThunkLibs/libvulkan/Host.cpp
 @@ -19,7 +19,10 @@ $end_info$
@@ -301,7 +301,7 @@ index 592248e..19c7192 100644
  
 +#ifdef IS_32BIT_THUNK
 +static VkResult CreateDevice32(VkPhysicalDevice physical_device, const VkDeviceCreateInfo* info, VkDevice* out);
-+static void TrackMemory32(VkDevice device, VkDeviceMemory memory, VkDeviceSize size);
++static void TrackMemory32(VkDevice device, VkDeviceMemory memory, const VkMemoryAllocateInfo* info);
 +static void FreeMemory32(VkDevice device, VkDeviceMemory memory);
 +static VkResult MapMemory32(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size,
 +                            guest_layout<void**> data);
@@ -352,7 +352,7 @@ index 592248e..19c7192 100644
 +#ifdef IS_32BIT_THUNK
 +  auto ret = LDR_PTR(vkAllocateMemory)(a_0, a_1, nullptr, a_3);
 +  if (ret == VK_SUCCESS) {
-+    TrackMemory32(a_0, *a_3, a_1->allocationSize);
++    TrackMemory32(a_0, *a_3, a_1);
 +  }
 +  return ret;
 +#else
@@ -370,7 +370,25 @@ index 592248e..19c7192 100644
  }
  
  static VkResult FEXFN_IMPL(vkCreateDebugReportCallbackEXT)(VkInstance a_0, guest_layout<const VkDebugReportCallbackCreateInfoEXT*> a_1,
-@@ -247,21 +346,33 @@ VkResult fexfn_impl_libvulkan_vkAllocateCommandBuffers(VkDevice device, const Vk
+@@ -233,35 +332,47 @@ VkResult fexfn_impl_libvulkan_vkEnumeratePhysicalDevices(VkInstance instance, ui
+ 
+ void fexfn_impl_libvulkan_vkGetDeviceQueue(VkDevice device, uint32_t family_index, uint32_t queue_index, guest_layout<VkQueue*> queue) {
+   VkQueue out;
+-  (void*&)fexldr_ptr_libvulkan_vkGetDeviceQueue = (void*)LDR_PTR(vkGetDeviceProcAddr)(device, "vkGetDeviceQueue");
+-  fexldr_ptr_libvulkan_vkGetDeviceQueue(device, family_index, queue_index, &out);
++  auto fn = reinterpret_cast<PFN_vkGetDeviceQueue>(LDR_PTR(vkGetDeviceProcAddr)(device, "vkGetDeviceQueue"));
++  fn(device, family_index, queue_index, &out);
+   *queue.get_pointer() = to_guest(to_host_layout(out));
+ }
+ 
+ VkResult fexfn_impl_libvulkan_vkAllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo* info,
+                                                        guest_layout<VkCommandBuffer*> buffers) {
+   std::vector<VkCommandBuffer> out(info->commandBufferCount);
+-  (void*&)fexldr_ptr_libvulkan_vkAllocateCommandBuffers = (void*)LDR_PTR(vkGetDeviceProcAddr)(device, "vkAllocateCommandBuffers");
+-  auto ret = fexldr_ptr_libvulkan_vkAllocateCommandBuffers(device, info, out.data());
++  auto fn = reinterpret_cast<PFN_vkAllocateCommandBuffers>(LDR_PTR(vkGetDeviceProcAddr)(device, "vkAllocateCommandBuffers"));
++  auto ret = fn(device, info, out.data());
+   if (ret == VK_SUCCESS) {
      for (size_t i = 0; i < info->commandBufferCount; ++i) {
        buffers.get_pointer()[i] = to_guest(to_host_layout(out[i]));
      }
@@ -453,9 +471,15 @@ index 592248e..19c7192 100644
  
  void fexfn_impl_libvulkan_vkCmdSetVertexInputEXT(
    VkCommandBuffer Buffer, uint32_t BindingDescCount, guest_layout<const VkVertexInputBindingDescription2EXT*> GuestBindingDescs,
-@@ -318,15 +457,15 @@ void fexfn_impl_libvulkan_vkUpdateDescriptorSets(VkDevice device, unsigned int d
-   fexldr_ptr_libvulkan_vkUpdateDescriptorSets(device, descriptorWriteCount, HostDescriptorWrites.data(), descriptorCopyCount,
-                                               HostDescriptorCopies.data());
+@@ -314,19 +453,18 @@ void fexfn_impl_libvulkan_vkUpdateDescriptorSets(VkDevice device, unsigned int d
+   auto HostDescriptorWrites = RepackStructArray(descriptorWriteCount, pDescriptorWrites);
+   auto HostDescriptorCopies = RepackStructArray(descriptorCopyCount, pDescriptorCopies);
+ 
+-  (void*&)fexldr_ptr_libvulkan_vkUpdateDescriptorSets = (void*)LDR_PTR(vkGetDeviceProcAddr)(device, "vkUpdateDescriptorSets");
+-  fexldr_ptr_libvulkan_vkUpdateDescriptorSets(device, descriptorWriteCount, HostDescriptorWrites.data(), descriptorCopyCount,
+-                                              HostDescriptorCopies.data());
++  auto fn = reinterpret_cast<PFN_vkUpdateDescriptorSets>(LDR_PTR(vkGetDeviceProcAddr)(device, "vkUpdateDescriptorSets"));
++  fn(device, descriptorWriteCount, HostDescriptorWrites.data(), descriptorCopyCount, HostDescriptorCopies.data());
  
 -  delete[] HostDescriptorCopies.data();
 -  delete[] HostDescriptorWrites.data();
@@ -472,15 +496,27 @@ index 592248e..19c7192 100644
    return ret;
  }
  
-@@ -335,6 +474,7 @@ void fexfn_impl_libvulkan_vkFreeCommandBuffers(VkDevice device, VkCommandPool po
+@@ -334,21 +472,27 @@ void fexfn_impl_libvulkan_vkFreeCommandBuffers(VkDevice device, VkCommandPool po
+                                                guest_layout<const VkCommandBuffer*> buffers) {
  
    auto HostBuffers = RepackStructArray<false>(num_buffers, buffers);
-   (void*&)fexldr_ptr_libvulkan_vkFreeCommandBuffers = (void*)LDR_PTR(vkGetDeviceProcAddr)(device, "vkFreeCommandBuffers");
+-  (void*&)fexldr_ptr_libvulkan_vkFreeCommandBuffers = (void*)LDR_PTR(vkGetDeviceProcAddr)(device, "vkFreeCommandBuffers");
+-  fexldr_ptr_libvulkan_vkFreeCommandBuffers(device, pool, num_buffers, HostBuffers.data());
++  auto fn = reinterpret_cast<PFN_vkFreeCommandBuffers>(LDR_PTR(vkGetDeviceProcAddr)(device, "vkFreeCommandBuffers"));
 +  ForgetCommandBuffers32(device, pool, HostBuffers);
-   fexldr_ptr_libvulkan_vkFreeCommandBuffers(device, pool, num_buffers, HostBuffers.data());
++  fn(device, pool, num_buffers, HostBuffers.data());
    delete[] HostBuffers.data();
  }
-@@ -349,6 +489,11 @@ VkResult fexfn_impl_libvulkan_vkGetPipelineCacheData(VkDevice device, VkPipeline
+ 
+ VkResult fexfn_impl_libvulkan_vkGetPipelineCacheData(VkDevice device, VkPipelineCache cache, guest_layout<uint32_t*> guest_data_size, void* data) {
+   size_t data_size = guest_data_size.get_pointer()->data;
+-  (void*&)fexldr_ptr_libvulkan_vkGetPipelineCacheData = (void*)LDR_PTR(vkGetDeviceProcAddr)(device, "vkGetPipelineCacheData");
+-  auto ret = fexldr_ptr_libvulkan_vkGetPipelineCacheData(device, cache, &data_size, data);
++  auto fn = reinterpret_cast<PFN_vkGetPipelineCacheData>(LDR_PTR(vkGetDeviceProcAddr)(device, "vkGetPipelineCacheData"));
++  auto ret = fn(device, cache, &data_size, data);
+   *guest_data_size.get_pointer() = data_size;
+   return ret;
+ }
  
  #endif
  
@@ -492,7 +528,7 @@ index 592248e..19c7192 100644
  static PFN_vkVoidFunction LookupCustomVulkanFunction(const char* a_1) {
    using namespace std::string_view_literals;
  
-@@ -402,8 +547,14 @@ static PFN_vkVoidFunction FEXFN_IMPL(vkGetDeviceProcAddr)(VkDevice a_0, const ch
+@@ -402,8 +546,14 @@ static PFN_vkVoidFunction FEXFN_IMPL(vkGetDeviceProcAddr)(VkDevice a_0, const ch
    if (auto ptr = LookupCustomVulkanFunction(a_1)) {
      return ptr;
    }
@@ -508,7 +544,7 @@ index 592248e..19c7192 100644
  }
  
  static PFN_vkVoidFunction FEXFN_IMPL(vkGetInstanceProcAddr)(VkInstance a_0, const char* a_1) {
-@@ -437,8 +588,14 @@ static PFN_vkVoidFunction FEXFN_IMPL(vkGetInstanceProcAddr)(VkInstance a_0, cons
+@@ -437,8 +587,14 @@ static PFN_vkVoidFunction FEXFN_IMPL(vkGetInstanceProcAddr)(VkInstance a_0, cons
  
      return ptr;
    }
@@ -524,7 +560,7 @@ index 592248e..19c7192 100644
  }
  
  #ifdef IS_32BIT_THUNK
-@@ -876,6 +1033,295 @@ static std::unordered_map<VkStructureType, std::pair<VkBaseOutStructure* (*)(con
+@@ -876,6 +1032,295 @@ static std::unordered_map<VkStructureType, std::pair<VkBaseOutStructure* (*)(con
    converters<VkStructureType::VK_STRUCTURE_TYPE_VIDEO_PROFILE_INFO_KHR, VkVideoProfileInfoKHR>,
    converters<VkStructureType::VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR, VkWriteDescriptorSetAccelerationStructureKHR>,
    converters<VkStructureType::VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_NV, VkWriteDescriptorSetAccelerationStructureNV>,
@@ -820,7 +856,7 @@ index 592248e..19c7192 100644
  };
  
  static void default_fex_custom_repack_entry(VkBaseOutStructure& into, const guest_layout<VkBaseOutStructure>* from) {
-@@ -988,7 +1434,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkBindTransformFeedbackBuffer2InfoEXT)
+@@ -988,7 +1433,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkBindTransformFeedbackBuffer2InfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkBindVertexBuffer3InfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkBindVideoSessionMemoryInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkBlitImageCubicWeightsInfoQCOM)
@@ -829,7 +865,7 @@ index 592248e..19c7192 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferCaptureDescriptorDataInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferCopy2)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferCreateInfo)
-@@ -1020,7 +1466,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferInheritanceViewportScissorInfoNV)
+@@ -1020,7 +1465,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferInheritanceViewportScissorInfoNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferSubmitInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandPoolCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkComputeOccupancyPriorityParametersNV)
@@ -838,7 +874,7 @@ index 592248e..19c7192 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkComputePipelineIndirectBufferInfoNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkConditionalRenderingBeginInfo2EXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkConditionalRenderingBeginInfoEXT)
-@@ -1031,14 +1477,14 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkCooperativeMatrixPropertiesNV)
+@@ -1031,14 +1476,14 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkCooperativeMatrixPropertiesNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkCooperativeVectorPropertiesNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyAccelerationStructureInfoKHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyAccelerationStructureToMemoryInfoKHR)
@@ -857,7 +893,7 @@ index 592248e..19c7192 100644
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyImageToImageInfoEXT)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyImageToMemoryInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyMemoryIndirectInfoKHR)
-@@ -1113,7 +1559,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetVariableDescriptorCountAllocateInfo)
+@@ -1113,7 +1558,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetVariableDescriptorCountAllocateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetVariableDescriptorCountLayoutSupport)
  VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDescriptorUpdateTemplateCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceAddressBindingCallbackDataEXT)
@@ -866,7 +902,7 @@ index 592248e..19c7192 100644
  VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDeviceCreateInfo)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceDeviceMemoryReportCreateInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceDiagnosticsConfigCreateInfoNV)
-@@ -1122,8 +1568,8 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultCountsEXT)
+@@ -1122,8 +1567,8 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultCountsEXT)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultDebugInfoKHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultInfoKHR)
@@ -877,7 +913,7 @@ index 592248e..19c7192 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupCommandBufferBeginInfo)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupDeviceCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupPresentCapabilitiesKHR)
-@@ -1131,10 +1577,10 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupPresentInfoKHR)
+@@ -1131,10 +1576,10 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupPresentInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupRenderPassBeginInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupSubmitInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupSwapchainCreateInfoKHR)
@@ -890,7 +926,7 @@ index 592248e..19c7192 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryOpaqueCaptureAddressInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryOverallocationCreateInfoAMD)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryReportCallbackDataEXT)
-@@ -1192,7 +1638,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkFormatProperties2)
+@@ -1192,7 +1637,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkFormatProperties2)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkFormatProperties3)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkFormatProperties4KHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkFragmentShadingRateAttachmentInfoKHR)
@@ -899,7 +935,7 @@ index 592248e..19c7192 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkFrameBoundaryTensorsARM)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkFramebufferAttachmentImageInfo)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkFramebufferAttachmentsCreateInfo)
-@@ -1216,7 +1662,7 @@ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkGraphicsPipelineCreateInfo)
+@@ -1216,7 +1661,7 @@ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkGraphicsPipelineCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkGraphicsPipelineLibraryCreateInfoEXT)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkGraphicsPipelineShaderGroupsCreateInfoNV)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkGraphicsShaderGroupCreateInfoNV)
@@ -908,7 +944,7 @@ index 592248e..19c7192 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkHeadlessSurfaceCreateInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkHostImageCopyDevicePerformanceQuery)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkHostImageLayoutTransitionInfo)
-@@ -1259,7 +1705,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewUsage2CreateInfoKHR)
+@@ -1259,7 +1704,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewUsage2CreateInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewUsageCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkImportFenceFdInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkImportMemoryFdInfoKHR)
@@ -917,7 +953,7 @@ index 592248e..19c7192 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkImportSemaphoreFdInfoKHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkIndirectCommandsLayoutCreateInfoNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkIndirectCommandsLayoutPushDataTokenNV)
-@@ -1289,7 +1735,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryGetFdInfoKHR)
+@@ -1289,7 +1734,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryGetFdInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryGetRemoteAddressInfoNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryHostPointerPropertiesEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryMapInfo)
@@ -926,7 +962,7 @@ index 592248e..19c7192 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryMarkerInfoAMD)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryOpaqueCaptureAddressAllocateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryPriorityAllocateInfoEXT)
-@@ -1308,12 +1754,12 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkMultiviewPerViewAttributesInfoNVX)
+@@ -1308,12 +1753,12 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkMultiviewPerViewAttributesInfoNVX)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMultiviewPerViewRenderAreasRenderPassBeginInfoQCOM)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkMutableDescriptorTypeCreateInfoEXT)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkOpaqueCaptureDataCreateInfoEXT)
@@ -941,7 +977,7 @@ index 592248e..19c7192 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkOutOfBandQueueTypeInfoNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkPartitionedAccelerationStructureFlagsNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkPartitionedAccelerationStructureInstancesInputNV)
-@@ -1818,11 +2264,11 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentWait2InfoKHR)
+@@ -1818,11 +2263,11 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentWait2InfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkPrivateDataSlotCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkProtectedSubmitInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkPushConstantBankInfoNV)
@@ -957,7 +993,7 @@ index 592248e..19c7192 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolPerformanceCreateInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolPerformanceQueryCreateInfoINTEL)
-@@ -1875,7 +2321,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassStripeInfoARM)
+@@ -1875,7 +2320,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassStripeInfoARM)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassSubpassFeedbackCreateInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassTileShadingCreateInfoQCOM)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassTransformBeginInfoQCOM)
@@ -966,7 +1002,7 @@ index 592248e..19c7192 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkResolveImageModeInfoKHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkResourceDescriptorInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkSampleLocationsInfoEXT)
-@@ -1912,7 +2358,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkSharedPresentSurfaceCapabilitiesKHR)
+@@ -1912,7 +2357,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkSharedPresentSurfaceCapabilitiesKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkSparseImageFormatProperties2)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkSparseImageMemoryRequirements2)
  VULKAN_NONDEFAULT_CUSTOM_REPACK(VkSubmitInfo)
@@ -975,7 +1011,7 @@ index 592248e..19c7192 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkSubpassBeginInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkSubpassDependency2)
  VULKAN_NONDEFAULT_CUSTOM_REPACK(VkSubpassDescription2)
-@@ -2063,10 +2509,10 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionMemoryRequirementsKHR)
+@@ -2063,10 +2508,10 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionMemoryRequirementsKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionParametersCreateInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionParametersUpdateInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkWaylandSurfaceCreateInfoKHR)
@@ -988,7 +1024,7 @@ index 592248e..19c7192 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetPartitionedAccelerationStructureNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetTensorARM)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteIndirectExecutionSetPipelineEXT)
-@@ -2078,10 +2524,13 @@ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkXlibSurfaceCreateInfoKHR)
+@@ -2078,10 +2523,13 @@ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkXlibSurfaceCreateInfoKHR)
  void fex_custom_repack_entry(host_layout<VkInstanceCreateInfo>& into, const guest_layout<VkInstanceCreateInfo>& from) {
    default_fex_custom_repack_entry(into, from);
  
@@ -1006,16 +1042,17 @@ index 592248e..19c7192 100644
  
    auto extension_count = from.data.enabledExtensionCount.data;
    into.data.ppEnabledExtensionNames = RepackStructArray<false>(extension_count, from.data.ppEnabledExtensionNames).data();
-@@ -2094,7 +2543,7 @@ bool fex_custom_repack_exit(guest_layout<VkInstanceCreateInfo>& into, const host
+@@ -2094,7 +2542,8 @@ bool fex_custom_repack_exit(guest_layout<VkInstanceCreateInfo>& into, const host
    delete from.data.pApplicationInfo;
    delete[] from.data.ppEnabledExtensionNames;
    delete[] from.data.ppEnabledLayerNames;
 -  return false;
++  FreeHostChain(from.data.pNext);
 +  return true;
  }
  
  void fex_custom_repack_entry(host_layout<VkMemoryToImageCopyEXT>& into, const guest_layout<VkMemoryToImageCopyEXT>& from) {
-@@ -2103,30 +2552,7 @@ void fex_custom_repack_entry(host_layout<VkMemoryToImageCopyEXT>& into, const gu
+@@ -2103,30 +2552,8 @@ void fex_custom_repack_entry(host_layout<VkMemoryToImageCopyEXT>& into, const gu
  }
  
  bool fex_custom_repack_exit(guest_layout<VkMemoryToImageCopyEXT>& into, const host_layout<VkMemoryToImageCopyEXT>& from) {
@@ -1043,38 +1080,42 @@ index 592248e..19c7192 100644
 -  delete[] from.data.ppEnabledExtensionNames;
 -  delete[] from.data.ppEnabledLayerNames;
 -  return false;
++  FreeHostChain(from.data.pNext);
 +  return true;
  }
  
  void fex_custom_repack_entry(host_layout<VkDescriptorSetLayoutCreateInfo>& into, const guest_layout<VkDescriptorSetLayoutCreateInfo>& from) {
-@@ -2136,7 +2562,7 @@ void fex_custom_repack_entry(host_layout<VkDescriptorSetLayoutCreateInfo>& into,
+@@ -2136,7 +2563,8 @@ void fex_custom_repack_entry(host_layout<VkDescriptorSetLayoutCreateInfo>& into,
  
  bool fex_custom_repack_exit(guest_layout<VkDescriptorSetLayoutCreateInfo>& into, const host_layout<VkDescriptorSetLayoutCreateInfo>& from) {
    delete[] from.data.pBindings;
 -  return false;
++  FreeHostChain(from.data.pNext);
 +  return true;
  }
  
  void fex_custom_repack_entry(host_layout<VkRenderPassCreateInfo>& into, const guest_layout<VkRenderPassCreateInfo>& from) {
-@@ -2146,7 +2572,7 @@ void fex_custom_repack_entry(host_layout<VkRenderPassCreateInfo>& into, const gu
+@@ -2146,7 +2574,8 @@ void fex_custom_repack_entry(host_layout<VkRenderPassCreateInfo>& into, const gu
  
  bool fex_custom_repack_exit(guest_layout<VkRenderPassCreateInfo>& into, const host_layout<VkRenderPassCreateInfo>& from) {
    delete[] from.data.pSubpasses;
 -  return false;
++  FreeHostChain(from.data.pNext);
 +  return true;
  }
  
  void fex_custom_repack_entry(host_layout<VkRenderPassCreateInfo2>& into, const guest_layout<VkRenderPassCreateInfo2>& from) {
-@@ -2160,7 +2586,7 @@ bool fex_custom_repack_exit(guest_layout<VkRenderPassCreateInfo2>& into, const h
+@@ -2160,7 +2589,8 @@ bool fex_custom_repack_exit(guest_layout<VkRenderPassCreateInfo2>& into, const h
    DeleteRepackedStructArray(from.data.attachmentCount, from.data.pAttachments, into.data.pAttachments);
    DeleteRepackedStructArray(from.data.subpassCount, from.data.pSubpasses, into.data.pSubpasses);
    DeleteRepackedStructArray(from.data.dependencyCount, from.data.pDependencies, into.data.pDependencies);
 -  return false;
++  FreeHostChain(from.data.pNext);
 +  return true;
  }
  
  void fex_custom_repack_entry(host_layout<VkSubpassDescription2>& into, const guest_layout<VkSubpassDescription2>& from) {
-@@ -2184,10 +2610,10 @@ bool fex_custom_repack_exit(guest_layout<VkSubpassDescription2>& into, const hos
+@@ -2184,10 +2614,11 @@ bool fex_custom_repack_exit(guest_layout<VkSubpassDescription2>& into, const hos
    DeleteRepackedStructArray(from.data.colorAttachmentCount, from.data.pColorAttachments, into.data.pColorAttachments);
    DeleteRepackedStructArray(from.data.colorAttachmentCount, from.data.pResolveAttachments, into.data.pResolveAttachments);
    if (from.data.pDepthStencilAttachment) {
@@ -1083,11 +1124,12 @@ index 592248e..19c7192 100644
      delete from.data.pDepthStencilAttachment;
    }
 -  return false;
++  FreeHostChain(from.data.pNext);
 +  return true;
  }
  
  void fex_custom_repack_entry(host_layout<VkRenderingInfo>& into, const guest_layout<VkRenderingInfo>& from) {
-@@ -2217,14 +2643,14 @@ void fex_custom_repack_entry(host_layout<VkRenderingInfo>& into, const guest_lay
+@@ -2217,14 +2648,15 @@ void fex_custom_repack_entry(host_layout<VkRenderingInfo>& into, const guest_lay
  bool fex_custom_repack_exit(guest_layout<VkRenderingInfo>& into, const host_layout<VkRenderingInfo>& from) {
    DeleteRepackedStructArray(from.data.colorAttachmentCount, from.data.pColorAttachments, into.data.pColorAttachments);
    if (from.data.pDepthAttachment) {
@@ -1101,45 +1143,49 @@ index 592248e..19c7192 100644
      delete from.data.pStencilAttachment;
    }
 -  return false;
++  FreeHostChain(from.data.pNext);
 +  return true;
  }
  
  void fex_custom_repack_entry(host_layout<VkDescriptorGetInfoEXT>& into, const guest_layout<VkDescriptorGetInfoEXT>& from) {
-@@ -2288,7 +2714,7 @@ bool fex_custom_repack_exit(guest_layout<VkDescriptorGetInfoEXT>& into, const ho
+@@ -2288,7 +2720,8 @@ bool fex_custom_repack_exit(guest_layout<VkDescriptorGetInfoEXT>& into, const ho
      // Nothing to do for the rest
      break;
    }
 -  return false;
++  FreeHostChain(from.data.pNext);
 +  return true;
  }
  
  void fex_custom_repack_entry(host_layout<VkCopyMemoryToImageInfoEXT>& into, const guest_layout<VkCopyMemoryToImageInfoEXT>& from) {
-@@ -2298,7 +2724,7 @@ void fex_custom_repack_entry(host_layout<VkCopyMemoryToImageInfoEXT>& into, cons
+@@ -2298,7 +2731,8 @@ void fex_custom_repack_entry(host_layout<VkCopyMemoryToImageInfoEXT>& into, cons
  
  bool fex_custom_repack_exit(guest_layout<VkCopyMemoryToImageInfoEXT>& into, const host_layout<VkCopyMemoryToImageInfoEXT>& from) {
    DeleteRepackedStructArray(from.data.regionCount, from.data.pRegions, into.data.pRegions);
 -  return false;
++  FreeHostChain(from.data.pNext);
 +  return true;
  }
  
  void fex_custom_repack_entry(host_layout<VkDependencyInfo>& into, const guest_layout<VkDependencyInfo>& from) {
-@@ -2312,7 +2738,7 @@ bool fex_custom_repack_exit(guest_layout<VkDependencyInfo>& into, const host_lay
+@@ -2312,7 +2746,8 @@ bool fex_custom_repack_exit(guest_layout<VkDependencyInfo>& into, const host_lay
    DeleteRepackedStructArray(from.data.memoryBarrierCount, from.data.pMemoryBarriers, into.data.pMemoryBarriers);
    DeleteRepackedStructArray(from.data.imageMemoryBarrierCount, from.data.pImageMemoryBarriers, into.data.pImageMemoryBarriers);
    DeleteRepackedStructArray(from.data.bufferMemoryBarrierCount, from.data.pBufferMemoryBarriers, into.data.pBufferMemoryBarriers);
 -  return false;
++  FreeHostChain(from.data.pNext);
 +  return true;
  }
  
  void fex_custom_repack_entry(host_layout<VkDescriptorUpdateTemplateCreateInfo>& into,
-@@ -2323,148 +2749,1630 @@ void fex_custom_repack_entry(host_layout<VkDescriptorUpdateTemplateCreateInfo>&
+@@ -2323,148 +2758,1639 @@ void fex_custom_repack_entry(host_layout<VkDescriptorUpdateTemplateCreateInfo>&
  
  bool fex_custom_repack_exit(guest_layout<VkDescriptorUpdateTemplateCreateInfo>& into, const host_layout<VkDescriptorUpdateTemplateCreateInfo>& from) {
    DeleteRepackedStructArray(from.data.descriptorUpdateEntryCount, from.data.pDescriptorUpdateEntries, into.data.pDescriptorUpdateEntries);
 -  return false;
 +  return true;
-+}
-+
+ }
+ 
 +void fex_custom_repack_entry(host_layout<VkSubmitInfo>& into, const guest_layout<VkSubmitInfo>& from) {
 +  default_fex_custom_repack_entry(into, from);
 +  into.data.pCommandBuffers = RepackStructArray<false>(from.data.commandBufferCount.data, from.data.pCommandBuffers).data();
@@ -1159,6 +1205,7 @@ index 592248e..19c7192 100644
 +
 +bool fex_custom_repack_exit(guest_layout<VkCommandBufferBeginInfo>& into, const host_layout<VkCommandBufferBeginInfo>& from) {
 +  DeleteRepackedOptionalStruct(from.data.pInheritanceInfo, into.data.pInheritanceInfo);
++  FreeHostChain(from.data.pNext);
 +  return true;
 +}
 +
@@ -1170,7 +1217,7 @@ index 592248e..19c7192 100644
 +}
 +
 +bool fex_custom_repack_exit(guest_layout<VkPipelineCacheCreateInfo>& into, const host_layout<VkPipelineCacheCreateInfo>& from) {
-+  // Nothing to do
++  FreeHostChain(from.data.pNext);
 +  return true;
 +}
 +
@@ -1182,7 +1229,7 @@ index 592248e..19c7192 100644
 +}
 +
 +bool fex_custom_repack_exit(guest_layout<VkRenderPassBeginInfo>& into, const host_layout<VkRenderPassBeginInfo>& from) {
-+  // Nothing to do
++  FreeHostChain(from.data.pNext);
 +  return true;
 +}
 +#define VULKAN_REGIONS_CUSTOM_REPACK(name)                                                         \
@@ -1247,8 +1294,8 @@ index 592248e..19c7192 100644
 +  case VK_DESCRIPTOR_TYPE_BLOCK_MATCH_IMAGE_QCOM: return true;
 +  default: return false;
 +  }
- }
- 
++}
++
 +// VkDescriptorImageInfo is 20 bytes on i386 and 24 bytes on the host, so arrays of them need repacking
 +void fex_custom_repack_entry(host_layout<VkWriteDescriptorSet>& into, const guest_layout<VkWriteDescriptorSet>& from) {
 +  default_fex_custom_repack_entry(into, from);
@@ -1334,9 +1381,7 @@ index 592248e..19c7192 100644
 +  into.data.pColorBlendState = RepackOptionalStruct(from.data.pColorBlendState);
 +  into.data.pDynamicState = RepackOptionalStruct(from.data.pDynamicState);
 +}
- 
--  if (!from.data.pVertexInputState.get_pointer()) {
--    into.data.pVertexInputState = nullptr;
++
 +bool fex_custom_repack_exit(guest_layout<VkGraphicsPipelineCreateInfo>& into, const host_layout<VkGraphicsPipelineCreateInfo>& from) {
 +  DeleteRepackedStructArray(from.data.pStages ? from.data.stageCount : 0, from.data.pStages, into.data.pStages);
 +  DeleteRepackedOptionalStruct(from.data.pVertexInputState, into.data.pVertexInputState);
@@ -1351,7 +1396,9 @@ index 592248e..19c7192 100644
 +  FreeHostChain(from.data.pNext);
 +  return true;
 +}
-+
+ 
+-  if (!from.data.pVertexInputState.get_pointer()) {
+-    into.data.pVertexInputState = nullptr;
 +void fex_custom_repack_entry(host_layout<VkDeviceCreateInfo>& into, const guest_layout<VkDeviceCreateInfo>& from) {
 +  default_fex_custom_repack_entry(into, from);
 +  into.data.pQueueCreateInfos = RepackStructArray(from.data.queueCreateInfoCount.data, from.data.pQueueCreateInfos).data();
@@ -1854,6 +1901,7 @@ index 592248e..19c7192 100644
 +
 +struct DeviceMemory32 {
 +  VkDeviceSize size;
++  bool placeable;
 +  void* guest;
 +  size_t reserved;
 +};
@@ -1961,11 +2009,20 @@ index 592248e..19c7192 100644
 -    into.data.pColorBlendState = nullptr;
 -  } else {
 -    into.data.pColorBlendState = &(new host_layout<VkPipelineColorBlendStateCreateInfo> {*from.data.pColorBlendState.get_pointer()})->data;
-+static void TrackMemory32(VkDevice device, VkDeviceMemory memory, VkDeviceSize size) {
++static void TrackMemory32(VkDevice device, VkDeviceMemory memory, const VkMemoryAllocateInfo* info) {
++  // Vulkan forbids placed maps of imported host pointers
++  bool placeable = true;
++  for (auto next = static_cast<const VkBaseInStructure*>(info->pNext); next; next = next->pNext) {
++    if (next->sType == VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT) {
++      placeable = false;
++    }
+   }
 +  std::lock_guard lk {Memory32Mutex};
-+  DeviceMemories32.insert_or_assign({device, memory}, DeviceMemory32 {size, nullptr, 0});
++  DeviceMemories32.insert_or_assign({device, memory}, DeviceMemory32 {info->allocationSize, placeable, nullptr, 0});
 +}
-+
+ 
+-  if (!from.data.pDynamicState.get_pointer()) {
+-    into.data.pDynamicState = nullptr;
 +static VkResult UnmapReserved32(PFN_vkUnmapMemory2KHR unmap, VkDevice device, VkDeviceMemory memory) {
 +  VkMemoryUnmapInfo info {VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO, nullptr, VK_MEMORY_UNMAP_RESERVE_BIT_EXT, memory};
 +  return unmap(device, &info);
@@ -1983,24 +2040,26 @@ index 592248e..19c7192 100644
 +      FEX::HLE::UnmapGuestMemory(mem->second.guest, mem->second.reserved);
 +    }
 +    DeviceMemories32.erase(mem);
-   }
++  }
 +}
- 
--  if (!from.data.pDynamicState.get_pointer()) {
--    into.data.pDynamicState = nullptr;
++
 +static VkResult MapMemory32(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, guest_layout<void**> data) {
 +  std::unique_lock lk {Memory32Mutex};
 +  auto placed = PlacedDevices32.find(device);
 +  auto mem = DeviceMemories32.find({device, memory});
 +  void* mapped = nullptr;
-+  if (placed == PlacedDevices32.end() || mem == DeviceMemories32.end()) {
++  if (placed == PlacedDevices32.end() || mem == DeviceMemories32.end() || !mem->second.placeable) {
++    VkDeviceSize length = size;
++    if (size == VK_WHOLE_SIZE) {
++      length = mem != DeviceMemories32.end() && mem->second.size > offset ? mem->second.size - offset : 0;
++    }
 +    lk.unlock();
 +    auto map = LDR_PTR(vkMapMemory) ? LDR_PTR(vkMapMemory) : reinterpret_cast<PFN_vkMapMemory>(LDR_PTR(vkGetDeviceProcAddr)(device, "vkMapMemory"));
 +    auto ret = map(device, memory, offset, size, 0, &mapped);
 +    if (ret != VK_SUCCESS) {
 +      return ret;
 +    }
-+    if (reinterpret_cast<uintptr_t>(mapped) >> 32) {
++    if (!length || reinterpret_cast<uintptr_t>(mapped) + length > (uint64_t {1} << 32)) {
 +      Host32(Host32_vkUnmapMemory, LDR_PTR(vkUnmapMemory), device, "vkUnmapMemory")(device, memory);
 +      return VK_ERROR_MEMORY_MAP_FAILED;
 +    }
@@ -2167,11 +2226,11 @@ index 592248e..19c7192 100644
 -  return false;
 +VkResult fexfn_impl_libvulkan_vkQueueSubmit2(VkQueue queue, uint32_t count, guest_layout<const VkSubmitInfo2*> submits, VkFence fence) {
 +  return QueueSubmit2(Host32(Host32_vkQueueSubmit2, LDR_PTR(vkQueueSubmit2)), queue, count, submits, fence);
-+}
+ }
 +
 +VkResult fexfn_impl_libvulkan_vkQueueSubmit2KHR(VkQueue queue, uint32_t count, guest_layout<const VkSubmitInfo2*> submits, VkFence fence) {
 +  return QueueSubmit2(Host32(Host32_vkQueueSubmit2KHR, LDR_PTR(vkQueueSubmit2KHR)), queue, count, submits, fence);
- }
++}
 +
 +// Device extensions whose commands or chained structs this thunk can't forward for 32-bit guests
 +static const std::unordered_set<std::string_view> UnsupportedDeviceExtensions32 = {
@@ -2331,10 +2390,15 @@ index 592248e..19c7192 100644
 +struct Custom32Function {
 +  std::string_view name;
 +  PFN_vkVoidFunction impl;
-+  PFN_vkVoidFunction* host;
++  void (*remember)(PFN_vkVoidFunction host);
 +};
 +
-+#define CUSTOM32(name) Custom32Function {#name, (PFN_vkVoidFunction)fexfn_impl_libvulkan_##name, (PFN_vkVoidFunction*)&Host32_##name}
++#define CUSTOM32(name)                                                                                     \
++  Custom32Function {                                                                                       \
++    #name, (PFN_vkVoidFunction)fexfn_impl_libvulkan_##name, [](PFN_vkVoidFunction host) {                  \
++      std::atomic_ref(Host32_##name).store(reinterpret_cast<PFN_##name>(host), std::memory_order_relaxed); \
++    }                                                                                                      \
++  }
 +static const Custom32Function Custom32Functions[] = {
 +  CUSTOM32(vkBindBufferMemory2),
 +  CUSTOM32(vkBindBufferMemory2KHR),
@@ -2380,466 +2444,457 @@ index 592248e..19c7192 100644
 +    if (!host) {
 +      return nullptr;
 +    }
-+    std::atomic_ref(*fn.host).store(host, std::memory_order_relaxed);
++    fn.remember(host);
 +    return fn.impl;
 +  }
 +  return nullptr;
 +}
 +
++// Generated commands call through these slots without synchronization. Each is written at most once, while
++// still empty, and a lookup synchronizes with that write before the guest gets the command.
++template<typename Fn>
++static void RememberOnce(Fn*& slot, PFN_vkVoidFunction fn) {
++  Fn* empty = nullptr;
++  std::atomic_ref(slot).compare_exchange_strong(empty, reinterpret_cast<Fn*>(fn), std::memory_order_acq_rel, std::memory_order_acquire);
++}
++
 +static PFN_vkVoidFunction RememberHost32Function(std::string_view name, PFN_vkVoidFunction fn) {
-+  static const std::unordered_map<std::string_view, PFN_vkVoidFunction*> slots {
-+    {"vkAcquireNextImage2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkAcquireNextImage2KHR},
-+    {"vkAcquireNextImageKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkAcquireNextImageKHR},
-+    {"vkAcquireXlibDisplayEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkAcquireXlibDisplayEXT},
-+    {"vkAllocateCommandBuffers", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkAllocateCommandBuffers},
-+    {"vkAllocateDescriptorSets", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkAllocateDescriptorSets},
-+    {"vkAllocateMemory", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkAllocateMemory},
-+    {"vkBeginCommandBuffer", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkBeginCommandBuffer},
-+    {"vkBindBufferMemory", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkBindBufferMemory},
-+    {"vkBindBufferMemory2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkBindBufferMemory2},
-+    {"vkBindBufferMemory2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkBindBufferMemory2KHR},
-+    {"vkBindImageMemory", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkBindImageMemory},
-+    {"vkBindImageMemory2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkBindImageMemory2},
-+    {"vkBindImageMemory2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkBindImageMemory2KHR},
-+    {"vkCmdBeginConditionalRenderingEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBeginConditionalRenderingEXT},
-+    {"vkCmdBeginDebugUtilsLabelEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBeginDebugUtilsLabelEXT},
-+    {"vkCmdBeginQuery", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBeginQuery},
-+    {"vkCmdBeginQueryIndexedEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBeginQueryIndexedEXT},
-+    {"vkCmdBeginRenderPass", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBeginRenderPass},
-+    {"vkCmdBeginRenderPass2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBeginRenderPass2},
-+    {"vkCmdBeginRenderPass2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBeginRenderPass2KHR},
-+    {"vkCmdBeginRendering", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBeginRendering},
-+    {"vkCmdBeginRenderingKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBeginRenderingKHR},
-+    {"vkCmdBeginTransformFeedbackEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBeginTransformFeedbackEXT},
-+    {"vkCmdBindDescriptorBufferEmbeddedSamplers2EXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindDescriptorBufferEmbeddedSamplers2EXT},
-+    {"vkCmdBindDescriptorBufferEmbeddedSamplersEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindDescriptorBufferEmbeddedSamplersEXT},
-+    {"vkCmdBindDescriptorBuffersEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindDescriptorBuffersEXT},
-+    {"vkCmdBindDescriptorSets", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindDescriptorSets},
-+    {"vkCmdBindDescriptorSets2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindDescriptorSets2},
-+    {"vkCmdBindDescriptorSets2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindDescriptorSets2KHR},
-+    {"vkCmdBindIndexBuffer", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindIndexBuffer},
-+    {"vkCmdBindIndexBuffer2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindIndexBuffer2},
-+    {"vkCmdBindIndexBuffer2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindIndexBuffer2KHR},
-+    {"vkCmdBindPipeline", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindPipeline},
-+    {"vkCmdBindResourceHeapEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindResourceHeapEXT},
-+    {"vkCmdBindSamplerHeapEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindSamplerHeapEXT},
-+    {"vkCmdBindShadersEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindShadersEXT},
-+    {"vkCmdBindTransformFeedbackBuffersEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindTransformFeedbackBuffersEXT},
-+    {"vkCmdBindVertexBuffers", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindVertexBuffers},
-+    {"vkCmdBindVertexBuffers2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindVertexBuffers2},
-+    {"vkCmdBindVertexBuffers2EXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBindVertexBuffers2EXT},
-+    {"vkCmdBlitImage", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBlitImage},
-+    {"vkCmdBlitImage2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBlitImage2},
-+    {"vkCmdBlitImage2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdBlitImage2KHR},
-+    {"vkCmdClearAttachments", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdClearAttachments},
-+    {"vkCmdClearColorImage", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdClearColorImage},
-+    {"vkCmdClearDepthStencilImage", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdClearDepthStencilImage},
-+    {"vkCmdCopyBuffer", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdCopyBuffer},
-+    {"vkCmdCopyBuffer2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdCopyBuffer2},
-+    {"vkCmdCopyBuffer2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdCopyBuffer2KHR},
-+    {"vkCmdCopyBufferToImage", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdCopyBufferToImage},
-+    {"vkCmdCopyBufferToImage2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdCopyBufferToImage2},
-+    {"vkCmdCopyBufferToImage2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdCopyBufferToImage2KHR},
-+    {"vkCmdCopyImage", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdCopyImage},
-+    {"vkCmdCopyImage2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdCopyImage2},
-+    {"vkCmdCopyImage2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdCopyImage2KHR},
-+    {"vkCmdCopyImageToBuffer", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdCopyImageToBuffer},
-+    {"vkCmdCopyImageToBuffer2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdCopyImageToBuffer2},
-+    {"vkCmdCopyImageToBuffer2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdCopyImageToBuffer2KHR},
-+    {"vkCmdCopyQueryPoolResults", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdCopyQueryPoolResults},
-+    {"vkCmdDecompressMemoryIndirectCountEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDecompressMemoryIndirectCountEXT},
-+    {"vkCmdDispatch", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDispatch},
-+    {"vkCmdDispatchBase", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDispatchBase},
-+    {"vkCmdDispatchIndirect", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDispatchIndirect},
-+    {"vkCmdDraw", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDraw},
-+    {"vkCmdDrawIndexed", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDrawIndexed},
-+    {"vkCmdDrawIndexedIndirect", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDrawIndexedIndirect},
-+    {"vkCmdDrawIndexedIndirectCount", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDrawIndexedIndirectCount},
-+    {"vkCmdDrawIndexedIndirectCountKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDrawIndexedIndirectCountKHR},
-+    {"vkCmdDrawIndirect", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDrawIndirect},
-+    {"vkCmdDrawIndirectByteCountEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDrawIndirectByteCountEXT},
-+    {"vkCmdDrawIndirectCount", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDrawIndirectCount},
-+    {"vkCmdDrawIndirectCountKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDrawIndirectCountKHR},
-+    {"vkCmdDrawMeshTasksEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDrawMeshTasksEXT},
-+    {"vkCmdDrawMeshTasksIndirectCountEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDrawMeshTasksIndirectCountEXT},
-+    {"vkCmdDrawMeshTasksIndirectEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDrawMeshTasksIndirectEXT},
-+    {"vkCmdDrawMultiEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDrawMultiEXT},
-+    {"vkCmdDrawMultiIndexedEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdDrawMultiIndexedEXT},
-+    {"vkCmdEndConditionalRenderingEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdEndConditionalRenderingEXT},
-+    {"vkCmdEndDebugUtilsLabelEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdEndDebugUtilsLabelEXT},
-+    {"vkCmdEndQuery", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdEndQuery},
-+    {"vkCmdEndQueryIndexedEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdEndQueryIndexedEXT},
-+    {"vkCmdEndRenderPass", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdEndRenderPass},
-+    {"vkCmdEndRenderPass2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdEndRenderPass2},
-+    {"vkCmdEndRenderPass2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdEndRenderPass2KHR},
-+    {"vkCmdEndRendering", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdEndRendering},
-+    {"vkCmdEndRenderingKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdEndRenderingKHR},
-+    {"vkCmdEndTransformFeedbackEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdEndTransformFeedbackEXT},
-+    {"vkCmdExecuteCommands", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdExecuteCommands},
-+    {"vkCmdFillBuffer", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdFillBuffer},
-+    {"vkCmdInsertDebugUtilsLabelEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdInsertDebugUtilsLabelEXT},
-+    {"vkCmdNextSubpass", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdNextSubpass},
-+    {"vkCmdNextSubpass2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdNextSubpass2},
-+    {"vkCmdNextSubpass2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdNextSubpass2KHR},
-+    {"vkCmdPipelineBarrier", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPipelineBarrier},
-+    {"vkCmdPipelineBarrier2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPipelineBarrier2},
-+    {"vkCmdPipelineBarrier2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPipelineBarrier2KHR},
-+    {"vkCmdPushConstants", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPushConstants},
-+    {"vkCmdPushConstants2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPushConstants2},
-+    {"vkCmdPushConstants2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPushConstants2KHR},
-+    {"vkCmdPushDescriptorSet", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPushDescriptorSet},
-+    {"vkCmdPushDescriptorSet2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPushDescriptorSet2},
-+    {"vkCmdPushDescriptorSet2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPushDescriptorSet2KHR},
-+    {"vkCmdPushDescriptorSetKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPushDescriptorSetKHR},
-+    {"vkCmdPushDescriptorSetWithTemplate", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPushDescriptorSetWithTemplate},
-+    {"vkCmdPushDescriptorSetWithTemplate2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPushDescriptorSetWithTemplate2},
-+    {"vkCmdPushDescriptorSetWithTemplate2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPushDescriptorSetWithTemplate2KHR},
-+    {"vkCmdPushDescriptorSetWithTemplateKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdPushDescriptorSetWithTemplateKHR},
-+    {"vkCmdResetEvent", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdResetEvent},
-+    {"vkCmdResetEvent2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdResetEvent2},
-+    {"vkCmdResetEvent2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdResetEvent2KHR},
-+    {"vkCmdResetQueryPool", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdResetQueryPool},
-+    {"vkCmdResolveImage", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdResolveImage},
-+    {"vkCmdResolveImage2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdResolveImage2},
-+    {"vkCmdResolveImage2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdResolveImage2KHR},
-+    {"vkCmdSetAlphaToCoverageEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetAlphaToCoverageEnableEXT},
-+    {"vkCmdSetAlphaToOneEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetAlphaToOneEnableEXT},
-+    {"vkCmdSetAttachmentFeedbackLoopEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetAttachmentFeedbackLoopEnableEXT},
-+    {"vkCmdSetBlendConstants", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetBlendConstants},
-+    {"vkCmdSetCheckpointNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetCheckpointNV},
-+    {"vkCmdSetColorBlendAdvancedEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetColorBlendAdvancedEXT},
-+    {"vkCmdSetColorBlendEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetColorBlendEnableEXT},
-+    {"vkCmdSetColorBlendEquationEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetColorBlendEquationEXT},
-+    {"vkCmdSetColorWriteEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetColorWriteEnableEXT},
-+    {"vkCmdSetColorWriteMaskEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetColorWriteMaskEXT},
-+    {"vkCmdSetConservativeRasterizationModeEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetConservativeRasterizationModeEXT},
-+    {"vkCmdSetCoverageModulationModeNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetCoverageModulationModeNV},
-+    {"vkCmdSetCoverageModulationTableEnableNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetCoverageModulationTableEnableNV},
-+    {"vkCmdSetCoverageModulationTableNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetCoverageModulationTableNV},
-+    {"vkCmdSetCoverageReductionModeNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetCoverageReductionModeNV},
-+    {"vkCmdSetCoverageToColorEnableNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetCoverageToColorEnableNV},
-+    {"vkCmdSetCoverageToColorLocationNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetCoverageToColorLocationNV},
-+    {"vkCmdSetCullMode", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetCullMode},
-+    {"vkCmdSetCullModeEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetCullModeEXT},
-+    {"vkCmdSetDepthBias", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthBias},
-+    {"vkCmdSetDepthBias2EXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthBias2EXT},
-+    {"vkCmdSetDepthBiasEnable", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthBiasEnable},
-+    {"vkCmdSetDepthBiasEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthBiasEnableEXT},
-+    {"vkCmdSetDepthBounds", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthBounds},
-+    {"vkCmdSetDepthBoundsTestEnable", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthBoundsTestEnable},
-+    {"vkCmdSetDepthBoundsTestEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthBoundsTestEnableEXT},
-+    {"vkCmdSetDepthClampEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthClampEnableEXT},
-+    {"vkCmdSetDepthClampRangeEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthClampRangeEXT},
-+    {"vkCmdSetDepthClipEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthClipEnableEXT},
-+    {"vkCmdSetDepthClipNegativeOneToOneEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthClipNegativeOneToOneEXT},
-+    {"vkCmdSetDepthCompareOp", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthCompareOp},
-+    {"vkCmdSetDepthCompareOpEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthCompareOpEXT},
-+    {"vkCmdSetDepthTestEnable", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthTestEnable},
-+    {"vkCmdSetDepthTestEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthTestEnableEXT},
-+    {"vkCmdSetDepthWriteEnable", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthWriteEnable},
-+    {"vkCmdSetDepthWriteEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDepthWriteEnableEXT},
-+    {"vkCmdSetDescriptorBufferOffsets2EXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDescriptorBufferOffsets2EXT},
-+    {"vkCmdSetDescriptorBufferOffsetsEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDescriptorBufferOffsetsEXT},
-+    {"vkCmdSetDeviceMask", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetDeviceMask},
-+    {"vkCmdSetEvent", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetEvent},
-+    {"vkCmdSetEvent2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetEvent2},
-+    {"vkCmdSetEvent2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetEvent2KHR},
-+    {"vkCmdSetExtraPrimitiveOverestimationSizeEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetExtraPrimitiveOverestimationSizeEXT},
-+    {"vkCmdSetFragmentShadingRateKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetFragmentShadingRateKHR},
-+    {"vkCmdSetFrontFace", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetFrontFace},
-+    {"vkCmdSetFrontFaceEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetFrontFaceEXT},
-+    {"vkCmdSetLineRasterizationModeEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetLineRasterizationModeEXT},
-+    {"vkCmdSetLineStipple", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetLineStipple},
-+    {"vkCmdSetLineStippleEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetLineStippleEXT},
-+    {"vkCmdSetLineStippleEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetLineStippleEnableEXT},
-+    {"vkCmdSetLineStippleKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetLineStippleKHR},
-+    {"vkCmdSetLineWidth", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetLineWidth},
-+    {"vkCmdSetLogicOpEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetLogicOpEXT},
-+    {"vkCmdSetLogicOpEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetLogicOpEnableEXT},
-+    {"vkCmdSetPatchControlPointsEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetPatchControlPointsEXT},
-+    {"vkCmdSetPolygonModeEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetPolygonModeEXT},
-+    {"vkCmdSetPrimitiveRestartEnable", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetPrimitiveRestartEnable},
-+    {"vkCmdSetPrimitiveRestartEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetPrimitiveRestartEnableEXT},
-+    {"vkCmdSetPrimitiveTopology", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetPrimitiveTopology},
-+    {"vkCmdSetPrimitiveTopologyEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetPrimitiveTopologyEXT},
-+    {"vkCmdSetProvokingVertexModeEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetProvokingVertexModeEXT},
-+    {"vkCmdSetRasterizationSamplesEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetRasterizationSamplesEXT},
-+    {"vkCmdSetRasterizationStreamEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetRasterizationStreamEXT},
-+    {"vkCmdSetRasterizerDiscardEnable", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetRasterizerDiscardEnable},
-+    {"vkCmdSetRasterizerDiscardEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetRasterizerDiscardEnableEXT},
-+    {"vkCmdSetRenderingAttachmentLocations", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetRenderingAttachmentLocations},
-+    {"vkCmdSetRenderingInputAttachmentIndices", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetRenderingInputAttachmentIndices},
-+    {"vkCmdSetRepresentativeFragmentTestEnableNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetRepresentativeFragmentTestEnableNV},
-+    {"vkCmdSetSampleLocationsEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetSampleLocationsEXT},
-+    {"vkCmdSetSampleLocationsEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetSampleLocationsEnableEXT},
-+    {"vkCmdSetSampleMaskEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetSampleMaskEXT},
-+    {"vkCmdSetScissor", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetScissor},
-+    {"vkCmdSetScissorWithCount", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetScissorWithCount},
-+    {"vkCmdSetScissorWithCountEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetScissorWithCountEXT},
-+    {"vkCmdSetShadingRateImageEnableNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetShadingRateImageEnableNV},
-+    {"vkCmdSetStencilCompareMask", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetStencilCompareMask},
-+    {"vkCmdSetStencilOp", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetStencilOp},
-+    {"vkCmdSetStencilOpEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetStencilOpEXT},
-+    {"vkCmdSetStencilReference", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetStencilReference},
-+    {"vkCmdSetStencilTestEnable", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetStencilTestEnable},
-+    {"vkCmdSetStencilTestEnableEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetStencilTestEnableEXT},
-+    {"vkCmdSetStencilWriteMask", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetStencilWriteMask},
-+    {"vkCmdSetTessellationDomainOriginEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetTessellationDomainOriginEXT},
-+    {"vkCmdSetVertexInputEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetVertexInputEXT},
-+    {"vkCmdSetViewport", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetViewport},
-+    {"vkCmdSetViewportSwizzleNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetViewportSwizzleNV},
-+    {"vkCmdSetViewportWScalingEnableNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetViewportWScalingEnableNV},
-+    {"vkCmdSetViewportWithCount", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetViewportWithCount},
-+    {"vkCmdSetViewportWithCountEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdSetViewportWithCountEXT},
-+    {"vkCmdUpdateBuffer", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdUpdateBuffer},
-+    {"vkCmdWaitEvents", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdWaitEvents},
-+    {"vkCmdWaitEvents2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdWaitEvents2},
-+    {"vkCmdWaitEvents2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdWaitEvents2KHR},
-+    {"vkCmdWriteBufferMarker2AMD", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdWriteBufferMarker2AMD},
-+    {"vkCmdWriteBufferMarkerAMD", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdWriteBufferMarkerAMD},
-+    {"vkCmdWriteTimestamp", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdWriteTimestamp},
-+    {"vkCmdWriteTimestamp2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdWriteTimestamp2},
-+    {"vkCmdWriteTimestamp2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCmdWriteTimestamp2KHR},
-+    {"vkCopyMemoryToImage", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCopyMemoryToImage},
-+    {"vkCopyMemoryToImageEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCopyMemoryToImageEXT},
-+    {"vkCreateBuffer", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateBuffer},
-+    {"vkCreateBufferView", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateBufferView},
-+    {"vkCreateCommandPool", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateCommandPool},
-+    {"vkCreateComputePipelines", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateComputePipelines},
-+    {"vkCreateCuFunctionNVX", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateCuFunctionNVX},
-+    {"vkCreateDebugReportCallbackEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateDebugReportCallbackEXT},
-+    {"vkCreateDebugUtilsMessengerEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateDebugUtilsMessengerEXT},
-+    {"vkCreateDescriptorPool", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateDescriptorPool},
-+    {"vkCreateDescriptorSetLayout", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateDescriptorSetLayout},
-+    {"vkCreateDescriptorUpdateTemplate", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateDescriptorUpdateTemplate},
-+    {"vkCreateDescriptorUpdateTemplateKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateDescriptorUpdateTemplateKHR},
-+    {"vkCreateDevice", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateDevice},
-+    {"vkCreateEvent", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateEvent},
-+    {"vkCreateFence", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateFence},
-+    {"vkCreateFramebuffer", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateFramebuffer},
-+    {"vkCreateGraphicsPipelines", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateGraphicsPipelines},
-+    {"vkCreateImage", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateImage},
-+    {"vkCreateImageView", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateImageView},
-+    {"vkCreateInstance", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateInstance},
-+    {"vkCreatePipelineCache", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreatePipelineCache},
-+    {"vkCreatePipelineLayout", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreatePipelineLayout},
-+    {"vkCreatePrivateDataSlot", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreatePrivateDataSlot},
-+    {"vkCreateQueryPool", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateQueryPool},
-+    {"vkCreateRenderPass", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateRenderPass},
-+    {"vkCreateRenderPass2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateRenderPass2},
-+    {"vkCreateRenderPass2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateRenderPass2KHR},
-+    {"vkCreateSampler", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateSampler},
-+    {"vkCreateSamplerYcbcrConversion", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateSamplerYcbcrConversion},
-+    {"vkCreateSemaphore", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateSemaphore},
-+    {"vkCreateShaderModule", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateShaderModule},
-+    {"vkCreateSwapchainKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateSwapchainKHR},
-+    {"vkCreateWaylandSurfaceKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateWaylandSurfaceKHR},
-+    {"vkCreateXcbSurfaceKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateXcbSurfaceKHR},
-+    {"vkCreateXlibSurfaceKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkCreateXlibSurfaceKHR},
-+    {"vkDebugReportMessageEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDebugReportMessageEXT},
-+    {"vkDestroyBuffer", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyBuffer},
-+    {"vkDestroyBufferView", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyBufferView},
-+    {"vkDestroyCommandPool", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyCommandPool},
-+    {"vkDestroyCuFunctionNVX", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyCuFunctionNVX},
-+    {"vkDestroyCuModuleNVX", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyCuModuleNVX},
-+    {"vkDestroyDataGraphPipelineSessionARM", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyDataGraphPipelineSessionARM},
-+    {"vkDestroyDebugReportCallbackEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyDebugReportCallbackEXT},
-+    {"vkDestroyDebugUtilsMessengerEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyDebugUtilsMessengerEXT},
-+    {"vkDestroyDescriptorPool", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyDescriptorPool},
-+    {"vkDestroyDescriptorSetLayout", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyDescriptorSetLayout},
-+    {"vkDestroyDescriptorUpdateTemplate", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyDescriptorUpdateTemplate},
-+    {"vkDestroyDescriptorUpdateTemplateKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyDescriptorUpdateTemplateKHR},
-+    {"vkDestroyDevice", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyDevice},
-+    {"vkDestroyEvent", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyEvent},
-+    {"vkDestroyExternalComputeQueueNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyExternalComputeQueueNV},
-+    {"vkDestroyFence", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyFence},
-+    {"vkDestroyFramebuffer", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyFramebuffer},
-+    {"vkDestroyImage", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyImage},
-+    {"vkDestroyImageView", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyImageView},
-+    {"vkDestroyInstance", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyInstance},
-+    {"vkDestroyPipeline", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyPipeline},
-+    {"vkDestroyPipelineCache", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyPipelineCache},
-+    {"vkDestroyPipelineLayout", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyPipelineLayout},
-+    {"vkDestroyPrivateDataSlot", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyPrivateDataSlot},
-+    {"vkDestroyQueryPool", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyQueryPool},
-+    {"vkDestroyRenderPass", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyRenderPass},
-+    {"vkDestroySampler", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroySampler},
-+    {"vkDestroySamplerYcbcrConversion", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroySamplerYcbcrConversion},
-+    {"vkDestroySemaphore", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroySemaphore},
-+    {"vkDestroyShaderEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyShaderEXT},
-+    {"vkDestroyShaderModule", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyShaderModule},
-+    {"vkDestroySurfaceKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroySurfaceKHR},
-+    {"vkDestroySwapchainKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroySwapchainKHR},
-+    {"vkDestroyTensorARM", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyTensorARM},
-+    {"vkDestroyTensorViewARM", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDestroyTensorViewARM},
-+    {"vkDeviceWaitIdle", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkDeviceWaitIdle},
-+    {"vkEndCommandBuffer", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkEndCommandBuffer},
-+    {"vkEnumerateDeviceExtensionProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkEnumerateDeviceExtensionProperties},
-+    {"vkEnumerateDeviceLayerProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkEnumerateDeviceLayerProperties},
-+    {"vkEnumerateInstanceExtensionProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkEnumerateInstanceExtensionProperties},
-+    {"vkEnumerateInstanceLayerProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkEnumerateInstanceLayerProperties},
-+    {"vkEnumerateInstanceVersion", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkEnumerateInstanceVersion},
-+    {"vkEnumeratePhysicalDevices", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkEnumeratePhysicalDevices},
-+    {"vkFlushMappedMemoryRanges", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkFlushMappedMemoryRanges},
-+    {"vkFreeCommandBuffers", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkFreeCommandBuffers},
-+    {"vkFreeDescriptorSets", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkFreeDescriptorSets},
-+    {"vkFreeMemory", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkFreeMemory},
-+    {"vkGetAccelerationStructureOpaqueCaptureDescriptorDataEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetAccelerationStructureOpaqueCaptureDescriptorDataEXT},
-+    {"vkGetBufferDeviceAddress", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetBufferDeviceAddress},
-+    {"vkGetBufferDeviceAddressKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetBufferDeviceAddressKHR},
-+    {"vkGetBufferMemoryRequirements", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetBufferMemoryRequirements},
-+    {"vkGetBufferMemoryRequirements2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetBufferMemoryRequirements2},
-+    {"vkGetBufferMemoryRequirements2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetBufferMemoryRequirements2KHR},
-+    {"vkGetBufferOpaqueCaptureAddress", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetBufferOpaqueCaptureAddress},
-+    {"vkGetBufferOpaqueCaptureAddressKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetBufferOpaqueCaptureAddressKHR},
-+    {"vkGetBufferOpaqueCaptureDescriptorDataEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetBufferOpaqueCaptureDescriptorDataEXT},
-+    {"vkGetCalibratedTimestampsEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetCalibratedTimestampsEXT},
-+    {"vkGetCalibratedTimestampsKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetCalibratedTimestampsKHR},
-+    {"vkGetDescriptorEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDescriptorEXT},
-+    {"vkGetDescriptorSetLayoutBindingOffsetEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDescriptorSetLayoutBindingOffsetEXT},
-+    {"vkGetDescriptorSetLayoutSizeEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDescriptorSetLayoutSizeEXT},
-+    {"vkGetDescriptorSetLayoutSupport", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDescriptorSetLayoutSupport},
-+    {"vkGetDescriptorSetLayoutSupportKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDescriptorSetLayoutSupportKHR},
-+    {"vkGetDeviceBufferMemoryRequirements", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceBufferMemoryRequirements},
-+    {"vkGetDeviceBufferMemoryRequirementsKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceBufferMemoryRequirementsKHR},
-+    {"vkGetDeviceGroupPeerMemoryFeatures", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceGroupPeerMemoryFeatures},
-+    {"vkGetDeviceGroupPresentCapabilitiesKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceGroupPresentCapabilitiesKHR},
-+    {"vkGetDeviceGroupSurfacePresentModesKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceGroupSurfacePresentModesKHR},
-+    {"vkGetDeviceImageMemoryRequirements", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceImageMemoryRequirements},
-+    {"vkGetDeviceImageMemoryRequirementsKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceImageMemoryRequirementsKHR},
-+    {"vkGetDeviceImageSubresourceLayout", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceImageSubresourceLayout},
-+    {"vkGetDeviceImageSubresourceLayoutKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceImageSubresourceLayoutKHR},
-+    {"vkGetDeviceMemoryCommitment", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceMemoryCommitment},
-+    {"vkGetDeviceMemoryOpaqueCaptureAddress", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceMemoryOpaqueCaptureAddress},
-+    {"vkGetDeviceMemoryOpaqueCaptureAddressKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceMemoryOpaqueCaptureAddressKHR},
-+    {"vkGetDeviceQueue", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceQueue},
-+    {"vkGetDeviceQueue2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetDeviceQueue2},
-+    {"vkGetEventStatus", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetEventStatus},
-+    {"vkGetFenceFdKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetFenceFdKHR},
-+    {"vkGetFenceStatus", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetFenceStatus},
-+    {"vkGetImageMemoryRequirements", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetImageMemoryRequirements},
-+    {"vkGetImageMemoryRequirements2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetImageMemoryRequirements2},
-+    {"vkGetImageMemoryRequirements2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetImageMemoryRequirements2KHR},
-+    {"vkGetImageOpaqueCaptureDescriptorDataEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetImageOpaqueCaptureDescriptorDataEXT},
-+    {"vkGetImageSparseMemoryRequirements", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetImageSparseMemoryRequirements},
-+    {"vkGetImageSubresourceLayout", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetImageSubresourceLayout},
-+    {"vkGetImageSubresourceLayout2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetImageSubresourceLayout2},
-+    {"vkGetImageSubresourceLayout2EXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetImageSubresourceLayout2EXT},
-+    {"vkGetImageSubresourceLayout2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetImageSubresourceLayout2KHR},
-+    {"vkGetImageViewAddressNVX", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetImageViewAddressNVX},
-+    {"vkGetImageViewHandleNVX", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetImageViewHandleNVX},
-+    {"vkGetImageViewOpaqueCaptureDescriptorDataEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetImageViewOpaqueCaptureDescriptorDataEXT},
-+    {"vkGetMemoryFdKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetMemoryFdKHR},
-+    {"vkGetMemoryFdPropertiesKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetMemoryFdPropertiesKHR},
-+    {"vkGetMemoryHostPointerPropertiesEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetMemoryHostPointerPropertiesEXT},
-+    {"vkGetPhysicalDeviceCalibrateableTimeDomainsEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT},
-+    {"vkGetPhysicalDeviceCalibrateableTimeDomainsKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceCalibrateableTimeDomainsKHR},
-+    {"vkGetPhysicalDeviceDescriptorSizeEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceDescriptorSizeEXT},
-+    {"vkGetPhysicalDeviceExternalBufferProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceExternalBufferProperties},
-+    {"vkGetPhysicalDeviceExternalFenceProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceExternalFenceProperties},
-+    {"vkGetPhysicalDeviceExternalSemaphoreProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceExternalSemaphoreProperties},
-+    {"vkGetPhysicalDeviceFeatures", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceFeatures},
-+    {"vkGetPhysicalDeviceFeatures2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceFeatures2},
-+    {"vkGetPhysicalDeviceFeatures2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceFeatures2KHR},
-+    {"vkGetPhysicalDeviceFormatProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceFormatProperties},
-+    {"vkGetPhysicalDeviceFormatProperties2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceFormatProperties2},
-+    {"vkGetPhysicalDeviceFormatProperties2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceFormatProperties2KHR},
-+    {"vkGetPhysicalDeviceImageFormatProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceImageFormatProperties},
-+    {"vkGetPhysicalDeviceImageFormatProperties2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceImageFormatProperties2},
-+    {"vkGetPhysicalDeviceImageFormatProperties2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceImageFormatProperties2KHR},
-+    {"vkGetPhysicalDeviceMemoryProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceMemoryProperties},
-+    {"vkGetPhysicalDeviceMemoryProperties2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceMemoryProperties2},
-+    {"vkGetPhysicalDeviceMemoryProperties2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceMemoryProperties2KHR},
-+    {"vkGetPhysicalDeviceMultisamplePropertiesEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceMultisamplePropertiesEXT},
-+    {"vkGetPhysicalDevicePresentRectanglesKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDevicePresentRectanglesKHR},
-+    {"vkGetPhysicalDeviceProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceProperties},
-+    {"vkGetPhysicalDeviceProperties2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceProperties2},
-+    {"vkGetPhysicalDeviceProperties2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceProperties2KHR},
-+    {"vkGetPhysicalDeviceQueueFamilyProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceQueueFamilyProperties},
-+    {"vkGetPhysicalDeviceQueueFamilyProperties2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceQueueFamilyProperties2},
-+    {"vkGetPhysicalDeviceQueueFamilyProperties2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceQueueFamilyProperties2KHR},
-+    {"vkGetPhysicalDeviceSparseImageFormatProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceSparseImageFormatProperties},
-+    {"vkGetPhysicalDeviceSurfaceCapabilities2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceSurfaceCapabilities2KHR},
-+    {"vkGetPhysicalDeviceSurfaceCapabilitiesKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceSurfaceCapabilitiesKHR},
-+    {"vkGetPhysicalDeviceSurfaceFormats2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceSurfaceFormats2KHR},
-+    {"vkGetPhysicalDeviceSurfaceFormatsKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceSurfaceFormatsKHR},
-+    {"vkGetPhysicalDeviceSurfacePresentModesKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceSurfacePresentModesKHR},
-+    {"vkGetPhysicalDeviceSurfaceSupportKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceSurfaceSupportKHR},
-+    {"vkGetPhysicalDeviceToolProperties", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceToolProperties},
-+    {"vkGetPhysicalDeviceToolPropertiesEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceToolPropertiesEXT},
-+    {"vkGetPhysicalDeviceWaylandPresentationSupportKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceWaylandPresentationSupportKHR},
-+    {"vkGetPhysicalDeviceXcbPresentationSupportKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceXcbPresentationSupportKHR},
-+    {"vkGetPhysicalDeviceXlibPresentationSupportKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPhysicalDeviceXlibPresentationSupportKHR},
-+    {"vkGetPipelineCacheData", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPipelineCacheData},
-+    {"vkGetPrivateData", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetPrivateData},
-+    {"vkGetQueryPoolResults", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetQueryPoolResults},
-+    {"vkGetRandROutputDisplayEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetRandROutputDisplayEXT},
-+    {"vkGetRenderAreaGranularity", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetRenderAreaGranularity},
-+    {"vkGetRenderingAreaGranularity", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetRenderingAreaGranularity},
-+    {"vkGetRenderingAreaGranularityKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetRenderingAreaGranularityKHR},
-+    {"vkGetSamplerOpaqueCaptureDescriptorDataEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetSamplerOpaqueCaptureDescriptorDataEXT},
-+    {"vkGetSemaphoreCounterValue", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetSemaphoreCounterValue},
-+    {"vkGetSemaphoreCounterValueKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetSemaphoreCounterValueKHR},
-+    {"vkGetSemaphoreFdKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetSemaphoreFdKHR},
-+    {"vkGetShaderModuleCreateInfoIdentifierEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetShaderModuleCreateInfoIdentifierEXT},
-+    {"vkGetShaderModuleIdentifierEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetShaderModuleIdentifierEXT},
-+    {"vkGetSwapchainImagesKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetSwapchainImagesKHR},
-+    {"vkGetSwapchainTimingPropertiesEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkGetSwapchainTimingPropertiesEXT},
-+    {"vkImportFenceFdKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkImportFenceFdKHR},
-+    {"vkImportSemaphoreFdKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkImportSemaphoreFdKHR},
-+    {"vkInvalidateMappedMemoryRanges", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkInvalidateMappedMemoryRanges},
-+    {"vkLatencySleepNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkLatencySleepNV},
-+    {"vkMapMemory", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkMapMemory},
-+    {"vkMapMemory2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkMapMemory2},
-+    {"vkMapMemory2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkMapMemory2KHR},
-+    {"vkMergePipelineCaches", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkMergePipelineCaches},
-+    {"vkQueueBeginDebugUtilsLabelEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkQueueBeginDebugUtilsLabelEXT},
-+    {"vkQueueEndDebugUtilsLabelEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkQueueEndDebugUtilsLabelEXT},
-+    {"vkQueueInsertDebugUtilsLabelEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkQueueInsertDebugUtilsLabelEXT},
-+    {"vkQueueNotifyOutOfBandNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkQueueNotifyOutOfBandNV},
-+    {"vkQueuePresentKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkQueuePresentKHR},
-+    {"vkQueueSubmit", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkQueueSubmit},
-+    {"vkQueueSubmit2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkQueueSubmit2},
-+    {"vkQueueSubmit2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkQueueSubmit2KHR},
-+    {"vkQueueWaitIdle", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkQueueWaitIdle},
-+    {"vkRegisterCustomBorderColorEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkRegisterCustomBorderColorEXT},
-+    {"vkReleaseSwapchainImagesEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkReleaseSwapchainImagesEXT},
-+    {"vkReleaseSwapchainImagesKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkReleaseSwapchainImagesKHR},
-+    {"vkResetCommandBuffer", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkResetCommandBuffer},
-+    {"vkResetCommandPool", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkResetCommandPool},
-+    {"vkResetDescriptorPool", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkResetDescriptorPool},
-+    {"vkResetEvent", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkResetEvent},
-+    {"vkResetFences", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkResetFences},
-+    {"vkResetQueryPool", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkResetQueryPool},
-+    {"vkSetDebugUtilsObjectNameEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkSetDebugUtilsObjectNameEXT},
-+    {"vkSetDeviceMemoryPriorityEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkSetDeviceMemoryPriorityEXT},
-+    {"vkSetEvent", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkSetEvent},
-+    {"vkSetLatencyMarkerNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkSetLatencyMarkerNV},
-+    {"vkSetLatencySleepModeNV", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkSetLatencySleepModeNV},
-+    {"vkSetPrivateData", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkSetPrivateData},
-+    {"vkSetSwapchainPresentTimingQueueSizeEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkSetSwapchainPresentTimingQueueSizeEXT},
-+    {"vkSignalSemaphore", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkSignalSemaphore},
-+    {"vkSignalSemaphoreKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkSignalSemaphoreKHR},
-+    {"vkTransitionImageLayout", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkTransitionImageLayout},
-+    {"vkTransitionImageLayoutEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkTransitionImageLayoutEXT},
-+    {"vkTrimCommandPool", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkTrimCommandPool},
-+    {"vkTrimCommandPoolKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkTrimCommandPoolKHR},
-+    {"vkUnmapMemory", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkUnmapMemory},
-+    {"vkUnmapMemory2", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkUnmapMemory2},
-+    {"vkUnmapMemory2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkUnmapMemory2KHR},
-+    {"vkUnregisterCustomBorderColorEXT", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkUnregisterCustomBorderColorEXT},
-+    {"vkUpdateDescriptorSetWithTemplate", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkUpdateDescriptorSetWithTemplate},
-+    {"vkUpdateDescriptorSetWithTemplateKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkUpdateDescriptorSetWithTemplateKHR},
-+    {"vkUpdateDescriptorSets", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkUpdateDescriptorSets},
-+    {"vkWaitForFences", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkWaitForFences},
-+    {"vkWaitForPresent2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkWaitForPresent2KHR},
-+    {"vkWaitForPresentKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkWaitForPresentKHR},
-+    {"vkWaitSemaphores", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkWaitSemaphores},
-+    {"vkWaitSemaphoresKHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkWaitSemaphoresKHR},
++  static const std::unordered_map<std::string_view, void (*)(PFN_vkVoidFunction)> slots {
++    {"vkAcquireNextImage2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkAcquireNextImage2KHR, fn); }},
++    {"vkAcquireNextImageKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkAcquireNextImageKHR, fn); }},
++    {"vkAllocateDescriptorSets", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkAllocateDescriptorSets, fn); }},
++    {"vkBeginCommandBuffer", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkBeginCommandBuffer, fn); }},
++    {"vkBindBufferMemory", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkBindBufferMemory, fn); }},
++    {"vkBindBufferMemory2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkBindBufferMemory2, fn); }},
++    {"vkBindBufferMemory2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkBindBufferMemory2KHR, fn); }},
++    {"vkBindImageMemory", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkBindImageMemory, fn); }},
++    {"vkBindImageMemory2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkBindImageMemory2, fn); }},
++    {"vkBindImageMemory2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkBindImageMemory2KHR, fn); }},
++    {"vkCmdBeginConditionalRenderingEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBeginConditionalRenderingEXT, fn); }},
++    {"vkCmdBeginDebugUtilsLabelEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBeginDebugUtilsLabelEXT, fn); }},
++    {"vkCmdBeginQuery", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBeginQuery, fn); }},
++    {"vkCmdBeginQueryIndexedEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBeginQueryIndexedEXT, fn); }},
++    {"vkCmdBeginRenderPass", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBeginRenderPass, fn); }},
++    {"vkCmdBeginRenderPass2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBeginRenderPass2, fn); }},
++    {"vkCmdBeginRenderPass2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBeginRenderPass2KHR, fn); }},
++    {"vkCmdBeginRendering", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBeginRendering, fn); }},
++    {"vkCmdBeginRenderingKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBeginRenderingKHR, fn); }},
++    {"vkCmdBeginTransformFeedbackEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBeginTransformFeedbackEXT, fn); }},
++    {"vkCmdBindDescriptorBufferEmbeddedSamplers2EXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindDescriptorBufferEmbeddedSamplers2EXT, fn); }},
++    {"vkCmdBindDescriptorBufferEmbeddedSamplersEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindDescriptorBufferEmbeddedSamplersEXT, fn); }},
++    {"vkCmdBindDescriptorBuffersEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindDescriptorBuffersEXT, fn); }},
++    {"vkCmdBindDescriptorSets", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindDescriptorSets, fn); }},
++    {"vkCmdBindDescriptorSets2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindDescriptorSets2, fn); }},
++    {"vkCmdBindDescriptorSets2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindDescriptorSets2KHR, fn); }},
++    {"vkCmdBindIndexBuffer", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindIndexBuffer, fn); }},
++    {"vkCmdBindIndexBuffer2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindIndexBuffer2, fn); }},
++    {"vkCmdBindIndexBuffer2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindIndexBuffer2KHR, fn); }},
++    {"vkCmdBindPipeline", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindPipeline, fn); }},
++    {"vkCmdBindResourceHeapEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindResourceHeapEXT, fn); }},
++    {"vkCmdBindSamplerHeapEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindSamplerHeapEXT, fn); }},
++    {"vkCmdBindShadersEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindShadersEXT, fn); }},
++    {"vkCmdBindTransformFeedbackBuffersEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindTransformFeedbackBuffersEXT, fn); }},
++    {"vkCmdBindVertexBuffers", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindVertexBuffers, fn); }},
++    {"vkCmdBindVertexBuffers2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindVertexBuffers2, fn); }},
++    {"vkCmdBindVertexBuffers2EXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBindVertexBuffers2EXT, fn); }},
++    {"vkCmdBlitImage", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBlitImage, fn); }},
++    {"vkCmdBlitImage2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBlitImage2, fn); }},
++    {"vkCmdBlitImage2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdBlitImage2KHR, fn); }},
++    {"vkCmdClearAttachments", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdClearAttachments, fn); }},
++    {"vkCmdClearColorImage", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdClearColorImage, fn); }},
++    {"vkCmdClearDepthStencilImage", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdClearDepthStencilImage, fn); }},
++    {"vkCmdCopyBuffer", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdCopyBuffer, fn); }},
++    {"vkCmdCopyBuffer2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdCopyBuffer2, fn); }},
++    {"vkCmdCopyBuffer2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdCopyBuffer2KHR, fn); }},
++    {"vkCmdCopyBufferToImage", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdCopyBufferToImage, fn); }},
++    {"vkCmdCopyBufferToImage2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdCopyBufferToImage2, fn); }},
++    {"vkCmdCopyBufferToImage2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdCopyBufferToImage2KHR, fn); }},
++    {"vkCmdCopyImage", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdCopyImage, fn); }},
++    {"vkCmdCopyImage2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdCopyImage2, fn); }},
++    {"vkCmdCopyImage2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdCopyImage2KHR, fn); }},
++    {"vkCmdCopyImageToBuffer", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdCopyImageToBuffer, fn); }},
++    {"vkCmdCopyImageToBuffer2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdCopyImageToBuffer2, fn); }},
++    {"vkCmdCopyImageToBuffer2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdCopyImageToBuffer2KHR, fn); }},
++    {"vkCmdCopyQueryPoolResults", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdCopyQueryPoolResults, fn); }},
++    {"vkCmdDecompressMemoryIndirectCountEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDecompressMemoryIndirectCountEXT, fn); }},
++    {"vkCmdDispatch", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDispatch, fn); }},
++    {"vkCmdDispatchBase", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDispatchBase, fn); }},
++    {"vkCmdDispatchIndirect", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDispatchIndirect, fn); }},
++    {"vkCmdDraw", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDraw, fn); }},
++    {"vkCmdDrawIndexed", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDrawIndexed, fn); }},
++    {"vkCmdDrawIndexedIndirect", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDrawIndexedIndirect, fn); }},
++    {"vkCmdDrawIndexedIndirectCount", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDrawIndexedIndirectCount, fn); }},
++    {"vkCmdDrawIndexedIndirectCountKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDrawIndexedIndirectCountKHR, fn); }},
++    {"vkCmdDrawIndirect", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDrawIndirect, fn); }},
++    {"vkCmdDrawIndirectByteCountEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDrawIndirectByteCountEXT, fn); }},
++    {"vkCmdDrawIndirectCount", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDrawIndirectCount, fn); }},
++    {"vkCmdDrawIndirectCountKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDrawIndirectCountKHR, fn); }},
++    {"vkCmdDrawMeshTasksEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDrawMeshTasksEXT, fn); }},
++    {"vkCmdDrawMeshTasksIndirectCountEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDrawMeshTasksIndirectCountEXT, fn); }},
++    {"vkCmdDrawMeshTasksIndirectEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDrawMeshTasksIndirectEXT, fn); }},
++    {"vkCmdDrawMultiEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDrawMultiEXT, fn); }},
++    {"vkCmdDrawMultiIndexedEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdDrawMultiIndexedEXT, fn); }},
++    {"vkCmdEndConditionalRenderingEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdEndConditionalRenderingEXT, fn); }},
++    {"vkCmdEndDebugUtilsLabelEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdEndDebugUtilsLabelEXT, fn); }},
++    {"vkCmdEndQuery", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdEndQuery, fn); }},
++    {"vkCmdEndQueryIndexedEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdEndQueryIndexedEXT, fn); }},
++    {"vkCmdEndRenderPass", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdEndRenderPass, fn); }},
++    {"vkCmdEndRenderPass2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdEndRenderPass2, fn); }},
++    {"vkCmdEndRenderPass2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdEndRenderPass2KHR, fn); }},
++    {"vkCmdEndRendering", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdEndRendering, fn); }},
++    {"vkCmdEndRenderingKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdEndRenderingKHR, fn); }},
++    {"vkCmdEndTransformFeedbackEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdEndTransformFeedbackEXT, fn); }},
++    {"vkCmdExecuteCommands", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdExecuteCommands, fn); }},
++    {"vkCmdFillBuffer", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdFillBuffer, fn); }},
++    {"vkCmdInsertDebugUtilsLabelEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdInsertDebugUtilsLabelEXT, fn); }},
++    {"vkCmdNextSubpass", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdNextSubpass, fn); }},
++    {"vkCmdNextSubpass2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdNextSubpass2, fn); }},
++    {"vkCmdNextSubpass2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdNextSubpass2KHR, fn); }},
++    {"vkCmdPipelineBarrier", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPipelineBarrier, fn); }},
++    {"vkCmdPipelineBarrier2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPipelineBarrier2, fn); }},
++    {"vkCmdPipelineBarrier2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPipelineBarrier2KHR, fn); }},
++    {"vkCmdPushConstants", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPushConstants, fn); }},
++    {"vkCmdPushConstants2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPushConstants2, fn); }},
++    {"vkCmdPushConstants2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPushConstants2KHR, fn); }},
++    {"vkCmdPushDescriptorSet", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPushDescriptorSet, fn); }},
++    {"vkCmdPushDescriptorSet2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPushDescriptorSet2, fn); }},
++    {"vkCmdPushDescriptorSet2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPushDescriptorSet2KHR, fn); }},
++    {"vkCmdPushDescriptorSetKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPushDescriptorSetKHR, fn); }},
++    {"vkCmdPushDescriptorSetWithTemplate", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPushDescriptorSetWithTemplate, fn); }},
++    {"vkCmdPushDescriptorSetWithTemplate2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPushDescriptorSetWithTemplate2, fn); }},
++    {"vkCmdPushDescriptorSetWithTemplate2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPushDescriptorSetWithTemplate2KHR, fn); }},
++    {"vkCmdPushDescriptorSetWithTemplateKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdPushDescriptorSetWithTemplateKHR, fn); }},
++    {"vkCmdResetEvent", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdResetEvent, fn); }},
++    {"vkCmdResetEvent2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdResetEvent2, fn); }},
++    {"vkCmdResetEvent2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdResetEvent2KHR, fn); }},
++    {"vkCmdResetQueryPool", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdResetQueryPool, fn); }},
++    {"vkCmdResolveImage", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdResolveImage, fn); }},
++    {"vkCmdResolveImage2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdResolveImage2, fn); }},
++    {"vkCmdResolveImage2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdResolveImage2KHR, fn); }},
++    {"vkCmdSetAlphaToCoverageEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetAlphaToCoverageEnableEXT, fn); }},
++    {"vkCmdSetAlphaToOneEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetAlphaToOneEnableEXT, fn); }},
++    {"vkCmdSetAttachmentFeedbackLoopEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetAttachmentFeedbackLoopEnableEXT, fn); }},
++    {"vkCmdSetBlendConstants", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetBlendConstants, fn); }},
++    {"vkCmdSetCheckpointNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetCheckpointNV, fn); }},
++    {"vkCmdSetColorBlendAdvancedEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetColorBlendAdvancedEXT, fn); }},
++    {"vkCmdSetColorBlendEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetColorBlendEnableEXT, fn); }},
++    {"vkCmdSetColorBlendEquationEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetColorBlendEquationEXT, fn); }},
++    {"vkCmdSetColorWriteEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetColorWriteEnableEXT, fn); }},
++    {"vkCmdSetColorWriteMaskEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetColorWriteMaskEXT, fn); }},
++    {"vkCmdSetConservativeRasterizationModeEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetConservativeRasterizationModeEXT, fn); }},
++    {"vkCmdSetCoverageModulationModeNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetCoverageModulationModeNV, fn); }},
++    {"vkCmdSetCoverageModulationTableEnableNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetCoverageModulationTableEnableNV, fn); }},
++    {"vkCmdSetCoverageModulationTableNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetCoverageModulationTableNV, fn); }},
++    {"vkCmdSetCoverageReductionModeNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetCoverageReductionModeNV, fn); }},
++    {"vkCmdSetCoverageToColorEnableNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetCoverageToColorEnableNV, fn); }},
++    {"vkCmdSetCoverageToColorLocationNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetCoverageToColorLocationNV, fn); }},
++    {"vkCmdSetCullMode", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetCullMode, fn); }},
++    {"vkCmdSetCullModeEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetCullModeEXT, fn); }},
++    {"vkCmdSetDepthBias", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthBias, fn); }},
++    {"vkCmdSetDepthBias2EXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthBias2EXT, fn); }},
++    {"vkCmdSetDepthBiasEnable", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthBiasEnable, fn); }},
++    {"vkCmdSetDepthBiasEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthBiasEnableEXT, fn); }},
++    {"vkCmdSetDepthBounds", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthBounds, fn); }},
++    {"vkCmdSetDepthBoundsTestEnable", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthBoundsTestEnable, fn); }},
++    {"vkCmdSetDepthBoundsTestEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthBoundsTestEnableEXT, fn); }},
++    {"vkCmdSetDepthClampEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthClampEnableEXT, fn); }},
++    {"vkCmdSetDepthClampRangeEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthClampRangeEXT, fn); }},
++    {"vkCmdSetDepthClipEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthClipEnableEXT, fn); }},
++    {"vkCmdSetDepthClipNegativeOneToOneEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthClipNegativeOneToOneEXT, fn); }},
++    {"vkCmdSetDepthCompareOp", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthCompareOp, fn); }},
++    {"vkCmdSetDepthCompareOpEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthCompareOpEXT, fn); }},
++    {"vkCmdSetDepthTestEnable", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthTestEnable, fn); }},
++    {"vkCmdSetDepthTestEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthTestEnableEXT, fn); }},
++    {"vkCmdSetDepthWriteEnable", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthWriteEnable, fn); }},
++    {"vkCmdSetDepthWriteEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDepthWriteEnableEXT, fn); }},
++    {"vkCmdSetDescriptorBufferOffsets2EXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDescriptorBufferOffsets2EXT, fn); }},
++    {"vkCmdSetDescriptorBufferOffsetsEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDescriptorBufferOffsetsEXT, fn); }},
++    {"vkCmdSetDeviceMask", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetDeviceMask, fn); }},
++    {"vkCmdSetEvent", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetEvent, fn); }},
++    {"vkCmdSetEvent2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetEvent2, fn); }},
++    {"vkCmdSetEvent2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetEvent2KHR, fn); }},
++    {"vkCmdSetExtraPrimitiveOverestimationSizeEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetExtraPrimitiveOverestimationSizeEXT, fn); }},
++    {"vkCmdSetFragmentShadingRateKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetFragmentShadingRateKHR, fn); }},
++    {"vkCmdSetFrontFace", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetFrontFace, fn); }},
++    {"vkCmdSetFrontFaceEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetFrontFaceEXT, fn); }},
++    {"vkCmdSetLineRasterizationModeEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetLineRasterizationModeEXT, fn); }},
++    {"vkCmdSetLineStipple", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetLineStipple, fn); }},
++    {"vkCmdSetLineStippleEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetLineStippleEXT, fn); }},
++    {"vkCmdSetLineStippleEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetLineStippleEnableEXT, fn); }},
++    {"vkCmdSetLineStippleKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetLineStippleKHR, fn); }},
++    {"vkCmdSetLineWidth", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetLineWidth, fn); }},
++    {"vkCmdSetLogicOpEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetLogicOpEXT, fn); }},
++    {"vkCmdSetLogicOpEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetLogicOpEnableEXT, fn); }},
++    {"vkCmdSetPatchControlPointsEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetPatchControlPointsEXT, fn); }},
++    {"vkCmdSetPolygonModeEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetPolygonModeEXT, fn); }},
++    {"vkCmdSetPrimitiveRestartEnable", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetPrimitiveRestartEnable, fn); }},
++    {"vkCmdSetPrimitiveRestartEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetPrimitiveRestartEnableEXT, fn); }},
++    {"vkCmdSetPrimitiveTopology", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetPrimitiveTopology, fn); }},
++    {"vkCmdSetPrimitiveTopologyEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetPrimitiveTopologyEXT, fn); }},
++    {"vkCmdSetProvokingVertexModeEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetProvokingVertexModeEXT, fn); }},
++    {"vkCmdSetRasterizationSamplesEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetRasterizationSamplesEXT, fn); }},
++    {"vkCmdSetRasterizationStreamEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetRasterizationStreamEXT, fn); }},
++    {"vkCmdSetRasterizerDiscardEnable", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetRasterizerDiscardEnable, fn); }},
++    {"vkCmdSetRasterizerDiscardEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetRasterizerDiscardEnableEXT, fn); }},
++    {"vkCmdSetRenderingAttachmentLocations", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetRenderingAttachmentLocations, fn); }},
++    {"vkCmdSetRenderingInputAttachmentIndices", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetRenderingInputAttachmentIndices, fn); }},
++    {"vkCmdSetRepresentativeFragmentTestEnableNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetRepresentativeFragmentTestEnableNV, fn); }},
++    {"vkCmdSetSampleLocationsEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetSampleLocationsEXT, fn); }},
++    {"vkCmdSetSampleLocationsEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetSampleLocationsEnableEXT, fn); }},
++    {"vkCmdSetSampleMaskEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetSampleMaskEXT, fn); }},
++    {"vkCmdSetScissor", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetScissor, fn); }},
++    {"vkCmdSetScissorWithCount", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetScissorWithCount, fn); }},
++    {"vkCmdSetScissorWithCountEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetScissorWithCountEXT, fn); }},
++    {"vkCmdSetShadingRateImageEnableNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetShadingRateImageEnableNV, fn); }},
++    {"vkCmdSetStencilCompareMask", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetStencilCompareMask, fn); }},
++    {"vkCmdSetStencilOp", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetStencilOp, fn); }},
++    {"vkCmdSetStencilOpEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetStencilOpEXT, fn); }},
++    {"vkCmdSetStencilReference", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetStencilReference, fn); }},
++    {"vkCmdSetStencilTestEnable", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetStencilTestEnable, fn); }},
++    {"vkCmdSetStencilTestEnableEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetStencilTestEnableEXT, fn); }},
++    {"vkCmdSetStencilWriteMask", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetStencilWriteMask, fn); }},
++    {"vkCmdSetTessellationDomainOriginEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetTessellationDomainOriginEXT, fn); }},
++    {"vkCmdSetVertexInputEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetVertexInputEXT, fn); }},
++    {"vkCmdSetViewport", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetViewport, fn); }},
++    {"vkCmdSetViewportSwizzleNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetViewportSwizzleNV, fn); }},
++    {"vkCmdSetViewportWScalingEnableNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetViewportWScalingEnableNV, fn); }},
++    {"vkCmdSetViewportWithCount", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetViewportWithCount, fn); }},
++    {"vkCmdSetViewportWithCountEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdSetViewportWithCountEXT, fn); }},
++    {"vkCmdUpdateBuffer", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdUpdateBuffer, fn); }},
++    {"vkCmdWaitEvents", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdWaitEvents, fn); }},
++    {"vkCmdWaitEvents2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdWaitEvents2, fn); }},
++    {"vkCmdWaitEvents2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdWaitEvents2KHR, fn); }},
++    {"vkCmdWriteBufferMarker2AMD", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdWriteBufferMarker2AMD, fn); }},
++    {"vkCmdWriteBufferMarkerAMD", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdWriteBufferMarkerAMD, fn); }},
++    {"vkCmdWriteTimestamp", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdWriteTimestamp, fn); }},
++    {"vkCmdWriteTimestamp2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdWriteTimestamp2, fn); }},
++    {"vkCmdWriteTimestamp2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCmdWriteTimestamp2KHR, fn); }},
++    {"vkCopyMemoryToImage", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCopyMemoryToImage, fn); }},
++    {"vkCopyMemoryToImageEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCopyMemoryToImageEXT, fn); }},
++    {"vkCreateBuffer", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateBuffer, fn); }},
++    {"vkCreateBufferView", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateBufferView, fn); }},
++    {"vkCreateCommandPool", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateCommandPool, fn); }},
++    {"vkCreateComputePipelines", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateComputePipelines, fn); }},
++    {"vkCreateCuFunctionNVX", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateCuFunctionNVX, fn); }},
++    {"vkCreateDescriptorPool", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateDescriptorPool, fn); }},
++    {"vkCreateDescriptorSetLayout", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateDescriptorSetLayout, fn); }},
++    {"vkCreateDescriptorUpdateTemplate", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateDescriptorUpdateTemplate, fn); }},
++    {"vkCreateDescriptorUpdateTemplateKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateDescriptorUpdateTemplateKHR, fn); }},
++    {"vkCreateEvent", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateEvent, fn); }},
++    {"vkCreateFence", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateFence, fn); }},
++    {"vkCreateFramebuffer", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateFramebuffer, fn); }},
++    {"vkCreateGraphicsPipelines", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateGraphicsPipelines, fn); }},
++    {"vkCreateImage", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateImage, fn); }},
++    {"vkCreateImageView", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateImageView, fn); }},
++    {"vkCreateInstance", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateInstance, fn); }},
++    {"vkCreatePipelineCache", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreatePipelineCache, fn); }},
++    {"vkCreatePipelineLayout", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreatePipelineLayout, fn); }},
++    {"vkCreatePrivateDataSlot", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreatePrivateDataSlot, fn); }},
++    {"vkCreateQueryPool", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateQueryPool, fn); }},
++    {"vkCreateRenderPass", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateRenderPass, fn); }},
++    {"vkCreateRenderPass2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateRenderPass2, fn); }},
++    {"vkCreateRenderPass2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateRenderPass2KHR, fn); }},
++    {"vkCreateSampler", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateSampler, fn); }},
++    {"vkCreateSamplerYcbcrConversion", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateSamplerYcbcrConversion, fn); }},
++    {"vkCreateSemaphore", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateSemaphore, fn); }},
++    {"vkCreateSwapchainKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateSwapchainKHR, fn); }},
++    {"vkCreateWaylandSurfaceKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateWaylandSurfaceKHR, fn); }},
++    {"vkCreateXcbSurfaceKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateXcbSurfaceKHR, fn); }},
++    {"vkCreateXlibSurfaceKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkCreateXlibSurfaceKHR, fn); }},
++    {"vkDebugReportMessageEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDebugReportMessageEXT, fn); }},
++    {"vkDestroyBuffer", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyBuffer, fn); }},
++    {"vkDestroyBufferView", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyBufferView, fn); }},
++    {"vkDestroyCommandPool", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyCommandPool, fn); }},
++    {"vkDestroyCuFunctionNVX", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyCuFunctionNVX, fn); }},
++    {"vkDestroyCuModuleNVX", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyCuModuleNVX, fn); }},
++    {"vkDestroyDataGraphPipelineSessionARM", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyDataGraphPipelineSessionARM, fn); }},
++    {"vkDestroyDebugUtilsMessengerEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyDebugUtilsMessengerEXT, fn); }},
++    {"vkDestroyDescriptorPool", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyDescriptorPool, fn); }},
++    {"vkDestroyDescriptorSetLayout", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyDescriptorSetLayout, fn); }},
++    {"vkDestroyDescriptorUpdateTemplate", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyDescriptorUpdateTemplate, fn); }},
++    {"vkDestroyDescriptorUpdateTemplateKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyDescriptorUpdateTemplateKHR, fn); }},
++    {"vkDestroyDevice", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyDevice, fn); }},
++    {"vkDestroyEvent", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyEvent, fn); }},
++    {"vkDestroyExternalComputeQueueNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyExternalComputeQueueNV, fn); }},
++    {"vkDestroyFence", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyFence, fn); }},
++    {"vkDestroyFramebuffer", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyFramebuffer, fn); }},
++    {"vkDestroyImage", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyImage, fn); }},
++    {"vkDestroyImageView", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyImageView, fn); }},
++    {"vkDestroyInstance", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyInstance, fn); }},
++    {"vkDestroyPipeline", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyPipeline, fn); }},
++    {"vkDestroyPipelineCache", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyPipelineCache, fn); }},
++    {"vkDestroyPipelineLayout", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyPipelineLayout, fn); }},
++    {"vkDestroyPrivateDataSlot", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyPrivateDataSlot, fn); }},
++    {"vkDestroyQueryPool", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyQueryPool, fn); }},
++    {"vkDestroyRenderPass", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyRenderPass, fn); }},
++    {"vkDestroySampler", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroySampler, fn); }},
++    {"vkDestroySamplerYcbcrConversion", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroySamplerYcbcrConversion, fn); }},
++    {"vkDestroySemaphore", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroySemaphore, fn); }},
++    {"vkDestroyShaderEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyShaderEXT, fn); }},
++    {"vkDestroyShaderModule", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyShaderModule, fn); }},
++    {"vkDestroySurfaceKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroySurfaceKHR, fn); }},
++    {"vkDestroySwapchainKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroySwapchainKHR, fn); }},
++    {"vkDestroyTensorARM", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyTensorARM, fn); }},
++    {"vkDestroyTensorViewARM", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDestroyTensorViewARM, fn); }},
++    {"vkDeviceWaitIdle", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkDeviceWaitIdle, fn); }},
++    {"vkEndCommandBuffer", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkEndCommandBuffer, fn); }},
++    {"vkEnumerateDeviceExtensionProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkEnumerateDeviceExtensionProperties, fn); }},
++    {"vkEnumerateDeviceLayerProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkEnumerateDeviceLayerProperties, fn); }},
++    {"vkEnumerateInstanceExtensionProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkEnumerateInstanceExtensionProperties, fn); }},
++    {"vkEnumerateInstanceLayerProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkEnumerateInstanceLayerProperties, fn); }},
++    {"vkEnumerateInstanceVersion", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkEnumerateInstanceVersion, fn); }},
++    {"vkEnumeratePhysicalDevices", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkEnumeratePhysicalDevices, fn); }},
++    {"vkFlushMappedMemoryRanges", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkFlushMappedMemoryRanges, fn); }},
++    {"vkFreeDescriptorSets", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkFreeDescriptorSets, fn); }},
++    {"vkGetAccelerationStructureOpaqueCaptureDescriptorDataEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetAccelerationStructureOpaqueCaptureDescriptorDataEXT, fn); }},
++    {"vkGetBufferDeviceAddress", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetBufferDeviceAddress, fn); }},
++    {"vkGetBufferDeviceAddressKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetBufferDeviceAddressKHR, fn); }},
++    {"vkGetBufferMemoryRequirements", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetBufferMemoryRequirements, fn); }},
++    {"vkGetBufferMemoryRequirements2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetBufferMemoryRequirements2, fn); }},
++    {"vkGetBufferMemoryRequirements2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetBufferMemoryRequirements2KHR, fn); }},
++    {"vkGetBufferOpaqueCaptureAddress", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetBufferOpaqueCaptureAddress, fn); }},
++    {"vkGetBufferOpaqueCaptureAddressKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetBufferOpaqueCaptureAddressKHR, fn); }},
++    {"vkGetBufferOpaqueCaptureDescriptorDataEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetBufferOpaqueCaptureDescriptorDataEXT, fn); }},
++    {"vkGetCalibratedTimestampsEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetCalibratedTimestampsEXT, fn); }},
++    {"vkGetCalibratedTimestampsKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetCalibratedTimestampsKHR, fn); }},
++    {"vkGetDescriptorEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDescriptorEXT, fn); }},
++    {"vkGetDescriptorSetLayoutBindingOffsetEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDescriptorSetLayoutBindingOffsetEXT, fn); }},
++    {"vkGetDescriptorSetLayoutSizeEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDescriptorSetLayoutSizeEXT, fn); }},
++    {"vkGetDescriptorSetLayoutSupport", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDescriptorSetLayoutSupport, fn); }},
++    {"vkGetDescriptorSetLayoutSupportKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDescriptorSetLayoutSupportKHR, fn); }},
++    {"vkGetDeviceBufferMemoryRequirements", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDeviceBufferMemoryRequirements, fn); }},
++    {"vkGetDeviceBufferMemoryRequirementsKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDeviceBufferMemoryRequirementsKHR, fn); }},
++    {"vkGetDeviceGroupPeerMemoryFeatures", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDeviceGroupPeerMemoryFeatures, fn); }},
++    {"vkGetDeviceGroupPresentCapabilitiesKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDeviceGroupPresentCapabilitiesKHR, fn); }},
++    {"vkGetDeviceGroupSurfacePresentModesKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDeviceGroupSurfacePresentModesKHR, fn); }},
++    {"vkGetDeviceImageMemoryRequirements", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDeviceImageMemoryRequirements, fn); }},
++    {"vkGetDeviceImageMemoryRequirementsKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDeviceImageMemoryRequirementsKHR, fn); }},
++    {"vkGetDeviceImageSubresourceLayout", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDeviceImageSubresourceLayout, fn); }},
++    {"vkGetDeviceImageSubresourceLayoutKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDeviceImageSubresourceLayoutKHR, fn); }},
++    {"vkGetDeviceMemoryCommitment", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDeviceMemoryCommitment, fn); }},
++    {"vkGetDeviceMemoryOpaqueCaptureAddress", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDeviceMemoryOpaqueCaptureAddress, fn); }},
++    {"vkGetDeviceMemoryOpaqueCaptureAddressKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDeviceMemoryOpaqueCaptureAddressKHR, fn); }},
++    {"vkGetDeviceQueue2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetDeviceQueue2, fn); }},
++    {"vkGetEventStatus", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetEventStatus, fn); }},
++    {"vkGetFenceFdKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetFenceFdKHR, fn); }},
++    {"vkGetFenceStatus", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetFenceStatus, fn); }},
++    {"vkGetImageMemoryRequirements", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetImageMemoryRequirements, fn); }},
++    {"vkGetImageMemoryRequirements2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetImageMemoryRequirements2, fn); }},
++    {"vkGetImageMemoryRequirements2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetImageMemoryRequirements2KHR, fn); }},
++    {"vkGetImageOpaqueCaptureDescriptorDataEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetImageOpaqueCaptureDescriptorDataEXT, fn); }},
++    {"vkGetImageSparseMemoryRequirements", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetImageSparseMemoryRequirements, fn); }},
++    {"vkGetImageSubresourceLayout", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetImageSubresourceLayout, fn); }},
++    {"vkGetImageSubresourceLayout2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetImageSubresourceLayout2, fn); }},
++    {"vkGetImageSubresourceLayout2EXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetImageSubresourceLayout2EXT, fn); }},
++    {"vkGetImageSubresourceLayout2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetImageSubresourceLayout2KHR, fn); }},
++    {"vkGetImageViewAddressNVX", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetImageViewAddressNVX, fn); }},
++    {"vkGetImageViewHandleNVX", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetImageViewHandleNVX, fn); }},
++    {"vkGetImageViewOpaqueCaptureDescriptorDataEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetImageViewOpaqueCaptureDescriptorDataEXT, fn); }},
++    {"vkGetMemoryFdKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetMemoryFdKHR, fn); }},
++    {"vkGetMemoryFdPropertiesKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetMemoryFdPropertiesKHR, fn); }},
++    {"vkGetMemoryHostPointerPropertiesEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetMemoryHostPointerPropertiesEXT, fn); }},
++    {"vkGetPhysicalDeviceCalibrateableTimeDomainsEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT, fn); }},
++    {"vkGetPhysicalDeviceCalibrateableTimeDomainsKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceCalibrateableTimeDomainsKHR, fn); }},
++    {"vkGetPhysicalDeviceDescriptorSizeEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceDescriptorSizeEXT, fn); }},
++    {"vkGetPhysicalDeviceExternalBufferProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceExternalBufferProperties, fn); }},
++    {"vkGetPhysicalDeviceExternalFenceProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceExternalFenceProperties, fn); }},
++    {"vkGetPhysicalDeviceExternalSemaphoreProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceExternalSemaphoreProperties, fn); }},
++    {"vkGetPhysicalDeviceFeatures", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceFeatures, fn); }},
++    {"vkGetPhysicalDeviceFeatures2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceFeatures2, fn); }},
++    {"vkGetPhysicalDeviceFeatures2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceFeatures2KHR, fn); }},
++    {"vkGetPhysicalDeviceFormatProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceFormatProperties, fn); }},
++    {"vkGetPhysicalDeviceFormatProperties2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceFormatProperties2, fn); }},
++    {"vkGetPhysicalDeviceFormatProperties2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceFormatProperties2KHR, fn); }},
++    {"vkGetPhysicalDeviceImageFormatProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceImageFormatProperties, fn); }},
++    {"vkGetPhysicalDeviceImageFormatProperties2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceImageFormatProperties2, fn); }},
++    {"vkGetPhysicalDeviceImageFormatProperties2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceImageFormatProperties2KHR, fn); }},
++    {"vkGetPhysicalDeviceMemoryProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceMemoryProperties, fn); }},
++    {"vkGetPhysicalDeviceMemoryProperties2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceMemoryProperties2, fn); }},
++    {"vkGetPhysicalDeviceMemoryProperties2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceMemoryProperties2KHR, fn); }},
++    {"vkGetPhysicalDeviceMultisamplePropertiesEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceMultisamplePropertiesEXT, fn); }},
++    {"vkGetPhysicalDevicePresentRectanglesKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDevicePresentRectanglesKHR, fn); }},
++    {"vkGetPhysicalDeviceProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceProperties, fn); }},
++    {"vkGetPhysicalDeviceProperties2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceProperties2, fn); }},
++    {"vkGetPhysicalDeviceProperties2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceProperties2KHR, fn); }},
++    {"vkGetPhysicalDeviceQueueFamilyProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceQueueFamilyProperties, fn); }},
++    {"vkGetPhysicalDeviceQueueFamilyProperties2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceQueueFamilyProperties2, fn); }},
++    {"vkGetPhysicalDeviceQueueFamilyProperties2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceQueueFamilyProperties2KHR, fn); }},
++    {"vkGetPhysicalDeviceSparseImageFormatProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceSparseImageFormatProperties, fn); }},
++    {"vkGetPhysicalDeviceSurfaceCapabilities2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceSurfaceCapabilities2KHR, fn); }},
++    {"vkGetPhysicalDeviceSurfaceCapabilitiesKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceSurfaceCapabilitiesKHR, fn); }},
++    {"vkGetPhysicalDeviceSurfaceFormats2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceSurfaceFormats2KHR, fn); }},
++    {"vkGetPhysicalDeviceSurfaceFormatsKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceSurfaceFormatsKHR, fn); }},
++    {"vkGetPhysicalDeviceSurfacePresentModesKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceSurfacePresentModesKHR, fn); }},
++    {"vkGetPhysicalDeviceSurfaceSupportKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceSurfaceSupportKHR, fn); }},
++    {"vkGetPhysicalDeviceToolProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceToolProperties, fn); }},
++    {"vkGetPhysicalDeviceToolPropertiesEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceToolPropertiesEXT, fn); }},
++    {"vkGetPhysicalDeviceWaylandPresentationSupportKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPhysicalDeviceWaylandPresentationSupportKHR, fn); }},
++    {"vkGetPrivateData", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetPrivateData, fn); }},
++    {"vkGetQueryPoolResults", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetQueryPoolResults, fn); }},
++    {"vkGetRenderAreaGranularity", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetRenderAreaGranularity, fn); }},
++    {"vkGetRenderingAreaGranularity", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetRenderingAreaGranularity, fn); }},
++    {"vkGetRenderingAreaGranularityKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetRenderingAreaGranularityKHR, fn); }},
++    {"vkGetSamplerOpaqueCaptureDescriptorDataEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetSamplerOpaqueCaptureDescriptorDataEXT, fn); }},
++    {"vkGetSemaphoreCounterValue", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetSemaphoreCounterValue, fn); }},
++    {"vkGetSemaphoreCounterValueKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetSemaphoreCounterValueKHR, fn); }},
++    {"vkGetSemaphoreFdKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetSemaphoreFdKHR, fn); }},
++    {"vkGetShaderModuleCreateInfoIdentifierEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetShaderModuleCreateInfoIdentifierEXT, fn); }},
++    {"vkGetShaderModuleIdentifierEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetShaderModuleIdentifierEXT, fn); }},
++    {"vkGetSwapchainImagesKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetSwapchainImagesKHR, fn); }},
++    {"vkGetSwapchainTimingPropertiesEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkGetSwapchainTimingPropertiesEXT, fn); }},
++    {"vkImportFenceFdKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkImportFenceFdKHR, fn); }},
++    {"vkImportSemaphoreFdKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkImportSemaphoreFdKHR, fn); }},
++    {"vkInvalidateMappedMemoryRanges", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkInvalidateMappedMemoryRanges, fn); }},
++    {"vkLatencySleepNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkLatencySleepNV, fn); }},
++    {"vkMapMemory2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkMapMemory2, fn); }},
++    {"vkMapMemory2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkMapMemory2KHR, fn); }},
++    {"vkMergePipelineCaches", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkMergePipelineCaches, fn); }},
++    {"vkQueueBeginDebugUtilsLabelEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkQueueBeginDebugUtilsLabelEXT, fn); }},
++    {"vkQueueEndDebugUtilsLabelEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkQueueEndDebugUtilsLabelEXT, fn); }},
++    {"vkQueueInsertDebugUtilsLabelEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkQueueInsertDebugUtilsLabelEXT, fn); }},
++    {"vkQueueNotifyOutOfBandNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkQueueNotifyOutOfBandNV, fn); }},
++    {"vkQueuePresentKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkQueuePresentKHR, fn); }},
++    {"vkQueueSubmit", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkQueueSubmit, fn); }},
++    {"vkQueueSubmit2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkQueueSubmit2, fn); }},
++    {"vkQueueSubmit2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkQueueSubmit2KHR, fn); }},
++    {"vkQueueWaitIdle", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkQueueWaitIdle, fn); }},
++    {"vkRegisterCustomBorderColorEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkRegisterCustomBorderColorEXT, fn); }},
++    {"vkReleaseSwapchainImagesEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkReleaseSwapchainImagesEXT, fn); }},
++    {"vkReleaseSwapchainImagesKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkReleaseSwapchainImagesKHR, fn); }},
++    {"vkResetCommandBuffer", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkResetCommandBuffer, fn); }},
++    {"vkResetCommandPool", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkResetCommandPool, fn); }},
++    {"vkResetDescriptorPool", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkResetDescriptorPool, fn); }},
++    {"vkResetEvent", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkResetEvent, fn); }},
++    {"vkResetFences", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkResetFences, fn); }},
++    {"vkResetQueryPool", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkResetQueryPool, fn); }},
++    {"vkSetDebugUtilsObjectNameEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkSetDebugUtilsObjectNameEXT, fn); }},
++    {"vkSetDeviceMemoryPriorityEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkSetDeviceMemoryPriorityEXT, fn); }},
++    {"vkSetEvent", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkSetEvent, fn); }},
++    {"vkSetLatencyMarkerNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkSetLatencyMarkerNV, fn); }},
++    {"vkSetLatencySleepModeNV", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkSetLatencySleepModeNV, fn); }},
++    {"vkSetPrivateData", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkSetPrivateData, fn); }},
++    {"vkSetSwapchainPresentTimingQueueSizeEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkSetSwapchainPresentTimingQueueSizeEXT, fn); }},
++    {"vkSignalSemaphore", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkSignalSemaphore, fn); }},
++    {"vkSignalSemaphoreKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkSignalSemaphoreKHR, fn); }},
++    {"vkTransitionImageLayout", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkTransitionImageLayout, fn); }},
++    {"vkTransitionImageLayoutEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkTransitionImageLayoutEXT, fn); }},
++    {"vkTrimCommandPool", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkTrimCommandPool, fn); }},
++    {"vkTrimCommandPoolKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkTrimCommandPoolKHR, fn); }},
++    {"vkUnmapMemory", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkUnmapMemory, fn); }},
++    {"vkUnmapMemory2", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkUnmapMemory2, fn); }},
++    {"vkUnmapMemory2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkUnmapMemory2KHR, fn); }},
++    {"vkUnregisterCustomBorderColorEXT", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkUnregisterCustomBorderColorEXT, fn); }},
++    {"vkUpdateDescriptorSetWithTemplate", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkUpdateDescriptorSetWithTemplate, fn); }},
++    {"vkUpdateDescriptorSetWithTemplateKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkUpdateDescriptorSetWithTemplateKHR, fn); }},
++    {"vkWaitForFences", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkWaitForFences, fn); }},
++    {"vkWaitForPresent2KHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkWaitForPresent2KHR, fn); }},
++    {"vkWaitForPresentKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkWaitForPresentKHR, fn); }},
++    {"vkWaitSemaphores", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkWaitSemaphores, fn); }},
++    {"vkWaitSemaphoresKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkWaitSemaphoresKHR, fn); }},
 +  };
 +  if (fn) {
 +    if (auto it = slots.find(name); it != slots.end()) {
-+      *it->second = fn;
++      it->second(fn);
 +    }
 +  }
 +  return fn;
