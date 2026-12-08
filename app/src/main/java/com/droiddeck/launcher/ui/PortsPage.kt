@@ -1,0 +1,517 @@
+package com.droiddeck.launcher.ui
+
+import android.app.Activity
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.droiddeck.launcher.R
+import com.droiddeck.launcher.files.AllFilesAccess
+import com.droiddeck.launcher.files.InAppFilePicker
+import com.droiddeck.launcher.ports.PortApk
+import com.droiddeck.launcher.ports.PortCatalog
+import com.droiddeck.launcher.ports.PortData
+import com.droiddeck.launcher.ports.PortMatch
+import com.droiddeck.launcher.ports.PortsState
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoresState
+import com.droiddeck.launcher.stores.formatBytes
+import java.io.File
+
+internal enum class PortFilter { ALL, YOURS, INSTALLED }
+
+// Kept while the app runs, so leaving the tab and coming back keeps your place. [open] is also how the Library's
+// "Android port" button opens a port.
+internal object PortsView {
+    var query by mutableStateOf("")
+    var filter by mutableStateOf(PortFilter.ALL)
+    var open by mutableStateOf<String?>(null)
+}
+
+internal class PortRow(val port: PortCatalog.Port, val found: List<PortMatch.Found>, val installed: PortApk.Installed?) {
+    val local get() = found.firstOrNull { it.installed }
+    val owned get() = found.firstOrNull()
+}
+
+internal fun portRows(): List<PortRow> = PortsState.ports.map { PortRow(it, PortsState.found[it.id].orEmpty(), PortsState.installed[it.id]) }
+
+internal fun PortRow.matches(query: String): Boolean = query.isBlank() || query.trim().split(Regex("\\s+")).all { word ->
+    (port.titles + port.repos).any { it.contains(word, ignoreCase = true) }
+}
+
+internal fun PortRow.matches(filter: PortFilter): Boolean = when (filter) {
+    PortFilter.ALL -> true
+    PortFilter.YOURS -> found.isNotEmpty()
+    PortFilter.INSTALLED -> installed != null
+}
+
+// Installed ports first, then games whose files are on this device, then games you own, each by popularity.
+internal fun PortRow.rank(): Int = when {
+    installed != null -> 0
+    local != null -> 1
+    found.isNotEmpty() -> 2
+    else -> 3
+}
+
+internal fun visiblePorts(rows: List<PortRow>, query: String, filter: PortFilter): List<PortRow> =
+    rows.filter { it.matches(query) && it.matches(filter) }
+        .sortedWith(compareBy<PortRow> { it.rank() }.thenByDescending { it.port.downloads }.thenBy { it.port.name.lowercase() })
+
+// Recompa writes its notes in Markdown; the page shows them as plain text.
+internal fun plainText(md: String): String = md.replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1").replace(Regex("(?<![\\w*])\\*([^*\\n]+)\\*"), "$1")
+    .replace(Regex("`([^`]+)`"), "$1").replace(Regex("\\[([^\\]]+)]\\(([^)]+)\\)"), "$1 ($2)").trim()
+
+private val PortTileWidth = 116.dp
+
+@Composable
+internal fun PortsPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier) {
+    val ctx = LocalContext.current
+    LaunchedEffect(StoresState.installed.size, StoresState.library.size, s.steamGames.size) { PortsState.refresh(ctx) }
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) PortsState.refreshInstalled(ctx)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val rows = remember(PortsState.ports, PortsState.found, PortsState.installed) { portRows() }
+    val opened = PortsView.open?.let { id -> rows.firstOrNull { it.port.id == id } }
+    if (opened != null) {
+        BackHandler { PortsView.open = null }
+        PortDetail(opened, s, modifier)
+        return
+    }
+    val searched = remember(rows, PortsView.query) { rows.filter { it.matches(PortsView.query) } }
+    val shown = remember(searched, PortsView.filter) { visiblePorts(searched, "", PortsView.filter) }
+    val colors = MaterialTheme.colorScheme
+    Column(modifier) {
+        ModeHeader(
+            stringResource(R.string.rail_ports), PortsView.query, { PortsView.query = it },
+            placeholder = stringResource(R.string.ports_search), inlineWhenStacked = true,
+            lead = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 4.dp)) {
+                    Text(stringResource(R.string.rail_ports), fontSize = if (LocalNarrowPane.current) 20.sp else 24.sp, fontWeight = FontWeight.Bold,
+                        color = colors.onBackground, maxLines = 1)
+                    Text(shown.size.toString(), fontSize = 13.sp, color = colors.onSurfaceVariant, maxLines = 1, modifier = Modifier.testTag("ports-count"))
+                }
+            },
+        ) { DisplayButton() }
+        Text(stringResource(R.string.ports_subtitle), fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PortFilter.entries.forEach { f ->
+                val n = searched.count { it.matches(f) }
+                TabChip("${filterLabel(f)} · $n", PortsView.filter == f, Modifier.testTag("ports-filter-${f.name.lowercase()}")) { PortsView.filter = f }
+            }
+        }
+        when {
+            PortsState.loading && rows.isEmpty() -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 16.dp).height(3.dp))
+            rows.isEmpty() -> Box(Modifier.padding(top = 12.dp)) { Note(stringResource(R.string.ports_empty)) }
+            shown.isEmpty() -> Box(Modifier.padding(top = 12.dp)) {
+                Note(stringResource(if (PortsView.filter == PortFilter.YOURS && PortsView.query.isBlank()) R.string.ports_none_yours else R.string.ports_none_here))
+            }
+            else -> {
+                val level = LibraryDisplay.level
+                LazyVerticalGrid(
+                    columns = remember(level) { LevelCells(PortTileWidth, level) }, state = rememberLazyGridState(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                    modifier = Modifier.fillMaxSize().testTag("ports-list"),
+                ) {
+                    items(shown, key = { it.port.id }) { row -> PortTile(row, first = row === shown.first()) { PortsView.open = row.port.id } }
+                    item(key = "credits", span = { GridItemSpan(maxLineSpan) }) {
+                        Text(stringResource(R.string.ports_credits), fontSize = 11.sp, color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 12.dp).testTag("ports-credits"))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun filterLabel(f: PortFilter) = stringResource(when (f) {
+    PortFilter.ALL -> R.string.ports_filter_all
+    PortFilter.YOURS -> R.string.ports_filter_yours
+    PortFilter.INSTALLED -> R.string.ports_filter_installed
+})
+
+@Composable
+private fun PortTile(row: PortRow, first: Boolean, onOpen: () -> Unit) {
+    val pal = LocalPalette.current
+    val src = remember { MutableInteractionSource() }
+    val hot = rememberHot(src)
+    val p = row.port
+    val working = PortsState.job?.portId == p.id
+    Column(
+        Modifier.fillMaxWidth().testTag("port-${p.id}").paneItem("port:${p.id}").then(if (first) Modifier.paneEntry() else Modifier)
+            .clip(RoundedCornerShape(10.dp)).glideBorder(hot, RoundedCornerShape(10.dp), pal.signal, pal.line)
+            .hoverable(src).clickable(role = Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = onOpen)
+            .controllerConfirm(onClick = onOpen),
+    ) {
+        ArtCard(
+            p.name, wide = p.screenshots.firstOrNull(), tall = p.cover, download = null, hot = hot, capsule = true,
+            chip = if (working) stringResource(R.string.ports_working) else null,
+            badge = { TileBadges(row) },
+        ) {
+            Text(p.game.takeIf { !it.equals(p.name, ignoreCase = true) } ?: originLabel(p.origin),
+                fontSize = 10.sp, color = Color.White.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+private fun originLabel(origin: String) = if (origin == "dos") "DOS" else "PC"
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.TileBadges(row: PortRow) {
+    val pal = LocalPalette.current
+    Column(Modifier.align(Alignment.TopStart).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (row.installed != null) Icon(Icons.Filled.CheckCircle, stringResource(R.string.ports_filter_installed), tint = pal.good,
+            modifier = Modifier.size(18.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)))
+        row.owned?.let { f ->
+            Text(f.copy.store.shortLabel, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(if (f.installed) pal.good.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.6f))
+                    .padding(horizontal = 5.dp, vertical = 2.dp))
+        }
+    }
+    if (PortsState.update(row.port) != null) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(9.dp).clip(CircleShape).background(AttentionAmber))
+}
+
+@Composable
+private fun ownershipLine(row: PortRow): Pair<String, Boolean> {
+    val best = row.owned ?: return stringResource(R.string.ports_data_none) to false
+    val store = best.copy.store.shortLabel
+    return when {
+        best.installed && best.how == PortMatch.How.EXACT -> stringResource(R.string.ports_data_installed, store) to true
+        best.installed -> stringResource(R.string.ports_data_installed_by_name, store) to true
+        else -> stringResource(R.string.ports_data_owned, store) to false
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PortDetail(row: PortRow, s: FrontEndState, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val p = row.port
+    var pickedApk by remember(p.id) { mutableStateOf<PortCatalog.Apk?>(null) }
+    val apk = pickedApk ?: PortsState.preferredApk(p)
+    BoxWithConstraints(modifier) {
+        val stacked = maxWidth < 640.dp
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp).testTag("port-detail-${p.id}")) {
+            BackLink(stringResource(R.string.rail_ports)) { PortsView.open = null }
+            val cover: @Composable () -> Unit = {
+                Box(Modifier.width(if (stacked) 120.dp else 170.dp).aspectRatio(5f / 7f).clip(RoundedCornerShape(12.dp)).background(artBrush(hueOf(p.name))),
+                    contentAlignment = Alignment.Center) {
+                    Text(p.name.take(1), fontSize = 40.sp, fontWeight = FontWeight.Bold, color = colors.onBackground.copy(alpha = 0.5f))
+                    p.cover?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
+                }
+            }
+            val heading: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(p.name, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = colors.onBackground)
+                    Text(stringResource(R.string.ports_kind, p.game.ifBlank { p.name }, originLabel(p.origin)), fontSize = 14.sp, color = colors.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.installed?.let { Chip(stringResource(R.string.ports_installed_version, it.version ?: it.tag ?: ""), ok = true) }
+                        ownershipLine(row).let { (t, ok) -> Chip(t, ok) }
+                        if (p.vulkan) Chip(stringResource(R.string.ports_needs_vulkan), ok = false)
+                        if (apk?.dualScreen == true) Chip(stringResource(R.string.ports_dual_screen), ok = true)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    PortActions(row, apk, s)
+                }
+            }
+            if (stacked) Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 8.dp)) { cover(); heading() }
+            else Row(horizontalArrangement = Arrangement.spacedBy(22.dp), modifier = Modifier.padding(top = 8.dp)) {
+                cover(); Box(Modifier.weight(1f)) { heading() }
+            }
+            JobLine(p.id, PortsState.JobKind.APK)
+            PortsState.errors[p.id]?.let { Box(Modifier.padding(top = 12.dp).testTag("port-error")) { Note(it) } }
+            if (p.description.isNotBlank()) Text(p.description, fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
+            DetailSection(stringResource(R.string.ports_section_files)) {
+                if (p.needs.isEmpty()) GameFiles(row, null) else p.needs.forEach { GameFiles(row, it) }
+            }
+            if (p.apks.size > 1) DetailSection(stringResource(R.string.ports_section_builds)) {
+                val bad = PortsState.incompatible
+                p.apks.forEach { b ->
+                    val status = listOfNotNull(
+                        b.tag.takeIf { it.isNotBlank() },
+                        stringResource(R.string.ports_beta).takeIf { b.beta },
+                        stringResource(R.string.ports_dual_screen).takeIf { b.dualScreen },
+                        stringResource(R.string.ports_not_for_device).takeIf { b.pkg != null && b.pkg in bad },
+                    ).joinToString(" · ")
+                    Choice(b.label ?: b.repo, status, selected = apk === b, modifier = Modifier.testTag("port-build-${b.repo}")) { pickedApk = b }
+                }
+            }
+            DetailSection(stringResource(R.string.ports_section_about)) {
+                DetailText(p.repos.joinToString(", "))
+                DetailText(p.sources.mapNotNull { id -> PortCatalog.FEEDS.firstOrNull { it.id == id }?.name }.joinToString(" · ") { ctx.getString(R.string.ports_via, it) })
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PortActions(row: PortRow, apk: PortCatalog.Apk?, s: FrontEndState) {
+    val ctx = LocalContext.current
+    val p = row.port
+    val job = PortsState.job
+    val mine = job?.portId == p.id && job.kind == PortsState.JobKind.APK
+    val inst = row.installed
+    val update = PortsState.update(p)
+    val switching = inst != null && apk != null && apk.pkg != null && apk.pkg != inst.pkg
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val lead = Modifier.paneEntry()
+        when {
+            mine -> SecondaryButton(stringResource(R.string.ports_cancel), progress = job.fraction, modifier = lead.testTag("port-cancel")) { PortsState.cancelJob() }
+            inst == null || switching -> PrimaryButton(
+                stringResource(if (switching) R.string.ports_install_this else R.string.ports_install), enabled = apk != null && job == null, main = true,
+                modifier = lead.testTag("port-install-${p.id}"),
+            ) { apk?.let { PortsState.installApk(ctx, p, it) } }
+            else -> PrimaryButton(stringResource(R.string.ports_play), main = true, modifier = lead.testTag("port-play-${p.id}")) {
+                if (!PortApk.launch(ctx, inst.pkg)) Toast.makeText(ctx, R.string.ports_cannot_open, Toast.LENGTH_LONG).show()
+            }
+        }
+        if (inst != null && update != null && !mine) SecondaryButton(stringResource(R.string.ports_update, update.tag), enabled = job == null) {
+            PortsState.installApk(ctx, p, update)
+        }
+        SecondaryButton(stringResource(R.string.ports_project)) { openUrl(ctx, p.homepage) }
+        if (inst != null) SecondaryButton(stringResource(R.string.ports_uninstall), enabled = job == null) { PortApk.uninstall(ctx, inst.pkg) }
+    }
+}
+
+@Composable
+private fun JobLine(portId: String, kind: PortsState.JobKind) {
+    val job = PortsState.job?.takeIf { it.portId == portId && it.kind == kind } ?: return
+    val pal = LocalPalette.current
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val f = job.fraction
+        if (f != null) LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth().height(3.dp))
+        else LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
+        val text = when {
+            kind == PortsState.JobKind.APK -> stringResource(R.string.ports_downloading_apk)
+            job.total > 0 -> stringResource(R.string.ports_copying, formatBytes(job.done), formatBytes(job.total), job.file)
+            else -> stringResource(R.string.ports_copying_start)
+        }
+        Text(text, fontSize = 12.sp, color = pal.signal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private enum class Dest { PORT_FOLDER, NEW_FOLDER, ZIP, CUSTOM }
+
+// One thing the port needs from the PC game: which copy to take it from and where to put it.
+@Composable
+private fun GameFiles(row: PortRow, need: PortCatalog.DataNeed?) {
+    val ctx = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val p = row.port
+    val key = "${p.id}/${need?.id}"
+    val local = row.found.filter { it.installed }
+    val ownedOnly = row.found.filter { !it.installed && it.copy.item != null }
+    var source by remember(key, local.size) { mutableStateOf(local.firstOrNull()?.copy?.folder) }
+    var customSource by remember(key) { mutableStateOf<File?>(null) }
+    val portFolder = need?.path
+    val privateFolder = PortData.isPrivateAppFolder(portFolder)
+    val portTarget = portFolder?.let { PortData.defaultTarget(p, need) }
+    val portWritable = portTarget != null && (!privateFolder || PortData.canWrite(portTarget))
+    val zipFits = need == null || need.zipOk || need.delivery == PortCatalog.Delivery.IN_APP_PICKER
+    var dest by remember(key) { mutableStateOf(if (portTarget != null && portWritable) Dest.PORT_FOLDER else Dest.NEW_FOLDER) }
+    var customDest by remember(key) { mutableStateOf<File?>(null) }
+    val staging = PortData.defaultTarget(p, null)
+    val pickSource = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        InAppFilePicker.pickedFile(r.data)?.let { customSource = it; source = it }
+    }
+    val pickDest = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        InAppFilePicker.pickedFile(r.data)?.let { customDest = it; dest = Dest.CUSTOM }
+    }
+    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (need != null) {
+            DetailText(need.label, strong = true)
+            if (need.instructions.isNotBlank()) DetailText(plainText(need.instructions))
+            need.fileName?.let { DetailText(stringResource(R.string.ports_needs_file, it)) }
+        } else {
+            DetailText(stringResource(R.string.ports_needs_unknown))
+        }
+        SubHeading(stringResource(R.string.ports_from))
+        local.forEach { f ->
+            val folder = f.copy.folder!!
+            val how = stringResource(if (f.how == PortMatch.How.EXACT) R.string.ports_match_exact else R.string.ports_match_title)
+            Choice("${f.copy.store.shortLabel} · ${f.copy.title}", "$how · ${folder.path}", selected = source == folder,
+                modifier = Modifier.testTag("port-source-${f.copy.store.id}")) { source = folder }
+        }
+        customSource?.let { c -> Choice(stringResource(R.string.ports_from_folder), c.path, selected = source == c) { source = c } }
+        Choice(stringResource(R.string.ports_from_choose), null, selected = false, modifier = Modifier.testTag("port-source-choose")) {
+            pickSource.launch(InAppFilePicker.buildDirIntent(ctx, ctx.getString(R.string.ports_from_choose), PortData.storageRoot().path))
+        }
+        if (local.isEmpty()) ownedOnly.firstOrNull()?.let { f ->
+            DetailText(stringResource(R.string.ports_owned_install_first, f.copy.store.shortLabel))
+            SecondaryButton(stringResource(R.string.ports_install_game, f.copy.store.shortLabel), modifier = Modifier.testTag("port-install-game")) {
+                StoresState.requestInstall(ctx, f.copy.item!!)
+            }
+        } ?: run { if (local.isEmpty() && customSource == null) DetailText(stringResource(R.string.ports_no_copy)) }
+        SubHeading(stringResource(R.string.ports_to))
+        if (portTarget != null) {
+            Choice(stringResource(R.string.ports_to_port_folder), portTarget.path, selected = dest == Dest.PORT_FOLDER, enabled = portWritable,
+                modifier = Modifier.testTag("port-dest-port")) { dest = Dest.PORT_FOLDER }
+            if (!portWritable) DetailText(stringResource(R.string.ports_private_folder, portFolder.orEmpty(), staging.path))
+        }
+        Choice(stringResource(R.string.ports_to_new_folder), staging.path, selected = dest == Dest.NEW_FOLDER, modifier = Modifier.testTag("port-dest-folder")) { dest = Dest.NEW_FOLDER }
+        if (zipFits) Choice(stringResource(R.string.ports_to_zip), staging.path + ".zip", selected = dest == Dest.ZIP, modifier = Modifier.testTag("port-dest-zip")) { dest = Dest.ZIP }
+        Choice(stringResource(R.string.ports_to_choose), customDest?.path, selected = dest == Dest.CUSTOM, modifier = Modifier.testTag("port-dest-choose")) {
+            pickDest.launch(InAppFilePicker.buildDirIntent(ctx, ctx.getString(R.string.ports_to_choose), PortData.storageRoot().path))
+        }
+        val target = when (dest) {
+            Dest.PORT_FOLDER -> portTarget
+            Dest.NEW_FOLDER, Dest.ZIP -> staging
+            Dest.CUSTOM -> customDest
+        }
+        val job = PortsState.job
+        val mine = job?.portId == p.id && job.kind == PortsState.JobKind.DATA
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+            if (mine) SecondaryButton(stringResource(R.string.ports_cancel)) { PortsState.cancelJob() }
+            else PrimaryButton(
+                stringResource(R.string.ports_copy), enabled = job == null && source != null && target != null,
+                modifier = Modifier.testTag("port-copy"),
+            ) {
+                if (AllFilesAccess.missing()) {
+                    Toast.makeText(ctx, R.string.ports_need_files_access, Toast.LENGTH_LONG).show()
+                    AllFilesAccess.open(ctx)
+                    return@PrimaryButton
+                }
+                PortsState.copyData(ctx, p, need, source!!, target!!, if (dest == Dest.ZIP) PortData.Shape.ZIP else PortData.Shape.FOLDER)
+            }
+        }
+        if (mine) JobLine(p.id, PortsState.JobKind.DATA)
+        PortsState.delivered[p.id]?.takeIf { !mine }?.let { out ->
+            DetailText(stringResource(R.string.ports_copied, out), strong = true)
+            if (need?.delivery == PortCatalog.Delivery.IN_APP_PICKER || dest != Dest.PORT_FOLDER) DetailText(stringResource(R.string.ports_copied_pick, p.name))
+        }
+        Spacer(Modifier.height(2.dp).fillMaxWidth().background(colors.outline.copy(alpha = 0.15f)))
+    }
+}
+
+@Composable
+private fun SubHeading(text: String) = Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground,
+    modifier = Modifier.padding(top = 6.dp))
+
+@Composable
+private fun DetailSection(title: String, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(headingUppercase(title), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 2.dp))
+        content()
+    }
+}
+
+@Composable
+private fun DetailText(text: String, strong: Boolean = false) =
+    Text(text, fontSize = 13.sp, color = if (strong) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+        fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal)
+
+@Composable
+private fun Choice(label: String, status: String?, selected: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val pal = LocalPalette.current
+    val src = remember { MutableInteractionSource() }
+    val hot = rememberHot(src)
+    val shape = RoundedCornerShape(10.dp)
+    val alpha = if (enabled) 1f else 0.45f
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxWidth().clip(shape)
+            .background(if (selected) pal.signal.copy(alpha = 0.12f) else Color.Transparent)
+            .glideBorder(hot, shape, pal.signal, if (selected) pal.signal.copy(alpha = 0.5f) else pal.line)
+            .hoverable(src).clickable(enabled = enabled, interactionSource = src, indication = LocalIndication.current, role = Role.RadioButton, onClick = onClick)
+            .controllerConfirm(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    ) {
+        Box(Modifier.size(18.dp).clip(CircleShape).background(if (selected) pal.signal else Color.Transparent)
+            .glideBorder(false, CircleShape, pal.signal, if (selected) pal.signal else colors.onSurfaceVariant.copy(alpha = alpha)), contentAlignment = Alignment.Center) {
+            if (selected) Box(Modifier.size(7.dp).clip(CircleShape).background(colors.background))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = colors.onBackground.copy(alpha = alpha),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!status.isNullOrEmpty()) Text(status, fontSize = 11.sp, color = colors.onSurfaceVariant.copy(alpha = alpha), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+// The Library's way into this tab: shown on a game's page when a catalog has an Android port of it.
+@Composable
+internal fun AndroidPortButton(store: Store?, id: String?, title: String?, steamAppId: Int?) {
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) { PortsState.ensureLoaded(ctx) }
+    val ports = remember(PortsState.ports, store, id, title, steamAppId) { PortsState.portsFor(store, id, title, steamAppId) }
+    val port = ports.firstOrNull() ?: return
+    val show = LocalShowSection.current
+    SecondaryButton(stringResource(R.string.ports_library_button), modifier = Modifier.testTag("game-android-port")) {
+        PortsView.open = port.id
+        show(PORTS_TAB)
+    }
+}
+
+internal const val PORTS_TAB = "recomps"

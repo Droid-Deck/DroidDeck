@@ -1,0 +1,244 @@
+package com.droiddeck.launcher.ports
+
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.ui.PortFilter
+import com.droiddeck.launcher.ui.PortRow
+import com.droiddeck.launcher.ui.plainText
+import com.droiddeck.launcher.ui.visiblePorts
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.File
+import java.io.StringReader
+import java.util.zip.ZipFile
+
+@RunWith(RobolectricTestRunner::class)
+class PortsTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val recompa = """
+    {"schema_version":1,"ports":[
+      {"id":"sonic-cd","name":"Sonic CD RSDKv3","game":"Sonic CD","original_platform":"pc","type":"decomp",
+       "forks":[{"repo":"Rubberduckycooly/Sonic-CD-11-Decompilation","asset_pattern":"(?i)\\.apk$","downloads":900,
+         "release":{"tag":"1.3.3","published_at":"2026-10-01T00:00:00Z","prerelease":false,
+           "asset":{"name":"SonicCD.apk","url":"https://example.invalid/SonicCD.apk","size":10,"sha256":"AB"}},
+         "package":"org.rems.soniccd","signer_sha256":"CC",
+         "signers":[{"sha256":"DD","decision":"accept"},{"sha256":"EE","decision":"reject"}]}],
+       "requirements":{"abi":["arm64-v8a"],"min_sdk":24},
+       "assets":[{"id":"data","label":"Sonic CD Data.rsdk","accepted":[],"manual":true,
+         "delivery":{"mode":"shared_folder","path":"RSDK/v3/","filename":"Data.rsdk"},
+         "instructions_md":"Put `Data.rsdk` from **Steam** (store.steampowered.com/app/200940) in RSDK/v3."}],
+       "art":{"cover":"https://example.invalid/c.png","screenshots":["https://example.invalid/s.jpg"]},
+       "description":"Decomp.","downloads":900,"added_at":"2026-01-01T00:00:00Z"},
+      {"id":"balatro","name":"Balatro Dual Screen","game":"Balatro","original_platform":"pc","type":"recomp",
+       "forks":[{"repo":"a/balatro","asset_pattern":"(?i)\\.apk$","downloads":5,
+         "release":{"tag":"v1","published_at":"2026-11-01T00:00:00Z","asset":{"name":"b.zip","url":"https://example.invalid/b.zip","size":1,"sha256":"aa"}},
+         "package":"a.balatro","signer_sha256":"ff","zip_entry":"balatro.*\\.apk"},
+         {"repo":"b/unreleased","asset_pattern":"x","downloads":0,"release":null}],
+       "requirements":{"abi":["arm64-v8a"],"min_sdk":29,"vulkan":true},
+       "assets":[{"id":"exe","label":"Balatro.exe","accepted":[],"zip_ok":true,"delivery":{"mode":"in_app_picker"},"instructions_md":""}],
+       "description":"","downloads":5,"added_at":""},
+      {"id":"zelda","name":"Zelda64","game":"Majora","original_platform":"n64","type":"recomp","forks":[],"requirements":{},"description":"","added_at":""}
+    ]}
+    """.trimIndent()
+
+    private val buddyCatalog = """
+    {"games":[
+      {"id":"github:x/devilutionx","slug":"devx","title":"Diablo (DevilutionX)","console":"PC (Windows)","repo":"x/devilutionX",
+       "repoUrl":"https://github.com/x/devilutionX","boxartUrl":"https://example.invalid/d.png","downloads":50,"listedAt":"2026-02-02",
+       "latestVersion":"1.5","aka":null},
+      {"id":"github:rubberduckycooly/sonic-cd-11-decompilation","slug":"scd","title":"Sonic CD","console":"PC (Windows)",
+       "repo":"Rubberduckycooly/Sonic-CD-11-Decompilation","downloads":2000},
+      {"id":"github:y/n64","slug":"n64","title":"N64 thing","console":"Nintendo 64","repo":"y/n64"}
+    ]}
+    """.trimIndent()
+
+    private val buddyPlans = """
+    {"plans":{
+      "github:x/devilutionx":{"tag":"1.5","targets":{
+        "linux":{"games":[{"game_title":"Diablo","build":{"method":"release","release_asset":"devx.tar.gz"},"game_files":[]}]},
+        "android":{"games":[{"game_title":"Diablo","build":{"method":"release","release_asset":"devilutionx.apk","release_tag":"1.5.0",
+          "package_id":"org.diasurgical.devilutionx","scanned":{"sha256":"BEEF"}},
+          "game_files":[{"label":"DIABDAT.MPQ","description":"From GOG.","expected_filename":"DIABDAT.MPQ","how_provided":"folder",
+            "push_to":"Android/data/org.diasurgical.devilutionx/files","expected_hashes":[{"algo":"md5","value":"x"}]}]}]}}},
+      "github:rubberduckycooly/sonic-cd-11-decompilation":{"targets":{"android":{"games":[{"build":{"method":"release","release_asset":"s.apk"},"game_files":[]}]}}},
+      "github:z/source":{"targets":{"android":{"games":[{"build":{"method":"source","release_asset":null},"game_files":[]}]}}}
+    },"updatedAt":"x"}
+    """.trimIndent()
+
+    private fun ports(): List<PortCatalog.Port> {
+        val plans = PortCatalog.androidPlans(StringReader(buddyPlans))
+        return PortCatalog.merge(PortCatalog.fromRecompa(JSONObject(recompa)), PortCatalog.fromDecompBuddy(JSONObject(buddyCatalog), plans))
+    }
+
+    @Test fun recompaKeepsOnlyPcPortsWithAReleasedApk() {
+        val list = PortCatalog.fromRecompa(JSONObject(recompa))
+        assertEquals(listOf("sonic-cd", "balatro"), list.map { it.id })
+        val sonic = list[0]
+        val apk = sonic.apks.single()
+        assertEquals("org.rems.soniccd", apk.pkg)
+        assertEquals(setOf("cc", "dd"), apk.signers)
+        assertEquals("ab", apk.sha256)
+        val need = sonic.needs.single()
+        assertEquals(PortCatalog.Delivery.SHARED_FOLDER, need.delivery)
+        assertEquals("RSDK/v3", need.path)
+        assertEquals("Data.rsdk", need.fileName)
+        assertEquals(setOf("200940"), sonic.steamAppIds)
+        val balatro = list[1]
+        assertEquals(1, balatro.apks.size)
+        assertTrue(balatro.apks[0].zipEntry!!.containsMatchIn("balatro-1.apk"))
+        assertTrue(balatro.vulkan)
+        assertEquals(PortCatalog.Delivery.IN_APP_PICKER, balatro.needs.single().delivery)
+        assertTrue(balatro.needs.single().zipOk)
+    }
+
+    @Test fun decompBuddyAddsAndroidReleasesRecompaLacks() {
+        val all = ports()
+        assertEquals(listOf("sonic-cd", "balatro", "db:devx"), all.map { it.id })
+        val sonic = all[0]
+        assertEquals(listOf("recompa", "decomp-buddy"), sonic.sources)
+        assertEquals(2000, sonic.downloads)
+        val diablo = all[2]
+        val apk = diablo.apks.single()
+        assertEquals("https://github.com/x/devilutionX/releases/download/1.5.0/devilutionx.apk", apk.url)
+        assertEquals("org.diasurgical.devilutionx", apk.pkg)
+        assertEquals("beef", apk.sha256)
+        assertEquals("Diablo", diablo.game)
+        val need = diablo.needs.single()
+        assertEquals(PortCatalog.Delivery.SHARED_FOLDER, need.delivery)
+        assertEquals("Android/data/org.diasurgical.devilutionx/files", need.path)
+        assertEquals("DIABDAT.MPQ", need.fileName)
+    }
+
+    @Test fun steamIdsComeFromStoreLinksAndAppNumbers() {
+        assertEquals(setOf("10150"), PortCatalog.steamIdsIn("You need PC Prototype (Steam, app 10150, build 19788432)."))
+        assertEquals(setOf("382900"), PortCatalog.steamIdsIn("FINAL FANTASY VI (PC, Steam 2015, app 382900)"))
+        assertEquals(setOf("517790"), PortCatalog.steamIdsIn("see https://store.steampowered.com/app/517790/Caesar_3/"))
+        assertTrue(PortCatalog.steamIdsIn("Copy the app folder 1234 times").isEmpty())
+    }
+
+    @Test fun titlesFollowDecompBuddysRules() {
+        assertTrue(PortMatch.sameGame("Fallout 2", "Fallout 2: A Post Nuclear Role Playing Game"))
+        assertFalse(PortMatch.sameGame("Fallout", "Fallout 2"))
+        assertTrue(PortMatch.sameGame("Civilization II", "Sid Meier's Civilization II"))
+        assertTrue(PortMatch.sameGame("Diablo", "Diablo + Hellfire".substringBefore(" +")))
+        assertTrue(PortMatch.sameGame("Batman: Arkham City", "Batman™: Arkham City - Game of the Year Edition"))
+        assertFalse(PortMatch.sameGame("Doom", "Doom Eternal"))
+    }
+
+    @Test fun aSteamIdInTheCatalogDecidesSteamMatches() {
+        val sonic = ports()[0]
+        fun copy(store: Store, id: String, title: String) = PortMatch.Copy(store, id, title, null, null)
+        assertEquals(PortMatch.How.EXACT, PortMatch.how(sonic, copy(Store.STEAM, "200940", "Sonic CD")))
+        assertNull(PortMatch.how(sonic, copy(Store.STEAM, "1", "Sonic CD")))
+        assertEquals(PortMatch.How.TITLE, PortMatch.how(sonic, copy(Store.GOG, "5", "Sonic CD")))
+    }
+
+    @Test fun installedCopiesRankBeforeOwnedOnes() {
+        val diablo = ports()[2]
+        val folder = tmp.newFolder("diablo")
+        val found = PortMatch.find(diablo, listOf(
+            PortMatch.Copy(Store.GOG, "1", "Diablo", null, null),
+            PortMatch.Copy(Store.GOG, "1", "Diablo", folder, null),
+            PortMatch.Copy(Store.STEAM, "2", "Diablo IV", null, null),
+        ))
+        assertEquals(2, found.size)
+        assertTrue(found[0].installed)
+        assertFalse(found[1].installed)
+    }
+
+    @Test fun matchingAThousandOwnedGamesIsQuick() {
+        val all = ports()
+        val many = (0 until 3000).map { PortMatch.Copy(Store.GOG, "$it", "Some Game $it: The Sequel", null, null) } +
+            PortMatch.Copy(Store.GOG, "x", "Diablo + Hellfire", null, null) + PortMatch.Copy(Store.STEAM, "200940", "Sonic CD", null, null)
+        val bigCatalog = (0 until 400).map { i -> all[i % all.size].copy(id = "p$i", game = "Port $i", name = "Port $i", aliases = emptyList(), steamAppIds = emptySet()) } + all
+        val start = System.nanoTime()
+        val index = PortMatch.Index(many)
+        val found = bigCatalog.associate { it.id to PortMatch.find(it, index) }.filterValues { it.isNotEmpty() }
+        assertTrue("took ${(System.nanoTime() - start) / 1_000_000} ms", System.nanoTime() - start < 5_000_000_000L)
+        assertEquals(setOf("sonic-cd"), found.keys)
+        assertEquals(PortMatch.How.EXACT, found.getValue("sonic-cd").single().how)
+    }
+
+    @Test fun locateFindsANamedFileWithoutCase() {
+        val root = tmp.newFolder("game")
+        File(root, "Data/Sub").mkdirs()
+        File(root, "Data/Sub/diabdat.mpq").writeText("x")
+        assertEquals(File(root, "Data/Sub/diabdat.mpq"), PortMatch.locate(root, "DIABDAT.MPQ"))
+        assertNull(PortMatch.locate(root, "missing.bin"))
+    }
+
+    @Test fun copiesTheWholeFolderOrJustTheFileItNeeds() {
+        val src = tmp.newFolder("src")
+        File(src, "RSDK").mkdirs()
+        File(src, "RSDK/Data.rsdk").writeText("data")
+        File(src, "readme.txt").writeText("hi")
+        val sonic = ports()[0]
+        val root = tmp.newFolder("sdcard")
+        val target = PortData.defaultTarget(sonic, sonic.needs[0], root)
+        assertEquals(File(root, "RSDK/v3"), target)
+        val only = PortData.plan(sonic, sonic.needs[0], src, target, PortData.Shape.FOLDER)
+        assertEquals(File(target, "Data.rsdk"), PortData.copy(only))
+        assertEquals("data", File(target, "Data.rsdk").readText())
+        assertFalse(File(target, "readme.txt").exists())
+
+        val diablo = ports()[2]
+        val whole = PortData.plan(diablo, null, src, File(root, "whole"), PortData.Shape.FOLDER)
+        PortData.copy(whole)
+        assertEquals("hi", File(root, "whole/readme.txt").readText())
+        assertEquals("data", File(root, "whole/RSDK/Data.rsdk").readText())
+    }
+
+    @Test fun zipsTheGameForPortsThatImportArchives() {
+        val src = tmp.newFolder("bal")
+        File(src, "Balatro.exe").writeText("exe")
+        File(src, "sub").mkdirs()
+        File(src, "sub/a.txt").writeText("a")
+        val balatro = ports()[1]
+        val root = tmp.newFolder("out")
+        val target = PortData.defaultTarget(balatro, balatro.needs[0], root)
+        assertEquals(File(root, "Download/DroidDeck Ports/Balatro"), target)
+        val out = PortData.copy(PortData.plan(balatro, balatro.needs[0], src, target, PortData.Shape.ZIP))
+        assertEquals(File(root, "Download/DroidDeck Ports/Balatro.zip"), out)
+        ZipFile(out).use { z -> assertEquals(listOf("Balatro.exe", "sub/a.txt"), z.entries().asSequence().map { it.name }.toList()) }
+    }
+
+    @Test fun otherAppsPrivateFoldersAreRecognised() {
+        assertTrue(PortData.isPrivateAppFolder("Android/data/org.x/files"))
+        assertTrue(PortData.isPrivateAppFolder("/android/obb/org.x"))
+        assertFalse(PortData.isPrivateAppFolder("Android/media/org.x"))
+        assertFalse(PortData.isPrivateAppFolder("RSDK/v3"))
+        assertEquals("org.x", PortData.packageOfPrivateFolder("Android/data/org.x/files"))
+        assertEquals("Bad Name", PortData.safeName("Bad: Name?"))
+    }
+
+    @Test fun cpuCheck() {
+        assertTrue(PortApk.fits(emptySet(), listOf("arm64-v8a")))
+        assertTrue(PortApk.fits(setOf("arm64-v8a", "x86_64"), listOf("arm64-v8a")))
+        assertFalse(PortApk.fits(setOf("armeabi-v7a"), listOf("arm64-v8a")))
+    }
+
+    @Test fun markdownBecomesPlainText() {
+        assertEquals("Copy Balatro.exe from Steam (see link (https://x))", plainText("Copy `Balatro.exe` from **Steam** (see [link](https://x))"))
+    }
+
+    @Test fun yourGamesComeFirst() {
+        val all = ports()
+        val folder = tmp.newFolder("g")
+        val rows = listOf(
+            PortRow(all[0], emptyList(), null),
+            PortRow(all[1], listOf(PortMatch.Found(PortMatch.Copy(Store.STEAM, "1", "Balatro", null, null), PortMatch.How.TITLE)), null),
+            PortRow(all[2], listOf(PortMatch.Found(PortMatch.Copy(Store.GOG, "1", "Diablo", folder, null), PortMatch.How.TITLE)), null),
+        )
+        assertEquals(listOf("db:devx", "balatro", "sonic-cd"), visiblePorts(rows, "", PortFilter.ALL).map { it.port.id })
+        assertEquals(listOf("db:devx", "balatro"), visiblePorts(rows, "", PortFilter.YOURS).map { it.port.id })
+        assertEquals(listOf("sonic-cd"), visiblePorts(rows, "sonic", PortFilter.ALL).map { it.port.id })
+    }
+}

@@ -106,6 +106,7 @@ DroidDeck is [GPL-3.0](LICENSE). Steam and Proton belong to Valve Corporation. V
 - The itch.io butler pack ships butler's `7z.so`, itch.io's build of [7-Zip](https://www.7-zip.org) by Igor Pavlov (LGPL-2.1, unRAR restriction on RAR code), unmodified. Other archives use Apache Commons Compress and the runtime's bsdtar (libarchive).
 - The Store uses [Flatpak](https://github.com/flatpak/flatpak) (LGPL-2.1) through DroidDeck's own bubblewrap shim. Chromium and Electron apps start directly, since [zypak](https://github.com/refi64/zypak) by [@refi64](https://github.com/refi64) (BSD-3-Clause) always uses Flatpak's spawn portal.
 - Folder sync runs [Syncthing](https://github.com/syncthing/syncthing) (MPL-2.0), built from [@researchxxl](https://github.com/researchxxl)'s [syncthing-android](https://github.com/researchxxl/syncthing-android) fork (MPL-2.0).
+- The Recomps tab lists Android ports of PC games from the catalogs of [Recompa](https://recompa.app) by kalasyan ([kalasyan/recompa](https://github.com/kalasyan/recompa), GPL-3.0) and [Decomp Buddy](https://decompbuddy.com) by Tanooki Studios ([TanookiStudios/decomp-buddy](https://github.com/TanookiStudios/decomp-buddy), GPL-3.0), read as their apps publish them. Titles are matched with Decomp Buddy's rules from its `src/stores.js`. Each port is its own project with its own licence. DroidDeck copies only game files the player already has.
 
 </details>
 
