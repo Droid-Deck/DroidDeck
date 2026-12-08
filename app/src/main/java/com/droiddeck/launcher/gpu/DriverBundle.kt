@@ -148,23 +148,25 @@ object DriverBundle {
     fun containing(context: Context, driverId: String, linux: Boolean): Bundle? =
         all(context).firstOrNull { (if (linux) it.linuxId else it.androidId) == driverId }
 
+    private fun effectiveDisplay(context: Context, bundle: Bundle): String =
+        if (com.droiddeck.launcher.core.DeviceSupport.mali()) TurnipDriver.AUTO else bundle.androidId
+
     fun active(context: Context): Bundle? {
         val android = SessionPrefs.androidDriver(context)
         val linux = SessionPrefs.linuxDriver(context)
-        return all(context).firstOrNull { it.androidId == android && it.linuxId == linux }
+        return all(context).firstOrNull { effectiveDisplay(context, it) == android && it.linuxId == linux }
     }
 
     fun select(context: Context, bundle: Bundle) {
         // Match DriverMenus.installPair: PanVK's Android half can rebuild Mali swapchains endlessly.
-        val display = if (com.droiddeck.launcher.core.DeviceSupport.mali()) TurnipDriver.AUTO else bundle.androidId
-        SessionPrefs.setAndroidDriver(context, display)
+        SessionPrefs.setAndroidDriver(context, effectiveDisplay(context, bundle))
         SessionPrefs.setLinuxDriver(context, bundle.linuxId)
     }
 
     fun selectDisplay(context: Context, id: String) {
         val left = active(context)
         SessionPrefs.setAndroidDriver(context, id)
-        if (left != null && left.androidId != id) SessionPrefs.setLinuxDriver(context, "")
+        if (left != null && effectiveDisplay(context, left) != id) SessionPrefs.setLinuxDriver(context, "")
     }
 
     fun remove(context: Context, bundle: Bundle) {
