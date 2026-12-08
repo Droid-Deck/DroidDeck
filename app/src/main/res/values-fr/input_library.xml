@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Directions voisines</string>
     <string name="input_imported_keys_hint">Vos anciennes touches à l\'écran sont enregistrées comme profils importés ci-dessous. Sélectionnez-en un pour l\'utiliser ou le modifier. Vos sélections de profil actuelles ont été conservées.</string>
     <string name="input_import_failed">Les anciennes touches à l\'écran n\'ont pas pu être importées automatiquement. Les réglages d\'origine ont été conservés.</string>
+    <string name="input_adaptive_capture">Zone tactile adaptative</string>
+    <string name="input_library_recovery_saved">Les réglages de manette précédents ont été conservés dans une copie de récupération. Vous pouvez continuer à modifier vos profils actuels.</string>
 </resources>
