@@ -1188,7 +1188,7 @@ class SessionService : Service() {
     }
     private fun bridgeNoFrameElapsedMs(now: Long): Long =
         now - bridgeStartedAt - bridgeSuspendedMs -
-            if (bridgeSuspendedAt > 0L) now - bridgeSuspendedAt else 0L
+            (if (bridgeSuspendedAt > 0L) now - bridgeSuspendedAt else 0L)
 
     private var clientInstallPendingNow = false
     private var clientInstallWasPending = false
