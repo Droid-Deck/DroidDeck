@@ -332,6 +332,8 @@ public:
 
     void SubmitLayer(const SubmitLayerPerEye_t (&eyes)[2]) override {
         layers_++;
+        if (layerInFrame_ == 0)
+            for (int e = 0; e < 2; e++) Adopt(eyes[e].hTexture);
         if (layerInFrame_++ == 0) {
             frame_.render = {};
             if (xrWidth_) {
@@ -365,6 +367,7 @@ public:
             lastLayerCount_ = layerInFrame_;
         }
         layerInFrame_ = 0;
+        ReleaseIdle();
         if (frames_ <= 3 || frames_ % 600 == 0)
             Log("Present #%llu (%llu layers so far), sync 0x%llx", (unsigned long long)frames_,
                 (unsigned long long)layers_, (unsigned long long)sync);
@@ -378,11 +381,83 @@ public:
     void GetFrameTiming(DriverDirectMode_FrameTiming *t) override { t->m_nReprojectionFlags = 0; }
 
 private:
+    struct Foreign {
+        SharedTextureHandle_t handle;
+        std::chrono::steady_clock::time_point used;
+    };
+    struct Unknown {
+        SharedTextureHandle_t handle;
+        std::chrono::steady_clock::time_point retry;
+    };
+
     Set *Find(SharedTextureHandle_t h) {
         for (auto &s : sets_)
             for (int i = 0; i < 3; i++)
                 if (s.handles[i] == h) return &s;
         return nullptr;
+    }
+
+    void Adopt(SharedTextureHandle_t h) {
+        if (!h) return;
+        const auto now = std::chrono::steady_clock::now();
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (Find(h)) return;
+        for (auto &f : foreign_)
+            if (f.handle == h) { f.used = now; return; }
+        auto unknown = std::find_if(unknown_.begin(), unknown_.end(), [h](const Unknown &u) { return u.handle == h; });
+        if (unknown != unknown_.end() && now < unknown->retry) return;
+        const bool first = unknown == unknown_.end();
+        droiddeck_shared_image image{};
+        const char *missing = Describe(h, &image);
+        if (!missing) {
+            if (!first) unknown_.erase(unknown);
+            foreign_.push_back({h, now});
+            Log("SubmitLayer: texture 0x%llx comes from another process, showing it (%ux%u, format %u)",
+                (unsigned long long)h, image.width, image.height, image.format);
+            return;
+        }
+        if (first) {
+            static int said;
+            if (said++ < 10) Log("SubmitLayer: texture 0x%llx is not a swap texture and %s, frames using it are not shown",
+                                 (unsigned long long)h, missing);
+            if (unknown_.size() >= 16) unknown_.erase(unknown_.begin());
+            unknown_.push_back({h, now + std::chrono::seconds(1)});
+        } else {
+            unknown->retry = now + std::chrono::seconds(1);
+        }
+    }
+
+    const char *Describe(SharedTextureHandle_t h, droiddeck_shared_image *image) {
+        if (!images_) images_ = static_cast<const droiddeck_shared_images *>(droiddeck_shared_images_map(0));
+        if (!images_) return "the compositor has not published its shared images";
+        uint64_t ipc = 0;
+        if (!VRIPCResourceManager() || !VRIPCResourceManager()->RefResource(h, &ipc)) return "SteamVR does not share it";
+        int fd = -1;
+        if (!VRIPCResourceManager()->ReceiveSharedFd(ipc, &fd) || fd < 0) {
+            VRIPCResourceManager()->UnrefResource(h);
+            return "SteamVR gave no file for it";
+        }
+        struct stat metadata;
+        const bool known = fstat(fd, &metadata) == 0 &&
+                           droiddeck_shared_images_find(images_, (uint64_t)metadata.st_dev, (uint64_t)metadata.st_ino, image);
+        if (known) droiddeck::Presenter::AddTexture(h, fd, *image);
+        close(fd);
+        if (known) return nullptr;
+        VRIPCResourceManager()->UnrefResource(h);
+        return "the compositor did not import it as an image";
+    }
+
+    void ReleaseIdle() {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - swept_ < std::chrono::seconds(1)) return;
+        swept_ = now;
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = foreign_.begin(); it != foreign_.end();) {
+            if (now - it->used < std::chrono::seconds(5)) { ++it; continue; }
+            droiddeck::Presenter::RemoveTexture(it->handle);
+            VRIPCResourceManager()->UnrefResource(it->handle);
+            it = foreign_.erase(it);
+        }
     }
     static void Release(Set &s) {
         for (int i = 0; i < 3; i++) {
@@ -394,6 +469,10 @@ private:
 
     std::mutex mutex_;
     std::vector<Set> sets_;
+    std::vector<Foreign> foreign_;
+    std::vector<Unknown> unknown_;
+    const droiddeck_shared_images *images_ = nullptr;
+    std::chrono::steady_clock::time_point swept_{};
     uint64_t frames_ = 0, layers_ = 0;
     int layerInFrame_ = 0, lastLayerCount_ = -1;
     droiddeck::EyeFrame frame_{};

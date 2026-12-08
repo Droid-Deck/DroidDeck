@@ -1361,6 +1361,103 @@ static VkResult VKAPI_CALL GetSemaphoreCounterValue(VkDevice d, VkSemaphore s, u
     return next(d, s, value);
 }
 
+#include "shared_image_table.h"
+
+#define IMPORTING_IMAGES 32
+static struct droiddeck_shared_images *g_images;
+static pthread_once_t g_images_once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t g_images_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct { VkDevice device; VkImage image; struct droiddeck_shared_image info; } g_importing[IMPORTING_IMAGES];
+static unsigned g_importing_next;
+
+static int images_wanted(void) {
+    return !strcmp(program_invocation_short_name, "vrcompositor");
+}
+
+static void images_init(void) {
+    if (!images_wanted()) return;
+    struct droiddeck_shared_images *table = droiddeck_shared_images_map(1);
+    if (!table) return;
+    droiddeck_shared_images_clear(table);
+    g_images = table;
+}
+
+static struct droiddeck_shared_images *images(void) {
+    pthread_once(&g_images_once, images_init);
+    return g_images;
+}
+
+static void note_image(VkDevice d, const VkImageCreateInfo *ci, VkImage image) {
+    if (!images()) return;
+    const VkExternalMemoryImageCreateInfo *ext = NULL;
+    const VkImageFormatListCreateInfo *list = NULL;
+    for (const VkBaseInStructure *p = ci->pNext; p; p = p->pNext) {
+        if (p->sType == VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO) ext = (const void *)p;
+        if (p->sType == VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO) list = (const void *)p;
+    }
+    const int shareable = ext && ext->handleTypes == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT &&
+                          ci->imageType == VK_IMAGE_TYPE_2D && ci->samples == VK_SAMPLE_COUNT_1_BIT &&
+                          ci->tiling == VK_IMAGE_TILING_OPTIMAL && ci->sharingMode == VK_SHARING_MODE_EXCLUSIVE &&
+                          (!list || list->viewFormatCount <= DROIDDECK_SHARED_IMAGE_VIEW_FORMATS);
+    pthread_mutex_lock(&g_images_lock);
+    unsigned slot = IMPORTING_IMAGES;
+    for (unsigned i = 0; i < IMPORTING_IMAGES; i++)
+        if (g_importing[i].device == d && g_importing[i].image == image) slot = i;
+    if (shareable) {
+        if (slot == IMPORTING_IMAGES) slot = g_importing_next++ % IMPORTING_IMAGES;
+        struct droiddeck_shared_image *info = &g_importing[slot].info;
+        memset(info, 0, sizeof(*info));
+        info->format = ci->format; info->width = ci->extent.width; info->height = ci->extent.height;
+        info->flags = ci->flags; info->usage = ci->usage;
+        info->mip_levels = ci->mipLevels; info->array_layers = ci->arrayLayers;
+        info->view_format_count = list ? list->viewFormatCount : 0;
+        for (uint32_t i = 0; i < info->view_format_count; i++) info->view_formats[i] = list->pViewFormats[i];
+        g_importing[slot].device = d; g_importing[slot].image = image;
+    } else if (slot < IMPORTING_IMAGES) {
+        g_importing[slot].device = VK_NULL_HANDLE; g_importing[slot].image = VK_NULL_HANDLE;
+    }
+    pthread_mutex_unlock(&g_images_lock);
+}
+
+static int take_import(VkDevice d, VkImage image, int fd, struct droiddeck_shared_image *out) {
+    int found = 0;
+    pthread_mutex_lock(&g_images_lock);
+    for (unsigned i = 0; i < IMPORTING_IMAGES && !found; i++) {
+        if (g_importing[i].device != d || g_importing[i].image != image) continue;
+        *out = g_importing[i].info;
+        g_importing[i].device = VK_NULL_HANDLE; g_importing[i].image = VK_NULL_HANDLE;
+        found = 1;
+    }
+    pthread_mutex_unlock(&g_images_lock);
+    struct stat metadata;
+    if (!found || fstat(fd, &metadata) != 0) return 0;
+    out->device = (uint64_t)metadata.st_dev; out->inode = (uint64_t)metadata.st_ino;
+    return 1;
+}
+
+static VkResult VKAPI_CALL AllocateMemory(VkDevice d, const VkMemoryAllocateInfo *info, const VkAllocationCallbacks *a,
+                                          VkDeviceMemory *out) {
+    const VkImportMemoryFdInfoKHR *import = NULL;
+    const VkMemoryDedicatedAllocateInfo *dedicated = NULL;
+    for (const VkBaseInStructure *p = info->pNext; p; p = p->pNext) {
+        if (p->sType == VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR) import = (const void *)p;
+        if (p->sType == VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO) dedicated = (const void *)p;
+    }
+    struct droiddeck_shared_image image;
+    const int known = g_images && import && dedicated && dedicated->image &&
+                      import->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT && import->fd >= 0 &&
+                      take_import(d, dedicated->image, import->fd, &image);
+    VkResult r = NEXT(d, AllocateMemory)(d, info, a, out);
+    if (known && r == VK_SUCCESS) droiddeck_shared_images_put(g_images, &image);
+    return r;
+}
+
+static PFN_vkVoidFunction shared_image_hook(const char *name) {
+    if (!images_wanted()) return NULL;
+    HOOK_AS("vkAllocateMemory", AllocateMemory)
+    return NULL;
+}
+
 static VkResult VKAPI_CALL CreateImage(VkDevice d, const VkImageCreateInfo *ci, const VkAllocationCallbacks *a, VkImage *out) {
     VkImageCreateInfo compatible = *ci;
     VkExternalMemoryImageCreateInfo shared;
@@ -1385,6 +1482,7 @@ static VkResult VKAPI_CALL CreateImage(VkDevice d, const VkImageCreateInfo *ci, 
         }
     }
     VkResult r = NEXT(d, CreateImage)(d, ci, a, out);
+    if (r == VK_SUCCESS) note_image(d, ci, *out);
     if (!sem_trace_on()) return r;
     const VkExternalMemoryImageCreateInfo *ext = NULL;
     const VkImageFormatListCreateInfo *list = NULL;
@@ -1563,6 +1661,7 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL DroidDeckVr_GetInstanceProcAddr(
     if (in) {
         PFN_vkVoidFunction f = warp_hook(name);
         if (!f) f = semaphore_hook(name);
+        if (!f) f = shared_image_hook(name);
         if (f && in->gipa(instance, name)) return f;
     }
     return in ? in->gipa(instance, name) : NULL;
@@ -1580,6 +1679,7 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL DroidDeckVr_GetDeviceProcAddr(Vk
     if (d) {
         PFN_vkVoidFunction mine = warp_hook(name);
         if (!mine) mine = semaphore_hook(name);
+        if (!mine) mine = shared_image_hook(name);
         if (mine && d->gdpa(device, name)) return mine;
     }
     return d ? d->gdpa(device, name) : NULL;
