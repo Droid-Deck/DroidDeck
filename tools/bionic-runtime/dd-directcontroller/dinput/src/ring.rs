@@ -261,26 +261,35 @@ impl Cursor {
         self.valid = false;
     }
 
-    /// Start over at the ring's current end, with the snapshot as the state. Snapshot after
-    /// write_seq: the snapshot then holds at least every event before that position (the writer
-    /// stores it before it publishes write_seq); events after it carry absolute values, so applying
-    /// one the snapshot already holds changes nothing.
+    /// Start over at the ring's current end, with the snapshot as the state: the snapshot and the
+    /// position belong together when write_seq reads the same before and after it (else the writer
+    /// published in between, and the snapshot would hold frames the next drain replays: a release
+    /// and press of a button already down would be queued again; tried again, SNAP_ATTEMPTS times).
+    /// The snapshot holds at least every event before the position (the writer stores it before it
+    /// publishes write_seq). What it can still hold beyond it: the one publish whose snapshot is
+    /// stored but whose write_seq is not yet; its events carry absolute values, so replaying them
+    /// over the snapshot changes nothing unless that publish has several frames.
     pub fn resync(&mut self, v: &View) -> bool {
-        let gen = v.generation();
-        let w = v.write_seq();
-        let Some(s) = v.snapshot(SNAP_ATTEMPTS) else {
-            self.valid = false;
-            return false;
-        };
-        if v.generation() != gen || s.gen != gen {
-            self.valid = false;
-            return false;
+        for _ in 0..SNAP_ATTEMPTS {
+            let gen = v.generation();
+            let w = v.write_seq();
+            let Some(s) = v.snapshot(SNAP_ATTEMPTS) else { break };
+            fence(Ordering::SeqCst);
+            if v.generation() != gen || s.gen != gen {
+                break;
+            }
+            if v.write_seq() != w {
+                core::hint::spin_loop();
+                continue;
+            }
+            self.gen = gen;
+            self.pos = w;
+            self.state = s.pad;
+            self.valid = true;
+            return true;
         }
-        self.gen = gen;
-        self.pos = w;
-        self.state = s.pad;
-        self.valid = true;
-        true
+        self.valid = false;
+        false
     }
 
     /// Every frame published since the last drain, in order, to `frame` (the state after it).
