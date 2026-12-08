@@ -310,8 +310,8 @@ class InputLibraryTest {
     @Test fun aNewerLibraryIsReadAsSavedAndKeptInARecoveryCopyWhenEdited() {
         val fresh = InputLibraries.read(context)
         val saved = fresh.duplicateProfile("game", "Mine", "mine", sharePhysical = false).copy(selected = "mine")
-        val newer = JSONObject(InputLibraries.encode(saved)).put("version", 17)
-            .put("games", JSONObject().put("steam:1", JSONObject().put("name", "Game").put("profile", "mine").put("parts", JSONObject()))).toString()
+        val newer = JSONObject(InputLibraries.encode(saved)).put("version", 18)
+            .put("future", JSONObject().put("steam:1", JSONObject().put("name", "Game"))).toString()
         prefs.edit().clear().putString("library", newer).commit()
 
         repeat(2) { assertEquals(saved, InputLibraries.read(context)) }
@@ -322,7 +322,7 @@ class InputLibraryTest {
         assertEquals(saved.copy(selected = "game"), updated)
         assertEquals(updated, InputLibraries.read(context))
         assertEquals(listOf(newer), prefs.all.filterKeys { it.startsWith("library-recovery.") }.values.toList())
-        assertEquals(14, JSONObject(prefs.getString("library", null)!!).getInt("version"))
+        assertEquals(17, JSONObject(prefs.getString("library", null)!!).getInt("version"))
     }
 
     @Test fun anUnreadableNewerLibraryIsKeptInARecoveryCopyWhenEdited() {

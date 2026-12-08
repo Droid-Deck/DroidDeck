@@ -32,7 +32,7 @@ object InputLibraries {
         if (raw != null && decoded == null) return scopeLayouts(upgradeStockLayouts(upgradeOverlay(context, migrate(context))))
         var library = decoded ?: scopeLayouts(upgradeStockLayouts(upgradeOverlay(context, migrate(context))))
         val version = raw?.let { JSONObject(it).getInt("version") } ?: 0
-        if (version > redesignVersions.last) return library
+        if (version > VERSION) return library
         if (version in redesignVersions && raw != null) {
             val encoded = encode(library)
             if (encoded.length > 2_000_000) return library
@@ -93,7 +93,7 @@ object InputLibraries {
         val invalid = stored != null && decode(stored, context) == null
         val updated = change(read(context)).validate()
         val backupKey = when {
-            invalid || (storedVersion != null && storedVersion > redesignVersions.last) -> RECOVERY + UUID.nameUUIDFromBytes(stored!!.toByteArray(Charsets.UTF_8))
+            invalid || (storedVersion != null && storedVersion > VERSION) -> RECOVERY + UUID.nameUUIDFromBytes(stored!!.toByteArray(Charsets.UTF_8))
             stored != null && p.getString(KEY, null) == stored && storedVersion != null && storedVersion in redesignVersions -> REDESIGN_BACKUP
             else -> null
         }
@@ -393,7 +393,7 @@ object InputLibraries {
         val doc = JSONObject(raw)
         val version = doc.getInt("version")
         val restore = context != null && version in redesignVersions
-        require(version in 2..VERSION || restore || version > redesignVersions.last)
+        require(version in 2..VERSION || restore || version > VERSION)
         val generated = mutableSetOf<String>()
         val layouts = doc.getJSONArray("layouts").objects(256).map { layout ->
             val stored = decodeElements(layout.getJSONArray("elements"))
