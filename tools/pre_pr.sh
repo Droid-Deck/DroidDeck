@@ -66,15 +66,18 @@ if [[ "${app}" == 1 ]]; then
         gradle_tasks+=(:app:testReleaseUnitTest)
         for test in $(printf '%s\n' "${tests[@]}" | sort -u); do test_args+=(--tests "*.${test}"); done
     fi
+    skip=()
+    # The Mali bridge server builds with the NDK's Unix clang wrappers, which a Windows NDK lacks; compiling and lint do not need it.
+    case $(uname -s) in MINGW*|MSYS*|CYGWIN*) skip=(-x buildVkBridgeServer) ;; esac
     run "Kotlin, lint and $((${#test_args[@]} / 2)) unit test classes" \
-        ./gradlew -q -PskipRust=true -PallowStaleRuntime=true "${gradle_tasks[@]}" ${test_args[@]+"${test_args[@]}"}
+        ./gradlew -q -PskipRust=true -PallowStaleRuntime=true "${gradle_tasks[@]}" ${skip[@]+"${skip[@]}"} ${test_args[@]+"${test_args[@]}"}
 fi
 
 if [[ ${#python_tests[@]} -gt 0 ]]; then
     modules=()
     while IFS= read -r test; do modules+=("tools.tests.$(basename "${test}" .py)"); done \
         < <(printf '%s\n' "${python_tests[@]}" | sort -u)
-    run "${#modules[@]} Python test modules" python3 -m unittest "${modules[@]}"
+    run "${#modules[@]} Python test modules" bash tools/test_local.sh "${modules[@]}"
 fi
 
 if [[ ${#failed[@]} -gt 0 ]]; then
