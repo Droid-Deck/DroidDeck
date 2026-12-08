@@ -53,6 +53,7 @@ jobs:
 
       - name: Run A/B regression and contract tests
         run: |
+          set -o pipefail
           python3 -m unittest tools.tests.test_ddfg_d5_ab -v 2>&1 | tee build/ddfg-d5-ab/test-results.txt
 
       - name: Record A/B build metadata
