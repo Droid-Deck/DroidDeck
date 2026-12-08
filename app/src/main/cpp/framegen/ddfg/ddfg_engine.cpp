@@ -2,6 +2,7 @@
 #include "ddfg_vkd.h"
 #include "log.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace ddfg {
@@ -119,6 +120,12 @@ bool Engine::configure(uint32_t multiplier, uint32_t targetFps, float refreshHz,
     const float candidateBudgetMs = std::clamp(1000.0f / budgetFps, 4.0f, 50.0f);
     const int previousActivePreset = activePreset_;
     if (!fg_.configure(effective) || (!fg_.valid() && builtW_ != 0 && builtH_ != 0)) {
+        if (fg_.terminalFailure()) {
+            unavailable_ = true;
+            configPending_ = false;
+            DDFG_LOGE("configure failed terminally; frame generation unavailable");
+            return false;
+        }
         pendingRequested_ = requested;
         pendingEffectivePreset_ = candidatePreset;
         pendingFrameBudgetMs_ = candidateBudgetMs;
@@ -140,7 +147,14 @@ bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
     if (configPending_) {
         Config effective = pendingRequested_;
         effective.perfPreset = pendingEffectivePreset_;
-        if (!fg_.configure(effective)) return false;
+        if (!fg_.configure(effective)) {
+            if (fg_.terminalFailure()) {
+                unavailable_ = true;
+                configPending_ = false;
+                DDFG_LOGE("configuration retry failed terminally; frame generation unavailable");
+            }
+            return false;
+        }
         cfg_ = pendingRequested_;
         activePreset_ = pendingEffectivePreset_;
         if (cfg_.perfPreset == 3) frameBudgetMs_ = pendingFrameBudgetMs_;
@@ -306,11 +320,11 @@ void Engine::updateGpuTiming() {
         const uint64_t mask = timestampValidBits_ >= 64 ? UINT64_MAX : ((uint64_t{1} << timestampValidBits_) - 1);
         const uint64_t ticks = (values[2] - values[0]) & mask;
         const float gpuMs = (float)((double)ticks * timestampPeriodNs_ / 1000000.0);
-        if (!(gpuMs > 0.0f && gpuMs < 100.0f)) continue;
+        if (!(gpuMs > 0.0f) || !std::isfinite(gpuMs)) continue;
         gpuMsAverage_ = gpuTimingHaveAverage_ ? gpuMsAverage_ * 0.85f + gpuMs * 0.15f : gpuMs;
         gpuTimingHaveAverage_ = true;
 
-        if (gpuMsAverage_ > frameBudgetMs_ * 0.80f) {
+        if (gpuMs > frameBudgetMs_ * 0.80f || gpuMsAverage_ > frameBudgetMs_ * 0.80f) {
             ++overBudgetSamples_;
             underBudgetSamples_ = 0;
         } else if (gpuMsAverage_ < frameBudgetMs_ * 0.58f) {
@@ -337,6 +351,11 @@ void Engine::updateGpuTiming() {
                 overBudgetSamples_ = underBudgetSamples_ = 0;
                 DDFG_LOGI("auto preset: gpu=%.2fms avg budget=%.2fms -> preset=%d",
                           gpuMsAverage_, frameBudgetMs_, activePreset_);
+            } else if (fg_.terminalFailure()) {
+                unavailable_ = true;
+                configPending_ = false;
+                overBudgetSamples_ = underBudgetSamples_ = 0;
+                DDFG_LOGE("auto preset: terminal rebuild failure; frame generation unavailable");
             } else {
                 pendingRequested_ = cfg_;
                 pendingEffectivePreset_ = nextPreset;
