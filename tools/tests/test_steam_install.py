@@ -827,16 +827,27 @@ with open(log, 'a') as out:
         self.assertIn('no Steam client CDN answered', result.stderr)
         self.assertEqual('123456', self.build())
 
-    def test_an_interrupted_sync_is_not_taken_for_either_build(self):
+    def interrupted_sync(self):
         self.publish_client('publicbeta', '777')
         self.plan_for('publicbeta.zip', 'http 404', 'http 404', 'http 404')
         result = self.sync('777')
         self.assertNotEqual(0, result.returncode)
+        self.assertTrue((self.steam / 'package/droiddeck-syncing').exists())
         self.assertEqual('', self.build())
+
+    def test_after_an_interrupted_sync_a_normal_start_reinstalls(self):
+        self.interrupted_sync()
         self.requests.write_text('')
-        self.install(None, '--sync', '123456')
-        self.assertNotEqual('', self.requests.read_text())
         self.assertEqual(0, self.install().returncode)
+        self.assertNotEqual('', self.requests.read_text())
+        self.assertEqual('123456', self.build())
+        self.assertFalse((self.steam / 'package/droiddeck-syncing').exists())
+
+    def test_after_an_interrupted_sync_a_sync_to_the_old_build_reinstalls_it(self):
+        self.interrupted_sync()
+        self.requests.write_text('')
+        self.assertEqual(0, self.install(None, '--sync', '123456').returncode)
+        self.assertNotEqual('', self.requests.read_text())
         self.assertEqual('123456', self.build())
         self.assertFalse((self.steam / 'package/droiddeck-syncing').exists())
 
