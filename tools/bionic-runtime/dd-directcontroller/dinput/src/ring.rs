@@ -497,9 +497,44 @@ pub enum Kind {
 /// Returns (pad index, kind) in pad order.
 pub fn select(steam: &[u32], app: &[u32]) -> Vec<(usize, Kind)> {
     if !steam.is_empty() {
-        return steam.iter().take(4).enumerate().map(|(i, k)| (i, Kind::Steam(*k))).collect();
+        return steam_pads(steam);
     }
     app.iter().filter(|s| **s < 4).map(|s| (*s as usize, Kind::App(*s))).collect()
+}
+
+fn steam_pads(steam: &[u32]) -> Vec<(usize, Kind)> {
+    steam.iter().take(4).enumerate().map(|(i, k)| (i, Kind::Steam(*k))).collect()
+}
+
+/// DD_DIRECTCONTROLLER_SOURCE: auto (default) | steam | droiddeck, as in the XInput DLL.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SourcePref {
+    /// Steam's virtual pads when there are any, else the app rings (`select`).
+    Auto,
+    /// Steam's virtual pads only, also while there are none (with FAKE_EVDEV_DIR; without one there
+    /// can be none, and the app rings are the sources, as in the XInput DLL).
+    Steam,
+    /// The app rings only (Steam's virtual pads are not looked for).
+    App,
+}
+
+impl SourcePref {
+    pub fn name(self) -> &'static str {
+        match self {
+            SourcePref::Auto => "auto",
+            SourcePref::Steam => "steam",
+            SourcePref::App => "droiddeck",
+        }
+    }
+}
+
+/// `select` under DD_DIRECTCONTROLLER_SOURCE; `have_dir` = FAKE_EVDEV_DIR is set.
+pub fn select_for(pref: SourcePref, have_dir: bool, steam: &[u32], app: &[u32]) -> Vec<(usize, Kind)> {
+    match pref {
+        SourcePref::App => select(&[], app),
+        SourcePref::Steam if have_dir => steam_pads(steam),
+        _ => select(steam, app),
+    }
 }
 
 #[cfg(test)]
@@ -536,6 +571,19 @@ mod tests {
         assert_eq!(select(&[], &[1, 2]), [(1, Kind::App(1)), (2, Kind::App(2))]);
         assert_eq!(select(&[16, 18, 19, 20, 21], &[]).len(), 4, "first four");
         assert_eq!(select(&[], &[]), []);
+    }
+
+    #[test]
+    fn source_override_is_the_xinput_dlls() {
+        let (s, a) = (&[16u32, 17][..], &[0u32, 1][..]);
+        let app = [(0, Kind::App(0)), (1, Kind::App(1))];
+        let steam = [(0, Kind::Steam(16)), (1, Kind::Steam(17))];
+        assert_eq!(select_for(SourcePref::App, true, s, a), app, "droiddeck: the app rings, Steam pads or not");
+        assert_eq!(select_for(SourcePref::Steam, true, s, a), steam);
+        assert_eq!(select_for(SourcePref::Steam, true, &[], a), [], "steam with FAKE_EVDEV_DIR: no fallback to the app rings");
+        assert_eq!(select_for(SourcePref::Steam, false, &[], a), app, "steam without FAKE_EVDEV_DIR: there can be no Steam pad");
+        assert_eq!(select_for(SourcePref::Auto, true, s, a), steam);
+        assert_eq!(select_for(SourcePref::Auto, true, &[], a), app, "auto: the app rings while there is no Steam pad");
     }
 
     #[test]
