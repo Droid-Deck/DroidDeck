@@ -4600,7 +4600,7 @@
     <string name="producer_acquire_fences">Direct game frames (experimental)</string>
     <string name="producer_acquire_fences_summary">With Zero-copy enabled, compatible Steam games can avoid a frame copy. Takes effect next session.</string>
     <string name="setup_launcher_tab_layout">Tab layout</string>
-    <string name="setup_launcher_tab_layout_hint">When to use dropdowns in Settings, Library, and Stores.</string>
+    <string name="setup_launcher_tab_layout_hint">When to use dropdowns in Settings, Library, Stores, and the Steam and Desktop swipe-up menus.</string>
     <string name="setup_launcher_tab_auto">Automatic</string>
     <string name="setup_launcher_tab_portrait">Dropdown in portrait</string>
     <string name="setup_launcher_tab_landscape">Dropdown in landscape</string>
