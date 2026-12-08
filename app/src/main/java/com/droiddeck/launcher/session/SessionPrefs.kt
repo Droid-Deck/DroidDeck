@@ -1273,6 +1273,13 @@ object SessionPrefs {
         if (api != hostVulkanApi(context)) prefs(context).edit().putString("hostVulkanApi", api).apply()
     }
 
+    /** Auto can avoid a Mali bridge that ran for a minute without presenting its first frame. */
+    fun bridgeNoFrame(context: Context): Boolean = prefs(context).getBoolean("bridgeNoFrame", false)
+
+    fun setBridgeNoFrame(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("bridgeNoFrame", on).apply()
+    }
+
     fun bridgeFellBack(context: Context): Boolean = prefs(context).getBoolean("bridgeFellBack", false)
 
     fun bridgeFellBackForMemory(context: Context): Boolean = prefs(context).getString("bridgeFallbackReason", "") == "memory"
@@ -1291,7 +1298,11 @@ object SessionPrefs {
     }
 
     fun steamGpuCompositingAllowed(): Boolean =
-        !com.droiddeck.launcher.core.DeviceSupport.adreno() && !com.droiddeck.launcher.core.DeviceSupport.mali()
+        !com.droiddeck.launcher.core.DeviceSupport.adreno() && (!com.droiddeck.launcher.core.DeviceSupport.mali() ||
+            com.droiddeck.launcher.gpu.GpuInfo.maliNumber(com.droiddeck.launcher.gpu.GpuInfo.detect().name) in MALI_GPU_COMPOSITING)
+
+    /** Mali GPUs checked with PanVK GPU web compositing; keep the G615 excluded. */
+    private val MALI_GPU_COMPOSITING = setOf(715)
 
     fun setSteamGpuCompositing(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("steamGpuCompositing", on && steamGpuCompositingAllowed()).apply()
@@ -1325,7 +1336,9 @@ object SessionPrefs {
     }
 
     fun setVkBridge(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("vkBridge", on).putBoolean("bridgeFellBack", false).apply()
+        prefs(context).edit().putBoolean("vkBridge", on).putBoolean("bridgeFellBack", false)
+            .apply()
+        if (on) setBridgeNoFrame(context, false)
     }
 
     @JvmStatic
