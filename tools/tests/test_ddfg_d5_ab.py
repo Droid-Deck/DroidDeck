@@ -69,7 +69,7 @@ class DdfgD5AbTest(unittest.TestCase):
                 for binding in (0, 32, 33, 34, 35, 48):
                     self.assertRegex(
                         asm,
-                        rf"OpDecorate %\w+ Binding {binding}(?:\\n|$)",
+                        rf"(?m)^OpDecorate %\\w+ Binding {binding}\\s*$",
                         f"{name}: missing binding {binding}",
                     )
             self.assertNotEqual(
