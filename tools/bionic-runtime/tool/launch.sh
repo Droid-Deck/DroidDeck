@@ -440,8 +440,10 @@ ddc_put() { # src dst: dst becomes a copy of src; a link there is removed first,
   rm -f "$2" && cp "$1" "$2"
 }
 ddc_ours() { [ -f "$1" ] && [ ! -L "$1" ] && grep -qF "dd-directcontroller" "$1"; }
-# ddc_install <names> <copy of Wine's: "wine-dll:copy-name ..."> - our DLLs for each name into system32 / syswow64
+# ddc_install <names> <copy of Wine's: "wine-dll:copy-name ..."> - our DLLs for each name into system32 / syswow64;
+# fails if any copy failed (the caller then puts Wine's links back)
 ddc_install() {
+  ddc_failed=0
   for a in arm64x:system32:aarch64-windows i386:syswow64:i386-windows; do
     src=$DDC/${a%%:*}; rest=${a#*:}; dir=$DDCW/${rest%%:*}; wine=$F/lib/wine/${rest#*:}
     [ -d "$dir" ] || continue
@@ -452,10 +454,11 @@ ddc_install() {
         echo "$(date +%H:%M:%S) dd-directcontroller: kept ${dir##*/}/$n.dll (not Wine's)"
         continue
       fi
-      ddc_put "$src/$n.dll" "$t"
+      ddc_put "$src/$n.dll" "$t" || ddc_failed=1
     done
-    for c in $2; do ddc_put "$wine/${c%%:*}" "$dir/${c#*:}"; done
+    for c in $2; do ddc_put "$wine/${c%%:*}" "$dir/${c#*:}" || ddc_failed=1; done
   done
+  return $ddc_failed
 }
 # ddc_remove <names> <copy names> - Wine's links back where our DLLs are; prints how many
 ddc_remove() {
@@ -463,8 +466,10 @@ ddc_remove() {
   for a in system32:aarch64-windows syswow64:i386-windows; do
     dir=$DDCW/${a%%:*}; wine=$F/lib/wine/${a#*:}
     for n in $1; do
-      ddc_ours "$dir/$n.dll" || continue
-      rm -f "$dir/$n.dll" && ln -s "$wine/$n.dll" "$dir/$n.dll" && back=$((back + 1))
+      # ours, or gone (a failed copy removes the old file first)
+      if ddc_ours "$dir/$n.dll" || { [ -d "$dir" ] && [ ! -e "$dir/$n.dll" ] && [ ! -L "$dir/$n.dll" ]; }; then
+        rm -f "$dir/$n.dll" && ln -s "$wine/$n.dll" "$dir/$n.dll" && back=$((back + 1))
+      fi
     done
     for c in $2; do rm -f "$dir/$c"; done
   done
@@ -472,17 +477,28 @@ ddc_remove() {
 }
 DDCW=$COMPAT/pfx/drive_c/windows
 ddc_di=0
+ddc_wdi="dd-directcontroller-wine-dinput.dll dd-directcontroller-wine-dinput8.dll"
+ddc_on=0
 if [ "${DD_DIRECTCONTROLLER:-1}" != off ] && [ -d "$DDC/arm64x" ] && [ -d "$DDC/i386" ]; then
-  ddc_install "$ddc_names" "xinput1_4.dll:dd-directcontroller-wine-xinput.dll"
+  if ddc_install "$ddc_names" "xinput1_4.dll:dd-directcontroller-wine-xinput.dll"; then
+    ddc_on=1
+  else
+    ddc_remove "$ddc_names" dd-directcontroller-wine-xinput.dll >/dev/null
+    echo "$(date +%H:%M:%S) dd-directcontroller: a copy failed (storage full?): Wine's xinput kept"
+  fi
+fi
+if [ $ddc_on = 1 ]; then
   export WINEDLLOVERRIDES="$WINEDLLOVERRIDES;xinput1_1,xinput1_2,xinput1_3,xinput1_4,xinput9_1_0,xinputuap=n,b"
   if [ "${DD_DIRECTCONTROLLER_DINPUT:-1}" != 0 ] && [ -f "$DDC/arm64x/dinput8.dll" ] && [ -f "$DDC/i386/dinput8.dll" ]; then
-    ddc_install "$ddc_di_names" \
-      "dinput.dll:dd-directcontroller-wine-dinput.dll dinput8.dll:dd-directcontroller-wine-dinput8.dll"
-    export WINEDLLOVERRIDES="$WINEDLLOVERRIDES;dinput,dinput8=n,b"
-    ddc_di=1
+    if ddc_install "$ddc_di_names" "dinput.dll:dd-directcontroller-wine-dinput.dll dinput8.dll:dd-directcontroller-wine-dinput8.dll"; then
+      export WINEDLLOVERRIDES="$WINEDLLOVERRIDES;dinput,dinput8=n,b"
+      ddc_di=1
+    else
+      ddc_remove "$ddc_di_names" "$ddc_wdi" >/dev/null
+      echo "$(date +%H:%M:%S) dd-directcontroller: a DirectInput copy failed (storage full?): Wine's DirectInput kept"
+    fi
   else
-    [ "$(ddc_remove "$ddc_di_names" "dd-directcontroller-wine-dinput.dll dd-directcontroller-wine-dinput8.dll")" -gt 0 ] &&
-      echo "$(date +%H:%M:%S) dd-directcontroller: Wine's DirectInput again"
+    [ "$(ddc_remove "$ddc_di_names" "$ddc_wdi")" -gt 0 ] && echo "$(date +%H:%M:%S) dd-directcontroller: Wine's DirectInput again"
   fi
   ddc_mode=1 ddc_name=direct
   [ "${DD_DIRECTCONTROLLER:-1}" = 0 ] && ddc_mode=0 ddc_name=pass-through
@@ -497,8 +513,7 @@ if [ "${DD_DIRECTCONTROLLER:-1}" != off ] && [ -d "$DDC/arm64x" ] && [ -d "$DDC/
   [ "${DD_DIRECTCONTROLLER_MEASURE:-}" = 1 ] && ddc_measure=", measuring"
   echo "$(date +%H:%M:%S) dd-directcontroller on: $ddc_what (starts $ddc_name$ddc_measure)"
 else
-  back=$(( $(ddc_remove "$ddc_names" dd-directcontroller-wine-xinput.dll) + \
-    $(ddc_remove "$ddc_di_names" "dd-directcontroller-wine-dinput.dll dd-directcontroller-wine-dinput8.dll") ))
+  back=$(( $(ddc_remove "$ddc_names" dd-directcontroller-wine-xinput.dll) + $(ddc_remove "$ddc_di_names" "$ddc_wdi") ))
   [ $back -gt 0 ] && echo "$(date +%H:%M:%S) dd-directcontroller off: Wine's xinput again"
 fi
 # dd-directcontroller end

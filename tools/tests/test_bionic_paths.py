@@ -239,6 +239,29 @@ class DirectController(unittest.TestCase):
         self.assertIn('measure=\n', out)
         self.assertIn("dd-directcontroller off: Wine's xinput again", out)
 
+    def test_a_failed_dinput_copy_keeps_wines_dinput(self):
+        self.add_dinput()
+        (self.f / 'lib/wine/i386-windows/dinput8.dll').unlink()  # the companion copy for syswow64 fails
+        out = self.run_step()
+        for pfx in ('system32', 'syswow64'):
+            for n in DDC_DI_NAMES:
+                t = self.win / pfx / f'{n}.dll'
+                self.assertTrue(t.is_symlink(), t)
+            self.assertFalse((self.win / pfx / 'dd-directcontroller-wine-dinput8.dll').exists())
+        self.assertNotIn('dinput,dinput8=n,b', out)
+        self.assertIn("a DirectInput copy failed (storage full?): Wine's DirectInput kept", out)
+        self.assertIn('dd-directcontroller on: XInput (starts direct)', out)
+        self.assert_xinput_copies()
+
+    def test_a_failed_xinput_copy_keeps_wines_xinput(self):
+        (self.tool / 'bionic/dd-directcontroller/i386/xinput1_3.dll').unlink()
+        out = self.run_step()
+        self.assert_links(DDC_NAMES)
+        self.assertIn('overrides=d3d11=n,b\n', out)
+        self.assertIn('control=\n', out)
+        self.assertIn("a copy failed (storage full?): Wine's xinput kept", out)
+        self.assertNotIn('dd-directcontroller on:', out)
+
     def test_dd_directcontroller_0_starts_in_pass_through(self):
         out = self.run_step(DD_DIRECTCONTROLLER='0')
         self.assertFalse((self.win / 'system32/xinput1_3.dll').is_symlink())
