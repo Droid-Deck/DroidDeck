@@ -21,6 +21,8 @@ interface AgentHarness {
     val signedIn: List<String>
     /** A guest command that signs in through $BROWSER. */
     val signIn: List<String>
+    /** The CLI command that clears its saved credentials, without touching its other data. */
+    val signOut: List<String>? get() = null
     /**
      * APIs the CLI reaches with a key pasted into DroidDeck, for a CLI whose own sign-in is a terminal
      * prompt; empty when it signs in through [signIn].
@@ -133,6 +135,7 @@ object ClaudeCode : AgentHarness {
     override val install = "curl -fsSL https://claude.ai/install.sh | bash"
     override val signedIn = listOf("sh", "-c", "$binary auth status | grep -q '\"loggedIn\": true'")
     override val signIn = listOf(binary, "auth", "login", "--claudeai")
+    override val signOut = listOf(binary, "auth", "logout")
     override val plans = true
     override val efforts = listOf("low", "medium", "high", "xhigh", "max")
 
@@ -370,6 +373,7 @@ object Codex : AgentHarness {
     """.trimIndent()
     override val signedIn = listOf(binary, "login", "status")
     override val signIn = listOf(binary, "login")
+    override val signOut = listOf(binary, "logout")
     override val plans = false
     override val efforts = listOf("low", "medium", "high")
 
