@@ -15,11 +15,19 @@
 //!   over from the snapshot and the next read says DI_BUFFEROVERFLOW (DirectInput 8).
 //! * Poll: Wine's result, plus the frames since the last read queued.
 //! * With an event handle set, a watcher thread looks at the ring every millisecond while acquired
-//!   and signals the event when something changed (Wine signals on its reports as well).
+//!   and signals the event when something changed (Wine signals on its reports as well). It holds
+//!   its own references to the wrapper and to Wine's device until it ends.
 //!
-//! In Wine mode (the mode file says '0') the data path is Wine's too. The mode is read at every data
-//! call; a switch empties the queue of the path being left. A device whose objects are not one of
-//! the known layouts, or whose data format this code cannot reproduce, is left to Wine entirely.
+//! In Wine mode (the mode file says '0') the data path is Wine's too. A switch is made when the
+//! background thread publishes the new mode (mode_changed), under the device's lock, so it is
+//! serialised with the data calls (which also look at the mode); it empties the queue of the path
+//! being left. A device whose objects are not one of the known layouts, or whose data format this
+//! code cannot reproduce, is left to Wine entirely.
+//!
+//! A device stays bound to the source it was opened on (the pad's source then: an app ring slot, or a
+//! Steam virtual pad's node and file). If the pad's source changes to another one (the app pad was
+//! opened before Steam's virtual pad took pad 0, Steam made a new virtual pad), the device answers
+//! through Wine from then on instead of reading the other controller.
 //!
 //! Force feedback: Wine's DirectInput opens winexinput's &IG_ device for these pads, which has no PID
 //! collection, so Wine offers no force feedback on it. Unless DD_DIRECTCONTROLLER_DINPUT_FF=0 or
@@ -55,7 +63,7 @@ use crate::hid::{PAGE_GENERIC, U_HAT};
 use crate::mapping;
 use crate::pad::{canonical, Pad};
 use crate::queue::INFINITE;
-use crate::ring::{Cursor, Snap};
+use crate::ring::{Cursor, Kind as SrcKind, Snap};
 use crate::scale::ObjProps;
 
 /// Set in DllMain(PROCESS_DETACH): other threads are gone, never wait for them.
@@ -78,6 +86,10 @@ struct State {
     event: usize,
     /// The source the cursors and the engine's ranges belong to (sources::Src::token).
     token: u32,
+    /// The source the device was opened on (kind, file token); None until one is seen.
+    bound: Option<(SrcKind, u32)>,
+    /// The pad's source became another one: Wine's path from then on.
+    unbound: bool,
     /// The buffered-data reader (GetDeviceData, Poll, the watcher).
     data: Cursor,
     /// GetDeviceState's reader: buttons pressed since the previous call.
@@ -186,20 +198,64 @@ impl Proxy {
         &self.vtbl_a as *const _ as P
     }
 
-    /// Under the pad lock: a new source (another file) restarts the readers and takes its ranges.
-    fn follow_source(&self, st: &mut State, s: &Src) {
+    /// Under the pad lock: whether `s` is still the source the device was opened on (an app ring: the
+    /// same slot, whose generation moves when the pad reconnects; a Steam virtual pad: the same node
+    /// and file, as Steam makes a new file for a new pad). The first source seen binds a device that
+    /// had none. Another one unbinds the device for good (said once).
+    fn source_matches(&self, st: &mut State, s: &Src) -> bool {
+        if st.unbound {
+            return false;
+        }
+        let Some((kind, token)) = st.bound else {
+            st.bound = Some((s.kind, s.token));
+            return true;
+        };
+        if kind == s.kind && (matches!(kind, SrcKind::App(_)) || token == s.token) {
+            return true;
+        }
+        st.unbound = true;
+        let was = sources::kind_text(&kind);
+        let now = sources::kind_text(&s.kind);
+        log!(
+            "pad {}: {}: opened on {}, the pad is now {}{}: this device answers through Wine's DirectInput from now on",
+            self.pad,
+            self.name.as_str(),
+            was.as_str(),
+            now.as_str(),
+            if kind == s.kind { " (a new file)" } else { "" }
+        );
+        false
+    }
+
+    /// The binding against the pad's current source (no source right now: unchanged).
+    fn check_bound(&self, st: &mut State) {
+        if !st.unbound {
+            sources::with(self.pad, |s, _| self.source_matches(st, s));
+        }
+    }
+
+    /// Under the pad lock: false if `s` is not the device's source; a new file of its source restarts
+    /// the readers and takes its ranges.
+    fn follow_source(&self, st: &mut State, s: &Src) -> bool {
+        if !self.source_matches(st, s) {
+            return false;
+        }
         if st.token != s.token {
             st.token = s.token;
             st.eng.ranges = s.ranges;
             st.data.invalidate();
             st.taps.invalidate();
         }
+        true
     }
 
-    /// The pad's snapshot (the last one seen if its source is gone for now).
+    /// The pad's snapshot (the last one seen if its source is gone for now); None for a device whose
+    /// pad is another controller now.
     fn look(&self, st: &mut State, with_ts: bool) -> Option<Look> {
         let r = sources::with(self.pad, |s, last| {
-            self.follow_source(st, s);
+            if !self.follow_source(st, s) {
+                return None;
+            }
             let snap = sources::snapshot(s, last)?;
             let ts = if with_ts { s.view.newest_event_us() } else { None };
             Some(Look { snap: Some(snap), pad: canonical(snap.pad.buttons, &snap.pad.axes), ts })
@@ -211,7 +267,7 @@ impl Proxy {
                 st.have_pad = true;
                 Some(l)
             }
-            None if st.have_pad => Some(Look { snap: None, pad: st.pad, ts: None }),
+            None if st.have_pad && !st.unbound => Some(Look { snap: None, pad: st.pad, ts: None }),
             None => None,
         }
     }
@@ -228,7 +284,9 @@ impl Proxy {
         let mut changed = false;
         let mut lost = false;
         sources::with(self.pad, |s, _| {
-            self.follow_source(st, s);
+            if !self.follow_source(st, s) {
+                return;
+            }
             let State { data, eng, .. } = st;
             let d = data.drain(&s.view, &mut |raw| {
                 changed |= eng.sample(&canonical(raw.buttons, &raw.axes), overlay, time, &mut next);
@@ -256,20 +314,29 @@ impl Proxy {
     fn look_with_taps(&self, st: &mut State, with_ts: bool) -> Option<(Look, u16)> {
         let mut seen = 0u16;
         let mut fresh = false;
+        let mut from = None;
         sources::with(self.pad, |s, _| {
-            self.follow_source(st, s);
+            if !self.follow_source(st, s) {
+                return;
+            }
+            from = Some(s.token);
             let d = st.taps.drain(&s.view, &mut |raw| seen |= canonical(raw.buttons, &raw.axes).pressed);
             fresh = d.resynced;
         });
         let l = self.look(st, with_ts)?;
-        let taps = if fresh { 0 } else { seen & !l.pad.pressed & !st.prev_pressed };
+        // taps drained from one file are no presses on another (the source changed in between)
+        let same = from.is_some() && from == Some(st.token);
+        let taps = if fresh || !same { 0 } else { seen & !l.pad.pressed & !st.prev_pressed };
         st.prev_pressed = l.pad.pressed;
         Some((l, taps))
     }
 
-    /// The current mode (true = direct), switching if the mode file said the other one.
+    /// The current mode (true = direct), switching if the mode file said the other one (normally done
+    /// already when the background thread published it: mode_changed) or the pad's source is another
+    /// controller now.
     fn mode(&self, st: &mut State) -> bool {
-        let want = sources::direct();
+        self.check_bound(st);
+        let want = sources::direct() && !st.unbound;
         if self.ff_on {
             self.ff_follow(st, want);
         }
@@ -370,7 +437,7 @@ impl Proxy {
     fn at_rest(&self) {
         let mut guard = self.st.lock();
         let st = &mut *guard;
-        if self.released.load(Ordering::Acquire) || st.forced_wine || !st.acquired {
+        if self.released.load(Ordering::Acquire) || st.forced_wine || st.unbound || !st.acquired {
             return;
         }
         let Some(user) = st.eng.user.clone() else { return };
@@ -671,7 +738,8 @@ impl Proxy {
         let mut guard = self.st.lock();
         let st = &mut *guard;
         let exclusive = self.ff_exclusive(st);
-        let direct = sources::direct();
+        self.check_bound(st);
+        let direct = sources::direct() && !st.unbound;
         self.ff_follow(st, direct);
         let State { ff, eng, .. } = st;
         let ctx = Ctx { exclusive, objs: &self.objrefs, user: eng.user.as_ref() };
@@ -1442,6 +1510,8 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
     }
     let direct = sources::direct();
     let nobj = eng.objs.len();
+    // the source the device is opened on (resolve chose the pad from the same table)
+    let bound = sources::with(pad, |s, _| (s.kind, s.token));
 
     // force feedback: offered here unless switched off or Wine's device has its own (then it stays
     // Wine's, as before)
@@ -1475,6 +1545,8 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
             acquired: false,
             event: 0,
             token: 0,
+            bound,
+            unbound: false,
             data: Cursor::default(),
             taps: Cursor::default(),
             prev_pressed: 0,

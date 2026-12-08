@@ -487,7 +487,7 @@ pub fn snapshot(s: &Src, last: &mut Option<Snap>) -> Option<Snap> {
     }
 }
 
-fn kind_text(k: &Kind) -> Text<24> {
+pub(super) fn kind_text(k: &Kind) -> Text<24> {
     match k {
         Kind::App(n) => text!(24, "app ring {}", n),
         Kind::Steam(n) => text!(24, "Steam pad event{}", n),
