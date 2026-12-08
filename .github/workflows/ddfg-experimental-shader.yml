@@ -1,4 +1,4 @@
-name: DDFG experimental shader validation
+name: DDFG experimental shader A/B testbed
 
 on:
   push:
@@ -21,24 +21,59 @@ permissions:
   contents: read
 
 jobs:
-  compile-and-validate:
+  ddfg-d5-ab-testbed:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Install shader tools
         run: |
           sudo apt-get update
           sudo apt-get install --yes glslang-tools spirv-tools
-      - name: Compile and validate production and experimental shaders
+
+      - name: Compile both A/B variants and validate SPIR-V
         run: |
           set -eu
-          for shader in synth_fallback synth_rc4_d5_experimental; do
+          mkdir -p build/ddfg-d5-ab
+          for variant in A B; do
+            if [ "$variant" = A ]; then
+              shader="synth_fallback"
+            else
+              shader="synth_rc4_d5_experimental"
+            fi
             glslangValidator -V --target-env vulkan1.1 \
               "app/src/main/cpp/framegen/ddfg/${shader}.comp" \
-              -o "${RUNNER_TEMP}/${shader}.spv"
-            spirv-val --target-env vulkan1.1 "${RUNNER_TEMP}/${shader}.spv"
-            spirv-dis "${RUNNER_TEMP}/${shader}.spv" -o "${RUNNER_TEMP}/${shader}.spvasm"
-            grep -Eq 'OpExecutionMode %main LocalSize 16 16 1' "${RUNNER_TEMP}/${shader}.spvasm"
+              -o "build/ddfg-d5-ab/${variant}.spv"
+            spirv-val --target-env vulkan1.1 "build/ddfg-d5-ab/${variant}.spv"
+            spirv-dis "build/ddfg-d5-ab/${variant}.spv" \
+              -o "build/ddfg-d5-ab/${variant}.spvasm"
+            grep -Eq 'OpExecutionMode %main LocalSize 16 16 1' \
+              "build/ddfg-d5-ab/${variant}.spvasm"
           done
-      - name: Run D5 A/B regression checks
-        run: python3 -m unittest tools.tests.test_ddfg_d5_ab -v
+
+      - name: Run A/B regression and contract tests
+        run: |
+          python3 -m unittest tools.tests.test_ddfg_d5_ab -v 2>&1 | tee build/ddfg-d5-ab/test-results.txt
+
+      - name: Record A/B build metadata
+        if: always()
+        run: |
+          {
+            echo "Commit: ${GITHUB_SHA}"
+            echo "Variant A: production synth_fallback.comp"
+            echo "Variant B: experimental synth_rc4_d5_experimental.comp"
+            echo "Workgroup: 16x16x1"
+            if [ -f build/ddfg-d5-ab/A.spv ] && [ -f build/ddfg-d5-ab/B.spv ]; then
+              echo "A SPIR-V bytes: $(wc -c < build/ddfg-d5-ab/A.spv)"
+              echo "B SPIR-V bytes: $(wc -c < build/ddfg-d5-ab/B.spv)"
+            fi
+          } > build/ddfg-d5-ab/summary.txt
+
+      - name: Upload A/B testbed artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ddfg-d5-ab-testbed
+          path: build/ddfg-d5-ab/
+          if-no-files-found: warn
+          retention-days: 14
