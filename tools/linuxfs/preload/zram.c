@@ -746,6 +746,28 @@ static int zr_resumed(void) {
   return 0;
 }
 
+// Whether every thread this helper holds has died. Not the leader alone: a program whose main thread
+// returned early has a zombie leader while its other threads run on.
+static int zr_owner_gone(void) {
+  if (zr_seized == 0) return 0;
+  for (int i = 0; i < zr_seized; i++) {
+    char path[64] = "/proc/", text[160];
+    size_t n = 6 + zr_digits(path + 6, zr_owner);
+    for (const char *p = "/task/"; *p; p++) path[n++] = *p;
+    n += zr_digits(path + n, zr_tids[i]);
+    for (const char *p = "/stat"; *p; p++) path[n++] = *p;
+    path[n] = 0;
+    int got = zr_read_small(path, text, sizeof(text) - 1);
+    if (got <= 0) continue;
+    text[got] = 0;
+    char *close = NULL;
+    for (char *p = text; *p; p++)
+      if (*p == ')') close = p;
+    if (!close || close[1] != ' ' || (close[2] != 'Z' && close[2] != 'X')) return 0;
+  }
+  return 1;
+}
+
 // Runs in a process that shares the owner's memory, so it keeps running while every owner thread is stopped.
 static void zr_helper(void) {
   zr_sys(SYS_prctl, PR_SET_NAME, "zr-spill");
@@ -769,7 +791,15 @@ static void zr_helper(void) {
   }
   zr_helper_done = 1;
   zr_ack((long)(spilled / 1024), ".ack.");
-  while (!zr_resumed()) zr_nap(&idle, 0, ZR_RESUME_POLL_MS);
+  while (!zr_resumed()) {
+    // killed while asleep: the spill file and the memory this helper shares go with it
+    if (zr_owner_gone()) {
+      zr_sys(SYS_close, fd);
+      zr_detach_all();
+      return;
+    }
+    zr_nap(&idle, 0, ZR_RESUME_POLL_MS);
+  }
   long start = zr_now_ms();
   char path[48] = "/proc/";
   size_t n = 6 + zr_digits(path + 6, zr_owner);

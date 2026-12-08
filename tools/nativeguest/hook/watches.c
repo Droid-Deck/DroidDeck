@@ -6,6 +6,8 @@ struct ddnatv_watch {
     int fd, wd;
     uint32_t mask;
     char *path;
+    // which noting made the record as it is (watch_noted's return)
+    unsigned seq;
 };
 
 // On the heap, which the restore brings back too; grown as watches are added.
@@ -14,6 +16,7 @@ static int g_nwatches;
 static int g_watches_lock;
 // Counts the restores this process has been through (ddnatv_rewatch).
 static unsigned g_watch_restores;
+static unsigned g_watch_seq;
 
 static void watches_lock(void) {
     while (__atomic_exchange_n(&g_watches_lock, 1, __ATOMIC_ACQUIRE)) {
@@ -22,10 +25,11 @@ static void watches_lock(void) {
 
 static void watches_unlock(void) { __atomic_store_n(&g_watches_lock, 0, __ATOMIC_RELEASE); }
 
-static void watch_noted(int fd, int wd, uint32_t mask, const char *host_path) {
-    if (wd <= 0) return;
+// Returns the record's version, 0 when it could not be noted.
+static unsigned watch_noted(int fd, int wd, uint32_t mask, const char *host_path) {
+    if (wd <= 0) return 0;
     char *copy = strdup(host_path);
-    if (!copy) return;
+    if (!copy) return 0;
     for (;;) {
         watches_lock();
         struct ddnatv_watch *free_slot = NULL, *slot = NULL;
@@ -42,11 +46,13 @@ static void watch_noted(int fd, int wd, uint32_t mask, const char *host_path) {
             char *old = slot->path;
             slot->path = copy;
             slot->fd = fd;
+            unsigned seq = ++g_watch_seq ? g_watch_seq : ++g_watch_seq;
+            slot->seq = seq;
             // last: a restore that stops this thread here replays only complete records
             __atomic_store_n(&slot->wd, wd, __ATOMIC_RELEASE);
             watches_unlock();
             free(old);
-            return;
+            return seq;
         }
         int had = g_nwatches;
         watches_unlock();
@@ -54,7 +60,7 @@ static void watch_noted(int fd, int wd, uint32_t mask, const char *host_path) {
         struct ddnatv_watch *more = calloc((size_t)want, sizeof(*more)), *old = more;
         if (!more) {
             free(copy);
-            return;
+            return 0;
         }
         watches_lock();
         if (g_nwatches == had) {
@@ -66,6 +72,16 @@ static void watch_noted(int fd, int wd, uint32_t mask, const char *host_path) {
         watches_unlock();
         free(old);
     }
+}
+
+// The version of the record for (fd, wd), 0 when there is none.
+static unsigned watch_seq_of(int fd, int wd) {
+    unsigned seq = 0;
+    watches_lock();
+    for (int i = 0; i < g_nwatches && !seq; i++)
+        if (g_watches[i].fd == fd && g_watches[i].wd == wd) seq = g_watches[i].seq;
+    watches_unlock();
+    return seq;
 }
 
 // wd 0 forgets every watch noted under fd.
@@ -130,7 +146,8 @@ __attribute__((visibility("default"))) void ddnatv_rewatch(void) {
             struct ddnatv_watch *lowest = NULL;
             for (int j = i; j < g_nwatches; j++)
                 if (g_watches[j].wd >= next && g_watches[j].fd == fd && (!lowest || g_watches[j].wd < lowest->wd)) lowest = &g_watches[j];
-            if (!lowest || lowest->wd - next > 4096) break;
+            // a gap costs a watch added and removed per number skipped; the bound only stops a runaway
+            if (!lowest || lowest->wd - next > (1 << 22)) break;
             while (next < lowest->wd) {
                 long dummy = watch_syscall(__NR_inotify_add_watch, fd, (long)"/", IN_DELETE_SELF);
                 if (dummy <= 0) break;

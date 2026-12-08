@@ -330,12 +330,14 @@ int inotify_add_watch(int fd, const char *pathname, uint32_t mask) {
         wd = orig_inotify_add_watch(fd, target, mask);
     }
     while (wd > 0) {
-        watch_noted(fd, wd, mask, target);
+        unsigned mine = watch_noted(fd, wd, mask, target);
         unsigned now = __atomic_load_n(&g_watch_restores, __ATOMIC_ACQUIRE);
         if (now == restores) break;
         // A restore came after the kernel added the watch, maybe before it was noted and so not replayed:
-        // added again on the restored instance, which gives the replayed watch's number if it was.
+        // added again on the restored instance, which gives the replayed watch's number if it was. Not when
+        // another thread changed or removed the watch since: the replay carried that, the later state.
         restores = now;
+        if (!mine || watch_seq_of(fd, wd) != mine) break;
         int again = orig_inotify_add_watch(fd, target, mask & ~IN_MASK_CREATE);
         if (again != wd) watch_forget(fd, wd);
         wd = again;
