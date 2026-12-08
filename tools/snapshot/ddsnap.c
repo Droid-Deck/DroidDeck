@@ -806,7 +806,43 @@ static uint64_t cleartid_distance(void) {
   return distance;
 }
 
+// The native hook's code in the process: where a thread can be between moving a deadline onto the kernel's
+// clock and the call it is for.
+static int hook_code(uint64_t ranges[][2], int max) {
+  char path[64], line[1024 + PATH_LEN];
+  int n = 0;
+  snprintf(path, sizeof(path), "/proc/%d/maps", target);
+  FILE *f = fopen(path, "r");
+  while (f && n < max && fgets(line, sizeof(line), f)) {
+    char perms[8];
+    if (!strstr(line, "libddnatv-hook.so") ||
+        sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s", &ranges[n][0], &ranges[n][1], perms) != 3 || perms[2] != 'x')
+      continue;
+    n++;
+  }
+  if (f) fclose(f);
+  return n;
+}
+
+// A thread stopped in the hook short of such a call is stepped on to it (and stopped before it), so that the
+// restore finds the deadline in the call's arguments and moves it (marked_deadline()). Left where it was, it
+// would make the call after the restore with a deadline it worked out on the old kernel's clock.
+static void step_to_call(pid_t tid, struct user_pt_regs *r, uint64_t ranges[][2], int nranges) {
+  int inside = 0;
+  for (int i = 0; i < nranges; i++) inside |= r->pc >= ranges[i][0] && r->pc < ranges[i][1];
+  for (int n = 0; inside && n < 4096; n++) {
+    uint32_t insn = 0;
+    int status;
+    if (peek_mem(r->pc, &insn, sizeof(insn)) != (long)sizeof(insn) || insn == SVC_0) return;
+    if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) != 0) return;
+    if (waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status) || WSTOPSIG(status) != SIGTRAP) return;
+    if (regs_get(tid, NT_PRSTATUS, r, sizeof(*r)) != 0) return;
+  }
+}
+
 static void dump_threads(struct snap_proc *p) {
+  uint64_t hook[8][2];
+  int nhook = hook_code(hook, 8);
   nthreads = 0;
   for (int i = 0; i < nseized; i++) {
     pid_t tid = seized[i];
@@ -820,6 +856,7 @@ static void dump_threads(struct snap_proc *p) {
     t->tid = tid;
     t->main = tid == target;
     if (regs_get(tid, NT_PRSTATUS, &t->regs, sizeof(t->regs)) != 0) die("regs %d", tid);
+    step_to_call(tid, &t->regs, hook, nhook);
     if (regs_get(tid, NT_PRFPREG, &t->fp, sizeof(t->fp)) != 0) die("fp regs %d", tid);
     if (regs_get(tid, NT_ARM_TLS, &t->tls, sizeof(t->tls)) != 0) die("tls %d", tid);
     snprintf(path, sizeof(path), "/proc/%d/task/%d/status", target, tid);
@@ -1600,13 +1637,17 @@ static void dump_memory(struct snap_proc *p, int data) {
       off += len;
     }
     int place_only = shared && gpu_mapping(v->path);
+    // A copy of a deleted file's private view takes every page: one never touched has no entry in the page
+    // table, and would come back as zeros instead of the file's bytes.
+    int file_copy = v->kind == VMA_ANON && ino != 0 && strstr(v->path, "(deleted)") && strncmp(v->path, "/dev/", 5) &&
+                    (v->prot & PROT_READ);
     if (!place_only && (v->kind == VMA_ANON || v->kind == VMA_FILE_PRIVATE || v->kind == VMA_PRIVATE_OBJ)) {
       for (uint64_t a = v->start; a < v->end;) {
         uint64_t count = (v->end - a) / (uint64_t)page;
         if (count > 512) count = 512;
         if (syscall(SYS_pread64, pagemap, entries, count * 8, a / (uint64_t)page * 8) != (long)(count * 8)) die("pagemap");
         for (uint64_t i = 0; i < count;) {
-#define WANT(e) (v->kind == VMA_ANON ? ((e) & (PM_PRESENT | PM_SWAPPED)) != 0 : (((e) & PM_SWAPPED) || (((e) & PM_PRESENT) && !((e) & PM_FILE))))
+#define WANT(e) (v->kind == VMA_ANON ? file_copy || ((e) & (PM_PRESENT | PM_SWAPPED)) != 0 : (((e) & PM_SWAPPED) || (((e) & PM_PRESENT) && !((e) & PM_FILE))))
           if (!WANT(entries[i])) {
             i++;
             continue;
