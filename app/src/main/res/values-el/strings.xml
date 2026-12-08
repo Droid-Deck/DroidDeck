@@ -599,6 +599,11 @@
     <string name="perf_pace_cores">Εξοικονόμηση ενέργειας σε σταθερά παιχνίδια</string>
     <string name="perf_pace_cores_hint">Τρέχει το παιχνίδι στους πιο αργούς πυρήνες όσο κρατά σταθερό ρυθμό καρέ, και το επιστρέφει στους συνήθεις πυρήνες του όταν μένει πίσω.</string>
     <string name="perf_client_ui">Διεπαφή πελάτη</string>
+    <string name="perf_steam_ui">Περιβάλλον Steam</string>
+    <string name="perf_steam_ui_lite">Ελαφρύτερο περιβάλλον Steam</string>
+    <string name="perf_steam_ui_lite_hint">Απενεργοποιεί το θόλωμα και τα μεγάλα διακοσμητικά κινούμενα εφέ του Steam, που επιβραδύνουν το Big Picture όταν το Steam σχεδιάζει χωρίς GPU (οι περισσότερες συσκευές Mali). Η επιλογή Αυτόματο τα απενεργοποιεί εκεί. Ισχύει με την εκκίνηση του Steam.</string>
+    <string name="perf_steam_download_pause">Παύση λήψεων όσο χρησιμοποιείτε τα χειριστήρια</string>
+    <string name="perf_steam_download_pause_hint">Οι λήψεις του Steam σταματούν προσωρινά όταν πατάτε ένα κουμπί και συνεχίζουν 30 δευτερόλεπτα μετά το τελευταίο πάτημα, ώστε το Big Picture να ανταποκρίνεται. Όχι όσο είναι ανοιχτή η σελίδα Λήψεις. Η επιλογή Αυτόματο το κάνει όταν το Steam σχεδιάζει χωρίς GPU. Ισχύει με την εκκίνηση του Steam.</string>
     <string name="perf_glthread">Νηματοποιημένο GL</string>
     <string name="perf_glthread_hint">Μπορεί να κάνει τα μενού του Steam πιο αποκρίσιμα.</string>
     <string name="perf_zink">Zink: καθυστερημένοι περιγραφείς</string>
@@ -2438,7 +2443,6 @@
     <string name="cmgr_powervr_dxvk_managed">Το DXVK παρέχεται από το περιβάλλον εκτέλεσης PowerVR του συστήματος. Άλλα πακέτα DXVK μπορούν να αποθηκευτούν, αλλά δεν εφαρμόζονται με αυτόν τον οδηγό.</string>
     <string name="gpuinfo_supported">Υποστηρίζεται</string>
     <string name="gpuinfo_experimental">Πειραματικό: τα προγράμματα οδήγησής του είναι δοκιμαστικές εκδόσεις</string>
-    <string name="gpuinfo_a850_experimental">Πειραματική υποστήριξη Adreno 850: απαιτεί συμβατά πειραματικά προγράμματα οδήγησης οθόνης και παιχνιδιών· δεν έχει επαληθευτεί σε αυτή τη συσκευή</string>
     <string name="gpuinfo_below_tested">Κάτω από το δοκιμασμένο υλικό (Adreno 725 και νεότερα): ίσως να μην εκτελεστεί</string>
     <string name="gpuinfo_unsupported">Δεν υποστηρίζεται: δεν υπάρχει συμβατό υποσύστημα γραφικών για αυτήν την GPU</string>
     <string name="gpuinfo_bridge">Λειτουργεί μέσω της γέφυρας Mali, πάνω στον ενσωματωμένο οδηγό Vulkan του τηλεφώνου</string>

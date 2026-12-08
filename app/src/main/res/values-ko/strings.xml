@@ -597,6 +597,11 @@
     <string name="perf_pace_cores">안정적인 게임에서 전력 절약</string>
     <string name="perf_pace_cores_hint">게임이 안정적인 프레임 레이트를 유지하는 동안 느린 코어에서 실행하고, 뒤처지면 원래 코어로 되돌립니다.</string>
     <string name="perf_client_ui">클라이언트 UI</string>
+    <string name="perf_steam_ui">Steam 인터페이스</string>
+    <string name="perf_steam_ui_lite">가벼운 Steam 인터페이스</string>
+    <string name="perf_steam_ui_lite_hint">Steam의 흐림 효과와 긴 장식 애니메이션을 끕니다. Steam이 GPU 없이 그릴 때(대부분의 Mali 기기) 이것들이 Big Picture를 느리게 합니다. 자동은 이때 끕니다. Steam을 시작할 때 적용됩니다.</string>
+    <string name="perf_steam_download_pause">컨트롤을 사용하는 동안 다운로드 일시 중지</string>
+    <string name="perf_steam_download_pause_hint">버튼을 누르면 Steam 다운로드가 일시 중지되고 마지막으로 누른 지 30초 후에 계속되어 Big Picture가 부드럽게 반응합니다. 다운로드 페이지가 열려 있을 때는 제외합니다. 자동은 Steam이 GPU 없이 그릴 때 이렇게 합니다. Steam을 시작할 때 적용됩니다.</string>
     <string name="perf_glthread">GL 멀티스레딩</string>
     <string name="perf_glthread_hint">Steam 메뉴 응답 속도를 높일 수 있습니다.</string>
     <string name="perf_zink">Zink: 지연 디스크립터</string>
@@ -2413,7 +2418,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK는 시스템 PowerVR 런타임에서 제공됩니다. 다른 DXVK 패키지는 저장할 수 있지만 이 드라이버에서는 적용되지 않습니다.</string>
     <string name="gpuinfo_supported">지원됨</string>
     <string name="gpuinfo_experimental">실험적: 드라이버가 테스트 빌드입니다</string>
-    <string name="gpuinfo_a850_experimental">실험적 Adreno 850 지원: 호환되는 실험용 디스플레이 및 게임 드라이버가 필요하며, 이 기기에서 검증되지 않았습니다</string>
     <string name="gpuinfo_below_tested">테스트된 하드웨어(Adreno 725 이상)보다 낮음: 실행되지 않을 수 있습니다</string>
     <string name="gpuinfo_unsupported">지원되지 않음: 이 GPU에서 사용할 수 있는 호환 그래픽 백엔드가 없습니다</string>
     <string name="gpuinfo_bridge">Mali 브리지를 거쳐 휴대전화 자체 Vulkan 드라이버에서 실행됩니다.</string>

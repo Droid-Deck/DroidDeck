@@ -597,6 +597,11 @@
     <string name="perf_pace_cores">Tiết kiệm pin với game ổn định</string>
     <string name="perf_pace_cores_hint">Chạy game trên các nhân chậm hơn khi game giữ tốc độ khung hình ổn định, và đưa game về các nhân thường dùng khi bị tụt lại.</string>
     <string name="perf_client_ui">Giao diện client</string>
+    <string name="perf_steam_ui">Giao diện Steam</string>
+    <string name="perf_steam_ui_lite">Giao diện Steam nhẹ hơn</string>
+    <string name="perf_steam_ui_lite_hint">Tắt hiệu ứng làm mờ và các hoạt ảnh trang trí dài của Steam, vốn làm Big Picture chậm khi Steam vẽ không dùng GPU (phần lớn thiết bị Mali). Tự động sẽ tắt chúng trong trường hợp đó. Áp dụng khi Steam khởi động.</string>
+    <string name="perf_steam_download_pause">Tạm dừng tải xuống khi bạn dùng nút điều khiển</string>
+    <string name="perf_steam_download_pause_hint">Tải xuống của Steam tạm dừng khi bạn nhấn một nút và tiếp tục 30 giây sau lần nhấn cuối, để Big Picture phản hồi mượt mà. Không áp dụng khi trang Tải xuống đang mở. Tự động làm vậy khi Steam vẽ không dùng GPU. Áp dụng khi Steam khởi động.</string>
     <string name="perf_glthread">GL đa luồng</string>
     <string name="perf_glthread_hint">Có thể giúp menu Steam phản hồi nhanh hơn.</string>
     <string name="perf_zink">Zink: descriptor trễ (lazy)</string>
@@ -2413,7 +2418,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK được cung cấp bởi runtime PowerVR của hệ thống. Các gói DXVK khác vẫn có thể được lưu nhưng không được áp dụng với trình điều khiển này.</string>
     <string name="gpuinfo_supported">Được hỗ trợ</string>
     <string name="gpuinfo_experimental">Thử nghiệm: driver của nó là bản build thử nghiệm</string>
-    <string name="gpuinfo_a850_experimental">Hỗ trợ thử nghiệm Adreno 850: cần driver hiển thị và driver game thử nghiệm tương thích; chưa được xác minh trên thiết bị này</string>
     <string name="gpuinfo_below_tested">Dưới mức phần cứng đã kiểm thử (Adreno 725 và mới hơn): có thể không chạy được</string>
     <string name="gpuinfo_unsupported">Không được hỗ trợ: không có backend đồ họa tương thích cho GPU này</string>
     <string name="gpuinfo_bridge">Chạy qua cầu nối Mali, trên trình điều khiển Vulkan gốc của máy</string>

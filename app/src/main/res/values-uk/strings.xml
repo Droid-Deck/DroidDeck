@@ -603,6 +603,11 @@
     <string name="perf_pace_cores">Заощаджувати енергію в стабільних іграх</string>
     <string name="perf_pace_cores_hint">Запускає гру на повільніших ядрах, поки вона тримає стабільну частоту кадрів, і повертає її на звичні ядра, щойно вона відстає.</string>
     <string name="perf_client_ui">Інтерфейс клієнта</string>
+    <string name="perf_steam_ui">Інтерфейс Steam</string>
+    <string name="perf_steam_ui_lite">Полегшений інтерфейс Steam</string>
+    <string name="perf_steam_ui_lite_hint">Вимикає розмиття та довгі декоративні анімації Steam, які сповільнюють Big Picture, коли Steam малює без GPU (більшість пристроїв із Mali). «Авто» вимикає їх у такому разі. Застосовується під час запуску Steam.</string>
+    <string name="perf_steam_download_pause">Призупиняти завантаження, поки ви користуєтеся керуванням</string>
+    <string name="perf_steam_download_pause_hint">Завантаження Steam призупиняються при натисканні кнопки й продовжуються через 30 секунд після останнього натискання, щоб Big Picture працював плавно. Крім випадків, коли відкрита сторінка «Завантаження». «Авто» робить так, коли Steam малює без GPU. Застосовується під час запуску Steam.</string>
     <string name="perf_glthread">Багатопотоковий GL</string>
     <string name="perf_glthread_hint">Меню Steam можуть реагувати швидше.</string>
     <string name="perf_zink">Zink: ліниві дескриптори</string>
@@ -2490,7 +2495,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK надається системним середовищем виконання PowerVR. Інші пакети DXVK можна зберігати, але з цим драйвером вони не застосовуються.</string>
     <string name="gpuinfo_supported">Підтримується</string>
     <string name="gpuinfo_experimental">Експериментально: його драйвери - тестові збірки</string>
-    <string name="gpuinfo_a850_experimental">Експериментальна підтримка Adreno 850: потрібні сумісні експериментальні драйвери дисплея та ігор; не перевірено на цьому пристрої</string>
     <string name="gpuinfo_below_tested">Нижче за протестоване обладнання (Adreno 725 і новіші): може не запрацювати</string>
     <string name="gpuinfo_unsupported">Не підтримується: для цього GPU немає сумісного графічного бекенда</string>
     <string name="gpuinfo_bridge">Працює через міст Mali на власному драйвері Vulkan телефону</string>

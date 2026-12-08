@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.CompositionLocalProvider
+import com.droiddeck.launcher.files.AndroidGameFiles
 import com.droiddeck.launcher.stores.GameFacts
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.FlowRow
@@ -544,18 +545,20 @@ internal fun GameActions(
         when {
             s.shortcutPicker && game != null -> {
                 if (lead) PrimaryButton(stringResource(R.string.game_shortcut_choose), enabled = !s.busy, main = true, icon = Icons.Filled.PlayArrow, modifier = leadOn) { a.onSteamGame(game) }
-                if (rest) FileButtons(game, a)
+                if (rest) FileButtons(game, a, includeAndroidFiles = false)
             }
             !cloud && (game != null || installed != null) -> {
                 val gone = storeKey?.let { StoresState.uninstalling[it] }
                 val xboxBusy = store == Store.XBOX && id != null && XboxContent.busy(id)
                 val preparing = (game?.launchKey ?: storeKey)?.let { it in s.preparingGames } == true
-                if (lead) PrimaryButton(
-                    stringResource(if (preparing) R.string.store_starting else R.string.stores_play),
-                    enabled = !s.busy && !preparing && gone == null && download == null && !xboxBusy && (store != Store.GOG || installed?.sidecar?.isInstalled != false),
-                    main = true, icon = Icons.Filled.PlayArrow, modifier = leadOn,
-                ) {
-                    if (game != null) a.onSteamGame(game) else if (store != null && id != null) launchStoreGame(store, id, s, a)
+                if (lead) CompositionLocalProvider(LocalRingBeckon provides true) {
+                    PrimaryButton(
+                        stringResource(if (preparing) R.string.store_starting else R.string.stores_play),
+                        enabled = !s.busy && !preparing && gone == null && download == null && !xboxBusy && (store != Store.GOG || installed?.sidecar?.isInstalled != false),
+                        main = true, icon = Icons.Filled.PlayArrow, modifier = leadOn,
+                    ) {
+                        if (game != null) a.onSteamGame(game) else if (store != null && id != null) launchStoreGame(store, id, s, a)
+                    }
                 }
                 if (rest) {
                     if (game != null) {
@@ -725,9 +728,27 @@ private fun buyLabel(item: CatalogItem): String = when {
 }
 
 @Composable
-internal fun FileButtons(game: Library.SteamGame, a: FrontEndActions) {
-    game.gameFiles?.takeIf { it.isDirectory }?.let { dir -> SecondaryButton(stringResource(R.string.games_files), compact = true) { a.onBrowseFiles(dir) } }
+internal fun FileButtons(game: Library.SteamGame, a: FrontEndActions, includeAndroidFiles: Boolean = true) {
+    game.gameFiles?.takeIf { it.isDirectory }?.let { dir ->
+        SecondaryButton(stringResource(R.string.games_files), compact = true) { a.onBrowseFiles(dir) }
+        if (includeAndroidFiles) rememberAndroidGameFiles(dir)?.let { open ->
+            SecondaryButton(stringResource(R.string.games_files_android), compact = true, onClick = open)
+        }
+    }
     game.protonPrefix?.takeIf { it.isDirectory }?.let { dir -> SecondaryButton(stringResource(R.string.games_prefix), compact = true) { a.onBrowseFiles(dir) } }
+}
+
+@Composable
+private fun rememberAndroidGameFiles(dir: File): (() -> Unit)? {
+    val context = LocalContext.current
+    val available = remember(context, dir) { AndroidGameFiles.intent(context, dir) != null }
+    return if (available) {
+        {
+            if (!AndroidGameFiles.open(context, dir)) {
+                Toast.makeText(context, R.string.games_files_android_unavailable, Toast.LENGTH_SHORT).show()
+            }
+        }
+    } else null
 }
 
 @Composable
@@ -787,7 +808,12 @@ private fun GameMoreMenu(g: Library.SteamGame, a: FrontEndActions) {
         AnchoredMenu(open, onDismiss = { open = false }, title = stringResource(R.string.game_more), compact = true) { first ->
             var lead: FocusRequester? = first
             fun take(): FocusRequester? = lead.also { lead = null }
-            g.gameFiles?.takeIf { it.isDirectory }?.let { dir -> MenuItem(stringResource(R.string.games_files), checked = false, focusRequester = take()) { open = false; a.onBrowseFiles(dir) } }
+            g.gameFiles?.takeIf { it.isDirectory }?.let { dir ->
+                MenuItem(stringResource(R.string.games_files), checked = false, focusRequester = take()) { open = false; a.onBrowseFiles(dir) }
+                rememberAndroidGameFiles(dir)?.let { view ->
+                    MenuItem(stringResource(R.string.games_files_android), checked = false) { open = false; view() }
+                }
+            }
             g.protonPrefix?.takeIf { it.isDirectory }?.let { dir -> MenuItem(stringResource(R.string.games_prefix), checked = false, focusRequester = take()) { open = false; a.onBrowseFiles(dir) } }
             MenuItem(stringResource(R.string.game_shortcut_add), checked = false, focusRequester = take()) { open = false; a.onGameShortcut(g) }
             MenuItem(stringResource(R.string.game_file_export), checked = false) { open = false; a.onExportGameFile(g) }

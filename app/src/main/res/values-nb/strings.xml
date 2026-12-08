@@ -599,6 +599,11 @@
     <string name="perf_pace_cores">Spar strøm i stabile spill</string>
     <string name="perf_pace_cores_hint">Kjører et spill på de tregere kjernene mens det holder en stabil bildefrekvens, og flytter det tilbake til de vanlige kjernene når det henger etter.</string>
     <string name="perf_client_ui">Klientgrensesnitt</string>
+    <string name="perf_steam_ui">Steam-grensesnitt</string>
+    <string name="perf_steam_ui_lite">Lettere Steam-grensesnitt</string>
+    <string name="perf_steam_ui_lite_hint">Slår av Steams uskarphet og lange dekorative animasjoner, som gjør Big Picture treg når Steam tegner uten GPU-en (de fleste Mali-enheter). Auto slår dem av der. Gjelder når Steam starter.</string>
+    <string name="perf_steam_download_pause">Sett nedlastinger på pause mens du bruker kontrollene</string>
+    <string name="perf_steam_download_pause_hint">Steam-nedlastinger settes på pause når du trykker på en knapp, og fortsetter 30 sekunder etter siste trykk, slik at Big Picture henger med. Ikke mens Nedlastinger-siden er åpen. Auto gjør dette når Steam tegner uten GPU-en. Gjelder når Steam starter.</string>
     <string name="perf_glthread">Trådet GL</string>
     <string name="perf_glthread_hint">Kan gjøre Steam-menyer mer responsive.</string>
     <string name="perf_zink">Zink: late deskriptorer</string>
@@ -2438,7 +2443,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK leveres av systemets PowerVR-kjøretidsmiljø. Andre DXVK-pakker kan lagres, men blir ikke tatt i bruk med denne driveren.</string>
     <string name="gpuinfo_supported">Støttet</string>
     <string name="gpuinfo_experimental">Eksperimentell: driverne er testbuilder</string>
-    <string name="gpuinfo_a850_experimental">Eksperimentell støtte for Adreno 850: krever kompatible eksperimentelle skjerm- og spilldrivere; ikke bekreftet på denne enheten</string>
     <string name="gpuinfo_below_tested">Under testet maskinvare (Adreno 725 og nyere): den kan ikke kjøre</string>
     <string name="gpuinfo_unsupported">Støttes ikke: ingen kompatibel grafikkbackend er tilgjengelig for denne GPU-en</string>
     <string name="gpuinfo_bridge">Kjører via Mali-broen, på telefonens egen Vulkan-driver</string>

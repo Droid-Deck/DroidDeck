@@ -171,8 +171,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var desktopPresent by mutableStateOf(false)
     private var battleNetInstalled by mutableStateOf(false)
     private var offlineAccount by mutableStateOf<String?>(null)
-    private var offline by mutableStateOf(false)
-    private var offlineAuto by mutableStateOf(true)
+    private var offlineManually by mutableStateOf(false)
+    private var offlineMode by mutableStateOf(OfflineMode.Mode.AUTO)
     private var showPerformance by mutableStateOf(false)
     private var clientOverride by mutableStateOf(false)
     private var clientCores by mutableStateOf<Set<Int>>(emptySet())
@@ -192,6 +192,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var gamescopeRealtime by mutableStateOf(false)
     private var paceCores by mutableStateOf(true)
     private var gpuClockPin by mutableStateOf(false)
+    private var steamUiLite by mutableStateOf(SessionPrefs.STEAM_UI_AUTO)
+    private var steamDownloadPause by mutableStateOf(SessionPrefs.STEAM_UI_AUTO)
     private var desktopAsUser by mutableStateOf(false)
     private var cursorComposite by mutableStateOf(true)
     private var guestHostname by mutableStateOf(SessionPrefs.DEFAULT_GUEST_HOSTNAME)
@@ -603,7 +605,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var forceSsbs by mutableStateOf(false)
     private var steamClientArch by mutableStateOf("arm64")
     private var startupSession by mutableStateOf(SessionPrefs.STARTUP_OFF)
-    private var bootMovie by mutableStateOf(com.droiddeck.launcher.session.BootMovie.DROIDDECK_30)
+    private var bootMovie by mutableStateOf(com.droiddeck.launcher.session.BootMovie.DEFAULT)
     private var bootMovieSound by mutableStateOf(true)
     private var bootMovieCustomName by mutableStateOf<String?>(null)
     private var bootMovieImporting by mutableStateOf(false)
@@ -1439,7 +1441,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         gameSyncFolder = gameSyncFolder,
                         busy = busy, stage = stage, percent = percent,
                         desktopInstalled = desktopInstalled, desktopPresent = desktopPresent,
-                        offlineAccount = offlineAccount, offline = offline, offlineAuto = offlineAuto,
+                        offlineAccount = offlineAccount, offlineMode = offlineMode, offlineManually = offlineManually,
                         frameGenLabel = frameGenLabel, romsDir = romsDir, logsEnabled = logsEnabled,
                         enhancedDiagnosticsArmed = enhancedDiagnosticsArmed,
                         gameDebugLogsEnabled = gameDebugLogsEnabled, gameDebugLogsNeedsRestart = gameDebugLogsNeedsRestart,
@@ -1778,14 +1780,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             if (SessionState.running) android.widget.Toast.makeText(this, R.string.setup_reset_settings_session_running, android.widget.Toast.LENGTH_LONG).show()
                             else showResetSettings = true
                         },
-                        onOffline = {
-                            OfflineMode.setEnabled(this, !OfflineMode.enabled(this))
-                            offline = OfflineMode.enabled(this)
-                        },
-                        onOfflineAuto = {
-                            OfflineMode.setAuto(this, !OfflineMode.auto(this))
-                            offlineAuto = OfflineMode.auto(this)
-                            offline = OfflineMode.enabled(this)
+                        onOfflineMode = { selected ->
+                            if (selected != offlineMode) OfflineMode.setMode(this, selected)
+                            offlineMode = OfflineMode.mode(this)
+                            offlineManually = OfflineMode.enabled(this)
                         },
                         onPageBack = { showPerformance = false; showComponents = false; showMapping = false },
                         onSoundtracksIngame = { on ->
@@ -3123,6 +3121,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             fsyncFirst = fsyncFirst,
             gamescopeRealtime = gamescopeRealtime,
             gpuClockPin = gpuClockPin,
+            steamUiLite = steamUiLite,
+            steamDownloadPause = steamDownloadPause,
             nativeDesktopAvailable = com.droiddeck.launcher.runtime.NativeGuest.nextSession(this), desktopAsUser = desktopAsUser, cursorComposite = cursorComposite,
             guestHostname = guestHostname, phantomWarning = phantomWarning,
             onClientOverride = { on -> SessionPrefs.setClientCpusOverride(this, on); clientOverride = on },
@@ -3137,6 +3137,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             onFsyncFirst = { on -> SessionPrefs.setFsyncFirst(this, on); fsyncFirst = on },
             onGamescopeRealtime = { on -> SessionPrefs.setGamescopeRealtime(this, on); gamescopeRealtime = on },
             onGpuClockPin = { on -> SessionPrefs.setGpuClockPin(this, on); gpuClockPin = on },
+            onSteamUiLite = { value -> SessionPrefs.setSteamUiLite(this, value); steamUiLite = value },
+            onSteamDownloadPause = { value -> SessionPrefs.setSteamDownloadPause(this, value); steamDownloadPause = value },
             onDesktopAsUser = { on -> SessionPrefs.setDesktopAsUser(this, on); desktopAsUser = on },
             onCursorComposite = { on -> SessionPrefs.setCursorComposite(this, on); cursorComposite = on },
             onGuestHostname = { name -> SessionPrefs.setGuestHostname(this, name) },
@@ -3460,6 +3462,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         gamescopeRealtime = SessionPrefs.gamescopeRealtime(this)
         paceCores = SessionPrefs.paceCores(this)
         gpuClockPin = SessionPrefs.gpuClockPin(this)
+        steamUiLite = SessionPrefs.steamUiLite(this)
+        steamDownloadPause = SessionPrefs.steamDownloadPause(this)
         desktopAsUser = SessionPrefs.desktopAsUser(this)
         cursorComposite = SessionPrefs.cursorComposite(this)
         guestHostname = SessionPrefs.guestHostname(this)
@@ -3509,8 +3513,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         desktopPresent = DesktopCatalog.desktopPresent(this)
         battleNetInstalled = com.droiddeck.launcher.runtime.BattleNet.installed(this)
         offlineAccount = OfflineMode.account(this)
-        offline = OfflineMode.enabled(this)
-        offlineAuto = OfflineMode.auto(this)
+        offlineManually = OfflineMode.enabled(this)
+        offlineMode = OfflineMode.mode(this)
         installed = LinuxRuntimeInstaller.installedVersion(this)
         ready = LinuxRuntime.isInstalled(this)
         vkBridge = SessionPrefs.vkBridge(this)

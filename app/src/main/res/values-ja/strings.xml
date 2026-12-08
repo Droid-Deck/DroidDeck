@@ -597,6 +597,11 @@
     <string name="perf_pace_cores">安定したゲームで省電力</string>
     <string name="perf_pace_cores_hint">フレームレートが安定している間はゲームを低速コアで動かし、遅れ始めたら元のコアに戻します。</string>
     <string name="perf_client_ui">クライアントUI</string>
+    <string name="perf_steam_ui">Steamインターフェース</string>
+    <string name="perf_steam_ui_lite">Steamインターフェースを軽量化</string>
+    <string name="perf_steam_ui_lite_hint">Steamのぼかしと長い装飾アニメーションをオフにします。SteamがGPUなしで描画する場合（多くのMali端末）、これらがBig Pictureを遅くします。自動ではその場合にオフにします。Steamの起動時に適用されます。</string>
+    <string name="perf_steam_download_pause">操作中はダウンロードを一時停止</string>
+    <string name="perf_steam_download_pause_hint">ボタンを押すとSteamのダウンロードが一時停止し、最後に押してから30秒後に再開するので、Big Pictureが快適に動きます。ダウンロードページを開いている間は除きます。自動では、SteamがGPUなしで描画する場合にこうします。Steamの起動時に適用されます。</string>
     <string name="perf_glthread">GLマルチスレッド</string>
     <string name="perf_glthread_hint">Steamメニューの応答が速くなる可能性があります。</string>
     <string name="perf_zink">Zink：遅延ディスクリプタ</string>
@@ -2413,7 +2418,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK はシステムの PowerVR ランタイムによって提供されます。他の DXVK パッケージは保存できますが、このドライバーでは適用されません。</string>
     <string name="gpuinfo_supported">サポート対象</string>
     <string name="gpuinfo_experimental">実験的：ドライバーはテストビルドです</string>
-    <string name="gpuinfo_a850_experimental">Adreno 850の実験的サポート：互換性のある実験版のディスプレイドライバーとゲームドライバーが必要です。このデバイスでは未検証です</string>
     <string name="gpuinfo_below_tested">テスト済みハードウェア（Adreno 725以降）未満：動作しない可能性があります</string>
     <string name="gpuinfo_unsupported">サポート対象外：このGPUで利用できる互換グラフィックスバックエンドがありません</string>
     <string name="gpuinfo_bridge">Mali ブリッジを経由して、端末内蔵の Vulkan ドライバー上で動作します</string>

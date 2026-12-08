@@ -601,6 +601,11 @@
     <string name="perf_pace_cores">Risparmia energia nei giochi stabili</string>
     <string name="perf_pace_cores_hint">Esegue un gioco sui core più lenti finché mantiene un frame rate stabile, e lo riporta sui suoi core abituali appena resta indietro.</string>
     <string name="perf_client_ui">Interfaccia del client</string>
+    <string name="perf_steam_ui">Interfaccia di Steam</string>
+    <string name="perf_steam_ui_lite">Interfaccia di Steam più leggera</string>
+    <string name="perf_steam_ui_lite_hint">Disattiva la sfocatura e le lunghe animazioni decorative di Steam, che rallentano Big Picture quando Steam disegna senza la GPU (la maggior parte dei dispositivi Mali). Auto le disattiva in quel caso. Si applica all’avvio di Steam.</string>
+    <string name="perf_steam_download_pause">Metti in pausa i download mentre usi i comandi</string>
+    <string name="perf_steam_download_pause_hint">I download di Steam si mettono in pausa quando premi un pulsante e riprendono 30 secondi dopo l’ultima pressione, così Big Picture resta fluido. Non con la pagina Download aperta. Auto lo fa quando Steam disegna senza la GPU. Si applica all’avvio di Steam.</string>
     <string name="perf_glthread">GL multithread</string>
     <string name="perf_glthread_hint">Può rendere più reattivi i menu di Steam.</string>
     <string name="perf_zink">Zink: descrittori differiti</string>
@@ -2455,7 +2460,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK è fornito dal runtime PowerVR di sistema. Gli altri pacchetti DXVK possono essere salvati ma non vengono applicati con questo driver.</string>
     <string name="gpuinfo_supported">Supportata</string>
     <string name="gpuinfo_experimental">Sperimentale: i suoi driver sono build di test</string>
-    <string name="gpuinfo_a850_experimental">Supporto sperimentale per Adreno 850: richiede driver di visualizzazione e di gioco sperimentali compatibili; non verificato su questo dispositivo</string>
     <string name="gpuinfo_below_tested">Inferiore all\'hardware testato (Adreno 725 e successive): potrebbe non funzionare</string>
     <string name="gpuinfo_unsupported">Non supportata: nessun backend grafico compatibile disponibile per questa GPU</string>
     <string name="gpuinfo_bridge">Funziona tramite il bridge Mali, sul driver Vulkan del telefono</string>

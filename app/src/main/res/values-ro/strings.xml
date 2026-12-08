@@ -601,6 +601,11 @@
     <string name="perf_pace_cores">Economisește energie în jocurile stabile</string>
     <string name="perf_pace_cores_hint">Rulează jocul pe nucleele mai lente cât timp își menține o rată de cadre stabilă și îl readuce pe nucleele obișnuite când rămâne în urmă.</string>
     <string name="perf_client_ui">Interfața clientului</string>
+    <string name="perf_steam_ui">Interfața Steam</string>
+    <string name="perf_steam_ui_lite">Interfață Steam mai ușoară</string>
+    <string name="perf_steam_ui_lite_hint">Dezactivează estomparea și animațiile decorative lungi ale Steam, care încetinesc Big Picture când Steam desenează fără GPU (majoritatea dispozitivelor Mali). Automat le dezactivează în acest caz. Se aplică la pornirea Steam.</string>
+    <string name="perf_steam_download_pause">Pune descărcările pe pauză cât folosești comenzile</string>
+    <string name="perf_steam_download_pause_hint">Descărcările Steam se opresc când apeși un buton și continuă la 30 de secunde după ultima apăsare, ca Big Picture să răspundă fluid. Nu cât timp pagina Descărcări este deschisă. Automat face asta când Steam desenează fără GPU. Se aplică la pornirea Steam.</string>
     <string name="perf_glthread">GL pe fire</string>
     <string name="perf_glthread_hint">Poate face meniurile Steam mai receptive.</string>
     <string name="perf_zink">Zink: descriptori leneși</string>
@@ -2464,7 +2469,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK este furnizat de runtime-ul PowerVR de sistem. Alte pachete DXVK pot fi stocate, dar nu sunt aplicate cu acest driver.</string>
     <string name="gpuinfo_supported">Acceptat</string>
     <string name="gpuinfo_experimental">Experimental: driverele sale sunt versiuni de test</string>
-    <string name="gpuinfo_a850_experimental">Suport experimental pentru Adreno 850: necesită drivere experimentale compatibile de afișaj și de jocuri; neverificat pe acest dispozitiv</string>
     <string name="gpuinfo_below_tested">Sub hardware-ul testat (Adreno 725 și mai nou): poate să nu ruleze</string>
     <string name="gpuinfo_unsupported">Neacceptat: nu este disponibil un backend grafic compatibil pentru acest GPU</string>
     <string name="gpuinfo_bridge">Rulează prin puntea Mali, pe driverul Vulkan propriu al telefonului</string>

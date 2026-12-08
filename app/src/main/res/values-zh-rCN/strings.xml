@@ -597,6 +597,11 @@
     <string name="perf_pace_cores">稳定的游戏省电运行</string>
     <string name="perf_pace_cores_hint">游戏帧率稳定时在较慢的核心上运行，一旦跟不上就回到原来的核心。</string>
     <string name="perf_client_ui">客户端界面</string>
+    <string name="perf_steam_ui">Steam 界面</string>
+    <string name="perf_steam_ui_lite">更轻量的 Steam 界面</string>
+    <string name="perf_steam_ui_lite_hint">关闭 Steam 的模糊效果和较长的装饰动画。当 Steam 不使用 GPU 绘制时（大多数 Mali 设备），它们会拖慢 Big Picture。自动会在这种情况下关闭它们。在 Steam 启动时生效。</string>
+    <string name="perf_steam_download_pause">使用按键时暂停下载</string>
+    <string name="perf_steam_download_pause_hint">按下按键时 Steam 下载会暂停，并在最后一次按下 30 秒后继续，让 Big Picture 保持流畅。下载页面打开时除外。自动会在 Steam 不使用 GPU 绘制时这样做。在 Steam 启动时生效。</string>
     <string name="perf_glthread">线程化 GL</string>
     <string name="perf_glthread_hint">可能让 Steam 菜单更流畅。</string>
     <string name="perf_zink">Zink：惰性描述符</string>
@@ -2490,7 +2495,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK 由系统 PowerVR 运行时提供。其他 DXVK 包可以保存，但搭配此驱动时不会生效。</string>
     <string name="gpuinfo_supported">受支持</string>
     <string name="gpuinfo_experimental">实验性：其驱动为测试构建</string>
-    <string name="gpuinfo_a850_experimental">Adreno 850 实验支持：需要配套的实验版显示驱动和游戏驱动；尚未在此设备上验证</string>
     <string name="gpuinfo_below_tested">低于已测试的硬件（Adreno 725 及更新）：可能无法运行</string>
     <string name="gpuinfo_unsupported">不受支持：没有适用于此 GPU 的兼容图形后端</string>
     <string name="gpuinfo_bridge">通过 Mali 桥接运行，使用手机自带的 Vulkan 驱动</string>

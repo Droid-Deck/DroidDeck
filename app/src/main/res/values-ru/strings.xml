@@ -603,6 +603,11 @@
     <string name="perf_pace_cores">Экономить энергию в стабильных играх</string>
     <string name="perf_pace_cores_hint">Запускает игру на более медленных ядрах, пока она держит стабильную частоту кадров, и возвращает её на обычные ядра, как только она отстаёт.</string>
     <string name="perf_client_ui">Интерфейс клиента</string>
+    <string name="perf_steam_ui">Интерфейс Steam</string>
+    <string name="perf_steam_ui_lite">Облегчённый интерфейс Steam</string>
+    <string name="perf_steam_ui_lite_hint">Отключает размытие и длинные декоративные анимации Steam, которые замедляют Big Picture, когда Steam рисует без GPU (большинство устройств с Mali). «Авто» отключает их в этом случае. Применяется при запуске Steam.</string>
+    <string name="perf_steam_download_pause">Приостанавливать загрузки, пока вы пользуетесь управлением</string>
+    <string name="perf_steam_download_pause_hint">Загрузки Steam приостанавливаются при нажатии кнопки и продолжаются через 30 секунд после последнего нажатия, чтобы Big Picture работал плавно. Кроме случаев, когда открыта страница «Загрузки». «Авто» делает так, когда Steam рисует без GPU. Применяется при запуске Steam.</string>
     <string name="perf_glthread">Многопоточность GL</string>
     <string name="perf_glthread_hint">Может ускорить отклик меню Steam.</string>
     <string name="perf_zink">Zink: отложенные дескрипторы</string>
@@ -2491,7 +2496,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK предоставляется системной средой выполнения PowerVR. Другие пакеты DXVK можно хранить, но при использовании этого драйвера они не применяются.</string>
     <string name="gpuinfo_supported">Поддерживается</string>
     <string name="gpuinfo_experimental">Экспериментально: его драйверы — тестовые сборки</string>
-    <string name="gpuinfo_a850_experimental">Экспериментальная поддержка Adreno 850: требуются совместимые экспериментальные драйверы дисплея и игр; не проверено на этом устройстве</string>
     <string name="gpuinfo_below_tested">Ниже проверенного оборудования (Adreno 725 и новее): может не работать</string>
     <string name="gpuinfo_unsupported">Не поддерживается: для этого GPU нет совместимого графического бэкенда</string>
     <string name="gpuinfo_bridge">Работает через мост Mali на собственном драйвере Vulkan телефона</string>
