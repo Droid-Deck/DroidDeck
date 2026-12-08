@@ -79,7 +79,10 @@ class TypingRequest(
 
 internal val LocalBottomTyping = staticCompositionLocalOf { false }
 
-internal class BottomScreenTextInput(private val fallback: TextInputService) : PlatformTextInputService {
+internal class BottomScreenTextInput(
+    private val fallback: TextInputService,
+    private val onClose: () -> Unit,
+) : PlatformTextInputService {
     private var session: TextInputSession? = null
 
     override fun startInput(
@@ -88,8 +91,13 @@ internal class BottomScreenTextInput(private val fallback: TextInputService) : P
     ) {
         session?.let { fallback.stopInput(it) }
         session = null
-        if (DualScreenPanel.attached) DualScreenPanel.startTyping(TypingRequest(value, imeOptions, { onEditCommand(TypingRequest.editsFor(it)) }, onImeActionPerformed))
-        else session = fallback.startInput(value, imeOptions, onEditCommand, onImeActionPerformed)
+        if (DualScreenPanel.attached) {
+            DualScreenPanel.startTyping(TypingRequest(
+                value, imeOptions, { onEditCommand(TypingRequest.editsFor(it)) }, onImeActionPerformed, onClose,
+            ))
+        } else {
+            session = fallback.startInput(value, imeOptions, onEditCommand, onImeActionPerformed)
+        }
     }
 
     override fun stopInput() {
