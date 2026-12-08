@@ -146,7 +146,30 @@ def needs_copy(t, seen=None):
         # a structure held by value whose own pointers need copying (VkComputePipelineCreateInfo.stage)
         if not m.array and needs_copy(m.type, seen):
             return True
+        if not m.array and m.selector and union_has_pointer_arm(m.type):
+            return True
     return False
+
+
+def union_has_pointer_arm(t):
+    t = resolve(t)
+    return t in unions and any(u.ptr and any(u.selection) for u in structs.get(t, []))
+
+
+def union_arm_copy(u, src, dst):
+    """The copy of a union's pointer member u (VkIndirectCommandsTokenDataEXT.pPushConstant)."""
+    ut = resolve(u.type)
+    if u.ptr != 1 or u.array:
+        return None
+    if ut == 'char':
+        return f'{dst} = dc_str(a, {src});'
+    if ut in unions or ut == 'void':
+        return None
+    if ut in structs and needs_copy(ut):
+        return f'{dst} = dc_{ut}(a, {src}, 1);'
+    if ut in structs or ut in handles or re.match(r'^(u?int\d+_t|float|double|size_t|Vk\w+)$', ut):
+        return f'{dst} = dc_bytes(a, {src}, sizeof({ut}));'
+    return None
 
 
 def len_expr(m, prefix):
@@ -169,15 +192,22 @@ def member_copy(m, src, dst, prefix):
         if not m.array and t in structs and t not in unions and needs_copy(t):
             return [f'dcin_{t}(a, &{dst}->{m.name}, &{src}->{m.name});']
         if not m.array and t in unions and m.selector:
-            # the union member in use (geometry.triangles and its pNext chain), chosen by its selector
+            # the union member in use (geometry.triangles and its pNext chain, or what token.data.pPushConstant
+            # points to), chosen by its selector
             cases = []
             for u in structs[t]:
                 ut = resolve(u.type)
-                if u.ptr or u.array or ut not in structs or ut in unions or not needs_copy(ut):
+                if u.ptr:
+                    copy = union_arm_copy(u, f'{src}->{m.name}.{u.name}', f'{dst}->{m.name}.{u.name}')
+                elif u.array or ut not in structs or ut in unions or not needs_copy(ut):
+                    copy = None
+                else:
+                    copy = f'dcin_{ut}(a, &{dst}->{m.name}.{u.name}, &{src}->{m.name}.{u.name});'
+                if not copy:
                     continue
                 for sel in u.selection:
                     if sel:
-                        cases.append(f'  case {sel}: dcin_{ut}(a, &{dst}->{m.name}.{u.name}, &{src}->{m.name}.{u.name}); break;')
+                        cases.append(f'  case {sel}: {copy} break;')
             if cases:
                 return [f'switch ((int){src}->{m.selector}) {{'] + cases + ['  default: break;', '}']
         return []

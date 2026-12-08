@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Đang rã băng…</string>
     <string name="frozen_session">Đã đóng băng</string>
     <string name="frozen_thaw">Rã băng</string>
+    <string name="frozen_thaw_game">Rã băng %1$s</string>
     <string name="frozen_discard">Bỏ</string>
     <string name="frozen_detail">Đã đóng băng %1$s · %2$s</string>
     <string name="frozen_empty">Chưa có gì được đóng băng. Hãy đóng băng một phiên từ menu của phiên đó, phiên sẽ chờ ở đây cho đến khi bạn rã băng hoặc bỏ nó. Bản cập nhật ứng dụng sẽ xóa các phiên đã đóng băng.</string>

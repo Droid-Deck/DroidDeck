@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Mencairkan…</string>
     <string name="frozen_session">Dibekukan</string>
     <string name="frozen_thaw">Cairkan</string>
+    <string name="frozen_thaw_game">Cairkan %1$s</string>
     <string name="frozen_discard">Buang</string>
     <string name="frozen_detail">Dibekukan %1$s · %2$s</string>
     <string name="frozen_empty">Tidak ada yang dibekukan. Bekukan sesi dari menunya dan sesi itu menunggu di sini sampai Anda mencairkan atau membuangnya. Pembaruan aplikasi menghapus sesi yang dibekukan.</string>

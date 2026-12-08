@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Tør op…</string>
     <string name="frozen_session">Frosset</string>
     <string name="frozen_thaw">Tø op</string>
+    <string name="frozen_thaw_game">Tø op %1$s</string>
     <string name="frozen_discard">Kassér</string>
     <string name="frozen_detail">Frosset %1$s · %2$s</string>
     <string name="frozen_empty">Intet er frosset. Frys en session fra dens menu, så venter den her, indtil du tør den op eller kasserer den. En opdatering af appen sletter frosne sessioner.</string>

@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Rozmrażanie…</string>
     <string name="frozen_session">Zamrożona</string>
     <string name="frozen_thaw">Rozmroź</string>
+    <string name="frozen_thaw_game">Rozmroź %1$s</string>
     <string name="frozen_discard">Odrzuć</string>
     <string name="frozen_detail">Zamrożona %1$s · %2$s</string>
     <string name="frozen_empty">Nic nie jest zamrożone. Zamroź sesję z jej menu, a będzie tu czekać, aż ją rozmrozisz lub odrzucisz. Aktualizacja aplikacji usuwa zamrożone sesje.</string>

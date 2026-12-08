@@ -69,6 +69,17 @@ static uint64_t now_ns(void) {
     return (uint64_t) t.tv_sec * 1000000000ull + (uint64_t) t.tv_nsec;
 }
 
+/* to the end even when a signal handler runs meanwhile, as the session's memory monitor's SIGURG does */
+static void sleep_until(uint64_t deadline_ns) {
+    struct timespec t = {(time_t) (deadline_ns / 1000000000ull), (long) (deadline_ns % 1000000000ull)};
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL) == EINTR) {
+    }
+}
+
+static void sleep_us(uint64_t us) {
+    sleep_until(now_ns() + us * 1000ull);
+}
+
 static int enabled(void) {
     if (state == 0) {
         const char *v = getenv("DD_KGSL_PACE");
@@ -106,14 +117,14 @@ static void wait_for(uint64_t bytes) {
             uint64_t short_by = tokens >= bytes ? 0 : bytes - tokens;
             tokens = tokens >= bytes ? tokens - bytes : 0;
             refilled_ns += short_by * 1000000000ull / RATE;
-            uint64_t until = refilled_ns > now ? refilled_ns - now : 0;
+            uint64_t until = refilled_ns;
             pthread_mutex_unlock(&lock);
-            if (short_by && until) usleep((useconds_t) (until / 1000ull));
+            if (short_by && until > now) sleep_until(until);
             return;
         }
         uint64_t missing = bytes - tokens;
         pthread_mutex_unlock(&lock);
-        usleep((useconds_t) (missing * 1000000ull / RATE) + 200);
+        sleep_us(missing * 1000000ull / RATE + 200);
     }
 }
 
@@ -125,7 +136,7 @@ static uint64_t empty_ahead(int (*real)(int, unsigned long, void *), int fd, uin
     int n = 0, saved = errno;
     for (uint64_t taken = 0; taken < want && n < MAX_PIECES; taken += PIECE) {
         /* no burst here: the zone's headroom may already be gone, and reclaim is busy with the game's reads */
-        usleep((useconds_t) (PIECE * 1000000ull / EMPTY_RATE));
+        sleep_us(PIECE * 1000000ull / EMPTY_RATE);
         struct kgsl_gpumem_alloc_id piece = {.size = PIECE};
         if (real(fd, IOCTL_KGSL_GPUMEM_ALLOC_ID, &piece) != 0) break;
         ids[n++] = piece.id;
@@ -134,7 +145,7 @@ static uint64_t empty_ahead(int (*real)(int, unsigned long, void *), int fd, uin
         struct kgsl_gpumem_free_id gone = {.id = ids[i]};
         real(fd, IOCTL_KGSL_GPUMEM_FREE_ID, &gone);
     }
-    if (n > 0) usleep(SETTLE_US);
+    if (n > 0) sleep_us(SETTLE_US);
     errno = saved;
     uint64_t prepared = (uint64_t) n * PIECE;
     pthread_mutex_lock(&lock);

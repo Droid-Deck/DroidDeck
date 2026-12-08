@@ -888,7 +888,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         // A thaw shows its ice from the first frame: the surface the rest waits for comes a few frames later, and
         // until then the plain loading screen would flash between the launcher's card and the thaw.
         if (!SessionState.running && intent.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false)) {
-            com.droiddeck.launcher.ui.FrozenHandoff.thawImage?.let { thawImage = it }
+            com.droiddeck.launcher.ui.FrozenHandoff.thawImageFor(intent.getStringExtra(SessionService.EXTRA_SNAPSHOT_SLOT))?.let { thawImage = it }
             thawing = true
         }
         if (com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.isRemoving() ||
@@ -1195,7 +1195,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (pipUi) return
                 when {
                     ::loading.isInitialized && loading.ended -> finish()
-                    thawing && ::loading.isInitialized && loading.visible -> SessionService.cancelThaw(this@SessionActivity)
+                    // a thaw without a picture shows the plain loading screen, and is still cancelled from it
+                    (thawing || intent.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false)) &&
+                        ::loading.isInitialized && loading.visible -> SessionService.cancelThaw(this@SessionActivity)
                     inputSettingsOpen -> inputSettingsOpen = false
                     dockedTouchOnly || backTaps.pending -> backTaps.tap()
                     drawerOpen -> drawerOpen = false
@@ -3285,8 +3287,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 val picture = com.droiddeck.launcher.session.SessionSnapshots
                     .saved(this, intent.getStringExtra(SessionService.EXTRA_SNAPSHOT_SLOT))?.frame
                 // the launcher already has it, when the thaw flew out of a tile: the first frame is then the same card
-                val handed = com.droiddeck.launcher.ui.FrozenHandoff.thawImage
-                com.droiddeck.launcher.ui.FrozenHandoff.thawImage = null
+                val handed = com.droiddeck.launcher.ui.FrozenHandoff.takeThawImage(intent.getStringExtra(SessionService.EXTRA_SNAPSHOT_SLOT))
                 if (handed != null) {
                     thawImage = handed
                     thawing = true
@@ -6579,7 +6580,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (!asked) {
                 asked = true
                 // the game goes back to its own layer only once the card covers it: sooner, the emptied surface shows for a frame
-                uiHandler.postDelayed({ holdComposedOutput(false) }, FREEZE_COMPOSE_MS)
+                uiHandler.postDelayed({ holdComposedOutput(false) }, FREEZE_HOLD_MS)
                 val shown = pausedFrame?.image?.asAndroidBitmap()
                 val picture = shown ?: external
                 rememberFrozenCard()
@@ -7722,6 +7723,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val ZERO_COPY_RESTORE_MS = 1200L
         private const val BFI_PICTURE_SETTLE_MS = 50L
         private const val FREEZE_COMPOSE_MS = 300L
+        // past the freeze card's lift (SessionFreezeOverlay), when its backdrop is opaque
+        private const val FREEZE_HOLD_MS = 600L
         private const val PAUSED_FRAME_REDRAW_MS = 150L
         private const val BOTTOM_RECOVERY_MS = 1_000L
         private const val BOTTOM_RECOVERY_TRIES = 3

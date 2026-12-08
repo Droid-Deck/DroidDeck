@@ -280,16 +280,43 @@ static void pf_trampoline(int sig, siginfo_t *si, void *ctx) {
   }
   uint64_t word = __atomic_load_n(&pf_handlers[sig], __ATOMIC_ACQUIRE);
   uintptr_t h = (uintptr_t)(word & ~(PF_INFO | PF_RESET));
-  if (h == (uintptr_t)SIG_IGN) return;
-  if (h == (uintptr_t)SIG_DFL) {
-    struct sigaction dfl;
-    memset(&dfl, 0, sizeof(dfl));
-    dfl.sa_handler = SIG_DFL;
-    sigaction(sig, &dfl, NULL);
-    return;  // the instruction faults again and takes the default action
+  int sent = si && si->si_code <= 0;
+  if (h == (uintptr_t)SIG_IGN && sent) return;
+  if (h == (uintptr_t)SIG_DFL || h == (uintptr_t)SIG_IGN) {
+    // rt_sigaction itself: sigaction() reaches the interposer, which would install this trampoline again
+    uint64_t dfl[4] = {0, 0, 0, 0};
+    pf_sys(134, sig, (long)dfl, 0, 8);
+    if (sent) pf_sys(131, pf_sys(172, 0, 0, 0, 0), pf_sys(178, 0, 0, 0, 0), sig, 0);  // tgkill(getpid(), gettid())
+    return;  // a fault repeats and takes the default action
+  }
+  if (word & PF_RESET) {
+    uint64_t seen = word;
+    __atomic_compare_exchange_n(&pf_handlers[sig], &seen, (uint64_t)(uintptr_t)SIG_DFL, 0, __ATOMIC_ACQ_REL,
+                                __ATOMIC_RELAXED);
   }
   if (word & PF_INFO) ((void (*)(int, siginfo_t *, void *))h)(sig, si, ctx);
   else ((void (*)(int))h)(sig);
+}
+
+// One registration at a time, so the handler published is the one whose mask and flags the kernel holds.
+// Every signal is blocked meanwhile: a handler on this thread that registers would otherwise wait on itself.
+static int pf_registrar;
+
+static void pf_register_begin(uint64_t *saved) {
+  uint64_t all = ~0ULL;
+  pf_sys(135, SIG_SETMASK, (long)&all, (long)saved, 8);  // rt_sigprocmask
+  int me = (int)pf_sys(178, 0, 0, 0, 0), owner = 0;
+  while (!__atomic_compare_exchange_n(&pf_registrar, &owner, me, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+    // a child forked during another thread's registration: that thread is not in this process
+    if (pf_sys(131, pf_sys(172, 0, 0, 0, 0), owner, 0, 0) == -3) continue;  // tgkill(getpid(), owner, 0): ESRCH
+    pf_sys(124, 0, 0, 0, 0);  // sched_yield
+    owner = 0;
+  }
+}
+
+static void pf_register_end(const uint64_t *saved) {
+  __atomic_store_n(&pf_registrar, 0, __ATOMIC_RELEASE);
+  pf_sys(135, SIG_SETMASK, (long)saved, 0, 8);
 }
 
 int dd_pac_signal(int sig) __attribute__((visibility("hidden")));
@@ -299,10 +326,12 @@ int dd_pac_sigaction(int sig, const struct sigaction *act, struct sigaction *old
                      int (*real)(int, const struct sigaction *, struct sigaction *)) __attribute__((visibility("hidden")));
 int dd_pac_sigaction(int sig, const struct sigaction *act, struct sigaction *old,
                      int (*real)(int, const struct sigaction *, struct sigaction *)) {
+  uint64_t saved;
+  pf_register_begin(&saved);
   uint64_t prev = __atomic_load_n(&pf_handlers[sig], __ATOMIC_ACQUIRE);
   struct sigaction current;
-  if (real(sig, NULL, &current) != 0) return -1;
-  if (act) {
+  int result = real(sig, NULL, &current) != 0 ? -1 : 0;
+  if (result == 0 && act) {
     struct sigaction mine = *act;
     mine.sa_sigaction = pf_trampoline;
     mine.sa_flags = (act->sa_flags | SA_SIGINFO) & ~SA_RESETHAND;
@@ -312,9 +341,11 @@ int dd_pac_sigaction(int sig, const struct sigaction *act, struct sigaction *old
     __atomic_store_n(&pf_handlers[sig], word, __ATOMIC_RELEASE);
     if (real(sig, &mine, NULL) != 0) {
       __atomic_compare_exchange_n(&pf_handlers[sig], &word, prev, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
-      return -1;
+      result = -1;
     }
   }
+  pf_register_end(&saved);
+  if (result != 0) return -1;
   if (old) {
     *old = current;
     if (current.sa_sigaction == pf_trampoline) {

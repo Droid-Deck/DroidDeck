@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Mencairkan…</string>
     <string name="frozen_session">Dibekukan</string>
     <string name="frozen_thaw">Cairkan</string>
+    <string name="frozen_thaw_game">Cairkan %1$s</string>
     <string name="frozen_discard">Buang</string>
     <string name="frozen_detail">Dibekukan %1$s · %2$s</string>
     <string name="frozen_empty">Tiada apa-apa yang dibekukan. Bekukan sesi daripada menunya dan sesi itu menunggu di sini sehingga anda mencairkan atau membuangnya. Kemas kini apl memadamkan sesi yang dibekukan.</string>

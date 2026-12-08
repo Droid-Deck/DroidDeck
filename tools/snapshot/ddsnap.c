@@ -652,6 +652,13 @@ static long inject(pid_t tid, long nr, long a0, long a1, long a2, long a3) {
   return stepped ? (long)after.regs[0] : -EINTR;
 }
 
+// A call whose result is saved: one that signals kept from being made would save an error in its place.
+static long inject_saved(pid_t tid, long nr, long a0, long a1, long a2, long a3) {
+  long r = inject(tid, nr, a0, a1, a2, a3);
+  if (r == -EINTR) die("thread %d: signals kept arriving, call %ld could not be made in it", tid, nr);
+  return r;
+}
+
 static int nseized;
 static pid_t seized[MAX_PROCS * 64];
 
@@ -962,7 +969,7 @@ static void dump_threads(struct snap_proc *p) {
       t->robust_len = len;
     }
     uint64_t scratch = (t->regs.sp - 512) & ~15ULL;
-    if (inject(tid, SYS_sigaltstack, 0, (long)scratch, 0, 0) == 0) peek_mem(scratch, &t->altstack, sizeof(t->altstack));
+    if (inject_saved(tid, SYS_sigaltstack, 0, (long)scratch, 0, 0) == 0) peek_mem(scratch, &t->altstack, sizeof(t->altstack));
     else t->altstack.ss_flags = SS_DISABLE;
     snprintf(path, sizeof(path), "/proc/%d/task/%d/comm", target, tid);
     read_text(path, t->comm, sizeof(t->comm));
@@ -986,9 +993,9 @@ static void dump_process_info(struct snap_proc *p) {
   uint64_t scratch = (regs.sp - 1024) & ~15ULL;
   for (int sig = 1; sig <= 64; sig++) {
     if (sig == SIGKILL || sig == SIGSTOP) continue;
-    if (inject(target, SYS_rt_sigaction, sig, 0, (long)scratch, 8) == 0) peek_mem(scratch, &p->act[sig], sizeof(p->act[sig]));
+    if (inject_saved(target, SYS_rt_sigaction, sig, 0, (long)scratch, 8) == 0) peek_mem(scratch, &p->act[sig], sizeof(p->act[sig]));
   }
-  p->brk = (uint64_t)inject(target, SYS_brk, 0, 0, 0, 0);
+  p->brk = (uint64_t)inject_saved(target, SYS_brk, 0, 0, 0, 0);
   char path[64], text[4096];
   snprintf(path, sizeof(path), "/proc/%d/stat", target);
   if (read_text(path, text, sizeof(text)) > 0) {
@@ -2007,6 +2014,7 @@ static int vk_nreleased;
 
 static void vk_await(const pid_t *list, uint64_t *controls, int count) {
   int refused = 0;
+  static int unverified;
   for (int waited = 0;; waited += 20) {
     int pending = 0;
     for (int i = 0; i < count; i++) {
@@ -2026,6 +2034,8 @@ static void vk_await(const pid_t *list, uint64_t *controls, int count) {
         read_text(path, comm, sizeof(comm));
         comm[strcspn(comm, "\n")] = 0;
         say("process %d (%s) no longer has the GPU state it was asked for", list[i], comm);
+        // Still running, it may have let its driver go before its answer became unreadable.
+        if (process_alive(list[i])) unverified++;
         controls[i] = 0;
         continue;
       }
@@ -2046,7 +2056,7 @@ static void vk_await(const pid_t *list, uint64_t *controls, int count) {
       say("GPU state of %d saved", list[i]);
       vk_nreleased++;
     }
-  if (refused && vk_nreleased) die("%d processes' GPU state cannot be saved", refused);
+  if (refused && (vk_nreleased || unverified)) die("%d processes' GPU state cannot be saved", refused);
   if (refused) give_up("%d processes' GPU state cannot be saved; no process let its driver go", refused);
 }
 
@@ -3682,7 +3692,8 @@ struct broker_msg {
   uint32_t op;     // 1 offer, 2 ask, 3 done offering, 4 makes this buffer itself, 5 has said what it makes;
                    // a reply to an ask is op 1 with a descriptor, or op 0
   uint32_t flags;  // an ask: 1 when a process rebuilding its GPU state asks (it offers nothing while it
-                   // waits), 2 when it offers the buffer itself after making it anew
+                   // waits), 2 when it offers the buffer itself after making it anew; done: 1 when its
+                   // rebuild failed
   uint64_t ino;
 };
 
@@ -3864,6 +3875,9 @@ static void broker_run(int ls, int rootfd) {
     } else {
       close(conn);
       if (m.op == 3) {
+        // Its Vulkan calls stay held after a failed rebuild, and an importer of its buffers would go on
+        // without them: the restored session cannot run.
+        if (m.flags & 1) die("process %d could not rebuild its GPU state; the restore failed", (int)peer.pid);
         finished++;
         broker_peers[broker_peer((int)peer.pid)].done = 1;
       } else if (m.op == 4) {

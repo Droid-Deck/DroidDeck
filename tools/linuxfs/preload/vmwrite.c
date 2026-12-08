@@ -46,7 +46,8 @@ ssize_t process_vm_writev(pid_t pid, const struct iovec *local, unsigned long li
     return -1;
   }
   char path[32];
-  snprintf(path, sizeof path, "/proc/%d/mem", (int)pid);
+  // pid is the kernel's: /proc/./<pid> is not translated a second time
+  snprintf(path, sizeof path, "/proc/./%d/mem", (int)pid);
   int fd = open(path, O_WRONLY | O_CLOEXEC);
   if (fd < 0) {
     errno = EFAULT;

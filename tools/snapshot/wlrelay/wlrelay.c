@@ -959,11 +959,12 @@ static int replay_failed(struct conn *k) {
   return -1;
 }
 
-// A frame callback's time: the compositor's milliseconds, on the session's clock (see on_event).
+// A frame callback's time, on the session's clock (see on_event). The relay runs under the native hook, so
+// its own monotonic clock reads already carry the shift.
 static uint32_t frame_time_ms(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (uint32_t)(((int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec + clock_shift_ns()) / 1000000LL);
+  return (uint32_t)(((int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec) / 1000000LL);
 }
 
 static int replay(struct conn *k) {

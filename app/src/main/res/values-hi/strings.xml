@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">वापस चालू हो रहा है…</string>
     <string name="frozen_session">फ़्रीज़ किया गया</string>
     <string name="frozen_thaw">वापस चालू करें</string>
+    <string name="frozen_thaw_game">%1$s वापस चालू करें</string>
     <string name="frozen_discard">हटाएँ</string>
     <string name="frozen_detail">%1$s फ़्रीज़ किया गया · %2$s</string>
     <string name="frozen_empty">कुछ भी फ़्रीज़ नहीं है। किसी सेशन को उसके मेनू से फ़्रीज़ करें, वह यहाँ तब तक रहेगा जब तक आप उसे वापस चालू नहीं करते या हटा नहीं देते। ऐप अपडेट फ़्रीज़ किए गए सेशन हटा देता है।</string>

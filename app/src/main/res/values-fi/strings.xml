@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Sulatetaan…</string>
     <string name="frozen_session">Jäädytetty</string>
     <string name="frozen_thaw">Sulata</string>
+    <string name="frozen_thaw_game">Sulata %1$s</string>
     <string name="frozen_discard">Hylkää</string>
     <string name="frozen_detail">Jäädytetty %1$s · %2$s</string>
     <string name="frozen_empty">Mitään ei ole jäädytetty. Jäädytä istunto sen valikosta, niin se odottaa täällä, kunnes sulatat tai hylkäät sen. Sovelluksen päivitys poistaa jäädytetyt istunnot.</string>

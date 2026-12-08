@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">解凍中…</string>
     <string name="frozen_session">凍結済み</string>
     <string name="frozen_thaw">解凍</string>
+    <string name="frozen_thaw_game">%1$s を解凍</string>
     <string name="frozen_discard">破棄</string>
     <string name="frozen_detail">%1$sに凍結 · %2$s</string>
     <string name="frozen_empty">凍結されたものはありません。セッションのメニューから凍結すると、解凍または破棄するまでここで待機します。アプリを更新すると凍結したセッションは削除されます。</string>

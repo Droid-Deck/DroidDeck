@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Rozmrazování…</string>
     <string name="frozen_session">Zmrazeno</string>
     <string name="frozen_thaw">Rozmrazit</string>
+    <string name="frozen_thaw_game">Rozmrazit %1$s</string>
     <string name="frozen_discard">Zahodit</string>
     <string name="frozen_detail">Zmrazeno %1$s · %2$s</string>
     <string name="frozen_empty">Nic není zmrazeno. Zmrazte relaci z její nabídky a bude tu čekat, dokud ji nerozmrazíte nebo nezahodíte. Aktualizace aplikace zmrazené relace smaže.</string>

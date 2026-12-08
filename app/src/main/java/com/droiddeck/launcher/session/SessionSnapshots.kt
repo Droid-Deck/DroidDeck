@@ -68,6 +68,9 @@ object SessionSnapshots {
     /** Marked by the session script when the Wayland relay did not start: a thaw of the session could not show it. */
     const val NO_RELAY = "wlrelay-failed"
 
+    /** Marked by the session script when Vulkan runs without the snapshot shim: its GPU state could not be saved. */
+    const val NO_VKSHIM = "vkshim-failed"
+
     /** A slot for a session that was not thawed from one. */
     fun newSlot(): String = "f" + System.currentTimeMillis().toString(36)
 
@@ -239,12 +242,12 @@ object SessionSnapshots {
      */
     fun save(
         context: Context, id: String, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?,
-        inputDir: File?, onProgress: (Float) -> Unit = {},
+        inputDir: File?, onProgress: (Float) -> Unit = {}, frame: ByteArray? = null,
     ): Failure? {
         val base = hostDir(context).apply { mkdirs() }
         val staged = beginSave(base, id)
         return try {
-            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress)
+            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame)
         } catch (e: Exception) {
             Log.w(TAG, "saving the session failed", e)
             File(base, "$id.new").deleteRecursively()
@@ -277,7 +280,7 @@ object SessionSnapshots {
 
     private fun dump(
         context: Context, base: File, staged: File, id: String, root: Int, spawnSession: Int, gameId: String?,
-        gameTitle: String?, inputDir: File?, onProgress: (Float) -> Unit,
+        gameTitle: String?, inputDir: File?, onProgress: (Float) -> Unit, frame: ByteArray?,
     ): Failure? {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return Failure("the native userland is not available", untouched = true)
@@ -321,7 +324,7 @@ object SessionSnapshots {
             return failure
         }
         if (inputDir != null && input.isDirectory) refreshInput(input, inputDir)
-        val failure = place(base, staged, id, startedAt, spawnSession, gameId, gameTitle, input)
+        val failure = place(base, staged, id, startedAt, spawnSession, gameId, gameTitle, input, frame)
         if (failure == null) Log.i(TAG, "session saved in $ms ms (slot $id)")
         return failure
     }
@@ -329,7 +332,7 @@ object SessionSnapshots {
     /** Puts what ddsnap wrote to `[id].new` in place as slot [id], with the staged GPU memory and the pads. */
     internal fun place(
         base: File, staged: File, id: String, startedAt: Long, spawnSession: Int, gameId: String?, gameTitle: String?,
-        input: File,
+        input: File, frame: ByteArray? = null,
     ): Failure? {
         val fresh = File(base, "$id.new")
         synchronized(lock) {
@@ -366,8 +369,7 @@ object SessionSnapshots {
                 .put("bytes", bytes)
                 .toString(),
         )
-        pendingFrame?.let { runCatching { File(fresh, FRAME).writeBytes(it) } }
-        pendingFrame = null
+        frame?.let { runCatching { File(fresh, FRAME).writeBytes(it) } }
         synchronized(lock) {
             val current = File(base, id)
             current.deleteRecursively()

@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Kiolvasztás…</string>
     <string name="frozen_session">Lefagyasztva</string>
     <string name="frozen_thaw">Kiolvasztás</string>
+    <string name="frozen_thaw_game">Kiolvasztás %1$s</string>
     <string name="frozen_discard">Elvetés</string>
     <string name="frozen_detail">Lefagyasztva %1$s · %2$s</string>
     <string name="frozen_empty">Nincs semmi lefagyasztva. Fagyassz le egy munkamenetet a menüjéből, és itt vár, amíg ki nem olvasztod vagy el nem veted. Az alkalmazás frissítése törli a lefagyasztott munkameneteket.</string>

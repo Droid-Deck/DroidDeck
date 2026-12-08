@@ -44,6 +44,7 @@
 #define ZR_FAILED (~0UL)
 #define ZR_FUTEX_WAIT 0
 #define ZR_PTRACE_DETACH 17
+#define ZR_PTRACE_SETOPTIONS 0x4200
 #define ZR_PTRACE_SEIZE 0x4206
 #define ZR_PTRACE_INTERRUPT 0x4207
 #define ZR_PTRACE_O_EXITKILL 0x100000
@@ -526,8 +527,7 @@ static long zr_seize_new(void) {
         added = -1;
         break;
       }
-      // a helper that ends before it detaches takes the owner with it: its discarded pages may have no copy
-      long r = zr_sys(SYS_ptrace, ZR_PTRACE_SEIZE, tid, 0, ZR_PTRACE_O_EXITKILL);
+      long r = zr_sys(SYS_ptrace, ZR_PTRACE_SEIZE, tid, 0, 0);
       if (r == -ESRCH) continue;
       if (r < 0) {
         added = -1;
@@ -572,6 +572,10 @@ static int zr_seize_all(void) {
       zr_nap(&idle, 0, 2);
     }
   } while (added > 0);
+  // a helper that ends before it detaches takes the owner with it (discarded pages may have no copy); only
+  // once all are parked, since a thread that never stopped cannot be detached after a timed-out seize
+  for (int i = 0; i < zr_seized; i++)
+    if (zr_stopped[i] > 0 && zr_sys(SYS_ptrace, ZR_PTRACE_SETOPTIONS, zr_tids[i], 0, ZR_PTRACE_O_EXITKILL) < 0) return 0;
   return 1;
 }
 
@@ -798,7 +802,6 @@ static int zr_spill(void) {
   if (zr_helper_stack == NULL) zr_helper_stack = zr_area(ZR_STACK);
   if (zr_bounce == NULL) zr_bounce = zr_area(ZR_SPILL_CHUNK);
   if (zr_runs == NULL || zr_helper_stack == NULL || zr_bounce == NULL) return 0;
-  zr_base_len = zr_read_small(zr_resume, zr_baseline, sizeof(zr_baseline));
   zr_helper_done = 0;
   zr_reaper = zr_sys(SYS_gettid);
   __atomic_store_n(&zr_owner, zr_sys(SYS_getpid), __ATOMIC_RELEASE);
@@ -817,11 +820,20 @@ static int zr_spill(void) {
 
 static void zr_request(int worker) {
   unsigned long want = 0;
+#if defined(__aarch64__)
+  // Before the request: the controller removes the request before a rolled-back freeze moves the counter,
+  // so a spill request read late still sees that move.
+  if (worker) zr_base_len = zr_read_small(zr_resume, zr_baseline, sizeof(zr_baseline));
+#endif
   int mode = zr_mode(&want);
   if (mode < 0) return;
   if (mode == 4) {
     zr_ack(-1, ".ack.");
 #if defined(__aarch64__)
+    if (worker && zr_resumed()) {
+      zr_ack(0, ".ack.");
+      return;
+    }
     if (worker && zr_spill()) return;
 #endif
     zr_visits = worker ? ZR_FAILED : ZR_INLINE_CHUNKS;

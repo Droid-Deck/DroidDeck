@@ -552,8 +552,22 @@ static void saved_drop(struct obj_state *st) {
   st->saved_at = 0;
 }
 
+static void cb_clear(struct obj_state *st);
+
+// Where a call keeps state when the table could not take its handle: the records are incomplete then, and no
+// checkpoint is made from them, but the program's own calls go on.
+static struct obj_state state_sink;
+
+static struct obj_state *sink_state(void) {
+  recs_incomplete = 1;
+  cb_clear(&state_sink);
+  free(state_sink.saved);
+  memset(&state_sink, 0, sizeof(state_sink));
+  return &state_sink;
+}
+
 static struct obj_state *state_get(uint64_t h, int create) {
-  if (!h) return NULL;
+  if (!h) return create ? sink_state() : NULL;
   struct sent *grown = create && (scount + 1) * 2 > scap ? calloc(scap ? scap * 2 : 4096, sizeof(*stab)) : NULL;
   if (create && (scount + 1) * 2 > scap && !grown) recs_incomplete = 1;
   if (grown) {
@@ -571,13 +585,14 @@ static struct obj_state *state_get(uint64_t h, int create) {
       }
     free(old);
   }
-  if (!scap) return NULL;
+  if (!scap) return create ? sink_state() : NULL;
   size_t i = (size_t)((h * 0x9e3779b97f4a7c15ULL) >> 20) & (scap - 1);
   while (stab[i].handle) {
     if (stab[i].handle == h) return &stab[i].st;
     i = (i + 1) & (scap - 1);
   }
-  if (!create || scount + 1 >= scap) return NULL;
+  if (!create) return NULL;
+  if (scount + 1 >= scap) return sink_state();
   stab[i].handle = h;
   memset(&stab[i].st, 0, sizeof(stab[i].st));
   scount++;
@@ -682,6 +697,14 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
     if (res >= 0) {
       shim_log("%s: %s; snapshots are off", r ? shim_cmd_names[r->cmd] : "a call", why);
       recs_incomplete = 1;
+    } else if (r && handles && shim_cmd_objtype[r->cmd] == VK_OBJECT_TYPE_PIPELINE) {
+      // A pipeline batch that failed still returns the pipelines it made, and nulls for the others.
+      for (size_t i = 0; i < n; i++)
+        if (handles[i]) {
+          shim_log("%s failed (%d) but made pipelines; snapshots are off", shim_cmd_names[r->cmd], (int)res);
+          recs_incomplete = 1;
+          break;
+        }
     }
     rec_free(r);
     return;
@@ -1205,6 +1228,8 @@ static int restore(int alone);
 
 // Whether the last checkpoint let the driver go: a rebuild has nothing to do otherwise.
 static int released;
+// A rebuild failed: the driver holds part of the state and the program's calls stay held for good.
+static int rebuild_failed;
 
 static void *control_thread(void *arg) {
   (void)arg;
@@ -1215,11 +1240,21 @@ static void *control_thread(void *arg) {
     int req = __atomic_load_n(&ddsnap_vk_control.request, __ATOMIC_ACQUIRE);
     if (req == 1) {
       ddsnap_vk_control.request = 0;
+      if (rebuild_failed) {
+        shim_log("control: checkpoint requested after a failed rebuild");
+        __atomic_store_n(&ddsnap_vk_control.state, -1, __ATOMIC_RELEASE);
+        continue;
+      }
       int r = checkpoint();
       // -3: refused before the driver was let go, nothing changed; -1: failed after
       __atomic_store_n(&ddsnap_vk_control.state, r == 0 ? 2 : released ? -1 : -3, __ATOMIC_RELEASE);
     } else if (req == 2 || req == 3) {
       ddsnap_vk_control.request = 0;
+      if (rebuild_failed) {
+        shim_log("control: restore requested after a failed rebuild");
+        __atomic_store_n(&ddsnap_vk_control.state, -2, __ATOMIC_RELEASE);
+        continue;
+      }
       if (!released) {
         shim_log("control: restore requested, but the driver was never let go");
         __atomic_store_n(&ddsnap_vk_control.state, 3, __ATOMIC_RELEASE);
@@ -1228,6 +1263,7 @@ static void *control_thread(void *arg) {
       shim_log("control: restore requested%s", req == 3 ? " (on its own, without a broker)" : "");
       int r = restore(req == 3);
       released = 0;
+      rebuild_failed = r != 0;
       ddsnap_vk_control.generation++;
       __atomic_store_n(&ddsnap_vk_control.state, r == 0 ? 3 : -2, __ATOMIC_RELEASE);
       // After a failed rebuild the program's calls stay held: they would reach objects the driver does not have.
@@ -1316,11 +1352,22 @@ VKAPI_ATTR void VKAPI_CALL shim_vkDestroyDevice(VkDevice device, const VkAllocat
   pthread_mutex_lock(&recs_lock);
   size_t n = 0, cap = 64;
   uint64_t *owned = malloc(cap * sizeof(*owned));
-  for (size_t i = 0; i < hcap; i++) {
+  int listed = owned != NULL;
+  for (size_t i = 0; listed && i < hcap; i++) {
     if (!htab[i].handle || !htab[i].rec || htab[i].rec->owner != (uint64_t)(uintptr_t)device) continue;
-    if (n == cap) owned = realloc(owned, (cap *= 2) * sizeof(*owned));
+    if (n == cap) {
+      uint64_t *grown = realloc(owned, cap * 2 * sizeof(*owned));
+      if (!grown) {
+        listed = 0;
+        break;
+      }
+      owned = grown;
+      cap *= 2;
+    }
     owned[n++] = htab[i].handle;
   }
+  // Records of the device that stay (no memory to list them all) would be taken for a later device's.
+  if (!listed) recs_incomplete = 1;
   for (size_t i = 0; i < n; i++) handle_died(owned[i]);
   // and the calls made on it that made nothing still kept (queue lookups): not replayed for a device that
   // is gone, whose address a later device may have
@@ -1670,7 +1717,7 @@ static int checkpoint(void) {
 struct broker_msg {
   uint32_t op;     // 1 offer, 2 ask, 3 done offering, 4 makes this buffer itself, 5 has said what it makes
   uint32_t flags;  // an ask: 1, from a process rebuilding its GPU state (the shim only asks then); 2, it
-                   // offers the buffer itself when it has to make it anew
+                   // offers the buffer itself when it has to make it anew; done: 1, its rebuild failed
   uint64_t ino;
 };
 
@@ -1712,11 +1759,12 @@ static void broker_offer(uint64_t ino, int fd) {
   close(s);
 }
 
-// Tells the broker this process offers nothing more: asks nobody can answer then end at once.
-static void broker_done(void) {
+// Tells the broker this process offers nothing more: asks nobody can answer then end at once. Flag 1: its
+// rebuild failed, which fails the restore.
+static void broker_done(int failed) {
   int s = broker_connect();
   if (s < 0) return;
-  broker_send(s, 3, 0, 0, -1);
+  broker_send(s, 3, failed ? 1 : 0, 0, -1);
   close(s);
 }
 
@@ -1724,7 +1772,8 @@ static void broker_done(void) {
 static int broker_up;
 
 // The buffer offered under ino. -1 when the broker said there is none to import. -2 when it could not be
-// reached or did not answer: the exporter may still be making it.
+// reached or did not answer, or an offer arrived without its descriptor (this process is out of them): the
+// exporter may still be making it.
 static int broker_ask(uint64_t ino, int offers_it) {
   int s = broker_connect();
   if (s < 0) return -2;
@@ -1735,9 +1784,18 @@ static int broker_ask(uint64_t ino, int offers_it) {
     char cbuf[CMSG_SPACE(sizeof(int))];
     struct msghdr mh = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = sizeof(cbuf)};
     if (recvmsg(s, &mh, MSG_CMSG_CLOEXEC) == sizeof(m)) {
-      fd = -1;
       struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
-      if (m.op == 1 && c && c->cmsg_type == SCM_RIGHTS) memcpy(&fd, CMSG_DATA(c), sizeof(int));
+      int got = -1;
+      if (c && c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len >= CMSG_LEN(sizeof(int)))
+        memcpy(&got, CMSG_DATA(c), sizeof(int));
+      if (mh.msg_flags & MSG_CTRUNC) {
+        if (got >= 0) close(got);
+      } else if (m.op == 0) {
+        fd = -1;
+        if (got >= 0) close(got);
+      } else if (m.op == 1 && got >= 0) {
+        fd = got;
+      }
     }
   }
   close(s);
@@ -2395,7 +2453,7 @@ static int restore(int alone) {
   pthread_mutex_unlock(&recs_lock);
   ddsnap_vk_control.failures = failures;
   __atomic_store_n(&arena_restoring, 0, __ATOMIC_RELEASE);
-  if (broker_up) broker_done();
+  if (broker_up) broker_done(failures);
   shim_log("restore: done, %d failures (swapchain entry points %p %p)", failures, (void *)down.vkCreateSwapchainKHR,
            (void *)down.vkDestroySwapchainKHR);
   return failures ? -1 : 0;

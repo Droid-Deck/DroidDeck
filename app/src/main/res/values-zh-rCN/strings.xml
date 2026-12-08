@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">正在解冻…</string>
     <string name="frozen_session">已冻结</string>
     <string name="frozen_thaw">解冻</string>
+    <string name="frozen_thaw_game">解冻 %1$s</string>
     <string name="frozen_discard">舍弃</string>
     <string name="frozen_detail">%1$s冻结 · %2$s</string>
     <string name="frozen_empty">没有已冻结的内容。从会话菜单中冻结会话后，它会在此等待，直到你解冻或舍弃它。更新应用会删除已冻结的会话。</string>

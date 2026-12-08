@@ -323,12 +323,23 @@ int inotify_add_watch(int fd, const char *pathname, uint32_t mask) {
     char buf[PATH_MAX];
     const char *target = rewrite_path(pathname, buf, sizeof(buf));
     if (!orig_inotify_add_watch) return -1;
+    unsigned restores = __atomic_load_n(&g_watch_restores, __ATOMIC_ACQUIRE);
     int wd = orig_inotify_add_watch(fd, target, mask);
     if (wd < 0 && errno == ENOENT && (mask & IN_ONLYDIR)) {
         ensure_dir_exists(target);
         wd = orig_inotify_add_watch(fd, target, mask);
     }
-    if (wd > 0) watch_noted(fd, wd, mask, target);
+    while (wd > 0) {
+        watch_noted(fd, wd, mask, target);
+        unsigned now = __atomic_load_n(&g_watch_restores, __ATOMIC_ACQUIRE);
+        if (now == restores) break;
+        // A restore came after the kernel added the watch, maybe before it was noted and so not replayed:
+        // added again on the restored instance, which gives the replayed watch's number if it was.
+        restores = now;
+        int again = orig_inotify_add_watch(fd, target, mask & ~IN_MASK_CREATE);
+        if (again != wd) watch_forget(fd, wd);
+        wd = again;
+    }
     return wd;
 }
 

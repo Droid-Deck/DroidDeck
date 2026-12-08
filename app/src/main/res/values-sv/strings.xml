@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Tinar…</string>
     <string name="frozen_session">Fryst</string>
     <string name="frozen_thaw">Tina</string>
+    <string name="frozen_thaw_game">Tina %1$s</string>
     <string name="frozen_discard">Släng</string>
     <string name="frozen_detail">Fryst %1$s · %2$s</string>
     <string name="frozen_empty">Inget är fryst. Frys en session från dess meny så väntar den här tills du tinar eller slänger den. En appuppdatering tar bort frysta sessioner.</string>

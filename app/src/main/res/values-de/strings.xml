@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Wird aufgetaut…</string>
     <string name="frozen_session">Eingefroren</string>
     <string name="frozen_thaw">Auftauen</string>
+    <string name="frozen_thaw_game">%1$s auftauen</string>
     <string name="frozen_discard">Verwerfen</string>
     <string name="frozen_detail">Eingefroren %1$s · %2$s</string>
     <string name="frozen_empty">Nichts ist eingefroren. Friere eine Sitzung über ihr Menü ein, dann wartet sie hier, bis du sie auftaust oder verwirfst. Ein App-Update löscht eingefrorene Sitzungen.</string>

@@ -67,7 +67,19 @@ object FrozenHandoff {
     @Volatile internal var openPending = false
 
     /** The picture of the session being thawed, for the session activity's overlay to start from. */
-    @Volatile internal var thawImage: ImageBitmap? = null
+    @Volatile private var thawImage: ImageBitmap? = null
+    @Volatile private var thawSlot: String? = null
+
+    /** Hands the session activity [image] for the thaw of [slot]; null hands nothing. */
+    internal fun handThaw(slot: String?, image: ImageBitmap?) {
+        thawSlot = slot
+        thawImage = image
+    }
+
+    /** The picture handed for the thaw of [slot], if that is the thaw it was handed for. */
+    internal fun thawImageFor(slot: String?): ImageBitmap? = thawImage?.takeIf { thawSlot == slot }
+
+    internal fun takeThawImage(slot: String?): ImageBitmap? = thawImageFor(slot).also { handThaw(null, null) }
 
     @Volatile internal var exitSlot: String? = null
     @Volatile internal var exitImage: ImageBitmap? = null
@@ -93,6 +105,8 @@ object FrozenHandoff {
     /** The save failed: the session does not leave as a frozen card. */
     fun failed() {
         exitSlot = null
+        exitImage = null
+        exitCard = null
         pending = false
     }
 

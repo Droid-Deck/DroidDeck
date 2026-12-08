@@ -23,7 +23,11 @@ shift || true
 # Session snapshots: the guest's Wayland clients reach the app's compositor through ddwlrelay, which
 # can rebuild their connections on the compositor of a later session the snapshot is restored into.
 if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -z "${DD_RELAY_DISPLAY:-}" ] \
-   && [ -x /usr/local/bin/ddwlrelay ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+   && [ -n "${WAYLAND_DISPLAY:-}" ] && [ ! -x /usr/local/bin/ddwlrelay ]; then
+  echo "== wayland: ddwlrelay is not usable; this session cannot be frozen"
+  [ -n "${DD_DEBUG_DIR:-}" ] && : > "$DD_DEBUG_DIR/wlrelay-failed"
+elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -z "${DD_RELAY_DISPLAY:-}" ] \
+   && [ -n "${WAYLAND_DISPLAY:-}" ]; then
   export DD_RELAY_DISPLAY=droiddeck-relay-0
   rm -f "${XDG_RUNTIME_DIR:-/tmp}/$DD_RELAY_DISPLAY"
   # its own log: it outlives this session's, and goes on writing there in a session it is restored into
@@ -442,6 +446,7 @@ dd_shim_icd=/usr/local/lib/droiddeck-snapshot/vkshim_icd.json
 if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "${DD_VKBRIDGE:-0}" != 1 ] && [ -r "$dd_shim_icd" ] \
    && [ ! -r /usr/local/lib/droiddeck-snapshot/libvkshim.so ]; then
   echo "== vulkan driver: snapshots on, but the snapshot shim library is missing; GPU state cannot be saved"
+  [ -n "${DD_DEBUG_DIR:-}" ] && : > "$DD_DEBUG_DIR/vkshim-failed"
 elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -n "${DD_VKSHIM_DRIVER:-}" ] && [ -r "$dd_shim_icd" ]; then
   # this script again inside gamescope: the driver choice above put the driver itself back
   export VK_DRIVER_FILES=$dd_shim_icd VK_ICD_FILENAMES=$dd_shim_icd
@@ -463,6 +468,7 @@ elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "${DD_VKBRIDGE:-0}" != 1 ] && [ -r "$dd_s
     echo "== vulkan driver: through the snapshot shim ($dd_icd_lib)"
   else
     echo "== vulkan driver: snapshots on, but the driver behind ${dd_icd:-no manifest} was not found; GPU state cannot be saved"
+    [ -n "${DD_DEBUG_DIR:-}" ] && : > "$DD_DEBUG_DIR/vkshim-failed"
   fi
   unset dd_icd dd_icd_lib dd_icd_bare
 fi

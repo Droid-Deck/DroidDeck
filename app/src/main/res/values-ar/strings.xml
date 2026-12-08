@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">جارٍ إذابة التجميد…</string>
     <string name="frozen_session">مُجمَّدة</string>
     <string name="frozen_thaw">إذابة</string>
+    <string name="frozen_thaw_game">إذابة %1$s</string>
     <string name="frozen_discard">تجاهل</string>
     <string name="frozen_detail">جُمّدت %1$s · %2$s</string>
     <string name="frozen_empty">لا شيء مُجمَّد. جمّد جلسة من قائمتها وستنتظر هنا إلى أن تُذيبها أو تتجاهلها. يحذف تحديث التطبيق الجلسات المُجمَّدة.</string>

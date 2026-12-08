@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">녹이는 중…</string>
     <string name="frozen_session">얼림</string>
     <string name="frozen_thaw">녹이기</string>
+    <string name="frozen_thaw_game">%1$s 녹이기</string>
     <string name="frozen_discard">버리기</string>
     <string name="frozen_detail">%1$s 얼림 · %2$s</string>
     <string name="frozen_empty">얼린 항목이 없습니다. 세션 메뉴에서 얼리면 녹이거나 버릴 때까지 여기에서 대기합니다. 앱을 업데이트하면 얼린 세션이 삭제됩니다.</string>

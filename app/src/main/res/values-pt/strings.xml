@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Descongelando…</string>
     <string name="frozen_session">Congelada</string>
     <string name="frozen_thaw">Descongelar</string>
+    <string name="frozen_thaw_game">Descongelar %1$s</string>
     <string name="frozen_discard">Descartar</string>
     <string name="frozen_detail">Congelada %1$s · %2$s</string>
     <string name="frozen_empty">Não há nada congelado. Congele uma sessão pelo menu dela e ela espera aqui até você descongelar ou descartar. Uma atualização do app apaga as sessões congeladas.</string>

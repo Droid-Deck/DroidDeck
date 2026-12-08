@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Tiner…</string>
     <string name="frozen_session">Fryst</string>
     <string name="frozen_thaw">Tin</string>
+    <string name="frozen_thaw_game">Tin %1$s</string>
     <string name="frozen_discard">Forkast</string>
     <string name="frozen_detail">Fryst %1$s · %2$s</string>
     <string name="frozen_empty">Ingenting er fryst. Frys en økt fra menyen, så venter den her til du tiner eller forkaster den. En appoppdatering sletter frosne økter.</string>

@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Çözülüyor…</string>
     <string name="frozen_session">Donduruldu</string>
     <string name="frozen_thaw">Çöz</string>
+    <string name="frozen_thaw_game">%1$s oyununu çöz</string>
     <string name="frozen_discard">At</string>
     <string name="frozen_detail">%1$s donduruldu · %2$s</string>
     <string name="frozen_empty">Dondurulmuş bir şey yok. Bir oturumu menüsünden dondurun; siz çözene veya atana kadar burada bekler. Uygulama güncellemesi dondurulmuş oturumları siler.</string>

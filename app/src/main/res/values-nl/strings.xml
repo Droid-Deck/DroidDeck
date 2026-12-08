@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Ontdooien…</string>
     <string name="frozen_session">Bevroren</string>
     <string name="frozen_thaw">Ontdooien</string>
+    <string name="frozen_thaw_game">%1$s ontdooien</string>
     <string name="frozen_discard">Weggooien</string>
     <string name="frozen_detail">Bevroren %1$s · %2$s</string>
     <string name="frozen_empty">Er is niets bevroren. Bevries een sessie via het menu en ze wacht hier tot je haar ontdooit of weggooit. Een app-update verwijdert bevroren sessies.</string>

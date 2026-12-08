@@ -247,6 +247,8 @@ class SessionService : Service() {
                 }
                 if (restoreFrom != null) {
                     Log.i(TAG, "thaw cancelled; the frozen session stays")
+                    // a first frame reported from here on must not make the stop purge the slot
+                    thawCancelled = true
                     // killed, not asked to end: programs that clean up after themselves would take files the slot needs
                     com.droiddeck.launcher.runtime.GuestWorkers.killGuests(guestWorkerSession)
                     runCatching {
@@ -384,14 +386,15 @@ class SessionService : Service() {
         }
         SessionState.mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_STEAM
         snapshotSaved = false
+        thawCancelled = false
         val thaw = intent?.getBooleanExtra(EXTRA_RESTORE_SNAPSHOT, false) == true && SessionState.mode == MODE_STEAM
         val thawSlot = if (thaw) intent?.getStringExtra(EXTRA_SNAPSHOT_SLOT) else null
         restoreFrom = if (thaw) SessionSnapshots.saved(this, thawSlot) else null
-        restoreMissing = thawSlot != null && restoreFrom == null
+        restoreMissing = thaw && restoreFrom == null
         SessionSnapshots.held = restoreFrom?.id
         // The frozen sessions stay as they are; only the GPU memory staged for the last one running goes,
         // or is put where the one being thawed looks for it.
-        restoreFrom?.let { SessionSnapshots.linkStage(this, it.id) } ?: SessionSnapshots.clearStage(this)
+        restoreStageFailed = restoreFrom?.let { !SessionSnapshots.linkStage(this, it.id) } ?: run { SessionSnapshots.clearStage(this); false }
         SessionState.fpsLimit = 0
         suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
         steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
@@ -544,6 +547,12 @@ class SessionService : Service() {
         if (restoreMissing) {
             Log.w(TAG, "the frozen session to thaw is not there")
             failSession(gen, "SNAPSHOT_MISSING", "The frozen session is no longer available", -1)
+            stopSession(-1, gen)
+            return
+        }
+        if (restoreStageFailed) {
+            Log.w(TAG, "the frozen session's GPU memory could not be put where it is read; it stays frozen")
+            failSession(gen, "SNAPSHOT_STAGE_FAILED", "The frozen session's GPU memory could not be prepared", -1)
             stopSession(-1, gen)
             return
         }
@@ -972,6 +981,11 @@ class SessionService : Service() {
                 Log.w(TAG, "audio: the DirectAudio relay did not accept connections within $RELAY_LISTEN_TIMEOUT_MS ms")
             }
         }
+        if (!stillStarting()) {
+            Log.i(TAG, "session stopped while its audio relay was starting; not launching it")
+            abandonStart(gen, sessionDir, started)
+            return
+        }
 
         val line = command.joinToString(" ") {
             it.replace("\\", "\\\\").replace(" ", "\\ ")
@@ -988,8 +1002,11 @@ class SessionService : Service() {
             Log.i(TAG, "session ended: $status" + if (program != null) " (program $program)" else "")
             // saved to storage: its processes were ended on purpose. ddsnap ends them before the save is in
             // place, so a session that ends while it saves is stopped once the save has reported.
-            val code = if (snapshotSaved) 0 else program ?: status ?: -1
-            mainHandler.post { if (snapshotSaving) exitDuringSave = code else stopSession(code, gen) }
+            val code = program ?: status ?: -1
+            mainHandler.post {
+                if (snapshotSaving && savingGen == gen) exitDuringSave = code
+                else stopSession(if (snapshotSaved) 0 else code, gen)
+            }
         }, null, sessionLog.takeIf { "PROOT_PROFILE=1" in hostEnv.asArray() }) }
         Log.i(TAG, "session pid $pid, log ${sessionLog.path}")
         if (gen != sessionGen || !SessionState.running) {
@@ -1707,11 +1724,16 @@ class SessionService : Service() {
     @Volatile private var restoreFrom: SessionSnapshots.Saved? = null
     // A thaw was asked for by slot and the slot is not there: the start fails instead of opening a new session
     @Volatile private var restoreMissing = false
+    @Volatile private var restoreStageFailed = false
+    // Set when a thaw's Cancel was accepted (main thread); cleared as the next session starts
+    @Volatile private var thawCancelled = false
     // Set once the session's processes were saved and ended: their exit is the session's normal end
     @Volatile private var snapshotSaved = false
     @Volatile private var snapshotSaving = false
     // How the session's process ended while a save was under way (main thread)
     private var exitDuringSave: Int? = null
+    // The session generation the running save belongs to (main thread)
+    private var savingGen = 0
 
     private fun saveSnapshot() {
         if (!SessionState.running || !SessionState.snapshotsOn || snapshotSaving) return
@@ -1724,14 +1746,19 @@ class SessionService : Service() {
         val gameId = if (focusedApp == null) restoreFrom?.gameId?.takeIf { it.isNotEmpty() }
             else focusedApp.takeIf { it != STEAM_UI_APP }?.toString()
         val noRelay = SessionPaths.file(SessionSnapshots.NO_RELAY)?.isFile == true
+        val noShim = SessionPaths.file(SessionSnapshots.NO_VKSHIM)?.isFile == true
         val thawed = restoreFrom?.id
         // A thawed session frozen again takes the place of what it was thawed from; a new session gets a
         // slot of its own.
         val slot = thawed ?: SessionSnapshots.newSlot()
         val inputDir = SessionState.fakeInputDir
+        // the picture taken for this save, and only for it: a save that fails leaves none behind for the next
+        val frame = SessionSnapshots.pendingFrame
+        SessionSnapshots.pendingFrame = null
         // the processes end before the save is in place: the activity waits for it, then leaves as the card
         com.droiddeck.launcher.ui.FrozenHandoff.freezing(slot)
         snapshotSaving = true
+        savingGen = gen
         exitDuringSave = null
         SessionState.snapshotProgress = 0f
         SessionState.snapshotSealed = false
@@ -1751,15 +1778,16 @@ class SessionService : Service() {
             // The activity waits on the hand-off until this thread reports the end of the save, whatever it was.
             val failure = when {
                 noRelay -> SessionSnapshots.Failure("the session's display relay did not start", untouched = true)
+                noShim -> SessionSnapshots.Failure("the session's Vulkan programs run without the snapshot shim", untouched = true)
                 asleep() -> SessionSnapshots.Failure("the session did not wake up", untouched = true)
                 // ddsnap takes the guest's preloaded processes, not only this session's
                 gen != sessionGen || !SessionState.running -> SessionSnapshots.Failure("the session ended", untouched = true)
                 else -> {
                     snapshotSaved = true
                     runCatching {
-                        SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress)?.let { first ->
+                        SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame)?.let { first ->
                             if (gen != sessionGen || !SessionState.running) first
-                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress))
+                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame))
                         }
                     }.getOrElse { e ->
                         Log.w(TAG, "saving the session failed", e)
@@ -2595,7 +2623,7 @@ class SessionService : Service() {
         // A thawed session that ran and ends without being frozen again has moved on from what was saved.
         // One that never came up keeps it, to be thawed again or discarded.
         SessionSnapshots.held = null
-        restoreFrom?.takeIf { !snapshotSaved && SessionState.firstFrameSeen }?.let { thawed ->
+        restoreFrom?.takeIf { !snapshotSaved && !thawCancelled && SessionState.firstFrameSeen }?.let { thawed ->
             restoreFrom = null
             val app = applicationContext
             Thread({ SessionSnapshots.purge(app, thawed.id) }, "snapshot-purge").start()

@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Размразяване…</string>
     <string name="frozen_session">Замразена</string>
     <string name="frozen_thaw">Размразяване</string>
+    <string name="frozen_thaw_game">Размразяване %1$s</string>
     <string name="frozen_discard">Отхвърляне</string>
     <string name="frozen_detail">Замразена %1$s · %2$s</string>
     <string name="frozen_empty">Нищо не е замразено. Замразете сесия от менюто ѝ и тя ще чака тук, докато я размразите или отхвърлите. Обновяване на приложението изтрива замразените сесии.</string>

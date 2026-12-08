@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Scongelamento…</string>
     <string name="frozen_session">Congelata</string>
     <string name="frozen_thaw">Scongela</string>
+    <string name="frozen_thaw_game">Scongela %1$s</string>
     <string name="frozen_discard">Scarta</string>
     <string name="frozen_detail">Congelata %1$s · %2$s</string>
     <string name="frozen_empty">Niente è congelato. Congela una sessione dal suo menu e resterà qui finché non la scongeli o la scarti. Un aggiornamento dell’app elimina le sessioni congelate.</string>

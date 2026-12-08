@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Dégel en cours…</string>
     <string name="frozen_session">Gelée</string>
     <string name="frozen_thaw">Dégeler</string>
+    <string name="frozen_thaw_game">Dégeler %1$s</string>
     <string name="frozen_discard">Abandonner</string>
     <string name="frozen_detail">Gelée %1$s · %2$s</string>
     <string name="frozen_empty">Rien n\'est gelé. Gelez une session depuis son menu et elle attendra ici jusqu\'à ce que vous la dégeliez ou l\'abandonniez. Une mise à jour de l\'application supprime les sessions gelées.</string>

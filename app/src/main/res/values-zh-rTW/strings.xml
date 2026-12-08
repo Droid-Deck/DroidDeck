@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">正在解凍…</string>
     <string name="frozen_session">已凍結</string>
     <string name="frozen_thaw">解凍</string>
+    <string name="frozen_thaw_game">解凍 %1$s</string>
     <string name="frozen_discard">捨棄</string>
     <string name="frozen_detail">%1$s凍結 · %2$s</string>
     <string name="frozen_empty">沒有已凍結的內容。從工作階段選單凍結後，它會在此等候，直到你解凍或捨棄它。更新應用程式會刪除已凍結的工作階段。</string>

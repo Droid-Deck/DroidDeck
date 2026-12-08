@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Ξεπάγωμα…</string>
     <string name="frozen_session">Παγωμένη</string>
     <string name="frozen_thaw">Ξεπάγωμα</string>
+    <string name="frozen_thaw_game">Ξεπάγωμα %1$s</string>
     <string name="frozen_discard">Απόρριψη</string>
     <string name="frozen_detail">Πάγωσε %1$s · %2$s</string>
     <string name="frozen_empty">Τίποτα δεν είναι παγωμένο. Παγώστε μια συνεδρία από το μενού της και θα περιμένει εδώ μέχρι να την ξεπαγώσετε ή να την απορρίψετε. Μια ενημέρωση της εφαρμογής διαγράφει τις παγωμένες συνεδρίες.</string>

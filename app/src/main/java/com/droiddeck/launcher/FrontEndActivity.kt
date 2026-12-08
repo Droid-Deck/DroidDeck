@@ -2045,7 +2045,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 )
                 thawFlight?.let { t ->
                     com.droiddeck.launcher.ui.FrozenThawFlight(t.image, t.from) {
-                        com.droiddeck.launcher.ui.FrozenHandoff.thawImage = t.image
+                        com.droiddeck.launcher.ui.FrozenHandoff.handThaw(t.slot, t.image)
                         val opened = sessionLaunches
                         // the card stays up only for a session window that opens now
                         if (!thawSession(t.slot) || sessionLaunches == opened) { thawFlight = null; com.droiddeck.launcher.ui.FrozenHandoff.inFlight = null }
@@ -3725,13 +3725,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     /** Thaws [slot] out of its tile: the tile picture flies up into the card the session thaws from. */
     private fun thawFrom(slot: String) {
+        // a card already in the air owns the launch: a second Thaw (a pad can still press one) waits for it
+        if (thawFlight != null) return
         // the Thaw button marked itself as a launch to flood from: this is the card, not a play button
         com.droiddeck.launcher.ui.LaunchOrigin.take()
         com.droiddeck.launcher.ui.LaunchOrigin.flooding = null
         val tile = com.droiddeck.launcher.ui.FrozenHandoff.tiles[slot]
         val image = frozenSessions.firstOrNull { it.id == slot }?.let { frozenPictures["${it.id}@${it.savedAt}"] }
         if (tile == null || image == null || com.droiddeck.launcher.ui.Motion.scale == 0f) {
-            com.droiddeck.launcher.ui.FrozenHandoff.thawImage = image
+            com.droiddeck.launcher.ui.FrozenHandoff.handThaw(slot, image)
             thawSession(slot)
             return
         }

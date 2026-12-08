@@ -295,7 +295,7 @@ internal fun GameDetail(
                     Spacer(Modifier.height(2.dp))
                     if (frozen != null && !s.shortcutPicker) CompositionLocalProvider(LocalPillButtons provides true) {
                         PrimaryButton(
-                            stringResource(R.string.frozen_thaw) + " " + title, enabled = !s.sessionRunning && !s.busy, main = true,
+                            stringResource(R.string.frozen_thaw_game, title), enabled = !s.sessionRunning && !s.busy, main = true,
                             icon = Icons.Outlined.AcUnit, modifier = Modifier.testTag("thaw-game"),
                             onClick = { a.onThawSlot(frozen.id) },
                         )

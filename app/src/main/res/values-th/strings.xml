@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">กำลังละลาย…</string>
     <string name="frozen_session">แช่แข็งแล้ว</string>
     <string name="frozen_thaw">ละลาย</string>
+    <string name="frozen_thaw_game">ละลาย %1$s</string>
     <string name="frozen_discard">ทิ้ง</string>
     <string name="frozen_detail">แช่แข็ง %1$s · %2$s</string>
     <string name="frozen_empty">ไม่มีสิ่งใดถูกแช่แข็ง แช่แข็งเซสชันจากเมนูของเซสชัน แล้วเซสชันจะรออยู่ที่นี่จนกว่าคุณจะละลายหรือทิ้ง การอัปเดตแอปจะลบเซสชันที่แช่แข็งไว้</string>

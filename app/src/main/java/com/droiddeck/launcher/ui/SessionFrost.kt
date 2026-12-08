@@ -314,7 +314,7 @@ fun SessionFreezeOverlay(frame: PausedFrame?, progress: Float, sealed: Boolean, 
     Box(Modifier.fillMaxSize().blockTouches().semantics { contentDescription = label }) {
         if (frame != null) FrostCard(frame.image, frame.bounds, lift.value, frost.value, 0f, flash.value)
         // the dimmed screen the freeze starts on hands over to the card's own backdrop as it lifts
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim.value * (1f - lift.value) }.background(Color.Black.copy(alpha = 0.7f)))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (frame == null) dim.value else dim.value * (1f - lift.value) }.background(Color.Black.copy(alpha = 0.7f)))
         FrostCaption(label, dim.value)
     }
 }

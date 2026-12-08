@@ -77,22 +77,24 @@ long ddh_shifted_clock_gettime(long clock, struct shift_ts *ts) {
     return r;
 }
 
+// The timerfd's clock, or a negative errno when it cannot be read.
 static long shift_fd_clock(long fd) {
     char path[48] = "/proc/self/fdinfo/", text[256];
     char *o = path + 18, digits[12];
     int n = 0;
-    if (fd < 0) return -1;
+    if (fd < 0) return -EBADF;
     do digits[n++] = (char)('0' + fd % 10); while ((fd /= 10) > 0);
     while (n > 0) *o++ = digits[--n];
     *o = 0;
     long f = shift_syscall(56, -100, (long)path, 0x80000 /* O_CLOEXEC */, 0, 0, 0);
-    if (f < 0) return -1;
+    if (f < 0) return f;
     long got = shift_syscall(63, f, (long)text, sizeof(text) - 1, 0, 0, 0);
     shift_syscall(57, f, 0, 0, 0, 0, 0);
-    if (got <= 0) return -1;
+    if (got < 0) return got;
+    if (got == 0) return -EIO;
     text[got] = 0;
     const char *at = strstr(text, "clockid:");
-    return at ? atol(at + 8) : -1;
+    return at ? atol(at + 8) : -EINVAL;  // not a timerfd, which the call itself refuses with EINVAL
 }
 
 // One trapped call, made with its deadline on the kernel's timeline. Returns what the call returned.
@@ -113,19 +115,23 @@ static long shift_trapped(long nr, const unsigned long long *x) {
         return shift_marked(115, (long)x[0], (long)x[1], (long)&moved, (long)x[3], 0);
     }
     case 86: {  // timerfd_settime(fd, TFD_TIMER_ABSTIME, new, old)
-        // through a duplicate, so the clock read and the call reach one timer if another thread reuses fd
+        // Through a duplicate, so the clock read and the call reach one timer if another thread reuses fd.
+        // A clock that cannot be read fails the call: armed unmoved, the deadline would be wrong.
         long own = shift_syscall(23, (long)x[0], 0, 0, 0, 0, 0);
-        long fd = own >= 0 ? own : (long)x[0];
-        int64_t shift = shift_of_clock(shift_fd_clock(fd));
-        struct shift_ts set[2];
-        const void *given = (const void *)x[2];
-        if (shift && given) {
-            memcpy(set, given, sizeof(set));
-            if (set[1].sec || set[1].nsec) shift_add(&set[1], -shift);
-            given = set;
+        if (own < 0) return own;
+        long clock = shift_fd_clock(own), r = clock;
+        if (clock >= 0) {
+            int64_t shift = shift_of_clock(clock);
+            struct shift_ts set[2];
+            const void *given = (const void *)x[2];
+            if (shift && given) {
+                memcpy(set, given, sizeof(set));
+                if (set[1].sec || set[1].nsec) shift_add(&set[1], -shift);
+                given = set;
+            }
+            r = shift_marked(86, own, (long)x[1], (long)given, (long)x[3], 0);
         }
-        long r = shift_marked(86, fd, (long)x[1], (long)given, (long)x[3], 0);
-        if (own >= 0) shift_syscall(57, own, 0, 0, 0, 0, 0);
+        shift_syscall(57, own, 0, 0, 0, 0, 0);
         return r;
     }
     case 98: {  // futex(word, FUTEX_WAIT_BITSET or FUTEX_LOCK_PI2, value, deadline, unused, bits)

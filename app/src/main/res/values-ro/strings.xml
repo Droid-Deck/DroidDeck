@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Se dezgheață…</string>
     <string name="frozen_session">Înghețată</string>
     <string name="frozen_thaw">Dezgheață</string>
+    <string name="frozen_thaw_game">Dezgheață %1$s</string>
     <string name="frozen_discard">Renunță</string>
     <string name="frozen_detail">Înghețată %1$s · %2$s</string>
     <string name="frozen_empty">Nimic nu este înghețat. Înghețați o sesiune din meniul ei și va aștepta aici până o dezghețați sau renunțați la ea. O actualizare a aplicației șterge sesiunile înghețate.</string>

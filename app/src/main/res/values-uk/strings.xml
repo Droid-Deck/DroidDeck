@@ -326,6 +326,7 @@
     <string name="snapshot_thawing">Розморожування…</string>
     <string name="frozen_session">Заморожено</string>
     <string name="frozen_thaw">Розморозити</string>
+    <string name="frozen_thaw_game">Розморозити %1$s</string>
     <string name="frozen_discard">Відкинути</string>
     <string name="frozen_detail">Заморожено %1$s · %2$s</string>
     <string name="frozen_empty">Нічого не заморожено. Заморозьте сеанс із його меню, і він чекатиме тут, доки ви не розморозите або не відкинете його. Оновлення застосунку видаляє заморожені сеанси.</string>
