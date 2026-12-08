@@ -244,12 +244,6 @@ object SessionPrefs {
         prefs(context).edit().putInt("bottomBrightness", percent).apply()
     }
 
-    fun bottomAutoDim(context: Context): Boolean = prefs(context).getBoolean("bottomAutoDim", true)
-
-    fun setBottomAutoDim(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("bottomAutoDim", on).apply()
-    }
-
     fun mirrorRegion(context: Context, game: String): String? = prefs(context).getString("mirrorRegion.app.$game", null)
 
     fun setMirrorRegion(context: Context, game: String, region: String) {
