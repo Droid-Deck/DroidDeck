@@ -324,7 +324,7 @@ void record(ddfg::FrameGen &fg, int model, uint32_t width, uint32_t height, unsi
     add(LUMA, 0); add(LUMA, 0);
     for (int level = 1; level < levels; level++) { add(DOWNSAMPLE, level); add(DOWNSAMPLE, level); }
     expected.push_back({GLOBAL_MOTION, 8, 1, 1});
-    for (int level = fg.flowFinest(); level < levels; level++) add(PREWARP, level);
+    // The mock does not execute GM reduction, so gmEngaged_ remains false and prewarp is skipped.
     for (int level = levels - 1; level >= fg.flowFinest(); level--) add(model == 4 ? FLOW4 : FLOW3, level);
     for (int i = 0; i < 4; i++) add(FLOW_REG, fg.flowFinest());
     add(model == 4 ? EXPAND4 : EXPAND3, 0);
@@ -346,7 +346,7 @@ void check_empty() {
 void check_working_set(const ddfg::FrameGen &fg) {
     assert(images.size() == static_cast<size_t>(32 - 2 * fg.flowFinest()));
     assert(buffers.size() == static_cast<size_t>(18 - fg.flowFinest()));
-    assert(descriptors.size() == static_cast<size_t>(60 - 4 * fg.flowFinest()));
+    assert(descriptors.size() == static_cast<size_t>(60 - 4 * fg.flowFinest() + levels - fg.flowFinest()));
     assert(allocations.size() == images.size() + buffers.size());
 }
 
@@ -526,7 +526,7 @@ int main(int argc, char **argv) {
         if (mode != "record") {
             check_working_set(fg);
             assert(buffer_creates - old_buffers == static_cast<unsigned>(15 - fg.flowFinest()));
-            assert(set_creates - old_sets == static_cast<unsigned>(60 - 4 * fg.flowFinest()));
+            assert(set_creates - old_sets == static_cast<unsigned>(60 - 4 * fg.flowFinest() + levels - fg.flowFinest()));
         }
         if (repeat + 1 == repeats) break;
         if (mode == "resize") {
