@@ -103,6 +103,7 @@ class FrontEndState(
     val desktopInstalled: Boolean,
     val desktopPresent: Boolean = desktopInstalled,
     val offlineAccount: String?,
+    val offlineManually: Boolean = false,
     val offlineMode: com.droiddeck.launcher.session.OfflineMode.Mode = com.droiddeck.launcher.session.OfflineMode.Mode.AUTO,
     val frameGenLabel: String,
     val romsDir: String?,

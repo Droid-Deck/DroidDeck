@@ -171,6 +171,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var desktopPresent by mutableStateOf(false)
     private var battleNetInstalled by mutableStateOf(false)
     private var offlineAccount by mutableStateOf<String?>(null)
+    private var offlineManually by mutableStateOf(false)
     private var offlineMode by mutableStateOf(OfflineMode.Mode.AUTO)
     private var showPerformance by mutableStateOf(false)
     private var clientOverride by mutableStateOf(false)
@@ -1440,7 +1441,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         gameSyncFolder = gameSyncFolder,
                         busy = busy, stage = stage, percent = percent,
                         desktopInstalled = desktopInstalled, desktopPresent = desktopPresent,
-                        offlineAccount = offlineAccount, offlineMode = offlineMode,
+                        offlineAccount = offlineAccount, offlineMode = offlineMode, offlineManually = offlineManually,
                         frameGenLabel = frameGenLabel, romsDir = romsDir, logsEnabled = logsEnabled,
                         enhancedDiagnosticsArmed = enhancedDiagnosticsArmed,
                         gameDebugLogsEnabled = gameDebugLogsEnabled, gameDebugLogsNeedsRestart = gameDebugLogsNeedsRestart,
@@ -1782,6 +1783,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onOfflineMode = { selected ->
                             if (selected != offlineMode) OfflineMode.setMode(this, selected)
                             offlineMode = OfflineMode.mode(this)
+                            offlineManually = OfflineMode.enabled(this)
                         },
                         onPageBack = { showPerformance = false; showComponents = false; showMapping = false },
                         onSoundtracksIngame = { on ->
@@ -3511,6 +3513,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         desktopPresent = DesktopCatalog.desktopPresent(this)
         battleNetInstalled = com.droiddeck.launcher.runtime.BattleNet.installed(this)
         offlineAccount = OfflineMode.account(this)
+        offlineManually = OfflineMode.enabled(this)
         offlineMode = OfflineMode.mode(this)
         installed = LinuxRuntimeInstaller.installedVersion(this)
         ready = LinuxRuntime.isInstalled(this)
