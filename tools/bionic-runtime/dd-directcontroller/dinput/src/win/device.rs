@@ -746,6 +746,9 @@ impl Proxy {
         self.check_bound(st);
         let direct = sources::direct() && !st.unbound;
         self.ff_follow(st, direct);
+        // the acquisition as it is after ff_follow, whose check before resuming effects may have found
+        // it lost (and unloaded them): the call must not download or start anything then
+        let exclusive = exclusive && st.ff_excl;
         let State { ff, eng, .. } = st;
         let ctx = Ctx { exclusive, objs: &self.objrefs, user: eng.user.as_ref() };
         f(ff, &ctx, &mut self.rt())
