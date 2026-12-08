@@ -433,7 +433,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         val venusByUser = venusExplicit()
         val bridgeNoFrame = SessionPrefs.bridgeNoFrame(activity) &&
             com.droiddeck.launcher.session.VenusComponent.available(activity) && oldVulkan == null
-        val venus = bridgeNoFrame || MaliAutoRoute.venusStandsIn(
+        val venus = if (venusByUser) SessionPrefs.venus(activity) else bridgeNoFrame || MaliAutoRoute.venusStandsIn(
             com.droiddeck.launcher.session.VenusComponent.available(activity), oldVulkan == null,
             SessionPrefs.venus(activity), venusByUser, gpu.name,
         )
@@ -666,8 +666,9 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     }
 
     private fun useBundle(bundle: DriverBundle.Bundle): String {
-        val displayChanged = SessionPrefs.androidDriver(activity) != bundle.androidId
+        val displayBefore = SessionPrefs.androidDriver(activity)
         DriverBundle.select(activity, bundle)
+        val displayChanged = displayBefore != SessionPrefs.androidDriver(activity)
         if (mode == SessionPrefs.GPU_DRIVERS_AUTO) setMode(auto = false, mix = true)
         return activity.getString(
             if (displayChanged && CompositorHost.isStarted) R.string.drivers_using_bundle_restart else R.string.drivers_using_bundle,
