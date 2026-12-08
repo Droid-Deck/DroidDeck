@@ -150,9 +150,6 @@ import com.droiddeck.launcher.ui.LoadingOverlay
 import com.droiddeck.launcher.ui.SessionDrawer
 import com.droiddeck.launcher.ui.SessionPausedOverlay
 import com.droiddeck.launcher.ui.SecondScreenPresentation
-import com.droiddeck.launcher.ui.BottomDashboard
-import com.droiddeck.launcher.ui.BottomPage
-import com.droiddeck.launcher.ui.sessionBottomPages
 import com.droiddeck.launcher.ui.BottomPageActions
 import com.droiddeck.launcher.ui.DroidDeckTheme
 import com.droiddeck.launcher.wayland.CompositorHost
@@ -379,7 +376,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private lateinit var touchscreenGestures: TouchscreenGestures
     private var gestureConfig = com.droiddeck.launcher.input.TouchGestureConfig()
     private var gestureGame by mutableStateOf<String?>(null)
-    private var gameStarts by mutableIntStateOf(0)
     private var gestureSettingsOpen by mutableStateOf(false)
     private var steamImportAsk by mutableStateOf<com.droiddeck.launcher.session.SteamImportPrompt.Ask?>(null)
     private var steamImportAnswered: String? = null
@@ -1386,7 +1382,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         frameGenActiveGameName = target.second?.name
                     }
                     if (nextGame != gestureGame) {
-                        if (nextGame != null) gameStarts++
                         gestureGame = nextGame
                         refreshGestureConfig()
                         restoreGamePanel(nextGame)
@@ -1716,7 +1711,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             gameSwapBuiltIn = !::displayManager.isInitialized || displayManager.getDisplay(selectedSecondScreenDisplay)
                 ?.let(com.droiddeck.launcher.input.DualScreen::builtIn) ?: true,
             onGameOnBottom = { on -> drawerOpen = false; putGameOnBottom(on) },
-            dashboardAvailable = bottomPages().isNotEmpty(),
+            sessionPanelsAvailable = true,
             desktopAvailable = com.droiddeck.launcher.session.BottomDesktop.available(),
             secondScreenDisplays = secondScreenDisplays,
             selectedSecondScreenDisplay = selectedSecondScreenDisplay,
@@ -4762,11 +4757,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun openingPanel(): SecondScreenMode {
-        val saved = bottomGameKey()?.let { SessionPrefs.gameSecondScreenPanel(this, it) }
+        val global = SessionPrefs.secondScreenPanel(this, desktopSession)
+        val saved = bottomGameKey()?.let { SessionPrefs.gameSecondScreenPanel(this, it, global) }
         // A game's own panel counts as applied, so the next game without one returns to the global choice.
         if (saved != null) gamePanelApplied = true
-        return SecondScreenMode.opening(saved ?: SessionPrefs.secondScreenPanel(this, desktopSession), SessionState.deckPad,
-            bottomPages().isNotEmpty(), com.droiddeck.launcher.session.BottomDesktop.available(), SessionState.mode == SessionService.MODE_STEAM)
+        return SecondScreenMode.opening(saved ?: global, SessionState.deckPad,
+            true, com.droiddeck.launcher.session.BottomDesktop.available(), SessionState.mode == SessionService.MODE_STEAM)
     }
 
     private fun openingSurface() = openingPanel().takeIf { it != SecondScreenMode.MENU } ?: SecondScreenMode.KEYBOARD_TRACKPAD
@@ -4939,9 +4935,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             return
         }
         gamePanelPending = false
-        val remembered = game?.let { bottomGameKey() }?.let { SessionPrefs.gameSecondScreenPanel(this, it) }
+        val remembered = game?.let { bottomGameKey() }?.let {
+            SessionPrefs.gameSecondScreenPanel(this, it, SessionPrefs.secondScreenPanel(this, desktopSession))
+        }
         val wanted = when {
-            remembered != null -> SecondScreenMode.opening(remembered, SessionState.deckPad, bottomPages().isNotEmpty(),
+            remembered != null -> SecondScreenMode.opening(remembered, SessionState.deckPad, true,
                 com.droiddeck.launcher.session.BottomDesktop.available(), SessionState.mode == SessionService.MODE_STEAM)
             gamePanelApplied -> openingPanel()
             else -> return
@@ -4951,7 +4949,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun bottomScreenPicker(mode: SecondScreenMode) = com.droiddeck.launcher.ui.ScreenPicker(
-        com.droiddeck.launcher.ui.secondScreenModes(false, SessionState.deckPad, bottomPages().isNotEmpty(),
+        com.droiddeck.launcher.ui.secondScreenModes(false, SessionState.deckPad, true,
             com.droiddeck.launcher.session.BottomDesktop.available()),
         mode, ::pickSecondScreenMode, onMenu = ::pickMenuMode,
     )
@@ -4997,25 +4995,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         },
         onSwap = if (bottomSwapAvailable) ({ putGameOnBottom(true) }) else null,
         onDeckPanel = ::selectDeckPanel,
-        dashboard = if (bottomPages().isEmpty()) null else ({
-            DroidDeckTheme {
-                BottomDashboard(
-                    bottomPages(), com.droiddeck.launcher.ui.SessionBottomTab.picked(SessionState.sessionId),
-                    gameStarts = gameStarts,
-                    gamePage = { bottomGameKey()?.let { SessionPrefs.gameBottomPage(this@SessionActivity, it) } },
-                    onPage = {
-                        com.droiddeck.launcher.ui.SessionBottomTab.pick(SessionState.sessionId, it)
-                        bottomGameKey()?.let { game -> SessionPrefs.setGameBottomPage(this@SessionActivity, game, it) }
-                    },
-                    strip = { pageId ->
-                        com.droiddeck.launcher.ui.SessionBottomStrip(pageId) { if (::hud.isInitialized) hud.liveFps else null }
-                    },
-                )
-            }
-        }),
     )
-
-    private fun bottomPages(): List<BottomPage> = sessionBottomPages(bottomActions())
 
     private fun bottomPanel(mode: SecondScreenMode): (@androidx.compose.runtime.Composable () -> Unit)? =
         if (!mode.sessionPanel) null else ({ DroidDeckTheme { com.droiddeck.launcher.ui.BottomSessionPanel(mode, bottomActions()) } })
@@ -7169,7 +7149,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     @androidx.compose.runtime.Composable
     private fun SwappedTopPanel() {
-        val pages = bottomPages()
         val swapBack = { putGameOnBottom(false) }
         val steam = SessionState.mode == SessionService.MODE_STEAM
         val openMenu = { drawerOpen = true }
@@ -7233,20 +7212,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         com.droiddeck.launcher.ui.BottomSessionPanel(secondScreenMode, bottomActions())
                     }
                 }
-                pages.isEmpty() -> com.droiddeck.launcher.ui.BottomScreenBar(bar(null))
-                else -> BottomDashboard(
-                    pages, com.droiddeck.launcher.ui.SessionBottomTab.picked(SessionState.sessionId),
-                    gameStarts = gameStarts,
-                    gamePage = { bottomGameKey()?.let { SessionPrefs.gameBottomPage(this@SessionActivity, it) } },
-                    onPage = {
-                        com.droiddeck.launcher.ui.SessionBottomTab.pick(SessionState.sessionId, it)
-                        bottomGameKey()?.let { game -> SessionPrefs.setGameBottomPage(this@SessionActivity, game, it) }
-                    },
-                    bar = bar(getString(R.string.second_mode_dashboard)),
-                    strip = { pageId ->
-                        com.droiddeck.launcher.ui.SessionBottomStrip(pageId) { if (::hud.isInitialized) hud.liveFps else null }
-                    },
-                )
+                else -> com.droiddeck.launcher.ui.BottomScreenBar(bar(null))
             }
         }
     }
