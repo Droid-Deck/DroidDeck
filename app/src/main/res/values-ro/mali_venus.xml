@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">Puntea Mali nu a afișat nicio imagine pe acest telefon: se folosește Mali (Venus) în schimb.</string>
+</resources>

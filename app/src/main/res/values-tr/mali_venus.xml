@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">Mali köprüsü bu telefonda görüntü göstermedi: bunun yerine Mali (Venus) kullanılıyor.</string>
+</resources>
