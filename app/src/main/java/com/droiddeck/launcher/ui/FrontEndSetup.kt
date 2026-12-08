@@ -1305,7 +1305,7 @@ private fun StoreLaunchCard(host: MenuHost, folder: java.io.File, store: com.dro
         com.droiddeck.launcher.stores.gog.GogComet.status == "pending-upload" || com.droiddeck.launcher.stores.gog.GogComet.status == "unlocked-locally" -> R.string.gog_achievements_pending
         else -> R.string.gog_achievements_on
     }) else buildList {
-        if (epic && options.offlineManually) add(stringResource(R.string.epic_card_offline))
+        if (epic && options.offline) add(stringResource(R.string.epic_card_offline))
         else if (epic && options.eos) add(stringResource(R.string.epic_card_eos))
     }.ifEmpty { listOf(stringResource(R.string.epic_card_none)) }.joinToString(" · ")
     fun set(change: (com.droiddeck.launcher.stores.EpicOptions) -> com.droiddeck.launcher.stores.EpicOptions) {
@@ -1333,7 +1333,7 @@ private fun StoreLaunchCard(host: MenuHost, folder: java.io.File, store: com.dro
         }
         if (epic) {
             MenuItem(stringResource(R.string.epic_eos), checked = options.eos, focusRequester = first) { set { it.copy(eos = !it.eos) } }
-            MenuItem(stringResource(R.string.epic_offline), checked = options.offlineManually) { set { it.copy(offline = !it.offline) } }
+            MenuItem(stringResource(R.string.epic_offline), checked = options.offline) { set { it.copy(offline = !it.offline) } }
         }
         if (epic) {
         MenuItem(stringResource(R.string.epic_resolve), checked = false) {
