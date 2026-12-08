@@ -322,7 +322,9 @@ static int vk_nasked, dump_committed;
 
 static void vk_rebuild_asked(void) {
   for (int i = 0; i < vk_nasked; i++) {
-    int32_t req[2] = {2, 5};  // state 5: rebuilding, until the shim reports 3 (or a failure)
+    // request 3: a rebuild in a process that was never stopped, with no broker; state 5: rebuilding, until
+    // the shim reports 3 (or a failure)
+    int32_t req[2] = {3, 5};
     struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)vk_asked_ctl[i], sizeof(req)};
     rsys(SYS_process_vm_writev, vk_asked_pid[i], (long)&local, 1, (long)&remote, 1, 0);
   }
@@ -1989,12 +1991,23 @@ static int display_server_wave(pid_t pid) {
   return wave;
 }
 
+// Processes whose shim let its driver go for this save (state 2).
+static int vk_nreleased;
+
 static void vk_await(const pid_t *list, uint64_t *controls, int count) {
+  int refused = 0;
   for (int waited = 0;; waited += 20) {
     int pending = 0;
     for (int i = 0; i < count; i++) {
       if (!controls[i]) continue;
       int32_t s = vk_state(list[i], controls[i]);
+      if (s == -3) {
+        // It would not save before letting its driver go (it could not record everything): it runs on as it was.
+        say("process %d's GPU state cannot be saved; its driver was left alone", list[i]);
+        controls[i] = 0;
+        refused++;
+        continue;
+      }
       if (s == -100) {
         // It exited, or ran another program since it was asked: nothing of its GPU state is left.
         char path[64], comm[32] = "";
@@ -2018,7 +2031,12 @@ static void vk_await(const pid_t *list, uint64_t *controls, int count) {
     nanosleep(&t, NULL);
   }
   for (int i = 0; i < count; i++)
-    if (controls[i]) say("GPU state of %d saved", list[i]);
+    if (controls[i]) {
+      say("GPU state of %d saved", list[i]);
+      vk_nreleased++;
+    }
+  if (refused && vk_nreleased) die("%d processes' GPU state cannot be saved", refused);
+  if (refused) give_up("%d processes' GPU state cannot be saved; no process let its driver go", refused);
 }
 
 static pid_t parent_of(pid_t pid) {
@@ -3811,6 +3829,14 @@ static void broker_run(int ls, int rootfd) {
       offers[noffers].ino = m.ino;
       offers[noffers++].fd = fd;
     } else if (m.op == 2 && nasks < 4096) {
+      // An ask again for the same buffer from the same process replaces the one it gave up waiting on: that
+      // one is no second process waiting.
+      for (int i = 0; i < nasks; i++)
+        if (asks[i].pid == (int)peer.pid && asks[i].ino == m.ino) {
+          close(asks[i].conn);
+          gpu_waiting -= asks[i].gpu;
+          asks[i--] = asks[--nasks];
+        }
       asks[nasks++] = (typeof(asks[0])){m.ino, conn, m.flags & 1, m.flags & 2, (int)peer.pid, seq++};
       gpu_waiting += m.flags & 1;
     } else {
@@ -4375,7 +4401,7 @@ int main(int argc, char **argv) {
     uint64_t control = vk_control_of(pid);
     if (!control) die("process %d has no Vulkan shim running", pid);
     int rebuild = !strcmp(argv[3], "rebuild");
-    int32_t req[2] = {rebuild ? 2 : 1, 0};
+    int32_t req[2] = {rebuild ? 3 : 1, 0};  // 3: the process was never stopped, and no broker runs
     struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
     if (rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) != sizeof(req)) die("ask %d", pid);
     for (int waited = 0; waited < 60000; waited += 20) {

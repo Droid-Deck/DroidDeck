@@ -134,5 +134,5 @@ int main(void) {
   printf("reserved %p: %s\n", first, hold == first ? "yes" : "no");
   if (round_trip(2, first, size, &ok)) return 1;
   printf("result: second instance and device %s, placed mapping %s\n", "worked", ok ? "landed at the old address" : "FAILED");
-  return 0;
+  return ok ? 0 : 2;
 }

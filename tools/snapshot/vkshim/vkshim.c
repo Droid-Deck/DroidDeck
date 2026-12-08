@@ -204,6 +204,7 @@ static __thread int logging;
 static __thread uint32_t log_count;
 static __thread struct alloc_log *log_entries;
 static __thread uint32_t log_cap;
+static __thread int log_lost;  // an allocation of the current call could not be logged
 static __thread struct shim_steer *steer_plan;
 static __thread size_t steer_count;
 
@@ -272,10 +273,17 @@ static void *VKAPI_PTR shim_alloc_fn(void *user, size_t size, size_t align, VkSy
   pthread_mutex_unlock(&arena_lock);
   if (logging) {
     if (log_count > log_cap) {
-      log_cap = log_cap ? log_cap * 2 : 256;
-      log_entries = realloc(log_entries, log_cap * sizeof(*log_entries));
+      uint32_t cap = log_cap ? log_cap * 2 : 256;
+      struct alloc_log *grown = realloc(log_entries, cap * sizeof(*log_entries));
+      if (grown) {
+        log_entries = grown;
+        log_cap = cap;
+      }
     }
-    log_entries[ordinal] = (struct alloc_log){(uint64_t)(uintptr_t)p, p ? ((struct hdr *)((char *)p - sizeof(struct hdr)))->size : 0};
+    if (ordinal < log_cap)
+      log_entries[ordinal] = (struct alloc_log){(uint64_t)(uintptr_t)p, p ? ((struct hdr *)((char *)p - sizeof(struct hdr)))->size : 0};
+    else
+      log_lost = 1;
   }
   return p;
 }
@@ -344,10 +352,14 @@ static size_t hslot(uint64_t h) { return (size_t)((h * 0x9e3779b97f4a7c15ULL) >>
 
 static void hput(uint64_t h, struct shim_rec *r, uint32_t index);
 static void hgrow(void) {
-  struct hent *old = htab;
+  struct hent *old = htab, *grown = calloc(hcap ? hcap * 2 : 4096, sizeof(*htab));
+  if (!grown) {
+    recs_incomplete = 1;
+    return;
+  }
   size_t n = hcap;
   hcap = hcap ? hcap * 2 : 4096;
-  htab = calloc(hcap, sizeof(*htab));
+  htab = grown;
   hcount = 0;
   for (size_t i = 0; i < n; i++)
     if (old[i].handle && old[i].rec) hput(old[i].handle, old[i].rec, old[i].index);
@@ -357,6 +369,10 @@ static void hgrow(void) {
 static void hput(uint64_t h, struct shim_rec *r, uint32_t index) {
   if (!h) return;
   if ((hcount + 1) * 2 > hcap) hgrow();
+  if (hcount + 1 >= hcap) {
+    recs_incomplete = 1;
+    return;
+  }
   size_t i = hslot(h);
   while (htab[i].handle && htab[i].handle != h) i = (i + 1) & (hcap - 1);
   if (!htab[i].handle) hcount++;
@@ -538,11 +554,13 @@ static void saved_drop(struct obj_state *st) {
 
 static struct obj_state *state_get(uint64_t h, int create) {
   if (!h) return NULL;
-  if (create && (scount + 1) * 2 > scap) {
+  struct sent *grown = create && (scount + 1) * 2 > scap ? calloc(scap ? scap * 2 : 4096, sizeof(*stab)) : NULL;
+  if (create && (scount + 1) * 2 > scap && !grown) recs_incomplete = 1;
+  if (grown) {
     struct sent *old = stab;
     size_t n = scap;
     scap = scap ? scap * 2 : 4096;
-    stab = calloc(scap, sizeof(*stab));
+    stab = grown;
     scount = 0;
     for (size_t i = 0; i < n; i++)
       if (old[i].handle) {
@@ -559,7 +577,7 @@ static struct obj_state *state_get(uint64_t h, int create) {
     if (stab[i].handle == h) return &stab[i].st;
     i = (i + 1) & (scap - 1);
   }
-  if (!create) return NULL;
+  if (!create || scount + 1 >= scap) return NULL;
   stab[i].handle = h;
   memset(&stab[i].st, 0, sizeof(stab[i].st));
   scount++;
@@ -652,11 +670,17 @@ static void handle_died(uint64_t h);
 
 void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, size_t hsize, size_t n) {
   uint32_t calls = log_count;
+  int unlogged = log_lost;
   logging = 0;
+  log_lost = 0;
   (void)hsize;
-  if (res < 0 || !r || r->dc.failed) {
+  // A deferred creation writes its handles when the operation completes: they must not be read now.
+  const char *why = !r || r->dc.failed || unlogged          ? "no memory to record it"
+                    : res == VK_OPERATION_DEFERRED_KHR       ? "its objects are made by a deferred operation"
+                                                             : NULL;
+  if (res < 0 || why) {
     if (res >= 0) {
-      shim_log("%s: no memory to record it; snapshots are off", r ? shim_cmd_names[r->cmd] : "a call");
+      shim_log("%s: %s; snapshots are off", r ? shim_cmd_names[r->cmd] : "a call", why);
       recs_incomplete = 1;
     }
     rec_free(r);
@@ -673,7 +697,12 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
       if (r->cmd == SHIM_vkEnumeratePhysicalDevices) {
         struct shim_steer s = {0};
         if (find_alloc(h, &s) && !hget(h)) {
-          r->made = realloc(r->made, (r->nmade + 1) * sizeof(*r->made));
+          struct shim_steer *made = realloc(r->made, (r->nmade + 1) * sizeof(*r->made));
+          if (!made) {
+            recs_incomplete = 1;
+            break;
+          }
+          r->made = made;
           s.handle = h;
           s.live = 1;
           r->made[r->nmade++] = s;
@@ -714,7 +743,26 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
     pthread_mutex_unlock(&recs_lock);
     return;
   }
+  // A pipeline the driver would only have compiled (VK_PIPELINE_COMPILE_REQUIRED) comes back null.
+  size_t made_count = 0;
+  for (size_t i = 0; handles && i < n; i++) made_count += handles[i] != 0;
+  if (!handles || made_count < n) {
+    if (made_count) {
+      shim_log("%s made %zu of %zu objects; snapshots are off", shim_cmd_names[r->cmd], made_count, n);
+      recs_incomplete = 1;
+    }
+    pthread_mutex_unlock(&recs_lock);
+    rec_free(r);
+    return;
+  }
   r->made = calloc(n + calls, sizeof(*r->made));
+  if (!r->made) {
+    shim_log("%s: no memory to record it; snapshots are off", shim_cmd_names[r->cmd]);
+    recs_incomplete = 1;
+    pthread_mutex_unlock(&recs_lock);
+    rec_free(r);
+    return;
+  }
   r->nmade = n;
   for (size_t i = 0; i < n; i++) {
     r->made[i].handle = handles[i];
@@ -1145,14 +1193,15 @@ static int load_driver(void) {
 /* ------------------------------------------------------ control */
 
 // ddsnap writes request 1 (checkpoint) before it stops the process, and request 2 (restore) into the
-// restored process before it lets it run. state answers: 2 checkpointed, 3 restored, negative on failure.
+// restored process before it lets it run; request 3 rebuilds in a process that was never stopped (a failed
+// save), with no broker. state answers: 2 checkpointed, 3 restored, negative on failure.
 struct ddsnap_vk_control {
   volatile int32_t request, state, generation, failures;
 };
 __attribute__((visibility("default"))) struct ddsnap_vk_control ddsnap_vk_control;
 
 static int checkpoint(void);
-static int restore(void);
+static int restore(int alone);
 
 // Whether the last checkpoint let the driver go: a rebuild has nothing to do otherwise.
 static int released;
@@ -1167,16 +1216,17 @@ static void *control_thread(void *arg) {
     if (req == 1) {
       ddsnap_vk_control.request = 0;
       int r = checkpoint();
-      __atomic_store_n(&ddsnap_vk_control.state, r == 0 ? 2 : -1, __ATOMIC_RELEASE);
-    } else if (req == 2) {
+      // -3: refused before the driver was let go, nothing changed; -1: failed after
+      __atomic_store_n(&ddsnap_vk_control.state, r == 0 ? 2 : released ? -1 : -3, __ATOMIC_RELEASE);
+    } else if (req == 2 || req == 3) {
       ddsnap_vk_control.request = 0;
       if (!released) {
         shim_log("control: restore requested, but the driver was never let go");
         __atomic_store_n(&ddsnap_vk_control.state, 3, __ATOMIC_RELEASE);
         continue;
       }
-      shim_log("control: restore requested");
-      int r = restore();
+      shim_log("control: restore requested%s", req == 3 ? " (on its own, without a broker)" : "");
+      int r = restore(req == 3);
       released = 0;
       ddsnap_vk_control.generation++;
       __atomic_store_n(&ddsnap_vk_control.state, r == 0 ? 3 : -2, __ATOMIC_RELEASE);
@@ -1531,6 +1581,7 @@ static int checkpoint(void) {
       } else {
         // The GPU's memory is the CPU's here: a mapping reads it without queueing behind other work.
         void *p = NULL;
+        int pending = 0;
         VkDevice dev = (VkDevice)(uintptr_t)r->owner;
         VkDeviceMemory mem = (VkDeviceMemory)(uintptr_t)r->made[0].handle;
         if (!st->mapped && down.vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, 0, &p) == VK_SUCCESS && p) {
@@ -1542,6 +1593,7 @@ static int checkpoint(void) {
           void *copy = malloc(st->alloc_size ? st->alloc_size : 1);
           int ok = copy && helper_open(&h, r->owner) == 0;
           if (ok && (memory_copy(&h, mem, st->alloc_size, copy, 0) != 0 || saved_keep(st, copy) != 0)) ok = 0;
+          pending = h.busy;
           helper_close(&h);
           if (!ok) {
             shim_log("memory %llx not read back", (unsigned long long)r->made[0].handle);
@@ -1552,8 +1604,9 @@ static int checkpoint(void) {
         }
         // Reading a buffer makes the driver back all of it with pages that cannot move; with every buffer
         // read and none released, a device short of such pages has its low-memory killer end the session.
-        // The device goes without its objects being destroyed anyway (below).
-        if (!st->mapped) down.vkFreeMemory(dev, mem, shim_allocator());
+        // The device goes without its objects being destroyed anyway (below). Memory a copy that did not
+        // finish still reads stays until then.
+        if (!st->mapped && !pending) down.vkFreeMemory(dev, mem, shim_allocator());
       }
       saved_bytes += st->alloc_size;
     }
@@ -1667,7 +1720,7 @@ static void broker_done(void) {
   close(s);
 }
 
-// Whether a broker serves this restore. None does for a process rebuilding on its own (after a failed save).
+// Whether a broker serves this restore: a thaw needs one; a rebuild after a failed save has none.
 static int broker_up;
 
 // The buffer offered under ino. -1 when the broker said there is none to import. -2 when it could not be
@@ -2006,7 +2059,8 @@ static int replay_update(struct shim_rec *r) {
   return 0;
 }
 
-static void replay_bind_buffers(struct shim_rec *r) {
+// The binds still about live objects, replayed; the driver's result (success when none is left).
+static VkResult replay_bind_buffers(struct shim_rec *r) {
   struct rec_vkBindBufferMemory2 *b = (struct rec_vkBindBufferMemory2 *)r;
   VkBindBufferMemoryInfo keep[b->bindInfoCount ? b->bindInfoCount : 1];
   uint32_t n = 0;
@@ -2014,11 +2068,15 @@ static void replay_bind_buffers(struct shim_rec *r) {
     if (made_before((uint64_t)(uintptr_t)b->pBindInfos[i].buffer, r) &&
         made_before((uint64_t)(uintptr_t)b->pBindInfos[i].memory, r))
       keep[n++] = b->pBindInfos[i];
-  if (n == b->bindInfoCount) shim_replay(r);
-  else if (n && down.vkBindBufferMemory2) down.vkBindBufferMemory2(b->device, n, keep);
+  if (n == b->bindInfoCount) {
+    shim_replay(r);
+    return r->replay_result;
+  }
+  if (!n) return VK_SUCCESS;
+  return down.vkBindBufferMemory2 ? down.vkBindBufferMemory2(b->device, n, keep) : VK_ERROR_FEATURE_NOT_PRESENT;
 }
 
-static void replay_bind_images(struct shim_rec *r) {
+static VkResult replay_bind_images(struct shim_rec *r) {
   struct rec_vkBindImageMemory2 *b = (struct rec_vkBindImageMemory2 *)r;
   VkBindImageMemoryInfo keep[b->bindInfoCount ? b->bindInfoCount : 1];
   uint32_t n = 0;
@@ -2026,8 +2084,29 @@ static void replay_bind_images(struct shim_rec *r) {
     if (made_before((uint64_t)(uintptr_t)b->pBindInfos[i].image, r) &&
         made_before((uint64_t)(uintptr_t)b->pBindInfos[i].memory, r))
       keep[n++] = b->pBindInfos[i];
-  if (n == b->bindInfoCount) shim_replay(r);
-  else if (n && down.vkBindImageMemory2) down.vkBindImageMemory2(b->device, n, keep);
+  if (n == b->bindInfoCount) {
+    shim_replay(r);
+    return r->replay_result;
+  }
+  if (!n) return VK_SUCCESS;
+  return down.vkBindImageMemory2 ? down.vkBindImageMemory2(b->device, n, keep) : VK_ERROR_FEATURE_NOT_PRESENT;
+}
+
+// A bind of objects that are still live, replayed; a bind about dead ones is left out (VK_SUCCESS).
+static VkResult replay_bind(struct shim_rec *r) {
+  if (r->cmd == SHIM_vkBindBufferMemory2) return replay_bind_buffers(r);
+  if (r->cmd == SHIM_vkBindImageMemory2) return replay_bind_images(r);
+  uint64_t object, memory;
+  if (r->cmd == SHIM_vkBindBufferMemory) {
+    object = (uint64_t)(uintptr_t)((struct rec_vkBindBufferMemory *)r)->buffer;
+    memory = (uint64_t)(uintptr_t)((struct rec_vkBindBufferMemory *)r)->memory;
+  } else {
+    object = (uint64_t)(uintptr_t)((struct rec_vkBindImageMemory *)r)->image;
+    memory = (uint64_t)(uintptr_t)((struct rec_vkBindImageMemory *)r)->memory;
+  }
+  if (!made_before(object, r) || !made_before(memory, r)) return VK_SUCCESS;
+  shim_replay(r);
+  return r->replay_result;
 }
 
 static int replay_create(struct shim_rec *r) {
@@ -2124,6 +2203,15 @@ static int restore_memory(struct shim_rec *r) {
     // What the mapping held when the process stopped is back at its address (a copy the restore made): newer
     // than the checkpoint's, which was taken while the process still ran.
     uint64_t len = st->map_size == VK_WHOLE_SIZE ? st->alloc_size - st->map_offset : st->map_size;
+    if (saved_has(st) && (st->map_offset || len < st->alloc_size)) {
+      // a mapping of part of the allocation: the whole of it goes back first, the mapped range again below
+      void *copy = malloc(st->alloc_size ? st->alloc_size : 1);
+      if (!copy || saved_read(st, 0, copy, st->alloc_size) != 0 || memory_copy(&hp, mem, st->alloc_size, copy, 1) != 0) {
+        shim_log("memory %llx: the bytes outside its mapping not written back", (unsigned long long)h);
+        ok = -1;
+      }
+      free(copy);
+    }
     void *now = malloc(len ? len : 1);
     if (now) memcpy(now, st->mapped, len);
     VkMemoryMapPlacedInfoEXT placed = {VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT, NULL, st->mapped};
@@ -2177,33 +2265,34 @@ static void restore_sync(struct shim_rec *r) {
 // Before anything is made again, the broker is told which buffers this process makes itself: an ask for
 // one of those waits for it, an ask for one nobody makes is answered at once.
 static void broker_announce(void) {
-  int told = 1, s = broker_connect();
-  broker_up = s >= 0;
-  if (!broker_up) return;
+  int told = 1;
   pthread_mutex_lock(&recs_lock);
   for (struct shim_rec *r = recs_head; r; r = r->next) {
     if (!is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) || !r->nmade || !r->made[0].live || r->import_ino) continue;
     struct obj_state *st = state_get(r->made[0].handle, 0);
     if (!st || !st->export_ino) continue;
-    if (s < 0) s = broker_connect();
+    int s = broker_connect();
     if (s < 0) {
       told = 0;
       break;
     }
     if (broker_send(s, 4, 0, st->export_ino, -1) != 0) told = 0;
     close(s);
-    s = -1;
   }
   pthread_mutex_unlock(&recs_lock);
   // Not having said all of it, it does not say it has: asks for its buffers then wait until it is done.
-  if (told && s < 0) s = broker_connect();
-  if (told && s >= 0) broker_send(s, 5, 0, 0, -1);
-  if (s >= 0) close(s);
+  if (!told) return;
+  int s = broker_connect();
+  if (s < 0) return;
+  broker_send(s, 5, 0, 0, -1);
+  close(s);
 }
 
-static int restore(void) {
+// alone: a rebuild in a process that was never stopped (a failed save), which no broker serves.
+static int restore(int alone) {
   shim_log("restore: start");
-  broker_announce();
+  broker_up = !alone;
+  if (broker_up) broker_announce();
   pthread_mutex_lock(&arena_lock);
   memset(free_list, 0, sizeof(free_list));  // the old driver's blocks are garbage now; new ones go above
   free_big = NULL;
@@ -2265,16 +2354,14 @@ static int restore(void) {
       if (is_type(r, VK_OBJECT_TYPE_SWAPCHAIN_KHR))
         for (size_t i = 0; i < r->nmade; i++)
           if (r->made[i].live && r->made[i].handle) state_get(r->made[i].handle, 1)->lost = 1;
-    } else if (r->cmd == SHIM_vkBindBufferMemory) {
-      struct rec_vkBindBufferMemory *b = (struct rec_vkBindBufferMemory *)r;
-      if (made_before((uint64_t)(uintptr_t)b->buffer, r) && made_before((uint64_t)(uintptr_t)b->memory, r)) shim_replay(r);
-    } else if (r->cmd == SHIM_vkBindImageMemory) {
-      struct rec_vkBindImageMemory *b = (struct rec_vkBindImageMemory *)r;
-      if (made_before((uint64_t)(uintptr_t)b->image, r) && made_before((uint64_t)(uintptr_t)b->memory, r)) shim_replay(r);
-    } else if (r->cmd == SHIM_vkBindBufferMemory2) {
-      replay_bind_buffers(r);
-    } else if (r->cmd == SHIM_vkBindImageMemory2) {
-      replay_bind_images(r);
+    } else if (r->cmd == SHIM_vkBindBufferMemory || r->cmd == SHIM_vkBindImageMemory || r->cmd == SHIM_vkBindBufferMemory2 ||
+               r->cmd == SHIM_vkBindImageMemory2) {
+      VkResult res = replay_bind(r);
+      if (res < 0) {
+        shim_log("replay of %s failed: %d", shim_cmd_names[r->cmd], res);
+        failures++;
+        break;
+      }
     }
   }
   // descriptor writes and command buffers once every object exists
@@ -2287,10 +2374,20 @@ static int restore(void) {
       struct obj_state *st = &stab[i].st;
       if (!st->begin) continue;
       shim_replay(st->begin);
+      if (st->begin->replay_result < 0) {
+        shim_log("restore: command buffer %llx did not begin: %d", (unsigned long long)stab[i].handle, st->begin->replay_result);
+        failures++;
+        break;
+      }
       for (struct shim_rec *c = st->cb_first; c; c = c->cb_next) shim_replay(c);
-      if (st->ended) down.vkEndCommandBuffer((VkCommandBuffer)(uintptr_t)stab[i].handle);
+      VkResult end = st->ended ? down.vkEndCommandBuffer((VkCommandBuffer)(uintptr_t)stab[i].handle) : VK_SUCCESS;
+      if (end < 0) {
+        shim_log("restore: command buffer %llx did not end: %d", (unsigned long long)stab[i].handle, end);
+        failures++;
+        break;
+      }
     }
-    for (struct shim_rec *r = recs_head; r; r = r->next)
+    for (struct shim_rec *r = recs_head; !failures && r; r = r->next)
       if ((is_type(r, VK_OBJECT_TYPE_FENCE) || is_type(r, VK_OBJECT_TYPE_EVENT) || is_type(r, VK_OBJECT_TYPE_SEMAPHORE)) &&
           r->made[0].live)
         restore_sync(r);
@@ -2298,7 +2395,7 @@ static int restore(void) {
   pthread_mutex_unlock(&recs_lock);
   ddsnap_vk_control.failures = failures;
   __atomic_store_n(&arena_restoring, 0, __ATOMIC_RELEASE);
-  broker_done();
+  if (broker_up) broker_done();
   shim_log("restore: done, %d failures (swapchain entry points %p %p)", failures, (void *)down.vkCreateSwapchainKHR,
            (void *)down.vkDestroySwapchainKHR);
   return failures ? -1 : 0;

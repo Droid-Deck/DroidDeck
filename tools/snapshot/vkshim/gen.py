@@ -41,6 +41,8 @@ class Member:
         self.array = '[' in full.split(self.name, 1)[1]
         self.values = e.get('values')
         self.optional = e.get('optional', '')
+        self.selector = e.get('selector')  # a union member: the member that says which of its members is used
+        self.selection = (e.get('selection') or '').split(',')
         self.decl = full.strip()
         self.decl = re.sub(r'\s+', ' ', self.decl)
 
@@ -166,6 +168,18 @@ def member_copy(m, src, dst, prefix):
     if not m.ptr:
         if not m.array and t in structs and t not in unions and needs_copy(t):
             return [f'dcin_{t}(a, &{dst}->{m.name}, &{src}->{m.name});']
+        if not m.array and t in unions and m.selector:
+            # the union member in use (geometry.triangles and its pNext chain), chosen by its selector
+            cases = []
+            for u in structs[t]:
+                ut = resolve(u.type)
+                if u.ptr or u.array or ut not in structs or ut in unions or not needs_copy(ut):
+                    continue
+                for sel in u.selection:
+                    if sel:
+                        cases.append(f'  case {sel}: dcin_{ut}(a, &{dst}->{m.name}.{u.name}, &{src}->{m.name}.{u.name}); break;')
+            if cases:
+                return [f'switch ((int){src}->{m.selector}) {{'] + cases + ['  default: break;', '}']
         return []
     if m.name == 'pNext':
         return [f'{dst}->pNext = dc_chain(a, {src}->pNext);']
