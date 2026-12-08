@@ -266,7 +266,7 @@ data class InputLibrary(
                 require(listOf(e.x, e.y, e.width, e.height).all { it.isFinite() })
                 require(e == e.bounded())
                 require(if (e.id.startsWith("legacy:")) e.id == "legacy:${e.control.id}" && e.kind == InputElementKind.from(e.control)
-                    else e.control == e.kind.control)
+                    else e.control == e.kind.control || e.kind == InputElementKind.BUTTON && e.control in setOf(InputControl.L3, InputControl.R3))
             }
         }
         for (preset in bindings) {
