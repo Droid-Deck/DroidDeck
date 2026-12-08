@@ -2416,7 +2416,7 @@ class SessionService : Service() {
             if (relaunch) SessionState.confirmRelaunchStop()
             if (bridgeStartedAt > 0L) {
                 if (!SessionState.firstFrameSeen && !clientInstallPendingNow && !clientInstallWasPending &&
-                    !SteamDownloadMonitor.clientInstallPending(LinuxRuntime.rootDir(this)) &&
+                    !(SessionState.mode == MODE_STEAM && SteamDownloadMonitor.clientInstallPending(LinuxRuntime.rootDir(this))) &&
                     android.os.SystemClock.elapsedRealtime() - bridgeStartedAt > BRIDGE_NO_FRAME_MS) {
                     Log.w(TAG, "Mali bridge: no first frame in ${BRIDGE_NO_FRAME_MS / 1000} s after client bootstrap; Auto will use Venus")
                     SessionPrefs.setBridgeNoFrame(this, true)
