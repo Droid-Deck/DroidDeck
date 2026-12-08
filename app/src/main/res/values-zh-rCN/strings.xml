@@ -2505,7 +2505,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK 由系统 PowerVR 运行时提供。其他 DXVK 包可以保存，但搭配此驱动时不会生效。</string>
     <string name="gpuinfo_supported">受支持</string>
     <string name="gpuinfo_experimental">实验性：其驱动为测试构建</string>
-    <string name="gpuinfo_a850_experimental">Adreno 850 实验支持：需要配套的实验版显示驱动和游戏驱动；尚未在此设备上验证</string>
     <string name="gpuinfo_below_tested">低于已测试的硬件（Adreno 725 及更新）：可能无法运行</string>
     <string name="gpuinfo_unsupported">不受支持：没有适用于此 GPU 的兼容图形后端</string>
     <string name="gpuinfo_bridge">通过 Mali 桥接运行，使用手机自带的 Vulkan 驱动</string>

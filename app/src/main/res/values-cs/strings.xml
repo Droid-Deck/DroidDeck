@@ -2505,7 +2505,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK dodává systémové běhové prostředí PowerVR. Ostatní balíčky DXVK lze uložit, ale s tímto ovladačem se nepoužijí.</string>
     <string name="gpuinfo_supported">Podporováno</string>
     <string name="gpuinfo_experimental">Experimentální: jeho ovladače jsou testovací sestavení</string>
-    <string name="gpuinfo_a850_experimental">Experimentální podpora Adreno 850: vyžaduje kompatibilní experimentální ovladače displeje a her; na tomto zařízení neověřeno</string>
     <string name="gpuinfo_below_tested">Pod testovaným hardwarem (Adreno 725 a novější): nemusí fungovat</string>
     <string name="gpuinfo_unsupported">Nepodporováno: pro tento GPU není k dispozici kompatibilní grafický backend</string>
     <string name="gpuinfo_bridge">Běží přes most Mali na vlastním ovladači Vulkan telefonu</string>

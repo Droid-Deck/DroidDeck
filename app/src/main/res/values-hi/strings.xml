@@ -2453,7 +2453,6 @@
     <string name="cmgr_powervr_dxvk_managed">सिस्टम का PowerVR रनटाइम DXVK उपलब्ध कराता है। दूसरे DXVK पैकेज सहेजे जा सकते हैं, लेकिन इस ड्राइवर के साथ लागू नहीं होते।</string>
     <string name="gpuinfo_supported">समर्थित</string>
     <string name="gpuinfo_experimental">एक्सपेरिमेंटल: इसके ड्राइवर टेस्ट बिल्ड हैं</string>
-    <string name="gpuinfo_a850_experimental">प्रयोगात्मक Adreno 850 समर्थन: कम्पैटिबल प्रयोगात्मक डिस्प्ले और गेम ड्राइवर चाहिए; इस डिवाइस पर जांचा नहीं गया</string>
     <string name="gpuinfo_below_tested">जांचे गए हार्डवेयर से नीचे (Adreno 725 और नए): यह शायद न चले</string>
     <string name="gpuinfo_unsupported">समर्थित नहीं: इस GPU के लिए कोई संगत ग्राफ़िक्स बैकएंड उपलब्ध नहीं है</string>
     <string name="gpuinfo_bridge">Mali ब्रिज से होकर, फ़ोन के अपने Vulkan ड्राइवर पर चलता है</string>

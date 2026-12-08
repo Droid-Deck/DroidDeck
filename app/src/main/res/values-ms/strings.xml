@@ -2428,7 +2428,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK disediakan oleh persekitaran masa jalan PowerVR sistem. Pakej DXVK lain boleh disimpan tetapi tidak digunakan dengan pemandu ini.</string>
     <string name="gpuinfo_supported">Disokong</string>
     <string name="gpuinfo_experimental">Eksperimen: pemacunya ialah binaan ujian</string>
-    <string name="gpuinfo_a850_experimental">Sokongan eksperimen Adreno 850: memerlukan pemacu paparan dan permainan eksperimen yang serasi; belum disahkan pada peranti ini</string>
     <string name="gpuinfo_below_tested">Di bawah perkakasan yang diuji (Adreno 725 dan lebih baharu): mungkin tidak dapat berjalan</string>
     <string name="gpuinfo_unsupported">Tidak disokong: tiada backend grafik yang serasi tersedia untuk GPU ini</string>
     <string name="gpuinfo_bridge">Berjalan melalui jambatan Mali, menggunakan pemandu Vulkan asal telefon</string>

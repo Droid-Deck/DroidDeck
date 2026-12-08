@@ -2445,7 +2445,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK, sistem PowerVR çalışma zamanı tarafından sağlanır. Diğer DXVK paketleri saklanabilir, ancak bu sürücüyle uygulanmaz.</string>
     <string name="gpuinfo_supported">Destekleniyor</string>
     <string name="gpuinfo_experimental">Deneysel: sürücüleri test derlemeleri</string>
-    <string name="gpuinfo_a850_experimental">Deneysel Adreno 850 desteği: uyumlu deneysel ekran ve oyun sürücüleri gerekir; bu cihazda doğrulanmadı</string>
     <string name="gpuinfo_below_tested">Test edilen donanımın altında (Adreno 725 ve daha yenisi): çalışmayabilir</string>
     <string name="gpuinfo_unsupported">Desteklenmiyor: bu GPU için uyumlu bir grafik arka ucu yok</string>
     <string name="gpuinfo_bridge">Telefonun kendi Vulkan sürücüsü üzerinde, Mali köprüsü aracılığıyla çalışır</string>

@@ -2797,7 +2797,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK is provided by the system PowerVR runtime. Other DXVK packages can be stored but are not applied with this driver.</string>
     <string name="gpuinfo_supported">Supported</string>
     <string name="gpuinfo_experimental">Experimental: its drivers are test builds</string>
-    <string name="gpuinfo_a850_experimental">Experimental Adreno 850 support: requires compatible experimental display and game drivers; not verified on this device</string>
     <string name="gpuinfo_below_tested">Below tested hardware (Adreno 725 and newer): it may not run</string>
     <string name="gpuinfo_unsupported">Not supported: no compatible graphics backend is available for this GPU</string>
     <string name="gpuinfo_bridge">Runs through the Mali bridge, on the phone\'s own Vulkan driver</string>
@@ -4609,4 +4608,11 @@
     <string name="steam_store_linux_build">This game installs its Linux build. Install it from Steam.</string>
     <string name="producer_acquire_fences">Direct game frames (experimental)</string>
     <string name="producer_acquire_fences_summary">With Zero-copy enabled, compatible Steam games can avoid a frame copy. Takes effect next session.</string>
+    <string name="setup_launcher_tab_layout">Tab layout</string>
+    <string name="setup_launcher_tab_layout_hint">When to use dropdowns in Settings, Library, and Stores.</string>
+    <string name="setup_launcher_tab_auto">Automatic</string>
+    <string name="setup_launcher_tab_portrait">Dropdown in portrait</string>
+    <string name="setup_launcher_tab_landscape">Dropdown in landscape</string>
+    <string name="setup_launcher_tab_dropdown">Always dropdown</string>
+    <string name="setup_launcher_tab_row">Always tabs</string>
 </resources>

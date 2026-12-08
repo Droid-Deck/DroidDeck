@@ -2427,7 +2427,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK 由系統 PowerVR 執行環境提供。其他 DXVK 套件可以儲存，但搭配此驅動程式時不會套用。</string>
     <string name="gpuinfo_supported">受支援</string>
     <string name="gpuinfo_experimental">實驗性：其驅動程式為測試版本</string>
-    <string name="gpuinfo_a850_experimental">Adreno 850 實驗性支援：需要相容的實驗版顯示驅動程式及遊戲驅動程式；尚未在此裝置上驗證</string>
     <string name="gpuinfo_below_tested">低於已測試的硬件（Adreno 725 或更新）：可能無法執行</string>
     <string name="gpuinfo_unsupported">不受支援：沒有適用於此 GPU 的兼容圖形後端</string>
     <string name="turnip_rate_limited">已達 GitHub 的速率限制 - 請稍後再試</string>

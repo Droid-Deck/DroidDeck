@@ -280,6 +280,14 @@ int dd_from_ntdll(const void *caller) __attribute__((visibility("hidden")));
 int dd_pac_signal(int sig) __attribute__((visibility("hidden")));
 int dd_pac_sigaction(int sig, const struct sigaction *act, struct sigaction *old,
                      int (*real)(int, const struct sigaction *, struct sigaction *)) __attribute__((visibility("hidden")));
+int dd_fault_sigaction(const struct sigaction *act, struct sigaction *old) __attribute__((visibility("hidden")));
+
+// SIGSEGV is installed through the fault guard whoever asks: the pointer-authentication fix-up sits between
+// the guard and the program's own handler.
+static int ns_guarded_segv(int sig, const struct sigaction *act, struct sigaction *old) {
+  (void)sig;
+  return dd_fault_sigaction(act, old);
+}
 
 static int ns_deferrable(int sig) {
   return sig > 0 && sig < _NSIG && sig != SIGKILL && sig != SIGSTOP && sig != SIGSEGV && sig != SIGBUS && sig != SIGILL
@@ -380,7 +388,8 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
     errno = ENOSYS;
     return -1;
   }
-  if (dd_pac_signal(sig)) return dd_pac_sigaction(sig, act, old, real);
+  if (dd_pac_signal(sig)) return dd_pac_sigaction(sig, act, old, sig == SIGSEGV ? ns_guarded_segv : real);
+  if (sig == SIGSEGV) return dd_fault_sigaction(act, old);
   if (!ns_deferrable(sig) || !ns_on()) return real(sig, act, old);
   uintptr_t prev = __atomic_load_n(&ns_handlers[sig], __ATOMIC_ACQUIRE);
   uint8_t prev_info = __atomic_load_n(&ns_siginfo[sig], __ATOMIC_RELAXED);

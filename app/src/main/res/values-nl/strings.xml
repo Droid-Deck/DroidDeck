@@ -2453,7 +2453,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK wordt geleverd door de PowerVR-systeemruntime. Andere DXVK-pakketten kunnen worden opgeslagen, maar worden met deze driver niet toegepast.</string>
     <string name="gpuinfo_supported">Ondersteund</string>
     <string name="gpuinfo_experimental">Experimenteel: de drivers zijn testbuilds</string>
-    <string name="gpuinfo_a850_experimental">Experimentele ondersteuning voor Adreno 850: vereist compatibele experimentele scherm- en gamedrivers; niet geverifieerd op dit apparaat</string>
     <string name="gpuinfo_below_tested">Onder de geteste hardware (Adreno 725 en nieuwer): werkt mogelijk niet</string>
     <string name="gpuinfo_unsupported">Niet ondersteund: er is geen compatibele grafische backend beschikbaar voor deze GPU</string>
     <string name="gpuinfo_bridge">Loopt via de Mali-brug, op de eigen Vulkan-driver van het toestel</string>

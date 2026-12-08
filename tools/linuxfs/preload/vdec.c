@@ -170,6 +170,14 @@ static pthread_mutex_t vd_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct vdec vd_all[VDEC_INSTANCES];
 static int vd_open_count;
 static int vd_state;
+
+static void vd_after_fork(void) {
+    pthread_mutex_init(&vd_lock, NULL);
+    for (int i = 0; i < VDEC_INSTANCES; i++) vd_all[i].used = 0;
+    __atomic_store_n(&vd_open_count, 0, __ATOMIC_RELEASE);
+}
+
+__attribute__((constructor)) static void vd_init(void) { pthread_atfork(NULL, NULL, vd_after_fork); }
 static int vd_ffmpeg;
 static int vd_heap = -1;
 static int vd_dumb_fd[VDEC_DUMB];
