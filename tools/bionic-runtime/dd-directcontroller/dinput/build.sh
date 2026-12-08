@@ -211,7 +211,8 @@ print("\n".join(p for p in out if not (p in seen or seen.add(p))))
 }
 
 rust_lib() { # rust_lib <target> -> path of the static library
-  (cd "$HERE" && cargo_ rustc --release --locked --target "$1" --crate-type staticlib -q) >&2
+  # errexit is off inside the caller's command substitution: a failed build must fail here, not link an older archive
+  (cd "$HERE" && cargo_ rustc --release --locked --target "$1" --crate-type staticlib -q) >&2 || return $?
   case "$1" in
     *-msvc) echo "$HERE/target/$1/release/dd_directcontroller_dinput.lib" ;;
     *) echo "$HERE/target/$1/release/libdd_directcontroller_dinput.a" ;;
