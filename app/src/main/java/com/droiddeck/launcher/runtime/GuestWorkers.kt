@@ -134,9 +134,12 @@ open class GuestWorker : Service() {
             // run ahead of the game. They get the asker's priority instead, as a forked child would.
             runCatching { Process.setThreadPriority(nice) }
             val table = tableAt?.let { at -> "DDH_TABLE=$at:" + tableSpec!!.removePrefix("DDH_TABLE=").substringAfter(':') }
+            // bash reads BASH_ENV before the spawn shell's first step: with fds still to place, the shell gets it
+            // under another name and reads it once they are in place.
+            val startup = { v: String -> if (deferred.isNotEmpty() && v.startsWith("BASH_ENV=")) "$BASH_ENV_VAR=" + v.removePrefix("BASH_ENV=") else v }
             Os.execve(argv[0], argv.map(fill).toTypedArray(),
                 env.filterNot { it.startsWith("DDH_WORKER_PID=") || (table != null && it.startsWith("DDH_TABLE=")) }
-                    .map(fill).toTypedArray() + listOfNotNull(table) + mask + moves +
+                    .map(fill).map(startup).toTypedArray() + listOfNotNull(table) + mask + moves +
                     "DDH_WORKER_PID=${Process.myPid()}")
         } catch (e: ErrnoException) {
             Log.e(TAG, "could not exec ${argv.firstOrNull()}", e)
@@ -174,6 +177,8 @@ open class GuestWorker : Service() {
         const val BINDER_FD_TOKEN = "@DDH_WORKER_BINDER_FD@"
         /** "target:fd ...": fds a guest's spawn shell moves into place after the exec. */
         const val FD_MOVES_VAR = "DDH_FD_MOVES"
+        /** BASH_ENV, held back from the spawn shell until its fds are in place. */
+        const val BASH_ENV_VAR = "DDH_BASH_ENV"
         // Longer than the app may wait for the hook's "go" (GuestWorkers.ACK_TIMEOUT_MS) before it commits
         private const val GO_TIMEOUT_MS = 15000
         private val BINDER_DEVICES = setOf("/dev/binder", "/dev/hwbinder", "/dev/vndbinder")
@@ -414,7 +419,9 @@ object GuestWorkers {
     // Its own names are DDH_ ones, which a request cannot set: the program keeps the environment it asked for.
     private const val PLACE_FDS = "for DDH_FD_MOVE in \${${GuestWorker.FD_MOVES_VAR}-}; do " +
         "eval \"exec \${DDH_FD_MOVE%%:*}<&\${DDH_FD_MOVE#*:} \${DDH_FD_MOVE#*:}<&-\"; done; " +
-        "unset ${GuestWorker.FD_MOVES_VAR} DDH_FD_MOVE;"
+        "unset ${GuestWorker.FD_MOVES_VAR} DDH_FD_MOVE; " +
+        "if [ -n \"\${${GuestWorker.BASH_ENV_VAR}+x}\" ]; then export BASH_ENV=\"\$${GuestWorker.BASH_ENV_VAR}\"; " +
+        "unset ${GuestWorker.BASH_ENV_VAR}; [ -n \"\$BASH_ENV\" ] && . \"\$BASH_ENV\"; fi;"
     private val receiving = java.util.concurrent.atomic.AtomicInteger()
     private val connections = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "guest-worker-binder").apply { isDaemon = true } }
     @Volatile private var server: Thread? = null
