@@ -369,6 +369,8 @@ object ProtonExtras {
             return context.getString(R.string.pextra_checksum_mismatch)
         }
 
+        // Stop can arrive during archive verification; keep the archive for retry.
+        if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (SessionState.running) return context.getString(R.string.pextra_session_started)
         val installing = context.getString(R.string.pextra_installing, tool.name)
         onProgress(installing, -1)

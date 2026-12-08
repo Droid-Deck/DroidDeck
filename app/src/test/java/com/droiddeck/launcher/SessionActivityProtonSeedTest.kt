@@ -33,6 +33,22 @@ class SessionActivityProtonSeedTest {
         val own = body("SessionActivity.kt", "private fun installOwnProton(")
         assertTrue(own.contains("DesktopCatalog.ownProtonMissing(this)) return null"))
         assertTrue(own.contains("extras.tools.first { it.id == extras.OWN }"))
-        assertTrue(own.contains("cancellation"))
+        assertTrue(own.contains("extras.install(this, tool, cancellation)"))
+    }
+
+    @Test fun startupInstallKeepsTheForegroundNotificationUntilItFinishes() {
+        val own = body("SessionActivity.kt", "private fun installOwnProton(")
+        val hold = own.indexOf("installService.holdForPackage(")
+        assertTrue(hold >= 0 && hold < own.indexOf("extras.install("))
+        assertTrue(own.contains("installService.packageProgress(label, percent)"))
+        assertTrue(Regex("""finally\s*\{\s*release\(\)""").containsMatchIn(own))
+    }
+
+    @Test fun stoppingDuringVerificationDoesNotExtractTheArchive() {
+        val install = body("session/ProtonExtras.kt", "private fun installNow(")
+        val verification = install.indexOf("if (!verified)")
+        val cancel = install.indexOf("if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)", verification)
+        val extraction = install.indexOf("process.start()")
+        assertTrue(verification >= 0 && cancel > verification && extraction > cancel)
     }
 }

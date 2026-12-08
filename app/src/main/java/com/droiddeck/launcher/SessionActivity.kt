@@ -3136,12 +3136,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (SessionState.stopRequested) return "cancelled"
         if (!com.droiddeck.launcher.runtime.DesktopCatalog.ownProtonMissing(this)) return null
         val cancellation = com.droiddeck.launcher.core.Downloader.Cancellation { SessionState.stopRequested }
+        val tool = extras.tools.first { it.id == extras.OWN }
+        val installService = com.droiddeck.launcher.runtime.RuntimeInstallService
+        val release = installService.holdForPackage(this, getString(R.string.pextra_installing, tool.name))
         SessionState.installCancellation = cancellation
         return try {
-            extras.install(this, extras.tools.first { it.id == extras.OWN }, cancellation) { label, percent ->
+            extras.install(this, tool, cancellation) { label, percent ->
+                installService.packageProgress(label, percent)
                 uiHandler.post { loading.percent = percent; loading.say(label, PROTON_LINES.topic, readable = true) }
             }.also { if (it == null) com.droiddeck.launcher.session.Onboarding.recheck(this) }
         } finally {
+            release()
             if (SessionState.installCancellation === cancellation) SessionState.installCancellation = null
         }
     }
