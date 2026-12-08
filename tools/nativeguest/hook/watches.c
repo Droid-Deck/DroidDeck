@@ -2,15 +2,15 @@
 // never hear of a file again (Steam watches /dev/input for controllers). Each watch added is noted here, in
 // memory the restore brings back, and ddnatv_rewatch() adds them again with the same watch descriptors.
 
-#define DDNATV_WATCHES 256
-
 struct ddnatv_watch {
     int fd, wd;
     uint32_t mask;
-    char path[244];
+    char *path;
 };
 
-static struct ddnatv_watch g_watches[DDNATV_WATCHES];
+// On the heap, which the restore brings back too; grown as watches are added.
+static struct ddnatv_watch *g_watches;
+static int g_nwatches;
 static int g_watches_lock;
 
 static void watches_lock(void) {
@@ -21,25 +21,48 @@ static void watches_lock(void) {
 static void watches_unlock(void) { __atomic_store_n(&g_watches_lock, 0, __ATOMIC_RELEASE); }
 
 static void watch_noted(int fd, int wd, uint32_t mask, const char *host_path) {
-    size_t len = strlen(host_path);
-    if (wd <= 0 || len >= sizeof(g_watches[0].path)) return;
-    watches_lock();
-    struct ddnatv_watch *free_slot = NULL, *slot = NULL;
-    for (int i = 0; i < DDNATV_WATCHES && !slot; i++) {
-        if (g_watches[i].fd == fd && g_watches[i].wd == wd) slot = &g_watches[i];
-        else if (!g_watches[i].wd && !free_slot) free_slot = &g_watches[i];
+    if (wd <= 0) return;
+    char *copy = strdup(host_path);
+    if (!copy) return;
+    for (;;) {
+        watches_lock();
+        struct ddnatv_watch *free_slot = NULL, *slot = NULL;
+        for (int i = 0; i < g_nwatches && !slot; i++) {
+            if (g_watches[i].fd == fd && g_watches[i].wd == wd) slot = &g_watches[i];
+            else if (!g_watches[i].wd && !free_slot) free_slot = &g_watches[i];
+        }
+        if (!slot) slot = free_slot;
+        if (slot) {
+            slot->fd = fd;
+            slot->wd = wd;
+            // IN_MASK_ADD widens the watch the path already has
+            slot->mask = (mask & IN_MASK_ADD) && slot == free_slot ? mask & ~IN_MASK_ADD
+                         : (mask & IN_MASK_ADD)                    ? slot->mask | (mask & ~IN_MASK_ADD)
+                                                                   : mask;
+            char *old = slot->path;
+            slot->path = copy;
+            watches_unlock();
+            free(old);
+            return;
+        }
+        int had = g_nwatches;
+        watches_unlock();
+        int want = had ? had * 2 : 64;
+        struct ddnatv_watch *more = calloc((size_t)want, sizeof(*more)), *old = more;
+        if (!more) {
+            free(copy);
+            return;
+        }
+        watches_lock();
+        if (g_nwatches == had) {
+            if (had) memcpy(more, g_watches, sizeof(*more) * (size_t)had);
+            old = g_watches;
+            g_watches = more;
+            g_nwatches = want;
+        }
+        watches_unlock();
+        free(old);
     }
-    if (!slot) slot = free_slot;
-    if (slot) {
-        slot->fd = fd;
-        slot->wd = wd;
-        // IN_MASK_ADD widens the watch the path already has
-        slot->mask = (mask & IN_MASK_ADD) && slot == free_slot ? mask & ~IN_MASK_ADD
-                     : (mask & IN_MASK_ADD)                    ? slot->mask | (mask & ~IN_MASK_ADD)
-                                                               : mask;
-        memcpy(slot->path, host_path, len + 1);
-    }
-    watches_unlock();
 }
 
 int inotify_rm_watch(int fd, int wd) {
@@ -48,7 +71,7 @@ int inotify_rm_watch(int fd, int wd) {
     if (!orig_inotify_rm_watch) return -1;
     int r = orig_inotify_rm_watch(fd, wd);
     watches_lock();
-    for (int i = 0; i < DDNATV_WATCHES; i++)
+    for (int i = 0; i < g_nwatches; i++)
         if (g_watches[i].fd == fd && g_watches[i].wd == wd) g_watches[i].wd = 0;
     watches_unlock();
     return r;
@@ -67,7 +90,7 @@ static long watch_syscall(long n, long a, long b, long c) {
 // Called by the snapshot restore in a restored process before its threads run: raw system calls only,
 // and no thread-local state (the thread pointer is still the restorer's).
 __attribute__((visibility("default"))) void ddnatv_rewatch(void) {
-    for (int i = 0; i < DDNATV_WATCHES; i++) {
+    for (int i = 0; i < g_nwatches; i++) {
         struct ddnatv_watch *w = &g_watches[i];
         if (!w->wd) continue;
         int fd = w->fd, done = 0;
@@ -77,7 +100,7 @@ __attribute__((visibility("default"))) void ddnatv_rewatch(void) {
         // one gets the number the program knows
         for (int next = 1;;) {
             struct ddnatv_watch *lowest = NULL;
-            for (int j = i; j < DDNATV_WATCHES; j++)
+            for (int j = i; j < g_nwatches; j++)
                 if (g_watches[j].wd >= next && g_watches[j].fd == fd && (!lowest || g_watches[j].wd < lowest->wd)) lowest = &g_watches[j];
             if (!lowest || lowest->wd - next > 4096) break;
             while (next < lowest->wd) {

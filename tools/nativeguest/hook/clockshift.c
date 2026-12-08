@@ -113,12 +113,20 @@ static long shift_trapped(long nr, const unsigned long long *x) {
         return shift_marked(115, (long)x[0], (long)x[1], (long)&moved, (long)x[3], 0);
     }
     case 86: {  // timerfd_settime(fd, TFD_TIMER_ABSTIME, new, old)
-        int64_t shift = shift_of_clock(shift_fd_clock((long)x[0]));
-        if (!shift || !x[2]) break;
+        // through a duplicate, so the clock read and the call reach one timer if another thread reuses fd
+        long own = shift_syscall(23, (long)x[0], 0, 0, 0, 0, 0);
+        long fd = own >= 0 ? own : (long)x[0];
+        int64_t shift = shift_of_clock(shift_fd_clock(fd));
         struct shift_ts set[2];
-        memcpy(set, (const void *)x[2], sizeof(set));
-        if (set[1].sec || set[1].nsec) shift_add(&set[1], -shift);
-        return shift_marked(86, (long)x[0], (long)x[1], (long)set, (long)x[3], 0);
+        const void *given = (const void *)x[2];
+        if (shift && given) {
+            memcpy(set, given, sizeof(set));
+            if (set[1].sec || set[1].nsec) shift_add(&set[1], -shift);
+            given = set;
+        }
+        long r = shift_marked(86, fd, (long)x[1], (long)given, (long)x[3], 0);
+        if (own >= 0) shift_syscall(57, own, 0, 0, 0, 0, 0);
+        return r;
     }
     case 98: {  // futex(word, FUTEX_WAIT_BITSET or FUTEX_LOCK_PI2, value, deadline, unused, bits)
         if (!g_shift_mono_ns || !x[3]) break;
