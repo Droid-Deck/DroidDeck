@@ -32,8 +32,17 @@ class SessionActivityProtonSeedTest {
 
         val own = body("SessionActivity.kt", "private fun installOwnProton(")
         assertTrue(own.contains("DesktopCatalog.ownProtonMissing(this)) return null"))
-        assertTrue(own.contains("extras.tools.first { it.id == extras.OWN }"))
+        assertTrue(own.contains("val tool = ownProtonTool()"))
+        val tool = body("SessionActivity.kt", "private fun ownProtonTool(")
+        assertTrue(tool.contains("extras.tools.first { it.id == extras.OWN }"))
         assertTrue(own.contains("extras.install(this, tool, cancellation)"))
+    }
+
+    @Test fun theStartupLabelDoesNotCallDroidDeckProtonValveProton() {
+        val start = body("SessionActivity.kt", "private fun installThenStart(")
+        val install = body("SessionActivity.kt", "private fun installProton(")
+        assertTrue(start.contains("first == PROTON_LINES") && start.contains("R.string.pextra_installing, ownProtonTool().name"))
+        assertTrue(install.indexOf("return installOwnProton()") in 0 until install.indexOf("PROTON_LINES.downloading"))
     }
 
     @Test fun startupInstallKeepsTheForegroundNotificationUntilItFinishes() {
