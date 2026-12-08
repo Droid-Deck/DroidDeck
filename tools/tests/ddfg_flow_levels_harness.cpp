@@ -382,17 +382,10 @@ void clear_external_images() {
     external_views.clear();
 }
 
-void execute_recorded_ops(int finest) {
-    VkImage prev_img = VK_NULL_HANDLE, curr_img = VK_NULL_HANDLE;
-    for (const auto &op : recorded_ops) {
-        if (op.kind == RecordedOp::DISPATCH && op.pipeline == SYNTH) {
-            prev_img = views.at(op.bindings.at(32).view);
-            curr_img = views.at(op.bindings.at(33).view);
-            break;
-        }
-    }
+void execute_recorded_ops(int finest, uint64_t expected_prev_content, uint64_t expected_curr_content) {
     int prewarp_level = finest;
     int flow_level = levels - 1;
+    bool saw_synth = false;
     for (const auto &op : recorded_ops) {
         if (op.kind == RecordedOp::BARRIER) {
             if (op.oldLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
@@ -421,34 +414,45 @@ void execute_recorded_ops(int finest) {
                 assert(gpu_content.at(in_img) != 0);
                 gpu_content[out_img] = mix64(0x444f574eull, gpu_content.at(in_img));
             } else if (op.pipeline == GLOBAL_MOTION) {
-                const uint64_t prev_src = gpu_content.at(prev_img);
-                const uint64_t curr_src = gpu_content.at(curr_img);
-                assert(prev_src != 0 && curr_src != 0);
+                assert(expected_prev_content != 0 && expected_curr_content != 0);
                 const VkImage prev_pyr = views.at(op.bindings.at(32).view);
                 const VkImage curr_pyr = views.at(op.bindings.at(33).view);
                 assert(gpu_layout.at(prev_pyr) == VK_IMAGE_LAYOUT_GENERAL);
                 assert(gpu_layout.at(curr_pyr) == VK_IMAGE_LAYOUT_GENERAL);
-                assert(gpu_content.at(prev_pyr) == expected_pyr_content(3, prev_src));
-                assert(gpu_content.at(curr_pyr) == expected_pyr_content(3, curr_src));
+                assert(gpu_content.at(prev_pyr) == expected_pyr_content(3, expected_prev_content));
+                assert(gpu_content.at(curr_pyr) == expected_pyr_content(3, expected_curr_content));
             } else if (op.pipeline == PREWARP) {
-                const uint64_t curr_src = gpu_content.at(curr_img);
+                assert(expected_curr_content != 0);
                 const VkImage curr_pyr = views.at(op.bindings.at(32).view);
                 assert(gpu_layout.at(curr_pyr) == VK_IMAGE_LAYOUT_GENERAL);
-                assert(gpu_content.at(curr_pyr) == expected_pyr_content(prewarp_level, curr_src));
+                assert(gpu_content.at(curr_pyr) == expected_pyr_content(prewarp_level, expected_curr_content));
                 prewarp_level++;
             } else if (op.pipeline == FLOW3 || op.pipeline == FLOW4) {
-                const uint64_t prev_src = gpu_content.at(prev_img);
+                assert(expected_prev_content != 0);
                 const VkImage prev_pyr = views.at(op.bindings.at(32).view);
                 assert(gpu_layout.at(prev_pyr) == VK_IMAGE_LAYOUT_GENERAL);
-                assert(gpu_content.at(prev_pyr) == expected_pyr_content(flow_level, prev_src));
+                assert(gpu_content.at(prev_pyr) == expected_pyr_content(flow_level, expected_prev_content));
                 flow_level--;
             } else if (op.pipeline == FLOW_REG) {
-                const uint64_t prev_src = gpu_content.at(prev_img);
+                assert(expected_prev_content != 0);
                 const VkImage prev_pyr = views.at(op.bindings.at(34).view);
                 assert(gpu_layout.at(prev_pyr) == VK_IMAGE_LAYOUT_GENERAL);
-                assert(gpu_content.at(prev_pyr) == expected_pyr_content(finest, prev_src));
+                assert(gpu_content.at(prev_pyr) == expected_pyr_content(finest, expected_prev_content));
+            } else if (op.pipeline == SYNTH) {
+                assert(expected_prev_content != 0 && expected_curr_content != 0);
+                const VkImage prev_img = views.at(op.bindings.at(32).view);
+                const VkImage curr_img = views.at(op.bindings.at(33).view);
+                assert(gpu_layout.at(prev_img) == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                assert(gpu_layout.at(curr_img) == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                assert(gpu_content.at(prev_img) == expected_prev_content);
+                assert(gpu_content.at(curr_img) == expected_curr_content);
+                saw_synth = true;
             }
         }
+    }
+    if (saw_synth) {
+        assert(prewarp_level == levels);
+        assert(flow_level == finest - 1);
     }
     recorded_ops.clear();
 }
@@ -637,30 +641,38 @@ int main(int argc, char **argv) {
             auto expected_reused = [&](int p, unsigned gens) {
                 return expected_full(p, gens) - 7u;
             };
-            auto step = [&](uint32_t w, uint32_t h, bool generate, bool commit) -> unsigned {
+            auto step_engine = [&](ddfg::Engine &eng, uint64_t &last_completed, int p,
+                                   uint32_t w, uint32_t h, bool generate, bool commit) -> unsigned {
                 gpu_pending = false;
                 recorded_ops.clear();
                 const auto first_disp = dispatches.size();
-                const auto source = external_image(w, h, ++next_content);
+                const uint64_t curr_content = ++next_content;
+                const auto source = external_image(w, h, curr_content);
                 std::vector<VkImageView> outs;
-                const auto count = generate ? engine.plan(generations) : 0u;
-                engine.process(reinterpret_cast<VkCommandBuffer>(1), views.at(source), w, h, count);
+                const auto count = generate ? eng.plan(generations) : 0u;
+                eng.process(reinterpret_cast<VkCommandBuffer>(1), views.at(source), w, h, count);
                 for (unsigned g = 0; g < count; g++) {
                     const auto out = external_image(w, h, 0);
                     outs.push_back(out);
-                    engine.generateInto(reinterpret_cast<VkCommandBuffer>(1), g, count,
-                                        views.at(out), out, w, h);
+                    eng.generateInto(reinterpret_cast<VkCommandBuffer>(1), g, count,
+                                     views.at(out), out, w, h);
                 }
                 const auto ran = static_cast<unsigned>(dispatches.size() - first_disp);
                 if (commit) {
-                    execute_recorded_ops(ddfg::FrameGen::flowFinestForPreset(active_preset));
-                    engine.commitRecorded();
+                    execute_recorded_ops(ddfg::FrameGen::flowFinestForPreset(p), last_completed, curr_content);
+                    eng.commitRecorded();
+                    last_completed = curr_content;
                 } else {
                     recorded_ops.clear();
+                    eng.discardRecorded();
                 }
                 clear_external_images();
                 gpu_pending = true;
                 return ran;
+            };
+            uint64_t last_completed = 0;
+            auto step = [&](uint32_t w, uint32_t h, bool generate, bool commit) -> unsigned {
+                return step_engine(engine, last_completed, active_preset, w, h, generate, commit);
             };
 
             engine.configure(generations + 1, model, active_preset, 0.6f);
@@ -685,20 +697,47 @@ int main(int argc, char **argv) {
             }
 
             if (mode == "reuse-edge-cases") {
-                // 1a. Aborted/uncommitted pass without discard must still fail safe on the next frame.
+                // 1a. Aborted warm recording + discard rolls back input slot and rebuilds both pyramids
+                // from the last completed input on the next frame, then resumes reuse.
                 assert(step(width, height, true, false) == expected_reused(active_preset, generations));
                 const auto wa = descriptor_writes;
                 assert(step(width, height, true, true) == expected_full(active_preset, generations));
                 assert(descriptor_writes - wa == 2 + 3 * generations);
                 assert(step(width, height, true, true) == expected_reused(active_preset, generations));
 
-                // 1b. Aborted pass followed by discardRecorded() + a stray commitRecorded() must not
-                // promote the aborted pyramid metadata, even on a brand-new UNDEFINED bank.
+                // 1b. Warm engine discard followed by a stray commitRecorded() must not promote the
+                // aborted recording; the next frame rebuilds both pyramids from the last completed input.
                 assert(step(width, height, true, false) == expected_reused(active_preset, generations));
-                engine.discardRecorded();
                 engine.commitRecorded();
                 assert(step(width, height, true, true) == expected_full(active_preset, generations));
                 assert(step(width, height, true, true) == expected_reused(active_preset, generations));
+
+                // 1c. Fresh engine (UNDEFINED pyramid banks and ring): aborting a warm-up copy keeps
+                // plan()==0, and aborting the very first generated recording + discard + stray commit
+                // leaves both banks UNDEFINED so the next eligible pair rebuilds both before reusing.
+                {
+                    gpu_pending = false;
+                    ddfg::Engine fresh;
+                    uint64_t fresh_last = 0;
+                    assert(fresh.init(VkTable{}, reinterpret_cast<VkPhysicalDevice>(1),
+                                      reinterpret_cast<VkDevice>(2), 0, reinterpret_cast<VkQueue>(3)));
+                    fresh.configure(generations + 1, model, active_preset, 0.6f);
+                    assert(fresh.prepare(width, height, VK_FORMAT_R8G8B8A8_UNORM));
+                    assert(step_engine(fresh, fresh_last, active_preset, width, height, true, true) == 0);
+                    assert(step_engine(fresh, fresh_last, active_preset, width, height, true, false) == 0);
+                    fresh.commitRecorded();
+                    assert(fresh.plan(generations) == 0);
+                    assert(step_engine(fresh, fresh_last, active_preset, width, height, true, true) == 0);
+                    assert(fresh.plan(generations) == generations);
+                    assert(step_engine(fresh, fresh_last, active_preset, width, height, true, false) ==
+                           expected_full(active_preset, generations));
+                    fresh.commitRecorded();
+                    assert(step_engine(fresh, fresh_last, active_preset, width, height, true, true) ==
+                           expected_full(active_preset, generations));
+                    assert(step_engine(fresh, fresh_last, active_preset, width, height, true, true) ==
+                           expected_reused(active_preset, generations));
+                    gpu_pending = false;
+                }
 
                 // 2. Skipped generation frame (plan == 0) invalidates direct reuse cleanly.
                 assert(step(width, height, false, true) == 0);
@@ -707,6 +746,7 @@ int main(int argc, char **argv) {
 
                 // 3. Engine::reset() drops history and rebuilds both pyramids on the next pair.
                 engine.reset();
+                last_completed = 0;
                 assert(step(width, height, true, true) == 0);
                 assert(step(width, height, true, true) == 0);
                 assert(step(width, height, true, true) == expected_full(active_preset, generations));
@@ -723,6 +763,7 @@ int main(int argc, char **argv) {
                 gpu_pending = false;
                 width += 16; height += 8;
                 assert(engine.prepare(width, height, VK_FORMAT_R8G8B8A8_UNORM));
+                last_completed = 0;
                 assert(step(width, height, true, true) == 0);
                 assert(step(width, height, true, true) == 0);
                 assert(step(width, height, true, true) == expected_full(active_preset, generations));

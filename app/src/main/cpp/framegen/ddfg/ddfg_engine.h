@@ -69,6 +69,11 @@ private:
     VkFormat builtFmt_ = VK_FORMAT_UNDEFINED;
     uint64_t frames_ = 0;
     uint64_t nextFrameId_ = 0;
+    bool     processPending_ = false;
+    int      savedCurr_ = 0;
+    uint32_t savedHistory_ = 0;
+    bool     savedSlotValid_ = false;
+    uint64_t savedSlotFrameId_ = 0;
 };
 
 }

@@ -595,6 +595,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
 
     if (n_gen) g_submitted_since_ready = 1;
     fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen);
+    g_recorded_pending = 1;
     for (uint32_t g = 0; g < n_gen; g++) {
         fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h);
         gens[g] = g_ring[g].img;
@@ -623,10 +624,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         }
     }
     g_out_gens = (int)n_gen;
-    if (n_gen > 0) {
-        g_recorded_pending = 1;
-        g_completion_issue = issue;
-    }
+    if (n_gen > 0) g_completion_issue = issue;
     return (int)n_gen;
 }
 

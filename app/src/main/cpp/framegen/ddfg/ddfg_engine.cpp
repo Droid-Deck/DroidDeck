@@ -47,6 +47,7 @@ void Engine::abandon() {
     fg_.abandon();
     ring_[0] = Slot{};
     ring_[1] = Slot{};
+    processPending_ = false;
     dev_ = VK_NULL_HANDLE;
     queue_ = VK_NULL_HANDLE;
     phys_ = VK_NULL_HANDLE;
@@ -108,7 +109,7 @@ bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
         }
     }
     builtW_ = w; builtH_ = h; builtFmt_ = fmt;
-    history_ = 0; curr_ = 0; frames_ = 0;
+    history_ = 0; curr_ = 0; frames_ = 0; processPending_ = false;
     DDFG_LOGI("native: built %ux%u fmt=%d model=%d preset=%d flow=%.2f",
              w, h, (int)fmt, cfg_.model, cfg_.perfPreset, (double)cfg_.flowScale);
     return true;
@@ -125,8 +126,13 @@ uint32_t Engine::plan(uint32_t capacity) const {
 void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t w, uint32_t h,
                      uint32_t  ) {
     if (!valid()) return;
+    savedCurr_ = curr_;
+    savedHistory_ = history_;
     curr_ = 1 - curr_;
     Slot& dst = ring_[curr_];
+    savedSlotValid_ = dst.valid;
+    savedSlotFrameId_ = dst.frameId;
+    processPending_ = true;
 
     VkImageMemoryBarrier pre[2] = {
         bar(source, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -179,13 +185,27 @@ void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t cou
     (void)w; (void)h;
 }
 
-void Engine::commitRecorded() { fg_.commitRecorded(); }
+void Engine::commitRecorded() {
+    processPending_ = false;
+    fg_.commitRecorded();
+}
 
-void Engine::discardRecorded() { fg_.discardRecorded(); }
+void Engine::discardRecorded() {
+    if (processPending_) {
+        Slot& aborted = ring_[curr_];
+        aborted.valid = savedSlotValid_;
+        aborted.frameId = savedSlotFrameId_;
+        curr_ = savedCurr_;
+        history_ = savedHistory_;
+        processPending_ = false;
+    }
+    fg_.invalidatePyramids();
+}
 
 void Engine::reset() {
     history_ = 0;
     frames_ = 0;
+    processPending_ = false;
     ring_[0].valid = false;
     ring_[0].frameId = 0;
     ring_[1].valid = false;

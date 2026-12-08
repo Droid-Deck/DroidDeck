@@ -287,17 +287,28 @@ int main(void) {
     vkp_framegen_presented(0);
     assert(commits == 0 && discards == 0 && pacer_completions == 0);
 
-    // Aborted recording followed by multiplier 2x -> 3x ring rebuild (returns 0) and presentation
-    // must discard the aborted recording and never commit it.
-    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 1);
+    // Warm-up frame (plan == 0) still records fge_process(): abort discards it, completion commits it
+    // without feeding the pacer.
+    plan_count = 0;
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
     vkp_framegen_discard();
     assert(discards == 1 && commits == 0);
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
+    vkp_framegen_completed();
+    assert(commits == 1 && discards == 1 && pacer_completions == 0);
+
+    // Aborted recording followed by multiplier 2x -> 3x ring rebuild (returns 0) and presentation
+    // must discard the aborted recording and never commit it.
+    plan_count = 1;
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 1);
+    vkp_framegen_discard();
+    assert(discards == 2 && commits == 1);
     vkp_framegen_set_armed(1, 3, 0);
     plan_count = 2;
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
     vkp_framegen_completed();
     vkp_framegen_presented(0);
-    assert(commits == 0 && discards == 1);
+    assert(commits == 1 && discards == 2);
 
     // Even if a caller misses vkp_framegen_discard(), the next vkp_framegen_run() discards stale
     // pending state before an early return (ring rebuild).
@@ -307,20 +318,20 @@ int main(void) {
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
     vkp_framegen_completed();
     vkp_framegen_presented(0);
-    assert(commits == 0 && discards == 2);
+    assert(commits == 1 && discards == 3);
 
     // A completed recording commits on GPU fence completion even if outputs are never presented.
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 3);
     vkp_framegen_completed();
-    assert(commits == 1 && discards == 2 && pacer_completions == 1);
+    assert(commits == 2 && discards == 3 && pacer_completions == 1);
 
     // Swapchain-path completion commits DD-FG without feeding the display-layer pacer.
     vkp_framegen_set_layer_timing(0);
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 3);
     vkp_framegen_completed();
-    assert(commits == 2 && discards == 2 && pacer_completions == 1);
+    assert(commits == 3 && discards == 3 && pacer_completions == 1);
     vkp_framegen_presented(3);
-    assert(commits == 2);
+    assert(commits == 3);
 
     vkp_framegen_device_lost();
     return 0;
