@@ -795,13 +795,15 @@ with open(log, 'a') as out:
         self.assertEqual('', self.requests.read_text())
 
     def test_sync_fails_and_keeps_the_client_when_no_channel_has_the_build(self):
+        self.assertEqual(0, self.install().returncode)
         self.publish_client('publicbeta', '777')
-        before = (self.data / 'Steam/steamrtarm64/steam')
+        client = self.steam / 'steamrtarm64/steam'
+        before = client.read_text()
         result = self.sync('999')
         self.assertNotEqual(0, result.returncode)
         self.assertIn('no arm64 Steam client of build 999', result.stderr)
         self.assertEqual('123456', self.build())
-        self.assertNotEqual('publicbeta', before.read_text())
+        self.assertEqual(before, client.read_text())
 
     def test_sync_fails_when_no_cdn_answers(self):
         self.assertEqual(0, self.install().returncode)
