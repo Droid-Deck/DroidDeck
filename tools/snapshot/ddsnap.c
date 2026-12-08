@@ -626,13 +626,24 @@ static long inject(pid_t tid, long nr, long a0, long a1, long a2, long a3) {
   regs.regs[1] = (uint64_t)a1;
   regs.regs[2] = (uint64_t)a2;
   regs.regs[3] = (uint64_t)a3;
-  if (regs_set(tid, NT_PRSTATUS, &regs, sizeof(regs)) != 0) die("set regs of %d", tid);
-  if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) != 0) die("step %d", tid);
-  int status;
-  if (waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status)) die("thread %d left during a call", tid);
-  if (regs_get(tid, NT_PRSTATUS, &regs, sizeof(regs)) != 0) die("regs of %d", tid);
+  // A signal due to the thread stops the step before the call runs: it is set aside, the call made again, and
+  // the signal queued back afterwards, so neither the call's result nor the signal is lost.
+  siginfo_t held[8];
+  int nheld = 0, stepped = 0;
+  for (int attempt = 0; attempt < 8 && !stepped; attempt++) {
+    if (regs_set(tid, NT_PRSTATUS, &regs, sizeof(regs)) != 0) die("set regs of %d", tid);
+    if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) != 0) die("step %d", tid);
+    int status;
+    if (waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status)) die("thread %d left during a call", tid);
+    stepped = WSTOPSIG(status) == SIGTRAP;
+    if (!stepped && ptrace(PTRACE_GETSIGINFO, tid, 0, &held[nheld]) == 0) nheld++;
+  }
+  struct user_pt_regs after;
+  if (regs_get(tid, NT_PRSTATUS, &after, sizeof(after)) != 0) die("regs of %d", tid);
   if (regs_set(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0) die("restore regs of %d", tid);
-  return (long)regs.regs[0];
+  for (int i = 0; i < nheld; i++)
+    if (syscall(SYS_rt_tgsigqueueinfo, target, tid, held[i].si_signo, &held[i]) != 0) syscall(SYS_tgkill, target, tid, held[i].si_signo);
+  return stepped ? (long)after.regs[0] : -EINTR;
 }
 
 static int nseized;
