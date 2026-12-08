@@ -725,6 +725,17 @@ static int seize_process(pid_t pid) {
   return added;
 }
 
+// Lets go of a stopped process's threads.
+static void release_process(pid_t pid) {
+  for (int i = 0; i < nseized; i++) {
+    char path[96];
+    snprintf(path, sizeof(path), "/proc/%d/task/%d", pid, seized[i]);
+    if (access(path, F_OK) != 0) continue;
+    ptrace(PTRACE_DETACH, seized[i], 0, 0);
+    seized[i--] = seized[--nseized];
+  }
+}
+
 static int find_svc(void) {
   char path[64], line[1024];
   snprintf(path, sizeof(path), "/proc/%d/maps", target);
@@ -2271,6 +2282,17 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     int before = count;
     collect_set(list, count, list, &count);
     if (count != before) again = 1;
+  }
+  // A process can start lingering after the roots were chosen; stopped, its flag is final.
+  for (int i = 0; i < count; i++) {
+    if (!lingering(list[i])) continue;
+    say("%d has exited and only lingers: left out", list[i]);
+    release_process(list[i]);
+    list[i] = list[--count];
+    uint64_t c = vk_controls[i];
+    vk_controls[i] = vk_controls[count];
+    vk_controls[count] = c;
+    i--;
   }
   set.magic = SNAP_MAGIC;
   // as the session's programs read them, which is ahead of the kernel's in a session that runs shifted

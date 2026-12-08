@@ -77,6 +77,7 @@ struct obj {
   int pending;         // a callback or feedback the server has not answered yet
   int busy;            // a wl_buffer the compositor holds
   int awaiting_delete; // destroyed by the client; delete_id not seen yet
+  int frame;           // a wl_callback from wl_surface.frame: its done carries a time, not a serial
   uint32_t attached;   // a wl_surface: the buffer of its latest attach
   struct glob *globs;  // a wl_registry: the globals the client was told about, in order
   int nglobs;
@@ -94,6 +95,7 @@ struct rec {
   struct rec *onext;        // the target object's kept requests
   struct obj *target;
   struct obj *made;         // the object it created
+  struct obj *held;         // a wl_region a setter copied: kept, even destroyed, while the setter is
   uint16_t opcode;
   char policy;
   uint32_t key;             // setters: the first object argument
@@ -190,7 +192,11 @@ static struct obj *obj_new(struct conn *k, uint32_t id, const struct wlp_iface *
 
 /* ------------------------------------------------------------- records */
 
-static void rec_unlink(struct rec *r) {
+static void release_obj(struct conn *k, struct obj *o);
+
+// k is NULL when the whole connection goes: nothing held is released then.
+static void rec_unlink(struct conn *k, struct rec *r) {
+  struct obj *held = r->held;
   r->prev->next = r->next;
   r->next->prev = r->prev;
   if (r->target) {
@@ -203,16 +209,18 @@ static void rec_unlink(struct rec *r) {
   for (int i = 0; i < r->nfds; i++) close(r->fds[i]);
   free(r->words);
   free(r);
+  if (held && k) {
+    held->deps--;
+    if (held->zombie && held->deps <= 0) release_obj(k, held);
+  }
 }
-
-static void release_obj(struct conn *k, struct obj *o);
 
 // Drops everything kept for an object nothing needs any more, and then its parent if that was only
 // kept for it.
 static void drop_obj(struct conn *k, struct obj *o) {
-  while (o->recs) rec_unlink(o->recs);
+  while (o->recs) rec_unlink(k, o->recs);
   if (o->create) {
-    rec_unlink(o->create);
+    rec_unlink(k, o->create);
     o->create = NULL;
   }
   struct obj *p = o->parent;
@@ -561,7 +569,7 @@ static int64_t clock_shift_ns(void) {
 }
 
 static const struct wlp_iface *iface_wl_display, *iface_wl_registry, *iface_wl_callback, *iface_wl_surface, *iface_wl_buffer,
-    *iface_feedback, *iface_wl_keyboard, *iface_wl_pointer;
+    *iface_feedback, *iface_wl_keyboard, *iface_wl_pointer, *iface_wl_region;
 
 static void client_destroyed(struct conn *k, struct obj *o) {
   o->alive = 0;
@@ -592,7 +600,8 @@ static void on_request(struct conn *k, uint32_t *w, size_t nwords, int *fds, int
     return;
   }
   // kept before a destructor below may free o
-  const char *iface_name = o->iface->name;
+  const struct wlp_iface *oiface = o->iface;
+  const char *iface_name = oiface->name;
   uint32_t attached = o->iface == iface_wl_surface && !strcmp(m->name, "attach") ? w[2] : 0;
   struct obj *made = NULL;
   if (p.new_id) {
@@ -615,17 +624,25 @@ static void on_request(struct conn *k, uint32_t *w, size_t nwords, int *fds, int
         // Not replayed, but it still counts against its parent until the server answers.
         made->parent = NULL;
         o->deps--;
+        made->frame = o->iface == iface_wl_surface;
       }
       break;
     case 's': {
       uint32_t key = p.first_obj;
       for (struct rec *r = o->recs; r; r = r->onext)
         if (r->opcode == opcode && r->key == key && r->policy == 's') {
-          rec_unlink(r);
+          rec_unlink(k, r);
           break;
         }
       struct rec *r = rec_add(k, o, (uint16_t)opcode, 's', w, nwords, fds, nfds);
       r->key = key;
+      // The compositor copies a region when it is set (wl_surface.set_input_region): one destroyed
+      // before the commit still has to be there when this is replayed.
+      struct obj *region = key ? obj_get(k, key) : NULL;
+      if (region && region->alive && region->iface == iface_wl_region) {
+        r->held = region;
+        region->deps++;
+      }
       break;
     }
     case 'a':
@@ -667,7 +684,7 @@ static void on_request(struct conn *k, uint32_t *w, size_t nwords, int *fds, int
       return;
     }
     if (p.new_id && p.new_id < SERVER_ID_START) w[p.new_at] = up_alloc(k, p.new_id);
-    if (o->iface == iface_wl_registry && p.new_id) {
+    if (oiface == iface_wl_registry && p.new_id) {
       for (int i = 0; i < o->nglobs; i++)
         if (o->globs[i].cname == w[p.name_at]) {
           w[p.name_at] = o->globs[i].sname;
@@ -763,10 +780,14 @@ static void on_event(struct conn *k, uint32_t *w, size_t nwords, int *fds, int n
       w[3] = (uint32_t)(at / 1000000000LL);
       w[4] = (uint32_t)(at % 1000000000LL);
     }
-    if (o->iface == iface_wl_callback && !strcmp(m->name, "done") && nwords >= 3)
-      w[2] += (uint32_t)(clock_shift_ns() / 1000000LL);
+    if (o->iface == iface_wl_callback && o->frame && nwords >= 3) w[2] += (uint32_t)(clock_shift_ns() / 1000000LL);
     if (o->iface == iface_wl_buffer && !strcmp(m->name, "release")) o->busy = 0;
     if (o->iface == iface_wl_registry && !strcmp(m->name, "global")) {
+      // a global without a message table would carry descriptors the relay cannot count: never offered
+      if (!wlp_find((const char *)&w[4])) {
+        say("not offering %s: no table for it", (const char *)&w[4]);
+        return;
+      }
       struct glob *g = glob_by(o, 1, w[2]);
       if (!g) g = glob_add(o, k->generation > 1 ? glob_fresh_cname(o) : w[2], w[2], (const char *)&w[4]);
       w[2] = g->cname;
@@ -825,14 +846,15 @@ static int broker_ask(uint64_t ino) {
   return fd;
 }
 
-// Blocking write of one message to the new server during a replay.
+// Blocking write of one message to the new server during a replay; a server that takes nothing for five
+// seconds fails the replay, so the other clients are served again.
 static int replay_send(struct conn *k, const uint32_t *w, size_t nwords, const int *fds, int nfds) {
   side_queue(&k->s, w, nwords, fds, nfds);
-  for (;;) {
+  for (int stalled = 0;;) {
     int r = side_flush(&k->s);
     if (r <= 0) return r;
     struct pollfd p = {k->s.fd, POLLOUT, 0};
-    poll(&p, 1, 1000);
+    if (poll(&p, 1, 1000) <= 0 && ++stalled >= 5) return -1;
   }
 }
 
@@ -928,6 +950,22 @@ static void synth(struct conn *k, uint32_t id, uint32_t opcode, const uint32_t *
   queue_client(k, w, (size_t)(2 + nargs), NULL, 0);
 }
 
+// A replay that failed: what that compositor said is not passed on, and what the client still waits for
+// stays for the next attempt.
+static int replay_failed(struct conn *k) {
+  k->replaying = 0;
+  for (int i = 0; i < k->nfocus; i++) free(k->focus[i]);
+  k->nfocus = 0;
+  return -1;
+}
+
+// A frame callback's time: the compositor's milliseconds, on the session's clock (see on_event).
+static uint32_t frame_time_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint32_t)(((int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec + clock_shift_ns()) / 1000000LL);
+}
+
 static int replay(struct conn *k) {
   int s = connect_upstream();
   if (s < 0) return -1;
@@ -1001,7 +1039,7 @@ static int replay(struct conn *k) {
       if (replay_send(k, w, r->nwords, r->fds, r->nfds) != 0) {
         free(w);
         free(made);
-        return -1;
+        return replay_failed(k);
       }
       sent++;
       if (p.new_id && p.new_id < k->nobjs) made[p.new_id] = 1;
@@ -1014,7 +1052,10 @@ static int replay(struct conn *k) {
     free(w);
   }
   free(made);
-  int rt = replay_roundtrip(k, NULL, NULL, NULL);
+  if (replay_roundtrip(k, NULL, NULL, NULL) != 0) {
+    say("reconnect: no answer from the compositor after %d requests", sent);
+    return replay_failed(k);
+  }
   k->replaying = 0;
   for (int i = 0; i < k->nfocus; i++) {
     on_event(k, k->focus[i], (k->focus[i][1] >> 16) / 4, NULL, 0);
@@ -1023,13 +1064,13 @@ static int replay(struct conn *k) {
   if (k->nfocus) say("passed on %d keyboard and pointer focus events", k->nfocus);
   k->nfocus = 0;
   // Complete what the client was waiting for from the old compositor.
-  uint32_t now = (uint32_t)time(NULL);
+  uint32_t now = frame_time_ms(), serial = 0;
   int answered = 0, released = 0;
   for (uint32_t id = 1; id < k->nobjs; id++) {
     struct obj *o = k->objs[id];
     if (!o) continue;
     if (o->alive && o->pending) {
-      if (o->iface == iface_wl_callback) synth(k, id, 0, &now, 1);
+      if (o->iface == iface_wl_callback) synth(k, id, 0, o->frame ? &now : &serial, 1);
       else if (o->iface == iface_feedback) synth(k, id, 1, NULL, 0);  // discarded
       uint32_t del = id;
       synth(k, 1, 1, &del, 1);
@@ -1051,9 +1092,9 @@ static int replay(struct conn *k) {
       o->awaiting_delete = 0;
     }
   }
-  say("reconnected: %d requests replayed, %d skipped, %d callbacks answered, %d buffers released%s", sent, skipped, answered,
-      released, rt ? " (no answer from the compositor)" : "");
-  return rt;
+  say("reconnected: %d requests replayed, %d skipped, %d callbacks answered, %d buffers released", sent, skipped, answered,
+      released);
+  return 0;
 }
 
 /* ------------------------------------------------------------- main loop */
@@ -1063,7 +1104,10 @@ static void conn_free(struct conn *k) {
   if (k->s.fd >= 0) close(k->s.fd);
   side_drop_output(&k->c);
   side_drop_output(&k->s);
-  while (k->head.next != &k->head) rec_unlink(k->head.next);
+  for (int i = 0; i < k->c.ninfds; i++) close(k->c.infds[i]);
+  for (int i = 0; i < k->s.ninfds; i++) close(k->s.infds[i]);
+  for (int i = 0; i < k->nfocus; i++) free(k->focus[i]);
+  while (k->head.next != &k->head) rec_unlink(NULL, k->head.next);
   for (uint32_t i = 0; i < k->nobjs; i++) free(k->objs[i]);
   for (uint32_t i = 0; i < k->nsobjs; i++) free(k->sobjs[i]);
   free(k->objs);
@@ -1091,7 +1135,6 @@ static void dispatch(struct conn *k, struct side *from, int requests) {
     if (from->inlen - at < size) break;
     uint32_t *w = malloc(size);
     memcpy(w, from->in + at, size);
-    at += size;
     // how many descriptors this message carries
     int nf = 0;
     struct obj *o = obj_get(k, requests ? w[0] : cl_of(k, w[0]));
@@ -1102,6 +1145,12 @@ static void dispatch(struct conn *k, struct side *from, int requests) {
       struct parsed p;
       if (m && parse(m, w, size / 4, &p) == 0) nf = p.nfds;
     }
+    // its bytes can arrive before its descriptors, which a later sendmsg carries: it waits for them
+    if (nf > from->ninfds) {
+      free(w);
+      break;
+    }
+    at += size;
     int fds[16];
     side_take_fds(from, nf, fds);
     if (requests) on_request(k, w, size / 4, fds, nf);
@@ -1154,6 +1203,7 @@ int main(int argc, char **argv) {
   iface_feedback = wlp_find("wp_presentation_feedback");
   iface_wl_keyboard = wlp_find("wl_keyboard");
   iface_wl_pointer = wlp_find("wl_pointer");
+  iface_wl_region = wlp_find("wl_region");
   const char *dir = getenv("XDG_RUNTIME_DIR");
   struct sockaddr_un a = {.sun_family = AF_UNIX};
   if (argv[1][0] == '/') snprintf(a.sun_path, sizeof(a.sun_path), "%s", argv[1]);

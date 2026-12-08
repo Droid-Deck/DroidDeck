@@ -18,9 +18,10 @@ static __thread long local_count;
 static FILE *out;
 
 static uint32_t sum(void) {
-  uint32_t s = 0;
-  for (size_t i = 0; i < heap_size; i += 4096) s = s * 31 + heap[i];
-  return s;
+  uint64_t s = 0;
+  const uint64_t *words = (const uint64_t *)heap;
+  for (size_t i = 0; i < heap_size / sizeof(*words); i++) s = s * 31 + words[i];
+  return (uint32_t)(s ^ s >> 32);
 }
 
 static void nap(long ms) {
@@ -58,7 +59,7 @@ static void *player(void *arg) {
   for (;;) {
     pthread_mutex_lock(&lock);
     while (ball % 2 != me) pthread_cond_wait(&turn, &lock);
-    ball++;
+    __atomic_fetch_add(&ball, 1, __ATOMIC_RELAXED);  // deep() polls it without the lock
     local_count++;
     pthread_cond_broadcast(&turn);
     pthread_mutex_unlock(&lock);
