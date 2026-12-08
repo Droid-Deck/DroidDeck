@@ -24,10 +24,12 @@
 //! being left. A device whose objects are not one of the known layouts, or whose data format this
 //! code cannot reproduce, is left to Wine entirely.
 //!
-//! A device stays bound to the source it was opened on (the pad's source then: an app ring slot, or a
-//! Steam virtual pad's node and file). If the pad's source changes to another one (the app pad was
-//! opened before Steam's virtual pad took pad 0, Steam made a new virtual pad), the device answers
-//! through Wine from then on instead of reading the other controller.
+//! A device stays bound to the source it was opened on (an app ring slot, or a Steam virtual pad's
+//! node and file), taken from the same read of the source table that chose its pad (crate::mapping
+//! Binding), so a table change during creation cannot bind it to the replacement. If the pad's source
+//! is another one at any later check (the app pad was opened before Steam's virtual pad took pad 0,
+//! Steam made a new virtual pad), the device answers through Wine from then on instead of reading
+//! the other controller.
 //!
 //! Force feedback: Wine's DirectInput opens winexinput's &IG_ device for these pads, which has no PID
 //! collection, so Wine offers no force feedback on it. Unless DD_DIRECTCONTROLLER_DINPUT_FF=0 or
@@ -62,10 +64,10 @@ use crate::format::{action_map_format, copy_state, init_user_format, Action, App
 use crate::fx::{self, Ctx, FfDev, Kind, Lookup, ObjRef};
 use crate::guid::*;
 use crate::hid::{PAGE_GENERIC, U_HAT};
-use crate::mapping;
+use crate::mapping::{self, Binding, Check};
 use crate::pad::{canonical, Pad};
 use crate::queue::INFINITE;
-use crate::ring::{Cursor, Kind as SrcKind, Snap};
+use crate::ring::{Cursor, Snap};
 use crate::scale::ObjProps;
 
 /// Set in DllMain(PROCESS_DETACH): other threads are gone, never wait for them.
@@ -88,9 +90,10 @@ struct State {
     event: usize,
     /// The source the cursors and the engine's ranges belong to (sources::Src::token).
     token: u32,
-    /// The source the device was opened on (kind, file token); None until one is seen.
-    bound: Option<(SrcKind, u32)>,
-    /// The pad's source became another one: Wine's path from then on.
+    /// The source the device was opened on (from the table read that chose its pad); lost: the pad's
+    /// source became another one, Wine's path from then on.
+    bound: Binding,
+    /// = bound.lost()
     unbound: bool,
     /// The buffered-data reader (GetDeviceData, Poll, the watcher).
     data: Cursor,
@@ -200,33 +203,29 @@ impl Proxy {
         &self.vtbl_a as *const _ as P
     }
 
-    /// Under the pad lock: whether `s` is still the source the device was opened on (an app ring: the
-    /// same slot, whose generation moves when the pad reconnects; a Steam virtual pad: the same node
-    /// and file, as Steam makes a new file for a new pad). The first source seen binds a device that
-    /// had none. Another one unbinds the device for good (said once).
+    /// Under the pad lock: whether `s` is still the source the device was opened on (crate::mapping
+    /// same_source: an app ring the same slot, a Steam virtual pad the same node and file). Another
+    /// one unbinds the device for good (said once).
     fn source_matches(&self, st: &mut State, s: &Src) -> bool {
-        if st.unbound {
-            return false;
+        match st.bound.check((s.kind, s.token)) {
+            Check::Same => true,
+            Check::Lost { first, was } => {
+                st.unbound = true;
+                if first {
+                    let w = was.map(|(k, _)| sources::kind_text(&k));
+                    let now = sources::kind_text(&s.kind);
+                    log!(
+                        "pad {}: {}: opened on {}, the pad is now {}{}: this device answers through Wine's DirectInput from now on",
+                        self.pad,
+                        self.name.as_str(),
+                        w.as_ref().map_or("?", |t| t.as_str()),
+                        now.as_str(),
+                        if was.is_some_and(|(k, _)| k == s.kind) { " (a new file)" } else { "" }
+                    );
+                }
+                false
+            }
         }
-        let Some((kind, token)) = st.bound else {
-            st.bound = Some((s.kind, s.token));
-            return true;
-        };
-        if kind == s.kind && (matches!(kind, SrcKind::App(_)) || token == s.token) {
-            return true;
-        }
-        st.unbound = true;
-        let was = sources::kind_text(&kind);
-        let now = sources::kind_text(&s.kind);
-        log!(
-            "pad {}: {}: opened on {}, the pad is now {}{}: this device answers through Wine's DirectInput from now on",
-            self.pad,
-            self.name.as_str(),
-            was.as_str(),
-            now.as_str(),
-            if kind == s.kind { " (a new file)" } else { "" }
-        );
-        false
     }
 
     /// The binding against the pad's current source (no source right now: unchanged).
@@ -1361,9 +1360,10 @@ unsafe fn order_of(en: &Enumerator, me: &Guid) -> Option<(usize, usize)> {
     found.then_some((k, n))
 }
 
-/// The pad Wine's device `real_w` (created with instance GUID `inst_guid`) is, and how that was
-/// decided; Err(why) for a device left to Wine.
-unsafe fn resolve(real_w: P, inst: &DIDEVICEINSTANCEW, path: &[WCHAR], en: &Enumerator) -> Result<(usize, &'static str), &'static str> {
+/// The pad Wine's device `real_w` (created with instance GUID `inst_guid`) is, how that was decided,
+/// and the pad's source identity in the same table read (what the device is bound to); Err(why) for
+/// a device left to Wine.
+unsafe fn resolve(real_w: P, inst: &DIDEVICEINSTANCEW, path: &[WCHAR], en: &Enumerator) -> Result<(usize, &'static str, Option<mapping::SrcId>), &'static str> {
     let Some((vid, pid)) = vid_pid(&inst.guidProduct) else { return Err("not a HID device") };
     let serial = mapping::serial_from_path(path);
     let candidate = mapping::order_candidate(vid, pid, serial);
@@ -1372,7 +1372,9 @@ unsafe fn resolve(real_w: P, inst: &DIDEVICEINSTANCEW, path: &[WCHAR], en: &Enum
     }
     let order = if candidate { order_of(en, &inst.guidInstance) } else { None };
     let _ = real_w;
-    mapping::map(vid, pid, serial, order, &sources::sources().0)
+    let set = sources::sources().0;
+    let (pad, how) = mapping::map(vid, pid, serial, order, &set)?;
+    Ok((pad, how, set.id(pad)))
 }
 
 unsafe extern "system" fn collect_object(inst: *const DIDEVICEOBJECTINSTANCEW, ctx: P) -> BOOL {
@@ -1417,7 +1419,7 @@ unsafe fn ff_pad(real_w: P, en: &Enumerator) -> Option<usize> {
         return None;
     }
     let path = device_path(real_w);
-    let (pad, _) = resolve(real_w, &inst, &path, en).ok()?;
+    let (pad, _, _) = resolve(real_w, &inst, &path, en).ok()?;
     let mut objs: Vec<(u32, u32, Guid, u16, u16)> = Vec::new();
     for kind in [DIDFT_AXIS, DIDFT_POV, DIDFT_BUTTON] {
         if (vt::<DevVtbl>(real_w).EnumObjects)(real_w, collect_object as *mut c_void, &mut objs as *mut _ as P, kind) < 0 {
@@ -1460,7 +1462,7 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
     };
     let name = &inst.tszProductName[..wlen(inst.tszProductName.as_ptr(), MAX_PATH)];
     let path = device_path(real_w);
-    let (pad, how) = match resolve(real_w, &inst, &path, en) {
+    let (pad, how, bound) = match resolve(real_w, &inst, &path, en) {
         Ok(x) => x,
         Err(why) => return fail(Some(text!(400, "{} ({:04x}:{:04x}) left to Wine: {}; path {}", W(name), vid, pid, why, W(&path)))),
     };
@@ -1516,8 +1518,6 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
     }
     let direct = sources::direct();
     let nobj = eng.objs.len();
-    // the source the device is opened on (resolve chose the pad from the same table)
-    let bound = sources::with(pad, |s, _| (s.kind, s.token));
 
     // force feedback: offered here unless switched off or Wine's device has its own (then it stays
     // Wine's, as before)
@@ -1551,7 +1551,7 @@ pub unsafe fn try_wrap(dev: P, ansi: bool, guid: &Guid, version: u32, seq: &Arc<
             acquired: false,
             event: 0,
             token: 0,
-            bound,
+            bound: Binding::new(bound),
             unbound: false,
             data: Cursor::default(),
             taps: Cursor::default(),

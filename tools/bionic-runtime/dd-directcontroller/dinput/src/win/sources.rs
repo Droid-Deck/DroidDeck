@@ -31,7 +31,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering
 
 use super::ffi::*;
 use super::rt::{env, env_is, Lock, Text, W};
-use crate::mapping::Sources;
+use crate::mapping::{Sources, SrcId};
 use crate::pad::{Ranges, ABS_CNT};
 use crate::ring::{self, Kind, Snap, SourcePref, View};
 
@@ -104,6 +104,8 @@ struct Eval {
     steam: Vec<(u32, Mapped)>,
     /// The kinds in the table, per pad.
     table: [Option<Kind>; PADS],
+    /// The source identities in the table (kind, file token), per pad.
+    ids: [Option<SrcId>; PADS],
 }
 
 static EVAL: Lock<Option<Eval>> = Lock::new(None);
@@ -111,7 +113,9 @@ static INIT: AtomicU32 = AtomicU32::new(0); // 0 not yet, 1 running, 2 done
 static PATHMODE: AtomicU32 = AtomicU32::new(0);
 static WINE_DOS: AtomicUsize = AtomicUsize::new(0);
 static TOKEN: AtomicU32 = AtomicU32::new(1);
-static SET: Lock<Sources> = Lock::new(Sources { steam: false, n: 0, pads: [0; 4] });
+/// The table as device resolution reads it: the pads and their source identities, published together
+/// (one read gives the pad a device is and the identity to bind it to).
+static SET: Lock<Sources> = Lock::new(Sources { steam: false, n: 0, pads: [0; 4], ids: [None; 4] });
 static SET_GEN: AtomicU32 = AtomicU32::new(0);
 static LAST_EVAL: AtomicU64 = AtomicU64::new(0);
 
@@ -418,6 +422,7 @@ pub fn init() {
         app_logged: [0; PADS],
         steam: Vec::new(),
         table: [None; PADS],
+        ids: [None; PADS],
     });
     let have_ctl = ctl.is_some();
     *CTL.lock() = ctl;
@@ -581,6 +586,7 @@ fn evaluate() {
         table[*p] = Some(*k);
     }
     // the table: a pad whose source changed gets the new view (readers hold the pad lock)
+    let mut ids: [Option<SrcId>; PADS] = [None; PADS];
     for p in 0..PADS {
         let want: Option<Src> = table[p].and_then(|k| {
             let m = match k {
@@ -589,6 +595,7 @@ fn evaluate() {
             }?;
             Some(Src { kind: k, view: m.view, ranges: m.ranges, token: m.token })
         });
+        ids[p] = want.map(|w| (w.kind, w.token));
         let l = pad_lock(p).unwrap();
         let mut s = l.lock();
         if s.src.map(|x| x.token) != want.map(|x| x.token) {
@@ -600,10 +607,15 @@ fn evaluate() {
     for m in retired {
         m.unmap();
     }
+    // after the pad table: a device resolved from the old set binds to the old identity and finds the
+    // new source at its first check (Wine's path), never the other way round
+    if table != e.table || ids != e.ids {
+        e.ids = ids;
+        *SET.lock() = Sources::from_list(&list).with_ids(ids);
+        SET_GEN.fetch_add(1, Ordering::AcqRel);
+    }
     if table != e.table {
         e.table = table;
-        *SET.lock() = Sources::from_list(&list);
-        SET_GEN.fetch_add(1, Ordering::AcqRel);
         let mut t = Text::<400>::new();
         if list.is_empty() {
             let _ = match e.pref {
