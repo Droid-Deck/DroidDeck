@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">Automático pausa e retoma quando o app reaparece. Nativo prepara a Steam para a suspensão antes. Manual aguarda Retomar. Nunca continua em execução.</string>
     <string name="mode_background_downloads">Manter downloads ativos</string>
     <string name="mode_background_downloads_hint">Adia a suspensão em segundo plano enquanto a Steam estiver baixando.</string>
+    <string name="mode_disk_spill">Suspender para o armazenamento</string>
+    <string name="mode_disk_spill_hint">Enquanto uma sessão está suspensa, a memória dela é gravada no armazenamento em vez de ficar na RAM, então o Android tem menos chance de encerrá-la. Retomar leva um pouco mais de tempo.</string>
     <string name="mode_suspend_note">Automático pausa em segundo plano e retoma quando o app reaparece. Manual aguarda Retomar. Nunca continua em execução.</string>
     <string name="mode_startup">Inicialização</string>
     <string name="mode_startup_session">Abrir ao iniciar</string>

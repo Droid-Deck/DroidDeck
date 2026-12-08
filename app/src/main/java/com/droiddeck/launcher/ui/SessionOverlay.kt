@@ -267,6 +267,7 @@ class DrawerActions(
     val oscMode: String,
     val suspendPolicy: String,
     val steamDownloadsInBackground: Boolean = false,
+    val diskSpill: Boolean = false,
     val micAvailable: Boolean = false,
     val micEnabled: Boolean = false,
     val onMicEnabled: (Boolean) -> Unit = {},
@@ -364,6 +365,7 @@ class DrawerActions(
     val onAirTriggerLed: (AirTriggerLed) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
+    val onDiskSpill: (Boolean) -> Unit = {},
     val onBackActionsInverted: (Boolean) -> Unit,
     val lowLatency: Boolean = true,
     val onLowLatency: (Boolean) -> Unit = {},
@@ -1181,6 +1183,11 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
             host, "background-downloads", stringResource(R.string.mode_background_downloads),
             stringResource(R.string.mode_background_downloads_hint), a.steamDownloadsInBackground,
             chipModifier = track("background-downloads"), onChange = a.onSteamDownloadsInBackground,
+        )
+        if (a.suspendPolicy != SessionPrefs.SUSPEND_NEVER) ToggleRow(
+            host, "disk-spill", stringResource(R.string.mode_disk_spill),
+            stringResource(R.string.mode_disk_spill_hint), a.diskSpill,
+            chipModifier = track("disk-spill"), onChange = a.onDiskSpill,
         )
         if (a.pipSupported) ToggleRow(host, "pip-auto", stringResource(R.string.pip_auto), null,
             a.pipAutoEnter, chipModifier = track("pip-auto"), onChange = a.onPipAutoEnter)

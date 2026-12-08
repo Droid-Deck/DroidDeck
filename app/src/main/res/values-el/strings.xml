@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">Το Αυτόματο θέτει σε παύση και συνεχίζει όταν εμφανίζεται. Το Εγγενής προετοιμάζει πρώτα το Steam για αδρανοποίηση. Το Μη αυτόματο περιμένει το Συνέχιση. Το Ποτέ συνεχίζει να εκτελείται.</string>
     <string name="mode_background_downloads">Διατήρηση των λήψεων σε εξέλιξη</string>
     <string name="mode_background_downloads_hint">Καθυστερεί την αναστολή παρασκηνίου όσο το Steam κάνει ενεργά λήψη.</string>
+    <string name="mode_disk_spill">Αναστολή στον αποθηκευτικό χώρο</string>
+    <string name="mode_disk_spill_hint">Όσο μια συνεδρία κοιμάται, η μνήμη της γράφεται στον αποθηκευτικό χώρο αντί να μένει στη RAM, ώστε το Android να την τερματίζει πιο δύσκολα. Η επαναφορά διαρκεί λίγο περισσότερο.</string>
     <string name="mode_suspend_note">Το Αυτόματο θέτει σε παύση στο παρασκήνιο και συνεχίζει όταν εμφανίζεται. Το Μη αυτόματο περιμένει το Συνέχιση. Το Ποτέ συνεχίζει να εκτελείται.</string>
     <string name="mode_startup">Εκκίνηση</string>
     <string name="mode_startup_session">Άνοιγμα κατά την εκκίνηση</string>

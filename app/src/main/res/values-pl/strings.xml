@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">„Auto” wstrzymuje i wznawia po powrocie. „Natywnie” najpierw przygotowuje Steam do uśpienia. „Ręcznie” czeka na „Wznów”. „Nigdy” nie przerywa działania.</string>
     <string name="mode_background_downloads">Nie przerywaj pobierania</string>
     <string name="mode_background_downloads_hint">Opóźnia wstrzymanie w tle, gdy Steam aktywnie pobiera.</string>
+    <string name="mode_disk_spill">Uśpienie w pamięci masowej</string>
+    <string name="mode_disk_spill_hint">Gdy sesja śpi, jej pamięć jest zapisywana w pamięci masowej zamiast pozostawać w RAM, więc Android rzadziej ją kończy. Wybudzenie trwa trochę dłużej.</string>
     <string name="mode_suspend_note">„Auto” wstrzymuje w tle i wznawia po powrocie. „Ręcznie” czeka na „Wznów”. „Nigdy” nie przerywa działania.</string>
     <string name="mode_startup">Uruchamianie</string>
     <string name="mode_startup_session">Otwórz przy uruchomieniu</string>

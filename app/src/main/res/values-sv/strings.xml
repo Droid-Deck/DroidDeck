@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">Auto pausar och återupptar när den visas. Inbyggd förbereder Steam för vila först. Manuell väntar på Återuppta. Aldrig fortsätter köra.</string>
     <string name="mode_background_downloads">Håll nedladdningar igång</string>
     <string name="mode_background_downloads_hint">Skjut upp bakgrundspausning medan Steam aktivt laddar ned.</string>
+    <string name="mode_disk_spill">Viloläge till lagring</string>
+    <string name="mode_disk_spill_hint">Medan en session sover skrivs dess minne till lagringen i stället för att ligga kvar i RAM, så Android avslutar den mer sällan. Det tar lite längre tid att vakna.</string>
     <string name="mode_suspend_note">Auto pausar i bakgrunden och återupptar när den visas. Manuell väntar på Återuppta. Aldrig fortsätter köra.</string>
     <string name="mode_startup">Uppstart</string>
     <string name="mode_startup_session">Öppna vid start</string>

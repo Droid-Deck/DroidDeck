@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">Automat pune pe pauză și reia atunci când este afișată. Nativ pregătește Steam pentru repaus mai întâi. Manual așteaptă Reluare. Niciodată continuă să ruleze.</string>
     <string name="mode_background_downloads">Continuă descărcările</string>
     <string name="mode_background_downloads_hint">Întârzie suspendarea în fundal cât timp Steam descarcă activ.</string>
+    <string name="mode_disk_spill">Repaus în stocare</string>
+    <string name="mode_disk_spill_hint">Cât timp o sesiune doarme, memoria ei este scrisă în stocare în loc să rămână în RAM, astfel încât Android o închide mai greu. Reluarea durează puțin mai mult.</string>
     <string name="mode_suspend_note">Automat pune pe pauză în fundal și reia atunci când este afișată. Manual așteaptă Reluare. Niciodată continuă să ruleze.</string>
     <string name="mode_startup">Pornire</string>
     <string name="mode_startup_session">Deschide la pornire</string>

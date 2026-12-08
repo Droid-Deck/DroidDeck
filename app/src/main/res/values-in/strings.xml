@@ -317,6 +317,8 @@
     <string name="mode_suspend_steam_note">Otomatis menjeda dan melanjutkan saat ditampilkan. Native menyiapkan Steam untuk tidur terlebih dahulu. Manual menunggu Lanjutkan. Tidak pernah terus berjalan.</string>
     <string name="mode_background_downloads">Pertahankan unduhan tetap berjalan</string>
     <string name="mode_background_downloads_hint">Menunda penjedaan latar belakang saat Steam sedang aktif mengunduh.</string>
+    <string name="mode_disk_spill">Tidur ke penyimpanan</string>
+    <string name="mode_disk_spill_hint">Saat sesi tidur, memorinya ditulis ke penyimpanan alih-alih tetap di RAM, sehingga Android lebih kecil kemungkinannya menghentikannya. Bangun butuh waktu sedikit lebih lama.</string>
     <string name="mode_suspend_note">Otomatis menjeda di latar belakang dan melanjutkan saat ditampilkan. Manual menunggu Lanjutkan. Tidak pernah terus berjalan.</string>
     <string name="mode_startup">Mulai</string>
     <string name="mode_startup_session">Buka saat peluncuran</string>
