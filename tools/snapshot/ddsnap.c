@@ -833,16 +833,48 @@ static void step_to_call(pid_t tid, struct user_pt_regs *r, uint64_t ranges[][2]
   for (int n = 0; inside && n < 4096; n++) {
     uint32_t insn = 0;
     int status;
-    if (peek_mem(r->pc, &insn, sizeof(insn)) != (long)sizeof(insn) || insn == SVC_0) return;
+    if (peek_mem(r->pc, &insn, sizeof(insn)) != (long)sizeof(insn) || insn == SVC_0) {
+      if (n) say("thread %d stepped %d instructions on to a call (nr %llu)", tid, n, (unsigned long long)r->regs[8]);
+      return;
+    }
     if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) != 0) return;
-    if (waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status) || WSTOPSIG(status) != SIGTRAP) return;
+    if (waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status)) return;
+    if (WSTOPSIG(status) != SIGTRAP) {
+      // a signal came for the thread meanwhile: queued again as it came, not lost to the step
+      siginfo_t info;
+      if (ptrace(PTRACE_GETSIGINFO, tid, 0, &info) == 0)
+        syscall(SYS_rt_tgsigqueueinfo, target, tid, WSTOPSIG(status), &info);
+      return;
+    }
     if (regs_get(tid, NT_PRSTATUS, r, sizeof(*r)) != 0) return;
+  }
+  if (inside) say("thread %d stepped 4096 instructions without coming to a call", tid);
+}
+
+// Every thread of the set stepped on before anything is saved: what a stepped thread writes (shared memory
+// among it) must be in the snapshot of whichever process holds it.
+static void step_all_to_calls(const pid_t *pids, int count) {
+  for (int p = 0; p < count; p++) {
+    char path[96];
+    target = pids[p];
+    snprintf(path, sizeof(path), "/proc/%d/mem", target);
+    mem_fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
+    if (mem_fd < 0) continue;
+    uint64_t hook[8][2];
+    int nhook = hook_code(hook, 8);
+    for (int i = 0; nhook && i < nseized; i++) {
+      struct user_pt_regs r;
+      // the hook moves deadlines in its SIGSYS handler, which runs with SIGSYS blocked
+      snprintf(path, sizeof(path), "/proc/%d/task/%d/status", target, seized[i]);
+      if (!(status_hex(path, "SigBlk:") & (1ULL << (SIGSYS - 1)))) continue;
+      if (regs_get(seized[i], NT_PRSTATUS, &r, sizeof(r)) == 0) step_to_call(seized[i], &r, hook, nhook);
+    }
+    syscall(SYS_close, mem_fd);
+    mem_fd = -1;
   }
 }
 
 static void dump_threads(struct snap_proc *p) {
-  uint64_t hook[8][2];
-  int nhook = hook_code(hook, 8);
   nthreads = 0;
   for (int i = 0; i < nseized; i++) {
     pid_t tid = seized[i];
@@ -856,7 +888,6 @@ static void dump_threads(struct snap_proc *p) {
     t->tid = tid;
     t->main = tid == target;
     if (regs_get(tid, NT_PRSTATUS, &t->regs, sizeof(t->regs)) != 0) die("regs %d", tid);
-    step_to_call(tid, &t->regs, hook, nhook);
     if (regs_get(tid, NT_PRFPREG, &t->fp, sizeof(t->fp)) != 0) die("fp regs %d", tid);
     if (regs_get(tid, NT_ARM_TLS, &t->tls, sizeof(t->tls)) != 0) die("tls %d", tid);
     snprintf(path, sizeof(path), "/proc/%d/task/%d/status", target, tid);
@@ -1662,7 +1693,12 @@ static void dump_memory(struct snap_proc *p, int data) {
           int drop_zeros = v->kind == VMA_ANON;
           for (uint64_t done = 0; done < len;) {
             size_t step = len - done > CHUNK ? CHUNK : len - done;
-            if (!(v->prot & PROT_READ) || peek_mem(from + done, buf, step) != (long)step) memset(buf, 0, step);
+            long got = (v->prot & PROT_READ) ? peek_mem(from + done, buf, step) : -1;
+            if (got < 0) got = 0;
+            // a short read (a view running past its file's end) keeps the pages it read; the rest go one by one
+            for (size_t at = (size_t)got / (size_t)page * (size_t)page; got < (long)step && at < step; at += (size_t)page)
+              if (!(v->prot & PROT_READ) || peek_mem(from + done + at, buf + at, (size_t)page) != page)
+                memset(buf + at, 0, (size_t)page);
             size_t pages = step / (size_t)page;
             for (size_t k = 0; k < pages;) {
               if (drop_zeros && page_is_zero(buf + k * (size_t)page, (size_t)page)) {
@@ -2173,6 +2209,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   read_clock_shift(set.shift_ns);
   set.mono_ns = clock_ns(CLOCK_MONOTONIC) + set.shift_ns[0];
   set.boot_ns = clock_ns(CLOCK_BOOTTIME) + set.shift_ns[1];
+  step_all_to_calls(list, count);
   note_shared_files(list, count);
   objdata = open_out(dir, "objects.data");
   stopped = clock_ns(CLOCK_MONOTONIC);
