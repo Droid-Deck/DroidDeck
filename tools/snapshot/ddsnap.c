@@ -3566,6 +3566,8 @@ static void restore_in_place(int index) {
     uint64_t at = marked_deadline(r, *(const uint32_t *)(uintptr_t)r->pc, &kind);
     if (kind == -2) kind = timerfd_kind((int)r->regs[0]);
     if (!at || kind < 0 || !writable(at, 2 * sizeof(int64_t))) continue;
+    const int64_t *value = (const int64_t *)(uintptr_t)at;
+    if (r->regs[8] == 86 && !value[0] && !value[1]) continue;  // a zero it_value disarms the timer: no deadline
     deadline_add((int64_t *)(uintptr_t)at, set.shift_ns[kind] - clock_shift[kind]);
   }
   for (int i = 0; i < nthreads; i++) {
