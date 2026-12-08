@@ -25,6 +25,7 @@ public:
     bool destroy();
     void abandon();
     bool valid() const { return device_ != VK_NULL_HANDLE && ready_; }
+    bool terminalFailure() const { return completionUnknown_ || deviceLost_; }
     const Config& config() const { return cfg_; }
 
     struct Img { VkImage image = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE;
