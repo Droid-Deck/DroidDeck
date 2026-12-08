@@ -431,7 +431,9 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     private fun useMaliFallback(missing: String?): String {
         val oldVulkan = com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(activity)
         val venusByUser = venusExplicit()
-        val venus = MaliAutoRoute.venusStandsIn(
+        val bridgeNoFrame = SessionPrefs.bridgeNoFrame(activity) &&
+            com.droiddeck.launcher.session.VenusComponent.available(activity) && oldVulkan == null
+        val venus = bridgeNoFrame || MaliAutoRoute.venusStandsIn(
             com.droiddeck.launcher.session.VenusComponent.available(activity), oldVulkan == null,
             SessionPrefs.venus(activity), venusByUser, gpu.name,
         )
@@ -458,6 +460,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         val route = activity.getString(if (venus) R.string.drivers_route_venus else R.string.drivers_route_bridge)
         Log.i(TAG, "auto: Mali stand-in route $route (missing pair: ${missing ?: "none covers ${gpu.name}"})")
         if (oldVulkan != null) return activity.getString(R.string.drivers_mali_old_vulkan_bridge, missing ?: gpu.name, oldVulkan)
+        if (bridgeNoFrame && venus) return activity.getString(R.string.drivers_mali_venus_auto)
         return if (missing == null) activity.getString(R.string.drivers_mali_no_pair_auto, route)
         else activity.getString(R.string.drivers_mali_unpublished_auto, missing, route)
     }
