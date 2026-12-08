@@ -421,7 +421,8 @@ object GuestWorkers {
         "eval \"exec \${DDH_FD_MOVE%%:*}<&\${DDH_FD_MOVE#*:} \${DDH_FD_MOVE#*:}<&-\"; done; " +
         "unset ${GuestWorker.FD_MOVES_VAR} DDH_FD_MOVE; " +
         "if [ -n \"\${${GuestWorker.BASH_ENV_VAR}+x}\" ]; then export BASH_ENV=\"\$${GuestWorker.BASH_ENV_VAR}\"; " +
-        "unset ${GuestWorker.BASH_ENV_VAR}; [ -n \"\$BASH_ENV\" ] && . \"\$BASH_ENV\"; fi;"
+        // as bash's own startup: a file that is not there is skipped, and errexit does not end the shell in it
+        "unset ${GuestWorker.BASH_ENV_VAR}; if [ -r \"\$BASH_ENV\" ]; then . \"\$BASH_ENV\" || :; fi; fi;"
     private val receiving = java.util.concurrent.atomic.AtomicInteger()
     private val connections = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "guest-worker-binder").apply { isDaemon = true } }
     @Volatile private var server: Thread? = null
