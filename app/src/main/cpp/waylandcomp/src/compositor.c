@@ -3300,6 +3300,7 @@ static void render_scene(void) {
     }
     if (hdr_route == 2) {
         int how = 0;
+        g_layer_hide_wait = 0;
         sc_layer_hide();
         rendered = vkp_render_hdr(w, h, dl.d, dl.n, &hs.hf, &how) == 0;
         copy = 1;
