@@ -4176,4 +4176,12 @@
     <string name="theme_custom_rgb">โหมด RGB</string>
     <string name="theme_custom_rgb_hint">เปลี่ยนสีหลักและสีเน้นวนไปตามสีรุ้ง</string>
     <string name="theme_custom_rgb_locked">ควบคุมโดยโหมด RGB ขณะเปิดใช้งาน</string>
+    <string name="shader_prep_title">เตรียมเชเดอร์</string>
+    <string name="shader_prep_button">เตรียม</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="other">เกมพร้อม %d เกม</item>
+    </plurals>
+    <string name="shader_prep_none">เล่นเกมหนึ่งครั้งก่อน</string>
+    <string name="shader_prep_failed">ล้มเหลว: %1$s</string>
+    <string name="shader_prep_clear">ล้างเชเดอร์ที่เตรียมไว้</string>
 </resources>

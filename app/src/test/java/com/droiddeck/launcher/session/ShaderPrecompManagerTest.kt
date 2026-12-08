@@ -1,117 +1,75 @@
 package com.droiddeck.launcher.session
 
-import android.content.Context
-import com.droiddeck.launcher.core.GameEnvironment
-import com.droiddeck.launcher.runtime.LinuxFex
-import com.droiddeck.launcher.runtime.LinuxRuntime
-import org.json.JSONObject
-import org.junit.Assert.*
-import org.junit.Before
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.file.Files
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class ShaderPrecompManagerTest {
     @get:Rule val temp = TemporaryFolder()
-    private val context get() = RuntimeEnvironment.getApplication()
 
-    @Before fun clearPrefs() {
-        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
+    @Test fun archivesComeFromRecordingsAndSkipEmptyDeepAndLinkedFiles() {
+        val shader = temp.newFolder("440")
+        val foz = File(shader, "fozpipelinesv6").apply { mkdirs() }
+        val flat = File(foz, "steam_pipeline_cache.foz").apply { writeBytes(byteArrayOf(1)) }
+        File(foz, "empty.foz").writeBytes(byteArrayOf())
+        val bucket = File(foz, "steamapprun_pipeline_cache.abc").apply { mkdirs() }
+        val recorded = File(bucket, "steamapp_pipeline_cache.foz").apply { writeBytes(byteArrayOf(2)) }
+        File(bucket, "deep").apply { mkdirs() }.let { File(it, "x.foz").writeBytes(byteArrayOf(3)) }
+        val outside = temp.newFile("outside.foz").apply { writeBytes(byteArrayOf(4)) }
+        Files.createSymbolicLink(File(foz, "linked.foz").toPath(), outside.toPath())
+
+        assertEquals(listOf(flat, recorded), ShaderPrecompManager.findArchives(shader))
+        assertEquals(emptyList<File>(), ShaderPrecompManager.findArchives(temp.newFolder("none")))
     }
 
-    @Test fun findFossilizeReplayPrefersArm64OverX64() {
-        val steam = temp.newFolder("steam")
-        val rootfs = temp.newFolder("rootfs")
-        val x64 = File(steam, "steamrt64/fossilize_replay").apply { parentFile!!.mkdirs(); writeText("x64") }
-        assertEquals(ShaderPrecompManager.ReplayBinary(x64, isArm64 = false),
-            ShaderPrecompManager.findFossilizeReplay(listOf(steam), rootfs))
+    @Test fun recordedEnvKeepsDriverKeysAndDropsTheCacheLocation() {
+        val file = temp.newFile("env").apply {
+            writeText("MESA_SHADER_CACHE_DIR=/old\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/d/icd.json\nPATH=/bin\nMESA_DISK_CACHE_READ_ONLY_FOZ_DBS=a,b\nbroken\n")
+        }
+        val env = ShaderPrecompManager.readEnv(file)
+        assertEquals(mapOf("TU_DEBUG" to "sysmem", "VK_DRIVER_FILES" to "/d/icd.json", "MESA_DISK_CACHE_READ_ONLY_FOZ_DBS" to "a,b"), env)
 
-        val arm = File(steam, "steamrtarm64/fossilize_replay").apply { parentFile!!.mkdirs(); writeText("arm") }
-        assertEquals(ShaderPrecompManager.ReplayBinary(arm, isArm64 = true),
-            ShaderPrecompManager.findFossilizeReplay(listOf(steam), rootfs))
+        val replay = ShaderPrecompManager.replayEnv(env, "/guest/440")
+        assertEquals("/guest/440", replay["MESA_SHADER_CACHE_DIR"])
+        assertEquals("1", replay["MESA_DISK_CACHE_SINGLE_FILE"])
+        assertEquals("1", replay["DISABLE_GAMESCOPE_WSI"])
+        assertEquals("~implicit~", replay["VK_LOADER_LAYERS_DISABLE"])
+        assertEquals("sysmem", replay["TU_DEBUG"])
     }
 
-    @Test fun findFozArchivesWalksFozpipelinesv6AndSkipsEmptyFiles() {
-        val shaderDir = temp.newFolder("shadercache-440")
-        val fozDir = File(shaderDir, "fozpipelinesv6").apply { mkdirs() }
-        val topFoz = File(fozDir, "cache.1.foz").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        val emptyFoz = File(fozDir, "empty.foz").apply { writeBytes(byteArrayOf()) }
-        val nestedDir = File(fozDir, "sub").apply { mkdirs() }
-        val nestedFoz = File(nestedDir, "steamapp_pipeline_cache.foz").apply { writeBytes(byteArrayOf(4, 5)) }
-
-        val found = ShaderPrecompManager.findFozArchives(shaderDir)
-        assertTrue(topFoz in found)
-        assertTrue(nestedFoz in found)
-        assertFalse(emptyFoz in found)
+    @Test fun missingOrLinkedEnvFilesReadAsEmpty() {
+        assertTrue(ShaderPrecompManager.readEnv(File(temp.root, "missing")).isEmpty())
+        val real = temp.newFile("real").apply { writeText("TU_DEBUG=sysmem\n") }
+        val link = File(temp.root, "link").toPath()
+        Files.createSymbolicLink(link, real.toPath())
+        assertTrue(ShaderPrecompManager.readEnv(link.toFile()).isEmpty())
     }
 
-    @Test fun buildReplayCommandIncludesExpectedFlagsAndIdleWrapper() {
-        val cmd = ShaderPrecompManager.buildReplayCommand(
-            guestReplayPath = "/root/.local/share/Steam/steamrtarm64/fossilize_replay",
-            guestFozPath = "/root/.local/share/Steam/steamapps/shadercache/440/fozpipelinesv6/a.foz",
-            guestPipelineCachePath = "/root/.local/share/Steam/steamapps/shadercache/440/mesa_shader_cache_sf/dd.bin",
-            guestEnv = mapOf("MESA_DISK_CACHE_DATABASE" to "1"),
-            threads = 4,
-            maxMemoryMb = 1024,
-            skipCompiled = true,
-            idleOnly = true,
-            useFex = false,
-        )
-        assertEquals("/bin/sh", cmd[0])
-        assertTrue(cmd.contains("MESA_DISK_CACHE_DATABASE=1"))
-        assertTrue(cmd.contains("--num-threads"))
-        assertTrue(cmd.contains("4"))
-        assertTrue(cmd.contains("--shader-cache-size"))
-        assertTrue(cmd.contains("1024"))
-        assertTrue(cmd.contains("--skip-pipelines-on-compile-required"))
-        assertTrue(cmd.contains("--progress"))
-        assertFalse(cmd.contains(LinuxFex.TOOL))
-
-        val fexCmd = ShaderPrecompManager.buildReplayCommand(
-            guestReplayPath = "/root/.local/share/Steam/steamrt64/fossilize_replay",
-            guestFozPath = "/tmp/a.foz",
-            guestPipelineCachePath = "/tmp/cache.bin",
-            guestEnv = emptyMap(),
-            threads = 2,
-            maxMemoryMb = 0,
-            skipCompiled = false,
-            idleOnly = false,
-            useFex = true,
-        )
-        assertEquals("/usr/bin/env", fexCmd[0])
-        assertEquals(LinuxFex.TOOL, fexCmd[1])
-        assertFalse(fexCmd.contains("--shader-cache-size"))
-        assertFalse(fexCmd.contains("--skip-pipelines-on-compile-required"))
-    }
-
-    @Test fun parseProgressLineExtractsFractionAndPercent() {
-        assertEquals(12 to 200, ShaderPrecompManager.parseProgressLine("Replaying pipelines 12 / 200"))
-        assertEquals(75 to 100, ShaderPrecompManager.parseProgressLine("Progress: 75%"))
-        assertNull(ShaderPrecompManager.parseProgressLine("Fossilize INFO: Done"))
-    }
-
-    @Test fun publishAddsFossilizeLayerOnlyWhenEnabledAndRecordingMissing() {
-        GameEnvironmentStore.save(context, GameEnvironment.Config())
-        val guest = File(LinuxRuntime.rootDir(context), "root/.config/droiddeck/game-environment.json")
-
-        SessionPrefs.setShaderPrecompGames(context, setOf("440"))
-        SessionPrefs.setShaderPrecompEnabled(context, true)
-        SessionPrefs.setShaderPrecompRecordMissing(context, true)
-        val enabledJson = JSONObject(guest.readText())
+    @Test fun replayCommandRunsTheShippedReplayerWithAllArchives() {
+        val cmd = ShaderPrecompManager.replayCommand(mapOf("TU_DEBUG" to "sysmem", "A_B" to "1"), listOf("/s/a.foz", "/s/b.foz"), 3)
         assertEquals(
-            "1",
-            enabledJson.getJSONObject("games").getJSONObject("440").getString("ENABLE_VK_LAYER_VALVE_steam_fossilize_1"),
+            listOf("/usr/bin/env", "A_B=1", "TU_DEBUG=sysmem", "/usr/local/bin/droiddeck-fossilize-replay",
+                "--num-threads", "3", "--timeout-seconds", "30", "/s/a.foz", "/s/b.foz"),
+            cmd,
         )
+    }
 
-        SessionPrefs.setShaderPrecompRecordMissing(context, false)
-        val disabledJson = JSONObject(guest.readText())
-        assertFalse(disabledJson.getJSONObject("games").has("440"))
+    @Test fun threadsUseHalfTheCoresUpToFour() {
+        assertEquals(1, ShaderPrecompManager.threads(1))
+        assertEquals(4, ShaderPrecompManager.threads(8))
+        assertEquals(4, ShaderPrecompManager.threads(12))
+    }
+
+    @Test fun cacheSizeCountsOnlyRealFiles() {
+        val cache = temp.newFolder("cache")
+        File(cache, "uuid").apply { mkdirs() }.let { File(it, "foz_cache.foz").writeBytes(ByteArray(10)) }
+        val outside = temp.newFolder("outside").also { File(it, "big").writeBytes(ByteArray(100)) }
+        Files.createSymbolicLink(File(cache, "linked").toPath(), outside.toPath())
+        assertEquals(10L, ShaderPrecompManager.dirBytes(cache))
+        assertEquals(0L, ShaderPrecompManager.dirBytes(File(temp.root, "missing")))
     }
 }

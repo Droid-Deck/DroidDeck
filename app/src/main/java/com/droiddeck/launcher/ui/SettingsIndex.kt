@@ -79,7 +79,7 @@ internal object SettingsIndex {
         s(SettingsSection.PERFORMANCE, R.string.perf_gpuclock, "gpu", "clock", "max"),
         s(SettingsSection.PERFORMANCE, R.string.perf_steam_ui_lite, "blur", "animations", "big picture", "slow", "mali"),
         s(SettingsSection.PERFORMANCE, R.string.perf_steam_download_pause, "downloads", "big picture", "slow", "lag"),
-        s(SettingsSection.PERFORMANCE, R.string.shader_precomp_title, "shader", "precompile", "pre-compilation", "fossilize", "cache", "stutter"),
+        s(SettingsSection.PERFORMANCE, R.string.shader_prep_title, "shader", "precompile", "pre-compile", "fossilize", "cache", "stutter"),
         s(SettingsSection.PERFORMANCE, R.string.setup_clear_cached, "memory", "ram", "crash", "sleep", "killed"),
         s(SettingsSection.PERFORMANCE, R.string.setup_bg_limit, "memory", "ram", "background apps"),
         s(SettingsSection.PERFORMANCE, R.string.setup_memory_hud, "memory", "ram", "overlay"),

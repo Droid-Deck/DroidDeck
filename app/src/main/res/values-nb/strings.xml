@@ -4206,4 +4206,13 @@
     <string name="theme_custom_rgb">RGB-modus</string>
     <string name="theme_custom_rgb_hint">Veksler hovedfargen og fremhevingsfargen gjennom regnbuens farger.</string>
     <string name="theme_custom_rgb_locked">Styres av RGB-modus når den er aktivert.</string>
+    <string name="shader_prep_title">Forbered shadere</string>
+    <string name="shader_prep_button">Forbered</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d spill klart</item>
+        <item quantity="other">%d spill klare</item>
+    </plurals>
+    <string name="shader_prep_none">Spill et spill én gang først</string>
+    <string name="shader_prep_failed">Mislyktes: %1$s</string>
+    <string name="shader_prep_clear">Tøm forberedte shadere</string>
 </resources>

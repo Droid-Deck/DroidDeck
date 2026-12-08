@@ -122,6 +122,7 @@ fun PerformancePage(
                 host, "gpuclock", stringResource(R.string.perf_gpuclock), null,
                 gpuClockPin, sideBySide = true, onChange = onGpuClockPin,
             )
+            ShaderPrecompRows(games)
         }
         SettingsGroup(stringResource(R.string.perf_steam_ui)) {
             val choices = listOf(
@@ -140,7 +141,6 @@ fun PerformancePage(
             )
         }
         memory()
-        ShaderPrecompGroup(host, games)
         if (embedded) SettingsGroup(stringResource(R.string.setup_performance_advanced)) {
             ActionRow(
                 stringResource(R.string.setup_performance_compatibility), stringResource(R.string.setup_performance_compatibility_hint),

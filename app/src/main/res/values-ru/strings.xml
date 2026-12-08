@@ -4287,4 +4287,15 @@
     <string name="theme_custom_rgb">Режим RGB</string>
     <string name="theme_custom_rgb_hint">Переключает основной цвет и цвет выделения по всему спектру радуги.</string>
     <string name="theme_custom_rgb_locked">Управляется режимом RGB, пока он включён.</string>
+    <string name="shader_prep_title">Подготовить шейдеры</string>
+    <string name="shader_prep_button">Подготовить</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d игра готова</item>
+        <item quantity="few">%d игры готовы</item>
+        <item quantity="many">%d игр готово</item>
+        <item quantity="other">%d игры готово</item>
+    </plurals>
+    <string name="shader_prep_none">Сначала запустите игру один раз</string>
+    <string name="shader_prep_failed">Ошибка: %1$s</string>
+    <string name="shader_prep_clear">Очистить подготовленные шейдеры</string>
 </resources>

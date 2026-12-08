@@ -4206,4 +4206,13 @@
     <string name="theme_custom_rgb">RGB mód</string>
     <string name="theme_custom_rgb_hint">A fő- és kiemelőszínt végigváltja a szivárvány színein.</string>
     <string name="theme_custom_rgb_locked">Bekapcsolt állapotban az RGB mód vezérli.</string>
+    <string name="shader_prep_title">Shaderek előkészítése</string>
+    <string name="shader_prep_button">Előkészítés</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d játék kész</item>
+        <item quantity="other">%d játék kész</item>
+    </plurals>
+    <string name="shader_prep_none">Előbb játsszon egyszer egy játékkal</string>
+    <string name="shader_prep_failed">Sikertelen: %1$s</string>
+    <string name="shader_prep_clear">Előkészített shaderek törlése</string>
 </resources>

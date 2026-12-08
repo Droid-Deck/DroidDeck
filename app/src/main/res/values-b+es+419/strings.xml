@@ -4244,4 +4244,14 @@
     <string name="theme_custom_rgb">Modo RGB</string>
     <string name="theme_custom_rgb_hint">Alterna los colores principal y de resaltado por todo el arcoíris.</string>
     <string name="theme_custom_rgb_locked">Controlado por el modo RGB mientras esté activado.</string>
+    <string name="shader_prep_title">Preparar sombreadores</string>
+    <string name="shader_prep_button">Preparar</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d juego listo</item>
+        <item quantity="other">%d juegos listos</item>
+        <item quantity="many">%d de juegos listos</item>
+    </plurals>
+    <string name="shader_prep_none">Primero juega un juego una vez</string>
+    <string name="shader_prep_failed">Falló: %1$s</string>
+    <string name="shader_prep_clear">Borrar sombreadores preparados</string>
 </resources>

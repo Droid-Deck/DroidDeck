@@ -4176,4 +4176,12 @@
     <string name="theme_custom_rgb">RGB モード</string>
     <string name="theme_custom_rgb_hint">メインカラーと強調表示の色を虹色に切り替えます。</string>
     <string name="theme_custom_rgb_locked">有効時は RGB モードによって制御されます。</string>
+    <string name="shader_prep_title">シェーダーを準備</string>
+    <string name="shader_prep_button">準備</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="other">%d 本のゲームが準備完了</item>
+    </plurals>
+    <string name="shader_prep_none">先にゲームを一度プレイしてください</string>
+    <string name="shader_prep_failed">失敗: %1$s</string>
+    <string name="shader_prep_clear">準備済みシェーダーを消去</string>
 </resources>
