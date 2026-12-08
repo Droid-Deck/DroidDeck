@@ -26,6 +26,7 @@ PROGRAM = r"""
 #include <linux/input.h>
 #include <pthread.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
@@ -36,6 +37,7 @@ PROGRAM = r"""
 static pthread_mutex_t other = PTHREAD_MUTEX_INITIALIZER;
 static int armed, sending, forking, calling_fork, missed, fd;
 static short effect;
+static pid_t main_tid;
 
 static void other_prepare(void) {
   pthread_mutex_lock(&other);
@@ -49,6 +51,29 @@ static int wait_for(int *flag, int tries) {
   return __atomic_load_n(flag, __ATOMIC_ACQUIRE);
 }
 
+static int main_asleep(void) {
+  char path[64], stat[512];
+  snprintf(path, sizeof(path), "/proc/self/task/%d/stat", (int)main_tid);
+  int f = open(path, O_RDONLY);
+  if (f < 0) return 0;
+  ssize_t n = read(f, stat, sizeof(stat) - 1);
+  close(f);
+  if (n <= 0) return 0;
+  stat[n] = 0;
+  const char *end = strrchr(stat, ')');
+  return end && end[1] == ' ' && end[2] == 'S';
+}
+
+// The send overlaps the fork once the fork handlers have started, or once fork() is blocked before them.
+static int wait_for_fork(void) {
+  for (int i = 0; i < 100; i++) {
+    if (__atomic_load_n(&forking, __ATOMIC_ACQUIRE)) return 1;
+    if (__atomic_load_n(&calling_fork, __ATOMIC_ACQUIRE) && main_asleep()) return 1;
+    usleep(10000);
+  }
+  return 0;
+}
+
 int connect(int s, const struct sockaddr *addr, socklen_t len) {
   static int (*real)(int, const struct sockaddr *, socklen_t);
   static const char rumble_name[] = "\0droiddeck-rumble";
@@ -58,8 +83,7 @@ int connect(int s, const struct sockaddr *addr, socklen_t len) {
       memcmp(unix_addr->sun_path, rumble_name, sizeof(rumble_name) - 1) != 0)
     return real(s, addr, len);
   __atomic_store_n(&sending, 1, __ATOMIC_RELEASE);
-  wait_for(&forking, 100);
-  if (!__atomic_load_n(&calling_fork, __ATOMIC_ACQUIRE)) __atomic_store_n(&missed, 1, __ATOMIC_RELEASE);
+  if (!wait_for_fork()) __atomic_store_n(&missed, 1, __ATOMIC_RELEASE);
   pthread_mutex_lock(&other);
   pthread_mutex_unlock(&other);
   return real(s, addr, len);
@@ -76,6 +100,7 @@ static void *rumble(void *unused) {
 }
 
 int main(void) {
+  main_tid = getpid();
   fd = open("/dev/input/event16", O_RDWR | O_NONBLOCK);
   if (fd < 0) return 1;
   struct ff_effect ff;
