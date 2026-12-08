@@ -747,11 +747,18 @@ static ssize_t handle_proc_exe_at(int dirfd, const char *pathname, char *buf, si
 
 static __thread char t_pid_path[64];
 
+// The thread-local buffer is reached only for a numbered /proc path: its first use in a thread can allocate,
+// and an allocator that opens a file from inside malloc must not come back in here.
+static const char *proc_pid_path_of(const char *path) {
+    if (path[0] != '/' || path[1] != 'p' || strncmp(path, "/proc/", 6) != 0 || path[6] < '1' || path[6] > '9') return NULL;
+    return proc_pid_path(path, t_pid_path, sizeof(t_pid_path));
+}
+
 static const char *rewrite_path(const char *path, char *buffer, size_t bufsize) {
     if (!path) return NULL;
     // Relative paths must NEVER be rewritten to rootfs root
     init_ddnatv_hook();
-    const char *pid_path = proc_pid_path(path, t_pid_path, sizeof(t_pid_path));
+    const char *pid_path = proc_pid_path_of(path);
     if (pid_path) path = pid_path;
     if (path[0] != '/') {
         const char *walked = map_at(AT_FDCWD, path, buffer, bufsize);
@@ -768,7 +775,7 @@ static const char *rewrite_path_follow(const char *path, char *buffer, size_t bu
     if (!path) return NULL;
     if (path[0] != '/') return rewrite_path(path, buffer, bufsize);
     init_ddnatv_hook();
-    const char *pid_path = proc_pid_path(path, t_pid_path, sizeof(t_pid_path));
+    const char *pid_path = proc_pid_path_of(path);
     if (pid_path) path = pid_path;
     if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && path[6] >= '1' && path[6] <= '9') {
         const char *other = proc_root_host(path, buffer, bufsize, 0, 1);

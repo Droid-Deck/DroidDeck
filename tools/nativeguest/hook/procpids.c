@@ -5,19 +5,16 @@
 // process, and the ids in a process's stat and status files are given as old ones. Its listing is the
 // preload's (dd_pid_dirent).
 
-static int (*g_pid_translating)(void);
-static int (*g_pid_virtual)(int);
-static int (*g_pid_real)(int);
-static int g_pid_looked;
+// Weak references, not dlsym: a lookup that finds nothing allocates its error text, and these are reached from a
+// program's first file opens, which an allocator may make from inside malloc.
+extern int dd_pid_translating(void) __attribute__((weak));
+extern int dd_pid_virtual(int) __attribute__((weak));
+extern int dd_pid_real(int) __attribute__((weak));
+#define g_pid_virtual dd_pid_virtual
+#define g_pid_real dd_pid_real
 
 static int proc_pids_on(void) {
-    if (!__atomic_load_n(&g_pid_looked, __ATOMIC_ACQUIRE)) {
-        g_pid_translating = (int (*)(void))dlsym(RTLD_DEFAULT, "dd_pid_translating");
-        g_pid_virtual = (int (*)(int))dlsym(RTLD_DEFAULT, "dd_pid_virtual");
-        g_pid_real = (int (*)(int))dlsym(RTLD_DEFAULT, "dd_pid_real");
-        __atomic_store_n(&g_pid_looked, 1, __ATOMIC_RELEASE);
-    }
-    return g_pid_translating && g_pid_virtual && g_pid_real && g_pid_translating();
+    return dd_pid_translating && dd_pid_virtual && dd_pid_real && dd_pid_translating();
 }
 
 // "/proc/<id>[/task/<id>]..." with old ids made real; NULL when there is nothing to change.
