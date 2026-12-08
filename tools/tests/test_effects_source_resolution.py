@@ -28,7 +28,7 @@ class EffectsSourceResolutionTest(unittest.TestCase):
         functions = '\n'.join(function(source, signature) for signature in (
             'static int foreign_image(', 'static void release_external_client_image(', 'static void release_external_client_draws(',
             'static int map_draw(', 'static int draw_to_blit(',
-            'static int draw_to_scene_blit(', 'static int effects_source_draw(',
+            'static int draw_to_scene_blit(', 'static int upscale_after_generation(', 'static int effects_source_draw(',
             'static void effects_source_note(',
             'static void effects_overlay_draws(',
             'static int render_impl(', 'static int pass_begin_impl(', 'static int pass_finish(', 'int vkp_pass_copy_generated('))
@@ -36,6 +36,7 @@ class EffectsSourceResolutionTest(unittest.TestCase):
                      re.search(r'static int cas_active\([^\n]+', effects).group() + '\n' +
                      function(effects, 'int vkp_effects_upscaling(') +
                      function(effects, 'int vkp_effects_sharpening(') +
+                     function(effects, 'int vkp_effects_light_upscaler(') +
                      function(effects, 'int vkp_effects_postprocessing(') + functions)
         image = source[source.index('struct vkp_image {'):source.index('\n};', source.index('struct vkp_image {')) + 3]
         draw = header[header.index('struct vkp_draw {'):header.index('\n};', header.index('struct vkp_draw {')) + 3]
@@ -220,7 +221,9 @@ static struct { float kx, ky, off_x, off_y; int rx, ry, rw, rh; } g_map;
 static struct { VkImage img; int w, h; } g_scene;
 struct vkp_img_slot { VkImage img; int w, h; };
 static struct vkp_img_slot g_hdrscene, g_fgscene;
-static struct { int active, rw, rh, ow, oh, post_upscale, ngen, from_queue; VkImage result; VkImage gens[VKP_FG_MAX_GENERATIONS]; } g_pass;
+static struct { int active, rw, rh, ow, oh, post_upscale, ngen, from_queue, queueable, direct_gens; VkImage result; VkImage gens[VKP_FG_MAX_GENERATIONS]; VkImage direct_dst[VKP_FG_MAX_GENERATIONS]; } g_pass;
+#define VKP_FX_QUEUED_SLOT (VKP_FG_MAX_GENERATIONS + 1)
+static struct queued_upscale { int w, h, ow, oh; } g_queued_upscale;
 static struct { int64_t present_ns, present_max_ns; unsigned presents; } g_perf;
 static int effects_active = 1, framegen, cardboard;
 struct fx_settings { int scaling, cas_on, cas_pct; };
@@ -254,6 +257,7 @@ static int effect_count(const void *settings) { return postprocessing; }
 static int vkp_framegen_active(void) { return framegen; }
 static int npu;
 static int vkp_framegen_lsfg_npu(void) { return npu; }
+static VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) { return VK_NULL_HANDLE; }
 static int send_queued_pass(int cmd, int gpu_wait) { return 0; }
 static int pass_fail(VkCommandBuffer cmd, int from_queue) { return -1; }
 static int vkp_cardboard_active(void) { return cardboard; }
@@ -724,6 +728,11 @@ static void check_framegen_layer_upscale(void) {
     assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 1, &rw, &rh) == 0);
     assert(!g_pass.post_upscale && rw == g_pass.rw && rh == g_pass.rh);
     run_path(0, &draw, 1, NULL); assert(post_count == 0);
+    reset(); framegen = 1; npu = 1; g_cur.scaling = 3;
+    assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 1, &rw, &rh) == 0);
+    assert(g_pass.post_upscale && g_pass.rw == 1280 && g_pass.rh == 720 && rw == 1920 && rh == 1080);
+    g_pass.active = 0;
+    run_path(0, &draw, 1, NULL); assert(post_count == 1);
     npu = 0;
 }
 int main(int argc, char **argv) {

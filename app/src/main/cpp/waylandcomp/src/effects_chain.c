@@ -239,11 +239,12 @@ static VkDescriptorPool g_dpool;
 static VkSampler g_sampler;
 enum { P_SGSR, P_SGSR_HQ, P_NIS, P_EASU, P_RCAS, P_CAS, P_COLOR, P_FXAA, P_FXAA_TOON, P_SMAA_EDGE, P_SMAA_WEIGHTS, P_SMAA_BLEND, P_TOON, P_TOON_COLOR, P_HDR, P_NTSC, P_CRT, P_DEBAND, P_NIS_LUMA, P_COUNT };
 static VkPipeline g_pipe[P_COUNT];
+struct fx_scene { VkImage img; VkImageView view; VkDescriptorSet ds; int w, h; };
 struct fx_context {
     struct fx_target targets[2], mid, nissrc;
-    struct { VkImage img; VkImageView view; VkDescriptorSet ds; int w, h; } scene;
+    struct fx_scene scene;
 };
-#define FX_CONTEXTS (VKP_FG_MAX_GENERATIONS + 2)
+#define FX_CONTEXTS (VKP_FX_QUEUED_SLOT + 2)
 static struct fx_context g_contexts[FX_CONTEXTS];
 static int g_context;
 #define g_t (g_contexts[g_context].targets)
@@ -267,6 +268,8 @@ static VkBuffer g_coef_buf;
 static VkDeviceMemory g_coef_mem;
 
 #define g_scene (g_contexts[g_context].scene)
+/* Queued frames come round in a ring of pictures. Their views are kept: the GPU may still use them. */
+static struct fx_scene g_queued[VKP_QUEUE_FRAMES];
 
 void vkp_effects_bind_device(VkDevice dev, VkPhysicalDevice pd,
                              const VkPhysicalDeviceMemoryProperties *memprops) {
@@ -366,12 +369,31 @@ static int target_ensure(struct fx_target *t, int w, int h,
     return target_ensure_format(t, w, h, usage, what, g_fx_fmt, g_rp);
 }
 
-static void scene_release(void) {
-    if (g_scene.view) vkp_queue_settle();
-    if (g_scene.view && vkp_completion_unknown()) return;
-    if (g_scene.ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &g_scene.ds);
-    if (g_scene.view) g_vk.DestroyImageView(g_dev, g_scene.view, NULL);
-    memset(&g_scene, 0, sizeof(g_scene));
+static void scene_free(struct fx_scene *s) {
+    if (s->view) vkp_queue_settle();
+    if (s->view && vkp_completion_unknown()) return;
+    if (s->ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &s->ds);
+    if (s->view) g_vk.DestroyImageView(g_dev, s->view, NULL);
+    memset(s, 0, sizeof(*s));
+}
+
+static void scene_release(void) { scene_free(&g_scene); }
+
+static void queued_release(void) {
+    for (int i = 0; i < VKP_QUEUE_FRAMES; i++) scene_free(&g_queued[i]);
+}
+
+static void queued_scene(VkImage img) {
+    struct fx_scene *kept = NULL;
+    if (!g_scene.view || g_scene.img == img) return;
+    for (int i = 0; i < VKP_QUEUE_FRAMES; i++) {
+        if (g_queued[i].img == img) { kept = &g_queued[i]; break; }
+        if (!kept && !g_queued[i].view) kept = &g_queued[i];
+    }
+    if (!kept) return;
+    const struct fx_scene last = g_scene;
+    g_scene = *kept;
+    *kept = last;
 }
 
 void vkp_effects_forget_image(VkImage img) {
@@ -379,6 +401,8 @@ void vkp_effects_forget_image(VkImage img) {
     for (g_context = 0; g_context < FX_CONTEXTS; g_context++)
         if (img && g_scene.img == img) scene_release();
     g_context = saved;
+    for (int i = 0; i < VKP_QUEUE_FRAMES; i++)
+        if (img && g_queued[i].img == img) scene_free(&g_queued[i]);
 }
 
 VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt) {
@@ -587,6 +611,7 @@ static void objects_destroy(void) {
         target_destroy(&g_nissrc);
     }
     g_context = saved;
+    queued_release();
     target_destroy(&g_smaa_edges); target_destroy(&g_smaa_weights);
     smaa_tables_destroy();
     for (int i = 0; i < P_COUNT; i++) { if (g_pipe[i]) g_vk.DestroyPipeline(g_dev, g_pipe[i], NULL); g_pipe[i] = VK_NULL_HANDLE; }
@@ -625,6 +650,7 @@ void vkp_effects_set_formats(VkFormat scene_fmt, VkFormat target_fmt, int scene_
         int saved = g_context;
         for (g_context = 0; g_context < FX_CONTEXTS; g_context++) scene_release();
         g_context = saved;
+        queued_release();
         if (vkp_completion_unknown()) return;
         g_scene_fmt = scene_fmt;
     }
@@ -679,9 +705,9 @@ static int objects_ensure(void) {
     VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 3, .pSetLayouts = set_layouts,
                                       .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
     if (g_vk.CreatePipelineLayout(g_dev, &pli, NULL, &g_pl) != VK_SUCCESS) goto fail;
-    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FX_CONTEXTS * 5 + 4};
+    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FX_CONTEXTS * 5 + 4 + VKP_QUEUE_FRAMES};
     VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                                      .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = FX_CONTEXTS * 5 + 4,
+                                      .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = FX_CONTEXTS * 5 + 4 + VKP_QUEUE_FRAMES,
                                       .poolSizeCount = 1, .pPoolSizes = &ps};
     if (g_vk.CreateDescriptorPool(g_dev, &dpi, NULL, &g_dpool) != VK_SUCCESS) goto fail;
 
@@ -1107,6 +1133,11 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, NULL, NULL);
 }
 
+int vkp_effects_light_upscaler(void) {
+    vkp_effects_sync();
+    return g_cur.scaling == 3 || g_cur.scaling == 8;
+}
+
 int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
     vkp_effects_sync();
     pthread_mutex_lock(&g_lock);
@@ -1136,11 +1167,12 @@ VkImage vkp_effects_run_before_generated(VkCommandBuffer cmd, VkImage scene, int
 
 VkImage vkp_effects_run_generated(VkCommandBuffer cmd, VkImage scene, int scene_w, int scene_h,
                                   int out_w, int out_h, int slot, int *res_w, int *res_h) {
-    if (slot < 0 || slot > VKP_FG_MAX_GENERATIONS) {
+    if (slot < 0 || slot > VKP_FX_QUEUED_SLOT) {
         *res_w = scene_w; *res_h = scene_h;
         return scene;
     }
     g_context = slot + 1;
+    if (slot == VKP_FX_QUEUED_SLOT) queued_scene(scene);
     struct fx_source_state source_state = {0};
     VkImage result = effects_run(cmd, scene, scene_w, scene_h, out_w, out_h, res_w, res_h,
                                  VK_IMAGE_LAYOUT_GENERAL, &g_generated_settings, &source_state);

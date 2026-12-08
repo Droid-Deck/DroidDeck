@@ -5,11 +5,19 @@
 
 struct vkp_image;
 struct vkp_image *test_image(uintptr_t image, int dmabuf);
+void test_game_size(struct vkp_image *game, int size);
 void test_blittable(struct vkp_image *img, int yes);
+void test_storage_ok(struct vkp_image *img, int yes);
 void present_setup(void);
 void layer_setup(void);
 int layer_pool(void);
 void layer_blittable(int yes);
+void layer_storage_ok(int yes);
+void layer_enable_t2_alloc(int on);
+int layer_t2_live_ahbs(void);
+int layer_t2_in_refs(int idx);
+int layer_t2_in_sf_busy(int idx);
+int layer_t2_out_busy_count(void);
 struct vkp_draw;
 int present_render(int w, int h, const struct vkp_draw *draw);
 int present_quarantined(void);
@@ -23,14 +31,17 @@ static VkResult import_fd(VkDevice d, const VkImportSemaphoreFdInfoKHR *i) { ret
 
 struct vkp_image *test_image(uintptr_t image, int dmabuf) {
     struct vkp_image *img = calloc(1, sizeof(*img));
-    *img = (struct vkp_image){.image = (VkImage)image, .w = 64, .h = 64, .dmabuf = dmabuf, .blit_dst = !dmabuf, .source_fd = -1};
+    *img = (struct vkp_image){.image = (VkImage)image, .w = 64, .h = 64, .dmabuf = dmabuf, .blit_dst = !dmabuf, .fmt = SCENE_FMT, .source_fd = -1};
     return img;
 }
 
+void test_game_size(struct vkp_image *game, int size) { game->w = game->h = g_scene.w = g_scene.h = size; }
 void test_blittable(struct vkp_image *img, int yes) { img->blit_dst = yes; }
+void test_storage_ok(struct vkp_image *img, int yes) { img->storage_ok = yes; }
 
 void present_setup(void) {
     g_dev_state = 1;
+    g_drm_modifiers = 1;
     g_dev = (VkDevice)(uintptr_t)1; g_queue = (VkQueue)(uintptr_t)1; g_window = (ANativeWindow *)(uintptr_t)1;
     g_swapchain = (VkSwapchainKHR)(uintptr_t)2; g_surface = (VkSurfaceKHR)(uintptr_t)3;
     g_extent = g_caps_extent = (VkExtent2D){64, 64};
@@ -55,26 +66,58 @@ int present_render(int w, int h, const struct vkp_draw *draw) {
 int present_quarantined(void) { return vkp_completion_unknown(); }
 
 #elif defined(PART_LAYER)
+#include <sys/mman.h>
 #include <time.h>
 int test_clock(clockid_t id, struct timespec *t);
 #define clock_gettime test_clock
 #include "sc_layer.c"
 
 ASurfaceTransaction *display_begin(void);
-void display_buffer(int slot);
+void display_buffer(uintptr_t img, int t2_fd);
 void display_complete(void *ctx, void (*fn)(void *, void *));
 void display_time(int64_t ns);
 void display_apply(void);
 
 #define LAYER_IMAGE 1000
-static struct AHardwareBuffer { int slot; } g_ahbs[POOL_MAX];
+struct AHardwareBuffer {
+    int slot;
+    int dynamic;
+    int w, h;
+    uint32_t stride;
+    int fd;
+    int refcount;
+    struct {
+        int version;
+        int numFds;
+        int numInts;
+        int data[4];
+    } nh;
+};
+static struct AHardwareBuffer g_ahbs[POOL_MAX];
+static int g_t2_alloc_enabled;
+static int g_t2_live_ahbs;
 static ASurfaceControl *create_sc(ANativeWindow *w, const char *n) { return (ASurfaceControl *)(uintptr_t)7; }
 static void release_sc(ASurfaceControl *s) {}
 static ASurfaceTransaction *tx_create(void) { return (ASurfaceTransaction *)(uintptr_t)8; }
 static void tx_delete(ASurfaceTransaction *t) {}
 static void tx_apply(ASurfaceTransaction *t) { display_apply(); }
 static void set_buffer(ASurfaceTransaction *t, ASurfaceControl *s, AHardwareBuffer *b, int fd) {
-    display_buffer(b >= g_ahbs && b < g_ahbs + POOL_MAX ? b->slot : -1);
+    if (b >= g_ahbs && b < g_ahbs + POOL_MAX) {
+        display_buffer(LAYER_IMAGE + (uintptr_t)b->slot, -1);
+        return;
+    }
+    if (b && b->dynamic) {
+        struct layer *l = layer_of(SC_LAYER_GAME);
+        for (int i = 0; i < POOL_MAX; i++) {
+            if (l->slots[i].ahb == b && l->slots[i].img) {
+                display_buffer((uintptr_t)vkp_image_vk_handle(l->slots[i].img), -1);
+                return;
+            }
+        }
+        display_buffer(0, b->fd);
+        return;
+    }
+    display_buffer(0, -1);
 }
 static void set_z(ASurfaceTransaction *t, ASurfaceControl *s, int32_t z) {}
 static void set_visible(ASurfaceTransaction *t, ASurfaceControl *s, int8_t v) {}
@@ -85,13 +128,56 @@ static void shown_adapter(void *ctx, void *stats) { on_shown(ctx, stats); }
 static void set_complete(ASurfaceTransaction *t, void *ctx, sc_complete_fn fn) { on_shown = fn; display_complete(ctx, shown_adapter); }
 static int release_fence(ASurfaceTransactionStats *s, ASurfaceControl *c) { return -1; }
 static void set_time(ASurfaceTransaction *t, int64_t ns) { display_time(ns); }
+static const void *get_native_handle(const AHardwareBuffer *b) { return b && b->dynamic ? &b->nh : NULL; }
 
-int AHardwareBuffer_allocate(const AHardwareBuffer_Desc *d, AHardwareBuffer **b) { return -1; }
-void AHardwareBuffer_describe(const AHardwareBuffer *b, AHardwareBuffer_Desc *d) { *d = (AHardwareBuffer_Desc){0}; }
+int AHardwareBuffer_allocate(const AHardwareBuffer_Desc *d, AHardwareBuffer **b) {
+    if (!g_t2_alloc_enabled || !d || !b) return -1;
+    struct AHardwareBuffer *a = calloc(1, sizeof(*a));
+    if (!a) return -1;
+    const size_t bytes = (size_t)d->width * 4 * (size_t)d->height;
+    int fd = memfd_create("t2-ahb", 0);
+    if (fd < 0 || ftruncate(fd, (off_t)bytes) != 0) {
+        if (fd >= 0) close(fd);
+        free(a);
+        return -1;
+    }
+    a->slot = -1;
+    a->dynamic = 1;
+    a->w = (int)d->width;
+    a->h = (int)d->height;
+    a->stride = d->width;
+    a->fd = fd;
+    a->refcount = 1;
+    a->nh.version = 12;
+    a->nh.numFds = 1;
+    a->nh.numInts = 2;
+    a->nh.data[0] = fd;
+    a->nh.data[1] = ('g' << 24) | ('m' << 16) | ('s' << 8) | 'm';
+    a->nh.data[2] = 0; /* MOD_LINEAR */
+    g_t2_live_ahbs++;
+    *b = a;
+    return 0;
+}
+void AHardwareBuffer_describe(const AHardwareBuffer *b, AHardwareBuffer_Desc *d) {
+    *d = (AHardwareBuffer_Desc){0};
+    if (!b) return;
+    d->width = (uint32_t)b->w;
+    d->height = (uint32_t)b->h;
+    d->stride = b->stride;
+    d->layers = 1;
+    d->format = AHB_RGBA8;
+}
 int AHardwareBuffer_lock(AHardwareBuffer *b, uint64_t u, int32_t f, const ARect *r, void **p) { return -1; }
 int AHardwareBuffer_unlock(AHardwareBuffer *b, int32_t *f) { return -1; }
-void AHardwareBuffer_acquire(AHardwareBuffer *b) {}
-void AHardwareBuffer_release(AHardwareBuffer *b) {}
+void AHardwareBuffer_acquire(AHardwareBuffer *b) { if (b && b->dynamic) b->refcount++; }
+void AHardwareBuffer_release(AHardwareBuffer *b) {
+    if (!b || !b->dynamic) return;
+    if (--b->refcount == 0) {
+        if (b->fd >= 0) close(b->fd);
+        g_t2_live_ahbs--;
+        free(b);
+    }
+}
 void ahb_swapchain_layer_released(void *token, int fd) {}
 
 void layer_setup(void) {
@@ -100,6 +186,7 @@ void layer_setup(void) {
     api.txApply = tx_apply; api.setBuffer = set_buffer; api.setZOrder = set_z; api.setVisibility = set_visible;
     api.setGeometry = set_geometry; api.setBufferTransparency = set_visible; api.reparent = set_parent;
     api.setOnComplete = set_complete; api.prevReleaseFence = release_fence; api.setDesiredPresentTime = set_time;
+    api.getNativeHandle = get_native_handle;
     struct layer *l = layer_of(SC_LAYER_GAME);
     for (int i = 0; i < POOL_MAX; i++) {
         g_ahbs[i].slot = i;
@@ -112,6 +199,19 @@ void layer_setup(void) {
 int layer_pool(void) { return layer_of(SC_LAYER_GAME)->pool_n; }
 void layer_blittable(int yes) {
     for (int i = 0; i < POOL_MAX; i++) test_blittable(layer_of(SC_LAYER_GAME)->slots[i].img, yes);
+}
+void layer_storage_ok(int yes) {
+    for (int i = 0; i < POOL_MAX; i++) test_storage_ok(layer_of(SC_LAYER_GAME)->slots[i].img, yes);
+}
+void layer_enable_t2_alloc(int on) { g_t2_alloc_enabled = on; }
+int layer_t2_live_ahbs(void) { return g_t2_live_ahbs; }
+int layer_t2_in_refs(int idx) { return (idx >= 0 && idx < T2_IN_RING) ? g_t2_in[idx].npu_refs : -1; }
+int layer_t2_in_sf_busy(int idx) { return (idx >= 0 && idx < T2_IN_RING) ? g_t2_in[idx].sf_busy : -1; }
+int layer_t2_out_busy_count(void) {
+    struct layer *l = layer_of(SC_LAYER_GAME);
+    int n = 0;
+    for (int i = 0; i < l->pool_n; i++) if (l->slots[i].busy) n++;
+    return n;
 }
 
 #else
@@ -135,15 +235,16 @@ void layer_blittable(int yes) {
 struct vk_api g_vk;
 
 /* ---------- the GPU ---------- */
-enum { SCENE = 5, GAME = 6, RING = 500, PICTURE = 600, LAYER = 1000, IMAGES = 1100, HANDLES = 256, SUBMITS = 8192 };
+enum { SCENE = 5, GAME = 6, RING = 500, PICTURE = 600, T2_IMG = 800, LAYER = 1000, IMAGES = 1200, HANDLES = 256, SUBMITS = 8192 };
 static struct { int recording, pending; } cmds[HANDLES];
 static struct { int signalled, pending; } fences[HANDLES];
 static struct { int signalled, pending, imported, fd; } sems[HANDLES];
 static struct { uintptr_t cmd, fence, sem; } subs[SUBMITS];
-static int next_cmd = 1, next_fence = 1, next_sem = 1, submitted, completed;
+static int next_cmd = 1, next_fence = 1, next_sem = 1, next_view = 1, next_t2_img = T2_IMG, next_mem = 1, submitted, completed;
 static int blocked, idles, exports, fail_export, fail_submit, fail_idle, fail_end;
 static int frozen;                            /* nothing may be recorded or submitted any more */
 static int tags[IMAGES], last_use[IMAGES];    /* what an image holds, and the submission that used it last */
+static int layer_blits, scene_blits, created_views, destroyed_views;
 static struct { uintptr_t cmd; uintptr_t image; } uses[64];
 static int nuses;
 static uintptr_t history_cmd;                 /* the pass that copies a queued frame into the engine's pictures */
@@ -208,7 +309,11 @@ static void barrier(VkCommandBuffer c, VkPipelineStageFlags s, VkPipelineStageFl
 static void clear(VkCommandBuffer c, VkImage i, VkImageLayout l, const VkClearColorValue *v, uint32_t n, const VkImageSubresourceRange *r) { record(c); }
 static void blit(VkCommandBuffer c, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageBlit *b, VkFilter f) {
     record(c);
-    if ((uintptr_t)d >= LAYER) tags[(uintptr_t)d] = tags[(uintptr_t)s];
+    if ((uintptr_t)d >= T2_IMG && (uintptr_t)d < IMAGES) {
+        tags[(uintptr_t)d] = tags[(uintptr_t)s];
+        if ((uintptr_t)d >= LAYER) layer_blits++;
+    }
+    if ((uintptr_t)d == SCENE) scene_blits++;
     uses[nuses].cmd = (uintptr_t)c; uses[nuses++].image = (uintptr_t)s;
     uses[nuses].cmd = (uintptr_t)c; uses[nuses++].image = (uintptr_t)d;
 }
@@ -247,11 +352,41 @@ static VkResult reset_fence(VkDevice d, uint32_t n, const VkFence *f) {
     return VK_SUCCESS;
 }
 static VkResult idle(VkDevice d) { idles++; if (fail_idle) return VK_ERROR_UNKNOWN; finish(SUBMITS); return VK_SUCCESS; }
-static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a) { assert(last_use[(uintptr_t)i] <= completed); }
+static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a) {
+    if ((uintptr_t)i < IMAGES) assert(last_use[(uintptr_t)i] <= completed);
+}
 static void free_memory(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *a) {}
+static VkResult create_image(VkDevice d, const VkImageCreateInfo *i, const VkAllocationCallbacks *a, VkImage *out) {
+    *out = (VkImage)(uintptr_t)(next_t2_img++);
+    return VK_SUCCESS;
+}
+static void get_img_mem_req(VkDevice d, VkImage i, VkMemoryRequirements *req) {
+    *req = (VkMemoryRequirements){.size = 4096, .alignment = 64, .memoryTypeBits = 1};
+}
+static VkResult alloc_mem(VkDevice d, const VkMemoryAllocateInfo *i, const VkAllocationCallbacks *a, VkDeviceMemory *m) {
+    const VkBaseInStructure *p = (const VkBaseInStructure *)i->pNext;
+    while (p) {
+        if (p->sType == VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR) {
+            const VkImportMemoryFdInfoKHR *imp = (const VkImportMemoryFdInfoKHR *)p;
+            if (imp->fd >= 0) close(imp->fd);
+        }
+        p = p->pNext;
+    }
+    *m = (VkDeviceMemory)(uintptr_t)(next_mem++);
+    return VK_SUCCESS;
+}
+static VkResult bind_img_mem(VkDevice d, VkImage i, VkDeviceMemory m, VkDeviceSize o) { return VK_SUCCESS; }
+static VkResult create_view(VkDevice d, const VkImageViewCreateInfo *i, const VkAllocationCallbacks *a, VkImageView *out) {
+    created_views++;
+    *out = (VkImageView)(uintptr_t)(next_view++);
+    return VK_SUCCESS;
+}
+static void destroy_view(VkDevice d, VkImageView v, const VkAllocationCallbacks *a) { destroyed_views++; }
 
 /* ---------- the display ---------- */
-static int shown[4096], nshown, pending_slot;
+static int shown[4096], nshown, pending_t2_fd = -1, auto_complete;
+static uintptr_t pending_img;
+static int t2_fd_tags[1024];
 enum { PERIOD = 8333333 };
 static int64_t now = 1000000000LL, pending_ns, last_ns, close_presents;
 int test_clock(clockid_t id, struct timespec *t) {
@@ -260,18 +395,32 @@ int test_clock(clockid_t id, struct timespec *t) {
 }
 static struct { void *ctx; void (*fn)(void *, void *); } completions[64];
 static int ncompletions;
-void display_buffer(int slot) { pending_slot = slot; }
+void display_buffer(uintptr_t img, int t2_fd) { pending_img = img; pending_t2_fd = t2_fd; }
 void display_complete(void *ctx, void (*fn)(void *, void *)) { completions[ncompletions].ctx = ctx; completions[ncompletions++].fn = fn; }
 void display_time(int64_t ns) { pending_ns = ns; }
+static void drain_completions_now(void) {
+    while (ncompletions) {
+        void *ctx = completions[0].ctx;
+        void (*fn)(void *, void *) = completions[0].fn;
+        memmove(completions, completions + 1, sizeof(completions[0]) * (size_t)--ncompletions);
+        fn(ctx, NULL);
+    }
+}
 void display_apply(void) {
-    if (pending_slot >= 0) {
-        assert(last_use[LAYER + pending_slot] <= completed);   /* a finished picture */
-        shown[nshown++] = tags[LAYER + pending_slot];
+    if (pending_img >= T2_IMG && pending_img < IMAGES) {
+        assert(last_use[pending_img] <= completed);   /* a finished picture */
+        shown[nshown++] = tags[pending_img];
+        close_presents += pending_ns - last_ns < PERIOD * 3 / 4;
+        last_ns = pending_ns;
+    } else if (pending_t2_fd >= 0 && pending_t2_fd < 1024) {
+        shown[nshown++] = t2_fd_tags[pending_t2_fd];
         close_presents += pending_ns - last_ns < PERIOD * 3 / 4;
         last_ns = pending_ns;
     }
-    pending_slot = -1;
+    pending_img = 0;
+    pending_t2_fd = -1;
     pending_ns = 0;
+    if (auto_complete) drain_completions_now();
 }
 static void refresh(void) {
     now += PERIOD;
@@ -285,19 +434,45 @@ static void refresh(void) {
 
 /* ---------- the engine: the order and the limit of lsfg_npu_host.cpp ---------- */
 static int engine_on, bare, direct_every, generations = 2, frame_number, outs, forced;
-static struct { int number; VkFence inputs; } flights[8];
+static int direct_compose_on, direct_compose_hits, direct_gen_hits;
+static struct { int number, w, h; VkFence inputs; } flights[8];
 static int nflights;
+
+/* ---------- Tier 2 simulated engine ---------- */
+static int t2_on, t2_decline_submit, t2_abort_next;
+static fge_t2_callbacks t2_cb;
+static int t2_submits, t2_takes, t2_aborts, t2_forgets;
+static struct {
+    int number, w, h;
+    fge_t2_buf in;
+    VkFence fence;
+} t2_q[8];
+static int t2_qn;
+
+VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) {
+    if (!direct_compose_on || !engine_on || nflights >= VKP_QUEUE_FRAMES - 1) return VK_NULL_HANDLE;
+    return (VkImage)(uintptr_t)(PICTURE + (frame_number % 6));
+}
+int vkp_framegen_queue_peek(int make_room, int *w, int *h, int *ngen) {
+    if (!vkp_framegen_queue_ready(make_room)) return 0;
+    if (w) *w = flights[0].w;
+    if (h) *h = flights[0].h;
+    if (ngen) *ngen = generations;
+    return 1;
+}
 int vkp_framegen_run(VkCommandBuffer c, VkImage s, VkImageView v, int w, int h, VkFormat f, VkImage gens[VKP_FG_MAX_GENERATIONS]) {
     const int direct = !engine_on || (direct_every && frame_number % direct_every == 0);
+    if (direct_compose_on && (uintptr_t)s == (uintptr_t)(PICTURE + (frame_number % 6))) direct_compose_hits++;
     tags[SCENE] = frame_number * 10 + 9;
     if (direct || nflights >= VKP_QUEUE_FRAMES - 1 || !vkp_pass_can_queue()) return 0;
     const VkFence done = vkp_pass_queue();
     if (!done) return 0;
     flights[nflights].number = frame_number;
+    flights[nflights].w = w; flights[nflights].h = h;
     flights[nflights++].inputs = done;
     return 0;
 }
-int vkp_framegen_queues(void) { return engine_on; }
+int vkp_framegen_queues(void) { return engine_on || t2_on; }
 int vkp_framegen_queue_ready(int make_room) {
     if (!nflights) return 0;
     return bare || fences[(uintptr_t)flights[0].inputs].signalled || (make_room && nflights == VKP_QUEUE_FRAMES - 1);
@@ -307,15 +482,89 @@ int vkp_framegen_queue_out(VkCommandBuffer c, VkImage gens[VKP_FG_MAX_GENERATION
     history_cmd = (uintptr_t)c;
     if (!bare && !fences[(uintptr_t)flights[0].inputs].signalled) { forced++; while (!fences[(uintptr_t)flights[0].inputs].signalled) finish(1); }
     const int n = flights[0].number;
+    *w = flights[0].w; *h = flights[0].h;
     memmove(flights, flights + 1, sizeof(flights[0]) * (size_t)--nflights);
     for (int g = 0; g < generations; g++) { gens[g] = (VkImage)(uintptr_t)(RING + g); tags[RING + g] = n * 10 + g + 1; }
     *real = (VkImage)(uintptr_t)(PICTURE + n % 6);
     tags[PICTURE + n % 6] = n * 10 + 9;
-    *w = *h = 64;
     outs++;
     return generations;
 }
-void vkp_framegen_queue_drop(void) { nflights = 0; }
+int vkp_framegen_queue_out_direct(VkCommandBuffer c, const VkImage *dst_images, const VkImageView *dst_views, int dst_count,
+                                  VkImage gens[VKP_FG_MAX_GENERATIONS], VkImage *real, int *w, int *h) {
+    record(c);
+    history_cmd = (uintptr_t)c;
+    if (!bare && !fences[(uintptr_t)flights[0].inputs].signalled) { forced++; while (!fences[(uintptr_t)flights[0].inputs].signalled) finish(1); }
+    const int n = flights[0].number;
+    *w = flights[0].w; *h = flights[0].h;
+    memmove(flights, flights + 1, sizeof(flights[0]) * (size_t)--nflights);
+    for (int g = 0; g < generations; g++) {
+        if (g < dst_count && dst_images[g] && dst_views[g]) {
+            gens[g] = dst_images[g];
+            tags[(uintptr_t)dst_images[g]] = n * 10 + g + 1;
+            uses[nuses].cmd = (uintptr_t)c; uses[nuses++].image = (uintptr_t)dst_images[g];
+            direct_gen_hits++;
+        } else {
+            gens[g] = (VkImage)(uintptr_t)(RING + g);
+            tags[RING + g] = n * 10 + g + 1;
+        }
+    }
+    *real = (VkImage)(uintptr_t)(PICTURE + n % 6);
+    tags[PICTURE + n % 6] = n * 10 + 9;
+    outs++;
+    return generations;
+}
+void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb) {
+    if (cb) t2_cb = *cb;
+    else memset(&t2_cb, 0, sizeof(t2_cb));
+}
+int vkp_framegen_t2_supported(int w, int h) { return t2_on && engine_on && w > 0 && h > 0; }
+int vkp_framegen_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, int w, int h) {
+    if (!t2_on || t2_decline_submit || t2_qn >= VKP_QUEUE_FRAMES - 1) return 0;
+    assert(in && in->fd >= 0 && in->stride >= (uint32_t)w * 4 && in->size >= in->stride * (uint32_t)h);
+    assert(gpu_fence != VK_NULL_HANDLE);
+    assert(layer_t2_in_refs(in->slot_id) == 2);
+    t2_q[t2_qn].number = frame_number;
+    t2_q[t2_qn].w = w; t2_q[t2_qn].h = h;
+    t2_q[t2_qn].in = *in;
+    t2_q[t2_qn].fence = gpu_fence;
+    t2_qn++;
+    t2_submits++;
+    return 1;
+}
+int vkp_framegen_t2_take(int make_room, fge_t2_done *out) {
+    if (!t2_qn) return 0;
+    const int ready = fences[(uintptr_t)t2_q[0].fence].signalled || (make_room && t2_qn == VKP_QUEUE_FRAMES - 1);
+    if (!ready) return 0;
+    while (!fences[(uintptr_t)t2_q[0].fence].signalled) finish(1);
+    const int n = t2_q[0].number, w = t2_q[0].w, h = t2_q[0].h;
+    const fge_t2_buf in = t2_q[0].in;
+    memmove(t2_q, t2_q + 1, sizeof(t2_q[0]) * (size_t)--t2_qn);
+    memset(out, 0, sizeof(*out));
+    out->w = (uint32_t)w; out->h = (uint32_t)h;
+    out->real = in;
+    if (in.fd >= 0 && in.fd < 1024) t2_fd_tags[in.fd] = n * 10 + 9;
+    if (generations > 0 && t2_cb.acquire_out) {
+        fge_t2_buf outs_buf[VKP_FG_MAX_GENERATIONS];
+        const int got = t2_cb.acquire_out(t2_cb.ctx, (uint32_t)w, (uint32_t)h, generations, outs_buf);
+        if (t2_abort_next) {
+            t2_abort_next = 0;
+            if (got > 0 && t2_cb.abort_out) { t2_cb.abort_out(t2_cb.ctx, outs_buf, got); t2_aborts++; }
+            out->ngen = 0;
+        } else {
+            out->ngen = got;
+            for (int g = 0; g < got; g++) {
+                out->gen[g] = outs_buf[g];
+                if (outs_buf[g].fd >= 0 && outs_buf[g].fd < 1024)
+                    t2_fd_tags[outs_buf[g].fd] = n * 10 + g + 1;
+            }
+        }
+    }
+    t2_takes++;
+    return 1;
+}
+void vkp_framegen_t2_forget_fd(int fd) { if (fd >= 0) t2_forgets++; }
+void vkp_framegen_queue_drop(void) { nflights = 0; t2_qn = 0; }
 void vkp_framegen_queue_shown(int n) {}
 void vkp_framegen_presented(int n) {}
 
@@ -338,17 +587,31 @@ void vkp_cardboard_begin_frame(void) {}
 VkImage vkp_cardboard_run(VkCommandBuffer c, VkImage s, int sw, int sh, int ow, int oh) { return s; }
 void vkp_effects_bind_device(VkDevice d, VkPhysicalDevice p, const VkPhysicalDeviceMemoryProperties *m) {}
 void vkp_effects_destroy(void) {}
-int vkp_effects_active(void) { return 0; }
-int vkp_effects_upscaling(void) { return 0; }
+enum { NO_FILTER, LIGHT, HEAVY };
+static int filter, upscaled, upscaled_real;
+int vkp_effects_active(void) { return filter; }
+int vkp_effects_upscaling(void) { return filter; }
+int vkp_effects_light_upscaler(void) { return filter == LIGHT; }
 int vkp_effects_sharpening(void) { return 0; }
 int vkp_effects_postprocessing(void) { return 0; }
 void vkp_effects_release_generated_sources(void) {}
-int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) { return 0; }
+int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) { (void)in_w; (void)in_h; (void)out_w; (void)out_h; return filter; }
 VkImage vkp_effects_run_before_generated(VkCommandBuffer c, VkImage i, int w, int h, int *rw, int *rh) { return i; }
-VkImage vkp_effects_run_generated(VkCommandBuffer c, VkImage i, int w, int h, int ow, int oh, int slot, int *rw, int *rh) { return i; }
+VkImage vkp_effects_run_generated(VkCommandBuffer c, VkImage i, int w, int h, int ow, int oh, int slot, int *rw, int *rh) {
+    record(c);
+    assert(w == 32 && h == 32 && ow == 64 && oh == 64);
+    assert(slot == ((uintptr_t)i >= PICTURE ? VKP_FX_QUEUED_SLOT : (int)((uintptr_t)i - RING)));
+    upscaled++;
+    upscaled_real += slot == VKP_FX_QUEUED_SLOT;
+    *rw = ow; *rh = oh;
+    return i;
+}
 VkFilter vkp_effects_blit_filter(void) { return VK_FILTER_NEAREST; }
 void vkp_effects_set_formats(VkFormat a, VkFormat b, int pq) {}
-VkImage vkp_effects_run(VkCommandBuffer c, VkImage i, int w, int h, int ow, int oh, int *rw, int *rh) { *rw = w; *rh = h; return i; }
+VkImage vkp_effects_run(VkCommandBuffer c, VkImage i, int w, int h, int ow, int oh, int *rw, int *rh) {
+    *rw = filter ? ow : w; *rh = filter ? oh : h;
+    return i;
+}
 void vkp_effects_forget_image(VkImage i) {}
 const void *vkp_framegen_device_features(VkInstance i, PFN_vkGetInstanceProcAddr p, VkPhysicalDevice d) { return NULL; }
 void vkp_framegen_device_ready(VkDevice d, VkQueue q, uint32_t f, int e) {}
@@ -390,7 +653,7 @@ static void frame(void) {
 }
 static void drain(void) {
     for (int i = 0; i < 200; i++) { finish(1); sc_layer_queue_pump(0); refresh(); }
-    assert(!nflights && sc_layer_queue_fd() < 0);
+    assert(!nflights && !t2_qn && sc_layer_queue_fd() < 0);
 }
 /* Nothing is shown twice or after something newer. */
 static int in_order(void) {
@@ -444,6 +707,127 @@ static void uneven(void) {
     }
     drain();
     assert(in_order() == 300 && close_presents == 0 && blocked == 0);
+}
+
+/* A light filter runs on every picture shown, a heavy one once, before generation; switched while frames are on their way. */
+static void upscale(void) {
+    test_game_size(draw.img, 32);
+    draw.sw = draw.sh = 32;
+    filter = LIGHT;
+    for (int i = 0; i < 100; i++) { frame(); for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); } }
+    drain();
+    assert(outs == 100 && upscaled == 300 && upscaled_real == 100);
+    frame(); frame(); frame();
+    filter = HEAVY;
+    frame();
+    drain();
+    assert(outs == 104 && upscaled == 309 && upscaled_real == 103);
+    for (int i = 0; i < 20; i++) { frame(); for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); } }
+    drain();
+    assert(upscaled == 309 && idles == 0 && in_order() == 124);
+}
+
+/* Tier 1 direct-compose into Queued(k) + direct-to-display-AHB LsfgGenerate skips g_scene and generated blits. */
+static void direct_tier1(void) {
+    direct_compose_on = 1;
+    layer_storage_ok(1);
+    for (int i = 0; i < 60; i++) {
+        frame();
+        for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+    assert(outs == 60 && direct_compose_hits == 60 && direct_gen_hits == 120);
+    assert(scene_blits == 0);
+    /* Only the 60 real frames blitted to layer slots; all 120 generated frames were written directly! */
+    assert(layer_blits == 60);
+    assert(created_views > 0 && blocked == 0 && idles == 0 && close_presents == 0);
+    assert(nshown == 180 && in_order() == 60);
+
+    /* Turning Snapdragon GSR (post-upscale) on cleanly falls back from direct-generate to post-upscale path. */
+    test_game_size(draw.img, 32);
+    draw.sw = draw.sh = 32;
+    filter = LIGHT;
+    for (int i = 0; i < 10; i++) {
+        frame();
+        for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+    assert(outs == 70 && upscaled == 30 && upscaled_real == 10 && direct_gen_hits == 120);
+    assert(in_order() == 70);
+}
+
+/* Tier 2: single GPU detile submit per game frame, zero 2nd GPU pass, refcounted linear input ring, clean teardown. */
+static void tier2(void) {
+    layer_enable_t2_alloc(1);
+    t2_on = 1;
+    for (int i = 0; i < 80; i++) {
+        if (i == 25) t2_abort_next = 1;
+        frame();
+        for (int e = 0; e < 3; e++) { finish(1); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+    assert(t2_submits == 80 && t2_takes == 80 && t2_aborts == 1);
+    /* ZERO 2nd GPU pass: exactly 1 GPU submission per game frame, zero semaphore exports! */
+    assert(submitted == 80 && exports == 0 && outs == 0 && layer_blits == 0);
+    assert(blocked == 0 && idles == 0 && close_presents == 0);
+    /* 79 normal frames x 3 pictures + 1 aborted frame x 1 (real only) = 238 shown, 80 reals in strict order! */
+    assert(nshown == 79 * 3 + 1 && in_order() == 80);
+    /* Exactly 1 input slot still holds ref=1 as prev for the next frame; all others have ref=0. */
+    int ref_sum = 0;
+    for (int i = 0; i < 8; i++) {
+        assert(layer_t2_in_refs(i) >= 0 && layer_t2_in_refs(i) <= 1);
+        ref_sum += layer_t2_in_refs(i);
+    }
+    assert(ref_sum == 1);
+    assert(layer_t2_live_ahbs() > 0);
+
+    /* Teardown drops queues, forgets all registered linear DMA-BUF fds, and releases every dynamic AHB! */
+    auto_complete = 1;
+    drain_completions_now();
+    sc_layer_window_gone();
+    auto_complete = 0;
+    assert(t2_forgets > 0 && layer_t2_live_ahbs() == 0);
+    for (int i = 0; i < 8; i++) assert(layer_t2_in_refs(i) == 0 && layer_t2_in_sf_busy(i) == 0);
+    assert(layer_t2_out_busy_count() == 0);
+}
+
+/* Tier 2 fallback: declining submit or enabling post-upscale falls seamlessly back to Tier 1 without drops or reorder. */
+static void tier2_fallback(void) {
+    layer_enable_t2_alloc(1);
+    t2_on = 1;
+    for (int i = 0; i < 20; i++) {
+        frame();
+        for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+    assert(t2_submits == 20 && outs == 0);
+
+    /* Decline Tier 2 submit -> seamlessly falls back to Tier 1 queued path! */
+    t2_decline_submit = 1;
+    for (int i = 0; i < 15; i++) {
+        frame();
+        for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+    assert(t2_submits == 20 && outs == 15);
+
+    /* Re-enable Tier 2, then turn on Snapdragon GSR (LIGHT post-upscale) -> Tier 2 declines cleanly for GSR! */
+    t2_decline_submit = 0;
+    test_game_size(draw.img, 32);
+    draw.sw = draw.sh = 32;
+    filter = LIGHT;
+    for (int i = 0; i < 10; i++) {
+        frame();
+        for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+    assert(t2_submits == 20 && outs == 25 && upscaled == 30 && upscaled_real == 10);
+    assert(in_order() == 45);
+    auto_complete = 1;
+    drain_completions_now();
+    sc_layer_window_gone();
+    auto_complete = 0;
+    assert(layer_t2_live_ahbs() == 0);
 }
 
 /* Some frames cannot be queued: they never overtake a queued one that is still shown. */
@@ -597,12 +981,14 @@ int main(int argc, char **argv) {
         .GetDeviceProcAddr = proc, .ResetCommandBuffer = reset_cmd, .BeginCommandBuffer = begin_cmd, .EndCommandBuffer = end_cmd,
         .CmdPipelineBarrier = barrier, .CmdClearColorImage = clear, .CmdBlitImage = blit, .QueueSubmit = submit,
         .WaitForFences = wait_fences, .ResetFences = reset_fence, .DeviceWaitIdle = idle, .DestroyImage = destroy_image,
-        .FreeMemory = free_memory};
+        .FreeMemory = free_memory, .CreateImage = create_image, .GetImageMemoryRequirements = get_img_mem_req,
+        .AllocateMemory = alloc_mem, .BindImageMemory = bind_img_mem, .CreateImageView = create_view,
+        .DestroyImageView = destroy_view};
     present_setup();
     layer_setup();
     draw = (struct vkp_draw){test_image(GAME, 1), 0, 0, 64, 64, 0, 0, 64, 64, 0};
     engine_on = 1;
-    pending_slot = -1;
+    pending_img = 0;
     refresh();
     if (!strcmp(name, "order")) order(1);
     else if (!strcmp(name, "slow-gpu")) order(0);
@@ -611,6 +997,10 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "marks")) marks();
     else if (!strcmp(name, "uneven")) uneven();
+    else if (!strcmp(name, "upscale")) upscale();
+    else if (!strcmp(name, "direct-tier1")) direct_tier1();
+    else if (!strcmp(name, "tier2")) tier2();
+    else if (!strcmp(name, "tier2-fallback")) tier2_fallback();
     else if (!strcmp(name, "no-engine")) no_engine();
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);
     else if (!strcmp(name, "scene-quarantine")) scene_quarantine();

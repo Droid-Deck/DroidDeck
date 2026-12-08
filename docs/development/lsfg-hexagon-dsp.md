@@ -24,12 +24,38 @@ There is no list of chips to keep up to date.
 
 ## How it works
 
-1. The GPU makes LSFG's seven input images from the game's frame and copies them
-   to memory.
-2. A worker thread passes them to the NPU, which works out the motion while the
-   game draws its next frame.
-3. The GPU draws the generated frames from that motion. They go to the screen
-   when they are finished, each at its own refresh.
+The NPU path has two tiers. Under either tier, if the NPU has no answer for a
+frame, that frame is shown without generated ones; motion estimation never falls
+back to the GPU.
+
+### Tier 2 (full NPU pipeline, zero second GPU pass)
+
+When linear RGBA8 display buffers and persistent DMA-BUF mapping are available
+(and post-upscaling is not active):
+
+1. The GPU runs a single detile pass (plus any pre-effects) directly into a
+   linear RGBA8 input `AHardwareBuffer` and flushes it for external access.
+2. On the NPU worker thread, the Hexagon DSP builds all seven luma mipmap
+   levels, runs optical-flow motion estimation across up to 6 HVX threads, and
+   warps/blends the generated frames directly into linear RGBA8 display
+   `AHardwareBuffer` slots acquired from the display layer pool.
+3. Finished generated buffers and the linear real buffer go straight to
+   SurfaceFlinger with no second Vulkan command buffer, submission, or fence.
+
+### Tier 1 (GPU mipmaps and generate, DSP motion estimation)
+
+When Tier 2 is unavailable or post-upscaling is active, DroidDeck falls back
+seamlessly to Tier 1:
+
+1. The GPU composes directly into the queued NPU input image when no effects
+   run, builds the seven linear mipmap levels, and hands them over via
+   zero-copy `rpcmem` DMA-BUF buffers.
+2. A worker thread passes those persistent file descriptors to the NPU, which
+   computes FP16 optical flow across up to 6 HVX threads while the game draws
+   its next frame.
+3. The GPU generates the intermediate frames from that motion, writing directly
+   into display `AHardwareBuffer` storage images when supported (skipping the
+   extra layer blit), and presents each frame at its own refresh.
 
 DroidDeck doesn't wait for the GPU in any of these steps, so frame generation
 keeps up when the GPU is full. Up to five game frames can be on their way at
@@ -43,7 +69,8 @@ If the NPU has no answer for a frame, that frame is shown without generated
 ones. The GPU does not take over. So if the NPU stops being usable while the
 switch is on, LSFG generates nothing until you turn it off.
 
-With spatial upscaling on, the filter runs before frame generation.
+With Snapdragon GSR, images are generated at the game's own size and each is
+upscaled when it is shown. The other filters run before frame generation.
 
 | Code | Purpose |
 |---|---|

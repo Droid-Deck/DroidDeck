@@ -49,6 +49,7 @@ struct vkp_image {
     int w, h;
     int dmabuf;
     int blit_dst;
+    int storage_ok;
     void *map;
     VkDeviceSize offset, row_pitch;
     int in_general;
@@ -71,6 +72,16 @@ static struct vkp_image *g_client_images;
 static struct vkp_image *g_rb;
 static int g_recovery_attempted;
 
+#define VKP_STORAGE_VIEWS_MAX 32
+static struct {
+    struct vkp_image *owner;
+    VkImage image;
+    VkImageView view;
+} g_storage_views[VKP_STORAGE_VIEWS_MAX];
+
+static void forget_storage_view(struct vkp_image *img);
+static void clear_storage_views(void);
+
 static void image_register(struct vkp_image *img) {
     if (!img) return;
     img->next = g_client_images;
@@ -78,6 +89,7 @@ static void image_register(struct vkp_image *img) {
 }
 
 static void image_unregister(struct vkp_image *img) {
+    if (img) forget_storage_view(img);
     struct vkp_image **p = &g_client_images;
     while (*p && *p != img) p = &(*p)->next;
     if (*p) *p = img->next;
@@ -219,6 +231,8 @@ static struct {
 static int g_flights_state;
 static int g_unsettled;
 static uint64_t g_flights_in, g_flights_out;
+/* Queued frames of the size w x h are upscaled to ow x oh when they are shown. */
+static struct queued_upscale { int w, h, ow, oh; } g_queued_upscale;
 
 #define VKP_VENDOR_QUALCOMM 0x5143
 static uint32_t g_vendor_id;
@@ -1043,6 +1057,7 @@ static int dev_init_once(void) {
 }
 
 static void suspend_client_images(void) {
+    clear_storage_views();
     for (struct vkp_image *img = g_client_images; img; img = img->next) {
         if (img->source_type == VKP_IMAGE_SOURCE_SHM && !img->recovery_pixels)
             img->source_type = VKP_IMAGE_SOURCE_NONE;
@@ -1130,6 +1145,7 @@ static void release_lost_device(void) {
         vkp_image_destroy(g_rb);
         g_rb = NULL;
     }
+    clear_storage_views();
     if (g_scene.img) g_vk.DestroyImage(g_dev, g_scene.img, NULL);
     if (g_scene.mem) g_vk.FreeMemory(g_dev, g_scene.mem, NULL);
     memset(&g_scene, 0, sizeof(g_scene));
@@ -1201,6 +1217,7 @@ static void release_lost_device(void) {
     g_swap_retry_at_ns = 0;
     g_swap_fail_logged = 0;
     g_base_black = 0;
+    g_queued_upscale = (struct queued_upscale){0};
     g_dev_state = 0;
 }
 
@@ -1858,6 +1875,29 @@ fail:
     return -1;
 }
 
+static int dmabuf_storage_supported(VkFormat fmt, uint64_t modifier) {
+    if (!g_drm_modifiers || !g_vk.GetPhysicalDeviceFormatProperties2) return 0;
+    VkDrmFormatModifierPropertiesListEXT list = {
+        .sType = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT};
+    VkFormatProperties2 fp = {.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, .pNext = &list};
+    g_vk.GetPhysicalDeviceFormatProperties2(g_pd, fmt, &fp);
+    if (!list.drmFormatModifierCount) return 0;
+    VkDrmFormatModifierPropertiesEXT *props = calloc(list.drmFormatModifierCount, sizeof(*props));
+    if (!props) return 0;
+    list.pDrmFormatModifierProperties = props;
+    g_vk.GetPhysicalDeviceFormatProperties2(g_pd, fmt, &fp);
+    int ok = 0;
+    for (uint32_t i = 0; i < list.drmFormatModifierCount; i++) {
+        if (props[i].drmFormatModifier == modifier) {
+            ok = (props[i].drmFormatModifierTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
+            break;
+        }
+    }
+    free(props);
+    if (!ok) return 0;
+    return modifier_importable(fmt, modifier, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
+}
+
 struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t modifier, int w, int h,
                                           uint32_t stride, uint32_t offset, int as_blit_dst) {
     if (modifier == MOD_INVALID || w <= 0 || h <= 0) return NULL;
@@ -1918,15 +1958,22 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
     VkExternalMemoryImageCreateInfo extImg = {
         .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, .pNext = &modInfo,
         .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+    const int want_storage = as_blit_dst && dmabuf_storage_supported(img->fmt, modifier);
     VkImageCreateInfo ici = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = &extImg,
-        .imageType = VK_IMAGE_TYPE_2D, .format = img->fmt, .extent = {w, h, 1},
+        .imageType = VK_IMAGE_TYPE_2D, .format = img->fmt, .extent = {(uint32_t)w, (uint32_t)h, 1},
         .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
         .tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT,
-        .usage = as_blit_dst ? VK_IMAGE_USAGE_TRANSFER_DST_BIT
+        .usage = as_blit_dst ? (VK_IMAGE_USAGE_TRANSFER_DST_BIT | (want_storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0))
                  : img->sampled ? sampled_usage : VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
     VkResult cr = g_vk.CreateImage(g_dev, &ici, NULL, &img->image);
+    if (cr != VK_SUCCESS && want_storage) {
+        ici.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        cr = g_vk.CreateImage(g_dev, &ici, NULL, &img->image);
+    } else if (cr == VK_SUCCESS && want_storage) {
+        img->storage_ok = 1;
+    }
     if (cr != VK_SUCCESS) {
         LOGE("%s: vkCreateImage(%s, %dx%d, pitch %u, offset %u) -> %s%s", as_blit_dst ? "layer" : "dmabuf",
              vkp_modifier_name(modifier), w, h, stride, offset, vk_result_name(cr),
@@ -2060,6 +2107,7 @@ struct vkp_image *vkp_image_import_ahb(struct AHardwareBuffer *ahb, char *info, 
         return NULL;
     }
     const VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    int want_storage = (fp.formatFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
     if (g_vk.GetPhysicalDeviceImageFormatProperties2) {
         VkPhysicalDeviceExternalImageFormatInfo ext = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO,
@@ -2076,6 +2124,14 @@ struct vkp_image *vkp_image_import_ahb(struct AHardwareBuffer *ahb, char *info, 
                  (int)fp.format, vk_result_name(qr), extp.externalMemoryProperties.externalMemoryFeatures);
             return NULL;
         }
+        if (want_storage) {
+            qi.usage = usage | VK_IMAGE_USAGE_STORAGE_BIT;
+            extp.externalMemoryProperties.externalMemoryFeatures = 0;
+            qr = g_vk.GetPhysicalDeviceImageFormatProperties2(g_pd, &qi, &ip);
+            want_storage = qr == VK_SUCCESS &&
+                           (extp.externalMemoryProperties.externalMemoryFeatures &
+                            VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) != 0;
+        }
     }
 
     struct vkp_image *img = calloc(1, sizeof(*img));
@@ -2091,8 +2147,15 @@ struct vkp_image *vkp_image_import_ahb(struct AHardwareBuffer *ahb, char *info, 
         .imageType = VK_IMAGE_TYPE_2D, .format = fp.format, .extent = {d.width, d.height, 1},
         .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
         .tiling = VK_IMAGE_TILING_OPTIMAL,
-        .usage = usage, .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+        .usage = usage | (want_storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0),
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
     VkResult cr = g_vk.CreateImage(g_dev, &ici, NULL, &img->image);
+    if (cr != VK_SUCCESS && want_storage) {
+        ici.usage = usage;
+        cr = g_vk.CreateImage(g_dev, &ici, NULL, &img->image);
+    } else if (cr == VK_SUCCESS && want_storage) {
+        img->storage_ok = 1;
+    }
     if (cr != VK_SUCCESS) {
         LOGE("layer: vkCreateImage(AHB %ux%u, VkFormat %d) -> %s", d.width, d.height, (int)fp.format,
              vk_result_name(cr));
@@ -2213,6 +2276,71 @@ void vkp_image_upload_shm(struct vkp_image *img, const void *data, int stride) {
                (const uint8_t *)data + (size_t)y * stride, rowbytes);
 }
 
+static void forget_storage_view(struct vkp_image *img) {
+    if (!img || g_dev_state == -3) return;
+    for (int i = 0; i < VKP_STORAGE_VIEWS_MAX; i++) {
+        if (g_storage_views[i].owner != img) continue;
+        if (g_storage_views[i].view && g_dev && g_vk.DestroyImageView)
+            g_vk.DestroyImageView(g_dev, g_storage_views[i].view, NULL);
+        g_storage_views[i].owner = NULL;
+        g_storage_views[i].image = VK_NULL_HANDLE;
+        g_storage_views[i].view = VK_NULL_HANDLE;
+    }
+}
+
+static void clear_storage_views(void) {
+    for (int i = 0; i < VKP_STORAGE_VIEWS_MAX; i++) {
+        if (g_storage_views[i].view && g_dev && g_vk.DestroyImageView)
+            g_vk.DestroyImageView(g_dev, g_storage_views[i].view, NULL);
+        g_storage_views[i].owner = NULL;
+        g_storage_views[i].image = VK_NULL_HANDLE;
+        g_storage_views[i].view = VK_NULL_HANDLE;
+    }
+}
+
+void vkp_image_forget_storage_view(struct vkp_image *img) {
+    if (!img) return;
+    vkp_queue_settle();
+    forget_storage_view(img);
+}
+
+VkImageView vkp_image_storage_view(struct vkp_image *img) {
+    if (!img || !img->storage_ok || !img->image || img->staged ||
+        g_dev_state != 1 || !g_dev || !g_vk.CreateImageView)
+        return VK_NULL_HANDLE;
+    int empty = -1;
+    for (int i = 0; i < VKP_STORAGE_VIEWS_MAX; i++) {
+        if (g_storage_views[i].owner == img) {
+            if (g_storage_views[i].image == img->image && g_storage_views[i].view)
+                return g_storage_views[i].view;
+            if (g_storage_views[i].view && g_vk.DestroyImageView)
+                g_vk.DestroyImageView(g_dev, g_storage_views[i].view, NULL);
+            g_storage_views[i].owner = NULL;
+            g_storage_views[i].image = VK_NULL_HANDLE;
+            g_storage_views[i].view = VK_NULL_HANDLE;
+        }
+        if (empty < 0 && !g_storage_views[i].owner) empty = i;
+    }
+    if (empty < 0) return VK_NULL_HANDLE;
+    VkImageViewCreateInfo ci = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = img->image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = img->fmt != VK_FORMAT_UNDEFINED ? img->fmt : SCENE_FMT,
+        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    VkImageView view = VK_NULL_HANDLE;
+    if (g_vk.CreateImageView(g_dev, &ci, NULL, &view) != VK_SUCCESS || !view)
+        return VK_NULL_HANDLE;
+    g_storage_views[empty].owner = img;
+    g_storage_views[empty].image = img->image;
+    g_storage_views[empty].view = view;
+    return view;
+}
+
+VkImage vkp_image_vk_handle(const struct vkp_image *img) {
+    return img ? img->image : VK_NULL_HANDLE;
+}
+
 int vkp_image_width(const struct vkp_image *img) { return img ? img->w : 0; }
 int vkp_image_height(const struct vkp_image *img) { return img ? img->h : 0; }
 
@@ -2268,6 +2396,11 @@ static int draw_to_blit(const struct vkp_draw *d, VkImageBlit *blit) {
 
 static int draw_to_scene_blit(const struct vkp_draw *d, int scene_w, int scene_h, VkImageBlit *blit) {
     return map_draw(d, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, (float)scene_w, (float)scene_h, blit);
+}
+
+/* The NPU's work grows with the picture: a light filter runs on each image shown, a heavy one once, on the game's. */
+static int upscale_after_generation(void) {
+    return !vkp_framegen_lsfg_npu() || vkp_effects_light_upscaler();
 }
 
 static int effects_source_draw(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
@@ -2793,7 +2926,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     }
     const int upscale_w = (int)(scene_w * g_map.kx + 0.5f);
     const int upscale_h = (int)(scene_h * g_map.ky + 0.5f);
-    const int post_upscale = fx && fg && !hf && !cb && !vkp_framegen_lsfg_npu() && vkp_effects_upscaling() &&
+    const int post_upscale = fx && fg && !hf && !cb && upscale_after_generation() && vkp_effects_upscaling() &&
                              (upscale_w > input_w || upscale_h > input_h) &&
                              vkp_effects_prepare_generated(input_w, input_h, upscale_w, upscale_h);
     if (post_upscale) {
@@ -3440,9 +3573,16 @@ static struct {
     int post_upscale;
     int ngen;
     VkImage gens[VKP_FG_MAX_GENERATIONS];
+    int direct_gens;
+    VkImage direct_dst[VKP_FG_MAX_GENERATIONS];
     int queueable, queued;
     int from_queue, finished_fd;
 } g_pass = {.finished_fd = -1};
+
+int vkp_pass_queued_upscaling(int w, int h) {
+    return w > 0 && h > 0 && w == g_queued_upscale.w && h == g_queued_upscale.h &&
+           (g_queued_upscale.ow > w || g_queued_upscale.oh > h);
+}
 
 static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
                            const struct vkp_hdr_frame *hf, int generate, int *rw, int *rh);
@@ -3572,13 +3712,274 @@ int vkp_pass_begin_queued(int make_room, int *rw, int *rh) {
                                          .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     g_vk.ResetCommandBuffer(cmd, 0);
     g_vk.BeginCommandBuffer(cmd, &bi);
+    g_pass.direct_gens = 0;
     g_pass.ngen = vkp_framegen_queue_out(cmd, g_pass.gens, &g_pass.result, &g_pass.rw, &g_pass.rh);
     barrier_all(cmd);
     g_pass.active = g_pass.from_queue = 1;
-    g_pass.post_upscale = 0;
-    *rw = g_pass.rw;
-    *rh = g_pass.rh;
+    g_pass.ow = g_pass.rw;
+    g_pass.oh = g_pass.rh;
+    g_pass.post_upscale = g_pass.rw == g_queued_upscale.w && g_pass.rh == g_queued_upscale.h &&
+                          vkp_effects_prepare_generated(g_pass.rw, g_pass.rh,
+                                                        g_queued_upscale.ow, g_queued_upscale.oh);
+    if (g_pass.post_upscale) {
+        g_pass.ow = g_queued_upscale.ow;
+        g_pass.oh = g_queued_upscale.oh;
+    }
+    *rw = g_pass.ow;
+    *rh = g_pass.oh;
     return g_pass.ngen;
+}
+
+int vkp_pass_begin_queued_direct(int make_room, struct vkp_image *const *dsts, int dst_count,
+                                 int *rw, int *rh) {
+    if (g_flights_state != 1 || g_dev_state != 1 || !dsts ||
+        dst_count <= 0 || dst_count > VKP_FG_MAX_GENERATIONS ||
+        !vkp_framegen_queue_ready(make_room))
+        return -1;
+    VkImage dst_imgs[VKP_FG_MAX_GENERATIONS];
+    VkImageView dst_views[VKP_FG_MAX_GENERATIONS];
+    for (int i = 0; i < dst_count; i++) {
+        if (!dsts[i] || !dsts[i]->blit_dst || dsts[i]->staged || !dsts[i]->image) return -1;
+        dst_views[i] = vkp_image_storage_view(dsts[i]);
+        if (dst_views[i] == VK_NULL_HANDLE) return -1;
+        dst_imgs[i] = dsts[i]->image;
+    }
+    if (g_pass.active) {
+        vkp_pass_abort();
+        if (g_dev_state != 1 || !vkp_framegen_queue_ready(make_room)) return -1;
+    }
+    VkCommandBuffer cmd = g_cmds[0];
+    const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    g_vk.ResetCommandBuffer(cmd, 0);
+    g_vk.BeginCommandBuffer(cmd, &bi);
+    const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkImageMemoryBarrier acq[VKP_FG_MAX_GENERATIONS];
+    for (int i = 0; i < dst_count; i++) {
+        acq[i] = (VkImageMemoryBarrier){
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT,
+            .dstQueueFamilyIndex = g_qfam,
+            .image = dst_imgs[i],
+            .subresourceRange = range,
+            .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT};
+    }
+    g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            0, 0, NULL, 0, NULL, (uint32_t)dst_count, acq);
+    g_pass.ngen = vkp_framegen_queue_out_direct(cmd, dst_imgs, dst_views, dst_count,
+                                                g_pass.gens, &g_pass.result, &g_pass.rw, &g_pass.rh);
+    barrier_all(cmd);
+    VkImageMemoryBarrier rel[VKP_FG_MAX_GENERATIONS];
+    g_pass.direct_gens = 0;
+    for (int i = 0; i < dst_count; i++) {
+        const int hit = i < g_pass.ngen && g_pass.gens[i] == dst_imgs[i];
+        g_pass.direct_dst[i] = hit ? dst_imgs[i] : VK_NULL_HANDLE;
+        if (hit) g_pass.direct_gens = i + 1;
+        rel[i] = (VkImageMemoryBarrier){
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = g_qfam,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT,
+            .image = dst_imgs[i],
+            .subresourceRange = range,
+            .srcAccessMask = hit ? VK_ACCESS_SHADER_WRITE_BIT : 0};
+    }
+    g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                            0, 0, NULL, 0, NULL, (uint32_t)dst_count, rel);
+    g_pass.active = g_pass.from_queue = 1;
+    g_pass.post_upscale = 0;
+    g_pass.ow = g_pass.rw;
+    g_pass.oh = g_pass.rh;
+    *rw = g_pass.ow;
+    *rh = g_pass.oh;
+    return g_pass.ngen;
+}
+
+int vkp_pass_t2_size(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
+                     int *out_w, int *out_h) {
+    if (g_dev_state != 1 || scene_w <= 0 || scene_h <= 0 || !draws || n <= 0)
+        return 0;
+    if (vkp_update_map(scene_w, scene_h) != 0) return 0;
+    int input_w = scene_w, input_h = scene_h;
+    struct vkp_draw source_draw;
+    if (vkp_effects_upscaling() && effects_source_draw(scene_w, scene_h, draws, n, &source_draw)) {
+        input_w = source_draw.dw;
+        input_h = source_draw.dh;
+    }
+    int mapped_w = (int)(scene_w * g_map.kx + 0.5f), mapped_h = (int)(scene_h * g_map.ky + 0.5f);
+    const int fx = vkp_effects_active();
+    const int post_upscale = fx && upscale_after_generation() && vkp_effects_upscaling() &&
+                             (mapped_w > input_w || mapped_h > input_h) &&
+                             vkp_effects_prepare_generated(input_w, input_h, mapped_w, mapped_h);
+    if (post_upscale) return 0;
+    int ow = input_w, oh = input_h;
+    if (fx) {
+        if (!vkp_effects_sharpening()) { ow = scene_w; oh = scene_h; }
+        else { ow = mapped_w > 0 ? mapped_w : input_w; oh = mapped_h > 0 ? mapped_h : input_h; }
+        if (ow > 4096) ow = 4096;
+        if (oh > 4096) oh = 4096;
+    }
+    if (out_w) *out_w = ow;
+    if (out_h) *out_h = oh;
+    return ow > 0 && oh > 0;
+}
+
+int vkp_pass_begin_generate_t2(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
+                               struct vkp_image *linear_dst, int *rw, int *rh, VkFence *out_fence) {
+    if (out_fence) *out_fence = VK_NULL_HANDLE;
+    if (!linear_dst || !linear_dst->blit_dst || !linear_dst->image ||
+        linear_dst->w <= 0 || linear_dst->h <= 0 || !out_fence)
+        return -1;
+    if (g_dev_state != 1 || !vkp_queue_supported() || !draws || n <= 0) return -1;
+    if (g_pass.active) vkp_pass_abort();
+    if (g_dev_state != 1 || vkp_update_map(scene_w, scene_h) != 0) return -1;
+
+    int input_w = scene_w, input_h = scene_h;
+    int pass_n = n, overlay_start = n;
+    struct vkp_draw source_draw;
+    const struct vkp_draw *pass_draws = draws;
+    const int fx = vkp_effects_active();
+    const int source_end = fx && vkp_effects_upscaling()
+                               ? effects_source_draw(scene_w, scene_h, draws, n, &source_draw) : 0;
+    if (source_end) {
+        input_w = source_draw.dw;
+        input_h = source_draw.dh;
+        pass_draws = &source_draw;
+        pass_n = 1;
+        overlay_start = source_end;
+    }
+    int mapped_w = (int)(scene_w * g_map.kx + 0.5f), mapped_h = (int)(scene_h * g_map.ky + 0.5f);
+    const int post_upscale = fx && upscale_after_generation() && vkp_effects_upscaling() &&
+                             (mapped_w > input_w || mapped_h > input_h) &&
+                             vkp_effects_prepare_generated(input_w, input_h, mapped_w, mapped_h);
+    if (post_upscale) return -1;
+
+    int has_blend = 0;
+    for (int i = 0; i < n; i++) if (draws[i].blend) { has_blend = 1; break; }
+    const int direct_detile = !fx && !has_blend && !linear_dst->staged &&
+                              linear_dst->w == input_w && linear_dst->h == input_h;
+    if (!direct_detile && ensure_scene_image(input_w, input_h) != 0) return -1;
+    if (g_dev_state != 1) return -1;
+
+    VkCommandBuffer cmd = g_cmds[0];
+    g_vk.ResetCommandBuffer(cmd, 0);
+    const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    g_vk.BeginCommandBuffer(cmd, &bi);
+    blendp_begin_frame();
+    stage_linear_dmabufs(cmd, draws, n);
+    const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+    VkImageMemoryBarrier *bars = calloc((size_t)n + 1, sizeof(*bars));
+    if (!bars) { g_vk.EndCommandBuffer(cmd); return -1; }
+    int nb = 0;
+    VkImage compose_dst = direct_detile ? linear_dst->image : g_scene.img;
+    bars[nb++] = (VkImageMemoryBarrier){
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .srcQueueFamilyIndex = direct_detile ? VK_QUEUE_FAMILY_EXTERNAL : VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = direct_detile ? g_qfam : VK_QUEUE_FAMILY_IGNORED,
+        .image = compose_dst,
+        .subresourceRange = range,
+        .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+    for (int i = 0; i < n; i++) {
+        struct vkp_image *im = draws[i].img;
+        int seen = 0;
+        for (int j = 0; j < i; j++) if (draws[j].img == im) { seen = 1; break; }
+        if (seen || !im) continue;
+        struct vkp_external_client_barrier_pair pair;
+        if (vkp_external_client_barrier_pair(
+                im->image, g_qfam, foreign_image(im), im->blit_dst, &pair)) {
+            bars[nb++] = pair.acquire;
+        } else if (!im->blit_dst && !im->in_general) {
+            bars[nb++] = (VkImageMemoryBarrier){
+                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .oldLayout = VK_IMAGE_LAYOUT_PREINITIALIZED,
+                .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = im->image,
+                .subresourceRange = range,
+                .srcAccessMask = VK_ACCESS_HOST_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
+            im->in_general = 1;
+        }
+    }
+    g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT |
+                                 VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, (uint32_t)nb, bars);
+    free(bars);
+
+    int covered = 0;
+    for (int i = pass_n - 1; i >= 0 && !covered; i--) {
+        const struct vkp_draw *d = &pass_draws[i];
+        VkImageBlit cover_blit;
+        if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < input_w ||
+            d->dy + d->dh < input_h) continue;
+        covered = draw_to_scene_blit(d, input_w, input_h, &cover_blit);
+    }
+    if (!covered) {
+        VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
+        g_vk.CmdClearColorImage(cmd, compose_dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+        VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                              .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                              .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+        g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                0, 1, &mb, 0, NULL, 0, NULL);
+    }
+    for (int i = 0; i < pass_n; i++) {
+        VkImageBlit blit;
+        if (!pass_draws[i].img || !draw_to_scene_blit(&pass_draws[i], input_w, input_h, &blit)) continue;
+        record_draw(cmd, &pass_draws[i], &blit, compose_dst, SCENE_FMT, input_w, input_h, VK_FILTER_LINEAR);
+    }
+
+    if (direct_detile) {
+        release_external_client_draws(cmd, draws, n);
+        const VkImageMemoryBarrier flush = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = g_qfam,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL,
+            .image = linear_dst->image,
+            .subresourceRange = range,
+            .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = 0};
+        g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                                0, 0, NULL, 0, NULL, 1, &flush);
+    } else {
+        if (fx) vkp_effects_set_formats(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, 0);
+        if (!vkp_effects_sharpening()) { mapped_w = scene_w; mapped_h = scene_h; }
+        int out_w = input_w, out_h = input_h;
+        VkImage result = vkp_effects_run(cmd, g_scene.img, input_w, input_h, mapped_w, mapped_h, &out_w, &out_h);
+        effects_overlay_draws(cmd, result, out_w, out_h, scene_w, scene_h,
+                              draws ? draws + overlay_start : NULL, n - overlay_start);
+        release_external_client_draws(cmd, draws, n);
+        VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                            .srcOffsets = {{0, 0, 0}, {out_w, out_h, 1}},
+                            .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                            .dstOffsets = {{0, 0, 0}, {linear_dst->w, linear_dst->h, 1}}};
+        blit_to_layer(cmd, result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, linear_dst, &blit,
+                      (out_w == linear_dst->w && out_h == linear_dst->h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    }
+
+    VkFence fence = vkp_pass_queue();
+    g_pass.queued = 0;
+    g_pass.active = 0;
+    g_pass.direct_gens = 0;
+    if (fence == VK_NULL_HANDLE) return -1;
+    g_queued_upscale = (struct queued_upscale){0};
+    if (rw) *rw = linear_dst->w;
+    if (rh) *rh = linear_dst->h;
+    *out_fence = fence;
+    return 0;
 }
 
 int vkp_pass_take_finished(void) {
@@ -3590,7 +3991,9 @@ int vkp_pass_take_finished(void) {
 static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
     if (g_dev_state != 1) return -1;
     const int k = (int)(g_flights_out % FLIGHTS);
-    const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    const VkPipelineStageFlags stage = g_pass.direct_gens
+        ? (VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
+        : VK_PIPELINE_STAGE_TRANSFER_BIT;
     const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd,
                              .waitSemaphoreCount = gpu_wait ? 1u : 0u, .pWaitSemaphores = gpu_wait ? &g_wait_sem : NULL,
                              .pWaitDstStageMask = gpu_wait ? &stage : NULL,
@@ -3628,6 +4031,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
                            const struct vkp_hdr_frame *hf, int generate, int *rw, int *rh) {
     if (g_pass.active) vkp_pass_abort();
     g_pass.ngen = 0;
+    g_pass.direct_gens = 0;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     int input_w = scene_w, input_h = scene_h;
     int pass_n = n, overlay_start = n;
@@ -3653,13 +4057,17 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
                                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                 "HDR frame generation (scene)") == 0;
     const int narrow = hf && generate && !deep;
+    int can_direct_qimg = generate && g_pass.queueable && !hf && !vkp_effects_active();
+    for (int i = 0; can_direct_qimg && i < n; i++)
+        if (draws && draws[i].blend) can_direct_qimg = 0;
+    VkImage direct_qimg = can_direct_qimg ? vkp_framegen_queued_image(input_w, input_h, SCENE_FMT) : VK_NULL_HANDLE;
     if (hf && !deep && !narrow) {
         if (ensure_img(&g_hdrscene, scene_w, scene_h, HDR_FMT,
                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                        "HDR composition (picture)") != 0)
             return -1;
-    } else if (!deep && ensure_scene_image(input_w, input_h) != 0) return -1;
+    } else if (!deep && !direct_qimg && ensure_scene_image(input_w, input_h) != 0) return -1;
     const VkFormat scene_fmt = deep ? FG_HDR_FMT : narrow || !hf ? SCENE_FMT : HDR_FMT;
     if (hf && generate) {
         static int said = -1;
@@ -3685,7 +4093,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
     VkImageMemoryBarrier *bars = calloc((size_t)n + 1, sizeof(*bars));
     if (!bars) { g_vk.EndCommandBuffer(cmd); return -1; }
     int nb = 0;
-    VkImage scene_img = deep ? g_fgscene.img : narrow || !hf ? g_scene.img : g_hdrscene.img;
+    VkImage scene_img = deep ? g_fgscene.img : direct_qimg ? direct_qimg : (narrow || !hf ? g_scene.img : g_hdrscene.img);
     bars[nb++] = (VkImageMemoryBarrier){
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
         .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -3723,24 +4131,35 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
         }
         if (vkp_effects_active()) vkp_effects_set_formats(scene_fmt, scene_fmt, !hf->tonemap);
     } else {
-        VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
-        g_vk.CmdClearColorImage(cmd, g_scene.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
-        VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                              .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-                              .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
-        g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                0, 1, &mb, 0, NULL, 0, NULL);
+        int covered = 0;
+        for (int i = pass_n - 1; i >= 0 && !covered; i--) {
+            const struct vkp_draw *d = &pass_draws[i];
+            VkImageBlit cover_blit;
+            if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < input_w ||
+                d->dy + d->dh < input_h) continue;
+            covered = draw_to_scene_blit(d, input_w, input_h, &cover_blit);
+        }
+        if (!covered) {
+            VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
+            g_vk.CmdClearColorImage(cmd, scene_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+            VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                  .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                  .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+            g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                    0, 1, &mb, 0, NULL, 0, NULL);
+        }
         for (int i = 0; i < pass_n; i++) {
             VkImageBlit blit;
             if (!pass_draws[i].img || !draw_to_scene_blit(&pass_draws[i], input_w, input_h, &blit)) continue;
-            record_draw(cmd, &pass_draws[i], &blit, g_scene.img, SCENE_FMT, input_w, input_h,
+            record_draw(cmd, &pass_draws[i], &blit, scene_img, SCENE_FMT, input_w, input_h,
                         VK_FILTER_LINEAR);
         }
-        if (vkp_effects_active()) vkp_effects_set_formats(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, 0);
+        if (!direct_qimg && vkp_effects_active())
+            vkp_effects_set_formats(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, 0);
     }
 
     int mapped_w = (int)(scene_w * g_map.kx + 0.5f), mapped_h = (int)(scene_h * g_map.ky + 0.5f);
-    g_pass.post_upscale = generate && !hf && !vkp_framegen_lsfg_npu() && vkp_effects_active() && vkp_effects_upscaling() &&
+    g_pass.post_upscale = generate && !hf && !direct_qimg && upscale_after_generation() && vkp_effects_active() && vkp_effects_upscaling() &&
                           (mapped_w > input_w || mapped_h > input_h) &&
                           vkp_effects_prepare_generated(input_w, input_h, mapped_w, mapped_h);
     if (g_pass.post_upscale) {
@@ -3754,7 +4173,13 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
     }
     if (generate && !vkp_effects_sharpening()) { mapped_w = scene_w; mapped_h = scene_h; }
     g_pass.rw = input_w; g_pass.rh = input_h;
-    if (g_pass.post_upscale) {
+    VkImageLayout result_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    if (direct_qimg) {
+        g_pass.result = direct_qimg;
+        g_pass.ow = g_pass.rw;
+        g_pass.oh = g_pass.rh;
+        result_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    } else if (g_pass.post_upscale) {
         g_pass.ow = (int)(scene_w * g_map.kx + 0.5f);
         g_pass.oh = (int)(scene_h * g_map.ky + 0.5f);
         g_pass.result = vkp_effects_run_before_generated(cmd, scene_img, input_w, input_h, &g_pass.rw, &g_pass.rh);
@@ -3765,12 +4190,16 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
         g_pass.oh = g_pass.rh;
     }
     if (!g_pass.result) return -1;
+    if (g_pass.post_upscale)
+        g_queued_upscale = (struct queued_upscale){g_pass.rw, g_pass.rh, g_pass.ow, g_pass.oh};
+    else if (generate && g_pass.rw == g_queued_upscale.w && g_pass.rh == g_queued_upscale.h)
+        g_queued_upscale = (struct queued_upscale){0};
     effects_overlay_draws(cmd, g_pass.result, g_pass.rw, g_pass.rh, scene_w, scene_h,
                           draws ? draws + overlay_start : NULL, n - overlay_start);
     release_external_client_draws(cmd, draws, n);
     if (generate) {
         VkImageMemoryBarrier b = {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = result_layout,
             .newLayout = VK_IMAGE_LAYOUT_GENERAL,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .image = g_pass.result, .subresourceRange = range,
@@ -3794,6 +4223,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
 /* A queued pass that is not shown is still sent: the next frame's generated images need the picture it copies. */
 static int pass_fail(VkCommandBuffer cmd, int from_queue) {
     zfg_discard_history_update();
+    g_pass.direct_gens = 0;
     if (!from_queue) {
         g_vk.EndCommandBuffer(cmd);
         return -1;
@@ -3810,7 +4240,8 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
     g_pass.active = 0;
     const int from_queue = g_pass.from_queue;
     g_pass.from_queue = 0;
-    if (g_dev_state != 1) { zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
+    const int direct_gens = g_pass.direct_gens;
+    if (g_dev_state != 1) { g_pass.direct_gens = 0; zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
     VkCommandBuffer cmd = g_cmds[0];
     for (int i = 0; i < n; i++) {
         if (dsts[i] && dsts[i]->blit_dst) continue;
@@ -3823,9 +4254,13 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
     for (int i = 0; i < n; i++) {
         struct vkp_image *dst = dsts[i];
         VkImage src = srcs[i];
+        if (i < direct_gens && i < VKP_FG_MAX_GENERATIONS &&
+            dst->image == g_pass.direct_dst[i] && src == dst->image)
+            continue;
         int sw = g_pass.rw, sh = g_pass.rh;
         if (post_upscale)
-            src = vkp_effects_run_generated(cmd, src, g_pass.rw, g_pass.rh, g_pass.ow, g_pass.oh, i, &sw, &sh);
+            src = vkp_effects_run_generated(cmd, src, g_pass.rw, g_pass.rh, g_pass.ow, g_pass.oh,
+                                            from_queue && src == g_pass.result ? VKP_FX_QUEUED_SLOT : i, &sw, &sh);
         if (!src) { zfg_discard_history_update(); return -1; }
         VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                             .srcOffsets = {{0, 0, 0}, {sw, sh, 1}},
@@ -3834,7 +4269,12 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         blit_to_layer(cmd, src, src_layout, dst, &blit,
                       (sw == dst->w && sh == dst->h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
     }
-    if (from_queue) return send_queued_pass(cmd, gpu_wait);
+    if (from_queue) {
+        const int r = send_queued_pass(cmd, gpu_wait);
+        g_pass.direct_gens = 0;
+        return r;
+    }
+    g_pass.direct_gens = 0;
     g_vk.EndCommandBuffer(cmd);
 
     VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -3875,7 +4315,7 @@ void vkp_pass_abort(void) {
     zfg_discard_history_update();
     if (!g_pass.active) return;
     const int from_queue = g_pass.from_queue;
-    g_pass.active = g_pass.from_queue = 0;
+    g_pass.active = g_pass.from_queue = g_pass.direct_gens = 0;
     if (g_dev_state != 1) return;
     pass_fail(g_cmds[0], from_queue);
 }

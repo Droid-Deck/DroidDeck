@@ -6,7 +6,8 @@
 #define VK_PRESENT_H
 const char *vkp_gpu_name(void) { return "cache test"; }
 void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
-void vkp_queue_settle(void) {}
+static unsigned settles;
+void vkp_queue_settle(void) { settles++; }
 int vkp_completion_unknown(void) { return 0; }
 #include "vk_loader.h"
 struct vk_api g_vk;
@@ -205,6 +206,20 @@ int main(int argc, char **argv) {
         assert(g_scene.img == source && g_scene.view == original);
         vkp_effects_release_generated_sources();
         assert(freed_sets == FX_CONTEXTS - 1);
+    } else if (!strcmp(argv[1], "queued")) {
+        g_context = VKP_FX_QUEUED_SLOT + 1;
+        for (int k = 0; k < 4 * VKP_QUEUE_FRAMES; k++) {
+            VkImage picture = (VkImage)(uintptr_t)(60 + k % VKP_QUEUE_FRAMES);
+            queued_scene(picture);
+            assert(scene_ensure(picture, 1280, 720) == 0 && g_scene.img == picture);
+        }
+        assert(views == 1 + VKP_QUEUE_FRAMES && sets == views && !freed_views && !freed_sets && !settles);
+        g_context = 0;
+        for (int k = 0; k < VKP_QUEUE_FRAMES; k++) {
+            vkp_effects_forget_image((VkImage)(uintptr_t)(60 + k));
+            assert(freed_views == (unsigned)k + 1 && freed_sets == freed_views && settles == freed_views);
+        }
+        assert(g_scene.img == source && g_scene.view == original);
     } else if (!strcmp(argv[1], "recycled")) {
         vkp_effects_forget_image(source);
         assert(freed_sets == 1 && freed_views == 1);

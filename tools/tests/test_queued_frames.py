@@ -96,6 +96,18 @@ class QueuedFramesTest(unittest.TestCase):
     def test_every_picture_has_a_refresh_of_its_own(self):
         self.check('uneven')
 
+    def test_a_light_filter_upscales_every_picture_when_it_is_shown(self):
+        self.check('upscale')
+
+    def test_tier1_direct_compose_and_direct_generate_skip_redundant_blits(self):
+        self.check('direct-tier1')
+
+    def test_tier2_presents_directly_with_zero_second_gpu_pass(self):
+        self.check('tier2')
+
+    def test_tier2_falls_back_cleanly_to_tier1_and_post_upscale(self):
+        self.check('tier2-fallback')
+
     def test_a_gpu_that_is_behind_holds_the_next_frame_up(self):
         self.check('slow-gpu')
         self.check('no-engine')
