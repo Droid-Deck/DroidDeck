@@ -813,7 +813,7 @@ def game_environment(env, command, proton=None):
                 say("game debug logs enabled for this launch")
             env = game_env["game_logs"](proton, logged, str(app))
             game_env["GAME_DEBUG"]["cap_proton_log"](env)
-        return env
+        return game_env["game_locale"](env, game_env["configured_lang"](config, str(app)))
     except FileNotFoundError:
         return env
     except Exception as error:

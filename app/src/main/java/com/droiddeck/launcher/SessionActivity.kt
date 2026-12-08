@@ -624,6 +624,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     @Volatile private var drawerGameInventoryRevision = 0L
     private var drawerGameFexPresetSaving by mutableStateOf(false)
     private var drawerGameNoSteamSaving by mutableStateOf(false)
+    private var drawerGameLocaleSaving by mutableStateOf(localeSaveInFlight)
     private val drawerGameProfileFollowState = GameProfileFollowState()
     private data class DrawerGameProfileRefresh(
         val followsSteam: Boolean,
@@ -2219,6 +2220,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onGameFexPreset = ::setDrawerGameFexPreset,
             gameNoSteamSaving = drawerGameNoSteamSaving,
             onGameNoSteam = ::setDrawerGameNoSteam,
+            gameLocaleSaving = drawerGameLocaleSaving,
+            onGameLocale = ::setDrawerGameLocale,
             onComponentSwap = { pid, comp, value -> swapDrawerComponent(pid, comp, value) },
             onGameComponent = ::setDrawerGameComponent,
             defaultProtonId = drawerDefaultProton,
@@ -2783,6 +2786,35 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             gameId,
             intent.getStringExtra(SessionService.EXTRA_PROGRAM),
         )
+    }
+    private fun setDrawerGameLocale(appId: Long, locale: String?) {
+        if (drawerGameLocaleSaving) return
+        drawerGameLocaleSaving = true
+        localeSaveInFlight = true
+        val name = drawerGameProfileRefresh.data?.profiles?.firstOrNull { it.first == appId }?.second ?: appId.toString()
+        Thread({
+            val message = try {
+                GameEnvironmentStore.setGameLocale(this, appId.toString(), locale)
+                getString(R.string.comp_game_saved_next, name)
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not save the locale for $appId", error)
+                getString(R.string.session_profile_save_failed, error.message ?: error.javaClass.simpleName)
+            }
+            uiHandler.post {
+                localeSaveInFlight = false
+                localeSaveResult = message
+                drawerGameLocaleSaving = false
+                deliverLocaleSaveResult()
+            }
+        }, "drawer-game-locale").start()
+    }
+
+    private fun deliverLocaleSaveResult() {
+        val message = localeSaveResult ?: return
+        localeSaveResult = null
+        if (isFinishing || isDestroyed) return
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        refreshDrawerGameProfile()
     }
 
     private fun loadingMode(): String =
@@ -6693,6 +6725,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!pipUi && !isInPictureInPictureMode) applySessionFullscreen()
         if (!SessionState.suspended) pausedFrame = null
         com.droiddeck.launcher.ui.Motion.refresh(this)
+        deliverLocaleSaveResult()
         refreshHomeApp()
         if (::memoryHud.isInitialized && SessionState.running && SessionState.firstFrameSeen) memoryHud.refresh()
         if (intent?.action == SessionService.ACTION_RESUME) {
@@ -7566,6 +7599,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     companion object {
+        @Volatile private var localeSaveInFlight = false
+        @Volatile private var localeSaveResult: String? = null
         const val EXTRA_RETURN_HOME = "returnHome"
         private const val BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
         private const val REQUEST_BLUETOOTH = 31
