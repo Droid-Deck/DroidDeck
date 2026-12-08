@@ -199,13 +199,8 @@ void main() {
     // When neither candidate is trustworthy (newly revealed content that no flow
     // explains), degrade to a straight cross-fade of the untouched frames rather
     // than smear along a wrong vector. This is the ghosting fix.
-    // Fully trusted pixels use the warped result; skip fallback texture reads.
     float trust = max(trustA, trustB);
     trust *= smoothstep(0.0, epsilon, Wsum);      // both-unreliable -> 0
-    if (trust >= 1.0) {
-        imageStore(uOut, gid, vec4(warped, 1.0));
-        return;
-    }
 
     vec3 prevC = texture(uPrev, uv).rgb;
     vec3 currC = texture(uCurr, uv).rgb;
