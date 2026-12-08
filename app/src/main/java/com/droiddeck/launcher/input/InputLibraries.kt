@@ -31,6 +31,7 @@ object InputLibraries {
         if (raw != null && decoded == null) return scopeLayouts(upgradeStockLayouts(upgradeOverlay(context, migrate(context))))
         var library = decoded ?: scopeLayouts(upgradeStockLayouts(upgradeOverlay(context, migrate(context))))
         val version = raw?.let { JSONObject(it).getInt("version") } ?: 0
+        if (version > redesignVersions.last) return library
         if (version in redesignVersions && raw != null) {
             val encoded = encode(library)
             if (encoded.length > 2_000_000) return library
@@ -87,15 +88,12 @@ object InputLibraries {
     fun update(context: Context, change: (InputLibrary) -> InputLibrary): InputLibrary {
         val p = prefs(context)
         val stored = p.getString(KEY, null)
+        val storedVersion = stored?.let { runCatching { JSONObject(it).getInt("version") }.getOrNull() }
         val invalid = stored != null && decode(stored, context) == null
-        require(!invalid || runCatching { JSONObject(stored!!).getInt("version") }.getOrNull()?.let { it <= VERSION } != false) {
-            "The saved input library cannot be edited by this version."
-        }
         val updated = change(read(context)).validate()
         val backupKey = when {
-            invalid -> RECOVERY + UUID.nameUUIDFromBytes(stored!!.toByteArray(Charsets.UTF_8))
-            stored != null && p.getString(KEY, null) == stored &&
-                JSONObject(stored).getInt("version") in redesignVersions -> REDESIGN_BACKUP
+            invalid || (storedVersion != null && storedVersion > redesignVersions.last) -> RECOVERY + UUID.nameUUIDFromBytes(stored!!.toByteArray(Charsets.UTF_8))
+            stored != null && p.getString(KEY, null) == stored && storedVersion != null && storedVersion in redesignVersions -> REDESIGN_BACKUP
             else -> null
         }
         if (backupKey != null) {
@@ -156,7 +154,13 @@ object InputLibraries {
         update(context) { library ->
             library.copy(layouts = library.layouts.map { layout ->
                 if (layout.id != layoutId || !layout.editable) layout
-                else layout.copy(elements = layout.elements.map { if (it.kind == InputElementKind.STICK) it.copy(floating = on, hideWhenIdle = on) else it })
+                else {
+                    fun updateSticks(elements: List<InputSurfaceElement>) = elements.map {
+                        if (it.kind == InputElementKind.STICK) it.copy(floating = on, hideWhenIdle = it.hideStickAtRest, adaptiveCapture = on)
+                        else it
+                    }
+                    layout.copy(elements = updateSticks(layout.elements), rotated = updateSticks(layout.rotated))
+                }
             })
         }
     }.onSuccess { ControllerPrefs.setAdaptiveSticks(context, on) }.isSuccess
@@ -328,7 +332,8 @@ object InputLibraries {
         for (e in list) elements.put(JSONObject().put("id", e.id).put("kind", e.kind.name)
             .put("control", e.control.id).put("name", e.name).put("x", e.x.toDouble()).put("y", e.y.toDouble())
             .put("width", e.width.toDouble()).put("height", e.height.toDouble()).put("floating", e.floating).put("hideWhenIdle", e.hideWhenIdle).put("mouseGestures", e.mouseGestures).put("toggle", e.toggle).put("icon", e.icon).put("image", e.image)
-            .put("elementOpacity", e.opacity.toDouble()).put("buttonShape", e.buttonShape.name).put("showLabel", e.showLabel).put("alwaysShown", e.alwaysShown))
+            .put("elementOpacity", e.opacity.toDouble()).put("buttonShape", e.buttonShape.name).put("showLabel", e.showLabel).put("alwaysShown", e.alwaysShown)
+            .put("adaptiveCapture", e.adaptiveCapture))
     }
 
     private fun decodeElements(array: JSONArray) = array.objects(64).map { e ->
@@ -336,7 +341,8 @@ object InputLibraries {
             e.getDouble("y").toFloat(), e.getDouble("width").toFloat(), e.getDouble("height").toFloat(),
             e.getString("id"), InputElementKind.valueOf(e.getString("kind")), e.getString("name"),
             e.optBoolean("floating", true), e.optBoolean("hideWhenIdle", false), e.optBoolean("mouseGestures", false), e.optBoolean("toggle", false), e.optInt("icon", 0), e.optString("image", ""),
-            e.optDouble("elementOpacity", 1.0).toFloat(), InputButtonShape.valueOf(e.optString("buttonShape", InputButtonShape.ROUNDED.name)), e.optBoolean("showLabel", true), e.optBoolean("alwaysShown", false))
+            e.optDouble("elementOpacity", 1.0).toFloat(), InputButtonShape.valueOf(e.optString("buttonShape", InputButtonShape.ROUNDED.name)), e.optBoolean("showLabel", true), e.optBoolean("alwaysShown", false),
+            if (e.isNull("adaptiveCapture")) null else e.optBoolean("adaptiveCapture", false))
     }
 
     internal fun encode(library: InputLibrary): String {
@@ -380,7 +386,7 @@ object InputLibraries {
         val doc = JSONObject(raw)
         val version = doc.getInt("version")
         val restore = context != null && version in redesignVersions
-        require(version in 2..VERSION || restore)
+        require(version in 2..VERSION || restore || version > redesignVersions.last)
         val generated = mutableSetOf<String>()
         val layouts = doc.getJSONArray("layouts").objects(256).map { layout ->
             val stored = decodeElements(layout.getJSONArray("elements"))

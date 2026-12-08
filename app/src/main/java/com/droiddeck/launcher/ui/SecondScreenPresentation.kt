@@ -22,9 +22,11 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.DeckPanel
 import com.droiddeck.launcher.input.KeyboardHost
 import com.droiddeck.launcher.input.PadBridge
+import com.droiddeck.launcher.wayland.WaylandCompositor
 import com.droiddeck.launcher.input.SecondScreenMode
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.session.BottomDesktop
@@ -42,7 +44,6 @@ class SecondScreenPresentation(
     private val onKeyboardClosed: () -> Unit = {},
     private val onMenu: (() -> Unit)? = null,
     private val menu: (@androidx.compose.runtime.Composable () -> Unit)? = null,
-    private val dashboard: (@androidx.compose.runtime.Composable () -> Unit)? = null,
     private val onSwap: (() -> Unit)? = null,
     private val onMenuTouched: () -> Unit = {},
     private val onDeckPanel: (DeckPanel) -> Unit = { SessionPrefs.setDeckPanel(sessionActivity, it) },
@@ -51,7 +52,7 @@ class SecondScreenPresentation(
 ) : Presentation(sessionActivity, display) {
     private val frame = FrameLayout(context)
     private var menuView: androidx.compose.ui.platform.ComposeView? = null
-    private var dashboardView: androidx.compose.ui.platform.ComposeView? = null
+    private var panelView: androidx.compose.ui.platform.ComposeView? = null
     private var chatView: androidx.compose.ui.platform.ComposeView? = null
     private var chatLost: (() -> Unit)? = null
     var menuShown = false
@@ -240,7 +241,7 @@ class SecondScreenPresentation(
 
     fun closeControls() {
         showMenu(false)
-        closeDashboard()
+        closePanel()
         closeTerminal()
         dropChat()
         keyboardHost?.hide()
@@ -250,9 +251,9 @@ class SecondScreenPresentation(
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val ownKeys = currentMode == SecondScreenMode.TERMINAL || currentMode == SecondScreenMode.DASHBOARD || currentMode.sessionPanel ||
+        val ownKeys = currentMode == SecondScreenMode.TERMINAL || currentMode.sessionPanel ||
             currentMode == SecondScreenMode.DESKTOP
-        val back = event.keyCode == KeyEvent.KEYCODE_BACK && currentMode == SecondScreenMode.DASHBOARD
+        val back = event.keyCode == KeyEvent.KEYCODE_BACK && currentMode.dashboardPanel
         val pad = PadBridge.isControllerKeyEvent(event)
         if (!pad) uiActivity()
         val forward = menuShown || !ownKeys || back || pad
@@ -374,14 +375,13 @@ class SecondScreenPresentation(
         keyboardPending = false
         imeSeen = false
         closeTerminal()
-        closeDashboard()
+        closePanel()
         root.removeAllViews()
         controlsView = null
         ownComposeViews()
         val requested = currentMode
         val mode = when {
             requested == SecondScreenMode.DECK_CONTROLS && !SessionState.deckPad -> SecondScreenMode.NONE
-            requested == SecondScreenMode.DASHBOARD && dashboard == null -> SecondScreenMode.NONE
             requested.sessionPanel && panel(requested) == null -> SecondScreenMode.NONE
             requested == SecondScreenMode.DESKTOP && !BottomDesktop.available() -> SecondScreenMode.NONE
             else -> requested
@@ -396,12 +396,14 @@ class SecondScreenPresentation(
                 val layout = panelLayout(mode)
                 val controls = InputSurfaceView(context, pad, layout?.elements.orEmpty(),
                     surfaceStyle = layout?.style ?: com.droiddeck.launcher.input.InputSurfaceStyle())
+                controls.alpha = ControllerPrefs.onScreenOpacity(context) / 100f
                 controlsView = controls
                 root.addView(controls, weightParams())
                 attachKeyboard()
             }
-            SecondScreenMode.DASHBOARD -> renderDashboard()
-            SecondScreenMode.GUIDES, SecondScreenMode.MIRROR, SecondScreenMode.STEAM_QAM, SecondScreenMode.ART -> renderPanel(mode)
+            SecondScreenMode.IN_GAME_STATS, SecondScreenMode.DOWNLOADS, SecondScreenMode.SCREENSHOTS,
+            SecondScreenMode.CHAT_VOICE, SecondScreenMode.GUIDES, SecondScreenMode.MIRROR,
+            SecondScreenMode.STEAM_QAM, SecondScreenMode.ART -> renderPanel(mode)
             SecondScreenMode.DESKTOP -> {
                 root.addView(BottomDesktopPanel(context, onClose, onMenu,
                     (onSteamMenu to onQam).takeIf { SessionState.mode == SessionService.MODE_STEAM }, onSwap,
@@ -453,7 +455,8 @@ class SecondScreenPresentation(
                 brightnessOpen.value = false
                 MirrorOptions.open.value = !MirrorOptions.open.value
             }) + extras)
-            SecondScreenMode.DASHBOARD, SecondScreenMode.CUSTOM_CONTROLS, SecondScreenMode.GUIDES,
+            SecondScreenMode.IN_GAME_STATS, SecondScreenMode.DOWNLOADS, SecondScreenMode.SCREENSHOTS,
+            SecondScreenMode.CHAT_VOICE, SecondScreenMode.CUSTOM_CONTROLS, SecondScreenMode.GUIDES,
             SecondScreenMode.ART -> model(extras)
             SecondScreenMode.TERMINAL -> model(listOf(BarExtra(context.getString(R.string.drawer_keyboard), icon = R.drawable.ic_bottom_keyboard,
                 tag = "bottom-keyboard") { terminalPanel?.showKeyboard() }) + extras)
@@ -468,34 +471,33 @@ class SecondScreenPresentation(
         refreshControls()
     }
 
-    private fun renderDashboard() {
-        val content = dashboard ?: return
-        bar(SecondScreenMode.DASHBOARD)
-        val view = androidx.compose.ui.platform.ComposeView(context).apply { setContent { PresentationWindows(content) } }
-        dashboardView = view
-        root.addView(view, weightParams())
-    }
-
     private fun renderPanel(mode: SecondScreenMode) {
         val content = panel(mode) ?: return
         bar(mode)
         val view = androidx.compose.ui.platform.ComposeView(context).apply { setContent { PresentationWindows(content) } }
-        dashboardView = view
+        panelView = view
         root.addView(view, weightParams())
     }
 
-    private fun closeDashboard() {
-        dashboardView?.disposeComposition()
-        dashboardView = null
+    private fun closePanel() {
+        panelView?.disposeComposition()
+        panelView = null
     }
 
     private fun attachKeyboard() {
-        val host = KeyboardHost(context) { event ->
-            val handled = sessionActivity.dispatchKeyEvent(event)
-            if (fieldKeyboard && event.action == KeyEvent.ACTION_UP &&
-                (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) root.post { closeFieldKeyboard() }
-            handled
-        }
+        val host = KeyboardHost(
+            context,
+            sendKeyEvent = { event ->
+                val handled = sessionActivity.dispatchImeKeyEvent(event)
+                if (fieldKeyboard && event.action == KeyEvent.ACTION_UP &&
+                    (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) root.post { closeFieldKeyboard() }
+                handled
+            },
+            sendText = { text ->
+                WaylandCompositor.textInputCommit(text)
+                if (fieldKeyboard && text == "\r") root.post { closeFieldKeyboard() }
+            },
+        )
         host.onImeChanged = { visible -> if (!visible && keyboardShown.value) keyboardClosed() }
         keyboardHost = host
         root.addView(host, ViewGroup.LayoutParams(1, 1))
@@ -540,7 +542,7 @@ internal enum class BottomScreenLight(val brightness: Float) {
 
     companion object {
         const val DIM_AFTER_MS = 60_000L
-        fun autoDims(mode: SecondScreenMode) = mode == SecondScreenMode.DASHBOARD
+        fun autoDims(mode: SecondScreenMode) = mode.dashboardPanel
     }
 }
 

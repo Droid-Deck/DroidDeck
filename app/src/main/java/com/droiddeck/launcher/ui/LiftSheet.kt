@@ -100,7 +100,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -201,6 +200,8 @@ internal fun LiftHero(
     val pal = LocalPalette.current
     val ff = LocalFrontFocus.current
     val narrow = LocalNarrowPane.current
+    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val openState = remember { mutableStateOf(false) }
     var open by openState
     var shown by remember { mutableStateOf(false) }
@@ -529,7 +530,11 @@ internal fun LiftHero(
                             if (k.keyCode == KeyEvent.KEYCODE_DPAD_UP) { if (k.action == KeyEvent.ACTION_DOWN) close(); true } else false
                         },
                 ) {
-                    SheetChips(tabs.map { it.second }, tab, chipFocus) { i -> travel = if (i > tab) 1 else -1; tab = i }
+                    // The launch button can leave this strip narrow even in landscape.
+                    // Keep its scrollable row rather than replacing it with a dropdown.
+                    SheetChips(tabs.map { it.second }, tab, chipFocus, forceTabs = landscape) { i ->
+                        travel = if (i > tab) 1 else -1; tab = i
+                    }
                 }
                 Box(
                     Modifier
@@ -649,20 +654,20 @@ internal fun Handle(height: Dp, above: Boolean = false) {
     val pal = LocalPalette.current
     val shape = if (above) RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp) else RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
     val still = Motion.scale == 0f
-    val bob = androidx.compose.animation.core.rememberInfiniteTransition(label = "handle")
-    val lift by bob.animateFloat(
-        0f, 0f,
-        androidx.compose.animation.core.infiniteRepeatable(
+    val lift = remember { Animatable(0f) }
+    LaunchedEffect(still) {
+        lift.snapTo(0f)
+        if (!still) lift.animateTo(
+            0f,
             androidx.compose.animation.core.keyframes {
-                durationMillis = 2400
+                durationMillis = 620
                 0f at 0
                 1f at 180 using androidx.compose.animation.core.FastOutSlowInEasing
                 -0.25f at 420
                 0f at 620
             },
-        ),
-        label = "handleBob",
-    )
+        )
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.height(height).clip(shape).background(colors.surface)
@@ -672,7 +677,7 @@ internal fun Handle(height: Dp, above: Boolean = false) {
         Text(stringResource(R.string.sheet_lip), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceVariant, maxLines = 1)
         Icon(
             if (above) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp, null, tint = colors.onSurfaceVariant,
-            modifier = Modifier.size(16.dp).graphicsLayer { translationY = if (still) 0f else (if (above) 3.dp else -3.dp).toPx() * lift },
+            modifier = Modifier.size(16.dp).graphicsLayer { translationY = if (still) 0f else (if (above) 3.dp else -3.dp).toPx() * lift.value },
         )
     }
 }
@@ -699,7 +704,9 @@ internal fun SheetChips(
     labels: List<String>,
     selected: Int,
     focus: List<FocusRequester>? = null,
+    forceTabs: Boolean = false,
     width: Dp = Dp.Unspecified,
+    useDropdown: ((Dp) -> Boolean)? = null,
     onPick: (Int) -> Unit,
 ) {
     val pal = LocalPalette.current
@@ -712,6 +719,19 @@ internal fun SheetChips(
         Modifier.fillMaxWidth().onFocusChanged { within = it.hasFocus },
         contentAlignment = Alignment.CenterStart,
     ) {
+        val dropdown = !forceTabs && (useDropdown?.invoke(maxWidth) ?: tabsAsMenu(maxWidth, labels.size))
+        // Capture focus ownership before the old row or trigger leaves composition.
+        val restoreFocus = remember(dropdown) { within }
+        LaunchedEffect(dropdown) {
+            if (restoreFocus) {
+                androidx.compose.runtime.withFrameNanos { }
+                chips.getOrNull(selected)?.requestFocus()
+            }
+        }
+        if (dropdown) {
+            TabMenu(labels, selected, onPick, focus = chips)
+            return@BoxWithConstraints
+        }
         val equal = !width.isSpecified && maxWidth / labels.size.coerceAtLeast(1) >= 96.dp
         val least = if (width.isSpecified) maxOf(width, 64.dp) else 64.dp
         val scroll = rememberScrollState()
