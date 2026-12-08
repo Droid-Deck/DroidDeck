@@ -40,6 +40,8 @@ object SteamAppInfo {
 
     private class LoadedCache(val json: JSONObject, val writable: Boolean)
 
+    private class ScanResult(val infos: Map<Int, Info>, val complete: Boolean)
+
     private val cacheLock = Any()
     private val picsLock = Any()
     private var cached: CacheSnapshot? = null
@@ -74,13 +76,13 @@ object SteamAppInfo {
                 toRead.add(appId)
             }
             if (toRead.isEmpty()) return result
-            val read = runCatching { readAll(appinfo, toRead) }
-                .onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }
-                .getOrDefault(emptyMap())
+            val scan = scanAll(appinfo, toRead)
+            var cacheChanged = false
             for (appId in toRead) {
-                val info = read[appId]
+                val info = scan.infos[appId]
                 if (info != null) result[appId] = info
                 if (!loaded.writable) continue
+                if (info == null && !scan.complete) continue
                 val entry = JSONObject().put("at", now).put("mtime", mtime)
                 previousEntries[appId]?.optLong("picsAt")?.takeIf { it > 0 }?.let { entry.put("picsAt", it) }
                 if (info == null) {
@@ -89,8 +91,9 @@ object SteamAppInfo {
                     entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots))
                 }
                 cache.put(appId.toString(), entry)
+                cacheChanged = true
             }
-            if (loaded.writable) writeCache(context, cache)
+            if (cacheChanged) writeCache(context, cache)
             result
         }
 
@@ -204,59 +207,81 @@ object SteamAppInfo {
 
     internal fun read(file: File, appId: Int): Info? = readAll(file, setOf(appId))[appId]
 
-    internal fun readAll(file: File, appIds: Set<Int>): Map<Int, Info> {
+    internal fun readAll(file: File, appIds: Set<Int>): Map<Int, Info> = scanAll(file, appIds).infos
+
+    private fun scanAll(file: File, appIds: Set<Int>): ScanResult {
         val wanted = appIds.filterTo(HashSet(appIds.size)) { it > 0 }
-        if (wanted.isEmpty() || !file.isFile) return emptyMap()
-        FileChannel.open(file.toPath(), StandardOpenOption.READ).use { channel ->
-            val fileLen = channel.size()
-            if (fileLen < 8L) return emptyMap()
-            val reader = ChannelReader(channel)
-            val magic = reader.readInt()
-            val version = magic and 0xFF
-            if (magic ushr 8 != 0x075644 || version !in 0x27..0x29) return emptyMap()
-            reader.skip(4L)
-            val tableAt = if (version >= 0x29) {
-                if (fileLen < 16L) return emptyMap()
-                reader.readLong()
-            } else -1L
-            if (version >= 0x29 && (tableAt < 16L || tableAt + 4L > fileLen)) return emptyMap()
-            val recordsEnd = if (version >= 0x29) tableAt else fileLen
-            val fixed = if (version >= 0x28) 4 + 4 + 8 + 20 + 4 + 20 else 4 + 4 + 8 + 20 + 4
-            val seen = HashSet<Int>(wanted.size)
-            val rawBodies = LinkedHashMap<Int, ByteArray>()
-            while (seen.size < wanted.size && reader.pos + 4L <= recordsEnd) {
-                val id = reader.readInt()
-                if (id == 0) break
-                if (reader.pos + 4L > recordsEnd) break
-                val size = reader.readInt().toLong() and 0xFFFFFFFFL
-                if (size > recordsEnd - reader.pos) break
-                if (id in wanted && seen.add(id)) {
-                    if (size in fixed.toLong()..MAX_ENTRY_BYTES) {
-                        reader.skip(fixed.toLong())
-                        rawBodies[id] = reader.readBytes((size - fixed).toInt())
-                    } else {
-                        reader.skip(size)
+        if (wanted.isEmpty() || !file.isFile) return ScanResult(emptyMap(), complete = true)
+        return try {
+            FileChannel.open(file.toPath(), StandardOpenOption.READ).use { channel ->
+                val fileLen = channel.size()
+                if (fileLen < 8L) return ScanResult(emptyMap(), complete = true)
+                val reader = ChannelReader(channel)
+                val magic = reader.readInt()
+                val version = magic and 0xFF
+                if (magic ushr 8 != 0x075644 || version !in 0x27..0x29) return ScanResult(emptyMap(), complete = true)
+                reader.skip(4L)
+                val tableAt = if (version >= 0x29) {
+                    if (fileLen < 16L) return ScanResult(emptyMap(), complete = true)
+                    reader.readLong()
+                } else -1L
+                if (version >= 0x29 && (tableAt < 16L || tableAt + 4L > fileLen)) return ScanResult(emptyMap(), complete = false)
+                val recordsEnd = if (version >= 0x29) tableAt else fileLen
+                val fixed = if (version >= 0x28) 4 + 4 + 8 + 20 + 4 + 20 else 4 + 4 + 8 + 20 + 4
+                val seen = HashSet<Int>(wanted.size)
+                val rawBodies = LinkedHashMap<Int, ByteArray>()
+                var complete = true
+                try {
+                    while (seen.size < wanted.size && reader.pos + 4L <= recordsEnd) {
+                        val id = reader.readInt()
+                        if (id == 0) break
+                        if (reader.pos + 4L > recordsEnd) {
+                            complete = false
+                            break
+                        }
+                        val size = reader.readInt().toLong() and 0xFFFFFFFFL
+                        if (size > recordsEnd - reader.pos) {
+                            complete = false
+                            break
+                        }
+                        if (id in wanted && seen.add(id)) {
+                            if (size in fixed.toLong()..MAX_ENTRY_BYTES) {
+                                reader.skip(fixed.toLong())
+                                rawBodies[id] = reader.readBytes((size - fixed).toInt())
+                            } else {
+                                reader.skip(size)
+                            }
+                        } else {
+                            reader.skip(size)
+                        }
                     }
-                } else {
-                    reader.skip(size)
+                } catch (e: Exception) {
+                    Log.w(TAG, "appinfo: ${e.javaClass.simpleName}")
+                    complete = false
                 }
+                if (rawBodies.isEmpty()) return ScanResult(emptyMap(), complete = complete)
+                val keyAt: ((Int) -> String)? = if (version >= 0x29) {
+                    val table = runCatching { readStringTable(channel, fileLen, tableAt) }
+                        .onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }
+                        .getOrNull()
+                        ?: return ScanResult(emptyMap(), complete = false)
+                    table::get
+                } else null
+                val out = LinkedHashMap<Int, Info>(rawBodies.size)
+                for ((id, kvBytes) in rawBodies) {
+                    runCatching {
+                        val kv = ByteBuffer.wrap(kvBytes).order(ByteOrder.LITTLE_ENDIAN)
+                        val tree = readMapWithKeys(kv, keyAt)
+                        @Suppress("UNCHECKED_CAST")
+                        val app = (tree["appinfo"] as? Map<String, Any>) ?: tree
+                        out[id] = infoOf(app)
+                    }.onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }
+                }
+                ScanResult(out, complete = complete)
             }
-            if (rawBodies.isEmpty()) return emptyMap()
-            val keyAt: ((Int) -> String)? = if (version >= 0x29) {
-                val table = readStringTable(channel, fileLen, tableAt) ?: return emptyMap()
-                table::get
-            } else null
-            val out = LinkedHashMap<Int, Info>(rawBodies.size)
-            for ((id, kvBytes) in rawBodies) {
-                runCatching {
-                    val kv = ByteBuffer.wrap(kvBytes).order(ByteOrder.LITTLE_ENDIAN)
-                    val tree = readMapWithKeys(kv, keyAt)
-                    @Suppress("UNCHECKED_CAST")
-                    val app = (tree["appinfo"] as? Map<String, Any>) ?: tree
-                    out[id] = infoOf(app)
-                }.onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }
-            }
-            return out
+        } catch (e: Exception) {
+            Log.w(TAG, "appinfo: ${e.javaClass.simpleName}")
+            ScanResult(emptyMap(), complete = false)
         }
     }
 

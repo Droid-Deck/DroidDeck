@@ -296,6 +296,40 @@ class SteamPicsTest {
 
         assertTrue(SteamAppInfo.readAll(vdf, setOf(1145360)).isEmpty())
         assertNull(SteamAppInfo.info(app, 1145360))
-        assertEquals("miss", SteamAppInfo.state(app, 1145360))
+        assertEquals("none", SteamAppInfo.state(app, 1145360))
+    }
+
+    @Test fun truncatedBatchPreservesCompletedRecordWithoutSuppressingUnreadApps() {
+        val vdf = SteamAppInfo.appinfoFile(app)
+        val strings = listOf("appinfo", "common", "name")
+        fun key(s: String) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(strings.indexOf(s)).array()
+        val kv1 = ByteArrayOutputStream().apply {
+            write(0x00); write(key("appinfo"))
+            write(0x00); write(key("common"))
+            write(0x01); write(key("name")); write("First Game".toByteArray()); write(0)
+            write(0x08); write(0x08); write(0x08)
+        }.toByteArray()
+        val body1 = ByteArray(60) + kv1
+        // Second record declares size=5000 bytes, extending past tableAt (truncated record).
+        val recs = ByteArrayOutputStream().apply {
+            write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(10).putInt(body1.size).array())
+            write(body1)
+            write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(20).putInt(5000).array())
+            write(ByteArray(12))
+        }.toByteArray()
+        val table = ByteArrayOutputStream().apply {
+            write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(strings.size).array())
+            strings.forEach { write(it.toByteArray()); write(0) }
+        }.toByteArray()
+        val head = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x07564429).putInt(1).putLong(16L + recs.size).array()
+        vdf.parentFile!!.mkdirs()
+        vdf.writeBytes(head + recs + table)
+
+        val resolved = SteamAppInfo.infos(app, listOf(10, 20))
+        assertEquals("First Game", resolved[10]?.name)
+        assertNull(resolved[20])
+        assertEquals("hit", SteamAppInfo.state(app, 10))
+        assertEquals("none", SteamAppInfo.state(app, 20))
     }
 }
