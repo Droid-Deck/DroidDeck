@@ -44,6 +44,15 @@ class SessionActivityProtonSeedTest {
         assertTrue(Regex("""finally\s*\{\s*release\(\)""").containsMatchIn(own))
     }
 
+    @Test fun stoppingStartupCancelsMetadataAndChecksumRequests() {
+        val file = "session/ProtonExtras.kt"
+        val install = body(file, "private fun installNow(")
+        assertTrue(install.contains("releases(tool, cancelled)"))
+        assertTrue(install.contains("Downloader.downloadDirect(asset.sha512, cancelled)"))
+        val discovery = body(file, "internal fun releases(tool: Tool, cancelled:")
+        assertTrue(discovery.contains("tool.repo, page), cancelled)"))
+    }
+
     @Test fun stoppingDuringVerificationDoesNotExtractTheArchive() {
         val install = body("session/ProtonExtras.kt", "private fun installNow(")
         val verification = install.indexOf("if (!verified)")

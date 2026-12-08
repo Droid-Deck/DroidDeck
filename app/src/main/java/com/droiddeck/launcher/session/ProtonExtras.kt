@@ -330,7 +330,9 @@ object ProtonExtras {
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
 
-        val asset = releases(tool)?.let { pickAsset(tool, it) } ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        val asset = releases(tool, cancelled)?.let { pickAsset(tool, it) }
+        if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+        if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
@@ -355,8 +357,9 @@ object ProtonExtras {
             checked -> true
             asset.sha256 != null -> asset.sha256.equals(Hashes.sha256(archive), ignoreCase = true)
             asset.sha512 != null -> {
-                val expected = Downloader.downloadDirect(asset.sha512)?.let { Regex("(?i)\\b[0-9a-f]{128}\\b").find(it)?.value }
-                    ?: return context.getString(R.string.pextra_checksum_unreadable)
+                val expected = Downloader.downloadDirect(asset.sha512, cancelled)?.let { Regex("(?i)\\b[0-9a-f]{128}\\b").find(it)?.value }
+                if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+                if (expected == null) return context.getString(R.string.pextra_checksum_unreadable)
                 expected.equals(Hashes.sha512(archive), ignoreCase = true)
             }
             else -> {
@@ -437,8 +440,8 @@ object ProtonExtras {
         }
     }
 
-    internal fun releases(tool: Tool): JSONArray? = releases(tool) { page ->
-        Downloader.downloadString(RELEASES.format(Locale.ROOT, tool.repo, page))?.let { body ->
+    internal fun releases(tool: Tool, cancelled: java.util.function.BooleanSupplier? = null): JSONArray? = releases(tool) { page ->
+        Downloader.downloadString(RELEASES.format(Locale.ROOT, tool.repo, page), cancelled)?.let { body ->
             try {
                 JSONArray(body)
             } catch (e: Exception) {
