@@ -1,12 +1,15 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import com.droiddeck.launcher.gpu.GpuInfo
+import com.droiddeck.launcher.runtime.NativeGuest
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import com.droiddeck.launcher.stores.xbox.XboxManifest
+import java.io.File
 
 /**
  * Microsoft's original Xbox releases for PC run its emulator, which needs FEX and VKD3D-Proton builds with fixes of
@@ -17,6 +20,7 @@ import com.droiddeck.launcher.stores.xbox.XboxManifest
 internal object XboxBackCompatComponents {
     private const val TAG = "XboxBackCompat"
     private const val PREFS = "xbox-backcompat-components"
+    private const val EMULATOR_SWITCH = "WINE_SPECIAL_APC_INTERRUPT"
 
     internal data class Wanted(val comp: String, val file: String, val release: String)
 
@@ -32,6 +36,21 @@ internal object XboxBackCompatComponents {
         current == null && assigned == null -> wanted
         current != null && current == assigned && current != wanted -> wanted
         else -> null
+    }
+
+    internal fun emulatorProton(protons: List<ComponentsManager.Proton>): ComponentsManager.Proton? =
+        protons.filter { !it.valve && ComponentsManager.bionicTool(it.dir.name) && passesSwitches(it.dir) }
+            .maxWithOrNull { a, b -> ProtonExtras.compareVersions(a.dir.name, b.dir.name) }
+
+    private fun passesSwitches(dir: File): Boolean =
+        runCatching { File(dir, "bionic/launch.sh").readText() }.getOrNull()?.contains(EMULATOR_SWITCH) == true
+
+    internal fun pickProton(context: Context, scope: String, wanted: ComponentsManager.Proton, marks: SharedPreferences): Boolean {
+        val key = "$scope/proton"
+        if (marks.contains(key) || ProtonDefault.gameChoice(context, scope) != null) return false
+        ProtonDefault.requestGame(context, scope, wanted)
+        marks.edit().putString(key, wanted.dir.name).apply()
+        return true
     }
 
     internal class Game(val scope: String, val title: String)
@@ -72,6 +91,21 @@ internal object XboxBackCompatComponents {
                         lines += "${game.title}: $label unchanged (${e.message ?: e.javaClass.simpleName})"
                     }
             }
+        }
+        val native = NativeGuest.enabled(context)
+        val proton = if (native) emulatorProton(ComponentsManager.protons(context)) else null
+        val missing = if (native) "no DroidDeck-Bionic with the original Xbox fixes is installed" else "DroidDeck-Bionic needs Run without proot"
+        for (game in games) {
+            if (proton == null) {
+                if (ProtonDefault.gameChoice(context, game.scope) == null) lines += "${game.title}: $missing; Proton unchanged"
+                continue
+            }
+            runCatching { pickProton(context, game.scope, proton, marks) }
+                .onSuccess { if (it) lines += "${game.title}: Proton ${proton.dir.name}" }
+                .onFailure { e ->
+                    Log.w(TAG, "${game.title}: ${proton.dir.name}", e)
+                    lines += "${game.title}: Proton unchanged (${e.message ?: e.javaClass.simpleName})"
+                }
         }
         return lines.joinToString("; ").ifEmpty { null }
     }
