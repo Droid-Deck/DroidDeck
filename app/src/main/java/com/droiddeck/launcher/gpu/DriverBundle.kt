@@ -155,7 +155,9 @@ object DriverBundle {
     }
 
     fun select(context: Context, bundle: Bundle) {
-        SessionPrefs.setAndroidDriver(context, bundle.androidId)
+        // Match DriverMenus.installPair: PanVK's Android half can rebuild Mali swapchains endlessly.
+        val display = if (com.droiddeck.launcher.core.DeviceSupport.mali()) TurnipDriver.AUTO else bundle.androidId
+        SessionPrefs.setAndroidDriver(context, display)
         SessionPrefs.setLinuxDriver(context, bundle.linuxId)
     }
 
