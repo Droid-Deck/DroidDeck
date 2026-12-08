@@ -3204,6 +3204,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             SessionState.hdr = on
             WaylandCompositor.nativeSetHdrOutput(on)
             WaylandCompositor.nativeSetZeroCopy(on || SessionPrefs.zeroCopy(this, mode) && composedOutputFree())
+            WaylandCompositor.nativeSetSystemFrcProbe(SessionPrefs.systemFrcSupported && SessionPrefs.systemFrcProbe(this, mode))
             Log.i(TAG, "hdr: " + (if (on) "on" else "off") + " for this $mode session")
         }
         com.droiddeck.launcher.gpu.DriverSetupLog.write(this, "compositor.start driver=$driverId")

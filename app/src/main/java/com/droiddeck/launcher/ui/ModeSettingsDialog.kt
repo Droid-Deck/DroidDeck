@@ -62,6 +62,7 @@ class ModeSettings(
     val hdrReason: String?,
     val hdrDisplay: Boolean = true,
     val zeroCopy: Boolean = true,
+    val systemFrcProbe: Boolean? = null,
     val producerAcquireFences: Boolean? = null,
     val gpuDrivers: String? = null,
     val upscaler: Int = 0,
@@ -127,6 +128,7 @@ class ModeSettingsActions(
     val onResolutionPortrait: (String) -> Unit = {},
     val onHdr: (Boolean) -> Unit,
     val onZeroCopy: (Boolean) -> Unit = {},
+    val onSystemFrcProbe: (Boolean) -> Unit = {},
     val onProducerAcquireFences: (Boolean) -> Unit = {},
     val onGpuDrivers: () -> Unit = {},
     val onUpscaler: (Int) -> Unit = {},
@@ -288,6 +290,10 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                     stringResource(R.string.display_avoid_notch_hint), checked = enabled, onChange = a.onAvoidNotch)
             }
             ToggleRow(host, "zero-copy", stringResource(R.string.display_zero_copy), null, checked = s.zeroCopy, onChange = a.onZeroCopy)
+            s.systemFrcProbe?.let { enabled ->
+                ToggleRow(host, "system-frame-interpolation", stringResource(R.string.display_system_frc),
+                    stringResource(R.string.display_system_frc_summary), checked = enabled, onChange = a.onSystemFrcProbe)
+            }
             s.producerAcquireFences?.let { enabled ->
                 ToggleRow(host, "producer-acquire-fences", stringResource(R.string.producer_acquire_fences),
                     stringResource(R.string.producer_acquire_fences_summary), checked = enabled,

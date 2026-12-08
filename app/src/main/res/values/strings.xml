@@ -2870,6 +2870,8 @@
     <string name="phantom_warning">%1$s. %2$s\n\n%3$s</string>
     <string name="display_session">Session display</string>
     <string name="display_zero_copy">Zero-copy presentation</string>
+    <string name="display_system_frc">Allow system frame interpolation</string>
+    <string name="display_system_frc_summary">Lets this phone\'s game assistant interpolate frames with Zero-copy on, by drawing on the app\'s own surface for 1.5 s every 10 s so the assistant can start. Costs a small extra copy during those moments.</string>
     <string name="display_resolution_landscape">Landscape resolution</string>
     <string name="display_resolution_portrait">Portrait resolution</string>
     <string name="display_follow_landscape">Follow landscape (%1$d×%2$d)</string>

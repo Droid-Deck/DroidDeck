@@ -1,5 +1,6 @@
 #include "system_frc.h"
 
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/system_properties.h>
@@ -43,11 +44,21 @@ int system_frc_active(int64_t now_ns) {
     return g_active = r.active;
 }
 
-int system_frc_probe(int64_t now_ns) {
-    static int gpp = -1;
-    if (gpp < 0) {
-        char v[PROP_VALUE_MAX] = {0};
-        gpp = __system_property_get(SYSTEM_FRC_GPP_PROP, v) > 0 && strcmp(v, "1") == 0;
+static atomic_int g_probe_on;
+
+int system_frc_supported(void) {
+    static atomic_int supported = -1;
+    int v = atomic_load(&supported);
+    if (v < 0) {
+        char value[PROP_VALUE_MAX] = {0};
+        v = __system_property_get(SYSTEM_FRC_GPP_PROP, value) > 0 && strcmp(value, "1") == 0;
+        atomic_store(&supported, v);
     }
-    return gpp && now_ns % SYSTEM_FRC_PROBE_PERIOD_NS < SYSTEM_FRC_PROBE_NS;
+    return v;
+}
+
+void system_frc_set_probe(int on) { atomic_store(&g_probe_on, on ? 1 : 0); }
+
+int system_frc_probe(int64_t now_ns) {
+    return atomic_load(&g_probe_on) && system_frc_supported() && now_ns % SYSTEM_FRC_PROBE_PERIOD_NS < SYSTEM_FRC_PROBE_NS;
 }

@@ -19,6 +19,7 @@
 #include "droiddeck_color.h"
 #include "gpu_clock_pin.h"
 #include "clock_domain.h"
+#include "system_frc.h"
 
 extern int droiddeck_wayland_run(void);
 extern void droiddeck_wayland_set_scale_mode(int mode, int alignment);
@@ -459,6 +460,11 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetZeroCopy(JNIEnv *
     if (!live) { g_zero_copy = on ? 1 : 0; droiddeck_dmabuf_formats_stale(); }
     droiddeck_host_zero_copy(on ? 1 : 0, live);
     __android_log_print(ANDROID_LOG_INFO, TAG, "zero-copy layer mode %s%s", on ? "on" : "off", live ? " (live)" : "");
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetSystemFrcProbe(JNIEnv *env, jclass clazz, jboolean on) {
+    system_frc_set_probe(on ? 1 : 0);
 }
 
 JNIEXPORT void JNICALL

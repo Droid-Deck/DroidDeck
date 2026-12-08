@@ -333,6 +333,8 @@ public final class WaylandCompositor {
 
     public static native void nativeSetZeroCopy(boolean on);
 
+    public static native void nativeSetSystemFrcProbe(boolean on);
+
     public static native void nativeSetMirrorCapture(boolean on);
 
     public static native void nativeSetDisplayBufferDriver(boolean on);

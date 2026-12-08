@@ -1909,6 +1909,23 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("zeroCopy.${prefMode(mode)}", on).apply()
     }
 
+    fun systemFrcProbe(context: Context, mode: String): Boolean =
+        prefs(context).getBoolean("systemFrcProbe.${prefMode(mode)}", false)
+
+    fun setSystemFrcProbe(context: Context, mode: String, on: Boolean) {
+        prefs(context).edit().putBoolean("systemFrcProbe.${prefMode(mode)}", on).apply()
+    }
+
+    /** Qualcomm's GPP frame interpolation, which some makers' game assistants switch on per app. */
+    val systemFrcSupported: Boolean by lazy {
+        try {
+            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+                .invoke(null, "vendor.gpp.create_frc_extension") == "1"
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     const val FPS_UNPACED = -1
 
     const val FPS_LIMIT_OFF = 15
