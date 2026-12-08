@@ -83,7 +83,6 @@ run_case() { # run_case <name> <mode at start> <node to remove or -> <extra env.
   LOG="$d/err.log"
   check "$LOG" "our dinput8.dll loaded" "dd-directcontroller-dinput: 1.0.0 dinput8.dll (i386) loaded into"
   check "$LOG" "forwarding to Wine's copy" "dinput8.dll: forwarding to Wine's DirectInput"
-  check "$LOG" "force-feedback enumeration" "EnumDevices with DIEDFL_FORCEFEEDBACK"
   check "$LOG" "switch to Wine's path" "mode: Wine's DirectInput (every call goes to Wine)"
   if grep -qF "internal error" "$LOG"; then echo "   FAIL internal error"; fails=$((fails + 1)); fi
   "expect_$name"
@@ -95,6 +94,7 @@ expect_app() {
   check "$LOG" "starts direct" "start mode: direct"
   check "$LOG" "back to direct" "mode: direct (pads from their ring files)"
   check "$LOG" "node removed: no source" "sources: none (no Steam virtual pad, no connected app ring)"
+  check "$LOG" "force-feedback enumeration" "EnumDevices with DIEDFL_FORCEFEEDBACK"
 }
 
 setup_steam() {
@@ -114,6 +114,7 @@ setup_wine() { ring "$CASE_DIR" app ring0; : > "$CASE_DIR/event0"; }
 expect_wine() {
   check "$LOG" "starts in Wine mode" "start mode: Wine's DirectInput"
   check "$LOG" "force feedback switched off" "force feedback off (DD_DIRECTCONTROLLER_DINPUT_FF=0)"
+  if grep -qF "EnumDevices with DIEDFL_FORCEFEEDBACK" "$LOG"; then echo "   FAIL force feedback enumeration with it off"; fails=$((fails + 1)); else echo "   ok   no own force-feedback enumeration"; fi
 }
 
 run_case app 1 event0
