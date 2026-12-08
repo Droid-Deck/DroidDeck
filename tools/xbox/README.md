@@ -130,13 +130,14 @@ download, and the container plus its full unpacked size after it; a package that
 (a bundle with compressed members) counts its own size and a tenth. A container is renamed to
 `.unpacking` before its first block is freed, so an interrupted unpack downloads it again, and it is
 renamed back when the filesystem refuses the first punch. An intact download is reusable, but
-only writable containers count toward reclaimable space. Extraction writes to a marked staging area
-before moving completed output into the install folder. A retry clears only its incomplete
-extraction output before checking free space. If extraction already finished, it licenses the
-recorded build and resumes publishing or cleaning up without downloading again. An update merges
-staged files into existing directories without deleting unmentioned files. Existing game files and
-intact downloads are retained when clearing an interrupted extraction. Each container is deleted
-once unpacked.
+only writable containers count toward reclaimable space. If a tight-space install cannot reclaim
+blocks from its actual container, it stops rather than treating reclaim as optional. Extraction
+writes to a marked staging area and records when it finishes before checking publish collisions.
+Before publishing, the installer verifies the license for the recorded build. If that build is
+permanently refused before any live files move, it can try another build. An interrupted publication
+finishes the already-licensed file moves for that exact build, without combining builds or downloading
+again. Updates leave unrelated files in place. Android retires the completed receipt only after
+recording the install, so an interrupted registration can also retry without another download.
 The download has no control channel: cancelling kills it and the next attempt starts that
 container from zero.
 

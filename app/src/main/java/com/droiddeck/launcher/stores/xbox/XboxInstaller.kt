@@ -32,10 +32,15 @@ internal class XboxInstaller(private val app: Context, private val item: Catalog
             check(item.id in XboxManifest.read(XboxContent.base(app, item).folder).related) { "This content is not related to the base game." }
             val base = XboxContent.base(app, item)
             require(folder.canonicalPath == base.folder.canonicalPath + "/.xbox-content/${item.id}")
-            File(folder, ".droiddeck-content.json").delete()
+            val installed = File(folder, ".droiddeck-content.json")
+            if (legacy && installed.isFile) XboxInstallReceipt.acknowledge(folder, item.id, selected)
+            installed.delete()
             folder.mkdirs()
         } else {
             check(!XboxRuntime.isActive(item.id)) { "Close this Xbox game before updating it." }
+            if (legacy && StoreGameSidecar.read(folder)?.let { it.store == Store.XBOX && it.id == item.id && it.isInstalled } == true) {
+                XboxInstallReceipt.acknowledge(folder, item.id, selected)
+            }
             StoreInstalls.markUpdating(folder)
             StoreInstalls.begin(folder, Store.XBOX, item.id, item.title, item.tallImageUrl, item.imageUrl)
         }
@@ -49,7 +54,7 @@ internal class XboxInstaller(private val app: Context, private val item: Catalog
             // format the catalogue recorded rather than fail after a download.
             val command = if (legacy) "legacy-install" else "streaming"
             Xodus.start(app, if (legacy) {
-                listOf(command, source, guestFolder, "--market", market, "--progress-json", "--store-id", item.id) + selection
+                listOf(command, source, guestFolder, "--market", market, "--progress-json", "--store-id", item.id, "--host-registration") + selection
             } else {
                 listOf(command, source, guestFolder, "--market", market, "--progress-json", "--control-stdin") + selection
             }).use { process ->
@@ -101,14 +106,16 @@ internal class XboxInstaller(private val app: Context, private val item: Catalog
             }
             if (content) {
                 XboxContent.complete(app, item, folder)
-                return folder.path
+            } else {
+                val exe = runCatching { executable(folder) }.onFailure {
+                    StoresState.logLine("Xbox: install folder holds ${folder.list().orEmpty().sorted().take(MAX_ERROR_LINES).joinToString()}")
+                }.getOrThrow()
+                StoreInstalls.complete(app, folder, StoreGameSidecar(Store.XBOX, item.id, item.title, exe,
+                    installVersion = XboxManifest.read(folder).version, installedAt = System.currentTimeMillis(), cover = item.tallImageUrl, hero = item.imageUrl,
+                    extra = item.extra + mapOf("contentId" to selected, "market" to market)))
             }
-            val exe = runCatching { executable(folder) }.onFailure {
-                StoresState.logLine("Xbox: install folder holds ${folder.list().orEmpty().sorted().take(MAX_ERROR_LINES).joinToString()}")
-            }.getOrThrow()
-            StoreInstalls.complete(app, folder, StoreGameSidecar(Store.XBOX, item.id, item.title, exe,
-                installVersion = XboxManifest.read(folder).version, installedAt = System.currentTimeMillis(), cover = item.tallImageUrl, hero = item.imageUrl,
-                extra = item.extra + mapOf("contentId" to selected, "market" to market)))
+            if (legacy) runCatching { XboxInstallReceipt.acknowledge(folder, item.id, selected) }
+                .onFailure { StoresState.logLine("Xbox: could not retire the completed install receipt") }
             return folder.path
         } finally {
             child = null
