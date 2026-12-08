@@ -155,7 +155,7 @@ index e236002..6bdc624 100644
 diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/src/commands/legacy_install.rs
 --- a/crates/xodus-cli/src/commands/legacy_install.rs
 +++ b/crates/xodus-cli/src/commands/legacy_install.rs
-@@ -25,6 +25,15 @@
+@@ -25,6 +25,16 @@
  /// Downloaded containers live here until extraction succeeds. They are large and
  /// useless afterwards, so they are removed on success and kept on failure.
  const CONTAINER_DIR: &str = ".xodus-container";
@@ -165,13 +165,14 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
 +const UNPACK_CONTENT: &str = "output";
 +const UNPACK_MARKER_VALUE: &[u8] = b"DroidDeck legacy install staging v1\n";
 +const PUBLISH_READY: &str = ".publish-ready";
++const PUBLISH_COMPLETE: &str = ".publish-complete";
 +const PUBLISH_PENDING: &str = ".publish-pending";
 +const PUBLISH_BACKUPS: &str = ".publish-backups";
 +const INSTALL_LOCK: &str = ".nexus-streaming.lock";
  /// Content keys for the containers above, removed alongside them.
  const KEYS_DIR: &str = ".xodus-keys";
  /// The manifest the launcher resolves executables against, expected at the root.
-@@ -41,6 +50,76 @@
+@@ -41,6 +51,76 @@
  fn is_legacy_name(name: &str) -> bool {
      let name = name.to_ascii_lowercase();
      name.ends_with(".eappx") || name.ends_with(".eappxbundle")
@@ -248,7 +249,7 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
  }
  
  /// Free bytes on the filesystem holding `path`, or `None` when it cannot be read.
-@@ -332,7 +411,7 @@
+@@ -332,7 +412,7 @@
          .write(true)
          .create(true)
          .truncate(false)
@@ -257,7 +258,58 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
          .and_then(|file| fs2::FileExt::try_lock_exclusive(&file).map(|()| file))
      {
          Ok(file) => file,
-@@ -453,11 +532,34 @@
+@@ -347,6 +427,35 @@
+         Ok(client) => client,
+         Err(error) => return fail("update-client-failed", &error),
+     };
++    let store = destination.join(CONTAINER_DIR);
++    let work = store.join(UNPACK_DIR);
++    let keys = destination.join(KEYS_DIR);
++    let key_file = keys.join("eappx-keys.txt");
++    let title = store_id.as_deref().unwrap_or(&product);
++    let license_market = market.clone().unwrap_or("neutral".into());
++    if !resolve_only {
++        match pending_publication(&store, title, &product, selected_content_id.as_deref()) {
++            Ok(Some(pending)) => {
++                let content_id = pending.content_id;
++                if let Err(error) = crate::commands::license::dump(
++                    client, tokens, content_id.clone(), license_market.clone(), keys.display().to_string(),
++                ).await {
++                    eprintln!("{error}");
++                    return fail("license-failed", &format!("No license for staged content {content_id}"));
++                }
++                if !key_file.is_file() {
++                    return fail("no-keys", "The license contained no content keys for this title");
++                }
++                progress.phase("installing");
++                if let Err(error) = resume_publication(&work, &destination, pending.updating) {
++                    return fail("hoist-failed", &error);
++                }
++                return finish_install(&store, &keys, &delivery_client, &destination, &region, &mut progress).await;
++            }
++            Ok(None) => (),
++            Err(error) => return fail("staging-failed", &error),
++        }
++    }
+     let mut update = None;
+     let mut builds: Vec<Install> = match from_xbox_service(client, tokens, &product, &region, selected_content_id.as_deref()).await {
+         Ok(install) => vec![install],
+@@ -397,14 +506,12 @@
+
+     // The license verb already writes the [Keys] text eappx reads, so reuse it
+     // rather than re-deriving the content keys here.
+-    let keys = destination.join(KEYS_DIR);
+     if let Err(error) = tokio::fs::create_dir_all(&keys).await {
+         return fail("keys-folder-failed", &format!("Could not prepare the key folder: {error}"));
+     }
+     // The standalone verb defaults to "neutral" and that is the market this path
+     // was proven against, so default the same way rather than forwarding a
+     // region the license service may not accept.
+-    let license_market = market.clone().unwrap_or("neutral".into());
+     let refused = xodus::licensing::content::LicenseContentError::DeviceUnregistrable.to_string();
+     let install = loop {
+         let mut candidate = builds.remove(0);
+@@ -453,11 +560,20 @@
          let Some(name) = Path::new(&container.name).file_name() else {
              return fail("unusable-name", "Microsoft returned an unusable package name");
          };
@@ -269,22 +321,8 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
          }
      }
 -    if let Ok(entries) = std::fs::read_dir(destination.join(CONTAINER_DIR)) {
-+    let store = destination.join(CONTAINER_DIR);
-+    let work = store.join(UNPACK_DIR);
-+    let key_file = keys.join("eappx-keys.txt");
 +    if !key_file.is_file() {
 +        return fail("no-keys", "The license contained no content keys for this title");
-+    }
-+    match pending_publication(&store, &install.content_id) {
-+        Ok(Some(updating)) => {
-+            progress.phase("installing");
-+            if let Err(error) = resume_publication(&work, &destination, updating) {
-+                return fail("hoist-failed", &error);
-+            }
-+            return finish_install(&store, &keys, &delivery_client, &destination, &region, &mut progress).await;
-+        }
-+        Ok(None) => (),
-+        Err(error) => return fail("staging-failed", &error),
 +    }
 +    if let Err(error) = discard_unpack_output(&store) {
 +        return fail("staging-failed", &format!("Could not clear incomplete extraction output: {error}"));
@@ -293,7 +331,7 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
          for entry in entries.flatten() {
              let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
              if !names.contains(&name) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
-@@ -468,7 +570,7 @@
+@@ -468,7 +584,7 @@
      let mut held = 0u64;
      for container in &install.containers {
          let Some(name) = Path::new(&container.name).file_name() else { continue };
@@ -302,7 +340,7 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
          let Ok(meta) = std::fs::symlink_metadata(&staged) else { continue };
          if meta.is_file() && container.size > 0 && meta.len() == container.size {
              held = held.saturating_add(meta.len());
-@@ -498,12 +600,6 @@
+@@ -498,12 +614,6 @@
              );
          }
      }
@@ -315,7 +353,7 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
      if let Err(error) = tokio::fs::create_dir_all(&store).await {
          return fail("staging-folder-failed", &format!("Could not prepare the staging folder: {error}"));
      }
-@@ -555,13 +651,18 @@
+@@ -555,13 +665,18 @@
          downloaded.push(target);
      }
  
@@ -337,7 +375,7 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
                      None => Step { container: size, during: size.saturating_add(size / 10), after: size },
                  }
              })
-@@ -579,26 +680,29 @@
+@@ -579,26 +694,29 @@
          }
      }
  
@@ -371,7 +409,7 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
                      Some(key_file_text),
                      Some(&meter),
                      // A full title is tens of gigabytes. Holding the container
-@@ -618,7 +722,7 @@
+@@ -618,7 +736,7 @@
              }
              // A bundle member is one file, so its bytes are only visible on disk.
              if meter.written.load(std::sync::atomic::Ordering::Relaxed) == 0 {
@@ -380,12 +418,12 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
                  done = done.max(on_disk);
              }
              // Deleting the container takes bytes off the disk, so the reported
-@@ -641,22 +745,34 @@
+@@ -641,22 +759,42 @@
      // A bundle extracts each member into its own directory, so the manifest ends
      // up one level down. The launcher resolves executables relative to the game
      // folder and requires the manifest at its root, so lift a lone member up.
 -    if let Err(error) = hoist(&destination) {
-+    if let Err(error) = begin_publication(&work, &destination, &install.content_id)
++    if let Err(error) = begin_publication(&work, &destination, title, &install.content_id)
 +        .and_then(|updating| resume_publication(&work, &destination, updating))
 +    {
          return fail("hoist-failed", &error);
@@ -403,7 +441,12 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
 +    region: &str,
 +    progress: &mut Progress,
 +) -> ExitCode {
-+    tokio::fs::remove_dir_all(store).await.ok();
++    let work = store.join(UNPACK_DIR);
++    // Leave the completion marker in place through cleanup and dependency setup so
++    // a stopped install can finish without downloading its containers again.
++    if let Err(error) = clean_published_store(store) {
++        return fail("staging-failed", &format!("Could not clear published downloads: {error}"));
++    }
  
      // An installed package gets its frameworks from the package graph. Nothing
      // puts them there for an unpacked folder, and a title that needs one refuses
@@ -417,10 +460,13 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
  
 -    tokio::fs::remove_dir_all(&keys).await.ok();
 +    tokio::fs::remove_dir_all(keys).await.ok();
++    if let Err(error) = retire_publication(store, &work) {
++        return fail("staging-failed", &format!("Could not clear the publication marker: {error}"));
++    }
      progress.complete(true);
      ExitCode::SUCCESS
  }
-@@ -1022,7 +1138,8 @@
+@@ -1022,7 +1160,8 @@
      Ok(())
  }
  
@@ -430,7 +476,7 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
          entries.filter_map(Result::ok).any(|entry| {
              let name = entry.file_name();
              let named = name.eq_ignore_ascii_case(MANIFEST) || name.eq_ignore_ascii_case(LEGACY_MANIFEST);
-@@ -1056,10 +1173,119 @@
+@@ -1056,10 +1195,207 @@
          ));
      }
      let inner = candidates.remove(0);
@@ -440,37 +486,72 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
 +    Ok(())
 +}
 +
-+fn pending_publication(store: &Path, content_id: &str) -> Result<Option<bool>, String> {
++struct PendingPublication {
++    updating: bool,
++    content_id: String,
++}
++
++fn pending_publication(
++    store: &Path,
++    title: &str,
++    product: &str,
++    selected: Option<&str>,
++) -> Result<Option<PendingPublication>, String> {
 +    let work = store.join(UNPACK_DIR);
 +    if !is_directory(store).map_err(|e| e.to_string())?
 +        || !is_directory(&work).map_err(|e| e.to_string())?
 +    {
 +        return Ok(None);
 +    }
-+    let marker = work.join(PUBLISH_READY);
-+    match marker.symlink_metadata() {
-+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-+        Ok(meta) if meta.is_file() && meta.len() <= 128 => (),
-+        _ => return Err("Invalid install publication marker".into()),
++    let mut marker = work.join(PUBLISH_COMPLETE);
++    if !publication_marker_exists(&marker)? {
++        marker = work.join(PUBLISH_READY);
++        if !publication_marker_exists(&marker)? {
++            return Ok(None);
++        }
 +    }
 +    if unpack_owner(&work).map_err(|e| e.to_string())?.is_none() {
 +        return Err("Install publication has no owner marker".into());
 +    }
 +    let stored = std::fs::read_to_string(marker).map_err(|e| e.to_string())?;
-+    match stored.split_once('\n') {
-+        Some(("new", id)) if id == content_id => Ok(Some(false)),
-+        Some(("update", id)) if id == content_id => Ok(Some(true)),
-+        _ => Err("Staged publication does not match the licensed package".into()),
++    let (mode, identity) = stored.split_once('\n').ok_or("Invalid install publication marker")?;
++    let updating = match mode {
++        "new" => false,
++        "update" => true,
++        _ => return Err("Invalid install publication mode".into()),
++    };
++    let content_id = match identity.split_once('\n') {
++        Some((saved_title, id)) if saved_title.eq_ignore_ascii_case(title) => id,
++        // Older test builds stored only a content ID. Resume one only if the
++        // request explicitly names that same content.
++        None if identity.eq_ignore_ascii_case(product)
++            || selected.is_some_and(|id| identity.eq_ignore_ascii_case(id)) => identity,
++        _ => return Err("Staged publication does not match the requested title".into()),
++    };
++    if content_id.is_empty() || content_id.contains(['\n', '\r']) {
++        return Err("Invalid staged content ID".into());
++    }
++    Ok(Some(PendingPublication { updating, content_id: content_id.to_string() }))
++}
++
++fn publication_marker_exists(marker: &Path) -> Result<bool, String> {
++    match marker.symlink_metadata() {
++        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
++        Ok(meta) if meta.is_file() && meta.len() <= 256 => Ok(true),
++        _ => Err("Invalid install publication marker".into()),
 +    }
 +}
 +
-+fn begin_publication(work: &Path, destination: &Path, content_id: &str) -> Result<bool, String> {
++fn begin_publication(work: &Path, destination: &Path, title: &str, content_id: &str) -> Result<bool, String> {
++    if title.is_empty() || title.contains(['\n', '\r']) || content_id.is_empty() || content_id.contains(['\n', '\r']) {
++        return Err("Invalid publication identity".into());
++    }
 +    hoist(&work.join(UNPACK_CONTENT))?;
 +    let updating = has_manifest(destination);
 +    publication_moves(&work.join(UNPACK_CONTENT), destination, updating)?;
 +    let pending = work.join(PUBLISH_PENDING);
 +    let mode = if updating { "update" } else { "new" };
-+    std::fs::write(&pending, format!("{mode}\n{content_id}")).map_err(|e| e.to_string())?;
++    std::fs::write(&pending, format!("{mode}\n{title}\n{content_id}")).map_err(|e| e.to_string())?;
 +    std::fs::rename(pending, work.join(PUBLISH_READY)).map_err(|e| e.to_string())?;
 +    Ok(updating)
 +}
@@ -479,56 +560,79 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
 +    source: PathBuf,
 +    target: PathBuf,
 +    existing: Vec<PathBuf>,
++    manifest: bool,
 +}
 +
 +fn publication_moves(output: &Path, destination: &Path, updating: bool) -> Result<Vec<PublicationMove>, String> {
 +    if !is_directory(output).map_err(|e| e.to_string())? {
 +        return Err("Missing staged install output".into());
 +    }
-+    let entries = std::fs::read_dir(output).and_then(|entries| entries.collect::<Result<Vec<_>, _>>())
-+        .map_err(|e| e.to_string())?;
 +    let mut moves = Vec::new();
-+    for entry in entries {
-+        let name = entry.file_name();
-+        if [CONTAINER_DIR, KEYS_DIR, INSTALL_LOCK, FRAMEWORK_DIR].iter().any(|reserved| name.eq_ignore_ascii_case(reserved)) {
-+            return Err("Extraction would overwrite installer state".into());
-+        }
-+        let target = destination.join(&name);
-+        let metadata = is_package_metadata(&name);
-+        let existing = if metadata {
-+            std::fs::read_dir(destination)
-+                .and_then(|entries| entries.collect::<Result<Vec<_>, _>>())
-+                .map_err(|e| e.to_string())?
-+                .into_iter().filter(|other| other.file_name().eq_ignore_ascii_case(&name))
-+                .map(|other| other.path()).collect::<Vec<_>>()
-+        } else {
-+            match target.symlink_metadata() {
-+                Ok(_) => vec![target.clone()],
-+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-+                Err(e) => return Err(e.to_string()),
++    let mut folders = vec![(output.to_path_buf(), destination.to_path_buf(), true)];
++    while let Some((from, to, root)) = folders.pop() {
++        for entry in std::fs::read_dir(from).map_err(|e| e.to_string())? {
++            let entry = entry.map_err(|e| e.to_string())?;
++            let name = entry.file_name();
++            if root && [CONTAINER_DIR, KEYS_DIR, INSTALL_LOCK, FRAMEWORK_DIR].iter().any(|reserved| name.eq_ignore_ascii_case(reserved)) {
++                return Err("Extraction would overwrite installer state".into());
 +            }
-+        };
-+        if !updating && !existing.is_empty() {
-+            return Err(format!("Extraction would overwrite {}", target.display()));
++            let target = to.join(&name);
++            let source_dir = entry.file_type().map_err(|e| e.to_string())?.is_dir();
++            let target_meta = match target.symlink_metadata() {
++                Ok(meta) => Some(meta),
++                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
++                Err(e) => return Err(e.to_string()),
++            };
++            let metadata = root && is_package_metadata(&name);
++            if updating && !metadata && source_dir && target_meta.as_ref().is_some_and(|meta| meta.is_dir()) {
++                // Both are real directories. Move only the staged children,
++                // leaving the game's saves, mods, and other unmentioned files.
++                folders.push((entry.path(), target, false));
++                continue;
++            }
++            if !metadata && !source_dir && target_meta.as_ref().is_some_and(|meta| meta.is_dir()) {
++                return Err(format!("Extraction would replace a directory with a file: {}", target.display()));
++            }
++            let existing = if metadata {
++                std::fs::read_dir(&to).and_then(|entries| entries.collect::<Result<Vec<_>, _>>())
++                    .map_err(|e| e.to_string())?.into_iter()
++                    .filter(|other| other.file_name().eq_ignore_ascii_case(&name))
++                    .map(|other| other.path()).collect::<Vec<_>>()
++            } else if target_meta.is_some() {
++                vec![target.clone()]
++            } else {
++                Vec::new()
++            };
++            if !updating && !existing.is_empty() {
++                return Err(format!("Extraction would overwrite {}", target.display()));
++            }
++            let manifest = root && (name.eq_ignore_ascii_case(MANIFEST) || name.eq_ignore_ascii_case(LEGACY_MANIFEST));
++            moves.push(PublicationMove { source: entry.path(), target, existing, manifest });
 +        }
-+        moves.push(PublicationMove { source: entry.path(), target, existing });
 +    }
-+    moves.sort_by_key(|entry| entry.target.file_name().is_some_and(|name|
-+        name.eq_ignore_ascii_case(MANIFEST) || name.eq_ignore_ascii_case(LEGACY_MANIFEST)));
++    moves.sort_by_key(|entry| entry.manifest);
 +    Ok(moves)
 +}
 +
 +// Both sides are on the destination filesystem. A staged name disappears only
 +// once its rename succeeds, so retries need neither another copy nor a download.
 +fn resume_publication(work: &Path, destination: &Path, updating: bool) -> Result<(), String> {
-+    let moves = publication_moves(&work.join(UNPACK_CONTENT), destination, updating)?;
++    let output = work.join(UNPACK_CONTENT);
 +    let backups = work.join(PUBLISH_BACKUPS);
++    let complete = work.join(PUBLISH_COMPLETE);
++    if publication_marker_exists(&complete)? {
++        return clear_published_output(&output, &backups);
++    }
++    let moves = publication_moves(&output, destination, updating)?;
 +    if !is_directory(&backups).map_err(|e| e.to_string())? {
 +        std::fs::create_dir(&backups).map_err(|e| e.to_string())?;
 +    }
-+    for PublicationMove { source, target, existing } in moves {
++    for PublicationMove { source, target, existing, .. } in moves {
 +        for old in existing {
-+            let backup = backups.join(old.file_name().ok_or("Invalid existing game file name")?);
++            let relative = old.strip_prefix(destination).map_err(|e| e.to_string())?;
++            let backup = backups.join(relative);
++            let parent = backup.parent().ok_or("Invalid backup path")?;
++            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
 +            match backup.symlink_metadata() {
 +                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
 +                _ => return Err(format!("Cannot preserve a second copy of {}", old.display())),
@@ -537,10 +641,40 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
 +        }
 +        std::fs::rename(&source, &target).map_err(|e| format!("Could not publish staged entry: {e}"))?;
 +    }
++    std::fs::rename(work.join(PUBLISH_READY), &complete).map_err(|e| e.to_string())?;
++    clear_published_output(&output, &backups)
++}
 +
-+    std::fs::remove_dir_all(backups).map_err(|e| e.to_string())?;
-+    std::fs::remove_file(work.join(PUBLISH_READY)).map_err(|e| e.to_string())?;
-+    discard_unpack_output(work.parent().ok_or("Missing staging parent")?).map_err(|e| e.to_string())
++fn clear_published_output(output: &Path, backups: &Path) -> Result<(), String> {
++    for path in [backups, output] {
++        if is_directory(path).map_err(|e| e.to_string())? {
++            std::fs::remove_dir_all(path).map_err(|e| e.to_string())?;
++        }
++    }
++    Ok(())
++}
++
++fn clean_published_store(store: &Path) -> std::io::Result<()> {
++    for entry in std::fs::read_dir(store)? {
++        let entry = entry?;
++        if entry.file_name() == UNPACK_DIR {
++            continue;
++        }
++        if entry.file_type()?.is_dir() {
++            std::fs::remove_dir_all(entry.path())?;
++        } else {
++            std::fs::remove_file(entry.path())?;
++        }
++    }
++    Ok(())
++}
++
++fn retire_publication(store: &Path, work: &Path) -> std::io::Result<()> {
++    std::fs::remove_file(work.join(PUBLISH_COMPLETE))?;
++    // Only empty staging directories remain once the completion marker is gone.
++    let _ = discard_unpack_output(store);
++    let _ = std::fs::remove_dir(store);
++    Ok(())
 +}
 +
 +fn move_package_entries(inner: &Path, destination: &Path, updating: bool) -> Result<(), String> {
@@ -553,7 +687,7 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
      if !updating {
          for entry in &entries {
              let name = entry.file_name();
-@@ -1124,7 +1350,6 @@
+@@ -1124,7 +1460,6 @@
              removed.map_err(|error| format!("Could not remove replaced backup: {error}"))?;
          }
      }
@@ -561,7 +695,7 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
      Ok(())
  }
  
-@@ -1239,6 +1464,146 @@
+@@ -1239,6 +1574,239 @@
      }
  
      #[test]
@@ -602,16 +736,16 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
 +        let output = prepare_unpack_output(&store).unwrap();
 +        std::fs::write(output.join("game.exe"), b"game").unwrap();
 +        std::fs::write(output.join(LEGACY_MANIFEST), b"<Package/>").unwrap();
-+        assert!(!begin_publication(&work, &root, "pkg").unwrap());
++        assert!(!begin_publication(&work, &root, "title", "pkg").unwrap());
 +        std::fs::rename(output.join("game.exe"), root.join("game.exe")).unwrap();
 +        assert!(!has_manifest(&root));
 +        assert!(discard_unpack_output(&store).is_err());
-+        assert!(pending_publication(&store, "other").is_err());
-+        let updating = pending_publication(&store, "pkg").unwrap().unwrap();
++        assert!(pending_publication(&store, "other", "other", None).is_err());
++        let updating = pending_publication(&store, "title", "title", None).unwrap().unwrap().updating;
 +        resume_publication(&work, &root, updating).unwrap();
 +        assert!(has_manifest(&root));
 +        assert_eq!(std::fs::read(root.join("game.exe")).unwrap(), b"game");
-+        assert!(!work.exists());
++        assert!(work.join(PUBLISH_COMPLETE).is_file());
 +        std::fs::remove_dir_all(&root).unwrap();
 +    }
 +
@@ -624,8 +758,8 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
 +        let output = prepare_unpack_output(&store).unwrap();
 +        std::fs::write(output.join("game.exe"), b"staged").unwrap();
 +        std::fs::write(root.join("game.exe"), b"unrelated").unwrap();
-+        assert!(begin_publication(&work, &root, "pkg").is_err());
-+        assert_eq!(pending_publication(&store, "pkg").unwrap(), None);
++        assert!(begin_publication(&work, &root, "title", "pkg").is_err());
++        assert!(pending_publication(&store, "title", "title", None).unwrap().is_none());
 +        assert_eq!(std::fs::read(root.join("game.exe")).unwrap(), b"unrelated");
 +        std::fs::remove_dir_all(&root).unwrap();
 +    }
@@ -642,15 +776,15 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
 +        std::fs::write(root.join("game.exe"), b"old").unwrap();
 +        std::fs::write(root.join(LEGACY_MANIFEST), b"<Old/>").unwrap();
 +        std::fs::write(root.join("notes"), b"keep").unwrap();
-+        assert!(begin_publication(&work, &root, "pkg").unwrap());
++        assert!(begin_publication(&work, &root, "title", "pkg").unwrap());
 +        let backups = work.join(PUBLISH_BACKUPS);
 +        std::fs::create_dir(&backups).unwrap();
 +        std::fs::rename(root.join("game.exe"), backups.join("game.exe")).unwrap();
-+        let updating = pending_publication(&store, "pkg").unwrap().unwrap();
++        let updating = pending_publication(&store, "title", "title", None).unwrap().unwrap().updating;
 +        resume_publication(&work, &root, updating).unwrap();
 +        assert_eq!(std::fs::read(root.join("game.exe")).unwrap(), b"new");
 +        assert_eq!(std::fs::read(root.join("notes")).unwrap(), b"keep");
-+        assert!(!work.exists());
++        assert!(work.join(PUBLISH_COMPLETE).is_file());
 +        std::fs::remove_dir_all(&root).unwrap();
 +    }
 +
@@ -696,12 +830,105 @@ diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/
 +        std::fs::write(member.join("game.exe"), b"new").unwrap();
 +
 +        let work = store.join(UNPACK_DIR);
-+        let updating = begin_publication(&work, &root, "pkg").unwrap();
++        let updating = begin_publication(&work, &root, "title", "pkg").unwrap();
 +        resume_publication(&work, &root, updating).unwrap();
 +        assert_eq!(std::fs::read(root.join("game.exe")).unwrap(), b"new");
 +        assert_eq!(std::fs::read(root.join("unrelated")).unwrap(), b"keep");
 +        assert!(root.join(LEGACY_MANIFEST).is_file());
 +        std::fs::remove_dir_all(&root).ok();
++    }
++
++    #[test]
++    fn retry_uses_the_recorded_build_for_the_same_title_not_the_current_selection() {
++        let root = scratch("recorded-build");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(output.join(LEGACY_MANIFEST), b"<Package/>").unwrap();
++        begin_publication(&work, &root, "title", "build-a").unwrap();
++
++        let pending = pending_publication(&store, "TITLE", "title", Some("build-b")).unwrap().unwrap();
++        assert_eq!(pending.content_id, "build-a");
++        assert!(!pending.updating);
++        assert!(pending_publication(&store, "other-title", "other-title", Some("build-a")).is_err());
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn retry_after_publication_cleanup_finishes_without_reextracting() {
++        let root = scratch("finish-resume");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(output.join("addon.dat"), b"addon").unwrap();
++        std::fs::write(store.join("spent.eappx"), b"download").unwrap();
++        let updating = begin_publication(&work, &root, "title", "build-a").unwrap();
++        std::fs::rename(output.join("addon.dat"), root.join("addon.dat")).unwrap();
++        std::fs::rename(work.join(PUBLISH_READY), work.join(PUBLISH_COMPLETE)).unwrap();
++        // Crash immediately after marking completion, before cleanup begins.
++        assert!(output.exists());
++        assert!(pending_publication(&store, "title", "title", None).unwrap().is_some());
++        resume_publication(&work, &root, updating).unwrap();
++        clean_published_store(&store).unwrap();
++        assert!(!store.join("spent.eappx").exists());
++        assert!(!output.exists());
++
++        let pending = pending_publication(&store, "title", "title", Some("build-b")).unwrap().unwrap();
++        assert_eq!(pending.content_id, "build-a");
++        resume_publication(&work, &root, pending.updating).unwrap();
++        assert_eq!(std::fs::read(root.join("addon.dat")).unwrap(), b"addon");
++        retire_publication(&store, &work).unwrap();
++        assert!(pending_publication(&store, "title", "title", Some("build-b")).unwrap().is_none());
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn updating_a_nested_directory_retains_unmentioned_files_across_retries() {
++        let root = scratch("nested-update");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        for folder in ["Content", "Data"] {
++            std::fs::create_dir(root.join(folder)).unwrap();
++            std::fs::create_dir(output.join(folder)).unwrap();
++            std::fs::write(root.join(folder).join("mod.txt"), b"keep").unwrap();
++            std::fs::write(root.join(folder).join("game.dat"), b"old").unwrap();
++            std::fs::write(output.join(folder).join("game.dat"), b"new").unwrap();
++        }
++        std::fs::write(root.join(LEGACY_MANIFEST), b"<Old/>").unwrap();
++        std::fs::write(output.join(LEGACY_MANIFEST), b"<New/>").unwrap();
++        assert!(begin_publication(&work, &root, "title", "pkg").unwrap());
++        let parked = work.join(PUBLISH_BACKUPS).join("Content");
++        std::fs::create_dir_all(&parked).unwrap();
++        std::fs::rename(root.join("Content/game.dat"), parked.join("game.dat")).unwrap();
++
++        let updating = pending_publication(&store, "title", "title", None).unwrap().unwrap().updating;
++        resume_publication(&work, &root, updating).unwrap();
++        for folder in ["Content", "Data"] {
++            assert_eq!(std::fs::read(root.join(folder).join("mod.txt")).unwrap(), b"keep");
++            assert_eq!(std::fs::read(root.join(folder).join("game.dat")).unwrap(), b"new");
++        }
++        assert_eq!(std::fs::read(root.join(LEGACY_MANIFEST)).unwrap(), b"<New/>");
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn updating_refuses_to_replace_a_real_directory_with_a_file() {
++        let root = scratch("directory-collision");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(root.join(LEGACY_MANIFEST), b"<Old/>").unwrap();
++        std::fs::create_dir(root.join("Content")).unwrap();
++        std::fs::write(root.join("Content/mod.txt"), b"keep").unwrap();
++        std::fs::write(output.join("Content"), b"not a directory").unwrap();
++        assert!(begin_publication(&work, &root, "title", "pkg").is_err());
++        assert_eq!(std::fs::read(root.join("Content/mod.txt")).unwrap(), b"keep");
++        std::fs::remove_dir_all(&root).unwrap();
 +    }
 +
 +    #[test]

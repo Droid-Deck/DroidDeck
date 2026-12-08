@@ -132,9 +132,11 @@ download, and the container plus its full unpacked size after it; a package that
 renamed back when the filesystem refuses the first punch. An intact download is reusable, but
 only writable containers count toward reclaimable space. Extraction writes to a marked staging area
 before moving completed output into the install folder. A retry clears only its incomplete
-extraction output before checking free space. If extraction already finished, it resumes moving
-the staged files without downloading again. Existing game files and intact downloads are retained
-when clearing an interrupted extraction. Each container is deleted once unpacked.
+extraction output before checking free space. If extraction already finished, it licenses the
+recorded build and resumes publishing or cleaning up without downloading again. An update merges
+staged files into existing directories without deleting unmentioned files. Existing game files and
+intact downloads are retained when clearing an interrupted extraction. Each container is deleted
+once unpacked.
 The download has no control channel: cancelling kills it and the next attempt starts that
 container from zero.
 
