@@ -199,6 +199,16 @@ class HelperTest(unittest.TestCase):
         ran = self.assert_idle(self.helper(DD_STEAM_UI_LITE="0", DD_STEAM_DOWNLOAD_PAUSE="0"), software=True)
         self.assertEqual(ran, [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]], "a pause an earlier session left is undone, once")
 
+    def test_the_leftover_check_waits_for_the_downloads_api(self):
+        helper = self.helper(DD_STEAM_DOWNLOAD_PAUSE="0")
+        helper.page = mock.Mock(evaluate=mock.Mock(side_effect=["unavailable", "resumed"]))
+        with mock.patch.dict(helper.sync_download_pause.__globals__, {"say": mock.Mock()}):
+            for _ in range(3):
+                helper.sync_download_pause()
+                helper.download_pause_next = 0
+        self.assertEqual(helper.page.evaluate.call_count, 2)
+        self.assertTrue(helper.download_pause_undone)
+
     def test_auto_stays_off_on_the_gpu_and_until_the_web_helper_runs(self):
         self.assertEqual(self.assert_idle(self.helper(), software=False), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]])
         self.assertEqual(self.assert_idle(self.helper(), software=None), [], "nothing before Auto is decided")

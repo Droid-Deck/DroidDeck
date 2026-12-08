@@ -496,7 +496,8 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
 (() => {
   let flag = null;
   try { flag = localStorage.getItem("droiddeckDownloadsPaused"); } catch (e) {}
-  if (!flag || typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "";
+  if (!flag) return "";
+  if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "unavailable";
   SteamClient.Downloads.EnableAllDownloads(true, "0");
   try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {}
   return "resumed";
@@ -1251,9 +1252,10 @@ class Helper:
             decided = self.download_pause == "0" or self.software_ui is not None
             if decided and not self.download_pause_undone:
                 try:
-                    if self.page.evaluate(DOWNLOAD_PAUSE_UNDO_JS) == "resumed":
+                    undo = self.page.evaluate(DOWNLOAD_PAUSE_UNDO_JS)
+                    if undo == "resumed":
                         say("download pause: resumed a pause left by an earlier session")
-                    self.download_pause_undone = True
+                    self.download_pause_undone = undo != "unavailable"
                 except RuntimeError:
                     pass
             return
