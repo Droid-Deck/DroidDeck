@@ -103,7 +103,8 @@ object ShaderPrecompManager {
             Library.steamLibraries(context, "x86_64").map { it.first } +
             listOf(SessionPrefs.steamRoot(context, "arm64"), SessionPrefs.steamRoot(context, "x86_64")) +
             StoreInstallRoot.externalRoots(context).map { it.first }
-        return roots.map { File(it, "steamapps/shadercache/$key") }
+        return roots.map { File(it.toString()) }.flatMap { listOf(it, SecondaryLibrary.privateRoot(context.filesDir, it)) }
+            .map { File(it, "steamapps/shadercache/$key") }
             .filter { Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
             .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.path) }
     }
