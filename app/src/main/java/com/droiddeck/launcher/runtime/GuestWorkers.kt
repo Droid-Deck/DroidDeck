@@ -404,7 +404,7 @@ object GuestWorkers {
     private const val MAX_REQUEST_BYTES = 8 shl 20
     private const val MAX_RECEIVING = 32
     /** The spawn shell's first step: the fds the worker could not place before its exec (GuestWorker.FD_MOVES_VAR). */
-    private const val PLACE_FDS = "for m in \$${GuestWorker.FD_MOVES_VAR}; do eval \"exec \${m%%:*}<&\${m#*:} \${m#*:}<&-\"; done; " +
+    private const val PLACE_FDS = "for m in \${${GuestWorker.FD_MOVES_VAR}-}; do eval \"exec \${m%%:*}<&\${m#*:} \${m#*:}<&-\"; done; " +
         "unset ${GuestWorker.FD_MOVES_VAR};"
     private val receiving = java.util.concurrent.atomic.AtomicInteger()
     private val connections = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "guest-worker-binder").apply { isDaemon = true } }
