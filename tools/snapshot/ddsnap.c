@@ -226,16 +226,23 @@ static void read_clock_shift(int64_t shift[2]) {
 
 // A thread can stop in a call the native hook made for it with the deadline moved onto the kernel's clock,
 // marked so the hook's filter lets it through (SHIFT_MARK in tools/nativeguest/hook/clockshift.c). Such a
-// call is made again as it was after a restore, so the restore moves its deadline from the old kernel's
-// clock to the new one's. Left alone, after a device restart it waits out the hours the device had been up
-// (the agent's 100 ms poll among them, and with it every request to the agent).
+// call is made again as it was after a restore (the kernel has rewound it to be repeated with the same
+// arguments by the time the thread stops), so the restore moves its deadline from the old kernel's clock to
+// the new one's. Left alone, after a device restart it waits out the hours the device had been up: the
+// agent's 100 ms poll, Steam's job threads and the game's own waits among them, and with them its pad.
 #define HOOK_SHIFT_MARK 0x000044c55ca1ab1eULL
 #define SVC_0 0xd4000001u
 
 // Where the deadline of such a call is, 0 for any other; *kind: its clock, 0 monotonic, 1 boot, -1 neither.
 static uint64_t marked_deadline(const struct user_pt_regs *r, uint32_t insn, int *kind) {
-  if (insn != SVC_0 || r->regs[5] != HOOK_SHIFT_MARK) return 0;
+  if (insn != SVC_0) return 0;
   uint64_t clock, at;
+  if (r->regs[8] == 98) {  // futex(word, FUTEX_WAIT_BITSET or FUTEX_LOCK_PI2, value, deadline, mark, bits)
+    if (r->regs[4] != HOOK_SHIFT_MARK || (r->regs[1] & 256 /* FUTEX_CLOCK_REALTIME */)) return 0;
+    *kind = 0;
+    return r->regs[3];
+  }
+  if (r->regs[5] != HOOK_SHIFT_MARK) return 0;
   if (r->regs[8] == 115 && (r->regs[1] & 1)) {  // clock_nanosleep(clock, TIMER_ABSTIME, deadline, remain)
     clock = r->regs[0];
     at = r->regs[2];
@@ -1386,6 +1393,61 @@ static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf
   if (pagemap >= 0) syscall(SYS_close, pagemap);
 }
 
+// Deleted files a process of the set holds open or maps shared: a save keeps those whole, from that
+// descriptor or mapping, so a private view of one can come back as a view of it.
+#define MAX_SHARED_FILES 4096
+static struct {
+  uint64_t dev, ino;
+} shared_files[MAX_SHARED_FILES];
+static int nshared_files;
+
+static int shared_file(uint64_t dev, uint64_t ino) {
+  for (int i = 0; i < nshared_files; i++)
+    if (shared_files[i].dev == dev && shared_files[i].ino == ino) return 1;
+  return 0;
+}
+
+static void note_shared_file(uint64_t dev, uint64_t ino) {
+  if (shared_file(dev, ino) || nshared_files == MAX_SHARED_FILES) return;
+  shared_files[nshared_files].dev = dev;
+  shared_files[nshared_files++].ino = ino;
+}
+
+static void note_shared_files(const pid_t *pids, int count) {
+  nshared_files = 0;
+  char path[PATH_LEN + 64], link[PATH_LEN], line[1024 + PATH_LEN];
+  for (int i = 0; i < count; i++) {
+    snprintf(path, sizeof(path), "/proc/%d/fd", pids[i]);
+    DIR *d = opendir(path);
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+      if (e->d_name[0] == '.') continue;
+      snprintf(path, sizeof(path), "/proc/%d/fd/%s", pids[i], e->d_name);
+      ssize_t n = readlink(path, link, sizeof(link) - 1);
+      struct stat st;
+      if (n <= 0) continue;
+      link[n] = 0;
+      if (strstr(link, "(deleted)") && stat(path, &st) == 0 && S_ISREG(st.st_mode))
+        note_shared_file((uint64_t)st.st_dev, (uint64_t)st.st_ino);
+    }
+    if (d) closedir(d);
+    snprintf(path, sizeof(path), "/proc/%d/maps", pids[i]);
+    FILE *f = fopen(path, "r");
+    while (f && fgets(line, sizeof(line), f)) {
+      char perms[8], dev[16];
+      unsigned long long ino;
+      uint64_t start, end, offset;
+      unsigned maj = 0, min = 0;
+      if (!strstr(line, "(deleted)") ||
+          sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s %" SCNx64 " %15s %llu", &start, &end, perms, &offset, dev, &ino) < 6 ||
+          perms[3] != 's' || sscanf(dev, "%x:%x", &maj, &min) != 2)
+        continue;
+      note_shared_file(makedev(maj, min), ino);
+    }
+    if (f) fclose(f);
+  }
+}
+
 // A shared memory segment nobody holds a descriptor to, made an object from a mapping of it.
 static int memfile_of_mapping(const struct snap_vma *v, uint64_t devno, unsigned long long ino, char *buf, int shared) {
   int id = obj_new(OBJ_MEMFILE, devno, ino);
@@ -1483,11 +1545,12 @@ static void dump_memory(struct snap_proc *p, int data) {
       else if (!strncmp(v->path, "/dev/", 5)) v->kind = VMA_SKIP;
       else v->kind = VMA_FILE_SHARED;
     } else if (ino != 0 && (!strncmp(v->path, "/memfd:", 7) ||
-                            (strstr(v->path, "(deleted)") && (strstr(v->path, "/shm/") || !(v->prot & PROT_EXEC))))) {
+                            (strstr(v->path, "(deleted)") && (strstr(v->path, "/shm/") || shared_file(devno, ino))))) {
       // A private view of shared memory (Wine maps its session memory so, read-only, from a deleted file in its
       // server directory): where it was never written it shows what the memory holds now, so it is mapped from
       // the memory again, its written pages on top. A copy would miss what wineserver writes there later, the
-      // flag that a thread's X connection has input among it.
+      // flag that a thread's X connection has input among it. Another deleted file (a library replaced while
+      // it ran) stays a copy: nothing in the set holds it whole, and its views alone may not cover it.
       v->obj = obj_find(devno, ino);
       if (v->obj < 0) v->obj = memfile_of_mapping(v, devno, ino, buf, 0);
       v->kind = v->obj >= 0 && objs[v->obj].kind == OBJ_MEMFILE ? VMA_PRIVATE_OBJ : VMA_ANON;
@@ -2064,6 +2127,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   read_clock_shift(set.shift_ns);
   set.mono_ns = clock_ns(CLOCK_MONOTONIC) + set.shift_ns[0];
   set.boot_ns = clock_ns(CLOCK_BOOTTIME) + set.shift_ns[1];
+  note_shared_files(list, count);
   objdata = open_out(dir, "objects.data");
   stopped = clock_ns(CLOCK_MONOTONIC);
   for (int i = 0; i < count; i++) {
