@@ -50,7 +50,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 
-#define SNAP_MAGIC 0x32706e7364644444ULL  // "DDdsnp2"
+#define SNAP_MAGIC 0x33706e7364644444ULL  // "DDdsnp3"
 #define MAX_PROCS 256
 #define MAX_THREADS 1024
 #define MAX_VMAS 65536
@@ -193,6 +193,7 @@ struct snap_set {
   uint64_t magic;
   int32_t nprocs, nobjs, nepoll, root;  // root: the process the session was started as, -1 if not named
   int64_t mono_ns, boot_ns;             // the monotonic and boot clocks as the session's programs read them
+  int64_t shift_ns[2];                  // how far those were ahead of the kernel's (the session ran restored)
 };
 
 // A restored session keeps its timeline: its clocks go on from where they stopped, whatever the kernel's
@@ -221,6 +222,41 @@ static void read_clock_shift(int64_t shift[2]) {
   if (fd < 0) return;
   if (syscall(SYS_read, fd, shift, 2 * sizeof(int64_t)) != (long)(2 * sizeof(int64_t))) shift[0] = shift[1] = 0;
   syscall(SYS_close, fd);
+}
+
+// A thread can stop in a call the native hook made for it with the deadline moved onto the kernel's clock,
+// marked so the hook's filter lets it through (SHIFT_MARK in tools/nativeguest/hook/clockshift.c). Such a
+// call is made again as it was after a restore, so the restore moves its deadline from the old kernel's
+// clock to the new one's. Left alone, after a device restart it waits out the hours the device had been up
+// (the agent's 100 ms poll among them, and with it every request to the agent).
+#define HOOK_SHIFT_MARK 0x000044c55ca1ab1eULL
+#define SVC_0 0xd4000001u
+
+// Where the deadline of such a call is, 0 for any other; *kind: its clock, 0 monotonic, 1 boot, -1 neither.
+static uint64_t marked_deadline(const struct user_pt_regs *r, uint32_t insn, int *kind) {
+  if (insn != SVC_0 || r->regs[5] != HOOK_SHIFT_MARK) return 0;
+  uint64_t clock, at;
+  if (r->regs[8] == 115 && (r->regs[1] & 1)) {  // clock_nanosleep(clock, TIMER_ABSTIME, deadline, remain)
+    clock = r->regs[0];
+    at = r->regs[2];
+  } else if (r->regs[8] == 449) {  // futex_waitv(waiters, count, flags, deadline, clock)
+    clock = r->regs[4];
+    at = r->regs[3];
+  } else {
+    return 0;
+  }
+  *kind = clock == 1 || clock == 4 || clock == 6 ? 0 : clock == 7 || clock == 9 ? 1 : -1;
+  return at;
+}
+
+static void deadline_add(int64_t ts[2], int64_t ns) {
+  int64_t total = ts[1] + ns % 1000000000LL;
+  ts[0] += ns / 1000000000LL + total / 1000000000LL;
+  ts[1] = total % 1000000000LL;
+  if (ts[1] < 0) {
+    ts[1] += 1000000000LL;
+    ts[0]--;
+  }
 }
 
 // The shift a restore gives the session: what its clocks read when it was saved, less what the kernel's
@@ -2025,10 +2061,9 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   }
   set.magic = SNAP_MAGIC;
   // as the session's programs read them, which is ahead of the kernel's in a session that runs shifted
-  int64_t shifted[2];
-  read_clock_shift(shifted);
-  set.mono_ns = clock_ns(CLOCK_MONOTONIC) + shifted[0];
-  set.boot_ns = clock_ns(CLOCK_BOOTTIME) + shifted[1];
+  read_clock_shift(set.shift_ns);
+  set.mono_ns = clock_ns(CLOCK_MONOTONIC) + set.shift_ns[0];
+  set.boot_ns = clock_ns(CLOCK_BOOTTIME) + set.shift_ns[1];
   objdata = open_out(dir, "objects.data");
   stopped = clock_ns(CLOCK_MONOTONIC);
   for (int i = 0; i < count; i++) {
@@ -2967,6 +3002,16 @@ static void map_vma(const struct snap_vma *v, long fd, int data, uint64_t at) {
         strerror((int)-protected), v->kind, v->path);
 }
 
+// Whether the restored process has [at, at + len) mapped with all of `prot`.
+static int mapped_with(uint64_t at, uint64_t len, uint32_t prot) {
+  for (int i = 0; i < nvmas; i++)
+    if (vmas[i].kind != VMA_SKIP && at >= vmas[i].start && at + len <= vmas[i].end) return (vmas[i].prot & prot) == prot;
+  return 0;
+}
+
+static int pc_in_code(uint64_t pc) { return mapped_with(pc, 4, PROT_READ | PROT_EXEC); }
+static int writable(uint64_t at, uint64_t len) { return mapped_with(at, len, PROT_READ | PROT_WRITE); }
+
 static void leave_kernel_stack(int index) __attribute__((noreturn));
 static void leave_kernel_stack(int index) {
   const size_t size = 1 << 20;
@@ -3248,6 +3293,14 @@ static void restore_in_place(int index) {
       long got = rsys(SYS_mremap, (long)deferred[d].at, len, len, MREMAP_MAYMOVE | MREMAP_FIXED, (long)v->start, 0);
       if (got != (long)v->start) die("move %llx-%llx into place: %ld", (unsigned long long)v->start, (unsigned long long)v->end, got);
     }
+  }
+  for (int i = 0; i < nthreads; i++) {
+    int kind = -1;
+    const struct user_pt_regs *r = &threads[i].regs;
+    if (!pc_in_code(r->pc)) continue;
+    uint64_t at = marked_deadline(r, *(const uint32_t *)(uintptr_t)r->pc, &kind);
+    if (!at || kind < 0 || !writable(at, 2 * sizeof(int64_t))) continue;
+    deadline_add((int64_t *)(uintptr_t)at, set.shift_ns[kind] - clock_shift[kind]);
   }
   for (int i = 0; i < nthreads; i++) {
     if (i == main_index) continue;

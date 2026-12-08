@@ -153,6 +153,12 @@ hook, and a seccomp filter traps the calls that take an absolute deadline on tho
 deadline moved onto the kernel's timeline. Programs started later read the file at start-up. A new
 session deletes the file and has none of this.
 
+A session saved after it was restored has threads stopped in those moved calls, which the hook marks
+so its filter lets them through, and a restore makes them again as they were. The snapshot keeps the
+shift the session ran on (`set.shift_ns`), and the restore moves each such deadline from that kernel
+timeline to the new one. Without it, after a restart, the agent's 100 ms sleep lasted as long as the
+device had been up before it, and every request to the agent waited for it.
+
 A restart also starts the kernel's count of dma-buf inodes again. The shim and the relay know a buffer
 by that number, so they keep it together with a hash of the boot id: the buffers a session had before
 a restart are then never taken for ones made after it.
