@@ -2701,6 +2701,9 @@ class SessionService : Service() {
                         downloadActive = clientInstallActive || monitored
                         if (wasInstalling != clientInstallActive) {
                             SessionEvents.record("steam.client_download", mapOf("active" to clientInstallActive))
+                            if (wasInstalling && !clientInstallActive && bridgeStartedAt > 0L) {
+                                bridgeStartedAt = android.os.SystemClock.elapsedRealtime()
+                            }
                         }
                         if (wasActive != downloadActive) refreshNotification()
                         updateSuspendPolicy()
