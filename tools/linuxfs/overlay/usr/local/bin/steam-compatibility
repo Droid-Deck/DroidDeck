@@ -1082,6 +1082,21 @@ def native_targets(steam_root, apps):
     return targets
 
 
+def linux_build_needs_fex(steam_root, app):
+    entry = appinfo_entries(os.path.join(steam_root, "appcache", "appinfo.vdf"), [app]).get(app)
+    if not entry or not entry["installdir"]:
+        return False
+    programs = [option["executable"].replace("\\", "/").lstrip("/") for option in entry["launch_options"]
+                if "linux" in option["oslist"]]
+    for manifest in manifest_paths(steam_root, app):
+        folder = os.path.join(os.path.dirname(manifest), "common", entry["installdir"])
+        found = [path for path in (os.path.join(folder, program) for program in programs) if os.path.isfile(path)]
+        if os.path.isfile(manifest) and found:
+            fex = runpy.run_path(os.path.join(os.path.dirname(os.path.realpath(__file__)), "droiddeck-fex"))
+            return all(fex["needs_fex"](path) for path in found)
+    return False
+
+
 def manifest_text(appid, name, installdir, bare=False):
     title = name.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", " ")
     text = ('"AppState"\n{\n' + f'    "appid" "{appid}"\n    "Universe" "1"\n    "name" "{title}"\n'
@@ -1291,7 +1306,7 @@ NATIVE_CHOICE = object()
 
 
 def plan_mapping(current, installed, runnable, default, auto, native=None, picks=(), overrides=None, managed=None,
-                 native_choices=(), tools=None, removed=()):
+                 native_choices=(), tools=None, removed=(), needs_fex=None):
     tools = tools or {}
     runnable = {n.lower() for n in runnable}
     removed = {n.lower() for n in removed} - runnable
@@ -1329,6 +1344,8 @@ def plan_mapping(current, installed, runnable, default, auto, native=None, picks
             continue
         if target is NATIVE_CHOICE:
             if not name and (app in native_choices or app in current or app in managed):
+                if needs_fex and needs_fex(app):
+                    changes[app] = FEX_TOOL
                 kept[app] = NATIVE_CHOICE
                 continue
             target = default
@@ -1831,7 +1848,8 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
             current.setdefault(app, "")
         changes, auto = plan_mapping(
             current, apps, names, default, followers(state, current), native, picks,
-            overrides, managed, native_choices, tool_platforms(steam_root), removed)
+            overrides, managed, native_choices, tool_platforms(steam_root), removed,
+            (lambda app: linux_build_needs_fex(steam_root, app)) if linux_tool == FEX_TOOL else None)
         set_mappings(tokens, mapping, changes)
         text = serialize(tokens)
         if text != serialize(tokenize(original)):
