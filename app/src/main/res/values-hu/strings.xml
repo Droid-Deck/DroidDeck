@@ -4212,7 +4212,6 @@
         <item quantity="one">%d játék kész</item>
         <item quantity="other">%d játék kész</item>
     </plurals>
-    <string name="shader_prep_none">Előbb játsszon egyszer egy játékkal</string>
     <string name="shader_prep_failed">Sikertelen: %1$s</string>
     <string name="shader_prep_clear">Előkészített shaderek törlése</string>
 </resources>

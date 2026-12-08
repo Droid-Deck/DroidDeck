@@ -4181,7 +4181,6 @@
     <plurals name="shader_prep_ready">
         <item quantity="other">%d permainan sedia</item>
     </plurals>
-    <string name="shader_prep_none">Main permainan sekali dahulu</string>
     <string name="shader_prep_failed">Gagal: %1$s</string>
     <string name="shader_prep_clear">Kosongkan shader yang disediakan</string>
 </resources>

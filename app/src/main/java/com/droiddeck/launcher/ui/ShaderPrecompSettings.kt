@@ -25,14 +25,13 @@ internal fun ShaderPrecompRows(games: List<Library.SteamGame>) {
     val hint = when {
         running != null -> running
         state.failed != null -> stringResource(R.string.shader_prep_failed, state.failed)
-        state.ready.isEmpty() -> stringResource(R.string.shader_prep_none)
         else -> pluralStringResource(R.plurals.shader_prep_ready, state.ready.size, state.ready.size)
     }
     SettingsRow(stringResource(R.string.shader_prep_title), hint, sideBySide = true) {
         if (running != null) {
             SecondaryButton(stringResource(R.string.drawer_stop)) { ShaderPrecompManager.stop() }
         } else {
-            SecondaryButton(stringResource(R.string.shader_prep_button), enabled = state.ready.isNotEmpty()) {
+            SecondaryButton(stringResource(R.string.shader_prep_button), enabled = state.ready.isNotEmpty() && !state.clearing) {
                 ShaderPrecompManager.start(context, games)
             }
         }
@@ -45,7 +44,7 @@ internal fun ShaderPrecompRows(games: List<Library.SteamGame>) {
         Formatter.formatShortFileSize(context, state.cacheBytes),
         sideBySide = true,
     ) {
-        SecondaryButton(stringResource(R.string.second_key_clear), enabled = running == null && state.cacheBytes > 0L) {
+        SecondaryButton(stringResource(R.string.second_key_clear), enabled = running == null && !state.clearing && state.cacheBytes > 0L) {
             ShaderPrecompManager.clear(context, games)
         }
     }

@@ -4212,7 +4212,6 @@
         <item quantity="one">%d oyun hazır</item>
         <item quantity="other">%d oyun hazır</item>
     </plurals>
-    <string name="shader_prep_none">Önce bir oyunu bir kez oynayın</string>
     <string name="shader_prep_failed">Başarısız: %1$s</string>
     <string name="shader_prep_clear">Hazırlanan gölgelendiricileri temizle</string>
 </resources>

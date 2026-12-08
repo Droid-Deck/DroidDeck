@@ -4619,7 +4619,6 @@
         <item quantity="one">%d game ready</item>
         <item quantity="other">%d games ready</item>
     </plurals>
-    <string name="shader_prep_none">Play a game once first</string>
     <string name="shader_prep_failed">Failed: %1$s</string>
     <string name="shader_prep_clear">Clear prepared shaders</string>
 </resources>

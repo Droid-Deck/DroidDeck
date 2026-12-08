@@ -4253,7 +4253,6 @@
         <item quantity="few">%d jocuri pregătite</item>
         <item quantity="other">%d de jocuri pregătite</item>
     </plurals>
-    <string name="shader_prep_none">Joacă mai întâi un joc o dată</string>
     <string name="shader_prep_failed">Eșuat: %1$s</string>
     <string name="shader_prep_clear">Șterge shaderele pregătite</string>
 </resources>

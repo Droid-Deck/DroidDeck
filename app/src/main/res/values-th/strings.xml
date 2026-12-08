@@ -4181,7 +4181,6 @@
     <plurals name="shader_prep_ready">
         <item quantity="other">เกมพร้อม %d เกม</item>
     </plurals>
-    <string name="shader_prep_none">เล่นเกมหนึ่งครั้งก่อน</string>
     <string name="shader_prep_failed">ล้มเหลว: %1$s</string>
     <string name="shader_prep_clear">ล้างเชเดอร์ที่เตรียมไว้</string>
 </resources>

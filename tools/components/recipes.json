@@ -283,7 +283,10 @@
     ],
     "outputs": [
       "app/src/main/assets/linuxfs/usr/local/bin/droiddeck-fossilize-replay",
-      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE"
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.miniz",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.rapidjson",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.volk"
     ],
     "packages": [
       "cmake",

@@ -4179,7 +4179,6 @@
     <plurals name="shader_prep_ready">
         <item quantity="other">%d 个游戏已就绪</item>
     </plurals>
-    <string name="shader_prep_none">请先玩一次游戏</string>
     <string name="shader_prep_failed">失败：%1$s</string>
     <string name="shader_prep_clear">清除已准备的着色器</string>
 </resources>

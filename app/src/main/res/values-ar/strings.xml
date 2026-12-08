@@ -4376,7 +4376,6 @@
         <item quantity="many">%d لعبة جاهزة</item>
         <item quantity="other">%d لعبة جاهزة</item>
     </plurals>
-    <string name="shader_prep_none">العب لعبة مرة واحدة أولاً</string>
     <string name="shader_prep_failed">فشل: %1$s</string>
     <string name="shader_prep_clear">مسح المظللات المحضّرة</string>
 </resources>

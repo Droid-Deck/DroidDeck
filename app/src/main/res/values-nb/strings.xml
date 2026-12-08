@@ -4212,7 +4212,6 @@
         <item quantity="one">%d spill klart</item>
         <item quantity="other">%d spill klare</item>
     </plurals>
-    <string name="shader_prep_none">Spill et spill én gang først</string>
     <string name="shader_prep_failed">Mislyktes: %1$s</string>
     <string name="shader_prep_clear">Tøm forberedte shadere</string>
 </resources>

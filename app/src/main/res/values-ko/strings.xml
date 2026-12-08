@@ -4181,7 +4181,6 @@
     <plurals name="shader_prep_ready">
         <item quantity="other">게임 %d개 준비됨</item>
     </plurals>
-    <string name="shader_prep_none">먼저 게임을 한 번 플레이하세요</string>
     <string name="shader_prep_failed">실패: %1$s</string>
     <string name="shader_prep_clear">준비된 셰이더 지우기</string>
 </resources>

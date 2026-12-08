@@ -4212,7 +4212,6 @@
         <item quantity="one">%d παιχνίδι έτοιμο</item>
         <item quantity="other">%d παιχνίδια έτοιμα</item>
     </plurals>
-    <string name="shader_prep_none">Παίξτε πρώτα ένα παιχνίδι μία φορά</string>
     <string name="shader_prep_failed">Απέτυχε: %1$s</string>
     <string name="shader_prep_clear">Διαγραφή έτοιμων shader</string>
 </resources>

@@ -4212,7 +4212,6 @@
         <item quantity="one">%d game klaar</item>
         <item quantity="other">%d games klaar</item>
     </plurals>
-    <string name="shader_prep_none">Speel eerst één keer een game</string>
     <string name="shader_prep_failed">Mislukt: %1$s</string>
     <string name="shader_prep_clear">Voorbereide shaders wissen</string>
 </resources>

@@ -4294,7 +4294,6 @@
         <item quantity="many">%d gier gotowych</item>
         <item quantity="other">%d gry gotowej</item>
     </plurals>
-    <string name="shader_prep_none">Najpierw uruchom grę raz</string>
     <string name="shader_prep_failed">Niepowodzenie: %1$s</string>
     <string name="shader_prep_clear">Wyczyść przygotowane shadery</string>
 </resources>

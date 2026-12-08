@@ -4212,7 +4212,6 @@
         <item quantity="one">%d игра готова</item>
         <item quantity="other">%d игри готови</item>
     </plurals>
-    <string name="shader_prep_none">Първо изиграйте игра веднъж</string>
     <string name="shader_prep_failed">Неуспех: %1$s</string>
     <string name="shader_prep_clear">Изчистване на подготвените шейдъри</string>
 </resources>

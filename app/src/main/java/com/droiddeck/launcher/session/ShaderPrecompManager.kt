@@ -31,6 +31,7 @@ object ShaderPrecompManager {
         val cacheBytes: Long = 0L,
         val supported: Boolean = false,
         val running: String? = null,
+        val clearing: Boolean = false,
         val failed: String? = null,
     )
 
@@ -112,23 +113,21 @@ object ShaderPrecompManager {
             .distinctBy { it.profileKey }
 
     fun scan(context: Context, games: List<Library.SteamGame>): UiState {
-        var bytes = 0L
         val ready = candidates(games).flatMap { game ->
             shaderDirs(context, game.profileKey).mapNotNull { dir ->
-                bytes += dirBytes(File(dir, CACHE_DIR))
                 val env = readEnv(File(dir, ENV_FILE))
                 val archives = findArchives(dir)
                 if (!usesSingleFileCache(env) || archives.isEmpty()) null else Game(game.profileKey, game.name, dir, archives, env)
             }
         }
-        return UiState(ready = ready, cacheBytes = bytes, supported = supported(context))
+        return UiState(ready = ready, cacheBytes = ready.sumOf { dirBytes(File(it.shaderDir, CACHE_DIR)) }, supported = supported(context))
     }
 
     fun refreshAsync(context: Context, games: List<Library.SteamGame>) {
         val app = context.applicationContext
         Thread({
             val fresh = runCatching { scan(app, games) }.getOrNull() ?: return@Thread
-            mainHandler.post { uiState = fresh.copy(running = uiState.running, failed = uiState.failed) }
+            mainHandler.post { uiState = fresh.copy(running = uiState.running, clearing = uiState.clearing, failed = uiState.failed) }
         }, "shader-precomp-scan").start()
     }
 
@@ -142,13 +141,19 @@ object ShaderPrecompManager {
         return fallback
     }
 
+    private fun launch(name: String, body: () -> Unit): Boolean = synchronized(lock) {
+        if (worker?.isAlive == true) return false
+        worker = Thread(body, name).also { it.start() }
+        true
+    }
+
     fun start(context: Context, games: List<Library.SteamGame>) {
         val app = context.applicationContext
+        val flag = AtomicBoolean(false)
         synchronized(lock) {
             if (worker?.isAlive == true) return
-            val flag = AtomicBoolean(false)
             cancelFlag = flag
-            worker = Thread({ run(app, games, flag) }, "shader-precomp-run").also { it.start() }
+            launch("shader-precomp-run") { run(app, games, flag) }
         }
     }
 
@@ -159,7 +164,7 @@ object ShaderPrecompManager {
     private fun post(update: (UiState) -> UiState) = mainHandler.post { uiState = update(uiState) }
 
     private fun run(context: Context, games: List<Library.SteamGame>, cancelled: AtomicBoolean) {
-        var failed: String? = null
+        val failures = ArrayList<String>()
         try {
             val state = scan(context, games)
             if (!state.supported) return
@@ -172,32 +177,43 @@ object ShaderPrecompManager {
                 val archives = game.archives.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
                 File(game.shaderDir, CACHE_DIR).mkdirs()
                 var last = ""
-                val rc = GuestCommand.run(
-                    context = context,
-                    argv = replayCommand(replayEnv(game.env, shaderDir), archives, threads()),
-                    logName = "shader-precomp-${game.key}",
-                    extraBinds = binds.takeIf { it.isNotEmpty() },
-                    cancelled = cancelled,
-                ) { line -> if (line.isNotBlank()) last = line.trim() }
+                val rc = try {
+                    GuestCommand.run(
+                        context = context,
+                        argv = replayCommand(replayEnv(game.env, shaderDir), archives, threads()),
+                        logName = "shader-precomp-${game.key}",
+                        extraBinds = binds.takeIf { it.isNotEmpty() },
+                        cancelled = cancelled,
+                    ) { line -> if (line.isNotBlank()) last = line.trim() }
+                } catch (e: Exception) {
+                    Log.w(TAG, "${game.name}: replay could not start", e)
+                    -1
+                }
                 if (rc != 0 && !cancelled.get()) {
-                    failed = game.name
+                    failures.add(game.name)
                     Log.w(TAG, "${game.name}: replay exited $rc: $last")
                 }
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "shader preparation stopped", e)
         } finally {
             val fresh = runCatching { scan(context, games) }.getOrDefault(uiState)
-            mainHandler.post { uiState = fresh.copy(running = null, failed = failed) }
+            val failed = failures.takeIf { it.isNotEmpty() }?.joinToString(", ")
+            mainHandler.post { uiState = fresh.copy(running = null, clearing = false, failed = failed) }
         }
     }
 
     fun clear(context: Context, games: List<Library.SteamGame>) {
         val app = context.applicationContext
-        Thread({
-            candidates(games).forEach { game ->
-                shaderDirs(app, game.profileKey).forEach { ExperimentalProtons.deleteTree(File(it, CACHE_DIR)) }
+        uiState = uiState.copy(clearing = true)
+        val started = launch("shader-precomp-clear") {
+            try {
+                runCatching { scan(app, games) }.getOrNull()?.ready?.forEach { ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR)) }
+            } finally {
+                val fresh = runCatching { scan(app, games) }.getOrDefault(uiState)
+                mainHandler.post { uiState = fresh.copy(running = uiState.running, clearing = false, failed = null) }
             }
-            val fresh = runCatching { scan(app, games) }.getOrNull() ?: return@Thread
-            mainHandler.post { uiState = fresh.copy(running = uiState.running, failed = null) }
-        }, "shader-precomp-clear").start()
+        }
+        if (!started) uiState = uiState.copy(clearing = false)
     }
 }

@@ -4295,7 +4295,6 @@
         <item quantity="many">%d игр готово</item>
         <item quantity="other">%d игры готово</item>
     </plurals>
-    <string name="shader_prep_none">Сначала запустите игру один раз</string>
     <string name="shader_prep_failed">Ошибка: %1$s</string>
     <string name="shader_prep_clear">Очистить подготовленные шейдеры</string>
 </resources>

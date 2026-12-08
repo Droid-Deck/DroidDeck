@@ -4181,7 +4181,6 @@
     <plurals name="shader_prep_ready">
         <item quantity="other">%d trò chơi sẵn sàng</item>
     </plurals>
-    <string name="shader_prep_none">Hãy chơi một trò chơi một lần trước</string>
     <string name="shader_prep_failed">Thất bại: %1$s</string>
     <string name="shader_prep_clear">Xóa shader đã chuẩn bị</string>
 </resources>

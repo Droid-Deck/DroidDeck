@@ -111,8 +111,9 @@ def required():
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-xclipse/' + name for name in
               ['libVkLayer_droiddeck_xclipse.so', 'VkLayer_droiddeck_xclipse.json']]
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-lse/liblse_emu.so']
-    paths += ['assets/linuxfs/usr/local/bin/droiddeck-fossilize-replay',
-              'assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE']
+    paths += ['assets/linuxfs/usr/local/bin/droiddeck-fossilize-replay']
+    paths += ['assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/' + name for name in
+              ['LICENSE', 'LICENSE.miniz', 'LICENSE.rapidjson', 'LICENSE.volk']]
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-vr/' + name for name in
               ['droiddeck/bin/linuxarm64/driver_droiddeck.so', 'droiddeck/bin/linuxarm64/xr-display-mode',
                'droiddeck/driver.vrdrivermanifest',

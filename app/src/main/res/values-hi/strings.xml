@@ -4212,7 +4212,6 @@
         <item quantity="one">%d गेम तैयार</item>
         <item quantity="other">%d गेम तैयार</item>
     </plurals>
-    <string name="shader_prep_none">पहले एक बार कोई गेम खेलें</string>
     <string name="shader_prep_failed">विफल: %1$s</string>
     <string name="shader_prep_clear">तैयार शेडर हटाएँ</string>
 </resources>
