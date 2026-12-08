@@ -92,24 +92,16 @@ open class GuestWorker : Service() {
                      nice: Int) {
         try {
             val top = targets.maxOrNull() ?: 2
-            val (binderTop, binderFd, liveBinderFds) = keepBinderOpen(maxOf(BINDER_FDS, top + 1))
+            val (binderTop, binderFd) = keepBinderOpen(maxOf(BINDER_FDS, top + 1))
             // Out of the way first, so that placing one fd cannot overwrite another not yet placed.
             val above = maxOf(MOVED_FDS, top + 1, binderTop + 1)
             val moved = fds.map { pfd -> pfd?.let { Os.fcntlInt(it.fileDescriptor, OsConstants.F_DUPFD, above) } }
-            val deferred = ArrayList<String>()
             moved.forEachIndexed { i, fd ->
                 if (fd == null || i >= targets.size) return@forEachIndexed
                 val source = ParcelFileDescriptor.adoptFd(fd).also { kept.add(it) }.fileDescriptor
-                // Replacing the fd libbinder's threads use wakes them onto the program's fd, and libbinder
-                // aborts the process before the exec. A guest's shell places these after the exec instead.
-                if (!fillBinderFd && targets[i] in liveBinderFds) {
-                    deferred.add("${targets[i]}:$fd")
-                    return@forEachIndexed
-                }
                 Os.dup2(source, targets[i])
                 Os.fcntlInt(source, OsConstants.F_SETFD, OsConstants.FD_CLOEXEC)
             }
-            val moves = if (deferred.isEmpty()) emptyList() else listOf("$FD_MOVES_VAR=${deferred.joinToString(" ")}")
             // A session of its own: in zygote's process group, a program signalling its group
             // (kill(0, sig)) would reach every process of the app.
             runCatching { Os.setsid() }
@@ -129,7 +121,7 @@ open class GuestWorker : Service() {
             // run ahead of the game. They get the asker's priority instead, as a forked child would.
             runCatching { Process.setThreadPriority(nice) }
             Os.execve(argv[0], argv.map(fill).toTypedArray(),
-                env.filterNot { it.startsWith("DDH_WORKER_PID=") }.map(fill).toTypedArray() + mask + moves +
+                env.filterNot { it.startsWith("DDH_WORKER_PID=") }.map(fill).toTypedArray() + mask +
                     "DDH_WORKER_PID=${Process.myPid()}")
         } catch (e: ErrnoException) {
             Log.e(TAG, "could not exec ${argv.firstOrNull()}", e)
@@ -139,13 +131,12 @@ open class GuestWorker : Service() {
 
     /**
      * Binder fds stay open across the exec, at [from] or above, where no fd of the program goes.
-     * Returns the highest fd used, the one on /dev/binder, whose closing Android takes for
-     * the death of this process, and the numbers of the binder fds copied.
+     * Returns the highest fd used and the one on /dev/binder, whose closing Android takes for
+     * the death of this process.
      */
-    private fun keepBinderOpen(from: Int): Triple<Int, Int, Set<Int>> {
+    private fun keepBinderOpen(from: Int): Pair<Int, Int> {
         var highest = from - 1
         var binder = -1
-        val live = HashSet<Int>()
         File("/proc/self/fd").listFiles()?.forEach { link ->
             val target = runCatching { Os.readlink(link.path) }.getOrNull() ?: return@forEach
             if (target !in BINDER_DEVICES && !target.startsWith("/dev/binderfs/")) return@forEach
@@ -155,18 +146,15 @@ open class GuestWorker : Service() {
             val kept = Os.fcntlInt(copy.fileDescriptor, OsConstants.F_DUPFD, from)
             highest = maxOf(highest, kept)
             if (target.substringAfterLast('/') == "binder") binder = kept
-            live.add(link.name.toInt())
             copy.close()
         }
-        return Triple(highest, binder, live)
+        return highest to binder
     }
 
     companion object {
         const val RUN = IBinder.FIRST_CALL_TRANSACTION
         /** An argument, or a variable's whole value, in an app launch: replaced by the number of its kept binder fd. */
         const val BINDER_FD_TOKEN = "@DDH_WORKER_BINDER_FD@"
-        /** "target:fd ...": fds a guest's spawn shell moves into place after the exec. */
-        const val FD_MOVES_VAR = "DDH_FD_MOVES"
         // Longer than the app may wait for the hook's "go" (GuestWorkers.ACK_TIMEOUT_MS) before it commits
         private const val GO_TIMEOUT_MS = 15000
         private val BINDER_DEVICES = setOf("/dev/binder", "/dev/hwbinder", "/dev/vndbinder")
@@ -413,9 +401,6 @@ object GuestWorkers {
     // argv and the environment of one exec, with room: Linux caps them at a quarter of the stack
     private const val MAX_REQUEST_BYTES = 8 shl 20
     private const val MAX_RECEIVING = 32
-    /** The spawn shell's first step: the fds the worker could not place before its exec (GuestWorker.FD_MOVES_VAR). */
-    private const val PLACE_FDS = "for m in \$${GuestWorker.FD_MOVES_VAR}; do eval \"exec \${m%%:*}<&\${m#*:} \${m#*:}<&-\"; done; " +
-        "unset ${GuestWorker.FD_MOVES_VAR};"
     private val receiving = java.util.concurrent.atomic.AtomicInteger()
     private val connections = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "guest-worker-binder").apply { isDaemon = true } }
     @Volatile private var server: Thread? = null
@@ -916,10 +901,10 @@ object GuestWorkers {
             }
             val shell = listOf("/usr/bin/bash", "/bin/bash").first { File(root, it.removePrefix("/")).isFile }
             val args = if (file.isNotEmpty()) {
-                listOf("-c", "$PLACE_FDS unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; a=\$2; f=\$3; shift 3; exec -a \"\$a\" \"\$f\" \"\$@\"",
+                listOf("-c", "unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; a=\$2; f=\$3; shift 3; exec -a \"\$a\" \"\$f\" \"\$@\"",
                     "droiddeck-spawn", cwd, argv[0], file) + argv.drop(1)
             } else {
-                listOf("-c", "$PLACE_FDS unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; shift; exec \"\$@\"", "droiddeck-spawn", cwd) + argv
+                listOf("-c", "unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; shift; exec \"\$@\"", "droiddeck-spawn", cwd) + argv
             }
             val command = NativeGuest.command(root, shell, args)
             env["DDNATV_REAL_EXE"] = File(root, shell.removePrefix("/")).path
