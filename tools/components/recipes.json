@@ -274,5 +274,23 @@
       "lld",
       "llvm"
     ]
+  },
+  "fossilize": {
+    "script": "tools/components/recipes/fossilize.sh",
+    "inputs": [
+      "tools/fossilize",
+      "tools/components/recipes/fossilize.sh"
+    ],
+    "outputs": [
+      "app/src/main/assets/linuxfs/usr/local/bin/droiddeck-fossilize-replay",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE"
+    ],
+    "packages": [
+      "cmake",
+      "g++-aarch64-linux-gnu",
+      "gcc-aarch64-linux-gnu",
+      "libc6-dev-arm64-cross",
+      "ninja-build"
+    ]
   }
 }

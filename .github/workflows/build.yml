@@ -326,6 +326,9 @@ jobs:
       - name: Build the DiRT 3 / DiRT Showdown ws2_32 stand-in
         run: python3 tools/components/prepare.py dirt-ws2
 
+      - name: Build the shader pipeline replayer
+        run: python3 tools/components/prepare.py fossilize
+
       - name: Cache graphics driver inputs
         uses: actions/cache@v4
         with:

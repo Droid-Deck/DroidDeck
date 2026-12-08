@@ -28,9 +28,6 @@ object SettingsReset {
         "steamDownloadsInBackground", "steam_offline_mode", "steam_offline", "steam_offline_auto", "steam_offline_by_network", "bootMovie", "bootMovieSound", "bootMovieVolume", "bootMovieSeconds", "skipBootMovie",
         "bootMovieApplyNext", "bootMovieSteamSeen", "bootMovieShuffle",
         "questDefaultsV1", "telemetryAuto", "telemetryOff", "statsStrip", "statsHud", "bottomHud", "bottomStripMetrics", "bottomStripTabs", "statsDash", "statsSpeedUnit",
-        "shaderPrecompEnabled", "shaderPrecompGames", "shaderPrecompThreads", "shaderPrecompIdleOnly",
-        "shaderPrecompMaxMemoryMb", "shaderPrecompSkipCompiled", "shaderPrecompRecordMissing",
-        "shaderPrecompAutoDriverRebuild", "shaderPrecompLastDriver",
     )
 
     internal val SESSION_PREFIXES = listOf(
