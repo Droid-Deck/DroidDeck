@@ -2339,6 +2339,30 @@ class GameEnvironmentTest(unittest.TestCase):
             performance["games"] = {"3405340": {"FEX_TSOENABLED": "0"}}
             self.assertEqual(MODULE["apply_config"]({}, performance, "3405340", env)["FEX_TSOENABLED"], "0")
 
+    def test_mono_games_keep_fex_code_tracking_over_the_preset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def game(*names):
+                for name in names:
+                    (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(tmp) / name).touch()
+                return str(Path(tmp) / names[0])
+
+            current = game("ULTRAKILL/ULTRAKILL.exe", "ULTRAKILL/UnityPlayer.dll",
+                           "ULTRAKILL/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll")
+            legacy = game("Old/Old.exe", "Old/Old_Data/Mono/mono.dll")
+            store = game("Store/.droiddeck-launch.bat", "Store/Bin/Old.exe", "Store/Bin/Old_Data/Mono/mono.dll")
+            (Path(tmp) / "Store/.droiddeck-store.json").write_text('{"exe": "Bin\\\\Old.exe"}')
+            il2cpp = game("Crab Game/Crab Game.exe", "Crab Game/UnityPlayer.dll", "Crab Game/GameAssembly.dll")
+            for exe in (current, legacy, store):
+                env = {"FEX_SMCCHECKS": "none", "FEX_TSOENABLED": "0"}
+                self.assertTrue(MODULE["mono_code_tracking"](exe, env), exe)
+                self.assertEqual(env, {"FEX_SMCCHECKS": "mtrack", "FEX_TSOENABLED": "0"})
+            for exe, value in ((il2cpp, "none"), (current, "full"), (current, None)):
+                env = {} if value is None else {"FEX_SMCCHECKS": value}
+                before = dict(env)
+                self.assertIsNone(MODULE["mono_code_tracking"](exe, env))
+                self.assertEqual(env, before)
+
     def test_a_new_fix_only_needs_registering(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "Game.exe").touch()
