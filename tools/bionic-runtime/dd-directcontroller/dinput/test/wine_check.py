@@ -67,14 +67,22 @@ def exports(path):
 
 
 def imports(path):
-    """{view: [(dll, name or None, ordinal or None)]} incl. delay imports."""
+    """{view: [(dll, name or None, ordinal or None)]} incl. delay imports. llvm-readobj lists a delay
+    import's symbols in an "Import {" block nested in its "DelayImport {" block: the nested block keeps
+    the parent's DLL."""
     res = {}
     for v, lines in views(readobj("--coff-imports", path)).items():
-        out, dll = [], None
+        out, dll, stack = [], None, []
         for line in lines:
             s = line.strip()
-            if s.startswith("Import {") or s.startswith("DelayImport {"):
-                dll = None
+            if s.endswith("{"):
+                kind = s[:-1].strip()
+                if kind in ("Import", "DelayImport") and "DelayImport" not in stack:
+                    dll = None
+                stack.append(kind)
+            elif s == "}":
+                if stack:
+                    stack.pop()
             elif s.startswith("Name:") and dll is None:
                 dll = s.split(None, 1)[1].lower() if len(s.split(None, 1)) > 1 else ""
             elif s.startswith("Symbol:"):
@@ -142,11 +150,16 @@ def main():
             if not lf.endswith(PE_SUFFIXES) or lf.startswith(("dinput", "dd-directcontroller-wine-dinput")) or not os.path.isfile(p):
                 continue
             with open(p, "rb") as fh:
-                if b"dinput" not in fh.read().lower():
-                    continue
+                data = fh.read()
+            if b"dinput" not in data.lower():
+                continue
+            if not data.startswith(b"MZ"):
+                notes.append("%s/%s: not a PE file, skipped" % (arch, f))
+                continue
             try:
                 imp = imports(p)
-            except subprocess.CalledProcessError:
+            except subprocess.CalledProcessError as e:
+                fails.append("%s/%s: its import table cannot be read (llvm-readobj: %s)" % (arch, f, (e.stderr or "").strip() or e.returncode))
                 continue
             for v, entries in imp.items():
                 ov = v if arch == "arm64x" else "main"
