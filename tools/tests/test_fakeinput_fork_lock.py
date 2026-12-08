@@ -27,9 +27,11 @@ PROGRAM = r"""
 #include <pthread.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -51,24 +53,25 @@ static int wait_for(int *flag, int tries) {
   return __atomic_load_n(flag, __ATOMIC_ACQUIRE);
 }
 
-static int main_asleep(void) {
-  char path[64], stat[512];
-  snprintf(path, sizeof(path), "/proc/self/task/%d/stat", (int)main_tid);
+static int main_waits_on_lock(void) {
+  char path[64], syscall_line[256];
+  snprintf(path, sizeof(path), "/proc/self/task/%d/syscall", (int)main_tid);
   int f = open(path, O_RDONLY);
   if (f < 0) return 0;
-  ssize_t n = read(f, stat, sizeof(stat) - 1);
+  ssize_t n = read(f, syscall_line, sizeof(syscall_line) - 1);
   close(f);
   if (n <= 0) return 0;
-  stat[n] = 0;
-  const char *end = strrchr(stat, ')');
-  return end && end[1] == ' ' && end[2] == 'S';
+  syscall_line[n] = 0;
+  char *end;
+  long nr = strtol(syscall_line, &end, 10);
+  return end != syscall_line && nr == SYS_futex;
 }
 
-// The send overlaps the fork once the fork handlers have started, or once fork() is blocked before them.
+// The send overlaps the fork once the fork handlers have started, or once fork() waits on a lock before them.
 static int wait_for_fork(void) {
   for (int i = 0; i < 100; i++) {
     if (__atomic_load_n(&forking, __ATOMIC_ACQUIRE)) return 1;
-    if (__atomic_load_n(&calling_fork, __ATOMIC_ACQUIRE) && main_asleep()) return 1;
+    if (__atomic_load_n(&calling_fork, __ATOMIC_ACQUIRE) && main_waits_on_lock()) return 1;
     usleep(10000);
   }
   return 0;
