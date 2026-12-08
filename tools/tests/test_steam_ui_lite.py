@@ -153,6 +153,12 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["calls"], ["resume:0"])
         self.assertIsNone(r["flag"])
 
+    def test_with_the_pause_off_only_a_leftover_pause_is_undone(self):
+        left = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "none", "1")
+        self.assertEqual((left["first"], left["calls"], left["flag"]), ("resumed", ["resume:0"], None))
+        clean = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "none", "")
+        self.assertEqual((clean["first"], clean["calls"]), ("", []))
+
     def test_the_lighter_ui_stops_long_animations_only(self):
         r = self.node(LITE_HARNESS, LIVE["UI_LITE_JS"])
         self.assertEqual((r["first"], r["second"]), ("installed", "present"))
@@ -179,18 +185,23 @@ class HelperTest(unittest.TestCase):
             return LIVE["Helper"]("/steam", 1)
 
     def assert_idle(self, helper, software=None):
+        """Neither feature starts; returns the scripts run in the shared context (twice, six seconds apart)."""
+        helper.page = mock.Mock(evaluate=mock.Mock(return_value="resumed"))
         with mock.patch.dict(helper.sync_ui_lite.__globals__, {"http_get": mock.Mock(side_effect=AssertionError),
                                                                "software_ui": mock.Mock(return_value=software), "say": mock.Mock()}):
-            helper.sync_ui_lite()
-            helper.page = mock.Mock(evaluate=mock.Mock(side_effect=AssertionError))
-            helper.sync_download_pause()
+            for _ in range(2):
+                helper.sync_ui_lite()
+                helper.sync_download_pause()
+                helper.lite_retry = helper.download_pause_next = 0
+        return [c.args[0] for c in helper.page.evaluate.call_args_list]
 
     def test_off_when_the_user_turns_them_off(self):
-        self.assert_idle(self.helper(DD_STEAM_UI_LITE="0", DD_STEAM_DOWNLOAD_PAUSE="0"), software=True)
+        ran = self.assert_idle(self.helper(DD_STEAM_UI_LITE="0", DD_STEAM_DOWNLOAD_PAUSE="0"), software=True)
+        self.assertEqual(ran, [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]], "a pause an earlier session left is undone, once")
 
     def test_auto_stays_off_on_the_gpu_and_until_the_web_helper_runs(self):
-        self.assert_idle(self.helper(), software=False)
-        self.assert_idle(self.helper(), software=None)
+        self.assertEqual(self.assert_idle(self.helper(), software=False), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]])
+        self.assertEqual(self.assert_idle(self.helper(), software=None), [], "nothing before Auto is decided")
 
     def test_auto_turns_both_on_for_a_software_web_helper(self):
         helper = self.helper()

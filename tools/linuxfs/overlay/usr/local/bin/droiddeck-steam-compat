@@ -492,6 +492,16 @@ DOWNLOAD_PAUSE_JS = r"""
 })()
 """
 DOWNLOAD_PAUSE_TICK_JS = "window.__droiddeckDlPause ? window.__droiddeckDlPause.tick() : 'missing'"
+DOWNLOAD_PAUSE_UNDO_JS = r"""
+(() => {
+  let flag = null;
+  try { flag = localStorage.getItem("droiddeckDownloadsPaused"); } catch (e) {}
+  if (!flag || typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "";
+  SteamClient.Downloads.EnableAllDownloads(true, "0");
+  try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {}
+  return "resumed";
+})()
+"""
 # Big Picture, Quick Access and the other UI windows are popups of the shared context, opened as about:blank.
 STEAM_UI_PAGES = ("https://steamloopback.host/", "about:blank?")
 
@@ -1131,6 +1141,7 @@ class Helper:
         self.lite_retry = 0
         self.download_pause = os.environ.get("DD_STEAM_DOWNLOAD_PAUSE", "auto")
         self.software_ui = None
+        self.download_pause_undone = False
         self.download_pause_state = None
         self.download_pause_next = 0
 
@@ -1236,6 +1247,15 @@ class Helper:
             return
         self.download_pause_next = time.monotonic() + 6
         if not self.wants(self.download_pause):
+            # Off (or Auto on the GPU): still undo a pause an earlier session left behind, once.
+            decided = self.download_pause == "0" or self.software_ui is not None
+            if decided and not self.download_pause_undone:
+                try:
+                    if self.page.evaluate(DOWNLOAD_PAUSE_UNDO_JS) == "resumed":
+                        say("download pause: resumed a pause left by an earlier session")
+                    self.download_pause_undone = True
+                except RuntimeError:
+                    pass
             return
         try:
             state = self.page.evaluate(DOWNLOAD_PAUSE_JS)
