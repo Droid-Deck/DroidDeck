@@ -617,6 +617,11 @@
     <string name="perf_pace_cores">Oszczędzaj energię w stabilnych grach</string>
     <string name="perf_pace_cores_hint">Uruchamia grę na wolniejszych rdzeniach, dopóki utrzymuje stabilną liczbę klatek, a gdy zaczyna nie nadążać, przywraca jej zwykłe rdzenie.</string>
     <string name="perf_client_ui">Interfejs klienta</string>
+    <string name="perf_steam_ui">Interfejs Steam</string>
+    <string name="perf_steam_ui_lite">Lżejszy interfejs Steam</string>
+    <string name="perf_steam_ui_lite_hint">Wyłącza rozmycie i długie animacje dekoracyjne Steam, które spowalniają Big Picture, gdy Steam rysuje bez GPU (większość urządzeń z Mali). W trybie Auto są wtedy wyłączone. Obowiązuje od uruchomienia Steam.</string>
+    <string name="perf_steam_download_pause">Wstrzymuj pobieranie podczas używania sterowania</string>
+    <string name="perf_steam_download_pause_hint">Pobieranie w Steam wstrzymuje się po naciśnięciu przycisku i wznawia się 30 sekund po ostatnim naciśnięciu, aby Big Picture działał płynnie. Nie przy otwartej stronie Pobieranie. W trybie Auto dzieje się tak, gdy Steam rysuje bez GPU. Obowiązuje od uruchomienia Steam.</string>
     <string name="perf_glthread">Wielowątkowy GL</string>
     <string name="perf_glthread_hint">Może poprawić responsywność menu Steam.</string>
     <string name="perf_zink">Zink: leniwe deskryptory</string>

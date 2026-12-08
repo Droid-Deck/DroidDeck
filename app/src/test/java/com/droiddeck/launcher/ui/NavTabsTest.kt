@@ -278,7 +278,7 @@ class NavTabsTest {
 
     private fun state(downloads: Int = 0, setupReady: Boolean = true) = FrontEndState(
         installed = "r9", ready = setupReady, available = null, busy = false, stage = "", percent = -1,
-        desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "", romsDir = null, logsEnabled = false,
+        desktopInstalled = true, offlineAccount = null, frameGenLabel = "", romsDir = null, logsEnabled = false,
         steamGames = emptyList(), emulators = emptyList(), running = null,
         storeDownloadsActive = downloads,
     )
@@ -287,7 +287,7 @@ class NavTabsTest {
         onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {}, onRom = {}, onResume = {},
         onSteamSettings = {}, onDesktopSettings = {}, onInstallPackage = {}, onRemovePackage = {},
         onRuntime = {}, onFrameGenPick = {}, onProtons = {}, onComponents = {},
-        onPerformance = {}, onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
+        onPerformance = {}, onRoms = {}, onFiles = {}, onLogs = {},
         
         onSetPhantomProcessLimit = { _, _ -> }, onRemoveDesktop = {},
     )

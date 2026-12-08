@@ -613,6 +613,11 @@
     <string name="perf_pace_cores">Strom sparen bei stabilen Spielen</string>
     <string name="perf_pace_cores_hint">Lässt ein Spiel auf den langsameren Kernen laufen, solange es eine stabile Bildrate hält, und gibt ihm seine üblichen Kerne zurück, sobald es zurückfällt.</string>
     <string name="perf_client_ui">Client-Oberfläche</string>
+    <string name="perf_steam_ui">Steam-Oberfläche</string>
+    <string name="perf_steam_ui_lite">Leichtere Steam-Oberfläche</string>
+    <string name="perf_steam_ui_lite_hint">Schaltet Steams Unschärfe und lange Zieranimationen ab, die Big Picture bremsen, wenn Steam ohne GPU zeichnet (die meisten Mali-Geräte). Auto schaltet sie dort ab. Gilt ab dem nächsten Steam-Start.</string>
+    <string name="perf_steam_download_pause">Downloads pausieren, während du die Tasten benutzt</string>
+    <string name="perf_steam_download_pause_hint">Steam-Downloads pausieren bei einem Tastendruck und laufen 30 Sekunden nach dem letzten Druck weiter, damit Big Picture flüssig bleibt. Nicht, solange die Download-Seite offen ist. Auto tut dies, wenn Steam ohne GPU zeichnet. Gilt ab dem nächsten Steam-Start.</string>
     <string name="perf_glthread">Threaded GL</string>
     <string name="perf_glthread_hint">Kann Steam-Menüs reaktionsschneller machen.</string>
     <string name="perf_zink">Zink: verzögerte Deskriptoren</string>

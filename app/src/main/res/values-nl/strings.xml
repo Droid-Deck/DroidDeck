@@ -613,6 +613,11 @@
     <string name="perf_pace_cores">Stroom besparen bij stabiele games</string>
     <string name="perf_pace_cores_hint">Draait een game op de tragere kernen zolang de framerate stabiel blijft, en zet hem terug op zijn gebruikelijke kernen zodra hij achterraakt.</string>
     <string name="perf_client_ui">Clientinterface</string>
+    <string name="perf_steam_ui">Steam-interface</string>
+    <string name="perf_steam_ui_lite">Lichtere Steam-interface</string>
+    <string name="perf_steam_ui_lite_hint">Schakelt de vervaging en lange decoratieve animaties van Steam uit, die Big Picture vertragen wanneer Steam zonder de GPU tekent (de meeste Mali-apparaten). Automatisch schakelt ze daar uit. Geldt vanaf de volgende start van Steam.</string>
+    <string name="perf_steam_download_pause">Downloads pauzeren terwijl je de knoppen gebruikt</string>
+    <string name="perf_steam_download_pause_hint">Steam-downloads pauzeren als je op een knop drukt en gaan 30 seconden na je laatste druk verder, zodat Big Picture vlot blijft. Niet terwijl de pagina Downloads open is. Automatisch doet dit wanneer Steam zonder de GPU tekent. Geldt vanaf de volgende start van Steam.</string>
     <string name="perf_glthread">GL-threading</string>
     <string name="perf_glthread_hint">Kan Steam-menu’s sneller laten reageren.</string>
     <string name="perf_zink">Zink: luie descriptors</string>

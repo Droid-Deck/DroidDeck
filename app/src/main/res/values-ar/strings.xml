@@ -621,6 +621,11 @@
     <string name="perf_pace_cores">توفير الطاقة في الألعاب الثابتة</string>
     <string name="perf_pace_cores_hint">يشغّل اللعبة على الأنوية الأبطأ ما دامت تحافظ على معدل إطارات ثابت، ويعيدها إلى أنويتها المعتادة عندما تتأخر.</string>
     <string name="perf_client_ui">واجهة العميل</string>
+    <string name="perf_steam_ui">واجهة Steam</string>
+    <string name="perf_steam_ui_lite">واجهة Steam أخف</string>
+    <string name="perf_steam_ui_lite_hint">يوقف تمويه Steam ورسومه المتحركة الزخرفية الطويلة، التي تبطئ Big Picture حين يرسم Steam دون وحدة الرسوميات (معظم أجهزة Mali). الخيار تلقائي يوقفها هناك. يُطبَّق عند تشغيل Steam.</string>
+    <string name="perf_steam_download_pause">إيقاف التنزيلات مؤقتًا أثناء استخدام أزرار التحكم</string>
+    <string name="perf_steam_download_pause_hint">تتوقف تنزيلات Steam مؤقتًا عند الضغط على زر وتستأنف بعد 30 ثانية من آخر ضغطة، كي يبقى Big Picture سريع الاستجابة. لا يحدث ذلك وصفحة التنزيلات مفتوحة. الخيار تلقائي يفعل ذلك حين يرسم Steam دون وحدة الرسوميات. يُطبَّق عند تشغيل Steam.</string>
     <string name="perf_glthread">GL متعدد مؤشرات الترابط</string>
     <string name="perf_glthread_hint">قد يجعل قوائم Steam أسرع استجابة.</string>
     <string name="perf_zink">Zink: الواصفات المؤجلة</string>

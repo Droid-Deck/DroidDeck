@@ -87,7 +87,7 @@ class NavigationSelectionTest {
             DroidDeckTheme {
                 SideRail(FrontEndState(
                     installed = "r9", ready = true, available = null, busy = false, stage = "", percent = -1,
-                    desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "",
+                    desktopInstalled = true, offlineAccount = null, frameGenLabel = "",
                     romsDir = null, logsEnabled = false, steamGames = emptyList(), emulators = emptyList(), running = null,
                 ), selected.value, { selected.value = it }, {}, actions, Modifier.size(300.dp, 600.dp))
             }
@@ -131,7 +131,7 @@ class NavigationSelectionTest {
         onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
         onProtons = {}, onComponents = {}, onPerformance = {},
-        onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
+        onRoms = {}, onFiles = {}, onLogs = {},
         
         onSetPhantomProcessLimit = { _, _ -> },
     )

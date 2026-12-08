@@ -48,6 +48,8 @@ fun PerformancePage(
     fsyncFirst: Boolean,
     gamescopeRealtime: Boolean,
     gpuClockPin: Boolean,
+    steamUiLite: String,
+    steamDownloadPause: String,
     nativeDesktopAvailable: Boolean,
     desktopAsUser: Boolean,
     cursorComposite: Boolean,
@@ -65,6 +67,8 @@ fun PerformancePage(
     onFsyncFirst: (Boolean) -> Unit,
     onGamescopeRealtime: (Boolean) -> Unit,
     onGpuClockPin: (Boolean) -> Unit,
+    onSteamUiLite: (String) -> Unit,
+    onSteamDownloadPause: (String) -> Unit,
     onDesktopAsUser: (Boolean) -> Unit,
     onCursorComposite: (Boolean) -> Unit,
     onGuestHostname: (String) -> Unit,
@@ -115,6 +119,22 @@ fun PerformancePage(
             if (GpuClockPin.supported) ToggleRow(
                 host, "gpuclock", stringResource(R.string.perf_gpuclock), null,
                 gpuClockPin, sideBySide = true, onChange = onGpuClockPin,
+            )
+        }
+        SettingsGroup(stringResource(R.string.perf_steam_ui)) {
+            val choices = listOf(
+                SessionPrefs.STEAM_UI_AUTO to stringResource(R.string.common_auto),
+                SessionPrefs.STEAM_UI_ON to stringResource(R.string.app_fex_on),
+                SessionPrefs.STEAM_UI_OFF to stringResource(R.string.app_fex_off),
+            )
+            ChoiceRow(
+                host, "steam-ui-lite", stringResource(R.string.perf_steam_ui_lite), stringResource(R.string.perf_steam_ui_lite_hint),
+                choices, steamUiLite, onPick = onSteamUiLite, sideBySide = true,
+            )
+            ChoiceRow(
+                host, "steam-download-pause", stringResource(R.string.perf_steam_download_pause),
+                stringResource(R.string.perf_steam_download_pause_hint),
+                choices, steamDownloadPause, onPick = onSteamDownloadPause, sideBySide = true,
             )
         }
         memory()
