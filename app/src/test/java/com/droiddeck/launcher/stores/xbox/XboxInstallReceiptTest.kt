@@ -40,7 +40,7 @@ class XboxInstallReceiptTest {
     @Test fun aRestoredJobKeepsItsReceiptEvenAfterTheInstalledRecordIsWritten() {
         val folder = temporary.newFolder()
         val receipt = receipt(folder, "update\nTitle\nbuild")
-        XboxInstallReceipt.Attempt(restoring = true).begin(installed = true) {
+        XboxInstallReceipt.Attempt(started = true).begin(installed = true) {
             XboxInstallReceipt.acknowledge(folder, "TITLE", "build")
         }
         assertTrue(receipt.isFile)
@@ -49,12 +49,33 @@ class XboxInstallReceiptTest {
     @Test fun anExplicitUpdateRetiresTheOldReceiptOnlyOnItsFirstRun() {
         val folder = temporary.newFolder()
         val old = receipt(folder, "new\nTitle\nold")
-        val attempt = XboxInstallReceipt.Attempt(restoring = false)
+        val attempt = XboxInstallReceipt.Attempt(started = false)
         attempt.begin(installed = true) { XboxInstallReceipt.acknowledge(folder, "TITLE", "old") }
         assertFalse(old.exists())
         val current = receipt(folder, "update\nTitle\ncurrent")
         attempt.begin(installed = true) { XboxInstallReceipt.acknowledge(folder, "TITLE", "current") }
         assertTrue(current.isFile)
+    }
+
+    @Test fun anUpdateRestoredBeforeItsFirstRunDoesNotReuseItsPredecessorsReceipt() {
+        val folder = temporary.newFolder()
+        val old = receipt(folder, "update\nTitle\nbuild-a")
+        val queuedUpdate = XboxInstallReceipt.Attempt(started = false)
+        val restoredUpdate = XboxInstallReceipt.Attempt(started = queuedUpdate.started)
+        restoredUpdate.begin(installed = true) { XboxInstallReceipt.acknowledge(folder, "TITLE", "build-b") }
+        assertFalse(old.exists())
+        assertTrue(restoredUpdate.started)
+
+        val current = receipt(folder, "update\nTitle\nbuild-b")
+        val afterPublication = XboxInstallReceipt.Attempt(started = restoredUpdate.started)
+        afterPublication.begin(installed = true) { error("Do not retire the same operation's receipt") }
+        assertEquals("update\nTitle\nbuild-b", current.readText())
+    }
+
+    @Test fun failedRetirementDoesNotMarkTheUpdateStarted() {
+        val attempt = XboxInstallReceipt.Attempt(started = false)
+        assertTrue(runCatching { attempt.begin(installed = true) { error("receipt cannot be removed") } }.isFailure)
+        assertFalse(attempt.started)
     }
 
     private fun receipt(folder: File, text: String) =

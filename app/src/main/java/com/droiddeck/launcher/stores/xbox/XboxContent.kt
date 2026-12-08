@@ -58,7 +58,7 @@ internal object XboxContent {
     private val parents = java.util.concurrent.ConcurrentHashMap<String, String>()
     fun busy(base: String): Boolean = StoresState.latestDownloads.any { it.isActive && parents[it.id] == base }
 
-    fun install(context: Context, item: CatalogItem, restoring: Boolean = false) {
+    fun install(context: Context, item: CatalogItem, xboxStarted: Boolean = false) {
         plan = null
         val base = runCatching { base(context, item) }.getOrElse { error ->
             StoresState.post { StoresState.problems[Store.XBOX] = error.message ?: "The base game is not available." }
@@ -74,10 +74,11 @@ internal object XboxContent {
             StoresState.post { StoresState.problems[Store.XBOX] = "The Xbox content folder contains a link outside this game." }
             return
         }
-        com.droiddeck.launcher.stores.download.SavedQueue.remember(context, item, base.folder.parentFile!!.parentFile!!)
-        val attempt = XboxInstallReceipt.Attempt(restoring)
+        val root = base.folder.parentFile!!.parentFile!!
+        val attempt = XboxInstallReceipt.Attempt(xboxStarted)
         com.droiddeck.launcher.stores.download.DownloadQueue.enqueue(context,
-            com.droiddeck.launcher.stores.download.DownloadEntry(Store.XBOX, item.id, item.title, cover = item.imageUrl, bytesTotal = item.sizeBytes)) {
+            com.droiddeck.launcher.stores.download.DownloadEntry(Store.XBOX, item.id, item.title, cover = item.imageUrl, bytesTotal = item.sizeBytes),
+            { com.droiddeck.launcher.stores.download.SavedQueue.remember(context, item, root, attempt) }) {
             XboxInstaller(context.applicationContext, item, folder, attempt)
         }
     }

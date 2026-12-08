@@ -5,15 +5,16 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 internal object XboxInstallReceipt {
-    // Retried jobs reuse their queue factory. Restored jobs may already have
-    // written the sidecar even though they did not finish library registration.
-    class Attempt(restoring: Boolean) {
-        private var fresh = !restoring
+    // The start boundary follows the queue entry, including across restarts.
+    // A queued-but-unstarted operation must not adopt an earlier receipt.
+    class Attempt(started: Boolean) {
+        @Volatile var started = started
+            private set
 
         @Synchronized
         fun begin(installed: Boolean, retirePrevious: () -> Unit) {
-            if (fresh && installed) retirePrevious()
-            fresh = false
+            if (!started && installed) retirePrevious()
+            started = true
         }
     }
 

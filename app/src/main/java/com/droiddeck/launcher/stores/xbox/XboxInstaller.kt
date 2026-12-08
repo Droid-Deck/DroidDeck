@@ -38,14 +38,14 @@ internal class XboxInstaller(
             val base = XboxContent.base(app, item)
             require(folder.canonicalPath == base.folder.canonicalPath + "/.xbox-content/${item.id}")
             val installed = File(folder, ".droiddeck-content.json")
-            if (legacy) attempt.begin(installed.isFile) { XboxInstallReceipt.acknowledge(folder, item.id, selected) }
+            if (legacy) beginLegacyAttempt(installed.isFile, selected)
             installed.delete()
             folder.mkdirs()
         } else {
             check(!XboxRuntime.isActive(item.id)) { "Close this Xbox game before updating it." }
             if (legacy) {
                 val installed = StoreGameSidecar.read(folder)?.let { it.store == Store.XBOX && it.id == item.id && it.isInstalled } == true
-                attempt.begin(installed) { XboxInstallReceipt.acknowledge(folder, item.id, selected) }
+                beginLegacyAttempt(installed, selected)
             }
             StoreInstalls.markUpdating(folder)
             StoreInstalls.begin(folder, Store.XBOX, item.id, item.title, item.tallImageUrl, item.imageUrl)
@@ -128,6 +128,11 @@ internal class XboxInstaller(
             if (delete && !item.extra["baseId"].isNullOrBlank()) StoreInstalls.deleteTree(folder)
             else if (delete) StoreInstalls.discard(app, folder, emptyList())
         }
+    }
+
+    private fun beginLegacyAttempt(installed: Boolean, selected: String) {
+        attempt.begin(installed) { XboxInstallReceipt.acknowledge(folder, item.id, selected) }
+        DownloadQueue.checkpointXboxStart()
     }
 
     /** Writes the backend's words beside the app, where adb can read them. */
