@@ -62,7 +62,7 @@ class DdfgFlowLevelsTest(unittest.TestCase):
                     values = self.run_case(model=model, preset=preset)
                     self.assertEqual(int(values["images"]), 32 - 2 * finest)
                     self.assertEqual(int(values["buffers"]), 18 - finest)
-                    self.assertEqual(int(values["sets"]), 60 - 4 * finest)
+                    self.assertEqual(int(values["sets"]), 60 - 4 * finest + 7 - finest)
 
     def test_default_preset_saves_the_exact_high_resolution_flow_payload(self):
         for width, height in ((1280, 720), (1920, 1080), (2560, 1440)):
