@@ -39,7 +39,9 @@ if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -z "${DD_RELAY_D
     echo "== wayland: clients reach the compositor through ddwlrelay ($DD_RELAY_DISPLAY)"
     export WAYLAND_DISPLAY=$DD_RELAY_DISPLAY
   else
-    echo "== wayland: ddwlrelay did not start; snapshots of this session cannot show a picture"
+    echo "== wayland: ddwlrelay did not start; this session cannot be frozen"
+    # the app refuses to freeze the session: a thaw could not reconnect its windows
+    [ -n "${DD_DEBUG_DIR:-}" ] && : > "$DD_DEBUG_DIR/wlrelay-failed"
   fi
   unset _dd_i
 fi
@@ -437,17 +439,23 @@ fi
 # Session snapshots: every Vulkan program loads the snapshot shim, which loads the session's driver
 # and can rebuild its objects after a restore. The Mali bridge keeps its state in the app instead.
 dd_shim_icd=/usr/local/lib/droiddeck-snapshot/vkshim_icd.json
-if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -n "${DD_VKSHIM_DRIVER:-}" ] && [ -r "$dd_shim_icd" ]; then
+if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "${DD_VKBRIDGE:-0}" != 1 ] && [ -r "$dd_shim_icd" ] \
+   && [ ! -r /usr/local/lib/droiddeck-snapshot/libvkshim.so ]; then
+  echo "== vulkan driver: snapshots on, but the snapshot shim library is missing; GPU state cannot be saved"
+elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -n "${DD_VKSHIM_DRIVER:-}" ] && [ -r "$dd_shim_icd" ]; then
   # this script again inside gamescope: the driver choice above put the driver itself back
   export VK_DRIVER_FILES=$dd_shim_icd VK_ICD_FILENAMES=$dd_shim_icd
 elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "${DD_VKBRIDGE:-0}" != 1 ] && [ -r "$dd_shim_icd" ]; then
-  dd_icd=${VK_ICD_FILENAMES%%:*}
+  dd_icd=${VK_ICD_FILENAMES:-}
+  dd_icd=${dd_icd%%:*}
   dd_icd_lib=$(sed -n 's/.*"library_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$dd_icd" 2>/dev/null | head -1 | sed 's|\\/|/|g')
+  # a bare name is for the loader's library search, as the shim's dlopen does with it
   case $dd_icd_lib in
-    /*) ;;
-    ?*) dd_icd_lib="$(dirname "$dd_icd")/$dd_icd_lib" ;;
+    /*|'') dd_icd_bare= ;;
+    */*) dd_icd_bare= ; dd_icd_lib="$(dirname "$dd_icd")/$dd_icd_lib" ;;
+    *) dd_icd_bare=1 ;;
   esac
-  if [ -n "$dd_icd_lib" ] && [ -r "$dd_icd_lib" ]; then
+  if [ -n "$dd_icd" ] && [ -r "$dd_icd" ] && [ -n "$dd_icd_lib" ] && { [ -n "$dd_icd_bare" ] || [ -r "$dd_icd_lib" ]; }; then
     # Mesa's shader cache database keeps a lock in memory that a restored process would find held.
     export DD_VKSHIM_DRIVER=$dd_icd_lib VK_DRIVER_FILES=$dd_shim_icd VK_ICD_FILENAMES=$dd_shim_icd MESA_DISK_CACHE_DATABASE=0
     export DD_VKSHIM_STAGE=/var/lib/droiddeck-snapshots/vk
@@ -456,7 +464,7 @@ elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "${DD_VKBRIDGE:-0}" != 1 ] && [ -r "$dd_s
   else
     echo "== vulkan driver: snapshots on, but the driver behind ${dd_icd:-no manifest} was not found; GPU state cannot be saved"
   fi
-  unset dd_icd dd_icd_lib
+  unset dd_icd dd_icd_lib dd_icd_bare
 fi
 unset dd_shim_icd
 if [ "${DD_VENUS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && command -v vulkaninfo >/dev/null 2>&1; then

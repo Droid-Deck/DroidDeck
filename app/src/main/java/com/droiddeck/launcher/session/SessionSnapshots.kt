@@ -40,6 +40,9 @@ object SessionSnapshots {
     @Volatile private var saving: String? = null
     // The stage a new session's start moved out of its way while a save still had to take it (under lock).
     private var stageAside: File? = null
+    // Set when that move failed and the stage was deleted before the save could take it (under lock).
+    private var stageLost = false
+    internal var renameStage: (File, File) -> Boolean = { from, to -> from.renameTo(to) }
 
     data class Saved(
         val id: String, val savedAt: Long, val spawnSession: Int, val gameId: String?, val gameTitle: String?,
@@ -52,6 +55,18 @@ object SessionSnapshots {
     fun hostDir(context: Context): File = File(LinuxRuntime.rootDir(context), GUEST_DIR.removePrefix("/"))
 
     fun guestPath(id: String): String = "$GUEST_DIR/$id"
+
+    // Staged only from an APK that carries them (SessionFiles' optional assets).
+    private val TOOLS = listOf(
+        "usr/local/bin/ddsnap", "usr/local/bin/ddwlrelay",
+        "usr/local/lib/droiddeck-snapshot/libvkshim.so", "usr/local/lib/droiddeck-snapshot/vkshim_icd.json",
+    )
+
+    /** Whether the guest has what a save and a thaw run: without them a session cannot be frozen. */
+    fun toolsStaged(context: Context): Boolean = LinuxRuntime.rootDir(context).let { root -> TOOLS.all { File(root, it).isFile } }
+
+    /** Marked by the session script when the Wayland relay did not start: a thaw of the session could not show it. */
+    const val NO_RELAY = "wlrelay-failed"
 
     /** A slot for a session that was not thawed from one. */
     fun newSlot(): String = "f" + System.currentTimeMillis().toString(36)
@@ -79,7 +94,7 @@ object SessionSnapshots {
 
     /** The frozen session in slot [id], or the newest one. A slot a save is replacing is not there to thaw. */
     fun saved(context: Context, id: String? = null): Saved? =
-        if (id == null) all(context).firstOrNull() else if (id == saving) null else read(File(hostDir(context), id))
+        if (id == null) all(context).firstOrNull { it.id != saving } else if (id == saving) null else read(File(hostDir(context), id))
 
     fun any(context: Context): Boolean = all(context).isNotEmpty()
 
@@ -130,9 +145,11 @@ object SessionSnapshots {
             } else if (busy != null && stageAside == null && stage.isDirectory) {
                 // The session a save is still putting in place staged this, and the save has yet to take it.
                 val aside = File(stage.parentFile, "$busy.stage").apply { deleteRecursively() }
-                if (stage.renameTo(aside)) {
+                if (renameStage(stage, aside)) {
                     stageAside = aside
                 } else {
+                    // the save fails rather than put its slot in place without the GPU memory
+                    stageLost = true
                     stage.deleteRecursively()
                 }
             } else {
@@ -192,15 +209,28 @@ object SessionSnapshots {
         }
     }
 
-    /** Puts the virtual pads of slot [id] back into [nodes], before its processes are restored. */
-    fun putBackInput(context: Context, id: String, nodes: File) {
-        File(hostDir(context), "$id/$INPUT").listFiles()?.forEach { file ->
+    /** Puts the virtual pads of slot [id] back into [nodes], before its processes are restored; false when one could not be. */
+    fun putBackInput(context: Context, id: String, nodes: File): Boolean =
+        File(hostDir(context), "$id/$INPUT").listFiles().orEmpty().all { file ->
             runCatching { file.copyTo(File(nodes, file.name), overwrite = true) }
+                .onFailure { Log.w(TAG, "controller ${file.name} of slot $id could not be put back", it) }.isSuccess
         }
-    }
 
     /** Why a save failed; [untouched]: it failed before ddsnap was started, and the session runs on as it was. */
     class Failure(val why: String, val untouched: Boolean)
+
+    // ddsnap's exit status when it gave the save up before it saved or ended anything: the session runs on.
+    private const val DDSNAP_UNTOUCHED = 75
+
+    /** Why a ddsnap dump that ended with [exit] (null: timed out) failed, from its [output]. */
+    internal fun dumpFailure(exit: Int?, output: String): Failure {
+        val why = output.lines().lastOrNull { it.startsWith("ddsnap:") } ?: "exit ${exit ?: "timeout"}"
+        return Failure(why, untouched = exit == DDSNAP_UNTOUCHED)
+    }
+
+    /** How a second attempt after [first] ended: a session the first one partly ended is not left as it was. */
+    fun retried(first: Failure, second: Failure?): Failure? =
+        if (second != null && second.untouched && !first.untouched) Failure(second.why, untouched = false) else second
 
     /**
      * Saves the running session into slot [id] and ends its processes. [root] is the pid the session was
@@ -212,13 +242,7 @@ object SessionSnapshots {
         inputDir: File?, onProgress: (Float) -> Unit = {},
     ): Failure? {
         val base = hostDir(context).apply { mkdirs() }
-        val stage = File(base, STAGE)
-        // Where the session's programs stage, as it is now: a session started while this save finishes
-        // puts its own stage under the name.
-        val staged = synchronized(lock) {
-            saving = id
-            runCatching { stage.canonicalFile }.getOrDefault(stage)
-        }
+        val staged = beginSave(base, id)
         return try {
             dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress)
         } catch (e: Exception) {
@@ -226,12 +250,28 @@ object SessionSnapshots {
             File(base, "$id.new").deleteRecursively()
             Failure("the snapshot could not be written: ${e.message}", untouched = false)
         } finally {
-            File(base, "$id$INPUT_SUFFIX").deleteRecursively()
-            synchronized(lock) {
-                stageAside?.deleteRecursively()
-                stageAside = null
-                saving = null
-            }
+            endSave(base, id)
+        }
+    }
+
+    /**
+     * Marks slot [id] as being saved; returns where the session's programs stage, as it is now: a session
+     * started while this save finishes puts its own stage under the name.
+     */
+    internal fun beginSave(base: File, id: String): File = synchronized(lock) {
+        saving = id
+        stageLost = false
+        val stage = File(base, STAGE)
+        runCatching { stage.canonicalFile }.getOrDefault(stage)
+    }
+
+    internal fun endSave(base: File, id: String) {
+        File(base, "$id$INPUT_SUFFIX").deleteRecursively()
+        synchronized(lock) {
+            stageAside?.deleteRecursively()
+            stageAside = null
+            stageLost = false
+            saving = null
         }
     }
 
@@ -276,12 +316,27 @@ object SessionSnapshots {
         runCatching { File(base, "dump.log").writeText(output.toString()) }
         if (!finished || process.exitValue() != 0) {
             fresh.deleteRecursively()
-            val why = output.lines().lastOrNull { it.startsWith("ddsnap:") } ?: "exit ${if (finished) process.exitValue() else "timeout"}"
-            Log.w(TAG, "saving the session failed after $ms ms: $why")
-            return Failure(why, untouched = false)
+            val failure = dumpFailure(if (finished) process.exitValue() else null, output.toString())
+            Log.w(TAG, "saving the session failed after $ms ms: ${failure.why}")
+            return failure
         }
         if (inputDir != null && input.isDirectory) refreshInput(input, inputDir)
+        val failure = place(base, staged, id, startedAt, spawnSession, gameId, gameTitle, input)
+        if (failure == null) Log.i(TAG, "session saved in $ms ms (slot $id)")
+        return failure
+    }
+
+    /** Puts what ddsnap wrote to `[id].new` in place as slot [id], with the staged GPU memory and the pads. */
+    internal fun place(
+        base: File, staged: File, id: String, startedAt: Long, spawnSession: Int, gameId: String?, gameTitle: String?,
+        input: File,
+    ): Failure? {
+        val fresh = File(base, "$id.new")
         synchronized(lock) {
+            if (stageLost) {
+                fresh.deleteRecursively()
+                return Failure("the staged GPU memory was deleted before it could be moved into slot $id", untouched = false)
+            }
             // What the shims staged goes into the slot with the rest: the files of this save, not what an
             // earlier save of the same session left.
             val stage = File(base, STAGE)
@@ -318,7 +373,7 @@ object SessionSnapshots {
             current.deleteRecursively()
             if (!fresh.renameTo(current)) return Failure("the snapshot could not be put in place", untouched = false)
         }
-        Log.i(TAG, "session saved in $ms ms: ${bytes / (1024 * 1024)} MiB (slot $id)")
+        Log.i(TAG, "slot $id: ${bytes / (1024 * 1024)} MiB")
         return null
     }
 }

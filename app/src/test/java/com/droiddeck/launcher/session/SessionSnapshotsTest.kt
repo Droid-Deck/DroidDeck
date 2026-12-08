@@ -1,0 +1,100 @@
+package com.droiddeck.launcher.session
+
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class SessionSnapshotsTest {
+    private val app get() = RuntimeEnvironment.getApplication()
+    private lateinit var base: File
+
+    @Before fun setUp() {
+        base = SessionSnapshots.hostDir(app).apply { deleteRecursively(); mkdirs() }
+    }
+
+    @After fun tearDown() {
+        SessionSnapshots.renameStage = { from, to -> from.renameTo(to) }
+        SessionSnapshots.endSave(base, "fA")
+        base.deleteRecursively()
+    }
+
+    private fun slot(id: String, savedAt: Long, marker: String = "old") = File(base, id).apply {
+        mkdirs()
+        File(this, "set").writeText(marker)
+        File(this, "meta.json").writeText(
+            JSONObject().put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT).put("savedAt", savedAt).toString(),
+        )
+    }
+
+    private fun dumped(id: String) = File(base, "$id.new").apply { mkdirs(); File(this, "set").writeText("new") }
+
+    @Test fun aStageDeletedByANewStartFailsTheSaveAndKeepsTheSlot() {
+        slot("fA", 1L)
+        File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+        val staged = SessionSnapshots.beginSave(base, "fA")
+        SessionSnapshots.renameStage = { _, _ -> false }
+        SessionSnapshots.clearStage(app)
+        dumped("fA")
+
+        val failure = SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input"))
+
+        assertNotNull(failure)
+        assertFalse(failure!!.untouched)
+        assertFalse(File(base, "fA.new").exists())
+        assertEquals("old", File(base, "fA/set").readText())
+        SessionSnapshots.endSave(base, "fA")
+        assertEquals(1L, SessionSnapshots.saved(app, "fA")?.savedAt)
+    }
+
+    @Test fun aStageMovedAsideByANewStartGoesIntoTheSlot() {
+        slot("fA", 1L)
+        File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+        val staged = SessionSnapshots.beginSave(base, "fA")
+        SessionSnapshots.clearStage(app)
+        dumped("fA")
+
+        assertNull(SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input")))
+        assertEquals("new", File(base, "fA/set").readText())
+        assertEquals("gpu", File(base, "fA/vk/buffer").readText())
+    }
+
+    @Test fun theSlotASaveIsReplacingIsNotTheNewestToThaw() {
+        slot("fA", 2L)
+        slot("fB", 1L)
+        assertEquals("fA", SessionSnapshots.saved(app)?.id)
+        SessionSnapshots.beginSave(base, "fA")
+        assertEquals("fB", SessionSnapshots.saved(app)?.id)
+        assertNull(SessionSnapshots.saved(app, "fA"))
+    }
+
+    @Test fun aDumpGivenUpBeforeItTouchedTheSessionLeavesItRunning() {
+        val output = "ddsnap: pid 812 thread 815 could not be stepped to a safe point\nddsnap: nothing was saved\n"
+        val untouched = SessionSnapshots.dumpFailure(75, output)
+        assertTrue(untouched.untouched)
+        assertEquals("ddsnap: nothing was saved", untouched.why)
+        assertFalse(SessionSnapshots.dumpFailure(1, output).untouched)
+        assertFalse(SessionSnapshots.dumpFailure(null, "").untouched)
+        assertEquals("exit timeout", SessionSnapshots.dumpFailure(null, "").why)
+    }
+
+    @Test fun aRetryAfterADumpThatEndedProcessesStaysDestructive() {
+        val dumpFailed = SessionSnapshots.Failure("ddsnap: dump failed", untouched = false)
+        val preflight = SessionSnapshots.Failure("the native userland is not available", untouched = true)
+        assertFalse(SessionSnapshots.retried(dumpFailed, preflight)!!.untouched)
+        assertTrue(SessionSnapshots.retried(preflight, preflight)!!.untouched)
+        assertNull(SessionSnapshots.retried(dumpFailed, null))
+    }
+}

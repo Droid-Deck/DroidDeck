@@ -734,7 +734,13 @@ class SessionService : Service() {
         deckBinds = emptyList()
         inputSysfs = null
         if (controllersOn) {
-            SessionEvents.step("controller-environment") { addControllerEnvironment(guest, fakeInputDir, sessionDir) }
+            if (!SessionEvents.step("controller-environment") { addControllerEnvironment(guest, fakeInputDir, sessionDir) }) {
+                // the slot stays: a thaw that never came up keeps what it was thawed from
+                failSession(gen, "SNAPSHOT_INPUT_FAILED", "The frozen session's controllers could not be put back", -1)
+                stopSession(-1, gen)
+                abandonStart(gen, sessionDir)
+                return
+            }
             SessionEvents.step("controller-sync") { SessionState.padBridge?.syncConnectedControllers() }
         }
         val noSteamGame = noSteamGame()
@@ -802,7 +808,7 @@ class SessionService : Service() {
         val desktopGuest = ArrayList(guest)
         val restoring = restoreFrom
         val snapshots = SessionState.mode == MODE_STEAM && (restoring != null || SessionPrefs.sessionSnapshots(this)) &&
-            com.droiddeck.launcher.runtime.NativeGuest.enabled(this)
+            com.droiddeck.launcher.runtime.NativeGuest.enabled(this) && SessionSnapshots.toolsStaged(this)
         mainHandler.post { SessionState.snapshotsOn = snapshots }
         if (snapshots) guest.add("DD_SNAPSHOTS=1")
         if (restoring != null) {
@@ -960,6 +966,12 @@ class SessionService : Service() {
             abandonStart(gen, sessionDir, started)
             return
         }
+        // the guest's audio, and a thawed game's ring handed over by ddsnap, connect to the relay as they start
+        components.firstNotNullOfOrNull { it as? DirectAudioRelayComponent }?.let { relay ->
+            if (!SessionEvents.step("audio-relay") { relay.awaitListening(RELAY_LISTEN_TIMEOUT_MS) }) {
+                Log.w(TAG, "audio: the DirectAudio relay did not accept connections within $RELAY_LISTEN_TIMEOUT_MS ms")
+            }
+        }
 
         val line = command.joinToString(" ") {
             it.replace("\\", "\\\\").replace(" ", "\\ ")
@@ -974,8 +986,10 @@ class SessionService : Service() {
             }
             val program = programStatus(sessionRoot)
             Log.i(TAG, "session ended: $status" + if (program != null) " (program $program)" else "")
-            // saved to storage: its processes were ended on purpose
-            stopSession(if (snapshotSaved) 0 else program ?: status ?: -1, gen)
+            // saved to storage: its processes were ended on purpose. ddsnap ends them before the save is in
+            // place, so a session that ends while it saves is stopped once the save has reported.
+            val code = if (snapshotSaved) 0 else program ?: status ?: -1
+            mainHandler.post { if (snapshotSaving) exitDuringSave = code else stopSession(code, gen) }
         }, null, sessionLog.takeIf { "PROOT_PROFILE=1" in hostEnv.asArray() }) }
         Log.i(TAG, "session pid $pid, log ${sessionLog.path}")
         if (gen != sessionGen || !SessionState.running) {
@@ -1333,7 +1347,8 @@ class SessionService : Service() {
         return pulse
     }
 
-    private fun addControllerEnvironment(guest: MutableList<String>, fakeInputDir: File, sessionDir: File) {
+    /** False when a thawed session's virtual pads could not be put back: its programs need them. */
+    private fun addControllerEnvironment(guest: MutableList<String>, fakeInputDir: File, sessionDir: File): Boolean {
         DirectControllerSwitch.clear(this)
         FakeInputWriter.prepareRingSlots(fakeInputDir, 5)
         val builtinPad = SessionPrefs.builtinPad(this)
@@ -1345,7 +1360,7 @@ class SessionService : Service() {
             if (file.name.startsWith(".uinput-") || (node != null && node >= FIRST_VIRTUAL_PAD) ||
                 (hiddenPad && node == 0)) file.delete()
         }
-        restoreFrom?.let { SessionSnapshots.putBackInput(this, it.id, fakeInputDir) }
+        val padsBack = restoreFrom?.let { SessionSnapshots.putBackInput(this, it.id, fakeInputDir) } ?: true
         guest.add("FAKE_EVDEV_DIR=" + fakeInputDir.path)
         val rings = FakeInputWriter.getRingEnv(fakeInputDir)
         val presented = if (hiddenPad) rings?.split(';')?.filterNot { it.startsWith("0=") }?.joinToString(";") else rings
@@ -1390,6 +1405,7 @@ class SessionService : Service() {
             File(LinuxRuntime.rootDir(this), "run/udev/data"), SessionState.deckPad, !uinput && SessionState.mode == MODE_STEAM)
             .takeIf { it.prepare() }
         SessionState.fakeInputDir = fakeInputDir
+        return padsBack
     }
 
     private fun sessionBinds(
@@ -1693,6 +1709,8 @@ class SessionService : Service() {
     // Set once the session's processes were saved and ended: their exit is the session's normal end
     @Volatile private var snapshotSaved = false
     @Volatile private var snapshotSaving = false
+    // How the session's process ended while a save was under way (main thread)
+    private var exitDuringSave: Int? = null
 
     private fun saveSnapshot() {
         if (!SessionState.running || !SessionState.snapshotsOn || snapshotSaving) return
@@ -1702,7 +1720,9 @@ class SessionService : Service() {
         val spawnSession = restoreFrom?.spawnSession?.takeIf { it > 0 } ?: guestWorkerSession
         val focusedApp = com.droiddeck.launcher.agent.AgentGuest.focus(this)?.optLong("focusedApp", 0L)?.takeIf { it > 0 }
         // 769 is the client's own interface: a session frozen there has no game in front.
-        val gameId = focusedApp?.takeIf { it != STEAM_UI_APP }?.toString() ?: restoreFrom?.gameId?.takeIf { it.isNotEmpty() }
+        val gameId = if (focusedApp == null) restoreFrom?.gameId?.takeIf { it.isNotEmpty() }
+            else focusedApp.takeIf { it != STEAM_UI_APP }?.toString()
+        val noRelay = SessionPaths.file(SessionSnapshots.NO_RELAY)?.isFile == true
         val thawed = restoreFrom?.id
         // A thawed session frozen again takes the place of what it was thawed from; a new session gets a
         // slot of its own.
@@ -1711,6 +1731,7 @@ class SessionService : Service() {
         // the processes end before the save is in place: the activity waits for it, then leaves as the card
         com.droiddeck.launcher.ui.FrozenHandoff.freezing(slot)
         snapshotSaving = true
+        exitDuringSave = null
         SessionState.snapshotProgress = 0f
         SessionState.snapshotSealed = false
         SessionState.savingSnapshot = true
@@ -1718,37 +1739,49 @@ class SessionService : Service() {
         Thread({
             // A sleeping session's threads are held (and its memory possibly written out) by the sleep's
             // own helper, which the dump cannot stop them through: wake it first.
-            if (SessionState.suspended) {
+            val asleep = { SessionState.suspended || SessionState.resuming || SessionState.suspending }
+            if (asleep()) {
                 mainHandler.post { resumeSession() }
                 val until = android.os.SystemClock.elapsedRealtime() + 30_000
-                while ((SessionState.suspended || SessionState.resuming) && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
+                while (asleep() && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
             }
-            snapshotSaved = true
             // A process that ends while it is being saved fails the save; the session goes on (its GPU state
             // built again), so a second attempt usually gets it.
             // The activity waits on the hand-off until this thread reports the end of the save, whatever it was.
-            val failure = runCatching {
-                SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress)?.let { first ->
-                    if (gen != sessionGen || !SessionState.running) first
-                    else SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress)
+            val failure = when {
+                noRelay -> SessionSnapshots.Failure("the session's display relay did not start", untouched = true)
+                asleep() -> SessionSnapshots.Failure("the session did not wake up", untouched = true)
+                // ddsnap takes the guest's preloaded processes, not only this session's
+                gen != sessionGen || !SessionState.running -> SessionSnapshots.Failure("the session ended", untouched = true)
+                else -> {
+                    snapshotSaved = true
+                    runCatching {
+                        SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress)?.let { first ->
+                            if (gen != sessionGen || !SessionState.running) first
+                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress))
+                        }
+                    }.getOrElse { e ->
+                        Log.w(TAG, "saving the session failed", e)
+                        SessionSnapshots.Failure(e.message ?: e.javaClass.simpleName, untouched = false)
+                    }
                 }
-            }.getOrElse { e ->
-                Log.w(TAG, "saving the session failed", e)
-                SessionSnapshots.Failure(e.message ?: e.javaClass.simpleName, untouched = false)
             }
             // tells the activity and the launcher this session left as a frozen card, for their hand-off
             if (failure == null) com.droiddeck.launcher.ui.FrozenHandoff.frozen(slot) else com.droiddeck.launcher.ui.FrozenHandoff.failed()
-            snapshotSaving = false
             SessionState.snapshotFailure = failure?.why
             SessionState.snapshotSaves++
             mainHandler.post {
+                snapshotSaving = false
                 SessionState.savingSnapshot = false
+                val exited = exitDuringSave
+                exitDuringSave = null
                 if (failure != null) {
                     snapshotSaved = false
                     Toast.makeText(this, getString(R.string.snapshot_save_failed, failure.why), Toast.LENGTH_LONG).show()
                     // the dump ends what it stopped even when it fails: the session cannot go on. One that
                     // failed before the dump began left the session as it was.
                     if (!failure.untouched && gen == sessionGen && SessionState.running) stopSession(0, gen)
+                    else if (exited != null) stopSession(exited, gen)
                 } else if (gen == sessionGen && SessionState.running) {
                     // the frozen picture stays up for its closing flourish before the session's screen goes
                     SessionState.snapshotSealed = true
@@ -2920,6 +2953,7 @@ class SessionService : Service() {
         const val EXTRA_SNAPSHOT_SLOT = "com.droiddeck.launcher.SNAPSHOT_SLOT"
         private const val STEAM_UI_APP = 769L
         private const val SNAPSHOT_SEALED_MS = 900L
+        private const val RELAY_LISTEN_TIMEOUT_MS = 3_000L
         const val ACTION_SUSPEND_NOW = "com.droiddeck.launcher.SUSPEND_NOW"
         private const val ACTION_PAUSE_NOW = "com.droiddeck.launcher.PAUSE_NOW"
         private const val ACTION_PIP_BEGIN = "com.droiddeck.launcher.PIP_BEGIN"
