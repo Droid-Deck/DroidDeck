@@ -1,9 +1,110 @@
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 PATCH = REPO / "tools/fex/patches/0030-vulkan-thunk-for-32-bit-guests.patch"
+
+HANDLES_HARNESS = r"""
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
+
+HANDLE_TABLE
+
+int main() {
+  int a, b, c;
+  const uint32_t ha = HostObjectToGuest(&a), hb = HostObjectToGuest(&b), again = HostObjectToGuest(&a);
+  ForgetHostObject(&a);
+  const bool gone = GuestToHostObject(ha) == nullptr;
+  const uint32_t hc = HostObjectToGuest(&c);
+  printf("%u %u %u %d %u %d %d\n", ha, hb, again, gone, hc, GuestToHostObject(hc) == &c, GuestToHostObject(hb) == &b);
+}
+"""
+
+RELEASE_HARNESS = r"""
+#include <cstdio>
+#include <cstdlib>
+#include <sys/mman.h>
+
+struct VkBaseInStructure {
+  int sType;
+  const VkBaseInStructure* pNext;
+};
+
+template<typename T>
+struct host_layout {
+  T data;
+};
+
+template<typename T>
+struct guest_layout {
+  T data;
+};
+
+template<typename T>
+host_layout<T>& to_host_layout(T& from) {
+  return reinterpret_cast<host_layout<T>&>(from);
+}
+
+struct Chained {
+  int sType;
+  const void* pNext;
+  int value;
+};
+
+struct Plain {
+  int value;
+};
+
+static int Exits;
+static const void* ExitNext = &Exits;
+
+// Like the exit of VULKAN_DEFAULT_CUSTOM_REPACK, which copies the host struct over the guest's
+template<typename T>
+bool fex_apply_custom_repacking_exit(guest_layout<T>& into, const host_layout<T>& from) {
+  ++Exits;
+  if constexpr (requires { from.data.pNext; }) {
+    ExitNext = from.data.pNext;
+  }
+  into.data = from.data;
+  return true;
+}
+
+static int Freed;
+static void CountedFree(void* p) {
+  ++Freed;
+  free(p);
+}
+#define free CountedFree
+RELEASE_INPUT
+#undef free
+
+int main() {
+  auto page = static_cast<char*>(mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  auto guest_chained = reinterpret_cast<guest_layout<Chained>*>(page);
+  auto guest_plain = reinterpret_cast<guest_layout<Plain>*>(page + 256);
+  guest_chained->data = {1, nullptr, 7};
+  guest_plain->data = {9};
+  mprotect(page, 4096, PROT_READ);
+
+  auto second = static_cast<VkBaseInStructure*>(malloc(sizeof(VkBaseInStructure)));
+  *second = {3, nullptr};
+  auto first = static_cast<VkBaseInStructure*>(malloc(sizeof(VkBaseInStructure)));
+  *first = {2, second};
+  ReleaseRepackedInput(*guest_chained, Chained {1, first, 8});
+  ReleaseRepackedInput(*guest_plain, Plain {10});
+  printf("%d %d %d %d %d\n", Exits, Freed, ExitNext == nullptr, guest_chained->data.value, guest_plain->data.value);
+}
+"""
 
 
 def blocks():
@@ -82,6 +183,44 @@ class VulkanThunk32Test(unittest.TestCase):
     def test_placed_maps_fall_back_when_fex_lacks_the_exports(self):
         host = blocks()["ThunkLibs/libvulkan/Host.cpp"]
         self.assertIn("+  const bool has_placed = FEX::HLE::MapGuestMemory && ", host)
+
+
+def host_code(first, last_function):
+    lines = [line[1:] for hunk in hunks("ThunkLibs/libvulkan/Host.cpp") for line in hunk.splitlines() if line[:1] in (" ", "+")]
+    start = lines.index(first)
+    end = lines.index("}", lines.index(last_function, start)) + 1
+    return "\n".join(lines[start:end])
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "needs Linux mmap")
+class VulkanThunk32HostCodeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.compiler = shutil.which("g++") or shutil.which("clang++")
+        if not cls.compiler:
+            raise unittest.SkipTest("no C++ compiler")
+        cls.tmp = tempfile.TemporaryDirectory()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_harness(self, name, source):
+        path = Path(self.tmp.name) / f"{name}.cpp"
+        path.write_text(source)
+        binary = Path(self.tmp.name) / name
+        subprocess.run([self.compiler, "-std=c++20", "-O1", "-o", str(binary), str(path)], check=True)
+        return subprocess.run([str(binary)], capture_output=True, text=True, check=True, timeout=30).stdout.split()
+
+    def test_a_forgotten_handle_slot_is_reused_and_live_handles_stay(self):
+        table = host_code("static constexpr uint32_t MaxHostObjects = 1 << 20;", "void* GuestToHostObject(uint32_t guest) {")
+        out = self.run_harness("handles", HANDLES_HARNESS.replace("HANDLE_TABLE", table))
+        self.assertEqual(["16", "32", "16", "1", "16", "1", "1"], out)
+
+    def test_released_inputs_leave_read_only_guest_structs_alone_and_free_the_host_chain(self):
+        release = host_code("static void FreeHostChain(const void* next) {", "static void ReleaseRepackedInput(Guest guest, HostT host) {")
+        out = self.run_harness("release", RELEASE_HARNESS.replace("RELEASE_INPUT", release))
+        self.assertEqual(["2", "2", "1", "7", "9"], out)
 
 
 if __name__ == "__main__":

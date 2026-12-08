@@ -1,6 +1,6 @@
-From 97c0d2cb3e7d52c7f49bd87a47ac0ff7f517dfdb Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: K11MCH1 <81425424+K11MCH1@users.noreply.github.com>
-Date: Tue, 8 Dec 2026 17:34:27 +0900
+Date: Tue, 8 Dec 2026 22:28:52 +0900
 Subject: [PATCH] Vulkan thunk for 32-bit guests
 
 FEX builds the Vulkan guest thunk for 64-bit guests only, so a 32-bit
@@ -12,14 +12,17 @@ The guest thunk is now built for 32-bit guests too. Host values that don't
 fit in a 32-bit address space are translated:
 - vkGetInstanceProcAddr and vkGetDeviceProcAddr give the guest the thunk for
   the name, and the host keeps the function pointer it looked up.
-- Dispatchable handles cross as indexes into a host table.
+- Dispatchable handles cross as indexes into a host table. The slots of
+  freed command buffers are reused.
 - vkMapMemory places the whole allocation inside a guest reservation with
   VK_EXT_map_memory_placed. The reservation comes from the new FEX exports
   MapGuestMemory and UnmapGuestMemory. Without the extension a map works
   only if the driver returns an address below 4 GiB.
 - Structs whose i386 layout differs from the host's are repacked, including
   arrays of VkDescriptorImageInfo, VkSpecializationInfo, descriptor update
-  templates and two-call output arrays of extensible structs.
+  templates and two-call output arrays of extensible structs. Repacked
+  input structs are released without writing to guest memory, which can be
+  read-only.
 - Device extensions whose commands or chained structs can't be forwarded
   are hidden from 32-bit guests.
 
@@ -31,9 +34,9 @@ VkXcbSurfaceCreateInfoKHR and VkXlibSurfaceCreateInfoKHR.
  ThunkLibs/GuestLibs/CMakeLists.txt          |   10 +-
  ThunkLibs/include/common/Host.h             |   33 +-
  ThunkLibs/libvulkan/Guest.cpp               |   10 +
- ThunkLibs/libvulkan/Host.cpp                | 2143 +++++++++++++++++--
- ThunkLibs/libvulkan/libvulkan_interface.cpp |  743 +++++++
- 6 files changed, 2787 insertions(+), 171 deletions(-)
+ ThunkLibs/libvulkan/Host.cpp                | 2226 +++++++++++++++++--
+ ThunkLibs/libvulkan/libvulkan_interface.cpp |  748 +++++++
+ 6 files changed, 2876 insertions(+), 170 deletions(-)
 
 diff --git a/Source/Tools/LinuxEmulation/Thunks.cpp b/Source/Tools/LinuxEmulation/Thunks.cpp
 index ae14c25..1647fdb 100644
@@ -203,20 +206,21 @@ index 553518e..94c13e1 100644
  
  PFN_vkVoidFunction vkGetDeviceProcAddr(VkDevice a_0, const char* a_1) {
 diff --git a/ThunkLibs/libvulkan/Host.cpp b/ThunkLibs/libvulkan/Host.cpp
-index 592248e..7663dbb 100644
+index 592248e..7cfeea1 100644
 --- a/ThunkLibs/libvulkan/Host.cpp
 +++ b/ThunkLibs/libvulkan/Host.cpp
-@@ -19,7 +19,9 @@ $end_info$
+@@ -19,7 +19,10 @@ $end_info$
  #include <mutex>
  #include <span>
  #include <string_view>
 +#include <algorithm>
++#include <map>
  #include <unordered_map>
 +#include <unordered_set>
  #include <vector>
  
  #ifdef IS_32BIT_THUNK
-@@ -30,6 +32,57 @@ struct guest_layout<VkDescriptorDataEXT> {
+@@ -30,6 +33,73 @@ struct guest_layout<VkDescriptorDataEXT> {
  };
  #endif
  
@@ -241,21 +245,37 @@ index 592248e..7663dbb 100644
 +static std::atomic<void*> HostObjects[MaxHostObjects];
 +static std::mutex HostObjectsMutex;
 +static std::unordered_map<void*, uint32_t> GuestHandles;
++static std::vector<uint32_t> FreeHostObjectSlots;
++static uint32_t UsedHostObjectSlots;
 +
 +uint32_t HostObjectToGuest(void* host) {
 +  if (!host) {
 +    return 0;
 +  }
 +  std::lock_guard lk {HostObjectsMutex};
-+  auto [it, added] = GuestHandles.try_emplace(host, static_cast<uint32_t>(GuestHandles.size()));
++  auto [it, added] = GuestHandles.try_emplace(host, 0);
 +  if (added) {
-+    if (it->second >= MaxHostObjects) {
++    if (!FreeHostObjectSlots.empty()) {
++      it->second = FreeHostObjectSlots.back();
++      FreeHostObjectSlots.pop_back();
++    } else if (UsedHostObjectSlots < MaxHostObjects) {
++      it->second = UsedHostObjectSlots++;
++    } else {
 +      fprintf(stderr, "ERROR: Too many Vulkan dispatchable objects for a 32-bit guest\n");
 +      std::abort();
 +    }
 +    HostObjects[it->second].store(host, std::memory_order_release);
 +  }
 +  return (it->second + 1) * 16;
++}
++
++static void ForgetHostObject(void* host) {
++  std::lock_guard lk {HostObjectsMutex};
++  if (auto it = GuestHandles.find(host); it != GuestHandles.end()) {
++    HostObjects[it->second].store(nullptr, std::memory_order_release);
++    FreeHostObjectSlots.push_back(it->second);
++    GuestHandles.erase(it);
++  }
 +}
 +
 +void* GuestToHostObject(uint32_t guest) {
@@ -274,21 +294,24 @@ index 592248e..7663dbb 100644
  #include "thunkgen_host_libvulkan.inl"
  
  #include <common/X11Manager.h>
-@@ -59,6 +112,13 @@ static void DoSetupWithInstance(VkInstance instance) {
+@@ -59,6 +129,16 @@ static void DoSetupWithInstance(VkInstance instance) {
    }
  }
  
 +#ifdef IS_32BIT_THUNK
 +static VkResult CreateDevice32(VkPhysicalDevice physical_device, const VkDeviceCreateInfo* info, VkDevice* out);
-+static void TrackMemory32(VkDeviceMemory memory, VkDeviceSize size);
++static void TrackMemory32(VkDevice device, VkDeviceMemory memory, VkDeviceSize size);
 +static void FreeMemory32(VkDevice device, VkDeviceMemory memory);
-+static VkResult MapMemory32(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, guest_layout<void**> data);
++static VkResult MapMemory32(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size,
++                            guest_layout<void**> data);
++static void TrackCommandBuffers32(VkDevice device, VkCommandPool pool, std::span<const VkCommandBuffer> buffers);
++static void ForgetCommandBuffers32(VkDevice device, VkCommandPool pool, std::span<const VkCommandBuffer> buffers);
 +#endif
 +
  #define FEXFN_IMPL(fn) fexfn_impl_libvulkan_##fn
  
  static X11Manager x11_manager;
-@@ -82,7 +142,7 @@ void fex_custom_repack_entry(host_layout<VkXcbSurfaceCreateInfoKHR>& to, const g
+@@ -82,7 +162,7 @@ void fex_custom_repack_entry(host_layout<VkXcbSurfaceCreateInfoKHR>& to, const g
  
  bool fex_custom_repack_exit(guest_layout<VkXcbSurfaceCreateInfoKHR>&, const host_layout<VkXcbSurfaceCreateInfoKHR>&) {
    // TODO: xcb_sync?
@@ -297,7 +320,7 @@ index 592248e..7663dbb 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkXlibSurfaceCreateInfoKHR>& to, const guest_layout<VkXlibSurfaceCreateInfoKHR>& from) {
-@@ -91,7 +151,7 @@ void fex_custom_repack_entry(host_layout<VkXlibSurfaceCreateInfoKHR>& to, const
+@@ -91,7 +171,7 @@ void fex_custom_repack_entry(host_layout<VkXlibSurfaceCreateInfoKHR>& to, const
  
  bool fex_custom_repack_exit(guest_layout<VkXlibSurfaceCreateInfoKHR>&, const host_layout<VkXlibSurfaceCreateInfoKHR>& from) {
    x11_manager.HostXFlush(from.data.dpy);
@@ -306,7 +329,7 @@ index 592248e..7663dbb 100644
  }
  
  static VkResult fexfn_impl_libvulkan_vkAcquireXlibDisplayEXT(VkPhysicalDevice a_0, guest_layout<Display*> a_1, VkDisplayKHR a_2) {
-@@ -160,7 +220,14 @@ static VkResult FEXFN_IMPL(vkCreateInstance)(const VkInstanceCreateInfo* a_0, co
+@@ -160,7 +240,14 @@ static VkResult FEXFN_IMPL(vkCreateInstance)(const VkInstanceCreateInfo* a_0, co
  static VkResult FEXFN_IMPL(vkCreateDevice)(VkPhysicalDevice a_0, const VkDeviceCreateInfo* a_1, const VkAllocationCallbacks* a_2,
                                             guest_layout<VkDevice*> a_3) {
    VkDevice out;
@@ -321,14 +344,14 @@ index 592248e..7663dbb 100644
    *a_3.get_pointer() = to_guest(to_host_layout(out));
  
    // Reload device-specific function pointers used in custom implementations.
-@@ -182,12 +249,24 @@ static VkResult FEXFN_IMPL(vkCreateDevice)(VkPhysicalDevice a_0, const VkDeviceC
+@@ -182,12 +269,24 @@ static VkResult FEXFN_IMPL(vkCreateDevice)(VkPhysicalDevice a_0, const VkDeviceC
  
  static VkResult FEXFN_IMPL(vkAllocateMemory)(VkDevice a_0, const VkMemoryAllocateInfo* a_1, const VkAllocationCallbacks* a_2, VkDeviceMemory* a_3) {
    (void*&)LDR_PTR(vkAllocateMemory) = (void*)LDR_PTR(vkGetDeviceProcAddr)(a_0, "vkAllocateMemory");
 +#ifdef IS_32BIT_THUNK
 +  auto ret = LDR_PTR(vkAllocateMemory)(a_0, a_1, nullptr, a_3);
 +  if (ret == VK_SUCCESS) {
-+    TrackMemory32(*a_3, a_1->allocationSize);
++    TrackMemory32(a_0, *a_3, a_1->allocationSize);
 +  }
 +  return ret;
 +#else
@@ -346,7 +369,14 @@ index 592248e..7663dbb 100644
  }
  
  static VkResult FEXFN_IMPL(vkCreateDebugReportCallbackEXT)(VkInstance a_0, guest_layout<const VkDebugReportCallbackCreateInfoEXT*> a_1,
-@@ -253,15 +332,7 @@ VkResult fexfn_impl_libvulkan_vkAllocateCommandBuffers(VkDevice device, const Vk
+@@ -247,21 +346,33 @@ VkResult fexfn_impl_libvulkan_vkAllocateCommandBuffers(VkDevice device, const Vk
+     for (size_t i = 0; i < info->commandBufferCount; ++i) {
+       buffers.get_pointer()[i] = to_guest(to_host_layout(out[i]));
+     }
++    TrackCommandBuffers32(device, info->commandPool, out);
+   }
+   return ret;
+ }
  
  VkResult fexfn_impl_libvulkan_vkMapMemory(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size,
                                            VkMemoryMapFlags flags, guest_layout<void**> data) {
@@ -357,20 +387,7 @@ index 592248e..7663dbb 100644
 -  if (ret == VK_SUCCESS) {
 -    host_data.data = mapped;
 -    *data.get_pointer() = to_guest(host_data);
--  }
--  return ret;
-+  return MapMemory32(device, memory, offset, data);
- }
- 
- // Allocates storage on the heap that must be de-allocated using delete[] or DeleteRepackedStructArray
-@@ -291,6 +362,39 @@ void DeleteRepackedStructArray(uint32_t Count, T* HostData, guest_layout<T*>& Gu
-   delete[] HostData;
- }
- 
-+template<typename T>
-+static void DeleteRepackedArray(std::span<T> host, guest_layout<const T*>& guest) {
-+  const T* data = host.data();
-+  DeleteRepackedStructArray(static_cast<uint32_t>(host.size()), data, guest);
++  return MapMemory32(device, memory, offset, size, data);
 +}
 +
 +static void FreeHostChain(const void* next) {
@@ -378,7 +395,35 @@ index 592248e..7663dbb 100644
 +    auto current = static_cast<const VkBaseInStructure*>(next);
 +    next = current->pNext;
 +    free(const_cast<VkBaseInStructure*>(current));
+   }
+-  return ret;
++}
++
++// Default exit repackers copy the host struct back to the guest, and guest input structs can be read-only,
++// so the exit repacker only gets copies.
++template<typename Guest, typename HostT>
++static void ReleaseRepackedInput(Guest guest, HostT host) {
++  if constexpr (requires { host.pNext; }) {
++    FreeHostChain(host.pNext);
++    host.pNext = nullptr;
 +  }
++  fex_apply_custom_repacking_exit(guest, to_host_layout(host));
+ }
+ 
+ // Allocates storage on the heap that must be de-allocated using delete[] or DeleteRepackedStructArray
+@@ -286,10 +397,34 @@ std::span<std::remove_cv_t<T>> RepackStructArray(uint32_t Count, const guest_lay
+ template<typename T>
+ void DeleteRepackedStructArray(uint32_t Count, T* HostData, guest_layout<T*>& GuestData) {
+   for (uint32_t i = 0; i < Count; ++i) {
+-    fex_apply_custom_repacking_exit(GuestData.get_pointer()[i], to_host_layout(HostData[i]));
++    ReleaseRepackedInput(GuestData.get_pointer()[i], HostData[i]);
+   }
+   delete[] HostData;
+ }
++template<typename T>
++static void DeleteRepackedArray(std::span<T> host, guest_layout<const T*>& guest) {
++  const T* data = host.data();
++  DeleteRepackedStructArray(static_cast<uint32_t>(host.size()), data, guest);
 +}
 +
 +template<typename T>
@@ -396,14 +441,13 @@ index 592248e..7663dbb 100644
 +  if (!host) {
 +    return;
 +  }
-+  fex_apply_custom_repacking_exit(*guest.get_pointer(), to_host_layout(*host));
++  ReleaseRepackedInput(*guest.get_pointer(), *host);
 +  delete reinterpret_cast<const host_layout<T>*>(host);
 +}
-+
+ 
  void fexfn_impl_libvulkan_vkCmdSetVertexInputEXT(
    VkCommandBuffer Buffer, uint32_t BindingDescCount, guest_layout<const VkVertexInputBindingDescription2EXT*> GuestBindingDescs,
-   uint32_t AttributeDescCount, guest_layout<const VkVertexInputAttributeDescription2EXT*> GuestAttributeDescs) {
-@@ -318,15 +422,15 @@ void fexfn_impl_libvulkan_vkUpdateDescriptorSets(VkDevice device, unsigned int d
+@@ -318,15 +453,15 @@ void fexfn_impl_libvulkan_vkUpdateDescriptorSets(VkDevice device, unsigned int d
    fexldr_ptr_libvulkan_vkUpdateDescriptorSets(device, descriptorWriteCount, HostDescriptorWrites.data(), descriptorCopyCount,
                                                HostDescriptorCopies.data());
  
@@ -422,7 +466,15 @@ index 592248e..7663dbb 100644
    return ret;
  }
  
-@@ -349,6 +453,11 @@ VkResult fexfn_impl_libvulkan_vkGetPipelineCacheData(VkDevice device, VkPipeline
+@@ -336,6 +471,7 @@ void fexfn_impl_libvulkan_vkFreeCommandBuffers(VkDevice device, VkCommandPool po
+   auto HostBuffers = RepackStructArray<false>(num_buffers, buffers);
+   (void*&)fexldr_ptr_libvulkan_vkFreeCommandBuffers = (void*)LDR_PTR(vkGetDeviceProcAddr)(device, "vkFreeCommandBuffers");
+   fexldr_ptr_libvulkan_vkFreeCommandBuffers(device, pool, num_buffers, HostBuffers.data());
++  ForgetCommandBuffers32(device, pool, HostBuffers);
+   delete[] HostBuffers.data();
+ }
+ 
+@@ -349,6 +485,11 @@ VkResult fexfn_impl_libvulkan_vkGetPipelineCacheData(VkDevice device, VkPipeline
  
  #endif
  
@@ -434,7 +486,7 @@ index 592248e..7663dbb 100644
  static PFN_vkVoidFunction LookupCustomVulkanFunction(const char* a_1) {
    using namespace std::string_view_literals;
  
-@@ -402,8 +511,14 @@ static PFN_vkVoidFunction FEXFN_IMPL(vkGetDeviceProcAddr)(VkDevice a_0, const ch
+@@ -402,8 +543,14 @@ static PFN_vkVoidFunction FEXFN_IMPL(vkGetDeviceProcAddr)(VkDevice a_0, const ch
    if (auto ptr = LookupCustomVulkanFunction(a_1)) {
      return ptr;
    }
@@ -450,7 +502,7 @@ index 592248e..7663dbb 100644
  }
  
  static PFN_vkVoidFunction FEXFN_IMPL(vkGetInstanceProcAddr)(VkInstance a_0, const char* a_1) {
-@@ -437,8 +552,14 @@ static PFN_vkVoidFunction FEXFN_IMPL(vkGetInstanceProcAddr)(VkInstance a_0, cons
+@@ -437,8 +584,14 @@ static PFN_vkVoidFunction FEXFN_IMPL(vkGetInstanceProcAddr)(VkInstance a_0, cons
  
      return ptr;
    }
@@ -466,7 +518,7 @@ index 592248e..7663dbb 100644
  }
  
  #ifdef IS_32BIT_THUNK
-@@ -876,6 +997,295 @@ static std::unordered_map<VkStructureType, std::pair<VkBaseOutStructure* (*)(con
+@@ -876,6 +1029,295 @@ static std::unordered_map<VkStructureType, std::pair<VkBaseOutStructure* (*)(con
    converters<VkStructureType::VK_STRUCTURE_TYPE_VIDEO_PROFILE_INFO_KHR, VkVideoProfileInfoKHR>,
    converters<VkStructureType::VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR, VkWriteDescriptorSetAccelerationStructureKHR>,
    converters<VkStructureType::VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_NV, VkWriteDescriptorSetAccelerationStructureNV>,
@@ -762,7 +814,7 @@ index 592248e..7663dbb 100644
  };
  
  static void default_fex_custom_repack_entry(VkBaseOutStructure& into, const guest_layout<VkBaseOutStructure>* from) {
-@@ -988,7 +1398,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkBindTransformFeedbackBuffer2InfoEXT)
+@@ -988,7 +1430,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkBindTransformFeedbackBuffer2InfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkBindVertexBuffer3InfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkBindVideoSessionMemoryInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkBlitImageCubicWeightsInfoQCOM)
@@ -771,7 +823,7 @@ index 592248e..7663dbb 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferCaptureDescriptorDataInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferCopy2)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferCreateInfo)
-@@ -1020,7 +1430,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferInheritanceViewportScissorInfoNV)
+@@ -1020,7 +1462,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferInheritanceViewportScissorInfoNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferSubmitInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandPoolCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkComputeOccupancyPriorityParametersNV)
@@ -780,7 +832,7 @@ index 592248e..7663dbb 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkComputePipelineIndirectBufferInfoNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkConditionalRenderingBeginInfo2EXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkConditionalRenderingBeginInfoEXT)
-@@ -1031,14 +1441,14 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkCooperativeMatrixPropertiesNV)
+@@ -1031,14 +1473,14 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkCooperativeMatrixPropertiesNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkCooperativeVectorPropertiesNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyAccelerationStructureInfoKHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyAccelerationStructureToMemoryInfoKHR)
@@ -799,7 +851,7 @@ index 592248e..7663dbb 100644
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyImageToImageInfoEXT)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyImageToMemoryInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyMemoryIndirectInfoKHR)
-@@ -1113,7 +1523,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetVariableDescriptorCountAllocateInfo)
+@@ -1113,7 +1555,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetVariableDescriptorCountAllocateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetVariableDescriptorCountLayoutSupport)
  VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDescriptorUpdateTemplateCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceAddressBindingCallbackDataEXT)
@@ -808,7 +860,7 @@ index 592248e..7663dbb 100644
  VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDeviceCreateInfo)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceDeviceMemoryReportCreateInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceDiagnosticsConfigCreateInfoNV)
-@@ -1122,8 +1532,8 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultCountsEXT)
+@@ -1122,8 +1564,8 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultCountsEXT)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultDebugInfoKHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultInfoKHR)
@@ -819,7 +871,7 @@ index 592248e..7663dbb 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupCommandBufferBeginInfo)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupDeviceCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupPresentCapabilitiesKHR)
-@@ -1131,10 +1541,10 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupPresentInfoKHR)
+@@ -1131,10 +1573,10 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupPresentInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupRenderPassBeginInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupSubmitInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupSwapchainCreateInfoKHR)
@@ -832,7 +884,7 @@ index 592248e..7663dbb 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryOpaqueCaptureAddressInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryOverallocationCreateInfoAMD)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryReportCallbackDataEXT)
-@@ -1192,7 +1602,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkFormatProperties2)
+@@ -1192,7 +1634,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkFormatProperties2)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkFormatProperties3)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkFormatProperties4KHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkFragmentShadingRateAttachmentInfoKHR)
@@ -841,7 +893,7 @@ index 592248e..7663dbb 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkFrameBoundaryTensorsARM)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkFramebufferAttachmentImageInfo)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkFramebufferAttachmentsCreateInfo)
-@@ -1216,7 +1626,7 @@ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkGraphicsPipelineCreateInfo)
+@@ -1216,7 +1658,7 @@ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkGraphicsPipelineCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkGraphicsPipelineLibraryCreateInfoEXT)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkGraphicsPipelineShaderGroupsCreateInfoNV)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkGraphicsShaderGroupCreateInfoNV)
@@ -850,7 +902,7 @@ index 592248e..7663dbb 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkHeadlessSurfaceCreateInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkHostImageCopyDevicePerformanceQuery)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkHostImageLayoutTransitionInfo)
-@@ -1259,7 +1669,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewUsage2CreateInfoKHR)
+@@ -1259,7 +1701,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewUsage2CreateInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewUsageCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkImportFenceFdInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkImportMemoryFdInfoKHR)
@@ -859,7 +911,7 @@ index 592248e..7663dbb 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkImportSemaphoreFdInfoKHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkIndirectCommandsLayoutCreateInfoNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkIndirectCommandsLayoutPushDataTokenNV)
-@@ -1289,7 +1699,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryGetFdInfoKHR)
+@@ -1289,7 +1731,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryGetFdInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryGetRemoteAddressInfoNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryHostPointerPropertiesEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryMapInfo)
@@ -868,7 +920,7 @@ index 592248e..7663dbb 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryMarkerInfoAMD)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryOpaqueCaptureAddressAllocateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryPriorityAllocateInfoEXT)
-@@ -1308,12 +1718,12 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkMultiviewPerViewAttributesInfoNVX)
+@@ -1308,12 +1750,12 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkMultiviewPerViewAttributesInfoNVX)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMultiviewPerViewRenderAreasRenderPassBeginInfoQCOM)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkMutableDescriptorTypeCreateInfoEXT)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkOpaqueCaptureDataCreateInfoEXT)
@@ -883,7 +935,7 @@ index 592248e..7663dbb 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkOutOfBandQueueTypeInfoNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkPartitionedAccelerationStructureFlagsNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkPartitionedAccelerationStructureInstancesInputNV)
-@@ -1818,11 +2228,11 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentWait2InfoKHR)
+@@ -1818,11 +2260,11 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentWait2InfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkPrivateDataSlotCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkProtectedSubmitInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkPushConstantBankInfoNV)
@@ -899,7 +951,7 @@ index 592248e..7663dbb 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolPerformanceCreateInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolPerformanceQueryCreateInfoINTEL)
-@@ -1875,7 +2285,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassStripeInfoARM)
+@@ -1875,7 +2317,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassStripeInfoARM)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassSubpassFeedbackCreateInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassTileShadingCreateInfoQCOM)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassTransformBeginInfoQCOM)
@@ -908,7 +960,7 @@ index 592248e..7663dbb 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkResolveImageModeInfoKHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkResourceDescriptorInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkSampleLocationsInfoEXT)
-@@ -1912,7 +2322,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkSharedPresentSurfaceCapabilitiesKHR)
+@@ -1912,7 +2354,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkSharedPresentSurfaceCapabilitiesKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkSparseImageFormatProperties2)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkSparseImageMemoryRequirements2)
  VULKAN_NONDEFAULT_CUSTOM_REPACK(VkSubmitInfo)
@@ -917,7 +969,7 @@ index 592248e..7663dbb 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkSubpassBeginInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkSubpassDependency2)
  VULKAN_NONDEFAULT_CUSTOM_REPACK(VkSubpassDescription2)
-@@ -2063,10 +2473,10 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionMemoryRequirementsKHR)
+@@ -2063,10 +2505,10 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionMemoryRequirementsKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionParametersCreateInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionParametersUpdateInfoKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkWaylandSurfaceCreateInfoKHR)
@@ -930,7 +982,7 @@ index 592248e..7663dbb 100644
  VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetPartitionedAccelerationStructureNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetTensorARM)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteIndirectExecutionSetPipelineEXT)
-@@ -2078,10 +2488,13 @@ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkXlibSurfaceCreateInfoKHR)
+@@ -2078,10 +2520,13 @@ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkXlibSurfaceCreateInfoKHR)
  void fex_custom_repack_entry(host_layout<VkInstanceCreateInfo>& into, const guest_layout<VkInstanceCreateInfo>& from) {
    default_fex_custom_repack_entry(into, from);
  
@@ -948,7 +1000,7 @@ index 592248e..7663dbb 100644
  
    auto extension_count = from.data.enabledExtensionCount.data;
    into.data.ppEnabledExtensionNames = RepackStructArray<false>(extension_count, from.data.ppEnabledExtensionNames).data();
-@@ -2094,7 +2507,7 @@ bool fex_custom_repack_exit(guest_layout<VkInstanceCreateInfo>& into, const host
+@@ -2094,7 +2539,7 @@ bool fex_custom_repack_exit(guest_layout<VkInstanceCreateInfo>& into, const host
    delete from.data.pApplicationInfo;
    delete[] from.data.ppEnabledExtensionNames;
    delete[] from.data.ppEnabledLayerNames;
@@ -957,7 +1009,7 @@ index 592248e..7663dbb 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkMemoryToImageCopyEXT>& into, const guest_layout<VkMemoryToImageCopyEXT>& from) {
-@@ -2103,30 +2516,7 @@ void fex_custom_repack_entry(host_layout<VkMemoryToImageCopyEXT>& into, const gu
+@@ -2103,30 +2548,7 @@ void fex_custom_repack_entry(host_layout<VkMemoryToImageCopyEXT>& into, const gu
  }
  
  bool fex_custom_repack_exit(guest_layout<VkMemoryToImageCopyEXT>& into, const host_layout<VkMemoryToImageCopyEXT>& from) {
@@ -989,7 +1041,7 @@ index 592248e..7663dbb 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkDescriptorSetLayoutCreateInfo>& into, const guest_layout<VkDescriptorSetLayoutCreateInfo>& from) {
-@@ -2136,7 +2526,7 @@ void fex_custom_repack_entry(host_layout<VkDescriptorSetLayoutCreateInfo>& into,
+@@ -2136,7 +2558,7 @@ void fex_custom_repack_entry(host_layout<VkDescriptorSetLayoutCreateInfo>& into,
  
  bool fex_custom_repack_exit(guest_layout<VkDescriptorSetLayoutCreateInfo>& into, const host_layout<VkDescriptorSetLayoutCreateInfo>& from) {
    delete[] from.data.pBindings;
@@ -998,7 +1050,7 @@ index 592248e..7663dbb 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkRenderPassCreateInfo>& into, const guest_layout<VkRenderPassCreateInfo>& from) {
-@@ -2146,7 +2536,7 @@ void fex_custom_repack_entry(host_layout<VkRenderPassCreateInfo>& into, const gu
+@@ -2146,7 +2568,7 @@ void fex_custom_repack_entry(host_layout<VkRenderPassCreateInfo>& into, const gu
  
  bool fex_custom_repack_exit(guest_layout<VkRenderPassCreateInfo>& into, const host_layout<VkRenderPassCreateInfo>& from) {
    delete[] from.data.pSubpasses;
@@ -1007,7 +1059,7 @@ index 592248e..7663dbb 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkRenderPassCreateInfo2>& into, const guest_layout<VkRenderPassCreateInfo2>& from) {
-@@ -2160,7 +2550,7 @@ bool fex_custom_repack_exit(guest_layout<VkRenderPassCreateInfo2>& into, const h
+@@ -2160,7 +2582,7 @@ bool fex_custom_repack_exit(guest_layout<VkRenderPassCreateInfo2>& into, const h
    DeleteRepackedStructArray(from.data.attachmentCount, from.data.pAttachments, into.data.pAttachments);
    DeleteRepackedStructArray(from.data.subpassCount, from.data.pSubpasses, into.data.pSubpasses);
    DeleteRepackedStructArray(from.data.dependencyCount, from.data.pDependencies, into.data.pDependencies);
@@ -1016,7 +1068,7 @@ index 592248e..7663dbb 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkSubpassDescription2>& into, const guest_layout<VkSubpassDescription2>& from) {
-@@ -2187,7 +2577,7 @@ bool fex_custom_repack_exit(guest_layout<VkSubpassDescription2>& into, const hos
+@@ -2187,7 +2609,7 @@ bool fex_custom_repack_exit(guest_layout<VkSubpassDescription2>& into, const hos
      fex_apply_custom_repacking_exit(*into.data.pDepthStencilAttachment.get_pointer(), to_host_layout(*from.data.pDepthStencilAttachment));
      delete from.data.pDepthStencilAttachment;
    }
@@ -1025,7 +1077,7 @@ index 592248e..7663dbb 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkRenderingInfo>& into, const guest_layout<VkRenderingInfo>& from) {
-@@ -2224,7 +2614,7 @@ bool fex_custom_repack_exit(guest_layout<VkRenderingInfo>& into, const host_layo
+@@ -2224,7 +2646,7 @@ bool fex_custom_repack_exit(guest_layout<VkRenderingInfo>& into, const host_layo
      fex_apply_custom_repacking_exit(*into.data.pStencilAttachment.get_pointer(), to_host_layout(*from.data.pStencilAttachment));
      delete from.data.pStencilAttachment;
    }
@@ -1034,7 +1086,7 @@ index 592248e..7663dbb 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkDescriptorGetInfoEXT>& into, const guest_layout<VkDescriptorGetInfoEXT>& from) {
-@@ -2288,7 +2678,7 @@ bool fex_custom_repack_exit(guest_layout<VkDescriptorGetInfoEXT>& into, const ho
+@@ -2288,7 +2710,7 @@ bool fex_custom_repack_exit(guest_layout<VkDescriptorGetInfoEXT>& into, const ho
      // Nothing to do for the rest
      break;
    }
@@ -1043,7 +1095,7 @@ index 592248e..7663dbb 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkCopyMemoryToImageInfoEXT>& into, const guest_layout<VkCopyMemoryToImageInfoEXT>& from) {
-@@ -2298,7 +2688,7 @@ void fex_custom_repack_entry(host_layout<VkCopyMemoryToImageInfoEXT>& into, cons
+@@ -2298,7 +2720,7 @@ void fex_custom_repack_entry(host_layout<VkCopyMemoryToImageInfoEXT>& into, cons
  
  bool fex_custom_repack_exit(guest_layout<VkCopyMemoryToImageInfoEXT>& into, const host_layout<VkCopyMemoryToImageInfoEXT>& from) {
    DeleteRepackedStructArray(from.data.regionCount, from.data.pRegions, into.data.pRegions);
@@ -1052,7 +1104,7 @@ index 592248e..7663dbb 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkDependencyInfo>& into, const guest_layout<VkDependencyInfo>& from) {
-@@ -2312,7 +2702,7 @@ bool fex_custom_repack_exit(guest_layout<VkDependencyInfo>& into, const host_lay
+@@ -2312,7 +2734,7 @@ bool fex_custom_repack_exit(guest_layout<VkDependencyInfo>& into, const host_lay
    DeleteRepackedStructArray(from.data.memoryBarrierCount, from.data.pMemoryBarriers, into.data.pMemoryBarriers);
    DeleteRepackedStructArray(from.data.imageMemoryBarrierCount, from.data.pImageMemoryBarriers, into.data.pImageMemoryBarriers);
    DeleteRepackedStructArray(from.data.bufferMemoryBarrierCount, from.data.pBufferMemoryBarriers, into.data.pBufferMemoryBarriers);
@@ -1061,7 +1113,7 @@ index 592248e..7663dbb 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkDescriptorUpdateTemplateCreateInfo>& into,
-@@ -2323,148 +2713,1573 @@ void fex_custom_repack_entry(host_layout<VkDescriptorUpdateTemplateCreateInfo>&
+@@ -2323,148 +2745,1626 @@ void fex_custom_repack_entry(host_layout<VkDescriptorUpdateTemplateCreateInfo>&
  
  bool fex_custom_repack_exit(guest_layout<VkDescriptorUpdateTemplateCreateInfo>& into, const host_layout<VkDescriptorUpdateTemplateCreateInfo>& from) {
    DeleteRepackedStructArray(from.data.descriptorUpdateEntryCount, from.data.pDescriptorUpdateEntries, into.data.pDescriptorUpdateEntries);
@@ -1076,9 +1128,10 @@ index 592248e..7663dbb 100644
 +
 +bool fex_custom_repack_exit(guest_layout<VkSubmitInfo>& into, const host_layout<VkSubmitInfo>& from) {
 +  delete[] from.data.pCommandBuffers;
++  FreeHostChain(from.data.pNext);
 +  return true;
- }
- 
++}
++
 +void fex_custom_repack_entry(host_layout<VkCommandBufferBeginInfo>& into, const guest_layout<VkCommandBufferBeginInfo>& from) {
 +  default_fex_custom_repack_entry(into, from);
 +
@@ -1203,8 +1256,8 @@ index 592248e..7663dbb 100644
 +  fex_apply_custom_repacking_exit(into.data.stage, to_host_layout(from.data.stage));
 +  FreeHostChain(from.data.pNext);
 +  return true;
-+}
-+
+ }
+ 
 +// VkSpecializationMapEntry::size is a size_t, so both structs have a different layout on i386
 +struct GuestSpecializationMapEntry {
 +  uint32_t constantID;
@@ -1228,12 +1281,12 @@ index 592248e..7663dbb 100644
 +  auto guest = reinterpret_cast<const GuestSpecializationInfo*>(uintptr_t {from.data.pSpecializationInfo.data});
 +  if (!guest) {
 +    return;
-+  }
+   }
 +  auto guest_entries = reinterpret_cast<const GuestSpecializationMapEntry*>(uintptr_t {guest->pMapEntries});
 +  auto entries = new VkSpecializationMapEntry[guest->mapEntryCount];
 +  for (uint32_t i = 0; i < guest->mapEntryCount; ++i) {
 +    entries[i] = {guest_entries[i].constantID, guest_entries[i].offset, guest_entries[i].size};
-   }
++  }
 +  into.data.pSpecializationInfo =
 +    new VkSpecializationInfo {guest->mapEntryCount, entries, guest->dataSize, reinterpret_cast<const void*>(uintptr_t {guest->pData})};
  }
@@ -1338,9 +1391,7 @@ index 592248e..7663dbb 100644
 +  FreeHostChain(from.data.pNext);
 +  return true;
 +}
- 
--  if (!from.data.pVertexInputState.get_pointer()) {
--    into.data.pVertexInputState = nullptr;
++
 +void fex_custom_repack_entry(host_layout<VkDeviceFaultShaderAbortMessageInfoKHR>& into, const guest_layout<VkDeviceFaultShaderAbortMessageInfoKHR>& from) {
 +  default_fex_custom_repack_entry(into, from);
 +  into.data.pMessageData = reinterpret_cast<decltype(into.data.pMessageData)>(uintptr_t {from.data.pMessageData.data});
@@ -1405,7 +1456,9 @@ index 592248e..7663dbb 100644
 +  default_fex_custom_repack_entry(into, from);
 +  into.data.pPlacedAddress = reinterpret_cast<decltype(into.data.pPlacedAddress)>(uintptr_t {from.data.pPlacedAddress.data});
 +}
-+
+ 
+-  if (!from.data.pVertexInputState.get_pointer()) {
+-    into.data.pVertexInputState = nullptr;
 +bool fex_custom_repack_exit(guest_layout<VkMemoryMapPlacedInfoEXT>& into, const host_layout<VkMemoryMapPlacedInfoEXT>& from) {
 +  auto prev_next = into.data.pNext;
 +  auto prev_pPlacedAddress = into.data.pPlacedAddress;
@@ -1547,6 +1600,7 @@ index 592248e..7663dbb 100644
 +HOST32_FN(vkQueueSubmit2);
 +HOST32_FN(vkQueueSubmit2KHR);
 +HOST32_FN(vkEnumerateDeviceExtensionProperties);
++HOST32_FN(vkDestroyCommandPool);
 +#undef HOST32_FN
 +
 +template<typename Fn>
@@ -1789,19 +1843,30 @@ index 592248e..7663dbb 100644
 +
 +static std::mutex Memory32Mutex;
 +static std::unordered_map<VkDevice, PlacedDevice32> PlacedDevices32;
-+static std::unordered_map<VkDeviceMemory, DeviceMemory32> DeviceMemories32;
++// Non-dispatchable handles are only unique per device
++static std::map<std::pair<VkDevice, VkDeviceMemory>, DeviceMemory32> DeviceMemories32;
++
++static VkResult HostDeviceExtensions32(VkPhysicalDevice physical_device, const char* layer, std::vector<VkExtensionProperties>& exts) {
++  auto fn = Host32(Host32_vkEnumerateDeviceExtensionProperties, LDR_PTR(vkEnumerateDeviceExtensionProperties));
++  VkResult ret;
++  do {
++    uint32_t count = 0;
++    ret = fn(physical_device, layer, &count, nullptr);
++    if (ret != VK_SUCCESS) {
++      return ret;
++    }
++    exts.resize(count);
++    ret = fn(physical_device, layer, &count, exts.data());
++    exts.resize(count);
++  } while (ret == VK_INCOMPLETE);
++  return ret;
++}
 +
 +static bool HasDeviceExtension32(VkPhysicalDevice physical_device, const char* name) {
-+  auto fn = Host32(Host32_vkEnumerateDeviceExtensionProperties, LDR_PTR(vkEnumerateDeviceExtensionProperties));
-+  uint32_t count = 0;
-+  if (fn(physical_device, nullptr, &count, nullptr) != VK_SUCCESS) {
-+    return false;
-+  }
-+  std::vector<VkExtensionProperties> exts(count);
-+  if (fn(physical_device, nullptr, &count, exts.data()) < VK_SUCCESS) {
++  std::vector<VkExtensionProperties> exts;
++  if (HostDeviceExtensions32(physical_device, nullptr, exts) != VK_SUCCESS) {
 +    return false;
    }
-+  exts.resize(count);
 +  return std::any_of(exts.begin(), exts.end(), [name](const VkExtensionProperties& ext) { return !strcmp(ext.extensionName, name); });
 +}
  
@@ -1822,7 +1887,12 @@ index 592248e..7663dbb 100644
 +  }
 +  if (!has_placed || !placed_features.memoryMapPlaced || placed_props.minPlacedMemoryMapAlignment > 4096) {
 +    fprintf(stderr, "WARNING: The Vulkan driver can't place mapped memory, so 32-bit guests can't map device memory\n");
-+    return LDR_PTR(vkCreateDevice)(physical_device, info, nullptr, out);
++    auto ret = LDR_PTR(vkCreateDevice)(physical_device, info, nullptr, out);
++    if (ret == VK_SUCCESS) {
++      std::lock_guard lk {Memory32Mutex};
++      PlacedDevices32.erase(*out);
++    }
++    return ret;
    }
  
 -  if (!from.data.pRasterizationState.get_pointer()) {
@@ -1850,16 +1920,17 @@ index 592248e..7663dbb 100644
  
 -  if (!from.data.pMultisampleState.get_pointer()) {
 -    into.data.pMultisampleState = nullptr;
--  } else {
--    into.data.pMultisampleState = &(new host_layout<VkPipelineMultisampleStateCreateInfo> {*from.data.pMultisampleState.get_pointer()})->data;
 +  PlacedDevice32 device {
 +    reinterpret_cast<PFN_vkMapMemory2KHR>(LDR_PTR(vkGetDeviceProcAddr)(*out, "vkMapMemory2KHR")),
 +    reinterpret_cast<PFN_vkUnmapMemory2KHR>(LDR_PTR(vkGetDeviceProcAddr)(*out, "vkUnmapMemory2KHR")),
 +    placed_features.memoryUnmapReserve == VK_TRUE,
 +  };
++  std::lock_guard lk {Memory32Mutex};
 +  if (device.map && device.unmap) {
-+    std::lock_guard lk {Memory32Mutex};
 +    PlacedDevices32.insert_or_assign(*out, device);
+   } else {
+-    into.data.pMultisampleState = &(new host_layout<VkPipelineMultisampleStateCreateInfo> {*from.data.pMultisampleState.get_pointer()})->data;
++    PlacedDevices32.erase(*out);
    }
 +  return ret;
 +}
@@ -1868,15 +1939,15 @@ index 592248e..7663dbb 100644
 -    into.data.pDepthStencilState = nullptr;
 -  } else {
 -    into.data.pDepthStencilState = &(new host_layout<VkPipelineDepthStencilStateCreateInfo> {*from.data.pDepthStencilState.get_pointer()})->data;
-+static void TrackMemory32(VkDeviceMemory memory, VkDeviceSize size) {
++static void TrackMemory32(VkDevice device, VkDeviceMemory memory, VkDeviceSize size) {
 +  std::lock_guard lk {Memory32Mutex};
-+  DeviceMemories32.insert_or_assign(memory, DeviceMemory32 {size, nullptr, 0});
++  DeviceMemories32.insert_or_assign({device, memory}, DeviceMemory32 {size, nullptr, 0});
 +}
 +
 +static void FreeMemory32(VkDevice device, VkDeviceMemory memory) {
 +  std::lock_guard lk {Memory32Mutex};
 +  LDR_PTR(vkFreeMemory)(device, memory, nullptr);
-+  if (auto it = DeviceMemories32.find(memory); it != DeviceMemories32.end()) {
++  if (auto it = DeviceMemories32.find({device, memory}); it != DeviceMemories32.end()) {
 +    if (it->second.guest) {
 +      FEX::HLE::UnmapGuestMemory(it->second.guest, it->second.reserved);
 +    }
@@ -1886,14 +1957,14 @@ index 592248e..7663dbb 100644
  
 -  if (!from.data.pColorBlendState.get_pointer()) {
 -    into.data.pColorBlendState = nullptr;
-+static VkResult MapMemory32(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, guest_layout<void**> data) {
++static VkResult MapMemory32(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, guest_layout<void**> data) {
 +  std::unique_lock lk {Memory32Mutex};
 +  auto placed = PlacedDevices32.find(device);
-+  auto mem = DeviceMemories32.find(memory);
++  auto mem = DeviceMemories32.find({device, memory});
 +  void* mapped = nullptr;
 +  if (placed == PlacedDevices32.end() || mem == DeviceMemories32.end()) {
 +    lk.unlock();
-+    auto ret = Host32<PFN_vkMapMemory>(nullptr, LDR_PTR(vkMapMemory), device, "vkMapMemory")(device, memory, offset, VK_WHOLE_SIZE, 0, &mapped);
++    auto ret = Host32<PFN_vkMapMemory>(nullptr, LDR_PTR(vkMapMemory), device, "vkMapMemory")(device, memory, offset, size, 0, &mapped);
 +    if (ret != VK_SUCCESS) {
 +      return ret;
 +    }
@@ -1938,19 +2009,27 @@ index 592248e..7663dbb 100644
 -    into.data.pDynamicState = nullptr;
 -  } else {
 -    into.data.pDynamicState = &(new host_layout<VkPipelineDynamicStateCreateInfo> {*from.data.pDynamicState.get_pointer()})->data;
-+static bool UnmapPlaced32(VkDevice device, VkDeviceMemory memory) {
++// Empty when the memory isn't placed. A failed unmap leaves the memory mapped, so its guest range stays reserved.
++static std::optional<VkResult> UnmapPlaced32(VkDevice device, VkDeviceMemory memory) {
 +  std::lock_guard lk {Memory32Mutex};
 +  auto placed = PlacedDevices32.find(device);
-+  auto mem = DeviceMemories32.find(memory);
++  auto mem = DeviceMemories32.find({device, memory});
 +  if (placed == PlacedDevices32.end() || mem == DeviceMemories32.end() || !mem->second.guest) {
-+    return false;
++    return std::nullopt;
    }
 +  VkMemoryUnmapInfo info {VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO, nullptr,
 +                          placed->second.unmap_reserve ? VkMemoryUnmapFlags {VK_MEMORY_UNMAP_RESERVE_BIT_EXT} : 0, memory};
-+  placed->second.unmap(device, &info);
++  auto ret = placed->second.unmap(device, &info);
++  if (ret != VK_SUCCESS && info.flags) {
++    info.flags = 0;
++    ret = placed->second.unmap(device, &info);
++  }
++  if (ret != VK_SUCCESS) {
++    return ret;
++  }
 +  FEX::HLE::UnmapGuestMemory(mem->second.guest, mem->second.reserved);
 +  mem->second.guest = nullptr;
-+  return true;
++  return VK_SUCCESS;
  }
  
 -bool fex_custom_repack_exit(guest_layout<VkGraphicsPipelineCreateInfo>& into, const host_layout<VkGraphicsPipelineCreateInfo>& from) {
@@ -1966,14 +2045,14 @@ index 592248e..7663dbb 100644
 -  delete from.data.pDynamicState;
 -  return false;
 +VkResult fexfn_impl_libvulkan_vkMapMemory2(VkDevice device, const VkMemoryMapInfo* info, guest_layout<void**> data) {
-+  return MapMemory32(device, info->memory, info->offset, data);
++  return MapMemory32(device, info->memory, info->offset, info->size, data);
  }
  
 -void fex_custom_repack_entry(host_layout<VkSubmitInfo>& into, const guest_layout<VkSubmitInfo>& from) {
 -  default_fex_custom_repack_entry(into, from);
 -  into.data.pCommandBuffers = RepackStructArray<false>(from.data.commandBufferCount.data, from.data.pCommandBuffers).data();
 +VkResult fexfn_impl_libvulkan_vkMapMemory2KHR(VkDevice device, const VkMemoryMapInfo* info, guest_layout<void**> data) {
-+  return MapMemory32(device, info->memory, info->offset, data);
++  return MapMemory32(device, info->memory, info->offset, info->size, data);
  }
  
 -bool fex_custom_repack_exit(guest_layout<VkSubmitInfo>& into, const host_layout<VkSubmitInfo>& from) {
@@ -1988,8 +2067,8 @@ index 592248e..7663dbb 100644
 -void fex_custom_repack_entry(host_layout<VkCommandBufferBeginInfo>& into, const guest_layout<VkCommandBufferBeginInfo>& from) {
 -  default_fex_custom_repack_entry(into, from);
 +VkResult fexfn_impl_libvulkan_vkUnmapMemory2(VkDevice device, const VkMemoryUnmapInfo* info) {
-+  if (UnmapPlaced32(device, info->memory)) {
-+    return VK_SUCCESS;
++  if (auto ret = UnmapPlaced32(device, info->memory)) {
++    return *ret;
 +  }
 +  return Host32(Host32_vkUnmapMemory2, LDR_PTR(vkUnmapMemory2), device, "vkUnmapMemory2")(device, info);
 +}
@@ -1998,8 +2077,8 @@ index 592248e..7663dbb 100644
 -    into.data.pInheritanceInfo = nullptr;
 -    return;
 +VkResult fexfn_impl_libvulkan_vkUnmapMemory2KHR(VkDevice device, const VkMemoryUnmapInfo* info) {
-+  if (UnmapPlaced32(device, info->memory)) {
-+    return VK_SUCCESS;
++  if (auto ret = UnmapPlaced32(device, info->memory)) {
++    return *ret;
    }
 -  into.data.pInheritanceInfo = new VkCommandBufferInheritanceInfo;
 -  auto src = host_layout<VkCommandBufferInheritanceInfo> {*from.data.pInheritanceInfo.get_pointer()}.data;
@@ -2011,6 +2090,44 @@ index 592248e..7663dbb 100644
 -bool fex_custom_repack_exit(guest_layout<VkCommandBufferBeginInfo>& into, const host_layout<VkCommandBufferBeginInfo>& from) {
 -  delete from.data.pInheritanceInfo;
 -  return false;
++// Command buffers are the only dispatchable objects guests create and destroy in bulk, so their handle
++// slots are reused. Destroying a pool frees its command buffers.
++static std::mutex CommandPools32Mutex;
++static std::map<std::pair<VkDevice, VkCommandPool>, std::unordered_set<VkCommandBuffer>> CommandPools32;
++
++static void TrackCommandBuffers32(VkDevice device, VkCommandPool pool, std::span<const VkCommandBuffer> buffers) {
++  std::lock_guard lk {CommandPools32Mutex};
++  CommandPools32[{device, pool}].insert(buffers.begin(), buffers.end());
+ }
+ 
+-void fex_custom_repack_entry(host_layout<VkPipelineCacheCreateInfo>& into, const guest_layout<VkPipelineCacheCreateInfo>& from) {
+-  default_fex_custom_repack_entry(into, from);
++static void ForgetCommandBuffers32(VkDevice device, VkCommandPool pool, std::span<const VkCommandBuffer> buffers) {
++  std::lock_guard lk {CommandPools32Mutex};
++  auto it = CommandPools32.find({device, pool});
++  for (auto buffer : buffers) {
++    if (buffer && it != CommandPools32.end() && it->second.erase(buffer)) {
++      ForgetHostObject(buffer);
++    }
++  }
++}
+ 
+-  // Same underlying layout, so there's nothing to do
+-  into.data.pInitialData = from.data.pInitialData.get_pointer();
++void fexfn_impl_libvulkan_vkDestroyCommandPool(VkDevice device, VkCommandPool pool, const VkAllocationCallbacks*) {
++  Host32(Host32_vkDestroyCommandPool, LDR_PTR(vkDestroyCommandPool), device, "vkDestroyCommandPool")(device, pool, nullptr);
++  std::lock_guard lk {CommandPools32Mutex};
++  if (auto it = CommandPools32.find({device, pool}); it != CommandPools32.end()) {
++    for (auto buffer : it->second) {
++      ForgetHostObject(buffer);
++    }
++    CommandPools32.erase(it);
++  }
+ }
+ 
+-bool fex_custom_repack_exit(guest_layout<VkPipelineCacheCreateInfo>& into, const host_layout<VkPipelineCacheCreateInfo>& from) {
+-  // Nothing to do
+-  return false;
 +static VkResult QueueSubmit2(PFN_vkQueueSubmit2 fn, VkQueue queue, uint32_t count, guest_layout<const VkSubmitInfo2*> submits, VkFence fence) {
 +  auto host = RepackStructArray(count, submits);
 +  auto ret = fn(queue, count, host.data(), fence);
@@ -2018,19 +2135,19 @@ index 592248e..7663dbb 100644
 +  return ret;
  }
  
--void fex_custom_repack_entry(host_layout<VkPipelineCacheCreateInfo>& into, const guest_layout<VkPipelineCacheCreateInfo>& from) {
+-void fex_custom_repack_entry(host_layout<VkRenderPassBeginInfo>& into, const guest_layout<VkRenderPassBeginInfo>& from) {
 -  default_fex_custom_repack_entry(into, from);
 +VkResult fexfn_impl_libvulkan_vkQueueSubmit2(VkQueue queue, uint32_t count, guest_layout<const VkSubmitInfo2*> submits, VkFence fence) {
 +  return QueueSubmit2(Host32(Host32_vkQueueSubmit2, LDR_PTR(vkQueueSubmit2)), queue, count, submits, fence);
 +}
  
 -  // Same underlying layout, so there's nothing to do
--  into.data.pInitialData = from.data.pInitialData.get_pointer();
+-  into.data.pClearValues = reinterpret_cast<const VkClearValue*>(from.data.pClearValues.get_pointer());
 +VkResult fexfn_impl_libvulkan_vkQueueSubmit2KHR(VkQueue queue, uint32_t count, guest_layout<const VkSubmitInfo2*> submits, VkFence fence) {
 +  return QueueSubmit2(Host32(Host32_vkQueueSubmit2KHR, LDR_PTR(vkQueueSubmit2KHR)), queue, count, submits, fence);
  }
  
--bool fex_custom_repack_exit(guest_layout<VkPipelineCacheCreateInfo>& into, const host_layout<VkPipelineCacheCreateInfo>& from) {
+-bool fex_custom_repack_exit(guest_layout<VkRenderPassBeginInfo>& into, const host_layout<VkRenderPassBeginInfo>& from) {
 -  // Nothing to do
 -  return false;
 +// Device extensions whose commands or chained structs this thunk can't forward for 32-bit guests
@@ -2173,18 +2290,10 @@ index 592248e..7663dbb 100644
 +
 +VkResult fexfn_impl_libvulkan_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice physical_device, const char* layer, uint32_t* count,
 +                                                                   VkExtensionProperties* props) {
-+  auto fn = Host32(Host32_vkEnumerateDeviceExtensionProperties, LDR_PTR(vkEnumerateDeviceExtensionProperties));
-+  uint32_t host_count = 0;
-+  auto ret = fn(physical_device, layer, &host_count, nullptr);
-+  if (ret != VK_SUCCESS) {
++  std::vector<VkExtensionProperties> all;
++  if (auto ret = HostDeviceExtensions32(physical_device, layer, all); ret != VK_SUCCESS) {
 +    return ret;
 +  }
-+  std::vector<VkExtensionProperties> all(host_count);
-+  ret = fn(physical_device, layer, &host_count, all.data());
-+  if (ret != VK_SUCCESS && ret != VK_INCOMPLETE) {
-+    return ret;
-+  }
-+  all.resize(host_count);
 +  std::erase_if(all, [](const VkExtensionProperties& ext) { return UnsupportedDeviceExtensions32.contains(ext.extensionName); });
 +  if (!props) {
 +    *count = all.size();
@@ -2195,17 +2304,13 @@ index 592248e..7663dbb 100644
 +  *count = written;
 +  return written < all.size() ? VK_INCOMPLETE : VK_SUCCESS;
  }
- 
--void fex_custom_repack_entry(host_layout<VkRenderPassBeginInfo>& into, const guest_layout<VkRenderPassBeginInfo>& from) {
--  default_fex_custom_repack_entry(into, from);
++
 +struct Custom32Function {
 +  std::string_view name;
 +  PFN_vkVoidFunction impl;
 +  PFN_vkVoidFunction* host;
 +};
- 
--  // Same underlying layout, so there's nothing to do
--  into.data.pClearValues = reinterpret_cast<const VkClearValue*>(from.data.pClearValues.get_pointer());
++
 +#define CUSTOM32(name) Custom32Function {#name, (PFN_vkVoidFunction)fexfn_impl_libvulkan_##name, (PFN_vkVoidFunction*)&Host32_##name}
 +static const Custom32Function Custom32Functions[] = {
 +  CUSTOM32(vkBindBufferMemory2),
@@ -2239,6 +2344,7 @@ index 592248e..7663dbb 100644
 +  CUSTOM32(vkQueueSubmit2),
 +  CUSTOM32(vkQueueSubmit2KHR),
 +  CUSTOM32(vkEnumerateDeviceExtensionProperties),
++  CUSTOM32(vkDestroyCommandPool),
 +};
 +#undef CUSTOM32
 +
@@ -2248,17 +2354,15 @@ index 592248e..7663dbb 100644
 +      continue;
 +    }
 +    auto host = device ? LDR_PTR(vkGetDeviceProcAddr)(device, fn.name.data()) : LDR_PTR(vkGetInstanceProcAddr)(instance, fn.name.data());
-+    if (host) {
-+      *fn.host = host;
++    if (!host) {
++      return nullptr;
 +    }
-+    return *fn.host ? fn.impl : nullptr;
++    *fn.host = host;
++    return fn.impl;
 +  }
 +  return nullptr;
- }
- 
--bool fex_custom_repack_exit(guest_layout<VkRenderPassBeginInfo>& into, const host_layout<VkRenderPassBeginInfo>& from) {
--  // Nothing to do
--  return false;
++}
++
 +static PFN_vkVoidFunction RememberHost32Function(std::string_view name, PFN_vkVoidFunction fn) {
 +  static const std::unordered_map<std::string_view, PFN_vkVoidFunction*> slots {
 +    {"vkAcquireNextImage2KHR", (PFN_vkVoidFunction*)&fexldr_ptr_libvulkan_vkAcquireNextImage2KHR},
@@ -2716,13 +2820,13 @@ index 592248e..7663dbb 100644
 +    }
 +  }
 +  return fn;
- }
++}
 +
  #endif
  
  EXPORTS(libvulkan)
 diff --git a/ThunkLibs/libvulkan/libvulkan_interface.cpp b/ThunkLibs/libvulkan/libvulkan_interface.cpp
-index 5aa617c..693f810 100644
+index 5aa617c..f2031dd 100644
 --- a/ThunkLibs/libvulkan/libvulkan_interface.cpp
 +++ b/ThunkLibs/libvulkan/libvulkan_interface.cpp
 @@ -2555,6 +2555,155 @@ struct fex_gen_type<wl_display> : fexgen::opaque_type {};
@@ -2909,7 +3013,21 @@ index 5aa617c..693f810 100644
  #ifndef IS_32BIT_THUNK
  template<>
  struct fex_gen_config<vkFlushMappedMemoryRanges> {};
-@@ -2760,8 +2919,19 @@ struct fex_gen_param<vkCmdUpdateBuffer, 4, const void*> : fexgen::assume_compati
+@@ -2714,8 +2873,13 @@ template<>
+ struct fex_gen_config<vkDestroyImageView> {};
+ template<>
+ struct fex_gen_config<vkCreateCommandPool> {};
++#ifndef IS_32BIT_THUNK
+ template<>
+ struct fex_gen_config<vkDestroyCommandPool> {};
++#else
++template<>
++struct fex_gen_config<vkDestroyCommandPool> : fexgen::custom_host_impl {};
++#endif
+ template<>
+ struct fex_gen_config<vkResetCommandPool> {};
+ #ifndef IS_32BIT_THUNK
+@@ -2760,8 +2924,19 @@ struct fex_gen_param<vkCmdUpdateBuffer, 4, const void*> : fexgen::assume_compati
  template<>
  struct fex_gen_config<vkCmdFillBuffer> {};
  #endif
@@ -2929,7 +3047,7 @@ index 5aa617c..693f810 100644
  #ifndef IS_32BIT_THUNK
  template<>
  struct fex_gen_config<vkCmdBeginQuery> {};
-@@ -2874,8 +3044,15 @@ struct fex_gen_param<vkCmdPushConstants, 5, const void*> : fexgen::assume_compat
+@@ -2874,8 +3049,15 @@ struct fex_gen_param<vkCmdPushConstants, 5, const void*> : fexgen::assume_compat
  #endif
  
  // TODO: Should be custom_host_impl since there may be more than one VkGraphicsPipelineCreateInfo and more than one output pipeline
@@ -2945,7 +3063,7 @@ index 5aa617c..693f810 100644
  template<>
  struct fex_gen_config<vkCreateFramebuffer> {};
  template<>
-@@ -3114,8 +3291,13 @@ struct fex_gen_config<vkCmdSetPrimitiveRestartEnable> {};
+@@ -3114,8 +3296,13 @@ struct fex_gen_config<vkCmdSetPrimitiveRestartEnable> {};
  template<>
  struct fex_gen_config<vkMapMemory2> {};
  #endif
@@ -2959,7 +3077,7 @@ index 5aa617c..693f810 100644
  #ifndef IS_32BIT_THUNK
  template<>
  struct fex_gen_config<vkGetDeviceImageSubresourceLayout> {};
-@@ -3498,8 +3680,15 @@ struct fex_gen_config<vkCmdSetLineStippleKHR> {};
+@@ -3498,8 +3685,15 @@ struct fex_gen_config<vkCmdSetLineStippleKHR> {};
  #endif
  template<>
  struct fex_gen_config<vkGetPhysicalDeviceCalibrateableTimeDomainsKHR> {};
@@ -2975,7 +3093,7 @@ index 5aa617c..693f810 100644
  #ifndef IS_32BIT_THUNK
  template<>
  struct fex_gen_config<vkCmdBindDescriptorSets2KHR> {};
-@@ -4357,4 +4546,558 @@ struct fex_gen_config<vkGetPhysicalDeviceXlibPresentationSupportKHR> : fexgen::c
+@@ -4357,4 +4551,558 @@ struct fex_gen_config<vkGetPhysicalDeviceXlibPresentationSupportKHR> : fexgen::c
  template<>
  struct fex_gen_param<vkGetPhysicalDeviceXlibPresentationSupportKHR, 2, Display*> : fexgen::ptr_passthrough {};
  
