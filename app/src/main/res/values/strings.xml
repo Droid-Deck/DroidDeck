@@ -1666,6 +1666,8 @@
     <string name="games_play_steam">Play Steam</string>
     <string name="games_play_steamvr">Play SteamVR</string>
     <string name="games_files">Game files</string>
+    <string name="games_files_android">Open in Android Files</string>
+    <string name="games_files_android_unavailable">Could not open this folder in Android Files.</string>
     <string name="games_prefix">Proton prefix</string>
     <string name="games_saves_looking">Looking for saves…</string>
     <string name="games_saves_none">No save folder found by name. Export takes the whole user folder.</string>
