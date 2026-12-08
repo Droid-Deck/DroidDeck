@@ -340,6 +340,14 @@ Things this needed, found the hard way:
   against `CLOSE_RANGE_CLOEXEC`); children never send it along with a handoff; and the hook closes
   copies in every other process (`DDH_WORKER_PID`), so a worker's exit is seen when its program
   exits. A worker that lost its binder fd was killed by Android within milliseconds.
+- **The program's fds are placed after the exec.** Until the exec, the worker's binder threads keep
+  reading their driver fd, and libbinder aborts on any error there but `EBADF`
+  (`IPCThreadState::joinThreadPool`: "getAndExecuteCommand(fd=4) returned unexpected error -13,
+  aborting"). A `dup2()` of a guest fd onto that number (fd 4 on a Poco F7) killed the worker before
+  its program ran, and a session whose inner `droiddeck-session` died that way ended with status 0
+  two seconds after it started. The worker moves every fd above the binder fds and hands
+  `libddexec.so` the list in `DDH_PLACE_FDS` (`source:target,...`); it places them before the
+  program starts, when the exec has ended every other thread, and drops the variable.
 - **A session of its own (`setsid`) for every worker.** All app processes are in zygote's process
   group, so a program signalling its group reached the app itself (the hook also refuses
   `kill(0)`/`kill(-pgid)` into zygote's group, and `kill(-1)`). `reap_orphans` in the session
