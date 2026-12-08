@@ -641,8 +641,12 @@ static long inject(pid_t tid, long nr, long a0, long a1, long a2, long a3) {
   struct user_pt_regs after;
   if (regs_get(tid, NT_PRSTATUS, &after, sizeof(after)) != 0) die("regs of %d", tid);
   if (regs_set(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0) die("restore regs of %d", tid);
+  // A signal a kill or tgkill sent cannot be queued from another process with its siginfo; tgkill keeps it
+  // pending, with this process named as its sender.
   for (int i = 0; i < nheld; i++)
-    if (syscall(SYS_rt_tgsigqueueinfo, target, tid, held[i].si_signo, &held[i]) != 0) syscall(SYS_tgkill, target, tid, held[i].si_signo);
+    if (syscall(SYS_rt_tgsigqueueinfo, target, tid, held[i].si_signo, &held[i]) != 0 &&
+        syscall(SYS_tgkill, target, tid, held[i].si_signo) != 0)
+      say("thread %d: signal %d could not be given back: %s", tid, held[i].si_signo, strerror(errno));
   return stepped ? (long)after.regs[0] : -EINTR;
 }
 
@@ -882,10 +886,14 @@ static void step_to_call(pid_t tid, struct user_pt_regs *r, uint64_t ranges[][2]
     if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) != 0 || waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status))
       give_up("thread %d could not be stepped to a call: %s", tid, strerror(errno));
     if (WSTOPSIG(status) != SIGTRAP) {
+      // let go of the thread with the signal it stopped for: delivered as it came, siginfo and all
       int sig = WSTOPSIG(status);
-      siginfo_t info;
-      if (ptrace(PTRACE_GETSIGINFO, tid, 0, &info) != 0 || syscall(SYS_rt_tgsigqueueinfo, target, tid, sig, &info) != 0)
-        syscall(SYS_tgkill, target, tid, sig);
+      if (ptrace(PTRACE_DETACH, tid, 0, (void *)(long)sig) != 0) {
+        siginfo_t info;
+        if ((ptrace(PTRACE_GETSIGINFO, tid, 0, &info) != 0 || syscall(SYS_rt_tgsigqueueinfo, target, tid, sig, &info) != 0) &&
+            syscall(SYS_tgkill, target, tid, sig) != 0)
+          say("thread %d: signal %d could not be given back: %s", tid, sig, strerror(errno));
+      }
       give_up("thread %d took signal %d while being stepped to a call; the session runs on, try again", tid, sig);
     }
     if (regs_get(tid, NT_PRSTATUS, r, sizeof(*r)) != 0) give_up("thread %d: registers unreadable while stepping", tid);
