@@ -35,4 +35,6 @@
     <string name="input_read_timing">Baca pengukuran</string>
     <string name="input_latency_hint">Mengukur pengiriman dari Android hingga publikasi ke transport input yang ada. Tidak termasuk kedatangan Bluetooth, polling tamu, rendering, dan latensi layar. Perekaman mati secara default.</string>
     <string name="input_normal_binding">Gunakan penetapan input normal</string>
+    <string name="input_command_zoom_in">Perbesar game</string>
+    <string name="input_command_zoom_out">Perkecil game</string>
 </resources>

@@ -35,4 +35,6 @@
     <string name="input_read_timing">Ölçümleri oku</string>
     <string name="input_latency_hint">Android\'den mevcut giriş aktarımına yayına kadar ölçer. Bluetooth varışı, konuk yoklaması, oluşturma ve ekran gecikmesi hariçtir. Kayıt varsayılan olarak kapalıdır.</string>
     <string name="input_normal_binding">Normal giriş atamasını kullan</string>
+    <string name="input_command_zoom_in">Oyunu büyüt</string>
+    <string name="input_command_zoom_out">Oyunu küçült</string>
 </resources>

@@ -35,4 +35,6 @@
     <string name="input_read_timing">Läs mätningar</string>
     <string name="input_latency_hint">Mäter sändningen från Android till publicering i den befintliga indatatransporten. Bluetoothankomst, gästpollning, rendering och skärmfördröjning ingår inte. Inspelning är av som standard.</string>
     <string name="input_normal_binding">Använd normal indatatilldelning</string>
+    <string name="input_command_zoom_in">Förstora spelet</string>
+    <string name="input_command_zoom_out">Förminska spelet</string>
 </resources>

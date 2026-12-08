@@ -35,4 +35,6 @@
     <string name="input_read_timing">측정값 읽기</string>
     <string name="input_latency_hint">Android 전달부터 기존 입력 전송으로의 게시까지 측정합니다. Bluetooth 도착, 게스트 폴링, 렌더링 및 디스플레이 지연은 포함되지 않습니다. 기록은 기본적으로 꺼져 있습니다.</string>
     <string name="input_normal_binding">일반 입력 지정 사용</string>
+    <string name="input_command_zoom_in">게임 확대</string>
+    <string name="input_command_zoom_out">게임 축소</string>
 </resources>

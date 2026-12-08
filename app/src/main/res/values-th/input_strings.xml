@@ -35,4 +35,6 @@
     <string name="input_read_timing">อ่านค่าที่วัด</string>
     <string name="input_latency_hint">วัดการส่งจาก Android จนถึงการเผยแพร่ไปยังช่องทางอินพุตที่มีอยู่ ไม่รวมการมาถึงของ Bluetooth การโพลของเกสต์ การเรนเดอร์ และความหน่วงของหน้าจอ การบันทึกปิดอยู่โดยค่าเริ่มต้น</string>
     <string name="input_normal_binding">ใช้การกำหนดอินพุตปกติ</string>
+    <string name="input_command_zoom_in">ขยายเกม</string>
+    <string name="input_command_zoom_out">ย่อเกม</string>
 </resources>

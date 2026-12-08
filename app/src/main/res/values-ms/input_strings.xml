@@ -35,4 +35,6 @@
     <string name="input_read_timing">Baca ukuran</string>
     <string name="input_latency_hint">Mengukur penghantaran dari Android hingga penerbitan ke pengangkutan input sedia ada. Tidak termasuk ketibaan Bluetooth, pengundian tetamu, pemaparan dan kependaman skrin. Rakaman dimatikan secara lalai.</string>
     <string name="input_normal_binding">Gunakan penetapan input biasa</string>
+    <string name="input_command_zoom_in">Besarkan permainan</string>
+    <string name="input_command_zoom_out">Kecilkan permainan</string>
 </resources>
