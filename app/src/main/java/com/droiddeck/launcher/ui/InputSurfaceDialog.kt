@@ -336,6 +336,14 @@ fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChanged: () -> 
             val element = InputSurfaceElement(kind.control, (1f - w) / 2, (1f - h) / 2, w, h, newInputId(), kind, name)
             draft.elements = draft.elements + element; draft.selected = element.id
             draft.adding = false; draft.toolsExpanded = false }) { Text(stringResource(kind.label())) }
+        for (control in listOf(InputControl.L3, InputControl.R3).filter { button -> draft.elements.none { it.control == button } }) {
+            PadTextButton(onClick = { draft.checkpoint()
+                val size = .16f
+                val element = InputSurfaceElement(control, (1f - size) / 2, (1f - size) / 2, size, size,
+                    newInputId(), InputElementKind.BUTTON, control.label, buttonShape = InputButtonShape.CIRCLE)
+                draft.elements = draft.elements + element; draft.selected = element.id
+                draft.adding = false; draft.toolsExpanded = false }) { Text(control.label) }
+        }
         val missing = remember(draft.elements, draft.canvas) { draft.missing(context) }
         if (missing.isNotEmpty()) HorizontalDivider()
         for (element in missing) PadTextButton(onClick = { draft.restore(context, element); draft.adding = false; draft.toolsExpanded = false }) {
