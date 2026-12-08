@@ -242,6 +242,29 @@ pub fn ff_enabled(v: Option<&[u8]>) -> bool {
     v.map(trim) != Some(b"0")
 }
 
+/// One turn of the engine thread: tick at `now`, hand each motor update to `send` (with no engine
+/// state borrowed: the caller's lock is not held across it) and report its fate. Returns when the
+/// engine wants its next turn (None: idle until an API call kicks it).
+pub fn pump(lock: &mut dyn FnMut(&mut dyn FnMut(&mut Engine)), now: u64, send: &mut dyn FnMut(&Datagram) -> bool) -> Option<u64> {
+    let mut t = Tick::default();
+    lock(&mut |en| t = en.tick(now));
+    if t.datagrams().is_empty() {
+        return t.wake;
+    }
+    let mut ok = [false; MAX_SLOTS];
+    for (i, d) in t.datagrams().iter().enumerate() {
+        ok[i] = send(d);
+    }
+    let mut wake = None;
+    lock(&mut |en| {
+        for (i, d) in t.datagrams().iter().enumerate() {
+            en.sent(d.slot as usize, ok[i], now);
+        }
+        wake = en.wake_at(now);
+    });
+    wake
+}
+
 // ---------------------------------------------------------------------------------------------
 // evaluation
 

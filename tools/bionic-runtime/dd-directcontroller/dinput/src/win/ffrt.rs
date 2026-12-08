@@ -14,7 +14,7 @@
 use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use core::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, AtomicUsize};
 
-use crate::ff::{self, Datagram, Engine, FfEffect, MAX_SLOTS};
+use crate::ff::{self, Datagram, Engine, FfEffect};
 
 use super::ffi::*;
 use super::rt::Lock;
@@ -217,24 +217,13 @@ fn set_state_fn() -> Option<SetStateFn> {
 unsafe extern "system" fn ticker(_arg: *mut core::ffi::c_void) -> u32 {
     loop {
         let now = mono_ns();
-        let t = ENGINE.lock().tick(now);
-        let mut wake = t.wake;
-        if !t.datagrams().is_empty() {
-            let mut ok = [false; MAX_SLOTS];
-            for (i, d) in t.datagrams().iter().enumerate() {
-                match send(d) {
-                    Ok(()) => ok[i] = true,
-                    Err(e) => note_failure(d, e, now),
-                }
+        let wake = ff::pump(&mut |f| f(&mut ENGINE.lock()), now, &mut |d| match send(d) {
+            Ok(()) => true,
+            Err(e) => {
+                note_failure(d, e, now);
+                false
             }
-            wake = {
-                let mut en = ENGINE.lock();
-                for (i, d) in t.datagrams().iter().enumerate() {
-                    en.sent(d.slot as usize, ok[i], now);
-                }
-                en.wake_at(now)
-            };
-        }
+        });
         // Idle: no timeout, the next API call that matters kicks (an auto-reset event: a kick that
         // lands between the tick and the wait makes the wait return at once).
         let ms = match wake {

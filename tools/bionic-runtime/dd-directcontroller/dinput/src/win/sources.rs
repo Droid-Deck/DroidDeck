@@ -29,7 +29,7 @@ use super::ffi::*;
 use super::rt::{env, env_is, Lock, Text, W};
 use crate::mapping::Sources;
 use crate::pad::{Ranges, ABS_CNT};
-use crate::ring::{self, Desc, Kind, Snap, View};
+use crate::ring::{self, Kind, Snap, View};
 
 pub const PADS: usize = 4;
 const RECHECK_MS: u64 = 1000;
@@ -222,9 +222,9 @@ fn exists(u: &[u8]) -> bool {
     forms(u).any(|p| unsafe { GetFileAttributesW(p.as_ptr()) } != INVALID_FILE_ATTRIBUTES)
 }
 
-/// Map `len` bytes of the file read-only. Ok(base) / Err(true) = there but too small / Err(false) =
-/// could not open or map it.
-fn map_file(path: &[WCHAR], len: usize) -> Result<*const c_void, bool> {
+/// Map `len` bytes of the file read-only: Ok((base, file size)), Err(Some(size)) = there but smaller,
+/// Err(None) = could not open or map it.
+fn map_file(path: &[WCHAR], len: usize) -> Result<(*const c_void, u64), Option<u64>> {
     unsafe {
         let f = CreateFileW(
             path.as_ptr(),
@@ -236,24 +236,28 @@ fn map_file(path: &[WCHAR], len: usize) -> Result<*const c_void, bool> {
             core::ptr::null_mut(),
         );
         if f == INVALID_HANDLE_VALUE {
-            return Err(false);
+            return Err(None);
         }
         let mut size = 0i64;
-        if GetFileSizeEx(f, &mut size) == 0 || size < len as i64 {
+        if GetFileSizeEx(f, &mut size) == 0 {
             CloseHandle(f);
-            return Err(true);
+            return Err(None);
+        }
+        if size < len as i64 {
+            CloseHandle(f);
+            return Err(Some(size.max(0) as u64));
         }
         let m = CreateFileMappingW(f, core::ptr::null_mut(), PAGE_READONLY, 0, 0, core::ptr::null());
         CloseHandle(f);
         if m.is_null() {
-            return Err(false);
+            return Err(None);
         }
         let v = MapViewOfFile(m, FILE_MAP_READ, 0, 0, len);
         CloseHandle(m); // the view keeps the section alive
         if v.is_null() {
-            return Err(false);
+            return Err(None);
         }
-        Ok(v as *const c_void)
+        Ok((v as *const c_void, size as u64))
     }
 }
 
@@ -264,44 +268,39 @@ enum Open {
     Missing,
 }
 
-/// Open an app ring (`slot`'s file) or a Steam virtual pad (`steam`).
+/// Open an app ring (`slot`'s file) or a Steam virtual pad (`steam`): crate::ring's verdicts on what
+/// the file holds.
 fn open(u: &[u8], steam: bool) -> Open {
     let len = if steam { ring::UINPUT_FILE_MIN } else { ring::RING_SIZE };
     for p in forms(u) {
-        match map_file(&p, len) {
-            Ok(base) => {
-                let view = View(base as *const u8);
-                if !view.valid() {
-                    unsafe { UnmapViewOfFile(base) };
-                    return Open::Foreign("not a version-2 controller ring");
-                }
-                let mut name = Text::<96>::new();
-                let mut ranges = Ranges::APP;
-                if steam {
-                    let mut d = [0u8; ring::DESC_SIZE];
-                    for (i, b) in d.iter_mut().enumerate() {
-                        *b = unsafe { core::ptr::read_volatile((base as *const u8).add(ring::DESC_OFFSET + i)) };
-                    }
-                    let Some(desc) = Desc::parse(&d) else {
-                        unsafe { UnmapViewOfFile(base) };
-                        return Open::Foreign("no uinput description");
-                    };
-                    if !desc.gamepad {
-                        unsafe { UnmapViewOfFile(base) };
-                        return Open::Foreign("not a gamepad");
-                    }
-                    let mut info = [(0i32, 0i32); ABS_CNT];
-                    info.copy_from_slice(&desc.absinfo);
-                    ranges = Ranges::from_absinfo(&desc.absbits, &info);
-                    let _ = write!(name, "\"{}\" {:04x}:{:04x}", desc.name_str(), desc.vendor, desc.product);
-                } else {
-                    let _ = write!(name, "{}", W(&p[..p.len() - 1]));
-                }
-                return Open::Ok(Mapped { base, view, gen: view.generation(), token: TOKEN.fetch_add(1, Ordering::Relaxed), ranges, name });
+        let (base, size) = match map_file(&p, len) {
+            Ok(x) => x,
+            Err(Some(_)) => return Open::Foreign(if steam { "smaller than a uinput ring file" } else { "smaller than a ring" }),
+            Err(None) => continue,
+        };
+        let view = View(base as *const u8);
+        let mut name = Text::<96>::new();
+        let mut ranges = Ranges::APP;
+        let verdict = if steam {
+            let mut d = [0u8; ring::DESC_SIZE];
+            for (i, b) in d.iter_mut().enumerate() {
+                *b = unsafe { core::ptr::read_volatile((base as *const u8).add(ring::DESC_OFFSET + i)) };
             }
-            Err(true) => return Open::Foreign(if steam { "smaller than a uinput ring file" } else { "smaller than a ring" }),
-            Err(false) => {}
+            ring::steam_verdict(size, &view, &d).map(|desc| {
+                let mut info = [(0i32, 0i32); ABS_CNT];
+                info.copy_from_slice(&desc.absinfo);
+                ranges = Ranges::from_absinfo(&desc.absbits, &info);
+                let _ = write!(name, "\"{}\" {:04x}:{:04x}", desc.name_str(), desc.vendor, desc.product);
+            })
+        } else {
+            let _ = write!(name, "{}", W(&p[..p.len() - 1]));
+            ring::app_verdict(size, &view)
+        };
+        if let Err(why) = verdict {
+            unsafe { UnmapViewOfFile(base) };
+            return Open::Foreign(why);
         }
+        return Open::Ok(Mapped { base, view, gen: view.generation(), token: TOKEN.fetch_add(1, Ordering::Relaxed), ranges, name });
     }
     Open::Missing
 }
@@ -309,8 +308,14 @@ fn open(u: &[u8], steam: bool) -> Open {
 /// The ".uinput-event<K>" files in `dir`, ascending.
 fn list_steam(dir: &[u8]) -> Vec<u32> {
     let mut out = Vec::new();
-    let pat = join(dir, ".uinput-event*");
-    for p in forms(&pat) {
+    // the directory's DOS path, then the pattern: a '*' in a unix name is not one to convert
+    for mut p in forms(dir) {
+        p.pop();
+        if p.last().is_some_and(|c| *c != b'\\' as u16) {
+            p.push(b'\\' as u16);
+        }
+        p.extend(".uinput-event*".encode_utf16());
+        p.push(0);
         let mut fd: WIN32_FIND_DATAW = unsafe { core::mem::zeroed() };
         let h = unsafe { FindFirstFileW(p.as_ptr(), &mut fd) };
         if h == INVALID_HANDLE_VALUE {
@@ -615,10 +620,7 @@ fn read_mode_file() -> Option<bool> {
         let mut got = 0u32;
         let ok = unsafe { ReadFile(f, &mut c as *mut u8 as *mut c_void, 1, &mut got, core::ptr::null_mut()) };
         unsafe { CloseHandle(f) };
-        if ok != 0 && got == 1 && (c == b'0' || c == b'1') {
-            return Some(c == b'1');
-        }
-        return None;
+        return ring::mode_byte((ok != 0 && got == 1).then_some(c));
     }
     None
 }

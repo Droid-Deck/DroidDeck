@@ -390,6 +390,44 @@ impl Desc {
     }
 }
 
+/// Whether a Steam virtual pad file is a source (with its node; the caller checks that): at least
+/// UINPUT_FILE_MIN bytes, a version-2 ring, a UinputDescription of a gamepad. `desc` = its
+/// DESC_SIZE bytes at DESC_OFFSET.
+pub fn steam_verdict(file_size: u64, v: &View, desc: &[u8]) -> Result<Desc, &'static str> {
+    if file_size < UINPUT_FILE_MIN as u64 {
+        return Err("smaller than a uinput ring file");
+    }
+    if !v.valid() {
+        return Err("not a version-2 controller ring");
+    }
+    let d = Desc::parse(desc).ok_or("no uinput description")?;
+    if !d.gamepad {
+        return Err("not a gamepad");
+    }
+    Ok(d)
+}
+
+/// Whether an app ring file holds a ring this code reads (with its node, a source).
+pub fn app_verdict(file_size: u64, v: &View) -> Result<(), &'static str> {
+    if file_size < RING_SIZE as u64 {
+        return Err("smaller than a ring");
+    }
+    if !v.valid() {
+        return Err("not a version-2 controller ring");
+    }
+    Ok(())
+}
+
+/// The mode file's first byte: Some(true) = '1' direct, Some(false) = '0' Wine's DirectInput, None
+/// = no file or another byte (the mode stays as it is).
+pub fn mode_byte(b: Option<u8>) -> Option<bool> {
+    match b {
+        Some(b'1') => Some(true),
+        Some(b'0') => Some(false),
+        _ => None,
+    }
+}
+
 /// K of a ".uinput-event<K>" file name (exactly that, K in UINPUT_FIRST..=UINPUT_LAST).
 pub fn uinput_number<C: Copy + Into<u32>>(name: &[C]) -> Option<u32> {
     const P: &[u8] = b".uinput-event";
