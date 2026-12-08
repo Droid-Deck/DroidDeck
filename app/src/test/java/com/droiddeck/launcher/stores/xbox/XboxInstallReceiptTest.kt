@@ -37,6 +37,26 @@ class XboxInstallReceiptTest {
         assertFalse(receipt.exists())
     }
 
+    @Test fun aRestoredJobKeepsItsReceiptEvenAfterTheInstalledRecordIsWritten() {
+        val folder = temporary.newFolder()
+        val receipt = receipt(folder, "update\nTitle\nbuild")
+        XboxInstallReceipt.Attempt(restoring = true).begin(installed = true) {
+            XboxInstallReceipt.acknowledge(folder, "TITLE", "build")
+        }
+        assertTrue(receipt.isFile)
+    }
+
+    @Test fun anExplicitUpdateRetiresTheOldReceiptOnlyOnItsFirstRun() {
+        val folder = temporary.newFolder()
+        val old = receipt(folder, "new\nTitle\nold")
+        val attempt = XboxInstallReceipt.Attempt(restoring = false)
+        attempt.begin(installed = true) { XboxInstallReceipt.acknowledge(folder, "TITLE", "old") }
+        assertFalse(old.exists())
+        val current = receipt(folder, "update\nTitle\ncurrent")
+        attempt.begin(installed = true) { XboxInstallReceipt.acknowledge(folder, "TITLE", "current") }
+        assertTrue(current.isFile)
+    }
+
     private fun receipt(folder: File, text: String) =
         File(folder, ".xodus-container/.droiddeck-legacy-unpack/.publish-complete").apply {
             parentFile?.mkdirs()

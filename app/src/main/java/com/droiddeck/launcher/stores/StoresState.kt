@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.stores
 
+import com.droiddeck.launcher.stores.xbox.XboxBackend
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -280,7 +281,7 @@ object StoresState {
         }
     }
 
-    fun install(context: Context, item: CatalogItem, root: java.io.File? = null, language: String? = null) {
+    fun install(context: Context, item: CatalogItem, root: java.io.File? = null, language: String? = null, restoring: Boolean = false) {
         val app = context.applicationContext
         if (item.store == Store.STEAM) { com.droiddeck.launcher.stores.steam.SteamStore.restore(app, item); return }
         val targetRoot = root ?: StoreInstallRoot.defaultTarget(app)?.root ?: StoreInstallRoot.installRoot(app)
@@ -305,12 +306,14 @@ object StoresState {
             )
             com.droiddeck.launcher.stores.download.SavedQueue.remember(app, tagged, target)
             com.droiddeck.launcher.stores.download.DownloadQueue.recordFailed(app, entry, errorMsg) {
-                install(app, tagged, target, code)
+                install(app, tagged, target, code, restoring)
             }
             return
         }
         com.droiddeck.launcher.stores.download.SavedQueue.remember(app, tagged, target)
-        backends[tagged.store]?.install(app, tagged, target) ?: logLine("${tagged.store.label}: this build cannot install yet")
+        val backend = backends[tagged.store]
+        if (restoring && backend === XboxBackend) XboxBackend.install(app, tagged, target, restoring = true)
+        else backend?.install(app, tagged, target) ?: logLine("${tagged.store.label}: this build cannot install yet")
     }
 
     val uninstalling = mutableStateMapOf<String, Float>()

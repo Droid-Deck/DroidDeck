@@ -140,10 +140,13 @@ object XboxBackend : StoreBackend {
         return copy(extra = extra + mapOf("contentId" to choice.getString("contentId"), "format" to format))
     }
 
-    override fun install(context: Context, item: CatalogItem, root: File) {
+    override fun install(context: Context, item: CatalogItem, root: File) =
+        install(context, item, root, restoring = false)
+
+    internal fun install(context: Context, item: CatalogItem, root: File, restoring: Boolean) {
         val app = context.applicationContext
-        if (!item.extra["baseId"].isNullOrBlank()) { XboxContent.install(app, item); return }
-        if (!item.extra["contentId"].isNullOrBlank()) { enqueue(app, item, root); return }
+        if (!item.extra["baseId"].isNullOrBlank()) { XboxContent.install(app, item, restoring); return }
+        if (!item.extra["contentId"].isNullOrBlank()) { enqueue(app, item, root, restoring); return }
         Thread({
             try {
                 val plan = Xodus.run(app, listOf("resolve-package", item.id, "--json", "--market", item.extra["market"] ?: Xodus.market()))
@@ -153,10 +156,10 @@ object XboxBackend : StoreBackend {
                 if (plan.getString("status") == "ready" && choices.size == 1) {
                     val selected = item.chosen(choices.single())
                     com.droiddeck.launcher.stores.download.SavedQueue.remember(app, selected, root)
-                    enqueue(app, selected, root)
+                    enqueue(app, selected, root, restoring)
                 } else StoresState.post { packageChoice = PackageChoice(item, root, choices) }
             } catch (e: Exception) {
-                DownloadQueue.recordFailed(app, DownloadEntry(store, item.id, item.title), e.message ?: "Xbox package could not be resolved.") { install(app, item, root) }
+                DownloadQueue.recordFailed(app, DownloadEntry(store, item.id, item.title), e.message ?: "Xbox package could not be resolved.") { install(app, item, root, restoring) }
             }
         }, "xbox-package").start()
     }
@@ -171,12 +174,13 @@ object XboxBackend : StoreBackend {
         enqueue(context, item, root)
     }
 
-    private fun enqueue(context: Context, item: CatalogItem, root: File) {
+    private fun enqueue(context: Context, item: CatalogItem, root: File, restoring: Boolean = false) {
         val app = context.applicationContext
         val folder = StoreInstallRoot.folderFor(app, store, item.id, item.title, root)
         val entry = DownloadEntry(store, item.id, item.title, cover = item.imageUrl, bytesTotal = item.sizeBytes,
             location = StoreInstallRoot.labelFor(app, folder))
-        DownloadQueue.enqueue(app, entry) { XboxInstaller(app, item, folder) }
+        val attempt = XboxInstallReceipt.Attempt(restoring)
+        DownloadQueue.enqueue(app, entry) { XboxInstaller(app, item, folder, attempt) }
     }
 
     override fun uninstall(context: Context, game: InstalledStoreGame) {}

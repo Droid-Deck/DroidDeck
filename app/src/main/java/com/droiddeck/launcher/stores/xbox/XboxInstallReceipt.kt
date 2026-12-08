@@ -5,6 +5,18 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 internal object XboxInstallReceipt {
+    // Retried jobs reuse their queue factory. Restored jobs may already have
+    // written the sidecar even though they did not finish library registration.
+    class Attempt(restoring: Boolean) {
+        private var fresh = !restoring
+
+        @Synchronized
+        fun begin(installed: Boolean, retirePrevious: () -> Unit) {
+            if (fresh && installed) retirePrevious()
+            fresh = false
+        }
+    }
+
     // The backend may resolve a different content build than the catalog's
     // selection. New receipts use the stable Store ID; old test builds only had
     // a content ID, so acknowledge those only when it matches the selection.

@@ -73,7 +73,7 @@ object SavedQueue {
                             runCatching { com.droiddeck.launcher.stores.gog.GogMaintenance.restore(app, item) }
                                 .onFailure { DownloadQueue.recordFailed(app, DownloadEntry(item.store, item.id, item.title), it.message ?: "GOG recovery failed") }
                         }, "gog-restore").start()
-                    } else StoresState.install(app, item, root)
+                    } else StoresState.install(app, item, root, restoring = true)
                 }
             }
         }, "store-queue-restore").start()

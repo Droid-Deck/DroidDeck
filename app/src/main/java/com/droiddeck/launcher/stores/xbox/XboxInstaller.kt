@@ -10,7 +10,12 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal class XboxInstaller(private val app: Context, private val item: CatalogItem, private val folder: File) : DownloadQueue.DownloadJob {
+internal class XboxInstaller(
+    private val app: Context,
+    private val item: CatalogItem,
+    private val folder: File,
+    private val attempt: XboxInstallReceipt.Attempt,
+) : DownloadQueue.DownloadJob {
     private val cancelled = AtomicBoolean(false)
     private val paused = CountDownLatch(1)
     @Volatile private var child: Xodus.Child? = null
@@ -33,13 +38,14 @@ internal class XboxInstaller(private val app: Context, private val item: Catalog
             val base = XboxContent.base(app, item)
             require(folder.canonicalPath == base.folder.canonicalPath + "/.xbox-content/${item.id}")
             val installed = File(folder, ".droiddeck-content.json")
-            if (legacy && installed.isFile) XboxInstallReceipt.acknowledge(folder, item.id, selected)
+            if (legacy) attempt.begin(installed.isFile) { XboxInstallReceipt.acknowledge(folder, item.id, selected) }
             installed.delete()
             folder.mkdirs()
         } else {
             check(!XboxRuntime.isActive(item.id)) { "Close this Xbox game before updating it." }
-            if (legacy && StoreGameSidecar.read(folder)?.let { it.store == Store.XBOX && it.id == item.id && it.isInstalled } == true) {
-                XboxInstallReceipt.acknowledge(folder, item.id, selected)
+            if (legacy) {
+                val installed = StoreGameSidecar.read(folder)?.let { it.store == Store.XBOX && it.id == item.id && it.isInstalled } == true
+                attempt.begin(installed) { XboxInstallReceipt.acknowledge(folder, item.id, selected) }
             }
             StoreInstalls.markUpdating(folder)
             StoreInstalls.begin(folder, Store.XBOX, item.id, item.title, item.tallImageUrl, item.imageUrl)
