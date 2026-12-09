@@ -63,6 +63,7 @@ private:
     FrameGen fg_;
     Config   cfg_;
     bool     unavailable_ = false;
+    bool     buildTerminalFailure_ = false;
 
     Slot     ring_[2];
     int      curr_ = 0;
