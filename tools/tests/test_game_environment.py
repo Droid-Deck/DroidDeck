@@ -2473,6 +2473,12 @@ class GameEnvironmentTest(unittest.TestCase):
                                         {"WINEDLLOVERRIDES": "d3dgear64=d"})
         self.assertEqual(result["WINEDLLOVERRIDES"], "d3dgear64=d")
 
+    def test_a_shared_null_override_clears_the_inherited_value_before_fixes(self):
+        config = {"version": 1, "shared": {"WINEDLLOVERRIDES": None}, "games": {}}
+        result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "dxgi=n"}, config, "42",
+                                        {"WINEDLLOVERRIDES": "d3dgear64=d"})
+        self.assertEqual(result["WINEDLLOVERRIDES"], "d3dgear64=d")
+
     def test_a_compact_list_keeps_the_fix_and_the_game_override_when_the_merge_expands(self):
         compact = ",".join("d%04d" % i for i in range(1300)) + "=n"
         config = {"version": 1, "shared": {"WINEDLLOVERRIDES": compact},

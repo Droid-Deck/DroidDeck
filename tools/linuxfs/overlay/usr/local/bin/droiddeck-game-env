@@ -861,9 +861,9 @@ def apply_config(env, config, app_id, fixes=None):
         raise ValueError("unsupported environment configuration")
     result = env.copy()
     entries = split_game_gpu(config.get("shared", {}))
-    # An explicit empty shared value clears what the launcher added before this runs, so it must
-    # act on the inherited value before fixes and the game's own value are merged into it.
-    if entries.get("WINEDLLOVERRIDES") == "":
+    # An explicit shared null or empty value clears what the launcher added before this runs, so it
+    # must act on the inherited value before fixes and the game's own value are merged into it.
+    if "WINEDLLOVERRIDES" in entries and entries["WINEDLLOVERRIDES"] in (None, ""):
         result.pop("WINEDLLOVERRIDES", None)
     for name, value in (fixes or {}).items():
         if name == "WINEDLLOVERRIDES" and entries.get(name) and isinstance(value, str):
