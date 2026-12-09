@@ -54,7 +54,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}")
 
-    def launch(self, verb="waitforexitandrun", extra=None):
+    def launch(self, verb="waitforexitandrun", extra=None, exe=None):
         script = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
             "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)) + (
             "dd_game_cpus() { :; }\n"
@@ -64,12 +64,13 @@ class AntiCheatRoutingTest(unittest.TestCase):
         env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record), "DD_PATCHES": str(self.patches),
                "STEAM_COMPAT_INSTALL_PATH": str(self.game), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.steam)}
         env.update(extra or {})
-        result = subprocess.run(["bash", "-c", script, "launcher", verb, str(self.game / "game.exe")],
+        result = subprocess.run(["bash", "-c", script, "launcher", verb, str(exe or self.game / "game.exe")],
                                 env=env, capture_output=True, text=True, timeout=30)
         routed = json.loads(self.record.read_text()) if self.record.exists() else None
         return result, routed
 
-    def chosen_x86_64(self, verb="waitforexitandrun", extra=None):
+    def chosen_x86_64(self, verb="waitforexitandrun", extra=None, exe=None):
+        exe = str(exe or self.game / "game.exe")
         tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
         wrapper = tool / "droiddeck-proton-wrap"
         wrapper.write_text(COMPAT["extra_wrapper_sh"]("proton").replace("/usr/local/bin/droiddeck-fex", str(self.fex)))
@@ -77,10 +78,10 @@ class AntiCheatRoutingTest(unittest.TestCase):
         env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record),
                "STEAM_COMPAT_INSTALL_PATH": str(self.game), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.steam)}
         env.update(extra or {})
-        result = subprocess.run([str(wrapper), verb, str(self.game / "game.exe")], env=env, capture_output=True, text=True, timeout=30)
+        result = subprocess.run([str(wrapper), verb, exe], env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         routed = json.loads(self.record.read_text())
-        self.assertEqual(routed["argv"], ["proton", str(tool / "proton"), verb, str(self.game / "game.exe")])
+        self.assertEqual(routed["argv"], ["proton", str(tool / "proton"), verb, exe])
         return result, routed
 
     def test_a_chosen_x86_64_tool_gets_the_eac_runtime(self):
@@ -119,7 +120,52 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.file("Data/Settings.json")
         result, routed = self.chosen_x86_64()
         self.assertEqual((routed["eac"], routed["be"]), (None, None))
-        self.assertNotIn("anti-cheat", result.stderr)
+        self.assertIn("droiddeck-proton: no anti-cheat files in %s\n" % self.game, result.stderr)
+        self.assertNotIn("anti-cheat files in Data", result.stderr)
+
+    def shortcut(self):
+        self.file("Binaries/Win64/EasyAntiCheat/Settings.json")
+        launcher = self.game / ".droiddeck-launch.bat"
+        launcher.write_text("")
+        return launcher, {"STEAM_COMPAT_INSTALL_PATH": ""}
+
+    def test_a_shortcut_on_a_chosen_x86_64_tool_is_checked_in_its_launcher_folder(self):
+        runtime = self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        launcher, env = self.shortcut()
+        result, routed = self.chosen_x86_64(extra=env, exe=launcher)
+        self.assertEqual((routed["eac"], routed["be"]), (str(runtime), None))
+        self.assertIn("anti-cheat files in Binaries/Win64/EasyAntiCheat/Settings.json; this x86-64 tool runs with its Proton runtime",
+                      result.stderr)
+
+    def test_a_shortcut_on_an_arm64_tool_keeps_its_store_launch(self):
+        self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        launcher, env = self.shortcut()
+        result, routed = self.launch(extra=env, exe=launcher)
+        self.assertIsNone(routed)
+        self.assertIn("stayed", result.stdout)
+        self.assertEqual(result.stderr, "")
+
+    def test_the_steam_install_folder_wins_over_the_launched_program_folder(self):
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        elsewhere = self.root / "Other"
+        (elsewhere / "EasyAntiCheat").mkdir(parents=True)
+        (elsewhere / "EasyAntiCheat" / "Settings.json").write_text("{}")
+        (elsewhere / "game.exe").write_text("")
+        self.file("Data/Settings.json")
+        result, routed = self.chosen_x86_64(exe=elsewhere / "game.exe")
+        self.assertEqual((routed["eac"], routed["be"]), (None, None))
+        self.assertIn("no anti-cheat files in %s" % self.game, result.stderr)
+
+    def test_a_launch_without_a_game_folder_says_so(self):
+        for missing in (True, False):
+            with self.subTest(missing=missing):
+                self.setUp()
+                self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+                exe = self.root / "missing" / "game.exe" if missing else "/game.exe"
+                result, routed = self.chosen_x86_64(extra={"STEAM_COMPAT_INSTALL_PATH": ""}, exe=exe)
+                self.assertEqual((routed["eac"], routed["be"]), (None, None))
+                self.assertIn("no game folder for this launch, so anti-cheat files are not looked for", result.stderr)
 
     def test_a_chosen_x86_64_tool_leaves_other_verbs_alone(self):
         self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")

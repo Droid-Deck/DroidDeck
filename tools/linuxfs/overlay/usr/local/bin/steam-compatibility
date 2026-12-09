@@ -337,16 +337,22 @@ dd_x86_64_proton() {
 
 dd_anticheat_files() {
   case ${verb:-} in waitforexitandrun | run) ;; *) return 1 ;; esac
-  local markers
+  local markers arg
   DD_AC_GAME=${STEAM_COMPAT_INSTALL_PATH:-}
   DD_AC_ROOT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
-  [ -d "$DD_AC_GAME" ] || return 1
+  if [ ! -d "$DD_AC_GAME" ]; then
+    DD_AC_GAME=
+    for arg in "$@"; do
+      case ${arg,,} in ?*/*.exe | ?*/*.bat) [ -f "$arg" ] && DD_AC_GAME=${arg%/*} && break ;; esac
+    done
+  fi
+  [ -n "$DD_AC_GAME" ] || return 3
   markers=$(find "$DD_AC_GAME" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
     -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
   DD_AC_EAC=$(printf '%s\\n' "$markers" | grep -iE '/easyanticheat/settings[.]json$|/easyanticheat_x64[.]so$' | head -n 1)
   DD_AC_BATTLEYE=$(printf '%s\\n' "$markers" | grep -iE '/beclient_x64[.]so$|/beservice_x64[.]exe$' | head -n 1)
   DD_AC_FOUND=${DD_AC_EAC:-$DD_AC_BATTLEYE}
-  [ -n "$DD_AC_FOUND" ]
+  [ -n "$DD_AC_FOUND" ] || return 2
 }
 
 dd_anticheat_bridge() {
@@ -363,7 +369,13 @@ dd_anticheat_bridge() {
 }
 
 dd_anticheat_x86_64() {
-  dd_anticheat_files || return 0
+  local found=0
+  dd_anticheat_files "$@" || found=$?
+  case $found in
+    2) echo "droiddeck-proton: no anti-cheat files in $DD_AC_GAME" >&2 ;;
+    3) echo "droiddeck-proton: no game folder for this launch, so anti-cheat files are not looked for" >&2 ;;
+  esac
+  [ $found -eq 0 ] || return 0
   if dd_anticheat_bridge; then
     echo "droiddeck-proton: anti-cheat files in ${DD_AC_FOUND#$DD_AC_GAME/}; this x86-64 tool runs with its Proton runtime" >&2
   else
@@ -605,7 +617,7 @@ if [ -n "${PROOT_FP_KEY:-}" ] && [ -f "$audit" ]; then
   esac
 fi
 if dd_x86_64_proton "$here"; then
-  dd_anticheat_x86_64
+  dd_anticheat_x86_64 "$@"
   dd_game_cpus
   exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
 fi
