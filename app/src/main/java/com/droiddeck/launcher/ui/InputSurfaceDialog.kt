@@ -35,6 +35,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.composed
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -61,9 +66,9 @@ import com.droiddeck.launcher.input.*
 import com.droiddeck.launcher.session.SessionState
 
 private data class SurfaceSnapshot(val elements: List<InputSurfaceElement>, val actions: Map<String, InputAction>,
-    val clicks: Map<String, InputAction>, val scale: Float, val aspect: Float, val hidden: Set<InputCommand>)
+    val clicks: Map<String, InputAction>, val scale: Float, val aspect: Float, val hidden: Set<InputCommand>, val gamepad: GamepadScaler?)
 
-private class GamepadScaler(private val context: android.content.Context, private val width: Int, private val height: Int,
+private class GamepadScaler(private val context: android.content.Context, val width: Int, val height: Int,
     private val layout: SavedInputLayout) {
     private fun generator(scale: Float) = LegacyGamepadLayout(context, width, height, scale = scale)
     val ids = generator(1f).elements().map { it.id }.toSet()
@@ -80,6 +85,7 @@ private class GamepadScaler(private val context: android.content.Context, privat
 private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputBindings, val defaults: List<InputSurfaceElement>? = null,
     private val defaultsFrame: Float = 0f, private var gamepad: GamepadScaler? = null, snap: Boolean = true) {
     val hasGamepad get() = gamepad != null
+    val gamepadFrame get() = gamepad?.let { it.width to it.height }
     var elements by mutableStateOf(layout.elements)
     var actions by mutableStateOf(preset.elements)
     var clicks by mutableStateOf(preset.clicks)
@@ -122,8 +128,22 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
     val dirty get() = elements != layout.elements || actions != preset.elements || clicks != preset.clicks || layoutScale != layout.scale ||
         aspect != layout.aspect || hidden != layout.style.hidden
     private var lastAssigned: String? = null
-    fun checkpoint() { lastAssigned = null; history = (history + SurfaceSnapshot(elements, actions, clicks, layoutScale, aspect, hidden)).takeLast(40) }
-    fun undo() { lastAssigned = null; history.lastOrNull()?.let { elements = it.elements; actions = it.actions; clicks = it.clicks; layoutScale = it.scale; aspect = it.aspect; hidden = it.hidden; history = history.dropLast(1) } }
+    fun checkpoint() { lastAssigned = null; history = (history + SurfaceSnapshot(elements, actions, clicks, layoutScale, aspect, hidden, gamepad)).takeLast(40) }
+    fun undo() {
+        val saved = history.lastOrNull() ?: return
+        lastAssigned = null
+        elements = saved.elements
+        actions = saved.actions
+        clicks = saved.clicks
+        layoutScale = saved.scale
+        aspect = saved.aspect
+        hidden = saved.hidden
+        gamepad = saved.gamepad
+        scaleBase = null
+        pieceBase = null
+        pieceLayout = null
+        history = history.dropLast(1)
+    }
     private fun adoptDisplayedFrame(context: android.content.Context): Boolean {
         if (canvas.width <= 0 || canvas.height <= 0 || shown.isEmpty() || aspect <= 0f || (aspect < 1f) == (canvasAspect < 1f)) return false
         val open = toolsExpanded
@@ -172,6 +192,8 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
     }
     var shown by mutableStateOf<List<InputSurfaceElement>>(emptyList())
     private val canvasAspect get() = canvas.width.toFloat() / canvas.height.coerceAtLeast(1)
+    /** The orientation on screen; [aspect] keeps the saved frame until an edit adopts the screen's. */
+    val shownAspect get() = if (canvas.width > 0 && canvas.height > 0) canvasAspect else aspect
 
     private fun stored(id: String): Boolean {
         if (elements.any { it.id == id }) return true
@@ -297,8 +319,8 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
             // A name cleared while typing keeps the control's earlier name rather than failing the save.
             val named = draft.elements.map { e -> if (e.name.isNotBlank()) e
                 else e.copy(name = savedLayout.elements.firstOrNull { it.id == e.id }?.name?.takeIf { it.isNotBlank() } ?: e.control.label) }
-            return library.withLayout(OnScreenLayout.withFrame(context, layout, named, draft.aspect, draft.layoutScale)
-                .let { it.copy(style = it.style.copy(hidden = draft.hidden)) }).withPreset(bindings.copy(
+            val framed = OnScreenLayout.withFrame(context, layout, named, draft.aspect, draft.layoutScale, draft.gamepadFrame)
+            return library.withLayout(framed.copy(style = framed.style.copy(hidden = draft.hidden))).withPreset(bindings.copy(
                     elements = draft.actions.filterKeys { id -> draft.elements.any { it.id == id } },
                     clicks = draft.clicks.filterKeys { id -> draft.elements.any { it.id == id && it.hasClick } },
                 ))
@@ -385,7 +407,14 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
                     SurfaceSelection(draft)
                 }
                 else -> Box(Modifier.fillMaxSize()) {
-                    SurfaceCanvas(draft, transparent = host is SessionActivity && role == InputRole.PRIMARY)
+                    val session = (host as? SessionActivity)?.takeIf { role == InputRole.PRIMARY }
+                    var frame by remember(session) { mutableStateOf(session?.inputEditorFrame()) }
+                    if (session != null) DisposableEffect(session) {
+                        val stop = session.watchInputEditorFrame { frame = session.inputEditorFrame() }
+                        onDispose { stop() }
+                    }
+                    SurfaceCanvas(draft, transparent = host is SessionActivity && role == InputRole.PRIMARY,
+                        modifier = frame?.let { Modifier.onScreenFrame(it) } ?: Modifier.fillMaxSize())
                     val selected = draft.element
                     if (selected != null) DockedElementPanel(draft, selected, ::save, scope)
                     else FloatingSurfaceTools(draft, ::save, ::leave, scope)
@@ -415,8 +444,8 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
 }
 
 @Composable
-private fun SurfaceCanvas(draft: SurfaceDraft, transparent: Boolean = false) {
-    AndroidView(factory = { InputSurfaceEditorView(it) }, modifier = Modifier.fillMaxSize().testTag("input-layout-canvas"),
+private fun SurfaceCanvas(draft: SurfaceDraft, transparent: Boolean = false, modifier: Modifier = Modifier.fillMaxSize()) {
+    AndroidView(factory = { InputSurfaceEditorView(it) }, modifier = modifier.testTag("input-layout-canvas"),
         update = { view ->
             view.setBackgroundColor(if (transparent) android.graphics.Color.TRANSPARENT else android.graphics.Color.rgb(10, 11, 13))
             view.style = draft.layout.style.copy(hidden = emptySet()); view.sourceLayout = draft.layout.copy(scale = draft.layoutScale); view.aspect = draft.aspect; view.elements = draft.elements; view.selected = draft.selected; view.snap = draft.snap
@@ -466,7 +495,7 @@ private fun FloatingSurfaceTools(draft: SurfaceDraft, onSave: () -> Unit, onLeav
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("⠿", color = MaterialTheme.colorScheme.primary)
                     Text(stringResource(if (draft.toolsExpanded) R.string.input_hide_tools else R.string.input_tools), style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    if (draft.toolsExpanded && scope != null) ScopePill(editingLabel(scope, draft.aspect))
+                    if (draft.toolsExpanded && scope != null) ScopePill(editingLabel(scope, draft.shownAspect))
                 }
                 AnimatedVisibility(draft.toolsExpanded, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
                     exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()) {
@@ -517,7 +546,7 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
                     // The D-pad is picked by one arm but moves and sizes as one control.
                     Text(if (element.dpadPiece) stringResource(R.string.input_element_dpad) else element.name, style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    scope?.let { ScopePill(editingLabel(it, draft.aspect)) }
+                    scope?.let { ScopePill(editingLabel(it, draft.shownAspect)) }
                 }
                 SecondaryButton(stringResource(R.string.input_editor_undo), enabled = draft.history.isNotEmpty(), compact = true) { draft.undo() }
                 PrimaryButton(stringResource(R.string.input_editor_done), compact = true, modifier = Modifier.testTag("input-editor-done"), onClick = onSave)
@@ -591,7 +620,7 @@ private fun SurfaceSelection(draft: SurfaceDraft) {
                 if (e.hasClick) SecondaryButton(stringResource(R.string.input_click_properties), compact = true) { draft.clickProperties = true; draft.properties = true }
                 SecondaryButton(stringResource(R.string.input_remove_element), compact = true) { draft.remove(e.id) }
             }
-        } ?: Text(stringResource(R.string.flow_editor_hint) + " " + stringResource(if (draft.aspect > 0f && draft.aspect < 1f) R.string.flow_landscape_separate else R.string.flow_portrait_separate))
+        } ?: Text(stringResource(R.string.flow_editor_hint) + " " + stringResource(if (draft.shownAspect > 0f && draft.shownAspect < 1f) R.string.flow_landscape_separate else R.string.flow_portrait_separate))
     }
 }
 
@@ -628,4 +657,27 @@ internal fun Window.prepareInputEditor() {
     setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
     decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
         View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+}
+
+/**
+ * Places this node over [frame], given in screen pixels. The session leaves room for system bars that the editor's
+ * full-screen window hides, so its controls are laid out in a smaller frame than the editor's own.
+ */
+private fun Modifier.onScreenFrame(frame: android.graphics.Rect): Modifier = composed {
+    val view = LocalView.current
+    var origin by remember { mutableStateOf<IntOffset?>(null) }
+    onGloballyPositioned { coordinates ->
+        val screen = IntArray(2).also(view::getLocationOnScreen)
+        val window = IntArray(2).also(view::getLocationInWindow)
+        val at = coordinates.positionInWindow()
+        origin = IntOffset(screen[0] - window[0] + at.x.roundToInt(), screen[1] - window[1] + at.y.roundToInt())
+    }.layout { measurable, constraints ->
+        val o = origin
+        val width = if (o == null) constraints.maxWidth else frame.width().coerceIn(0, constraints.maxWidth)
+        val height = if (o == null) constraints.maxHeight else frame.height().coerceIn(0, constraints.maxHeight)
+        val placeable = measurable.measure(Constraints.fixed(width, height))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            placeable.place(if (o == null) 0 else frame.left - o.x, if (o == null) 0 else frame.top - o.y)
+        }
+    }
 }

@@ -3,6 +3,9 @@ package com.droiddeck.launcher.ui
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,6 +89,16 @@ private val controllerKeys = mapOf(
 internal fun controlForKey(keyCode: Int): InputControl? = controllerKeys[keyCode]
 
 /**
+ * The button binder while it waits for a press. Activities offer it every key before their own shoulder and trigger
+ * shortcuts, because a touch tap on Press a button leaves focus outside the editor.
+ */
+object ButtonCapture {
+    internal var listener: ((KeyEvent) -> Boolean)? = null
+
+    fun offer(event: KeyEvent): Boolean = event.keyCode != KeyEvent.KEYCODE_BACK && listener?.invoke(event) == true
+}
+
+/**
  * Buttons and sticks: tap a control on a drawing of the controller, or press it, then set what it does. Saves into the
  * bindings [bindingsId]; [baseId] is the profile's own bindings when these are a game's copy, so a control can go back.
  */
@@ -125,13 +138,26 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
         (preset.controls[c] ?: InputAction.Native()) != (base?.controls?.get(c) ?: InputAction.Native())
     }
     BackHandlerCompat(onBack)
+    DisposableEffect(capturing) {
+        val listener: (KeyEvent) -> Boolean = { key ->
+            val control = controlForKey(key.keyCode)
+            if (key.action == KeyEvent.ACTION_UP) { capturing = false; unknownKey = control == null; if (control != null) selected = control }
+            true
+        }
+        if (capturing) ButtonCapture.listener = listener
+        onDispose { if (ButtonCapture.listener === listener) ButtonCapture.listener = null }
+    }
+    // The session shows this pane in its own window, where only the focused node hears keys.
+    val captureFocus = remember { FocusRequester() }
+    val pressFocus = remember { FocusRequester() }
+    var captured by remember { mutableStateOf(false) }
+    LaunchedEffect(capturing) {
+        if (capturing) { captured = true; runCatching { captureFocus.requestFocus() } }
+        else if (captured) runCatching { pressFocus.requestFocus() }
+    }
     BoxWithConstraints(Modifier.fillMaxSize().padding(16.dp).onPreviewKeyEvent { event ->
-        val key = event.nativeKeyEvent
-        if (!capturing || key.keyCode == KeyEvent.KEYCODE_BACK) return@onPreviewKeyEvent false
-        val control = controlForKey(key.keyCode)
-        if (key.action == KeyEvent.ACTION_UP) { capturing = false; unknownKey = control == null; if (control != null) selected = control }
-        true
-    }.testTag("input-buttons")) {
+        capturing && ButtonCapture.offer(event.nativeKeyEvent)
+    }.focusRequester(captureFocus).focusable(capturing).testTag("input-buttons")) {
         val wide = maxWidth > 700.dp
         val boxWidth = maxWidth
         val boxHeight = maxHeight
@@ -163,7 +189,7 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
             @OptIn(ExperimentalLayoutApi::class)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SecondaryButton(stringResource(if (capturing) R.string.common_cancel else R.string.flow_press), compact = true,
-                    modifier = Modifier.testTag("input-buttons-press")) { capturing = !capturing }
+                    modifier = Modifier.focusRequester(pressFocus).testTag("input-buttons-press")) { capturing = !capturing }
                 if (!wide) SecondaryButton(stringResource(R.string.flow_other_controls) + if (others) " ▾" else " ▸", compact = true,
                     modifier = Modifier.testTag("input-buttons-others")) { others = !others }
                 onMore?.let { SecondaryButton(stringResource(R.string.flow_more_buttons), compact = true, onClick = it) }
