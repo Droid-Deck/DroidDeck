@@ -1893,6 +1893,8 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
             chipModifier = track("second-screen-display"), onPick = a.onSecondScreenDisplay)
     }
 }
+/** A launcher program (emulator, Proton run, Flatpak) keys the gestures of every game it runs; only a Steam app id is one game. */
+internal fun gesturesBelongToOneGame(gestureKey: String?) = gestureKey != null && !gestureKey.startsWith("program:")
 
 /** Touch gestures are saved per game while one runs, unlike the rest of the touch settings beside them. */
 @Composable
