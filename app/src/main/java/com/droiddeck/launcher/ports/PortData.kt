@@ -28,11 +28,14 @@ object PortData {
     fun defaultTarget(port: PortCatalog.Port, need: PortCatalog.DataNeed?, root: File = storageRoot()): File =
         need?.path?.let { PortCatalog.safePath(it) }?.let { File(root, it) }?.takeIf { inside(it, root) } ?: staging(port, root)
 
-    // Download/DroidDeck Ports/<game>, unless that resolves (through a link) somewhere else; then a name that doesn't.
-    private fun staging(port: PortCatalog.Port, root: File): File {
+    // Download/DroidDeck Ports/<game>, unless that resolves (through a link) somewhere else; then the first numbered
+    // name that doesn't. A name that doesn't exist yet always resolves inside, so this never settles on a link out.
+    internal fun staging(port: PortCatalog.Port, root: File): File {
         val ports = File(root, "Download/DroidDeck Ports")
         val name = safeName(port.game.ifBlank { port.name })
-        return listOf(name, "$name (DroidDeck)").map { File(ports, it) }.firstOrNull { inside(it, ports) } ?: File(ports, "$name (DroidDeck)")
+        return (sequenceOf(name, "$name (DroidDeck)") + (2..1000).asSequence().map { "$name (DroidDeck $it)" })
+            .map { File(ports, it) }.firstOrNull { inside(it, ports) }
+            ?: throw java.io.IOException("no folder under $ports for $name")
     }
 
     // Whether [file] resolves (links included) to somewhere under [root].

@@ -202,6 +202,20 @@ class PortsTest {
         assertEquals("mine", File(target.parentFile, "keep.zip.part").readText())
     }
 
+    @Test fun theStagingFolderNeverResolvesThroughALinkOutOfIt() {
+        val root = tmp.newFolder("sd")
+        val download = File(root, "Download").apply { mkdirs() }
+        File(download, "notes.txt").writeText("keep")
+        val ports = File(download, "DroidDeck Ports").apply { mkdirs() }
+        val port = PortCatalog.fromRecompa(JSONObject(updates), listOf("arm64-v8a")).single()
+        val name = PortData.safeName(port.game.ifBlank { port.name })
+        java.nio.file.Files.createSymbolicLink(File(ports, name).toPath(), download.toPath())
+        java.nio.file.Files.createSymbolicLink(File(ports, "$name (DroidDeck)").toPath(), download.toPath())
+        val target = PortData.defaultTarget(port, null, root)
+        assertEquals(File(ports, "$name (DroidDeck 2)"), target)
+        assertTrue(PortData.inside(target, ports))
+    }
+
     @Test fun aSourceThatChangesWhileItIsReadLeavesTheOldCopy() {
         val src = tmp.newFolder("moving")
         File(src, "a.bin").writeText("NEW!")

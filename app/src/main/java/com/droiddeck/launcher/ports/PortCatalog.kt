@@ -97,14 +97,16 @@ object PortCatalog {
             val catalog = get(DECOMP_BUDDY, has("games")) ?: return@runCatching emptyList()
             // A download is parsed in full before it may replace the cache; that parse is then the one used.
             var parsed: Map<String, AndroidPlan>? = null
-            var parsedLength = -1L
-            val plansFile = get(DECOMP_BUDDY_PLANS) { f ->
-                val result = f.bufferedReader().use { androidPlans(it) }
-                if (result.isNotEmpty()) { parsed = result; parsedLength = f.length() }
-                result.isNotEmpty()
-            }
-            // The parse is reused only when that download is the file now cached; otherwise the cached file is read.
-            val plans = parsed?.takeIf { plansFile?.length() == parsedLength }
+            var published = false
+            val plansFile = if (offline) File(dir, "${DECOMP_BUDDY_PLANS.id}.json").takeIf { it.isFile } else runCatching {
+                fetch(DECOMP_BUDDY_PLANS, dir, refresh, { f ->
+                    val result = f.bufferedReader().use { androidPlans(it) }
+                    if (result.isNotEmpty()) parsed = result
+                    result.isNotEmpty()
+                }) { published = true }
+            }.onFailure { Log.w(TAG, "${DECOMP_BUDDY_PLANS.id}: $it") }.getOrNull()
+            // The parse is reused only once that download has replaced the cache; otherwise the cached file is read.
+            val plans = parsed?.takeIf { published }
                 ?: plansFile?.let { f -> f.bufferedReader().use { androidPlans(it) } }.orEmpty()
             fromDecompBuddy(JSONObject(catalog.readText()), plans)
         }.onFailure { Log.w(TAG, "decomp-buddy: $it") }.getOrNull().orEmpty()
@@ -118,7 +120,7 @@ object PortCatalog {
     }
 
     // A download replaces the cached copy and its ETag only once [valid] accepts it, so a broken response keeps the last good one.
-    private fun fetch(feed: Feed, dir: File, force: Boolean, valid: (File) -> Boolean): File? {
+    private fun fetch(feed: Feed, dir: File, force: Boolean, valid: (File) -> Boolean, onPublished: () -> Unit = {}): File? {
         val file = File(dir, "${feed.id}.json")
         val etag = File(dir, "${feed.id}.etag")
         if (!force && file.isFile && System.currentTimeMillis() - file.lastModified() < MAX_AGE_MS) return file
@@ -145,6 +147,7 @@ object PortCatalog {
                         return file.takeIf { it.isFile }
                     }
                     java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    onPublished()
                     conn.getHeaderField("ETag")?.let { runCatching { etag.writeText(it) } }
                     file
                 }

@@ -224,6 +224,15 @@ object PortApk {
     class Result(val status: Int, val message: String?)
 
     private val results = ConcurrentHashMap<Int, Result>()
+
+    // Ends a session DroidDeck started and stopped waiting for; a late answer from it is then ignored.
+    fun abandon(context: Context, session: Int) {
+        if (session < 0) return
+        sessions.remove(session)
+        results.remove(session)
+        runCatching { context.packageManager.packageInstaller.abandonSession(session) }
+            .onFailure { android.util.Log.w("PortApk", "abandon $session: $it") }
+    }
     private val waiting = ConcurrentHashMap<Int, java.util.concurrent.CountDownLatch>()
 
     /**

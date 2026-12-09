@@ -133,6 +133,7 @@ object PortsState {
     val updates: List<PortCatalog.Port> get() = ports.filter { update(it) != null }
 
     private val queue = ArrayDeque<String>()
+    private val stagingDirs = mutableSetOf<String>()
 
     // One at a time: each update is a download and then Android's own install, which may ask to confirm.
     fun updateAll(context: Context) {
@@ -195,9 +196,13 @@ object PortsState {
                 override fun run(handle: DownloadQueue.JobHandle): String? {
                     handle.stage(DownloadStage.DOWNLOAD)
                     // Each job its own folder: the queue may run two APK jobs at once.
+                    // Old leftovers are swept, never a folder a running job holds (a long download doesn't touch its folder's time).
                     val root = File(app.cacheDir, "ports").apply { mkdirs() }
-                    root.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 24 * 3600_000L }?.forEach { it.deleteRecursively() }
-                    val dir = File(root, "${jobId(port.id, JobKind.APK)}-${System.nanoTime()}").apply { mkdirs() }
+                    val dir = synchronized(stagingDirs) {
+                        root.listFiles()?.filter { it.name !in stagingDirs && System.currentTimeMillis() - it.lastModified() > 24 * 3600_000L }
+                            ?.forEach { it.deleteRecursively() }
+                        File(root, "${jobId(port.id, JobKind.APK)}-${System.nanoTime()}").apply { mkdirs(); stagingDirs += name }
+                    }
                     try {
                         val download = File(dir, apk.fileName.replace('/', '_'))
                         var session = -1
@@ -222,6 +227,9 @@ object PortsState {
                         // The row stays open until Android answers: installed, refused or cancelled at its prompt.
                         handle.stage(DownloadStage.INSTALL, app.getString(R.string.ports_waiting_android))
                         val result = PortApk.awaitResult(session, 15 * 60_000L) { stop.get() || handle.isCancelled }
+                        // No answer (stopped or timed out): end Android's session too, so its prompt can't still install
+                        // this port while the next update in a batch starts.
+                        if (result == null) PortApk.abandon(app, session)
                         main.postDelayed({ refreshInstalled(app) }, 1000)
                         when {
                             result == null && (stop.get() || handle.isCancelled) -> { finish(port.id, null, app); return null }
@@ -235,6 +243,7 @@ object PortsState {
                         return download.path
                     } finally {
                         dir.deleteRecursively()
+                        synchronized(stagingDirs) { stagingDirs -= dir.name }
                     }
                 }
 
