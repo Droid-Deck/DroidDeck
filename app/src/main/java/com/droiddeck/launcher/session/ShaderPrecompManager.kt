@@ -240,7 +240,11 @@ object ShaderPrecompManager {
         true
     }
 
-    private fun mustWait(context: Context): Boolean = SteamGameProcess.running() || AutoComponents.deviceBusy(context)
+    internal fun programActive(sessionRunning: Boolean, mode: String, steamGame: Boolean): Boolean =
+        steamGame || (sessionRunning && mode != SessionService.MODE_STEAM)
+
+    private fun mustWait(context: Context): Boolean =
+        programActive(SessionState.running, SessionState.mode, SteamGameProcess.running()) || AutoComponents.deviceBusy(context)
 
     fun request(context: Context) {
         val app = context.applicationContext

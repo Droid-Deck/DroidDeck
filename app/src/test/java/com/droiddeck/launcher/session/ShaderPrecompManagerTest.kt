@@ -112,6 +112,15 @@ class ShaderPrecompManagerTest {
         assertTrue(ShaderPrecompManager.driverFor(null, rootfs, adreno = false).env.isEmpty())
     }
 
+    @Test fun preparationWaitsForAnyRunningProgramButNotAnIdleSteamSession() {
+        assertFalse(ShaderPrecompManager.programActive(false, SessionService.MODE_STEAM, false))
+        assertFalse(ShaderPrecompManager.programActive(true, SessionService.MODE_STEAM, false))
+        assertTrue(ShaderPrecompManager.programActive(true, SessionService.MODE_STEAM, true))
+        assertTrue(ShaderPrecompManager.programActive(true, SessionService.MODE_RUN, false))
+        assertTrue(ShaderPrecompManager.programActive(true, SessionService.MODE_DESKTOP, false))
+        assertFalse(ShaderPrecompManager.programActive(false, SessionService.MODE_RUN, false))
+    }
+
     @Test fun runtimeIcdWithABareLibraryNameTracksTheMultiarchLibrary() {
         val rootfs = temp.newFolder("multiarch")
         val lib = File(rootfs, "usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(7)) }
