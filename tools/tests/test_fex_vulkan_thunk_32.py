@@ -63,7 +63,6 @@ static PFN_vkVoidFunction fexldr_ptr_libvulkan_vkGetDeviceProcAddr(VkDevice, con
   return reinterpret_cast<PFN_vkVoidFunction>(DriverFreeCommandBuffers);
 }
 static PFN_vkDestroyCommandPool fexldr_ptr_libvulkan_vkDestroyCommandPool = DriverDestroyCommandPool;
-static PFN_vkDestroyCommandPool Host32_vkDestroyCommandPool;
 
 template<typename Fn>
 HOST32
@@ -397,11 +396,52 @@ int main() {
     return 2;
   }
   auto guest = new (page) guest_layout<VkFenceCreateInfo> {{8, nullptr, 1}};
-  mprotect(page, 4096, PROT_READ);
+  if (mprotect(page, 4096, PROT_READ) != 0) {
+    perror("mprotect");
+    return 2;
+  }
   int chain;
   host_layout<VkFenceCreateInfo> host {{8, &chain, 0}};
   const bool done = fex_custom_repack_exit(*guest, host);
   printf("%d %d %u\n", done, Freed == &chain, guest->data.flags);
+}
+"""
+
+DEVICE_LOOKUP_HARNESS = r"""
+#include <atomic>
+#include <cstdio>
+
+struct VkDevice_T;
+using VkDevice = VkDevice_T*;
+using PFN_vkVoidFunction = void (*)();
+using PFN_vkSetEvent = int (*)(VkDevice, int);
+
+static int First(VkDevice, int) {
+  return 1;
+}
+static int Second(VkDevice, int) {
+  return 2;
+}
+static int Exported(VkDevice, int) {
+  return 3;
+}
+
+static const auto DeviceA = reinterpret_cast<VkDevice>(0x10);
+static const auto DeviceB = reinterpret_cast<VkDevice>(0x20);
+#define LDR_PTR(name) fexldr_ptr_libvulkan_##name
+static PFN_vkVoidFunction fexldr_ptr_libvulkan_vkGetDeviceProcAddr(VkDevice device, const char*) {
+  return reinterpret_cast<PFN_vkVoidFunction>(device == DeviceA ? First : Second);
+}
+
+template<typename Fn>
+HOST32
+
+int main() {
+  const PFN_vkSetEvent unexported = nullptr;
+  const int b = Host32(unexported, DeviceB, "vkSetEvent")(DeviceB, 0);
+  const int a = Host32(unexported, DeviceA, "vkSetEvent")(DeviceA, 0);
+  const int exported = Host32(PFN_vkSetEvent {Exported}, DeviceA, "vkSetEvent")(DeviceA, 0);
+  printf("%d %d %d\n", b, a, exported);
 }
 """
 
@@ -742,14 +782,20 @@ class VulkanThunk32HostCodeTest(unittest.TestCase):
 
     def test_a_command_buffer_address_the_driver_reuses_while_freeing_keeps_its_new_handle(self):
         table = host_code("static constexpr uint32_t MaxHostObjects = 1 << 20;", "void* GuestToHostObject(uint32_t guest) {")
-        host32 = host_code("static Fn Host32(Fn& resolved, Fn exported) {",
-                           "static Fn Host32(Fn& resolved, Fn exported, VkDevice device, const char* name) {")
+        host32 = self.host32_code()
         pools = host_code("static std::mutex CommandPools32Mutex;",
                           "void fexfn_impl_libvulkan_vkDestroyCommandPool(VkDevice device, VkCommandPool pool, const VkAllocationCallbacks*) {")
         free_body = "  auto HostBuffers = RepackStructArray<false>(num_buffers, buffers);"
         source = (COMMAND_POOL_HARNESS.replace("HANDLE_TABLE", table).replace("HOST32", host32)
                   .replace("COMMAND_POOLS", pools).replace("FREE_BODY", host_code(free_body, free_body)))
         self.assertEqual(["1", "1", "1", "1"], self.run_harness("command_pools", source))
+
+    def host32_code(self):
+        return host_code("static Fn Host32(Fn& resolved, Fn exported) {", "static Fn Host32(Fn exported, VkDevice device, const char* name) {")
+
+    def test_device_commands_use_the_function_of_their_own_device(self):
+        out = self.run_harness("device_lookup", DEVICE_LOOKUP_HARNESS.replace("HOST32", self.host32_code()))
+        self.assertEqual(["2", "1", "3"], out)
 
     def test_released_inputs_leave_read_only_guest_structs_alone_and_free_the_host_chain(self):
         release = host_code("static void FreeHostChain(const void* next) {", "static void ReleaseRepackedInput(Guest guest, HostT host) {")
