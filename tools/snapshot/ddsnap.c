@@ -3693,11 +3693,17 @@ static void restore_in_place(int index) {
     map_vma(v, fd, data, at);
   }
   syscall(SYS_close, data);
-  // a thread stopped in the old vdso goes on in the live one, which has the same code
+  // A thread stopped in the old vdso goes on in the live one, which has the same code. Stopped inside a
+  // clock read, it may hold the old clock data's address in a register: the old range stays unmapped, so
+  // that address moves to the live data too.
   if (specials_sealed() && vdso && t_vdso && vdso != t_vdso)
     for (int i = 0; i < nthreads; i++) {
       struct user_pt_regs *r = &threads[i].regs;
-      if (r->pc >= t_vdso && r->pc < t_vdso_end) r->pc += vdso - t_vdso;
+      if (r->pc >= t_vdso && r->pc < t_vdso_end) {
+        r->pc += vdso - t_vdso;
+        for (int x = 0; x < 30 && vvar && t_vvar && vvar_end - vvar == t_vvar_end - t_vvar; x++)
+          if (r->regs[x] >= t_vvar && r->regs[x] < t_vvar_end) r->regs[x] += vvar - t_vvar;
+      }
       if (r->regs[30] >= t_vdso && r->regs[30] < t_vdso_end) r->regs[30] += vdso - t_vdso;
     }
   if (pages_in_direct >= 0) syscall(SYS_close, pages_in_direct);
