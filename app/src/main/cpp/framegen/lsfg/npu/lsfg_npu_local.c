@@ -1038,7 +1038,7 @@ static void *serve(void *arg) {
             if (mrc != 0) {
                 say(s, "Tier 2 fd_map slot %d (%llu bytes) refused (0x%x)", slot, (unsigned long long)m.mem_size, (unsigned)mrc);
                 close(in_fd);
-                fail(fd, m.seq, (uint32_t)mrc, 0, 0);
+                fail(fd, m.seq, 4, 0, 0);
                 continue;
             }
             s->t2_fds[slot] = in_fd;
