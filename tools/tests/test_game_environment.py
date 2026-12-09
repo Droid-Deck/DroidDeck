@@ -676,6 +676,26 @@ class LaunchSettingsRecordTest(unittest.TestCase):
             "game 42 FEX: FEX_MULTIBLOCK=0 FEX_TSOENABLED=1",
         ], MODULE["launch_settings"]("42", config, command, env))
 
+    def test_credential_values_are_redacted_and_the_command_is_unchanged(self):
+        config = {"version": 1, "games": {"42": {"STEAM_PASSWORD": "hunter2", "FEX_MULTIBLOCK": "0"}}}
+        command = ["/proton", "waitforexitandrun", "/games/game.exe", "+password", "hunter2", "-dx11",
+                   "--auth-token=abc123", "/secret", "s3cr3t", "-windowed", "+connect", "1.2.3.4"]
+        original = list(command)
+        record = MODULE["launch_settings"]("42", config, command, {})
+        self.assertEqual("game 42 settings: FEX_MULTIBLOCK=0 STEAM_PASSWORD=<redacted>", record[0])
+        self.assertEqual("game 42 launch: /games/game.exe +password <redacted> -dx11 --auth-token=<redacted> "
+                         "/secret <redacted> -windowed +connect 1.2.3.4", record[2])
+        self.assertNotIn("hunter2", "\n".join(record))
+        self.assertNotIn("abc123", "\n".join(record))
+        self.assertNotIn("s3cr3t", "\n".join(record))
+        self.assertEqual(original, command)
+
+    def test_paths_and_ordinary_options_naming_no_credential_stay_visible(self):
+        command = ["/proton", "waitforexitandrun", "/games/tokens/game.exe", "-passes", "2", "-skipintro",
+                   "-width=1280", "-user", "player"]
+        self.assertEqual("game 42 launch: /games/tokens/game.exe -passes 2 -skipintro -width=1280 -user player",
+                         MODULE["launch_settings"]("42", None, command, {})[2])
+
     def test_a_game_without_own_settings_or_valid_configuration_says_so(self):
         for config in (None, {"version": 1}, {"version": 1, "games": []}, [], {"version": 1, "games": {"42": "x"}}):
             with self.subTest(config=config):

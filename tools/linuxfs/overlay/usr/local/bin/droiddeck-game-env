@@ -1569,16 +1569,37 @@ def wait_forwarding_signals(process):
     return 128 - code if code < 0 else code
 
 
+SECRET_NAME = re.compile(r"[\w.-]*(?:password|passwd|pwd|token|secret|ticket|authcode|api[_-]?key)[\w.-]*", re.IGNORECASE)
+REDACTED = "<redacted>"
+
+
+def shown_arguments(args):
+    shown, hide_next = [], False
+    for arg in args:
+        name, assigned, value = arg.lstrip("-+/").partition("=")
+        if hide_next:
+            shown.append(REDACTED)
+            hide_next = False
+        elif assigned and SECRET_NAME.fullmatch(name):
+            shown.append(shlex.quote(arg[:len(arg) - len(value)]) + REDACTED)
+        else:
+            shown.append(shlex.quote(arg))
+            hide_next = arg.startswith(("-", "+", "/")) and SECRET_NAME.fullmatch(name) is not None
+    return " ".join(shown)
+
+
 def launch_settings(app_id, config, command, env):
     games = config.get("games") if isinstance(config, dict) else None
     game = games.get(app_id) if isinstance(games, dict) else None
     own = sorted(game.items()) if isinstance(game, dict) else []
-    settings = " ".join(name + " unset" if value is None else "%s=%s" % (name, shlex.quote(str(value))) for name, value in own)
+    settings = " ".join(name + " unset" if value is None
+                        else "%s=%s" % (name, REDACTED if SECRET_NAME.fullmatch(name) else shlex.quote(str(value)))
+                        for name, value in own)
     fex = " ".join("%s=%s" % (name, shlex.quote(value)) for name, value in sorted(env.items()) if name.startswith("FEX_"))
     return [
         "game %s settings: %s" % (app_id, settings or "none"),
         "game %s tool: %s" % (app_id, command[0]),
-        "game %s launch: %s" % (app_id, shlex.join(command[2:]) or "none"),
+        "game %s launch: %s" % (app_id, shown_arguments(command[2:]) or "none"),
         "game %s FEX: %s" % (app_id, fex or "FEX defaults"),
     ]
 
