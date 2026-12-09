@@ -34,7 +34,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     var compComp by mutableStateOf(com.droiddeck.launcher.ui.GPU_TAB)
     var compChecking by mutableStateOf(false)
     var compBusy by mutableStateOf<String?>(null)
-    var compDownloads: Map<String, Int>
+    var compDownloads: Map<String, ComponentsManager.DownloadProgress>
         get() = downloads
         private set(value) { downloads = value }
     val compDownloadRevision: Long get() = downloadRevision
@@ -196,10 +196,15 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
 
     fun downloadComponent(item: ComponentsManager.CatalogItem) {
         if (compDownloads.containsKey(item.id)) return
-        compDownloads = compDownloads + (item.id to -1)
+        compDownloads = compDownloads + (item.id to ComponentsManager.DownloadProgress(item.file, -1))
         Thread({
             val message = runCatching {
-                val pkg = ComponentsManager.download(activity, item) { pc -> ui.post { if (compDownloads.containsKey(item.id)) compDownloads = compDownloads + (item.id to pc) } }
+                val pkg = ComponentsManager.download(activity, item) { percent ->
+                    ui.post {
+                        val active = compDownloads[item.id] ?: return@post
+                        compDownloads = compDownloads + (item.id to active.copy(percent = percent))
+                    }
+                }
                 activity.getString(R.string.comp_stored, pkg.version)
             }.getOrElse { e -> activity.getString(R.string.comp_download_failed, e.message ?: e.javaClass.simpleName) }
             ui.post {
@@ -213,7 +218,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
 
     private companion object {
         const val TAG = "ComponentsMenu"
-        var downloads by mutableStateOf<Map<String, Int>>(emptyMap())
+        var downloads by mutableStateOf<Map<String, ComponentsManager.DownloadProgress>>(emptyMap())
         var downloadRevision by mutableStateOf(0L)
     }
 }

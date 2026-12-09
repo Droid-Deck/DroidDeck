@@ -6,7 +6,10 @@ import android.util.Log
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.core.FileUtils
+import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.session.SessionSnapshots
+import com.droiddeck.launcher.session.SessionState
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -17,6 +20,7 @@ object DriverBundle {
     private const val PREFS = "driver_bundles"
     private const val MANIFEST = "manifest.json"
     private const val MAX_BYTES = 512L shl 20
+    private val replacementLock = Any()
 
     class Manifest(val name: String, val version: String, val tag: String, val androidPath: String, val linuxPath: String)
 
@@ -31,6 +35,7 @@ object DriverBundle {
         val pairKind: String = "",
         val sha256: String = "",
         val tag: String = "",
+        val supersededBy: String = "",
     ) {
         val label: String get() = if (version.isEmpty()) name else "$name $version"
     }
@@ -160,7 +165,8 @@ object DriverBundle {
                 val j = JSONObject(raw as String)
                 Bundle(
                     id, j.getString("name"), j.optString("version"), j.getString("android"), j.getString("linux"),
-                    j.optString("sourceId"), j.optString("assetKey"), j.optString("pairKind"), j.optString("sha256"), j.optString("tag"),
+                    j.optString("sourceId"), j.optString("assetKey"), j.optString("pairKind"),
+                    j.optString("sha256"), j.optString("tag"), j.optString("supersededBy"),
                 )
             }.getOrNull()
         }.filter { td.isInstalled(it.androidId) && lm.isInstalled(it.linuxId) }.sortedBy { it.id }
@@ -182,27 +188,23 @@ object DriverBundle {
         SessionPrefs.setLinuxDriver(context, bundle.linuxId)
     }
 
-    fun finishRemoteReplacement(context: Context, bundle: Bundle, previousId: String? = null,
-                                deferSelection: Boolean = false, protectedDrivers: Set<String> = emptySet()) {
-        if (bundle.sourceId.isEmpty() || bundle.pairKind.isEmpty() || !DriverPairs.isNonAdreno(bundle.pairKind)) return
-        val replaced = all(context).filter {
-            it.id != bundle.id && (
-                (it.sourceId == bundle.sourceId && it.pairKind == bundle.pairKind) ||
-                    (previousId != null && it.id == previousId)
-                )
-        }
-        if (replaced.isEmpty()) return
-        val display = SessionPrefs.androidDriver(context)
-        val runtime = SessionPrefs.linuxDriver(context)
-        if (!deferSelection) {
-            if (replaced.any { it.androidId == display }) SessionPrefs.setAndroidDriver(context, bundle.androidId)
-            if (replaced.any { it.linuxId == runtime }) SessionPrefs.setLinuxDriver(context, bundle.linuxId)
-        }
-        val keep = protectedDrivers + SessionPrefs.androidDriver(context) + SessionPrefs.linuxDriver(context)
-        replaced.filterNot { it.androidId in keep || it.linuxId in keep }.forEach { previous ->
-            Log.i(TAG, "replacing bundle ${previous.id} (display ${previous.androidId}, runtime ${previous.linuxId})")
-            remove(context, previous)
-            TurnipReleases.forget(context, previous.id)
+    private fun replacesRemote(replacement: Bundle, previous: Bundle, legacy: Boolean): Boolean =
+        replacement.id != previous.id && replacement.sourceId.isNotEmpty() && DriverPairs.isNonAdreno(replacement.pairKind) &&
+            ((previous.sourceId == replacement.sourceId && previous.pairKind == replacement.pairKind) ||
+                (legacy && previous.sourceId.isEmpty()))
+
+    fun finishRemoteReplacement(context: Context, bundle: Bundle, previousId: String? = null, deferSelection: Boolean = false) {
+        if (bundle.sourceId.isEmpty() || !DriverPairs.isNonAdreno(bundle.pairKind)) return
+        synchronized(replacementLock) {
+            val installed = all(context)
+            val replaced = installed.filter { replacesRemote(bundle, it, legacy = it.id == previousId) }
+            val pending = queueReplacement(context, bundle, installed, replaced)
+            if (!deferSelection && !sessionHeld(context)) {
+                val display = SessionPrefs.androidDriver(context)
+                val runtime = SessionPrefs.linuxDriver(context)
+                if (pending.any { it.androidId == display }) SessionPrefs.setAndroidDriver(context, bundle.androidId)
+                if (pending.any { it.linuxId == runtime }) SessionPrefs.setLinuxDriver(context, bundle.linuxId)
+            }
         }
     }
 
@@ -215,29 +217,59 @@ object DriverBundle {
             (if (previous.tag.isNotEmpty()) previous.tag == replacement.tag
             else previous.id == LinuxVulkanDriverManager.sanitizeId(replacement.tag))
 
-    fun finishLocalReplacement(context: Context, replacement: Bundle) {
-        if (!DriverPairs.isNonAdreno(replacement.tag) || !local(context, replacement)) return
+    private fun matchesReplacement(context: Context, next: Bundle, previous: Bundle): Boolean =
+        if (next.sourceId.isEmpty()) replacesLocal(context, next, previous) else replacesRemote(next, previous, legacy = true)
+
+    private fun queueReplacement(
+        context: Context, replacement: Bundle, installed: List<Bundle>, replaced: List<Bundle>,
+    ): List<Bundle> {
+        if (replaced.isEmpty()) return emptyList()
+        val replacedIds = replaced.mapTo(HashSet()) { it.id }
+        val pending = installed.filter {
+            it.id in replacedIds || (it.supersededBy in replacedIds && matchesReplacement(context, replacement, it))
+        }
         val saved = registry(context)
-        val rawReplacement = saved.getString(replacement.id, null) ?: return
-        val edit = saved.edit().putString(replacement.id, JSONObject(rawReplacement).apply { remove("supersededBy") }.toString())
-        all(context).filter { replacesLocal(context, replacement, it) }.forEach { previous ->
-            val raw = saved.getString(previous.id, null) ?: return@forEach
-            edit.putString(previous.id, JSONObject(raw).put("supersededBy", replacement.id).toString())
+        val edit = saved.edit()
+        for (bundle in pending + replacement) {
+            val raw = saved.getString(bundle.id, null) ?: continue
+            val entry = JSONObject(raw)
+            if (bundle.id == replacement.id) entry.remove("supersededBy") else entry.put("supersededBy", replacement.id)
+            edit.putString(bundle.id, entry.toString())
         }
         edit.apply()
+        return pending
     }
 
-    fun retireLocalReplacements(context: Context, activeDisplay: String?) {
-        val saved = registry(context)
-        val installed = all(context).associateBy { it.id }
-        val protected = setOf(SessionPrefs.androidDriver(context), SessionPrefs.linuxDriver(context), activeDisplay)
-        for (previous in installed.values) {
-            if (previous.sourceId.isNotEmpty() || previous.androidId in protected || previous.linuxId in protected) continue
-            val next = saved.getString(previous.id, null)?.let { JSONObject(it).optString("supersededBy") }
-                ?.let(installed::get) ?: continue
-            if (!replacesLocal(context, next, previous)) continue
-            remove(context, previous)
-            TurnipReleases.forget(context, previous.id)
+    fun finishLocalReplacement(context: Context, replacement: Bundle) {
+        if (!DriverPairs.isNonAdreno(replacement.tag) || !local(context, replacement)) return
+        synchronized(replacementLock) {
+            val installed = all(context)
+            queueReplacement(context, replacement, installed, installed.filter { replacesLocal(context, replacement, it) })
+        }
+    }
+
+    private fun sessionHeld(context: Context): Boolean = SessionState.running ||
+        (SessionState.phase != SessionPhase.IDLE && SessionState.phase != SessionPhase.FAILED) || SessionSnapshots.any(context)
+
+    fun retireReplacements(context: Context, activeDisplay: String?) {
+        synchronized(SessionState.startLock) {
+            if (sessionHeld(context)) return
+            synchronized(replacementLock) {
+                val installed = all(context).associateBy { it.id }
+                val protected = mutableSetOf(SessionPrefs.androidDriver(context), SessionPrefs.linuxDriver(context))
+                activeDisplay?.let(protected::add)
+                AutoDriverTrial.current(context)?.let { protected.addAll(listOf(it.display, it.linux, it.previousDisplay, it.previousLinux)) }
+                val retired = HashSet<String>()
+                for (previous in installed.values) {
+                    val next = installed[previous.supersededBy] ?: continue
+                    if (previous.androidId in protected || previous.linuxId in protected || !matchesReplacement(context, next, previous)) continue
+                    remove(context, previous)
+                    TurnipReleases.forget(context, previous.id)
+                    retired.add(previous.androidId)
+                    retired.add(previous.linuxId)
+                }
+                if (retired.isNotEmpty()) SessionPrefs.setGpuAutoInstalled(context, SessionPrefs.gpuAutoInstalled(context) - retired)
+            }
         }
     }
 

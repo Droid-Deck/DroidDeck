@@ -146,7 +146,7 @@ fun ComponentsPage(
     comp: String,
     checking: Boolean,
     busy: String?,
-    downloads: Map<String, Int>,
+    downloads: Map<String, ComponentsManager.DownloadProgress>,
     onProton: (String) -> Unit,
     onComp: (String) -> Unit,
     onSwap: (String) -> Unit,
@@ -623,7 +623,7 @@ fun ComponentsPage(
                     val d = if (nightly != null && nightlyPicked[stable.id] == true) nightly else stable
                     GetLine(
                         d.file.removeSuffix(".wcp"), "${d.repository} · ${d.release} · " + stringResource(R.string.common_size_mb, d.size / 1048576.0),
-                        progress = downloads[d.id], enabled = busy == null,
+                        progress = downloads[d.id]?.percent, enabled = busy == null,
                         channel = if (nightly != null) ({ ChannelToggle(d === nightly, enabled = busy == null,
                             modifier = Modifier.testTag("component-channel:${stable.id}")) { nightlyPicked[stable.id] = d !== nightly } }) else null,
                     ) { onDownload(d) }

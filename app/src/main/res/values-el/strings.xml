@@ -4249,7 +4249,8 @@
     <string name="sources_load_error">Δεν ήταν δυνατή η ανάγνωση των πηγών αποθετηρίων. Κλείστε αυτό το μενού και δοκιμάστε ξανά.</string>
     <string name="sources_github_rate_limited">Το GitHub περιορίζει τη συχνότητα ανανέωσης των πηγών. Δοκιμάστε ξανά αργότερα.</string>
     <string name="sources_update_catalog_missing">Δεν βρέθηκε αυτή η πηγή ή ο κατάλογος ενημερώσεών της. Χρησιμοποιήστε δημόσιο αποθετήριο που δημοσιεύει το catalog.json στον προεπιλεγμένο ή στον επιλεγμένο κλάδο.</string>
-    <string name="sources_save_error">Δεν ήταν δυνατή η αποθήκευση των πηγών αποθετηρίων. Ελέγξτε για διπλότυπα αποθετήρια και δοκιμάστε ξανά.</string>
+    <string name="sources_save_error">Δεν ήταν δυνατή η αποθήκευση των πηγών αποθετηρίων. Ελέγξτε τον διαθέσιμο χώρο αποθήκευσης και δοκιμάστε ξανά.</string>
+    <string name="sources_duplicate_repository">Δεν ήταν δυνατή η αποθήκευση των πηγών αποθετηρίων. Ελέγξτε για διπλότυπα αποθετήρια και δοκιμάστε ξανά.</string>
     <string name="sources_invalid_repository">Χρησιμοποιήστε owner/repository ή μια διεύθυνση HTTPS αποθετηρίου στο GitHub.</string>
     <string name="sources_invalid_catalog_branch">Πληκτρολογήστε ένα έγκυρο όνομα κλάδου Git ή αφήστε το πεδίο κενό για τον προεπιλεγμένο κλάδο.</string>
     <string name="sources_update_from">Ενημέρωση από</string>

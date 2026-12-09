@@ -4330,7 +4330,8 @@
     <string name="sources_load_error">Не удалось прочитать источники репозиториев. Закройте это меню и повторите попытку.</string>
     <string name="sources_github_rate_limited">GitHub ограничивает частоту проверки источников. Повторите попытку позже.</string>
     <string name="sources_update_catalog_missing">Не удалось найти источник или его каталог обновлений. Используйте общедоступный репозиторий, в котором catalog.json опубликован в выбранной ветке или в ветке по умолчанию.</string>
-    <string name="sources_save_error">Не удалось сохранить источники репозиториев. Проверьте, нет ли дубликатов, и повторите попытку.</string>
+    <string name="sources_save_error">Не удалось сохранить источники репозиториев. Проверьте свободное место на устройстве и повторите попытку.</string>
+    <string name="sources_duplicate_repository">Не удалось сохранить источники репозиториев. Проверьте, нет ли дубликатов, и повторите попытку.</string>
     <string name="sources_invalid_repository">Используйте формат owner/repository или HTTPS-адрес репозитория на GitHub.</string>
     <string name="sources_invalid_catalog_branch">Введите допустимое имя ветки Git или оставьте поле пустым, чтобы использовать ветку по умолчанию.</string>
     <string name="sources_update_from">Обновлять из</string>

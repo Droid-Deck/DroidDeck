@@ -4249,7 +4249,8 @@
     <string name="sources_load_error">Kunde inte läsa kodförrådskällorna. Stäng menyn och försök igen.</string>
     <string name="sources_github_rate_limited">GitHub begränsar hur ofta källor kan uppdateras. Försök igen senare.</string>
     <string name="sources_update_catalog_missing">Källan eller dess uppdateringskatalog hittades inte. Använd ett offentligt kodförråd som publicerar catalog.json på standardgrenen eller den valda grenen.</string>
-    <string name="sources_save_error">Kunde inte spara kodförrådskällorna. Leta efter dubbletter och försök igen.</string>
+    <string name="sources_save_error">Kunde inte spara kodförrådskällorna. Kontrollera det lediga lagringsutrymmet och försök igen.</string>
+    <string name="sources_duplicate_repository">Kunde inte spara kodförrådskällorna. Leta efter dubbletter och försök igen.</string>
     <string name="sources_invalid_repository">Använd owner/repository eller en HTTPS-adress till ett kodförråd på GitHub.</string>
     <string name="sources_invalid_catalog_branch">Ange ett giltigt Git-grennamn eller lämna fältet tomt för att använda standardgrenen.</string>
     <string name="sources_update_from">Uppdatera från</string>

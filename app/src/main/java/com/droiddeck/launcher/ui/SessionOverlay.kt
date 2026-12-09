@@ -450,7 +450,7 @@ class DrawerActions(
     val componentCatalog: List<ComponentsManager.CatalogItem> = emptyList(),
     val componentCatalogAt: Long = 0,
     val componentCatalogChecking: Boolean = false,
-    val componentDownloads: Map<String, Int> = emptyMap(),
+    val componentDownloads: Map<String, ComponentsManager.DownloadProgress> = emptyMap(),
     val componentDownloadRevision: Long = 0,
     val onComponentCatalogRefresh: () -> Unit = {},
     val onComponentDownload: (ComponentsManager.CatalogItem) -> Unit = {},
@@ -2271,7 +2271,7 @@ internal fun ComponentDownloadsDrawerGroup(
     catalogAt: Long,
     checking: Boolean,
     packages: List<ComponentsManager.Package>,
-    downloads: Map<String, Int>,
+    downloads: Map<String, ComponentsManager.DownloadProgress>,
     onRefresh: () -> Unit,
     onDownload: (ComponentsManager.CatalogItem) -> Unit,
     track: (String) -> Modifier = { Modifier },
@@ -2311,7 +2311,7 @@ internal fun ComponentDownloadsDrawerGroup(
                             val item = shown(row)
                             val nightly = pairs[row]
                             val stored = ComponentsManager.safeName(item.localFile) in installed
-                            val progress = downloads[item.id]
+                            val progress = downloads[item.id]?.percent
                             val choose = @Composable { rowModifier: Modifier ->
                                 MenuItem(item.file.removeSuffix(".wcp"), checked = stored,
                                     enabled = !stored && progress == null,
@@ -2346,8 +2346,7 @@ internal fun ComponentDownloadsDrawerGroup(
             stringResource(if (catalogAt == 0L) R.string.comp_refresh_to_list else R.string.comp_nothing_new),
             fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(14.dp),
         )
-        for ((id, progress) in downloads) {
-            val file = catalog.firstOrNull { it.id == id }?.file ?: id
+        for ((file, progress) in downloads.values) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Text(stringResource(R.string.wincomp_downloading, file.removeSuffix(".wcp")),
                     fontSize = 12.sp, color = colors.onSurfaceVariant)

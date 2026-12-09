@@ -4219,7 +4219,8 @@
     <string name="sources_load_error">Sumber repositori tidak dapat dibaca. Tutup menu ini dan cuba lagi.</string>
     <string name="sources_github_rate_limited">GitHub mengehadkan kekerapan sumber boleh dimuat semula. Cuba lagi kemudian.</string>
     <string name="sources_update_catalog_missing">Sumber ini atau katalog kemas kininya tidak ditemui. Gunakan repositori awam yang menerbitkan catalog.json pada cabang lalai atau cabang yang dipilih.</string>
-    <string name="sources_save_error">Sumber repositori tidak dapat disimpan. Semak jika ada repositori pendua dan cuba lagi.</string>
+    <string name="sources_save_error">Sumber repositori tidak dapat disimpan. Semak ruang storan yang tersedia pada peranti anda dan cuba lagi.</string>
+    <string name="sources_duplicate_repository">Sumber repositori tidak dapat disimpan. Semak jika ada repositori pendua dan cuba lagi.</string>
     <string name="sources_invalid_repository">Gunakan owner/repository atau URL HTTPS repositori GitHub.</string>
     <string name="sources_invalid_catalog_branch">Masukkan nama cabang Git yang sah atau biarkan kosong untuk menggunakan cabang lalai.</string>
     <string name="sources_update_from">Kemas kini daripada</string>

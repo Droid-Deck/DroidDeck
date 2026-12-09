@@ -93,7 +93,7 @@ class ComponentsPageProfileTest {
 
     @Test fun componentSourcesStayDisabledWhileADownloadIsActive() {
         val context = RuntimeEnvironment.getApplication()
-        show(comp = "dxvk", downloads = mapOf("dxvk.wcp" to 42))
+        show(comp = "dxvk", downloads = mapOf("dxvk.wcp" to ComponentsManager.DownloadProgress("dxvk.wcp", 42)))
 
         compose.onNodeWithContentDescription(context.getString(R.string.sources_component_title))
             .assertIsNotEnabled()
@@ -172,7 +172,7 @@ class ComponentsPageProfileTest {
     }
 
     private fun show(
-        downloads: Map<String, Int> = emptyMap(),
+        downloads: Map<String, ComponentsManager.DownloadProgress> = emptyMap(),
         comp: String = PROTON_TAB,
         gpu: GpuDriversState = GpuDriversState(),
         catalog: List<ComponentsManager.CatalogItem> = emptyList(),

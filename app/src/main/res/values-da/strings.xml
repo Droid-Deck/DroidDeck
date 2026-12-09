@@ -4249,7 +4249,8 @@
     <string name="sources_load_error">Lagerkilderne kunne ikke læses. Luk denne menu, og prøv igen.</string>
     <string name="sources_github_rate_limited">GitHub begrænser, hvor ofte kilder kan opdateres. Prøv igen senere.</string>
     <string name="sources_update_catalog_missing">Kilden eller dens opdateringskatalog kunne ikke findes. Brug et offentligt lager, der udgiver catalog.json på sin standardgren eller den valgte gren.</string>
-    <string name="sources_save_error">Lagerkilderne kunne ikke gemmes. Se efter dubletter, og prøv igen.</string>
+    <string name="sources_save_error">Lagerkilderne kunne ikke gemmes. Tjek den ledige plads på enheden, og prøv igen.</string>
+    <string name="sources_duplicate_repository">Lagerkilderne kunne ikke gemmes. Se efter dubletter, og prøv igen.</string>
     <string name="sources_invalid_repository">Brug owner/repository eller en HTTPS-adresse til et GitHub-lager.</string>
     <string name="sources_invalid_catalog_branch">Indtast et gyldigt Git-grennavn, eller lad feltet stå tomt for at bruge standardgrenen.</string>
     <string name="sources_update_from">Opdater fra</string>

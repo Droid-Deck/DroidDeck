@@ -4249,7 +4249,8 @@
     <string name="sources_load_error">Depo kaynakları okunamadı. Bu menüyü kapatıp tekrar deneyin.</string>
     <string name="sources_github_rate_limited">GitHub, kaynakları yenileme sıklığını sınırlıyor. Daha sonra tekrar deneyin.</string>
     <string name="sources_update_catalog_missing">Bu kaynak veya güncelleme kataloğu bulunamadı. Varsayılan ya da seçilen dalında catalog.json yayımlayan herkese açık bir depo kullanın.</string>
-    <string name="sources_save_error">Depo kaynakları kaydedilemedi. Yinelenen depoları kontrol edip tekrar deneyin.</string>
+    <string name="sources_save_error">Depo kaynakları kaydedilemedi. Cihazınızdaki boş depolama alanını kontrol edip tekrar deneyin.</string>
+    <string name="sources_duplicate_repository">Depo kaynakları kaydedilemedi. Yinelenen depoları kontrol edip tekrar deneyin.</string>
     <string name="sources_invalid_repository">owner/repository biçimini veya bir GitHub deposunun HTTPS adresini kullanın.</string>
     <string name="sources_invalid_catalog_branch">Geçerli bir Git dalı adı girin veya varsayılan dalı kullanmak için boş bırakın.</string>
     <string name="sources_update_from">Güncelleme alınacak kaynak</string>

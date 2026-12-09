@@ -147,28 +147,35 @@ object ProtonExtras {
     private fun releasesFile(context: Context) = File(context.filesDir, "proton-extras.json")
     private fun latestFile(context: Context) = File(context.filesDir, "proton-latest.json")
 
-    fun installed(context: Context, tool: Tool): String? = installedIn(toolsDir(context), tool).lastOrNull()
+    private data class InstalledBuild(val directory: String, val release: String) {
+        val version = release.takeIf { versionKey(it).isNotEmpty() } ?: directory
+    }
 
-    fun installedAll(context: Context, tool: Tool): List<String> = installedIn(toolsDir(context), tool)
+    fun installed(context: Context, tool: Tool): String? = installedAll(context, tool).lastOrNull()
 
-    internal fun installedIn(dir: File, tool: Tool): List<String> =
-        dir.listFiles()
-            ?.filter { directory ->
-                if (!directory.isDirectory || !usable(directory)) {
-                    return@filter false
-                }
-                val receipt = runCatching { JSONObject(FileUtils.readString(File(directory, ".droiddeck-source.json")) ?: "{}") }
-                    .getOrDefault(JSONObject())
-                val recorded = receipt.optString("sourceId")
-                if (recorded.isNotEmpty()) {
-                    recorded == tool.sourceId.ifEmpty { RepositorySources.source(tool.repo).id } && receipt.optString("toolId") == tool.id
-                } else {
-                    directory.name.startsWith(tool.prefix) && tool.repo in sourceBuiltIns() && x86_64Build(directory) == tool.x86_64
-                }
+    fun installedAll(context: Context, tool: Tool): List<String> = installedBuilds(context, tool).map { it.directory }
+
+    internal fun installedIn(dir: File, tool: Tool): List<String> = installedBuilds(dir, tool, JSONObject()).map { it.directory }
+
+    private fun installedBuilds(context: Context, tool: Tool): List<InstalledBuild> =
+        installedBuilds(toolsDir(context), tool, readJson(releasesFile(context)))
+
+    private fun installedBuilds(dir: File, tool: Tool, releases: JSONObject): List<InstalledBuild> {
+        val expectedSource = tool.sourceId.ifEmpty { RepositorySources.source(tool.repo).id }
+        return dir.listFiles().orEmpty().mapNotNull { directory ->
+            if (!directory.isDirectory || !usable(directory)) return@mapNotNull null
+            val receipt = readJson(File(directory, ".droiddeck-source.json"))
+            val source = receipt.optString("sourceId")
+            val matches = if (source.isNotEmpty()) {
+                source == expectedSource && receipt.optString("toolId") == tool.id
+            } else {
+                directory.name.startsWith(tool.prefix) && tool.repo in sourceBuiltIns() && x86_64Build(directory) == tool.x86_64
             }
-            ?.map { it.name }
-            ?.sortedWith { a, b -> compareVersions(a, b) }
-            ?: emptyList()
+            if (!matches) return@mapNotNull null
+            val release = releases.optString(directory.name).ifEmpty { receipt.optString("tag") }.ifEmpty { directory.name }
+            InstalledBuild(directory.name, release)
+        }.sortedWith { a, b -> compareVersions(a.version, b.version).takeIf { it != 0 } ?: a.directory.compareTo(b.directory) }
+    }
 
     internal fun x86_64Build(dir: File): Boolean =
         File(dir, "files/lib/wine/x86_64-unix").isDirectory && !File(dir, "files/bin-arm64").isDirectory
@@ -204,10 +211,7 @@ object ProtonExtras {
         return if (x.size > y.size) latest else null
     }
 
-    fun installedTags(context: Context, tool: Tool): List<String> {
-        val recorded = readJson(releasesFile(context))
-        return installedAll(context, tool).map { recorded.optString(it).ifEmpty { it } }
-    }
+    fun installedTags(context: Context, tool: Tool): List<String> = installedBuilds(context, tool).map { it.release }
 
     fun update(context: Context, tool: Tool): String? = updateFor(installedTags(context, tool), cachedLatest(context, tool))
 

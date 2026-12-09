@@ -49,7 +49,7 @@ class ResumableDownloadsTest {
                 it.writeText("active")
                 it.setLastModified(1000L)
                 ready.countDown()
-                release.await(5, TimeUnit.SECONDS)
+                release.await()
             }
         }
         try {

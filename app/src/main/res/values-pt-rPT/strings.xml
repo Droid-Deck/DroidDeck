@@ -4288,7 +4288,8 @@
     <string name="sources_load_error">Não foi possível ler as fontes dos repositórios. Feche este menu e tente novamente.</string>
     <string name="sources_github_rate_limited">O GitHub está a limitar a frequência de atualização das fontes. Tente novamente mais tarde.</string>
     <string name="sources_update_catalog_missing">Não foi possível encontrar esta fonte ou o respetivo catálogo de atualizações. Utilize um repositório público que publique catalog.json no ramo predefinido ou no ramo selecionado.</string>
-    <string name="sources_save_error">Não foi possível guardar as fontes dos repositórios. Verifique se existem repositórios duplicados e tente novamente.</string>
+    <string name="sources_save_error">Não foi possível guardar as fontes dos repositórios. Verifique o espaço de armazenamento disponível e tente novamente.</string>
+    <string name="sources_duplicate_repository">Não foi possível guardar as fontes dos repositórios. Verifique se existem repositórios duplicados e tente novamente.</string>
     <string name="sources_invalid_repository">Utilize owner/repository ou o URL HTTPS de um repositório do GitHub.</string>
     <string name="sources_invalid_catalog_branch">Introduza um nome de ramo Git válido ou deixe em branco para utilizar o ramo predefinido.</string>
     <string name="sources_update_from">Atualizar a partir de</string>

@@ -2,7 +2,11 @@ package com.droiddeck.launcher.gpu
 
 import android.content.Context
 import android.net.Uri
+import com.droiddeck.launcher.BuildConfig
+import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.session.SessionSnapshots
+import com.droiddeck.launcher.session.SessionState
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -192,14 +196,14 @@ class DriverBundleTest {
 
             DriverBundle.select(context, legacy)
             DriverBundle.finishLocalReplacement(context, replacement)
-            DriverBundle.retireLocalReplacements(context, activeDisplay = null)
+            DriverBundle.retireReplacements(context, activeDisplay = null)
             assertNotNull(DriverBundle.get(context, legacy.id))
             DriverBundle.select(context, replacement)
-            DriverBundle.retireLocalReplacements(context, activeDisplay = legacy.androidId)
+            DriverBundle.retireReplacements(context, activeDisplay = legacy.androidId)
             assertTrue(TurnipDriver(context).isInstalled(legacy.androidId))
             assertTrue(LinuxVulkanDriverManager(context).isInstalled(legacy.linuxId))
 
-            DriverBundle.retireLocalReplacements(context, activeDisplay = null)
+            DriverBundle.retireReplacements(context, activeDisplay = null)
             assertNull(DriverBundle.get(context, legacy.id))
             assertFalse(TurnipDriver(context).isInstalled(legacy.androidId))
             assertFalse(LinuxVulkanDriverManager(context).isInstalled(legacy.linuxId))
@@ -239,6 +243,7 @@ class DriverBundleTest {
         assertFalse(first.id == second.id)
         assertNotNull(DriverBundle.get(context, first.id))
         DriverBundle.finishRemoteReplacement(context, second)
+        DriverBundle.retireReplacements(context, activeDisplay = null)
         assertNull(DriverBundle.get(context, first.id))
         assertNull(TurnipReleases.installedId(context, oldAsset) { DriverBundle.get(context, it) != null })
         assertEquals(second.id, TurnipReleases.installedId(context, newAsset) { DriverBundle.get(context, it) != null })
@@ -269,25 +274,105 @@ class DriverBundleTest {
         val replacement = DriverBundle.install(context, bundle(), asset)
 
         DriverBundle.finishRemoteReplacement(context, replacement, legacy.id)
+        DriverBundle.retireReplacements(context, activeDisplay = null)
 
         assertNull(DriverBundle.get(context, legacy.id))
         assertEquals(replacement.id, DriverBundle.active(context)?.id)
     }
-    @Test fun selectedMaliRuntimeSurvivesDeferredReplacementAndKeepsSystemDisplay() {
-        val legacy = DriverBundle.install(context, bundle())
+    @Test fun deferredManualActivationRetiresTheRemotePredecessorAfterTheDisplayReleasesIt() {
+        val oldAsset = remoteAsset("source-a", "a".repeat(64), 1)
+        val previous = DriverBundle.install(context, bundle(), oldAsset)
+        val replacement = DriverBundle.install(context, bundle(), remoteAsset("source-a", "b".repeat(64), 2))
         SessionPrefs.setAndroidDriver(context, TurnipDriver.AUTO)
-        SessionPrefs.setLinuxDriver(context, legacy.linuxId)
-        val replacement = DriverBundle.install(context, bundle(), remoteAsset("builtin-source", "b".repeat(64), 2))
+        SessionPrefs.setLinuxDriver(context, previous.linuxId)
 
-        DriverBundle.finishRemoteReplacement(context, replacement, legacy.id, deferSelection = true)
-        assertNotNull(DriverBundle.get(context, legacy.id))
-        assertEquals(legacy.linuxId, SessionPrefs.linuxDriver(context))
-        assertEquals(TurnipDriver.AUTO, SessionPrefs.androidDriver(context))
+        DriverBundle.finishRemoteReplacement(context, replacement, deferSelection = true)
+        DriverBundle.retireReplacements(context, activeDisplay = null)
+        assertEquals(replacement.id, DriverBundle.get(context, previous.id)?.supersededBy)
+        assertEquals(previous.linuxId, SessionPrefs.linuxDriver(context))
 
-        DriverBundle.finishRemoteReplacement(context, replacement, legacy.id)
-        assertNull(DriverBundle.get(context, legacy.id))
+        SessionPrefs.setLinuxDriver(context, replacement.linuxId)
+        DriverBundle.retireReplacements(context, activeDisplay = previous.androidId)
+        assertNotNull(DriverBundle.get(context, previous.id))
+        DriverBundle.retireReplacements(context, activeDisplay = null)
+        assertNull(DriverBundle.get(context, previous.id))
         assertEquals(replacement.linuxId, SessionPrefs.linuxDriver(context))
         assertEquals(TurnipDriver.AUTO, SessionPrefs.androidDriver(context))
     }
 
+    @Test fun anUnselectedRemotePredecessorSurvivesUntilFrozenAndRunningSessionsReleaseIt() {
+        val previous = DriverBundle.install(context, bundle(), remoteAsset("source-a", "a".repeat(64), 1))
+        val unrelated = DriverBundle.install(context, bundle(), remoteAsset("source-b", "b".repeat(64), 2))
+        val replacement = DriverBundle.install(context, bundle(), remoteAsset("source-a", "c".repeat(64), 3))
+        DriverBundle.select(context, unrelated)
+        val slot = File(SessionSnapshots.hostDir(context), "frozen").apply { mkdirs() }
+        File(slot, "meta.json").writeText(JSONObject().put("build", BuildConfig.SOURCE_COMMIT).put("savedAt", 1).toString())
+        File(slot, "set").writeText("saved")
+        assertTrue(SessionSnapshots.any(context))
+        try {
+            DriverBundle.finishRemoteReplacement(context, replacement)
+            DriverBundle.retireReplacements(context, activeDisplay = null)
+            SessionPrefs.setGpuAutoInstalled(context, setOf(previous.linuxId))
+            AutoDriverTrial.prune(context, emptySet())
+            assertEquals(setOf(previous.linuxId), SessionPrefs.gpuAutoInstalled(context))
+            assertTrue(LinuxVulkanDriverManager(context).isInstalled(previous.linuxId))
+            assertTrue(slot.deleteRecursively())
+            SessionState.running = true
+            DriverBundle.retireReplacements(context, activeDisplay = null)
+            assertTrue(LinuxVulkanDriverManager(context).isInstalled(previous.linuxId))
+        } finally {
+            SessionState.running = false
+            slot.deleteRecursively()
+        }
+        DriverBundle.retireReplacements(context, activeDisplay = null)
+        assertNull(DriverBundle.get(context, previous.id))
+        assertTrue(SessionPrefs.gpuAutoInstalled(context).isEmpty())
+        assertEquals(unrelated.id, DriverBundle.active(context)?.id)
+        assertNotNull(DriverBundle.get(context, replacement.id))
+    }
+
+    @Test fun onlyTheLocalTrialPredecessorStaysInstalledWhenBothLocalBundlesAreSuperseded() {
+        manifest.put("tag", "PanVK-G610-v1")
+        val previous = DriverBundle.install(context, bundle())
+        val unused = DriverBundle.install(context, bundle())
+        val replacement = DriverBundle.install(context, bundle())
+        DriverBundle.select(context, replacement)
+        AutoDriverTrial.begin(context, "trial", "trial", replacement.androidId, replacement.linuxId,
+            previous.androidId, previous.linuxId)
+        try {
+            DriverBundle.finishLocalReplacement(context, replacement)
+            DriverBundle.retireReplacements(context, activeDisplay = null)
+            assertNotNull(DriverBundle.get(context, previous.id))
+            assertNull(DriverBundle.get(context, unused.id))
+        } finally {
+            AutoDriverTrial.clear(context)
+        }
+        DriverBundle.retireReplacements(context, activeDisplay = null)
+        assertNull(DriverBundle.get(context, previous.id))
+        assertEquals(replacement.id, DriverBundle.active(context)?.id)
+    }
+
+    @Test fun successiveRemoteUpdatesKeepThePendingLegacyPredecessorUntilIdle() {
+        manifest.put("tag", "PanVK-G610-v1")
+        val legacy = DriverBundle.install(context, bundle())
+        val first = DriverBundle.install(context, bundle(), remoteAsset("source-a", "a".repeat(64), 1))
+        DriverBundle.select(context, legacy)
+        DriverBundle.finishRemoteReplacement(context, first, legacy.id, deferSelection = true)
+        val next = DriverBundle.install(context, bundle(), remoteAsset("source-a", "b".repeat(64), 2))
+        DriverBundle.finishRemoteReplacement(context, next, first.id, deferSelection = true)
+        assertEquals(next.id, DriverBundle.get(context, legacy.id)?.supersededBy)
+        DriverBundle.select(context, next)
+        try {
+            SessionState.phase = SessionPhase.PREPARING
+            DriverBundle.retireReplacements(context, activeDisplay = null)
+            assertNotNull(DriverBundle.get(context, first.id))
+            assertNotNull(DriverBundle.get(context, legacy.id))
+        } finally {
+            SessionState.phase = SessionPhase.IDLE
+        }
+        DriverBundle.retireReplacements(context, activeDisplay = null)
+        assertNull(DriverBundle.get(context, first.id))
+        assertNull(DriverBundle.get(context, legacy.id))
+        assertEquals(next.id, DriverBundle.active(context)?.id)
+    }
 }

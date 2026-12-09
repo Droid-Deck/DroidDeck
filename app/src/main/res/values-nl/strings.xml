@@ -4249,7 +4249,8 @@
     <string name="sources_load_error">Kan de repositorybronnen niet lezen. Sluit dit menu en probeer het opnieuw.</string>
     <string name="sources_github_rate_limited">GitHub beperkt hoe vaak bronnen kunnen worden vernieuwd. Probeer het later opnieuw.</string>
     <string name="sources_update_catalog_missing">Kan deze bron of de bijbehorende updatecatalogus niet vinden. Gebruik een openbare repository die catalog.json op de standaardbranch of de gekozen branch publiceert.</string>
-    <string name="sources_save_error">Kan de repositorybronnen niet opslaan. Controleer op dubbele repository’s en probeer het opnieuw.</string>
+    <string name="sources_save_error">Kan de repositorybronnen niet opslaan. Controleer de beschikbare opslagruimte en probeer het opnieuw.</string>
+    <string name="sources_duplicate_repository">Kan de repositorybronnen niet opslaan. Controleer op dubbele repository’s en probeer het opnieuw.</string>
     <string name="sources_invalid_repository">Gebruik owner/repository of een HTTPS-URL van een GitHub-repository.</string>
     <string name="sources_invalid_catalog_branch">Voer een geldige Git-branchnaam in of laat het veld leeg om de standaardbranch te gebruiken.</string>
     <string name="sources_update_from">Bijwerken vanuit</string>

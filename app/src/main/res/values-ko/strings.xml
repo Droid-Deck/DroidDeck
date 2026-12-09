@@ -4219,7 +4219,8 @@
     <string name="sources_load_error">저장소 소스를 읽을 수 없습니다. 이 메뉴를 닫고 다시 시도하세요.</string>
     <string name="sources_github_rate_limited">GitHub에서 소스 새로 고침 요청 횟수를 제한하고 있습니다. 나중에 다시 시도하세요.</string>
     <string name="sources_update_catalog_missing">이 소스 또는 업데이트 카탈로그를 찾을 수 없습니다. 기본 브랜치 또는 선택한 브랜치에 catalog.json을 게시하는 공개 저장소를 사용하세요.</string>
-    <string name="sources_save_error">저장소 소스를 저장할 수 없습니다. 중복된 저장소가 있는지 확인하고 다시 시도하세요.</string>
+    <string name="sources_save_error">저장소 소스를 저장할 수 없습니다. 기기의 여유 저장 공간을 확인한 뒤 다시 시도하세요.</string>
+    <string name="sources_duplicate_repository">저장소 소스를 저장할 수 없습니다. 중복된 저장소가 있는지 확인하고 다시 시도하세요.</string>
     <string name="sources_invalid_repository">owner/repository 형식 또는 GitHub 저장소의 HTTPS URL을 사용하세요.</string>
     <string name="sources_invalid_catalog_branch">유효한 Git 브랜치 이름을 입력하세요. 기본 브랜치를 사용하려면 비워 두세요.</string>
     <string name="sources_update_from">업데이트 출처</string>

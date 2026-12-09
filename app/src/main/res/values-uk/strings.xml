@@ -4329,7 +4329,8 @@
     <string name="sources_load_error">Не вдалося прочитати джерела репозиторіїв. Закрийте це меню й повторіть спробу.</string>
     <string name="sources_github_rate_limited">GitHub обмежує частоту перевірки джерел. Повторіть спробу пізніше.</string>
     <string name="sources_update_catalog_missing">Не вдалося знайти це джерело або його каталог оновлень. Використовуйте публічний репозиторій, який публікує catalog.json у типовій або вибраній гілці.</string>
-    <string name="sources_save_error">Не вдалося зберегти джерела репозиторіїв. Перевірте, чи немає дублікатів, і повторіть спробу.</string>
+    <string name="sources_save_error">Не вдалося зберегти джерела репозиторіїв. Перевірте вільне місце на пристрої та повторіть спробу.</string>
+    <string name="sources_duplicate_repository">Не вдалося зберегти джерела репозиторіїв. Перевірте, чи немає дублікатів, і повторіть спробу.</string>
     <string name="sources_invalid_repository">Використовуйте формат owner/repository або HTTPS-адресу репозиторію на GitHub.</string>
     <string name="sources_invalid_catalog_branch">Введіть дійсну назву гілки Git або залиште поле порожнім, щоб використовувати типову гілку.</string>
     <string name="sources_update_from">Оновлювати з</string>

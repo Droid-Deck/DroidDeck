@@ -4249,7 +4249,8 @@
     <string name="sources_load_error">Tietovarastojen lähteitä ei voitu lukea. Sulje tämä valikko ja yritä uudelleen.</string>
     <string name="sources_github_rate_limited">GitHub rajoittaa lähteiden päivitystiheyttä. Yritä myöhemmin uudelleen.</string>
     <string name="sources_update_catalog_missing">Lähdettä tai sen päivitysluetteloa ei löytynyt. Käytä julkista tietovarastoa, joka julkaisee catalog.json-tiedoston oletushaarassaan tai valitussa haarassa.</string>
-    <string name="sources_save_error">Tietovarastojen lähteitä ei voitu tallentaa. Tarkista, ettei samoja tietovarastoja ole lisätty kahdesti, ja yritä uudelleen.</string>
+    <string name="sources_save_error">Tietovarastojen lähteitä ei voitu tallentaa. Tarkista laitteen vapaa tallennustila ja yritä uudelleen.</string>
+    <string name="sources_duplicate_repository">Tietovarastojen lähteitä ei voitu tallentaa. Tarkista, ettei samoja tietovarastoja ole lisätty kahdesti, ja yritä uudelleen.</string>
     <string name="sources_invalid_repository">Käytä muotoa owner/repository tai GitHub-tietovaraston HTTPS-osoitetta.</string>
     <string name="sources_invalid_catalog_branch">Anna kelvollinen Git-haaran nimi tai käytä oletushaaraa jättämällä kenttä tyhjäksi.</string>
     <string name="sources_update_from">Päivitä lähteestä</string>

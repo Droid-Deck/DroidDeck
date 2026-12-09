@@ -4219,7 +4219,8 @@
     <string name="sources_load_error">Không thể đọc các nguồn kho lưu trữ. Hãy đóng trình đơn này rồi thử lại.</string>
     <string name="sources_github_rate_limited">GitHub đang giới hạn tần suất làm mới nguồn. Hãy thử lại sau.</string>
     <string name="sources_update_catalog_missing">Không tìm thấy nguồn này hoặc danh mục cập nhật của nguồn. Hãy dùng kho lưu trữ công khai có tệp catalog.json trên nhánh mặc định hoặc nhánh đã chọn.</string>
-    <string name="sources_save_error">Không thể lưu các nguồn kho lưu trữ. Hãy kiểm tra xem có kho lưu trữ trùng lặp không rồi thử lại.</string>
+    <string name="sources_save_error">Không thể lưu các nguồn kho lưu trữ. Hãy kiểm tra dung lượng còn trống trên thiết bị rồi thử lại.</string>
+    <string name="sources_duplicate_repository">Không thể lưu các nguồn kho lưu trữ. Hãy kiểm tra xem có kho lưu trữ trùng lặp không rồi thử lại.</string>
     <string name="sources_invalid_repository">Dùng định dạng owner/repository hoặc URL HTTPS của kho lưu trữ GitHub.</string>
     <string name="sources_invalid_catalog_branch">Nhập tên nhánh Git hợp lệ hoặc để trống để dùng nhánh mặc định.</string>
     <string name="sources_update_from">Cập nhật từ</string>

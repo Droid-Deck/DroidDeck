@@ -4249,7 +4249,8 @@
     <string name="sources_load_error">Nem sikerült beolvasni a tárolóforrásokat. Zárd be ezt a menüt, majd próbáld újra.</string>
     <string name="sources_github_rate_limited">A GitHub korlátozza a források lekérdezésének gyakoriságát. Próbáld újra később.</string>
     <string name="sources_update_catalog_missing">Nem található a forrás vagy a frissítési katalógusa. Olyan nyilvános tárolót használj, amely az alapértelmezett vagy a kiválasztott ágán közzéteszi a catalog.json fájlt.</string>
-    <string name="sources_save_error">Nem sikerült menteni a tárolóforrásokat. Ellenőrizd, hogy nincs-e ismétlődő tároló, majd próbáld újra.</string>
+    <string name="sources_save_error">Nem sikerült menteni a tárolóforrásokat. Ellenőrizd a szabad tárhelyet, majd próbáld újra.</string>
+    <string name="sources_duplicate_repository">Nem sikerült menteni a tárolóforrásokat. Ellenőrizd, hogy nincs-e ismétlődő tároló, majd próbáld újra.</string>
     <string name="sources_invalid_repository">Használd az owner/repository formátumot vagy egy GitHub-tároló HTTPS-címét.</string>
     <string name="sources_invalid_catalog_branch">Adj meg érvényes Git-ágnevet, vagy hagyd üresen a mezőt az alapértelmezett ág használatához.</string>
     <string name="sources_update_from">Frissítés innen</string>

@@ -289,6 +289,35 @@ class RepositorySourcesEditorTest {
         assertEquals(listOf(repository), RepositorySources.list(context, scope, builtIns).map { it.repository })
     }
 
+    @Test fun duplicateRepositoryUsesItsOwnErrorBeforeSaving() {
+        val scope = "editor/duplicate"
+        show(scope)
+        open()
+        compose.onNodeWithText(context.getString(R.string.sources_add)).performClick()
+        compose.onNodeWithText(context.getString(R.string.sources_repository)).performTextReplacement("https://github.com/Droid-Deck/DroidDeck")
+        compose.onNodeWithText(context.getString(R.string.sources_save)).performClick()
+        compose.onNodeWithText(context.getString(R.string.sources_duplicate_repository)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.sources_save_error)).assertDoesNotExist()
+        assertEquals(listOf(repository), RepositorySources.list(context, scope, builtIns).map { it.repository })
+    }
+
+    @Test fun aWriteFailureUsesTheSaveErrorRatherThanDuplicateGuidance() {
+        val scope = "editor/write-error"
+        show(scope)
+        open()
+        val blocking = requireNotNull(RepositorySources.policyFile(context, scope).parentFile)
+        assertTrue(blocking.createNewFile())
+        try {
+            compose.onNodeWithContentDescription(context.getString(R.string.sources_hide, repository)).performClick()
+            compose.onNodeWithText(context.getString(R.string.sources_save)).performClick()
+            compose.onNodeWithText(context.getString(R.string.sources_save_error)).assertExists()
+            compose.onNodeWithText(context.getString(R.string.sources_duplicate_repository)).assertDoesNotExist()
+        } finally {
+            blocking.delete()
+        }
+        assertFalse(RepositorySources.list(context, scope, builtIns).single().hidden)
+    }
+
     @Test fun catalogBranchIsDraftUntilSaveAndCanReturnToTheDefault() {
         val scope = "editor/branch"
         var saves = 0

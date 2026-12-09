@@ -89,10 +89,16 @@ object AutoDriverTrial {
         val lm = LinuxVulkanDriverManager(context)
         val td = TurnipDriver(context)
         val owned = SessionPrefs.gpuAutoInstalled(context)
+        val pending = HashSet<String>()
         for (id in owned - keep) {
             val bundle = DriverBundle.containing(context, id, lm.isInstalled(id))
             when {
                 bundle != null -> {
+                    if (bundle.supersededBy.isNotEmpty()) {
+                        pending.add(bundle.androidId)
+                        pending.add(bundle.linuxId)
+                        continue
+                    }
                     if (bundle.androidId in keep || bundle.linuxId in keep) continue
                     DriverBundle.remove(context, bundle); TurnipReleases.forget(context, bundle.id)
                 }
@@ -101,7 +107,7 @@ object AutoDriverTrial {
             }
             TurnipReleases.forget(context, id)
         }
-        SessionPrefs.setGpuAutoInstalled(context, owned.intersect(keep))
+        SessionPrefs.setGpuAutoInstalled(context, owned.intersect(keep + pending))
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

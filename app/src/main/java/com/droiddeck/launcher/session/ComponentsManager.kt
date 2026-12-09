@@ -85,6 +85,7 @@ object ComponentsManager {
         val file: String, val comp: String, val version: String, val description: String, val size: Long,
         val source: String? = null, val releaseName: String = file,
     )
+    data class DownloadProgress(val file: String, val percent: Int)
     data class CatalogItem(
         val file: String,
         val comp: String,

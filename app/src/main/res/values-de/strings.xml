@@ -4249,7 +4249,8 @@
     <string name="sources_load_error">Repository-Quellen konnten nicht gelesen werden. Schließe dieses Menü und versuche es erneut.</string>
     <string name="sources_github_rate_limited">GitHub begrenzt die Abfragen für Quellen. Versuche es später erneut.</string>
     <string name="sources_update_catalog_missing">Diese Quelle oder ihr Updatekatalog wurde nicht gefunden. Verwende ein öffentliches Repository, das catalog.json im Standardbranch oder im ausgewählten Branch veröffentlicht.</string>
-    <string name="sources_save_error">Repository-Quellen konnten nicht gespeichert werden. Prüfe, ob Repositorys doppelt eingetragen sind, und versuche es erneut.</string>
+    <string name="sources_save_error">Repository-Quellen konnten nicht gespeichert werden. Prüfe den freien Speicherplatz auf deinem Gerät und versuche es erneut.</string>
+    <string name="sources_duplicate_repository">Repository-Quellen konnten nicht gespeichert werden. Prüfe, ob Repositorys doppelt eingetragen sind, und versuche es erneut.</string>
     <string name="sources_invalid_repository">Verwende owner/repository oder die HTTPS-Adresse eines GitHub-Repositorys.</string>
     <string name="sources_invalid_catalog_branch">Gib einen gültigen Git-Branch-Namen ein oder lass das Feld leer, um den Standardbranch zu verwenden.</string>
     <string name="sources_update_from">Aktualisieren von</string>

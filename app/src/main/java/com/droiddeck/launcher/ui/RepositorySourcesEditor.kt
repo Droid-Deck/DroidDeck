@@ -91,6 +91,7 @@ internal fun RepositorySourcesButton(
     var error by remember(scopeKey) { mutableStateOf<String?>(null) }
     val loadError = stringResource(R.string.sources_load_error)
     val saveError = stringResource(R.string.sources_save_error)
+    val duplicateError = stringResource(R.string.sources_duplicate_repository)
     val invalidRepository = stringResource(R.string.sources_invalid_repository)
     val invalidCatalogBranch = stringResource(R.string.sources_invalid_catalog_branch)
     DisposableEffect(scopeKey) {
@@ -237,6 +238,10 @@ internal fun RepositorySourcesButton(
                         }
                     } catch (_: IllegalArgumentException) {
                         error = invalidRepository
+                        return@PrimaryButton
+                    }
+                    if (sources.map { it.repository }.toSet().size != sources.size) {
+                        error = duplicateError
                         return@PrimaryButton
                     }
                     saving = true

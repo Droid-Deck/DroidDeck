@@ -4288,7 +4288,8 @@
     <string name="sources_load_error">Impossible de lire les sources des dépôts. Fermez ce menu et réessayez.</string>
     <string name="sources_github_rate_limited">GitHub limite la fréquence d’actualisation des sources. Réessayez plus tard.</string>
     <string name="sources_update_catalog_missing">Impossible de trouver cette source ou son catalogue de mises à jour. Utilisez un dépôt public qui publie catalog.json sur sa branche par défaut ou sur la branche sélectionnée.</string>
-    <string name="sources_save_error">Impossible d’enregistrer les sources des dépôts. Vérifiez qu’aucun dépôt ne figure en double, puis réessayez.</string>
+    <string name="sources_save_error">Impossible d’enregistrer les sources des dépôts. Vérifiez l’espace de stockage disponible, puis réessayez.</string>
+    <string name="sources_duplicate_repository">Impossible d’enregistrer les sources des dépôts. Vérifiez qu’aucun dépôt ne figure en double, puis réessayez.</string>
     <string name="sources_invalid_repository">Utilisez owner/repository ou l’URL HTTPS d’un dépôt GitHub.</string>
     <string name="sources_invalid_catalog_branch">Saisissez un nom de branche Git valide ou laissez le champ vide pour utiliser la branche par défaut.</string>
     <string name="sources_update_from">Mettre à jour depuis</string>

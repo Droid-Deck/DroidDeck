@@ -250,6 +250,33 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun truncatedPlacementNamesUseTheReleaseTagWhenKeepingTheNewestBuild() {
+        val context = RuntimeEnvironment.getApplication()
+        val directory = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        val source = RepositorySources.source("owner/proton")
+        val prefix = "P".repeat(60)
+        val tool = ProtonExtras.Tool("custom", "Custom Proton", prefix, source.repository, Regex("a^"), source.id, "manifest")
+        fun install(hash: Char, tag: String): File {
+            val name = "${prefix.take(56)}--dd-${source.id}-${hash.toString().repeat(64)}-${"a".repeat(64)}"
+            return installTool(directory, name).also {
+                File(it, ".droiddeck-source.json").writeText(JSONObject().put("schema", 1).put("sourceId", source.id)
+                    .put("toolId", tool.id).put("toolPrefix", prefix).put("tag", tag).toString())
+            }
+        }
+        val older = install('f', "v1")
+        val newer = install('0', "")
+        File(context.filesDir, "proton-extras.json").writeText(JSONObject().put(newer.name, "v2").toString())
+        assertTrue(ProtonExtras.versionKey(older.name).isEmpty())
+        assertTrue(ProtonExtras.versionKey(newer.name).isEmpty())
+        assertEquals(listOf("v1", "v2"), ProtonExtras.installedTags(context, tool))
+        assertEquals(listOf(older.name, newer.name), ProtonExtras.installedAll(context, tool))
+        assertEquals(newer.name, ProtonExtras.installed(context, tool))
+        ProtonExtras.removeOlder(context, tool)
+        assertFalse(older.exists())
+        assertTrue(newer.isDirectory)
+    }
+
+    @Test
     fun installedBuildsAreFoundByPrefixNewestLast() {
         val tools = temp.newFolder("compatibilitytools.d")
         for (name in listOf("GE-Proton11-10", "GE-Proton11-9", "DroidDeck-Proton 11-7.10", "DroidDeck-Proton 11-7.5",

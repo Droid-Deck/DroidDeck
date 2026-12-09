@@ -53,7 +53,7 @@ class ComponentDownloadsDrawerTest {
 
     @Test fun choosingDxvkDownloadsTheCatalogItemAndPreventsStoredOrInFlightDownloads() {
         val requested = mutableListOf<ComponentsManager.CatalogItem>()
-        show(downloads = mapOf(inFlight.file to 45), onDownload = requested::add)
+        show(downloads = mapOf(inFlight.id to ComponentsManager.DownloadProgress(inFlight.file, 45)), onDownload = requested::add)
         compose.onNodeWithTag("cmp-download-dxvk").performClick()
         compose.onNodeWithText(stored.file.removeSuffix(".wcp")).assertIsNotEnabled()
         compose.onNodeWithText(inFlight.file.removeSuffix(".wcp")).assertIsNotEnabled()
@@ -61,6 +61,19 @@ class ComponentDownloadsDrawerTest {
         compose.onNodeWithText(dxvk.file.removeSuffix(".wcp")).performClick()
         assertEquals(listOf(dxvk), requested)
         compose.onNodeWithText(dxvk.file.removeSuffix(".wcp")).assertDoesNotExist()
+        compose.onNodeWithText("45%").assertExists()
+    }
+
+    @Test fun refreshingTheCatalogDoesNotReplaceADownloadingFilenameWithItsId() {
+        val old = sourced("DD-dxvk-3.1.1+101-nightly.wcp", "owner/a", true, 1)
+        val new = sourced("DD-dxvk-3.1.1+102-nightly.wcp", "owner/a", true, 2)
+        val currentCatalog = mutableStateOf(listOf(old))
+        show(catalogState = currentCatalog, downloads = mapOf(old.id to ComponentsManager.DownloadProgress(old.file, 45)))
+        val label = RuntimeEnvironment.getApplication().getString(R.string.wincomp_downloading, old.file.removeSuffix(".wcp"))
+        compose.onNodeWithText(label).assertExists()
+        compose.runOnIdle { currentCatalog.value = listOf(new) }
+        compose.onNodeWithText(label).assertExists()
+        compose.onNodeWithText(old.id, substring = true).assertDoesNotExist()
         compose.onNodeWithText("45%").assertExists()
     }
 
@@ -144,7 +157,7 @@ class ComponentDownloadsDrawerTest {
         val stableA = sourced("dxvk-3.1.1-linux.wcp", "owner/a", false, 1)
         val stableB = sourced("dxvk-3.1.1-linux.wcp", "owner/b", false, 2)
         val requested = mutableListOf<ComponentsManager.CatalogItem>()
-        show(catalog = listOf(stableA, stableB), downloads = mapOf(stableA.id to 45), onDownload = requested::add)
+        show(catalog = listOf(stableA, stableB), downloads = mapOf(stableA.id to ComponentsManager.DownloadProgress(stableA.file, 45)), onDownload = requested::add)
         compose.onNodeWithTag("cmp-download-dxvk").performClick()
         compose.onNodeWithText("owner/a", substring = true).assertExists()
         compose.onNodeWithText("owner/b", substring = true).assertExists()
@@ -184,12 +197,13 @@ class ComponentDownloadsDrawerTest {
 
     private fun show(
         catalog: List<ComponentsManager.CatalogItem> = listOf(dxvk, stored, inFlight, fex),
-        downloads: Map<String, Int> = emptyMap(),
+        downloads: Map<String, ComponentsManager.DownloadProgress> = emptyMap(),
         packages: List<ComponentsManager.Package> = listOf(ComponentsManager.Package(stored.file, "dxvk", "2.3", "", 100)),
         checking: Boolean = false,
         onRefresh: () -> Unit = {},
         onDownload: (ComponentsManager.CatalogItem) -> Unit = {},
         twoColumns: State<Boolean>? = null,
+        catalogState: State<List<ComponentsManager.CatalogItem>>? = null,
         captureHost: (MenuHost) -> Unit = {},
     ) {
         compose.setContent {
@@ -200,7 +214,7 @@ class ComponentDownloadsDrawerTest {
                     captureHost(host)
                     val content: @androidx.compose.runtime.Composable () -> Unit = {
                         ComponentDownloadsDrawerGroup(
-                            host = host, catalog = catalog, catalogAt = 0,
+                            host = host, catalog = catalogState?.value ?: catalog, catalogAt = 0,
                             checking = checking,
                             packages = packages,
                             downloads = downloads, onRefresh = onRefresh, onDownload = onDownload,

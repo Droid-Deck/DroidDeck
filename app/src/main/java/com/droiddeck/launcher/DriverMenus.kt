@@ -154,7 +154,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     var androidSelected by mutableStateOf("")
 
     fun refreshDrivers() {
-        if (!held()) DriverBundle.retireLocalReplacements(activity, CompositorHost.displayChoice.takeIf { CompositorHost.isStarted })
+        DriverBundle.retireReplacements(activity, CompositorHost.displayChoice.takeIf { CompositorHost.isStarted })
         tpUbwcMode = SessionPrefs.tpUbwcMode(activity)
         val lm = LinuxVulkanDriverManager(activity)
         fun origin(id: String) = if (TurnipReleases.isDownloaded(activity, id)) DriverRow.DOWNLOADED else DriverRow.IMPORTED
@@ -652,10 +652,8 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                             ?: throw IOException("Installed driver bundle disappeared") else null
                         TurnipReleases.recordDownload(activity, asset, id)
                         if (bundle != null) {
-                            val trial = AutoDriverTrial.current(activity)
                             DriverBundle.finishRemoteReplacement(activity, bundle, previousBundle?.id,
-                                deferSelection = deferSelection || held() || SessionPrefs.gpuDriverMode(activity) == SessionPrefs.GPU_DRIVERS_AUTO,
-                                protectedDrivers = trial?.let { setOf(it.previousDisplay, it.previousLinux) }.orEmpty(),
+                                deferSelection = deferSelection || SessionPrefs.gpuDriverMode(activity) == SessionPrefs.GPU_DRIVERS_AUTO,
                             )
                         }
                     },
