@@ -531,7 +531,7 @@ private fun GameFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatal
     val usable = row.found.filter { onlyStore == null || it.copy.store == onlyStore }
     val local = if (need?.os != null) emptyList() else usable.filter { it.installed }
     val ownedOnly = usable.filter { !it.installed && it.copy.item != null }
-    var source by remember(key, local.size) { mutableStateOf(local.firstOrNull()?.copy?.folder) }
+    var source by remember(key, local.map { it.copy.folder?.path }) { mutableStateOf(local.firstOrNull()?.copy?.folder) }
     var customSource by remember(key) { mutableStateOf<File?>(null) }
     // An owned Steam copy can be downloaded straight into the port's folder, as the build the port needs.
     val steamAppId = usable.firstOrNull { it.copy.store == Store.STEAM }?.copy?.id?.toIntOrNull()

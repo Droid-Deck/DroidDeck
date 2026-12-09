@@ -363,6 +363,7 @@ class PortsTest {
         assertEquals(Store.STEAM, PortCatalog.storeOnly(sonic, need("Use the Steam version of the game.")))
         assertNull(PortCatalog.storeOnly(sonic, need("Your copy from GOG or Steam works.")))
         assertNull(PortCatalog.storeOnly(sonic, need("Use the Steam or GOG version of the game.")))
+        assertEquals(Store.GOG, PortCatalog.storeOnly(sonic, need("Use the GOG version, not Steam.")))
         assertNull(PortCatalog.storeOnly(sonic, need("Copy the game folder.")))
     }
 
