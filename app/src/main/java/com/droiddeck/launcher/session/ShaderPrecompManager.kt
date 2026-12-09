@@ -30,8 +30,11 @@ object ShaderPrecompManager {
     internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
     private const val GUARD_MS = 3_000L
     private const val RETRY_MS = 15_000L
-    private val waiting = AtomicBoolean(false)
-    private val requests = AtomicInteger(0)
+    private val admission = Any()
+    private var waiting = false
+    private var requests = 0
+    @Volatile private var manualRun = false
+    @Volatile private var activeFlag: AtomicBoolean? = null
     private const val GUEST_REPLAY = "/$REPLAY"
 
     data class Game(
@@ -46,8 +49,11 @@ object ShaderPrecompManager {
         val cacheBytes: Long = 0L,
         val supported: Boolean = false,
         val running: String? = null,
+        val runningKey: String? = null,
         val done: Int = 0,
         val total: Int = 0,
+        val pipelinesDone: Int = 0,
+        val pipelinesTotal: Int = 0,
         val clearing: Boolean = false,
         val failed: String? = null,
     )
@@ -86,6 +92,7 @@ object ShaderPrecompManager {
     private val ENV_KEY = Regex("""(VK_ICD_FILENAMES|VK_DRIVER_FILES|(TU|FD|IR3|MESA)_[A-Z0-9_]+)""")
     private val OWN_KEYS = setOf("MESA_SHADER_CACHE_DIR", "MESA_SHADER_CACHE_DISABLE")
     private val DRIVER_KEYS = setOf("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
+    private val PIPELINES = Regex("""Pipelines (\d+) / (\d+)""")
     private val LIBRARY_PATH = Regex(""""library_path"\s*:\s*"([^"]*)"""")
     private val LIBRARY_DIRS = listOf("usr/lib/aarch64-linux-gnu", "usr/lib64", "usr/lib")
     private val LIST_DB = Regex("""_(white|black)list\.foz$""")
@@ -105,7 +112,10 @@ object ShaderPrecompManager {
 
     internal fun replayCommand(env: Map<String, String>, archives: List<String>, threads: Int): List<String> =
         listOf("/usr/bin/env") + env.toSortedMap().map { (k, v) -> "$k=$v" } +
-            listOf(GUEST_REPLAY, "--num-threads", threads.toString(), "--timeout-seconds", "30") + archives
+            listOf(GUEST_REPLAY, "--progress", "--num-threads", threads.toString(), "--timeout-seconds", "30") + archives
+
+    internal fun pipelineCount(line: String): Pair<Int, Int>? =
+        PIPELINES.find(line)?.let { m -> m.groupValues[1].toIntOrNull()?.let { done -> m.groupValues[2].toIntOrNull()?.let { done to it } } }
 
     internal fun dirBytes(dir: File): Long {
         if (!Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return 0L
@@ -174,7 +184,8 @@ object ShaderPrecompManager {
 
     fun supported(context: Context): Boolean =
         !VenusComponent.wanted(context) && !DeviceSupport.vkBridge(context) &&
-            File(LinuxRuntime.rootDir(context), REPLAY).isFile
+            (File(LinuxRuntime.rootDir(context), REPLAY).isFile ||
+                LinuxRuntime.isInstalled(context) && SessionFiles.bundled(context, REPLAY))
 
     private fun shaderDirs(context: Context, key: String): List<File> {
         val roots = Library.steamLibraries(context, "arm64").map { it.first } +
@@ -218,7 +229,11 @@ object ShaderPrecompManager {
         Thread({
             val fresh = runCatching { scan(app, games) }.getOrNull() ?: return@Thread
             mainHandler.post {
-                if (stamp == generation.get()) uiState = fresh.copy(running = uiState.running, clearing = uiState.clearing, failed = uiState.failed)
+                if (stamp == generation.get()) uiState = fresh.copy(
+                    running = uiState.running, runningKey = uiState.runningKey, done = uiState.done, total = uiState.total,
+                    pipelinesDone = uiState.pipelinesDone, pipelinesTotal = uiState.pipelinesTotal,
+                    clearing = uiState.clearing, failed = uiState.failed,
+                )
             }
         }, "shader-precomp-scan").start()
     }
@@ -246,24 +261,44 @@ object ShaderPrecompManager {
     private fun mustWait(context: Context): Boolean =
         programActive(SessionState.running, SessionState.mode, SteamGameProcess.running()) || AutoComponents.deviceBusy(context)
 
-    fun request(context: Context) {
+    fun request(context: Context, manual: Boolean = false) {
         val app = context.applicationContext
-        requests.incrementAndGet()
-        if (!waiting.compareAndSet(false, true)) return
+        synchronized(admission) {
+            if (manual) manualRun = true else if (SessionPrefs.shaderPrepManual(app)) return
+            requests++
+            if (waiting) return
+            waiting = true
+        }
         Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            var seen = -1
             try {
-                while (seen != requests.get()) {
-                    seen = requests.get()
-                    while (!prepareInBackground(app)) Thread.sleep(RETRY_MS)
+                while (true) {
+                    val seen = synchronized(admission) { requests }
+                    while (!halted(app) && !prepareInBackground(app)) Thread.sleep(RETRY_MS)
+                    synchronized(admission) {
+                        if (seen == requests) {
+                            manualRun = false
+                            waiting = false
+                            return@Thread
+                        }
+                    }
                 }
             } catch (e: InterruptedException) {
-            } finally {
-                waiting.set(false)
-                if (seen != requests.get()) request(app)
+                synchronized(admission) {
+                    manualRun = false
+                    waiting = false
+                }
             }
         }, "shader-precomp-wait").apply { isDaemon = true; start() }
+    }
+
+    private fun halted(context: Context): Boolean = SessionPrefs.shaderPrepManual(context) && !manualRun
+
+    fun stop() {
+        synchronized(admission) {
+            manualRun = false
+            activeFlag?.set(true)
+        }
     }
 
     private fun prepareInBackground(context: Context): Boolean {
@@ -272,6 +307,10 @@ object ShaderPrecompManager {
         val started = synchronized(lock) {
             if (!supported(app)) return true
             if (worker?.isAlive == true || mustWait(app)) return false
+            synchronized(admission) {
+                if (halted(app)) return true
+                activeFlag = flag
+            }
             val launched = launch("shader-precomp-auto") {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                 val guard = Thread({
@@ -307,13 +346,15 @@ object ShaderPrecompManager {
             val driver = selected.env
             val todo = state.ready.filter { !it.prepared }
             Log.i(TAG, "${games.size} game(s), ${state.ready.size} with recordings, ${todo.size} to prepare")
+            var knownBytes = state.cacheBytes
             for ((index, game) in todo.withIndex()) {
                 if (cancelled.get()) break
-                post { it.copy(running = game.name, done = index, total = todo.size, failed = null) }
+                post { it.copy(running = game.name, runningKey = game.key, done = index, total = todo.size, pipelinesDone = 0, pipelinesTotal = 0, failed = null) }
                 val binds = ArrayList<String>()
                 val shaderDir = guestPath(context, rootfs, game.shaderDir, "/mnt/dd-shader-cache/${game.key}", binds)
                 val archives = game.archives.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
-                File(game.shaderDir, CACHE_DIR).mkdirs()
+                val cache = File(game.shaderDir, CACHE_DIR).apply { mkdirs() }
+                val otherBytes = knownBytes - dirBytes(cache)
                 var last = ""
                 val rc = try {
                     GuestCommand.run(
@@ -322,11 +363,18 @@ object ShaderPrecompManager {
                         logName = "shader-precomp-${game.key}",
                         extraBinds = binds.takeIf { it.isNotEmpty() },
                         cancelled = cancelled,
-                    ) { line -> if (line.isNotBlank()) last = line.trim() }
+                    ) { line ->
+                        if (line.isNotBlank()) last = line.trim()
+                        pipelineCount(line)?.let { (done, total) ->
+                            val bytes = otherBytes + dirBytes(cache)
+                            post { it.copy(pipelinesDone = done, pipelinesTotal = total, cacheBytes = bytes) }
+                        }
+                    }
                 } catch (e: Exception) {
                     Log.w(TAG, "${game.name}: replay could not start", e)
                     -1
                 }
+                knownBytes = otherBytes + dirBytes(cache)
                 if (cancelled.get()) break
                 if (rc == 0) writeStamp(game.shaderDir, game.stamp) else {
                     failures.add(game.name)
@@ -340,7 +388,7 @@ object ShaderPrecompManager {
             val failed = failures.takeIf { it.isNotEmpty() }?.joinToString(", ")
             mainHandler.post {
                 generation.incrementAndGet()
-                uiState = fresh.copy(running = null, clearing = false, failed = failed)
+                uiState = fresh.copy(running = null, runningKey = null, clearing = false, failed = failed)
                 if (latestGames.isNotEmpty() && latestGames != games) refreshAsync(context, latestGames)
             }
         }
@@ -360,7 +408,7 @@ object ShaderPrecompManager {
                 val fresh = runCatching { scan(app, games) }.getOrDefault(uiState)
                 mainHandler.post {
                     generation.incrementAndGet()
-                    uiState = fresh.copy(running = uiState.running, clearing = false, failed = null)
+                    uiState = fresh.copy(running = uiState.running, runningKey = uiState.runningKey, clearing = false, failed = null)
                     if (latestGames.isNotEmpty() && latestGames != games) refreshAsync(app, latestGames)
                     request(app)
                 }

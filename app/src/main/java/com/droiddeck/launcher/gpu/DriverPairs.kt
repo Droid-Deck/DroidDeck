@@ -148,7 +148,7 @@ object DriverPairs {
     fun recommendedKey(
         gpu: GpuInfo, pairs: List<DriverPair>,
         rules: List<AutoPicks.Rule> = AutoPicks.BUILT_IN, bad: Set<String> = emptySet(),
-        sdk: Int = android.os.Build.VERSION.SDK_INT, blob: Int? = null,
+        sdk: Int = android.os.Build.VERSION.SDK_INT, blob: Int? = null, active: String? = null,
     ): String? {
         when (gpu.family) {
             Family.POWERVR -> return when {
@@ -162,12 +162,18 @@ object DriverPairs {
                 return maliKey(gpu, pairs, sdk)
             else -> Unit
         }
-        val keys = AutoPicks.preferences(gpu, rules, sdk, blob)
+        val preferred = AutoPicks.preferences(gpu, rules, sdk, blob)
             .ifEmpty { AutoPicks.preferences(gpu, AutoPicks.BUILT_IN, sdk, blob) }
-            .mapNotNull { if (it == AutoPicks.NEWEST_DD_TURNIP) newestDdTurnip(pairs) else it }
-        return keys.firstOrNull { key -> pairs.any { it.key == key && it.complete && AutoDriverTrial.release(it) !in bad } }
+        val keys = preferred.mapNotNull { if (it == AutoPicks.NEWEST_DD_TURNIP) newestDdTurnip(pairs) else it }
+        val chosen = keys.firstOrNull { key -> pairs.any { it.key == key && it.complete && AutoDriverTrial.release(it) !in bad } }
             ?: keys.firstOrNull()
+        val activeRank = active?.let { rank(preferred, it) } ?: -1
+        val activeBad = pairs.any { it.key == active && AutoDriverTrial.release(it) in bad }
+        return if (activeRank >= 0 && !activeBad && chosen != null && activeRank < rank(preferred, chosen)) active else chosen
     }
+
+    private fun rank(preferred: List<String>, key: String): Int =
+        preferred.indexOfFirst { it == key || it == AutoPicks.NEWEST_DD_TURNIP && key.startsWith("$DD_TURNIP:") }
 
     private fun maliKey(gpu: GpuInfo, pairs: List<DriverPair>, sdk: Int): String? {
         val family = when (gpu.family) {

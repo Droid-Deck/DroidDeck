@@ -354,13 +354,12 @@ static void die(const char *fmt, ...) {
 // A save given up before anything of the session was saved or ended: its processes run on as they were, and
 // the app keeps the session (SessionSnapshots.kt knows the code).
 #define EXIT_UNTOUCHED 75
+// The same, for a session that cannot be saved however often it is tried: the app does not try again.
+#define EXIT_REFUSED 76
 
-static void give_up(const char *fmt, ...) {
+static void give_up_with(int code, const char *fmt, va_list ap) {
   char line[512];
-  va_list ap;
-  va_start(ap, fmt);
   int n = vsnprintf(line, sizeof(line) - 1, fmt, ap);
-  va_end(ap);
   if (n < 0) n = 0;
   if (n > (int)sizeof(line) - 2) n = (int)sizeof(line) - 2;
   line[n++] = '\n';
@@ -368,8 +367,22 @@ static void give_up(const char *fmt, ...) {
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
   if (vk_nasked && !dump_committed) vk_rebuild_asked();
-  syscall(SYS_exit_group, EXIT_UNTOUCHED);
+  syscall(SYS_exit_group, code);
   __builtin_unreachable();
+}
+
+static void give_up(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  give_up_with(EXIT_UNTOUCHED, fmt, ap);
+  va_end(ap);
+}
+
+static void refuse(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  give_up_with(EXIT_REFUSED, fmt, ap);
+  va_end(ap);
 }
 
 static int verbose = -1;
@@ -544,10 +557,34 @@ static int open_in(const char *dir, const char *name) {
   return fd;
 }
 
+// A process started in another mount namespace of the app sees its data directory through a mount that does
+// not show it under its full name: its maps and links read "/files/linuxfs/tmp/x" or
+// "/no_backup/guest-runtime/shm/y" for "/data/data/<package>/files/linuxfs/tmp/x" and so on, which no
+// restorer can open. Where the full name does exist, it is the one to save.
+static void heal_app_path(char *path, size_t cap) {
+  static const char tail[] = "/files/linuxfs";
+  const size_t tail_len = sizeof(tail) - 1;
+  const char *root = getenv("DDNATV_ROOT");
+  size_t r = root ? strlen(root) : 0;
+  while (r > 1 && root[r - 1] == '/') r--;
+  if (r <= tail_len || strncmp(root + r - tail_len, tail, tail_len) != 0 || path[0] != '/') return;
+  size_t app = r - tail_len;
+  if (strncmp(path, root, app) == 0 && (path[app] == '/' || path[app] == 0)) return;
+  if (rsys(SYS_faccessat, AT_FDCWD, (long)path, F_OK, 0, 0, 0) != -ENOENT) return;
+  char fixed[PATH_LEN];
+  int n = snprintf(fixed, sizeof(fixed), "%.*s%s", (int)app, root, path);
+  if (n <= 0 || (size_t)n >= sizeof(fixed) || (size_t)n >= cap) return;
+  if (rsys(SYS_faccessat, AT_FDCWD, (long)fixed, F_OK, 0, 0, 0) != 0) return;
+  static int told;
+  if (told++ < 8) say("%s is seen without its directory: saved as %s", path, fixed);
+  memcpy(path, fixed, (size_t)n + 1);
+}
+
 // The native guest hook rewrites the links libc reads back into guest paths; the restore opens host paths.
 static ssize_t host_readlink(const char *path, char *buf, size_t len) {
   long n = syscall(SYS_readlinkat, AT_FDCWD, path, buf, len - 1);
   buf[n > 0 ? n : 0] = 0;
+  if (n > 0) heal_app_path(buf, len);
   return n;
 }
 
@@ -1662,6 +1699,7 @@ static void dump_memory(struct snap_proc *p, int data) {
     char *nm = line + name;
     nm[strcspn(nm, "\n")] = 0;
     snprintf(v->path, sizeof(v->path), "%s", nm);
+    heal_app_path(v->path, sizeof(v->path));
     if (own_memory(v->start, v->end, v->path)) continue;
     unsigned maj = 0, min = 0;
     sscanf(dev, "%x:%x", &maj, &min);
@@ -2085,7 +2123,7 @@ struct pm_table {
 #define PM_MAGIC 0x70616d6469706464ULL
 #define PM_FRESH_BASE 0x400000
 
-static pid_t dump_root;  // --root: the process the session was started as
+static pid_t dump_root;  // --root: the process the session was started as (its real id, or the one a restore's coordinator names)
 
 // A session that was restored before runs with new ids, while its programs go on seeing the ones they had
 // (the preload's pid table). Those are the ids to save: restored under the kernel's, every id a program
@@ -2236,6 +2274,65 @@ static int session_processes(pid_t *out, int max) {
   return n;
 }
 
+// The index of the session's root in list, by its real id: the app names it so, and so does the coordinator
+// of a restore (ROOT_NAME carries the restored root's real id). The id its programs know it by is never
+// looked at: it can be a real, unrelated process's.
+static int find_root(const pid_t *list, int count) {
+  for (int i = 0; i < count; i++)
+    if (list[i] == dump_root) return i;
+  return -1;
+}
+
+// A file a process has mapped that the restorer cannot open (a game in Steam's container sees its paths
+// from inside it) makes a snapshot that could never be thawed: the save is given up while the session is
+// still whole.
+static void refuse_unreachable_mappings(const pid_t *list, int count) {
+  char line[1024 + PATH_LEN], path[64];
+  for (int i = 0; i < count; i++) {
+    snprintf(path, sizeof(path), "/proc/%d/maps", list[i]);
+    FILE *f = fopen(path, "r");
+    if (!f) continue;
+    while (fgets(line, sizeof(line), f)) {
+      uint64_t start, end, offset;
+      unsigned long long ino;
+      char perms[8], dev[16];
+      int name = 0;
+      if (sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s %" SCNx64 " %15s %llu %n", &start, &end, perms, &offset, dev, &ino, &name) < 6 || !ino)
+        continue;
+      char *file = line + name;
+      file[strcspn(file, "\n")] = 0;
+      heal_app_path(file, sizeof(line) - (size_t)name);
+      if (file[0] != '/' || !strncmp(file, "/memfd:", 7) || !strncmp(file, "/dev/", 5)) continue;
+      // the snapshot keeps a path in PATH_LEN bytes: a longer one is cut (a deleted file's loses its
+      // "(deleted)" mark too), and the restore opens the cut one
+      if (strlen(file) >= PATH_LEN) {
+        fclose(f);
+        refuse("process %d has a %zu byte path mapped, longer than a snapshot keeps (%d): this session cannot be frozen", list[i], strlen(file), PATH_LEN - 1);
+      }
+      if (strstr(file, "(deleted)")) continue;
+      // shared memory the guest made is saved as an object and made again from memory, not reopened by name
+      if (perms[3] == 's' && strstr(file, "/shm/")) continue;
+      // opened as a restore opens it: a file that exists and cannot be opened that way fails the thaw too
+      long probe = rsys(SYS_openat, AT_FDCWD, (long)file, (perms[3] == 's' && perms[1] == 'w' ? O_RDWR : O_RDONLY) | O_CLOEXEC, 0, 0, 0);
+      if (probe >= 0) {
+        rsys(SYS_close, probe, 0, 0, 0, 0, 0);
+        continue;
+      }
+      char comm[32] = "";
+      snprintf(path, sizeof(path), "/proc/%d/comm", list[i]);
+      int fd = open(path, O_RDONLY | O_CLOEXEC);
+      if (fd >= 0) {
+        ssize_t got = read(fd, comm, sizeof(comm) - 1);
+        comm[got > 0 ? strcspn(comm, "\n") : 0] = 0;
+        close(fd);
+      }
+      fclose(f);
+      refuse("process %d (%s) has %s mapped, which a restore could not open (%ld): this session cannot be frozen", list[i], comm, file, probe);
+    }
+    fclose(f);
+  }
+}
+
 static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   int64_t began = clock_ns(CLOCK_MONOTONIC), stopped = 0, written = 0;
   procs = xcalloc(MAX_PROCS, sizeof(*procs));
@@ -2248,6 +2345,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   pid_t list[MAX_PROCS];
   int count;
   collect_set(roots, nroots, list, &count);
+  refuse_unreachable_mappings(list, count);
   // GPU state first, while every process still runs: each shim waits for its GPU and lets the driver go.
   // Letting go of a swapchain is a round trip to the display server, which answers only while its own
   // GPU calls are not held: clients go first, then the X servers, then the Wayland compositors. Within a
@@ -2273,6 +2371,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     }
     vk_await(list, asked, count);
   }
+  const int selected = count;
   // Stop everything before reading anything: the processes share objects. Processes keep forking and
   // exiting until they are stopped, so this repeats until the set holds still.
   for (int again = 1; again;) {
@@ -2304,6 +2403,15 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     vk_controls[count] = c;
     i--;
   }
+  // Most of the session gone while it was being stopped (its game quit when the shims let go of the GPU,
+  // say): what is left could never be thawed into a session, and writing it would end what remains.
+  if (count * 2 < selected) refuse("%d of %d processes ended while the session was being stopped", selected - count, selected);
+  // A process can have mapped something new since the first look, while the others were being stopped.
+  refuse_unreachable_mappings(list, count);
+  // The session's root is gone: the session ended while it was being saved, and what was left of it (a few
+  // helpers) would end the game if it were written and its originals killed. Before anything is drained.
+  if (dump_root > 0 && find_root(list, count) < 0)
+    refuse("the session's root %d is not among the processes saved: the session ended while it was being saved", dump_root);
   set.magic = SNAP_MAGIC;
   // as the session's programs read them, which is ahead of the kernel's in a session that runs shifted
   read_clock_shift(set.shift_ns);
@@ -2380,10 +2488,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     fprintf(stderr, "ddsnap: progress %d %d\n", i + 1, count);
   }
   set.nprocs = count;
-  set.root = -1;
-  for (int i = 0; i < count; i++)
-    if (list[i] == dump_root) set.root = i;
-  if (dump_root > 0 && set.root < 0) say("the session's root %d is not among the processes saved", dump_root);
+  set.root = dump_root > 0 ? find_root(list, count) : -1;
   for (int i = 0; i < count; i++) {
     procs[i].parent = -1;
     for (int j = 0; j < count; j++)

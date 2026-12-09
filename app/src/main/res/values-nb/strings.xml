@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptiv %1$d</string>
     <string name="lsfg_needs_steam">Krever Lossless Scaling på Steam</string>
     <string name="lsfg_problem_failed">LSFG kunne ikke forberede shaderne sine fra Lossless.dll</string>
+    <string name="lsfg_npu_title">Bruk NPU-en</string>
+    <string name="lsfg_npu_hint">Flytter LSFGs bevegelsesberegning fra GPU-en til NPU-en. Gir ett bildes ekstra forsinkelse.</string>
+    <string name="lsfg_npu_checking">Sjekker NPU-en</string>
+    <string name="lsfg_npu_unavailable">Apper kan ikke bruke NPU-en på denne enheten</string>
+    <string name="lsfg_npu_dll">Denne versjonen av Lossless Scaling fungerer ikke med NPU-en</string>
+    <string name="lsfg_npu_failed">NPU-motoren startet ikke</string>
     <string name="hud_fg_unsupported">%1$s: ikke støttet</string>
     <string name="hud_fg_failed">%1$s: motoren feilet</string>
     <string name="hud_fg_needs_lossless">%1$s: krever Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Berøring</string>
     <string name="mode_pen_button">Sideknapp</string>
     <string name="mode_osc">Skjermkontroller</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto viser kontrollene når ingen kontroller er tilkoblet.</string>
     <string name="osc_steam_touch">Steam-berøring (beta)</string>
     <string name="osc_style_next_session">Steams berøringskontroller starter med neste Steam-sesjon</string>
@@ -4224,6 +4229,10 @@
     <string name="shader_prep_complete">Fullført</string>
     <string name="shader_prep_waiting">Venter</string>
     <string name="shader_prep_failed">Mislyktes: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Forbered manuelt</string>
+    <string name="shader_prep_start">Forbered</string>
+    <string name="shader_prep_preparing">Forbereder shadere</string>
     <string name="shader_prep_clear">Tøm shader-hurtigbuffer</string>
     <string name="sources_component_title">Komponentkilder</string>
     <string name="sources_updates_title">Oppdateringskilder</string>

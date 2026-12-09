@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptiv %1$d</string>
     <string name="lsfg_needs_steam">Necesită Lossless Scaling pe Steam</string>
     <string name="lsfg_problem_failed">LSFG nu a putut pregăti shaderele din Lossless.dll</string>
+    <string name="lsfg_npu_title">Folosește NPU</string>
+    <string name="lsfg_npu_hint">Mută calculul mișcării LSFG de pe GPU pe NPU. Adaugă o întârziere de un cadru.</string>
+    <string name="lsfg_npu_checking">Se verifică NPU</string>
+    <string name="lsfg_npu_unavailable">Aplicațiile nu pot folosi NPU-ul acestui dispozitiv</string>
+    <string name="lsfg_npu_dll">Această versiune de Lossless Scaling nu funcționează cu NPU</string>
+    <string name="lsfg_npu_failed">Motorul NPU nu a pornit</string>
     <string name="hud_fg_unsupported">%1$s: neacceptat</string>
     <string name="hud_fg_failed">%1$s: motor eșuat</string>
     <string name="hud_fg_needs_lossless">%1$s: necesită Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Atingere</string>
     <string name="mode_pen_button">Buton lateral</string>
     <string name="mode_osc">Comenzi pe ecran</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Automat afișează comenzile când niciun controller nu este conectat.</string>
     <string name="osc_steam_touch">Atingere Steam (beta)</string>
     <string name="osc_style_next_session">Comenzile tactile Steam pornesc odată cu următoarea sesiune Steam</string>
@@ -4264,6 +4269,10 @@
     <string name="shader_prep_complete">Finalizat</string>
     <string name="shader_prep_waiting">În așteptare</string>
     <string name="shader_prep_failed">Eșuat: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Pregătire manuală</string>
+    <string name="shader_prep_start">Pregătește</string>
+    <string name="shader_prep_preparing">Se pregătesc shaderele</string>
     <string name="shader_prep_clear">Șterge memoria cache a shaderelor</string>
     <string name="sources_component_title">Surse de componente</string>
     <string name="sources_updates_title">Surse de actualizări</string>

@@ -147,11 +147,17 @@ object SelfInstaller {
         }
         val id = installer.createSession(params)
         installer.openSession(id).use { session ->
-            apk.inputStream().use { input ->
-                session.openWrite("base.apk", 0, apk.length()).use { out ->
-                    input.copyTo(out, 1 shl 16)
-                    session.fsync(out)
+            // A session that fails before commit is abandoned, so a retry doesn't leave a staged install behind.
+            try {
+                apk.inputStream().use { input ->
+                    session.openWrite("base.apk", 0, apk.length()).use { out ->
+                        input.copyTo(out, 1 shl 16)
+                        session.fsync(out)
+                    }
                 }
+            } catch (e: Exception) {
+                runCatching { session.abandon() }
+                throw e
             }
             val status = Intent(action).setPackage(context.packageName)
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)

@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG προσαρμοστικό %1$d</string>
     <string name="lsfg_needs_steam">Απαιτεί το Lossless Scaling στο Steam</string>
     <string name="lsfg_problem_failed">Το LSFG δεν μπόρεσε να προετοιμάσει τα shaders του από το Lossless.dll</string>
+    <string name="lsfg_npu_title">Χρήση της NPU</string>
+    <string name="lsfg_npu_hint">Μεταφέρει τον υπολογισμό κίνησης του LSFG από τη GPU στην NPU. Προσθέτει καθυστέρηση ενός καρέ.</string>
+    <string name="lsfg_npu_checking">Έλεγχος της NPU</string>
+    <string name="lsfg_npu_unavailable">Οι εφαρμογές δεν μπορούν να χρησιμοποιήσουν την NPU αυτής της συσκευής</string>
+    <string name="lsfg_npu_dll">Αυτή η έκδοση του Lossless Scaling δεν λειτουργεί με την NPU</string>
+    <string name="lsfg_npu_failed">Η μηχανή της NPU δεν ξεκίνησε</string>
     <string name="hud_fg_unsupported">%1$s: μη υποστηριζόμενο</string>
     <string name="hud_fg_failed">%1$s: αποτυχία μηχανής</string>
     <string name="hud_fg_needs_lossless">%1$s: απαιτεί το Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Αφή</string>
     <string name="mode_pen_button">Πλαϊνό κουμπί</string>
     <string name="mode_osc">Χειριστήρια στην οθόνη</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Το Αυτόματο εμφανίζει τα χειριστήρια όταν δεν είναι συνδεδεμένο χειριστήριο.</string>
     <string name="osc_steam_touch">Αφή Steam (beta)</string>
     <string name="osc_style_next_session">Τα χειριστήρια αφής του Steam ξεκινούν από την επόμενη συνεδρία Steam</string>
@@ -4224,6 +4229,10 @@
     <string name="shader_prep_complete">Ολοκληρώθηκε</string>
     <string name="shader_prep_waiting">Σε αναμονή</string>
     <string name="shader_prep_failed">Απέτυχε: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Χειροκίνητη προετοιμασία</string>
+    <string name="shader_prep_start">Προετοιμασία</string>
+    <string name="shader_prep_preparing">Προετοιμασία shader</string>
     <string name="shader_prep_clear">Διαγραφή κρυφής μνήμης shader</string>
     <string name="sources_component_title">Πηγές στοιχείων</string>
     <string name="sources_updates_title">Πηγές ενημερώσεων</string>

@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptiv %1$d</string>
     <string name="lsfg_needs_steam">Benötigt Lossless Scaling auf Steam</string>
     <string name="lsfg_problem_failed">LSFG konnte seine Shader nicht aus Lossless.dll vorbereiten</string>
+    <string name="lsfg_npu_title">NPU verwenden</string>
+    <string name="lsfg_npu_hint">Verlagert die Bewegungsberechnung von LSFG von der GPU auf die NPU. Erhöht die Verzögerung um ein Bild.</string>
+    <string name="lsfg_npu_checking">NPU wird geprüft</string>
+    <string name="lsfg_npu_unavailable">Apps können die NPU dieses Geräts nicht nutzen</string>
+    <string name="lsfg_npu_dll">Diese Version von Lossless Scaling funktioniert nicht mit der NPU</string>
+    <string name="lsfg_npu_failed">Die NPU-Engine ist nicht gestartet</string>
     <string name="hud_fg_unsupported">%1$s: nicht unterstützt</string>
     <string name="hud_fg_failed">%1$s: Engine-Fehler</string>
     <string name="hud_fg_needs_lossless">%1$s: benötigt Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Touch</string>
     <string name="mode_pen_button">Seitentaste</string>
     <string name="mode_osc">Bildschirmsteuerung</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto zeigt die Steuerung an, wenn kein Controller verbunden ist.</string>
     <string name="osc_steam_touch">Steam-Touch (Beta)</string>
     <string name="osc_style_next_session">Steams Touch-Steuerung startet mit der nächsten Steam-Sitzung</string>
@@ -4224,6 +4229,10 @@
     <string name="shader_prep_complete">Abgeschlossen</string>
     <string name="shader_prep_waiting">Wartet</string>
     <string name="shader_prep_failed">Fehlgeschlagen: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Manuell vorbereiten</string>
+    <string name="shader_prep_start">Vorbereiten</string>
+    <string name="shader_prep_preparing">Shader werden vorbereitet</string>
     <string name="shader_prep_clear">Shader-Cache löschen</string>
     <string name="sources_component_title">Komponentenquellen</string>
     <string name="sources_updates_title">Updatequellen</string>

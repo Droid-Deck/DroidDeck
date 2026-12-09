@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG 自適應 %1$d</string>
     <string name="lsfg_needs_steam">需要 Steam 上的 Lossless Scaling</string>
     <string name="lsfg_problem_failed">LSFG 無法從此 Lossless.dll 準備其著色器</string>
+    <string name="lsfg_npu_title">使用 NPU</string>
+    <string name="lsfg_npu_hint">將 LSFG 的動態運算從 GPU 移到 NPU。會增加一個影格的延遲。</string>
+    <string name="lsfg_npu_checking">正在檢查 NPU</string>
+    <string name="lsfg_npu_unavailable">應用程式無法使用此裝置的 NPU</string>
+    <string name="lsfg_npu_dll">這個版本的 Lossless Scaling 無法搭配 NPU 使用</string>
+    <string name="lsfg_npu_failed">NPU 引擎無法啟動</string>
     <string name="hud_fg_unsupported">%1$s：不支援</string>
     <string name="hud_fg_failed">%1$s：引擎失敗</string>
     <string name="hud_fg_needs_lossless">%1$s：需要 Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">觸控</string>
     <string name="mode_pen_button">側鍵</string>
     <string name="mode_osc">螢幕控制</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">自動模式會在未連接控制器時顯示螢幕控制。</string>
     <string name="osc_steam_touch">Steam 觸控（測試版）</string>
     <string name="osc_style_next_session">Steam 觸控控制會在下次 Steam 工作階段啟用</string>
@@ -4192,6 +4197,10 @@
     <string name="shader_prep_complete">已完成</string>
     <string name="shader_prep_waiting">等待中</string>
     <string name="shader_prep_failed">失敗：%1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">手動準備</string>
+    <string name="shader_prep_start">準備</string>
+    <string name="shader_prep_preparing">正在準備著色器</string>
     <string name="shader_prep_clear">清除著色器快取</string>
     <string name="sources_component_title">元件來源</string>
     <string name="sources_updates_title">更新來源</string>
