@@ -478,10 +478,11 @@ if [ "${DD_VENUS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && command -v vulkaninfo 
     case $(printf '%s\n' "$dd_vn_info" | grep -m1 'nullDescriptor') in
       *true*)
         echo "== venus: nullDescriptor present (Zink keeps the GPU)"
-        # Keep the layer out of Steam/Xwayland when the host driver already provides nullDescriptor.
+        # Native nullDescriptor alone does not establish that the Mali geometry-shader defect is absent.
+        # Keep the compatibility layer enabled for non-game clients unless the defect is independently ruled out.
         if DROIDDECK_MALI_COMPAT_DISABLE=1 timeout 30 vulkaninfo 2>/dev/null | grep -m1 'nullDescriptor' | grep -q true; then
-          export DROIDDECK_MALI_COMPAT_DISABLE=1 DD_MALI_COMPAT_GAMES_ONLY=1
-          echo "== venus: the driver has nullDescriptor itself; the Mali compatibility layer is for games only"
+          unset DROIDDECK_MALI_COMPAT_DISABLE DD_MALI_COMPAT_GAMES_ONLY
+          echo "== venus: native nullDescriptor present; keeping the Mali compatibility layer active for all clients"
         fi
         ;;
       *)
