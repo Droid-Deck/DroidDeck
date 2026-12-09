@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_xwayland_redraw">Xwayland 重繪修正</string>
+    <string name="setup_xwayland_redraw_detail">使用 PanVK 和 Mali 橋接時，此設定會在下次啟動 KDE 後生效。自動模式會在已驗證的 Redmi K Pad 設定上啟用。其他 Mali 裝置可選擇「開啟」試用。</string>
+</resources>

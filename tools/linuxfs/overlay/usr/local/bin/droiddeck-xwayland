@@ -1,0 +1,21 @@
+#!/bin/sh
+[ "${DD_XWAYLAND_PANVK_ROUTE:-}" = 1 ] && [ -z "${XWAYLAND_NO_GLAMOR+x}" ] ||
+    exec /usr/bin/Xwayland "$@"
+case "$(readlink "/proc/$PPID/exe" 2>/dev/null)" in
+    */usr/bin/kwin_wayland) ;;
+    *) exec /usr/bin/Xwayland "$@" ;;
+esac
+rootless=false
+for arg do
+    case "$arg" in
+        -glamor|-shm) exec /usr/bin/Xwayland "$@" ;;
+        -rootless) rootless=true ;;
+    esac
+done
+if [ "$rootless" = true ] && [ -x /usr/local/libexec/droiddeck-panvk-x11/Xwayland ] &&
+   [ "$(dpkg-query -W -f='${Version}' xwayland 2>/dev/null)" = '2:24.1.10-1' ]; then
+    export DD_XWAYLAND_PANVK_PRESENT=1
+    echo "== Xwayland redraw fix: starting the PanVK server with DRI3." >&2
+    exec /usr/local/bin/droiddeck-kwin-mesa /usr/local/libexec/droiddeck-panvk-x11/Xwayland "$@"
+fi
+exec /usr/bin/Xwayland "$@"

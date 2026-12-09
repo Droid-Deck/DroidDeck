@@ -1,0 +1,20 @@
+#!/bin/sh
+# The distribution's other Gallium drivers stay available outside this server route.
+set -eu
+mesa=/usr/local/lib/droiddeck-x11-mesa-26.0.8
+if [ "${1:-}" = --available ]; then
+    case "$(dpkg-query -W -f='${Version}' libgl1-mesa-dri:arm64 2>/dev/null)" in
+        26.0.8-*) ;;
+        *) exit 1 ;;
+    esac
+    for lib in libEGL_mesa.so.0 libGLX_mesa.so.0 libgbm.so.1 libgallium-26.0.8.so dri/zink_dri.so gbm/dri_gbm.so libdroiddeck-server-env.so; do
+        [ -r "$mesa/$lib" ] || exit 1
+    done
+    exit 0
+fi
+case "${1:-}" in /usr/bin/kwin_wayland|/usr/bin/Xwayland|/usr/local/libexec/droiddeck-panvk-x11/Xwayland) ;; *) exit 2 ;; esac
+# glibc keeps its own lookup path. The preloaded constructor removes only the
+# two prefixes below from the environment before the server starts children.
+export LD_LIBRARY_PATH="$mesa${LD_LIBRARY_PATH+:$LD_LIBRARY_PATH}"
+export LD_PRELOAD="$mesa/libdroiddeck-server-env.so${LD_PRELOAD+:$LD_PRELOAD}"
+exec "$@"

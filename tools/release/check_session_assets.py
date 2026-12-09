@@ -1,4 +1,5 @@
 from pathlib import Path
+import hashlib
 import importlib.util
 import re
 import shutil
@@ -11,10 +12,9 @@ SESSION_FILES = OVERLAY.parents[2] / 'app/src/main/java/com/droiddeck/launcher/s
 
 
 def check_extraction(overlay, source):
-    # Extracted into usr/local/bin under any name, or (droiddeck-steam-taskset, which PATH puts in
-    # front of Steam's own taskset only for the client) into usr/local/libexec/droiddeck-steam.
+    # Session helpers live in usr/local/bin or on the private PATH of Steam or KWin.
     deployed = set(re.findall(
-        r'"(usr/local/bin/droiddeck-[^"]+)"\s+to\s+"usr/local/(?:bin|libexec/droiddeck-steam)/[^"/]+"', source))
+        r'"(usr/local/bin/droiddeck-[^"]+)"\s+to\s+"usr/local/(?:bin|libexec/droiddeck-(?:steam|kwin))/[^"/]+"', source))
     return ['not extracted at session start: ' + path.relative_to(overlay).as_posix()
             for path in sorted((overlay / 'usr/local/bin').glob('droiddeck-*'))
             if path.relative_to(overlay).as_posix() not in deployed]
@@ -27,6 +27,13 @@ def source_assets(overlay=OVERLAY):
     sources += [path for path in (overlay / 'usr/local/lib/droiddeck-snapshot').glob('*') if path.is_file()]
     result = {source: 'assets/linuxfs/' + source.relative_to(overlay).as_posix() for source in sources}
     if overlay == OVERLAY:
+        native = overlay.parents[1] / 'mali-xwayland'
+        for line in (native / 'SHA256SUMS').read_text(encoding='ascii').splitlines():
+            digest, relative = line.split('  ', 1)
+            source = native / 'runtime' / relative
+            if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
+                raise ValueError('Mali Xwayland component checksum mismatch: ' + relative)
+            result[source] = 'assets/' + relative
         desktop = overlay.parent / 'desktop'
         for name in ['droiddeck-desktop', 'droiddeck-gpu', 'droiddeck-desktop-gpu', 'droiddeck-device-info',
                      'kwin_wayland_wrapper']:
