@@ -12,6 +12,7 @@
 #include <string.h>
 #include <time.h>
 #include <android/log.h>
+#include <sys/system_properties.h>
 
 void droiddeck_log(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 uint64_t droiddeck_game_frames(void);
@@ -26,6 +27,10 @@ static _Atomic int   g_model = 3;
 static _Atomic int   g_preset = 2;
 static _Atomic int   g_cfg_dirty = 1;
 static _Atomic int   g_lsfg_npu;
+/* Tier 2 (all of LSFG on the NPU) is experimental and off unless debug.droiddeck.lsfg.tier2 is 1 when frame generation
+ * is turned on. Off, the Tier 2 check answers no before it builds or asks anything, and a change of the multiplier
+ * (g_cfg_dirty) is left to Tier 1. */
+static _Atomic int   g_t2_on, g_t2_said;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
 static float g_flow = 0.8f, g_refresh_hz;
 static char *g_cache_path;
@@ -163,6 +168,11 @@ void vkp_framegen_set_armed(int armed, int multiplier, int target_fps) {
     if (multiplier > VKP_FG_MAX_GENERATIONS + 1) multiplier = VKP_FG_MAX_GENERATIONS + 1;
     if (atomic_exchange(&g_mult, multiplier) != multiplier) atomic_store(&g_cfg_dirty, 1);
     if (atomic_exchange(&g_target, target_fps) != target_fps) atomic_store(&g_cfg_dirty, 1);
+    if (armed && !atomic_load(&g_armed)) {
+        char v[PROP_VALUE_MAX] = "";
+        atomic_store(&g_t2_on, __system_property_get("debug.droiddeck.lsfg.tier2", v) > 0 && strcmp(v, "1") == 0);
+        atomic_store(&g_t2_said, 0);
+    }
     atomic_store(&g_armed, armed ? 1 : 0);
     LOGD("framegen: set_armed(%d, x%d, target %d fps)", armed, multiplier, target_fps);
 }
@@ -757,6 +767,14 @@ int vkp_framegen_t2_supported(int w, int h) {
     if (!armed || !engine_usable() || kind != VKP_FG_ENGINE_LSFG ||
         !atomic_load(&g_lsfg_npu) || w <= 0 || h <= 0)
         return 0;
+    /* Before anything that builds or asks: off, Tier 1 alone runs, as if this were never called. */
+    if (!atomic_load(&g_t2_on)) {
+        if (!atomic_exchange(&g_t2_said, 1))
+            FGLOG("LSFG Native: Tier 2 off (experimental: debug.droiddeck.lsfg.tier2=1 tries it from the next time "
+                  "frame generation is turned on)");
+        return 0;
+    }
+    if (!atomic_exchange(&g_t2_said, 1)) FGLOG("LSFG Native: Tier 2 on (experimental, debug.droiddeck.lsfg.tier2=1)");
     if (!ensure_engine(kind)) return 0;
     if (atomic_exchange(&g_cfg_dirty, 0)) sync_engine_config(atomic_load(&g_mult));
     if (g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != VK_FORMAT_R8G8B8A8_UNORM) {
