@@ -140,10 +140,12 @@ ALLOCATE_HARNESS = r"""
 #include <cstdio>
 #include <map>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 #include <utility>
 
 using VkDeviceSize = uint64_t;
+constexpr VkDeviceSize VK_WHOLE_SIZE = ~0ull;
 using VkResult = int;
 constexpr VkResult VK_SUCCESS = 0;
 struct VkDevice_T;
@@ -168,6 +170,14 @@ struct VkMemoryAllocateInfo {
   VkDeviceSize allocationSize;
   uint32_t memoryTypeIndex;
 };
+struct VkMappedMemoryRange {
+  int sType;
+  const void* pNext;
+  VkDeviceMemory memory;
+  VkDeviceSize offset;
+  VkDeviceSize size;
+};
+using PFN_vkAllocateMemory = VkResult (*)(VkDevice, const VkMemoryAllocateInfo*, const VkAllocationCallbacks*, VkDeviceMemory*);
 
 static VkDeviceSize DriverSize;
 static VkDeviceMemory NextMemory = 1;
@@ -176,21 +186,42 @@ static VkResult DriverAllocateMemory(VkDevice, const VkMemoryAllocateInfo* info,
   *memory = NextMemory++;
   return VK_SUCCESS;
 }
-#define LDR_PTR(name) fexldr_ptr_libvulkan_##name
-static auto fexldr_ptr_libvulkan_vkAllocateMemory = DriverAllocateMemory;
 
 PLACED_MEMORY
 
-static void Allocate(VkDevice device, VkDeviceSize size, int chained) {
+static VkDeviceMemory Allocate(VkDevice device, VkDeviceSize size, int chained) {
   VkBaseInStructure next {static_cast<VkStructureType>(chained), nullptr};
   VkMemoryAllocateInfo info {0, chained ? &next : nullptr, size, 0};
   VkDeviceMemory memory;
-  AllocateMemory32(device, &info, &memory);
+  AllocateMemory32(DriverAllocateMemory, device, &info, &memory);
   const auto& tracked = DeviceMemories32.at({device, memory});
   printf("%llu/%llu/%d ", static_cast<unsigned long long>(DriverSize), static_cast<unsigned long long>(tracked.size), tracked.placeable);
+  return memory;
 }
 
-int main() {
+static void Flush(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size) {
+  VkMappedMemoryRange range {0, nullptr, memory, offset, size};
+  ExtendPaddedRanges32(device, std::span(&range, 1));
+  printf(range.size == VK_WHOLE_SIZE ? "whole " : "%llu ", static_cast<unsigned long long>(range.size));
+}
+
+int main(int argc, char**) {
+  if (argc > 1) {
+    auto placed = reinterpret_cast<VkDevice>(0x10);
+    auto plain = reinterpret_cast<VkDevice>(0x20);
+    PlacedDevices32[placed] = {};
+    const auto padded = Allocate(placed, 6000, 0);
+    const auto exact = Allocate(placed, 8192, 0);
+    const auto unpadded = Allocate(plain, 6000, 0);
+    printf("\n");
+    Flush(placed, padded, 5952, 48);
+    Flush(placed, padded, 0, 4096);
+    Flush(placed, padded, 4096, VK_WHOLE_SIZE);
+    Flush(placed, exact, 4096, 4096);
+    Flush(plain, unpadded, 5952, 48);
+    printf("\n");
+    return 0;
+  }
   auto placed = reinterpret_cast<VkDevice>(0x10);
   auto plain = reinterpret_cast<VkDevice>(0x20);
   PlacedDevices32[placed] = {};
@@ -200,6 +231,177 @@ int main() {
   Allocate(placed, 8192, VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT);
   Allocate(plain, 6144, 0);
   printf("\n");
+}
+"""
+
+OBJECT_HANDLE_HARNESS = r"""
+#include <cstdint>
+#include <cstdio>
+
+enum VkObjectType {
+  VK_OBJECT_TYPE_INSTANCE = 1,
+  VK_OBJECT_TYPE_PHYSICAL_DEVICE = 2,
+  VK_OBJECT_TYPE_DEVICE = 3,
+  VK_OBJECT_TYPE_QUEUE = 4,
+  VK_OBJECT_TYPE_SEMAPHORE = 5,
+  VK_OBJECT_TYPE_COMMAND_BUFFER = 6,
+  VK_OBJECT_TYPE_EXTERNAL_COMPUTE_QUEUE_NV = 1000556000,
+};
+
+static int Objects[8];
+void* GuestToHostObject(uint32_t guest) {
+  return &Objects[guest / 16];
+}
+
+HANDLE32
+
+int main() {
+  const auto host = [](int i) { return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&Objects[i])); };
+  printf("%d %d %d %d %d %d %d\n", HostObjectHandle32(VK_OBJECT_TYPE_INSTANCE, 16) == host(1),
+         HostObjectHandle32(VK_OBJECT_TYPE_PHYSICAL_DEVICE, 32) == host(2), HostObjectHandle32(VK_OBJECT_TYPE_DEVICE, 48) == host(3),
+         HostObjectHandle32(VK_OBJECT_TYPE_QUEUE, 64) == host(4), HostObjectHandle32(VK_OBJECT_TYPE_COMMAND_BUFFER, 80) == host(5),
+         HostObjectHandle32(VK_OBJECT_TYPE_EXTERNAL_COMPUTE_QUEUE_NV, 96) == host(6),
+         HostObjectHandle32(VK_OBJECT_TYPE_SEMAPHORE, 0x123456789) == 0x123456789);
+}
+"""
+
+DEVICE_GROUPS_HARNESS = r"""
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+
+using VkResult = int;
+constexpr VkResult VK_SUCCESS = 0;
+constexpr VkResult VK_INCOMPLETE = 5;
+using VkBool32 = uint32_t;
+enum VkStructureType { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GROUP_PROPERTIES = 1000070000 };
+constexpr uint32_t VK_MAX_DEVICE_GROUP_SIZE = 32;
+struct VkInstance_T;
+using VkInstance = VkInstance_T*;
+struct VkPhysicalDevice_T;
+using VkPhysicalDevice = VkPhysicalDevice_T*;
+struct VkPhysicalDeviceGroupProperties {
+  VkStructureType sType;
+  void* pNext;
+  uint32_t physicalDeviceCount;
+  VkPhysicalDevice physicalDevices[VK_MAX_DEVICE_GROUP_SIZE];
+  VkBool32 subsetAllocation;
+};
+using PFN_vkEnumeratePhysicalDeviceGroups = VkResult (*)(VkInstance, uint32_t*, VkPhysicalDeviceGroupProperties*);
+
+template<typename T>
+struct guest_layout;
+template<typename T>
+struct guest_layout<T*> {
+  uintptr_t data;
+};
+
+static int Devices[3];
+uint32_t HostObjectToGuest(void* host) {
+  return static_cast<uint32_t>((static_cast<int*>(host) - Devices + 1) * 16);
+}
+
+static bool SawWrongType;
+static VkResult DriverEnumerate(VkInstance, uint32_t* count, VkPhysicalDeviceGroupProperties* props) {
+  if (!props) {
+    *count = 2;
+    return VK_SUCCESS;
+  }
+  const VkPhysicalDeviceGroupProperties groups[] = {
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GROUP_PROPERTIES, nullptr, 1, {reinterpret_cast<VkPhysicalDevice>(&Devices[0])}, 0},
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GROUP_PROPERTIES, nullptr, 2,
+     {reinterpret_cast<VkPhysicalDevice>(&Devices[1]), reinterpret_cast<VkPhysicalDevice>(&Devices[2])}, 1},
+  };
+  const uint32_t written = std::min(*count, 2u);
+  for (uint32_t i = 0; i < written; ++i) {
+    SawWrongType |= props[i].sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GROUP_PROPERTIES;
+    props[i] = groups[i];
+  }
+  *count = written;
+  return written < 2 ? VK_INCOMPLETE : VK_SUCCESS;
+}
+
+GROUPS
+
+static VkResult Enumerate(uint32_t* count, PhysicalDeviceGroupProperties32* guest) {
+  return EnumeratePhysicalDeviceGroups(DriverEnumerate, nullptr, count, guest_layout<VkPhysicalDeviceGroupProperties*> {reinterpret_cast<uintptr_t>(guest)});
+}
+
+int main() {
+  uint32_t count = 0;
+  const VkResult query = Enumerate(&count, nullptr);
+  printf("%d/%u ", query, count);
+
+  PhysicalDeviceGroupProperties32 guest[3] {};
+  for (auto& group : guest) {
+    group = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GROUP_PROPERTIES, 0x1234, 99, {}, 7};
+    std::fill(std::begin(group.physicalDevices), std::end(group.physicalDevices), 0xdead);
+  }
+  count = 0;
+  const VkResult none = Enumerate(&count, guest);
+  printf("%d/%u/%u ", none, count, guest[0].physicalDeviceCount);
+
+  count = 1;
+  const VkResult partial = Enumerate(&count, guest);
+  printf("%d/%u/%u/%u/%u/%u ", partial, count, guest[0].physicalDeviceCount, guest[0].physicalDevices[0], guest[0].physicalDevices[1],
+         guest[1].physicalDeviceCount);
+
+  count = 3;
+  const VkResult all = Enumerate(&count, guest);
+  printf("%d/%u/%u/%u/%u/%u/%u/%u/%d\n", all, count, guest[1].physicalDeviceCount, guest[1].physicalDevices[0], guest[1].physicalDevices[1],
+         guest[1].subsetAllocation, guest[1].pNext, guest[2].physicalDeviceCount, SawWrongType);
+}
+"""
+
+INPUT_REPACK_HARNESS = r"""
+#include <cstdio>
+#include <new>
+#include <sys/mman.h>
+
+struct VkBaseOutStructure {
+  int sType;
+  VkBaseOutStructure* pNext;
+};
+struct VkFenceCreateInfo {
+  int sType;
+  const void* pNext;
+  unsigned flags;
+};
+
+template<typename T>
+struct host_layout {
+  T data;
+};
+template<typename T>
+struct guest_layout {
+  T data;
+};
+
+static const void* Freed;
+static void FreeHostChain(const void* next) {
+  Freed = next;
+}
+static void default_fex_custom_repack_entry(VkBaseOutStructure& into, const guest_layout<VkBaseOutStructure>*) {
+  into.pNext = nullptr;
+}
+
+INPUT_MACRO
+
+VULKAN_INPUT_CUSTOM_REPACK(VkFenceCreateInfo)
+
+int main() {
+  void* page = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (page == MAP_FAILED) {
+    perror("mmap");
+    return 2;
+  }
+  auto guest = new (page) guest_layout<VkFenceCreateInfo> {{8, nullptr, 1}};
+  mprotect(page, 4096, PROT_READ);
+  int chain;
+  host_layout<VkFenceCreateInfo> host {{8, &chain, 0}};
+  const bool done = fex_custom_repack_exit(*guest, host);
+  printf("%d %d %u\n", done, Freed == &chain, guest->data.flags);
 }
 """
 
@@ -458,6 +660,53 @@ class VulkanThunk32Test(unittest.TestCase):
         self.assertIn("  into.data.pPhysicalDevices = RepackStructArray<false>(from.data.physicalDeviceCount.data, from.data.pPhysicalDevices).data();",
                       new)
 
+    def test_32_bit_guests_can_enumerate_device_groups(self):
+        new = [line for hunk in hunks("ThunkLibs/libvulkan/libvulkan_interface.cpp") for line in view(hunk, "new")]
+        for name in ("vkEnumeratePhysicalDeviceGroups", "vkEnumeratePhysicalDeviceGroupsKHR"):
+            self.assertIn(f"struct fex_gen_config<{name}> : fexgen::custom_host_impl {{}};", new)
+            self.assertIn(f"struct fex_gen_param<{name}, 2, VkPhysicalDeviceGroupProperties*> : fexgen::ptr_passthrough {{}};", new)
+
+    def test_object_handles_in_names_and_private_data_reach_the_driver_as_host_handles(self):
+        new = [line for hunk in hunks("ThunkLibs/libvulkan/Host.cpp") for line in view(hunk, "new")]
+        self.assertIn("  into.data.objectHandle = HostObjectHandle32(into.data.objectType, into.data.objectHandle);", new)
+        self.assertIn("  return fn(device, type, HostObjectHandle32(type, handle), slot, data);", new)
+        self.assertIn("  fn(device, type, HostObjectHandle32(type, handle), slot, data);", new)
+        interface = [line for hunk in hunks("ThunkLibs/libvulkan/libvulkan_interface.cpp") for line in view(hunk, "new")]
+        for name in ("vkSetPrivateData", "vkGetPrivateData"):
+            self.assertIn(f"struct fex_gen_config<{name}> : fexgen::custom_host_impl {{}};", interface)
+
+    def test_only_structs_the_driver_never_writes_skip_the_copy_back(self):
+        new = [line for hunk in hunks("ThunkLibs/libvulkan/Host.cpp") for line in view(hunk, "new")]
+        for name in ("VkMemoryAllocateInfo", "VkFenceCreateInfo", "VkBufferCreateInfo", "VkMemoryDedicatedAllocateInfo"):
+            self.assertIn(f"VULKAN_INPUT_CUSTOM_REPACK({name})", new)
+        host = blocks()["ThunkLibs/libvulkan/Host.cpp"]
+        for name in ("VkPhysicalDeviceFeatures2", "VkPhysicalDeviceVulkan11Features", "VkMemoryRequirements2", "VkMemoryDedicatedRequirements",
+                     "VkDescriptorSetLayoutSupport"):
+            self.assertNotIn(f"VULKAN_INPUT_CUSTOM_REPACK({name})", host)
+
+    def test_wrappers_keep_the_driver_function_they_look_up_in_a_local(self):
+        new = [line for hunk in hunks("ThunkLibs/libvulkan/Host.cpp") for line in view(hunk, "new")]
+        for name in ("vkCreateShaderModule", "vkAllocateMemory", "vkFreeMemory", "vkCreateDebugReportCallbackEXT",
+                     "vkDestroyDebugReportCallbackEXT", "vkCreateDebugUtilsMessengerEXT"):
+            self.assertEqual([], [line for line in new if f"(void*&)LDR_PTR({name}) = " in line])
+        self.assertIn("  return AllocateMemory32(fn, a_0, a_1, a_3);", new)
+        self.assertIn("  FreeMemory32(fn, a_0, a_1);", new)
+
+    def test_the_debug_report_node_unlinked_from_instance_creation_is_freed(self):
+        new = [line for hunk in hunks("ThunkLibs/libvulkan/Host.cpp") for line in view(hunk, "new")]
+        start = new.index("      auto removed = vk_struct->pNext;")
+        self.assertEqual(["      const_cast<VkBaseInStructure*>(vk_struct)->pNext = removed->pNext;",
+                          "      free(const_cast<VkBaseInStructure*>(removed));"], new[start + 1:start + 3])
+
+
+def host_macro(first):
+    lines = [line[1:] for hunk in hunks("ThunkLibs/libvulkan/Host.cpp") for line in hunk.splitlines() if line[:1] in (" ", "+")]
+    start = next(i for i, line in enumerate(lines) if line.startswith(first))
+    end = start
+    while lines[end].endswith("\\"):
+        end += 1
+    return "\n".join(lines[start:end + 1])
+
 
 def host_code(first, last_function):
     lines = [line[1:] for hunk in hunks("ThunkLibs/libvulkan/Host.cpp") for line in hunk.splitlines() if line[:1] in (" ", "+")]
@@ -509,10 +758,36 @@ class VulkanThunk32HostCodeTest(unittest.TestCase):
         self.assertEqual(["4", "2", "1", "7", "9", "20", "21", "3", "1"], self.run_harness("release", source))
 
     def test_only_allocations_aligned_for_whole_placed_maps_are_placed(self):
-        memory = host_code("struct PlacedDevice32 {",
-                           "static VkResult AllocateMemory32(VkDevice device, const VkMemoryAllocateInfo* info, VkDeviceMemory* memory) {")
-        out = self.run_harness("allocate", ALLOCATE_HARNESS.replace("PLACED_MEMORY", memory))
+        out = self.run_harness("allocate", ALLOCATE_HARNESS.replace("PLACED_MEMORY", self.memory_code()))
         self.assertEqual(["8192/8192/1", "8192/8192/1", "6144/6144/0", "8192/8192/0", "6144/6144/0"], out)
+
+    def test_a_range_ending_at_a_padded_allocation_end_reaches_the_host_end(self):
+        source = ALLOCATE_HARNESS.replace("PLACED_MEMORY", self.memory_code())
+        path = Path(self.tmp.name) / "ranges.cpp"
+        path.write_text(source)
+        binary = Path(self.tmp.name) / "ranges"
+        subprocess.run([self.compiler, "-std=c++20", "-O1", "-o", str(binary), str(path)], check=True)
+        out = subprocess.run([str(binary), "ranges"], capture_output=True, text=True, check=True, timeout=30).stdout.splitlines()
+        self.assertEqual(["8192/8192/1", "8192/8192/1", "6000/6000/0"], out[0].split())
+        self.assertEqual(["whole", "4096", "whole", "4096", "48"], out[1].split())
+
+    def memory_code(self):
+        return host_code("struct PlacedDevice32 {", "static void ExtendPaddedRanges32(VkDevice device, std::span<VkMappedMemoryRange> ranges) {")
+
+    def test_object_handles_of_dispatchable_types_are_translated(self):
+        handle = "static uint64_t HostObjectHandle32(VkObjectType type, uint64_t handle) {"
+        out = self.run_harness("object_handle", OBJECT_HANDLE_HARNESS.replace("HANDLE32", host_code(handle, handle)))
+        self.assertEqual(["1"] * 7, out)
+
+    def test_device_groups_reach_the_guest_with_guest_handles(self):
+        groups = host_code("struct PhysicalDeviceGroupProperties32 {",
+                           "static VkResult EnumeratePhysicalDeviceGroups(PFN_vkEnumeratePhysicalDeviceGroups fn, VkInstance instance, uint32_t* count,")
+        out = self.run_harness("device_groups", DEVICE_GROUPS_HARNESS.replace("GROUPS", groups))
+        self.assertEqual(["0/2", "5/0/99", "5/1/1/16/0/99", "0/2/2/32/48/1/4660/99/0"], out)
+
+    def test_input_structs_are_released_without_writing_the_guest_struct(self):
+        macro = host_macro("#define VULKAN_INPUT_CUSTOM_REPACK(name) ")
+        self.assertEqual(["1", "1", "1"], self.run_harness("input_repack", INPUT_REPACK_HARNESS.replace("INPUT_MACRO", macro)))
 
     def test_a_remembered_slot_keeps_its_first_function(self):
         remember = host_code("static std::mutex RememberMutex;", "static void RememberOnce(Fn*& slot, PFN_vkVoidFunction fn) {")

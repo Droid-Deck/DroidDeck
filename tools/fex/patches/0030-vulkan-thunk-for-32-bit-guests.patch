@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: K11MCH1 <81425424+K11MCH1@users.noreply.github.com>
-Date: Wed, 9 Dec 2026 15:04:07 +0900
+Date: Wed, 9 Dec 2026 16:22:47 +0900
 Subject: [PATCH] Vulkan thunk for 32-bit guests
 
 FEX builds the Vulkan guest thunk for 64-bit guests only, so a 32-bit
@@ -12,22 +12,24 @@ The guest thunk is now built for 32-bit guests too. Host values that don't
 fit in a 32-bit address space are translated:
 - vkGetInstanceProcAddr and vkGetDeviceProcAddr give the guest the thunk for
   the name, and the host keeps the function pointer it looked up.
-- Dispatchable handles cross as indexes into a host table, also the
-  physical devices of a chained VkDeviceGroupDeviceCreateInfo. The slots of
-  freed command buffers are reused.
+- Dispatchable handles cross as indexes into a host table, also in
+  device groups, debug object names and private data. The slots of freed
+  command buffers are reused.
 - vkMapMemory places the whole allocation inside a guest reservation with
   VK_EXT_map_memory_placed. The reservation comes from the new FEX exports
   MapGuestMemory and UnmapGuestMemory. Unmaps keep the range reserved
   until FEX releases it. Allocation sizes are rounded up to the placement
   alignment unless a chained struct ties them to a resource or handle.
-  Without the extension or its reserved unmaps, or for an allocation that
-  stays unaligned, a map works only if the driver returns an address below
+  Flushed or invalidated ranges that end at the guest's allocation size
+  are extended to the end of the padded host allocation. Without the
+  extension or its reserved unmaps, or for an allocation that stays
+  unaligned, a map works only if the driver returns an address below
   4 GiB.
 - Structs whose i386 layout differs from the host's are repacked, including
   arrays of VkDescriptorImageInfo, VkSpecializationInfo, descriptor update
-  templates and two-call output arrays of extensible structs. Repacked
-  input structs are released without writing to guest memory, which can be
-  read-only.
+  templates and two-call output arrays of extensible structs. Structs the
+  driver never writes are released without writing to guest memory, which
+  can be read-only.
 - Device extensions whose commands or chained structs can't be forwarded
   are hidden from 32-bit guests.
 
@@ -39,9 +41,9 @@ VkXcbSurfaceCreateInfoKHR and VkXlibSurfaceCreateInfoKHR.
  ThunkLibs/GuestLibs/CMakeLists.txt          |   10 +-
  ThunkLibs/include/common/Host.h             |   33 +-
  ThunkLibs/libvulkan/Guest.cpp               |   10 +
- ThunkLibs/libvulkan/Host.cpp                | 2320 +++++++++++++++++--
- ThunkLibs/libvulkan/libvulkan_interface.cpp |  752 ++++++
- 6 files changed, 2956 insertions(+), 188 deletions(-)
+ ThunkLibs/libvulkan/Host.cpp                | 3372 +++++++++++++++----
+ ThunkLibs/libvulkan/libvulkan_interface.cpp |  760 +++++
+ 6 files changed, 3552 insertions(+), 652 deletions(-)
 
 diff --git a/Source/Tools/LinuxEmulation/Thunks.cpp b/Source/Tools/LinuxEmulation/Thunks.cpp
 index ae14c25..1647fdb 100644
@@ -211,7 +213,7 @@ index 553518e..94c13e1 100644
  
  PFN_vkVoidFunction vkGetDeviceProcAddr(VkDevice a_0, const char* a_1) {
 diff --git a/ThunkLibs/libvulkan/Host.cpp b/ThunkLibs/libvulkan/Host.cpp
-index 592248e..44a6f06 100644
+index 592248e..963a0d9 100644
 --- a/ThunkLibs/libvulkan/Host.cpp
 +++ b/ThunkLibs/libvulkan/Host.cpp
 @@ -19,7 +19,10 @@ $end_info$
@@ -225,7 +227,7 @@ index 592248e..44a6f06 100644
  #include <vector>
  
  #ifdef IS_32BIT_THUNK
-@@ -30,6 +33,73 @@ struct guest_layout<VkDescriptorDataEXT> {
+@@ -30,6 +33,88 @@ struct guest_layout<VkDescriptorDataEXT> {
  };
  #endif
  
@@ -294,19 +296,35 @@ index 592248e..44a6f06 100644
 +  }
 +  return HostObjects[index].load(std::memory_order_acquire);
 +}
++
++// Debug names and private data identify dispatchable objects by the handle the guest got
++static uint64_t HostObjectHandle32(VkObjectType type, uint64_t handle) {
++  switch (type) {
++  case VK_OBJECT_TYPE_INSTANCE:
++  case VK_OBJECT_TYPE_PHYSICAL_DEVICE:
++  case VK_OBJECT_TYPE_DEVICE:
++  case VK_OBJECT_TYPE_QUEUE:
++  case VK_OBJECT_TYPE_COMMAND_BUFFER:
++  case VK_OBJECT_TYPE_EXTERNAL_COMPUTE_QUEUE_NV:
++    return reinterpret_cast<uintptr_t>(GuestToHostObject(static_cast<uint32_t>(handle)));
++  default:
++    return handle;
++  }
++}
 +#endif
 +
  #include "thunkgen_host_libvulkan.inl"
  
  #include <common/X11Manager.h>
-@@ -59,6 +129,18 @@ static void DoSetupWithInstance(VkInstance instance) {
+@@ -59,6 +144,19 @@ static void DoSetupWithInstance(VkInstance instance) {
    }
  }
  
 +#ifdef IS_32BIT_THUNK
 +static VkResult CreateDevice32(VkPhysicalDevice physical_device, const VkDeviceCreateInfo* info, VkDevice* out);
-+static VkResult AllocateMemory32(VkDevice device, const VkMemoryAllocateInfo* info, VkDeviceMemory* memory);
-+static void FreeMemory32(VkDevice device, VkDeviceMemory memory);
++static VkResult AllocateMemory32(PFN_vkAllocateMemory allocate, VkDevice device, const VkMemoryAllocateInfo* info,
++                                 VkDeviceMemory* memory);
++static void FreeMemory32(PFN_vkFreeMemory free_memory, VkDevice device, VkDeviceMemory memory);
 +static VkResult MapMemory32(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size,
 +                            guest_layout<void**> data);
 +static void TrackCommandBuffers32(VkDevice device, VkCommandPool pool, std::span<const VkCommandBuffer> buffers);
@@ -318,7 +336,7 @@ index 592248e..44a6f06 100644
  #define FEXFN_IMPL(fn) fexfn_impl_libvulkan_##fn
  
  static X11Manager x11_manager;
-@@ -82,7 +164,7 @@ void fex_custom_repack_entry(host_layout<VkXcbSurfaceCreateInfoKHR>& to, const g
+@@ -82,7 +180,7 @@ void fex_custom_repack_entry(host_layout<VkXcbSurfaceCreateInfoKHR>& to, const g
  
  bool fex_custom_repack_exit(guest_layout<VkXcbSurfaceCreateInfoKHR>&, const host_layout<VkXcbSurfaceCreateInfoKHR>&) {
    // TODO: xcb_sync?
@@ -327,7 +345,7 @@ index 592248e..44a6f06 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkXlibSurfaceCreateInfoKHR>& to, const guest_layout<VkXlibSurfaceCreateInfoKHR>& from) {
-@@ -91,7 +173,7 @@ void fex_custom_repack_entry(host_layout<VkXlibSurfaceCreateInfoKHR>& to, const
+@@ -91,7 +189,7 @@ void fex_custom_repack_entry(host_layout<VkXlibSurfaceCreateInfoKHR>& to, const
  
  bool fex_custom_repack_exit(guest_layout<VkXlibSurfaceCreateInfoKHR>&, const host_layout<VkXlibSurfaceCreateInfoKHR>& from) {
    x11_manager.HostXFlush(from.data.dpy);
@@ -336,7 +354,32 @@ index 592248e..44a6f06 100644
  }
  
  static VkResult fexfn_impl_libvulkan_vkAcquireXlibDisplayEXT(VkPhysicalDevice a_0, guest_layout<Display*> a_1, VkDisplayKHR a_2) {
-@@ -160,7 +242,14 @@ static VkResult FEXFN_IMPL(vkCreateInstance)(const VkInstanceCreateInfo* a_0, co
+@@ -126,8 +224,8 @@ static VkBool32 fexfn_impl_libvulkan_vkGetPhysicalDeviceXlibPresentationSupportK
+ 
+ static VkResult
+ FEXFN_IMPL(vkCreateShaderModule)(VkDevice a_0, const VkShaderModuleCreateInfo* a_1, const VkAllocationCallbacks* a_2, VkShaderModule* a_3) {
+-  (void*&)LDR_PTR(vkCreateShaderModule) = (void*)LDR_PTR(vkGetDeviceProcAddr)(a_0, "vkCreateShaderModule");
+-  return LDR_PTR(vkCreateShaderModule)(a_0, a_1, nullptr, a_3);
++  auto fn = reinterpret_cast<PFN_vkCreateShaderModule>(LDR_PTR(vkGetDeviceProcAddr)(a_0, "vkCreateShaderModule"));
++  return fn(a_0, a_1, nullptr, a_3);
+ }
+ 
+ static VkBool32
+@@ -142,7 +240,13 @@ static VkResult FEXFN_IMPL(vkCreateInstance)(const VkInstanceCreateInfo* a_0, co
+     // Override guest callbacks used for VK_EXT_debug_report
+     if (reinterpret_cast<const VkBaseInStructure*>(vk_struct->pNext)->sType == VK_STRUCTURE_TYPE_DEBUG_REPORT_CREATE_INFO_EXT) {
+       // Overwrite the pNext pointer, ignoring its const-qualifier
++#ifdef IS_32BIT_THUNK
++      auto removed = vk_struct->pNext;
++      const_cast<VkBaseInStructure*>(vk_struct)->pNext = removed->pNext;
++      free(const_cast<VkBaseInStructure*>(removed));
++#else
+       const_cast<VkBaseInStructure*>(vk_struct)->pNext = vk_struct->pNext->pNext;
++#endif
+ 
+       // If we copied over a nullptr for pNext then early exit
+       if (!vk_struct->pNext) {
+@@ -160,7 +264,14 @@ static VkResult FEXFN_IMPL(vkCreateInstance)(const VkInstanceCreateInfo* a_0, co
  static VkResult FEXFN_IMPL(vkCreateDevice)(VkPhysicalDevice a_0, const VkDeviceCreateInfo* a_1, const VkAllocationCallbacks* a_2,
                                             guest_layout<VkDevice*> a_3) {
    VkDevice out;
@@ -351,7 +394,7 @@ index 592248e..44a6f06 100644
    *a_3.get_pointer() = to_guest(to_host_layout(out));
  
    // Reload device-specific function pointers used in custom implementations.
-@@ -170,9 +259,8 @@ static VkResult FEXFN_IMPL(vkCreateDevice)(VkPhysicalDevice a_0, const VkDeviceC
+@@ -170,9 +281,8 @@ static VkResult FEXFN_IMPL(vkCreateDevice)(VkPhysicalDevice a_0, const VkDeviceC
    // NOTE: Running KHR-GLES31.core.compute_shader.simple-compute-shared_context with zink may trigger related issues
    // TODO: Support multi-device scenarios everywhere
  #ifdef IS_32BIT_THUNK
@@ -363,28 +406,61 @@ index 592248e..44a6f06 100644
  #else
    // No functions affected on 64-bit
  #endif
-@@ -182,12 +270,20 @@ static VkResult FEXFN_IMPL(vkCreateDevice)(VkPhysicalDevice a_0, const VkDeviceC
+@@ -181,26 +291,34 @@ static VkResult FEXFN_IMPL(vkCreateDevice)(VkPhysicalDevice a_0, const VkDeviceC
+ }
  
  static VkResult FEXFN_IMPL(vkAllocateMemory)(VkDevice a_0, const VkMemoryAllocateInfo* a_1, const VkAllocationCallbacks* a_2, VkDeviceMemory* a_3) {
-   (void*&)LDR_PTR(vkAllocateMemory) = (void*)LDR_PTR(vkGetDeviceProcAddr)(a_0, "vkAllocateMemory");
+-  (void*&)LDR_PTR(vkAllocateMemory) = (void*)LDR_PTR(vkGetDeviceProcAddr)(a_0, "vkAllocateMemory");
+-  return LDR_PTR(vkAllocateMemory)(a_0, a_1, nullptr, a_3);
++  auto fn = reinterpret_cast<PFN_vkAllocateMemory>(LDR_PTR(vkGetDeviceProcAddr)(a_0, "vkAllocateMemory"));
 +#ifdef IS_32BIT_THUNK
-+  return AllocateMemory32(a_0, a_1, a_3);
++  return AllocateMemory32(fn, a_0, a_1, a_3);
 +#else
-   return LDR_PTR(vkAllocateMemory)(a_0, a_1, nullptr, a_3);
++  return fn(a_0, a_1, nullptr, a_3);
 +#endif
  }
  
  static void FEXFN_IMPL(vkFreeMemory)(VkDevice a_0, VkDeviceMemory a_1, const VkAllocationCallbacks* a_2) {
-   (void*&)LDR_PTR(vkFreeMemory) = (void*)LDR_PTR(vkGetDeviceProcAddr)(a_0, "vkFreeMemory");
+-  (void*&)LDR_PTR(vkFreeMemory) = (void*)LDR_PTR(vkGetDeviceProcAddr)(a_0, "vkFreeMemory");
+-  LDR_PTR(vkFreeMemory)(a_0, a_1, nullptr);
++  auto fn = reinterpret_cast<PFN_vkFreeMemory>(LDR_PTR(vkGetDeviceProcAddr)(a_0, "vkFreeMemory"));
 +#ifdef IS_32BIT_THUNK
-+  FreeMemory32(a_0, a_1);
++  FreeMemory32(fn, a_0, a_1);
 +#else
-   LDR_PTR(vkFreeMemory)(a_0, a_1, nullptr);
++  fn(a_0, a_1, nullptr);
 +#endif
  }
  
  static VkResult FEXFN_IMPL(vkCreateDebugReportCallbackEXT)(VkInstance a_0, guest_layout<const VkDebugReportCallbackCreateInfoEXT*> a_1,
-@@ -233,35 +329,51 @@ VkResult fexfn_impl_libvulkan_vkEnumeratePhysicalDevices(VkInstance instance, ui
+                                                            const VkAllocationCallbacks* a_2, VkDebugReportCallbackEXT* a_3) {
+   auto overridden_callback = host_layout<VkDebugReportCallbackCreateInfoEXT> {*a_1.get_pointer()}.data;
+   overridden_callback.pfnCallback = DummyVkDebugReportCallback;
+-  (void*&)LDR_PTR(vkCreateDebugReportCallbackEXT) = (void*)LDR_PTR(vkGetInstanceProcAddr)(a_0, "vkCreateDebugReportCallbackEXT");
+-  return LDR_PTR(vkCreateDebugReportCallbackEXT)(a_0, &overridden_callback, nullptr, a_3);
++  auto fn = reinterpret_cast<PFN_vkCreateDebugReportCallbackEXT>(LDR_PTR(vkGetInstanceProcAddr)(a_0, "vkCreateDebugReportCallbackEXT"));
++  return fn(a_0, &overridden_callback, nullptr, a_3);
+ }
+ 
+ static void FEXFN_IMPL(vkDestroyDebugReportCallbackEXT)(VkInstance a_0, VkDebugReportCallbackEXT a_1, const VkAllocationCallbacks* a_2) {
+-  (void*&)LDR_PTR(vkDestroyDebugReportCallbackEXT) = (void*)LDR_PTR(vkGetInstanceProcAddr)(a_0, "vkDestroyDebugReportCallbackEXT");
+-  LDR_PTR(vkDestroyDebugReportCallbackEXT)(a_0, a_1, nullptr);
++  auto fn = reinterpret_cast<PFN_vkDestroyDebugReportCallbackEXT>(LDR_PTR(vkGetInstanceProcAddr)(a_0, "vkDestroyDebugReportCallbackEXT"));
++  fn(a_0, a_1, nullptr);
+ }
+ 
+ extern "C" VkBool32 DummyVkDebugUtilsMessengerCallback(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
+@@ -212,8 +330,8 @@ static VkResult FEXFN_IMPL(vkCreateDebugUtilsMessengerEXT)(VkInstance_T* a_0, gu
+                                                            const VkAllocationCallbacks* a_2, VkDebugUtilsMessengerEXT* a_3) {
+   auto overridden_callback = host_layout<VkDebugUtilsMessengerCreateInfoEXT> {*a_1.get_pointer()}.data;
+   overridden_callback.pfnUserCallback = DummyVkDebugUtilsMessengerCallback;
+-  (void*&)LDR_PTR(vkCreateDebugUtilsMessengerEXT) = (void*)LDR_PTR(vkGetInstanceProcAddr)(a_0, "vkCreateDebugUtilsMessengerEXT");
+-  return LDR_PTR(vkCreateDebugUtilsMessengerEXT)(a_0, &overridden_callback, nullptr, a_3);
++  auto fn = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(LDR_PTR(vkGetInstanceProcAddr)(a_0, "vkCreateDebugUtilsMessengerEXT"));
++  return fn(a_0, &overridden_callback, nullptr, a_3);
+ }
+ 
+ #ifdef IS_32BIT_THUNK
+@@ -233,35 +351,51 @@ VkResult fexfn_impl_libvulkan_vkEnumeratePhysicalDevices(VkInstance instance, ui
  
  void fexfn_impl_libvulkan_vkGetDeviceQueue(VkDevice device, uint32_t family_index, uint32_t queue_index, guest_layout<VkQueue*> queue) {
    VkQueue out;
@@ -448,7 +524,7 @@ index 592248e..44a6f06 100644
  }
  
  // Allocates storage on the heap that must be de-allocated using delete[] or DeleteRepackedStructArray
-@@ -285,11 +397,39 @@ std::span<std::remove_cv_t<T>> RepackStructArray(uint32_t Count, const guest_lay
+@@ -285,11 +419,39 @@ std::span<std::remove_cv_t<T>> RepackStructArray(uint32_t Count, const guest_lay
  
  template<typename T>
  void DeleteRepackedStructArray(uint32_t Count, T* HostData, guest_layout<T*>& GuestData) {
@@ -489,7 +565,7 @@ index 592248e..44a6f06 100644
  
  void fexfn_impl_libvulkan_vkCmdSetVertexInputEXT(
    VkCommandBuffer Buffer, uint32_t BindingDescCount, guest_layout<const VkVertexInputBindingDescription2EXT*> GuestBindingDescs,
-@@ -314,19 +454,18 @@ void fexfn_impl_libvulkan_vkUpdateDescriptorSets(VkDevice device, unsigned int d
+@@ -314,19 +476,18 @@ void fexfn_impl_libvulkan_vkUpdateDescriptorSets(VkDevice device, unsigned int d
    auto HostDescriptorWrites = RepackStructArray(descriptorWriteCount, pDescriptorWrites);
    auto HostDescriptorCopies = RepackStructArray(descriptorCopyCount, pDescriptorCopies);
  
@@ -514,7 +590,7 @@ index 592248e..44a6f06 100644
    return ret;
  }
  
-@@ -334,21 +473,27 @@ void fexfn_impl_libvulkan_vkFreeCommandBuffers(VkDevice device, VkCommandPool po
+@@ -334,21 +495,27 @@ void fexfn_impl_libvulkan_vkFreeCommandBuffers(VkDevice device, VkCommandPool po
                                                 guest_layout<const VkCommandBuffer*> buffers) {
  
    auto HostBuffers = RepackStructArray<false>(num_buffers, buffers);
@@ -546,7 +622,7 @@ index 592248e..44a6f06 100644
  static PFN_vkVoidFunction LookupCustomVulkanFunction(const char* a_1) {
    using namespace std::string_view_literals;
  
-@@ -402,8 +547,14 @@ static PFN_vkVoidFunction FEXFN_IMPL(vkGetDeviceProcAddr)(VkDevice a_0, const ch
+@@ -402,8 +569,14 @@ static PFN_vkVoidFunction FEXFN_IMPL(vkGetDeviceProcAddr)(VkDevice a_0, const ch
    if (auto ptr = LookupCustomVulkanFunction(a_1)) {
      return ptr;
    }
@@ -562,7 +638,7 @@ index 592248e..44a6f06 100644
  }
  
  static PFN_vkVoidFunction FEXFN_IMPL(vkGetInstanceProcAddr)(VkInstance a_0, const char* a_1) {
-@@ -437,8 +588,14 @@ static PFN_vkVoidFunction FEXFN_IMPL(vkGetInstanceProcAddr)(VkInstance a_0, cons
+@@ -437,8 +610,14 @@ static PFN_vkVoidFunction FEXFN_IMPL(vkGetInstanceProcAddr)(VkInstance a_0, cons
  
      return ptr;
    }
@@ -578,7 +654,7 @@ index 592248e..44a6f06 100644
  }
  
  #ifdef IS_32BIT_THUNK
-@@ -876,6 +1033,296 @@ static std::unordered_map<VkStructureType, std::pair<VkBaseOutStructure* (*)(con
+@@ -876,6 +1055,296 @@ static std::unordered_map<VkStructureType, std::pair<VkBaseOutStructure* (*)(con
    converters<VkStructureType::VK_STRUCTURE_TYPE_VIDEO_PROFILE_INFO_KHR, VkVideoProfileInfoKHR>,
    converters<VkStructureType::VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR, VkWriteDescriptorSetAccelerationStructureKHR>,
    converters<VkStructureType::VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_NV, VkWriteDescriptorSetAccelerationStructureNV>,
@@ -875,34 +951,197 @@ index 592248e..44a6f06 100644
  };
  
  static void default_fex_custom_repack_entry(VkBaseOutStructure& into, const guest_layout<VkBaseOutStructure>* from) {
-@@ -988,7 +1435,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkBindTransformFeedbackBuffer2InfoEXT)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkBindVertexBuffer3InfoKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkBindVideoSessionMemoryInfoKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkBlitImageCubicWeightsInfoQCOM)
+@@ -932,6 +1401,18 @@ static void default_fex_custom_repack_reverse(guest_layout<VkBaseOutStructure>&
+     return true;                                                                                       \
+   }
+ 
++// Guest input structs can be read-only, so their exit repackers only free the host pNext chain
++#define VULKAN_INPUT_CUSTOM_REPACK(name)                                                               \
++  void fex_custom_repack_entry(host_layout<name>& into, const guest_layout<name>& from) {              \
++    default_fex_custom_repack_entry(reinterpret_cast<VkBaseOutStructure&>(into.data),                  \
++                                    &reinterpret_cast<const guest_layout<VkBaseOutStructure>&>(from)); \
++  }                                                                                                    \
++                                                                                                       \
++  bool fex_custom_repack_exit(guest_layout<name>&, const host_layout<name>& from) {                    \
++    FreeHostChain(from.data.pNext);                                                                    \
++    return true;                                                                                       \
++  }
++
+ // Intentionally left empty. This macro doesn't automate anything, but it
+ // helps ensure we don't forget any Vulkan types in the list. The actual
+ // repacking functions are defined manually later
+@@ -939,11 +1420,11 @@ static void default_fex_custom_repack_reverse(guest_layout<VkBaseOutStructure>&
+ 
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureBuildGeometryInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureBuildSizesInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureCaptureDescriptorDataInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureCreateInfo2KHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkAccelerationStructureCaptureDescriptorDataInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkAccelerationStructureCreateInfo2KHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkAccelerationStructureCreateInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureDeviceAddressInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkAccelerationStructureDeviceAddressInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureGeometryAabbsDataKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureGeometryInstancesDataKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureGeometryKHR)
+@@ -951,387 +1432,387 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureDeviceAddressInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureGeometryMotionTrianglesDataNV)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureGeometryTrianglesDataKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureMemoryRequirementsInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureMotionInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkAccelerationStructureMemoryRequirementsInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkAccelerationStructureMotionInfoNV)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureTrianglesOpacityMicromapEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureTrianglesOpacityMicromapKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAccelerationStructureVersionInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAcquireNextImageInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAcquireProfilingLockInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAmigoProfilingSubmitInfoSEC)
++VULKAN_INPUT_CUSTOM_REPACK(VkAccelerationStructureTrianglesOpacityMicromapKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkAccelerationStructureVersionInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkAcquireNextImageInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkAcquireProfilingLockInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkAmigoProfilingSubmitInfoSEC)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkAntiLagDataAMD)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAntiLagPresentationInfoAMD)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkApplicationInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAttachmentDescription2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAttachmentDescriptionStencilLayout)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAttachmentFeedbackLoopInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAttachmentReference2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAttachmentReferenceStencilLayout)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkAttachmentSampleCountInfoAMD)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBeginCustomResolveInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindAccelerationStructureMemoryInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindBufferMemoryDeviceGroupInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindBufferMemoryInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindDataGraphPipelineSessionMemoryInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindDescriptorBufferEmbeddedSamplersInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindDescriptorSetsInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindHeapInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindImageMemoryDeviceGroupInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindImageMemoryInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindImageMemorySwapchainInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindImagePlaneMemoryInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindIndexBuffer3InfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindMemoryStatus)
++VULKAN_INPUT_CUSTOM_REPACK(VkAntiLagPresentationInfoAMD)
++VULKAN_INPUT_CUSTOM_REPACK(VkApplicationInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkAttachmentDescription2)
++VULKAN_INPUT_CUSTOM_REPACK(VkAttachmentDescriptionStencilLayout)
++VULKAN_INPUT_CUSTOM_REPACK(VkAttachmentFeedbackLoopInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkAttachmentReference2)
++VULKAN_INPUT_CUSTOM_REPACK(VkAttachmentReferenceStencilLayout)
++VULKAN_INPUT_CUSTOM_REPACK(VkAttachmentSampleCountInfoAMD)
++VULKAN_INPUT_CUSTOM_REPACK(VkBeginCustomResolveInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindAccelerationStructureMemoryInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindBufferMemoryDeviceGroupInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindBufferMemoryInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindDataGraphPipelineSessionMemoryInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindDescriptorBufferEmbeddedSamplersInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindDescriptorSetsInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindHeapInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindImageMemoryDeviceGroupInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindImageMemoryInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindImageMemorySwapchainInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindImagePlaneMemoryInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindIndexBuffer3InfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindMemoryStatus)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkBindSparseInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindTensorMemoryInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindTransformFeedbackBuffer2InfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindVertexBuffer3InfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBindVideoSessionMemoryInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBlitImageCubicWeightsInfoQCOM)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkBlitImageInfo2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferCaptureDescriptorDataInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferCopy2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferDeviceAddressAlignmentAllocateInfoVALVE)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferDeviceAddressCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferDeviceAddressInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferImageCopy2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferMemoryBarrier)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferMemoryBarrier2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferMemoryRequirementsInfo2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferOpaqueCaptureAddressCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferUsageFlags2CreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferViewCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkBuildPartitionedAccelerationStructureInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCalibratedTimestampInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindTensorMemoryInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindTransformFeedbackBuffer2InfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindVertexBuffer3InfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkBindVideoSessionMemoryInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkBlitImageCubicWeightsInfoQCOM)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkBlitImageInfo2)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferCaptureDescriptorDataInfoEXT)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferCopy2)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkBufferCreateInfo)
-@@ -1020,7 +1467,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferInheritanceViewportScissorInfoNV)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferSubmitInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandPoolCreateInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkComputeOccupancyPriorityParametersNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkBufferCaptureDescriptorDataInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkBufferCopy2)
++VULKAN_INPUT_CUSTOM_REPACK(VkBufferCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkBufferDeviceAddressAlignmentAllocateInfoVALVE)
++VULKAN_INPUT_CUSTOM_REPACK(VkBufferDeviceAddressCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkBufferDeviceAddressInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkBufferImageCopy2)
++VULKAN_INPUT_CUSTOM_REPACK(VkBufferMemoryBarrier)
++VULKAN_INPUT_CUSTOM_REPACK(VkBufferMemoryBarrier2)
++VULKAN_INPUT_CUSTOM_REPACK(VkBufferMemoryRequirementsInfo2)
++VULKAN_INPUT_CUSTOM_REPACK(VkBufferOpaqueCaptureAddressCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkBufferUsageFlags2CreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkBufferViewCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkBuildPartitionedAccelerationStructureInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkCalibratedTimestampInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkCheckpointData2NV)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkCheckpointDataNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkClusterAccelerationStructureClustersBottomLevelInputNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkClusterAccelerationStructureMoveObjectsInputNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkClusterAccelerationStructureTriangleClusterInputNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferAllocateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkCommandBufferAllocateInfo)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkCommandBufferBeginInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferInheritanceConditionalRenderingInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkCommandBufferInheritanceConditionalRenderingInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferInheritanceDescriptorHeapInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferInheritanceInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferInheritanceRenderingInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferInheritanceRenderPassTransformInfoQCOM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferInheritanceViewportScissorInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandBufferSubmitInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCommandPoolCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkComputeOccupancyPriorityParametersNV)
 -VULKAN_DEFAULT_CUSTOM_REPACK(VkComputePipelineCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkComputePipelineIndirectBufferInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkConditionalRenderingBeginInfo2EXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkConditionalRenderingBeginInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkCommandBufferInheritanceInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkCommandBufferInheritanceRenderingInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkCommandBufferInheritanceRenderPassTransformInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkCommandBufferInheritanceViewportScissorInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkCommandBufferSubmitInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkCommandPoolCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkComputeOccupancyPriorityParametersNV)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkComputePipelineCreateInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkComputePipelineIndirectBufferInfoNV)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkConditionalRenderingBeginInfo2EXT)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkConditionalRenderingBeginInfoEXT)
-@@ -1031,14 +1478,14 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkCooperativeMatrixPropertiesNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkComputePipelineIndirectBufferInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkConditionalRenderingBeginInfo2EXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkConditionalRenderingBeginInfoEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkCooperativeMatrixFlexibleDimensionsPropertiesNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkCooperativeMatrixProperties2EXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkCooperativeMatrixPropertiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkCooperativeMatrixPropertiesNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkCooperativeVectorPropertiesNV)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyAccelerationStructureInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyAccelerationStructureInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkCopyAccelerationStructureInfoKHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyAccelerationStructureToMemoryInfoKHR)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyBufferInfo2)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyBufferToImageInfo2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyCommandTransformInfoQCOM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyDescriptorSet)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkCopyBufferInfo2)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkCopyBufferToImageInfo2)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyCommandTransformInfoQCOM)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyDescriptorSet)
++VULKAN_INPUT_CUSTOM_REPACK(VkCopyCommandTransformInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkCopyDescriptorSet)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyDeviceMemoryImageInfoKHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyDeviceMemoryInfoKHR)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyImageInfo2)
@@ -911,140 +1150,1097 @@ index 592248e..44a6f06 100644
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkCopyImageToBufferInfo2)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyImageToImageInfoEXT)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyImageToMemoryInfoEXT)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyMemoryIndirectInfoKHR)
-@@ -1113,7 +1560,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetVariableDescriptorCountAllocateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyMemoryIndirectInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkCopyMemoryIndirectInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyMemoryToAccelerationStructureInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyMemoryToImageIndirectInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkCopyMemoryToImageIndirectInfoKHR)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkCopyMemoryToImageInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyMemoryToMicromapInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyMicromapInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkCopyMicromapInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyMicromapToMemoryInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkCopyTensorInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCuFunctionCreateInfoNVX)
++VULKAN_INPUT_CUSTOM_REPACK(VkCuFunctionCreateInfoNVX)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkCuLaunchInfoNVX)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkCuModuleCreateInfoNVX)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCuModuleTexturingModeCreateInfoNVX)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkCustomResolveCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphOpticalFlowImageFormatInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkCuModuleTexturingModeCreateInfoNVX)
++VULKAN_INPUT_CUSTOM_REPACK(VkCustomResolveCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphOpticalFlowImageFormatInfoARM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphOpticalFlowImageFormatPropertiesARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineBuiltinModelCreateInfoQCOM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineCompilerControlCreateInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineBuiltinModelCreateInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineCompilerControlCreateInfoARM)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineConstantARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineConstantTensorSemiStructuredSparsityInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineConstantTensorSemiStructuredSparsityInfoARM)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineCreateInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineDispatchInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineIdentifierCreateInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineNeuralStatisticsCreateInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineOpticalFlowCreateInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineOpticalFlowDispatchInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineDispatchInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineIdentifierCreateInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineNeuralStatisticsCreateInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineOpticalFlowCreateInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineOpticalFlowDispatchInfoARM)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelinePropertyQueryResultARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineResourceInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineResourceInfoImageLayoutARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineResourceInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineResourceInfoImageLayoutARM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineSessionBindPointRequirementARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineSessionBindPointRequirementsInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineSessionCreateInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineSessionMemoryRequirementsInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineSessionNeuralStatisticsCreateInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineSessionBindPointRequirementsInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineSessionCreateInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineSessionMemoryRequirementsInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineSessionNeuralStatisticsCreateInfoARM)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineShaderModuleCreateInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineSingleNodeConnectionARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphPipelineSingleNodeConnectionARM)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphPipelineSingleNodeCreateInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDataGraphProcessingEngineCreateInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDebugMarkerMarkerInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDebugMarkerObjectNameInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDataGraphProcessingEngineCreateInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDebugMarkerMarkerInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDebugMarkerObjectNameInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDebugMarkerObjectTagInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDebugReportCallbackCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDebugUtilsLabelEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDebugReportCallbackCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDebugUtilsLabelEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDebugUtilsMessengerCallbackDataEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDebugUtilsMessengerCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDebugUtilsObjectNameInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDebugUtilsMessengerCreateInfoEXT)
++VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDebugUtilsObjectNameInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDebugUtilsObjectTagInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDecompressMemoryInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDedicatedAllocationBufferCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDedicatedAllocationImageCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDedicatedAllocationMemoryAllocateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkDedicatedAllocationBufferCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkDedicatedAllocationImageCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkDedicatedAllocationMemoryAllocateInfoNV)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDependencyInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDepthBiasInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDepthBiasRepresentationInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorAddressInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorBufferBindingInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorBufferBindingPushDescriptorBufferHandleEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDepthBiasInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDepthBiasRepresentationInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDescriptorAddressInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDescriptorBufferBindingInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDescriptorBufferBindingPushDescriptorBufferHandleEXT)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDescriptorGetInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorGetTensorInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorPoolCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorPoolInlineUniformBlockCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetAllocateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkDescriptorGetTensorInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDescriptorPoolCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkDescriptorPoolInlineUniformBlockCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkDescriptorSetAllocateInfo)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetAndBindingMappingEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetBindingReferenceVALVE)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetLayoutBindingFlagsCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkDescriptorSetBindingReferenceVALVE)
++VULKAN_INPUT_CUSTOM_REPACK(VkDescriptorSetLayoutBindingFlagsCreateInfo)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDescriptorSetLayoutCreateInfo)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetLayoutHostMappingInfoVALVE)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetLayoutSupport)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetVariableDescriptorCountAllocateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkDescriptorSetVariableDescriptorCountAllocateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDescriptorSetVariableDescriptorCountLayoutSupport)
  VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDescriptorUpdateTemplateCreateInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceAddressBindingCallbackDataEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceAddressBindingCallbackDataEXT)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceBufferMemoryRequirements)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceAddressBindingCallbackDataEXT)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDeviceBufferMemoryRequirements)
  VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDeviceCreateInfo)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceDeviceMemoryReportCreateInfoEXT)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceDiagnosticsConfigCreateInfoNV)
-@@ -1122,19 +1569,19 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultCountsEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceDiagnosticsConfigCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceEventInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceDiagnosticsConfigCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceEventInfoEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultCountsEXT)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultDebugInfoKHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultInfoKHR)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceFaultShaderAbortMessageInfoKHR)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupBindSparseInfo)
-+VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDeviceFaultShaderAbortMessageInfoKHR)
-+VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupBindSparseInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupCommandBufferBeginInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupCommandBufferBeginInfo)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupDeviceCreateInfo)
++VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDeviceFaultShaderAbortMessageInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceGroupBindSparseInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceGroupCommandBufferBeginInfo)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDeviceGroupDeviceCreateInfo)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupPresentCapabilitiesKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupPresentInfoKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupRenderPassBeginInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupSubmitInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupSwapchainCreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupPresentInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupRenderPassBeginInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupSubmitInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceGroupSwapchainCreateInfoKHR)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceImageMemoryRequirements)
-+VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDeviceImageMemoryRequirements)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryCopyKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryImageCopyKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryCopyKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryImageCopyKHR)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceImageSubresourceInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryOpaqueCaptureAddressInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryOverallocationCreateInfoAMD)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceGroupPresentInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceGroupRenderPassBeginInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceGroupSubmitInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceGroupSwapchainCreateInfoKHR)
++VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDeviceImageMemoryRequirements)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceMemoryCopyKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceMemoryImageCopyKHR)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkDeviceImageSubresourceInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryOpaqueCaptureAddressInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryOverallocationCreateInfoAMD)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceMemoryOpaqueCaptureAddressInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceMemoryOverallocationCreateInfoAMD)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceMemoryReportCallbackDataEXT)
-@@ -1192,7 +1639,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkFormatProperties2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDevicePipelineBinaryInternalCacheControlKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDevicePrivateDataCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceQueueCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceQueueGlobalPriorityCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceQueueInfo2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceQueueShaderCoreControlCreateInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDevicePipelineBinaryInternalCacheControlKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkDevicePrivateDataCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceQueueCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceQueueGlobalPriorityCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceQueueInfo2)
++VULKAN_INPUT_CUSTOM_REPACK(VkDeviceQueueShaderCoreControlCreateInfoARM)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDeviceTensorMemoryRequirementsARM)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDirectDriverLoadingInfoLUNARG)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDirectDriverLoadingListLUNARG)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDispatchIndirect2InfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDispatchParametersARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDispatchTileInfoQCOM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDisplayEventInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDisplayModeCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkDispatchIndirect2InfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkDispatchParametersARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDispatchTileInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkDisplayEventInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDisplayModeCreateInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkDisplayModeProperties2KHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkDisplayModeStereoPropertiesNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkDisplayNativeHdrSurfaceCapabilitiesAMD)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkDisplayPlaneCapabilities2KHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDisplayPlaneInfo2KHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkDisplayPlaneInfo2KHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkDisplayPlaneProperties2KHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDisplayPowerInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDisplayPresentInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkDisplayPowerInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkDisplayPresentInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkDisplayProperties2KHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDisplaySurfaceCreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDisplaySurfaceStereoCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDrawIndirect2InfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkDrawIndirectCount2InfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkDisplaySurfaceCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkDisplaySurfaceStereoCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkDrawIndirect2InfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkDrawIndirectCount2InfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDrmFormatModifierPropertiesList2EXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkDrmFormatModifierPropertiesListEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkEventCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkExportFenceCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkExportMemoryAllocateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkExportMemoryAllocateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkExportSemaphoreCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkEventCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkExportFenceCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkExportMemoryAllocateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkExportMemoryAllocateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkExportSemaphoreCreateInfo)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkExternalBufferProperties)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkExternalComputeQueueCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkExternalComputeQueueCreateInfoNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkExternalComputeQueueDataParamsNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkExternalComputeQueueDeviceCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkExternalComputeQueueDeviceCreateInfoNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkExternalFenceProperties)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkExternalImageFormatProperties)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkExternalMemoryAcquireUnmodifiedEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkExternalMemoryBufferCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkExternalMemoryImageCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkExternalMemoryImageCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkExternalMemoryTensorCreateInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkExternalMemoryAcquireUnmodifiedEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkExternalMemoryBufferCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkExternalMemoryImageCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkExternalMemoryImageCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkExternalMemoryTensorCreateInfoARM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkExternalSemaphoreProperties)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkExternalTensorPropertiesARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkFenceCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkFenceGetFdInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkFenceCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkFenceGetFdInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkFilterCubicImageViewImageFormatPropertiesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkFormatProperties2)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkFormatProperties3)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkFormatProperties4KHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkFragmentShadingRateAttachmentInfoKHR)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkFrameBoundaryEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkFrameBoundaryTensorsARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkFramebufferAttachmentImageInfo)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkFrameBoundaryEXT)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkFrameBoundaryTensorsARM)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkFramebufferAttachmentImageInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkFrameBoundaryTensorsARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkFramebufferAttachmentImageInfo)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkFramebufferAttachmentsCreateInfo)
-@@ -1216,7 +1663,7 @@ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkGraphicsPipelineCreateInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkGraphicsPipelineLibraryCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkFramebufferCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkFramebufferCreateInfo)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkFramebufferMixedSamplesCombinationNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkGeneratedCommandsInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkGeneratedCommandsInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkGeneratedCommandsInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkGeneratedCommandsMemoryRequirementsInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkGeneratedCommandsMemoryRequirementsInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkGeneratedCommandsPipelineInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkGeneratedCommandsShaderInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkGeometryAABBNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkGeometryNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkGeometryTrianglesNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkGeneratedCommandsMemoryRequirementsInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkGeneratedCommandsMemoryRequirementsInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkGeneratedCommandsPipelineInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkGeneratedCommandsShaderInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkGeometryAABBNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkGeometryNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkGeometryTrianglesNV)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkGetLatencyMarkerInfoNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkGpaDeviceClockModeInfoAMD)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkGpaDeviceGetClockInfoAMD)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkGpaSampleBeginInfoAMD)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkGpaSessionCreateInfoAMD)
++VULKAN_INPUT_CUSTOM_REPACK(VkGpaSampleBeginInfoAMD)
++VULKAN_INPUT_CUSTOM_REPACK(VkGpaSessionCreateInfoAMD)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkGraphicsPipelineCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkGraphicsPipelineLibraryCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkGraphicsPipelineLibraryCreateInfoEXT)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkGraphicsPipelineShaderGroupsCreateInfoNV)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkGraphicsShaderGroupCreateInfoNV)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkHdrVividDynamicMetadataHUAWEI)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkHeadlessSurfaceCreateInfoEXT)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkHdrVividDynamicMetadataHUAWEI)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkHeadlessSurfaceCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkHeadlessSurfaceCreateInfoEXT)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkHostImageCopyDevicePerformanceQuery)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkHostImageLayoutTransitionInfo)
-@@ -1259,7 +1706,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewUsage2CreateInfoKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewUsageCreateInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkImportFenceFdInfoKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkImportMemoryFdInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkHostImageLayoutTransitionInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageAlignmentControlCreateInfoMESA)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageBlit2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageCaptureDescriptorDataInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageCompressionControlEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkHostImageLayoutTransitionInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageAlignmentControlCreateInfoMESA)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageBlit2)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageCaptureDescriptorDataInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageCompressionControlEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkImageCompressionPropertiesEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageCopy2)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageCopy2)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkImageCreateFlags2CreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageCreateInfo)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkImageDescriptorInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkImageDrmFormatModifierExplicitCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageDrmFormatModifierListCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageDrmFormatModifierListCreateInfoEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkImageDrmFormatModifierPropertiesEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageFormatListCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageFormatListCreateInfo)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkImageFormatProperties2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageMemoryBarrier)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageMemoryBarrier2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageMemoryRequirementsInfo2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImagePlaneMemoryRequirementsInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageResolve2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageSparseMemoryRequirementsInfo2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageStencilUsage2CreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageStencilUsageCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageSubresource2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageSwapchainCreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageTilingControlCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageMemoryBarrier)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageMemoryBarrier2)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageMemoryRequirementsInfo2)
++VULKAN_INPUT_CUSTOM_REPACK(VkImagePlaneMemoryRequirementsInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageResolve2)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageSparseMemoryRequirementsInfo2)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageStencilUsage2CreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageStencilUsageCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageSubresource2)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageSwapchainCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageTilingControlCreateInfoEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkImageUsageFlags2CreateInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkImageToMemoryCopyEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewAddressPropertiesNVX)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewASTCDecodeModeEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewCaptureDescriptorDataInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewHandleInfoNVX)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewMinLodCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewSampleWeightCreateInfoQCOM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewSlicedCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewUsage2CreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImageViewUsageCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImportFenceFdInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImportMemoryFdInfoKHR)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkImportMemoryHostPointerInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkImportSemaphoreFdInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageViewASTCDecodeModeEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageViewCaptureDescriptorDataInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageViewCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageViewHandleInfoNVX)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageViewMinLodCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageViewSampleWeightCreateInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageViewSlicedCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageViewUsage2CreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkImageViewUsageCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkImportFenceFdInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkImportMemoryFdInfoKHR)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkImportMemoryHostPointerInfoEXT)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkImportSemaphoreFdInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkImportSemaphoreFdInfoKHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkIndirectCommandsLayoutCreateInfoNV)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkIndirectCommandsLayoutPushDataTokenNV)
-@@ -1289,7 +1736,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryGetFdInfoKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryGetRemoteAddressInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkIndirectCommandsLayoutPushDataTokenNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkIndirectCommandsLayoutTokenNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkIndirectExecutionSetPipelineInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkIndirectCommandsLayoutPushDataTokenNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkIndirectCommandsLayoutTokenNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkIndirectExecutionSetPipelineInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkIndirectExecutionSetShaderInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkIndirectExecutionSetShaderLayoutInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkIndirectExecutionSetShaderLayoutInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkInitializePerformanceApiInfoINTEL)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkInstanceCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkLatencySleepInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkLatencySleepModeInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkLatencySubmissionPresentIdNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkLatencySleepInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkLatencySleepModeInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkLatencySubmissionPresentIdNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkLatencySurfaceCapabilitiesNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkLatencyTimingsFrameReportNV)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkLayerSettingsCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMappedMemoryRange)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryAllocateFlagsInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryAllocateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryBarrier)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryBarrier2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryBarrierAccessFlags3KHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryDedicatedAllocateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryDedicatedAllocateInfoTensorARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkMappedMemoryRange)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryAllocateFlagsInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryAllocateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryBarrier)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryBarrier2)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryBarrierAccessFlags3KHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryDedicatedAllocateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryDedicatedAllocateInfoTensorARM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryDedicatedRequirements)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryFdPropertiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryGetFdInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryGetRemoteAddressInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryGetFdInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryGetRemoteAddressInfoNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryHostPointerPropertiesEXT)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryMapInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryMapInfo)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryMapPlacedInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryMarkerInfoAMD)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryOpaqueCaptureAddressAllocateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryPriorityAllocateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryRangeBarrierKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryMapInfo)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkMemoryMapPlacedInfoEXT)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryMarkerInfoAMD)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryOpaqueCaptureAddressAllocateInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryPriorityAllocateInfoEXT)
-@@ -1308,12 +1755,12 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkMultiviewPerViewAttributesInfoNVX)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkMultiviewPerViewRenderAreasRenderPassBeginInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryMarkerInfoAMD)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryOpaqueCaptureAddressAllocateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryPriorityAllocateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryRangeBarrierKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryRangeBarriersInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryRequirements2)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkMemoryToImageCopy)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMemoryUnmapInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkMemoryUnmapInfo)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkMicromapBuildInfoEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkMicromapBuildSizesInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMicromapCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMicromapVersionInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMultisampledRenderToSingleSampledInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkMicromapCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkMicromapVersionInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkMultisampledRenderToSingleSampledInfoEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkMultisamplePropertiesEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMultiviewPerViewAttributesInfoNVX)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkMultiviewPerViewRenderAreasRenderPassBeginInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkMultiviewPerViewAttributesInfoNVX)
++VULKAN_INPUT_CUSTOM_REPACK(VkMultiviewPerViewRenderAreasRenderPassBeginInfoQCOM)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkMutableDescriptorTypeCreateInfoEXT)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkOpaqueCaptureDataCreateInfoEXT)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkOpaqueCaptureDescriptorDataCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkOpticalFlowExecuteInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkOpticalFlowImageFormatInfoNV)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkOpaqueCaptureDescriptorDataCreateInfoEXT)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkOpticalFlowExecuteInfoNV)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkOpticalFlowImageFormatInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkOpticalFlowExecuteInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkOpticalFlowImageFormatInfoNV)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkOpticalFlowImageFormatPropertiesNV)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkOpticalFlowSessionCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkOpticalFlowSessionCreateInfoNV)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkOpticalFlowSessionCreatePrivateDataInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkOutOfBandQueueTypeInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPartitionedAccelerationStructureFlagsNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPartitionedAccelerationStructureInstancesInputNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkOpticalFlowSessionCreateInfoNV)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkOpticalFlowSessionCreatePrivateDataInfoNV)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkOutOfBandQueueTypeInfoNV)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkPartitionedAccelerationStructureFlagsNV)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkPartitionedAccelerationStructureInstancesInputNV)
-@@ -1818,11 +2265,11 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentWait2InfoKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkPrivateDataSlotCreateInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkProtectedSubmitInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkPushConstantBankInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkOutOfBandQueueTypeInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkPartitionedAccelerationStructureFlagsNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkPartitionedAccelerationStructureInstancesInputNV)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkPastPresentationTimingEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPastPresentationTimingInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPastPresentationTimingInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkPastPresentationTimingPropertiesEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPerfHintInfoQCOM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPerformanceConfigurationAcquireInfoINTEL)
++VULKAN_INPUT_CUSTOM_REPACK(VkPerfHintInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkPerformanceConfigurationAcquireInfoINTEL)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPerformanceCounterARM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPerformanceCounterDescriptionARM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPerformanceCounterDescriptionKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPerformanceCounterKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPerformanceMarkerInfoINTEL)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPerformanceOverrideInfoINTEL)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPerformanceQuerySubmitInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPerformanceStreamMarkerInfoINTEL)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPerTileBeginInfoQCOM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPerTileEndInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkPerformanceMarkerInfoINTEL)
++VULKAN_INPUT_CUSTOM_REPACK(VkPerformanceOverrideInfoINTEL)
++VULKAN_INPUT_CUSTOM_REPACK(VkPerformanceQuerySubmitInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPerformanceStreamMarkerInfoINTEL)
++VULKAN_INPUT_CUSTOM_REPACK(VkPerTileBeginInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkPerTileEndInfoQCOM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDevice16BitStorageFeatures)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDevice4444FormatsFeaturesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDevice8BitStorageFeatures)
+@@ -1369,7 +1850,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceCooperativeMatrixConversionFeatures
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceCooperativeMatrixDecodeVectorFeaturesNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceCooperativeMatrixFeaturesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceCooperativeMatrixFeaturesNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceCooperativeMatrixInfo2EXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPhysicalDeviceCooperativeMatrixInfo2EXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceCooperativeMatrixPropertiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceCooperativeMatrixPropertiesNV)
+@@ -1431,13 +1912,13 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceExtendedDynamicStateFeaturesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceExtendedFlagsFeaturesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceExtendedSparseAddressSpaceFeaturesNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceExtendedSparseAddressSpacePropertiesNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceExternalBufferInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPhysicalDeviceExternalBufferInfo)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceExternalComputeQueuePropertiesNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceExternalFenceInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceExternalImageFormatInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPhysicalDeviceExternalFenceInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPhysicalDeviceExternalImageFormatInfo)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceExternalMemoryHostPropertiesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceExternalMemoryRDMAFeaturesNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceExternalSemaphoreInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPhysicalDeviceExternalSemaphoreInfo)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceExternalTensorInfoARM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceFaultFeaturesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceFaultFeaturesKHR)
+@@ -1479,8 +1960,8 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageAlignmentControlFeaturesMESA)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageAlignmentControlPropertiesMESA)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageCompressionControlFeaturesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageCompressionControlSwapchainFeaturesEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageDrmFormatModifierInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageFormatInfo2)
++VULKAN_INPUT_CUSTOM_REPACK(VkPhysicalDeviceImageDrmFormatModifierInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPhysicalDeviceImageFormatInfo2)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImagelessFramebufferFeatures)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageProcessing2FeaturesQCOM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageProcessing2PropertiesQCOM)
+@@ -1490,7 +1971,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageProcessingPropertiesQCOM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageRobustnessFeatures)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageSlicedViewOf3DFeaturesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageTilingControlFeaturesEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageViewImageFormatInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPhysicalDeviceImageViewImageFormatInfoEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceImageViewMinLodFeaturesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceIndexTypeUint8Features)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceInheritedViewportScissorFeaturesNV)
+@@ -1595,7 +2076,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceProvokingVertexPropertiesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDevicePushConstantBankFeaturesNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDevicePushConstantBankPropertiesNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDevicePushDescriptorProperties)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceQueueFamilyDataGraphProcessingEngineInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkPhysicalDeviceQueueFamilyDataGraphProcessingEngineInfoARM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceQueuePerfHintFeaturesQCOM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceQueuePerfHintPropertiesQCOM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT)
+@@ -1687,14 +2168,14 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceShaderUniformBufferUnsizedArrayFeat
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceShaderUntypedPointersFeaturesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceShadingRateImageFeaturesNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceShadingRateImagePropertiesNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceSparseImageFormatInfo2)
++VULKAN_INPUT_CUSTOM_REPACK(VkPhysicalDeviceSparseImageFormatInfo2)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceSubgroupProperties)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceSubgroupSizeControlFeatures)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceSubgroupSizeControlProperties)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceSubpassMergeFeedbackFeaturesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceSubpassShadingFeaturesHUAWEI)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceSubpassShadingPropertiesHUAWEI)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceSurfaceInfo2KHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPhysicalDeviceSurfaceInfo2KHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceSynchronization2Features)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceTensorFeaturesARM)
+@@ -1729,7 +2210,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceVideoEncodeIntraRefreshFeaturesKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceVideoEncodeQualityLevelInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceVideoEncodeQuantizationMapFeaturesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceVideoEncodeRgbConversionFeaturesVALVE)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceVideoFormatInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPhysicalDeviceVideoFormatInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceVideoMaintenance1FeaturesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceVideoMaintenance2FeaturesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceVulkan11Features)
+@@ -1748,86 +2229,86 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceYcbcrImageArraysFeaturesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceZeroInitializeDeviceMemoryFeaturesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPhysicalDeviceZeroInitializeWorkgroupMemoryFeatures)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineBinaryCreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineBinaryDataInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineBinaryDataInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineBinaryHandlesInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineBinaryInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineBinaryInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineBinaryKeyKHR)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkPipelineCacheCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineColorBlendAdvancedStateCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineColorBlendStateCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineColorWriteCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineCompilerControlCreateInfoAMD)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineCoverageModulationStateCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineCoverageReductionStateCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineCoverageToColorStateCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineCreateFlags2CreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineColorBlendAdvancedStateCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineColorBlendStateCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineColorWriteCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineCompilerControlCreateInfoAMD)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineCoverageModulationStateCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineCoverageReductionStateCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineCoverageToColorStateCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineCreateFlags2CreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineCreateInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineCreationFeedbackCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineDepthStencilStateCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineDiscardRectangleStateCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineDynamicStateCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineExecutableInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineDepthStencilStateCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineDiscardRectangleStateCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineDynamicStateCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineExecutableInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineExecutableInternalRepresentationKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineExecutablePropertiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineExecutableStatisticKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineFragmentDensityMapLayeredCreateInfoVALVE)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineFragmentShadingRateEnumStateCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineFragmentShadingRateStateCreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineIndirectDeviceAddressInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineInputAssemblyStateCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineLayoutCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineLibraryCreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineMultisampleStateCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineFragmentDensityMapLayeredCreateInfoVALVE)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineFragmentShadingRateEnumStateCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineFragmentShadingRateStateCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineIndirectDeviceAddressInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineInputAssemblyStateCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineLayoutCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineLibraryCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineMultisampleStateCreateInfo)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelinePropertiesIdentifierEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineRasterizationConservativeStateCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineRasterizationDepthClipStateCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineRasterizationLineStateCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineRasterizationProvokingVertexStateCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineRasterizationStateCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineRasterizationStateRasterizationOrderAMD)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineRasterizationStateStreamCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineRenderingCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineRepresentativeFragmentTestStateCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineRobustnessCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineSampleLocationsStateCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineRasterizationConservativeStateCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineRasterizationDepthClipStateCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineRasterizationLineStateCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineRasterizationProvokingVertexStateCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineRasterizationStateCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineRasterizationStateRasterizationOrderAMD)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineRasterizationStateStreamCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineRenderingCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineRepresentativeFragmentTestStateCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineRobustnessCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineSampleLocationsStateCreateInfoEXT)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkPipelineShaderStageCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineShaderStageModuleIdentifierCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineShaderStageRequiredSubgroupSizeCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineTessellationDomainOriginStateCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineTessellationStateCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineVertexInputDivisorStateCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineVertexInputStateCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineShaderStageModuleIdentifierCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineShaderStageRequiredSubgroupSizeCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineTessellationDomainOriginStateCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineTessellationStateCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineVertexInputDivisorStateCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineVertexInputStateCreateInfo)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineViewportCoarseSampleOrderStateCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineViewportDepthClampControlCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineViewportDepthClipControlCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineViewportExclusiveScissorStateCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineViewportDepthClampControlCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineViewportDepthClipControlCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineViewportExclusiveScissorStateCreateInfoNV)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineViewportShadingRateImageStateCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineViewportStateCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineViewportSwizzleStateCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPipelineViewportWScalingStateCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentId2KHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentIdKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineViewportStateCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineViewportSwizzleStateCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkPipelineViewportWScalingStateCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkPresentId2KHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPresentIdKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPresentInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentRegionsKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentTimesInfoGOOGLE)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentTimingInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkPresentTimingInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentTimingsInfoEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentTimingSurfaceCapabilitiesEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPresentWait2InfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPrivateDataSlotCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkProtectedSubmitInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkPushConstantBankInfoNV)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkPushConstantsInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPresentWait2InfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkPrivateDataSlotCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkProtectedSubmitInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkPushConstantBankInfoNV)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkPushConstantsInfo)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkPushDataInfoEXT)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkPushDescriptorSetInfo)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkPushDescriptorSetWithTemplateInfo)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryLowLatencySupportNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolPerformanceCreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolPerformanceQueryCreateInfoINTEL)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolVideoEncodeFeedbackCreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolVideoEncodePerPartitionFeedbackCreateInfoKHR)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkPushDescriptorSetInfo)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkPushDescriptorSetWithTemplateInfo)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkQueryLowLatencySupportNV)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolCreateInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolPerformanceCreateInfoKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkQueryPoolPerformanceQueryCreateInfoINTEL)
-@@ -1875,7 +2322,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassStripeInfoARM)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassSubpassFeedbackCreateInfoEXT)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassTileShadingCreateInfoQCOM)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassTransformBeginInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkQueryPoolCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkQueryPoolPerformanceCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkQueryPoolPerformanceQueryCreateInfoINTEL)
++VULKAN_INPUT_CUSTOM_REPACK(VkQueryPoolVideoEncodeFeedbackCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkQueryPoolVideoEncodePerPartitionFeedbackCreateInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkQueueFamilyCheckpointProperties2NV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkQueueFamilyCheckpointPropertiesNV)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkQueueFamilyDataGraphOpticalFlowPropertiesARM)
+@@ -1840,86 +2321,86 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkQueueFamilyOwnershipTransferPropertiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkQueueFamilyProperties2)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkQueueFamilyQueryResultStatusPropertiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkQueueFamilyVideoPropertiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRayTracingPipelineClusterAccelerationStructureCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkRayTracingPipelineClusterAccelerationStructureCreateInfoNV)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkRayTracingPipelineCreateInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkRayTracingPipelineCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRayTracingPipelineInterfaceCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkRayTracingPipelineInterfaceCreateInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkRayTracingShaderGroupCreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRayTracingShaderGroupCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkReleaseCapturedPipelineDataInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkReleaseSwapchainImagesInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderingAreaInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderingAttachmentFlagsInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderingAttachmentInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderingAttachmentLocationInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderingEndInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderingFragmentDensityMapAttachmentInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderingFragmentShadingRateAttachmentInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkRayTracingShaderGroupCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkReleaseCapturedPipelineDataInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkReleaseSwapchainImagesInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderingAreaInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderingAttachmentFlagsInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderingAttachmentInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderingAttachmentLocationInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderingEndInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderingFragmentDensityMapAttachmentInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderingFragmentShadingRateAttachmentInfoKHR)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkRenderingInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderingInputAttachmentIndexInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassAttachmentBeginInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderingInputAttachmentIndexInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderPassAttachmentBeginInfo)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkRenderPassBeginInfo)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkRenderPassCreateInfo)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkRenderPassCreateInfo2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassCreationControlEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassCreationFeedbackCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassFragmentDensityMapCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassFragmentDensityMapOffsetEndInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassInputAttachmentAspectCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassMultiviewCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassPerformanceCountersByRegionBeginInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderPassCreationControlEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderPassCreationFeedbackCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderPassFragmentDensityMapCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderPassFragmentDensityMapOffsetEndInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderPassInputAttachmentAspectCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderPassMultiviewCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderPassPerformanceCountersByRegionBeginInfoARM)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassSampleLocationsBeginInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassStripeBeginInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassStripeInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderPassStripeInfoARM)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassStripeSubmitInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassSubpassFeedbackCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassTileShadingCreateInfoQCOM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkRenderPassTransformBeginInfoQCOM)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkResolveImageInfo2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkResolveImageModeInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderPassSubpassFeedbackCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderPassTileShadingCreateInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkRenderPassTransformBeginInfoQCOM)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkResolveImageInfo2)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkResolveImageModeInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkResolveImageModeInfoKHR)
  // VULKAN_DEFAULT_CUSTOM_REPACK(VkResourceDescriptorInfoEXT)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkSampleLocationsInfoEXT)
-@@ -1912,7 +2359,7 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkSharedPresentSurfaceCapabilitiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSampleLocationsInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSamplerBlockMatchWindowCreateInfoQCOM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSamplerBorderColorComponentMappingCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSamplerCaptureDescriptorDataInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSamplerCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSamplerCubicWeightsCreateInfoQCOM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSamplerCustomBorderColorCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSamplerCustomBorderColorIndexCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSamplerReductionModeCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSamplerYcbcrConversionCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkSampleLocationsInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkSamplerBlockMatchWindowCreateInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkSamplerBorderColorComponentMappingCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkSamplerCaptureDescriptorDataInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkSamplerCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkSamplerCubicWeightsCreateInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkSamplerCustomBorderColorCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkSamplerCustomBorderColorIndexCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkSamplerReductionModeCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkSamplerYcbcrConversionCreateInfo)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSamplerYcbcrConversionImageFormatProperties)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSamplerYcbcrConversionInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSamplerYcbcrConversionYcbcrDegammaCreateInfoQCOM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSemaphoreCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSemaphoreGetFdInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSemaphoreSignalInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSemaphoreSubmitInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSemaphoreTypeCreateInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSemaphoreWaitInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSetDescriptorBufferOffsetsInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSetLatencyMarkerInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSetPresentConfigNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkSamplerYcbcrConversionInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkSamplerYcbcrConversionYcbcrDegammaCreateInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkSemaphoreCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkSemaphoreGetFdInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkSemaphoreSignalInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkSemaphoreSubmitInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkSemaphoreTypeCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkSemaphoreWaitInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkSetDescriptorBufferOffsetsInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkSetLatencyMarkerInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkSetPresentConfigNV)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkShaderCreateInfoEXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkShaderDescriptorSetAndBindingMappingInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkShaderInstrumentationCreateInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkShaderInstrumentationCreateInfoARM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkShaderInstrumentationMetricDescriptionARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkShaderModuleCreateInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkShaderModuleCreateInfo)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkShaderModuleIdentifierEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkShaderModuleValidationCacheCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkShaderModuleValidationCacheCreateInfoEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSharedPresentSurfaceCapabilities2KHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSharedPresentSurfaceCapabilitiesKHR)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkSparseImageFormatProperties2)
  VULKAN_DEFAULT_CUSTOM_REPACK(VkSparseImageMemoryRequirements2)
  VULKAN_NONDEFAULT_CUSTOM_REPACK(VkSubmitInfo)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkSubmitInfo2)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSubpassBeginInfo)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSubpassDependency2)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkSubmitInfo2)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkSubpassBeginInfo)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkSubpassDependency2)
++VULKAN_INPUT_CUSTOM_REPACK(VkSubpassBeginInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkSubpassDependency2)
  VULKAN_NONDEFAULT_CUSTOM_REPACK(VkSubpassDescription2)
-@@ -2063,10 +2510,10 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionMemoryRequirementsKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionParametersCreateInfoKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionParametersUpdateInfoKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkWaylandSurfaceCreateInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkSubpassDescriptionDepthStencilResolve)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSubpassEndInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkSubpassEndInfo)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSubpassResolvePerformanceQueryEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSubpassShadingPipelineCreateInfoHUAWEI)
++VULKAN_INPUT_CUSTOM_REPACK(VkSubpassShadingPipelineCreateInfoHUAWEI)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSubresourceHostMemcpySize)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSubresourceLayout2)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSubsampledImageFormatPropertiesEXT)
+@@ -1930,147 +2411,147 @@ VULKAN_DEFAULT_CUSTOM_REPACK(VkSurfaceCapabilitiesPresentId2KHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSurfaceCapabilitiesPresentWait2KHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSurfaceFormat2KHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSurfacePresentModeCompatibilityKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSurfacePresentModeKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkSurfacePresentModeKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSurfacePresentScalingCapabilitiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSurfaceProtectedCapabilitiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSwapchainCalibratedTimestampInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSwapchainCounterCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSwapchainCreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSwapchainDisplayNativeHdrCreateInfoAMD)
++VULKAN_INPUT_CUSTOM_REPACK(VkSwapchainCalibratedTimestampInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkSwapchainCounterCreateInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkSwapchainCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkSwapchainDisplayNativeHdrCreateInfoAMD)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSwapchainFlagsSurfaceCapabilitiesEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSwapchainLatencyCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSwapchainPresentBarrierCreateInfoNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSwapchainPresentFenceInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSwapchainPresentModeInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSwapchainPresentModesCreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkSwapchainPresentScalingCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkSwapchainLatencyCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkSwapchainPresentBarrierCreateInfoNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkSwapchainPresentFenceInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkSwapchainPresentModeInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkSwapchainPresentModesCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkSwapchainPresentScalingCreateInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkSwapchainTimeDomainPropertiesEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkSwapchainTimingPropertiesEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkTensorCaptureDescriptorDataInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkTensorCaptureDescriptorDataInfoARM)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkTensorCopyARM)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkTensorCreateInfoARM)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkTensorDependencyInfoARM)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkTensorDescriptionARM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkTensorExplicitTilingFormatPropertiesARM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkTensorFormatPropertiesARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkTensorMemoryBarrierARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkTensorMemoryRequirementsInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkTensorRollingBackingCreateInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkTensorViewCaptureDescriptorDataInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkTensorViewCreateInfoARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkTexelBufferDescriptorInfoEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkTensorMemoryBarrierARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkTensorMemoryRequirementsInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkTensorRollingBackingCreateInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkTensorViewCaptureDescriptorDataInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkTensorViewCreateInfoARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkTexelBufferDescriptorInfoEXT)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkTextureLODGatherFormatPropertiesAMD)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkThrottleHintSubmitInfoSEC)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkTileMemoryBindInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkThrottleHintSubmitInfoSEC)
++VULKAN_INPUT_CUSTOM_REPACK(VkTileMemoryBindInfoQCOM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkTileMemoryRequirementsQCOM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkTileMemorySizeInfoQCOM)
++VULKAN_INPUT_CUSTOM_REPACK(VkTileMemorySizeInfoQCOM)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkTilePropertiesQCOM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkTimelineSemaphoreSubmitInfo)
++VULKAN_INPUT_CUSTOM_REPACK(VkTimelineSemaphoreSubmitInfo)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkValidationCacheCreateInfoEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkValidationFeaturesEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkValidationFlagsEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVertexInputAttributeDescription2EXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVertexInputBindingDescription2EXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkValidationFeaturesEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkValidationFlagsEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkVertexInputAttributeDescription2EXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkVertexInputBindingDescription2EXT)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoBeginCodingInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoCapabilitiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoCodingControlInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoCodingControlInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeAV1CapabilitiesKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeAV1DpbSlotInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeAV1InlineSessionParametersInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeAV1ProfileInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoDecodeAV1ProfileInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeAV1SessionParametersCreateInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeCapabilitiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeH264CapabilitiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeH264DpbSlotInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeH264PictureInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeH264ProfileInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoDecodeH264DpbSlotInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoDecodeH264PictureInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoDecodeH264ProfileInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeH264SessionParametersAddInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeH264SessionParametersCreateInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeH265CapabilitiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeH265DpbSlotInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeH265PictureInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeH265ProfileInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoDecodeH265DpbSlotInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoDecodeH265PictureInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoDecodeH265ProfileInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeH265SessionParametersAddInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeH265SessionParametersCreateInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeUsageInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoDecodeUsageInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeVP9CapabilitiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoDecodeVP9ProfileInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoDecodeVP9ProfileInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeAV1CapabilitiesKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeAV1DpbSlotInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeAV1GopRemainingFrameInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeAV1ProfileInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeAV1GopRemainingFrameInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeAV1ProfileInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeAV1QualityLevelPropertiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeAV1QuantizationMapCapabilitiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeAV1RateControlInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeAV1RateControlLayerInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeAV1SessionCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeAV1RateControlInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeAV1RateControlLayerInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeAV1SessionCreateInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeAV1SessionParametersCreateInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeCapabilitiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeFeedback2CapabilitiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH264CapabilitiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH264DpbSlotInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH264GopRemainingFrameInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH264ProfileInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH264DpbSlotInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH264GopRemainingFrameInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH264ProfileInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH264QualityLevelPropertiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH264QuantizationMapCapabilitiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH264RateControlInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH264RateControlLayerInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH264SessionCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH264RateControlInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH264RateControlLayerInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH264SessionCreateInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH264SessionParametersFeedbackInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH264SessionParametersGetInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH264SessionParametersGetInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH265CapabilitiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH265DpbSlotInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH265GopRemainingFrameInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH265ProfileInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH265DpbSlotInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH265GopRemainingFrameInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH265ProfileInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH265QualityLevelPropertiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH265QuantizationMapCapabilitiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH265RateControlInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH265RateControlLayerInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH265SessionCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH265RateControlInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH265RateControlLayerInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH265SessionCreateInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH265SessionParametersFeedbackInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeH265SessionParametersGetInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeH265SessionParametersGetInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeIntraRefreshCapabilitiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeIntraRefreshInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeProfileRgbConversionInfoVALVE)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeQualityLevelInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeIntraRefreshInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeProfileRgbConversionInfoVALVE)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeQualityLevelInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeQualityLevelPropertiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeQuantizationMapCapabilitiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeQuantizationMapInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeQuantizationMapSessionParametersCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeQuantizationMapInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeQuantizationMapSessionParametersCreateInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeRateControlInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeRateControlLayerInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeRateControlLayerInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeRgbConversionCapabilitiesVALVE)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeSessionIntraRefreshCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeSessionIntraRefreshCreateInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeSessionParametersFeedbackInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeSessionParametersGetInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeSessionRgbConversionCreateInfoVALVE)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEncodeUsageInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoEndCodingInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeSessionParametersGetInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeSessionRgbConversionCreateInfoVALVE)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEncodeUsageInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoEndCodingInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoFormatAV1QuantizationMapPropertiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoFormatH265QuantizationMapPropertiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoFormatPropertiesKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoFormatQuantizationMapPropertiesKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoInlineQueryInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoPictureResourceInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoProfileInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoInlineQueryInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoPictureResourceInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoProfileInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoProfileListInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoReferenceIntraRefreshInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoReferenceIntraRefreshInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoReferenceSlotInfoKHR)
+ // VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionCreateInfoKHR)
+ VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionMemoryRequirementsKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionParametersCreateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkVideoSessionParametersUpdateInfoKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkWaylandSurfaceCreateInfoKHR)
 -VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSet) // TODO: This should be non-default instead
-+VULKAN_NONDEFAULT_CUSTOM_REPACK(VkWriteDescriptorSet)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetAccelerationStructureKHR)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetAccelerationStructureNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetAccelerationStructureKHR)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetAccelerationStructureNV)
 -// VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetInlineUniformBlock)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetPartitionedAccelerationStructureNV)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetTensorARM)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteIndirectExecutionSetPipelineEXT)
+-VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteIndirectExecutionSetShaderEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoSessionParametersCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkVideoSessionParametersUpdateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkWaylandSurfaceCreateInfoKHR)
++VULKAN_NONDEFAULT_CUSTOM_REPACK(VkWriteDescriptorSet)
++VULKAN_INPUT_CUSTOM_REPACK(VkWriteDescriptorSetAccelerationStructureKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkWriteDescriptorSetAccelerationStructureNV)
 +VULKAN_NONDEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetInlineUniformBlock)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetPartitionedAccelerationStructureNV)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteDescriptorSetTensorARM)
- VULKAN_DEFAULT_CUSTOM_REPACK(VkWriteIndirectExecutionSetPipelineEXT)
-@@ -2078,10 +2525,13 @@ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkXlibSurfaceCreateInfoKHR)
++VULKAN_INPUT_CUSTOM_REPACK(VkWriteDescriptorSetPartitionedAccelerationStructureNV)
++VULKAN_INPUT_CUSTOM_REPACK(VkWriteDescriptorSetTensorARM)
++VULKAN_INPUT_CUSTOM_REPACK(VkWriteIndirectExecutionSetPipelineEXT)
++VULKAN_INPUT_CUSTOM_REPACK(VkWriteIndirectExecutionSetShaderEXT)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkXcbSurfaceCreateInfoKHR)
+ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkXlibSurfaceCreateInfoKHR)
+ 
+@@ -2078,10 +2559,13 @@ VULKAN_NONDEFAULT_CUSTOM_REPACK(VkXlibSurfaceCreateInfoKHR)
  void fex_custom_repack_entry(host_layout<VkInstanceCreateInfo>& into, const guest_layout<VkInstanceCreateInfo>& from) {
    default_fex_custom_repack_entry(into, from);
  
@@ -1062,7 +2258,7 @@ index 592248e..44a6f06 100644
  
    auto extension_count = from.data.enabledExtensionCount.data;
    into.data.ppEnabledExtensionNames = RepackStructArray<false>(extension_count, from.data.ppEnabledExtensionNames).data();
-@@ -2094,7 +2544,8 @@ bool fex_custom_repack_exit(guest_layout<VkInstanceCreateInfo>& into, const host
+@@ -2094,7 +2578,8 @@ bool fex_custom_repack_exit(guest_layout<VkInstanceCreateInfo>& into, const host
    delete from.data.pApplicationInfo;
    delete[] from.data.ppEnabledExtensionNames;
    delete[] from.data.ppEnabledLayerNames;
@@ -1072,7 +2268,7 @@ index 592248e..44a6f06 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkMemoryToImageCopyEXT>& into, const guest_layout<VkMemoryToImageCopyEXT>& from) {
-@@ -2103,30 +2554,8 @@ void fex_custom_repack_entry(host_layout<VkMemoryToImageCopyEXT>& into, const gu
+@@ -2103,30 +2588,8 @@ void fex_custom_repack_entry(host_layout<VkMemoryToImageCopyEXT>& into, const gu
  }
  
  bool fex_custom_repack_exit(guest_layout<VkMemoryToImageCopyEXT>& into, const host_layout<VkMemoryToImageCopyEXT>& from) {
@@ -1105,7 +2301,7 @@ index 592248e..44a6f06 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkDescriptorSetLayoutCreateInfo>& into, const guest_layout<VkDescriptorSetLayoutCreateInfo>& from) {
-@@ -2136,7 +2565,8 @@ void fex_custom_repack_entry(host_layout<VkDescriptorSetLayoutCreateInfo>& into,
+@@ -2136,7 +2599,8 @@ void fex_custom_repack_entry(host_layout<VkDescriptorSetLayoutCreateInfo>& into,
  
  bool fex_custom_repack_exit(guest_layout<VkDescriptorSetLayoutCreateInfo>& into, const host_layout<VkDescriptorSetLayoutCreateInfo>& from) {
    delete[] from.data.pBindings;
@@ -1115,7 +2311,7 @@ index 592248e..44a6f06 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkRenderPassCreateInfo>& into, const guest_layout<VkRenderPassCreateInfo>& from) {
-@@ -2146,7 +2576,8 @@ void fex_custom_repack_entry(host_layout<VkRenderPassCreateInfo>& into, const gu
+@@ -2146,7 +2610,8 @@ void fex_custom_repack_entry(host_layout<VkRenderPassCreateInfo>& into, const gu
  
  bool fex_custom_repack_exit(guest_layout<VkRenderPassCreateInfo>& into, const host_layout<VkRenderPassCreateInfo>& from) {
    delete[] from.data.pSubpasses;
@@ -1125,7 +2321,7 @@ index 592248e..44a6f06 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkRenderPassCreateInfo2>& into, const guest_layout<VkRenderPassCreateInfo2>& from) {
-@@ -2160,7 +2591,8 @@ bool fex_custom_repack_exit(guest_layout<VkRenderPassCreateInfo2>& into, const h
+@@ -2160,7 +2625,8 @@ bool fex_custom_repack_exit(guest_layout<VkRenderPassCreateInfo2>& into, const h
    DeleteRepackedStructArray(from.data.attachmentCount, from.data.pAttachments, into.data.pAttachments);
    DeleteRepackedStructArray(from.data.subpassCount, from.data.pSubpasses, into.data.pSubpasses);
    DeleteRepackedStructArray(from.data.dependencyCount, from.data.pDependencies, into.data.pDependencies);
@@ -1135,7 +2331,7 @@ index 592248e..44a6f06 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkSubpassDescription2>& into, const guest_layout<VkSubpassDescription2>& from) {
-@@ -2184,10 +2616,11 @@ bool fex_custom_repack_exit(guest_layout<VkSubpassDescription2>& into, const hos
+@@ -2184,10 +2650,11 @@ bool fex_custom_repack_exit(guest_layout<VkSubpassDescription2>& into, const hos
    DeleteRepackedStructArray(from.data.colorAttachmentCount, from.data.pColorAttachments, into.data.pColorAttachments);
    DeleteRepackedStructArray(from.data.colorAttachmentCount, from.data.pResolveAttachments, into.data.pResolveAttachments);
    if (from.data.pDepthStencilAttachment) {
@@ -1149,7 +2345,7 @@ index 592248e..44a6f06 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkRenderingInfo>& into, const guest_layout<VkRenderingInfo>& from) {
-@@ -2217,14 +2650,15 @@ void fex_custom_repack_entry(host_layout<VkRenderingInfo>& into, const guest_lay
+@@ -2217,14 +2684,15 @@ void fex_custom_repack_entry(host_layout<VkRenderingInfo>& into, const guest_lay
  bool fex_custom_repack_exit(guest_layout<VkRenderingInfo>& into, const host_layout<VkRenderingInfo>& from) {
    DeleteRepackedStructArray(from.data.colorAttachmentCount, from.data.pColorAttachments, into.data.pColorAttachments);
    if (from.data.pDepthAttachment) {
@@ -1168,7 +2364,7 @@ index 592248e..44a6f06 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkDescriptorGetInfoEXT>& into, const guest_layout<VkDescriptorGetInfoEXT>& from) {
-@@ -2288,7 +2722,8 @@ bool fex_custom_repack_exit(guest_layout<VkDescriptorGetInfoEXT>& into, const ho
+@@ -2288,7 +2756,8 @@ bool fex_custom_repack_exit(guest_layout<VkDescriptorGetInfoEXT>& into, const ho
      // Nothing to do for the rest
      break;
    }
@@ -1178,7 +2374,7 @@ index 592248e..44a6f06 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkCopyMemoryToImageInfoEXT>& into, const guest_layout<VkCopyMemoryToImageInfoEXT>& from) {
-@@ -2298,7 +2733,8 @@ void fex_custom_repack_entry(host_layout<VkCopyMemoryToImageInfoEXT>& into, cons
+@@ -2298,7 +2767,8 @@ void fex_custom_repack_entry(host_layout<VkCopyMemoryToImageInfoEXT>& into, cons
  
  bool fex_custom_repack_exit(guest_layout<VkCopyMemoryToImageInfoEXT>& into, const host_layout<VkCopyMemoryToImageInfoEXT>& from) {
    DeleteRepackedStructArray(from.data.regionCount, from.data.pRegions, into.data.pRegions);
@@ -1188,7 +2384,7 @@ index 592248e..44a6f06 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkDependencyInfo>& into, const guest_layout<VkDependencyInfo>& from) {
-@@ -2312,7 +2748,8 @@ bool fex_custom_repack_exit(guest_layout<VkDependencyInfo>& into, const host_lay
+@@ -2312,7 +2782,8 @@ bool fex_custom_repack_exit(guest_layout<VkDependencyInfo>& into, const host_lay
    DeleteRepackedStructArray(from.data.memoryBarrierCount, from.data.pMemoryBarriers, into.data.pMemoryBarriers);
    DeleteRepackedStructArray(from.data.imageMemoryBarrierCount, from.data.pImageMemoryBarriers, into.data.pImageMemoryBarriers);
    DeleteRepackedStructArray(from.data.bufferMemoryBarrierCount, from.data.pBufferMemoryBarriers, into.data.pBufferMemoryBarriers);
@@ -1198,7 +2394,7 @@ index 592248e..44a6f06 100644
  }
  
  void fex_custom_repack_entry(host_layout<VkDescriptorUpdateTemplateCreateInfo>& into,
-@@ -2323,148 +2760,1669 @@ void fex_custom_repack_entry(host_layout<VkDescriptorUpdateTemplateCreateInfo>&
+@@ -2323,148 +2794,1759 @@ void fex_custom_repack_entry(host_layout<VkDescriptorUpdateTemplateCreateInfo>&
  
  bool fex_custom_repack_exit(guest_layout<VkDescriptorUpdateTemplateCreateInfo>& into, const host_layout<VkDescriptorUpdateTemplateCreateInfo>& from) {
    DeleteRepackedStructArray(from.data.descriptorUpdateEntryCount, from.data.pDescriptorUpdateEntries, into.data.pDescriptorUpdateEntries);
@@ -1209,8 +2405,8 @@ index 592248e..44a6f06 100644
 +void fex_custom_repack_entry(host_layout<VkSubmitInfo>& into, const guest_layout<VkSubmitInfo>& from) {
 +  default_fex_custom_repack_entry(into, from);
 +  into.data.pCommandBuffers = RepackStructArray<false>(from.data.commandBufferCount.data, from.data.pCommandBuffers).data();
- }
- 
++}
++
 +bool fex_custom_repack_exit(guest_layout<VkSubmitInfo>& into, const host_layout<VkSubmitInfo>& from) {
 +  delete[] from.data.pCommandBuffers;
 +  FreeHostChain(from.data.pNext);
@@ -1293,8 +2489,8 @@ index 592248e..44a6f06 100644
 +  into.data.pWaitSemaphoreInfos = RepackStructArray(from.data.waitSemaphoreInfoCount.data, from.data.pWaitSemaphoreInfos).data();
 +  into.data.pCommandBufferInfos = RepackStructArray(from.data.commandBufferInfoCount.data, from.data.pCommandBufferInfos).data();
 +  into.data.pSignalSemaphoreInfos = RepackStructArray(from.data.signalSemaphoreInfoCount.data, from.data.pSignalSemaphoreInfos).data();
-+}
-+
+ }
+ 
 +bool fex_custom_repack_exit(guest_layout<VkSubmitInfo2>& into, const host_layout<VkSubmitInfo2>& from) {
 +  DeleteRepackedStructArray(from.data.waitSemaphoreInfoCount, from.data.pWaitSemaphoreInfos, into.data.pWaitSemaphoreInfos);
 +  DeleteRepackedStructArray(from.data.commandBufferInfoCount, from.data.pCommandBufferInfos, into.data.pCommandBufferInfos);
@@ -1442,6 +2638,16 @@ index 592248e..44a6f06 100644
 +  return true;
 +}
 +
++void fex_custom_repack_entry(host_layout<VkDebugUtilsObjectNameInfoEXT>& into, const guest_layout<VkDebugUtilsObjectNameInfoEXT>& from) {
++  default_fex_custom_repack_entry(into, from);
++  into.data.objectHandle = HostObjectHandle32(into.data.objectType, into.data.objectHandle);
++}
++
++bool fex_custom_repack_exit(guest_layout<VkDebugUtilsObjectNameInfoEXT>&, const host_layout<VkDebugUtilsObjectNameInfoEXT>& from) {
++  FreeHostChain(from.data.pNext);
++  return true;
++}
++
 +void fex_custom_repack_entry(host_layout<VkDeviceImageSubresourceInfo>& into, const guest_layout<VkDeviceImageSubresourceInfo>& from) {
 +  default_fex_custom_repack_entry(into, from);
 +  into.data.pCreateInfo = RepackOptionalStruct(from.data.pCreateInfo);
@@ -1464,7 +2670,9 @@ index 592248e..44a6f06 100644
 +  FreeHostChain(from.data.pNext);
 +  return true;
 +}
-+
+ 
+-  if (!from.data.pVertexInputState.get_pointer()) {
+-    into.data.pVertexInputState = nullptr;
 +void fex_custom_repack_entry(host_layout<VkPushDescriptorSetInfo>& into, const guest_layout<VkPushDescriptorSetInfo>& from) {
 +  default_fex_custom_repack_entry(into, from);
 +  into.data.pDescriptorWrites = RepackStructArray(from.data.descriptorWriteCount.data, from.data.pDescriptorWrites).data();
@@ -1516,9 +2724,7 @@ index 592248e..44a6f06 100644
 +  into.data.pTag = prev_pTag;
 +  return true;
 +}
- 
--  if (!from.data.pVertexInputState.get_pointer()) {
--    into.data.pVertexInputState = nullptr;
++
 +void fex_custom_repack_entry(host_layout<VkHdrVividDynamicMetadataHUAWEI>& into, const guest_layout<VkHdrVividDynamicMetadataHUAWEI>& from) {
 +  default_fex_custom_repack_entry(into, from);
 +  into.data.pDynamicMetadata = reinterpret_cast<decltype(into.data.pDynamicMetadata)>(uintptr_t {from.data.pDynamicMetadata.data});
@@ -1696,6 +2902,10 @@ index 592248e..44a6f06 100644
 +HOST32_FN(vkQueueSubmit2KHR);
 +HOST32_FN(vkEnumerateDeviceExtensionProperties);
 +HOST32_FN(vkDestroyCommandPool);
++HOST32_FN(vkEnumeratePhysicalDeviceGroups);
++HOST32_FN(vkEnumeratePhysicalDeviceGroupsKHR);
++HOST32_FN(vkSetPrivateData);
++HOST32_FN(vkGetPrivateData);
 +#undef HOST32_FN
 +
 +template<typename Fn>
@@ -1834,24 +3044,6 @@ index 592248e..44a6f06 100644
 +  return ret;
 +}
 +
-+static VkResult MappedMemoryRanges(PFN_vkFlushMappedMemoryRanges fn, VkDevice device, uint32_t count, guest_layout<const VkMappedMemoryRange*> ranges) {
-+  auto host = RepackStructArray(count, ranges);
-+  auto ret = fn(device, count, host.data());
-+  DeleteRepackedArray(host, ranges);
-+  return ret;
-+}
-+
-+VkResult fexfn_impl_libvulkan_vkFlushMappedMemoryRanges(VkDevice device, uint32_t count, guest_layout<const VkMappedMemoryRange*> ranges) {
-+  return MappedMemoryRanges(Host32(Host32_vkFlushMappedMemoryRanges, LDR_PTR(vkFlushMappedMemoryRanges), device, "vkFlushMappedMemoryRanges"),
-+                            device, count, ranges);
-+}
-+
-+VkResult fexfn_impl_libvulkan_vkInvalidateMappedMemoryRanges(VkDevice device, uint32_t count, guest_layout<const VkMappedMemoryRange*> ranges) {
-+  return MappedMemoryRanges(
-+    Host32(Host32_vkInvalidateMappedMemoryRanges, LDR_PTR(vkInvalidateMappedMemoryRanges), device, "vkInvalidateMappedMemoryRanges"), device,
-+    count, ranges);
-+}
-+
 +static VkResult GetCalibratedTimestamps(PFN_vkGetCalibratedTimestampsKHR fn, VkDevice device, uint32_t count,
 +                                        guest_layout<const VkCalibratedTimestampInfoKHR*> infos, uint64_t* timestamps, uint64_t* deviation) {
 +  auto host = RepackStructArray(count, infos);
@@ -1930,6 +3122,7 @@ index 592248e..44a6f06 100644
 +
 +struct DeviceMemory32 {
 +  VkDeviceSize size;
++  VkDeviceSize requested_size;
 +  bool placeable;
 +  void* guest;
 +  size_t reserved;
@@ -1944,7 +3137,8 @@ index 592248e..44a6f06 100644
 +// devices that place maps
 +static constexpr VkDeviceSize PlacedAlignment32 = 4096;
 +
-+static VkResult AllocateMemory32(VkDevice device, const VkMemoryAllocateInfo* info, VkDeviceMemory* memory) {
++static VkResult AllocateMemory32(PFN_vkAllocateMemory allocate, VkDevice device, const VkMemoryAllocateInfo* info,
++                                 VkDeviceMemory* memory) {
 +  // Other chained structs can tie the size to an import, an export or a dedicated resource. Vulkan forbids placed
 +  // maps of imported host pointers.
 +  bool resizable = true;
@@ -1960,11 +3154,11 @@ index 592248e..44a6f06 100644
 +      host_info.allocationSize = (info->allocationSize + PlacedAlignment32 - 1) & ~(PlacedAlignment32 - 1);
 +    }
    }
-+  auto ret = LDR_PTR(vkAllocateMemory)(device, &host_info, nullptr, memory);
++  auto ret = allocate(device, &host_info, nullptr, memory);
 +  if (ret == VK_SUCCESS) {
 +    const bool placeable = !host_pointer && host_info.allocationSize % PlacedAlignment32 == 0;
 +    std::lock_guard lk {Memory32Mutex};
-+    DeviceMemories32.insert_or_assign({device, *memory}, DeviceMemory32 {host_info.allocationSize, placeable, nullptr, 0});
++    DeviceMemories32.insert_or_assign({device, *memory}, DeviceMemory32 {host_info.allocationSize, info->allocationSize, placeable, nullptr, 0});
 +  }
 +  return ret;
 +}
@@ -1973,6 +3167,43 @@ index 592248e..44a6f06 100644
 -    into.data.pViewportState = nullptr;
 -  } else {
 -    into.data.pViewportState = &(new host_layout<VkPipelineViewportStateCreateInfo> {*from.data.pViewportState.get_pointer()})->data;
++// A guest range may end at the end of the guest's allocation size, which isn't the end of a padded host allocation.
++// Padded allocations are placed, so their mapping reaches the end of the host allocation.
++static void ExtendPaddedRanges32(VkDevice device, std::span<VkMappedMemoryRange> ranges) {
++  std::lock_guard lk {Memory32Mutex};
++  for (auto& range : ranges) {
++    auto mem = DeviceMemories32.find({device, range.memory});
++    if (range.size != VK_WHOLE_SIZE && mem != DeviceMemories32.end() && mem->second.size != mem->second.requested_size &&
++        range.offset + range.size == mem->second.requested_size) {
++      range.size = VK_WHOLE_SIZE;
++    }
+   }
++}
+ 
+-  if (!from.data.pRasterizationState.get_pointer()) {
+-    into.data.pRasterizationState = nullptr;
+-  } else {
+-    into.data.pRasterizationState =
+-      &(new host_layout<VkPipelineRasterizationStateCreateInfo> {*from.data.pRasterizationState.get_pointer()})->data;
++static VkResult MappedMemoryRanges(PFN_vkFlushMappedMemoryRanges fn, VkDevice device, uint32_t count, guest_layout<const VkMappedMemoryRange*> ranges) {
++  auto host = RepackStructArray(count, ranges);
++  ExtendPaddedRanges32(device, host);
++  auto ret = fn(device, count, host.data());
++  DeleteRepackedArray(host, ranges);
++  return ret;
++}
++
++VkResult fexfn_impl_libvulkan_vkFlushMappedMemoryRanges(VkDevice device, uint32_t count, guest_layout<const VkMappedMemoryRange*> ranges) {
++  return MappedMemoryRanges(Host32(Host32_vkFlushMappedMemoryRanges, LDR_PTR(vkFlushMappedMemoryRanges), device, "vkFlushMappedMemoryRanges"),
++                            device, count, ranges);
++}
++
++VkResult fexfn_impl_libvulkan_vkInvalidateMappedMemoryRanges(VkDevice device, uint32_t count, guest_layout<const VkMappedMemoryRange*> ranges) {
++  return MappedMemoryRanges(
++    Host32(Host32_vkInvalidateMappedMemoryRanges, LDR_PTR(vkInvalidateMappedMemoryRanges), device, "vkInvalidateMappedMemoryRanges"), device,
++    count, ranges);
++}
++
 +static VkResult HostDeviceExtensions32(VkPhysicalDevice physical_device, const char* layer, std::vector<VkExtensionProperties>& exts) {
 +  auto fn = Host32(Host32_vkEnumerateDeviceExtensionProperties, LDR_PTR(vkEnumerateDeviceExtensionProperties));
 +  for (int attempt = 0; attempt < 8; ++attempt) {
@@ -1991,11 +3222,10 @@ index 592248e..44a6f06 100644
 +  return VK_INCOMPLETE;
 +}
  
--  if (!from.data.pRasterizationState.get_pointer()) {
--    into.data.pRasterizationState = nullptr;
+-  if (!from.data.pMultisampleState.get_pointer()) {
+-    into.data.pMultisampleState = nullptr;
 -  } else {
--    into.data.pRasterizationState =
--      &(new host_layout<VkPipelineRasterizationStateCreateInfo> {*from.data.pRasterizationState.get_pointer()})->data;
+-    into.data.pMultisampleState = &(new host_layout<VkPipelineMultisampleStateCreateInfo> {*from.data.pMultisampleState.get_pointer()})->data;
 +static bool HasDeviceExtension32(VkPhysicalDevice physical_device, const char* name) {
 +  std::vector<VkExtensionProperties> exts;
 +  if (HostDeviceExtensions32(physical_device, nullptr, exts) != VK_SUCCESS) {
@@ -2004,10 +3234,10 @@ index 592248e..44a6f06 100644
 +  return std::any_of(exts.begin(), exts.end(), [name](const VkExtensionProperties& ext) { return !strcmp(ext.extensionName, name); });
 +}
  
--  if (!from.data.pMultisampleState.get_pointer()) {
--    into.data.pMultisampleState = nullptr;
+-  if (!from.data.pDepthStencilState.get_pointer()) {
+-    into.data.pDepthStencilState = nullptr;
 -  } else {
--    into.data.pMultisampleState = &(new host_layout<VkPipelineMultisampleStateCreateInfo> {*from.data.pMultisampleState.get_pointer()})->data;
+-    into.data.pDepthStencilState = &(new host_layout<VkPipelineDepthStencilStateCreateInfo> {*from.data.pDepthStencilState.get_pointer()})->data;
 +static VkResult CreateDevice32(VkPhysicalDevice physical_device, const VkDeviceCreateInfo* info, VkDevice* out) {
 +  VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placed_features {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
 +  VkPhysicalDeviceMapMemoryPlacedPropertiesEXT placed_props {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_PROPERTIES_EXT};
@@ -2028,12 +3258,8 @@ index 592248e..44a6f06 100644
 +      PlacedDevices32.erase(*out);
 +    }
 +    return ret;
-   }
- 
--  if (!from.data.pDepthStencilState.get_pointer()) {
--    into.data.pDepthStencilState = nullptr;
--  } else {
--    into.data.pDepthStencilState = &(new host_layout<VkPipelineDepthStencilStateCreateInfo> {*from.data.pDepthStencilState.get_pointer()})->data;
++  }
++
 +  std::vector<const char*> exts(info->ppEnabledExtensionNames, info->ppEnabledExtensionNames + info->enabledExtensionCount);
 +  for (auto name : {VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME}) {
 +    if (std::none_of(exts.begin(), exts.end(), [name](const char* ext) { return !strcmp(ext, name); })) {
@@ -2063,7 +3289,7 @@ index 592248e..44a6f06 100644
    } else {
 -    into.data.pColorBlendState = &(new host_layout<VkPipelineColorBlendStateCreateInfo> {*from.data.pColorBlendState.get_pointer()})->data;
 +    PlacedDevices32.erase(*out);
-   }
++  }
 +  return ret;
 +}
 +
@@ -2071,24 +3297,24 @@ index 592248e..44a6f06 100644
 +  VkMemoryUnmapInfo info {VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO, nullptr, VK_MEMORY_UNMAP_RESERVE_BIT_EXT, memory};
 +  return unmap(device, &info);
 +}
- 
--  if (!from.data.pDynamicState.get_pointer()) {
--    into.data.pDynamicState = nullptr;
-+static void FreeMemory32(VkDevice device, VkDeviceMemory memory) {
++
++static void FreeMemory32(PFN_vkFreeMemory free_memory, VkDevice device, VkDeviceMemory memory) {
 +  std::lock_guard lk {Memory32Mutex};
 +  auto placed = PlacedDevices32.find(device);
 +  auto mem = DeviceMemories32.find({device, memory});
 +  const bool kept_reserved = mem != DeviceMemories32.end() && mem->second.guest && placed != PlacedDevices32.end() &&
 +                             UnmapReserved32(placed->second.unmap, device, memory) == VK_SUCCESS;
-+  LDR_PTR(vkFreeMemory)(device, memory, nullptr);
++  free_memory(device, memory, nullptr);
 +  if (mem != DeviceMemories32.end()) {
 +    if (kept_reserved) {
 +      FEX::HLE::UnmapGuestMemory(mem->second.guest, mem->second.reserved);
 +    }
 +    DeviceMemories32.erase(mem);
-+  }
+   }
 +}
-+
+ 
+-  if (!from.data.pDynamicState.get_pointer()) {
+-    into.data.pDynamicState = nullptr;
 +static VkResult MapMemory32(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, guest_layout<void**> data) {
 +  std::unique_lock lk {Memory32Mutex};
 +  auto placed = PlacedDevices32.find(device);
@@ -2276,7 +3502,7 @@ index 592248e..44a6f06 100644
 +
 +VkResult fexfn_impl_libvulkan_vkQueueSubmit2KHR(VkQueue queue, uint32_t count, guest_layout<const VkSubmitInfo2*> submits, VkFence fence) {
 +  return QueueSubmit2(Host32(Host32_vkQueueSubmit2KHR, LDR_PTR(vkQueueSubmit2KHR)), queue, count, submits, fence);
- }
++}
 +
 +// Device extensions whose commands or chained structs this thunk can't forward for 32-bit guests
 +static const std::unordered_set<std::string_view> UnsupportedDeviceExtensions32 = {
@@ -2433,6 +3659,60 @@ index 592248e..44a6f06 100644
 +  return written < all.size() ? VK_INCOMPLETE : VK_SUCCESS;
 +}
 +
++// The guest's VkPhysicalDeviceGroupProperties, with 32-bit handles. No struct extends it.
++struct PhysicalDeviceGroupProperties32 {
++  VkStructureType sType;
++  uint32_t pNext;
++  uint32_t physicalDeviceCount;
++  uint32_t physicalDevices[VK_MAX_DEVICE_GROUP_SIZE];
++  VkBool32 subsetAllocation;
++};
++static_assert(sizeof(PhysicalDeviceGroupProperties32) == 144);
++
++static VkResult EnumeratePhysicalDeviceGroups(PFN_vkEnumeratePhysicalDeviceGroups fn, VkInstance instance, uint32_t* count,
++                                              guest_layout<VkPhysicalDeviceGroupProperties*> props) {
++  auto guest = reinterpret_cast<PhysicalDeviceGroupProperties32*>(uintptr_t {props.data});
++  if (!guest) {
++    return fn(instance, count, nullptr);
++  }
++  const uint32_t capacity = *count;
++  std::vector<VkPhysicalDeviceGroupProperties> host(std::max(capacity, 1u), {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GROUP_PROPERTIES});
++  auto ret = fn(instance, count, host.data());
++  if (ret != VK_SUCCESS && ret != VK_INCOMPLETE) {
++    return ret;
++  }
++  for (uint32_t i = 0; i < std::min(capacity, *count); ++i) {
++    guest[i].physicalDeviceCount = host[i].physicalDeviceCount;
++    for (uint32_t j = 0; j < VK_MAX_DEVICE_GROUP_SIZE; ++j) {
++      guest[i].physicalDevices[j] = j < host[i].physicalDeviceCount ? HostObjectToGuest(host[i].physicalDevices[j]) : 0;
++    }
++    guest[i].subsetAllocation = host[i].subsetAllocation;
++  }
++  return ret;
+ }
++
++VkResult fexfn_impl_libvulkan_vkEnumeratePhysicalDeviceGroups(VkInstance instance, uint32_t* count,
++                                                              guest_layout<VkPhysicalDeviceGroupProperties*> props) {
++  return EnumeratePhysicalDeviceGroups(Host32(Host32_vkEnumeratePhysicalDeviceGroups, LDR_PTR(vkEnumeratePhysicalDeviceGroups)), instance,
++                                       count, props);
++}
++
++VkResult fexfn_impl_libvulkan_vkEnumeratePhysicalDeviceGroupsKHR(VkInstance instance, uint32_t* count,
++                                                                 guest_layout<VkPhysicalDeviceGroupProperties*> props) {
++  return EnumeratePhysicalDeviceGroups(Host32(Host32_vkEnumeratePhysicalDeviceGroupsKHR, LDR_PTR(vkEnumeratePhysicalDeviceGroups)), instance,
++                                       count, props);
++}
++
++VkResult fexfn_impl_libvulkan_vkSetPrivateData(VkDevice device, VkObjectType type, uint64_t handle, VkPrivateDataSlot slot, uint64_t data) {
++  auto fn = Host32(Host32_vkSetPrivateData, LDR_PTR(vkSetPrivateData), device, "vkSetPrivateData");
++  return fn(device, type, HostObjectHandle32(type, handle), slot, data);
++}
++
++void fexfn_impl_libvulkan_vkGetPrivateData(VkDevice device, VkObjectType type, uint64_t handle, VkPrivateDataSlot slot, uint64_t* data) {
++  auto fn = Host32(Host32_vkGetPrivateData, LDR_PTR(vkGetPrivateData), device, "vkGetPrivateData");
++  fn(device, type, HostObjectHandle32(type, handle), slot, data);
++}
++
 +struct Custom32Function {
 +  std::string_view name;
 +  PFN_vkVoidFunction impl;
@@ -2478,6 +3758,10 @@ index 592248e..44a6f06 100644
 +  CUSTOM32(vkQueueSubmit2KHR),
 +  CUSTOM32(vkEnumerateDeviceExtensionProperties),
 +  CUSTOM32(vkDestroyCommandPool),
++  CUSTOM32(vkEnumeratePhysicalDeviceGroups),
++  CUSTOM32(vkEnumeratePhysicalDeviceGroupsKHR),
++  CUSTOM32(vkSetPrivateData),
++  CUSTOM32(vkGetPrivateData),
 +};
 +#undef CUSTOM32
 +
@@ -2793,6 +4077,8 @@ index 592248e..44a6f06 100644
 +    {"vkEnumerateInstanceExtensionProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkEnumerateInstanceExtensionProperties, fn); }},
 +    {"vkEnumerateInstanceLayerProperties", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkEnumerateInstanceLayerProperties, fn); }},
 +    {"vkEnumerateInstanceVersion", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkEnumerateInstanceVersion, fn); }},
++    {"vkEnumeratePhysicalDeviceGroups", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkEnumeratePhysicalDeviceGroups, fn); }},
++    {"vkEnumeratePhysicalDeviceGroupsKHR", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkEnumeratePhysicalDeviceGroupsKHR, fn); }},
 +    {"vkEnumeratePhysicalDevices", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkEnumeratePhysicalDevices, fn); }},
 +    {"vkFlushMappedMemoryRanges", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkFlushMappedMemoryRanges, fn); }},
 +    {"vkFreeDescriptorSets", [](PFN_vkVoidFunction fn) { RememberOnce(fexldr_ptr_libvulkan_vkFreeDescriptorSets, fn); }},
@@ -2954,7 +4240,7 @@ index 592248e..44a6f06 100644
  
  EXPORTS(libvulkan)
 diff --git a/ThunkLibs/libvulkan/libvulkan_interface.cpp b/ThunkLibs/libvulkan/libvulkan_interface.cpp
-index 5aa617c..bc906b3 100644
+index 5aa617c..ac9cec6 100644
 --- a/ThunkLibs/libvulkan/libvulkan_interface.cpp
 +++ b/ThunkLibs/libvulkan/libvulkan_interface.cpp
 @@ -2555,6 +2555,159 @@ struct fex_gen_type<wl_display> : fexgen::opaque_type {};
@@ -3225,7 +4511,7 @@ index 5aa617c..bc906b3 100644
  #ifndef IS_32BIT_THUNK
  template<>
  struct fex_gen_config<vkCmdBindDescriptorSets2KHR> {};
-@@ -4357,4 +4555,558 @@ struct fex_gen_config<vkGetPhysicalDeviceXlibPresentationSupportKHR> : fexgen::c
+@@ -4357,4 +4555,566 @@ struct fex_gen_config<vkGetPhysicalDeviceXlibPresentationSupportKHR> : fexgen::c
  template<>
  struct fex_gen_param<vkGetPhysicalDeviceXlibPresentationSupportKHR, 2, Display*> : fexgen::ptr_passthrough {};
  
@@ -3553,7 +4839,7 @@ index 5aa617c..bc906b3 100644
 +template<>
 +struct fex_gen_config<vkGetPhysicalDeviceSurfaceCapabilities2KHR> {};
 +template<>
-+struct fex_gen_config<vkGetPrivateData> {};
++struct fex_gen_config<vkGetPrivateData> : fexgen::custom_host_impl {};
 +template<>
 +struct fex_gen_config<vkGetQueryPoolResults> {};
 +template<>
@@ -3613,7 +4899,7 @@ index 5aa617c..bc906b3 100644
 +template<>
 +struct fex_gen_config<vkSetLatencySleepModeNV> {};
 +template<>
-+struct fex_gen_config<vkSetPrivateData> {};
++struct fex_gen_config<vkSetPrivateData> : fexgen::custom_host_impl {};
 +template<>
 +struct fex_gen_config<vkSetSwapchainPresentTimingQueueSizeEXT> {};
 +template<>
@@ -3782,5 +5068,13 @@ index 5aa617c..bc906b3 100644
 +struct fex_gen_config<vkQueueSubmit2KHR> : fexgen::custom_host_impl {};
 +template<>
 +struct fex_gen_param<vkQueueSubmit2KHR, 2, const VkSubmitInfo2*> : fexgen::ptr_passthrough {};
++template<>
++struct fex_gen_config<vkEnumeratePhysicalDeviceGroups> : fexgen::custom_host_impl {};
++template<>
++struct fex_gen_param<vkEnumeratePhysicalDeviceGroups, 2, VkPhysicalDeviceGroupProperties*> : fexgen::ptr_passthrough {};
++template<>
++struct fex_gen_config<vkEnumeratePhysicalDeviceGroupsKHR> : fexgen::custom_host_impl {};
++template<>
++struct fex_gen_param<vkEnumeratePhysicalDeviceGroupsKHR, 2, VkPhysicalDeviceGroupProperties*> : fexgen::ptr_passthrough {};
 +#endif
  } // namespace internal
