@@ -3155,12 +3155,14 @@ static int64_t scene_next_due(int64_t now, int64_t due, int limit) {
 }
 
 static int g_layer_hide_wait;
+static int g_layer_show_wait;
 static int g_overlay_refused;
 
 /* The app's surface holds a black base frame while the game is on its own layer. A layer hide takes effect at the
  * next vsync, a swapchain frame only once SurfaceFlinger latches it, so hiding before the first composed frame shows
  * that black base for a frame. Keep the layer up until the composed frame has had a frame to land. */
 static void hide_layer_for_copy(void) {
+    g_layer_show_wait = 0;
     if (!sc_layer_game_shown()) {
         g_layer_hide_wait = 0;
         sc_layer_hide();
@@ -3194,6 +3196,7 @@ static void render_scene(void) {
         g_dirty_since_ns = 0;
         g_zero_copy_shown = NULL;
         g_layer_hide_wait = 0;
+        g_layer_show_wait = 0;
         settle_unwaited();
         render_stream();
         return;
@@ -3294,6 +3297,7 @@ static void render_scene(void) {
         }
         if (framegen ? generated >= 0 : sc_layer_present_hdr_scene(dl.d, dl.n, &hs.hf, w, h, hs.color) == 0) {
             g_layer_hide_wait = 0;
+            g_layer_show_wait = 0;
             rendered = vkp_base_black(w, h) == 0;
             if (fell_back) { fell_back = 0; droiddeck_log("color", "the composed picture is on the game's display layer again"); }
         } else {
@@ -3309,6 +3313,7 @@ static void render_scene(void) {
         int how = 0;
         sc_layer_hide();
         g_layer_hide_wait = sc_layer_game_shown();
+        g_layer_show_wait = 0;
         rendered = vkp_render_hdr(w, h, dl.d, dl.n, &hs.hf, &how) == 0;
         copy = 1;
         if (rendered && how == 1) droiddeck_color_frame_shown(hs.color, DROIDDECK_HDR_SWAPCHAIN, 0);
@@ -3373,6 +3378,10 @@ static void render_scene(void) {
                    "the game's frames cannot be imported by the compositor: shown zero-copy, %s skipped",
                    framegen ? "frame generation" : "effects");
     }
+    /* The mirror of the deferred hide: a layer show applies at the next vsync, while the black base on the app's
+     * surface shows as soon as SurfaceFlinger latches it, so switching to the black base in the frame that brings the
+     * game layer back can show that black base for a frame. Keep the composed scene under it for that frame. */
+    const int layer_was_shown = sc_layer_game_shown();
     if (li >= 0 || ls) {
         vkp_apply_window_request();
         int r = -1;
@@ -3427,7 +3436,14 @@ static void render_scene(void) {
             } else {
                 g_layer_hide_wait = 0;
                 g_overlay_refused = 0;
-                rendered = vkp_base_black(w, h) == 0;
+                if (!layer_was_shown && hdr_route == 0 && hs.n_hdr == 0) {
+                    settle_unwaited();
+                    rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+                    g_layer_show_wait = rendered;
+                } else {
+                    g_layer_show_wait = 0;
+                    rendered = vkp_base_black(w, h) == 0;
+                }
                 g_scene_queues = sc_layer_queues();
             }
         } else {
@@ -3609,7 +3625,7 @@ static void on_vsync(int64_t frame_time_ns) {
     if (vkp_apply_window_request()) tick_change = 1;
     if (vkp_effects_sync()) tick_change = 1;
     if (vkp_cardboard_pose_changed()) tick_change = 1;
-    if (g_layer_hide_wait) tick_change = 1;
+    if (g_layer_hide_wait || g_layer_show_wait) tick_change = 1;
     if (tick_change) g_dirty = 1;
     bfi_update();
     if (g_bfi_running) {
