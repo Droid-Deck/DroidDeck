@@ -29,7 +29,7 @@ internal object NavTabs {
     val ALL = listOf("steam", "desktop", "games", "frozen", "downloads", "setup", "updates", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "android-apps", "agent")
     val DEFAULT_SHELVED = setOf("frozen", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "agent")
     val DEFAULT_HIDDEN = setOf("android-apps", "agent")
-    private val SHELVED_WHEN_NEW = setOf("recomps", "storage", "sync", "decky", "boot-movies", "agent")
+    private val SHELVED_WHEN_NEW = setOf("frozen", "recomps", "storage", "sync", "decky", "boot-movies", "agent")
     private val OLD_ORDER = listOf("steam", "games", "soundtracks", "stores", "downloads", "desktop", "agent", "components", "android-apps", "storage", "sync", "setup", "updates")
     private val OLD_SHELVED = setOf("soundtracks", "agent", "storage", "sync")
     private const val LAYOUT_VERSION = 3
