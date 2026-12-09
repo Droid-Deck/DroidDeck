@@ -1,0 +1,35 @@
+--- a/cli/fossilize_replay_linux.hpp
++++ b/cli/fossilize_replay_linux.hpp
+@@ -68,6 +68,7 @@
+ static unsigned active_processes;
+ static unsigned running_processes;
+ static unsigned target_running_processes;
++static unsigned dirty_child_deaths;
+ 
+ static int target_running_processes_static = -1;
+ static bool target_running_processes_io_stall = true;
+@@ -374,6 +375,7 @@
+ 		LOGE("Process index %u (PID: %d) failed to terminate in a clean fashion (signal %d). We cannot continue replaying.\n",
+ 		     index, wait_pid, WTERMSIG(wstatus));
+ 
++		Global::dirty_child_deaths++;
+ 		if (Global::control_block)
+ 			Global::control_block->dirty_process_deaths.fetch_add(1, std::memory_order_relaxed);
+ 		return false;
+@@ -385,6 +387,7 @@
+ 	{
+ 		LOGE("Child process %d terminated before we could receive progress. Cannot continue.\n",
+ 		     wait_pid);
++		Global::dirty_child_deaths++;
+ 		if (Global::control_block)
+ 			Global::control_block->dirty_process_deaths.fetch_add(1, std::memory_order_relaxed);
+ 		return false;
+@@ -1426,7 +1429,7 @@
+ 		}
+ 	}
+ 
+-	return EXIT_SUCCESS;
++	return Global::dirty_child_deaths ? EXIT_FAILURE : EXIT_SUCCESS;
+ }
+ 
+ static ThreadedReplayer *global_replayer = nullptr;
