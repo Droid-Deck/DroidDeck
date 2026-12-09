@@ -289,7 +289,6 @@
     <string name="mode_pen_touch">Докосване</string>
     <string name="mode_pen_button">Страничен бутон</string>
     <string name="mode_osc">Екранни контроли</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Автоматично показва контролите, когато няма свързан контролер.</string>
     <string name="osc_steam_touch">Докосване в Steam (бета)</string>
     <string name="osc_style_next_session">Сензорните контроли на Steam ще стартират от следващата сесия на Steam</string>

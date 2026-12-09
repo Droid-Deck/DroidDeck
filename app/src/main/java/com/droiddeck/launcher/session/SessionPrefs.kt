@@ -857,6 +857,7 @@ object SessionPrefs {
         prefs(context).edit().putString("osc", mode).apply()
     }
 
+
     fun oscRearButtons(context: Context): Boolean = prefs(context).getBoolean("oscRearButtons", false)
     fun setOscRearButtons(context: Context, shown: Boolean) { prefs(context).edit().putBoolean("oscRearButtons", shown).apply() }
 

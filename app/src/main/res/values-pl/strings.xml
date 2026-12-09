@@ -289,7 +289,6 @@
     <string name="mode_pen_touch">Dotyk</string>
     <string name="mode_pen_button">Przycisk boczny</string>
     <string name="mode_osc">Sterowanie ekranowe</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto pokazuje sterowanie, gdy nie jest podłączony żaden kontroler.</string>
     <string name="osc_steam_touch">Dotyk Steam (beta)</string>
     <string name="osc_style_next_session">Sterowanie dotykowe Steam zacznie działać od następnej sesji Steam</string>

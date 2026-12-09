@@ -289,7 +289,6 @@
     <string name="mode_pen_touch">Aanraken</string>
     <string name="mode_pen_button">Zijknop</string>
     <string name="mode_osc">Schermbediening</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Automatisch toont de bediening als er geen controller is verbonden.</string>
     <string name="osc_steam_touch">Steam-aanraakbediening (bèta)</string>
     <string name="osc_style_next_session">De aanraakbediening van Steam start bij de volgende Steam-sessie</string>

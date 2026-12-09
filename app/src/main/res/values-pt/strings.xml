@@ -289,7 +289,6 @@
     <string name="mode_pen_touch">Toque</string>
     <string name="mode_pen_button">Botão lateral</string>
     <string name="mode_osc">Controles na tela</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">No Automático, os controles na tela aparecem quando não há um controle conectado.</string>
     <string name="osc_steam_touch">Toque da Steam (beta)</string>
     <string name="osc_style_next_session">Os controles de toque da Steam começam na próxima sessão da Steam</string>

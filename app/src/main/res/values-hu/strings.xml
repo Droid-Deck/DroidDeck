@@ -289,7 +289,6 @@
     <string name="mode_pen_touch">Érintés</string>
     <string name="mode_pen_button">Oldalsó gomb</string>
     <string name="mode_osc">Képernyőn megjelenő vezérlők</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Az Automatikus megjeleníti a vezérlőket, ha nincs csatlakoztatott kontroller.</string>
     <string name="osc_steam_touch">Steam érintés (béta)</string>
     <string name="osc_style_next_session">A Steam érintésvezérlői a következő Steam-munkamenettől lépnek életbe</string>

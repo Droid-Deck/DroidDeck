@@ -10,7 +10,8 @@ import org.json.JSONObject
 import java.util.UUID
 
 object InputLibraries {
-    private const val VERSION = 14
+    // 15 and 16 belong to the reverted controller redesign; see redesignVersions.
+    private const val VERSION = 17
     private val redesignVersions = 15..16
     private const val KIT_DPAD = "kit:dpad"
     private const val KEYBOARD = "builtin:keyboard"
@@ -31,7 +32,7 @@ object InputLibraries {
         if (raw != null && decoded == null) return scopeLayouts(upgradeStockLayouts(upgradeOverlay(context, migrate(context))))
         var library = decoded ?: scopeLayouts(upgradeStockLayouts(upgradeOverlay(context, migrate(context))))
         val version = raw?.let { JSONObject(it).getInt("version") } ?: 0
-        if (version > redesignVersions.last) return library
+        if (version > VERSION) return library
         if (version in redesignVersions && raw != null) {
             val encoded = encode(library)
             if (encoded.length > 2_000_000) return library
@@ -92,7 +93,7 @@ object InputLibraries {
         val invalid = stored != null && decode(stored, context) == null
         val updated = change(read(context)).validate()
         val backupKey = when {
-            invalid || (storedVersion != null && storedVersion > redesignVersions.last) -> RECOVERY + UUID.nameUUIDFromBytes(stored!!.toByteArray(Charsets.UTF_8))
+            invalid || (storedVersion != null && storedVersion > VERSION) -> RECOVERY + UUID.nameUUIDFromBytes(stored!!.toByteArray(Charsets.UTF_8))
             stored != null && p.getString(KEY, null) == stored && storedVersion != null && storedVersion in redesignVersions -> REDESIGN_BACKUP
             else -> null
         }
@@ -377,8 +378,14 @@ object InputLibraries {
             selection.parts.forEach { (role, id) -> parts.put(role.name, id) }
             selections.put(mode, JSONObject().put("profile", selection.profile).put("parts", parts).put("profileSelected", selection.profileSelected))
         }
+        val games = JSONObject()
+        for ((key, game) in library.games) {
+            val parts = JSONObject()
+            game.parts.forEach { (role, part) -> parts.put(role.name, JSONObject().put("bindings", part.bindings).put("layout", part.layout)) }
+            games.put(key, JSONObject().put("name", game.name).put("profile", game.profile ?: JSONObject.NULL).put("parts", parts))
+        }
         return JSONObject().put("selections", selections).put("version", VERSION).put("selected", library.selected).put("steam", library.steam).put("desktop", library.desktop)
-            .put("profiles", profiles).put("layouts", layouts).put("bindings", bindings).toString()
+            .put("profiles", profiles).put("layouts", layouts).put("bindings", bindings).put("games", games).toString()
     }
 
     internal fun decode(raw: String, context: Context? = null): InputLibrary? = runCatching {
@@ -386,7 +393,7 @@ object InputLibraries {
         val doc = JSONObject(raw)
         val version = doc.getInt("version")
         val restore = context != null && version in redesignVersions
-        require(version in 2..VERSION || restore || version > redesignVersions.last)
+        require(version in 2..VERSION || restore || version > VERSION)
         val generated = mutableSetOf<String>()
         val layouts = doc.getJSONArray("layouts").objects(256).map { layout ->
             val stored = decodeElements(layout.getJSONArray("elements"))
@@ -428,7 +435,17 @@ object InputLibraries {
                     value.optBoolean("profileSelected", profile != InputProfiles.AUTO || parts.length() == 0))
             }
         }.orEmpty()
-        val library = InputLibrary(profiles, layouts, bindings, doc.getString("selected"), doc.getString("steam"), doc.getString("desktop"), selections)
+        val games = doc.optJSONObject("games")?.let { saved ->
+            require(saved.length() <= 512)
+            saved.keys().asSequence().associateWith { key ->
+                val game = saved.getJSONObject(key)
+                val parts = game.getJSONObject("parts")
+                GameInput(game.getString("name"), game.optionalString("profile"), parts.keys().asSequence().associate { role ->
+                    val part = parts.getJSONObject(role); InputRole.valueOf(role) to InputPart(part.getString("bindings"), part.optionalString("layout"))
+                })
+            }
+        }.orEmpty()
+        val library = InputLibrary(profiles, layouts, bindings, doc.getString("selected"), doc.getString("steam"), doc.getString("desktop"), selections, games)
         (if (restore) restoreGamepads(requireNotNull(context), library, generated) else library).validate()
     }.getOrNull()
 
