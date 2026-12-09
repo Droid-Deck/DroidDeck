@@ -221,6 +221,9 @@ pub fn materialize_links(root: &Path, links: &[(String, String)], cancel: &Atomi
     let mut done: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut copied = 0;
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled_error());
+        }
         let before = pending.len();
         let mut i = 0;
         while i < pending.len() {
@@ -247,6 +250,18 @@ pub fn materialize_links(root: &Path, links: &[(String, String)], cancel: &Atomi
         }
         if pending.is_empty() || pending.len() == before {
             break;
+        }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(cancelled_error());
+    }
+    // A link that couldn't be written now (its target is gone) must not leave an earlier export's copy behind.
+    for (link, _) in &pending {
+        let dest = root.join(link);
+        if dest.is_dir() && !fs::symlink_metadata(&dest).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+            fs::remove_dir_all(&dest)?;
+        } else if fs::symlink_metadata(&dest).is_ok() {
+            fs::remove_file(&dest)?;
         }
     }
     skipped += pending.len();
@@ -304,6 +319,12 @@ mod tests {
         assert_eq!(fs::read(root.join("v/Current/bin")).unwrap(), b"new");
         assert!(!root.join("alias").exists());
         assert!(materialize_links(&root, &links, &AtomicBool::new(true)).is_err());
+        assert!(materialize_links(&root, &[("x".to_string(), "missing".to_string())], &AtomicBool::new(true)).is_err());
+        // A link whose new target is missing drops the copy an earlier export left.
+        fs::write(root.join("F"), b"stale").unwrap();
+        let (copied, skipped) = materialize_links(&root, &[("F".to_string(), "B".to_string())], &AtomicBool::new(false)).unwrap();
+        assert_eq!((copied, skipped), (0, 1));
+        assert!(!root.join("F").exists());
         let _ = fs::remove_dir_all(&root);
     }
 }

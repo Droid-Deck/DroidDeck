@@ -9,6 +9,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -199,6 +200,23 @@ class PortsTest {
         File(target.parentFile, "keep.zip.part").writeText("mine")
         PortData.copy(PortData.Plan(src, File(target.parentFile, "keep.zip"), PortData.Shape.ZIP))
         assertEquals("mine", File(target.parentFile, "keep.zip.part").readText())
+    }
+
+    @Test fun aSourceThatChangesWhileItIsReadLeavesTheOldCopy() {
+        val src = tmp.newFolder("moving")
+        File(src, "a.bin").writeText("NEW!")
+        val target = File(tmp.newFolder("out"), "game").apply { mkdirs() }
+        File(target, "a.bin").writeText("old")
+        val record = File(tmp.root, "moving.json")
+        val plan = PortData.Plan(src, target, PortData.Shape.FOLDER, record = record)
+        val touched = java.util.concurrent.atomic.AtomicBoolean(false)
+        assertThrows(java.io.IOException::class.java) {
+            PortData.copy(plan) { if (touched.compareAndSet(false, true)) File(src, "a.bin").setLastModified(5_000) }
+        }
+        assertEquals("old", File(target, "a.bin").readText())
+        assertTrue(target.listFiles()!!.none { it.name.endsWith(".part") })
+        PortData.copy(plan)
+        assertEquals("NEW!", File(target, "a.bin").readText())
     }
 
     @Test fun foldersZipsAndFileNamesComeFromTheInstructions() {

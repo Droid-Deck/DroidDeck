@@ -74,7 +74,7 @@ object PortApk {
             val signers = runCatching { SelfInstaller.archiveSignerDigests(info).map { it.lowercase() } }.getOrDefault(emptyList())
             // A record describes the APK DroidDeck installed; once the app is replaced from elsewhere it no longer applies.
             val lines = runCatching { record(context, pkg) }.getOrNull()?.takeIf { it.isFile }?.readLines().orEmpty()
-                .takeIf { it.getOrNull(2)?.toLongOrNull() == versionCode(info) && it.getOrNull(3)?.toLongOrNull()?.let { t -> t == info.lastUpdateTime } != false }
+                .takeIf { it.getOrNull(2)?.toLongOrNull() == versionCode(info) && it.getOrNull(3)?.toLongOrNull() == info.lastUpdateTime }
                 .orEmpty()
             val recorded = lines.getOrNull(0)?.takeIf { it.isNotEmpty() }
             val repo = lines.getOrNull(1)?.takeIf { it.isNotEmpty() }

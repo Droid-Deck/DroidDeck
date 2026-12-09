@@ -224,11 +224,14 @@ object PortData {
                 if (alreadyCopied(dest, item, record)) { done += item.size; progress(Progress(done, total, item.rel)); continue }
                 // Forget the old output before replacing it, so a stop between the two can't vouch for the new bytes.
                 if (record.remove(item.rel) != null) writeRecord(plan.record, record)
-                // The source's revision before reading; one that changed while it was read is copied again next time.
+                // The source's revision before reading. One that changed while it was read is never published, so the
+                // existing file stays as it was and the next copy tries again.
                 val before = sourceKey(item)
-                publish(dest) { part -> part.outputStream().use { pump(item.file, it, item.rel) } }
+                publish(dest) { part ->
+                    part.outputStream().use { pump(item.file, it, item.rel) }
+                    if (sourceKey(item) != before) throw IOException("${item.rel} changed while it was copied; copy again")
+                }
                 dest.setLastModified(item.file.lastModified())
-                if (sourceKey(item) != before) throw IOException("${item.rel} changed while it was copied; copy again")
                 record[item.rel] = before
                 if (++unsaved >= 50) { writeRecord(plan.record, record); unsaved = 0 }
             }
