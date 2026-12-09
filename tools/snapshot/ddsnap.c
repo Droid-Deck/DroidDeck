@@ -1484,18 +1484,11 @@ static void dump_fds(struct snap_proc *p, int owner_index) {
 // object filled from one is filled again from the first shared mapping or descriptor of the file met later.
 static int gpu_mapping(const char *path) { return strstr(path, "kgsl-3d0") != NULL; }
 
-// A dma-buf has no path a restore could open. Shared with a process that makes its buffers again, only its
-// place is kept, as for the GPU's own memory: a process with the Vulkan shim (its GPU state is rebuilt and
-// its buffers exchanged anew through the broker), and Steam's web helper (its browser starts a new GPU
-// process). Another user (a native game's GL buffers) would come back to empty memory: that session is refused.
+// A dma-buf has no path a restore could open. Shared with a process whose Vulkan shim saves its GPU state,
+// only its place is kept, as for the GPU's own memory: the shim rebuilds its buffers and exchanges them anew
+// through the broker. Another user (a native game's GL buffers, a process without the shim) would come back
+// to empty memory: that session is refused.
 static int dmabuf_mapping(const char *path) { return !strncmp(path, "/dmabuf:", 8); }
-
-static int remakes_dmabufs(pid_t pid, uint64_t vk_control) {
-  if (vk_control) return 1;
-  char path[64], comm[32];
-  snprintf(path, sizeof(path), "/proc/%d/comm", pid);
-  return read_text(path, comm, sizeof(comm)) > 0 && !strcmp(comm, "steamwebhelper\n");
-}
 
 static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf, int shared) {
   char mp[96];
@@ -1698,7 +1691,7 @@ static void dump_memory(struct snap_proc *p, int data) {
   nruns = 0;
   memset(p->arm_addr, 0, sizeof(p->arm_addr));
   load_own_ranges();
-  int dmabuf_places = remakes_dmabufs(target, p->vk_control);
+  int dmabuf_places = p->vk_control != 0;
   while (fgets(line, sizeof(line), f)) {
     if (nvmas == MAX_VMAS) die("too many mappings");
     struct snap_vma *v = &vmas[nvmas];
@@ -2306,6 +2299,8 @@ static void refuse_unreachable_mappings(const pid_t *list, int count) {
     snprintf(path, sizeof(path), "/proc/%d/maps", list[i]);
     FILE *f = fopen(path, "r");
     if (!f) continue;
+    // as the dump decides it (dump_memory()): looked up once, at the first shared dma-buf
+    int remakes = -1;
     while (fgets(line, sizeof(line), f)) {
       uint64_t start, end, offset;
       unsigned long long ino;
@@ -2317,7 +2312,10 @@ static void refuse_unreachable_mappings(const pid_t *list, int count) {
       file[strcspn(file, "\n")] = 0;
       heal_app_path(file, sizeof(line) - (size_t)name);
       if (file[0] != '/' || !strncmp(file, "/memfd:", 7) || !strncmp(file, "/dev/", 5)) continue;
-      if (perms[3] == 's' && dmabuf_mapping(file) && remakes_dmabufs(list[i], vk_control_of(list[i]))) continue;
+      if (perms[3] == 's' && dmabuf_mapping(file)) {
+        if (remakes < 0) remakes = !getenv("DDSNAP_NO_VK") && vk_control_of(list[i]);
+        if (remakes) continue;
+      }
       // the snapshot keeps a path in PATH_LEN bytes: a longer one is cut (a deleted file's loses its
       // "(deleted)" mark too), and the restore opens the cut one
       if (strlen(file) >= PATH_LEN) {

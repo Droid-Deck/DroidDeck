@@ -75,9 +75,9 @@ path points into it.
    A native game in Steam's container (Plants vs. Zombies on the Duo) sees its paths from inside it, and
    maps dma-bufs ddsnap cannot reopen: such a session's snapshot could never be thawed, so the save is
    given up (`ddsnap: process N (name) has <file> mapped, which a restore could not open`) and the
-   session runs on. A dma-buf shared with a process that makes its buffers again (one with the
-   Vulkan shim, or Steam's web helper, whose browser starts a new GPU process) keeps only its place,
-   like the GPU's own memory: Xwayland and the web helper map them while a game runs. A process started in another mount namespace of the app reads its files without
+   session runs on. A dma-buf shared with a process whose Vulkan shim rebuilds its buffers keeps
+   only its place, like the GPU's own memory: Xwayland, gamescope and Steam's web helper (its GPU runs
+   in the browser process, through zink and the shim) map them while a game runs. A process started in another mount namespace of the app reads its files without
    the data directory (`/files/linuxfs/tmp/x` for `<app>/files/linuxfs/tmp/x`): where the full name
    exists, that is the one saved (`heal_app_path`). A save is also refused (exit 76, which the app does
    not retry) when most of the selected processes end while the set is being stopped, or when the session's
