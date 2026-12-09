@@ -31,6 +31,7 @@ object InputLibraries {
         if (raw != null && decoded == null) return scopeLayouts(upgradeStockLayouts(upgradeOverlay(context, migrate(context))))
         var library = decoded ?: scopeLayouts(upgradeStockLayouts(upgradeOverlay(context, migrate(context))))
         val version = raw?.let { JSONObject(it).getInt("version") } ?: 0
+        if (version > redesignVersions.last) return library
         if (version in redesignVersions && raw != null) {
             val encoded = encode(library)
             if (encoded.length > 2_000_000) return library
@@ -87,15 +88,12 @@ object InputLibraries {
     fun update(context: Context, change: (InputLibrary) -> InputLibrary): InputLibrary {
         val p = prefs(context)
         val stored = p.getString(KEY, null)
+        val storedVersion = stored?.let { runCatching { JSONObject(it).getInt("version") }.getOrNull() }
         val invalid = stored != null && decode(stored, context) == null
-        require(!invalid || runCatching { JSONObject(stored!!).getInt("version") }.getOrNull()?.let { it <= VERSION } != false) {
-            "The saved input library cannot be edited by this version."
-        }
         val updated = change(read(context)).validate()
         val backupKey = when {
-            invalid -> RECOVERY + UUID.nameUUIDFromBytes(stored!!.toByteArray(Charsets.UTF_8))
-            stored != null && p.getString(KEY, null) == stored &&
-                JSONObject(stored).getInt("version") in redesignVersions -> REDESIGN_BACKUP
+            invalid || (storedVersion != null && storedVersion > redesignVersions.last) -> RECOVERY + UUID.nameUUIDFromBytes(stored!!.toByteArray(Charsets.UTF_8))
+            stored != null && p.getString(KEY, null) == stored && storedVersion != null && storedVersion in redesignVersions -> REDESIGN_BACKUP
             else -> null
         }
         if (backupKey != null) {
@@ -388,7 +386,7 @@ object InputLibraries {
         val doc = JSONObject(raw)
         val version = doc.getInt("version")
         val restore = context != null && version in redesignVersions
-        require(version in 2..VERSION || restore)
+        require(version in 2..VERSION || restore || version > redesignVersions.last)
         val generated = mutableSetOf<String>()
         val layouts = doc.getJSONArray("layouts").objects(256).map { layout ->
             val stored = decodeElements(layout.getJSONArray("elements"))

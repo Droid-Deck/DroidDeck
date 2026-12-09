@@ -6,8 +6,10 @@ import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.graphics.Point
+import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
@@ -33,15 +35,7 @@ class AppFilesProvider : DocumentsProvider() {
         super.attachInfo(context, info)
         base = context.dataDir
         baseCanonical = base.canonicalPath
-        // The wireless ADB pairing identity, preferences, store logins and Steam's saved login stay app-only.
-        privatePaths = listOf(
-            context.noBackupFilesDir,
-            File(base, "shared_prefs"),
-            context.getDatabasePath("x").parentFile!!,
-            File(context.filesDir, "stores"),
-            File(SessionPrefs.steamRoot(context, "arm64"), "config"),
-            File(SessionPrefs.steamRoot(context, "x86_64"), "config"),
-        ).flatMap { listOf(it.absoluteFile.normalize().path, runCatching { it.canonicalPath }.getOrDefault(it.path)) }.distinct()
+        privatePaths = privatePaths(context)
     }
 
     override fun onCreate() = true
@@ -152,6 +146,15 @@ class AppFilesProvider : DocumentsProvider() {
         return child == parent || child.startsWith("$parent/")
     }
 
+    override fun findDocumentPath(parentDocumentId: String?, childDocumentId: String): DocumentsContract.Path {
+        val parent = parentDocumentId?.let(::fileFor) ?: base
+        val child = fileFor(childDocumentId)
+        if (!child.toPath().startsWith(parent.toPath())) throw FileNotFoundException("Document is outside the requested folder")
+        val ids = generateSequence(child) { if (it == parent) null else it.parentFile }
+            .map { it.absolutePath }.toList().asReversed()
+        return DocumentsContract.Path(if (parentDocumentId == null) ROOT_ID else null, ids)
+    }
+
     override fun querySearchDocuments(rootId: String, query: String, projection: Array<String>?): Cursor {
         val result = MatrixCursor(projection ?: DOCUMENT_COLUMNS)
         val needle = query.lowercase()
@@ -232,6 +235,29 @@ class AppFilesProvider : DocumentsProvider() {
             Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE, Document.COLUMN_DISPLAY_NAME,
             Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS, Document.COLUMN_SIZE,
         )
+
+        private fun privatePaths(context: Context): List<String> {
+            // The pairing identity, preferences, store logins and Steam's saved logins stay app-only.
+            return listOf(
+                context.noBackupFilesDir,
+                File(context.dataDir, "shared_prefs"),
+                context.getDatabasePath("x").parentFile!!,
+                File(context.filesDir, "stores"),
+                File(SessionPrefs.steamRoot(context, "arm64"), "config"),
+                File(SessionPrefs.steamRoot(context, "x86_64"), "config"),
+            ).flatMap { listOf(it.absoluteFile.normalize().path, runCatching { it.canonicalPath }.getOrDefault(it.path)) }.distinct()
+        }
+
+        internal fun gameDirectoryUri(context: Context, directory: File): Uri? {
+            val canonical = runCatching { directory.canonicalFile }.getOrNull() ?: return null
+            val files = runCatching { context.filesDir.canonicalFile }.getOrNull() ?: return null
+            if (!canonical.isDirectory || !canonical.path.startsWith(files.path + "/")) return null
+            if (privatePaths(context).any { p ->
+                    canonical.path == p || canonical.path.startsWith("$p/") || p.startsWith(canonical.path + "/")
+                }) return null
+            val id = File(context.filesDir, canonical.path.removePrefix(files.path + "/")).absolutePath
+            return DocumentsContract.buildDocumentUri("${context.packageName}.documents", id)
+        }
 
         fun titleFor(context: Context): String {
             val name = context.getString(R.string.app_name)
