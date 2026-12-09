@@ -121,7 +121,15 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
         .filter(|f| !f.linktarget.is_empty())
         .map(|f| (f.filename.replace('\\', "/"), f.linktarget.clone()))
         .collect();
-    let (copied, skipped) = materialize_links(&req.target_dir, &links);
+    let (copied, skipped) = match materialize_links(&req.target_dir, &links, cancel) {
+        Ok(counts) => counts,
+        // The journal stays, so a retry downloads nothing and only writes the links again.
+        Err(err) if cancelled() => {
+            log(&format!("export: links stopped: {err}"));
+            return fail("cancelled");
+        }
+        Err(err) => return fail(format!("links: {err}")),
+    };
     if skipped > 0 {
         log(&format!("export: {skipped} link(s) point outside the game or nowhere; left out"));
     }
@@ -158,58 +166,91 @@ pub fn resolve_link(link: &str, target: &str) -> Option<PathBuf> {
     Some(out.iter().collect())
 }
 
-fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+fn cancelled_error() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "cancelled")
+}
+
+fn copy_tree(from: &Path, to: &Path, cancel: &AtomicBool) -> io::Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(cancelled_error());
+    }
     if from.is_dir() {
         fs::create_dir_all(to)?;
         for entry in fs::read_dir(from)? {
             let entry = entry?;
-            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()), cancel)?;
         }
         Ok(())
     } else {
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::copy(from, to).map(|_| ())
+        let mut input = fs::File::open(from)?;
+        let mut output = fs::File::create(to)?;
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(cancelled_error());
+            }
+            let n = io::Read::read(&mut input, &mut buf)?;
+            if n == 0 {
+                break;
+            }
+            io::Write::write_all(&mut output, &buf[..n])?;
+        }
+        Ok(())
     }
 }
 
-/// Writes each link as a copy of what it points to. A link may point at another link (macOS
-/// frameworks: `Foo -> Versions/Current/Foo`, `Current -> A`), so passes repeat until none makes progress.
-pub fn materialize_links(root: &Path, links: &[(String, String)]) -> (usize, usize) {
-    let mut pending: Vec<&(String, String)> = links.iter().filter(|(l, _)| crate::steam::depot_writer::path_is_safe(l)).collect();
+/// Writes each link as a copy of what it points to. A link may point at another link (macOS frameworks:
+/// `Foo -> Versions/Current/Foo`, `Current -> A`), so passes repeat until none makes progress. Every link's copy is
+/// written afresh into a temporary sibling and then renamed over the old one, so a second export into the same folder
+/// (another branch) never keeps a stale copy and a stopped one leaves nothing half-written in a link's place. A link
+/// whose target contains the link itself (`alias -> .`) can't be copied finitely and is left out. Returns the links
+/// copied and those left out (outside the folder, nowhere, or self-containing); an I/O error or cancellation stops it.
+pub fn materialize_links(root: &Path, links: &[(String, String)], cancel: &AtomicBool) -> io::Result<(usize, usize)> {
+    let mut pending: Vec<(&str, PathBuf)> = Vec::new();
+    let mut skipped = 0;
+    for (link, target) in links {
+        match resolve_link(link, target) {
+            Some(rel) if crate::steam::depot_writer::path_is_safe(link) && !Path::new(link).starts_with(&rel) => pending.push((link, rel)),
+            _ => skipped += 1,
+        }
+    }
+    // A link is copied only once every link inside what it points at has been, so chains resolve to final bytes.
+    let mut done: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut copied = 0;
     loop {
         let before = pending.len();
-        pending.retain(|(link, target)| {
-            let Some(rel) = resolve_link(link, target) else {
-                return false;
-            };
+        let mut i = 0;
+        while i < pending.len() {
+            let (link, rel) = (pending[i].0, pending[i].1.clone());
+            let waits = pending.iter().any(|(other, _)| *other != link && Path::new(other).starts_with(&rel) && !done.contains(*other))
+                || pending.iter().any(|(other, _)| *other != link && rel.starts_with(other) && !done.contains(*other));
             let source = root.join(&rel);
-            if !source.exists() {
-                return true;
+            if waits || !source.exists() {
+                i += 1;
+                continue;
             }
             let dest = root.join(link);
-            if fs::symlink_metadata(&dest).is_ok() {
-                return false;
+            let temp = dest.with_file_name(format!(".{}.dd-link", dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+            let _ = fs::remove_dir_all(&temp);
+            let _ = fs::remove_file(&temp);
+            copy_tree(&source, &temp, cancel)?;
+            if dest.is_dir() && !fs::symlink_metadata(&dest).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+                fs::remove_dir_all(&dest)?;
             }
-            match copy_tree(&source, &dest) {
-                Ok(()) => {
-                    copied += 1;
-                    false
-                }
-                Err(err) => {
-                    crate::steam::log(&format!("export: link {link}: {err}"));
-                    false
-                }
-            }
-        });
+            fs::rename(&temp, &dest)?;
+            done.insert(link.to_string());
+            copied += 1;
+            pending.remove(i);
+        }
         if pending.is_empty() || pending.len() == before {
             break;
         }
     }
-    let skipped = links.len() - copied;
-    (copied, skipped)
+    skipped += pending.len();
+    Ok((copied, skipped))
 }
 
 #[cfg(test)]
@@ -240,12 +281,29 @@ mod tests {
             (format!("{base}/Versions/Current"), "A".to_string()),
             (format!("{base}/Evil"), "../../../../../outside".to_string()),
         ];
-        let (copied, skipped) = materialize_links(&root, &links);
+        let (copied, skipped) = materialize_links(&root, &links, &AtomicBool::new(false)).unwrap();
         assert_eq!((copied, skipped), (3, 1));
         assert_eq!(fs::read(fw.join("F")).unwrap(), b"binary");
         assert_eq!(fs::read(fw.join("Resources/info.plist")).unwrap(), b"plist");
         assert!(fw.join("Versions/Current/F").is_file());
         assert!(!fs::symlink_metadata(fw.join("F")).unwrap().file_type().is_symlink());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refuses_self_containing_links_and_refreshes_old_copies() {
+        let root = std::env::temp_dir().join(format!("dd-export2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("v/A")).unwrap();
+        fs::write(root.join("v/A/bin"), b"new").unwrap();
+        fs::create_dir_all(root.join("v/Current")).unwrap();
+        fs::write(root.join("v/Current/bin"), b"old").unwrap();
+        let links = vec![("v/Current".to_string(), "A".to_string()), ("alias".to_string(), ".".to_string())];
+        let (copied, skipped) = materialize_links(&root, &links, &AtomicBool::new(false)).unwrap();
+        assert_eq!((copied, skipped), (1, 1));
+        assert_eq!(fs::read(root.join("v/Current/bin")).unwrap(), b"new");
+        assert!(!root.join("alias").exists());
+        assert!(materialize_links(&root, &links, &AtomicBool::new(true)).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 }

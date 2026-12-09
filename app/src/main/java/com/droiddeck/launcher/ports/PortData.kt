@@ -26,8 +26,14 @@ object PortData {
 
     // The folder the catalog names, or a folder of DroidDeck's own under Download that the port's file picker can open.
     fun defaultTarget(port: PortCatalog.Port, need: PortCatalog.DataNeed?, root: File = storageRoot()): File =
-        need?.path?.let { PortCatalog.safePath(it) }?.let { File(root, it) }?.takeIf { inside(it, root) }
-            ?: File(root, "Download/DroidDeck Ports/${safeName(port.game.ifBlank { port.name })}")
+        need?.path?.let { PortCatalog.safePath(it) }?.let { File(root, it) }?.takeIf { inside(it, root) } ?: staging(port, root)
+
+    // Download/DroidDeck Ports/<game>, unless that resolves (through a link) somewhere else; then a name that doesn't.
+    private fun staging(port: PortCatalog.Port, root: File): File {
+        val ports = File(root, "Download/DroidDeck Ports")
+        val name = safeName(port.game.ifBlank { port.name })
+        return listOf(name, "$name (DroidDeck)").map { File(ports, it) }.firstOrNull { inside(it, ports) } ?: File(ports, "$name (DroidDeck)")
+    }
 
     // Whether [file] resolves (links included) to somewhere under [root].
     internal fun inside(file: File, root: File): Boolean = runCatching {
@@ -126,7 +132,13 @@ object PortData {
         return x.startsWith(y) || y.startsWith(x)
     }
 
-    internal fun sourceKey(item: Item): String = "${item.file.absolutePath}|${item.size}|${item.file.lastModified()}"
+    // The source file's identity as well as its path, size and time: a file replaced at the same path is a new file.
+    internal fun sourceKey(item: Item): String {
+        val id = runCatching {
+            java.nio.file.Files.readAttributes(item.file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()?.toString()
+        }.getOrNull().orEmpty()
+        return "${item.file.absolutePath}|${item.size}|${item.file.lastModified()}|$id"
+    }
 
     // An output this copy (or a stopped one into the same folder) wrote from this very source file, still whole.
     internal fun alreadyCopied(dest: File, item: Item, record: Map<String, String>): Boolean =
@@ -203,15 +215,21 @@ object PortData {
                 if (cancelled()) throw InterruptedException()
                 val dest = File(plan.target, item.rel)
                 // A link already in the target must not carry a file out of it.
-                val folder = dest.parentFile ?: plan.target
-                if (folder.exists() && !inside(folder, plan.target) && folder.canonicalPath != plan.target.canonicalPath) {
+                // The nearest folder that exists decides where missing ones would be created.
+                var folder: File = dest.parentFile ?: plan.target
+                while (!folder.exists() && folder.parentFile != null) folder = folder.parentFile!!
+                if (!inside(folder, plan.target) && folder.canonicalPath != plan.target.canonicalPath) {
                     throw IOException("${item.rel} would be written outside ${plan.target}")
                 }
                 if (alreadyCopied(dest, item, record)) { done += item.size; progress(Progress(done, total, item.rel)); continue }
-                record.remove(item.rel)
+                // Forget the old output before replacing it, so a stop between the two can't vouch for the new bytes.
+                if (record.remove(item.rel) != null) writeRecord(plan.record, record)
+                // The source's revision before reading; one that changed while it was read is copied again next time.
+                val before = sourceKey(item)
                 publish(dest) { part -> part.outputStream().use { pump(item.file, it, item.rel) } }
                 dest.setLastModified(item.file.lastModified())
-                record[item.rel] = sourceKey(item)
+                if (sourceKey(item) != before) throw IOException("${item.rel} changed while it was copied; copy again")
+                record[item.rel] = before
                 if (++unsaved >= 50) { writeRecord(plan.record, record); unsaved = 0 }
             }
         } finally {

@@ -64,8 +64,6 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <permission android:name="com.droiddeck.launcher.permission.PORT_INSTALL_STATUS" android:protectionLevel="signature" />
-    <uses-permission android:name="com.droiddeck.launcher.permission.PORT_INSTALL_STATUS" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -417,6 +415,13 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
+        <receiver
+            android:name=".ports.PortInstallReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.droiddeck.launcher.ports.INSTALL_STATUS" />
+            </intent-filter>
+        </receiver>
         <receiver
             android:name=".agent.AgentCallReceiver"
             android:exported="true"

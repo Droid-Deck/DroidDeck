@@ -106,8 +106,9 @@ the port reads:
   roots today.
 
 Tested on the Retroid Pocket Duo: CyPort's page planned Cyberpunk 2077's macOS build on `2_5_old` (58.1 GB download,
-61.1 GB on disk) and downloaded it into a folder on the SD card at up to 38 MB/s, with progress in the page, Downloads and
-the notification.
+61.1 GB on disk) and downloaded it into a folder on the SD card (at up to 38 MB/s, sharing the card with a GOG install):
+62,620 MB, the whole `Cyberpunk2077.app` bundle, `archive/Mac/content`, `engine` and `r6`, no symlinks left, and
+Downloads marked it installed.
 
 ## Ports that need another build of the game
 
@@ -154,7 +155,10 @@ checks:
   Android's `NO_MATCHING_ABIS`; the package is remembered as not for this device;
 - the package name and signer against the catalog when it gives them.
 
-It then installs through `PackageInstaller`; Android shows its own prompt. Failures are shown in words on the port's page.
+It then installs through `PackageInstaller`; Android shows its own prompt. The result comes back to `PortInstallReceiver`,
+declared in the manifest and not exported, and the APK's Downloads row stays open ("Waiting for Android to install it…")
+until Android answers, so a cancelled prompt is reported as cancelled, never as installed. Failures are shown in words on
+the port's page.
 
 ## Updates
 

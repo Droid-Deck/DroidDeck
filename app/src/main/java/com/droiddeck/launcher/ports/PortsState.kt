@@ -58,6 +58,7 @@ object PortsState {
     }
 
     private var again = false
+    private var installedAgain = false
 
 
     fun refresh(context: Context, force: Boolean = false, offline: Boolean = false) {
@@ -68,7 +69,6 @@ object PortsState {
         }
         loading = true
         PortApk.onChanged = { main.post { refreshInstalled(app) } }
-        PortApk.onFinished = { pkg -> main.post { finished(app, pkg) } }
         PortApk.onFailed = { pkg, message -> main.post { ports.firstOrNull { pkg in it.packages }?.let { setError(it.id, message) } } }
         worker.execute {
             val list = runCatching { PortCatalog.load(app, force, offline) }.onFailure { Log.w(TAG, "load: $it") }.getOrDefault(emptyList())
@@ -80,6 +80,7 @@ object PortsState {
             main.post {
                 ports = list; found = matches; installed = inst; incompatible = bad
                 loading = false; loaded = loaded || !offline
+                if (installedAgain) { installedAgain = false; refreshInstalled(app) }
                 if (again) { again = false; refresh(app) }
             }
         }
@@ -93,7 +94,8 @@ object PortsState {
     fun refreshInstalled(context: Context) {
         val app = context.applicationContext
         val list = ports
-        if (list.isEmpty()) return
+        // Before the first catalog there is nothing to check; the refresh that publishes it checks again afterwards.
+        if (list.isEmpty()) { installedAgain = true; return }
         worker.execute {
             val inst = list.mapNotNull { p -> PortApk.installed(app, p)?.let { p.id to it } }.toMap()
             val bad = PortApk.incompatible(app)
@@ -142,21 +144,9 @@ object PortsState {
 
     val queued: Int get() = queue.size
 
-    // The package of the install session the queue waits on (its prompt may be waiting), and packages whose result came
-    // before their job reported the session, so neither an earlier session's result nor its timer frees the queue.
-    private var awaiting: String? = null
-    private val settled = HashSet<String>()
-    private val installing: Boolean get() = awaiting != null
-
-    private fun finished(app: Context, pkg: String) {
-        if (awaiting == pkg) {
-            awaiting = null
-            next(app)
-        } else settled += pkg
-    }
 
     private fun next(app: Context) {
-        if (installing || ports.any { active(it.id, JobKind.APK) != null }) return
+        if (ports.any { active(it.id, JobKind.APK) != null }) return
         while (queue.isNotEmpty()) {
             val id = queue.removeFirst()
             val port = ports.firstOrNull { it.id == id } ?: continue
@@ -183,15 +173,10 @@ object PortsState {
         errors = if (message == null) errors - portId else errors + (portId to message)
     }
 
-    // A job that handed Android an install session waits for its result (PortApk.onFinished) before the queue moves on;
-    // one that stopped earlier moves it on now.
-    private fun finish(portId: String, error: String?, app: Context? = null, submitted: String? = null) = main.post {
+    // An APK job lasts until Android has answered its install session, so the next queued update starts only then.
+    private fun finish(portId: String, error: String?, app: Context? = null) = main.post {
         setError(portId, error)
-        if (submitted != null && !settled.remove(submitted)) {
-            awaiting = submitted
-            main.postDelayed({ if (awaiting == submitted) { awaiting = null; app?.let { next(it) } } }, 10 * 60_000L)
-        }
-        if (app != null && !installing) main.postDelayed({ next(app) }, 500)
+        if (app != null) main.postDelayed({ next(app) }, 500)
     }
 
     private fun enqueue(context: Context, port: PortCatalog.Port, kind: JobKind, name: String, bytes: Long, job: () -> DownloadQueue.DownloadJob) {
@@ -209,28 +194,48 @@ object PortsState {
 
                 override fun run(handle: DownloadQueue.JobHandle): String? {
                     handle.stage(DownloadStage.DOWNLOAD)
-                    val dir = File(app.cacheDir, "ports").apply { mkdirs() }
-                    dir.listFiles()?.forEach { it.delete() }
-                    val download = File(dir, apk.fileName.replace('/', '_'))
-                    var submitted: String? = null
-                    val error = runCatching {
-                        val ok = Downloader.downloadFile(apk.url, download, false, apk.sha256, { stop.get() || handle.isCancelled }) { f ->
-                            if (f >= 0) {
-                                if (apk.size > 0) handle.progress((f * apk.size).toLong(), apk.size)
-                                else handle.stageProgress((f * 1000).toLong(), 1000)
+                    // Each job its own folder: the queue may run two APK jobs at once.
+                    val root = File(app.cacheDir, "ports").apply { mkdirs() }
+                    root.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 24 * 3600_000L }?.forEach { it.deleteRecursively() }
+                    val dir = File(root, "${jobId(port.id, JobKind.APK)}-${System.nanoTime()}").apply { mkdirs() }
+                    try {
+                        val download = File(dir, apk.fileName.replace('/', '_'))
+                        var session = -1
+                        val error = runCatching {
+                            val ok = Downloader.downloadFile(apk.url, download, false, apk.sha256, { stop.get() || handle.isCancelled }) { f ->
+                                if (f >= 0) {
+                                    if (apk.size > 0) handle.progress((f * apk.size).toLong(), apk.size)
+                                    else handle.stageProgress((f * 1000).toLong(), 1000)
+                                }
+                            }
+                            if (stop.get() || handle.isCancelled) { finish(port.id, null, app); return null }
+                            if (!ok) return@runCatching app.getString(R.string.ports_download_failed)
+                            handle.stage(DownloadStage.INSTALL)
+                            val file = if (download.name.endsWith(".zip", ignoreCase = true))
+                                PortApk.unzipApk(download, apk.zipEntry, File(dir, "port.apk"), apk.entryPath, apk.entrySha256) else download
+                            PortApk.install(app, port, apk, file) { session = it }
+                        }.getOrElse { it.message ?: it.toString() }
+                        if (error != null) {
+                            finish(port.id, error, app)
+                            throw IllegalStateException(error)
+                        }
+                        // The row stays open until Android answers: installed, refused or cancelled at its prompt.
+                        handle.stage(DownloadStage.INSTALL, app.getString(R.string.ports_waiting_android))
+                        val result = PortApk.awaitResult(session, 15 * 60_000L) { stop.get() || handle.isCancelled }
+                        main.postDelayed({ refreshInstalled(app) }, 1000)
+                        when {
+                            result == null && (stop.get() || handle.isCancelled) -> { finish(port.id, null, app); return null }
+                            result == null -> { finish(port.id, app.getString(R.string.ports_no_answer), app); throw IllegalStateException(app.getString(R.string.ports_no_answer)) }
+                            result.status != android.content.pm.PackageInstaller.STATUS_SUCCESS -> {
+                                finish(port.id, result.message, app)
+                                throw IllegalStateException(result.message ?: app.getString(R.string.ports_download_failed))
                             }
                         }
-                        if (stop.get() || handle.isCancelled) { finish(port.id, null, app); return null }
-                        if (!ok) return@runCatching app.getString(R.string.ports_download_failed)
-                        handle.stage(DownloadStage.INSTALL)
-                        val file = if (download.name.endsWith(".zip", ignoreCase = true))
-                            PortApk.unzipApk(download, apk.zipEntry, File(dir, "port.apk"), apk.entryPath, apk.entrySha256) else download
-                        PortApk.install(app, port, apk, file) { submitted = it }
-                    }.getOrElse { it.message ?: it.toString() }
-                    finish(port.id, error, app, submitted = submitted.takeIf { error == null })
-                    if (error != null) throw IllegalStateException(error)
-                    main.postDelayed({ refreshInstalled(app) }, 1500)
-                    return download.path
+                        finish(port.id, null, app)
+                        return download.path
+                    } finally {
+                        dir.deleteRecursively()
+                    }
                 }
 
                 override fun cancel(deleteFiles: Boolean) { stop.set(true) }
@@ -341,14 +346,14 @@ object PortsState {
         return plan
     }
 
-    // The branch a port was made for, when its text names a version a branch is named or described by ("2.5" → 2_5_old).
+    // The branch a port was made for, when its text names a version a branch is named or described by: every
+    // component must match ("1.5.12620" picks 1_5_12620, never 1_5_12459; "2.5" picks 2_5_old).
     fun branchFor(text: String, branches: List<SteamBranch>): String? {
-        val versions = Regex("\\b(\\d+)\\.(\\d+)(?:\\.\\d+)?\\b").findAll(text).map { it.groupValues[1] to it.groupValues[2] }.toList()
-        for ((major, minor) in versions) {
-            branches.firstOrNull { b ->
-                b.name != "public" && (Regex("(^|[^0-9])${major}[._]${minor}([^0-9]|$)").containsMatchIn(b.name) ||
-                    Regex("(^|[^0-9])${major}\\.${minor}([^0-9]|$)").containsMatchIn(b.description))
-            }?.let { return it.name }
+        val versions = Regex("(?<![\\d.])\\d+(?:\\.\\d+)+(?![\\d.])").findAll(text).map { it.value.split('.') }.toList()
+        for (parts in versions.sortedByDescending { it.size }) {
+            val sep = parts.joinToString("[._]")
+            val pattern = Regex("(^|[^0-9])$sep([^0-9]|$)")
+            branches.firstOrNull { b -> b.name != "public" && (pattern.containsMatchIn(b.name) || pattern.containsMatchIn(b.description)) }?.let { return it.name }
         }
         return null
     }

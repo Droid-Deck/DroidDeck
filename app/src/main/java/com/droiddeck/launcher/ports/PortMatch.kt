@@ -102,7 +102,7 @@ object PortMatch {
         val base = runCatching { dir.canonicalPath.trimEnd('/') + "/" }.getOrNull() ?: return null
         var level = listOf(dir)
         repeat(5) {
-            for (d in level) resolve(d, parts)?.takeIf { runCatching { it.canonicalPath.startsWith(base) }.getOrDefault(false) }?.let { return it }
+            for (d in level) resolve(d, parts, base)?.let { return it }
             // A linked folder that leads out of [dir] is not searched.
             level = level.flatMap { d -> d.listFiles()?.filter { it.isDirectory && runCatching { it.canonicalPath.startsWith(base) }.getOrDefault(false) }?.sortedBy { it.name }.orEmpty() }
             if (level.size > 400) return null
@@ -110,10 +110,13 @@ object PortMatch {
         return null
     }
 
-    private fun resolve(base: File, parts: List<String>): File? {
+    // Each step of the name must stay inside [inside] (a canonical folder path ending in "/"), so no part of the search
+    // walks through a link that leads out of it.
+    private fun resolve(base: File, parts: List<String>, inside: String): File? {
         var cur = base
         for ((i, part) in parts.withIndex()) {
             val next = File(cur, part).takeIf { it.exists() } ?: cur.listFiles()?.firstOrNull { it.name.equals(part, ignoreCase = true) } ?: return null
+            if (!runCatching { next.canonicalPath.startsWith(inside) }.getOrDefault(false)) return null
             if (i < parts.lastIndex && !next.isDirectory) return null
             cur = next
         }

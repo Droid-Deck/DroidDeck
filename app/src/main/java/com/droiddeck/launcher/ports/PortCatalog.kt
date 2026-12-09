@@ -55,10 +55,11 @@ object PortCatalog {
         val wantsZip: Boolean = false, val names: List<String> = emptyList(), val os: String? = null, val hint: String = "",
     ) {
         // [hint]: another catalog's words for the same need ("macOS game folder (version 2.5)"), kept for the version and OS.
+        // Another catalog's words can name the build when this one doesn't ("macOS version"); this one's own stays first.
         fun withPath(path: String, source: PathSource, hint: String = this.hint) =
-            DataNeed(id, label, instructions, delivery, path, fileName, zipOk, source, wantsZip, names, os, hint)
+            DataNeed(id, label, instructions, delivery, path, fileName, zipOk, source, wantsZip, names, os ?: osIn(hint), hint)
 
-        fun withHint(hint: String) = DataNeed(id, label, instructions, delivery, path, fileName, zipOk, pathSource, wantsZip, names, os, hint)
+        fun withHint(hint: String) = DataNeed(id, label, instructions, delivery, path, fileName, zipOk, pathSource, wantsZip, names, os ?: osIn(hint), hint)
 
         val text: String get() = listOf(label, instructions, hint).joinToString("\n")
     }
@@ -96,8 +97,15 @@ object PortCatalog {
             val catalog = get(DECOMP_BUDDY, has("games")) ?: return@runCatching emptyList()
             // A download is parsed in full before it may replace the cache; that parse is then the one used.
             var parsed: Map<String, AndroidPlan>? = null
-            val plansFile = get(DECOMP_BUDDY_PLANS) { f -> f.bufferedReader().use { androidPlans(it) }.also { parsed = it }.isNotEmpty() }
-            val plans = parsed ?: plansFile?.let { f -> f.bufferedReader().use { androidPlans(it) } }.orEmpty()
+            var parsedLength = -1L
+            val plansFile = get(DECOMP_BUDDY_PLANS) { f ->
+                val result = f.bufferedReader().use { androidPlans(it) }
+                if (result.isNotEmpty()) { parsed = result; parsedLength = f.length() }
+                result.isNotEmpty()
+            }
+            // The parse is reused only when that download is the file now cached; otherwise the cached file is read.
+            val plans = parsed?.takeIf { plansFile?.length() == parsedLength }
+                ?: plansFile?.let { f -> f.bufferedReader().use { androidPlans(it) } }.orEmpty()
             fromDecompBuddy(JSONObject(catalog.readText()), plans)
         }.onFailure { Log.w(TAG, "decomp-buddy: $it") }.getOrNull().orEmpty()
         val list = merge(recompa, buddy)
@@ -132,7 +140,10 @@ object PortCatalog {
                     }
                     // The old ETag goes first: whatever fails after, no ETag is left beside a body it doesn't describe, and
                     // the next request is a full one.
-                    etag.delete()
+                    if (!etag.delete() && etag.exists()) {
+                        tmp.delete()
+                        return file.takeIf { it.isFile }
+                    }
                     java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                     conn.getHeaderField("ETag")?.let { runCatching { etag.writeText(it) } }
                     file
@@ -296,6 +307,8 @@ object PortCatalog {
                 r.endObject()
             }
             r.endObject()
+            // A complete document ends here; anything after it means a broken download.
+            if (r.peek() != JsonToken.END_DOCUMENT) throw java.io.IOException("trailing data after plans")
         }
         return out
     }

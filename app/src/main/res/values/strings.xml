@@ -4751,5 +4751,8 @@
     <string name="ports_copy_size">Copy game files (%1$s)</string>
     <string name="ports_source_size">%1$s · %2$s</string>
     <string name="ports_reinstall">Reinstall from here</string>
+    <string name="ports_waiting_android">Waiting for Android to install it…</string>
+    <string name="ports_no_answer">Android didn\'t answer the install. Try again.</string>
+    <string name="ports_steam_disk">%1$s on disk</string>
     <string name="ports_apk_fail_other">The install failed: %1$s</string>
 </resources>

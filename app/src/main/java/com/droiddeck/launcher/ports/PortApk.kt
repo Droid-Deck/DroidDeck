@@ -1,9 +1,7 @@
 package com.droiddeck.launcher.ports
 
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -19,15 +17,11 @@ import java.util.zip.ZipFile
 // file is the app the catalog names (package and signer) and that it has code for this device's CPU.
 object PortApk {
     const val ACTION_STATUS = "com.droiddeck.launcher.ports.INSTALL_STATUS"
-    const val STATUS_PERMISSION = "com.droiddeck.launcher.permission.PORT_INSTALL_STATUS"
     private const val RECORDS = "ports-apk"
     private const val INCOMPATIBLE = "incompatible"
 
-    @Volatile private var registered = false
     @Volatile var onChanged: () -> Unit = {}
     @Volatile var onFailed: (pkg: String, message: String) -> Unit = { _, _ -> }
-    // Called once Android has finished with a session, installed or not, so the next queued update can start.
-    @Volatile var onFinished: (pkg: String) -> Unit = {}
     // What each install session will be once Android confirms it: the record is written only on success, so a
     // cancelled or failed update keeps the old one and stays offered.
     private class Pending(val pkg: String, val portRecord: File, val record: String)
@@ -80,7 +74,8 @@ object PortApk {
             val signers = runCatching { SelfInstaller.archiveSignerDigests(info).map { it.lowercase() } }.getOrDefault(emptyList())
             // A record describes the APK DroidDeck installed; once the app is replaced from elsewhere it no longer applies.
             val lines = runCatching { record(context, pkg) }.getOrNull()?.takeIf { it.isFile }?.readLines().orEmpty()
-                .takeIf { it.getOrNull(2)?.toLongOrNull()?.let { code -> code == versionCode(info) } ?: false }.orEmpty()
+                .takeIf { it.getOrNull(2)?.toLongOrNull() == versionCode(info) && it.getOrNull(3)?.toLongOrNull()?.let { t -> t == info.lastUpdateTime } != false }
+                .orEmpty()
             val recorded = lines.getOrNull(0)?.takeIf { it.isNotEmpty() }
             val repo = lines.getOrNull(1)?.takeIf { it.isNotEmpty() }
             val forks = port.apks.filter { it.pkg == null || it.pkg == pkg }.ifEmpty { port.apks }
@@ -165,7 +160,7 @@ object PortApk {
     }
 
     // Runs on a worker thread. Returns why it cannot install, or null once Android has the session.
-    fun install(context: Context, port: PortCatalog.Port, build: PortCatalog.Apk, apk: File, onSubmitted: (pkg: String) -> Unit = {}): String? {
+    fun install(context: Context, port: PortCatalog.Port, build: PortCatalog.Apk, apk: File, onSubmitted: (session: Int) -> Unit = {}): String? {
         val abis = apkAbis(apk)
         val device = Build.SUPPORTED_ABIS.toList()
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
@@ -183,10 +178,10 @@ object PortApk {
             runCatching { context.startActivity(SelfInstaller.permissionIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             return context.getString(R.string.ports_allow_installs)
         }
-        listen(context)
         val pending = Pending(pkg, portRecord(context, port), "${build.tag}\n${build.repo}\n${versionCode(info)}\n")
-        SelfInstaller.install(context, apk, pkg, ACTION_STATUS) { id -> sessions[id] = pending }
-        onSubmitted(pkg)
+        var submitted = -1
+        SelfInstaller.install(context, apk, pkg, ACTION_STATUS) { id -> sessions[id] = pending; submitted = id }
+        onSubmitted(submitted)
         return null
     }
 
@@ -226,47 +221,65 @@ object PortApk {
         runCatching { context.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
-    private fun listen(context: Context) {
-        if (registered) return
-        registered = true
+    class Result(val status: Int, val message: String?)
+
+    private val results = ConcurrentHashMap<Int, Result>()
+    private val waiting = ConcurrentHashMap<Int, java.util.concurrent.CountDownLatch>()
+
+    /**
+     * Waits for Android's answer to [session] (the install prompt may be up meanwhile). Null when [stop] says to give
+     * up or Android hasn't answered within [timeoutMs].
+     */
+    fun awaitResult(session: Int, timeoutMs: Long, stop: () -> Boolean): Result? {
+        val latch = waiting.getOrPut(session) { java.util.concurrent.CountDownLatch(1) }
+        val until = System.currentTimeMillis() + timeoutMs
+        try {
+            while (System.currentTimeMillis() < until) {
+                results.remove(session)?.let { return it }
+                if (stop()) return null
+                latch.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+            return results.remove(session)
+        } finally {
+            waiting.remove(session)
+        }
+    }
+
+    // Install results come to [PortInstallReceiver], declared in the manifest and not exported, through the
+    // PendingIntent SelfInstaller gives PackageInstaller; only sessions this process started are acted on, with the
+    // package name it recorded.
+    internal fun onStatus(context: Context, intent: Intent) {
         val app = context.applicationContext
-        val receiver = object : BroadcastReceiver() {
-            // Before Android 13 a runtime receiver can't be made private, so only sessions this process started are
-            // acted on, and only with the package name it recorded, never one taken from the broadcast.
-            override fun onReceive(c: Context, intent: Intent) {
-                val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
-                val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-                val pending = (if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) sessions[session] else sessions.remove(session)) ?: return
-                val pkg = pending.pkg
-                when (status) {
-                    PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                        val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-                            else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
-                        confirm?.let { SelfInstaller.safeConfirmIntent(app, it) }?.let { runCatching { app.startActivity(it) } }
-                    }
-                    PackageInstaller.STATUS_SUCCESS -> {
-                        runCatching {
-                            record(app, pkg).writeText(pending.record)
-                            pending.portRecord.writeText(pkg)
-                        }
-                        onChanged()
-                        onFinished(pkg)
-                    }
-                    else -> {
-                        val raw = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-                        if (raw?.contains("NO_MATCHING_ABIS") == true) markIncompatible(app, pkg)
-                        onFailed(pkg, failure(app, status, raw))
-                        onChanged()
-                        onFinished(pkg)
-                    }
-                }
+        val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        val pending = (if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) sessions[session] else sessions.remove(session)) ?: run {
+            onChanged()
+            return
+        }
+        val pkg = pending.pkg
+        when (status) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                    else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                confirm?.let { SelfInstaller.safeConfirmIntent(app, it) }?.let { runCatching { app.startActivity(it) } }
+                return
+            }
+            PackageInstaller.STATUS_SUCCESS -> runCatching {
+                // The record is tied to this exact install: an external reinstall changes lastUpdateTime.
+                val updated = app.packageManager.getPackageInfo(pkg, 0).lastUpdateTime
+                record(app, pkg).writeText(pending.record + "$updated\n")
+                pending.portRecord.writeText(pkg)
+            }
+            else -> {
+                val raw = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                if (raw?.contains("NO_MATCHING_ABIS") == true) markIncompatible(app, pkg)
+                onFailed(pkg, failure(app, status, raw))
             }
         }
-        val filter = IntentFilter(ACTION_STATUS)
-        // Before Android 13 a runtime receiver is exported; a signature permission keeps other apps' broadcasts out.
-        // PackageInstaller sends the result as DroidDeck (the PendingIntent's creator), which holds it.
-        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else app.registerReceiver(receiver, filter, STATUS_PERMISSION, null)
+        results[session] = Result(status, if (status == PackageInstaller.STATUS_SUCCESS) null
+            else failure(app, status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)))
+        waiting[session]?.countDown()
+        onChanged()
     }
 
     internal fun failure(context: Context, status: Int, message: String?): String = when {

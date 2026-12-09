@@ -535,6 +535,8 @@ private fun GameFiles(row: PortRow, need: PortCatalog.DataNeed?) {
             val status = when {
                 plan == null -> stringResource(R.string.ports_steam_checking)
                 plan.error != null -> plan.error
+                // Older appinfo gives no download size, only the size on disk.
+                plan.downloadBytes <= 0 -> stringResource(R.string.ports_steam_disk, formatBytes(plan.installBytes))
                 else -> stringResource(R.string.ports_steam_size, formatBytes(plan.downloadBytes), formatBytes(plan.installBytes))
             }
             Choice(if (need?.os != null) stringResource(R.string.ports_from_steam_os, osName) else stringResource(R.string.ports_from_steam), status,
@@ -615,11 +617,12 @@ private fun GameFiles(row: PortRow, need: PortCatalog.DataNeed?) {
                 fromSteam -> {
                     val plan = steamPlan
                     PrimaryButton(
-                        plan?.downloadBytes?.takeIf { it > 0 }?.let { stringResource(R.string.ports_steam_go, formatBytes(it)) } ?: stringResource(R.string.ports_steam_go_unknown),
+                        (plan?.downloadBytes?.takeIf { it > 0 } ?: plan?.installBytes?.takeIf { it > 0 })?.let { stringResource(R.string.ports_steam_go, formatBytes(it)) }
+                            ?: stringResource(R.string.ports_steam_go_unknown),
                         enabled = plan != null && plan.error == null && target != null && steamAppId != null, modifier = Modifier.testTag("port-steam-go"),
                     ) {
                         if (needsAccess()) return@PrimaryButton
-                        PortsState.downloadFromSteam(ctx, p, steamAppId!!, os, steamBranch ?: "public", target!!, plan!!.downloadBytes,
+                        PortsState.downloadFromSteam(ctx, p, steamAppId!!, os, steamBranch ?: "public", target!!, plan!!.downloadBytes.takeIf { it > 0 } ?: plan.installBytes,
                             ctx.getString(R.string.ports_job_store, p.game.ifBlank { p.name }, if (os == "windows") Store.STEAM.shortLabel else osName))
                     }
                 }

@@ -248,6 +248,25 @@ class PortsTest {
         assertNull(PortCatalog.osIn("Copy your PC installation to the nfsu1 folder."))
     }
 
+    @Test fun theVersionAPortNamesPicksItsBranch() {
+        val b = listOf(
+            PortsState.SteamBranch("public", "", 1), PortsState.SteamBranch("1_5_12459", "", 2),
+            PortsState.SteamBranch("1_5_12620", "", 3), PortsState.SteamBranch("2_5_old", "Patch 2.5", 4), PortsState.SteamBranch("2_51_old", "", 5),
+        )
+        assertEquals("1_5_12620", PortsState.branchFor("version 1.5.12620 (\"Voidheart\")", b))
+        assertEquals("2_5_old", PortsState.branchFor("macOS game folder (version 2.5)", b))
+        assertNull(PortsState.branchFor("version 3.1", b))
+        assertNull(PortsState.branchFor("Cyberpunk 2077", b))
+    }
+
+    @Test fun aPlansDocumentWithTrailingDataIsRejected() {
+        try {
+            PortCatalog.androidPlans(StringReader(buddyPlans + "{\"bad\":"))
+            throw AssertionError("expected an error")
+        } catch (_: Exception) {
+        }
+    }
+
     @Test fun steamIdsComeFromStoreLinksAndAppNumbers() {
         assertEquals(setOf("10150"), PortCatalog.steamIdsIn("You need PC Prototype (Steam, app 10150, build 19788432)."))
         assertEquals(setOf("382900"), PortCatalog.steamIdsIn("FINAL FANTASY VI (PC, Steam 2015, app 382900)"))
@@ -408,6 +427,16 @@ class PortsTest {
         } catch (_: java.io.IOException) {
         }
         assertFalse(File(outside, "a.bin").exists())
+        // A missing folder beneath the link must not be created outside either.
+        val deeper = tmp.newFolder("lsrc2")
+        File(deeper, "sub/new").mkdirs()
+        File(deeper, "sub/new/b.bin").writeText("y")
+        try {
+            PortData.copy(PortData.Plan(deeper, target, PortData.Shape.FOLDER))
+            throw AssertionError("expected IOException")
+        } catch (_: java.io.IOException) {
+        }
+        assertFalse(File(outside, "new").exists())
         assertNull(PortCatalog.safePath("/sdcard/elsewhere"))
     }
 
@@ -417,6 +446,7 @@ class PortsTest {
         File(outside, "DIABDAT.MPQ").writeText("x")
         java.nio.file.Files.createSymbolicLink(File(src, "link").toPath(), outside.toPath())
         assertNull(PortMatch.locate(src, "DIABDAT.MPQ"))
+        assertNull(PortMatch.locate(src, "link/DIABDAT.MPQ"))
     }
 
     @Test fun aZipSelectorThatMatchesNothingFails() {
