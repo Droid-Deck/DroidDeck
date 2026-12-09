@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Eerste actie: één tik. Tweede actie: dubbeltik.</string>
     <string name="input_toggle_button">Schakelknop</string>
     <string name="input_toggle_button_hint">Tik om vast te houden, tik opnieuw om los te laten. Een menu openen of van profiel wisselen laat de knop los.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Drukt de knop ongeveer tien keer per seconde in zolang je hem vasthoudt.</string>
     <string name="input_button_shape">Vorm</string>
     <string name="input_shape_rounded">Afgerond</string>
     <string name="input_shape_pill">Pil</string>

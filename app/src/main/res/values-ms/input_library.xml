@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Tindakan pertama: satu ketikan. Tindakan kedua: dua ketikan.</string>
     <string name="input_toggle_button">Butang togol</string>
     <string name="input_toggle_button_hint">Ketik untuk menahan, ketik lagi untuk melepaskan. Membuka menu atau menukar profil melepaskan butang.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Menekan butang kira-kira sepuluh kali sesaat selagi anda menahannya.</string>
     <string name="input_button_shape">Bentuk</string>
     <string name="input_shape_rounded">Bulat</string>
     <string name="input_shape_pill">Pil</string>

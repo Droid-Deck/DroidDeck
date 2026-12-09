@@ -58,7 +58,7 @@ data class AirTriggerSetup(
     val rate: RapidFireRate = RapidFireRate.NORMAL,
 ) {
     /** Long press and rapid fire decide when the button is let go, so they press a toggle button as a plain one. */
-    internal val target get() = if (action != AirTriggerAction.TAP && element.toggle) element.copy(toggle = false) else element
+    internal val target get() = if (action != AirTriggerAction.TAP && (element.toggle || element.turbo)) element.copy(toggle = false, turbo = false) else element
 }
 
 object AirTriggerButtons {

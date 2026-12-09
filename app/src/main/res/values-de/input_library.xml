@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Erste Aktion: einmal tippen. Zweite Aktion: zweimal tippen.</string>
     <string name="input_toggle_button">Umschalttaste</string>
     <string name="input_toggle_button_hint">Tippen zum Halten, erneut tippen zum Loslassen. Das Öffnen eines Menüs oder ein Profilwechsel lässt die Taste los.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Drückt die Taste etwa zehnmal pro Sekunde, solange du sie hältst.</string>
     <string name="input_button_shape">Form</string>
     <string name="input_shape_rounded">Abgerundet</string>
     <string name="input_shape_pill">Pille</string>

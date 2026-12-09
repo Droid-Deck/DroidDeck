@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Перша дія: одне натискання. Друга дія: подвійне натискання.</string>
     <string name="input_toggle_button">Кнопка-перемикач</string>
     <string name="input_toggle_button_hint">Торкніться, щоб утримувати, торкніться ще раз, щоб відпустити. Відкриття меню або зміна профілю відпускає кнопку.</string>
+    <string name="input_turbo_button">Турбо</string>
+    <string name="input_turbo_button_hint">Натискає кнопку приблизно десять разів на секунду, поки ви її утримуєте.</string>
     <string name="input_button_shape">Форма</string>
     <string name="input_shape_rounded">Заокруглена</string>
     <string name="input_shape_pill">Капсула</string>

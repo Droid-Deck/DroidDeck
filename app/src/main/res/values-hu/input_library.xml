@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Első művelet: egy koppintás. Második művelet: dupla koppintás.</string>
     <string name="input_toggle_button">Kapcsológomb</string>
     <string name="input_toggle_button_hint">Koppintson a tartáshoz, koppintson újra az elengedéshez. Menü megnyitása vagy profilváltás elengedi a gombot.</string>
+    <string name="input_turbo_button">Turbó</string>
+    <string name="input_turbo_button_hint">Amíg nyomva tartod, másodpercenként nagyjából tízszer nyomja meg a gombot.</string>
     <string name="input_button_shape">Forma</string>
     <string name="input_shape_rounded">Lekerekített</string>
     <string name="input_shape_pill">Kapszula</string>

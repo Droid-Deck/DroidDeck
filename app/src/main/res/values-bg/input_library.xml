@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Първо действие: едно докосване. Второ действие: двойно докосване.</string>
     <string name="input_toggle_button">Превключващ бутон</string>
     <string name="input_toggle_button_hint">Докоснете за задържане, докоснете отново за освобождаване. Отваряне на меню или смяна на профил освобождава бутона.</string>
+    <string name="input_turbo_button">Турбо</string>
+    <string name="input_turbo_button_hint">Натиска бутона около десет пъти в секунда, докато го задържате.</string>
     <string name="input_button_shape">Форма</string>
     <string name="input_shape_rounded">Заоблена</string>
     <string name="input_shape_pill">Капсула</string>

@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Primeira ação: toque único. Segunda ação: toque duplo.</string>
     <string name="input_toggle_button">Botão de alternância</string>
     <string name="input_toggle_button_hint">Toque para manter, toque de novo para soltar. Abrir um menu ou trocar de perfil solta o botão.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Pressiona o botão cerca de dez vezes por segundo enquanto você o segura.</string>
     <string name="input_button_shape">Forma</string>
     <string name="input_shape_rounded">Arredondada</string>
     <string name="input_shape_pill">Pílula</string>

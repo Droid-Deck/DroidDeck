@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Prima azione: tocco singolo. Seconda azione: doppio tocco.</string>
     <string name="input_toggle_button">Pulsante a interruttore</string>
     <string name="input_toggle_button_hint">Tocca per tenere premuto, tocca di nuovo per rilasciare. Aprire un menu o cambiare profilo rilascia il pulsante.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Preme il pulsante circa dieci volte al secondo finché lo tieni premuto.</string>
     <string name="input_button_shape">Forma</string>
     <string name="input_shape_rounded">Arrotondata</string>
     <string name="input_shape_pill">Pillola</string>

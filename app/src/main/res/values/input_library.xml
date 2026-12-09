@@ -115,6 +115,8 @@
     <string name="input_back_taps_hint">First action: single tap. Second action: double tap.</string>
     <string name="input_toggle_button">Toggle button</string>
     <string name="input_toggle_button_hint">Tap to hold, tap again to release. Opening a menu or switching profiles releases the button.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Presses the button about ten times a second while you hold it.</string>
     <string name="input_button_shape">Shape</string>
     <string name="input_shape_rounded">Rounded</string>
     <string name="input_shape_pill">Pill</string>

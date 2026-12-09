@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Ensimmäinen toiminto: yksi napautus. Toinen toiminto: kaksoisnapautus.</string>
     <string name="input_toggle_button">Vaihtopainike</string>
     <string name="input_toggle_button_hint">Napauta pitääksesi, napauta uudelleen vapauttaaksesi. Valikon avaaminen tai profiilin vaihto vapauttaa painikkeen.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Painaa painiketta noin kymmenen kertaa sekunnissa, kun pidät sitä pohjassa.</string>
     <string name="input_button_shape">Muoto</string>
     <string name="input_shape_rounded">Pyöristetty</string>
     <string name="input_shape_pill">Kapseli</string>

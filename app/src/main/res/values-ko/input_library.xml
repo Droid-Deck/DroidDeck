@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">첫 번째 동작: 한 번 탭. 두 번째 동작: 두 번 탭.</string>
     <string name="input_toggle_button">토글 버튼</string>
     <string name="input_toggle_button_hint">탭하여 유지, 다시 탭하여 해제. 메뉴를 열거나 프로필을 전환하면 버튼이 해제됩니다.</string>
+    <string name="input_turbo_button">연사</string>
+    <string name="input_turbo_button_hint">누르고 있는 동안 버튼을 초당 약 10번 누릅니다.</string>
     <string name="input_button_shape">모양</string>
     <string name="input_shape_rounded">둥근 모서리</string>
     <string name="input_shape_pill">알약</string>

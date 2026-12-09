@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">การทำงานแรก: แตะครั้งเดียว การทำงานที่สอง: แตะสองครั้ง</string>
     <string name="input_toggle_button">ปุ่มสลับ</string>
     <string name="input_toggle_button_hint">แตะเพื่อกดค้าง แตะอีกครั้งเพื่อปล่อย การเปิดเมนูหรือสลับโปรไฟล์จะปล่อยปุ่ม</string>
+    <string name="input_turbo_button">เทอร์โบ</string>
+    <string name="input_turbo_button_hint">กดปุ่มประมาณสิบครั้งต่อวินาทีขณะที่คุณกดค้างไว้</string>
     <string name="input_button_shape">รูปร่าง</string>
     <string name="input_shape_rounded">มุมมน</string>
     <string name="input_shape_pill">แคปซูล</string>
