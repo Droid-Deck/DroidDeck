@@ -14,6 +14,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
@@ -38,7 +39,23 @@ class Palette(
     val background: Color, val surface: Color, val surfaceVariant: Color, val line: Color, val line2: Color,
     val onBackground: Color, val onSurfaceVariant: Color,
     val primary: Color, val primary2: Color, val onPrimary: Color, val signal: Color,
-    val good: Color, val error: Color = Color(0xFFFF8A80),
+    val good: Color, val error: Color = Color(0xFFFF8A80), val warning: Color = Color(0xFFFFB547),
+)
+
+data class CustomThemeColors(
+    val background: Int = 0xFF0A0B0D.toInt(),
+    val surface: Int = 0xFF121417.toInt(),
+    val surfaceVariant: Int = 0xFF1A1D22.toInt(),
+    val line: Int = 0xFF262A31.toInt(),
+    val line2: Int = 0xFF343A43.toInt(),
+    val onBackground: Int = 0xFFF2F4F7.toInt(),
+    val onSurfaceVariant: Int = 0xFF9AA3AF.toInt(),
+    val primary: Int = 0xFF1A9FFF.toInt(),
+    val onPrimary: Int = 0xFF03111F.toInt(),
+    val signal: Int = 0xFF1A9FFF.toInt(),
+    val good: Int = 0xFF4CD37F.toInt(),
+    val error: Int = 0xFFFF8A80.toInt(),
+    val warning: Int = 0xFFFFB547.toInt(),
 )
 
 object Themes {
@@ -48,6 +65,7 @@ object Themes {
     const val ELECTRIC = "electric"
     const val INNER_GAMER = "inner_gamer"
     const val GRADIENT = "gradient"
+    const val CUSTOM = "custom"
 
     const val DEFAULT_PRIMARY = 0xFF8B5CF6.toInt()
     const val DEFAULT_SECONDARY = 0xFF22D3EE.toInt()
@@ -55,14 +73,26 @@ object Themes {
     var gradientColors by mutableStateOf(DEFAULT_PRIMARY to DEFAULT_SECONDARY)
         private set
 
+    var customColors by mutableStateOf(CustomThemeColors())
+        private set
+
     const val RGB_SPEEDS = 10
     const val DEFAULT_RGB_SPEED = 3
     const val RGB_HUE_STEP = 3f
+    const val WHITE_RED = "white_red"
+    const val TRUE_BLACK = "true_black"
+    const val DEFAULT_HIGHLIGHT = 0xFF1A9FFF.toInt()
+
+    var trueBlackHighlight by mutableStateOf(DEFAULT_HIGHLIGHT)
+        private set
 
     var rgbSpeed by mutableStateOf(DEFAULT_RGB_SPEED)
         private set
 
-    var rgbHue by mutableStateOf(0f)
+    var customRgbEnabled by mutableStateOf(false)
+        private set
+
+    @Volatile var rgbHue = 0f
         private set
 
     fun moveRgbHue(hue: Float) {
@@ -75,11 +105,24 @@ object Themes {
         rgbSpeed = value
     }
 
+    fun setCustomRgbEnabled(context: Context, enabled: Boolean) {
+        SessionPrefs.setCustomRgbEnabled(context, enabled)
+        customRgbEnabled = enabled
+    }
+
     fun rgbCycleMillis(speed: Int): Int = 30_000 / speed.coerceIn(1, RGB_SPEEDS)
 
     fun loadGradient(context: Context) {
         gradientColors = SessionPrefs.gradientColors(context)
         rgbSpeed = SessionPrefs.rgbSpeed(context)
+        customRgbEnabled = SessionPrefs.customRgbEnabled(context)
+        trueBlackHighlight = SessionPrefs.trueBlackHighlight(context)
+        customColors = SessionPrefs.customThemeColors(context)
+    }
+
+    fun setTrueBlackHighlight(context: Context, highlight: Int) {
+        SessionPrefs.setTrueBlackHighlight(context, highlight)
+        trueBlackHighlight = highlight
     }
 
     fun innerGamer(hue: Float): Palette = ThemeColors.palette(
@@ -92,9 +135,58 @@ object Themes {
         gradientColors = primary to secondary
     }
 
+    fun setCustomColors(context: Context, colors: CustomThemeColors) {
+        SessionPrefs.setCustomThemeColors(context, colors)
+        customColors = colors
+    }
+
+    fun setCustomColor(context: Context, key: String, color: Int) {
+        val current = customColors
+        val updated = when (key) {
+            "background" -> current.copy(background = color)
+            "surface" -> current.copy(surface = color)
+            "surfaceVariant" -> current.copy(surfaceVariant = color)
+            "line" -> current.copy(line = color)
+            "line2" -> current.copy(line2 = color)
+            "onBackground" -> current.copy(onBackground = color)
+            "onSurfaceVariant" -> current.copy(onSurfaceVariant = color)
+            "primary" -> current.copy(primary = color)
+            "onPrimary" -> current.copy(onPrimary = color)
+            "signal" -> current.copy(signal = color)
+            "good" -> current.copy(good = color)
+            "error" -> current.copy(error = color)
+            "warning" -> current.copy(warning = color)
+            else -> return
+        }
+        setCustomColors(context, updated)
+    }
+
+    private fun customPalette(colors: CustomThemeColors, hue: Float? = null): Palette {
+        val rgbPrimary = hue?.let { Color.hsv(it % 360f, 0.9f, 1f) }
+        return Palette(
+            CUSTOM, R.string.theme_custom, R.string.theme_custom_detail,
+            background = Color(colors.background),
+            surface = Color(colors.surface),
+            surfaceVariant = Color(colors.surfaceVariant),
+            line = Color(colors.line),
+            line2 = Color(colors.line2),
+            onBackground = Color(colors.onBackground),
+            onSurfaceVariant = Color(colors.onSurfaceVariant),
+            primary = rgbPrimary ?: Color(colors.primary),
+            primary2 = hue?.let { Color.hsv((it + 60f) % 360f, 0.9f, 1f) } ?: Color(colors.primary),
+            onPrimary = rgbPrimary?.let { if (it.luminance() > 0.18f) Color(0xFF03111F) else Color.White } ?: Color(colors.onPrimary),
+            signal = rgbPrimary ?: Color(colors.signal),
+            good = Color(colors.good),
+            error = Color(colors.error),
+            warning = Color(colors.warning),
+        )
+    }
+
+    fun customRgb(hue: Float): Palette = customPalette(customColors, hue)
+
     fun current(context: Context): Palette {
         val id = SessionPrefs.theme(context)
-        if (id == GRADIENT || id == INNER_GAMER) loadGradient(context)
+        if (id == GRADIENT || id == INNER_GAMER || id == TRUE_BLACK || id == CUSTOM) loadGradient(context)
         return byId(id)
     }
 
@@ -127,12 +219,23 @@ object Themes {
             primary = Color(0xFF2E86FF), primary2 = Color(0xFF2684FF), onPrimary = Color(0xFF03111F), signal = Color(0xFF2E86FF),
             good = Color(0xFF4CD37F),
         ),
+        ThemeColors.trueBlack(DEFAULT_HIGHLIGHT),
+        Palette(
+            WHITE_RED, R.string.theme_white_red, R.string.theme_white_red_detail,
+            background = Color(0xFFF8F8F8), surface = Color(0xFFFFFFFF), surfaceVariant = Color(0xFFF0F0F0), line = Color(0xFFDDDDDD), line2 = Color(0xFFC8C8C8),
+            onBackground = Color(0xFF191919), onSurfaceVariant = Color(0xFF555555),
+            primary = Color(0xFFD62828), primary2 = Color(0xFFB71C1C), onPrimary = Color(0xFFFFFFFF), signal = Color(0xFFD62828),
+            good = Color(0xFF248548),
+        ),
         innerGamer(0f),
         ThemeColors.palette(DEFAULT_PRIMARY, DEFAULT_SECONDARY, R.string.theme_gradient, R.string.theme_gradient_detail),
+        customPalette(customColors),
     )
 
     fun byId(id: String): Palette {
         if (id == INNER_GAMER) return innerGamer(rgbHue)
+        if (id == TRUE_BLACK) return ThemeColors.trueBlack(trueBlackHighlight)
+        if (id == CUSTOM) return if (customRgbEnabled) customPalette(customColors, rgbHue) else customPalette(customColors)
         if (id == GRADIENT) return ThemeColors.palette(gradientColors.first, gradientColors.second, R.string.theme_gradient, R.string.theme_gradient_detail)
         return all.firstOrNull { it.id == id } ?: all[0]
     }
@@ -142,30 +245,81 @@ val LocalPalette = staticCompositionLocalOf { Themes.byId(Themes.GRAPHITE) }
 
 val Palette.onSignal: Color get() = if (signal.luminance() > 0.18f) Color(0xFF03111F) else Color.White
 
+internal val LocalSolidPalette = staticCompositionLocalOf<Palette?> { null }
+
 @Composable
-fun DroidDeckTheme(theme: String? = null, appScale: Int = AppUiPrefs.DEFAULT_SCALE, content: @Composable () -> Unit) {
-    val id = theme ?: SessionPrefs.theme(LocalContext.current)
-    if (id == Themes.INNER_GAMER) InnerGamerHue(Themes.rgbSpeed)
-    val p = Themes.byId(id)
-    val scheme = darkColorScheme(
-        primary = p.primary, onPrimary = p.onPrimary, secondary = p.onSurfaceVariant,
-        background = p.background, onBackground = p.onBackground,
-        surface = p.surface, onSurface = p.onBackground,
-        surfaceVariant = p.surfaceVariant, onSurfaceVariant = p.onSurfaceVariant,
-        error = p.error,
+fun DroidDeckTheme(theme: String? = null, appScale: Int = AppUiPrefs.DEFAULT_SCALE, frost: FrostChoice? = null, content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    remember(context) { Themes.loadGradient(context) }
+    val id = theme ?: SessionPrefs.theme(context)
+    val animatedHue = when {
+        id == Themes.INNER_GAMER -> AnimatedThemeHue(Themes.rgbSpeed, "innerGamer")
+        id == Themes.CUSTOM && Themes.customRgbEnabled -> AnimatedThemeHue(Themes.rgbSpeed, "customThemeRgb")
+        else -> null
+    }
+    val palette = when (id) {
+        Themes.INNER_GAMER -> Themes.innerGamer(animatedHue ?: Themes.rgbHue)
+        Themes.CUSTOM -> if (Themes.customRgbEnabled) Themes.customRgb(animatedHue ?: Themes.rgbHue) else Themes.byId(id)
+        else -> Themes.byId(id)
+    }
+    DroidDeckThemePalette(palette, appScale, frost, content)
+}
+
+@Composable
+private fun AnimatedThemeHue(speed: Int, label: String): Float = key(speed) {
+    val start = remember { Themes.rgbHue }
+    val animatedHue by rememberInfiniteTransition(label = label).animateFloat(
+        start, start + 360f,
+        infiniteRepeatable(
+            tween(Themes.rgbCycleMillis(speed).coerceAtLeast(1), easing = LinearEasing),
+            RepeatMode.Restart,
+        ),
+        label = "hue",
     )
+    val steppedHue by remember {
+        derivedStateOf {
+            ((animatedHue % 360f) / Themes.RGB_HUE_STEP).toInt() * Themes.RGB_HUE_STEP
+        }
+    }
+    SideEffect { Themes.moveRgbHue(steppedHue) }
+    steppedHue
+}
+
+@Composable
+private fun DroidDeckThemePalette(solid: Palette, appScale: Int, frost: FrostChoice?, content: @Composable () -> Unit) {
+    val look = frost?.let { frostLook(solid, it) }
+    val p = if (look == null) solid else solid.frosted(look)
     val baseDensity = LocalDensity.current
     val baseConfiguration = LocalConfiguration.current
     val density = remember(baseDensity, appScale) { scaledAppDensity(baseDensity, appScale) }
     val configuration = remember(baseConfiguration, appScale) { scaledAppConfiguration(baseConfiguration, appScale) }
     CompositionLocalProvider(
         LocalPalette provides p,
+        LocalSolidPalette provides solid.takeIf { look != null },
+        LocalFrost provides look?.veil,
         LocalDensity provides density,
         LocalConfiguration provides configuration,
     ) {
-        MaterialTheme(colorScheme = scheme, typography = ContentDirected) {
+        MaterialTheme(colorScheme = p.scheme(), typography = ContentDirected) {
             FocusGlideHost { ProvideTextStyle(TextStyle(textDirection = TextDirection.Content), content) }
         }
+    }
+}
+
+private fun Palette.scheme() = darkColorScheme(
+    primary = primary, onPrimary = onPrimary, secondary = onSurfaceVariant,
+    background = background, onBackground = onBackground,
+    surface = surface, onSurface = onBackground,
+    surfaceVariant = surfaceVariant, onSurfaceVariant = onSurfaceVariant,
+    error = error,
+)
+
+@Composable
+internal fun SolidSurfaces(content: @Composable () -> Unit) {
+    val solid = LocalSolidPalette.current
+    if (solid == null) content()
+    else CompositionLocalProvider(LocalPalette provides solid, LocalSolidPalette provides null, LocalFrost provides null) {
+        MaterialTheme(colorScheme = solid.scheme(), typography = MaterialTheme.typography, content = content)
     }
 }
 
@@ -182,7 +336,6 @@ private val ContentDirected = Typography().run {
 
 @Composable
 private fun InnerGamerHue(speed: Int) {
-    if (Motion.scale == 0f) return
     key(speed) { InnerGamerCycle(speed) }
 }
 

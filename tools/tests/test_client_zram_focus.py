@@ -1,5 +1,6 @@
 from pathlib import Path
 import subprocess
+import shlex
 import tempfile
 import unittest
 
@@ -16,6 +17,19 @@ def function_source(name):
 
 def run_bash(script, env=None):
     return subprocess.run(['bash', '-c', script], capture_output=True, text=True, timeout=10, env=env)
+
+
+def state_source():
+    source = SCRIPT.read_text()
+    start = source.index('        declare -A _dd_deaf=()')
+    return source[start:source.index('        while kill -0', start)]
+
+
+STATE = state_source()
+
+
+def scan_source():
+    return '\n'.join(function_source(name) for name in ('dd_proc_name', 'dd_zram_scan', 'dd_game_windows', 'dd_behind_game', 'dd_trim_group'))
 
 
 class ClientZramFocusTest(unittest.TestCase):
@@ -37,8 +51,8 @@ class ClientZramFocusTest(unittest.TestCase):
             task(5000014, ['/e/WebKitWebProcess', '4'], ['DROIDDECK_EPIC_HIDDEN=1'])
             task(5000015, [fex, '/e/usr/bin/EpicGamesLauncher'], ['DROIDDECK_EPIC_HIDDEN=10'])
             task(5000016, ['/s/reaper', 'SteamLaunch', 'AppId=413150', '--', 'game'])
-            source = function_source('bl_zram_scan').replace('/proc/[0-9]*', tmp + '/[0-9]*')
-            result = run_bash(source + '\nbl_zram_scan\necho "${_bl_pids[*]}|${_bl_others[*]}|$_bl_game|$_bl_apps"')
+            source = scan_source().replace('/proc/[0-9]*', tmp + '/[0-9]*')
+            result = run_bash(source + '\ndd_zram_scan\necho "${_dd_pids[*]}|${_dd_others[*]}|$_dd_game|$_dd_apps"')
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual('', result.stderr)
         self.assertEqual('5000010 5000011 5000012|5000013 5000014 5000015|1| 413150', result.stdout.strip())
@@ -47,8 +61,8 @@ class ClientZramFocusTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for pid, argv in tasks:
                 self.write_cmd(Path(tmp), pid, argv)
-            source = function_source('bl_zram_scan').replace('/proc/[0-9]*', tmp + '/[0-9]*')
-            return run_bash(source + '\nbl_zram_scan\necho "${_bl_pids[*]}|${_bl_others[*]}|$_bl_game"')
+            source = scan_source().replace('/proc/[0-9]*', tmp + '/[0-9]*')
+            return run_bash(source + '\ndd_zram_scan\necho "${_dd_pids[*]}|${_dd_others[*]}|$_dd_game"')
 
     def test_battlenet_is_compressed_with_the_client_while_one_of_its_games_runs(self):
         launcher = [
@@ -78,124 +92,60 @@ class ClientZramFocusTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual('|6000021 6000022 6000020|0', result.stdout.strip())
 
-    def test_refocus_restarts_the_delay_and_game_exit_restores_a_packed_client(self):
-        source = SCRIPT.read_text()
-        start = source.index('          if [ "$_bl_game" = 1 ] && bl_game_focused; then')
-        stop = source.index('          nap 5', start)
-        body = source[start:stop]
-        harness = '''
-_bl_since=-1 _bl_since_apps= _bl_packed=-1 _bl_unpack=0 _bl_apps=" 413150"
-_bl_pids=(123)
-bl_game_focused() { [ "$focused" = 1 ]; }
-bl_over_cap() { return 1; }
-bl_client_can_pageout() { return 0; }
-bl_client_can_readback() { return 0; }
-bl_zram_send() { echo "send:$1"; }
-tick() {
-  SECONDS=$1 _bl_game=$2 focused=$3
-''' + body + '''
-}
-tick 0 1 1
-tick 5 1 0
-tick 30 1 1
-echo "refocus:$_bl_packed"
-tick 49 1 1
-tick 50 1 1
-tick 55 1 0
-tick 60 0 0
-'''
-        result = run_bash(harness)
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual('', result.stderr)
-        self.assertEqual(['refocus:-1', 'send:1', 'send:0'], result.stdout.splitlines())
-
-    def monitor_harness(self):
-        source = SCRIPT.read_text()
-        start = source.index('          bl_zram_scan\n          bl_memory_read\n')
-        stop = source.index('          nap 5', start)
-        return '''
-_bl_since=-1 _bl_since_apps= _bl_packed=-1 _bl_measured=-1 _bl_unpack=0 _bl_capped=-1 _bl_backoff=30
-_bl_apps=" 413150"
-_bl_pids=(123)
+    TICK = '''
+dd_zram_scan() { _dd_game=$game _dd_pids=(10) _dd_client=(10) _dd_others=() _dd_apps=" 413150"; }
+dd_game_focused() { return $focus; }
+dd_memory_read() { _dd_available=$((available * 1024)) _dd_mem_total=$((7168 * 1024)) _dd_floor=$((896 * 1024)); _dd_target=$((target * 1024)) _dd_swap_room=$((4096 * 1024)) _dd_saving=500 _dd_rate=0 _dd_psi=0; }
+dd_zram_trim() { echo "trim:$NOW"; _dd_trimmed=$((64 * 1024)); }
+dd_zram_usage() { _dd_swap=$((64 * 1024)) _dd_anon=0; }
+dd_session_others() { :; }
 step() { :; }
-bl_zram_scan() { :; }
-bl_memory_read() { :; }
-bl_client_pressure() { :; }
-bl_client_can_pageout() { return 0; }
-bl_client_can_readback() { [ "${readback:-1}" = 1 ]; }
-bl_game_focused() { [ "$focused" = 1 ]; }
-bl_cap_due() { [ "$cap_due" = 1 ]; }
-bl_over_cap() { [ "$over_cap" = 1 ]; }
-bl_zram_send() { echo "send:$1:$3"; }
-tick() {
-  SECONDS=$1 _bl_game=$2 focused=$3 over_cap=$4 cap_due=$5
-''' + source[start:stop] + '\n}\n'
+kill() { echo "back:$NOW"; }
+game=1 focus=0 available=1500 target=1600
+run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; done; }
+'''
 
-    def test_client_toggle_still_disables_automatic_compression(self):
-        result = run_bash(self.monitor_harness() + '''
-BL_ZRAM_CLIENT=0
-tick 0 1 1 0 0
-tick 25 1 1 0 0
-tick 30 0 0 0 0
-''')
+    def tick(self, body):
+        functions = '\n'.join(function_source(name) for name in (
+            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_memory_tick',
+            'dd_largest_first', 'dd_trim_group'))
+        with tempfile.TemporaryDirectory() as tmp:
+            script = (functions + self.TICK + body).replace('/tmp/.dd-zram', tmp + '/ctl')
+            result = run_bash(('NOW=0\nset -u\n' + STATE + script).replace('SECONDS', 'NOW'))
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual('', result.stderr)
-        self.assertEqual('', result.stdout)
+        return result.stdout.splitlines()
 
-    def test_a_new_game_restarts_the_compression_delay(self):
-        result = run_bash(self.monitor_harness() + '''
-tick 0 1 1 0 0
-_bl_apps=" 413150 1245620"
-tick 15 1 1 0 0
-tick 20 1 1 0 0
-echo "starting:$_bl_packed"
-tick 34 1 1 0 0
-tick 35 1 1 0 0
-''')
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual('', result.stderr)
-        self.assertEqual(['starting:-1', 'send:1:client'], result.stdout.splitlines())
+    def test_the_client_behind_a_game_is_trimmed_while_memory_is_short_of_the_target(self):
+        self.assertEqual(['trim:0', 'trim:1', 'trim:2'], self.tick('run 0 2\navailable=1700; run 3 9\n'))
 
-    def test_ram_cap_can_still_compress_an_unfocused_client(self):
-        result = run_bash(self.monitor_harness() + '''
-BL_ZRAM_CLIENT=0 BL_RAM_CAP_MB=1024
-bl_zram_usage() { _bl_rss=$((768 * 1024)); }
-tick 0 1 0 1 1
-echo "cap:$_bl_packed:$_bl_since:$_bl_backoff"
-tick 5 0 0 0 0
-''')
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual('', result.stderr)
-        self.assertEqual(['send:1:client', 'send:1:session', 'cap:0:-1:60', 'send:0:client'], result.stdout.splitlines())
+    def test_nothing_is_requested_while_the_app_holds_the_control_file(self):
+        self.assertEqual(['trim:3'], self.tick(
+            ': > /tmp/.dd-zram.hold; run 0 2\nrm /tmp/.dd-zram.hold; run 3 3\n'))
 
-    def test_game_exit_defers_restore_until_the_session_is_under_the_ram_cap(self):
-        result = run_bash(self.monitor_harness() + '''
-tick 0 1 1 0 0
-tick 20 1 1 0 0
-tick 25 1 0 0 0
-tick 30 0 0 1 0
-echo "deferred:$_bl_unpack:$_bl_packed"
-tick 35 0 0 0 0
-echo "restored:$_bl_unpack"
-''')
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual('', result.stderr)
-        self.assertEqual(['send:1:client', 'deferred:1:-1', 'send:0:client', 'restored:0'], result.stdout.splitlines())
+    def test_nothing_is_read_back_while_memory_is_still_needed(self):
+        self.assertEqual(['trim:0'], self.tick(
+            'run 0 0\ngame=0 available=4000; dd_memory_need() { _dd_need=1 _dd_hard=0 _dd_force=0; }\n'
+            'dd_memory_relieve() { dd_memory_need; }; run 1 40\n'))
 
-    def test_game_exit_defers_readback_under_pressure_even_without_a_ram_cap(self):
-        result = run_bash(self.monitor_harness() + """
-tick 0 1 1 0 0
-tick 20 1 1 0 0
-readback=0
-tick 25 0 0 0 0
-echo "deferred:$_bl_unpack"
-readback=1
-tick 30 0 0 0 0
-echo "restored:$_bl_unpack"
-""")
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual('', result.stderr)
-        self.assertEqual(['send:1:client', 'deferred:1', 'send:0:client', 'restored:0'], result.stdout.splitlines())
+    def test_game_exit_reads_the_client_back_after_a_quiet_half_minute(self):
+        self.assertEqual(['trim:0', 'back:30'], self.tick('run 0 0\ngame=0 available=4000; run 1 40\n'))
+
+    def test_client_in_front_of_a_running_game_is_read_back_and_trimmed_again_later(self):
+        self.assertEqual(['trim:0', 'back:30', 'trim:60'],
+                         self.tick('run 0 0\nfocus=1 available=4000; run 1 44\nfocus=0 available=1500; run 45 60\n'))
+
+    def test_a_short_look_at_the_client_keeps_it_compressed(self):
+        self.assertEqual(['trim:0'], self.tick('run 0 0\navailable=4000; run 1 34\nfocus=1; run 35 38\nfocus=0; run 39 60\n'))
+
+    def test_unknown_focus_keeps_the_client_compressed(self):
+        self.assertEqual(['trim:0'], self.tick('run 0 0\nfocus=2 available=4000; run 1 60\n'))
+
+    def test_client_in_front_waits_for_memory(self):
+        self.assertEqual(['trim:0', 'back:50'], self.tick('run 0 0\nfocus=1 available=1800 target=896; run 1 49\navailable=2500; run 50 60\n'))
+
+    def test_a_client_that_was_never_trimmed_reads_nothing_back(self):
+        self.assertEqual([], self.tick('focus=1 available=4000; run 0 60\n'))
 
     def test_scan_keeps_the_running_game_and_ignores_steams_own_reaper(self):
         temp = tempfile.TemporaryDirectory()
@@ -206,18 +156,19 @@ echo "restored:$_bl_unpack"
         self.write_cmd(root, 30, ['/home/deck/.local/share/Steam/steamrtarm64/steam'])
         self.write_cmd(root, 40, ['/usr/bin/wine', 'game.exe'])
         self.write_cmd(root, 50, ['/usr/bin/FEXInterpreter', '/usr/bin/steamwebhelper'])
-        scan = function_source('bl_zram_scan').replace('for _d in /proc/[0-9]*', 'for _d in "$FAKE"/[0-9]*')
-        result = run_bash('FAKE=%s\n%s\nbl_zram_scan\necho "game=$_bl_game"\necho "apps=${_bl_apps# }"\necho "pids=${_bl_pids[*]}"\necho "others=${_bl_others[*]}"' % (root, scan))
+        scan = scan_source().replace('for _d in /proc/[0-9]*', 'for _d in "$FAKE"/[0-9]*')
+        result = run_bash('FAKE=%s\n%s\ndd_zram_scan\necho "game=$_dd_game"\necho "apps=${_dd_apps# }"\necho "pids=${_dd_pids[*]}"\necho "others=${_dd_others[*]}"' % (root, scan))
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(['game=1', 'apps=1245620', 'pids=30 50', 'others=40'], result.stdout.splitlines())
 
     def test_focus_must_be_the_running_game(self):
-        focus = function_source('bl_game_focused')
+        focus = function_source('dd_game_focused')
         script = '''
 %s
 check() {
-  BL_DESKTOP=$1 BL_LAUNCH_DIR=$2 _bl_apps=$3
-  if bl_game_focused; then echo yes; else echo no; fi
+  DD_DESKTOP=$1 DD_LAUNCH_DIR=$2 _dd_apps=$3
+  dd_game_focused
+  echo $?
 }
 check "" "$dir" " 413150"
 check "" "$dir" " 1245620"
@@ -225,7 +176,10 @@ printf '%%s\\n' '{"focusedApp": 999}' > "$dir/agent/focus.json"
 check "" "$dir" " 413150"
 printf '%%s\\n' '{"focusedApp": 769}' > "$dir/agent/focus.json"
 check "" "$dir" " 413150"
+printf '%%s\\n' '{"t": 2}' > "$dir/agent/focus.json"
+check "" "$dir" " 413150"
 rm -f "$dir/agent/focus.json"
+check "" "$dir" " 413150"
 check 1 "$dir" " 413150"
 check "" "" " 413150"
 ''' % focus
@@ -236,7 +190,134 @@ check "" "" " 413150"
         (launch / 'agent' / 'focus.json').write_text('{"t": 1, "focusedApp": 413150}\n')
         result = run_bash('dir=%s\n%s' % (launch, script))
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(['yes', 'no', 'no', 'no', 'yes', 'yes'], result.stdout.splitlines())
+        self.assertEqual(['0', '1', '1', '1', '2', '2', '0', '0'], result.stdout.splitlines())
+
+    LAUNCHER = 'C:\\Program Files\\Vendor\\Launcher\\Launcher.exe'
+    BROWSER = 'C:\\Program Files\\Vendor\\Web\\WebHelper.exe'
+    GAME = 'S:\\steamapps\\common\\Game\\Game.exe'
+
+    def scan_with_focus(self, tasks, focus, later=None, born=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'proc'
+            root.mkdir()
+            for pid, argv in tasks:
+                self.write_cmd(root, pid, argv)
+            launch = Path(tmp) / 'launch'
+            (launch / 'agent').mkdir(parents=True)
+            if focus is not None:
+                (launch / 'agent' / 'focus.json').write_text(focus)
+            source = scan_source().replace('/proc/[0-9]*', str(root) + '/[0-9]*').replace('/proc/$_p', str(root) + '/$_p')
+            show = 'echo "${_dd_pids[*]}|${_dd_client[*]}|${_dd_others[*]}"'
+            if later is not None:
+                spawn = ''.join('mkdir %s; printf "%%s\\0" %s > %s/cmdline\n' % (root / str(pid), ' '.join(shlex.quote(arg) for arg in argv), root / str(pid))
+                                for pid, argv in born)
+                show = '%sprintf %%s %s > %s/agent/focus.json\ndd_trim_group\necho "${_dd_group[*]}|${!_dd_added[*]}"' % (spawn, shlex.quote(later), launch)
+            result = run_bash('DD_LAUNCH_DIR=%s\n%s\ndd_zram_scan\n%s' % (launch, source, show))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual('', result.stderr)
+        return result.stdout.strip()
+
+    def companion_tasks(self):
+        return [
+            (7000010, ['/s/steamrtarm64/steam', '-gamepadui']),
+            (7000011, ['/s/reaper', 'SteamLaunch', 'AppId=413150', '--', 'proton']),
+            (7000012, ['C:\\windows\\system32\\services.exe']),
+            (7000013, ['c:\\windows\\system32\\steam.exe', 'game']),
+            (7000014, [self.LAUNCHER, '-skipCheck']),
+            (7000015, [self.BROWSER, '--disable-extensions']),
+            (7000016, [self.BROWSER, '--type=renderer']),
+            (7000017, ['/usr/bin/FEXInterpreter', self.BROWSER, '--type=gpu-process']),
+            (7000018, [self.GAME, '-fullscreen']),
+            (7000019, ['/usr/bin/wineserver']),
+        ]
+
+    @staticmethod
+    def focus(*windows, focused=5):
+        listed = ','.join('{"window":%d,"appId":%d,"pid":%d}' % entry for entry in windows)
+        if focused is None:
+            return '{"t":1,"focusedApp":413150,"focusableWindows":[%s]}\n' % listed
+        return '{"t":1,"focusedApp":413150,"focusedWindow":' + str(focused) + ',"focusableApps":[413150,769],"focusableWindows":[%s],"baselayerAppIds":[]}\n' % listed
+
+    def test_launchers_behind_the_running_game_are_compressed_with_the_client(self):
+        self.assertEqual('7000010 7000014 7000015 7000016 7000017|7000010|7000012 7000013 7000018 7000019',
+                         self.scan_with_focus(self.companion_tasks(), self.focus((5, 413150, 7000018), (6, 769, 7000010))))
+
+    def test_only_the_focused_window_protects_its_program(self):
+        windows = ((5, 413150, 7000018), (7, 413150, 7000014))
+        self.assertEqual('7000010 7000014 7000015 7000016 7000017|7000010|7000012 7000013 7000018 7000019',
+                         self.scan_with_focus(self.companion_tasks(), self.focus(*windows)))
+        self.assertEqual('7000010 7000015 7000016 7000017 7000018|7000010|7000012 7000013 7000014 7000019',
+                         self.scan_with_focus(self.companion_tasks(), self.focus(*windows, focused=7)))
+        self.assertEqual('7000010 7000015 7000016 7000017|7000010|7000012 7000013 7000014 7000018 7000019',
+                         self.scan_with_focus(self.companion_tasks(), self.focus(*windows, focused=None)))
+
+    def test_a_focus_change_after_the_scan_is_seen_before_the_trim(self):
+        game = self.focus((5, 413150, 7000018), (7, 413150, 7000014))
+        launcher = self.focus((5, 413150, 7000018), (7, 413150, 7000014), focused=7)
+        other = self.focus((5, 413150, 7000018), (6, 769, 7000010), focused=6)
+        self.assertEqual('7000010 7000014 7000015 7000016 7000017|7000014 7000015 7000016 7000017',
+                         self.scan_with_focus(self.companion_tasks(), game, later=game))
+        self.assertEqual('7000010 7000015 7000016 7000017|7000015 7000016 7000017',
+                         self.scan_with_focus(self.companion_tasks(), game, later=launcher))
+        self.assertEqual('7000010 7000015 7000016 7000017|7000015 7000016 7000017',
+                         self.scan_with_focus(self.companion_tasks(), launcher, later=game))
+        self.assertEqual('7000010|', self.scan_with_focus(self.companion_tasks(), game, later=other))
+        self.assertEqual('7000010|', self.scan_with_focus(self.companion_tasks(), game, later='{}'))
+
+    def test_a_program_started_after_the_scan_protects_its_own_image(self):
+        launcher = self.focus((5, 413150, 7000018), (7, 413150, 7000014), focused=7)
+        fresh = self.focus((8, 413150, 7000020), (7, 413150, 7000014), focused=8)
+        self.assertEqual('7000010 7000015 7000016 7000017|7000015 7000016 7000017',
+                         self.scan_with_focus(self.companion_tasks(), launcher, later=fresh, born=[(7000020, [self.GAME, '-fullscreen'])]))
+        self.assertEqual('7000010 7000015 7000016 7000017|7000015 7000016 7000017',
+                         self.scan_with_focus(self.companion_tasks(), launcher, later=fresh,
+                                              born=[(7000020, ['/usr/bin/FEXInterpreter', self.GAME])]))
+
+    def test_a_focused_program_that_cannot_be_read_withholds_the_added_processes(self):
+        launcher = self.focus((5, 413150, 7000018), (7, 413150, 7000014), focused=7)
+        gone = self.focus((8, 413150, 7000020), (7, 413150, 7000014), focused=8)
+        self.assertEqual('7000010|', self.scan_with_focus(self.companion_tasks(), launcher, later=gone))
+        self.assertEqual('7000010|7000010|7000012 7000013 7000014 7000015 7000016 7000017 7000018 7000019',
+                         self.scan_with_focus(self.companion_tasks(), self.focus((8, 413150, 7000020))))
+
+    def test_a_native_program_in_front_protects_nothing_else(self):
+        tasks = self.companion_tasks() + [(7000021, ['/s/steamapps/common/Native/game.bin'])]
+        native = self.focus((5, 413150, 7000021))
+        self.assertEqual('7000010 7000014 7000015 7000016 7000017 7000018|7000014 7000015 7000016 7000017 7000018',
+                         self.scan_with_focus(tasks, native, later=native))
+
+    def test_a_recheck_without_a_window_of_the_running_game_withholds_the_added_processes(self):
+        source = scan_source().replace('/proc/$_p', '/nonexistent/$_p')
+        for focus in ('{}', self.focus((9, 0, 7000014), focused=9), None):
+            write = 'rm -f "$DD_LAUNCH_DIR/agent/focus.json"' if focus is None else 'printf %%s %s > "$DD_LAUNCH_DIR/agent/focus.json"' % shlex.quote(focus)
+            with tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / 'agent').mkdir()
+                result = run_bash('DD_LAUNCH_DIR=%s\n%s\n_dd_game=1 _dd_apps=" 413150"\n'
+                                  'declare -A _dd_image=([7000014]=%s)\n%s\n'
+                                  'dd_game_windows\ndd_behind_game 7000014 && echo signal || echo withheld'
+                                  % (tmp, source, shlex.quote(self.LAUNCHER.lower()), write))
+            self.assertEqual('withheld', result.stdout.strip(), (focus, result.stderr))
+
+    def test_the_program_in_front_keeps_every_process_of_its_own(self):
+        self.assertEqual('7000010 7000014 7000018|7000010|7000012 7000013 7000015 7000016 7000017 7000019',
+                         self.scan_with_focus(self.companion_tasks(), self.focus((5, 413150, 7000015))))
+
+    def test_without_a_window_of_the_running_game_nothing_changes(self):
+        unchanged = '7000010|7000010|7000012 7000013 7000014 7000015 7000016 7000017 7000018 7000019'
+        self.assertEqual(unchanged, self.scan_with_focus(self.companion_tasks(), None))
+        self.assertEqual(unchanged, self.scan_with_focus(self.companion_tasks(), '{"t":1,"focusedApp":413150}\n'))
+        self.assertEqual(unchanged, self.scan_with_focus(self.companion_tasks(), self.focus((6, 769, 7000010), (7, 999, 7000018))))
+        tasks = [task for task in self.companion_tasks() if task[0] != 7000011]
+        self.assertEqual('7000010|7000010|7000012 7000013 7000014 7000015 7000016 7000017 7000018 7000019',
+                         self.scan_with_focus(tasks, self.focus((5, 413150, 7000018))))
+
+    def test_the_client_is_trimmed_largest_first(self):
+        source = function_source('dd_largest_first')
+        result = run_bash('declare -A anon=([10]=300 [20]=900 [30]=300 [40]=0)\n'
+                          'dd_zram_usage() { _dd_anon=${anon[$1]}; }\n%s\n'
+                          'dd_largest_first 10 20 30 40; echo "${_dd_sorted[*]}"\ndd_largest_first; echo "[${_dd_sorted[*]}]"' % source)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(['20 10 30 40', '[]'], result.stdout.splitlines())
 
     @staticmethod
     def write_cmd(root, pid, args):

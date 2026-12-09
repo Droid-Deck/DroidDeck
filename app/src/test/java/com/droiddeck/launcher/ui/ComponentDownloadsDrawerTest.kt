@@ -3,12 +3,16 @@ package com.droiddeck.launcher.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -16,15 +20,18 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.ComponentsManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -69,6 +76,29 @@ class ComponentDownloadsDrawerTest {
         compose.onNodeWithText("dxvk-3.1.1-linux").assertDoesNotExist()
         compose.onNodeWithText("DD-dxvk-3.1.1+153-nightly").performClick()
         assertEquals(listOf(nightly), requested)
+    }
+
+    @Config(qualifiers = "w800dp-h800dp")
+    @Test fun nightlySelectionSurvivesCrossingTheColumnThreshold() {
+        val stable = ComponentsManager.CatalogItem("dxvk-3.1.1-linux.wcp", "dxvk", "Dxvk-Linux", "https://github.com/example/s", 100, "sha256:test")
+        val nightly = ComponentsManager.CatalogItem("DD-dxvk-3.1.1+153-nightly.wcp", "dxvk", ComponentsManager.DD_NIGHTLY, "https://github.com/example/n", 100, "sha256:test")
+        val twoColumns = mutableStateOf(false)
+        lateinit var menu: MenuHost
+        show(catalog = listOf(stable, nightly), twoColumns = twoColumns, captureHost = { menu = it })
+        val chooser = compose.onNodeWithTag("cmp-download-dxvk")
+        val nightlyRow = compose.onNodeWithText(nightly.file.removeSuffix(".wcp"))
+        val narrowLeft = chooser.getUnclippedBoundsInRoot().left
+        chooser.performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText(RuntimeEnvironment.getApplication().getString(R.string.comp_channel_nightly)).performClick()
+        nightlyRow.assertExists()
+        compose.runOnIdle { menu.open = null; twoColumns.value = true }
+        assertTrue(chooser.getUnclippedBoundsInRoot().left > narrowLeft)
+        chooser.performSemanticsAction(SemanticsActions.OnClick)
+        nightlyRow.assertExists()
+        compose.runOnIdle { menu.open = null; twoColumns.value = false }
+        assertEquals(narrowLeft, chooser.getUnclippedBoundsInRoot().left)
+        chooser.performSemanticsAction(SemanticsActions.OnClick)
+        nightlyRow.assertExists()
     }
 
     @Test fun controllerPicksNightlyOnItsTabThenDownloadsItFromTheRow() {
@@ -159,18 +189,28 @@ class ComponentDownloadsDrawerTest {
         checking: Boolean = false,
         onRefresh: () -> Unit = {},
         onDownload: (ComponentsManager.CatalogItem) -> Unit = {},
+        twoColumns: State<Boolean>? = null,
+        captureHost: (MenuHost) -> Unit = {},
     ) {
         compose.setContent {
             inputMode = LocalInputModeManager.current
             DroidDeckTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    ComponentDownloadsDrawerGroup(
-                        host = rememberMenuHost(), catalog = catalog, catalogAt = 0,
-                        checking = checking,
-                        packages = packages,
-                        downloads = downloads, onRefresh = onRefresh, onDownload = onDownload,
-                        track = { Modifier.testTag(it) },
-                    )
+                    val host = rememberMenuHost()
+                    captureHost(host)
+                    val content: @androidx.compose.runtime.Composable () -> Unit = {
+                        ComponentDownloadsDrawerGroup(
+                            host = host, catalog = catalog, catalogAt = 0,
+                            checking = checking,
+                            packages = packages,
+                            downloads = downloads, onRefresh = onRefresh, onDownload = onDownload,
+                            track = { Modifier.testTag(it) },
+                        )
+                    }
+                    if (twoColumns == null) content() else DrawerColumns(twoColumns.value) {
+                        SettingsGroup("Profile") { Text("Profile settings") }
+                        content()
+                    }
                 }
             }
         }

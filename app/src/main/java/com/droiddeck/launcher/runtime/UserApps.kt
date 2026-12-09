@@ -14,6 +14,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.core.Hashes
+import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.store.FlathubApi
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,6 +36,8 @@ object UserApps {
     private const val GITHUB_REPO = "github-repo"
     private const val GITHUB_TAG = "github-tag"
     private const val GITHUB_PUBLISHED = "github-published"
+    private const val GITHUB_ASSET = "github-asset"
+    private const val FEED = "update-feed"
 
     enum class Kind { SCRIPT, APPIMAGE, FLATPAK }
 
@@ -42,10 +45,15 @@ object UserApps {
         val key: String, val kind: Kind, val name: String, val icon: Any?, val detail: String?,
         val program: String, val args: List<String>, val copied: Boolean = false,
         val repo: String? = null, val version: String? = null,
-        val fex: String = LinuxFex.AUTO, val arch: String? = null,
-    )
+        val fex: String = LinuxFex.AUTO, val arch: String? = null, val feed: String? = null,
+    ) {
+        val updatable get() = repo != null || feed != null
+    }
 
-    class Release(val tag: String, val published: String, val asset: String, val url: String, val sha256: String? = null)
+    class Release(
+        val tag: String, val published: String, val asset: String, val url: String,
+        val sha256: String? = null, val sha512: String? = null,
+    )
 
     sealed class UpdateCheck {
         class Current(val tag: String) : UpdateCheck()
@@ -56,7 +64,8 @@ object UserApps {
     sealed class Source {
         class Script(val file: File) : Source()
         class AppImage(val file: File) : Source()
-        class GitHub(val repo: String) : Source()
+        class GitHub(val repo: String, val asset: String? = null) : Source()
+        class Feed(val url: String) : Source()
         class Flatpak(val id: String) : Source()
         class FlatpakBundle(val file: File) : Source()
     }
@@ -90,6 +99,7 @@ object UserApps {
                 "appimage:${item.id}", Kind.APPIMAGE, item.name, item.icon, item.comment, AppImageManager.LAUNCHER, listOf(item.guestDir),
                 repo = FileUtils.readString(File(dir, GITHUB_REPO))?.trim(), version = FileUtils.readString(File(dir, GITHUB_TAG))?.trim(),
                 fex = LinuxFex.mode(dir), arch = FileUtils.readString(File(dir, "arch"))?.trim()?.takeIf { it.isNotEmpty() },
+                feed = FileUtils.readString(File(dir, FEED))?.trim()?.takeIf { it.isNotEmpty() },
             )
         }
         val flatpaks = FlatpakManager.installedApps(context).map { app ->
@@ -113,7 +123,8 @@ object UserApps {
             when (val s = request.source) {
                 is Source.Script -> addScript(context, s.file, name, icon, request.meta, onProgress)
                 is Source.AppImage -> AppImageManager.import(context, s.file, name, icon, request.meta) { onProgress(it, -1) }
-                is Source.GitHub -> addFromGitHub(context, s.repo, name, icon, onProgress)
+                is Source.GitHub -> addFromGitHub(context, s.repo, s.asset, name, icon, onProgress)
+                is Source.Feed -> addFromFeed(context, s.url, name, icon, onProgress)
                 is Source.Flatpak -> addFlatpak(context, s.id, name, icon, onProgress)
                 is Source.FlatpakBundle -> addFlatpakBundle(context, s.file, name, icon, onProgress)
             }
@@ -174,9 +185,10 @@ object UserApps {
 
     fun binds(context: Context): List<String> {
         val internal = Environment.getExternalStorageDirectory().canonicalPath
+        val mounted = SessionPrefs.mountSharedStorage(context)
         return root(context).listFiles().orEmpty().mapNotNull { dir ->
             val target = runCatching { Os.readlink(File(dir, "files").path) }.getOrNull() ?: return@mapNotNull null
-            target.takeIf { !it.startsWith("$internal/") && File(it).isDirectory }
+            target.takeIf { !(mounted && it.startsWith("$internal/")) && File(it).isDirectory }
         }.distinct()
     }
 
@@ -305,14 +317,26 @@ object UserApps {
         return if (repo.isEmpty() || repo == "." || repo == "..") null else "${m.groupValues[1]}/$repo"
     }
 
-    internal fun pickAsset(names: List<String>): String? {
+    fun githubAsset(input: String): String? =
+        Regex("github\\.com/[\\w.-]+/[\\w.-]+/releases/(?:download/[^/]+|latest/download)/([^/?#]+\\.appimage)(?:[?#].*)?$", RegexOption.IGNORE_CASE)
+            .find(input.trim())?.groupValues?.get(1)?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull() }
+
+    private fun assetVariant(name: String): Set<String> =
+        name.lowercase().replace(Regex("x86[_-]64|amd64"), "x64").replace(Regex("x86[_-]32|i[36]86"), "x32")
+            .split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() && !Regex("[0-9a-f]{7,}|v?[0-9]+").matches(it) }.toSet()
+
+    internal fun pickAsset(names: List<String>, wanted: String? = null): String? {
         val images = names.filter { it.endsWith(".appimage", ignoreCase = true) }
+        if (wanted != null) {
+            images.firstOrNull { it == wanted }?.let { return it }
+            images.firstOrNull { assetVariant(it) == assetVariant(wanted) }?.let { return it }
+        }
         return images.firstOrNull { Regex("aarch64|arm64", RegexOption.IGNORE_CASE).containsMatchIn(it) }
             ?: images.firstOrNull { !Regex("x86_64|x86-64|amd64|x64|i[36]86|armhf|armv7", RegexOption.IGNORE_CASE).containsMatchIn(it) }
             ?: images.firstOrNull { Regex("x86_64|x86-64|amd64|x64", RegexOption.IGNORE_CASE).containsMatchIn(it) }
     }
 
-    private fun latestRelease(context: Context, repo: String): Pair<Release?, String?> {
+    private fun latestRelease(context: Context, repo: String, wanted: String? = null): Pair<Release?, String?> {
         val body = Downloader.downloadString("https://api.github.com/repos/$repo/releases?per_page=15")
         val releases = body?.let { runCatching { JSONArray(it) }.getOrNull() }
             ?: return null to context.getString(R.string.user_apps_github_unreachable, repo)
@@ -321,7 +345,7 @@ object UserApps {
             if (r.optBoolean("draft")) return@mapNotNull null
             val assets = r.optJSONArray("assets") ?: return@mapNotNull null
             val byName = (0 until assets.length()).associate { j -> assets.getJSONObject(j).let { it.getString("name") to it } }
-            pickAsset(byName.keys.toList())?.let { asset ->
+            pickAsset(byName.keys.toList(), wanted)?.let { asset ->
                 r.optBoolean("prerelease") to byName.getValue(asset).let { a ->
                     Release(r.optString("tag_name", asset), r.optString("published_at"), asset, a.getString("browser_download_url"),
                         Hashes.githubSha256(a.optString("digest")))
@@ -333,22 +357,26 @@ object UserApps {
     }
 
     private fun withDownload(context: Context, release: Release, onProgress: (String, Int) -> Unit, use: (File) -> String?): String? {
-        val download = File(context.cacheDir, "github-${release.asset}")
+        val download = File(File(context.cacheDir, "user-apps").apply { mkdirs() }, release.asset)
         try {
             val label = context.getString(R.string.user_apps_downloading, release.asset)
             val ok = Downloader.downloadFile(release.url, download, false, release.sha256) { f -> onProgress(label, if (f < 0) -1 else Math.round(f * 100f)) }
-            return if (ok) use(download) else context.getString(R.string.user_apps_download_failed)
+            if (!ok) return context.getString(R.string.user_apps_download_failed)
+            if (release.sha512 != null && !Hashes.sha512(download).equals(release.sha512, ignoreCase = true)) {
+                return context.getString(R.string.selfinst_checksum_mismatch)
+            }
+            return use(download)
         } finally {
             download.delete()
         }
     }
 
     private fun githubMeta(repo: String, release: Release) =
-        mapOf(GITHUB_REPO to repo, GITHUB_TAG to release.tag, GITHUB_PUBLISHED to release.published)
+        mapOf(GITHUB_REPO to repo, GITHUB_TAG to release.tag, GITHUB_PUBLISHED to release.published, GITHUB_ASSET to release.asset)
 
-    private fun addFromGitHub(context: Context, repo: String, name: String?, icon: File?, onProgress: (String, Int) -> Unit): String? {
+    private fun addFromGitHub(context: Context, repo: String, asset: String?, name: String?, icon: File?, onProgress: (String, Int) -> Unit): String? {
         onProgress(context.getString(R.string.user_apps_github_checking, repo), -1)
-        val (release, problem) = latestRelease(context, repo)
+        val (release, problem) = latestRelease(context, repo, asset)
         if (release == null) return problem
         return withDownload(context, release, onProgress) { file ->
             AppImageManager.import(context, file, name ?: repo.substringAfter('/'), icon, githubMeta(repo, release)) { onProgress(it, -1) }
@@ -379,19 +407,57 @@ object UserApps {
         return urls + listOfNotNull(avatar)
     }
 
+    internal fun parseFeed(feed: String, body: String): Release? {
+        val top = body.lineSequence().filter { it.isNotEmpty() && !it[0].isWhitespace() && ':' in it }
+            .associate { it.substringBefore(':').trim() to it.substringAfter(':').trim().trim('\'', '"') }
+        val version = top["version"]?.takeIf { it.isNotEmpty() } ?: return null
+        val path = top["path"]?.takeIf { it.endsWith(".AppImage", ignoreCase = true) && '/' !in it && ".." !in it } ?: return null
+        val sha512 = top["sha512"]?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }
+            ?.takeIf { it.size == 64 }?.joinToString("") { "%02x".format(it) } ?: return null
+        val base = feed.substringBeforeLast('/', "").takeIf { it.startsWith("https://") } ?: return null
+        return Release(version, top["releaseDate"].orEmpty(), path, "$base/$path", sha512 = sha512)
+    }
+
+    private fun feedRelease(context: Context, feed: String): Release? =
+        Downloader.downloadString(feed)?.let { parseFeed(feed, it) }
+
+    private fun feedMeta(feed: String, release: Release) =
+        mapOf(FEED to feed, GITHUB_TAG to release.tag, GITHUB_PUBLISHED to release.published, GITHUB_ASSET to release.asset)
+
+    private fun addFromFeed(context: Context, feed: String, name: String?, icon: File?, onProgress: (String, Int) -> Unit): String? {
+        onProgress(context.getString(R.string.user_apps_github_checking, name ?: feed), -1)
+        val release = feedRelease(context, feed) ?: return context.getString(R.string.user_apps_update_failed)
+        return withDownload(context, release, onProgress) { file ->
+            AppImageManager.import(context, file, name ?: release.asset.substringBefore('-'), icon, feedMeta(feed, release)) { onProgress(it, -1) }
+        }
+    }
+
+    internal fun isNewer(release: Release, published: String, installed: String?): Boolean =
+        if (published.isNotEmpty() && release.published.isNotEmpty()) {
+            val feed = runCatching { java.time.Instant.parse(release.published) }.getOrNull()
+            val have = runCatching { java.time.Instant.parse(published) }.getOrNull()
+            if (feed != null && have != null) feed > have else release.published > published
+        } else release.tag != installed
+
     fun checkUpdate(context: Context, app: App): UpdateCheck {
+        app.feed?.let { feed ->
+            val release = feedRelease(context, feed) ?: return UpdateCheck.Failed(context.getString(R.string.user_apps_update_failed))
+            val published = FileUtils.readString(File(AppImageManager.dir(context, app.key.substringAfter(':')), GITHUB_PUBLISHED))?.trim().orEmpty()
+            return if (isNewer(release, published, app.version)) UpdateCheck.Available(release) else UpdateCheck.Current(app.version ?: release.tag)
+        }
         val repo = app.repo ?: return UpdateCheck.Failed(context.getString(R.string.user_apps_update_failed))
-        val (release, problem) = latestRelease(context, repo)
+        val dir = AppImageManager.dir(context, app.key.substringAfter(':'))
+        val (release, problem) = latestRelease(context, repo, FileUtils.readString(File(dir, GITHUB_ASSET))?.trim()?.takeIf { it.isNotEmpty() })
         if (release == null) return UpdateCheck.Failed(problem ?: context.getString(R.string.user_apps_update_failed))
-        val published = FileUtils.readString(File(AppImageManager.dir(context, app.key.substringAfter(':')), GITHUB_PUBLISHED))?.trim().orEmpty()
-        val newer = if (published.isNotEmpty() && release.published.isNotEmpty()) release.published > published else release.tag != app.version
-        return if (newer) UpdateCheck.Available(release) else UpdateCheck.Current(app.version ?: release.tag)
+        val published = FileUtils.readString(File(dir, GITHUB_PUBLISHED))?.trim().orEmpty()
+        return if (isNewer(release, published, app.version)) UpdateCheck.Available(release) else UpdateCheck.Current(app.version ?: release.tag)
     }
 
     fun update(context: Context, app: App, release: Release, onProgress: (String, Int) -> Unit): String? {
-        val repo = app.repo ?: return context.getString(R.string.user_apps_update_failed)
+        val meta = app.feed?.let { feedMeta(it, release) }
+            ?: app.repo?.let { githubMeta(it, release) } ?: return context.getString(R.string.user_apps_update_failed)
         return withDownload(context, release, onProgress) { file ->
-            AppImageManager.replace(context, app.key.substringAfter(':'), file, githubMeta(repo, release)) { onProgress(it, -1) }
+            AppImageManager.replace(context, app.key.substringAfter(':'), file, meta) { onProgress(it, -1) }
         }
     }
 
@@ -411,7 +477,8 @@ object UserApps {
         if (!file.isFile) return context.getString(R.string.user_apps_file_gone)
         if (!FlatpakManager.ready(context)) FlatpakManager.setup(context, onProgress)?.let { return it }
         val shared = Environment.getExternalStorageDirectory().canonicalPath
-        val copy = File(LinuxRuntime.rootDir(context), "tmp/droiddeck-bundle.flatpak").takeIf { !file.canonicalPath.startsWith("$shared/") }
+        val copy = File(LinuxRuntime.rootDir(context), "tmp/droiddeck-bundle.flatpak")
+            .takeIf { !SessionPrefs.mountSharedStorage(context) || !file.canonicalPath.startsWith("$shared/") }
         try {
             if (copy != null) {
                 onProgress(context.getString(R.string.user_apps_copying, file.name), -1)

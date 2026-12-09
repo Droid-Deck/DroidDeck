@@ -21,6 +21,7 @@ import com.droiddeck.launcher.update.SelfInstaller
 import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.artifact.GitHubArtifacts
 import com.droiddeck.launcher.core.FileUtils
+import com.droiddeck.launcher.update.UpdateWatch
 
 internal class UpdatesMenu(private val activity: Activity, private val ui: Handler) {
     var catalog by mutableStateOf<AppUpdates.Catalog?>(null)
@@ -51,6 +52,7 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
         onDismissPermission = { askPermission = false; pending = null },
         onSourcesChanged = ::sourcesChanged,
         onSource = ::chooseSource,
+        onSeen = { r -> UpdateWatch.seen(activity, r) },
     )
 
     val hasUpdate: Boolean get() = AppUpdates.hasUpdate(catalog, follow)
@@ -103,6 +105,7 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
         val selected = f.copy(sourceId = follow.sourceId)
         AppUpdates.setFollow(activity, selected)
         follow = selected
+        UpdateWatch.sync(activity, selected, catalog?.let { AppUpdates.release(it, selected) })
         error = null
     }
 
@@ -159,7 +162,17 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
         percent = 0
         Thread({
             val result = runCatching {
-                val file = SelfInstaller.download(activity, apk) { pct -> ui.post { percent = pct } }
+                val file = try {
+                    SelfInstaller.download(activity, apk) { pct -> ui.post { percent = pct } }
+                } catch (e: java.io.IOException) {
+                    // Each push replaces a test build's APK, so a list read before the push names a file that is gone.
+                    if (r.pr <= 0) throw e
+                    val fresh = runCatching { AppUpdates.refresh(activity, sourceId) }.getOrNull() ?: throw e
+                    val newer = fresh.tests.firstOrNull { it.tag == r.tag }?.apk?.takeIf { it.url != apk.url || it.sha256 != apk.sha256 } ?: throw e
+                    AppUpdates.installBlock(fresh.tests.first { it.tag == r.tag })?.let { throw e }
+                    ui.post { percent = 0 }
+                    SelfInstaller.download(activity, newer) { pct -> ui.post { percent = pct } }
+                }
                 if (!RepositorySources.isCurrent(
                         activity, AppUpdates.SOURCE_SCOPE, AppUpdates.sourceBuiltIns(), sourceId, sourceGeneration,
                     )) {

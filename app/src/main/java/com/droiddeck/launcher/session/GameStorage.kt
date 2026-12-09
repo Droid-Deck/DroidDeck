@@ -43,22 +43,40 @@ object GameStorage {
         }
     }
 
+    fun isFat32(path: String): Boolean = runCatching { isFat32(path, File("/proc/mounts").readText()) }.getOrDefault(false)
+
+    /** Android mounts FAT32 as vfat and exFAT as exfat; /storage is a FUSE view, so the lookup uses the raw mount. */
+    internal fun isFat32(path: String, mounts: String): Boolean {
+        val raw = UsbLink.rawPath(path)
+        return mounts.lineSequence().map { it.split(' ') }
+            .filter { it.size >= 3 }
+            .filter { val point = it[1].replace("\\040", " "); raw == point || raw.startsWith("${point.trimEnd('/')}/") }
+            .maxByOrNull { it[1].length }?.get(2) == "vfat"
+    }
+
     fun effective(context: Context): Option? {
         val pref = SessionPrefs.gameStorage(context)
         return when {
             pref == SessionPrefs.GAME_STORAGE_OFF -> null
             pref.isEmpty() -> options(context).firstOrNull()?.let { Option(it.name, it.path) }
-            else -> Option(SessionPrefs.gameStorageLabel(context), pref).takeIf { attached(File(pref)) }
+            else -> reachable(pref).let { path -> Option(SessionPrefs.gameStorageLabel(context), path).takeIf { attached(File(path)) } }
         }
     }
 
     fun disconnected(context: Context): Boolean {
         val pref = SessionPrefs.gameStorage(context)
-        return pref.isNotEmpty() && pref != SessionPrefs.GAME_STORAGE_OFF && !attached(File(pref))
+        return pref.isNotEmpty() && pref != SessionPrefs.GAME_STORAGE_OFF && !attached(File(reachable(pref)))
     }
 
-    internal fun attached(path: File): Boolean =
-        attached(path, runCatching { Environment.getExternalStorageState(path) }.getOrNull())
+    internal fun reachable(path: String, usable: (File) -> Boolean = { it.isDirectory && it.canWrite() }): String {
+        val alias = UsbLink.storagePath(path)
+        return if (alias != path && !usable(File(path)) && usable(File(alias))) alias else path
+    }
+
+    internal fun attached(
+        path: File,
+        stateOf: (File) -> String? = { runCatching { Environment.getExternalStorageState(it) }.getOrNull() },
+    ): Boolean = attached(path, stateOf(File(UsbLink.storagePath(path.path))))
 
     internal fun attached(
         path: File,
@@ -66,8 +84,9 @@ object GameStorage {
         externalStoragePath: Boolean = isExternalStoragePath(path),
     ): Boolean = when {
         state == Environment.MEDIA_MOUNTED || state == Environment.MEDIA_MOUNTED_READ_ONLY -> true
+        path.isDirectory -> true
         externalStoragePath -> false
-        state == Environment.MEDIA_UNKNOWN || state == null -> path.isDirectory || path.parentFile?.isDirectory == true
+        state == Environment.MEDIA_UNKNOWN || state == null -> path.parentFile?.isDirectory == true
         else -> false
     }
 
@@ -87,11 +106,11 @@ object GameStorage {
 
     fun gamesFolderLibraries(context: Context): List<Library> {
         if (SessionPrefs.gameStorage(context).isNotEmpty()) return emptyList()
-        val card = effective(context)?.let { canonical(File(it.path)) }
-        val added = SteamLibraries.list(context).map { canonical(it.host) }
+        val card = effective(context)?.let { SteamLibraries.canonical(File(it.path)) }
+        val added = SteamLibraries.list(context).map { SteamLibraries.canonical(it.host) }
         val sm = context.getSystemService(StorageManager::class.java)
         return AddedGames.roots(context).mapNotNull { root ->
-            val host = canonical(root.host)
+            val host = SteamLibraries.canonical(root.host)
             if (!hasInstalledGames(root.host)) return@mapNotNull null
             if ('"' in root.guest || '\\' in root.guest || !root.host.isDirectory || !root.host.canWrite()) return@mapNotNull null
             if (card != null && (host == card || host.startsWith("$card/") || card.startsWith("$host/"))) return@mapNotNull null
@@ -105,8 +124,6 @@ object GameStorage {
 
     internal fun hasInstalledGames(root: File): Boolean =
         File(root, "steamapps").listFiles { f -> f.isFile && f.name.startsWith("appmanifest_") && f.name.endsWith(".acf") }?.isNotEmpty() == true
-
-    private fun canonical(file: File): String = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
 
     fun labelFor(context: Context, path: String): String =
         options(context).firstOrNull { it.path == path }?.name

@@ -70,8 +70,19 @@ def mapping(root):
 
 
 def tools(root):
+    c = compat()
+    wrapper = os.path.join(root, "compatibilitytools.d", c["TOOL"])
+    complete = os.access(os.path.join(wrapper, c["LAUNCHER"]), os.X_OK) and os.path.isfile(os.path.join(wrapper, "toolmanifest.vdf"))
+    if c["TOOL"].lower() not in c["local_tools"](root) or not complete:
+        depot = c["find_source"](root, runnable=True)
+        if depot is not None:
+            try:
+                c["build_tool"](wrapper, depot)
+            except OSError:
+                pass
     found = {}
-    for base in [os.path.join(root, "compatibilitytools.d")] + list(SYSTEM_TOOLS):
+    bases = [os.path.join(root, "compatibilitytools.d")] + list(SYSTEM_TOOLS)
+    for base in bases:
         try:
             entries = sorted(os.listdir(base))
         except OSError:
@@ -89,6 +100,31 @@ def tools(root):
     return found
 
 
+def startable(root, available):
+    c = compat()
+    sources = dict(c["OWN_TOOLS"])
+    return {name: tool for name, tool in available.items()
+            if name not in sources or c["find_source"](root, sources[name], runnable=True)}
+
+
+def missing_proton(root):
+    c = compat()
+    for library in c["libraries"](root):
+        text = read_text(os.path.join(library, "steamapps", "appmanifest_%s.acf" % c["PROTON_ARM64_APPID"]))
+        if text is None:
+            continue
+        tokens = c["tokenize"](text)
+        sizes = tuple(c["manifest_number"](tokens, key) // 2 ** 20 for key in ("BytesDownloaded", "BytesToDownload", "BytesToStage"))
+        try:
+            st = os.statvfs(library)
+            free = "%d MB" % (st.f_bavail * st.f_frsize // 2 ** 20)
+        except OSError:
+            free = "unknown"
+        return ("%s has not finished downloading in Steam (%d of %d MB downloaded, %d MB to unpack, %s free in %s); "
+                "keep Steam open until it finishes" % ((c["SOURCES"][0],) + sizes + (free, library)))
+    return "no Proton is installed yet; open Steam and keep it open until it has downloaded %s" % c["SOURCES"][0]
+
+
 def state_default():
     try:
         with open(STATE, encoding="utf-8") as f:
@@ -98,15 +134,29 @@ def state_default():
         return None
 
 
+def newest_own(available):
+    c = compat()
+    builds = c["own_builds"]([{"name": name, "dir": os.path.basename(folder)} for name, (folder, _) in available.items()])
+    return max(builds, key=lambda t: (c["build_key"](t["dir"]), t["dir"]))["name"] if builds else None
+
+
 def choose_tool(appid, current, available):
+    c = compat()
+    newest = newest_own(available)
     for key, why in ((appid, "Steam's choice for this title"), ("0", "Steam's default")):
         name = current.get(key)
         if name in available:
             return name, why
-    c = compat()
-    for name in (state_default(), c["TOOL"], c["TOOL_11"]):
+        if newest and isinstance(name, str) and name.startswith(c["OWN_PROTON"]):
+            return newest, "%s, replacing the removed %s" % (why, name)
+    default = state_default()
+    if newest and isinstance(default, str) and default.startswith(c["OWN_PROTON"]) and default not in available:
+        return newest, "the default, replacing the removed %s" % default
+    for name in (default, c["TOOL"], c["TOOL_11"]):
         if name in available:
             return name, "the default ARM64 Proton"
+    if newest:
+        return newest, "the newest DroidDeck-Proton"
     return (sorted(available)[0], "the only one installed") if available else (None, None)
 
 
@@ -204,7 +254,7 @@ def shortcut_entries(root):
     except (OSError, ValueError, IndexError, KeyError, struct.error):
         pass
     try:
-        with open(os.environ.get("BL_ADDED_GAMES", ""), encoding="utf-8") as f:
+        with open(os.environ.get("DD_ADDED_GAMES", ""), encoding="utf-8") as f:
             for game in json.load(f):
                 if isinstance(game, dict) and game.get("exe") and str(game.get("appid", "")).isdigit():
                     entries.append((int(game["appid"]) & 0xFFFFFFFF, game["exe"], game.get("dir") or ""))
@@ -292,8 +342,8 @@ def locate(program, root):
                   os.path.dirname(program), root, "own")
 
 
-def fixed(program, root, appid):
-    return Target(appid, os.path.join(root, "steamapps", "compatdata", str(appid)),
+def fixed(program, root, appid, compatdata=None):
+    return Target(appid, compatdata or os.path.join(root, "steamapps", "compatdata", str(appid)),
                   os.path.dirname(program), root, "fixed")
 
 
@@ -428,6 +478,7 @@ def arguments(program, args, desktop=None, compatdata=None):
 def main(argv):
     window = False
     prefix = None
+    compatdata = None
     verb = VERB
     game_id = None
     desktop = None
@@ -438,6 +489,8 @@ def main(argv):
             window = True
         elif option == "--prefix" and argv and prefix_id(argv[0]):
             prefix = argv.pop(0)
+        elif option == "--compatdata" and argv and os.path.isabs(argv[0]):
+            compatdata = argv.pop(0)
         elif option == "--verb" and argv and argv[0] in VERBS:
             verb = argv.pop(0)
         elif option == "--game-id" and argv and argv[0].isdigit() and argv[0] != "0":
@@ -461,7 +514,7 @@ def main(argv):
         say("%s is not an app id" % app)
         return 2
     if not argv and app is None:
-        say("usage: droiddeck-proton-run [--window] [--prefix ID] [--verb run] [--game-id ID] [--desktop WxH] PROGRAM [ARGS...]")
+        say("usage: droiddeck-proton-run [--window] [--prefix ID [--compatdata DIR]] [--verb run] [--game-id ID] [--desktop WxH] PROGRAM [ARGS...]")
         return 2
     root = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or STEAM_ROOT
     if options is None:
@@ -486,18 +539,20 @@ def main(argv):
         if app is not None and int(app) >= STEAM_APP_LIMIT:
             target = shortcut_target(app, program, start, root)
         elif prefix:
-            target = fixed(program, root, prefix)
+            target = fixed(program, root, prefix, compatdata)
         else:
             target = locate(program, root)
-    available = tools(root)
+    available = startable(root, tools(root))
     name, why = choose_tool(target.appid, mapping(root), available)
     if name is None:
-        say("no Proton is installed yet; open Steam once and it is downloaded for you")
+        say(missing_proton(root))
         return 69
     folder, command = available[name]
     os.makedirs(target.compatdata, exist_ok=True)
     env = environment(os.environ, target, folder, root, window, game_id)
     env.update(extra)
+    if app is None and verb == VERB:
+        env["DROIDDECK_DESKTOP_PROGRAM"] = program
     say("%s with %s (%s), %s prefix %s%s" % (program, name, why, target.kind, target.compatdata,
                                               ", without the Steam client" if app is not None else ""))
     try:

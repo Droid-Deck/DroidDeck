@@ -7,7 +7,7 @@ struct vk_api g_vk;
 static unsigned operations, acquires, submits, markers, waits, idle_calls, resets;
 static unsigned destroys, releases, lost_notifications, presented_notifications;
 static VkResult idle_answer, fence_answer, acquire_answer, present_answer;
-static unsigned fail_acquire_at;
+static unsigned fail_acquire_at, fence_timeouts;
 static int generated;
 
 /* Every work-issuing callback is an oracle: no GPU operation after a terminal
@@ -19,7 +19,9 @@ static VkResult acquire(VkDevice d, VkSwapchainKHR s, uint64_t t, VkSemaphore a,
 }
 static VkResult idle(VkDevice d) { live(); ++idle_calls; return idle_answer; }
 static VkResult wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t t) {
-    live(); ++waits; return fence_answer;
+    live(); ++waits;
+    if (fence_timeouts) { --fence_timeouts; return VK_TIMEOUT; }
+    return fence_answer;
 }
 static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) {
     live(); ++submits; if (!s->commandBufferCount) ++markers; return VK_SUCCESS;
@@ -38,7 +40,11 @@ static void blit(VkCommandBuffer c, VkImage s, VkImageLayout sl, VkImage d, VkIm
                  uint32_t n, const VkImageBlit *b, VkFilter f) { live(); }
 static void destroy_swap(VkDevice d, VkSwapchainKHR s, const VkAllocationCallbacks *a) { ++destroys; }
 static void destroy_surface(VkInstance i, VkSurfaceKHR s, const VkAllocationCallbacks *a) { ++destroys; }
-static void destroy_sem(VkDevice d, VkSemaphore s, const VkAllocationCallbacks *a) { live(); ++destroys; }
+static void destroy_fence(VkDevice d, VkFence f, const VkAllocationCallbacks *a) { ++destroys; }
+static void destroy_pool(VkDevice d, VkCommandPool p, const VkAllocationCallbacks *a) { ++destroys; }
+static void destroy_device(VkDevice d, const VkAllocationCallbacks *a) { ++destroys; }
+static void destroy_instance(VkInstance i, const VkAllocationCallbacks *a) { ++destroys; }
+static void destroy_sem(VkDevice d, VkSemaphore s, const VkAllocationCallbacks *a) { ++destroys; }
 static VkResult create_sem(VkDevice d, const VkSemaphoreCreateInfo *c, const VkAllocationCallbacks *a, VkSemaphore *s) {
     live(); *s = (VkSemaphore)(uintptr_t)1; return VK_SUCCESS;
 }
@@ -61,19 +67,32 @@ int sc_layer_base_black(int w, int h) { return 0; }
 void sc_layer_hide_base(void) {}
 void sc_layer_hide_overlay(void) {}
 void vkp_cardboard_bind_device(VkDevice d, const VkPhysicalDeviceMemoryProperties *m) {}
+void vkp_cardboard_destroy(void) {}
 int vkp_cardboard_active(void) { return 0; }
 void vkp_cardboard_begin_frame(void) {}
 VkImage vkp_cardboard_run(VkCommandBuffer c, VkImage s, int sw, int sh, int ow, int oh) { return s; }
-int vk_loader_open(const char *a, const char *b, const char *c) { assert(0); return -1; }
-void vk_loader_load_instance(VkInstance i) { assert(0); }
-void vk_loader_load_device(VkDevice d) { assert(0); }
+int vk_loader_open(const char *a, const char *b, const char *c) { return -1; }
+void vk_loader_close(void) {}
+void vk_loader_load_instance(VkInstance i) {}
+void vk_loader_load_device(VkDevice d) {}
 PFN_vkGetInstanceProcAddr vk_loader_gipa(void) { return NULL; }
 void vkp_effects_bind_device(VkDevice d, VkPhysicalDevice p, const VkPhysicalDeviceMemoryProperties *m) {}
+void vkp_effects_destroy(void) {}
 int vkp_effects_active(void) { return 0; }
 int vkp_effects_upscaling(void) { return 0; }
+int vkp_effects_sharpening(void) { return 0; }
 int vkp_effects_postprocessing(void) { return 0; }
+void vkp_effects_release_generated_sources(void) {}
+int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) { (void)in_w; (void)in_h; (void)out_w; (void)out_h; assert(0); return 0; }
+VkImage vkp_effects_run_before_generated(VkCommandBuffer c, VkImage i, int w, int h, int *rw, int *rh) {
+    assert(0); *rw = w; *rh = h; return i;
+}
+VkImage vkp_effects_run_generated(VkCommandBuffer c, VkImage i, int w, int h,
+                                  int ow, int oh, int slot, int *rw, int *rh) {
+    assert(0); *rw = w; *rh = h; return i;
+}
 VkFilter vkp_effects_blit_filter(void) { return VK_FILTER_NEAREST; }
-void vkp_effects_set_formats(VkFormat a, VkFormat b) {}
+void vkp_effects_set_formats(VkFormat a, VkFormat b, int scene_is_pq) {}
 VkImage vkp_effects_run(VkCommandBuffer c, VkImage i, int w, int h, int ow, int oh, int *rw, int *rh) {
     *rw = w; *rh = h; return i;
 }
@@ -89,12 +108,18 @@ int vkp_framegen_run(VkCommandBuffer c, VkImage s, VkImageView v, int w, int h,
     return generated;
 }
 void vkp_framegen_presented(int n) { ++presented_notifications; }
+void vkp_framegen_set_layer_timing(int layer) {}
+void vkp_framegen_completed(void) {}
+void zfg_discard_history_update(void) {}
+void zfg_commit_history_update(void) {}
 void vkp_gpu_busy_device(VkPhysicalDevice p, VkDevice d, uint32_t f) {}
 void vkp_gpu_busy_device_lost(void) {}
 void hdrc_bind_device(VkDevice d, const VkPhysicalDeviceMemoryProperties *m) {}
+void hdrc_destroy(void) {}
 void hdrc_forget_image(VkImage i) {}
 int hdrc_encode(VkCommandBuffer c, VkImage a, VkImage b, VkFormat f, int w, int h, const struct hdrc_params *p) { return -1; }
 void blendp_bind_device(VkDevice d) {}
+void blendp_destroy(void) {}
 void blendp_forget_image(VkImage i) {}
 void vkp_effects_forget_image(VkImage i) {}
 void blendp_begin_frame(void) {}
@@ -108,7 +133,7 @@ struct damage_list { int n; };
 struct surface {
     struct vkp_image *shm_img;
     struct wl_resource *resource;
-    int buf_w, buf_h, buf_alpha, has_content;
+    int buf_w, buf_h, buf_alpha, has_content, black_fill;
     /* Read by take_shm's game-frame detection; with no damage it stays off here. */
     int src_set; float src[4];
     struct damage_list damage_buf, damage_local;
@@ -121,7 +146,8 @@ static int64_t now_ns(void) { return 0; }
 static struct surface *g_hud_surface, *g_hud_shm;
 static int64_t g_hud_shm_ns, g_hud_last_ns;
 static int g_hud_new;
-static void droiddeck_on_game_frame(void) {}
+static void __attribute__((unused)) droiddeck_on_game_frame(void) {}
+static void __attribute__((unused)) droiddeck_on_compositor_frame(void) {}
 struct client_info { int asked_feedback, shm_frames; };
 struct wl_shm_buffer { int w, h, stride; const void *data; };
 #define WL_SHM_FORMAT_ARGB8888 0
@@ -152,6 +178,8 @@ static void setup(int extra) {
         .ResetCommandBuffer = reset_cmd, .ResetFences = reset_fence, .BeginCommandBuffer = begin_cmd,
         .EndCommandBuffer = end_cmd, .CmdPipelineBarrier = barrier, .CmdClearColorImage = clear,
         .CmdBlitImage = blit, .DestroySwapchainKHR = destroy_swap, .DestroySurfaceKHR = destroy_surface,
+        .DestroyFence = destroy_fence, .DestroyCommandPool = destroy_pool,
+        .DestroyDevice = destroy_device, .DestroyInstance = destroy_instance,
         .DestroySemaphore = destroy_sem, .CreateSemaphore = create_sem,
         .DestroyImage = destroy_image, .FreeMemory = free_memory, .UnmapMemory = unmap};
     idle_answer = fence_answer = acquire_answer = present_answer = VK_SUCCESS;
@@ -166,6 +194,8 @@ static void setup(int extra) {
     g_surface_checked_ns = INT64_MAX; /* no simulated geometry change */
     g_scene.img = (VkImage)(uintptr_t)5; g_scene.mem = (VkDeviceMemory)(uintptr_t)6;
     g_scene.w = g_scene.h = 64;
+    g_rnds = calloc(MAX_PRESENTS, sizeof(*g_rnds)); assert(g_rnds);
+    g_rnd_count = MAX_PRESENTS;
     for (int k = 0; k < MAX_PRESENTS; ++k) {
         g_cmds[k] = (VkCommandBuffer)(uintptr_t)(10 + k);
         g_acqs[k] = (VkSemaphore)(uintptr_t)(20 + k);
@@ -176,7 +206,13 @@ static void setup(int extra) {
 
 /* Probe the public GPU entry points after a terminal result. This includes an
  * active off-screen pass and consumed release fds, not just the render guard. */
+static int blit_one(struct vkp_image *src, struct vkp_image *dst, int wait_fd) {
+    const struct vkp_blit b = {.src = src, .dst = dst, .wait_fd = wait_fd};
+    return vkp_blit_images(&b, 1);
+}
+
 static void assert_stopped(void) {
+    assert(g_dev_state == -3 || (g_dev_state == -2 && g_recovery_attempted));
     unsigned before = operations, before_destroys = destroys;
     struct vkp_image src = {.image = (VkImage)(uintptr_t)7, .w = 1, .h = 1};
     struct vkp_image dst = {.image = (VkImage)(uintptr_t)8, .w = 1, .h = 1, .blit_dst = 1};
@@ -193,7 +229,7 @@ static void assert_stopped(void) {
     assert(vkp_image_readback(&src, &pixel, 1) == -1);
     assert(vkp_pass_begin(64, 64, NULL, 0, NULL, NULL) == -1);
     int fd[2]; assert(pipe(fd) == 0);
-    assert(vkp_blit_image(&src, &dst, fd[0]) == -1);
+    assert(blit_one(&src, &dst, fd[0]) == -1);
     errno = 0; assert(close(fd[0]) == -1 && errno == EBADF); close(fd[1]);
     g_pass.active = 1;
     assert(pipe(fd) == 0);
@@ -219,7 +255,7 @@ static void acquire_failure(int later, VkResult result) {
     free(g_images); /* test-owned fake resources only */
 }
 
-static void upload_timeout(int single_pixel) {
+static void upload_wait_error(int single_pixel) {
     setup(0);
     uint8_t bytes[48], saved[48], data[16];
     memset(bytes, 0xa5, sizeof(bytes)); memset(data, 0x3c, sizeof(data));
@@ -235,8 +271,8 @@ static void upload_timeout(int single_pixel) {
     assert(bytes[3] == 0x3c && bytes[0] == 0xa5 && releases == 1);
     memcpy(saved, bytes, sizeof(saved));
     struct vkp_image dst = {.image = (VkImage)(uintptr_t)9, .blit_dst = 1, .w = img->w, .h = img->h};
-    fence_answer = VK_TIMEOUT;
-    assert(vkp_blit_image(img, &dst, -1) == -1);
+    fence_answer = VK_ERROR_OUT_OF_HOST_MEMORY;
+    assert(blit_one(img, &dst, -1) == -1);
     assert(g_dev_state == -3 && submits == 1 && waits == 1);
     memset(data, 0x7e, sizeof(data));
     if (single_pixel) take_pixel(&s, data, &resource); else take_shm(&s, &b, &resource);
@@ -263,9 +299,47 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "first-surface-lost")) acquire_failure(0, VK_ERROR_SURFACE_LOST_KHR);
     else if (!strcmp(name, "later-out-of-date")) acquire_failure(1, VK_ERROR_OUT_OF_DATE_KHR);
     else if (!strcmp(name, "later-surface-lost")) acquire_failure(1, VK_ERROR_SURFACE_LOST_KHR);
-    else if (!strcmp(name, "shm-timeout")) upload_timeout(0);
-    else if (!strcmp(name, "pixel-timeout")) upload_timeout(1);
-    else if (!strcmp(name, "pass-terminal")) { setup(0); g_dev_state = -3; assert_stopped(); free(g_images); }
+    else if (!strcmp(name, "shm-wait-error")) upload_wait_error(0);
+    else if (!strcmp(name, "pixel-wait-error")) upload_wait_error(1);
+    else if (!strcmp(name, "lost-shm-upload")) {
+        setup(0);
+        uint8_t bytes[64], data[16];
+        memset(bytes, 0xa5, sizeof(bytes));
+        for (unsigned i = 0; i < sizeof(data); i++) data[i] = (uint8_t)(i + 1);
+        struct vkp_image img = {.map = bytes, .offset = 3, .row_pitch = 16, .w = 2, .h = 2,
+                                .source_type = VKP_IMAGE_SOURCE_SHM};
+        g_dev_state = -2;
+        vkp_image_upload_shm(&img, data, 8);
+        assert(img.recovery_pixels && !memcmp(img.recovery_pixels, data, sizeof(data)));
+        assert(bytes[3] == 0xa5 && bytes[19] == 0xa5);
+        free(img.recovery_pixels);
+        free(g_images);
+    } else if (!strcmp(name, "pass-terminal")) { setup(0); g_dev_state = -3; assert_stopped(); free(g_images); }
+    else if (!strcmp(name, "blit-delayed")) {
+        setup(0);
+        struct vkp_image src = {.image = (VkImage)(uintptr_t)7, .w = 1, .h = 1};
+        struct vkp_image dst = {.image = (VkImage)(uintptr_t)8, .w = 1, .h = 1, .blit_dst = 1};
+        fence_timeouts = 3;
+        assert(blit_one(&src, &dst, -1) == 0);
+        assert(g_dev_state == 1 && submits == 1 && waits == 4 && destroys == 0);
+        assert(blit_one(&src, &dst, -1) == 0);
+        assert(g_dev_state == 1 && submits == 2 && waits == 5 && destroys == 0);
+        free(g_images);
+    }
+    else if (!strcmp(name, "blit-batched")) {
+        setup(0);
+        struct vkp_image a = {.image = (VkImage)(uintptr_t)7, .w = 4, .h = 4};
+        struct vkp_image b = {.image = (VkImage)(uintptr_t)8, .w = 1, .h = 1};
+        struct vkp_image da = {.image = (VkImage)(uintptr_t)9, .w = 4, .h = 4, .blit_dst = 1};
+        struct vkp_image db = {.image = (VkImage)(uintptr_t)10, .w = 1, .h = 1, .blit_dst = 1};
+        const struct vkp_blit both[2] = {{.src = &a, .dst = &da, .wait_fd = -1}, {.src = &b, .dst = &db, .wait_fd = -1}};
+        assert(vkp_blit_images(both, 2) == 0);
+        assert(g_dev_state == 1 && submits == 1 && waits == 1 && destroys == 0);
+        const struct vkp_blit bad[2] = {{.src = &a, .dst = &da, .wait_fd = -1}, {.src = &b, .dst = &b, .wait_fd = -1}};
+        assert(vkp_blit_images(bad, 2) == -1);
+        assert(submits == 1 && waits == 1);
+        free(g_images);
+    }
     else if (!strcmp(name, "normal") || !strcmp(name, "framegen")) {
         int extra = !strcmp(name, "framegen"); setup(extra);
         assert(vkp_render(64, 64, NULL, 0) == 0 && g_dev_state == 1);
@@ -276,6 +350,18 @@ int main(int argc, char **argv) {
         setup(1); fail_acquire_at = 2; acquire_answer = VK_TIMEOUT;
         assert(vkp_render(64, 64, NULL, 0) == -1 && g_dev_state == 1);
         assert(acquires == 2 && submits == 2 && markers == 1 && waits == 1); free(g_images);
+    } else if (!strcmp(name, "acquire-device-lost-unconfirmed")) {
+        setup(1);
+        fail_acquire_at = 2;
+        acquire_answer = VK_ERROR_DEVICE_LOST;
+        idle_answer = VK_ERROR_OUT_OF_HOST_MEMORY;
+        VkImage *retained = g_images;
+        assert(vkp_render(64, 64, NULL, 0) == -1);
+        assert(g_dev_state == -3 && vkp_completion_unknown() && !vkp_device_lost());
+        assert(idle_calls == 1 && lost_notifications == 0 && waits == 0);
+        assert(g_images == retained && g_nimg == 1 && g_swapchain && g_surface && destroys == 0);
+        assert_stopped();
+        free(g_images); /* test-owned fake resources only */
     } else if (!strcmp(name, "acquire-device-lost") || !strcmp(name, "present-device-lost")) {
         setup(1);
         if (!strcmp(name, "acquire-device-lost")) { fail_acquire_at = 2; acquire_answer = VK_ERROR_DEVICE_LOST; }
@@ -284,6 +370,8 @@ int main(int argc, char **argv) {
         assert(!vkp_completion_unknown());
         assert(g_dev_state == -2 && lost_notifications == 1 && markers == 0 && waits == 0);
         assert(!g_images && !g_swapchain && !g_surface && destroys == 2);
+        assert(vkp_ready() == -1);
+        assert(g_dev_state == -2 && g_recovery_attempted);
         assert_stopped();
     } else assert(0 && "unknown scenario");
     return 0;

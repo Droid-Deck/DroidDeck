@@ -46,15 +46,21 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Apps
-import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.LocalMall
-import androidx.compose.material.icons.outlined.SportsEsports
-import androidx.compose.material.icons.outlined.Storefront
-import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SdStorage
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -91,8 +97,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import com.droiddeck.launcher.core.PhantomProcessLimit
 
-
-internal val AttentionAmber = Color(0xFFFFB547)
+internal val AttentionAmber: Color @Composable get() = LocalPalette.current.warning
 
 @Composable
 internal fun BottomBar(
@@ -104,29 +109,26 @@ internal fun BottomBar(
     val bounds = remember { androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     val tint = androidx.compose.runtime.rememberUpdatedState(LocalPalette.current.signal)
     val content = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val barContext = LocalContext.current
+    remember { RailLabels.load(barContext) }
+    val iconOnly = !RailLabels.shown
     Row(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface), verticalAlignment = Alignment.CenterVertically) {
         BoxWithConstraints(Modifier.weight(1f)) {
             val itemWidth = (maxWidth / keys.size).coerceIn(56.dp, 88.dp)
             Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).onPlaced { content[0] = it }) {
                 if (shown in keys) ChipGlide(keys.indexOf(shown), bounds[shown], tint, GlideAxis.Horizontal, corner = 14.dp, fill = 0.14f, outline = 0f)
                 Row(Modifier.selectableGroup().padding(vertical = 4.dp), horizontalArrangement = Arrangement.Center) {
-                    NavigationItems(s, shown, compact = true, iconOnly = false, height = 56.dp, width = itemWidth,
+                    NavigationItems(s, shown, compact = true, iconOnly = iconOnly, height = if (iconOnly) 48.dp else 56.dp, width = itemWidth,
                         place = { key -> Modifier.onGloballyPositioned { item -> content[0]?.let { bounds[key] = it.localBoundingBoxOf(item) }; Hops.railBounds[key] = item.boundsInRoot() } },
                         onSelect = onSelect, onFocusSelect = onFocusSelect)
                 }
             }
         }
-        if (s.running != null) ResumeRailItem(s.running, compact = true, iconOnly = true, a.onResume)
+        if (s.running != null) ResumeRailItem(s.running, compact = true, iconOnly = true, onResume = a.onResume)
     }
 }
 
-internal fun navigationKeys(s: FrontEndState) = buildList {
-    add("steam"); add("games")
-    if (s.gameStoresEnabled) add("stores")
-    add("desktop"); add("components")
-    if (s.isHomeApp) add("android-apps")
-    add("setup"); add("updates")
-}
+internal fun navigationKeys(s: FrontEndState) = NavTabs.bar(s)
 
 internal object RailLabels {
     var shown by mutableStateOf(true)
@@ -156,7 +158,7 @@ internal fun SideRail(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.width(if (iconOnly) 64.dp else 92.dp).background(colors.surface).padding(vertical = if (compact) 8.dp else 12.dp),
     ) {
-        val count = 6 + (if (s.gameStoresEnabled) 1 else 0) + (if (s.isHomeApp) 1 else 0)
+        val count = navigationKeys(s).size
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         val fit = (maxHeight / count - 4.dp).coerceIn(44.dp, if (iconOnly) 48.dp else if (compact) 52.dp else 60.dp)
         val shown = Hops.railPreview ?: selected
@@ -187,23 +189,47 @@ internal fun SideRail(
             s.running != null,
             enter = expandVertically(Motion.sp(0.75f)) + fadeIn(Motion.tw(300)),
             exit = shrinkVertically(Motion.tw(220)) + fadeOut(Motion.tw(180)),
-        ) { ResumeRailItem(lastRunning, compact, iconOnly, a.onResume) }
+        ) { ResumeRailItem(lastRunning, compact, iconOnly, onResume = a.onResume) }
     }
 }
 
+// Solid icons in the Steam Deck menu's style; where Steam has the same place (Library, Store, Downloads, Settings) its glyph is used.
 internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
-    "steam" -> R.string.rail_steam to Icons.Outlined.SportsEsports
-    "games" -> R.string.rail_games to Icons.Outlined.VideoLibrary
-    "stores" -> R.string.rail_stores to Icons.Outlined.LocalMall
-    "desktop" -> R.string.rail_desktop to Icons.Outlined.DesktopWindows
-    "components" -> R.string.rail_components to Icons.Outlined.Layers
-    "android-apps" -> R.string.rail_apps to Icons.Outlined.Apps
-    "setup" -> R.string.rail_setup to Icons.Outlined.Tune
-    else -> R.string.rail_updates to Icons.Outlined.SystemUpdate
+    "steam" -> R.string.rail_steam to Icons.Filled.SportsEsports
+    "games" -> R.string.rail_games to Icons.Filled.GridView
+    "frozen" -> R.string.frozen_session to Icons.Outlined.AcUnit
+    "soundtracks" -> R.string.rail_music to SoundtrackIcon
+    "stores" -> R.string.rail_stores to Icons.Filled.LocalOffer
+    "downloads" -> R.string.stores_tab_downloads to Icons.Filled.Download
+    "desktop" -> R.string.rail_desktop to Icons.Filled.DesktopWindows
+    "components" -> R.string.rail_components to Icons.Filled.Layers
+    "agent" -> R.string.rail_agent to Icons.Filled.Terminal
+    "android-apps" -> R.string.rail_apps to Icons.Filled.Apps
+    "setup" -> R.string.rail_setup to Icons.Filled.Settings
+    "storage" -> R.string.rail_storage to Icons.Filled.SdStorage
+    "sync" -> R.string.rail_sync to Icons.Filled.Sync
+    "decky" -> R.string.rail_decky to DeckyIcon
+    "boot-movies" -> R.string.rail_boot_movies to Icons.Filled.Movie
+    NavTabs.MORE -> R.string.rail_more to Icons.Filled.MoreHoriz
+    else -> R.string.rail_updates to updatesIcon(RunningBuild.kind())
 }
 
 internal fun setupNeedsAttention(s: FrontEndState): Boolean = !s.ready || (s.available != null && s.available != s.installed) ||
-    PhantomProcessLimit.blocksSteam(s.phantomProcessStatus) || com.droiddeck.launcher.sync.Syncthing.needsAttention
+    PhantomProcessLimit.blocksSteam(s.phantomProcessStatus)
+
+internal fun railBadge(s: FrontEndState, key: String, setupNeedsAttention: Boolean = setupNeedsAttention(s)): Boolean = when (key) {
+    "setup" -> setupNeedsAttention
+    "sync" -> com.droiddeck.launcher.sync.Syncthing.needsAttention
+    "updates" -> s.updates.hasUpdate
+    NavTabs.MORE -> NavTabs.more(s).any { it != NavTabs.MORE && railBadge(s, it, setupNeedsAttention) }
+    else -> false
+}
+
+internal fun railCount(s: FrontEndState, key: String): Int = when (key) {
+    "downloads" -> s.storeDownloadsActive
+    NavTabs.MORE -> if ("downloads" in NavTabs.more(s)) s.storeDownloadsActive else 0
+    else -> 0
+}
 
 @Composable
 private fun NavigationItems(
@@ -211,13 +237,16 @@ private fun NavigationItems(
     place: (String) -> Modifier, onSelect: (String) -> Unit, onFocusSelect: (String) -> Unit,
 ) {
     val setupNeedsAttention = setupNeedsAttention(s)
+    val downloadsAt = if ("downloads" in NavTabs.more(s)) NavTabs.MORE else "downloads"
     for (key in navigationKeys(s)) {
-        val (label, icon) = railLabelIcon(key)
+        val (label, base) = railLabelIcon(key)
+        val icon = if (key == NavTabs.MORE && MoreTabs.inside) Icons.AutoMirrored.Outlined.ArrowBack else base
         key(key) {
             RailItem(stringResource(label), icon, key, shown == key, compact, iconOnly, height, width,
-                badge = (key == "setup" && setupNeedsAttention) || (key == "updates" && s.updates.hasUpdate),
-                count = if (key == "stores") s.storeDownloadsActive else 0,
-                place = place, onFocus = { onFocusSelect(key) }) { onSelect(key) }
+                badge = railBadge(s, key, setupNeedsAttention),
+                count = railCount(s, key),
+                place = { k -> if (k == downloadsAt) place(k).onGloballyPositioned { StoresMotion.downloadsChip = it.boundsInRoot() } else place(k) },
+                onFocus = { onFocusSelect(key) }) { onSelect(key) }
         }
     }
 }
@@ -273,14 +302,14 @@ private fun RailItem(
             .selectable(selected = current, interactionSource = src, indication = LocalIndication.current, role = Role.Tab, onClick = onClick)
             .then(if (iconOnly) Modifier.semantics { contentDescription = label } else Modifier),
     ) {
-        if (iconOnly) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(22.dp))
+        if (iconOnly) androidx.compose.animation.Crossfade(icon, animationSpec = Motion.tw(220), label = "railIcon") { Icon(it, contentDescription = null, tint = fg, modifier = Modifier.size(22.dp)) }
         else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(if (height < 56.dp) 20.dp else 22.dp))
+            androidx.compose.animation.Crossfade(icon, animationSpec = Motion.tw(220), label = "railIcon") { Icon(it, contentDescription = null, tint = fg, modifier = Modifier.size(if (height < 56.dp) 20.dp else 22.dp)) }
             FitText(label, maxSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp), fontWeight = FontWeight.SemiBold, color = fg)
         }
         if (badge) Box(
             modifier = Modifier.align(Alignment.TopEnd).padding(top = if (iconOnly) 7.dp else 8.dp, end = if (iconOnly) 9.dp else 18.dp)
-                .size(8.dp).clip(CircleShape).background(AttentionAmber),
+                .size(8.dp).clip(CircleShape).background(pal.warning),
         )
         if (count > 0) Text(
             if (count > 9) "9+" else count.toString(),
@@ -295,6 +324,7 @@ private fun RailItem(
 private fun ResumeRailItem(name: String, compact: Boolean, iconOnly: Boolean, onResume: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
+    val live = pal.good
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
     val hovered by src.collectIsHoveredAsState()
@@ -309,7 +339,7 @@ private fun ResumeRailItem(name: String, compact: Boolean, iconOnly: Boolean, on
             .padding(top = 6.dp)
             .width(if (iconOnly) 52.dp else 80.dp)
             .clip(Shape14)
-            .background(pal.good.copy(alpha = if (focused || hovered) 0.20f else 0.12f))
+            .background(live.copy(alpha = if (focused || hovered) 0.20f else 0.12f))
             .glideBorder(focused, Shape14, pal.signal)
             .hoverable(src)
             .clickable(interactionSource = src, indication = LocalIndication.current, role = Role.Button, onClick = onResume)
@@ -317,8 +347,8 @@ private fun ResumeRailItem(name: String, compact: Boolean, iconOnly: Boolean, on
             .padding(vertical = if (iconOnly) 15.dp else if (compact) 6.dp else 9.dp, horizontal = 4.dp),
     ) {
         Box(modifier = Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-            if (!still) Box(modifier = Modifier.size(14.dp).graphicsLayer { scaleX = ringScale; scaleY = ringScale; alpha = (1.6f - ringScale) / 1.2f }.border(1.5.dp, pal.good, CircleShape))
-            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(pal.good))
+            if (!still) Box(modifier = Modifier.size(14.dp).graphicsLayer { scaleX = ringScale; scaleY = ringScale; alpha = (1.6f - ringScale) / 1.2f }.border(1.5.dp, live, CircleShape))
+            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(live))
         }
         if (!iconOnly) {
             Text(stringResource(R.string.resume_session), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1, softWrap = false)

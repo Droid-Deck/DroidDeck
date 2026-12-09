@@ -14,13 +14,23 @@ object DualScreen {
     const val MODE_AUTO = "auto"
     const val MODE_ON = "on"
     const val MODE_OFF = "off"
-    val modes = listOf(MODE_AUTO, MODE_ON, MODE_OFF)
+    const val MODE_SWAPPED = "swapped"
+    val modes = listOf(MODE_AUTO, MODE_ON, MODE_SWAPPED, MODE_OFF)
     private const val TYPE_INTERNAL = 1
+    private const val TYPE_EXTERNAL = 2
     private val knownModels = setOf("retroid pocket duo", "ayn thor")
     private val touchedDisplays = mutableSetOf<Int>()
     private val takenListeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
     @Volatile private var takenDisplays: Set<Int> = emptySet()
     private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    fun menuOwnsController(open: Boolean, docked: Boolean, optIn: Boolean): Boolean = open && (!docked || optIn)
+
+    fun menuReturnsOnStart(selected: SecondScreenMode, menuWasShown: Boolean, menuUp: Boolean): Boolean =
+        !menuUp && (selected == SecondScreenMode.MENU || menuWasShown)
+
+    fun menuIdleOnBottom(open: Boolean, docked: Boolean, pinned: Boolean, optIn: Boolean): Boolean =
+        docked && (open || pinned) && !menuOwnsController(open, docked, optIn)
 
     fun yieldsBottom(model: String): Boolean = model.trim().lowercase().let { m -> knownModels.any(m::startsWith) }
 
@@ -81,12 +91,31 @@ object DualScreen {
     fun sessionDisplay(context: Context, displayManager: DisplayManager, primaryDisplayId: Int): Display? =
         display(context, displayManager, primaryDisplayId, SessionPrefs.dualScreenSessionMode(context))
 
+    fun selectedSessionDisplay(context: Context, displayManager: DisplayManager, primaryDisplayId: Int, selectedDisplayId: Int): Display? =
+        displayManager.getDisplay(selectedDisplayId)?.takeIf {
+            SessionPrefs.dualScreenSessionMode(context) != MODE_OFF && it.isValid && it.displayId != primaryDisplayId &&
+                (it.flags and Display.FLAG_PRESENTATION) != 0 && !taken(it.displayId)
+        }
+
     fun display(context: Context, displayManager: DisplayManager, primaryDisplayId: Int, mode: String = SessionPrefs.dualScreenMode(context)): Display? =
         when (mode) {
             MODE_OFF -> null
-            MODE_ON -> internalDisplay(displayManager, primaryDisplayId) ?: anyDisplay(displayManager, primaryDisplayId)
-            else -> builtInDisplay(displayManager, primaryDisplayId)
+            MODE_ON, MODE_SWAPPED -> internalDisplay(displayManager, primaryDisplayId) ?: anyDisplay(displayManager, primaryDisplayId)
+            else -> if (dockedToDisplay(displayManager, primaryDisplayId)) null else builtInDisplay(displayManager, primaryDisplayId)
         }?.takeUnless { taken(it.displayId) }
+
+    fun leavesBottomOnDock(wasDocked: Boolean, docked: Boolean, mode: String, automaticOnBuiltIn: Boolean): Boolean =
+        docked && !wasDocked && mode == MODE_AUTO && automaticOnBuiltIn
+
+    fun dockedToDisplay(displayManager: DisplayManager, primaryDisplayId: Int): Boolean {
+        val glasses = com.droiddeck.launcher.glasses.Glasses.state.value
+        val external = displayManager.getDisplays().filter {
+            it.isValid && it.displayId != primaryDisplayId && it.state != Display.STATE_OFF && displayType(it) == TYPE_EXTERNAL
+        }
+        val glassesId = glasses.displayId.takeIf { it != Display.INVALID_DISPLAY }
+            ?: com.droiddeck.launcher.glasses.Glasses.selectGlassesDisplay(external, glasses.present)?.displayId
+        return external.any { it.displayId != glassesId && com.droiddeck.launcher.glasses.Glasses.selectGlassesDisplay(listOf(it), false) == null }
+    }
 
     fun anyDisplay(displayManager: DisplayManager, primaryDisplayId: Int): Display? =
         displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull {

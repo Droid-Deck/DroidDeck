@@ -5,22 +5,34 @@ import android.hardware.input.InputManager
 import android.view.Display
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsProperties.StateDescription
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
+import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.SecondScreenDisplay
 import com.droiddeck.launcher.input.SecondScreenMode
 import com.droiddeck.launcher.input.PadBridgeRoutingTest
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import org.junit.After
+import com.droiddeck.launcher.input.InputLibraries
+import com.droiddeck.launcher.input.InputRole
+import com.droiddeck.launcher.input.InputElementKind
+import com.droiddeck.launcher.input.InputSurfaceElement
+import com.droiddeck.launcher.input.InputSurfaceStyle
+import com.droiddeck.launcher.input.InputControl
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -61,16 +73,118 @@ class SessionSecondScreenTest {
 
     @Test fun steamMenuKeepsTheExistingTrackpadAndTerminal() = checkModes(steam = true)
 
-    @Test fun desktopWithoutASecondDisplayFallsBackToController() {
-        SessionState.mode = SessionService.MODE_DESKTOP
-        var page = SessionDrawerPage.SECOND_SCREEN
+    @Test fun desktopQuickMenuChangesTheRunningDesktopLayout() = checkQuickSelection(steam = false, desktop = true, direct = true)
+
+    @Test fun steamQuickMenuLeavesTheDesktopSelectionAlone() = checkQuickSelection(steam = true, desktop = false, direct = false)
+
+    @Test fun directGameQuickMenuLeavesTheDesktopSelectionAlone() = checkQuickSelection(steam = false, desktop = false, direct = true)
+
+    @Test fun closingTheDockedDrawerKeepsTheSelectedControlsPanel() {
+        SessionState.mode = SessionService.MODE_STEAM
+        var closes = 0
+        var selected = SecondScreenMode.CUSTOM_CONTROLS
         compose.setContent {
             DroidDeckTheme {
-                SessionDrawer(true, page, false, { page = it }, actions(false, emptyList()))
+                SessionDrawer(true, SessionDrawerPage.CONTROLLER, false, {},
+                    actions(true, listOf(SecondScreenDisplay(1, "Bottom screen")),
+                        onClose = { closes++ }, select = { selected = it }), docked = true)
             }
         }
-        compose.runOnIdle { assertEquals(SessionDrawerPage.CONTROLLER, page) }
+        compose.onNodeWithContentDescription(context.getString(R.string.common_close)).performClick()
+        assertEquals(1, closes)
+        assertEquals(SecondScreenMode.CUSTOM_CONTROLS, selected)
+    }
+
+    @Test fun onScreenOpacitySliderExposesTheRangeAndUpdatesTheLiveSetting() {
+        val changed = mutableListOf<Int>()
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.CONTROLLER, false, {},
+                    actions(true, emptyList(), controller = ControllerPrefs.read(context), onOpacity = { changed += it }))
+            }
+        }
+        val open = compose.runOnIdle { DrawerSectionState.isOpen("controller-osc") }
+        if (!open) compose.onNodeWithTag("drawer-section-controller-osc").performScrollTo().performClick()
+        val slider = compose.onNodeWithTag("controller-opacity").performScrollTo()
+        slider.assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(0f) }
+        slider.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(45f) }
+        assertEquals(listOf(10, 45), changed)
+    }
+
+    @Test fun desktopWithoutASecondDisplayHasNoScreenPicker() {
+        SessionState.mode = SessionService.MODE_DESKTOP
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.CONTROLLER, false, {}, actions(false, emptyList()))
+            }
+        }
+        compose.onNodeWithTag("drawer-screen-picker").assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.second_mode_keyboard_trackpad)).assertDoesNotExist()
+    }
+
+    @Test fun dockedMenuPickerReturnsToThePanelAndHasNoMenuButton() {
+        SessionState.mode = SessionService.MODE_STEAM
+        val selected = mutableListOf<SecondScreenMode>()
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.CONTROLLER, false, {},
+                    actions(true, listOf(SecondScreenDisplay(1, "Bottom screen")), mode = SecondScreenMode.TERMINAL) { selected += it },
+                    docked = true)
+            }
+        }
+        compose.onNodeWithTag("bottom-bar-menu").assertDoesNotExist()
+        compose.onNodeWithContentDescription(context.getString(R.string.screen_picker_description,
+            context.getString(R.string.touch_droiddeck_menu))).performClick()
+        compose.onNodeWithTag("screen-picker-menu").assertExists()
+        compose.onNodeWithTag("screen-picker:${SecondScreenMode.TERMINAL.id}").performClick()
+        assertEquals(listOf(SecondScreenMode.TERMINAL), selected)
+    }
+
+    @Test fun displayPageCarriesTheGameScreenAndDisplayChoices() {
+        SessionState.mode = SessionService.MODE_STEAM
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {},
+                    actions(true, listOf(SecondScreenDisplay(1, "Bottom screen"), SecondScreenDisplay(2, "Monitor")), gameSwap = true))
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.swap_game_screen)).assertDoesNotExist()
+        compose.openSection("display-second")
+        compose.onNodeWithText(context.getString(R.string.swap_game_screen)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Bottom screen").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun steamDisplayCanChooseTopAndBottomLive() {
+        SessionState.mode = SessionService.MODE_STEAM
+        val position = mutableStateOf("center")
+        val choices = mutableListOf<String>()
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {}, actions(
+                    true, emptyList(), picturePosition = position.value,
+                    onPicturePosition = { choices += it; position.value = it },
+                ))
+            }
+        }
+        compose.openSection("display")
+        val picker = compose.onNodeWithTag("setting-picture-position")
+        picker.performScrollTo().assert(hasText(context.getString(R.string.display_position_center))).performClick()
+        compose.onNodeWithText(context.getString(R.string.display_position_top)).performClick()
+        picker.assert(hasText(context.getString(R.string.display_position_top))).performClick()
+        compose.onNodeWithText(context.getString(R.string.display_position_bottom)).performClick()
+        picker.assert(hasText(context.getString(R.string.display_position_bottom)))
+        assertEquals(listOf("top", "bottom"), choices)
+    }
+
+    @Test fun desktopDisplayDoesNotOfferSteamPicturePosition() {
+        SessionState.mode = SessionService.MODE_DESKTOP
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {}, actions(false, emptyList()))
+            }
+        }
+        compose.openSection("display")
+        compose.onNodeWithTag("setting-picture-position").assertDoesNotExist()
     }
 
     @Test fun provisionalBottomScreenPanelSettlesOnlyOnceTheSessionIsInFront() {
@@ -100,11 +214,31 @@ class SessionSecondScreenTest {
         }
     }
 
+    @Test fun bottomScreenOffOverlayStaysAboveTheDockedMenu() {
+        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
+        val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val panel = SecondScreenPresentation(activity, display, {}, {}, {}, menu = {})
+        try {
+            panel.show()
+            panel.showMenu(true)
+            panel.screenOff()
+            val overlay: View = ReflectionHelpers.getField(panel, "sleepView")
+            val menu: View = ReflectionHelpers.getField(panel, "menuView")
+            val frame = overlay.parent as ViewGroup
+            assertSame(frame, menu.parent)
+            assertEquals(View.VISIBLE, overlay.visibility)
+            assertEquals(1f, overlay.alpha, 0f)
+            assertTrue(frame.indexOfChild(menu) < frame.indexOfChild(overlay))
+        } finally {
+            panel.closeControls()
+        }
+    }
+
     @Test fun terminalOpenedBeforeItWasReadyIsRetriedButOtherPanelsAreLeftAlone() {
         SessionState.mode = SessionService.MODE_STEAM
         val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
         val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
-        val panel = SecondScreenPresentation(activity, display, { _, _, _, _ -> }, { _, _ -> }, {}, {}, {}, {})
+        val panel = SecondScreenPresentation(activity, display, {}, {}, {})
         try {
             panel.show()
             panel.showMode(SecondScreenMode.KEYBOARD_TRACKPAD)
@@ -123,6 +257,81 @@ class SessionSecondScreenTest {
         }
     }
 
+    @Test fun theBottomScreenPickerListsEachFormerDashboardPage() {
+        val modes = secondScreenModes(none = false, deckPad = false, sessionPanels = true, desktop = false, steam = true)
+        assertEquals(SecondScreenMode.dashboardPanels, modes.filter { it.dashboardPanel })
+        assertEquals(modes.size, modes.distinct().size)
+        assertTrue(modes.none { it.id == "dashboard" })
+    }
+
+    @Test fun profileRefreshLeavesTerminalAndStandalonePanelsIntact() {
+        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
+        val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val panel = SecondScreenPresentation(activity, display, {}, {}, {}, panel = { { androidx.compose.material3.Text("Panel") } })
+        try {
+            panel.show()
+            for (mode in listOf(SecondScreenMode.TERMINAL) + SecondScreenMode.dashboardPanels) {
+                panel.showMode(mode)
+                val root = panel.window!!.decorView
+                val before = descendants(root).toList()
+                val terminal: Any? = ReflectionHelpers.getField(panel, "terminalPanel")
+                panel.refreshControls()
+                assertEquals(before, descendants(root).toList())
+                assertSame(terminal, ReflectionHelpers.getField<Any?>(panel, "terminalPanel"))
+            }
+        } finally { panel.closeControls() }
+    }
+
+    @Test fun profileRefreshUpdatesControlsWithoutClosingTheFieldKeyboard() {
+        SessionState.mode = SessionService.MODE_STEAM
+        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
+        val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        var closed = 0
+        val panel = SecondScreenPresentation(activity, display, {}, {}, {}, onKeyboardClosed = { closed++ })
+        try {
+            panel.show()
+            panel.showMode(SecondScreenMode.CUSTOM_CONTROLS)
+            panel.requestKeyboard(forField = true)
+            val host: Any = ReflectionHelpers.getField(panel, "keyboardHost")
+            val shown: MutableState<Boolean> = ReflectionHelpers.getField(panel, "keyboardShown")
+            shown.value = true
+            ReflectionHelpers.setField(panel, "imeSeen", true)
+            val controls = descendants(panel.window!!.decorView).filterIsInstance<InputSurfaceView>().single()
+            val element = InputSurfaceElement(InputControl.A, .3f, .2f, .2f, .2f, "updated")
+            InputLibraries.update(activity) { library ->
+                val layout = library.activeLayout(false, InputRole.SECONDARY)!!
+                library.withLayout(layout.copy(elements = listOf(element), style = InputSurfaceStyle(opacity = 35)))
+            }
+            panel.refreshControls()
+            assertSame(controls, descendants(panel.window!!.decorView).filterIsInstance<InputSurfaceView>().single())
+            val child = descendants(controls).single { it.tag == element }
+            assertEquals(.35f, child.alpha, .001f)
+            assertSame(host, ReflectionHelpers.getField<Any>(panel, "keyboardHost"))
+            assertTrue(panel.fieldKeyboardOpen)
+            assertTrue(shown.value)
+            assertTrue(ReflectionHelpers.getField<Boolean>(panel, "imeSeen"))
+            assertEquals(0, closed)
+        } finally { panel.closeControls() }
+    }
+
+    @Test fun profileRefreshPreservesTheLowerScreenChatPanel() {
+        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
+        val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        var lost = 0
+        val panel = SecondScreenPresentation(activity, display, {}, {}, {})
+        try {
+            panel.show()
+            panel.showMode(SecondScreenMode.CUSTOM_CONTROLS)
+            panel.showChat(onLost = { lost++ }) { androidx.compose.material3.Text("Chat draft") }
+            val chat: View? = ReflectionHelpers.getField(panel, "chatView")
+            assertNotNull(chat)
+            panel.refreshControls()
+            assertSame(chat, ReflectionHelpers.getField<View?>(panel, "chatView"))
+            assertTrue(descendants(panel.window!!.decorView).any { it === chat })
+            assertEquals(0, lost)
+        } finally { panel.closeControls() }
+    }
+
     @Test
     @Config(sdk = [34], shadows = [PadBridgeRoutingTest.RegisteredKeyEvent::class])
     fun controllerBumpersReachTheSecondScreenInBothSessionModes() {
@@ -136,7 +345,7 @@ class SessionSecondScreenTest {
             state<Boolean>("drawerOpenState").value = true
             state<Boolean>("drawerControllerActive").value = true
             state<List<SecondScreenDisplay>>("secondScreenDisplays").value = listOf(SecondScreenDisplay(1, "Bottom screen"))
-            for ((button, page) in listOf(KeyEvent.KEYCODE_BUTTON_R1 to SessionDrawerPage.SECOND_SCREEN,
+            for ((button, page) in listOf(KeyEvent.KEYCODE_BUTTON_R1 to SessionDrawerPage.HUD,
                 KeyEvent.KEYCODE_BUTTON_L1 to SessionDrawerPage.CONTROLLER)) {
                 assertTrue(activity.dispatchKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, button, 0, 0,
                     device.id, 0, 0, InputDevice.SOURCE_GAMEPAD)))
@@ -180,6 +389,7 @@ class SessionSecondScreenTest {
                     actions(true, emptyList(), micAvailable = true, micEnabled = true, onMic = changes::add))
             }
         }
+        compose.openSection("session-behavior")
         compose.onNodeWithTag("setting-microphone").assertIsEnabled()
             .assert(SemanticsMatcher.expectValue(StateDescription, context.getString(R.string.widgets_on))).performClick()
         assertEquals(listOf(false), changes)
@@ -193,6 +403,7 @@ class SessionSecondScreenTest {
                     actions(true, emptyList(), micAvailable = true, onMic = changes::add))
             }
         }
+        compose.openSection("session-behavior")
         compose.onNodeWithTag("setting-microphone").assertIsEnabled()
             .assert(SemanticsMatcher.expectValue(StateDescription, context.getString(R.string.widgets_off))).performClick()
         assertEquals(listOf(true), changes)
@@ -204,8 +415,47 @@ class SessionSecondScreenTest {
                 SessionDrawer(true, SessionDrawerPage.SESSION, false, {}, actions(false, emptyList()))
             }
         }
+        compose.openSection("session-behavior")
         compose.onNodeWithTag("setting-microphone").assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.mode_mic)).assertDoesNotExist()
+    }
+
+    private fun checkQuickSelection(steam: Boolean, desktop: Boolean, direct: Boolean) {
+        SessionState.mode = if (desktop) SessionService.MODE_DESKTOP else if (steam) SessionService.MODE_STEAM else SessionService.MODE_RUN
+        val original = InputLibraries.update(context) { it.chooseLayout("desktop", InputRole.SECONDARY, InputLibraries.DECK) }
+        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
+        val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val panel = SecondScreenPresentation(activity, display, {}, {}, {})
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        try {
+            panel.show()
+            panel.showMode(SecondScreenMode.CUSTOM_CONTROLS)
+            compose.setContent {
+                DroidDeckTheme {
+                    SessionDrawer(open.value, SessionDrawerPage.CONTROLLER, false, {},
+                        actions(steam, emptyList(), desktop = desktop, direct = direct,
+                            onInputSelection = { panel.refreshControls() }, onClose = { open.value = false }))
+                }
+            }
+            compose.openSection("controller-input")
+            compose.onNodeWithTag("setting-input-profile").performScrollTo().performClick()
+            compose.onNodeWithText("Desktop").performScrollTo().performClick()
+            compose.onNodeWithTag("input-profile-expand").performScrollTo().performClick()
+            compose.onNodeWithTag("setting-input-part-SECONDARY").performScrollTo().performClick()
+            compose.onNodeWithText("Trackpad + keyboard").performScrollTo().performClick()
+            compose.onNode(hasContentDescription(context.getString(R.string.common_close)) and
+                SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button)).performClick()
+            compose.runOnIdle {
+                val updated = InputLibraries.read(context)
+                assertEquals("desktop", updated.selection(desktop).profile)
+                assertEquals(InputLibraries.TRACKPAD, updated.activeLayout(desktop, InputRole.SECONDARY)?.id)
+                assertEquals(original.selection(!desktop), updated.selection(!desktop))
+                assertEquals(original.profiles, updated.profiles)
+                val controls = descendants(panel.window!!.decorView).filterIsInstance<InputSurfaceView>().single()
+                val pads = descendants(controls).mapNotNull { it.tag as? InputSurfaceElement }.filter { it.kind == InputElementKind.TRACKPAD }.toList()
+                assertEquals(1, pads.size)
+            }
+        } finally { panel.closeControls() }
     }
 
     private fun checkModes(steam: Boolean) {
@@ -214,14 +464,17 @@ class SessionSecondScreenTest {
         val displays = listOf(SecondScreenDisplay(1, "Bottom screen"))
         compose.setContent {
             DroidDeckTheme {
-                SessionDrawer(true, SessionDrawerPage.SECOND_SCREEN, false, {}, actions(steam, displays) { selected += it })
+                SessionDrawer(true, SessionDrawerPage.CONTROLLER, false, {}, actions(steam, displays) { selected += it })
             }
         }
-        for (mode in listOf(SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.TERMINAL)) {
-            compose.onNodeWithText(context.getString(mode.label)).performScrollTo().assertIsDisplayed().performClick()
+        val modes = listOf(SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.TERMINAL, SecondScreenMode.CUSTOM_CONTROLS)
+        for (mode in modes) {
+            compose.onNodeWithTag("drawer-screen-picker").performClick()
+            compose.onNodeWithTag("screen-picker-menu").assertDoesNotExist()
+            compose.onNodeWithTag("screen-picker:${SecondScreenMode.DECK_CONTROLS.id}").assertDoesNotExist()
+            compose.onNodeWithTag("screen-picker:${mode.id}").assertIsDisplayed().performClick()
         }
-        compose.onNodeWithText(context.getString(SecondScreenMode.DECK_CONTROLS.label)).assertDoesNotExist()
-        assertEquals(listOf(SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.TERMINAL), selected)
+        assertEquals(modes, selected)
     }
 
     private fun descendants(view: View): Sequence<View> = sequence {
@@ -231,15 +484,22 @@ class SessionSecondScreenTest {
 
     private fun actions(steam: Boolean, displays: List<SecondScreenDisplay>,
         micAvailable: Boolean = false, micEnabled: Boolean = false, onMic: (Boolean) -> Unit = {},
+        desktop: Boolean = !steam, direct: Boolean = false, onInputSelection: (InputRole?) -> Unit = {},
+        onClose: () -> Unit = {}, mode: SecondScreenMode = SecondScreenMode.NONE, gameSwap: Boolean = false,
+        picturePosition: String = "center", onPicturePosition: (String) -> Unit = {},
+        controller: ControllerPrefs.Settings? = null, onOpacity: (Int) -> Unit = {},
         select: (SecondScreenMode) -> Unit = {}) =
-        DrawerActions(steam = steam, isHomeApp = false, androidApps = emptyList(), hudOn = false,
+        DrawerActions(steam = steam, desktop = desktop, direct = direct, onInputSelection = onInputSelection,
+            picturePosition = picturePosition, onPicturePosition = onPicturePosition,
+            isHomeApp = false, androidApps = emptyList(), hudOn = false,
+            controller = controller, onControllerOpacity = onOpacity,
             micAvailable = micAvailable, micEnabled = micEnabled, onMicEnabled = onMic,
             frameGen = FrameGen.Mode.OFF, lossless = Lossless.State.NONE, oscMode = "never",
-            onScreenButtonsVisible = false, suspendPolicy = "auto", backActionsInverted = false,
+            suspendPolicy = "auto", backActionsInverted = false,
             touchMode = "auto", touchAuto = "trackpad", fexPreset = "default",
-            secondScreenMode = SecondScreenMode.NONE, secondScreenDisplays = displays, selectedSecondScreenDisplay = 1,
-            onHud = {}, onFrameGenPick = {}, onImportLossless = {}, onKeyboard = {}, onHardwareKeyboard = {},
+            secondScreenMode = mode, secondScreenDisplays = displays, selectedSecondScreenDisplay = 1, gameSwapAvailable = gameSwap,
+            onHud = {}, onFrameGenPick = {}, onKeyboard = {}, onHardwareKeyboard = {},
             onSteamMenu = null, onQam = null, onOsc = {}, onSuspendPolicy = {}, onBackActionsInverted = {},
             onTouch = {}, onFexPreset = {}, onSecondScreenMode = select, onSecondScreenDisplay = {},
-            onLaunchAndroidApp = { _, _ -> }, onBackground = {}, onShareLogs = {}, onStop = {}, onClose = {})
+            onLaunchAndroidApp = { _, _ -> }, onBackground = {}, onShareLogs = {}, onStop = {}, onClose = onClose)
 }

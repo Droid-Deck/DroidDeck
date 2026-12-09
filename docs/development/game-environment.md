@@ -39,17 +39,25 @@ FEX, DXVK and VKD3D-Proton each have an **Auto** or **Manual** mode on the Defau
 Components page. Auto is the default unless a component already uses a package the
 user picked, which keeps it on Manual. In Auto, DroidDeck checks the
 DroidDeck-Components nightly release when DroidDeck is opened, at most hourly and
-never during a running session, and installs the newest build into every Proton that ships that
-component. DXVK and VKD3D-Proton follow the flavour of each Proton's own files:
-ARM64EC/ARM64X builds get the `arm64ec` package, plain x64 builds the plain one.
-Auto keeps the current build and the one it replaced and deletes older builds it
-downloaded itself; packages selected anywhere, including in game profiles, are never
-removed. Steam's process log tells it how long each game ran. A game that ran
+never during a running session, and installs the newest build into DroidDeck-Proton.
+Valve's Proton, GE-Proton, proton-cachyos and any other tool keep their own components;
+builds an earlier Auto had placed in them go back to the original once. A build the user
+picks on a DroidDeck-Proton by hand stays until they restore the original. DXVK and
+VKD3D-Proton follow the flavour of each Proton's own files: ARM64EC/ARM64X builds get the
+`arm64ec` package, plain x64 builds the plain one. Where the Proton's own build is ARM64X, an
+`arm64ec` package is used only when every Direct3D and DXGI DLL in it is ARM64X, because native
+ARM64 programs such as `Wow-arm64.exe` cannot load an ARM64EC-only `dxgi.dll`. A rollback whose
+previous build fails that check, or was deleted, goes back to the original. Auto keeps the current build and the one
+it replaced and deletes every older stored build of the same line, including ones that were
+stored before Auto took over, and downloads the current build again if it was deleted.
+Other flavours such as gplasync and packages selected on an installed Proton or in a game
+profile are never removed. Steam's process log tells it how long each game ran. A game that ran
 for at least a minute on the previous build and then exits within 30 seconds twice
 on the new one rolls back every component line that changed since that boot, and
 each failed build is skipped until a newer one is published. Games with their own component override are
-not counted. DXVK stays on Manual while a GPU rule pins a DXVK version (Adreno 6xx and
-the Vulkan bridge). Manual keeps the existing download, import and restore lists.
+not counted. DXVK stays on Manual while the Vulkan bridge or the PowerVR runtime chooses DXVK.
+On an Adreno 6xx, DXVK Auto keeps every DroidDeck-Proton build on DXVK-gplasync 2.7.1 instead of
+following the nightlies (see below). Manual keeps the existing download, import and restore lists.
 
 Before publishing game component choices, DroidDeck preserves each Proton build's
 original components, including an explicitly empty bundle when a component is not
@@ -96,7 +104,7 @@ Run the batch/reference and work-budget regressions with
 
 ## Game debug logs
 
-Under **Setup > Diagnostics**, enable **Session logs** and **Game debug logs**
+Under **Setup > Developer**, enable **Session logs** and **Game debug logs**
 before reproducing a Windows game problem. Game debug logs is off by default and
 is available when Session logs is enabled. It applies to the next game launch through DroidDeck's
 Valve or third-party Proton wrapper, including added games and store shortcuts.
@@ -109,7 +117,7 @@ the UI shows a restart reminder instead of enabling logs that would be discarded
 | `PROTON_LOG` | `1` |
 | `PROTON_LOG_DIR`, `PROTON_CRASH_REPORT_DIR`, `DXVK_LOG_PATH` | The actual session log directory |
 | `DXVK_LOG_LEVEL` | `debug` |
-| `VKD3D_DEBUG` | `info` |
+| `VKD3D_DEBUG`, `VKD3D_SHADER_DEBUG` | `warn` |
 | `WINEDEBUG` | Valid custom channels plus Proton's standard diagnostic channels |
 
 Diagnostics take precedence over conflicting inherited, shared, or per-game log
@@ -126,6 +134,11 @@ spaces, quotes, or shell characters stay literal. Existing arguments and
 settings on the next launch. It does not change Steam probes or native Linux
 programs, whose ordinary output remains in the session log.
 
+Proton's log is held to its first 64 MiB, whichever setting turned it on: a
+watcher checks `steam-<appid>.log` and `steam-proton.log` every second while the game runs and
+cuts them back, and later output continues after the cut. A game stuck in an exception loop
+otherwise writes gigabytes per run.
+
 After reproducing once, stop the session and use **Latest session logs > Share
 logs**. The archive includes the generated Wine/Proton and graphics logs. Debug
 logging can reduce performance and consume storage; disable it after collecting
@@ -134,7 +147,7 @@ that diagnostics were skipped instead of writing uncollected files elsewhere.
 
 ## Enhanced diagnostics
 
-Use **Setup > Diagnostics > Enhanced diagnostics for next session** when normal
+Use **Setup > Developer > Enhanced diagnostics for next session** when normal
 session logs are not enough. The setting is one-shot: DroidDeck creates and
 retains the next session's log directory, records the diagnostic profile, then
 turns the setting off. It also enables the existing game diagnostic environment
@@ -180,6 +193,32 @@ A Unity game under FEX (`UnityPlayer.dll` for Windows builds under Proton,
 turns it off: without TSO such games can deadlock or crash (seen with Megabonk
 and Crab Game). A FEX preset chosen for the game itself still applies.
 
+A Unity game that runs on Mono (`MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll`,
+or `<Game>_Data/Mono/mono.dll` in older builds) keeps FEX's code tracking: a
+`FEX_SMCCHECKS=none` from the Extreme presets, also one chosen for the game itself,
+becomes `mtrack`. Mono rewrites call sites in the code it generates. Without the
+tracking FEX does not see those writes, and FEX's Mono support needs it too, so
+calls kept going through Mono's trampolines. In ULTRAKILL that was about half of
+the main thread's emulated time, and the main thread's time per frame fell by
+about 30% with tracking on.
+
+A game that ships the PlayStation PC SDK runtime installer
+(`install_pspc_sdk_runtime.bat`, `PsPcSdkRuntimeInstaller.msi` or
+`PsPcSdkRuntimeManager.msi`, next to the executable, one folder below, or in an
+Unreal launcher's `<Project>/Binaries/Win64`) gets FEX's full x87 precision.
+The SDK's obfuscated x87 code depends on full precision; with reduced precision
+the game crashes or hangs at startup (FEX-Emu/FEX#4556, FEX-Emu/FEX#5988). A
+FEX preset or value chosen for the game itself still applies.
+
+An Inno Setup installer added as a game runs with the Stability preset's FEX
+settings (full TSO, full x87 precision, no multiblock). Under the default
+Performance + TSO preset the 32-bit setup stub corrupts its own paths and stops
+with Wine's "Path not found." dialog (#1277, #3067). The stub is found by the
+setup loader's offset-table ID in its resources, or by the `Inno` marker that
+loaders older than 5.1.5 keep at offset 0x30. GOG installs avoid the stub by
+extracting natively. A FEX preset chosen for the installer's own entry still
+applies.
+
 Games launched through Proton get `vblank_mode=0`, so OpenGL does not wait for
 each screen refresh. Wine asks for a swap interval of 1 on every OpenGL window, and WineD3D's front-buffer
 drawing (DirectDraw, Direct3D 1–7) never lowers it, so those games ran at the
@@ -204,6 +243,12 @@ more, so its fix removes both variables, also from its launch options, and sets
 `vk_x11_strict_image_count=true`, the option Mesa's driconf gives the game. A
 per-game value in the environment editor still wins.
 
+Dragon Quest Monsters 4 does not draw slime bodies at its default monster mesh
+detail, leaving only their tips. Before each launch, DroidDeck sets
+`r.SkeletalMeshLODBias=-4` and `r.SkeletalMeshLODRadiusScale=0.25` under
+`[SystemSettings]` in the game's `Engine.ini`. It does this every time because the
+game ignores `-ini:` overrides and deletes a writable `Engine.ini` after reading it.
+
 ## Defaults and available suggestions
 
 The initial configuration enables Mesa shader caching with
@@ -218,6 +263,9 @@ On an Adreno 6xx, Turnip does not expose `storageBuffer8BitAccess`, which DXVK 3
 requires. A Steam or desktop session installs DXVK 2.7.1 into any Proton whose
 DXVK is still the copy that Proton shipped, including after a Proton update put
 that copy back. A DXVK package chosen in Components stays for that Proton build.
+With DXVK on Auto, DroidDeck-Proton builds get DXVK-gplasync 2.7.1 instead, replacing the
+shipped copy, the forced DXVK 2.7.1 or an older Auto choice; other Proton builds keep DXVK 2.7.1.
+Adreno 7xx and 8xx follow the DXVK nightlies as before.
 
 The variable-name picker offers 24 predefined variables and a Custom entry. Like
 WinNative, known variables use toggles, value dropdowns, multi-select lists, or
@@ -243,6 +291,14 @@ The former feature-level rules for Caravan SandWitch, RoboCop: Rogue City,
 ReSkate and Cyberpunk 2077 compensated for the global `12_2` override and are
 removed. Stellar Blade also uses automatic detection. The separate Deep Rock
 Galactic GDK ray-tracing opt-out and Mali bridge capability cap remain.
+
+"Skip GL error checks" (under "Client interface") sets `MESA_NO_ERROR=1` for the client
+interface and Chromium apps only. Games keep Mesa's GL error checks: with
+`MESA_NO_ERROR`, an invalid call such as `glBufferData` with no buffer bound reads
+a NULL buffer object instead of returning `GL_INVALID_OPERATION`, and the game's
+render thread stops. A game profile entry, or `MESA_NO_ERROR` in the session's own
+environment, still applies to games.
+
 Other picker suggestions are editable starting values and are enabled only when
 added and saved. Older or
 custom components can support a different set of options. Android Wine wrapper,
@@ -264,10 +320,21 @@ DroidDeck instead publishes an atomic JSON snapshot at
 `/root/.config/droiddeck/game-environment.json`. Both its Valve ARM64 Proton
 wrapper and adopted third-party Proton wrappers execute `droiddeck-game-env`,
 which reads that snapshot for each real game launch and uses `execvpe` to start
-Proton. Probe prefix `compatdata/0` and non-launch verbs are unchanged. Malformed
+Proton. Probe prefix `compatdata/0` and non-launch verbs are unchanged. A game launch
+adds `tabtip.exe=d` to `WINEDLLOVERRIDES` unless the launch has `SteamDeck=1`
+or the overrides already set `tabtip.exe` (also as `*tabtip.exe` or
+`tabtip.exe.dll`): Proton's tabtip only opens Steam's
+keyboard with `SteamDeck=1`, but it always runs UI Automation queries inside the
+focused game, which crash games that answer them (Godot 4.5 AccessKit). Malformed
 configuration falls back to the inherited environment without evaluating its
 contents. Both component and environment selection normalize signed non-Steam
 prefix IDs to unsigned IDs.
+
+A Dragon's Dogma 2 launch (Steam app 2054970) appends the game's own
+`/WineDetectionEnabled:False` switch: the game checks for Wine and its Wine path
+does not start. The switch is added only at launch, never to Steam's stored
+Launch Options, and a user's own `/WineDetectionEnabled:` value in Launch
+Options keeps priority and is not repeated.
 
 The published file also carries generated `dxvkConfig` and `dxvkConfigGames`
 values the app's own file never has. The session menu's texture filtering
