@@ -236,10 +236,17 @@ pub fn materialize_links(root: &Path, links: &[(String, String)], cancel: &Atomi
                 continue;
             }
             let dest = root.join(link);
-            let temp = dest.with_file_name(format!(".{}.dd-link", dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
-            let _ = fs::remove_dir_all(&temp);
-            let _ = fs::remove_file(&temp);
-            copy_tree(&source, &temp, cancel)?;
+            // A staging name nothing in the depot has: never delete a path this pass didn't create.
+            let base = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let temp = (0u32..)
+                .map(|n| dest.with_file_name(format!(".{base}.dd-link-{}-{n}", std::process::id())))
+                .find(|p| fs::symlink_metadata(p).is_err())
+                .expect("a free staging name");
+            if let Err(e) = copy_tree(&source, &temp, cancel) {
+                let _ = fs::remove_dir_all(&temp);
+                let _ = fs::remove_file(&temp);
+                return Err(e);
+            }
             if dest.is_dir() && !fs::symlink_metadata(&dest).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
                 fs::remove_dir_all(&dest)?;
             }

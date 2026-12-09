@@ -201,7 +201,7 @@ object PortsState {
                     val dir = synchronized(stagingDirs) {
                         root.listFiles()?.filter { it.name !in stagingDirs && System.currentTimeMillis() - it.lastModified() > 24 * 3600_000L }
                             ?.forEach { it.deleteRecursively() }
-                        File(root, "${jobId(port.id, JobKind.APK)}-${System.nanoTime()}").apply { mkdirs(); stagingDirs += name }
+                        File(root, "apk-%08x-%d".format(port.id.hashCode(), System.nanoTime())).apply { mkdirs(); stagingDirs += name }
                     }
                     try {
                         val download = File(dir, apk.fileName.replace('/', '_'))
@@ -218,6 +218,9 @@ object PortsState {
                             handle.stage(DownloadStage.INSTALL)
                             val file = if (download.name.endsWith(".zip", ignoreCase = true))
                                 PortApk.unzipApk(download, apk.zipEntry, File(dir, "port.apk"), apk.entryPath, apk.entrySha256) else download
+                            // Once Android has the APK the job can't be paused: a resume would download and submit it again.
+                            if (stop.get() || handle.isCancelled) { finish(port.id, null, app); return null }
+                            handle.interruptible(false)
                             PortApk.install(app, port, apk, file) { session = it }
                         }.getOrElse { it.message ?: it.toString() }
                         if (error != null) {
@@ -358,7 +361,7 @@ object PortsState {
     // The branch a port was made for, when its text names a version a branch is named or described by: every
     // component must match ("1.5.12620" picks 1_5_12620, never 1_5_12459; "2.5" picks 2_5_old).
     fun branchFor(text: String, branches: List<SteamBranch>): String? {
-        val versions = Regex("(?<![\\d.])\\d+(?:\\.\\d+)+(?![\\d.])").findAll(text).map { it.value.split('.') }.toList()
+        val versions = Regex("(?<![\\d.])\\d+(?:\\.\\d+)+(?!\\d|\\.\\d)").findAll(text).map { it.value.split('.') }.toList()
         for (parts in versions.sortedByDescending { it.size }) {
             val sep = parts.joinToString("[._]")
             val pattern = Regex("(^|[^0-9])$sep([^0-9]|$)")

@@ -278,6 +278,10 @@ class PortsTest {
         assertEquals("linux", PortCatalog.osIn("Hollow Knight: Silksong from Steam (Linux version)"))
         assertEquals("linux", PortCatalog.osIn("RimWorld for Linux (Steam or GOG)"))
         assertNull(PortCatalog.osIn("Copy your PC installation to the nfsu1 folder."))
+        // This catalog's own "Windows version" stands; the other catalog's "macOS version" fills in only when it's silent.
+        fun need(text: String) = PortCatalog.DataNeed("d", "Game files", text, PortCatalog.Delivery.SHARED_FOLDER, null, null, true)
+        assertNull(need("Use the Windows version of the game.").withHint("macOS version (2.5)").os)
+        assertEquals("macos", need("Copy the game folder.").withHint("macOS version (2.5)").os)
     }
 
     @Test fun theVersionAPortNamesPicksItsBranch() {
@@ -288,6 +292,7 @@ class PortsTest {
         assertEquals("1_5_12620", PortsState.branchFor("version 1.5.12620 (\"Voidheart\")", b))
         assertEquals("2_5_old", PortsState.branchFor("macOS game folder (version 2.5)", b))
         assertNull(PortsState.branchFor("version 3.1", b))
+        assertEquals("1_5_12620", PortsState.branchFor("Requires version 1.5.12620.", b))
         assertNull(PortsState.branchFor("Cyberpunk 2077", b))
     }
 

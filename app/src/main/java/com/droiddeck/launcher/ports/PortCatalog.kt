@@ -57,9 +57,12 @@ object PortCatalog {
         // [hint]: another catalog's words for the same need ("macOS game folder (version 2.5)"), kept for the version and OS.
         // Another catalog's words can name the build when this one doesn't ("macOS version"); this one's own stays first.
         fun withPath(path: String, source: PathSource, hint: String = this.hint) =
-            DataNeed(id, label, instructions, delivery, path, fileName, zipOk, source, wantsZip, names, os ?: osIn(hint), hint)
+            DataNeed(id, label, instructions, delivery, path, fileName, zipOk, source, wantsZip, names, osWith(hint), hint)
 
-        fun withHint(hint: String) = DataNeed(id, label, instructions, delivery, path, fileName, zipOk, pathSource, wantsZip, names, os ?: osIn(hint), hint)
+        fun withHint(hint: String) = DataNeed(id, label, instructions, delivery, path, fileName, zipOk, pathSource, wantsZip, names, osWith(hint), hint)
+
+        // A build this catalog names, Windows included, outranks the other catalog's.
+        private fun osWith(hint: String) = os ?: if (WINDOWS_NEEDED.containsMatchIn("$label\n$instructions")) null else osIn(hint)
 
         val text: String get() = listOf(label, instructions, hint).joinToString("\n")
     }
@@ -208,6 +211,7 @@ object PortCatalog {
 
     internal fun wantsZip(text: String): Boolean = WANTS_ZIP.containsMatchIn(text)
 
+    private val WINDOWS_NEEDED = Regex("(?i)\\b(?:for|the|your)\\s+(?:\\*\\*)?windows\\b|\\bwindows\\s+(?:version|build|copy)\\b")
     private val OS_NEEDED = Regex("(?i)\\b(?:for|the|your)\\s+(?:\\*\\*)?(macos|mac|linux)\\b|\\b(macos|linux)\\s+(?:version|build|copy)\\b")
 
     // The build of the PC game a port needs when it is not the Windows one ("your copy of Cyberpunk 2077 for macOS",
