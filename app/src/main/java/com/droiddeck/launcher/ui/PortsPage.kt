@@ -531,8 +531,12 @@ private fun GameFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatal
     val usable = row.found.filter { onlyStore == null || it.copy.store == onlyStore }
     val local = if (need?.os != null) emptyList() else usable.filter { it.installed }
     val ownedOnly = usable.filter { !it.installed && it.copy.item != null }
-    var source by remember(key, local.map { it.copy.folder?.path }) { mutableStateOf(local.firstOrNull()?.copy?.folder) }
     var customSource by remember(key) { mutableStateOf<File?>(null) }
+    // A folder the player picked stays the source when the copies found change; otherwise the first copy is.
+    var sourcePicked by remember(key) { mutableStateOf(false) }
+    var source by remember(key, local.map { it.copy.folder?.path }) {
+        mutableStateOf(customSource?.takeIf { sourcePicked } ?: local.firstOrNull()?.copy?.folder)
+    }
     // An owned Steam copy can be downloaded straight into the port's folder, as the build the port needs.
     val steamAppId = usable.firstOrNull { it.copy.store == Store.STEAM }?.copy?.id?.toIntOrNull()
     val os = need?.os ?: "windows"
@@ -594,7 +598,7 @@ private fun GameFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatal
     val staging = PortData.defaultTarget(p, null)
     val pickSource = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
-        InAppFilePicker.pickedFile(r.data)?.let { customSource = it; source = it; remote = null }
+        InAppFilePicker.pickedFile(r.data)?.let { customSource = it; source = it; sourcePicked = true; remote = null }
     }
     val pickDest = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
@@ -622,7 +626,7 @@ private fun GameFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatal
             val how = stringResource(if (f.how == PortMatch.How.EXACT) R.string.ports_match_exact else R.string.ports_match_title)
             val where = if (source == folder && sourceSize > 0) stringResource(R.string.ports_source_size, folder.path, formatBytes(sourceSize)) else folder.path
             Choice("${f.copy.store.shortLabel} · ${f.copy.title}", "$how · $where", selected = remote == null && source == folder, copyPath = folder.path,
-                modifier = Modifier.testTag("port-source-${f.copy.store.id}")) { source = folder; remote = null }
+                modifier = Modifier.testTag("port-source-${f.copy.store.id}")) { source = folder; sourcePicked = false; remote = null }
         }
         if (steamAppId != null) {
             val plan = steamPlan
@@ -651,7 +655,7 @@ private fun GameFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatal
             Choice(stringResource(R.string.ports_from_store, Store.GOG.shortLabel), size.takeIf { it > 0 }?.let { stringResource(R.string.ports_store_size, formatBytes(it)) },
                 selected = remote == Store.GOG, modifier = Modifier.testTag("port-source-gog")) { remote = Store.GOG }
         }
-        customSource?.let { c -> Choice(stringResource(R.string.ports_from_folder), c.path, selected = remote == null && source == c, copyPath = c.path) { source = c; remote = null } }
+        customSource?.let { c -> Choice(stringResource(R.string.ports_from_folder), c.path, selected = remote == null && source == c, copyPath = c.path) { source = c; sourcePicked = true; remote = null } }
         Choice(stringResource(R.string.ports_from_choose), null, selected = false, modifier = Modifier.testTag("port-source-choose")) {
             pickSource.launch(InAppFilePicker.buildDirIntent(ctx, ctx.getString(R.string.ports_from_choose), PortData.storageRoot().path))
         }
