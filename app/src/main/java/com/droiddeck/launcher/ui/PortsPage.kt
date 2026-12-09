@@ -544,7 +544,7 @@ private fun GameFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatal
     // GOG installs the Windows build, so it can download straight into the folder only for ports that use that build.
     val gogItem = if (os == "windows") usable.firstOrNull { it.copy.store == Store.GOG && it.copy.item != null }?.copy?.item else null
     var remote by remember(key, steamAppId, gogItem?.id) {
-        mutableStateOf(if (local.isNotEmpty()) null else if (steamAppId != null) Store.STEAM else if (gogItem != null) Store.GOG else null)
+        mutableStateOf(if (sourcePicked || local.isNotEmpty()) null else if (steamAppId != null) Store.STEAM else if (gogItem != null) Store.GOG else null)
     }
     val fromSteam = remote == Store.STEAM
     var steamBranch by remember(key) { mutableStateOf<String?>(null) }
