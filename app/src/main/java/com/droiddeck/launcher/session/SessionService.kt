@@ -478,9 +478,6 @@ class SessionService : Service() {
             synchronized(stopLock) {
                 SessionState.steamClientArch = null
                 SessionState.gameZoom = 1.0f
-                // what a freeze of an earlier session said is not about this one: cleared with the generation
-                // that replaces it, under the lock, so no older startup can clear a newer session's
-                SessionState.snapshotFailure = null
                 SessionState.running = true
                 ++sessionGen
             }
