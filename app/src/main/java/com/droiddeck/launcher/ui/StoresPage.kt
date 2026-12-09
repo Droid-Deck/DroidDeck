@@ -818,7 +818,7 @@ private fun ProfileStrip(store: Store, owned: Int, loaded: Boolean, s: FrontEndS
             }
         }
         if (store == Store.EPIC) EpicLauncherRow(s, a)
-        if (store == Store.BATTLENET) BattleNetLauncherRow(s, a)
+        com.droiddeck.launcher.runtime.WindowsClient.byStore(store)?.let { ClientLauncherRow(it, s, a) }
     }
 }
 
@@ -845,22 +845,23 @@ private fun OwnedLink(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun BattleNetLauncherRow(s: FrontEndState, a: FrontEndActions) {
+private fun ClientLauncherRow(client: com.droiddeck.launcher.runtime.WindowsClient, s: FrontEndState, a: FrontEndActions) {
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
-    val title = stringResource(R.string.bnet_name)
+    val title = stringResource(client.nameRes)
+    val installed = client.store in s.clientsInstalled
     Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().testTag("stores-battlenet-launcher")) {
-        val icon by androidx.compose.runtime.produceState<java.io.File?>(null, s.battleNetInstalled) {
-            value = if (!s.battleNetInstalled) null
-            else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.droiddeck.launcher.runtime.BattleNet.icon(ctx) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().testTag("stores-${client.store.id}-launcher")) {
+        val icon by androidx.compose.runtime.produceState<java.io.File?>(null, installed) {
+            value = if (!installed) null
+            else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { client.icon(ctx) }
         }
         if (icon != null) AsyncImage(model = icon, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)))
         Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Actions {
-            SecondaryButton(stringResource(R.string.bnet_open), enabled = !s.busy, compact = true) { a.onBattleNet() }
-            val entry = remember(s.battleNetInstalled) { com.droiddeck.launcher.runtime.BattleNet.launcherEntry(s.battleNetInstalled) }
+            SecondaryButton(clientOpenLabel(client), enabled = !s.busy, compact = true) { a.onClient(client.store) }
+            val entry = remember(installed) { client.launcherEntry(installed) }
             val scope = entry?.let { com.droiddeck.launcher.session.NoSteamLaunch.scope(it) }
             if (entry != null && scope != null) {
                 val host = rememberMenuHost()
@@ -875,6 +876,11 @@ private fun BattleNetLauncherRow(s: FrontEndState, a: FrontEndActions) {
         }
     }
 }
+
+@Composable
+internal fun clientOpenLabel(client: com.droiddeck.launcher.runtime.WindowsClient): String =
+    if (client.store == Store.BATTLENET) stringResource(R.string.bnet_open)
+    else stringResource(R.string.content_open_named, stringResource(client.nameRes))
 
 @Composable
 private fun EpicLauncherRow(s: FrontEndState, a: FrontEndActions) {
@@ -1043,6 +1049,7 @@ internal fun storePalette(base: Palette, store: Store?): Palette {
         Store.ITCH -> Color(0xFFFF5C5C) to Color(0xFFD93B3B)
         Store.GAMEJOLT -> Color(0xFFCCFF00) to Color(0xFFA3CC00)
         Store.BATTLENET -> Color(0xFF148EFF) to Color(0xFF0B6BD3)
+        Store.NEXON -> Color(0xFF00B4C8) to Color(0xFF008C9E)
         Store.UBISOFT -> Color(0xFF2E7DFF) to Color(0xFF1A5BD6)
         Store.EA -> Color(0xFFFF4747) to Color(0xFFE03030)
         Store.ROCKSTAR -> Color(0xFFFCAF17) to Color(0xFFD98E00)

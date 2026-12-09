@@ -175,7 +175,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var pkgPercent by PackageOperation.percent
     private var desktopInstalled by mutableStateOf(false)
     private var desktopPresent by mutableStateOf(false)
-    private var battleNetInstalled by mutableStateOf(false)
+    private var clientsInstalled by mutableStateOf(emptySet<com.droiddeck.launcher.stores.Store>())
     private var offlineAccount by mutableStateOf<String?>(null)
     private var offlineManually by mutableStateOf(false)
     private var offlineMode by mutableStateOf(OfflineMode.Mode.AUTO)
@@ -1501,7 +1501,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         packageStage = pkgStage,
                         packagePercent = pkgPercent,
                         sessionRunning = SessionState.running,
-                        battleNetInstalled = battleNetInstalled,
+                        clientsInstalled = clientsInstalled,
                         backActionsInverted = backActionsInverted,
                         buildLabel = BuildConfig.BUILD_LABEL,
                         oscMode = oscMode,
@@ -1632,7 +1632,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                                 .putExtra(SessionService.EXTRA_PROGRAM, app.program)
                                 .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray()))
                         },
-                        onBattleNet = { openBattleNet() },
+                        onClient = { openClient(it) },
                         onFlatpakApp = { id, name ->
                             Library.flatpakNames[id] = name
                             Intent(this, SessionActivity::class.java)
@@ -2139,6 +2139,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     // A restarted launcher starts before the old one stops, so each clears the hooks only if they are still its own.
     private val libraryHook: () -> Unit = { refreshAddedGames(); refresh() }
     private val battleNetHook: (List<String>) -> Unit = { args -> openBattleNet(args) }
+    private val nexonHook: (List<String>) -> Unit = { openNexon() }
 
     private fun startSteamAtStartupIfEnabled(cold: Boolean = false) {
         if (soundtrackLaunch || intent.getBooleanExtra(EXTRA_RESTARTED, false)) return
@@ -2436,7 +2437,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         refreshWifiDiscovery()
         com.droiddeck.launcher.stores.StoresState.refresh(this)
         com.droiddeck.launcher.stores.StoresState.libraryListener = libraryHook
-        com.droiddeck.launcher.stores.battlenet.BattleNetClient.opener = battleNetHook
+        com.droiddeck.launcher.runtime.BattleNet.CLIENT.opener = battleNetHook
+        com.droiddeck.launcher.runtime.Nexon.CLIENT.opener = nexonHook
         com.droiddeck.launcher.ui.Motion.refresh(this)
         thawFlight = null
         com.droiddeck.launcher.ui.FrozenHandoff.inFlight = null
@@ -2592,7 +2594,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         HomeWidgets.stopListening(this)
         ui.removeCallbacks(mediaRefresh)
         if (com.droiddeck.launcher.stores.StoresState.libraryListener === libraryHook) com.droiddeck.launcher.stores.StoresState.libraryListener = null
-        if (com.droiddeck.launcher.stores.battlenet.BattleNetClient.opener === battleNetHook) com.droiddeck.launcher.stores.battlenet.BattleNetClient.opener = null
+        if (com.droiddeck.launcher.runtime.BattleNet.CLIENT.opener === battleNetHook) com.droiddeck.launcher.runtime.BattleNet.CLIENT.opener = null
+        if (com.droiddeck.launcher.runtime.Nexon.CLIENT.opener === nexonHook) com.droiddeck.launcher.runtime.Nexon.CLIENT.opener = null
         displayManager.unregisterDisplayListener(secondScreenDisplayListener)
         com.droiddeck.launcher.input.DualScreen.unwatchTaken(bottomScreenListener)
         getSystemService(android.hardware.input.InputManager::class.java)?.unregisterInputDeviceListener(secondScreenTouchListener)
@@ -2863,6 +2866,20 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         packageRows = catalog?.map { PackageRow(it.id, it.kind, it.notes) }
         desktopInstalled = DesktopCatalog.desktopInstalled(this)
         desktopPresent = DesktopCatalog.desktopPresent(this)
+    }
+
+    private fun openClient(store: com.droiddeck.launcher.stores.Store) {
+        if (store == com.droiddeck.launcher.stores.Store.NEXON) openNexon() else openBattleNet()
+    }
+
+    private fun openNexon() {
+        val app = applicationContext
+        val ticket = beginUiLaunch()
+        Thread({
+            val entry = com.droiddeck.launcher.runtime.Nexon.entry(app)
+            if (entry == null) com.droiddeck.launcher.stores.SetupDownload.openOrFetch(app, com.droiddeck.launcher.runtime.Nexon.CLIENT)
+            else ui.post { if (!isDestroyed && launchCoordinator.isCurrent(ticket)) launchWithoutSteam(entry, false, ticket = ticket) }
+        }, "nexon-open").start()
     }
 
     private fun openBattleNet(args: List<String> = emptyList()) {
@@ -3569,7 +3586,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         addedGamesArt = SessionPrefs.addedGamesArt(this)
         desktopInstalled = DesktopCatalog.desktopInstalled(this)
         desktopPresent = DesktopCatalog.desktopPresent(this)
-        battleNetInstalled = com.droiddeck.launcher.runtime.BattleNet.installed(this)
+        clientsInstalled = com.droiddeck.launcher.runtime.WindowsClient.all.filter { it.installed(this) }.mapTo(mutableSetOf()) { it.store }
         offlineAccount = OfflineMode.account(this)
         offlineManually = OfflineMode.enabled(this)
         offlineMode = OfflineMode.mode(this)

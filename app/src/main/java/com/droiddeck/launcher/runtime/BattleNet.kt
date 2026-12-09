@@ -128,36 +128,20 @@ object BattleNet {
         return Art(first("p.jpg", BLIZZARD_COVER, OLD_BLIZZARD_COVER), first(BLIZZARD, OLD_BLIZZARD, "header.jpg"))
     }
 
-    fun prefix(context: Context) = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/steamapps/compatdata/$APP_ID")
+    val CLIENT = WindowsClient(
+        com.droiddeck.launcher.stores.Store.BATTLENET, APP_ID,
+        "https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live",
+        "root/.cache/droiddeck/battlenet/Battle.net-Setup.exe",
+        "Program Files (x86)/Battle.net/Battle.net Launcher.exe",
+        "Program Files (x86)/Battle.net/Battle.net.exe",
+        com.droiddeck.launcher.frontend.Library.BATTLENET_LAUNCHER, com.droiddeck.launcher.R.string.bnet_name,
+    )
+
+    fun prefix(context: Context) = CLIENT.prefix(context)
 
     fun client(context: Context) = File(prefix(context), "pfx/drive_c/Program Files (x86)/Battle.net/Battle.net.exe")
 
-    fun installed(context: Context) = File(prefix(context), "pfx/drive_c/Program Files (x86)/Battle.net/Battle.net Launcher.exe").isFile
-
-    fun profile(context: Context): Pair<String, String>? =
-        (APP_ID.toString() to context.getString(com.droiddeck.launcher.R.string.bnet_name)).takeIf { installed(context) }
-
-    fun icon(context: Context): File? {
-        val out = File(context.filesDir, "battlenet-art/launcher/icon.png")
-        if (out.isFile) return out
-        val exe = client(context).takeIf { it.isFile } ?: return null
-        val bitmap = runCatching { com.droiddeck.launcher.files.PeIconExtractor.extract(exe) }.getOrNull() ?: return null
-        return runCatching {
-            out.parentFile?.mkdirs()
-            val tmp = File(out.path + ".tmp")
-            tmp.outputStream().use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
-            check(tmp.renameTo(out))
-            out
-        }.getOrNull()
-    }
-
-    fun launcherEntry(installed: Boolean, art: File? = null): com.droiddeck.launcher.frontend.Library.SteamGame? =
-        if (!installed) null
-        else com.droiddeck.launcher.frontend.Library.SteamGame(
-            appId = APP_ID.toInt(), name = com.droiddeck.launcher.stores.Store.BATTLENET.label, art = art,
-            library = com.droiddeck.launcher.frontend.Library.BATTLENET_LAUNCHER, gameId = APP_ID,
-            source = com.droiddeck.launcher.stores.Store.BATTLENET.id,
-        )
+    fun installed(context: Context) = CLIENT.installed(context)
 
     internal fun title(uid: String): Title? {
         val id = uid.lowercase()

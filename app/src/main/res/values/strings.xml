@@ -187,6 +187,7 @@
     <string name="user_apps_remove_confirm">Press again to remove</string>
     <string name="user_apps_stop_session">Stop the session to remove</string>
     <string name="bnet_name" translatable="false">Battle.net</string>
+    <string name="nexon_name" translatable="false">Nexon Launcher</string>
     <string name="user_apps_script_linked">Runs %1$s from its folder, linked into the session where it lies. Removing the app leaves that folder alone.</string>
     <string name="user_apps_script_copied">Runs %1$s from a copy of its folder inside DroidDeck. Removing the app deletes the copy, not the original.</string>
     <string name="user_apps_runtime_required">Install the Linux runtime first</string>
