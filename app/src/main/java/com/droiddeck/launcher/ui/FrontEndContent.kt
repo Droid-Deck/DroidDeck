@@ -251,6 +251,10 @@ private fun Content(
         }
         return
     }
+    if (selected == "frozen") {
+        FrozenTabPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
     if (selected == "downloads") {
         DownloadsPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
         return

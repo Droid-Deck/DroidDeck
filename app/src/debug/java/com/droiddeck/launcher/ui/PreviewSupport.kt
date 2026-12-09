@@ -50,10 +50,13 @@ internal fun sampleState(
     games: List<Library.SteamGame> = sampleGames,
     navigate: String? = null,
     ready: Boolean = true,
+    frozen: androidx.compose.ui.graphics.ImageBitmap? = null,
 ): FrontEndState = FrontEndState(
     installed = "ubuntu-r1", ready = ready, available = "ubuntu-r1", busy = false, stage = "", percent = 0,
     desktopInstalled = true, offlineAccount = null, frameGenLabel = "Off", romsDir = null, logsEnabled = true,
-    steamGames = games, emulators = emptyList(), running = null, navigate = navigate,
+    steamGames = games, emulators = emptyList(), running = if (frozen != null) "Sonic Mania" else null, navigate = navigate,
+    frozenSessions = if (frozen != null) listOf(FrozenEntry("slot-1", "Sonic Mania", System.currentTimeMillis() - 12 * 60_000, 2_100_000_000L, frozen)) else emptyList(),
+    sessionSnapshots = frozen != null, sessionRunning = frozen != null,
 )
 
 internal val sampleActions: FrontEndActions = FrontEndActions(

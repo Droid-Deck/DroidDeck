@@ -152,10 +152,21 @@ static void proc_status_root_ids(char *text, size_t len, const char *field, unsi
     }
 }
 
+// The app's ids in a status file's text as root's, for the readers that compare them; the text shrinks or stays.
+static void proc_status_as_root(char *text, size_t *len) {
+    if (app_user_mode() || !reader_compares_process_ids()) return;
+    if (__atomic_load_n(&g_app_uid, __ATOMIC_RELAXED) == (uid_t)-1) load_app_ids();
+    proc_status_root_ids(text, *len, "Uid:", (unsigned long)__atomic_load_n(&g_app_uid, __ATOMIC_RELAXED));
+    *len = strlen(text);
+    proc_status_root_ids(text, *len, "Gid:", (unsigned long)__atomic_load_n(&g_app_gid, __ATOMIC_RELAXED));
+    *len = strlen(text);
+}
+
 // The status file with the app's ids as root's, in a memory file; -2 when `path` is no such file
 // or is opened for writing.
 static int open_proc_status(const char *path, int flags) {
-    if ((flags & O_ACCMODE) != O_RDONLY || app_user_mode() || !is_proc_status_path(path) || !reader_compares_process_ids()) return -2;
+    // O_DIRECTORY on a file is the kernel's to refuse (ENOTDIR), not a reason to hand out a memory file
+    if ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_DIRECTORY | O_PATH)) || app_user_mode() || !is_proc_status_path(path) || !reader_compares_process_ids()) return -2;
     int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return -1;
     char text[16384];
@@ -168,11 +179,7 @@ static int open_proc_status(const char *path, int flags) {
     }
     syscall(SYS_close, fd);
     text[len] = '\0';
-    if (__atomic_load_n(&g_app_uid, __ATOMIC_RELAXED) == (uid_t)-1) load_app_ids();
-    proc_status_root_ids(text, len, "Uid:", (unsigned long)__atomic_load_n(&g_app_uid, __ATOMIC_RELAXED));
-    len = strlen(text);
-    proc_status_root_ids(text, len, "Gid:", (unsigned long)__atomic_load_n(&g_app_gid, __ATOMIC_RELAXED));
-    len = strlen(text);
+    proc_status_as_root(text, &len);
     int mfd = (int)syscall(SYS_memfd_create, "status", (flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
     if (mfd < 0) return (int)syscall(SYS_openat, AT_FDCWD, path, flags, 0);
     size_t written = 0;
@@ -330,11 +337,16 @@ int open(const char *pathname, int flags, ...) {
             pathname = exe_buf;
         }
     }
+    int pid_fd = open_proc_pid_file(pathname, flags, 0);
+    if (pid_fd != -2) return pid_fd;
+    char pid_buf[PATH_MAX];
+    const char *pid_path = proc_pid_path(pathname, pid_buf, sizeof(pid_buf));
+    if (pid_path) pathname = pid_path;
     int status_fd = open_proc_status(pathname, flags);
     if (status_fd != -2) return status_fd;
     char buf[PATH_MAX];
     const char *target = proc_root_host(pathname, buf, sizeof(buf), !(flags & O_NOFOLLOW), !(flags & O_NOFOLLOW));
-    if (!target) target = ((flags & O_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf));
+    if (!target) target = ((flags & O_NOFOLLOW) ? rewrite_real_path : rewrite_real_path_follow)(pathname, buf, sizeof(buf));
     if (open_needs_mode(flags)) {
         va_list args;
         va_start(args, flags);
@@ -364,11 +376,16 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
             pathname = exe_buf;
         }
     }
+    int pid_fd = (pathname && pathname[0] == '/') ? open_proc_pid_file(pathname, flags, 0) : open_proc_pid_file_at(dirfd, pathname, flags);
+    if (pid_fd != -2) return pid_fd;
+    char pid_buf[PATH_MAX];
+    const char *pid_path = proc_pid_path(pathname, pid_buf, sizeof(pid_buf));
+    if (pid_path) pathname = pid_path;
     int status_fd = (pathname && pathname[0] == '/') ? open_proc_status(pathname, flags) : open_proc_status_at(dirfd, pathname, flags);
     if (status_fd != -2) return status_fd;
     char buf[PATH_MAX];
     const char *target = proc_root_host(pathname, buf, sizeof(buf), !(flags & O_NOFOLLOW), !(flags & O_NOFOLLOW));
-    if (!target) target = (pathname && pathname[0] == '/') ? ((flags & O_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf)) : pathname;
+    if (!target) target = (pathname && pathname[0] == '/') ? ((flags & O_NOFOLLOW) ? rewrite_real_path : rewrite_real_path_follow)(pathname, buf, sizeof(buf)) : pathname;
     if (open_needs_mode(flags)) {
         va_list args;
         va_start(args, flags);
@@ -416,11 +433,22 @@ struct ddnatv_open_how {
 #define __NR_fchmodat2 452
 #endif
 
+// A process restored from a session snapshot keeps its old pids, which the session preload translates
+// (tools/linuxfs/preload/pidmap.c). The hook's own calls that reach the kernel past the preload go
+// through this: it makes a pid-carrying call translated and answers 1, and 0 for everything else.
+extern int dd_pid_translate_syscall(long number, const long *args, long *ret) __attribute__((weak));
+
+static int ddnatv_pid_translate(long number, const long *args, long *ret) {
+    return dd_pid_translate_syscall ? dd_pid_translate_syscall(number, args, ret) : 0;
+}
+
 static long call_orig_syscall(long number, unsigned long a1, unsigned long a2, unsigned long a3, unsigned long a4, unsigned long a5, unsigned long a6) {
     static long (*orig_syscall)(long, unsigned long, unsigned long, unsigned long, unsigned long, unsigned long, unsigned long) = NULL;
     if (!orig_syscall) {
         orig_syscall = (long (*)(long, unsigned long, unsigned long, unsigned long, unsigned long, unsigned long, unsigned long))dlsym(RTLD_NEXT, "syscall");
     }
+    long args[6] = {(long)a1, (long)a2, (long)a3, (long)a4, (long)a5, (long)a6}, ret;
+    if (ddnatv_pid_translate(number, args, &ret)) return ret;
     return orig_syscall ? orig_syscall(number, a1, a2, a3, a4, a5, a6) : syscall(number, a1, a2, a3, a4, a5, a6);
 }
 
@@ -520,12 +548,20 @@ FILE *fopen(const char *pathname, const char *mode) {
     static FILE *(*orig_fopen)(const char *, const char *) = NULL;
     if (!orig_fopen) orig_fopen = (FILE *(*)(const char *, const char *))dlsym(RTLD_NEXT, "fopen");
     if (mode && mode[0] == 'r' && !strchr(mode, '+')) {
+        int pid_fd = open_proc_pid_file(pathname, O_RDONLY | (strchr(mode, 'e') ? O_CLOEXEC : 0), 0);
+        if (pid_fd >= 0) return fdopen(pid_fd, mode);
+        if (pid_fd == -1) return NULL;
+    }
+    char pid_buf[PATH_MAX];
+    const char *pid_path = proc_pid_path(pathname, pid_buf, sizeof(pid_buf));
+    if (pid_path) pathname = pid_path;
+    if (mode && mode[0] == 'r' && !strchr(mode, '+')) {
         int status_fd = open_proc_status(pathname, O_RDONLY | (strchr(mode, 'e') ? O_CLOEXEC : 0));
         if (status_fd >= 0) return fdopen(status_fd, mode);
         if (status_fd == -1) return NULL;
     }
     char buf[PATH_MAX];
-    const char *target = rewrite_path_follow(pathname, buf, sizeof(buf));
+    const char *target = rewrite_real_path_follow(pathname, buf, sizeof(buf));
     return orig_fopen(target, mode);
 }
 
