@@ -35,6 +35,13 @@ object SessionSnapshots {
      * staged GPU memory is where the session's programs write at the next freeze: it cannot be discarded.
      */
     @Volatile var held: String? = null
+        set(value) {
+            field = value
+            cancelledThaw = null
+        }
+
+    // The held slot whose thaw was cancelled: a frame that arrives afterwards does not consume it.
+    @Volatile private var cancelledThaw: String? = null
 
     // The slot a save is writing, from the start of its dump until it is in place or has failed.
     @Volatile private var saving: String? = null
@@ -82,8 +89,26 @@ object SessionSnapshots {
      * is what remains if the app is killed in between, and the slot is then gone at the next start.
      */
     fun markUsed(context: Context) {
-        val id = held ?: return
-        runCatching { File(hostDir(context), "$id$USED").createNewFile() }
+        synchronized(lock) {
+            val id = held ?: return
+            if (cancelledThaw == id) return
+            val base = hostDir(context)
+            val marked = runCatching { File(base, "$id$USED").let { it.exists() || it.createNewFile() } }.getOrDefault(false)
+            if (marked) return
+            // Without the mark the slot would outlive a kill with its staged memory changed: take it out of
+            // use the other way, by removing what says it can be thawed.
+            val invalidated = runCatching { File(base, "$id/meta.json").delete() }.getOrDefault(false)
+            Log.w(TAG, "slot $id could not be marked as used; ${if (invalidated) "invalidated instead" else "left as it is"}")
+        }
+    }
+
+    /** The thaw of the held slot was cancelled: it stays whole, and a mark an earlier first frame made is taken back. */
+    fun thawCancelled(context: Context) {
+        synchronized(lock) {
+            val id = held ?: return
+            cancelledThaw = id
+            File(hostDir(context), "$id$USED").delete()
+        }
     }
 
     private fun read(dir: File): Saved? {

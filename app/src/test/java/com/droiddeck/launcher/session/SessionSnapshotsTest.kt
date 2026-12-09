@@ -122,6 +122,18 @@ class SessionSnapshotsTest {
         assertNotNull(SessionSnapshots.saved(app, "fA"))
     }
 
+    @Test fun aCancelledThawIsNotConsumedByAFrameThatComesAfterIt() {
+        slot("fA", 1L)
+        SessionSnapshots.held = "fA"
+        SessionSnapshots.markUsed(app)
+        SessionSnapshots.thawCancelled(app)
+        assertFalse(File(base, "fA.used").exists())
+        SessionSnapshots.markUsed(app)
+        assertFalse(File(base, "fA.used").exists())
+        SessionSnapshots.held = null
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
+    }
+
     @Test fun aRetryAfterADumpThatEndedProcessesStaysDestructive() {
         val dumpFailed = SessionSnapshots.Failure("ddsnap: dump failed", untouched = false)
         val preflight = SessionSnapshots.Failure("the native userland is not available", untouched = true)

@@ -249,6 +249,7 @@ class SessionService : Service() {
                     Log.i(TAG, "thaw cancelled; the frozen session stays")
                     // a first frame reported from here on must not make the stop purge the slot
                     thawCancelled = true
+                    SessionSnapshots.thawCancelled(this)
                     // killed, not asked to end: programs that clean up after themselves would take files the slot needs
                     com.droiddeck.launcher.runtime.GuestWorkers.killGuests(guestWorkerSession)
                     runCatching {
@@ -1003,12 +1004,19 @@ class SessionService : Service() {
             // saved to storage: its processes were ended on purpose. ddsnap ends them before the save is in
             // place, so a session that ends while it saves is stopped once the save has reported.
             val code = program ?: status ?: -1
-            if (snapshotSaving && savingGen == gen) {
+            // read together: a save that ends clears both under this lock, so no half of that is seen here
+            val deferred: Boolean
+            val saved: Boolean
+            synchronized(saveStateLock) {
+                deferred = snapshotSaving && savingGen == gen
+                saved = snapshotSaved
+            }
+            if (deferred) {
                 mainHandler.post {
                     if (snapshotSaving && savingGen == gen) exitDuringSave = code
                     else stopSession(if (snapshotSaved) 0 else code, gen)
                 }
-            } else stopSession(if (snapshotSaved) 0 else code, gen)
+            } else stopSession(if (saved) 0 else code, gen)
         }, null, sessionLog.takeIf { "PROOT_PROFILE=1" in hostEnv.asArray() }) }
         Log.i(TAG, "session pid $pid, log ${sessionLog.path}")
         if (gen != sessionGen || !SessionState.running) {
@@ -1736,6 +1744,7 @@ class SessionService : Service() {
     private var exitDuringSave: Int? = null
     // The session generation the running save belongs to
     @Volatile private var savingGen = 0
+    private val saveStateLock = Any()
 
     private fun saveSnapshot() {
         if (!SessionState.running || !SessionState.snapshotsOn || snapshotSaving) return
@@ -1802,12 +1811,14 @@ class SessionService : Service() {
             SessionState.snapshotFailure = failure?.why
             SessionState.snapshotSaves++
             mainHandler.post {
-                snapshotSaving = false
+                synchronized(saveStateLock) {
+                    snapshotSaving = false
+                    if (failure != null) snapshotSaved = false
+                }
                 SessionState.savingSnapshot = false
                 val exited = exitDuringSave
                 exitDuringSave = null
                 if (failure != null) {
-                    snapshotSaved = false
                     Toast.makeText(this, getString(R.string.snapshot_save_failed, failure.why), Toast.LENGTH_LONG).show()
                     // the dump ends what it stopped even when it fails: the session cannot go on. One that
                     // failed before the dump began left the session as it was.
