@@ -109,6 +109,10 @@ object SessionFiles {
     private val STAGE_LOCK = Any()
     @Volatile private var activeSessionLseEmu: String? = null
 
+    fun bundled(context: Context, asset: String): Boolean = runCatching {
+        context.assets.list("linuxfs/" + asset.substringBeforeLast('/'))?.contains(asset.substringAfterLast('/')) == true
+    }.getOrDefault(false)
+
     fun stage(context: Context, root: File, startsSession: Boolean = false) =
         stage(context, root, startsSession, lseEmu = null)
 
@@ -308,10 +312,7 @@ object SessionFiles {
             "usr/local/lib/droiddeck-snapshot/libvkshim.so" to "usr/local/lib/droiddeck-snapshot/libvkshim.so",
             "usr/local/lib/droiddeck-snapshot/vkshim_icd.json" to "usr/local/lib/droiddeck-snapshot/vkshim_icd.json",
             LSE_EMU to LSE_EMU,
-        ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + vr + gpuLoad + fexPreloads + shaderReplay).filter { (asset, _) ->
-            val dir = asset.substringBeforeLast('/')
-            runCatching { context.assets.list("linuxfs/$dir")?.contains(asset.substringAfterLast('/')) == true }.getOrDefault(false)
-        }
+        ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + vr + gpuLoad + fexPreloads + shaderReplay).filter { (asset, _) -> bundled(context, asset) }
         val all = (if (DesktopCatalog.desktopInstalled(root)) files + DESKTOP_FILES else files) + optional
         val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
         for ((asset, relative) in all) {
