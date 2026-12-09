@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
@@ -1028,8 +1029,11 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
         if (!engineReady()) return false;
     }
     if (!lsfg_npu_pipe_t2_ok(g_pipe)) return false;
-    // Gate Tier 2 on estimated DSP frame time (measured on 4-HVX Hexagon V73 @ 1080p:
-    // 3.4 ms mipmaps + 5.3 ms flow + 19.6 ms/gen + 4.5 ms/extra delta, scaled by pixels and HVX threads).
+    // Gate Tier 2 on the estimated DSP time of one game frame. Per-stage costs on a 4-HVX Hexagon V73 at
+    // 1920x1080 with flow at 100 %: mipmaps 5.2 ms, flow 8.5 ms (about flow pixels^0.8), 20.5 ms a generation,
+    // 6.2 ms more a further generation, plus 0.36 ms of cache work a frame call and 0.18 ms a further call.
+    // In DroidDeck this gives 14.9 ms at 1280x720 x2 (13.4-14.4 measured) and 15.6 / 22.5 ms at 960x540 x3 / x4
+    // (17.4-17.6 / 24.8-25.8 measured).
     const int threads = std::max(lsfg_npu_pipe_threads(g_pipe), 1);
     const uint32_t ngen = budgetMult_ >= 2
         ? std::min<uint32_t>(budgetMult_ - 1, (uint32_t)LSFG_NPU_GENS)
@@ -1037,9 +1041,17 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
     const float hz = (budgetTarget_ > 0 && (budgetRefreshHz_ <= 0.0f || (float)budgetTarget_ < budgetRefreshHz_))
         ? (float)budgetTarget_
         : (budgetRefreshHz_ > 0.0f ? budgetRefreshHz_ : 60.0f);
-    const double pxScale = ((double)extent.width * (double)extent.height) / (1920.0 * 1080.0);
+    const double ref = 1920.0 * 1080.0;
+    const double pxScale = ((double)extent.width * (double)extent.height) / ref;
+    // The flow stage runs at the flow size this host asks the service for (the chain's finest flow level, set at
+    // attach); the chain's own size, the high side, only if that is somehow unset.
+    const double flowPx = x_.w[0] && x_.h[0] ? (double)x_.w[0] * (double)x_.h[0]
+                                             : (double)extent.width * (double)extent.height;
+    const double flowScale = flowPx / ref;
     const double thrScale = 4.0 / (double)threads;
-    const double estMs = (3.4 + 5.3 + (double)ngen * 19.6 + (double)(ngen - 1) * 4.5) * pxScale * thrScale;
+    const double estMs = (5.2 * pxScale + 8.5 * std::pow(flowScale, 0.8) + (double)ngen * 20.5 * pxScale
+                          + (double)(ngen - 1) * 6.2 * pxScale) * thrScale
+                         + 0.36 + (double)(ngen - 1) * 0.18;
     const double budgetMs = (1000.0 * (double)(ngen + 1) / (double)hz) * 0.80;
     if (estMs > budgetMs) {
         const int hzInt = (int)(hz + 0.5f);
