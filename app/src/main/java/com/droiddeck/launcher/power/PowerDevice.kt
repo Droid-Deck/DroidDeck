@@ -9,5 +9,7 @@ internal object PowerDevice {
 
     fun read(writer: PowerWriter): Int? = writer.exec("settings get system $KEY")?.trim()?.toIntOrNull()
 
+    fun readFanMode(writer: PowerWriter): Int? = writer.exec("settings get system fan_mode")?.trim()?.toIntOrNull()
+
     fun set(writer: PowerWriter, mode: Int): Boolean = writer.run("settings put system $KEY $mode")
 }

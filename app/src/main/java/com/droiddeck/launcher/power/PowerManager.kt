@@ -35,6 +35,7 @@ enum class PowerPause { SOMETHING_ELSE, REFUSED }
 class PowerUiState {
     var hardware: Hardware? by mutableStateOf(null)
     var fanPresent: Boolean by mutableStateOf(false)
+    var fanScaled: Boolean by mutableStateOf(false)
     var access: PowerAccess by mutableStateOf(PowerAccess.NONE)
     var config: PowerConfig by mutableStateOf(PowerConfig())
     var perGame: Boolean by mutableStateOf(false)
@@ -259,6 +260,7 @@ object PowerManager {
         fanInfo = w?.let { PowerFan.detect(it) }
         sensors = PowerSensors(if (w != null) fs else null)
         ui.fanPresent = fanInfo != null
+        ui.fanScaled = fanInfo?.period != null
         if (!hw.supported) return
         val now = HardwareProbe.limits(fs, hw)
         ui.current = now
@@ -542,7 +544,8 @@ object PowerManager {
         val soc = ui.live.socC
         val status = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
         val vendor = config.fan.vendorMode
-        val percent = when (config.fan) {
+        val mode = if (info.period == null && vendor == null) FanMode.STOCK else config.fan
+        val percent = when (mode) {
             FanMode.STOCK -> -1
             FanMode.QUIET, FanMode.SMART, FanMode.SPORT -> VENDOR_FAN - vendor!!
             FanMode.STEADY -> PowerFan.safe(fanHold.tick(soc ?: return, config.fanTargetC), soc, status)

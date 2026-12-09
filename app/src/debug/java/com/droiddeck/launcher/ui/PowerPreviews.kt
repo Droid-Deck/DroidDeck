@@ -40,6 +40,7 @@ private fun fill(sample: PowerSample) {
     ui.access = if (sample == PowerSample.READ_ONLY) PowerAccess.NONE else PowerAccess.SERVICE
     ui.rootOffered = false
     ui.fanPresent = sample != PowerSample.READ_ONLY
+    ui.fanScaled = true
     ui.tuners = if (sample == PowerSample.FOREIGN) listOf("ClusterTune") else emptyList()
     ui.perGame = true
     ui.paused = null

@@ -394,7 +394,7 @@ private fun FanGroup(host: MenuHost, ui: PowerUiState, config: PowerConfig, trac
         FanMode.STOCK to stringResource(R.string.power_fan_stock), FanMode.QUIET to stringResource(R.string.power_fan_quiet),
         FanMode.SMART to stringResource(R.string.power_fan_smart), FanMode.SPORT to stringResource(R.string.power_fan_sport),
         FanMode.STEADY to stringResource(R.string.power_fan_steady), FanMode.CURVE to stringResource(R.string.power_fan_curve),
-    )
+    ).filter { ui.fanScaled || it.first.vendorMode != null || it.first == FanMode.STOCK }
     val hint = when (config.fan) {
         FanMode.STOCK -> R.string.power_fan_stock_hint
         FanMode.QUIET, FanMode.SMART, FanMode.SPORT -> R.string.power_fan_vendor_hint
@@ -402,14 +402,14 @@ private fun FanGroup(host: MenuHost, ui: PowerUiState, config: PowerConfig, trac
         FanMode.CURVE -> R.string.power_fan_curve_hint
     }
     val labels = rememberLabels()
-    SettingsGroup(stringResource(R.string.power_fan_title), key = "power-fan", detail = modes.first { it.first == config.fan }.second) {
+    SettingsGroup(stringResource(R.string.power_fan_title), key = "power-fan", detail = (modes.firstOrNull { it.first == config.fan } ?: modes.first()).second) {
         ChoiceRow(host, "power-fan-mode", stringResource(R.string.power_fan_mode), stringResource(hint), modes, config.fan,
             chipModifier = track("power-fan-mode")) { save(config.copy(fan = it)) }
-        if (config.fan == FanMode.STEADY) SliderRow(
+        if (config.fan == FanMode.STEADY && ui.fanScaled) SliderRow(
             stringResource(R.string.power_fan_target), null, config.fanTargetC, 55..90, step = 1,
             format = { labels.celsius(it) }, modifier = track("power-fan-target"),
         ) { save(config.copy(fanTargetC = it)) }
-        if (config.fan == FanMode.CURVE) {
+        if (config.fan == FanMode.CURVE && ui.fanScaled) {
             FanCurveEditor(config.fanCurve, ui.live.socC, config.fanShiftC) { save(config.copy(fanCurve = it)) }
             for ((i, p) in config.fanCurve.points.withIndex()) SliderRow(
                 stringResource(R.string.power_fan_point, p.first), null, p.second, 0..100, step = 5,

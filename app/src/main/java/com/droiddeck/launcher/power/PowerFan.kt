@@ -1,7 +1,10 @@
 package com.droiddeck.launcher.power
 
-/** A fan the vendor's service lets DroidDeck set. [period] is the duty that means 100%. */
-internal class FanInfo(val period: Int)
+/**
+ * A fan the vendor's service lets DroidDeck set. [period] is the duty that means 100%; without it (some firmware has no
+ * period node) only the device's own fan profiles are offered, since a duty could not be put on a scale.
+ */
+internal class FanInfo(val period: Int?)
 
 /**
  * The fan follows the vendor's own mode setting: mode 6 holds the duty written to fan_speed, every other mode is the
@@ -14,8 +17,8 @@ internal object PowerFan {
 
     fun detect(writer: PowerWriter): FanInfo? {
         val values = writer.readMany(listOf("$BASE/period", "$BASE/duty"))
-        val period = values["$BASE/period"]?.toIntOrNull() ?: return null
-        return if (values["$BASE/duty"] != null && period > 0) FanInfo(period) else null
+        if (values["$BASE/duty"] == null || PowerDevice.readFanMode(writer) == null) return null
+        return FanInfo(values["$BASE/period"]?.toIntOrNull()?.takeIf { it > 0 })
     }
 
     fun save(writer: PowerWriter): FanSaved? {
@@ -25,11 +28,14 @@ internal object PowerFan {
     }
 
     /** Percent as the fan sees it: duty over the period. */
-    fun readPercent(writer: PowerWriter, info: FanInfo): Int? =
-        writer.readMany(listOf("$BASE/duty"))["$BASE/duty"]?.toIntOrNull()?.let { (it * 100L / info.period).toInt().coerceIn(0, 100) }
+    fun readPercent(writer: PowerWriter, info: FanInfo): Int? {
+        val period = info.period ?: return null
+        return writer.readMany(listOf("$BASE/duty"))["$BASE/duty"]?.toIntOrNull()?.let { (it * 100L / period).toInt().coerceIn(0, 100) }
+    }
 
     fun set(writer: PowerWriter, info: FanInfo, percent: Int): Boolean {
-        val duty = (percent.coerceIn(0, 100) * info.period.toLong() / 100).toInt()
+        val period = info.period ?: return false
+        val duty = (percent.coerceIn(0, 100) * period.toLong() / 100).toInt()
         return writer.run("settings put system fan_speed $duty\nsettings put system fan_mode $CUSTOM_MODE")
     }
 
