@@ -355,9 +355,9 @@ bool FrameGen::updateGlobalMotion(uint32_t gmSlot, VkExtent2D fullExtent) {
     return gmEngaged_;
 }
 
-void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView currView,
+bool FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView currView,
                       VkImageView outView, float alpha, uint32_t gmSlot, uint32_t synthSlot, bool reuseFlow) {
-    if (!valid()) return;
+    if (!valid()) return false;
     auto& S = *scratch_;
     if (gmSlot >= (uint32_t)kGmSlots) gmSlot = 0;
     if (synthSlot >= (uint32_t)kSynthSlots) synthSlot = 0;
@@ -368,10 +368,10 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
     if (!S.built || S.builtFor.width != extent_.width ||
         S.builtFor.height != extent_.height ||
         S.builtGeneration != imageGeneration_) {
-        if (S.built && !waitIdle("scratch rebuild")) return;
+        if (S.built && !waitIdle("scratch rebuild")) return false;
         if (S.ownerDevice != VK_NULL_HANDLE && !destroyScratchResources()) {
             DDFG_LOGE("framegen record: scratch cleanup failed; skipping this frame");
-            return;
+            return false;
         }
         if (!ensureScratch(S, this, dd_, device_, memProps_, descPool_, linear_, extent_,
                            pyrA_, pyrB_, pyrAs_, flowLvl_, flowExpA_, flowExpB_,
@@ -379,12 +379,12 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
                            pFlowReg_, flowRegA_, flowRegB_, gmSsbo_, kLevels, cfg_, imageGeneration_)) {
             DDFG_LOGE("framegen record: scratch allocation or descriptor setup failed");
             if (S.ownerDevice != VK_NULL_HANDLE) (void)destroyScratchResources();
-            return;
+            return false;
         }
     }
 
-    if (S.ownerDevice != device_) return;
-    if (reuseFlow && !S.flowReady) return;
+    if (S.ownerDevice != device_) return false;
+    if (reuseFlow && !S.flowReady) return false;
     if (!reuseFlow) {
         bool gmEngaged = updateGlobalMotion(gmSlot, extent_);
         if (S.gmUboPtr[gmSlot]) {
@@ -594,6 +594,7 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
         S.flowReady = true;
     }
     disp(pSynth_, synthSet, levelExtent(extent_, 0));
+    return true;
 }
 
 static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* dd, VkDevice dev,
