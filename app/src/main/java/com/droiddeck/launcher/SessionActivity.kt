@@ -7574,7 +7574,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val firstFrameListener = Runnable {
         SessionEvents.firstFrame()
         // a thawed session that is up has begun to use its slot's staged GPU memory
-        Thread({ com.droiddeck.launcher.session.SessionSnapshots.markUsed(applicationContext) }, "snapshot-mark").start()
+        // in place, not on a thread of its own: the slot is not offered again from the moment the frame is seen
+        com.droiddeck.launcher.session.SessionSnapshots.markUsed(applicationContext, com.droiddeck.launcher.session.SessionSnapshots.thawGeneration())
         if (SessionState.mode == SessionService.MODE_STEAM) SteamRepair.clientShown(this)
         runOnUiThread {
             if (isFinishing || isDestroyed) return@runOnUiThread

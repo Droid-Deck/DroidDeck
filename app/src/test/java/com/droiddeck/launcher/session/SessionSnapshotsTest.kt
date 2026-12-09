@@ -134,6 +134,21 @@ class SessionSnapshotsTest {
         assertNotNull(SessionSnapshots.saved(app, "fA"))
     }
 
+    @Test fun aMarkMadeForAnEarlierThawDoesNotMarkTheSlotThatReplacedIt() {
+        slot("fA", 1L)
+        SessionSnapshots.held = "fA"
+        val generation = SessionSnapshots.thawGeneration()
+        val staged = SessionSnapshots.beginSave(base, "fA")
+        dumped("fA")
+        assertNull(SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input")))
+        SessionSnapshots.endSave(base, "fA")
+        // a first frame seen before the freeze, its mark made after the new snapshot is in place
+        SessionSnapshots.markUsed(app, generation)
+        assertFalse(File(base, "fA.used").exists())
+        SessionSnapshots.held = null
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
+    }
+
     @Test fun aRetryAfterADumpThatEndedProcessesStaysDestructive() {
         val dumpFailed = SessionSnapshots.Failure("ddsnap: dump failed", untouched = false)
         val preflight = SessionSnapshots.Failure("the native userland is not available", untouched = true)

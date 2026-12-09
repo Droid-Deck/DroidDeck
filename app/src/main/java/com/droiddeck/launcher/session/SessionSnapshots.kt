@@ -36,9 +36,18 @@ object SessionSnapshots {
      */
     @Volatile var held: String? = null
         set(value) {
-            field = value
-            cancelledThaw = null
+            synchronized(lock) {
+                field = value
+                cancelledThaw = null
+                thawGen++
+            }
         }
+
+    // Counts the thaws and the slots put in place: a mark made for an earlier one is not made.
+    @Volatile private var thawGen = 0
+
+    /** What a mark for the slot held now is made for; read where its first frame is seen. */
+    fun thawGeneration(): Int = thawGen
 
     // The held slot whose thaw was cancelled: a frame that arrives afterwards does not consume it.
     @Volatile private var cancelledThaw: String? = null
@@ -88,10 +97,10 @@ object SessionSnapshots {
      * no longer what was frozen. Freezing again replaces the slot and ending the session deletes it; this mark
      * is what remains if the app is killed in between, and the slot is then gone at the next start.
      */
-    fun markUsed(context: Context) {
+    fun markUsed(context: Context, generation: Int = thawGen) {
         synchronized(lock) {
             val id = held ?: return
-            if (cancelledThaw == id) return
+            if (generation != thawGen || cancelledThaw == id) return
             val base = hostDir(context)
             val marked = runCatching { File(base, "$id$USED").let { it.exists() || it.createNewFile() } }.getOrDefault(false)
             if (marked) return
@@ -418,6 +427,7 @@ object SessionSnapshots {
             current.deleteRecursively()
             if (!fresh.renameTo(current)) return Failure("the snapshot could not be put in place", untouched = false)
             File(base, "$id$USED").delete()
+            thawGen++
         }
         Log.i(TAG, "slot $id: ${bytes / (1024 * 1024)} MiB")
         return null
