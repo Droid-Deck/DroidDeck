@@ -384,10 +384,12 @@ private:
     struct Foreign {
         SharedTextureHandle_t handle;
         std::chrono::steady_clock::time_point used;
+        std::chrono::seconds delay;
     };
     struct Unknown {
         SharedTextureHandle_t handle;
         std::chrono::steady_clock::time_point retry;
+        std::chrono::seconds delay;
     };
 
     Set *Find(SharedTextureHandle_t h) {
@@ -402,29 +404,42 @@ private:
         const auto now = std::chrono::steady_clock::now();
         std::lock_guard<std::mutex> lock(mutex_);
         if (Find(h)) return;
-        for (auto &f : foreign_)
-            if (f.handle == h) { f.used = now; return; }
-        auto unknown = std::find_if(unknown_.begin(), unknown_.end(), [h](const Unknown &u) { return u.handle == h; });
-        if (unknown != unknown_.end() && now < unknown->retry) return;
-        const bool first = unknown == unknown_.end();
-        droiddeck_shared_image image{};
-        const char *missing = Describe(h, &image);
-        if (!missing) {
-            if (!first) unknown_.erase(unknown);
-            foreign_.push_back({h, now});
-            Log("SubmitLayer: texture 0x%llx comes from another process, showing it (%ux%u, format %u)",
-                (unsigned long long)h, image.width, image.height, image.format);
+        auto foreign = std::find_if(foreign_.begin(), foreign_.end(), [h](const Foreign &f) { return f.handle == h; });
+        if (foreign != foreign_.end()) {
+            if (!droiddeck::Presenter::TakeRejected(h)) { foreign->used = now; return; }
+            const auto delay = foreign->delay;
+            foreign_.erase(foreign);
+            VRIPCResourceManager()->UnrefResource(h);
+            Postpone(h, now, "the presenter could not import it", delay);
             return;
         }
-        if (first) {
-            static int said;
-            if (said++ < 10) Log("SubmitLayer: texture 0x%llx is not a swap texture and %s, frames using it are not shown",
-                                 (unsigned long long)h, missing);
-            if (unknown_.size() >= 16) unknown_.erase(unknown_.begin());
-            unknown_.push_back({h, now + std::chrono::seconds(1)});
-        } else {
-            unknown->retry = now + std::chrono::seconds(1);
+        auto unknown = std::find_if(unknown_.begin(), unknown_.end(), [h](const Unknown &u) { return u.handle == h; });
+        if (unknown != unknown_.end() && now < unknown->retry) return;
+        const auto delay = unknown != unknown_.end() ? unknown->delay : std::chrono::seconds(0);
+        droiddeck_shared_image image{};
+        const char *missing = Describe(h, &image);
+        if (missing) { Postpone(h, now, missing, delay); return; }
+        if (unknown != unknown_.end()) unknown_.erase(unknown);
+        foreign_.push_back({h, now, delay});
+        Log("SubmitLayer: texture 0x%llx comes from another process, showing it (%ux%u, format %u)",
+            (unsigned long long)h, image.width, image.height, image.format);
+    }
+
+    void Postpone(SharedTextureHandle_t h, std::chrono::steady_clock::time_point now, const char *missing,
+                  std::chrono::seconds previous) {
+        const auto delay = droiddeck::RetryDelay(previous);
+        auto unknown = std::find_if(unknown_.begin(), unknown_.end(), [h](const Unknown &u) { return u.handle == h; });
+        if (unknown != unknown_.end()) {
+            unknown->delay = delay;
+            unknown->retry = now + delay;
+            return;
         }
+        static int said;
+        if (said++ < 10)
+            Log("SubmitLayer: texture 0x%llx is not a swap texture and %s, frames using it are not shown, retrying in %llds",
+                (unsigned long long)h, missing, (long long)delay.count());
+        if (unknown_.size() >= 16) unknown_.erase(unknown_.begin());
+        unknown_.push_back({h, now + delay, delay});
     }
 
     const char *Describe(SharedTextureHandle_t h, droiddeck_shared_image *image) {
@@ -440,11 +455,11 @@ private:
         struct stat metadata;
         const bool known = fstat(fd, &metadata) == 0 &&
                            droiddeck_shared_images_find(images_, (uint64_t)metadata.st_dev, (uint64_t)metadata.st_ino, image);
-        if (known) droiddeck::Presenter::AddTexture(h, fd, *image);
+        const bool queued = known && droiddeck::Presenter::AddTexture(h, fd, *image);
         close(fd);
-        if (known) return nullptr;
+        if (queued) return nullptr;
         VRIPCResourceManager()->UnrefResource(h);
-        return "the compositor did not import it as an image";
+        return known ? "the presenter could not take it" : "the compositor did not import it as an image";
     }
 
     void ReleaseIdle() {

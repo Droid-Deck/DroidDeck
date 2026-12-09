@@ -1,4 +1,5 @@
 #include "presenter_image.h"
+#include "presenter.h"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -36,6 +37,28 @@ int main() {
     droiddeck::SharedEyeImage unlisted(recorded);
     assert(static_cast<const VkExternalMemoryImageCreateInfo *>(unlisted.info.pNext)->pNext == nullptr);
 
+    const VkMemoryRequirements req{4096, 256, 0x6};
+    VkMemoryAllocateInfo allocation{};
+    droiddeck_shared_image swap = droiddeck::SharedEyeImage::Swap(VK_FORMAT_R8G8B8A8_SRGB, 64, 64);
+    assert(droiddeck::ImportAllocation(swap, req, 1, 4, &allocation));
+    assert(allocation.allocationSize == 4096 && allocation.memoryTypeIndex == 1);
+    assert(!droiddeck::ImportAllocation(swap, req, -1, 4, &allocation));
+    droiddeck_shared_image imported = recorded;
+    imported.allocation_size = 8192; imported.memory_type = 2;
+    allocation = {};
+    assert(droiddeck::ImportAllocation(imported, req, 1, 4, &allocation));
+    assert(allocation.allocationSize == 8192 && allocation.memoryTypeIndex == 2);
+    imported.memory_type = 0;
+    assert(!droiddeck::ImportAllocation(imported, req, 1, 4, &allocation));
+    imported.memory_type = 5;
+    assert(!droiddeck::ImportAllocation(imported, {4096, 256, 0xff}, 1, 4, &allocation));
+    imported.memory_type = 2; imported.allocation_size = 2048;
+    assert(!droiddeck::ImportAllocation(imported, req, 1, 4, &allocation));
+
+    using std::chrono::seconds;
+    assert(droiddeck::RetryDelay(seconds(0)) == seconds(1) && droiddeck::RetryDelay(seconds(1)) == seconds(2));
+    assert(droiddeck::RetryDelay(seconds(4)) == seconds(8) && droiddeck::RetryDelay(seconds(8)) == seconds(8));
+
     const float same[2][4] = {{0, 0, 0.62f, 0.6f}, {0, 0, 0.62f, 0.6f}};
     const float sideBySide[2][4] = {{0, 0, 0.31f, 0.6f}, {0.31f, 0, 0.62f, 0.6f}};
     assert(droiddeck::EyeSourceLayer(true, 2, same, 0) == 0 && droiddeck::EyeSourceLayer(true, 2, same, 1) == 1);
@@ -64,5 +87,5 @@ int main() {
     const VkSurfaceFormatKHR any{VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
     assert(droiddeck::EyeSurfaceFormat(VK_FORMAT_R8G8B8A8_SRGB, &any, 1, &selected));
     assert(selected.format == VK_FORMAT_B8G8R8A8_SRGB);
-    std::puts("PASS: shared eye imports match SteamVR, foreign images keep their recorded layout, color encoding survives presentation");
+    std::puts("PASS: shared eye imports match SteamVR, foreign images keep their recorded layout and allocation, color encoding survives presentation");
 }

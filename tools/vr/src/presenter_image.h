@@ -58,6 +58,21 @@ struct SharedEyeImage {
     }
 };
 
+inline bool ImportAllocation(const droiddeck_shared_image &image, const VkMemoryRequirements &req, int fallbackType,
+                             uint32_t typeCount, VkMemoryAllocateInfo *out) {
+    if (!image.allocation_size) {
+        if (fallbackType < 0) return false;
+        out->allocationSize = req.size;
+        out->memoryTypeIndex = (uint32_t)fallbackType;
+        return true;
+    }
+    if (image.memory_type >= typeCount || !(req.memoryTypeBits & (1u << image.memory_type)) || image.allocation_size < req.size)
+        return false;
+    out->allocationSize = image.allocation_size;
+    out->memoryTypeIndex = image.memory_type;
+    return true;
+}
+
 inline uint32_t EyeSourceLayer(bool sharedTexture, uint32_t layers, const float (&bounds)[2][4], int eye) {
     if (!sharedTexture || layers < 2) return 0;
     for (int i = 0; i < 4; i++)

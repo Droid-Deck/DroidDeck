@@ -1363,12 +1363,14 @@ static VkResult VKAPI_CALL GetSemaphoreCounterValue(VkDevice d, VkSemaphore s, u
 
 #include "shared_image_table.h"
 
-#define IMPORTING_IMAGES 32
+#define IMPORTING_IMAGES 64
 static struct droiddeck_shared_images *g_images;
 static pthread_once_t g_images_once = PTHREAD_ONCE_INIT;
 static pthread_mutex_t g_images_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct { VkDevice device; VkImage image; struct droiddeck_shared_image info; } g_importing[IMPORTING_IMAGES];
 static unsigned g_importing_next;
+static struct { VkDevice device; VkDeviceMemory memory; uint64_t file_device, inode; } g_published[DROIDDECK_SHARED_IMAGE_SLOTS];
+static unsigned g_published_next;
 
 static int images_wanted(void) {
     return !strcmp(program_invocation_short_name, "vrcompositor");
@@ -1387,6 +1389,12 @@ static struct droiddeck_shared_images *images(void) {
     return g_images;
 }
 
+static unsigned importing_slot(VkDevice d, VkImage image) {
+    for (unsigned i = 0; i < IMPORTING_IMAGES; i++)
+        if (g_importing[i].device == d && g_importing[i].image == image) return i;
+    return IMPORTING_IMAGES;
+}
+
 static void note_image(VkDevice d, const VkImageCreateInfo *ci, VkImage image) {
     if (!images()) return;
     const VkExternalMemoryImageCreateInfo *ext = NULL;
@@ -1400,10 +1408,9 @@ static void note_image(VkDevice d, const VkImageCreateInfo *ci, VkImage image) {
                           ci->tiling == VK_IMAGE_TILING_OPTIMAL && ci->sharingMode == VK_SHARING_MODE_EXCLUSIVE &&
                           (!list || list->viewFormatCount <= DROIDDECK_SHARED_IMAGE_VIEW_FORMATS);
     pthread_mutex_lock(&g_images_lock);
-    unsigned slot = IMPORTING_IMAGES;
-    for (unsigned i = 0; i < IMPORTING_IMAGES; i++)
-        if (g_importing[i].device == d && g_importing[i].image == image) slot = i;
+    unsigned slot = importing_slot(d, image);
     if (shareable) {
+        if (slot == IMPORTING_IMAGES) slot = importing_slot(VK_NULL_HANDLE, VK_NULL_HANDLE);
         if (slot == IMPORTING_IMAGES) slot = g_importing_next++ % IMPORTING_IMAGES;
         struct droiddeck_shared_image *info = &g_importing[slot].info;
         memset(info, 0, sizeof(*info));
@@ -1419,20 +1426,49 @@ static void note_image(VkDevice d, const VkImageCreateInfo *ci, VkImage image) {
     pthread_mutex_unlock(&g_images_lock);
 }
 
-static int take_import(VkDevice d, VkImage image, int fd, struct droiddeck_shared_image *out) {
-    int found = 0;
+static void forget_image(VkDevice d, VkImage image) {
+    if (!g_images || !image) return;
     pthread_mutex_lock(&g_images_lock);
-    for (unsigned i = 0; i < IMPORTING_IMAGES && !found; i++) {
-        if (g_importing[i].device != d || g_importing[i].image != image) continue;
-        *out = g_importing[i].info;
-        g_importing[i].device = VK_NULL_HANDLE; g_importing[i].image = VK_NULL_HANDLE;
-        found = 1;
-    }
+    unsigned slot = importing_slot(d, image);
+    if (slot < IMPORTING_IMAGES) { g_importing[slot].device = VK_NULL_HANDLE; g_importing[slot].image = VK_NULL_HANDLE; }
+    pthread_mutex_unlock(&g_images_lock);
+}
+
+static int peek_import(VkDevice d, VkImage image, int fd, struct droiddeck_shared_image *out) {
+    pthread_mutex_lock(&g_images_lock);
+    unsigned slot = importing_slot(d, image);
+    if (slot < IMPORTING_IMAGES) *out = g_importing[slot].info;
     pthread_mutex_unlock(&g_images_lock);
     struct stat metadata;
-    if (!found || fstat(fd, &metadata) != 0) return 0;
+    if (slot == IMPORTING_IMAGES || fstat(fd, &metadata) != 0) return 0;
     out->device = (uint64_t)metadata.st_dev; out->inode = (uint64_t)metadata.st_ino;
     return 1;
+}
+
+static void publish_import(VkDevice d, VkImage image, VkDeviceMemory memory, const struct droiddeck_shared_image *info) {
+    pthread_mutex_lock(&g_images_lock);
+    unsigned slot = importing_slot(d, image);
+    if (slot < IMPORTING_IMAGES) { g_importing[slot].device = VK_NULL_HANDLE; g_importing[slot].image = VK_NULL_HANDLE; }
+    droiddeck_shared_images_put(g_images, info);
+    unsigned published = DROIDDECK_SHARED_IMAGE_SLOTS;
+    for (unsigned i = 0; i < DROIDDECK_SHARED_IMAGE_SLOTS && published == DROIDDECK_SHARED_IMAGE_SLOTS; i++)
+        if (!g_published[i].memory) published = i;
+    if (published == DROIDDECK_SHARED_IMAGE_SLOTS) published = g_published_next++ % DROIDDECK_SHARED_IMAGE_SLOTS;
+    g_published[published].device = d; g_published[published].memory = memory;
+    g_published[published].file_device = info->device; g_published[published].inode = info->inode;
+    pthread_mutex_unlock(&g_images_lock);
+}
+
+static void unpublish(VkDevice d, VkDeviceMemory memory) {
+    if (!g_images || !memory) return;
+    pthread_mutex_lock(&g_images_lock);
+    for (unsigned i = 0; i < DROIDDECK_SHARED_IMAGE_SLOTS; i++) {
+        if (g_published[i].device != d || g_published[i].memory != memory) continue;
+        droiddeck_shared_images_remove(g_images, g_published[i].file_device, g_published[i].inode);
+        memset(&g_published[i], 0, sizeof(g_published[i]));
+        break;
+    }
+    pthread_mutex_unlock(&g_images_lock);
 }
 
 static VkResult VKAPI_CALL AllocateMemory(VkDevice d, const VkMemoryAllocateInfo *info, const VkAllocationCallbacks *a,
@@ -1446,15 +1482,31 @@ static VkResult VKAPI_CALL AllocateMemory(VkDevice d, const VkMemoryAllocateInfo
     struct droiddeck_shared_image image;
     const int known = g_images && import && dedicated && dedicated->image &&
                       import->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT && import->fd >= 0 &&
-                      take_import(d, dedicated->image, import->fd, &image);
+                      peek_import(d, dedicated->image, import->fd, &image);
     VkResult r = NEXT(d, AllocateMemory)(d, info, a, out);
-    if (known && r == VK_SUCCESS) droiddeck_shared_images_put(g_images, &image);
+    if (known && r == VK_SUCCESS) {
+        image.allocation_size = info->allocationSize;
+        image.memory_type = info->memoryTypeIndex;
+        publish_import(d, dedicated->image, *out, &image);
+    }
     return r;
+}
+
+static void VKAPI_CALL FreeMemory(VkDevice d, VkDeviceMemory memory, const VkAllocationCallbacks *a) {
+    unpublish(d, memory);
+    NEXT(d, FreeMemory)(d, memory, a);
+}
+
+static void VKAPI_CALL DestroyImage(VkDevice d, VkImage image, const VkAllocationCallbacks *a) {
+    forget_image(d, image);
+    NEXT(d, DestroyImage)(d, image, a);
 }
 
 static PFN_vkVoidFunction shared_image_hook(const char *name) {
     if (!images_wanted()) return NULL;
     HOOK_AS("vkAllocateMemory", AllocateMemory)
+    HOOK_AS("vkFreeMemory", FreeMemory)
+    HOOK_AS("vkDestroyImage", DestroyImage)
     return NULL;
 }
 

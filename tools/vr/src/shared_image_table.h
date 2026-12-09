@@ -13,8 +13,8 @@
 #define DROIDDECK_SHARED_IMAGE_VIEW_FORMATS 8
 
 struct droiddeck_shared_image {
-    uint64_t device, inode;
-    uint32_t format, width, height, flags, usage, mip_levels, array_layers;
+    uint64_t device, inode, allocation_size;
+    uint32_t memory_type, format, width, height, flags, usage, mip_levels, array_layers;
     uint32_t view_format_count;
     uint32_t view_formats[DROIDDECK_SHARED_IMAGE_VIEW_FORMATS];
 };
@@ -51,18 +51,28 @@ static inline void droiddeck_shared_images_clear(struct droiddeck_shared_images 
     for (int i = 0; i < DROIDDECK_SHARED_IMAGE_SLOTS; i++) droiddeck_shared_image_store(&table->slots[i], &empty);
 }
 
+static inline int droiddeck_shared_images_slot(const struct droiddeck_shared_images *table, uint64_t device, uint64_t inode) {
+    struct droiddeck_shared_image current;
+    for (int i = 0; i < DROIDDECK_SHARED_IMAGE_SLOTS; i++)
+        if (droiddeck_shared_image_load(&table->slots[i], &current) && current.inode == inode && current.device == device) return i;
+    return -1;
+}
+
 static inline void droiddeck_shared_images_put(struct droiddeck_shared_images *table, const struct droiddeck_shared_image *image) {
     if (!image->inode) return;
-    struct droiddeck_shared_image current;
-    for (int i = 0; i < DROIDDECK_SHARED_IMAGE_SLOTS; i++) {
-        if (droiddeck_shared_image_load(&table->slots[i], &current) && current.inode == image->inode &&
-            current.device == image->device) {
-            droiddeck_shared_image_store(&table->slots[i], image);
-            return;
-        }
-    }
-    uint32_t index = __atomic_fetch_add(&table->next, 1u, __ATOMIC_RELAXED) % DROIDDECK_SHARED_IMAGE_SLOTS;
+    int index = droiddeck_shared_images_slot(table, image->device, image->inode);
+    if (index < 0) index = droiddeck_shared_images_slot(table, 0, 0);
+    if (index < 0) index = (int)(__atomic_fetch_add(&table->next, 1u, __ATOMIC_RELAXED) % DROIDDECK_SHARED_IMAGE_SLOTS);
     droiddeck_shared_image_store(&table->slots[index], image);
+}
+
+static inline void droiddeck_shared_images_remove(struct droiddeck_shared_images *table, uint64_t device, uint64_t inode) {
+    if (!inode) return;
+    int index = droiddeck_shared_images_slot(table, device, inode);
+    if (index < 0) return;
+    struct droiddeck_shared_image empty;
+    memset(&empty, 0, sizeof(empty));
+    droiddeck_shared_image_store(&table->slots[index], &empty);
 }
 
 static inline int droiddeck_shared_images_find(const struct droiddeck_shared_images *table, uint64_t device, uint64_t inode,
