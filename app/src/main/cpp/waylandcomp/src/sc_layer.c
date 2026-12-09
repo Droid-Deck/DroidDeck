@@ -1602,6 +1602,14 @@ static int t2_acquire_out(void *ctx, uint32_t w, uint32_t h, int want, fge_t2_bu
             int old_fd = -1;
             pthread_mutex_lock(&g_lock);
             struct slot *s = &l->slots[idx];
+            /* A buffer the NPU may have mapped is freed by the compositor's thread, which forgets its fd first
+             * (t2_flush_retired). With no room to hand it over, keep it: freed here, its mapping would stay under a
+             * number the next buffer can get. */
+            if (s->ahb && s->linear && s->dmabuf_fd >= 0 && g_t2_retire_n >= T2_RETIRE_MAX) {
+                s->busy = 0;
+                pthread_mutex_unlock(&g_lock);
+                break;
+            }
             old_ahb = s->ahb;
             old_fd = s->linear ? s->dmabuf_fd : -1;
             s->ahb = NULL; s->linear = 0; s->dmabuf_fd = -1;
