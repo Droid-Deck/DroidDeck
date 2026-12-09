@@ -177,6 +177,18 @@ object SessionSnapshots {
         }
     }
 
+    /**
+     * Deletes the frozen sessions of [gameId], a game that was just started afresh: it changes caches in the
+     * game's Wine prefix that the frozen processes have mapped, and their restore fails on the missing files.
+     * The slot a running session was thawed from and one being saved stay. The ids deleted.
+     */
+    fun discardForGame(context: Context, gameId: String): List<String> {
+        val gone = all(context).filter { it.gameId == gameId && it.id != held && it.id != saving }
+            .map { it.id }.filter { purge(context, it) }
+        if (gone.isNotEmpty()) Log.i(TAG, "game $gameId started again: frozen sessions $gone deleted")
+        return gone
+    }
+
     /** Deletes what this build of the app cannot thaw: slots of other builds and saves that never finished. */
     fun sweep(context: Context) = synchronized(lock) {
         val kept = all(context).map { it.id }.toSet()

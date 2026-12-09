@@ -393,6 +393,12 @@ class SessionService : Service() {
         restoreFrom = if (thaw) SessionSnapshots.saved(this, thawSlot) else null
         restoreMissing = thaw && restoreFrom == null
         SessionSnapshots.held = restoreFrom?.id
+        // A game started afresh rewrites caches in its Wine prefix that the frozen sessions of that game have
+        // mapped, so those cannot be thawed any more: they go, but for the one this session was thawed from.
+        val appContext = applicationContext
+        com.droiddeck.launcher.agent.AgentGuest.gameFocusListener = { appId ->
+            if (appId != STEAM_UI_APP) Thread({ SessionSnapshots.discardForGame(appContext, appId.toString()) }, "snapshot-restarted-game").start()
+        }
         // The frozen sessions stay as they are; only the GPU memory staged for the last one running goes,
         // or is put where the one being thawed looks for it.
         restoreStageFailed = restoreFrom?.let { !SessionSnapshots.linkStage(this, it.id) } ?: run { SessionSnapshots.clearStage(this); false }
@@ -2635,6 +2641,7 @@ class SessionService : Service() {
         File(LinuxRuntime.rootDir(this), "tmp/.dd-clock-shift").delete()
         // A thawed session that ran and ends without being frozen again has moved on from what was saved.
         // One that never came up keeps it, to be thawed again or discarded.
+        com.droiddeck.launcher.agent.AgentGuest.gameFocusListener = null
         SessionSnapshots.held = null
         restoreFrom?.takeIf { !snapshotSaved && !thawCancelled && SessionState.firstFrameSeen }?.let { thawed ->
             restoreFrom = null

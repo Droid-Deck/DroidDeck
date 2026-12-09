@@ -18,6 +18,9 @@ import java.util.UUID
 
 object AgentGuest {
     private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    /** Told the app id of the program the Steam client reports in front, each time that changes; set by the session. */
+    @Volatile var gameFocusListener: ((Long) -> Unit)? = null
     var focusRevision by mutableIntStateOf(0)
         @androidx.annotation.VisibleForTesting internal set
     var steamKeyboard by mutableStateOf(false)
@@ -159,6 +162,7 @@ object AgentGuest {
         }
         main.post { focusRevision++ }
         SessionEvents.record("focus.changed", fields + ("seq" to snapshot.optInt("seq")))
+        if (snapshot.has("focusedApp")) snapshot.optLong("focusedApp").takeIf { it > 0 }?.let { gameFocusListener?.invoke(it) }
     }
 
     fun hello(context: Context): JSONObject? {

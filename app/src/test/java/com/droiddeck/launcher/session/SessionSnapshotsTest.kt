@@ -31,11 +31,12 @@ class SessionSnapshotsTest {
         base.deleteRecursively()
     }
 
-    private fun slot(id: String, savedAt: Long, marker: String = "old") = File(base, id).apply {
+    private fun slot(id: String, savedAt: Long, marker: String = "old", gameId: String? = null) = File(base, id).apply {
         mkdirs()
         File(this, "set").writeText(marker)
         File(this, "meta.json").writeText(
-            JSONObject().put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT).put("savedAt", savedAt).toString(),
+            JSONObject().put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT).put("savedAt", savedAt)
+                .apply { if (gameId != null) put("gameId", gameId) }.toString(),
         )
     }
 
@@ -170,6 +171,24 @@ class SessionSnapshotsTest {
             SessionSnapshots.createMark = { it.createNewFile() }
             SessionSnapshots.held = null
         }
+    }
+
+    @Test fun aGameStartedAgainTakesItsFrozenSessionsAndOnlyThose() {
+        slot("fSonic1", 1L, gameId = "584400")
+        slot("fSonic2", 2L, gameId = "584400")
+        slot("fGris", 3L, gameId = "683320")
+        slot("fUi", 4L)
+        assertEquals(listOf("fSonic2", "fSonic1"), SessionSnapshots.discardForGame(app, "584400"))
+        assertEquals(setOf("fGris", "fUi"), SessionSnapshots.all(app).map { it.id }.toSet())
+        assertFalse(File(base, "fSonic1").exists())
+    }
+
+    @Test fun theSlotARunningSessionWasThawedFromSurvivesItsOwnGame() {
+        slot("fSonic", 1L, gameId = "584400")
+        SessionSnapshots.held = "fSonic"
+        assertEquals(emptyList<String>(), SessionSnapshots.discardForGame(app, "584400"))
+        assertNotNull(SessionSnapshots.saved(app, "fSonic"))
+        SessionSnapshots.held = null
     }
 
     @Test fun aRetryAfterADumpThatEndedProcessesStaysDestructive() {
