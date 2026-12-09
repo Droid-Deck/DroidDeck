@@ -64,8 +64,9 @@ layer only upscales compatible Vulkan surfaces; if it or the service cannot
 run, the game continues without NPU upscaling.
 
 For development, explicit session settings `VELA_NPU=1` (FSR 4) or
-`VELA_NPUSR=1` (CuNNy, default `VELA_NPUSR_MODEL=cunny`) override the UI
-choice. `DD_NPU_POWER_MODE` selects `auto` (default), `eco`, or `perf`.
+`VELA_NPUSR=1` (Universal NPU) override the UI choice. The default is
+CuNNy HQ when its graphs are available, or CuNNy otherwise.
+`VELA_NPUSR_MODEL` can select a different model. `DD_NPU_POWER_MODE` selects `auto` (default), `eco`, or `perf`.
 Do not commit QAIRT libraries or graph binaries to this repository.
 
 ## Device verification
