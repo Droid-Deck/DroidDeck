@@ -35,7 +35,7 @@ required assets.
 
 1. Point `DROIDDECK_VELA_NPU_DIR` (Gradle property, environment variable, or
    `droiddeck.velaNpuDir` in ignored `local.properties`) at Vela's `npu/src`
-   directory at the pinned [DroidDeck Vela source revision](https://github.com/Droid-Deck/vela/tree/e55d58acccc846fa8715a6a48eb828b4d5e7d5e1/npu/src).
+   directory at the pinned [DroidDeck Vela source revision](https://github.com/Droid-Deck/vela/tree/84ba6be3efbc7c4eaf1ca6b90d749815ae319811/npu/src).
    It is based on Vela 0.25.0, which incorporates the Android library patch.
 2. Set `droiddeck.qairtJniLibs` in `local.properties` to a local `jniLibs`
    root containing matching Bionic `arm64-v8a/` QAIRT libraries
@@ -52,8 +52,9 @@ required assets.
 
 The Linux Vela installer is not an Android installer. Use Android Bionic
 QAIRT libraries, not the libraries built for the Linux guest. The bridge
-expects already compiled chip-specific graphs; it does not install Vela
-Package 39 or turn its universal weights into Android graph contexts.
+expects already compiled chip-specific graphs. Upstream [Package 38](https://github.com/zrprod9-cmyk/vela/releases/tag/v0.24.0) contains graph contexts for both v79 and v81; only stage the files for the selected chip.
+This bridge does not install Package 39 or turn its universal weights into
+Android graph contexts.
 
 Only `layers/` is exposed to the guest via `VK_ADD_IMPLICIT_LAYER_PATH`.
 Session environment knobs: `VELA_NPU=0` disables FSR 4 NPU, `VELA_NPUSR=1`
