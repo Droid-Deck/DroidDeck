@@ -235,6 +235,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     private fun recommendedKey(pairs: List<DriverPairs.DriverPair>) = DriverPairs.recommendedKey(
         gpu, pairs, TurnipReleases.autoPicks(activity), AutoDriverTrial.bad(activity),
         blob = AutoPicks.blobVersion(com.droiddeck.launcher.gpu.VulkanInfo.cachedOrNull()?.get("driver_version")),
+        active = pairRows.firstOrNull { it.active }?.key,
     )
 
     fun chooseMode(next: String) {
