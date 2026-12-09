@@ -67,7 +67,7 @@ internal fun ShaderPrecompRows(host: MenuHost, games: List<Library.SteamGame>) {
     ToggleRow(host, "shaderPrepManual", stringResource(R.string.shader_prep_manual), null, manual, sideBySide = true) { on ->
         SessionPrefs.setShaderPrepManual(context, on)
         manual = on
-        if (!on) ShaderPrecompManager.request(context)
+        if (on) ShaderPrecompManager.stop() else ShaderPrecompManager.request(context)
     }
     val running = state.running
     val pending = state.ready.any { !it.prepared }

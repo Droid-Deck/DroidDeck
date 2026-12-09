@@ -32,6 +32,8 @@ object ShaderPrecompManager {
     private const val RETRY_MS = 15_000L
     private val waiting = AtomicBoolean(false)
     private val requests = AtomicInteger(0)
+    @Volatile private var manualRun = false
+    @Volatile private var activeFlag: AtomicBoolean? = null
     private const val GUEST_REPLAY = "/$REPLAY"
 
     data class Game(
@@ -260,7 +262,7 @@ object ShaderPrecompManager {
 
     fun request(context: Context, manual: Boolean = false) {
         val app = context.applicationContext
-        if (!manual && SessionPrefs.shaderPrepManual(app)) return
+        if (manual) manualRun = true else if (SessionPrefs.shaderPrepManual(app)) return
         requests.incrementAndGet()
         if (!waiting.compareAndSet(false, true)) return
         Thread({
@@ -269,14 +271,22 @@ object ShaderPrecompManager {
             try {
                 while (seen != requests.get()) {
                     seen = requests.get()
-                    while (!prepareInBackground(app)) Thread.sleep(RETRY_MS)
+                    while (!halted(app) && !prepareInBackground(app)) Thread.sleep(RETRY_MS)
                 }
             } catch (e: InterruptedException) {
             } finally {
+                manualRun = false
                 waiting.set(false)
                 if (seen != requests.get()) request(app)
             }
         }, "shader-precomp-wait").apply { isDaemon = true; start() }
+    }
+
+    private fun halted(context: Context): Boolean = SessionPrefs.shaderPrepManual(context) && !manualRun
+
+    fun stop() {
+        manualRun = false
+        activeFlag?.set(true)
     }
 
     private fun prepareInBackground(context: Context): Boolean {
@@ -302,6 +312,7 @@ object ShaderPrecompManager {
                 }
             }
             if (!launched) return false
+            activeFlag = flag
             worker
         }
         started?.join()
@@ -320,6 +331,7 @@ object ShaderPrecompManager {
             val driver = selected.env
             val todo = state.ready.filter { !it.prepared }
             Log.i(TAG, "${games.size} game(s), ${state.ready.size} with recordings, ${todo.size} to prepare")
+            var knownBytes = state.cacheBytes
             for ((index, game) in todo.withIndex()) {
                 if (cancelled.get()) break
                 post { it.copy(running = game.name, runningKey = game.key, done = index, total = todo.size, pipelinesDone = 0, pipelinesTotal = 0, failed = null) }
@@ -327,7 +339,7 @@ object ShaderPrecompManager {
                 val shaderDir = guestPath(context, rootfs, game.shaderDir, "/mnt/dd-shader-cache/${game.key}", binds)
                 val archives = game.archives.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
                 val cache = File(game.shaderDir, CACHE_DIR).apply { mkdirs() }
-                val otherBytes = uiState.cacheBytes - dirBytes(cache)
+                val otherBytes = knownBytes - dirBytes(cache)
                 var last = ""
                 val rc = try {
                     GuestCommand.run(
@@ -347,6 +359,7 @@ object ShaderPrecompManager {
                     Log.w(TAG, "${game.name}: replay could not start", e)
                     -1
                 }
+                knownBytes = otherBytes + dirBytes(cache)
                 if (cancelled.get()) break
                 if (rc == 0) writeStamp(game.shaderDir, game.stamp) else {
                     failures.add(game.name)
