@@ -11,6 +11,7 @@ Built from source in this pack:
 - preload/libfakeinput.so: DroidDeck's app/src/main/cpp/fakeinput_steam.cpp, taken from WinNative by maxjivi05
   (GPL-3.0, https://github.com/WinNative-Emu/WinNative), mmap ring controller input by ribbit384 (WinNative #345).
 - preload/libnotag.so, bin/gstag: DroidDeck (GPL-3.0).
+- preload/liblse_emu.so: SildurFX's LSE-Emu (`tools/linuxfs/lse-emu/lse_emu.c`), GPL-3.0-or-later, built for Android bionic with the NDK.
 - layer/libVkLayer_droiddeck_gpuload.so: DroidDeck's HUD GPU-load Vulkan layer (tools/gpuload, GPL-3.0), built for the
   bionic userland.
 

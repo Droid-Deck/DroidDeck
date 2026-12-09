@@ -71,6 +71,7 @@ CC="$TC/aarch64-linux-android${API}-clang"
 CXX="$TC/aarch64-linux-android${API}-clang++"
 READELF="$TC/llvm-readelf"
 STRIP="$TC/llvm-strip"
+OBJDUMP="$TC/llvm-objdump"
 [[ -x "$CC" && -x "$CXX" ]] || { echo "no NDK clang under $TC" >&2; exit 1; }
 
 fetch() { # url sha256 dest
@@ -188,6 +189,18 @@ echo "== DroidDeck fake input (app/src/main/cpp/fakeinput_steam.cpp), heap-taggi
 "$CC" -shared -fPIC -O2 -Wall "$HERE/notag.c" -ldl -o "$PACK/preload/libnotag.so"
 "$CC" -shared -fPIC -O2 -Wall "$HERE/execshim.c" "$HERE/handoff.c" -ldl -o "$PACK/preload/libexecshim.so"
 "$CC" -shared -fPIC -O2 -Wall -Wextra -fvisibility=hidden "$HERE/steamshm.c" -ldl -o "$PACK/preload/libsteamshm.so"
+echo "== LSE atomics emulator (Android bionic, ARMv8-A baseline)"
+LSE_EMU_SO="$PACK/preload/liblse_emu.so"
+"$CC" -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+  -march=armv8-a -mno-outline-atomics -pthread -Wl,-z,now \
+  "$ROOT/tools/linuxfs/lse-emu/lse_emu.c" -ldl -o "$LSE_EMU_SO"
+"$STRIP" --strip-unneeded "$LSE_EMU_SO"
+ELF_HEADER=$("$READELF" -h "$LSE_EMU_SO")
+grep -q "Machine:.*AArch64" <<<"$ELF_HEADER"
+if "$OBJDUMP" -d "$LSE_EMU_SO" | grep -Eiq '[[:space:]](casp?|swp|ld(add|clr|eor|set|smax|smin|umax|umin)|st(add|clr|eor|set|smax|smin|umax|umin))[a-z0-9]*[[:space:]]'; then
+  echo "::error::Bionic liblse_emu.so contains LSE instructions" >&2
+  exit 1
+fi
 "$CC" -O2 -Wall "$HERE/gstag.c" -o "$PACK/bin/gstag"
 "$STRIP" --strip-unneeded "$PACK/layer/"*.so "$PACK/preload/"*.so "$PACK/bin/gstag"
 

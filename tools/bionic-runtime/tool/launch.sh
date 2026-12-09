@@ -180,6 +180,38 @@ case "$KEEP" in *" mesa_glthread "*) ;; *) export mesa_glthread=false ;; esac
 # egl/ first: the layer's own lib/ carries a Wayland-only Mesa EGL of the same names, which winex11 cannot use
 LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
 PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
+
+# The bionic Proton layer is outside the glibc rootfs and needs its own preload.
+# Match CpuFeatures.lacksAtomics: fail closed without a Features line, and enable
+# emulation when any reported core lacks LSE. Per-game environment settings can
+# override LSE_EMU, LSE_EMU_PATCH, LSE_EMU_STATS and LSE_EMU_LOG through
+# DROIDDECK_BIONIC_KEEP (populated by ../proton from game-environment.json).
+if awk '
+  /^Features[[:space:]]*:/ {
+    feature_lines++
+    features = $0
+    sub(/^[^:]*:[[:space:]]*/, "", features)
+    count = split(features, words, /[[:space:]]+/)
+    has_atomics = 0
+    for (i = 1; i <= count; i++) if (words[i] == "atomics") has_atomics = 1
+    if (!has_atomics) missing_atomics = 1
+  }
+  END { exit !(feature_lines > 0 && missing_atomics) }
+' /proc/cpuinfo 2>/dev/null; then
+  if [ -f "$PACK/preload/liblse_emu.so" ]; then
+    PRELOAD=$PACK/preload/liblse_emu.so:$PRELOAD
+    export LSE_EMU=${LSE_EMU:-1}
+    export LSE_EMU_PATCH=${LSE_EMU_PATCH:-1}
+    export LSE_EMU_STATS=${LSE_EMU_STATS:-1}
+    LSE_LOG_DIR=${LOGS:-$COMPAT}
+    mkdir -p "$LSE_LOG_DIR" 2>/dev/null
+    export LSE_EMU_LOG=${LSE_EMU_LOG:-$LSE_LOG_DIR/lse_emu.log}
+    echo "$(date +%H:%M:%S) CPU lacks LSE atomics; Bionic LSE preload configured (LSE_EMU=$LSE_EMU, patch=$LSE_EMU_PATCH)"
+  else
+    echo "$(date +%H:%M:%S) CPU lacks LSE atomics; Bionic LSE emulator is missing from $PACK/preload"
+  fi
+fi
+
 wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
 wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/bin/wineserver" "$@"; }
 

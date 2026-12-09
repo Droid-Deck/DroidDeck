@@ -1,0 +1,34 @@
+name: LSE emulation (ARMv8.0)
+
+on:
+  pull_request:
+    paths:
+      - 'tools/linuxfs/lse-emu/**'
+      - 'tools/bionic-runtime/check_armv8_a.py'
+      - 'tools/tests/lse_emu*'
+      - 'tools/tests/test_lse_emu.py'
+      - '.github/workflows/lse-emu.yml'
+  push:
+    branches: [main, armv8.0-support]
+    paths:
+      - 'tools/linuxfs/lse-emu/**'
+      - 'tools/tests/lse_emu*'
+      - 'tools/tests/test_lse_emu.py'
+      - '.github/workflows/lse-emu.yml'
+  workflow_dispatch:
+
+jobs:
+  qemu-armv8-0:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM64 cross compiler and QEMU user emulator
+        run: |
+          bash tools/ci/install-ubuntu-packages.sh \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            libc6-dev-arm64-cross qemu-user
+      - name: Run Cortex-A53 and Cortex-A57 LSE regression tests
+        env:
+          CI: '1'
+        run: PYTHONPATH=tools/tests:tools/bionic-runtime python3 -m unittest -v test_lse_emu test_bionic_armv8_a

@@ -9,6 +9,7 @@ import unittest
 
 TOOLS = Path(__file__).resolve().parents[1]
 SYSROOT = Path("/usr/aarch64-linux-gnu")
+NO_LSE_CPUS = ("cortex-a53", "cortex-a57")
 
 
 def toolchain():
@@ -36,6 +37,12 @@ class LseEmuTest(unittest.TestCase):
         subprocess.run(["aarch64-linux-gnu-gcc", "-O1", "-Wall", "-Wextra", "-Werror",
                         str(Path(__file__).with_name("lse_emu_early_main.c")), "-L", str(out),
                         "-Wl,--no-as-needed", "-llse_emu_early", "-Wl,-rpath,$ORIGIN", "-o", str(cls.early_program)], check=True)
+        cls.denied_library = out / "liblse_emu_mprotect_denied.so"
+        subprocess.run(["aarch64-linux-gnu-gcc", "-shared", "-fPIC", "-O2", "-march=armv8-a",
+                        "-mno-outline-atomics", "-pthread", "-DLSE_EMU_TEST_DENY_MPROTECT=1",
+                        "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-missing-field-initializers",
+                        str(TOOLS / "linuxfs/lse-emu/lse_emu.c"), "-ldl",
+                        "-o", str(cls.denied_library)], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -55,43 +62,55 @@ class LseEmuTest(unittest.TestCase):
             args.append(str(threads))
         return subprocess.run(command + args, capture_output=True, text=True, timeout=120)
 
-    def test_an_armv8_0_cpu_faults_without_the_emulator(self):
-        result = self.run_on("cortex-a57")
-        self.assertEqual(result.returncode, -4, result.stdout + result.stderr)
+    def test_armv8_0_cpus_fault_without_the_emulator(self):
+        for cpu in NO_LSE_CPUS:
+            with self.subTest(cpu=cpu):
+                result = self.run_on(cpu)
+                self.assertEqual(result.returncode, -4, result.stdout + result.stderr)
 
     def test_dependency_constructor_can_execute_lse_before_preload_init(self):
-        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1", program=self.early_program)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("early lse ok", result.stdout)
+        for cpu in NO_LSE_CPUS:
+            with self.subTest(cpu=cpu):
+                result = self.run_on(cpu, f"LD_PRELOAD={self.library}", "LSE_EMU=1", program=self.early_program)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("early lse ok", result.stdout)
 
-    def test_trapping_alone_runs_every_form_on_an_armv8_0_cpu(self):
-        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1", "LSE_EMU_STATS=1")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("lse ok", result.stdout)
-        self.assertRegex(result.stderr, r"traps=[1-9]\d* patched=0 ")
+    def test_trapping_alone_runs_every_form_on_armv8_0_cpus(self):
+        for cpu in NO_LSE_CPUS:
+            with self.subTest(cpu=cpu):
+                result = self.run_on(cpu, f"LD_PRELOAD={self.library}", "LSE_EMU=1", "LSE_EMU_STATS=1")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("lse ok", result.stdout)
+                self.assertRegex(result.stderr, r"traps=[1-9]\d* patched=0 ")
 
     def test_concurrent_sigill_registrations_keep_recycled_snapshots_coherent(self):
-        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1",
-                             program_args=["sigill-actions"])
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("sigill actions ok", result.stdout)
+        for cpu in NO_LSE_CPUS:
+            with self.subTest(cpu=cpu):
+                result = self.run_on(cpu, f"LD_PRELOAD={self.library}", "LSE_EMU=1",
+                                     program_args=["sigill-actions"])
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("sigill actions ok", result.stdout)
 
     def test_child_inherits_the_sigill_handler_but_not_other_threads_action_slots(self):
-        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1",
-                             program_args=["sigill-fork"])
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("sigill fork ok", result.stdout)
+        for cpu in NO_LSE_CPUS:
+            with self.subTest(cpu=cpu):
+                result = self.run_on(cpu, f"LD_PRELOAD={self.library}", "LSE_EMU=1",
+                                     program_args=["sigill-fork"])
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("sigill fork ok", result.stdout)
 
     def test_oneshot_sigill_is_consumed_before_dispatch_and_replacement_survives(self):
-        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1",
-                             program_args=["sigill-oneshot"])
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("sigill one-shot ok", result.stdout)
+        for cpu in NO_LSE_CPUS:
+            with self.subTest(cpu=cpu):
+                result = self.run_on(cpu, f"LD_PRELOAD={self.library}", "LSE_EMU=1",
+                                     program_args=["sigill-oneshot"])
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("sigill one-shot ok", result.stdout)
 
-    def patched(self, threads):
-        log = Path(self.tmp.name) / f"patched-{threads}.log"
+    def patched(self, cpu, threads):
+        log = Path(self.tmp.name) / f"patched-{cpu}-{threads}.log"
         log.unlink(missing_ok=True)
-        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1", "LSE_EMU_PATCH=1",
+        result = self.run_on(cpu, f"LD_PRELOAD={self.library}", "LSE_EMU=1", "LSE_EMU_PATCH=1",
                              "LSE_EMU_STATS=1", f"LSE_EMU_LOG={log}", threads=threads)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("lse ok", result.stdout)
@@ -121,15 +140,39 @@ class LseEmuTest(unittest.TestCase):
         )
         self.assertNotRegex(result.stderr, r"unhandled pc=.*insn=0x(?!0000000000000000(?:\n|$))[0-9a-f]{16}")
 
-    def test_patching_runs_every_form_on_an_armv8_0_cpu(self):
-        self.patched(threads=1)
+    def test_patch_syscall_error_falls_back_to_trap_emulation(self):
+        for cpu in NO_LSE_CPUS:
+            with self.subTest(cpu=cpu):
+                log = Path(self.tmp.name) / f"patch-denied-{cpu}.log"
+                log.unlink(missing_ok=True)
+                result = self.run_on(
+                    cpu, f"LD_PRELOAD={self.denied_library}", "LSE_EMU=1", "LSE_EMU_PATCH=1",
+                    "LSE_EMU_STATS=1", f"LSE_EMU_LOG={log}", threads=1,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("lse ok", result.stdout)
+                self.assertRegex(result.stderr, r"traps=[1-9]\d* patched=0 failed=[1-9]\d*")
+                self.assertTrue(log.is_file(), "fallback test did not create the emulator log")
+                contents = log.read_text()
+                self.assertIn("start patch=1", contents)
+                self.assertIn("mprotect-failed", contents)
+                self.assertNotIn("patched pc=", contents)
+
+    def test_patching_runs_every_form_on_armv8_0_cpus(self):
+        for cpu in NO_LSE_CPUS:
+            with self.subTest(cpu=cpu):
+                self.patched(cpu=cpu, threads=1)
 
     def test_patching_stays_atomic_across_threads(self):
-        self.patched(threads=4)
+        for cpu in NO_LSE_CPUS:
+            with self.subTest(cpu=cpu):
+                self.patched(cpu=cpu, threads=4)
 
     def test_it_stays_off_without_the_switch(self):
-        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=0", "LSE_EMU_PATCH=0")
-        self.assertEqual(result.returncode, -4, result.stdout + result.stderr)
+        for cpu in NO_LSE_CPUS:
+            with self.subTest(cpu=cpu):
+                result = self.run_on(cpu, f"LD_PRELOAD={self.library}", "LSE_EMU=0", "LSE_EMU_PATCH=0")
+                self.assertEqual(result.returncode, -4, result.stdout + result.stderr)
 
     def test_it_stays_off_on_a_cpu_with_lse(self):
         result = self.run_on("neoverse-n1", f"LD_PRELOAD={self.library}", "LSE_EMU=1", "LSE_EMU_STATS=1")

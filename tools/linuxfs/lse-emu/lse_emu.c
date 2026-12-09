@@ -611,6 +611,13 @@ static void unlock(void)  { __atomic_store_n(&plock, 0, __ATOMIC_RELEASE); }
 
 // Overwrite one instruction word with a branch (single aligned release store), then flush the icache.
 static int patch_word(uintptr_t pc, uint32_t v) {
+#ifdef LSE_EMU_TEST_DENY_MPROTECT
+    /* Test-only build seam: model mprotect returning EPERM, without a new
+       runtime environment variable or a QEMU seccomp dependency. */
+    (void)pc;
+    (void)v;
+    return -1;
+#endif
     size_t page_size = kernel_page_size ? kernel_page_size : 4096;
     uintptr_t page = pc & ~((uintptr_t)page_size - 1);
     if (sc(SYS_mprotect, page, page_size, PROT_READ | PROT_WRITE | PROT_EXEC, 0, 0, 0)) return -1;
@@ -1141,13 +1148,14 @@ __attribute__((constructor)) static void init(void) {
     if (real_sigaction(SIGILL, &sa, NULL) == 0) active = 1;
     else if (!active) return;
 
+    /* Patching is opt-in. A refused mprotect records a failure and leaves
+       the faulting site on the trap path; filters installed after init disable
+       patching through the existing prctl/seccomp hooks. */
     const char *p = getenv("LSE_EMU_PATCH");
     stats = getenv("LSE_EMU_STATS") != NULL;
-    /* LSE_EMU_PATCH=1 is an explicit opt-in to code modification. If a
-       restrictive seccomp filter was inherited, patching may fail or the
-       process may be terminated when mmap/mprotect is denied. Trap-only mode
-       remains the default; hooks veto patching when this process installs a
-       filter later. */
+    /* A pre-existing filter is not inspectable via PR_GET_SECCOMP. Try the
+       requested patch and let mprotect report permission denial; try_patch()
+       then records the failure and keeps emulating the instruction. */
     if (p && p[0] == '1' && !skipped() &&
         !__atomic_load_n(&seccomp_filter_installed, __ATOMIC_ACQUIRE)) {
         refresh_ranges();
