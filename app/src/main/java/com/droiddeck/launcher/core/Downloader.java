@@ -84,12 +84,12 @@ public final class Downloader {
             return cancelled.get() || (external != null && external.getAsBoolean());
         }
 
-        private void attach(HttpURLConnection active) {
+        public void attach(HttpURLConnection active) {
             connection.set(active);
             if (getAsBoolean()) disconnectAsync(active);
         }
 
-        private void detach(HttpURLConnection active) { connection.compareAndSet(active, null); }
+        public void detach(HttpURLConnection active) { connection.compareAndSet(active, null); }
 
         private void attach(InputStream active) {
             input.set(active);

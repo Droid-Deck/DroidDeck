@@ -5,15 +5,18 @@ import android.util.AtomicFile
 import android.util.Base64
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.DownloadSource
+import com.droiddeck.launcher.core.Downloader
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.function.BooleanSupplier
 
 object GitHubArtifacts {
     private const val PAGE_SIZE = 30
@@ -66,17 +69,17 @@ object GitHubArtifacts {
 
     @JvmStatic @JvmOverloads fun refreshReleases(
         context: Context, key: String, builtIns: List<String>, source: RepositorySources.Source,
-        maxPages: Int = 3,
+        maxPages: Int = 3, cancelled: BooleanSupplier? = null,
     ): List<Release> {
         require(maxPages in 1..5) { "Invalid release page limit" }
         val generation = RepositorySources.generation(context, key, builtIns)
-        val bound = resolve(context, key, builtIns, source, generation)
+        val bound = resolve(context, key, builtIns, source, generation, cancelled)
         val releases = ArrayList<Release>()
         val raw = JSONArray()
         for (page in 1..maxPages) {
             requireCurrent(context, key, builtIns, source, generation)
             val url = "https://api.github.com/repositories/${bound.repositoryId}/releases?per_page=$PAGE_SIZE&page=$page"
-            val array = JSONArray(fetch(url, MAX_JSON_BYTES) { sameApiIdentity(it, bound.repositoryId!!) }.toString(Charsets.UTF_8))
+            val array = JSONArray(fetch(url, MAX_JSON_BYTES, cancelled) { sameApiIdentity(it, bound.repositoryId!!) }.toString(Charsets.UTF_8))
             if (array.length() > PAGE_SIZE) throw IOException("GitHub release page exceeds limit")
             for (index in 0 until array.length()) {
                 val item = array.getJSONObject(index)
@@ -92,6 +95,7 @@ object GitHubArtifacts {
             .toString().toByteArray(Charsets.UTF_8)
         if (cache.size > MAX_CACHE_BYTES) throw IOException("Release catalog exceeds size limit")
         RepositorySources.whileCurrent(context, key, builtIns, source, generation) {
+            checkCancelled(cancelled)
             RepositorySources.atomicWrite(cacheFile(context, key, bound), cache)
         }
         return releases
@@ -146,13 +150,13 @@ object GitHubArtifacts {
     }
 
     private fun readReleaseAsset(
-        source: RepositorySources.Source, tag: String, asset: Asset, maxBytes: Int = 1024 * 1024,
+        source: RepositorySources.Source, tag: String, asset: Asset, maxBytes: Int, cancelled: BooleanSupplier?,
     ): ByteArray {
         require(maxBytes in 1..MAX_JSON_BYTES && asset.size in 1..maxBytes.toLong()) { "Release metadata exceeds size limit" }
         require(!source.hidden && source.repositoryId != null && source.repositoryId > 0) { "Repository source is hidden or unbound" }
         validateAsset(source.repository, tag, asset)
         val initial = URI(asset.url)
-        val data = fetch(asset.url, maxBytes) { candidate ->
+        val data = fetch(asset.url, maxBytes, cancelled) { candidate ->
             validHttps(candidate) && (candidate == initial || candidate.host.lowercase(Locale.ROOT) in ASSET_HOSTS)
         }
         if (data.size.toLong() != asset.size || RepositorySources.sha256(data) != asset.sha256) {
@@ -163,11 +167,11 @@ object GitHubArtifacts {
 
     @JvmStatic @JvmOverloads fun readReleaseAsset(
         context: Context, key: String, builtIns: List<String>, source: RepositorySources.Source,
-        tag: String, asset: Asset, maxBytes: Int = 1024 * 1024,
+        tag: String, asset: Asset, maxBytes: Int = 1024 * 1024, cancelled: BooleanSupplier? = null,
     ): ByteArray {
         val generation = RepositorySources.generation(context, key, builtIns)
         requireCurrent(context, key, builtIns, source, generation)
-        val data = readReleaseAsset(source, tag, asset, maxBytes)
+        val data = readReleaseAsset(source, tag, asset, maxBytes, cancelled)
         requireCurrent(context, key, builtIns, source, generation)
         return data
     }
@@ -200,12 +204,12 @@ object GitHubArtifacts {
 
     private fun resolve(
         context: Context, key: String, builtIns: List<String>, source: RepositorySources.Source,
-        generation: Long,
+        generation: Long, cancelled: BooleanSupplier? = null,
     ): RepositorySources.Source {
         requireCurrent(context, key, builtIns, source, generation)
         val repo = RepositorySources.canonicalRepository(source.repository)
         val url = "https://api.github.com/repos/$repo"
-        val json = JSONObject(fetch(url, 128 * 1024) { sameApiRepository(it, repo) }.toString(Charsets.UTF_8))
+        val json = JSONObject(fetch(url, 128 * 1024, cancelled) { sameApiRepository(it, repo) }.toString(Charsets.UTF_8))
         if (RepositorySources.canonicalRepository(json.getString("full_name")) != repo) {
             throw IOException("GitHub repository name changed")
         }
@@ -302,16 +306,27 @@ object GitHubArtifacts {
         uri.host != null && uri.rawUserInfo == null && uri.port == -1 && uri.rawFragment == null &&
         !uri.toASCIIString().contains('\\')
 
-    internal fun fetch(url: String, maxBytes: Int, allowed: (URI) -> Boolean): ByteArray =
-        withResponse(url, allowed) { connection ->
-            val length = connection.contentLengthLong
-            if (length > maxBytes) throw IOException("Metadata exceeds size limit")
-            connection.inputStream.use { RepositorySources.readBounded(it, maxBytes) }
-        }
+    private fun checkCancelled(cancelled: BooleanSupplier?) {
+        if (cancelled?.asBoolean == true) throw InterruptedIOException("GitHub metadata request cancelled")
+    }
 
-    private fun <T> withResponse(url: String, allowed: (URI) -> Boolean, receive: (HttpURLConnection) -> T): T {
+    internal fun fetch(
+        url: String, maxBytes: Int, cancelled: BooleanSupplier? = null, allowed: (URI) -> Boolean,
+    ): ByteArray = withResponse(url, allowed, cancelled) { connection ->
+        val length = connection.contentLengthLong
+        if (length > maxBytes) throw IOException("Metadata exceeds size limit")
+        connection.inputStream.use { input ->
+            RepositorySources.readBounded(input, maxBytes) { checkCancelled(cancelled) }
+        }
+    }
+
+    private fun <T> withResponse(
+        url: String, allowed: (URI) -> Boolean, cancelled: BooleanSupplier?, receive: (HttpURLConnection) -> T,
+    ): T {
         var current = URI(url)
+        val token = cancelled as? Downloader.Cancellation
         for (hop in 0..MAX_REDIRECTS) {
+            checkCancelled(cancelled)
             if (!validHttps(current) || !allowed(current)) throw IOException("Untrusted metadata URL")
             val host = current.host.lowercase(Locale.ROOT)
             synchronized(retryAtByHost) {
@@ -331,7 +346,10 @@ object GitHubArtifacts {
                 if (current.host.equals("api.github.com", true)) {
                     connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
+                token?.attach(connection)
+                checkCancelled(cancelled)
                 val status = connection.responseCode
+                checkCancelled(cancelled)
                 if (status in listOf(301, 302, 303, 307, 308)) {
                     if (hop == MAX_REDIRECTS) throw IOException("Too many metadata redirects")
                     val location = connection.getHeaderField("Location") ?: throw IOException("Missing metadata redirect")
@@ -347,8 +365,9 @@ object GitHubArtifacts {
                     }
                     throw HttpException(status)
                 }
-                return receive(connection)
+                return receive(connection).also { checkCancelled(cancelled) }
             } finally {
+                token?.detach(connection)
                 connection.disconnect()
             }
         }

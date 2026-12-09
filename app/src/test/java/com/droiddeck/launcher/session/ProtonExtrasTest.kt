@@ -147,7 +147,7 @@ class ProtonExtrasTest {
         assertFalse(droiddeck.assetPattern.containsMatchIn("DroidDeck-Proton-11-7.5-aarch64.build-info.json"))
         assertFalse(tool("cachyos").assetPattern.containsMatchIn("proton-cachyos-11.0-20261005-slr-x86_64.tar.xz"))
         val antiCheat = tool("anticheat")
-        assertEquals("Droid-Deck/DroidDeck-Proton", antiCheat.repo)
+        assertEquals(droiddeck.repo, antiCheat.repo)
         assertEquals("DroidDeck-Proton", antiCheat.prefix)
         assertTrue(antiCheat.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-x86_64.tar.gz"))
         assertFalse(antiCheat.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-x86_64.sha512sum"))
@@ -159,7 +159,7 @@ class ProtonExtrasTest {
     fun bionicAndDroidDeckProtonShareTheReleasesButNotTheirArchives() {
         val bionic = tool("bionic")
         assertEquals("DroidDeck-Bionic", bionic.prefix)
-        assertEquals("Droid-Deck/DroidDeck-Proton", bionic.repo)
+        assertEquals(tool("droiddeck").repo, bionic.repo)
         assertTrue(bionic.assetPattern.containsMatchIn("DroidDeck-Bionic-12.8-r3-aarch64.tar.xz"))
         assertFalse(bionic.assetPattern.containsMatchIn("DroidDeck-Proton-11-12.8-aarch64.tar.gz"))
         assertFalse(bionic.assetPattern.containsMatchIn("DroidDeck-Bionic-12.8-r3-aarch64.sha512sum"))

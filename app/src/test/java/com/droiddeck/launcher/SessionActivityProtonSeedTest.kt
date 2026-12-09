@@ -56,10 +56,10 @@ class SessionActivityProtonSeedTest {
     @Test fun stoppingStartupCancelsMetadataAndChecksumRequests() {
         val file = "session/ProtonExtras.kt"
         val install = body(file, "private fun installNow(")
-        assertTrue(install.contains("releases(tool, cancelled)"))
+        assertTrue(install.contains("findLatestAsset(context, tool, cancelled)"))
         assertTrue(install.contains("Downloader.downloadDirect(asset.sha512, cancelled)"))
-        val discovery = body(file, "internal fun releases(tool: Tool, cancelled:")
-        assertTrue(discovery.contains("tool.repo, page), cancelled)"))
+        val discovery = body(file, "private fun findLatestAsset(")
+        assertTrue(discovery.contains("GitHubArtifacts.refreshReleases(") && discovery.contains("cancelled = cancelled"))
     }
 
     @Test fun optionalSyncPacksDoNotBlockTheStartupInstall() {

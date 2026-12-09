@@ -2,9 +2,11 @@ package com.droiddeck.launcher.artifact
 
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.util.function.BooleanSupplier
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -138,6 +140,28 @@ class GitHubArtifactsTest {
         GitHubArtifacts.openConnection = { throw IOException("offline") }
         assertTrue(runCatching { GitHubArtifacts.refreshReleases(app, key, defaults, source) }.isFailure)
         assertEquals(results, GitHubArtifacts.cachedReleases(app, key, defaults, source))
+    }
+
+    @Test fun cancelledReleaseRefreshStopsBeforeAnotherPageAndPreservesTheCache() {
+        successfulTransport()
+        val cached = GitHubArtifacts.refreshReleases(app, key, defaults, source)
+        val requests = mutableListOf<URL>()
+        var cancelled = false
+        GitHubArtifacts.openConnection = { url ->
+            requests += url
+            if (url.path.endsWith("/releases")) {
+                cancelled = true
+                Response(url, body = "[]")
+            } else {
+                Response(url, body = """{"id":123,"full_name":"Example/Drivers"}""")
+            }
+        }
+        val error = runCatching {
+            GitHubArtifacts.refreshReleases(app, key, defaults, source, cancelled = BooleanSupplier { cancelled })
+        }.exceptionOrNull()
+        assertTrue(error is InterruptedIOException)
+        assertEquals(1, requests.count { it.path.endsWith("/releases") })
+        assertEquals(cached, GitHubArtifacts.cachedReleases(app, key, defaults, source))
     }
 
     @Test fun primaryLimitHonorsResetAndAvoidsRequestsUntilTheReset() {

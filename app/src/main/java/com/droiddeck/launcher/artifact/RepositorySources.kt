@@ -310,11 +310,12 @@ object RepositorySources {
         }
     }
 
-    internal fun readBounded(input: InputStream, limit: Int): ByteArray {
+    internal fun readBounded(input: InputStream, limit: Int, beforeRead: () -> Unit = {}): ByteArray {
         require(limit in 1..16 * 1024 * 1024) { "Invalid metadata limit" }
         val output = ByteArrayOutputStream(minOf(limit, 8192))
         val buffer = ByteArray(8192)
         while (true) {
+            beforeRead()
             val count = input.read(buffer, 0, minOf(buffer.size, limit - output.size() + 1))
             if (count == -1) break
             if (count == 0) continue

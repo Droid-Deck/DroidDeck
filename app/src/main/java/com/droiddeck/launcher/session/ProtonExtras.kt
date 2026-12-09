@@ -16,6 +16,7 @@ import com.droiddeck.launcher.stores.steam.SteamClient
 import java.io.File
 import java.nio.file.Files
 import java.util.Locale
+import java.util.function.BooleanSupplier
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -407,7 +408,7 @@ object ProtonExtras {
         }
     }
 
-    fun install(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier? = null,
+    fun install(context: Context, tool: Tool, cancelled: BooleanSupplier? = null,
                 startingSession: Boolean = false, onProgress: (String, Int) -> Unit): String? {
         if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
         return try {
@@ -426,7 +427,7 @@ object ProtonExtras {
     }
 
     private fun fetchArchive(context: Context, tool: Tool, asset: Asset, archive: File, onProgress: (String, Int) -> Unit,
-                             cancelled: java.util.function.BooleanSupplier? = null): String? {
+                             cancelled: BooleanSupplier? = null): String? {
         val downloading = context.getString(R.string.pextra_downloading, tool.name, asset.tag)
         onProgress(downloading, 0)
         var downloaded = false
@@ -479,7 +480,7 @@ object ProtonExtras {
         return problem
     }
 
-    private fun installNow(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier?,
+    private fun installNow(context: Context, tool: Tool, cancelled: BooleanSupplier?,
                            startingSession: Boolean, onProgress: (String, Int) -> Unit): String? {
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
         if (!offered(context, tool)) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
@@ -487,7 +488,7 @@ object ProtonExtras {
 
         val sourceGeneration = RepositorySources.generation(context, SOURCE_SCOPE, sourceBuiltIns())
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
-        val asset = findLatestAsset(context, tool)
+        val asset = findLatestAsset(context, tool, cancelled)
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
@@ -630,16 +631,17 @@ object ProtonExtras {
         }.getOrDefault(false)
     }
 
-    private fun findLatestAsset(context: Context, tool: Tool): Asset? {
+    private fun findLatestAsset(context: Context, tool: Tool, cancelled: BooleanSupplier? = null): Asset? {
         if (!offered(context, tool)) return null
         val source = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns()).firstOrNull {
             (tool.sourceId.isNotEmpty() && it.id == tool.sourceId) || (tool.sourceId.isEmpty() && it.repository == tool.repo)
         } ?: return null
         return try {
-            val releases = GitHubArtifacts.refreshReleases(context, SOURCE_SCOPE, sourceBuiltIns(), source, maxPages = 5)
+            val releases = GitHubArtifacts.refreshReleases(context, SOURCE_SCOPE, sourceBuiltIns(), source, maxPages = 5, cancelled = cancelled)
             val bound = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns()).single { it.id == source.id }
-            if (tool.baseId == "manifest") pickManifest(context, bound, releases) else pickAsset(tool, bound, releases)
+            if (tool.baseId == "manifest") pickManifest(context, bound, releases, cancelled) else pickAsset(tool, bound, releases)
         } catch (e: Exception) {
+            if (cancelled?.asBoolean == true) return null
             Log.w(TAG, "release metadata for ${tool.id}", e)
             if (GitHubArtifacts.isRateLimited(e)) throw e
             null
@@ -671,6 +673,7 @@ object ProtonExtras {
         context: Context,
         source: RepositorySources.Source,
         releases: List<GitHubArtifacts.Release>,
+        cancelled: BooleanSupplier? = null,
     ): Asset? {
         for (release in releases) {
             if (release.prerelease) continue
@@ -678,7 +681,7 @@ object ProtonExtras {
             val json = JSONObject(GitHubArtifacts.readReleaseAsset(
                 context = context,
                 key = SOURCE_SCOPE, builtIns = sourceBuiltIns(), source = source,
-                tag = release.tag, asset = sidecar, maxBytes = 256 * 1024,
+                tag = release.tag, asset = sidecar, maxBytes = 256 * 1024, cancelled = cancelled,
             )
                 .toString(Charsets.UTF_8))
             require(json.getInt("schema") == 1) { "Unsupported Proton manifest" }
@@ -740,7 +743,7 @@ object ProtonExtras {
         }
     }
 
-    internal fun releases(tool: Tool, cancelled: java.util.function.BooleanSupplier? = null): JSONArray? = releases(tool) { page ->
+    internal fun releases(tool: Tool, cancelled: BooleanSupplier? = null): JSONArray? = releases(tool) { page ->
         Downloader.downloadString(RELEASES.format(Locale.ROOT, tool.repo, page), cancelled)?.let { body ->
             try {
                 JSONArray(body)
