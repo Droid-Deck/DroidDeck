@@ -200,7 +200,7 @@ else
             mkdir -p "$d"
             put() { mkdir -p "$(dirname "$2")" && cat "$1" > "$2"; }
             aarch64-linux-gnu-g++ -shared -fPIC -O2 -Wall -Wno-attributes -Wno-nonnull-compare \
-                -pthread -std=c++17 -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL \
+                -pthread -std=c++17 -fno-exceptions -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL \
                 -o "$d/libfakeinput.so" app/src/main/cpp/fakeinput_steam.cpp -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/libfakeinput.so"
             aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wall -pthread \
@@ -226,6 +226,7 @@ else
             aarch64-linux-gnu-gcc -O2 -Wall -o "$d/usr/local/bin/droiddeck-glprobe" tools/venus/glprobe.c -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-glprobe"
             bash tools/linuxfs/lse-emu/build.sh "$d"
+            bash tools/snapshot/build.sh "$d"
             bash tools/fossilize/build.sh "$d"
             aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$d/usr/local/bin/droiddeck-clipboard" tools/linuxfs/clipboard/clipboard.c -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-clipboard"

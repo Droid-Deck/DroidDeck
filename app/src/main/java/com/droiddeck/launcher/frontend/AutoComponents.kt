@@ -140,7 +140,7 @@ object AutoComponents {
 
     internal fun mustWait(context: Context, job: Job): Boolean =
         if (job.inSession && sessionRunning()) gameRunning() || (job.online && !online(context))
-        else sessionRunning() || (job.online && !online(context)) || (!job.asked && unfavourable(context))
+        else sessionRunning() || com.droiddeck.launcher.session.SessionSnapshots.any(context) || (job.online && !online(context)) || (!job.asked && unfavourable(context))
 
     @VisibleForTesting internal var gameRunning: () -> Boolean = { gameProcessRunning() }
 
