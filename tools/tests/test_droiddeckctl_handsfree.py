@@ -48,10 +48,27 @@ def completed(stdout=b"", returncode=0, stderr=b""):
 class PrefsTypeTest(unittest.TestCase):
     def test_existing_type_wins(self):
         self.assertEqual(ctl.infer_pref_type(False, "true", True), "bool")
-        self.assertEqual(ctl.infer_pref_type(30, "60", True), "int")
-        self.assertEqual(ctl.infer_pref_type(2**40, "1", True), "long")
-        self.assertEqual(ctl.infer_pref_type(1.5, "2", True), "float")
+        self.assertEqual(ctl.infer_pref_type(30, "60", True, "int"), "int")
+        self.assertEqual(ctl.infer_pref_type(5000, "1", True, "long"), "long")
+        self.assertEqual(ctl.infer_pref_type(1, "2", True, "float"), "float")
         self.assertEqual(ctl.infer_pref_type("auto", "on", True), "string")
+
+    def test_numbers_without_stored_type_need_an_explicit_type(self):
+        for existing in (30, 2**40, 1.5):
+            with self.assertRaises(ctl.ControlError) as caught:
+                ctl.infer_pref_type(existing, "1", True)
+            self.assertEqual(caught.exception.code, "INVALID_ARGUMENTS")
+
+    def test_set_without_type_keeps_a_stored_long(self):
+        provider = FakeProvider({
+            ("prefs", "get"): {"ok": True, "values": {"position": 5000}, "types": {"position": "long"}},
+            ("prefs", "set"): {"ok": True},
+        })
+        args = argparse.Namespace(file="soundtrack", key="position", value="7000", type=None)
+        with unittest.mock.patch.object(ctl, "provider_call", provider):
+            response = ctl.prefs_set("adb", "s", args)
+        self.assertEqual(provider.calls[-1][1]["type"], "long")
+        self.assertEqual(response["typeInferred"], "long")
 
     def test_new_keys_look_at_the_value(self):
         self.assertEqual(ctl.infer_pref_type(None, "True", False), "bool")
@@ -276,6 +293,18 @@ class ScreenTest(unittest.TestCase):
                 unittest.mock.patch.object(ctl, "logical_display", return_value=None):
             result = ctl.with_screen_change("adb", "s", args, lambda: {"ok": True})
         self.assertFalse(result["screenChanged"])
+
+    def test_wait_change_keeps_the_input_result_when_capture_fails(self):
+        args = argparse.Namespace(wait_change=True, watch_display=None, change_timeout=5)
+        frames = [completed(b"before"), completed(b"", returncode=1, stderr=b"screencap died")]
+        with unittest.mock.patch.object(ctl, "run_adb", lambda *a, **k: frames.pop(0)), \
+                unittest.mock.patch.object(ctl, "physical_display", return_value=None), \
+                unittest.mock.patch.object(ctl, "logical_display", return_value=None):
+            result = ctl.with_screen_change("adb", "s", args, lambda: {"ok": True, "sent": "a"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["sent"], "a")
+        self.assertIsNone(result["screenChanged"])
+        self.assertEqual(result["observationError"]["code"], "SCREENSHOT_FAILED")
 
 
 class ParserTest(unittest.TestCase):

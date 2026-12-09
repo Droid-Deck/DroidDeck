@@ -302,7 +302,8 @@ that a game is past its loading screen than a fixed sleep.
 `screenshot` and `record` take the path as an argument or `-o/--out`; without one they save to a new
 file in the temp directory and print its path. `--display` takes an id or `main`/`bottom`.
 
-`prefs set` without `--type` keeps the key's current type, and treats `true`/`false` for a new key as
+`prefs set` without `--type` keeps the key's current type (from the `types` map `prefs get` returns; an
+older app build without it needs `--type` for numbers), and treats `true`/`false` for a new key as
 a boolean (`typeInferred` says which). `prefs get <file> [keys...]` prints only those keys.
 
 `pacing` reads SurfaceFlinger's timestats for the game's layer (the session's SurfaceView when the

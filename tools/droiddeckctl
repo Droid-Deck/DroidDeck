@@ -1132,9 +1132,12 @@ def with_screen_change(adb: str, serial: str, args: argparse.Namespace, act) -> 
         response["screenChanged"] = True
         response["changeSeconds"] = change["waitedSeconds"]
     except ControlError as exc:
-        if exc.code != "TIMEOUT":
-            raise
-        response["screenChanged"] = False
+        # The input already reached the device: keep its result so a caller does not retry it.
+        if exc.code == "TIMEOUT":
+            response["screenChanged"] = False
+        else:
+            response["screenChanged"] = None
+            response["observationError"] = {"code": exc.code, "message": str(exc)}
     return response
 
 
@@ -1262,13 +1265,17 @@ def app_control(adb: str, serial: str, op: str) -> dict:
 PREF_TYPES = {bool: "bool", int: "int", float: "float", str: "string"}
 
 
-def infer_pref_type(existing, value: str | None, known: bool) -> str:
+def infer_pref_type(existing, value: str | None, known: bool, stored: str | None = None) -> str:
     """The type to store a preference as: the type it already has, else what the value looks like."""
+    if known and stored in ("bool", "int", "long", "float", "string"):
+        return stored
     if known and existing is not None:
         if isinstance(existing, bool):
             return "bool"
-        if isinstance(existing, int):
-            return "long" if not -2**31 <= existing < 2**31 else "int"
+        if isinstance(existing, (int, float)):
+            # An older provider sends bare JSON numbers: a Long 5000 and a Float 1.0 look like an Int.
+            raise ControlError("This app version does not report preference types; pass --type int, long or float",
+                               "INVALID_ARGUMENTS")
         return PREF_TYPES.get(type(existing), "string")
     if value is not None and value.lower() in ("true", "false"):
         return "bool"
@@ -1279,9 +1286,10 @@ def prefs_set(adb: str, serial: str, args: argparse.Namespace) -> dict:
     kind = args.type
     inferred = None
     if kind is None:
-        values = checked(provider_call(adb, serial, "prefs", request={"op": "get", "file": args.file}),
-                         "PREFS_FAILED").get("values") or {}
-        kind = infer_pref_type(values.get(args.key), args.value, args.key in values)
+        current = checked(provider_call(adb, serial, "prefs", request={"op": "get", "file": args.file}), "PREFS_FAILED")
+        values = current.get("values") or {}
+        kind = infer_pref_type(values.get(args.key), args.value, args.key in values,
+                               (current.get("types") or {}).get(args.key))
         inferred = kind
         if kind == "bool":
             args.value = args.value.lower() if args.value else args.value
@@ -1744,6 +1752,8 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         if args.keys:
             values = response.get("values") or {}
             response["values"] = {k: values.get(k) for k in args.keys}
+            if isinstance(response.get("types"), dict):
+                response["types"] = {k: response["types"][k] for k in args.keys if k in response["types"]}
             response["missing"] = [k for k in args.keys if k not in values]
         return add_serial(response, serial)
 
