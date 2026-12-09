@@ -247,11 +247,12 @@ object ShaderPrecompManager {
 
     private fun mustWait(context: Context): Boolean = SteamGameProcess.running() || AutoComponents.deviceBusy(context)
 
-    fun prepareInBackground(context: Context) {
+    fun prepareInBackground(context: Context): Boolean {
         val app = context.applicationContext
         val flag = AtomicBoolean(false)
         synchronized(lock) {
-            if (worker?.isAlive == true || !supported(app) || mustWait(app)) return
+            if (!supported(app)) return true
+            if (worker?.isAlive == true || mustWait(app)) return false
             cancelFlag = flag
             launch("shader-precomp-auto") {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
@@ -270,6 +271,7 @@ object ShaderPrecompManager {
                 }
             }
         }
+        return true
     }
 
     fun stop() {
