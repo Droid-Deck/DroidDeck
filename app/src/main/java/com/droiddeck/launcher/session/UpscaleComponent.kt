@@ -441,16 +441,37 @@ object UpscaleComponent {
         )
     }
 
-    /** Fetches what the games set to use the upscaler need, at session start. */
+    /**
+     * Fetches what the games' upscaler settings need, at session start. Games with nothing stored are on Auto
+     * ([GameUpscaler.Mode.AUTO]), so the core files and the bridge DLLs are always fetched.
+     */
     fun prepare(context: Context) {
         val config = runCatching { GameEnvironmentStore.read(context) }.getOrNull() ?: return
-        val choices = config.games.keys.mapNotNull { GameUpscaler.choice(config, it) }
-        if (choices.isEmpty()) return
+        val choices = config.games.keys.mapNotNull { GameUpscaler.choice(config, it) } + GameUpscaler.Choice(GameUpscaler.Mode.AUTO)
         // Runs on the session-start thread, before the game copies the DLLs: ensure() returns at once when DLLs are
         // staged, so a newer pack or local copy is staged here.
         if (bridgesReady(context)) runCatching { stageBridges(context) }.onFailure { Log.w(TAG, "upscaler DLLs not refreshed", it) }
         val npu = npuArch() != null
         ensure(context, choices.flatMap { groups(it.engine, npu) }.toSet())
+    }
+
+    /** What droiddeck-game-env found at the last launch (UPSCALE_RUN/game), or null. */
+    fun launchScan(context: Context): GameUpscaler.LaunchScan? {
+        val file = File(runDir(context), "game")
+        if (!file.isFile) return null
+        return runCatching { GameUpscaler.parseLaunchScan(file.readText(), file.lastModified()) }.getOrNull()
+    }
+
+    /**
+     * The layer runs for the game started last but has had no frame from it yet (the game's own DLSS / XeSS / FSR option
+     * is off): the status file is from after that launch, switched on, not active.
+     */
+    fun waiting(context: Context): Boolean {
+        val scan = launchScan(context)?.takeIf { it.on } ?: return false
+        val file = File(runDir(context), "status")
+        if (!file.isFile || file.lastModified() < scan.timestampMs) return false
+        val st = runCatching { GameUpscaler.parseStatus(file.readText()) }.getOrNull() ?: return false
+        return st.enabled && !st.active
     }
 
     /** Live switch while a game runs: the layer polls this file (fsr4_layer.c read_live_ctrl). */

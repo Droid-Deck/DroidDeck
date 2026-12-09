@@ -43,6 +43,65 @@ class UpscalerSettingsTest(unittest.TestCase):
         env = {"DROIDDECK_UPSCALE_MODE": "off", "WINEDLLOVERRIDES": "dxgi=n"}
         self.assertEqual((env, []), MODULE["upscale_settings"](env, None))
 
+    def game(self, *files):
+        exe_dir = Path(self.root, "library", "game", "Binaries", "Win64")
+        exe_dir.mkdir(parents=True, exist_ok=True)
+        (exe_dir / "Game-Win64-Shipping.exe").write_bytes(b"MZ")
+        for rel in files:
+            path = Path(self.root, "library", "game", rel)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"MZ")
+        return str(exe_dir / "Game-Win64-Shipping.exe")
+
+    def test_auto_turns_dlss_mode_on_for_a_game_with_dlss_files(self):
+        exe = self.game("Plugins/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll", "Binaries/Win64/libxess.dll")
+        env, notes = MODULE["upscale_settings"]({}, None, exe, "42")
+        self.assertEqual("1", env["DROIDDECK_UPSCALE"])
+        self.assertEqual("rtx", env["DROIDDECK_UPSCALE_GPU_SPOOF"])
+        self.assertTrue(any("auto: the game has libxess.dll, nvngx_dlss.dll" in n for n in notes))
+        self.assertEqual("app=42\nfiles=libxess.dll,nvngx_dlss.dll\nupscaler=1\n", Path(self.run, "game").read_text())
+
+    def test_auto_without_dlss_files_runs_fsr_mode_without_the_nvidia_spoof(self):
+        exe = self.game("Binaries/Win64/ffx_fsr2_api_x64.dll")
+        env, notes = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "auto"}, None, exe, "42")
+        self.assertEqual("off", env["DROIDDECK_UPSCALE_GPU_SPOOF"])
+        self.assertNotIn("nvapi64", env["WINEDLLOVERRIDES"])
+        self.assertTrue(any("no NVIDIA spoof" in n for n in notes))
+
+    def test_auto_leaves_a_game_without_upscaler_files_alone(self):
+        exe = self.game("Binaries/Win64/steam_api64.dll")
+        env = {"WINEDLLOVERRIDES": "dxgi=n"}
+        result, notes = MODULE["upscale_settings"](env, None, exe, "42")
+        self.assertEqual(env, result)
+        self.assertTrue(any("auto: off" in n for n in notes))
+        self.assertEqual("app=42\nfiles=\nupscaler=0\n", Path(self.run, "game").read_text())
+
+    def test_off_still_records_the_files_for_the_in_game_menu(self):
+        exe = self.game("Binaries/Win64/nvngx_dlss.dll")
+        env = {"DROIDDECK_UPSCALE_MODE": "off"}
+        self.assertEqual((env, []), MODULE["upscale_settings"](env, None, exe, "42"))
+        self.assertEqual("app=42\nfiles=nvngx_dlss.dll\nupscaler=0\n", Path(self.run, "game").read_text())
+
+    def test_auto_finds_unreal_plugins_from_the_root_launcher(self):
+        self.game("Plugins/Runtime/Nvidia/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll")
+        Path(self.root, "library", "game", "Content").mkdir()
+        Path(self.root, "library", "Game.exe").write_bytes(b"MZ")
+        self.assertEqual(["nvngx_dlss.dll"], MODULE["upscale_scan"](os.path.join(self.root, "library", "Game.exe")))
+
+    def test_auto_skips_data_folders_and_stops_at_the_folder_cap(self):
+        exe = self.game("Content/Movies/nvngx_dlss.dll")
+        self.assertEqual([], MODULE["upscale_scan"](exe))
+        with patch.dict(MODULE["upscale_scan"].__globals__, {"UPSCALE_SCAN_MAX_DIRS": 1}):
+            self.assertEqual([], MODULE["upscale_scan"](self.game("Binaries/Win64/x/libxess.dll")))
+
+    def test_auto_without_the_bridge_pack_says_why(self):
+        exe = self.game("Binaries/Win64/libxess.dll")
+        os.unlink(os.path.join(self.root, "bridges/x86_64-windows/libxess.dll"))
+        env = {}
+        result, notes = MODULE["upscale_settings"](env, None, exe, "42")
+        self.assertEqual(env, result)
+        self.assertTrue(any("not installed" in n for n in notes))
+
     def test_an_npu_switched_on_after_the_session_started_runs_npu_engines(self):
         env = {"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_lite_npu",
                "DROIDDECK_UPSCALE_NPU": "0", "DROIDDECK_UPSCALE_HTP_ARCH": "v79"}

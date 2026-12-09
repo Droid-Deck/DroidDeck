@@ -1179,6 +1179,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val npuOff = remember(host.open == key) { com.droiddeck.launcher.session.UpscaleComponent.npuOffArch() != null }
     val upFiles by com.droiddeck.launcher.session.UpscaleComponent.state.collectAsState()
     val modeLabels = mapOf(
+        com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO to stringResource(R.string.game_upscaler_auto),
         com.droiddeck.launcher.core.GameUpscaler.Mode.FSR_XESS to stringResource(R.string.game_upscaler_mode_fsr),
         com.droiddeck.launcher.core.GameUpscaler.Mode.DLSS to stringResource(R.string.game_upscaler_mode_dlss),
         com.droiddeck.launcher.core.GameUpscaler.Mode.NATIVE_FSR4 to stringResource(R.string.game_upscaler_mode_native),
@@ -1252,7 +1253,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
                     detail = stringResource(R.string.game_upscaler_sharpness_value, upscale.sharpness),
                     trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
                 ) { host.open = upSharpKey }
-                if (upscale.mode == com.droiddeck.launcher.core.GameUpscaler.Mode.DLSS) {
+                if (upscale.mode == com.droiddeck.launcher.core.GameUpscaler.Mode.DLSS || upscale.mode == com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO) {
                     MenuItem(stringResource(R.string.game_upscaler_sigfix), checked = upscale.signatureFix, enabled = ready) {
                         pickUpscale(upscale.copy(signatureFix = !upscale.signatureFix))
                     }
@@ -1284,14 +1285,15 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         }
     }
     AnchoredMenu(host.open == upKey, onDismiss = { if (host.open == upKey) host.open = null }, title = stringResource(R.string.game_upscaler_title)) { first ->
-        MenuItem(upOff, checked = upscale == null, enabled = ready, focusRequester = first) {
-            host.open = key
-            pickUpscale(null)
-        }
-        com.droiddeck.launcher.core.GameUpscaler.Mode.entries.forEach { mode ->
-            MenuItem(modeLabels.getValue(mode), checked = upscale?.mode == mode, enabled = ready) {
+        com.droiddeck.launcher.core.GameUpscaler.Mode.entries.forEachIndexed { index, mode ->
+            MenuItem(modeLabels.getValue(mode), checked = upscale?.mode == mode, enabled = ready,
+                focusRequester = if (index == 0) first else null) {
                 host.open = key
                 pickUpscale((upscale ?: com.droiddeck.launcher.core.GameUpscaler.Choice(mode)).copy(mode = mode))
+            }
+            if (mode == com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO) MenuItem(upOff, checked = upscale == null, enabled = ready) {
+                host.open = key
+                pickUpscale(null)
             }
         }
     }

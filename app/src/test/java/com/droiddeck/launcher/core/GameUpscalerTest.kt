@@ -8,14 +8,45 @@ class GameUpscalerTest {
         val choice = GameUpscaler.Choice(GameUpscaler.Mode.DLSS, GameUpscaler.Engine.XESS, 70, npuSync = true, signatureFix = true)
         val config = GameUpscaler.withChoice(GameEnvironment.Config(), "42", choice)
         assertEquals(choice, GameUpscaler.choice(config, "42"))
-        assertNull(GameUpscaler.choice(config, "43"))
+        // Nothing stored: Auto.
+        assertEquals(GameUpscaler.Choice(GameUpscaler.Mode.AUTO), GameUpscaler.choice(config, "43"))
     }
 
-    @Test fun offRemovesOnlyTheUpscalerEntries() {
+    @Test fun offIsStoredAndKeepsTheOtherEntries() {
         val start = GameEnvironment.Config().withEntries("42", mapOf("FEX_MULTIBLOCK" to "0"))
         val on = GameUpscaler.withChoice(start, "42", GameUpscaler.Choice(GameUpscaler.Mode.FSR_XESS))
         val off = GameUpscaler.withChoice(on, "42", null)
-        assertEquals(mapOf("FEX_MULTIBLOCK" to "0"), off.games["42"])
+        assertEquals(mapOf("FEX_MULTIBLOCK" to "0", GameUpscaler.MODE to GameUpscaler.OFF), off.games["42"])
+        assertNull(GameUpscaler.choice(off, "42"))
+    }
+
+    @Test fun autoWithDefaultsStoresNothingAndKeepsChosenEngines() {
+        val start = GameEnvironment.Config().withEntries("42", mapOf("FEX_MULTIBLOCK" to "0", GameUpscaler.MODE to "dlss"))
+        val auto = GameUpscaler.withChoice(start, "42", GameUpscaler.Choice(GameUpscaler.Mode.AUTO))
+        assertEquals(mapOf("FEX_MULTIBLOCK" to "0"), auto.games["42"])
+        val npu = GameUpscaler.Choice(GameUpscaler.Mode.AUTO, GameUpscaler.Engine.FSR4_LITE_NPU, signatureFix = false)
+        val entries = GameUpscaler.entries(npu)
+        assertEquals("auto", entries[GameUpscaler.MODE])
+        assertEquals("0", entries[GameUpscaler.SIGFIX])
+        assertEquals(npu, GameUpscaler.choice(GameEnvironment.Config().withEntries("7", entries), "7"))
+        assertEquals(GameUpscaler.Mode.AUTO, GameUpscaler.choice(GameEnvironment.Config().withEntries("7", mapOf(GameUpscaler.MODE to " Auto ")), "7")!!.mode)
+    }
+
+    @Test fun storedModesKeepTheirMeaning() {
+        for (mode in listOf("fsr", "dlss", "native")) {
+            val config = GameEnvironment.Config().withEntries("7", mapOf(GameUpscaler.MODE to mode))
+            assertEquals(mode, GameUpscaler.choice(config, "7")!!.mode.id)
+        }
+    }
+
+    @Test fun theLaunchScanParses() {
+        val scan = GameUpscaler.parseLaunchScan("app=42\nfiles=libxess.dll,nvngx_dlss.dll\nupscaler=1\n", 5L)!!
+        assertEquals("42", scan.appId)
+        assertEquals(listOf("libxess.dll", "nvngx_dlss.dll"), scan.files)
+        assertTrue(scan.on)
+        assertEquals(5L, scan.timestampMs)
+        assertEquals(emptyList<String>(), GameUpscaler.parseLaunchScan("app=42\nfiles=\nupscaler=0\n")!!.files)
+        assertNull(GameUpscaler.parseLaunchScan("files=libxess.dll\n"))
     }
 
     @Test fun theSignatureFixIsOnlyKeptForDlss() {
@@ -72,6 +103,8 @@ class GameUpscalerTest {
         assertEquals("FSR4.1-Lite-GPU", status.backendTag)
         assertEquals(3.25f, status.gpuMs, 0.001f)
         assertEquals("1920x1080", status.output)
+        assertTrue(status.enabled)
+        assertFalse(GameUpscaler.parseStatus("layer=1\nenabled=0\nactive=0\n")!!.enabled)
         assertNull(GameUpscaler.parseStatus("active=1\n"))
     }
 }

@@ -20,6 +20,12 @@ object GameUpscaler {
 
     /** Which of the game's upscalers are replaced, and what GPU the game is shown. */
     enum class Mode(val id: String) {
+        /**
+         * Decided at each launch (droiddeck-game-env upscale_scan): on when the game folder has the DLLs the bridges
+         * replace, as [DLSS] when it has nvngx_dlss.dll (the NVIDIA spoof only then), else as [FSR_XESS]; off without
+         * them. What a game gets when nothing is stored. Ported from Bannerlator b9c9800c.
+         */
+        AUTO("auto"),
         /** FidelityFX (FSR 4 API), FSR 2/3 and XeSS games; the real GPU is reported. */
         FSR_XESS("fsr"),
         /** DLSS games: also nvngx + nvapi64, and the game sees an RTX 2060. */
@@ -31,6 +37,9 @@ object GameUpscaler {
             fun byId(id: String?): Mode? = entries.firstOrNull { it.id == id?.trim()?.lowercase() }
         }
     }
+
+    /** Stored for a game the player switched off; nothing stored means [Mode.AUTO]. */
+    const val OFF = "off"
 
     /** What runs in the game's upscaler's place. Ids are the layer's backend names (fsr4_layer.c parse_backend_str). */
     enum class Engine(val id: String, val npu: Boolean) {
@@ -65,10 +74,12 @@ object GameUpscaler {
         val signatureFix: Boolean = true,
     )
 
+    /** The game's setting: null when it is switched off ([OFF], or a value this build does not know). */
     fun choice(config: GameEnvironment.Config, scope: String): Choice? {
         if (scope.isEmpty()) return null
         val entries = config.games[scope].orEmpty()
-        val mode = Mode.byId(entries[MODE]) ?: return null
+        val stored = entries[MODE]?.trim()?.lowercase().orEmpty()
+        val mode = if (stored.isEmpty()) Mode.AUTO else Mode.byId(stored) ?: return null
         return Choice(
             mode = mode,
             engine = Engine.byId(entries[ENGINE]) ?: DEFAULT_ENGINE,
@@ -78,13 +89,19 @@ object GameUpscaler {
         )
     }
 
-    fun entries(choice: Choice?): Map<String, String> = if (choice == null) emptyMap() else buildMap {
-        put(MODE, choice.mode.id)
-        put(ENGINE, choice.engine.id)
-        put(SHARPNESS, choice.sharpness.coerceIn(0, 100).toString())
-        if (choice.npuSync) put(NPU_SYNC, "1")
-        // DLSS games need NGX to accept the bridge DLLs; on unless the player switched it off (stored as "0").
-        if (choice.mode == Mode.DLSS) put(SIGFIX, if (choice.signatureFix) "1" else "0")
+    /** Off is stored as [OFF]; Auto with every default stores nothing (the unset default). */
+    fun entries(choice: Choice?): Map<String, String> = when {
+        choice == null -> mapOf(MODE to OFF)
+        choice == Choice(Mode.AUTO) -> emptyMap()
+        else -> buildMap {
+            put(MODE, choice.mode.id)
+            put(ENGINE, choice.engine.id)
+            put(SHARPNESS, choice.sharpness.coerceIn(0, 100).toString())
+            if (choice.npuSync) put(NPU_SYNC, "1")
+            // DLSS games need NGX to accept the bridge DLLs; on unless the player switched it off (stored as "0").
+            // Auto runs a game with DLSS files in DLSS mode, so it keeps the choice too.
+            if (choice.mode == Mode.DLSS || choice.mode == Mode.AUTO) put(SIGFIX, if (choice.signatureFix) "1" else "0")
+        }
     }
 
     fun withChoice(config: GameEnvironment.Config, scope: String, choice: Choice?): GameEnvironment.Config {
@@ -117,6 +134,8 @@ object GameUpscaler {
         val npuMs: Float,
         val reason: String,
         val timestampMs: Long,
+        /** The layer's switch is on (its control file or the launch settings). */
+        val enabled: Boolean = true,
     )
 
     fun parseStatus(text: String): Status? {
@@ -135,6 +154,23 @@ object GameUpscaler {
             npuMs = (values["htp_us"]?.toLongOrNull() ?: 0L) / 1000f,
             reason = values["reason"].orEmpty(),
             timestampMs = values["ts_ms"]?.toLongOrNull() ?: 0L,
+            enabled = values["enabled"] != "0",
         )
+    }
+
+    /**
+     * What droiddeck-game-env found at the last launch (UPSCALE_RUN/game): [appId], the upscaler DLLs in the game folder
+     * ([files], lower case) and whether that launch runs with the upscaler ([on]).
+     */
+    data class LaunchScan(val appId: String, val files: List<String>, val on: Boolean, val timestampMs: Long)
+
+    fun parseLaunchScan(text: String, timestampMs: Long = 0L): LaunchScan? {
+        val values = text.lineSequence().mapNotNull { line ->
+            val eq = line.indexOf('=')
+            if (eq <= 0) null else line.substring(0, eq).trim() to line.substring(eq + 1).trim()
+        }.toMap()
+        val app = values["app"].orEmpty().ifEmpty { return null }
+        return LaunchScan(app, values["files"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() },
+            values["upscaler"] == "1", timestampMs)
     }
 }

@@ -583,7 +583,10 @@
     <string name="game_upscaler_files_missing">Not downloaded</string>
     <string name="game_upscaler_files_downloading">Downloading %1$d%%</string>
     <string name="game_upscaler_files_failed">Failed: %1$s</string>
+    <string name="game_upscaler_auto">Auto</string>
+    <string name="game_upscaler_mode">Mode</string>
     <string name="game_upscaler_npu_off">NPU switched off</string>
+    <string name="game_upscaler_waiting">Waiting for the game</string>
     <string name="game_settings_card">Settings</string>
     <string name="game_settings_menu_title">%1$s Settings</string>
     <string name="game_settings_default">Default</string>
