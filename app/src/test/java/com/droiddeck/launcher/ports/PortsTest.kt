@@ -358,7 +358,12 @@ class PortsTest {
     @Test fun aPortThatRunsOneStoresBuildSaysWhich() {
         val sonic = ports()[0]
         fun need(text: String) = PortCatalog.DataNeed("d", "Game files", text, PortCatalog.Delivery.SHARED_FOLDER, null, null, true)
-        assertEquals(Store.GOG, PortCatalog.storeOnly(sonic.copy(id = "cyport"), null))
+        // CyPort's fork build runs both stores (PortCatalog.withForkOverrides), so its page offers either.
+        assertNull(PortCatalog.storeOnly(sonic.copy(id = "cyport"), null))
+        val cyport = PortCatalog.withForkOverrides(listOf(sonic.copy(id = "cyport"), sonic)).first()
+        assertEquals(listOf("xXJSONDeruloXx/cyport-android"), cyport.apks.map { it.repo })
+        assertEquals("com.cyport.android", cyport.apks.single().pkg)
+        assertEquals(sonic.apks, PortCatalog.withForkOverrides(listOf(sonic)).single().apks)
         assertEquals(Store.GOG, PortCatalog.storeOnly(sonic, need("Cyberpunk 2077 for macOS, version 2.5 (GOG).")))
         assertEquals(Store.STEAM, PortCatalog.storeOnly(sonic, need("Use the Steam version of the game.")))
         assertNull(PortCatalog.storeOnly(sonic, need("Your copy from GOG or Steam works.")))

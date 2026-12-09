@@ -114,7 +114,7 @@ object PortCatalog {
                 ?: plansFile?.let { f -> f.bufferedReader().use { androidPlans(it) } }.orEmpty()
             fromDecompBuddy(JSONObject(catalog.readText()), plans)
         }.onFailure { Log.w(TAG, "decomp-buddy: $it") }.getOrNull().orEmpty()
-        val list = merge(recompa, buddy)
+        val list = withForkOverrides(merge(recompa, buddy))
         if (list.isNotEmpty() && !offline) {
             cached = list
             cachedAt = System.currentTimeMillis()
@@ -217,11 +217,30 @@ object PortCatalog {
 
     // The build of the PC game a port needs when it is not the Windows one ("your copy of Cyberpunk 2077 for macOS",
     // "the Linux version"): "macos" or "linux".
+    // TEMPORARY: CyPort upstream (K1rAQu/CyPort-Android) runs only the GOG release of Cyberpunk 2077 for Mac. The fork
+    // below adds the Steam release (upstream PR K1rAQu/CyPort-Android#29), so DroidDeck installs the fork's build for now.
+    // Undo this override (and its test) once upstream merges that change and publishes a release with it: Recompa's
+    // catalog then lists a build that takes both stores. The fork is signed with its own key, so a player who has
+    // upstream's CyPort installed is asked to uninstall it first.
+    private val CYPORT_STEAM_FORK = Apk(
+        repo = "xXJSONDeruloXx/cyport-android", label = "CyPort-Android (GOG and Steam)",
+        url = "https://github.com/xXJSONDeruloXx/cyport-android/releases/download/v0.1.299-steam/CyPort-Android-0.1.299.apk",
+        fileName = "CyPort-Android-0.1.299.apk", size = 4641237L,
+        sha256 = "9ed6317feb58c684ff33b417852186f0445e60ab574f446cae8e05031cfe23c0",
+        tag = "v0.1.299-steam", published = "2026-12-09T16:14:42Z", pkg = "com.cyport.android",
+        signers = setOf("70af0bac9fc325d88d3f7021b4c2722d08c520a0e5383b5994a481314f6b3ea9"),
+    )
+
+    internal fun withForkOverrides(ports: List<Port>): List<Port> =
+        ports.map { if (it.id == "cyport") it.copy(apks = listOf(CYPORT_STEAM_FORK)) else it }
+
     // The one store whose build a port accepts, when its instructions say so ("the GOG release", "Steam version only")
     // or, for ports whose catalog text doesn't, from what their own app checks: CyPort runs only the GOG release of the
     // macOS game (its launcher compares the executable and GOG's libraries against that build). Null: any store.
     private val STORE_ONLY = Regex("(?i)\\b(gog|steam)\\s+(?:release|version|build|copy)\\b|\\((gog|steam)\\)")
-    private val KNOWN_STORE = mapOf("cyport" to Store.GOG)
+    // Ports whose catalog text doesn't say which store's build they need. Empty while CyPort uses the fork above, which
+    // runs both the GOG and the Steam release (upstream alone needed "cyport" to Store.GOG here).
+    private val KNOWN_STORE = emptyMap<String, Store>()
     private val EITHER_STORE = Regex("(?i)\\b(?:steam(?:\\s+(?:version|release|build|copy))?\\s*(?:or|/|and)\\s*(?:the\\s+)?gog|" +
         "gog(?:\\s+(?:version|release|build|copy))?\\s*(?:or|/|and)\\s*(?:the\\s+)?steam)\\b")
 
