@@ -19,6 +19,7 @@ import java.util.zip.ZipFile
 // file is the app the catalog names (package and signer) and that it has code for this device's CPU.
 object PortApk {
     const val ACTION_STATUS = "com.droiddeck.launcher.ports.INSTALL_STATUS"
+    const val STATUS_PERMISSION = "com.droiddeck.launcher.permission.PORT_INSTALL_STATUS"
     private const val RECORDS = "ports-apk"
     private const val INCOMPATIBLE = "incompatible"
 
@@ -262,8 +263,10 @@ object PortApk {
             }
         }
         val filter = IntentFilter(ACTION_STATUS)
+        // Before Android 13 a runtime receiver is exported; a signature permission keeps other apps' broadcasts out.
+        // PackageInstaller sends the result as DroidDeck (the PendingIntent's creator), which holds it.
         if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else app.registerReceiver(receiver, filter)
+        else app.registerReceiver(receiver, filter, STATUS_PERMISSION, null)
     }
 
     internal fun failure(context: Context, status: Int, message: String?): String = when {

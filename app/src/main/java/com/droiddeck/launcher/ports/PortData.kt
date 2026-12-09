@@ -155,12 +155,9 @@ object PortData {
         val part = File.createTempFile(".dd-", ".part", dir)
         try {
             val result = write(part)
-            try {
-                java.nio.file.Files.move(part.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                java.nio.file.Files.move(part.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            }
+            // Only an atomic rename (always possible beside the file): a failed one leaves the old output as it was.
+            java.nio.file.Files.move(part.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE)
             return result
         } finally {
             part.delete()
@@ -205,6 +202,11 @@ object PortData {
             for (item in list) {
                 if (cancelled()) throw InterruptedException()
                 val dest = File(plan.target, item.rel)
+                // A link already in the target must not carry a file out of it.
+                val folder = dest.parentFile ?: plan.target
+                if (folder.exists() && !inside(folder, plan.target) && folder.canonicalPath != plan.target.canonicalPath) {
+                    throw IOException("${item.rel} would be written outside ${plan.target}")
+                }
                 if (alreadyCopied(dest, item, record)) { done += item.size; progress(Progress(done, total, item.rel)); continue }
                 record.remove(item.rel)
                 publish(dest) { part -> part.outputStream().use { pump(item.file, it, item.rel) } }

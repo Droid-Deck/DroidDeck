@@ -181,6 +181,7 @@ object PortCatalog {
 
     // A catalog folder as a plain relative path under the storage root: no "..", "." or empty parts, nothing absolute.
     internal fun safePath(path: String?): String? {
+        if (path?.trim()?.startsWith("/") == true) return null
         val p = path?.trim()?.trim('/')?.takeIf { it.isNotEmpty() } ?: return null
         val parts = p.split('/')
         return p.takeIf { parts.none { it.isEmpty() || it == "." || it == ".." || it.contains('\\') } }

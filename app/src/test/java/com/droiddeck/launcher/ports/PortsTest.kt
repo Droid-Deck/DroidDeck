@@ -167,7 +167,8 @@ class PortsTest {
     @Test fun catalogPathsCannotLeaveTheStorageRoot() {
         assertNull(PortCatalog.safePath("../../data/data/com.droiddeck.launcher"))
         assertNull(PortCatalog.safePath("a/./b"))
-        assertEquals("RSDK/v3", PortCatalog.safePath("/RSDK/v3/"))
+        assertEquals("RSDK/v3", PortCatalog.safePath("RSDK/v3/"))
+        assertNull(PortCatalog.safePath("/RSDK/v3/"))
         val root = tmp.newFolder("sd")
         val port = ports()[0]
         val bad = PortCatalog.DataNeed("x", "x", "", PortCatalog.Delivery.SHARED_FOLDER, "../escape", null, true)
@@ -392,6 +393,30 @@ class PortsTest {
         } catch (_: PortData.Overlap) {
         }
         assertEquals("12345", File(game, "A/a.bin").readText())
+    }
+
+    @Test fun aLinkInTheTargetCannotCarryACopyOutside() {
+        val src = tmp.newFolder("lsrc")
+        File(src, "sub").mkdirs()
+        File(src, "sub/a.bin").writeText("x")
+        val outside = tmp.newFolder("outside")
+        val target = tmp.newFolder("ltarget")
+        java.nio.file.Files.createSymbolicLink(File(target, "sub").toPath(), outside.toPath())
+        try {
+            PortData.copy(PortData.Plan(src, target, PortData.Shape.FOLDER))
+            throw AssertionError("expected IOException")
+        } catch (_: java.io.IOException) {
+        }
+        assertFalse(File(outside, "a.bin").exists())
+        assertNull(PortCatalog.safePath("/sdcard/elsewhere"))
+    }
+
+    @Test fun locateDoesNotSearchLinkedFoldersOutside() {
+        val src = tmp.newFolder("game2")
+        val outside = tmp.newFolder("elsewhere")
+        File(outside, "DIABDAT.MPQ").writeText("x")
+        java.nio.file.Files.createSymbolicLink(File(src, "link").toPath(), outside.toPath())
+        assertNull(PortMatch.locate(src, "DIABDAT.MPQ"))
     }
 
     @Test fun aZipSelectorThatMatchesNothingFails() {

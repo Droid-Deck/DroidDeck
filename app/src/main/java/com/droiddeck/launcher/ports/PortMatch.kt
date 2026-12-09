@@ -103,7 +103,8 @@ object PortMatch {
         var level = listOf(dir)
         repeat(5) {
             for (d in level) resolve(d, parts)?.takeIf { runCatching { it.canonicalPath.startsWith(base) }.getOrDefault(false) }?.let { return it }
-            level = level.flatMap { d -> d.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }.orEmpty() }
+            // A linked folder that leads out of [dir] is not searched.
+            level = level.flatMap { d -> d.listFiles()?.filter { it.isDirectory && runCatching { it.canonicalPath.startsWith(base) }.getOrDefault(false) }?.sortedBy { it.name }.orEmpty() }
             if (level.size > 400) return null
         }
         return null

@@ -296,7 +296,7 @@ private fun PortDetail(row: PortRow, s: FrontEndState, modifier: Modifier) {
                         if (apk?.dualScreen == true) Chip(stringResource(R.string.ports_dual_screen), ok = true)
                     }
                     Spacer(Modifier.height(4.dp))
-                    PortActions(row, apk, s)
+                    PortActions(row, apk, s, picked = pickedApk != null)
                 }
             }
             if (stacked) Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 8.dp)) { cover(); heading() }
@@ -337,7 +337,7 @@ private fun PortDetail(row: PortRow, s: FrontEndState, modifier: Modifier) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PortActions(row: PortRow, apk: PortCatalog.Apk?, s: FrontEndState) {
+private fun PortActions(row: PortRow, apk: PortCatalog.Apk?, s: FrontEndState, picked: Boolean = false) {
     val ctx = LocalContext.current
     val p = row.port
     val job = PortsState.active(p.id, PortsState.JobKind.APK)
@@ -345,7 +345,9 @@ private fun PortActions(row: PortRow, apk: PortCatalog.Apk?, s: FrontEndState) {
     val inst = row.installed
     val update = PortsState.update(p)
     // Another build than the one installed: a different package, or another fork publishing the same package.
-    val switching = inst != null && apk != null && ((apk.pkg != null && apk.pkg != inst.pkg) || (inst.repo != null && apk.repo != inst.repo))
+    // An installed copy of unknown origin counts as another build once the player picks one.
+    val switching = inst != null && apk != null && ((apk.pkg != null && apk.pkg != inst.pkg) ||
+        (if (inst.repo != null) apk.repo != inst.repo else picked))
     val size = apk?.size?.takeIf { it > 0 }?.let { " · " + formatBytes(it) }.orEmpty()
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val lead = Modifier.paneEntry()
