@@ -5321,6 +5321,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             secondScreenDisplays.map { it.id }, com.droiddeck.launcher.input.DualScreen::taken).firstNotNullOfOrNull(displayManager::getDisplay)
     }
 
+    /** Where the primary on-screen controls sit on screen, or null when they are docked or on another display. */
+    fun inputEditorFrame(): android.graphics.Rect? {
+        if (bottomGame != null || unfoldedPanel != null) return null
+        val controls = onScreenControls?.takeIf { it.width > 0 && it.height > 0 } ?: return null
+        val at = IntArray(2).also(controls::getLocationOnScreen)
+        return android.graphics.Rect(at[0], at[1], at[0] + controls.width, at[1] + controls.height)
+    }
+
     fun inputWindowShown(displayId: Int) { inputWindowDisplays += displayId }
 
     fun inputWindowClosed(displayId: Int) {

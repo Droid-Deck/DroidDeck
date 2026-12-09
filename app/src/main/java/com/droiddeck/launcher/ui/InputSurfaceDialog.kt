@@ -35,6 +35,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.composed
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -402,7 +407,9 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
                     SurfaceSelection(draft)
                 }
                 else -> Box(Modifier.fillMaxSize()) {
-                    SurfaceCanvas(draft, transparent = host is SessionActivity && role == InputRole.PRIMARY)
+                    val frame = remember(host, role) { (host as? SessionActivity)?.takeIf { role == InputRole.PRIMARY }?.inputEditorFrame() }
+                    SurfaceCanvas(draft, transparent = host is SessionActivity && role == InputRole.PRIMARY,
+                        modifier = if (frame == null) Modifier.fillMaxSize() else Modifier.onScreenFrame(frame))
                     val selected = draft.element
                     if (selected != null) DockedElementPanel(draft, selected, ::save, scope)
                     else FloatingSurfaceTools(draft, ::save, ::leave, scope)
@@ -432,8 +439,8 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
 }
 
 @Composable
-private fun SurfaceCanvas(draft: SurfaceDraft, transparent: Boolean = false) {
-    AndroidView(factory = { InputSurfaceEditorView(it) }, modifier = Modifier.fillMaxSize().testTag("input-layout-canvas"),
+private fun SurfaceCanvas(draft: SurfaceDraft, transparent: Boolean = false, modifier: Modifier = Modifier.fillMaxSize()) {
+    AndroidView(factory = { InputSurfaceEditorView(it) }, modifier = modifier.testTag("input-layout-canvas"),
         update = { view ->
             view.setBackgroundColor(if (transparent) android.graphics.Color.TRANSPARENT else android.graphics.Color.rgb(10, 11, 13))
             view.style = draft.layout.style.copy(hidden = emptySet()); view.sourceLayout = draft.layout.copy(scale = draft.layoutScale); view.aspect = draft.aspect; view.elements = draft.elements; view.selected = draft.selected; view.snap = draft.snap
@@ -645,4 +652,27 @@ internal fun Window.prepareInputEditor() {
     setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
     decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
         View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+}
+
+/**
+ * Places this node over [frame], given in screen pixels. The session leaves room for system bars that the editor's
+ * full-screen window hides, so its controls are laid out in a smaller frame than the editor's own.
+ */
+private fun Modifier.onScreenFrame(frame: android.graphics.Rect): Modifier = composed {
+    val view = LocalView.current
+    var origin by remember { mutableStateOf<IntOffset?>(null) }
+    onGloballyPositioned { coordinates ->
+        val screen = IntArray(2).also(view::getLocationOnScreen)
+        val window = IntArray(2).also(view::getLocationInWindow)
+        val at = coordinates.positionInWindow()
+        origin = IntOffset(screen[0] - window[0] + at.x.roundToInt(), screen[1] - window[1] + at.y.roundToInt())
+    }.layout { measurable, constraints ->
+        val o = origin
+        val width = if (o == null) constraints.maxWidth else frame.width().coerceIn(0, constraints.maxWidth)
+        val height = if (o == null) constraints.maxHeight else frame.height().coerceIn(0, constraints.maxHeight)
+        val placeable = measurable.measure(Constraints.fixed(width, height))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            placeable.place(if (o == null) 0 else frame.left - o.x, if (o == null) 0 else frame.top - o.y)
+        }
+    }
 }
