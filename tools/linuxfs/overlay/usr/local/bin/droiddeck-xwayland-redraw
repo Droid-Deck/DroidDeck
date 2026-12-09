@@ -9,8 +9,13 @@ esac
 bridge=/usr/local/share/vkbridge/droidbridge_icd.json
 client=${DD_VKBRIDGE_FALLBACK_ICD:-}
 socket=${VKBRIDGE_SOCKET:-}
-[ "${DD_VKBRIDGE:-}" = 1 ] && [ "${VK_DRIVER_FILES:-}" = "$bridge" ] &&
-    [ -r "$client" ] && [ -S "$socket" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] || exit 1
+[ "${DD_VKBRIDGE:-}" = 1 ] &&
+    [ -r "$client" ] && [ -n "$socket" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] || exit 1
+case ${VK_DRIVER_FILES:-} in
+    "$bridge") ;;
+    '') [ "${DD_BOTTOM_DESKTOP:-}" = 1 ] || exit 1 ;;
+    *) exit 1 ;;
+esac
 [ -x /usr/local/libexec/droiddeck-panvk-x11/Xwayland ] &&
     [ "$(dpkg-query -W -f='${Version}' xwayland 2>/dev/null)" = '2:24.1.10-1' ] &&
     /usr/local/bin/droiddeck-kwin-mesa --available || exit 1
@@ -25,6 +30,21 @@ for node in /dev/dri/renderD*; do
     found=true
 done
 [ "$found" = true ] || exit 1
+
+if [ "${DD_BOTTOM_DESKTOP:-}" = 1 ]; then
+    # The bottom guest starts KDE directly and skips the top session's Vulkan loader setup.
+    top=${DD_XWAYLAND_TOP_SESSION_DIR:-}
+    [ -n "$top" ] && [ -r "$bridge" ] && [ ! -e "$top/vkbridge-fallback" ] || exit 1
+    if [ ! -S "$socket" ]; then
+        [ ! -e "$socket" ] && timeout 10 sh -c 'until [ -S "$1" ]; do sleep 0.1; done' sh "$socket" || exit 1
+    fi
+    if [ ! -f "$top/vkbridge-smoke-passed" ]; then
+        VK_DRIVER_FILES="$bridge" VK_ICD_FILENAMES="$bridge" \
+            timeout 60 /usr/local/bin/droiddeck-vkbridge-smoke --quiet || exit 1
+    fi
+elif [ ! -S "$socket" ]; then
+    exit 1
+fi
 
 export VK_DRIVER_FILES="$client" VK_ICD_FILENAMES="$client"
 driver_is() {
@@ -65,5 +85,6 @@ write_profile() {
 write_profile /usr/bin/vulkaninfo
 driver_is DRIVER_ID_ARM_PROPRIETARY || exit 1
 write_profile /usr/bin/kwin_wayland
+if [ "${DD_BOTTOM_DESKTOP:-}" = 1 ] && [ -e "$top/vkbridge-fallback" ]; then exit 1; fi
 mv -fT -- "$probe/$relative" "$config/$relative"
 linked=false

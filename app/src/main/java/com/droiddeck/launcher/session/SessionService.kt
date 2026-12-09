@@ -1207,10 +1207,7 @@ class SessionService : Service() {
         guest.add("PATH=" + LinuxRuntime.GUEST_PATH)
         guest.add("TERM=xterm-256color")
         if (SessionState.mode == MODE_DESKTOP) {
-            if (DeviceSupport.mali()) {
-                guest.add("DD_XWAYLAND_REDRAW=" + SessionPrefs.xwaylandRedraw(this).value)
-                if (Build.DEVICE.equals("turner", ignoreCase = true)) guest.add("DD_XWAYLAND_KPAD=1")
-            }
+            SessionPrefs.xwaylandRedraw(this).addToGuestEnvironment(guest, DeviceSupport.mali(), Build.DEVICE)
             val appLocale = com.droiddeck.launcher.core.AppLanguage.effective(this)
             guest.add("LANG=" + DesktopLocale.lang(appLocale))
             DesktopLocale.language(appLocale)?.let { guest.add("LANGUAGE=$it") }

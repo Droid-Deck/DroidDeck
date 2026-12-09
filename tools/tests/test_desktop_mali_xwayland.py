@@ -3,6 +3,7 @@ from pathlib import Path
 import socket
 import subprocess
 import tempfile
+import threading
 import unittest
 
 
@@ -95,6 +96,105 @@ printf 'driverID = DRIVER_ID_%s\\ndeviceName = %s\\ndriverInfo = %s\\n' "$id" "$
             else:
                 self.assertEqual(output.splitlines()[-2:], [BRIDGE, self.env["VKBRIDGE_SOCKET"]])
                 self.assertNotIn("DD_XWAYLAND_PANVK_ROUTE", kwin)
+
+    def bottom_launcher(self):
+        top = self.root / "top session"
+        top.mkdir()
+        bridge = self.root / "bridge.json"
+        bridge.touch()
+        smoke = self.program("smoke", '''printf '%s\n' "$VK_DRIVER_FILES" "$VK_ICD_FILENAMES" "$1" >> "$SMOKE_LOG"
+exit "${SMOKE_STATUS:-0}"''')
+        selector = self.route.read_text().replace(BRIDGE, str(bridge))
+        selector = selector.replace("/usr/local/bin/droiddeck-vkbridge-smoke", str(smoke))
+        selector = self.program("bottom-selector", selector)
+        start = DESKTOP.index("  mkdir -p /run/droiddeck/kwin")
+        block = DESKTOP[start:DESKTOP.index("\nfi", start)]
+        block = block.replace("/run/droiddeck/kwin", str(self.root / "kwin"))
+        block = block.replace("/usr/local/bin/droiddeck-xwayland-redraw", str(selector))
+        desktop = self.program("desktop", "#!/bin/bash\n" + block +
+                               '\nprintf "%s\\n" "${VK_DRIVER_FILES:-unset}" "$VK_ICD_FILENAMES" "${VKBRIDGE_SOCKET:-unset}"\n')
+        launcher = self.program("bottom-desktop", self.script("droiddeck-bottom-desktop").replace(
+            "/usr/local/bin/droiddeck-desktop", str(desktop)))
+        self.program("wayland-info", "exit 0")
+        self.program("pgrep", "exit 0")
+        self.program("renice", "exit 0")
+        env = self.env | dict(DD_XWAYLAND_TOP_SESSION_DIR=str(top), SMOKE_LOG=str(self.root / "smoke.log"),
+                              VK_ICD_FILENAMES="/inherited/icd.json")
+        del env["VK_DRIVER_FILES"]
+        return launcher, env, top, bridge
+
+    def test_bottom_kde_uses_the_confirmed_bridge_without_changing_the_inherited_loader(self):
+        launcher, env, top, bridge = self.bottom_launcher()
+        (top / "vkbridge-smoke-passed").touch()
+        cases = [
+            ({"DD_XWAYLAND_REDRAW": "auto"}, True),
+            ({"DD_XWAYLAND_REDRAW": "on", "DD_XWAYLAND_KPAD": "0", "GPU": "Mali-G610"}, True),
+            ({"DD_XWAYLAND_REDRAW": "auto", "DD_XWAYLAND_KPAD": "0"}, False),
+            ({"DD_XWAYLAND_REDRAW": "off"}, False),
+            ({"DD_VKBRIDGE": "0"}, False),
+            ({"VK_DRIVER_FILES": "/explicit/icd.json"}, False),
+            ({"PROBE": "MESA_PANVK"}, False),
+        ]
+        for overrides, active in cases:
+            with self.subTest(overrides=overrides):
+                output = subprocess.check_output([launcher], env=env | overrides, timeout=10, text=True)
+                kwin = (self.root / "kwin/kwin_wayland").read_text()
+                self.assertEqual("DD_XWAYLAND_PANVK_ROUTE=1" in kwin, active)
+                if active:
+                    self.assertEqual(output.splitlines()[-3:], [env["DD_VKBRIDGE_FALLBACK_ICD"]] * 2 + ["unset"])
+                    profile = self.root / "droiddeck-xwayland-redraw/vulkan/loader_settings.d/vk_loader_settings.json"
+                    settings = json.loads(profile.read_text())["settings"]
+                    self.assertEqual(settings["app_keys"], ["/usr/bin/kwin_wayland"])
+                    self.assertEqual(settings["additional_drivers"], [{"path": str(bridge)}])
+                else:
+                    self.assertEqual(output.splitlines()[-3:], [overrides.get("VK_DRIVER_FILES", "unset"),
+                                                                env["VK_ICD_FILENAMES"], env["VKBRIDGE_SOCKET"]])
+        self.assertFalse(Path(env["SMOKE_LOG"]).exists())
+
+    def test_bottom_kde_checks_the_bridge_when_the_top_has_no_successful_probe(self):
+        launcher, env, top, bridge = self.bottom_launcher()
+        for status in ("1", "0"):
+            with self.subTest(status=status):
+                subprocess.run([launcher], env=env | {"SMOKE_STATUS": status}, check=True, timeout=10,
+                               stdout=subprocess.DEVNULL)
+                kwin = (self.root / "kwin/kwin_wayland").read_text()
+                self.assertEqual("DD_XWAYLAND_PANVK_ROUTE=1" in kwin, status == "0")
+        log = Path(env["SMOKE_LOG"])
+        self.assertEqual(log.read_text().splitlines(), [str(bridge), str(bridge), "--quiet"] * 2)
+        log.unlink()
+        (top / "vkbridge-fallback").write_text(env["DD_VKBRIDGE_FALLBACK_ICD"] + "\nmemory\n")
+        (top / "vkbridge-smoke-passed").touch()
+        output = subprocess.check_output([launcher], env=env, timeout=10, text=True)
+        self.assertEqual(output.splitlines()[-3:], ["unset", env["VK_ICD_FILENAMES"], env["VKBRIDGE_SOCKET"]])
+        self.assertFalse(log.exists())
+
+    def test_top_session_publishes_only_its_current_successful_smoke_result(self):
+        session = self.script("droiddeck-session")
+        start = session.index('step "vkbridge self-test"')
+        block = session[start:session.index("      dd_vkb_why=", start)]
+        smoke = self.program("top-smoke", 'echo "probe result $STATUS"; exit "$STATUS"')
+        block = block.replace("/usr/local/bin/droiddeck-vkbridge-smoke", str(smoke))
+        marker = self.root / "vkbridge-smoke-passed"
+        for status in ("0", "1"):
+            with self.subTest(status=status):
+                output = subprocess.check_output(["bash", "-eu", "-c", "step() { :; }\n" + block],
+                                                 env=self.env | dict(DD_DEBUG_DIR=str(self.root), STATUS=status),
+                                                 timeout=5, text=True)
+                self.assertEqual(marker.exists(), status == "0")
+                self.assertIn("== vkbridge: probe result " + status, output)
+
+    def test_bottom_kde_waits_for_the_starting_bridge_socket(self):
+        launcher, env, top, _ = self.bottom_launcher()
+        (top / "vkbridge-smoke-passed").touch()
+        late = str(self.root / "starting.sock")
+        with socket.socket(socket.AF_UNIX) as sock:
+            timer = threading.Timer(0.3, sock.bind, args=(late,))
+            timer.start()
+            try:
+                output = subprocess.check_output([launcher], env=env | {"VKBRIDGE_SOCKET": late}, timeout=12, text=True)
+            finally:
+                timer.join()
+        self.assertEqual(output.splitlines()[-3:], [env["DD_VKBRIDGE_FALLBACK_ICD"]] * 2 + ["unset"])
 
     def test_failed_probe_preserves_existing_socket_and_does_not_install_a_profile(self):
         self.assertFalse(self.activate(PROBE="MESA_PANVK"))

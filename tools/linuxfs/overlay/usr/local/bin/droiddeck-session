@@ -406,7 +406,10 @@ if [ "${DD_VKBRIDGE:-0}" = 1 ]; then
     unset TU_DEBUG
     if [ -z "${DD_INSIDE:-}" ]; then
       step "vkbridge self-test"
-      dd_vkb_smoke=$(timeout 60 /usr/local/bin/droiddeck-vkbridge-smoke 2>&1)
+      [ -z "${DD_DEBUG_DIR:-}" ] || rm -f -- "$DD_DEBUG_DIR/vkbridge-smoke-passed"
+      if dd_vkb_smoke=$(timeout 60 /usr/local/bin/droiddeck-vkbridge-smoke 2>&1) && [ -n "${DD_DEBUG_DIR:-}" ]; then
+        : > "$DD_DEBUG_DIR/vkbridge-smoke-passed"
+      fi
       printf '%s\n' "$dd_vkb_smoke" | sed 's/^/== vkbridge: /'
       dd_vkb_why=
       if printf '%s\n' "$dd_vkb_smoke" | grep -qE '^FAIL memory sharing'; then
