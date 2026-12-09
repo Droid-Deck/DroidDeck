@@ -42,10 +42,16 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
 - **Tests:** Python (isolated env) `test_game_environment` 248 OK incl. 9 new upscaler tests; glibc layer build OK;
   Android-target syntax check of `fsr4_qnn.c` + `upscale_prep_jni.c` shows only the 5 pre-existing API-level
   header notes. Kotlin: GameUpscalerTest, UpscaleComponentNpuTest, new UpscaleNpuCacheTest (run in CI).
-- **Proof level:** compiled locally (C only); Kotlin compile + tests = CI; NOT device-tested.
-- **Open / next:** CI run (see the next entry update); device test on the Odin 3 Portal (Auto on a DLSS game,
-  Prepare NPU, cache kept across a runtime reinstall); whether to ship the BL graphs under DroidDeck's own key
-  (user's call).
+- **CI (head `836d5e620`, dispatched 15:01 EST):** Build APK 48392699917 success (headSha `836d5e620d48`; Pin source
+  tree, Xbox ARM64 backend, Store engines host tests, Python and native regression tests, Prepare verified components,
+  Compile APK, Compile and test APK all success; sign/scan/packs/announce/retire-tests/catalog skipped as on every
+  branch dispatch), artifact `droiddeck-apk` (app-release.apk 111 MB). Unit tests 48392707411 success: 5813 tests,
+  0 failures (GameUpscalerTest 12, UpscaleComponentNpuTest 7, UpscaleNpuCacheTest 6). APK checked: the layer exports
+  `Java_com_droiddeck_launcher_session_UpscaleNpuPrepNative_nativePrecompile` / `_nativeLastError`, the manifest
+  has both `npu.NpuUpscalerService` (`:npu`) and `session.UpscaleNpuPrepService` (`:upscale_prep`).
+- **Proof level:** CI-green; NOT device-tested.
+- **Open / next:** device test on the Odin 3 Portal (Auto on a DLSS game, Prepare NPU, cache kept across a runtime
+  reinstall); whether to ship the BL graphs under DroidDeck's own key (user's call).
 
 ---
 
