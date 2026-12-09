@@ -135,7 +135,7 @@ object ShaderPrecompManager {
     fun refreshAsync(context: Context, games: List<Library.SteamGame>) {
         val app = context.applicationContext
         latestGames = games
-        val stamp = generation.get()
+        val stamp = generation.incrementAndGet()
         Thread({
             val fresh = runCatching { scan(app, games) }.getOrNull() ?: return@Thread
             mainHandler.post {
