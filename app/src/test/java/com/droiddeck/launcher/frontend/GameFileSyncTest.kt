@@ -114,9 +114,9 @@ class GameFileSyncTest {
         val copy = Library.SteamGame(0, "Card Copy", null, Library.ADDED, (0xBEEF0003L shl 32) or 0x02000000L,
             gameFiles = File(context.filesDir, "new-card/Games/Card Copy"))
         val steamCopy = Library.SteamGame(8400, "Card Game", null, "internal", gameFiles = File(context.filesDir, "steam/Card Game"))
-        assertEquals(setOf(kept.gameIdString, single.gameIdString), AddedGames.unmountedShortcuts(context, listOf(copy, steamCopy)).keys)
+        assertEquals(setOf(kept.gameIdString, single.gameIdString), AddedGames.unmountedShortcuts(context, listOf(copy, steamCopy)))
         assertTrue(card.mkdirs())
-        assertEquals(setOf(single.gameIdString), AddedGames.unmountedShortcuts(context, emptyList()).keys)
+        assertEquals(setOf(single.gameIdString), AddedGames.unmountedShortcuts(context, emptyList()))
         assertTrue(solo.mkdirs())
         assertTrue(AddedGames.unmountedShortcuts(context, emptyList()).isEmpty())
         GameFileSync.syncConfigured(context)
@@ -144,7 +144,7 @@ class GameFileSyncTest {
         assertTrue(game.isDirectory)
         assertEquals(
             setOf(java.lang.Long.toUnsignedString((appId shl 32) or 0x02000000L)),
-            AddedGames.unmountedShortcuts(context, emptyList(), canList = { it != bind }).keys,
+            AddedGames.unmountedShortcuts(context, emptyList(), canList = { it != bind }),
         )
         assertTrue(AddedGames.unmountedShortcuts(context, emptyList()).isEmpty())
     }
@@ -258,12 +258,19 @@ class GameFileSyncTest {
         val parked = File(steamapps, ".droiddeck-parked").apply { mkdirs() }
         assertTrue(seeded.renameTo(File(parked, seeded.name)))
         assertTrue(native.delete())
+        // Simulate an upgraded inventory: the old native export has only its numeric ID.
+        // The stale route to 440 must not turn it into an export belonging to Other Source.
+        val inventory = File(exports, ".droiddeck-sync.json")
+        val record = org.json.JSONObject(inventory.readText())
+        inventory.writeText(record.apply { getJSONObject("origins").remove(nativeExport.name) }.toString())
+        GameFileSync.syncConfigured(context)
+        assertEquals("620", importedExport.readText())
+        assertFalse(nativeExport.exists())
+
         routes.writeText("{}")
-        repeat(2) {
-            GameFileSync.syncConfigured(context)
-            assertEquals("620", importedExport.readText())
-            assertFalse(nativeExport.exists())
-        }
+        GameFileSync.syncConfigured(context)
+        assertEquals("620", importedExport.readText())
+        assertFalse(nativeExport.exists())
 
         SessionPrefs.setAddedGameRemoved(context, imported.path, true)
         GameFileSync.syncConfigured(context)

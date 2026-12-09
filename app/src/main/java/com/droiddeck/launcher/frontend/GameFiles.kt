@@ -22,7 +22,6 @@ object GameFiles {
     private const val MAX_NAME_BYTES = 200
     private const val INVENTORY = ".droiddeck-sync.json"
     private const val FORMAT = "droiddeck-game-files-v1"
-    private const val NON_ADDED = ""
 
     fun readIntent(context: Context, request: Intent): GameRequest? = runCatching {
         if (request.action != Intent.ACTION_VIEW) return null
@@ -151,7 +150,7 @@ object GameFiles {
         context: Context,
         folder: File,
         games: List<Library.SteamGame>,
-        unmounted: Map<String, String> = emptyMap(),
+        unmounted: Set<String> = emptySet(),
     ) {
         require(folder.isDirectory) { context.getString(R.string.gfiles_folder_unavailable) }
         val inventory = child(context, folder, INVENTORY)
@@ -180,27 +179,23 @@ object GameFiles {
                 next.put(file.name, game.gameIdString)
                 val origin = if (game.library == Library.ADDED) {
                     game.gameFiles?.path?.let { SessionPrefs.addedGameStoredAppId(context, it) }?.let(EpicClient::gameId)
-                } else game.addedShortcutOrigin ?: NON_ADDED
+                } else game.addedShortcutOrigin
                 if (origin != null) nextOrigins.put(file.name, origin)
             }
             file
         }
         val listedIds = unique.map { it.gameIdString }.toSet()
-        val legacyRoutes = unmounted.entries.groupBy({ it.value }, { it.key })
         for (name in previous.keys()) {
             val id = previous.getString(name)
             if (!next.has(name) && ours(name) && GameLaunchLink.validId(id)) {
                 val file = child(context, folder, name)
                 if (matches(file, contents(id))) {
                     val retained = exports.any { java.nio.file.Files.isSameFile(it.toPath(), file.toPath()) }
-                    val origin = previousOrigins.opt(name) as? String
-                    // Older inventories know only the exported ID, not the added game's stable shortcut ID.
-                    val recovered = if (origin != null) origin else id.takeIf { it in unmounted }
-                        ?: legacyRoutes[id]?.singleOrNull()
-                    val keep = id !in listedIds && ((recovered != null && recovered in unmounted) || (origin == null && id in legacyRoutes))
-                    if (!retained && keep) {
+                    // A legacy shortcut's encoded ID identifies its owner. A numeric Steam ID alone does not.
+                    val origin = previousOrigins.opt(name) as? String ?: id
+                    if (!retained && id !in listedIds && origin in unmounted) {
                         next.put(name, id)
-                        if (recovered != null) nextOrigins.put(name, recovered)
+                        nextOrigins.put(name, origin)
                     } else if (!retained) check(file.delete()) { context.getString(R.string.gfiles_remove_failed, name) }
                 }
             }

@@ -432,22 +432,16 @@ object AddedGames {
         context: Context,
         listed: List<Library.SteamGame>,
         canList: (File) -> Boolean = { it.listFiles() != null },
-    ): Map<String, String> {
+    ): Set<String> {
         val gone = roots(context).map { it.host }.filterNot(canList).map { it.path }
-        if (gone.isEmpty()) return emptyMap()
+        if (gone.isEmpty()) return emptySet()
         val removed = SessionPrefs.removedAddedGames(context).toSet()
         val present = listed.filter { it.library == Library.ADDED }.mapNotNull { it.gameFiles?.name?.lowercase() }.toSet()
-        val routes = accountConfig(SessionPrefs.activeSteamRoot(context))?.let(::steamRoutes)
-        return buildMap {
-            for (entry in AddedExes.list(context)) {
-                val folder = File(entry.folder)
-                if (folder.path in removed || folder.name.lowercase() in present) continue
-                if (gone.none { folder.path == it || inside(folder.path, it) }) continue
-                val appId = SessionPrefs.addedGameStoredAppId(context, folder.path) ?: continue
-                val origin = com.droiddeck.launcher.stores.epic.EpicClient.gameId(appId)
-                put(origin, steamRoute(routes, appId)?.toString() ?: origin)
-            }
-        }
+        return AddedExes.list(context).map { File(it.folder) }
+            .filter { f -> f.path !in removed && gone.any { f.path == it || inside(f.path, it) } && f.name.lowercase() !in present }
+            .mapNotNull { SessionPrefs.addedGameStoredAppId(context, it.path) }
+            .map(com.droiddeck.launcher.stores.epic.EpicClient::gameId)
+            .toSet()
     }
 
     private fun listedFolders(context: Context, removed: Set<String>): List<String> {
@@ -529,7 +523,7 @@ object AddedGames {
             }
             val steamProgram = candidates.firstOrNull()?.let { canonical(it) == canonical(exe) } ?: true ||
                 SessionPrefs.addedGameAdopted(context, folder.path, "Exe")?.let { canonical(File(it)) == canonical(exe) } == true
-            val steamId = config?.takeIf { steamProgram }?.let { steamRoute(steamRoutes(it), appId) }
+            val steamId = config?.takeIf { steamProgram }?.let { steamRoute(it, appId) }
             out.add(Game(folder, name, exe, guestExe, guestDir, appId,
                 steamId?.toLong() ?: ((appId shl 32) or 0x02000000L), candidates, steamId,
                 source = sidecar?.store?.id ?: Library.ADDED, storeId = sidecar?.id,
@@ -559,12 +553,9 @@ object AddedGames {
         return account?.let { File(root, "userdata/$it/config") }
     }
 
-    private fun steamRoutes(config: File): JSONObject? = runCatching {
-        JSONObject(File(config, ".droiddeck-routes.json").readText())
+    private fun steamRoute(config: File, appId: Long): Int? = runCatching {
+        JSONObject(File(config, ".droiddeck-routes.json").readText()).optInt(appId.toString()).takeIf { it > 0 }
     }.getOrNull()
-
-    private fun steamRoute(routes: JSONObject?, appId: Long): Int? =
-        routes?.optInt(appId.toString())?.takeIf { it > 0 }
 
     fun inSteam(context: Context, appId: Long): Boolean =
         accountConfig(SessionPrefs.activeSteamRoot(context))?.let { shortcutRecord(it, appId) } != null
