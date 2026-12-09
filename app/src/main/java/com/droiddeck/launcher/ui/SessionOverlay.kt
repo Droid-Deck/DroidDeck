@@ -996,13 +996,9 @@ private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (Stri
     DroidDeckHudSettings(host, a, track)
 }
 
+/** The property changes when the game assistant's toggle does, so it is re-read while the menu is open. */
 @Composable
-private fun SystemFrcSettings(
-    host: MenuHost, on: Boolean, frameGenOn: Boolean, track: (String) -> Modifier, onChange: (Boolean) -> Unit,
-) {
-    val context = LocalContext.current
-    val tooLarge = remember { SessionPrefs.systemFrcScreenTooLarge(context) }
-    // The property changes when the game assistant's toggle does, so it is re-read while the menu is open.
+private fun rememberSystemFrcInterpolating(): Boolean? {
     var interpolating by remember { mutableStateOf(SessionPrefs.systemFrcInterpolating()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -1010,6 +1006,16 @@ private fun SystemFrcSettings(
             kotlinx.coroutines.delay(1000)
         }
     }
+    return interpolating
+}
+
+@Composable
+private fun SystemFrcSettings(
+    host: MenuHost, on: Boolean, frameGenOn: Boolean, track: (String) -> Modifier, onChange: (Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val tooLarge = remember { SessionPrefs.systemFrcScreenTooLarge(context) }
+    val interpolating = rememberSystemFrcInterpolating()
     val status = stringResource(when (interpolating) {
         true -> R.string.system_frc_status_on
         false -> R.string.system_frc_status_off
@@ -1049,6 +1055,10 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
             focusModifier = track("frame-generation"),
             sessionHost = host,
         )
+        // Shown here too: frame generation is usually switched on from this page, not the system interpolation's.
+        val systemInterpolating = a.systemFrc == true && rememberSystemFrcInterpolating() == true
+        if (systemInterpolating && a.frameGen.engine != FrameGen.ENGINE_OFF)
+            SettingsRow(stringResource(R.string.system_frc_warning_title), stringResource(R.string.system_frc_framegen_warning)) {}
     }
 }
 
