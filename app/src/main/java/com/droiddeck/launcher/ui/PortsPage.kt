@@ -531,7 +531,9 @@ private fun GameFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatal
     var source by remember(key, local.size) { mutableStateOf(local.firstOrNull()?.copy?.folder) }
     var customSource by remember(key) { mutableStateOf<File?>(null) }
     // An owned Steam copy can be downloaded straight into the port's folder, as the build the port needs.
-    val steamAppId = row.found.firstOrNull { it.copy.store == Store.STEAM }?.copy?.id?.toIntOrNull()
+    // A port that runs only one store's build is never offered another store's download.
+    val onlyStore = PortCatalog.storeOnly(p, need)
+    val steamAppId = row.found.firstOrNull { it.copy.store == Store.STEAM }?.copy?.id?.toIntOrNull()?.takeIf { onlyStore == null || onlyStore == Store.STEAM }
     val os = need?.os ?: "windows"
     val osName = when (os) { "macos" -> "macOS"; "linux" -> "Linux"; else -> "Windows" }
     // GOG installs the Windows build, so it can download straight into the folder only for ports that use that build.
@@ -609,6 +611,9 @@ private fun GameFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatal
             Box(Modifier.testTag("port-needs-os")) {
                 Note(stringResource(R.string.ports_needs_os, if (os == "macos") "macOS" else "Linux", p.game.ifBlank { p.name }))
             }
+        }
+        onlyStore?.let { store ->
+            Box(Modifier.testTag("port-needs-store")) { Note(stringResource(R.string.ports_needs_store, p.name, store.shortLabel)) }
         }
         SubHeading(stringResource(R.string.ports_from))
         local.forEach { f ->

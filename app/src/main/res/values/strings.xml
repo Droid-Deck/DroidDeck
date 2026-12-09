@@ -4648,6 +4648,7 @@
     <string name="ports_search">Search Android ports</string>
     <string name="ports_sort_suggested">Suggested</string>
     <string name="ports_copy_path">Copy path</string>
+    <string name="ports_needs_store">%1$s runs only the %2$s release of the game; other stores\' builds won\'t start, so they aren\'t offered here.</string>
     <string name="ports_folder_busy">Another Recomps job is writing to this folder or one inside it. Start this again when it has finished.</string>
     <string name="ports_open_in_recomps">Open in Recomps</string>
     <string name="ports_library_button_many">Android ports (%1$d)</string>

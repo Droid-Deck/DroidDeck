@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.ports
 
+import com.droiddeck.launcher.stores.Store
 import android.content.Context
 import android.util.JsonReader
 import android.util.JsonToken
@@ -216,6 +217,17 @@ object PortCatalog {
 
     // The build of the PC game a port needs when it is not the Windows one ("your copy of Cyberpunk 2077 for macOS",
     // "the Linux version"): "macos" or "linux".
+    // The one store whose build a port accepts, when its instructions say so ("the GOG release", "Steam version only")
+    // or, for ports whose catalog text doesn't, from what their own app checks: CyPort runs only the GOG release of the
+    // macOS game (its launcher compares the executable and GOG's libraries against that build). Null: any store.
+    private val STORE_ONLY = Regex("(?i)\\b(gog|steam)\\s+(?:release|version|build|copy)\\b|\\((gog|steam)\\)")
+    private val KNOWN_STORE = mapOf("cyport" to Store.GOG)
+
+    internal fun storeOnly(port: Port, need: DataNeed?): Store? = KNOWN_STORE[port.id] ?: need?.let { n ->
+        val names = STORE_ONLY.findAll(n.text).map { m -> m.groupValues.drop(1).first { it.isNotEmpty() }.lowercase() }.toSet()
+        names.singleOrNull()?.let { if (it == "gog") Store.GOG else Store.STEAM }
+    }
+
     internal fun osIn(text: String): String? = OS_NEEDED.find(text)?.let { m ->
         (m.groupValues[1].ifEmpty { m.groupValues[2] }).lowercase().let { if (it == "mac") "macos" else it }
     }

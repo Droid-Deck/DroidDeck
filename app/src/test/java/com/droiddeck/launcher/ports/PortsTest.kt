@@ -355,6 +355,16 @@ class PortsTest {
         assertEquals(PortMatch.How.TITLE, PortMatch.how(doom, copy(Store.STEAM, "2280", "DOOM")))
     }
 
+    @Test fun aPortThatRunsOneStoresBuildSaysWhich() {
+        val sonic = ports()[0]
+        fun need(text: String) = PortCatalog.DataNeed("d", "Game files", text, PortCatalog.Delivery.SHARED_FOLDER, null, null, true)
+        assertEquals(Store.GOG, PortCatalog.storeOnly(sonic.copy(id = "cyport"), null))
+        assertEquals(Store.GOG, PortCatalog.storeOnly(sonic, need("Cyberpunk 2077 for macOS, version 2.5 (GOG).")))
+        assertEquals(Store.STEAM, PortCatalog.storeOnly(sonic, need("Use the Steam version of the game.")))
+        assertNull(PortCatalog.storeOnly(sonic, need("Your copy from GOG or Steam works.")))
+        assertNull(PortCatalog.storeOnly(sonic, need("Copy the game folder.")))
+    }
+
     @Test fun recompsJobsSayWhatTheyDoInDownloads() {
         fun entry(id: String, origin: String?) = com.droiddeck.launcher.stores.download.DownloadEntry(store = Store.STEAM, id = id, name = "x", origin = origin)
         assertEquals(com.droiddeck.launcher.stores.download.DownloadVerb.COPY, entry("recomps-data-pvz", "recomps:pvz").verb)
