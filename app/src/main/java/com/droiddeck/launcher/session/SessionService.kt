@@ -834,6 +834,8 @@ class SessionService : Service() {
         val restoring = restoreFrom
         val snapshots = SessionState.mode == MODE_STEAM && (restoring != null || SessionPrefs.sessionSnapshots(this)) &&
             com.droiddeck.launcher.runtime.NativeGuest.enabled(this) && SessionSnapshots.toolsStaged(this)
+        // what a freeze of an earlier session said is not about this one
+        SessionState.snapshotFailure = null
         mainHandler.post { SessionState.snapshotsOn = snapshots }
         if (snapshots) guest.add("DD_SNAPSHOTS=1")
         if (restoring != null) {
