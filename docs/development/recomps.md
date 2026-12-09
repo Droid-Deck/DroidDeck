@@ -2,7 +2,7 @@
 
 The Recomps tab (More → Recomps, key `recomps`) lists native Android apps made from PC and DOS games by
 decompilation, static recompilation or a source port. It installs the app and copies the player's own copy of the
-PC game to where the app reads it. It never downloads game files.
+PC game to where the app reads it: from a copy on the device, or downloaded from Steam or GOG when the player owns it there.
 
 Only ports whose input is a PC game and whose output is an Android APK are listed. Console recomps need a dump that
 no store sells, and desktop builds of PC ports run through DroidDeck's other paths.

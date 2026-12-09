@@ -397,7 +397,7 @@ private fun PortDetail(row: PortRow, s: FrontEndState, modifier: Modifier) {
                         stringResource(R.string.ports_beta).takeIf { b.beta },
                         stringResource(R.string.ports_dual_screen).takeIf { b.dualScreen },
                         stringResource(R.string.ports_not_for_device).takeIf { b.pkg != null && b.pkg in bad },
-                        stringResource(R.string.ports_filter_installed).takeIf { installedOf(b) != null },
+                        installedOf(b)?.let { i -> stringResource(R.string.ports_installed_version, i.tag ?: i.version ?: "") },
                     ).joinToString(" · ")
                     Choice(b.label ?: b.repo, status, selected = apk?.repo == b.repo && apk.pkg == b.pkg, modifier = Modifier.testTag("port-build-${b.repo}")) { pickedApk = b }
                 }

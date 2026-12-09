@@ -4661,7 +4661,7 @@
     <string name="ports_empty">The catalogs could not be loaded. Check the connection and open this tab again.</string>
     <string name="ports_none_here">Nothing matches.</string>
     <string name="ports_none_yours">None of the games in your stores has an Android port yet.</string>
-    <string name="ports_credits">Catalogs by Recompa (recompa.app) and Decomp Buddy (decompbuddy.com). Each app has its own author and licence. DroidDeck never downloads game files: it copies the ones you already have.</string>
+    <string name="ports_credits">Catalogs by Recompa (recompa.app) and Decomp Buddy (decompbuddy.com). Each app has its own author and licence. Game files only ever come from your own copy: one on this device, or one you own on Steam or GOG.</string>
     <string name="ports_working">Working…</string>
     <string name="ports_kind">Android port of %1$s (%2$s)</string>
     <string name="ports_installed_version">Installed %1$s</string>
