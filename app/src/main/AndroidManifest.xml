@@ -93,6 +93,7 @@
         android:isGame="true">
 
         <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
         <service android:name=".glasses.LumaRgbCaptureService" android:exported="false"
             android:process=":rgb_diagnostic" />
         <service android:name=".wallpaper.SteamWallService"
