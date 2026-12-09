@@ -30,6 +30,8 @@ object ComponentsManager {
     private const val DD_COMPONENTS = "Droid-Deck/DroidDeck-Components"
     internal const val DD_NIGHTLY = "linux-nightly"
     internal const val DD_BIONIC = "bionic-stable"
+    /** FEX for original Xbox games on DroidDeck-Bionic: kept apart from [DD_BIONIC] so automatic FEX updates never pick it. */
+    internal const val DD_XBOX = "bionic-xbox"
     private val RELEASES = linkedMapOf(
         "FexCore-Linux" to "fex",
         "Dxvk-Linux" to "dxvk",
@@ -38,7 +40,8 @@ object ComponentsManager {
         "Vkd3d-proton-Linux" to "vkd3d",
     )
     private val NIGHTLY_PREFIXES = linkedMapOf("DD-dxvk-" to "dxvk", "DD-vkd3d-proton-" to "vkd3d", "DD-FEXCore-" to "fex")
-    private val SOURCES = RELEASES.keys.map { NIGHTLIES to it } + (DD_COMPONENTS to DD_NIGHTLY) + (DD_COMPONENTS to DD_BIONIC)
+    private val SOURCES = RELEASES.keys.map { NIGHTLIES to it } + (DD_COMPONENTS to DD_NIGHTLY) + (DD_COMPONENTS to DD_BIONIC) +
+        (DD_COMPONENTS to DD_XBOX)
     private val DOWNLOAD_REPOS = listOf(NIGHTLIES, DD_COMPONENTS)
     private val TYPES = mapOf("FEXCore-Linux" to "fex", "FEXCore-Bionic" to "fex", "DXVK-Linux" to "dxvk", "VKD3D-Linux" to "vkd3d")
     private val TYPE_OF = mapOf("fex" to "FEXCore-Linux", "dxvk" to "DXVK-Linux", "vkd3d" to "VKD3D-Linux")
@@ -253,6 +256,28 @@ object ComponentsManager {
         saveState(context, state)
     }
 
+    internal enum class Assigned { SET, NOT_LISTED, CHANGED }
+
+    /**
+     * Sets a game's component to a listed package, fetching it first when it is not stored. [expected] is the component
+     * the caller read when it decided: if the game's component is something else once the package is ready (the player
+     * chose one during the download), nothing is written. [onSet] runs under the same lock as the write.
+     */
+    internal fun assignGameComponent(context: Context, scope: String, comp: String, file: String, release: String,
+                                     expected: String?, onSet: () -> Unit = {}): Assigned {
+        val wcp = File(packagesDir(context), safeName(file))
+        if (!wcp.isFile || runCatching { packageInfo(context, wcp) }.isFailure) {
+            wcp.delete()
+            download(context, catalogItem(context, file, release) ?: return Assigned.NOT_LISTED) {}
+        }
+        synchronized(lock) {
+            if (gameComponents(context, scope)[comp] != expected) return Assigned.CHANGED
+            setGameComponent(context, scope, comp, file) { runtimeManaged(context, it) }
+            onSet()
+        }
+        return Assigned.SET
+    }
+
     fun clearGameComponents(context: Context, scope: String) = synchronized(lock) {
         require(GameEnvironment.validScope(scope))
         val state = loadState(context)
@@ -346,8 +371,12 @@ object ComponentsManager {
     private fun proton(context: Context, id: String) = protons(context).firstOrNull { it.id == id }
         ?: throw IllegalStateException("No Proton with id $id")
 
+    // A frozen session's programs have these files mapped by path and find them again when it is thawed:
+    // while one is saved, every tool counts as in use. A save ends the session's programs before its slot is
+    // in place.
     fun inUse(context: Context, proton: Proton): Boolean =
-        anyProcess(context, proton) { paths, text -> processUsesProton(paths, text, gameOnly = false) }
+        SessionState.savingSnapshot || SessionSnapshots.any(context) ||
+            anyProcess(context, proton) { paths, text -> processUsesProton(paths, text, gameOnly = false) }
 
     fun gameRunning(context: Context, proton: Proton): Boolean =
         anyProcess(context, proton) { paths, text -> processUsesProton(paths, text, gameOnly = true) }
@@ -1124,7 +1153,7 @@ object ComponentsManager {
 
     internal fun assetComp(release: String, name: String): String? = RELEASES[release] ?: when (release) {
         DD_NIGHTLY -> NIGHTLY_PREFIXES.entries.firstOrNull { name.startsWith(it.key) }?.value
-        DD_BIONIC -> "fex"
+        DD_BIONIC, DD_XBOX -> "fex"
         else -> null
     }
 

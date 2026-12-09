@@ -45,12 +45,9 @@ data class GpuInfo(
 
     enum class Support { TESTED, UNTESTED, UNSUPPORTED }
 
-    private val isA850: Boolean get() = model == 850 || platformGpuModel == 850
-
     val support: Support
         get() = when {
             family == Family.NOT_ADRENO -> Support.UNSUPPORTED
-            isA850 -> Support.UNTESTED
             verifiedDevice -> Support.TESTED
             family == Family.A6XX && model == 650 -> Support.TESTED
             family == Family.A8XX -> Support.TESTED
@@ -66,7 +63,6 @@ data class GpuInfo(
                     else "System PowerVR driver: compatibility varies by device"
                 family == Family.MALI_OTHER -> "Experimental: Mali through the phone's own driver (Venus)"
                 family.mali -> "Experimental: open Mali driver (test builds)"
-                isA850 -> "Experimental Adreno 850 support: requires compatible experimental display and game drivers; not verified on this device"
                 family == Family.A7XX_LOW -> "Experimental: its drivers are test builds"
                 else -> "Outside tested hardware (Adreno 650, 725 and newer): it may not run"
             }
@@ -89,7 +85,6 @@ data class GpuInfo(
         Support.TESTED -> R.string.gpuinfo_supported
         Support.UNTESTED -> when {
             family == Family.POWERVR -> if (name.contains("Xclipse", ignoreCase = true)) R.string.gpuinfo_xclipse else R.string.gpuinfo_powervr
-            isA850 -> R.string.gpuinfo_a850_experimental
             family == Family.A7XX_LOW || family.mali -> R.string.gpuinfo_experimental
             else -> R.string.gpuinfo_below_tested
         }
@@ -159,8 +154,32 @@ data class GpuInfo(
             platform: String = systemProperty("ro.board.platform"),
             qtiSocName: String = systemProperty("ro.vendor.qti.soc_name"),
             socModel: String = SocNames.model(),
-        ): Int = if (SocNames.normalizedModel(socModel) == "SM8975" || SocNames.normalizedModel(qtiSocName) == "SM8975") 850
-            else PLATFORMS[platform.lowercase()] ?: PLATFORMS[qtiSocName.lowercase()] ?: 0
+        ): Int {
+            val model = SocNames.normalizedModel(socModel)
+            val qti = SocNames.normalizedModel(qtiSocName)
+            if (model == "SM8975" || qti == "SM8975") return 850
+            // Prefer exact SoC IDs; board platform names can be shared by different chips.
+            SOC_GPU_MODELS[model]?.let { return it }
+            SOC_GPU_MODELS[qti]?.let { return it }
+            return PLATFORMS[platform.lowercase()] ?: PLATFORMS[qtiSocName.lowercase()] ?: 0
+        }
+
+        /** Only unambiguous, exact SoC identifiers. This is detection, not a support claim. */
+        private val SOC_GPU_MODELS = mapOf(
+            "MSM8937" to 505,
+            "MSM8953" to 506, "SDM450" to 506,
+            "SDM630" to 508, "SDM636" to 509,
+            "SDM660" to 512, "SDM670" to 615, "SDM710" to 616,
+            "MSM8996" to 530, "MSM8998" to 540, "SDM845" to 630,
+            "SM6125" to 610, "SM6150" to 612,
+            "SM7125" to 618, "SM7150" to 618, "SM7150-AA" to 618,
+            "SM7150-AB" to 618, "SDM730" to 618, "SDM730G" to 618,
+            "SM7225" to 619, "SM6375" to 619,
+            "SM7250" to 620, "SM7250-AB" to 620,
+            "SM8150" to 640, "SM8150-AC" to 640,
+            "SM8250" to 650, "SM8250-AC" to 650,
+            "SM8350" to 660,
+        )
 
         fun systemProperty(name: String): String = try {
             Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as? String ?: ""

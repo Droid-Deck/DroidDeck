@@ -1,12 +1,20 @@
 #pragma once
 #include "vk_dispatch.hpp"
 #include "config.hpp"
+#include <memory>
 #include <vector>
 
 namespace ddfg {
 
+struct ScratchState;
+
 class FrameGen {
 public:
+    FrameGen();
+    ~FrameGen();
+    FrameGen(const FrameGen&) = delete;
+    FrameGen& operator=(const FrameGen&) = delete;
+
     bool init(const DeviceDispatch* dd, const InstanceDispatch* id,
               VkPhysicalDevice phys, VkDevice dev, uint32_t queueFamily, VkQueue queue);
     void configure(const Config& c);
@@ -14,7 +22,8 @@ public:
     void record(VkCommandBuffer cmd, VkImageView prevView, VkImageView currView,
                 VkImageView outView, float alpha, uint32_t gmSlot = 0,
                 uint32_t synthSlot = 0, bool reuseFlow = false);
-    void destroy();
+    bool destroy();
+    void abandon();
     bool valid() const { return device_ != VK_NULL_HANDLE && ready_; }
     const Config& config() const { return cfg_; }
 
@@ -63,6 +72,10 @@ private:
                   const std::vector<VkDescriptorType>& bindings);
     void destroyPipe(Pipe& p);
     void barrier(VkCommandBuffer cmd, VkImage img, VkImageLayout from, VkImageLayout to);
+    void initializeImage(VkCommandBuffer cmd, VkImage img, VkImageLayout to);
+    bool waitIdle(const char* operation);
+    bool destroyScratchResources(bool resetPool = true);
+    void releaseScratch();
 
     const DeviceDispatch*   dd_ = nullptr;
     const InstanceDispatch*  id_ = nullptr;
@@ -76,8 +89,12 @@ private:
 
     Config    cfg_;
     VkExtent2D extent_{};
+    uint64_t imageGeneration_ = 0;
     bool ready_ = false;
+    bool completionUnknown_ = false;
+    bool deviceLost_ = false;
     int  flowFinest_ = kFlowFinestDefault;
+    std::unique_ptr<ScratchState> scratch_;
 
     Pipe pLuma_, pDown_, pFlow_, pFlowM4_, pExpand_, pExpandM4_, pSynth_;
     Pipe pGmReduce_, pGmPrewarp_;
