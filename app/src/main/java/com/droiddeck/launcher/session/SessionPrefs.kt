@@ -1983,11 +1983,16 @@ object SessionPrefs {
         null
     }
 
-    /** Qualcomm's GPP frame interpolation, which makers' game assistants (Honor's Game Space, others using GPP) switch
-     *  on per app. DroidDeck starts it by leaving the game's layer while the assistant's panel has the window's focus. */
-    /** Qualcomm's library skips interpolation ("fallback to FRC 1x") on surfaces larger than 1728x3840, either way round;
-     *  the app's surface is the screen's size. */
+    /** Qualcomm's Hexagon (HEXLP) interpolation skips surfaces larger than 1728x3840, either way round ("fallback to
+     *  FRC 1x"); the app's surface is the screen's size. Other GPP paths have no known limit, so only HEXLP phones warn. */
     fun systemFrcScreenTooLarge(context: Context): Boolean {
+        val hexlp = try {
+            (Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+                .invoke(null, "vendor.gpp.hexlp.usecase") as String).isNotEmpty()
+        } catch (_: Exception) {
+            false
+        }
+        if (!hexlp) return false
         val wm = context.getSystemService(android.view.WindowManager::class.java) ?: return false
         val (w, h) = if (android.os.Build.VERSION.SDK_INT >= 30) {
             wm.maximumWindowMetrics.bounds.let { it.width() to it.height() }
@@ -1999,6 +2004,8 @@ object SessionPrefs {
         return maxOf(w, h) > 3840 || minOf(w, h) > 1728
     }
 
+    /** Qualcomm's GPP frame interpolation, which makers' game assistants (Honor's Game Space, others using GPP) switch
+     *  on per app. DroidDeck starts it by leaving the game's layer while the assistant's panel has the window's focus. */
     val systemFrcSupported: Boolean by lazy {
         try {
             Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
