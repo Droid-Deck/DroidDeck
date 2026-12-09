@@ -1013,10 +1013,10 @@ class ComponentsCatalogSourcesTest {
         assertEquals(repo, item.repository)
         assertEquals(0L, item.repositoryId)
         var part: File? = null
-        ComponentsManager.packageDownloader = { _, destination, _, _ ->
+        ComponentsManager.packageDownloader = { url, destination, sha, _ ->
             part = destination
             destination.writeBytes(payload.readBytes().take(10).toByteArray())
-            File(destination.path + ".resume.properties").writeText("etag=validator")
+            File(destination.path + ".resume.properties").writeText("etag=validator\nsource=$url\nsha256=$sha")
             false
         }
         assertTrue(runCatching { ComponentsManager.download(context, item) {} }.isFailure)
@@ -1050,6 +1050,21 @@ class ComponentsCatalogSourcesTest {
         val error = runCatching { ComponentsManager.download(context, item) {} }.exceptionOrNull()
         assertTrue(error.toString(), error?.message?.contains("duplicate archive path") == true)
         assertFalse(ComponentsManager.isStored(context, item.localFile))
+    }
+
+    @Test fun aProfileAndEmptyFilesDirectoryAreNotAnInstallableDownload() {
+        val file = File(context.cacheDir, "without-payload.wcp")
+        writeWcp(file, "profile only", withPayload = false)
+        writeLegacyCatalog(listOf(legacyItem("dxvk", file.name, file.length(), Hashes.sha256(file))))
+        val item = ComponentsManager.catalog(context, false).items.single { it.file == file.name }
+        ComponentsManager.packageDownloader = { _, destination, _, _ -> file.copyTo(destination, overwrite = true); true }
+        val error = runCatching { ComponentsManager.download(context, item) {} }.exceptionOrNull()
+        assertTrue(error.toString(), error?.message?.contains("no files/ payload") == true)
+        assertFalse(ComponentsManager.isStored(context, item.localFile))
+
+        val packages = File(context.filesDir, "components/packages")
+        file.copyTo(File(packages, file.name))
+        assertEquals("profile only", ComponentsManager.packages(context).single().description)
     }
 
     private fun bindBuiltIns(): Map<String, RepositorySources.Source> = ComponentsManager.COMPONENTS.associateWith { comp ->
@@ -1093,7 +1108,7 @@ class ComponentsCatalogSourcesTest {
             .put("fetchedAt", 123L).toString())
     }
 
-    private fun writeWcp(file: File, description: String, type: String = "DXVK-Linux") {
+    private fun writeWcp(file: File, description: String, type: String = "DXVK-Linux", withPayload: Boolean = true) {
         file.parentFile!!.mkdirs()
         val profile = JSONObject().put("type", type).put("versionName", "2.0")
             .put("description", description).toString().toByteArray()
@@ -1101,6 +1116,13 @@ class ComponentsCatalogSourcesTest {
             tar.putArchiveEntry(TarArchiveEntry("./profile.json").apply { size = profile.size.toLong() })
             tar.write(profile)
             tar.closeArchiveEntry()
+            tar.putArchiveEntry(TarArchiveEntry("files/"))
+            tar.closeArchiveEntry()
+            if (withPayload) {
+                tar.putArchiveEntry(TarArchiveEntry("files/payload").apply { size = 1 })
+                tar.write(byteArrayOf(1))
+                tar.closeArchiveEntry()
+            }
         }
     }
 }

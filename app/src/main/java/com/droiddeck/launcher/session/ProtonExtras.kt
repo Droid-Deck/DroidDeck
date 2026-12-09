@@ -79,6 +79,11 @@ object ProtonExtras {
     @JvmStatic fun saveSources(context: Context, rows: List<RepositorySources.Source>): List<RepositorySources.Source> =
         RepositorySources.save(context, SOURCE_SCOPE, sourceBuiltIns(), rows)
 
+    internal fun hiddenGuestTools(context: Context): String {
+        val hidden = sources(context).filter { it.hidden }.mapTo(HashSet()) { it.repository }
+        return tools.filter { !it.x86_64 && it.repo in hidden }.joinToString(":") { it.id }
+    }
+
     internal val ownSourceId get() = RepositorySources.source(tools.first { it.id == OWN }.repo).id
 
     fun ownSourceVisible(context: Context): Boolean = sources(context).any { it.id == ownSourceId && !it.hidden }

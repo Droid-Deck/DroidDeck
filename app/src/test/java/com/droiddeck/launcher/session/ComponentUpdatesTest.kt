@@ -22,7 +22,8 @@ import java.nio.file.Files
 @RunWith(RobolectricTestRunner::class)
 class ComponentUpdatesTest {
     private fun item(file: String, comp: String, release: String = ComponentsManager.DD_NIGHTLY) =
-        ComponentsManager.CatalogItem(file, comp, release, "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/x/$file", 1, "sha256:" + "0".repeat(64))
+        ComponentsManager.CatalogItem(file, comp, release, "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/x/$file",
+            1, "sha256:" + "0".repeat(64), repository = ComponentsManager.catalogRepository(release))
 
     private val catalog = listOf(
         item("DD-dxvk-3.1.1+188-nightly.wcp", "dxvk"),
@@ -129,6 +130,21 @@ class ComponentUpdatesTest {
         ))
         assertTrue(verdict.rollBack)
         assertEquals(2, verdict.failed["100"])
+    }
+
+    @Test fun restoringALegacyBuildUnderAQualifiedNameKeepsItsRollbackHistory() {
+        val legacy = "DD-dxvk-2.0-nightly.wcp"
+        val restored = item(legacy, "dxvk").copy(repository = "droid-deck/droiddeck-components", localFile = "restored.wcp")
+        val line = JSONObject().put("current", legacy)
+            .put("booted", JSONObject().put("100", legacy).put("200", "another.wcp"))
+        ComponentUpdater.restoreCurrent(line, legacy, restored.localFile, restored)
+        assertEquals(restored.localFile, line.getString("current"))
+        assertEquals(restored.repository, line.getString("currentRepository"))
+        val history = line.getJSONObject("booted")
+        val booted = history.keys().asSequence().associateWith { history.getString(it) }
+        assertEquals(mapOf("100" to restored.localFile, "200" to "another.wcp"), booted)
+        val failed = listOf(run("100", "2026-11-05 13:00:00", 4), run("100", "2026-11-05 13:05:00", 6))
+        assertTrue(ComponentUpdates.judge(trial.copy(previous = restored.localFile, booted = booted), failed).rollBack)
     }
 
     @Test fun oneFailedBootOrAGameThatNeverBootedBeforeDoesNotRollBack() {
@@ -522,12 +538,38 @@ class ComponentUpdatesTest {
     @Test fun sourceQualifiedRejectionsKeepTheVersionCutoffWhenTheBadReleaseDisappears() {
         val line = ComponentUpdates.line("dxvk", false)
         fun item(version: String) = ComponentsManager.CatalogItem("${line.prefix}$version-nightly.wcp", line.comp, line.release,
-            "", 1L, "sha256:${"a".repeat(64)}", localFile = "store-$version.wcp")
+            "", 1L, "sha256:${"a".repeat(64)}", repository = ComponentsManager.catalogRepository(line.release), localFile = "store-$version.wcp")
         val old = item("2.0")
         val rejected = item("2.1")
         val newer = item("2.2")
         assertNull(ComponentUpdates.pick(listOf(old), line, setOf(rejected.file, rejected.localFile)))
         assertEquals(newer, ComponentUpdates.pick(listOf(old, newer), line, setOf(rejected.file, rejected.localFile)))
+    }
+
+    @Test fun aRejectedForkBuildOnlySetsACutoffForItsOwnSource() {
+        val line = ComponentUpdates.line("dxvk", true)
+        val fork = "owner/fork"
+        val official = ComponentsManager.catalogRepository(line.release)
+        fun build(repo: String, version: String) = ComponentsManager.CatalogItem(
+            "${line.prefix}$version-nightly.wcp", line.comp, line.release, "", 1L, "sha256:${"a".repeat(64)}",
+            sourceId = repo, repository = repo, localFile = "${repo.substringAfter('/')}-${version}.wcp",
+        )
+        val rejected = build(fork, "9999")
+        val oldFork = build(fork, "9998")
+        val newFork = build(fork, "10000")
+        val builtin = build(official, "2.0")
+        val saved = JSONObject()
+        ComponentUpdater.reject(saved, rejected.localFile, rejected.file, fork)
+        ComponentUpdater.reject(saved, oldFork.localFile, oldFork.file, fork)
+        val rejectedThrough = saved.getJSONObject("rejectedThrough")
+        val cutoffs = rejectedThrough.keys().asSequence().associateWith { rejectedThrough.getString(it) }
+        val bad = saved.getJSONArray("bad").let { rows -> (0 until rows.length()).mapTo(HashSet()) { rows.getString(it) } }
+        assertEquals(mapOf(fork to rejected.file), cutoffs)
+        assertEquals(setOf(rejected.localFile, oldFork.localFile), bad)
+        assertEquals(builtin, ComponentUpdates.pick(listOf(oldFork.copy(localFile = "old-fork-rebuild.wcp"), rejected, builtin), line, bad, cutoffs))
+        assertEquals(newFork, ComponentUpdates.pick(listOf(oldFork, newFork, builtin), line, bad, cutoffs))
+        assertEquals(builtin, ComponentUpdates.pick(listOf(builtin), line, bad, cutoffs))
+        assertEquals(builtin, ComponentUpdates.pick(listOf(rejected, builtin), line, bad))
     }
 
     @Test fun relistPrefersTheSameLineAndCanRecoverALegacyFilename() {

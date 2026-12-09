@@ -178,6 +178,37 @@ class DriverBundleTest {
         assertEquals(1, DriverBundle.all(context).size)
     }
 
+    @Test fun localNonAdrenoReplacementKeepsOtherTagsRemoteBundlesAndTheLiveDisplay() {
+        for (tag in listOf("PanVK-G610-v1", "RADV-Xclipse-v1")) {
+            manifest.put("tag", tag)
+            val legacy = DriverBundle.install(context, bundle())
+            val registry = context.getSharedPreferences("driver_bundles", Context.MODE_PRIVATE)
+            registry.edit().putString(legacy.id, JSONObject(registry.getString(legacy.id, null)!!).apply { remove("tag") }.toString()).commit()
+            val remote = DriverBundle.install(context, bundle(), remoteAsset("source-a", "a".repeat(64), 1))
+            manifest.put("tag", "$tag-other")
+            val other = DriverBundle.install(context, bundle())
+            manifest.put("tag", tag)
+            val replacement = DriverBundle.install(context, bundle())
+
+            DriverBundle.select(context, legacy)
+            DriverBundle.finishLocalReplacement(context, replacement)
+            DriverBundle.retireLocalReplacements(context, activeDisplay = null)
+            assertNotNull(DriverBundle.get(context, legacy.id))
+            DriverBundle.select(context, replacement)
+            DriverBundle.retireLocalReplacements(context, activeDisplay = legacy.androidId)
+            assertTrue(TurnipDriver(context).isInstalled(legacy.androidId))
+            assertTrue(LinuxVulkanDriverManager(context).isInstalled(legacy.linuxId))
+
+            DriverBundle.retireLocalReplacements(context, activeDisplay = null)
+            assertNull(DriverBundle.get(context, legacy.id))
+            assertFalse(TurnipDriver(context).isInstalled(legacy.androidId))
+            assertFalse(LinuxVulkanDriverManager(context).isInstalled(legacy.linuxId))
+            assertEquals(replacement.id, DriverBundle.active(context)?.id)
+            assertNotNull(DriverBundle.get(context, remote.id))
+            assertNotNull(DriverBundle.get(context, other.id))
+        }
+    }
+
     @Test fun sameTagBundlesFromTwoSourcesKeepDistinctProvenanceAndMappings() {
         manifest.put("tag", "PanVK-G610-v1")
         val sourceA = remoteAsset("source-a", "a".repeat(64), 1)

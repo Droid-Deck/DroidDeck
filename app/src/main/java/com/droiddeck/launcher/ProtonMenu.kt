@@ -52,7 +52,9 @@ internal class ProtonMenu(
         private val REMEMBERED = setOf(ProtonExtras.OWN, ProtonExtras.ANTICHEAT)
     }
     @VisibleForTesting internal var latestCheck: (Boolean) -> Boolean = { force -> ProtonExtras.checkLatest(activity, force) }
-    @VisibleForTesting internal var experimentalRefresh: () -> List<ExperimentalProtons.Release>? = { ExperimentalProtons.refresh(activity) }
+    @VisibleForTesting internal var experimentalRefresh: (() -> Boolean) -> List<ExperimentalProtons.Release>? = { current ->
+        ExperimentalProtons.refresh(activity, current)
+    }
     @VisibleForTesting internal var installer: (ProtonExtras.Tool, (String, Int) -> Unit) -> String? =
         { tool, progress -> ProtonExtras.install(activity, tool, onProgress = progress) }
 
@@ -175,7 +177,7 @@ internal class ProtonMenu(
         inFlightChecks.incrementAndGet()
         Thread({
             val result = runCatching { latestCheck(force) }
-            val experimentalResult = runCatching { experimentalRefresh() }
+            val experimentalResult = runCatching { experimentalRefresh { id == checkRequest.get() } }
             val experimental = experimentalResult.getOrNull()
             val posted = ui.post {
                 inFlightChecks.decrementAndGet()

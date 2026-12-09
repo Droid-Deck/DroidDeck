@@ -105,6 +105,9 @@ def validate_archive(tarball):
                 raise SystemExit("droiddeck-proton-extra: archive has too many entries")
             name = member.name.replace("\\", "/")
             normalized = posixpath.normpath(name)
+            if (normalized == "." and member.isdir() and name and not name.startswith("/")
+                    and all(c in ("", ".") for c in name.split("/"))):
+                continue
             if (not name or name.startswith("/") or normalized in (".", "..")
                     or normalized.startswith("../") or normalized in seen):
                 raise SystemExit("droiddeck-proton-extra: unsafe or duplicate archive path")
@@ -298,6 +301,8 @@ def main():
 
     local = None
     if what in SOURCES:
+        if what in os.environ.get("DD_HIDDEN_PROTON_TOOLS", "").split(":"):
+            raise SystemExit("droiddeck-proton-extra: source is hidden for %s" % what)
         tag, url, sums = release_asset(what, tag) if tag else pick_asset(what)
         if not url:
             raise SystemExit("droiddeck-proton-extra: no ARM64 build published for %s" % what)

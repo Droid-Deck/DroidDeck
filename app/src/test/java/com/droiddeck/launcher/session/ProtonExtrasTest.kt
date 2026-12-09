@@ -429,7 +429,9 @@ class ProtonExtrasTest {
         val rows = ProtonExtras.sources(context).map {
             if (it.repository == ge.repo) it.copy(hidden = true) else it
         }
+        assertEquals("", ProtonExtras.hiddenGuestTools(context))
         ProtonExtras.saveSources(context, rows)
+        assertEquals("ge", ProtonExtras.hiddenGuestTools(context))
         assertTrue(ProtonExtras.availableTools(context).none { it.id == ge.id })
         assertEquals(listOf("GE-Proton11-7"), ProtonExtras.installedAll(context, ge))
     }

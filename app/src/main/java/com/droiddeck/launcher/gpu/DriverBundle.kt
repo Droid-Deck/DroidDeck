@@ -30,6 +30,7 @@ object DriverBundle {
         val assetKey: String = "",
         val pairKind: String = "",
         val sha256: String = "",
+        val tag: String = "",
     ) {
         val label: String get() = if (version.isEmpty()) name else "$name $version"
     }
@@ -110,12 +111,12 @@ object DriverBundle {
             while (saved.contains(id)) id = "$base-${n++}"
             val bundle = Bundle(
                 id, manifest.name, manifest.version, androidId, linuxId,
-                asset?.sourceId.orEmpty(), asset?.id.orEmpty(), asset?.pairKind.orEmpty(), asset?.sha256.orEmpty(),
+                asset?.sourceId.orEmpty(), asset?.id.orEmpty(), asset?.pairKind.orEmpty(), asset?.sha256.orEmpty(), manifest.tag,
             )
             saved.edit().putString(id, JSONObject().put("name", bundle.name).put("version", bundle.version)
                 .put("android", androidId).put("linux", linuxId).put("sourceId", bundle.sourceId)
                 .put("assetKey", bundle.assetKey).put("pairKind", bundle.pairKind)
-                .put("sha256", bundle.sha256).toString()).apply()
+                .put("sha256", bundle.sha256).put("tag", bundle.tag).toString()).apply()
             Log.i(TAG, "installed bundle $id: display $androidId, runtime $linuxId")
             return bundle
         } catch (e: Exception) {
@@ -159,7 +160,7 @@ object DriverBundle {
                 val j = JSONObject(raw as String)
                 Bundle(
                     id, j.getString("name"), j.optString("version"), j.getString("android"), j.getString("linux"),
-                    j.optString("sourceId"), j.optString("assetKey"), j.optString("pairKind"), j.optString("sha256"),
+                    j.optString("sourceId"), j.optString("assetKey"), j.optString("pairKind"), j.optString("sha256"), j.optString("tag"),
                 )
             }.getOrNull()
         }.filter { td.isInstalled(it.androidId) && lm.isInstalled(it.linuxId) }.sortedBy { it.id }
@@ -200,6 +201,41 @@ object DriverBundle {
         val keep = protectedDrivers + SessionPrefs.androidDriver(context) + SessionPrefs.linuxDriver(context)
         replaced.filterNot { it.androidId in keep || it.linuxId in keep }.forEach { previous ->
             Log.i(TAG, "replacing bundle ${previous.id} (display ${previous.androidId}, runtime ${previous.linuxId})")
+            remove(context, previous)
+            TurnipReleases.forget(context, previous.id)
+        }
+    }
+
+    private fun local(context: Context, bundle: Bundle): Boolean =
+        bundle.sourceId.isEmpty() && bundle.assetKey.isEmpty() && !TurnipReleases.isDownloaded(context, bundle.id)
+
+    private fun replacesLocal(context: Context, replacement: Bundle, previous: Bundle): Boolean =
+        replacement.id != previous.id && local(context, replacement) && local(context, previous) &&
+            DriverPairs.isNonAdreno(replacement.tag) &&
+            (if (previous.tag.isNotEmpty()) previous.tag == replacement.tag
+            else previous.id == LinuxVulkanDriverManager.sanitizeId(replacement.tag))
+
+    fun finishLocalReplacement(context: Context, replacement: Bundle) {
+        if (!DriverPairs.isNonAdreno(replacement.tag) || !local(context, replacement)) return
+        val saved = registry(context)
+        val rawReplacement = saved.getString(replacement.id, null) ?: return
+        val edit = saved.edit().putString(replacement.id, JSONObject(rawReplacement).apply { remove("supersededBy") }.toString())
+        all(context).filter { replacesLocal(context, replacement, it) }.forEach { previous ->
+            val raw = saved.getString(previous.id, null) ?: return@forEach
+            edit.putString(previous.id, JSONObject(raw).put("supersededBy", replacement.id).toString())
+        }
+        edit.apply()
+    }
+
+    fun retireLocalReplacements(context: Context, activeDisplay: String?) {
+        val saved = registry(context)
+        val installed = all(context).associateBy { it.id }
+        val protected = setOf(SessionPrefs.androidDriver(context), SessionPrefs.linuxDriver(context), activeDisplay)
+        for (previous in installed.values) {
+            if (previous.sourceId.isNotEmpty() || previous.androidId in protected || previous.linuxId in protected) continue
+            val next = saved.getString(previous.id, null)?.let { JSONObject(it).optString("supersededBy") }
+                ?.let(installed::get) ?: continue
+            if (!replacesLocal(context, next, previous)) continue
             remove(context, previous)
             TurnipReleases.forget(context, previous.id)
         }

@@ -2,6 +2,7 @@ package com.droiddeck.launcher.gpu
 
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.Hashes
+import com.droiddeck.launcher.core.ResumableDownloads
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.artifact.GitHubArtifacts
 import com.droiddeck.launcher.artifact.RepositorySources
@@ -12,6 +13,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 object TurnipReleases {
     private const val TAG = "TurnipReleases"
@@ -349,25 +352,35 @@ object TurnipReleases {
 
     fun download(context: Context, asset: Asset, progress: (Int) -> Unit): File {
         if (asset.sha256.isEmpty()) throw IOException(context.getString(R.string.turnip_list_predates_checksums))
-        val generation = if (asset.sourceId.isEmpty()) null else RepositorySources.generation(context, SOURCE_SCOPE, sourceBuiltIns()).also {
-            if (!RepositorySources.isCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), asset.sourceId, it)) {
-                throw IOException("Driver source is hidden or unavailable")
+        val generation = if (asset.sourceId.isEmpty()) null else RepositorySources.generation(context, SOURCE_SCOPE, sourceBuiltIns())
+        fun current() = generation == null || RepositorySources.isCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), asset.sourceId, generation)
+        val key = RepositorySources.digest("${asset.sourceId}:${asset.repository}:${asset.assetId}:${asset.url}:${asset.sha256}")
+        return ResumableDownloads.withPartial(File(context.cacheDir, "turnip-downloads"), key) { part ->
+            var resume = false
+            try {
+                if (!current()) throw IOException("Driver source is hidden or unavailable")
+                val downloaded = Downloader.downloadFile(asset.url, part, true, asset.sha256) { fraction ->
+                    progress(if (fraction < 0) -1 else (fraction * 100).toInt())
+                }
+                if (!downloaded) {
+                    resume = current() && ResumableDownloads.retain(part, asset.size, asset.sha256)
+                    throw IOException(context.getString(R.string.turnip_download_failed))
+                }
+                if (!asset.sha256.equals(Hashes.sha256(part), ignoreCase = true)) {
+                    throw IOException(context.getString(R.string.turnip_checksum_mismatch))
+                }
+                if (!current()) throw IOException("Driver source changed while downloading")
+                val archive = File.createTempFile("turnip-", ".zip", context.cacheDir)
+                try {
+                    Files.move(part.toPath(), archive.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    archive
+                } catch (error: IOException) {
+                    archive.delete()
+                    throw error
+                }
+            } finally {
+                if (!resume) Downloader.clearPartial(part)
             }
-        }
-        val target = File.createTempFile("turnip-", ".zip", context.cacheDir)
-        try {
-            val ok = Downloader.downloadFile(asset.url, target, false, asset.sha256) { f -> progress(if (f < 0) -1 else (f * 100).toInt()) }
-            if (!ok) throw IOException(context.getString(R.string.turnip_download_failed))
-            if (!asset.sha256.equals(Hashes.sha256(target), ignoreCase = true)) {
-                throw IOException(context.getString(R.string.turnip_checksum_mismatch))
-            }
-            if (generation != null && !RepositorySources.isCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), asset.sourceId, generation)) {
-                throw IOException("Driver source changed while downloading")
-            }
-            return target
-        } catch (error: Exception) {
-            Downloader.clearPartial(target)
-            throw error
         }
     }
 

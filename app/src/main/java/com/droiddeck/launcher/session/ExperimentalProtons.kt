@@ -37,6 +37,10 @@ object ExperimentalProtons {
     internal val FOREIGN_ARCH = Regex("(?i)(^|[^a-z0-9])(x86|x64|amd64|i[3-6]86)([^a-z0-9]|$)")
     private val DOWNLOAD_PREFIX = "droiddeck-"
 
+    private val refreshLock = Any()
+    private val downloadLock = Any()
+    private val activeArchives = HashSet<File>()
+
     data class Installed(val dir: String, val label: String, val source: String, val releaseTag: String? = null)
     data class Release(val tag: String, val asset: String, val url: String, val sha512: String?, val size: Long, val name: String = tag,
                        val sourceGeneration: Long? = null)
@@ -81,28 +85,36 @@ object ExperimentalProtons {
         return assets.filterNot { bionic.assetPattern.containsMatchIn(it.name) }
     }
 
-    fun refresh(context: Context): List<Release>? {
+    fun refresh(context: Context, requested: () -> Boolean = { true }): List<Release>? = synchronized(refreshLock) {
+        if (!requested()) return@synchronized null
         val generation = ProtonExtras.sourceGeneration(context)
-        val tool = ProtonExtras.availableTools(context).firstOrNull { it.id == ProtonExtras.OWN } ?: return emptyList()
-        if (!ProtonExtras.ownSourceCurrent(context, generation)) return emptyList()
-        val fetched = ProtonExtras.releasesForRemoval(tool) ?: return null
+        val tool = ProtonExtras.availableTools(context).firstOrNull { it.id == ProtonExtras.OWN } ?: return@synchronized emptyList()
+        val current = { requested() && ProtonExtras.ownSourceCurrent(context, generation) }
+        if (!current()) return@synchronized null
+        val fetched = ProtonExtras.releasesForRemoval(tool) ?: return@synchronized null
+        if (!current()) return@synchronized null
         val assets = listed(ProtonExtras.assets(tool, fetched.releases, prerelease = true))
         val rows = assets.map { Release(it.tag, it.name, it.url, it.sha512, it.size, it.releaseName, generation) }.distinctBy { it.tag }
-        if (!ProtonExtras.ownSourceCurrent(context, generation)) return emptyList()
         if (!SessionState.running) {
-            reconcile(context, fetched, current = { ProtonExtras.ownSourceCurrent(context, generation) })
-            if (fetched.complete && ProtonExtras.ownSourceCurrent(context, generation)) removeStaleDownloads(context, fetched.releases.tags())
+            reconcile(context, fetched, current = current)
+            if (fetched.complete && current()) removeStaleDownloads(context, fetched.releases.tags())
         }
-        return rows
+        rows.takeIf { current() }
     }
 
     private fun JSONArray.tags(): Set<String> = (0 until length()).mapNotNull { optJSONObject(it)?.optString("tag_name")?.takeIf(String::isNotEmpty) }.toSet()
 
-    internal fun removeStaleDownloads(context: Context, availableTags: Set<String>) {
+    internal fun claimArchive(archive: File): Boolean = synchronized(downloadLock) { activeArchives.add(archive) }
+
+    internal fun releaseArchive(archive: File) = synchronized(downloadLock) { activeArchives.remove(archive) }
+
+    internal fun removeStaleDownloads(context: Context, availableTags: Set<String>) = synchronized(downloadLock) {
         val downloads = File(context.filesDir, "proton-downloads")
-        downloads.listFiles()?.filter { file ->
-            file.isFile && file.name.startsWith(DOWNLOAD_PREFIX) && availableTags.none { tag -> file.name.startsWith("$DOWNLOAD_PREFIX${ComponentsManager.safeName(tag)}-") }
-        }?.forEach { it.delete() }
+        val availablePrefixes = availableTags.map { "$DOWNLOAD_PREFIX${ComponentsManager.safeName(it)}-" }
+        downloads.listFiles().orEmpty().asSequence().filter(File::isFile)
+            .map { it.name.removeSuffix(".resume.properties") }.distinct()
+            .filter { name -> name.startsWith(DOWNLOAD_PREFIX) && availablePrefixes.none(name::startsWith) }
+            .map { File(downloads, it) }.filterNot(activeArchives::contains).forEach(Downloader::clearPartial)
     }
 
     internal fun available(releases: List<Release>, installed: List<Installed>): List<Release> =
@@ -161,6 +173,17 @@ object ExperimentalProtons {
         preflight(context)?.let { return it }
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "droiddeck-${ComponentsManager.safeName(release.tag)}-${release.asset}")
+        if (!claimArchive(archive)) return context.getString(R.string.pextra_busy)
+        return try {
+            installFromReleaseArchive(context, release, archive, cancelled, onProgress)
+        } finally {
+            releaseArchive(archive)
+        }
+    }
+
+    private fun installFromReleaseArchive(
+        context: Context, release: Release, archive: File, cancelled: Downloader.Cancellation, onProgress: (String, Int) -> Unit,
+    ): String? {
         if (release.size > 0 && archive.length() > release.size) archive.delete()
         val missing = (release.size - archive.length()).coerceAtLeast(0L)
         val copyBytes = if (sameFileStore(archive, toolsDir(context))) 0L else release.size

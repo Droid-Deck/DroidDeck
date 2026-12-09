@@ -58,11 +58,19 @@ object ComponentUpdates {
         it.comp == comp && (comp == "fex" || it.key.endsWith("-arm64ec") == arm64ec)
     }
 
-    fun pick(items: List<ComponentsManager.CatalogItem>, line: Line, bad: Set<String>): ComponentsManager.CatalogItem? {
-        val newestBad = bad.filter { belongs(it, line) }.maxWithOrNull { a, b -> ProtonExtras.compareVersions(a, b) }
-        return items.filter { it.release == line.release && it.comp == line.comp && belongs(it.file, line) }
-            .filter { newestBad == null || ProtonExtras.compareVersions(it.file, newestBad) > 0 }
-            .maxWithOrNull { a, b -> ProtonExtras.compareVersions(a.file, b.file) }
+    fun pick(
+        items: List<ComponentsManager.CatalogItem>, line: Line, bad: Set<String>, rejectedThrough: Map<String, String> = emptyMap(),
+    ): ComponentsManager.CatalogItem? {
+        val legacyCutoff = bad.filter { belongs(it, line) }.maxWithOrNull(ProtonExtras::compareVersions)
+        val official = ComponentsManager.catalogRepository(line.release)
+        return items.asSequence().filter { it.release == line.release && it.comp == line.comp && belongs(it.file, line) }
+            .filter { it.localFile !in bad }
+            .filter { item ->
+                val scopedCutoff = rejectedThrough[item.repository]
+                val oldCutoff = legacyCutoff.takeIf { item.repository == official }
+                (scopedCutoff == null || ProtonExtras.compareVersions(item.file, scopedCutoff) > 0) &&
+                    (oldCutoff == null || ProtonExtras.compareVersions(item.file, oldCutoff) > 0)
+            }.maxWithOrNull { a, b -> ProtonExtras.compareVersions(a.file, b.file) }
     }
 
     internal fun relist(items: List<ComponentsManager.CatalogItem>, line: Line, storage: String): ComponentsManager.CatalogItem? {

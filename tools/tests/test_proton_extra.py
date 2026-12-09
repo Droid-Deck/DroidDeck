@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import subprocess
@@ -174,6 +175,76 @@ class ProtonExtraTest(unittest.TestCase):
             (tools / ("GE-Proton11-aarch64--dd-" + identity)).rmdir()
             (tools / "GE-Proton11-aarch64").mkdir()
             self.assertEqual(subprocess.run(command, env=env).returncode, 0)
+
+    def test_guest_blocks_a_hidden_source_before_a_latest_or_tagged_lookup(self):
+        for args in (["ge"], ["ge", "--tag", "GE-Proton11-4"]):
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.dict(os.environ, DD_HIDDEN_PROTON_TOOLS="ge:cachyos"), \
+                    mock.patch.dict(GLOBALS, fetch_json=mock.Mock(side_effect=AssertionError("metadata requested"))), \
+                    mock.patch.object(GLOBALS["sys"], "argv", ["droiddeck-proton-extra", tmp, *args]):
+                with self.assertRaisesRegex(SystemExit, "source is hidden for ge"):
+                    EXTRA["main"]()
+
+    def test_x64_startup_keeps_hidden_queue_entries_without_installing_or_auto_queueing_them(self):
+        session = (BIN / "droiddeck-session").read_text()
+        visible = re.search(r"^proton_source_visible\(\) \{\n.*?^\}", session, re.M | re.S).group()
+        start = session.index("    _dd_proton_root=$steam_root\n")
+        end = session.index('    if [ -s "$HOME/.dd-steam-urls" ]; then', start)
+        script = visible + "\n" + r'''
+set -e
+steam_root="$HOME/x64"
+steam_x64=1
+XDG_DATA_HOME="$HOME/share"
+step() { :; }
+droiddeck-proton-extra() { printf '%s\n' "${*:2}"; }
+droiddeck-steam-x64() {
+    case "$1" in
+      --has-arm64-ge) [ -n "$MOCK_INSTALLED_GE" ] ;;
+      --prepare) return 0 ;;
+      *) return 2 ;;
+    esac
+}
+''' + session[start:end]
+        for hidden, queue, installed, calls, remaining in (
+                ("ge", "", "", [], ""),
+                ("ge", "ge --tag GE-Proton11-4\ncachyos\n", "", ["cachyos"], "ge --tag GE-Proton11-4\n"),
+                ("", "", "", ["ge"], ""),
+                ("", "  ge --tag GE-Proton11-4\n", "", ["ge --tag GE-Proton11-4"], ""),
+                ("", "", "1", [], "")):
+            with self.subTest(hidden=hidden, queue=queue, installed=installed), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / ".dd-proton-extra"
+                if queue:
+                    path.write_text(queue)
+                env = dict(os.environ, HOME=tmp, DD_HIDDEN_PROTON_TOOLS=hidden, MOCK_INSTALLED_GE=installed)
+                result = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True, check=True, timeout=10)
+                self.assertEqual(result.stdout.splitlines(), calls)
+                self.assertEqual(path.read_text() if path.exists() else "", remaining)
+
+    def test_archive_accepts_root_directories_and_counts_them_toward_the_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tarball = Path(tmp) / "root.tar.gz"
+            with tarfile.open(tarball, "w:gz") as tar:
+                for name in (".", "./", "./GE-Proton11-aarch64"):
+                    entry = tarfile.TarInfo(name)
+                    entry.type = tarfile.DIRTYPE
+                    entry.mode = 0o755
+                    tar.addfile(entry)
+            self.assertEqual(Path(EXTRA["extract"](str(tarball), str(Path(tmp) / "out"))).name, "GE-Proton11-aarch64")
+            with mock.patch.dict(GLOBALS, MAX_ENTRIES=2), self.assertRaisesRegex(SystemExit, "too many entries"):
+                EXTRA["validate_archive"](str(tarball))
+
+    def test_archive_rejects_root_files_root_links_and_escaping_directories(self):
+        for name, kind in ((".", tarfile.REGTYPE), ("./", tarfile.SYMTYPE), ("../outside", tarfile.DIRTYPE)):
+            with self.subTest(name=name, kind=kind), tempfile.TemporaryDirectory() as tmp:
+                tarball = Path(tmp) / "unsafe.tar.gz"
+                with tarfile.open(tarball, "w:gz") as tar:
+                    entry = tarfile.TarInfo(name)
+                    entry.type = kind
+                    if kind == tarfile.SYMTYPE:
+                        entry.linkname = "elsewhere"
+                    tar.addfile(entry)
+                with self.assertRaisesRegex(SystemExit, "unsafe or duplicate archive path"):
+                    EXTRA["validate_archive"](str(tarball))
 
     def test_archive_rejects_a_link_escaping_the_staging_tree(self):
         with tempfile.TemporaryDirectory() as tmp:

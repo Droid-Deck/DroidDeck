@@ -1,8 +1,11 @@
 package com.droiddeck.launcher.session
 
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.net.HttpURLConnection
+import com.droiddeck.launcher.artifact.GitHubArtifacts
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
@@ -366,6 +369,59 @@ class ExperimentalProtonsTest {
         val entryResult = runCatching { ExperimentalProtons.extractDirect(entryArchive, temp.newFolder("entry-out"), ExperimentalProtons.ArchiveType.ZIP) }
         assertTrue(linkResult.exceptionOrNull() is ExperimentalProtons.UnsafeArchiveException)
         assertTrue(entryResult.exceptionOrNull() is ExperimentalProtons.UnsafeArchiveException)
+    }
+
+    @Test
+    fun aRefreshSupersededDuringFetchCannotDeleteAnArchive() {
+        val downloads = File(activity.filesDir, "proton-downloads").apply { mkdirs() }
+        val archive = File(downloads, "droiddeck-new-archive.tar.xz").apply { writeText("partial") }
+        val production = GitHubArtifacts.openConnection
+        var request = 1
+        try {
+            GitHubArtifacts.openConnection = { url ->
+                object : HttpURLConnection(url) {
+                    override fun connect() {}
+                    override fun disconnect() {}
+                    override fun usingProxy() = false
+                    override fun getResponseCode() = 200
+                    override fun getInputStream(): ByteArrayInputStream {
+                        if (request == 1) {
+                            request = 2
+                            return ByteArrayInputStream("[]".toByteArray())
+                        }
+                        return ByteArrayInputStream("""[{"tag_name":"new","prerelease":true,"published_at":"2026-11-21T00:00:00Z","assets":[
+                            {"name":"new-aarch64.tar.xz","browser_download_url":"https://example/new"}]}]""".toByteArray())
+                    }
+                }
+            }
+            assertNull(ExperimentalProtons.refresh(activity) { request == 1 })
+            assertTrue(archive.exists())
+            assertEquals(listOf("new"), ExperimentalProtons.refresh(activity) { request == 2 }?.map { it.tag })
+            assertTrue(archive.exists())
+        } finally {
+            GitHubArtifacts.openConnection = production
+        }
+    }
+
+    @Test
+    fun staleDownloadCleanupSkipsAnActiveArchiveAndItsValidator() {
+        val downloads = File(activity.filesDir, "proton-downloads").apply { mkdirs() }
+        val archive = File(downloads, "droiddeck-active-archive.tar.xz").apply { writeText("partial") }
+        val validator = File(archive.path + ".resume.properties").apply { writeText("ETag") }
+        val orphan = File(downloads, "droiddeck-stale-archive.tar.xz.resume.properties").apply { writeText("ETag") }
+        assertTrue(ExperimentalProtons.claimArchive(archive))
+        try {
+            assertFalse(ExperimentalProtons.claimArchive(archive))
+            ExperimentalProtons.removeStaleDownloads(activity, emptySet())
+            assertTrue(archive.exists())
+            assertTrue(validator.exists())
+            assertFalse(orphan.exists())
+        } finally {
+            ExperimentalProtons.releaseArchive(archive)
+        }
+        ExperimentalProtons.removeStaleDownloads(activity, emptySet())
+        assertFalse(archive.exists())
+        assertFalse(validator.exists())
     }
 
     @Test

@@ -6,6 +6,7 @@ import android.content.Context
 import android.util.Log
 import android.util.AtomicFile
 import com.droiddeck.launcher.core.Downloader
+import com.droiddeck.launcher.core.ResumableDownloads
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.artifact.GitHubArtifacts
@@ -268,14 +269,15 @@ object ComponentsManager {
     private val twinDownloads = HashSet<String>()
 
     private fun fetchFexTwin(context: Context, file: String) {
-        val twin = fexTwin(file) ?: return
-        if (protons(context).all { fexFits(it.dir.name, file) }) return
-        synchronized(lock) { if (isStored(context, twin) || !twinDownloads.add(twin)) return }
+        val release = storedReleaseName(context, file)
+        val twin = fexTwin(release) ?: return
+        if (protons(context).all { fexFits(it.dir.name, release) }) return
+        synchronized(lock) { if (storedFexRelease(context, twin) != null || !twinDownloads.add(twin)) return }
         val app = context.applicationContext
         Thread({
             try {
                 runCatching {
-                    val item = catalogItem(app, twin, if (bionicFex(twin)) DD_BIONIC else "FexCore-Linux")
+                    val item = catalogItem(app, twin, fexReleaseTag(twin))
                     if (item == null) Log.i(TAG, "$twin is not listed")
                     else {
                         download(app, item) {}
@@ -520,6 +522,7 @@ object ComponentsManager {
 
     private fun readProfile(context: Context, f: File, validateArchive: Boolean = false): JSONObject = readWcp(f) { tar ->
         var profile: JSONObject? = null
+        var payload = false
         var entries = 0
         var expanded = 0L
         val seen = HashSet<String>()
@@ -529,6 +532,7 @@ object ComponentsManager {
             val rel = safeArchivePath(e)
             require(rel.isEmpty() || seen.add(rel)) { "duplicate archive path $rel" }
             if (e.isFile) {
+                if (rel.startsWith("files/")) payload = true
                 require(e.size in 0..MAX_WCP_FILE_BYTES) { "archive entry is too large" }
                 expanded += e.size
                 require(expanded <= MAX_WCP_EXPANDED_BYTES) { "Component archive expands beyond its limit" }
@@ -538,7 +542,9 @@ object ComponentsManager {
                 if (!validateArchive) return@readWcp profile
             }
         }
-        profile ?: throw IllegalArgumentException(context.getString(R.string.cmgr_no_profile, f.name))
+        val info = profile ?: throw IllegalArgumentException(context.getString(R.string.cmgr_no_profile, f.name))
+        require(!validateArchive || payload) { "${f.name} has no files/ payload" }
+        info
     }
 
     private fun packageInfo(context: Context, f: File, validateArchive: Boolean = false): Package {
@@ -1009,17 +1015,24 @@ object ComponentsManager {
 
     // An installed tool that launches with `name` as the stored twin of a game's FEX choice (a Linux choice on
     // DroidDeck-Bionic, a -bionic one on another Proton): deleting the twin would drop that choice for that tool.
-    internal fun twinUser(state: JSONObject, installed: List<Proton>, name: String): Proton? {
+    internal fun twinUser(
+        state: JSONObject, installed: List<Proton>, name: String, twin: (String) -> String? = ::fexTwin,
+        releaseName: (String) -> String = { it },
+    ): Proton? {
         val profiles = state.optJSONObject("profiles") ?: return null
         for (scope in profiles.keys()) {
             val chosen = profiles.optJSONObject(scope)?.optString("fex")?.takeIf { it.isNotEmpty() } ?: continue
-            if (fexTwin(chosen) != name) continue
-            installed.firstOrNull { !fexFits(it.dir.name, chosen) }?.let { return it }
+            if (twin(chosen) != name) continue
+            val release = releaseName(chosen)
+            installed.firstOrNull { !fexFits(it.dir.name, release) }?.let { return it }
         }
         return null
     }
 
-    internal fun packagesInUse(state: JSONObject, installed: List<Proton>): Set<String> {
+    internal fun packagesInUse(
+        state: JSONObject, installed: List<Proton>, twin: (String) -> String? = ::fexTwin,
+        releaseName: (String) -> String = { it },
+    ): Set<String> {
         val byId = installed.groupBy { it.id }
         val names = HashSet<String>()
         for (key in listOf("active", "queued")) {
@@ -1038,7 +1051,10 @@ object ComponentsManager {
             COMPONENTS.forEach { comp ->
                 val file = profile.optString(comp).takeIf { it.isNotEmpty() } ?: return@forEach
                 names.add(file)
-                if (comp == "fex" && installed.any { !fexFits(it.dir.name, file) }) fexTwin(file)?.let(names::add)
+                if (comp == "fex") twin(file)?.let { other ->
+                    val release = releaseName(file)
+                    if (installed.any { !fexFits(it.dir.name, release) }) names.add(other)
+                }
             }
         }
         return names
@@ -1054,7 +1070,7 @@ object ComponentsManager {
     fun stored(context: Context): Stored = synchronized(lock) {
         val state = loadState(context)
         val installed = protons(context).distinctBy { it.id }.associateBy { it.id }
-        val used = packagesInUse(state, protons(context))
+        val used = packagesInUse(state, protons(context), storedTwinLookup(context)) { storedReleaseName(context, it) }
         val originals = originalsDir(context).listFiles()?.filter { it.isDirectory }?.flatMap { proton ->
             proton.listFiles()?.filter { it.isDirectory }?.flatMap { version ->
                 COMPONENTS.mapNotNull { comp ->
@@ -1214,7 +1230,7 @@ object ComponentsManager {
     fun deletePackage(context: Context, file: String): String = synchronized(lock) {
         val name = safeName(file)
         val state = loadState(context)
-        val twinTool = twinUser(state, protons(context), name)
+        val twinTool = twinUser(state, protons(context), name, storedTwinLookup(context)) { storedReleaseName(context, it) }
         check(twinTool == null) { context.getString(R.string.cmgr_package_in_use, name, twinTool?.name ?: "") }
         val installed = protons(context).groupBy { it.id }
         var changed = false
@@ -1663,6 +1679,9 @@ object ComponentsManager {
     internal fun storedReleaseName(context: Context, file: String): String =
         readProvenance(File(packagesDir(context), safeName(file)))?.optString("name")?.takeIf(String::isNotEmpty) ?: file
 
+    internal fun storedReleaseRepository(context: Context, file: String): String? =
+        readProvenance(File(packagesDir(context), safeName(file)))?.optString("repository")?.takeIf(String::isNotEmpty)
+
     private fun receiptMatches(file: File, item: CatalogItem): Boolean = runCatching {
         if (file.length() != item.size) return false
         val receipt = readProvenance(file) ?: return false
@@ -1786,9 +1805,38 @@ object ComponentsManager {
     internal fun <T> forTool(comp: String, toolDir: String?, items: List<T>, selected: String? = null, file: (T) -> String): List<T> =
         if (comp != "fex") items else items.filter { file(it) == selected || fexFits(toolDir, file(it)) }
 
-    private fun launchStoredFex(context: Context, toolDir: String, file: String): String? {
+    private fun fexReleaseTag(name: String) = if (bionicFex(name)) DD_BIONIC else "FexCore-Linux"
+
+    private fun storedFexRelease(context: Context, name: String): String? {
+        val dir = packagesDir(context)
+        val release = fexReleaseTag(name)
+        val repo = catalogRepository(release)
+        val sourceId = RepositorySources.source(repo).id
+        fun matches(receipt: JSONObject) = receipt.optString("scope") == sourceScope("fex") &&
+            receipt.optString("repository") == repo && receipt.optString("sourceId") == sourceId &&
+            receipt.optString("tag") == release && receipt.optString("name") == name
+        val legacy = File(dir, safeName(name))
+        val qualified = dir.listFiles { file -> file.name != legacy.name && file.name.endsWith(".wcp") }
+            .orEmpty().sortedBy { it.name }
+            .firstOrNull { file -> Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && readProvenance(file)?.let(::matches) == true }
+        return qualified?.name ?: legacy.takeIf {
+            Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) && readProvenance(it)?.let(::matches) != false
+        }?.name
+    }
+
+    internal fun storedTwinLookup(context: Context): (String) -> String? {
+        val found = HashMap<String, String?>()
+        return { file ->
+            fexTwin(storedReleaseName(context, file))?.let { name ->
+                if (!found.containsKey(name)) found[name] = storedFexRelease(context, name)
+                found[name]
+            }
+        }
+    }
+
+    internal fun launchStoredFex(context: Context, toolDir: String, file: String): String? {
         val release = storedReleaseName(context, file)
-        return if (fexFits(toolDir, release)) file else fexTwin(release)?.takeIf { isStored(context, it) }
+        return if (fexFits(toolDir, release)) file else fexTwin(release)?.let { storedFexRelease(context, it) }
     }
 
     internal fun forStoredTool(comp: String, toolDir: String?, items: List<Package>, selected: String? = null): List<Package> =
@@ -1821,13 +1869,13 @@ object ComponentsManager {
     }
 
     fun selectedPackages(context: Context): Set<String> = synchronized(lock) {
-        packagesInUse(loadState(context), protons(context))
+        packagesInUse(loadState(context), protons(context), storedTwinLookup(context)) { storedReleaseName(context, it) }
     }
 
     fun deleteUnused(context: Context, file: String): Boolean = synchronized(lock) {
         val name = safeName(file)
         val f = File(packagesDir(context), name)
-        if (!f.isFile || name in packagesInUse(loadState(context), protons(context))) return false
+        if (!f.isFile || name in packagesInUse(loadState(context), protons(context), storedTwinLookup(context)) { storedReleaseName(context, it) }) return false
         deletePackage(context, name)
         true
     }
@@ -1876,8 +1924,11 @@ object ComponentsManager {
     internal fun autoChoiceStale(entry: JSONObject?, wantedFile: String?): Boolean =
         entry != null && entry.optBoolean("auto") && entry.optString("file") != wantedFile
 
+    internal fun catalogRepository(release: String): String =
+        if (release == DD_BIONIC || release == DD_XBOX || release == DD_NIGHTLY) DD_COMPONENTS else NIGHTLIES
+
     internal fun catalogMatch(items: List<CatalogItem>, file: String, release: String): CatalogItem? =
-        items.firstOrNull { it.file == file && it.release == release && it.repository == (if (release in setOf(DD_BIONIC, DD_XBOX, DD_NIGHTLY)) DD_COMPONENTS else NIGHTLIES) }
+        items.firstOrNull { it.file == file && it.release == release && it.repository == catalogRepository(release) }
 
     private val forcedLock = Any()
 
@@ -2131,9 +2182,6 @@ object ComponentsManager {
         }
     }
 
-    private val downloadLocks = Array(64) { Any() }
-    private const val PARTIAL_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000L
-
     fun download(context: Context, item: CatalogItem, progress: (Int) -> Unit): Package {
         val repository = RepositorySources.canonicalRepository(item.repository)
         val legacyUnbound = repository in DOWNLOAD_REPOS &&
@@ -2159,29 +2207,18 @@ object ComponentsManager {
         require(Hashes.isGithubSha256(item.digest)) { context.getString(R.string.cmgr_list_predates_checksums) }
         require(item.size in 1..(2L * 1024 * 1024 * 1024)) { "Component archive has an invalid size" }
         val dest = File(packagesDir(context), safeName(item.localFile))
-        val staging = File(dest.parentFile, ".downloads").apply { mkdirs() }
+        val staging = File(dest.parentFile, ".downloads")
         val artifactKey = RepositorySources.digest("${item.comp}:${item.sourceId}:${item.url}:${item.digest}")
-        val part = File(staging, "$artifactKey.part")
-        val stripe = downloadLocks[(artifactKey.hashCode() and Int.MAX_VALUE) % downloadLocks.size]
+        val sha256 = item.digest.substringAfter(':')
         val current = {
             generation == null || RepositorySources.isCurrent(context, sourceScope(item.comp), sourceBuiltIns(item.comp), item.sourceId, generation)
         }
-        return synchronized(stripe) {
-            staging.listFiles { f -> System.currentTimeMillis() - f.lastModified() > PARTIAL_LIFETIME_MS }
-                ?.map { File(staging, it.name.removeSuffix(".resume.properties")) }
-                ?.filter { it.name.endsWith(".part") }
-                ?.distinct()
-                ?.forEach { stale ->
-                    val key = stale.name.removeSuffix(".part")
-                    if (downloadLocks[(key.hashCode() and Int.MAX_VALUE) % downloadLocks.size] === stripe) Downloader.clearPartial(stale)
-                }
+        return ResumableDownloads.withPartial(staging, artifactKey) { part ->
             var resume = false
             try {
                 check(current()) { "Component source changed while downloading" }
-                check(!Files.isSymbolicLink(part.toPath())) { "Invalid component download staging file" }
-                if (!packageDownloader(item.url, part, item.digest.substringAfter(':'), progress)) {
-                    resume = current() && part.length() in 1 until item.size && Downloader.hasResumablePartial(part)
-                    if (resume) part.setLastModified(System.currentTimeMillis())
+                if (!packageDownloader(item.url, part, sha256, progress)) {
+                    resume = current() && ResumableDownloads.retain(part, item.size, sha256)
                     error(context.getString(R.string.user_apps_download_failed))
                 }
                 val partIdentity = fileIdentity(part)

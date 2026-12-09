@@ -2,6 +2,7 @@ package com.droiddeck.launcher.gpu
 
 import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.artifact.GitHubArtifacts
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -16,10 +17,61 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class TurnipSourcesTest {
+    @Test fun interruptedDriverDownloadResumesAndEachInstallerGetsItsOwnVerifiedArchive() {
+        val context = RuntimeEnvironment.getApplication()
+        val source = TurnipReleases.sources(context).first()
+        val zip = ByteArray(64_000) { (it % 251).toByte() }
+        val requests = CopyOnWriteArrayList<Pair<String?, String?>>()
+        val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val worker = thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                socket.use {
+                    val headers = it.getInputStream().bufferedReader(Charsets.US_ASCII).lineSequence()
+                        .takeWhile(String::isNotEmpty).toList()
+                    fun header(name: String) = headers.firstOrNull { it.startsWith("$name:", ignoreCase = true) }
+                        ?.substringAfter(':')?.trim()
+                    val range = header("Range")
+                    requests.add(range to header("If-Range"))
+                    val start = range?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
+                    val status = if (range == null) "200 OK" else "206 Partial Content"
+                    val contentRange = if (range == null) "" else "Content-Range: bytes $start-${zip.lastIndex}/${zip.size}\r\n"
+                    val reply = "HTTP/1.1 $status\r\n${contentRange}ETag: \"driver-v1\"\r\n" +
+                        "Content-Length: ${zip.size - start}\r\nConnection: close\r\n\r\n"
+                    val out = it.getOutputStream()
+                    out.write(reply.toByteArray(Charsets.US_ASCII))
+                    out.write(zip, start, if (requests.size == 1) 8192 else zip.size - start)
+                }
+            }
+        }
+        try {
+            val asset = TurnipReleases.Asset(
+                source.repository, "r1", "driver.zip", "http://127.0.0.1:${server.localPort}/driver.zip",
+                zip.size.toLong(), false, "Turnip", RepositorySources.sha256(zip),
+                sourceId = source.id, repository = source.repository, assetId = 3,
+            )
+            assertTrue(runCatching { TurnipReleases.download(context, asset) {} }.isFailure)
+            val first = TurnipReleases.download(context, asset) {}
+            val second = TurnipReleases.download(context, asset) {}
+            assertEquals(listOf(null to null, "bytes=8192-" to "\"driver-v1\"", null to null), requests.toList())
+            assertNotEquals(first, second)
+            assertArrayEquals(zip, first.readBytes())
+            assertTrue(first.delete())
+            assertArrayEquals(zip, second.readBytes())
+        } finally {
+            server.close()
+            worker.join(5000)
+        }
+    }
+
     @Test
     fun partialAndWarmFailuresKeepDriverRowsAndReportTheRateLimit() {
         val context = RuntimeEnvironment.getApplication()

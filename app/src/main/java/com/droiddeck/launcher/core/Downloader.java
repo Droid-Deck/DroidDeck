@@ -217,8 +217,8 @@ public final class Downloader {
         return new File(dest.getPath() + ".resume.properties");
     }
 
-    public static boolean hasResumablePartial(File destination) {
-        return destination.isFile() && destination.length() > 0 && resumeFile(destination).isFile();
+    static boolean hasResumablePartial(File destination, String expectedSha256) {
+        return destination.isFile() && destination.length() > 0 && readIdentity(destination, expectedSha256).etag != null;
     }
 
     public static void clearPartial(File destination) {
@@ -231,13 +231,20 @@ public final class Downloader {
     }
 
     private static Identity loadIdentity(File dest, boolean resume, String expectedSha256) {
-        Identity identity = new Identity();
-        File marker = resumeFile(dest);
         if (!resume || !dest.isFile() || dest.length() == 0) {
-            marker.delete();
-            return identity;
+            resumeFile(dest).delete();
+            return new Identity();
         }
-        try (FileInputStream in = new FileInputStream(marker)) {
+        Identity identity = readIdentity(dest, expectedSha256);
+        if (identity.etag == null && !discardPartial(dest, identity)) {
+            Log.w(TAG, "could not discard unidentified partial " + dest);
+        }
+        return identity;
+    }
+
+    private static Identity readIdentity(File dest, String expectedSha256) {
+        Identity identity = new Identity();
+        try (FileInputStream in = new FileInputStream(resumeFile(dest))) {
             Properties p = new Properties();
             p.load(in);
             String source = p.getProperty("source");
@@ -247,11 +254,9 @@ public final class Downloader {
                     && expected.equals(expectedSha256 == null ? "" : expectedSha256.toLowerCase(java.util.Locale.ROOT))) {
                 identity.source = source;
                 identity.etag = etag;
-                return identity;
             }
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException ignored) {
         }
-        if (!discardPartial(dest, identity)) Log.w(TAG, "could not discard unidentified partial " + dest);
         return identity;
     }
 
@@ -285,12 +290,9 @@ public final class Downloader {
                                    java.util.function.Consumer<Float> progress) {
         if (isCancelled(cancelled)) return Outcome.CANCELLED;
         HttpURLConnection connection = null;
-        long have = resume && destination.isFile() ? destination.length() : 0;
+        long have = resume && url.equals(identity.source) && strongETag(identity.etag) && destination.isFile()
+                ? destination.length() : 0;
         try {
-            if (have > 0 && (!url.equals(identity.source) || !strongETag(identity.etag))) {
-                if (!discardPartial(destination, identity)) return Outcome.RETRY;
-                have = 0;
-            }
             connection = open(url, STALL_TIMEOUT_MS);
             if (cancelled instanceof Cancellation) ((Cancellation) cancelled).attach(connection);
             if (have > 0) {
@@ -309,36 +311,38 @@ public final class Downloader {
                 return code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_GONE
                         ? Outcome.FATAL : Outcome.RETRY;
             }
-            boolean appending = code == HttpURLConnection.HTTP_PARTIAL;
-            if (appending && !rangeStartsAt(connection.getHeaderField("Content-Range"), have)) {
+            boolean partialResponse = code == HttpURLConnection.HTTP_PARTIAL;
+            String contentRange = connection.getHeaderField("Content-Range");
+            if (partialResponse && !rangeStartsAt(contentRange, have)) {
+                if (have == 0) {
+                    failed(url, "unexpected Content-Range");
+                    return Outcome.RETRY;
+                }
                 connection.disconnect();
                 if (!discardPartial(destination, identity)) return Outcome.RETRY;
                 return attempt(url, destination, false, identity, expectedSha256, cancelled, progress);
             }
+            boolean appending = partialResponse && have > 0;
             String etag = connection.getHeaderField("ETag");
-            if (have > 0 && appending && (!strongETag(etag) || !etag.equals(identity.etag))) {
+            if (appending && (!strongETag(etag) || !etag.equals(identity.etag))) {
                 connection.disconnect();
                 if (!discardPartial(destination, identity)) return Outcome.RETRY;
                 return attempt(url, destination, false, identity, expectedSha256, cancelled, progress);
-            }
-            if (!appending && have > 0) {
-                if (!discardPartial(destination, identity)) return Outcome.RETRY;
-                have = 0;
             }
             if (!appending) have = 0;
             long length = connection.getContentLengthLong();
-            long total = appending ? rangeTotal(connection.getHeaderField("Content-Range")) : -1;
+            long total = partialResponse ? rangeTotal(contentRange) : -1;
             if (total < 0) total = length < 0 ? -1 : length + have;
             File parent = destination.getParentFile();
             if (parent != null && !parent.isDirectory()) parent.mkdirs();
-            identity.source = url;
-            identity.etag = strongETag(etag) ? etag : null;
-            saveIdentity(destination, identity, expectedSha256);
             long written = have;
             InputStream input = connection.getInputStream();
             if (cancelled instanceof Cancellation) ((Cancellation) cancelled).attach(input);
             try (InputStream in = new BufferedInputStream(input, 1 << 16);
                  OutputStream out = new FileOutputStream(destination, appending)) {
+                identity.source = url;
+                identity.etag = strongETag(etag) ? etag : null;
+                saveIdentity(destination, identity, expectedSha256);
                 byte[] buffer = new byte[1 << 16];
                 long lastReport = 0;
                 for (int read = in.read(buffer); read > 0; read = in.read(buffer)) {
