@@ -329,6 +329,9 @@ class DrawerActions(
     val onFrameGenReset: () -> Unit = {},
     val fpsLimit: Int = 0,
     val onFpsLimit: (Int) -> Unit = {},
+    /** The system frame interpolation probe; null where the phone has no such interpolation. */
+    val systemFrc: Boolean? = null,
+    val onSystemFrc: (Boolean) -> Unit = {},
     val cornerTap: Boolean = false,
     val onCornerTap: (Boolean) -> Unit = {},
     val blackFrameInsertion: Boolean = false,
@@ -979,7 +982,31 @@ private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (Stri
             stringResource(R.string.drawer_low_latency_hint), a.lowLatency,
             chipModifier = track("low-latency"), onChange = a.onLowLatency)
     }
+    a.systemFrc?.let { on -> SystemFrcSettings(host, on, track, a.onSystemFrc) }
     DroidDeckHudSettings(host, a, track)
+}
+
+@Composable
+private fun SystemFrcSettings(host: MenuHost, on: Boolean, track: (String) -> Modifier, onChange: (Boolean) -> Unit) {
+    // The property changes when the game assistant's toggle does, so it is re-read while the menu is open.
+    var interpolating by remember { mutableStateOf(SessionPrefs.systemFrcInterpolating()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            interpolating = SessionPrefs.systemFrcInterpolating()
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    val status = stringResource(when (interpolating) {
+        true -> R.string.system_frc_status_on
+        false -> R.string.system_frc_status_off
+        null -> R.string.system_frc_status_unused
+    })
+    SettingsGroup(stringResource(R.string.system_frc_title), key = "performance-system-frc", detail = summary(status)) {
+        ToggleRow(host, "system-frame-interpolation", stringResource(R.string.display_system_frc),
+            stringResource(R.string.display_system_frc_summary), on,
+            chipModifier = track("system-frame-interpolation"), onChange = onChange)
+        SettingsRow(stringResource(R.string.system_frc_status_label), status) {}
+    }
 }
 
 

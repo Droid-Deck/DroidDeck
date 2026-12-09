@@ -648,6 +648,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var backActionsInverted by mutableStateOf(false)
     private var backDoubleTapMs by mutableStateOf(500)
     private var lowLatency by mutableStateOf(true)
+    private var systemFrcOn by mutableStateOf(false)
     private var evdevMouseOn by mutableStateOf(false)
     private var directCursorOn by mutableStateOf(false)
     private var mouseWriter: com.droiddeck.launcher.input.FakeInputWriter? = null
@@ -2019,6 +2020,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 SessionPrefs.setBackActionsInverted(this@SessionActivity, inverted)
                 backActionsInverted = inverted
             },
+            systemFrc = if (SessionPrefs.systemFrcSupported) systemFrcOn else null,
+            onSystemFrc = { on ->
+                SessionPrefs.setSystemFrcProbe(this@SessionActivity, SessionState.mode, on)
+                systemFrcOn = on
+                if (com.droiddeck.launcher.wayland.CompositorHost.isStarted) WaylandCompositor.nativeSetSystemFrcProbe(on)
+            },
             lowLatency = lowLatency,
             onLowLatency = { on ->
                 SessionPrefs.setLowLatency(this@SessionActivity, on)
@@ -2945,6 +2952,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         physicalShortcuts.bindings = PhysicalShortcuts.read(this)
         backDoubleTapMs = SessionPrefs.backDoubleTapMs(this)
         lowLatency = SessionPrefs.lowLatency(this)
+        systemFrcOn = SessionPrefs.systemFrcProbe(this, SessionState.mode)
         evdevMouseOn = SessionPrefs.evdevMouse(this)
         if (!evdevMouseOn) releaseEvdevMouse()
         directCursorOn = SessionPrefs.directCursor(this)
@@ -6595,7 +6603,24 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
 
+    private val systemFrcTipShown = mutableSetOf<String>()
+    private val systemFrcUneven: () -> Unit = { runOnUiThread { maybeShowSystemFrcTip() } }
+
+    /** Once per game and session, unless turned off for good: how to give the interpolation a steady frame rate. */
+    private fun maybeShowSystemFrcTip() {
+        if (isFinishing || !systemFrcOn || !SessionPrefs.systemFrcSupported || SessionPrefs.systemFrcTipOff(this)) return
+        if (SessionPrefs.systemFrcInterpolating() == true) return
+        if (!systemFrcTipShown.add(SessionState.gameId ?: "session")) return
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.system_frc_tip_title)
+            .setMessage(R.string.system_frc_tip_body)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNeutralButton(R.string.system_frc_tip_never) { _, _ -> SessionPrefs.setSystemFrcTipOff(this) }
+            .show()
+    }
+
     override fun onStart() {
+        com.droiddeck.launcher.session.SystemFrcPacing.listener = systemFrcUneven
         super.onStart()
         if (runtimeRemovalBlocked) return
         started = true
@@ -7440,6 +7465,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     override fun onDestroy() {
+        if (com.droiddeck.launcher.session.SystemFrcPacing.listener === systemFrcUneven)
+            com.droiddeck.launcher.session.SystemFrcPacing.listener = null
         com.droiddeck.launcher.session.xr.XrPanels.clearMenuHost(this)
         if (drawerXr) com.droiddeck.launcher.session.xr.XrPanels.hideMenu()
         uiHandler.removeCallbacks(panelHeldCheck)

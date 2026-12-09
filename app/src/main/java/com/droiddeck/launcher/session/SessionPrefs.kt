@@ -1937,11 +1937,30 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("zeroCopy.${prefMode(mode)}", on).apply()
     }
 
+    /** The uneven-frame-rate tip for the system frame interpolation was turned off for good. */
+    fun systemFrcTipOff(context: Context): Boolean = prefs(context).getBoolean("systemFrcTipOff", false)
+
+    fun setSystemFrcTipOff(context: Context) {
+        prefs(context).edit().putBoolean("systemFrcTipOff", true).apply()
+    }
+
     fun systemFrcProbe(context: Context, mode: String): Boolean =
         prefs(context).getBoolean("systemFrcProbe.${prefMode(mode)}", false)
 
     fun setSystemFrcProbe(context: Context, mode: String, on: Boolean) {
         prefs(context).edit().putBoolean("systemFrcProbe.${prefMode(mode)}", on).apply()
+    }
+
+    /**
+     * Whether the system's frame interpolation is running now: null until it has run once since boot, when its
+     * rate property first appears.
+     */
+    fun systemFrcInterpolating(): Boolean? = try {
+        val v = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+            .invoke(null, "vendor.gpp.gfrc.interp.rate") as String
+        if (v.isEmpty()) null else (v.toIntOrNull() ?: 0) > 0
+    } catch (_: Exception) {
+        null
     }
 
     /** Qualcomm's GPP frame interpolation, which some makers' game assistants switch on per app. */
