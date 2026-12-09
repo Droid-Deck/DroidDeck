@@ -1,6 +1,9 @@
-'''Regression tests for tools/ime/prepare.py RPM extraction.'''
+'''Regression tests for tools/ime/prepare.py RPM downloads and extraction.'''
 
 import contextlib
+import errno
+import hashlib
+import io
 import importlib.util
 import os
 from pathlib import Path
@@ -10,6 +13,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest import mock
+from urllib.error import HTTPError, URLError
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / 'ime' / 'prepare.py'
@@ -38,6 +42,59 @@ def _newc(files):
     archive += trailer
     archive += NUL * (-(110 + len(trailer)) % 4)
     return bytes(archive)
+
+
+class DownloadTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.payload = b'verified RPM bytes'
+        self.spec = {'filename': 'demo.rpm', 'url': 'https://example.test/demo.rpm',
+                     'sha256': hashlib.sha256(self.payload).hexdigest()}
+
+    def test_download_recovers_from_runner_network_errors(self):
+        unreachable = URLError(OSError(errno.ENETUNREACH, 'network is unreachable'))
+        reset = URLError(ConnectionResetError(errno.ECONNRESET, 'connection reset by peer'))
+        with mock.patch('time.sleep') as sleep, mock.patch.object(
+                PREPARE.urllib.request, 'urlopen',
+                side_effect=[unreachable, reset, io.BytesIO(self.payload)]) as request:
+            path = PREPARE.fetch(self.root, self.spec)
+        self.assertEqual(path.read_bytes(), self.payload)
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
+        self.assertEqual(list(self.root.iterdir()), [path])
+
+    def test_retry_budget_exhaustion_does_not_publish_download(self):
+        with mock.patch('time.sleep'), mock.patch.object(
+                PREPARE.urllib.request, 'urlopen', side_effect=TimeoutError('timed out')) as request:
+            with self.assertRaisesRegex(OSError, 'demo.rpm: timed out'):
+                PREPARE.fetch(self.root, self.spec)
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_permanent_http_error_is_not_retried(self):
+        missing = HTTPError(self.spec['url'], 404, 'not found', None, None)
+        with mock.patch('time.sleep') as sleep, mock.patch.object(
+                PREPARE.urllib.request, 'urlopen', side_effect=missing) as request:
+            with self.assertRaisesRegex(OSError, 'HTTP Error 404'):
+                PREPARE.fetch(self.root, self.spec)
+        request.assert_called_once()
+        sleep.assert_not_called()
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_hash_mismatch_leaves_existing_package_untouched(self):
+        path = self.root / self.spec['filename']
+        path.write_bytes(self.payload)
+        with mock.patch('time.sleep') as sleep, mock.patch.object(
+                PREPARE.urllib.request, 'urlopen',
+                return_value=io.BytesIO(b'wrong bytes')) as request:
+            with self.assertRaisesRegex(ValueError, 'SHA256 mismatch'):
+                PREPARE.fetch(self.root, self.spec)
+        request.assert_called_once()
+        sleep.assert_not_called()
+        self.assertEqual(path.read_bytes(), self.payload)
+        self.assertEqual(list(self.root.iterdir()), [path])
 
 
 class ExtractTests(unittest.TestCase):

@@ -3163,20 +3163,34 @@ static int64_t scene_next_due(int64_t now, int64_t due, int limit) {
     return due > 0 && now - due < interval ? due + interval : now + interval;
 }
 
-static struct wl_event_source *g_pictures_source;
+static struct wl_event_source *g_answer_source, *g_pictures_source;
+static int on_engine_answer(int fd, uint32_t mask, void *data);
 static int on_pictures_finished(int fd, uint32_t mask, void *data);
 
 static void watch_queued_frames(void) {
-    const int pictures = sc_layer_queue_fd();
+    struct wl_event_loop *loop = wl_display_get_event_loop(g_display);
+    const int answer = vkp_framegen_answer_fd(), pictures = sc_layer_queue_fd();
+    if (!g_answer_source && answer >= 0)
+        g_answer_source = wl_event_loop_add_fd(loop, answer, WL_EVENT_READABLE, on_engine_answer, NULL);
     if (!g_pictures_source && pictures >= 0)
-        g_pictures_source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), pictures, WL_EVENT_READABLE,
-                                                 on_pictures_finished, NULL);
+        g_pictures_source = wl_event_loop_add_fd(loop, pictures, WL_EVENT_READABLE, on_pictures_finished, NULL);
+}
+
+static int on_engine_answer(int fd, uint32_t mask, void *data) {
+    uint64_t answers;
+    if (read(fd, &answers, sizeof(answers)) < 0 && errno != EAGAIN) return 0;
+    sc_layer_queue_pump(0);
+    watch_queued_frames();
+    release_due_buffers();
+    arm_release_timer();
+    wl_display_flush_clients(g_display);
+    return 0;
 }
 
 static int on_pictures_finished(int fd, uint32_t mask, void *data) {
     wl_event_source_remove(g_pictures_source);
     g_pictures_source = NULL;
-    sc_layer_queue_pump();
+    sc_layer_queue_pump(0);
     watch_queued_frames();
     return 0;
 }
@@ -3228,6 +3242,7 @@ static void render_scene(void) {
     int rendered = 0;
     int fx_on = vkp_effects_active();
     int framegen = vkp_framegen_active();
+    if (!framegen) vkp_framegen_idle();
     const int cardboard = vkp_cardboard_active();
     struct hdr_scene hs;
     int hdr_route = hdr_plan(&dl, w, h, fx_on, framegen, &hs);
@@ -3358,7 +3373,7 @@ static void render_scene(void) {
     if (li >= 0 || ls) {
         vkp_apply_window_request();
         int r = -1;
-        const int fg_pass = framegen && (fx_on || queues) && li >= 0;
+        const int fg_pass = framegen && (fx_on || queues || vkp_framegen_late_real()) && li >= 0;
         if (framegen && li >= 0) settle_unwaited();
         const int generated = (framegen && li >= 0)
                                   ? sc_layer_present_generated(&dl.d[li], 1, NULL, w, h, fg_pass,
@@ -5159,6 +5174,7 @@ static int on_stats_timer(void *data) {
                    "draw - expect a black picture (main device %u:%u)", ci->name,
                    (unsigned)major(g_main_device), (unsigned)minor(g_main_device));
     }
+    if (now_ns() - g_game_frame_ns >= 2000000000LL) vkp_framegen_idle();
     if (g_content_fps > 0 && now_ns() - g_game_frame_ns >= 2000000000LL) {
         g_content_fps = 0;
         g_cadence_ns = 0;

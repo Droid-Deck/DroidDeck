@@ -83,6 +83,7 @@ int vkp_effects_upscaling(void) { return 0; }
 int vkp_effects_sharpening(void) { return 0; }
 int vkp_effects_postprocessing(void) { return 0; }
 void vkp_effects_release_generated_sources(void) {}
+int vkp_effects_light_upscaler(void) { return 0; }
 int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) { (void)in_w; (void)in_h; (void)out_w; (void)out_h; assert(0); return 0; }
 VkImage vkp_effects_run_before_generated(VkCommandBuffer c, VkImage i, int w, int h, int *rw, int *rh) {
     assert(0); *rw = w; *rh = h; return i;
@@ -112,8 +113,13 @@ void vkp_framegen_set_layer_timing(int layer) {}
 void vkp_framegen_completed(void) {}
 void zfg_discard_history_update(void) {}
 void zfg_commit_history_update(void) {}
-int vkp_framegen_queues(void) { return 0; }
+int vkp_framegen_lsfg_npu(void) { return 0; }
 int vkp_framegen_pass_queues(void) { return 0; }
+int vkp_framegen_queue_ready(int make_room) { return 0; }
+int vkp_framegen_queue_out(VkCommandBuffer c, VkImage g[VKP_FG_MAX_GENERATIONS], VkImage *r, int *w, int *h) { return 0; }
+VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) { return VK_NULL_HANDLE; }
+int vkp_framegen_queue_out_direct(VkCommandBuffer c, const VkImage *di, const VkImageView *dv, int dc,
+                                  VkImage g[VKP_FG_MAX_GENERATIONS], VkImage *r, int *w, int *h) { return 0; }
 void vkp_gpu_busy_device(VkPhysicalDevice p, VkDevice d, uint32_t f) {}
 void vkp_gpu_busy_device_lost(void) {}
 void hdrc_bind_device(VkDevice d, const VkPhysicalDeviceMemoryProperties *m) {}

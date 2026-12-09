@@ -269,6 +269,22 @@ int vkp_framegen_queues(void) { return engine_on && !waits && vkp_queue_supporte
 void vkp_framegen_set_paced_route(int composed) {}
 int vkp_framegen_pass_queues(void) { return !zerofg_pass && vkp_framegen_queues(); }
 void vkp_framegen_presented(int n) {}
+/* The NPU route (main's queue for it) is off here: these frames are LSFG's own on the GPU. */
+int vkp_framegen_lsfg_npu(void) { return 0; }
+VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) { return VK_NULL_HANDLE; }
+void vkp_framegen_queue_drop(void) {}
+int vkp_framegen_queue_out(VkCommandBuffer cmd, VkImage gens[VKP_FG_MAX_GENERATIONS], VkImage *real, int *w, int *h) { return 0; }
+int vkp_framegen_queue_out_direct(VkCommandBuffer cmd, const VkImage *dst_images, const VkImageView *dst_views, int dst_count,
+                                  VkImage gens[VKP_FG_MAX_GENERATIONS], VkImage *real, int *w, int *h) { return 0; }
+int vkp_framegen_queue_peek(int make_room, int *w, int *h, int *ngen) { return 0; }
+int vkp_framegen_queue_ready(int make_room) { return 0; }
+void vkp_framegen_queue_shown(int generated) {}
+void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb) {}
+void vkp_framegen_t2_forget_fd(int fd) {}
+int vkp_framegen_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, int w, int h) { return 0; }
+int vkp_framegen_t2_supported(int w, int h) { return 0; }
+int vkp_framegen_t2_take(int make_room, fge_t2_done *out) { return 0; }
+int vkp_effects_light_upscaler(void) { return 0; }
 
 /* ---------- what is not the subject ---------- */
 int __android_log_print(int p, const char *t, const char *f, ...) { return 0; }
@@ -340,11 +356,11 @@ static void frame(void) {
 /* What happens between two game frames: the GPU ends `done` passes, and the panel refreshes three times. */
 static void between(int done) {
     finish(done);
-    sc_layer_queue_pump();
+    sc_layer_queue_pump(0);
     refresh(); refresh(); refresh();
 }
 static void drain(void) {
-    for (int i = 0; i < 200; i++) { finish(1); sc_layer_queue_pump(); refresh(); }
+    for (int i = 0; i < 200; i++) { finish(1); sc_layer_queue_pump(0); refresh(); }
     assert(sc_layer_queue_fd() < 0);
 }
 /* Nothing is shown twice or after something newer. */
@@ -360,7 +376,7 @@ static int in_order(void) {
 static void order(void) {
     for (int i = 0; i < 400; i++) {
         frame();
-        for (int e = 0; e < 3; e++) { finish(1); sc_layer_queue_pump(); refresh(); }
+        for (int e = 0; e < 3; e++) { finish(1); sc_layer_queue_pump(0); refresh(); }
     }
     drain();
     assert(in_order() == 400 && nshown == 400 * 3 && blocked == 0 && idles == 0 && close_presents == 0);
@@ -372,7 +388,7 @@ static void behind(void) {
         frame();
         refresh();
         if (i >= 2) finish(1);
-        sc_layer_queue_pump();
+        sc_layer_queue_pump(0);
         refresh(); refresh();
     }
     drain();
@@ -395,7 +411,7 @@ static void uneven(void) {
     for (int i = 0; i < 300; i++) {
         generations = 1 + i % 2;
         frame();
-        for (int e = 0; e < 3 - i % 2; e++) { finish(3); sc_layer_queue_pump(); refresh(); }
+        for (int e = 0; e < 3 - i % 2; e++) { finish(3); sc_layer_queue_pump(0); refresh(); }
     }
     drain();
     assert(in_order() == 300 && close_presents == 0 && blocked == 0);
@@ -407,7 +423,7 @@ static void mixed(void) {
     for (int i = 0; i < 300; i++) {
         waits = i % 7 == 0;
         frame();
-        for (int e = 0; e < 3; e++) { finish(rand() % 2); sc_layer_queue_pump(); refresh(); }
+        for (int e = 0; e < 3; e++) { finish(rand() % 2); sc_layer_queue_pump(0); refresh(); }
     }
     drain();
     assert(in_order() > 250 && blocked > 0);
@@ -417,7 +433,7 @@ static void mixed(void) {
 static void stopped(void) {
     for (int i = 0; i < 40; i++) { frame(); between(3); }
     assert(layer_pool() == 16);
-    frame(); frame(); frame(); finish(1); sc_layer_queue_pump();
+    frame(); frame(); frame(); finish(1); sc_layer_queue_pump(0);
     const int before = nshown;
     assert(sc_layer_queue_fd() >= 0);
     sc_layer_hide();
