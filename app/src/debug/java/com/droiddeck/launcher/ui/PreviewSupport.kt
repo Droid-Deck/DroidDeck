@@ -88,5 +88,5 @@ internal fun sampleDrawerActions(
     onKeyboard = {}, onHardwareKeyboard = {},
     onSteamMenu = if (steam) ({}) else null, onQam = if (steam) ({}) else null,
     onLaunchAndroidApp = { _, _ -> }, onBackground = {}, onShareLogs = {}, onStop = {}, onClose = {},
-    inputGame = inputGame, onEditLayout = {},
+    inputGame = inputGame, gesturesForGame = inputGame != null, onEditLayout = {},
 )

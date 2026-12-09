@@ -2042,6 +2042,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onInputSettings = { leaveImmersiveForDialog(); releasePads(); drawerOpen = false; inputEditor = null; inputSettingsOpen = true },
             onInputSelection = { releasePads(); refreshInputProfile() },
             inputGame = inputGameKey()?.let { it to inputGameName() },
+            gesturesForGame = gestureGame != null && bottomGameKey() == gestureGame,
             onEditButtons = { openInputEditor(InputRole.PHYSICAL) },
             onEditLayout = when {
                 oscMode == SessionPrefs.OSC_NEVER -> null

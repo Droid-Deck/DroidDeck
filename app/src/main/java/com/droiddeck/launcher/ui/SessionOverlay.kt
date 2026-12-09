@@ -378,6 +378,7 @@ class DrawerActions(
     val onInputSelection: (com.droiddeck.launcher.input.InputRole?) -> Unit = {},
     /** The game in front, as its key and name, when its controls can differ from the profile's. */
     val inputGame: Pair<String, String>? = null,
+    val gesturesForGame: Boolean = false,
     val onEditButtons: () -> Unit = {},
     val onEditLayout: (() -> Unit)? = null,
     val onGestureSettings: () -> Unit = {},
@@ -1896,7 +1897,7 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
 /** Touch gestures are saved per game while one runs, unlike the rest of the touch settings beside them. */
 @Composable
 private fun perGame(a: DrawerActions, hint: String?): String? =
-    if (a.inputGame == null) hint else listOfNotNull(hint, stringResource(R.string.flow_scope_this_game)).joinToString(" ")
+    if (!a.gesturesForGame) hint else listOfNotNull(hint, stringResource(R.string.flow_scope_this_game)).joinToString(" ")
 
 @Composable
 private fun RelativeMouseRow(host: MenuHost, a: DrawerActions, modifier: Modifier) {
