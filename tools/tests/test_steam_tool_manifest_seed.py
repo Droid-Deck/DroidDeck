@@ -211,7 +211,7 @@ class SteamToolManifestSeedTest(unittest.TestCase):
 
     def test_a_seeded_runtime_without_files_is_updated_once_x86_64_proton_is_installed(self):
         self.seed()
-        self.proton("DroidDeck-Proton 11-14.5")
+        self.proton("DroidDeck-Proton 11-14.5", x86_64=False)
         self.assertEqual(self.runtime_downloads(), [])
         self.proton("DroidDeck-Proton 11-14.5 x86-64")
         self.assertEqual(self.runtime_downloads(), [(EAC_ID, "update")])
