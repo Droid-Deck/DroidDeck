@@ -1,0 +1,57 @@
+diff --git a/cli/fossilize_replay_linux.hpp b/cli/fossilize_replay_linux.hpp
+index cd54adb..16e457b 100644
+--- a/cli/fossilize_replay_linux.hpp
++++ b/cli/fossilize_replay_linux.hpp
+@@ -68,6 +68,7 @@ static unordered_set<Hash> faulty_spirv_modules;
+ static unsigned active_processes;
+ static unsigned running_processes;
+ static unsigned target_running_processes;
++static unsigned dirty_child_deaths;
+ 
+ static int target_running_processes_static = -1;
+ static bool target_running_processes_io_stall = true;
+@@ -374,6 +375,7 @@ bool ProcessProgress::process_shutdown(int wstatus)
+ 		LOGE("Process index %u (PID: %d) failed to terminate in a clean fashion (signal %d). We cannot continue replaying.\n",
+ 		     index, wait_pid, WTERMSIG(wstatus));
+ 
++		Global::dirty_child_deaths++;
+ 		if (Global::control_block)
+ 			Global::control_block->dirty_process_deaths.fetch_add(1, std::memory_order_relaxed);
+ 		return false;
+@@ -385,6 +387,7 @@ bool ProcessProgress::process_shutdown(int wstatus)
+ 	{
+ 		LOGE("Child process %d terminated before we could receive progress. Cannot continue.\n",
+ 		     wait_pid);
++		Global::dirty_child_deaths++;
+ 		if (Global::control_block)
+ 			Global::control_block->dirty_process_deaths.fetch_add(1, std::memory_order_relaxed);
+ 		return false;
+@@ -971,6 +974,19 @@ static bool poll_children_process_states(vector<ProcessProgress> &child_processe
+ 	return true;
+ }
+ 
++static bool replay_made_progress()
++{
++	auto *block = Global::control_block;
++	if (!block)
++		return false;
++	return block->successful_graphics.load(std::memory_order_relaxed) +
++	       block->successful_compute.load(std::memory_order_relaxed) +
++	       block->successful_raytracing.load(std::memory_order_relaxed) +
++	       block->cached_graphics.load(std::memory_order_relaxed) +
++	       block->cached_compute.load(std::memory_order_relaxed) +
++	       block->cached_raytracing.load(std::memory_order_relaxed) != 0;
++}
++
+ static int run_master_process(const VulkanDevice::Options &opts,
+                               const ThreadedReplayer::Options &replayer_opts,
+                               const vector<const char *> &databases,
+@@ -1426,7 +1442,7 @@ static int run_master_process(const VulkanDevice::Options &opts,
+ 		}
+ 	}
+ 
+-	return EXIT_SUCCESS;
++	return Global::dirty_child_deaths && !replay_made_progress() ? EXIT_FAILURE : EXIT_SUCCESS;
+ }
+ 
+ static ThreadedReplayer *global_replayer = nullptr;
