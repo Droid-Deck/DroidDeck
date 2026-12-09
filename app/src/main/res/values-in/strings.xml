@@ -1393,7 +1393,7 @@
     <string name="desktop_removal_unknown">Perbarui DroidDeck sebelum menghapus versi desktop ini.</string>
     <string name="content_linux_desktop">Desktop Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox, dan emulator Anda</string>
-    <string name="games_empty">Gim yang Anda instal di Steam akan muncul di sini setelah sesi.</string>
+    <string name="games_empty">Masuk ke Steam dari Toko untuk melihat seluruh pustaka Anda di sini.</string>
     <string name="games_play_steam">Mainkan Steam</string>
     <string name="games_play_steamvr">Mainkan SteamVR</string>
     <string name="games_files">File gim</string>
@@ -4176,4 +4176,6 @@
     <string name="theme_custom_rgb">Mode RGB</string>
     <string name="theme_custom_rgb_hint">Menggilir warna utama dan sorotan melalui seluruh spektrum pelangi.</string>
     <string name="theme_custom_rgb_locked">Dikendalikan oleh mode RGB saat aktif.</string>
+<string name="stores_export_library">Ekspor pustaka</string>
+<string name="stores_library_export_failed">Pustaka tidak dapat diekspor. Pilih lokasi lain lalu coba lagi.</string>
 </resources>

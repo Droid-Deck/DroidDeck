@@ -1399,7 +1399,7 @@
     <string name="desktop_removal_unknown">Päivitä DroidDeck ennen tämän työpöytäversion poistamista.</string>
     <string name="content_linux_desktop">Linux-työpöytä</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox ja emulaattorisi</string>
-    <string name="games_empty">Steamissa asentamasi pelit näkyvät tässä istunnon jälkeen.</string>
+    <string name="games_empty">Kirjaudu Steamiin Kaupat-osiossa nähdäksesi koko kirjastosi täällä.</string>
     <string name="games_play_steam">Pelaa Steamissa</string>
     <string name="games_play_steamvr">Pelaa SteamVR:ssä</string>
     <string name="games_files">Pelitiedostot</string>
@@ -4206,4 +4206,6 @@
     <string name="theme_custom_rgb">RGB-tila</string>
     <string name="theme_custom_rgb_hint">Vaihtaa pää- ja korostusväriä sateenkaaren koko värikirjossa.</string>
     <string name="theme_custom_rgb_locked">RGB-tila ohjaa tätä, kun se on käytössä.</string>
+<string name="stores_export_library">Vie kirjasto</string>
+<string name="stores_library_export_failed">Kirjaston vienti epäonnistui. Valitse toinen sijainti ja yritä uudelleen.</string>
 </resources>

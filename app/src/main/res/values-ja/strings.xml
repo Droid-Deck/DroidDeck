@@ -1393,7 +1393,7 @@
     <string name="desktop_removal_unknown">このバージョンのデスクトップを削除する前に、DroidDeckを更新してください。</string>
     <string name="content_linux_desktop">Linuxデスクトップ</string>
     <string name="content_linux_desktop_hint">KDE Plasma、Firefox、エミュレーター</string>
-    <string name="games_empty">Steamでインストールされたゲームは、セッション終了後にここに表示されます。</string>
+    <string name="games_empty">ストアから Steam にサインインすると、ライブラリ全体がここに表示されます。</string>
     <string name="games_play_steam">Steamを実行</string>
     <string name="games_play_steamvr">SteamVRを実行</string>
     <string name="games_files">ゲームファイル</string>
@@ -4176,4 +4176,6 @@
     <string name="theme_custom_rgb">RGB モード</string>
     <string name="theme_custom_rgb_hint">メインカラーと強調表示の色を虹色に切り替えます。</string>
     <string name="theme_custom_rgb_locked">有効時は RGB モードによって制御されます。</string>
+<string name="stores_export_library">ライブラリをエクスポート</string>
+<string name="stores_library_export_failed">ライブラリをエクスポートできませんでした。保存先を変更して、もう一度お試しください。</string>
 </resources>

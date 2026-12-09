@@ -1406,7 +1406,7 @@
     <string name="desktop_removal_unknown">Actualizează DroidDeck înainte de a elimina această versiune de desktop.</string>
     <string name="content_linux_desktop">Desktop Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox și emulatoarele tale</string>
-    <string name="games_empty">Jocurile pe care le instalezi în Steam apar aici după sesiune.</string>
+    <string name="games_empty">Conectează-te la Steam din Magazine pentru a-ți vedea aici întreaga bibliotecă.</string>
     <string name="games_play_steam">Joacă Steam</string>
     <string name="games_play_steamvr">Joacă SteamVR</string>
     <string name="games_files">Fișierele jocului</string>
@@ -4246,4 +4246,6 @@
     <string name="theme_custom_rgb">Mod RGB</string>
     <string name="theme_custom_rgb_hint">Parcurge culorile curcubeului pentru culoarea principală și cea de evidențiere.</string>
     <string name="theme_custom_rgb_locked">Este controlat de modul RGB cât timp este activat.</string>
+<string name="stores_export_library">Exportă biblioteca</string>
+<string name="stores_library_export_failed">Biblioteca nu a putut fi exportată. Alege altă locație și încearcă din nou.</string>
 </resources>

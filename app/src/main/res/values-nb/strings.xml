@@ -1399,7 +1399,7 @@
     <string name="desktop_removal_unknown">Oppdater DroidDeck før du fjerner denne skrivebordsversjonen.</string>
     <string name="content_linux_desktop">Linux-skrivebord</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox og emulatorene dine</string>
-    <string name="games_empty">Spill du installerer i Steam, vises her etter sesjonen.</string>
+    <string name="games_empty">Logg inn på Steam fra Butikker for å se hele biblioteket ditt her.</string>
     <string name="games_play_steam">Spill Steam</string>
     <string name="games_play_steamvr">Spill SteamVR</string>
     <string name="games_files">Spillfiler</string>
@@ -4206,4 +4206,6 @@
     <string name="theme_custom_rgb">RGB-modus</string>
     <string name="theme_custom_rgb_hint">Veksler hovedfargen og fremhevingsfargen gjennom regnbuens farger.</string>
     <string name="theme_custom_rgb_locked">Styres av RGB-modus når den er aktivert.</string>
+<string name="stores_export_library">Eksporter biblioteket</string>
+<string name="stores_library_export_failed">Kunne ikke eksportere biblioteket. Velg en annen plassering og prøv igjen.</string>
 </resources>

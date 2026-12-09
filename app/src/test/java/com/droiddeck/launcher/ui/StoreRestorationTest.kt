@@ -25,7 +25,10 @@ import com.droiddeck.launcher.stores.xbox.XboxBackend
 import com.droiddeck.launcher.stores.xbox.XboxContent
 import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,6 +49,7 @@ class StoreRestorationTest {
     @After fun clear() {
         StoresState.publishDownloads(emptyList())
         StoresState.unfinished = emptyList()
+        StoresState.steamPicking = null
         StoreSizes.onDisk.clear()
         XboxContent.dismiss()
     }
@@ -114,6 +118,70 @@ class StoreRestorationTest {
         compose.onNodeWithText(ctx.getString(R.string.game_stream)).assertExists()
     }
 
+    @Test fun anUninstalledSteamGameKeepsItsDownloadAndFailureControls() {
+        val game = Library.SteamGame(620, "Portal 2", null, Library.NOT_INSTALLED, installed = false)
+        val entry = DownloadEntry(Store.STEAM, "620", game.name, state = DownloadState.RUNNING)
+        StoresState.publishDownloads(listOf(entry))
+        compose.setContent { DroidDeckTheme { GameActions(Store.STEAM, "620", game, null, null, state(), actions(), Modifier) } }
+        compose.onNodeWithText(ctx.getString(R.string.stores_dl_pause)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.stores_dl_cancel)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.stores_play)).assertDoesNotExist()
+
+        compose.runOnIdle { StoresState.publishDownloads(listOf(entry.copy(state = DownloadState.PAUSED))) }
+        compose.onNodeWithText(ctx.getString(R.string.stores_dl_resume)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.stores_dl_cancel)).assertExists()
+
+        compose.runOnIdle { StoresState.publishDownloads(listOf(entry.copy(state = DownloadState.FAILED))) }
+        compose.onNodeWithText(ctx.getString(R.string.stores_dl_resume)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.stores_dl_clear)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.stores_install)).assertDoesNotExist()
+    }
+
+    @Test fun anOwnedSteamGameUsesTheSteamClientWhenNativeInstallIsUnavailable() {
+        val game = Library.SteamGame(620, "Portal 2", null, Library.NOT_INSTALLED, installed = false)
+        val item = CatalogItem(Store.STEAM, "620", "Portal 2", null, owned = true)
+        var sentToSteam = false
+        var nativeInstallAvailable = false
+        compose.setContent {
+            DroidDeckTheme {
+                GameActions(
+                    Store.STEAM, item.id, game, item, null, state(),
+                    actions { sentToSteam = it.appId == game.appId }, Modifier, inStore = true,
+                    nativeInstallAvailable = { nativeInstallAvailable },
+                )
+            }
+        }
+
+        compose.onNodeWithText(ctx.getString(R.string.stores_install)).performClick()
+
+        compose.runOnIdle {
+            assertTrue(sentToSteam)
+            assertNull(StoresState.steamPicking)
+        }
+        compose.runOnIdle {
+            sentToSteam = false
+            nativeInstallAvailable = true
+        }
+        compose.onNodeWithText(ctx.getString(R.string.stores_install)).performClick()
+        compose.runOnIdle {
+            assertFalse(sentToSteam)
+            assertEquals(item, StoresState.steamPicking)
+        }
+    }
+
+    @Test fun anUnfinishedOwnedSteamGameKeepsResumeAndClearActions() {
+        val game = Library.SteamGame(620, "Portal 2", null, Library.NOT_INSTALLED, installed = false)
+        val item = CatalogItem(Store.STEAM, "620", "Portal 2", null, owned = true)
+        StoresState.unfinished = listOf(StoreInstallRoot.Unfinished(Store.STEAM, item.id, File(ctx.cacheDir, "partial-steam")))
+        compose.setContent {
+            DroidDeckTheme { GameActions(Store.STEAM, item.id, game, item, null, state(), actions(), Modifier) }
+        }
+
+        compose.onNodeWithText(ctx.getString(R.string.stores_resume_install)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.stores_dl_clear)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.stores_install)).assertDoesNotExist()
+    }
+
     @Test fun aConsoleOnlyCloudGameDoesNotOfferAPcInstall() {
         compose.setContent { DroidDeckTheme { GameActions(Store.XBOX, product.id, cloud, product.copy(sizeBytes = 0, extra = mapOf("pc" to "0", "cloud" to "1")), null, state(), actions(), Modifier) } }
         compose.onNodeWithText(ctx.getString(R.string.game_stream)).assertExists()
@@ -139,8 +207,9 @@ class StoreRestorationTest {
         pageKey = "test-game", navigate = "games",
     )
 
-    private fun actions() = FrontEndActions(
+    private fun actions(onSteamInstall: (Library.SteamGame) -> Unit = {}) = FrontEndActions(
         onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
+        onSteamInstall = onSteamInstall,
         onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
         onProtons = {}, onComponents = {}, onPerformance = {},

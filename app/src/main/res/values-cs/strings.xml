@@ -1413,7 +1413,7 @@
     <string name="desktop_removal_unknown">Před odstraněním této verze desktopu aktualizujte DroidDeck.</string>
     <string name="content_linux_desktop">Linuxový desktop</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox a vaše emulátory</string>
-    <string name="games_empty">Hry, které nainstalujete ve Steamu, se zde zobrazí po relaci.</string>
+    <string name="games_empty">Přihlaste se ke Steamu v sekci Obchody a zobrazte si zde celou knihovnu.</string>
     <string name="games_play_steam">Hrát ve Steamu</string>
     <string name="games_play_steamvr">Hrát ve SteamVR</string>
     <string name="games_files">Soubory hry</string>
@@ -4286,4 +4286,6 @@
     <string name="theme_custom_rgb">Režim RGB</string>
     <string name="theme_custom_rgb_hint">Mění hlavní barvu a barvu zvýraznění v celém spektru duhy.</string>
     <string name="theme_custom_rgb_locked">Při zapnutí je řízeno režimem RGB.</string>
+<string name="stores_export_library">Exportovat knihovnu</string>
+<string name="stores_library_export_failed">Knihovnu se nepodařilo exportovat. Vyberte jiné umístění a zkuste to znovu.</string>
 </resources>

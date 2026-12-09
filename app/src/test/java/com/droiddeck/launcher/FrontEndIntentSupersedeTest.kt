@@ -1,9 +1,11 @@
 package com.droiddeck.launcher
 
 import android.content.Intent
+import androidx.compose.ui.geometry.Rect
 import com.droiddeck.launcher.core.SteamIntegration
 import com.droiddeck.launcher.frontend.GameRequest
 import com.droiddeck.launcher.session.LaunchCoordinator
+import com.droiddeck.launcher.stores.steam.SteamClientSignIn
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -65,6 +67,51 @@ class FrontEndIntentSupersedeTest {
 
         assertFalse(coordinator.hasPending())
         assertFalse(coordinator.isCurrent(ticket))
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    fun aReplacementIntentCancelsAFloodedSteamStoreSignIn() {
+        val signIn = Intent(activity, SessionActivity::class.java)
+            .putExtra(SteamClientSignIn.EXTRA_STORE_SIGN_IN, true)
+        val floodType = Class.forName("com.droiddeck.launcher.FrontEndActivity\$PendingFlood")
+        val constructor = floodType.getDeclaredConstructor(Rect::class.java, Intent::class.java).apply { isAccessible = true }
+        val pendingFlood = constructor.newInstance(Rect(0f, 0f, 8f, 8f), signIn)
+        constructor.isAccessible = false
+        val setFlood = FrontEndActivity::class.java.getDeclaredMethod("setFlood", floodType).apply { isAccessible = true }
+        setFlood.invoke(activity, pendingFlood)
+        setFlood.isAccessible = false
+        assertTrue(SteamClientSignIn.arm(activity))
+
+        deliver(Intent(activity, FrontEndActivity::class.java).setAction(SteamIntegration.ACTION_SETUP))
+        val callback = FrontEndActivity::class.java.getDeclaredMethod("launchFlooded", floodType).apply { isAccessible = true }
+        try {
+            callback.invoke(activity, pendingFlood)
+        } finally {
+            callback.isAccessible = false
+        }
+
+        assertFalse(activity.getSharedPreferences("stores", android.content.Context.MODE_PRIVATE)
+            .getBoolean("steam_client_sign_in_pending", false))
+        val getFlood = FrontEndActivity::class.java.getDeclaredMethod("getFlood").apply { isAccessible = true }
+        assertNull(getFlood.invoke(activity))
+        getFlood.isAccessible = false
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    fun aReplayedSteamSignInRequestDoesNotSupersedeAQueuedLaunch() {
+        val ticket = coordinator.beginLaunch()
+        activity.getSharedPreferences("stores", android.content.Context.MODE_PRIVATE).edit()
+            .putString("steam_client_sign_in_open_request", "new-request")
+            .commit()
+        val replay = Intent(activity, FrontEndActivity::class.java)
+            .setAction(SteamClientSignIn.ACTION_OPEN)
+            .putExtra("com.droiddeck.launcher.extra.STEAM_STORE_SIGN_IN_REQUEST", "consumed-request")
+
+        deliver(replay)
+
+        assertTrue(coordinator.isCurrent(ticket))
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 

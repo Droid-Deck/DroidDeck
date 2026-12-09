@@ -3,11 +3,15 @@ package com.droiddeck.launcher.stores.steam
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.StringRes
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.frontend.SteamOwnedLibrary
+import com.droiddeck.launcher.frontend.ownedLibraryUsableForCatalog
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.storage.SteamStorage
 import com.droiddeck.launcher.stores.CatalogItem
@@ -31,11 +35,13 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /** Games land in the active client's own libraries, registered as the client does, and only while no session can run the client. */
 internal object SteamStore {
     private const val TAG = "SteamStore"
     private const val PREFS = "steam-store"
+    private val accountSyncLock = Any()
     internal const val JOURNAL = "steam-store/journal"
     private const val CDN = "https://cdn.cloudflare.steamstatic.com/steam/apps/"
     private const val LIBRARY = "library"
@@ -60,9 +66,10 @@ internal object SteamStore {
     /** Each plan with the language it was made for. */
     private val plans = ConcurrentHashMap<Int, Pair<String, Plan>>()
     private val work = Executors.newSingleThreadExecutor { r -> Thread(r, "steam-store") }
-    @Volatile private var rejectedThisRun: String? = null
-    /** Bumped when the account changes, so a library fetched for the previous one is neither shown nor cached. */
+    private val nativeLibraryLock = Any()
+    private val syncGeneration = AtomicLong()
     private val accountGeneration = AtomicInteger()
+    @Volatile private var rejectedThisRun: String? = null
 
     internal fun forgetLibrary(context: Context) {
         accountGeneration.incrementAndGet()
@@ -109,22 +116,56 @@ internal object SteamStore {
     }
 
     /** Mirrors the client's saved sign-in into the store account; reads storage. A new name for the same account only relabels it. */
-    fun syncAccount(context: Context): Boolean {
-        val saved = savedAccount(context)
+    fun syncAccount(context: Context): Boolean = synchronized(accountSyncLock) {
+        if (SteamBackend.isSigningOut()) return@synchronized false
+        syncAccountLocked(context)
+    }
+
+    private fun syncAccountLocked(context: Context): Boolean {
+        val saved = savedAccount(context).takeUnless { SteamOwnedLibrary.clientSessionImportBlocked(context) }
         val stored = StoreAccounts.read(context, Store.STEAM)
         val storedId = stored?.optString("steam_id").orEmpty()
+        val webSession = SteamAccount.read(context)
+        if (saved != null && (SteamBackend.isSigningOut() || SteamOwnedLibrary.clientSessionImportBlocked(context))) {
+            return false
+        }
+        val keepWebAccount = shouldKeepStoredSteamWebAccount(storedId, webSession?.steamId, saved?.id)
+        val currentSteamId = if (keepWebAccount) storedId else saved?.id ?: storedId.takeIf { it.isNotBlank() }
+        if (SteamBackend.accountChanged(currentSteamId)) forgetLibrary(context)
+        if (keepWebAccount) {
+            val ownedSteamId = saved?.id?.takeIf { SteamClientSignIn.clientAccountSwitchAuthorized(context) } ?: storedId
+            SteamOwnedLibrary.accountChanged(ownedSteamId)
+            plans.clear()
+            return false
+        }
         if (saved != null && saved.id == storedId) {
             if (saved.name != stored?.optString("display_name")) {
-                StoreAccounts.write(context, Store.STEAM, JSONObject().put("display_name", saved.name).put("steam_id", saved.id))
+                StoreAccounts.updateIf(context, Store.STEAM, { it.optString("steam_id") == saved.id }) {
+                    updateSteamClientAccount(it, saved.name, saved.id)
+                }
             }
             return false
         }
-        if (saved == null && stored == null) return false
-        if (saved == null) StoreAccounts.clear(context, Store.STEAM)
-        else StoreAccounts.write(context, Store.STEAM, JSONObject().put("display_name", saved.name).put("steam_id", saved.id))
+        if (saved == null && stored == null) {
+            SteamOwnedLibrary.accountChanged(null)
+            return false
+        }
+        if (saved == null && !stored?.optString("steam_login_secure").isNullOrBlank()) {
+            SteamOwnedLibrary.accountChanged(stored?.optString("steam_id")?.takeIf { it.isNotBlank() })
+            plans.clear()
+            Log.i(TAG, "Steam client sign-in unavailable; keeping the valid web session")
+            return true
+        }
+        if (saved == null) {
+            StoreAccounts.clear(context, Store.STEAM)
+            SteamOwnedLibrary.accountChanged(null)
+        } else {
+            SteamOwnedLibrary.accountChanged(saved.id)
+            StoreAccounts.write(context, Store.STEAM, JSONObject().put("display_name", saved.name).put("steam_id", saved.id))
+        }
         plans.clear()
-        SteamEngine.forget()
         forgetLibrary(context)
+        SteamBackend.resetCatalog(forgetEngine = true)
         StoresState.post {
             StoresState.library.remove(Store.STEAM)
             StoresState.problems.remove(Store.STEAM)
@@ -133,19 +174,37 @@ internal object SteamStore {
         return true
     }
 
-    internal fun signInFailed(context: Context, error: String) {
+    internal fun signInFailed(context: Context, error: String, request: Long? = null) {
         if (!isSignInError(error)) return
         val print = fingerprint(context)
         if (SteamEngine.attempted?.let { it != print } == true) return
-        rejectedThisRun = print
-        if (error in SIGNED_OUT) prefs(context).edit().putString("rejected", print).apply()
-        StoreAccounts.clear(context, Store.STEAM)
-        forgetLibrary(context)
-        StoresState.logLine("Steam: the saved sign-in was not accepted ($error)")
-        StoresState.post {
-            StoresState.accounts.remove(Store.STEAM)
-            StoresState.library.remove(Store.STEAM)
+        val app = context.applicationContext
+        val credentialRevision = StoreAccounts.revision(Store.STEAM)
+        val hasWebSession = SteamAccount.read(app) != null
+        val reject = {
+            rejectedThisRun = print
+            if (error in SIGNED_OUT) prefs(app).edit().putString("rejected", print).apply()
+            forgetLibrary(app)
+            if (!hasWebSession) StoresState.post {
+                StoreAccounts.ifRevisionUnchanged(Store.STEAM, credentialRevision) {
+                    StoresState.expired[Store.STEAM] = true
+                }
+            }
         }
+        if (request == null) {
+            reject()
+            SteamBackend.resetClientCatalog(forgetEngine = true, preserveOwnedRefresh = true)
+        } else if (!SteamBackend.clientSignInFailed(request, reject)) {
+            return
+        }
+        StoresState.logLine("Steam: the saved sign-in was not accepted ($error)")
+    }
+
+    internal fun clearAccountForSignOut(context: Context) = synchronized(accountSyncLock) {
+        val app = context.applicationContext
+        SteamOwnedLibrary.blockClientSessionImport(app, SteamAccount.read(app)?.cookieHeader)
+        SteamClientSignIn.clear(app)
+        StoreAccounts.clear(app, Store.STEAM)
     }
 
     fun downloading(): Boolean = StoresState.latestDownloads.any {
@@ -158,37 +217,80 @@ internal object SteamStore {
         return mode != SessionService.MODE_RUN && (downloading() || StoresState.uninstalling.keys.any { it.startsWith("${Store.STEAM.id}:") })
     }
 
-    internal fun syncLibrary(context: Context, force: Boolean) {
+    internal fun syncLibrary(
+        context: Context,
+        force: Boolean,
+        expectedSteamId: String?,
+        request: Long,
+        onCached: (List<CatalogItem>) -> Unit = {},
+        onResult: (List<CatalogItem>?, String?) -> Unit,
+    ) {
         val app = context.applicationContext
         if (force) plans.clear()
         work.execute {
-            val gen = accountGeneration.get()
-            // The engine signs in to Steam before it lists the games, which takes seconds; the last list shows meanwhile.
-            StoreLibraryCache.load(app, Store.STEAM)?.let { cached ->
-                post(gen) { if (StoresState.library[Store.STEAM] == null) StoresState.library[Store.STEAM] = cached }
+            val cacheGeneration = accountGeneration.get()
+            if (clientRequestStillAuthorized(app, expectedSteamId, request, syncGeneration.get())) {
+                StoreLibraryCache.loadSteam(app, expectedSteamId)?.let { cached ->
+                    if (accountGeneration.get() == cacheGeneration &&
+                        clientRequestStillAuthorized(app, expectedSteamId, request, syncGeneration.get())) {
+                        onCached(cached)
+                    }
+                }
             }
-            val answer = SteamEngine.library(app)
+            val generation = syncGeneration.get()
+            val answer = synchronized(nativeLibraryLock) {
+                val storedSteamId = StoreAccounts.read(app, Store.STEAM)?.optString("steam_id")?.takeIf { it.isNotBlank() }
+                if (syncGeneration.get() != generation || !SteamBackend.clientLibraryRequestCurrent(request) ||
+                    !steamClientLibraryRequestAuthorized(expectedSteamId, storedSteamId)) null
+                else SteamEngine.library(app)
+            }
+            if (answer == null || !clientRequestStillAuthorized(app, expectedSteamId, request, generation)) {
+                onResult(null, null)
+                return@execute
+            }
             if (!answer.optBoolean("ok")) {
                 val error = answer.optString("error")
-                if (isSignInError(error)) signInFailed(app, error)
-                else post(gen) {
-                    StoresState.problems[Store.STEAM] = errorText(app, answer)
-                    if (StoresState.library[Store.STEAM] == null) StoresState.library[Store.STEAM] = emptyList()
-                }
+                if (isSignInError(error)) signInFailed(app, error, request)
+                onResult(null, errorText(app, answer))
+                return@execute
+            }
+            val answerSteamId = answer.optString("steamId").takeIf { it.isNotBlank() }
+            if (!steamLibraryBelongsToAccount(expectedSteamId, answerSteamId)) {
+                onResult(null, "Steam account changed while its library was loading")
                 return@execute
             }
             val art = runCatching { Library.steamLibraryArt(app).toMap() }.getOrDefault(emptyMap())
             val items = items(answer.optJSONArray("games"), art)
-            StoresState.logLine("Steam: library has ${items.size} games")
-            post(gen) {
-                StoresState.problems.remove(Store.STEAM)
-                StoresState.library[Store.STEAM] = items
+            if (!clientRequestStillAuthorized(app, expectedSteamId, request, generation)) {
+                onResult(null, null)
+                return@execute
             }
-            StoreLibraryCache.save(app, Store.STEAM, items) { accountGeneration.get() == gen }
+            StoresState.logLine("Steam: library has ${items.size} games")
+            if (expectedSteamId != null) {
+                StoreLibraryCache.saveSteam(app, expectedSteamId, items) {
+                    accountGeneration.get() == cacheGeneration &&
+                        clientRequestStillAuthorized(app, expectedSteamId, request, generation)
+                }
+            }
+            onResult(items, null)
         }
     }
 
-    private fun post(gen: Int, block: () -> Unit) = StoresState.post { if (accountGeneration.get() == gen) block() }
+    private fun clientRequestStillAuthorized(context: Context, expectedSteamId: String?, request: Long, generation: Long): Boolean =
+        synchronized(nativeLibraryLock) {
+            val storedSteamId = StoreAccounts.read(context, Store.STEAM)?.optString("steam_id")?.takeIf { it.isNotBlank() }
+            syncGeneration.get() == generation && SteamBackend.clientLibraryRequestCurrent(request) &&
+                steamClientLibraryRequestAuthorized(expectedSteamId, storedSteamId)
+        }
+
+    internal fun cancelLibrarySync(forgetEngine: Boolean = false) {
+        syncGeneration.incrementAndGet()
+        if (forgetEngine) {
+            work.execute {
+                synchronized(nativeLibraryLock) { SteamEngine.forget() }
+            }
+        }
+    }
 
     private fun items(games: JSONArray?, art: Map<Int, File>): List<CatalogItem> {
         val out = ArrayList<CatalogItem>()
@@ -392,25 +494,401 @@ internal object SteamStore {
 }
 
 internal object SteamBackend : StoreBackend {
+    private const val TAG = "SteamBackend"
+    private val catalogLock = Any()
+    private val syncSequence = AtomicLong()
+    private val syncPreparationSequence = AtomicLong()
+    private val syncPreparation = Executors.newSingleThreadExecutor { r -> Thread(r, "steam-store-account-sync") }
+    @Volatile private var signingOut = false
+    private var forcedSyncPreparationPending = false
+    private var catalogRevision = 0L
+    private var catalogSteamId: String? = null
+    private var clientCatalogSteamId: String? = null
+    private var publishedCatalogSteamId: String? = null
+    private var selectedSteamId: String? = null
+    private var clientCatalogGeneration = 0L
+    private var clientItems = emptyList<CatalogItem>()
+    private var ownedItems = emptyList<CatalogItem>()
+    private var hasClientCatalog = false
+    private var hasOwnedCatalog = false
+
     override val store: Store = Store.STEAM
 
     override fun signIn(context: Context) {
-        StoresState.logLine("Steam: sign in from the Steam client")
+        SteamClientSignIn.open(context)
     }
 
     override fun signOut(context: Context) {
-        SteamEngine.forget()
-        SteamStore.forgetLibrary(context)
+        val app = context.applicationContext
+        val request = synchronized(catalogLock) {
+            signingOut = true
+            syncPreparationSequence.incrementAndGet()
+            forcedSyncPreparationPending = false
+            val request = syncSequence.incrementAndGet()
+            clientCatalogGeneration++
+            catalogSteamId = null
+            clientCatalogSteamId = null
+            selectedSteamId = null
+            clientItems = emptyList()
+            ownedItems = emptyList()
+            hasClientCatalog = false
+            hasOwnedCatalog = false
+            SteamStore.cancelLibrarySync(forgetEngine = true)
+            ++catalogRevision
+            request
+        }
+        SteamStore.forgetLibrary(app)
+        try {
+            SteamStore.clearAccountForSignOut(app)
+        } finally {
+            try {
+                SteamOwnedLibrary.blockCurrentClientSessionAtSignOut(app)
+                SteamOwnedLibrary.clear(app, blockClientImport = false)
+            } finally {
+                synchronized(catalogLock) { signingOut = false }
+            }
+        }
+        StoresState.post {
+            synchronized(catalogLock) {
+                clearPublishedCatalogIfWrongAccountLocked()
+                if (syncSequence.get() == request) {
+                    StoresState.status.remove(store)
+                    StoresState.problems.remove(store)
+                }
+            }
+        }
+        Handler(Looper.getMainLooper()).post {
+            com.droiddeck.launcher.stores.WebCookies.expire(
+                listOf("https://store.steampowered.com/", "https://steamcommunity.com/"),
+                ".steampowered.com",
+                listOf("/", "/login"),
+            ) {}
+            com.droiddeck.launcher.stores.WebCookies.expire(
+                listOf("https://steamcommunity.com/"),
+                ".steamcommunity.com",
+                listOf("/", "/login"),
+            ) {}
+        }
     }
 
-    override fun syncLibrary(context: Context, force: Boolean) = SteamStore.syncLibrary(context, force)
+    override fun syncLibrary(context: Context, force: Boolean) {
+        val app = context.applicationContext
+        val preparation = synchronized(catalogLock) {
+            if (signingOut) return
+            forcedSyncPreparationPending = steamSyncForceForPreparation(forcedSyncPreparationPending, force)
+            syncPreparationSequence.incrementAndGet()
+        }
+        syncPreparation.execute {
+            if (!steamSyncPreparationIsCurrent(preparation, syncPreparationSequence.get(), signingOut)) return@execute
+            val prepared = runCatching {
+                SteamStore.syncAccount(app)
+                synchronized(catalogLock) {
+                    if (!steamSyncPreparationIsCurrent(preparation, syncPreparationSequence.get(), signingOut)) return@synchronized null
+                    val steamId = StoreAccounts.read(app, Store.STEAM)?.optString("steam_id")?.takeIf { it.isNotBlank() }
+                    val preparedForce = forcedSyncPreparationPending
+                    forcedSyncPreparationPending = false
+                    Triple(
+                        syncSequence.incrementAndGet(),
+                        steamId,
+                        preparedForce,
+                    )
+                }
+            }
+            val (request, clientSteamId, preparedForce) = prepared.getOrNull() ?: run {
+                val error = prepared.exceptionOrNull()
+                if (error != null) {
+                    Log.w(TAG, "Steam account sync could not be prepared", error)
+                    StoresState.post {
+                        synchronized(catalogLock) {
+                            if (steamSyncPreparationIsCurrent(preparation, syncPreparationSequence.get(), signingOut)) {
+                                StoresState.problems[store] = app.getString(R.string.stores_sync_failed)
+                            }
+                        }
+                    }
+                }
+                return@execute
+            }
+            val pending = AtomicInteger(2)
+            val clientGeneration = synchronized(catalogLock) { clientCatalogGeneration }
+            StoresState.post {
+                synchronized(catalogLock) {
+                    if (syncSequence.get() == request) StoresState.status[store] = app.getString(R.string.stores_sync_library)
+                }
+            }
+            SteamStore.syncLibrary(app, preparedForce, clientSteamId, request, onCached = { cached ->
+                updateClientCatalog(request, clientGeneration, clientSteamId, cached)
+            }) { items, error ->
+                if (items != null) updateClientCatalog(request, clientGeneration, clientSteamId, items)
+                else if (error != null) StoresState.post {
+                    synchronized(catalogLock) {
+                        if (syncSequence.get() == request && !hasOwnedCatalog) StoresState.problems[store] = error
+                    }
+                }
+                finishSync(request, pending)
+            }
+            SteamOwnedLibrary.syncAsyncResult(app, preparedForce) { result ->
+                if (ownedLibraryUsableForCatalog(result) && result.steamId != null) {
+                    val items = result.games.map { game ->
+                        CatalogItem(
+                            store = store,
+                            id = game.appId.toString(),
+                            title = game.name,
+                            imageUrl = game.remoteHero,
+                            tallImageUrl = game.remoteArt,
+                            storeUrl = "https://store.steampowered.com/app/${game.appId}/",
+                            owned = true,
+                        )
+                    }
+                    updateOwnedCatalog(request, result.steamId, items)
+                }
+                finishSync(request, pending)
+            }
+        }
+    }
+
+    private fun updateClientCatalog(request: Long, expectedClientGeneration: Long, steamId: String?, items: List<CatalogItem>) = synchronized(catalogLock) {
+        if (syncSequence.get() != request) return@synchronized
+        if (!steamClientCatalogResultCurrent(expectedClientGeneration, clientCatalogGeneration)) return@synchronized
+        if (!steamCatalogResultMatchesSelection(selectedSteamId, steamId)) return@synchronized
+        clientCatalogSteamId = steamId
+        if (catalogSteamId != null && catalogSteamId != steamId) {
+            clientItems = emptyList()
+            hasClientCatalog = false
+            publishCatalogLocked(request)
+            return@synchronized
+        }
+        clientItems = items
+        hasClientCatalog = true
+        publishCatalogLocked(request)
+    }
+
+    private fun updateOwnedCatalog(request: Long, steamId: String, items: List<CatalogItem>) = synchronized(catalogLock) {
+        if (syncSequence.get() != request) return@synchronized
+        if (!steamCatalogResultMatchesSelection(selectedSteamId, steamId)) return@synchronized
+        if (hasClientCatalog && clientCatalogSteamId != steamId) {
+            clientItems = emptyList()
+            hasClientCatalog = false
+        }
+        if (catalogSteamId != null && catalogSteamId != steamId) {
+            clientItems = emptyList()
+            hasClientCatalog = false
+        }
+        catalogSteamId = steamId
+        ownedItems = items
+        hasOwnedCatalog = true
+        publishCatalogLocked(request)
+    }
+
+    private fun publishCatalogLocked(request: Long) {
+        if (!hasClientCatalog && !hasOwnedCatalog) return
+        val publishedSteamId = selectedSteamId ?: return
+        if (hasClientCatalog && !steamCatalogResultMatchesSelection(publishedSteamId, clientCatalogSteamId)) return
+        if (hasOwnedCatalog && !steamCatalogResultMatchesSelection(publishedSteamId, catalogSteamId)) return
+        val merged = combineSteamCatalog(ownedItems, clientItems)
+        val revision = ++catalogRevision
+        StoresState.post {
+            synchronized(catalogLock) {
+                if (syncSequence.get() != request || catalogRevision != revision) return@synchronized
+                StoresState.problems.remove(store)
+                StoresState.library[store] = merged
+                publishedCatalogSteamId = publishedSteamId
+            }
+        }
+    }
+
+    private fun finishSync(request: Long, pending: AtomicInteger) {
+        if (pending.decrementAndGet() == 0) {
+            StoresState.post {
+                synchronized(catalogLock) {
+                    if (syncSequence.get() == request) StoresState.status.remove(store)
+                }
+            }
+        }
+    }
+
+    internal fun resetCatalog(forgetEngine: Boolean = false) {
+        val (request, revision) = synchronized(catalogLock) {
+            val request = syncSequence.incrementAndGet()
+            clientCatalogGeneration++
+            catalogSteamId = null
+            clientCatalogSteamId = null
+            clientItems = emptyList()
+            ownedItems = emptyList()
+            hasClientCatalog = false
+            hasOwnedCatalog = false
+            SteamStore.cancelLibrarySync(forgetEngine)
+            request to ++catalogRevision
+        }
+        StoresState.post {
+            synchronized(catalogLock) {
+                clearPublishedCatalogIfWrongAccountLocked()
+                if (syncSequence.get() == request && catalogRevision == revision) {
+                    StoresState.status.remove(store)
+                    StoresState.problems.remove(store)
+                }
+            }
+        }
+    }
+
+    internal fun resetClientCatalog(forgetEngine: Boolean = false, preserveOwnedRefresh: Boolean = false) {
+        val (request, revision) = synchronized(catalogLock) {
+            val currentRequest = syncSequence.get()
+            val request = steamCatalogRequestAfterClientReset(currentRequest, preserveOwnedRefresh)
+            if (!preserveOwnedRefresh) syncSequence.incrementAndGet()
+            clientCatalogGeneration++
+            clientItems = emptyList()
+            hasClientCatalog = false
+            clientCatalogSteamId = null
+            SteamStore.cancelLibrarySync(forgetEngine)
+            ++catalogRevision
+            if (hasOwnedCatalog) publishCatalogLocked(request)
+            request to catalogRevision
+        }
+        StoresState.post {
+            synchronized(catalogLock) {
+                if (syncSequence.get() == request) {
+                    StoresState.status.remove(store)
+                }
+                if (catalogRevision == revision) {
+                    if (!hasClientCatalog && !hasOwnedCatalog) clearPublishedCatalogLocked()
+                    else clearPublishedCatalogIfWrongAccountLocked()
+                }
+            }
+        }
+    }
+
+    internal fun clientSignInFailed(request: Long, onCurrentFailure: () -> Unit): Boolean {
+        val revision = synchronized(catalogLock) {
+            if (syncSequence.get() != request || signingOut) return false
+            onCurrentFailure()
+            clientCatalogGeneration++
+            clientItems = emptyList()
+            hasClientCatalog = false
+            clientCatalogSteamId = null
+            SteamStore.cancelLibrarySync(forgetEngine = true)
+            if (hasOwnedCatalog) publishCatalogLocked(request) else catalogRevision++
+            catalogRevision
+        }
+        StoresState.post {
+            synchronized(catalogLock) {
+                if (syncSequence.get() != request || catalogRevision != revision) return@synchronized
+                if (!hasClientCatalog && !hasOwnedCatalog) clearPublishedCatalogLocked()
+                else clearPublishedCatalogIfWrongAccountLocked()
+            }
+        }
+        return true
+    }
+
+    internal fun accountChanged(steamId: String?): Boolean {
+        val (request, forgetCachedLibrary) = synchronized(catalogLock) {
+            if (steamCatalogSelectionMatches(selectedSteamId, catalogSteamId, clientCatalogSteamId, steamId)) return false
+            val previousSteamId = selectedSteamId
+            selectedSteamId = steamId
+            val request = syncSequence.incrementAndGet()
+            catalogSteamId = null
+            clientCatalogSteamId = null
+            clientCatalogGeneration++
+            clientItems = emptyList()
+            ownedItems = emptyList()
+            hasClientCatalog = false
+            hasOwnedCatalog = false
+            SteamStore.cancelLibrarySync(
+                forgetEngine = steamEngineShouldResetForAccountChange(
+                    previousSteamId, steamId, SteamEngine.signedInAccountId(), SteamEngine.isSigningIn(),
+                ),
+            )
+            ++catalogRevision
+            request to steamAccountChangeShouldForgetCache(previousSteamId, steamId)
+        }
+        StoresState.post {
+            synchronized(catalogLock) {
+                if (syncSequence.get() == request) StoresState.status.remove(store)
+                clearPublishedCatalogIfWrongAccountLocked()
+            }
+        }
+        return forgetCachedLibrary
+    }
+
+    internal fun canUseDroidDeckInstaller(): Boolean = synchronized(catalogLock) {
+        steamNativeInstallAvailable(signingOut, selectedSteamId, SteamEngine.signedInAccountId())
+    }
+
+    internal fun isSigningOut(): Boolean = signingOut
 
     override fun loadShelves(context: Context, force: Boolean) {}
 
-    override fun search(context: Context, query: String): List<CatalogItem> =
-        StoresState.library[store].orEmpty().filter { it.title.contains(query, ignoreCase = true) }
+    override fun search(context: Context, query: String): List<CatalogItem> = synchronized(catalogLock) {
+        if (!steamPublishedCatalogMatchesSelection(publishedCatalogSteamId, selectedSteamId)) emptyList()
+        else StoresState.library[store].orEmpty().filter { it.title.contains(query, ignoreCase = true) }
+    }
+
+    private fun clearPublishedCatalogIfWrongAccountLocked() {
+        if (steamPublishedCatalogMatchesSelection(publishedCatalogSteamId, selectedSteamId)) return
+        StoresState.library.remove(store)
+        publishedCatalogSteamId = null
+    }
+
+    private fun clearPublishedCatalogLocked() {
+        StoresState.library.remove(store)
+        publishedCatalogSteamId = null
+    }
 
     override fun install(context: Context, item: CatalogItem, root: File) = SteamStore.restore(context, item)
 
     override fun uninstall(context: Context, game: InstalledStoreGame) {}
+
+    internal fun clientLibraryRequestCurrent(request: Long): Boolean = !signingOut && syncSequence.get() == request
+}
+
+internal fun combineSteamCatalog(owned: List<CatalogItem>, client: List<CatalogItem>): List<CatalogItem> =
+    (client + owned).distinctBy { it.id }.sortedBy { it.title.lowercase() }
+
+internal fun steamLibraryBelongsToAccount(expectedSteamId: String?, answerSteamId: String?): Boolean =
+    expectedSteamId != null && expectedSteamId == answerSteamId
+
+internal fun steamClientLibraryRequestAuthorized(expectedSteamId: String?, storedSteamId: String?): Boolean =
+    expectedSteamId != null && expectedSteamId == storedSteamId
+
+internal fun steamCatalogResultMatchesSelection(selectedSteamId: String?, resultSteamId: String?): Boolean =
+    !selectedSteamId.isNullOrBlank() && selectedSteamId == resultSteamId
+
+internal fun steamPublishedCatalogMatchesSelection(publishedSteamId: String?, selectedSteamId: String?): Boolean =
+    !publishedSteamId.isNullOrBlank() && publishedSteamId == selectedSteamId
+
+internal fun steamCatalogRequestAfterClientReset(currentRequest: Long, preserveOwnedRefresh: Boolean): Long =
+    if (preserveOwnedRefresh) currentRequest else currentRequest + 1
+
+internal fun steamClientCatalogResultCurrent(expectedGeneration: Long, currentGeneration: Long): Boolean =
+    expectedGeneration == currentGeneration
+
+internal fun steamSyncPreparationIsCurrent(expected: Long, current: Long, signingOut: Boolean): Boolean =
+    !signingOut && expected == current
+
+internal fun steamSyncForceForPreparation(pendingForce: Boolean, requestedForce: Boolean): Boolean =
+    pendingForce || requestedForce
+
+internal fun steamCatalogAccountMatches(ownedSteamId: String?, clientSteamId: String?, selectedSteamId: String?): Boolean =
+    (ownedSteamId == null || ownedSteamId == selectedSteamId) &&
+        (clientSteamId == null || clientSteamId == selectedSteamId)
+
+internal fun steamCatalogSelectionMatches(
+    previousSteamId: String?, ownedSteamId: String?, clientSteamId: String?, selectedSteamId: String?,
+): Boolean = previousSteamId == selectedSteamId && steamCatalogAccountMatches(ownedSteamId, clientSteamId, selectedSteamId)
+
+internal fun steamAccountChangeShouldForgetCache(previousSteamId: String?, selectedSteamId: String?): Boolean =
+    previousSteamId != null && previousSteamId != selectedSteamId
+
+internal fun steamEngineShouldResetForAccountChange(
+    previousSteamId: String?, selectedSteamId: String?, engineSteamId: String?, signingIn: Boolean = false,
+): Boolean = previousSteamId != selectedSteamId &&
+    (signingIn || (engineSteamId != null && engineSteamId != selectedSteamId))
+
+internal fun steamNativeInstallAvailable(signingOut: Boolean, selectedSteamId: String?, engineSteamId: String?): Boolean =
+    !signingOut && !selectedSteamId.isNullOrBlank() && selectedSteamId == engineSteamId
+
+internal fun updateSteamClientAccount(stored: JSONObject?, displayName: String, steamId: String): JSONObject {
+    val updated = stored?.let { JSONObject(it.toString()) } ?: JSONObject()
+    updated.put("display_name", displayName)
+    updated.put("steam_id", steamId)
+    return updated
 }

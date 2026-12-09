@@ -1399,7 +1399,7 @@
     <string name="desktop_removal_unknown">इस डेस्कटॉप वर्शन को हटाने से पहले DroidDeck अपडेट करें।</string>
     <string name="content_linux_desktop">Linux डेस्कटॉप</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox और आपके एमुलेटर</string>
-    <string name="games_empty">Steam में इंस्टॉल किए गेम सेशन के बाद यहां दिखते हैं।</string>
+    <string name="games_empty">अपनी पूरी लाइब्रेरी यहां देखने के लिए स्टोर से Steam में साइन इन करें।</string>
     <string name="games_play_steam">Steam चलाएं</string>
     <string name="games_play_steamvr">SteamVR चलाएं</string>
     <string name="games_files">गेम फ़ाइलें</string>
@@ -4206,4 +4206,6 @@
     <string name="theme_custom_rgb">RGB मोड</string>
     <string name="theme_custom_rgb_hint">मुख्य और हाइलाइट रंगों को इंद्रधनुष के रंगों में बदलता है।</string>
     <string name="theme_custom_rgb_locked">सक्रिय रहने पर RGB मोड द्वारा नियंत्रित।</string>
+<string name="stores_export_library">लाइब्रेरी निर्यात करें</string>
+<string name="stores_library_export_failed">लाइब्रेरी एक्सपोर्ट नहीं हो सकी। कोई दूसरी जगह चुनें और फिर कोशिश करें।</string>
 </resources>

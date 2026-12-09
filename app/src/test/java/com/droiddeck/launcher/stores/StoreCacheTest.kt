@@ -1,20 +1,26 @@
 package com.droiddeck.launcher.stores
 
+import android.content.ContextWrapper
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class StoreCacheTest {
     private val dir = Files.createTempDirectory("sizes").toFile()
+    private val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
+        override fun getFilesDir(): File = dir
+    }
 
     @Test fun aSizeIsKeptForItsVersionAndAskedAgainForANewOne() {
         val cache = SizeCache.forStore(dir, Store.EPIC)
@@ -57,5 +63,24 @@ class StoreCacheTest {
 
     @Test fun aSavedEmptyStoreLibraryStaysEmptyRatherThanUnknown() {
         assertEquals(emptyList<CatalogItem>(), StoreLibraryCache.decode(Store.ROCKSTAR, StoreLibraryCache.encode(emptyList())))
+    }
+
+    @Test fun aSteamLibraryCacheIsOnlyPublishedForItsOwningAccount() {
+        val games = listOf(CatalogItem(Store.STEAM, "620", "Portal 2", imageUrl = "https://img/portal.jpg", owned = true))
+        StoreLibraryCache.saveSteam(context, "76561198000000001", games) { true }
+
+        assertEquals(games, StoreLibraryCache.loadSteam(context, "76561198000000001"))
+        assertNull(StoreLibraryCache.loadSteam(context, "76561198000000002"))
+        assertFalse(File(dir, "store-library/${Store.STEAM.id}.json").exists())
+    }
+
+    @Test fun aLegacySteamLibraryCacheWithoutAnOwnerIsDiscarded() {
+        val file = File(dir, "store-library/${Store.STEAM.id}.json").apply {
+            parentFile!!.mkdirs()
+            writeText(StoreLibraryCache.encode(listOf(CatalogItem(Store.STEAM, "620", "Portal 2", null))))
+        }
+
+        assertNull(StoreLibraryCache.loadSteam(context, "76561198000000001"))
+        assertFalse(file.exists())
     }
 }

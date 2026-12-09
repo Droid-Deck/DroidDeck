@@ -1399,7 +1399,7 @@
     <string name="desktop_removal_unknown">Werk DroidDeck bij voordat je deze desktopversie verwijdert.</string>
     <string name="content_linux_desktop">Linux-desktop</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox en je emulators</string>
-    <string name="games_empty">Games die je in Steam installeert, verschijnen hier na de sessie.</string>
+    <string name="games_empty">Meld je bij Winkels aan bij Steam om hier je volledige bibliotheek te zien.</string>
     <string name="games_play_steam">Steam spelen</string>
     <string name="games_play_steamvr">SteamVR spelen</string>
     <string name="games_files">Gamebestanden</string>
@@ -4206,4 +4206,6 @@
     <string name="theme_custom_rgb">RGB-modus</string>
     <string name="theme_custom_rgb_hint">Laat de primaire kleur en accentkleur door alle regenboogkleuren wisselen.</string>
     <string name="theme_custom_rgb_locked">Wordt geregeld door de RGB-modus zolang deze is ingeschakeld.</string>
+<string name="stores_export_library">Bibliotheek exporteren</string>
+<string name="stores_library_export_failed">De bibliotheek kon niet worden geëxporteerd. Kies een andere locatie en probeer het opnieuw.</string>
 </resources>

@@ -2,6 +2,7 @@ package com.droiddeck.launcher.stores
 
 import android.content.Context
 import android.util.Log
+import android.util.AtomicFile
 import androidx.annotation.VisibleForTesting
 import org.json.JSONObject
 import java.io.File
@@ -20,9 +21,34 @@ object StoreAccounts {
 
     fun dir(context: Context, store: Store): File = File(File(context.filesDir, "stores"), store.id).apply { mkdirs() }
 
-    fun credentialsFile(context: Context, store: Store): File = File(dir(context, store), FILE)
+    @Synchronized
+    fun credentialsFile(context: Context, store: Store): File {
+        val current = File(dir(context, store), FILE)
+        if (store == Store.STEAM && !current.exists()) {
+            val previous = legacySteamCredentials(context)
+            if (previous.isFile) runCatching { migrate(previous, current) }
+        }
+        return current
+    }
+
+    private fun legacySteamCredentials(context: Context) = File(File(File(context.filesDir, "stores"), "steam-account"), FILE)
+
+    private fun migrate(previous: File, current: File) {
+        val contents = previous.readBytes()
+        val atomic = AtomicFile(current)
+        val output = atomic.startWrite()
+        try {
+            output.write(contents)
+            atomic.finishWrite(output)
+            previous.delete()
+        } catch (error: Exception) {
+            atomic.failWrite(output)
+            throw error
+        }
+    }
 
     private val unavailable = java.util.concurrent.ConcurrentHashMap.newKeySet<Store>()
+    private val revisions = HashMap<Store, Long>()
 
     @Volatile
     private var unavailableLogged = false
@@ -65,21 +91,77 @@ object StoreAccounts {
 
     @Synchronized
     fun write(context: Context, store: Store, json: JSONObject) {
-        unavailable.remove(store)
         val f = credentialsFile(context, store)
-        if (seal(f, json, retry = store == Store.XBOX || store == Store.ROCKSTAR) == null) {
-            check(store != Store.XBOX && store != Store.ROCKSTAR) { "Android Keystore is unavailable for ${store.label} credentials" }
+        val sealed = seal(f, json, retry = store == Store.XBOX || store == Store.ROCKSTAR)
+        if (sealed == null) {
+            check(store != Store.XBOX && store != Store.ROCKSTAR &&
+                !(store == Store.STEAM && (json.has("steam_login_secure") || json.has("session_id")))) {
+                "Android Keystore is unavailable for ${store.label} credentials"
+            }
             put(f, json.toString())
         }
+        unavailable.remove(store)
+        revisions[store] = (revisions[store] ?: 0L) + 1
+    }
+
+    @Synchronized
+    internal fun writeEncrypted(context: Context, store: Store, json: JSONObject): Boolean {
+        val f = credentialsFile(context, store)
+        if (seal(f, json) == null) return false
+        unavailable.remove(store)
+        revisions[store] = (revisions[store] ?: 0L) + 1
+        return true
+    }
+
+    @Synchronized
+    internal fun revision(store: Store): Long = revisions[store] ?: 0L
+
+    @Synchronized
+    internal fun ifRevisionUnchanged(store: Store, expected: Long, action: () -> Unit): Boolean {
+        if ((revisions[store] ?: 0L) != expected) return false
+        action()
+        return true
+    }
+
+    @Synchronized
+    fun updateIf(
+        context: Context,
+        store: Store,
+        matches: (JSONObject) -> Boolean,
+        transform: (JSONObject) -> JSONObject,
+    ): Boolean {
+        val current = read(context, store) ?: return false
+        if (!matches(current)) return false
+        val updated = transform(current)
+        if (store == Store.STEAM &&
+            (current.has("steam_login_secure") || current.has("session_id") ||
+                updated.has("steam_login_secure") || updated.has("session_id"))) {
+            if (!writeEncrypted(context, store, updated)) {
+                Log.w(TAG, "stores: skipped Steam account update because secure storage is unavailable")
+                return false
+            }
+        } else {
+            write(context, store, updated)
+        }
+        return true
     }
 
     @Synchronized
     fun clear(context: Context, store: Store) {
         unavailable.remove(store)
-        credentialsFile(context, store).delete()
-        File(credentialsFile(context, store).path + ".tmp").delete()
+        val current = File(dir(context, store), FILE)
+        val files = mutableListOf(current)
+        if (store == Store.STEAM) files += legacySteamCredentials(context)
+        files.forEach { file ->
+            file.delete()
+            File(file.path + ".tmp").delete()
+            File(file.path + ".bak").delete()
+            File(file.path + ".new").delete()
+        }
+        revisions[store] = (revisions[store] ?: 0L) + 1
     }
 
+    @Synchronized
     fun encryptAll(context: Context) {
         Store.entries.forEach { store ->
             File(credentialsFile(context, store).path + ".tmp").delete()
@@ -89,6 +171,7 @@ object StoreAccounts {
 
     fun signedInAs(context: Context, store: Store): String? {
         val json = read(context, store) ?: return if (isUnavailable(store)) store.label else null
+        if (store == Store.STEAM) return json.optString("steam_id").takeIf { it.isNotBlank() }?.let { json.optString("display_name").ifBlank { "Steam $it" } }
         if (store == Store.XBOX) return json.optString("username").takeIf { it.isNotBlank() }
         if (store == Store.BATTLENET || store == Store.STEAM) return json.optString("display_name").takeIf { it.isNotBlank() }
         if (json.optString("access_token", "").isEmpty()) return null

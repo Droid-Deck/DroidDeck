@@ -1413,7 +1413,7 @@
     <string name="desktop_removal_unknown">Оновіть DroidDeck, перш ніж видаляти цю версію робочого столу.</string>
     <string name="content_linux_desktop">Робочий стіл Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox і ваші емулятори</string>
-    <string name="games_empty">Ігри, які ви встановите в Steam, з’являться тут після сеансу.</string>
+    <string name="games_empty">Увійдіть у Steam у розділі «Магазини», щоб переглянути тут усю свою бібліотеку.</string>
     <string name="games_play_steam">Грати в Steam</string>
     <string name="games_play_steamvr">Грати в SteamVR</string>
     <string name="games_files">Файли гри</string>
@@ -4286,4 +4286,6 @@
     <string name="theme_custom_rgb">Режим RGB</string>
     <string name="theme_custom_rgb_hint">Змінює основний колір і колір виділення в усьому спектрі веселки.</string>
     <string name="theme_custom_rgb_locked">Керується режимом RGB, коли його ввімкнено.</string>
+<string name="stores_export_library">Експортувати бібліотеку</string>
+<string name="stores_library_export_failed">Не вдалося експортувати бібліотеку. Виберіть інше місце та спробуйте ще раз.</string>
 </resources>

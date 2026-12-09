@@ -119,6 +119,8 @@ object StoresState {
 
     fun markSignInExpired(store: Store) = post { expired[store] = true }
 
+    fun markSignInValid(store: Store) = post { expired.remove(store) }
+
     var unfinished by mutableStateOf<List<StoreInstallRoot.Unfinished>>(emptyList())
         internal set
 

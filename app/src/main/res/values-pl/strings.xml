@@ -1413,7 +1413,7 @@
     <string name="desktop_removal_unknown">Zaktualizuj DroidDeck przed usunięciem tej wersji pulpitu.</string>
     <string name="content_linux_desktop">Pulpit Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox i Twoje emulatory</string>
-    <string name="games_empty">Gry, które instalujesz w Steam, pojawią się tutaj po sesji.</string>
+    <string name="games_empty">Zaloguj się do Steam w sekcji Sklepy, aby zobaczyć tutaj całą bibliotekę.</string>
     <string name="games_play_steam">Zagraj w Steam</string>
     <string name="games_play_steamvr">Zagraj w SteamVR</string>
     <string name="games_files">Pliki gry</string>
@@ -4286,4 +4286,6 @@
     <string name="theme_custom_rgb">Tryb RGB</string>
     <string name="theme_custom_rgb_hint">Zmienia kolor główny i kolor wyróżnienia przez wszystkie barwy tęczy.</string>
     <string name="theme_custom_rgb_locked">Po włączeniu steruje tym tryb RGB.</string>
+<string name="stores_export_library">Eksportuj bibliotekę</string>
+<string name="stores_library_export_failed">Nie udało się wyeksportować biblioteki. Wybierz inne miejsce i spróbuj ponownie.</string>
 </resources>

@@ -1391,7 +1391,7 @@
     <string name="desktop_removal_unknown">Bu masaüstü sürümünü kaldırmadan önce DroidDeck\'i güncelleyin.</string>
     <string name="content_linux_desktop">Linux masaüstü</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox ve emülatörleriniz</string>
-    <string name="games_empty">Steam\'de yüklediğiniz oyunlar oturumdan sonra burada görünür.</string>
+    <string name="games_empty">Tüm oyun kitaplığınızı burada görmek için Mağazalar bölümünden Steam hesabınıza giriş yapın.</string>
     <string name="games_play_steam">Steam\'de oyna</string>
     <string name="games_play_steamvr">SteamVR\'da oyna</string>
     <string name="games_files">Oyun dosyaları</string>
@@ -4206,4 +4206,6 @@
     <string name="theme_custom_rgb">RGB modu</string>
     <string name="theme_custom_rgb_hint">Ana rengi ve vurgu rengini gökkuşağının tüm renkleri arasında döndürür.</string>
     <string name="theme_custom_rgb_locked">Etkin olduğunda RGB modu tarafından kontrol edilir.</string>
+<string name="stores_export_library">Kitaplığı dışa aktar</string>
+<string name="stores_library_export_failed">Kitaplık dışa aktarılamadı. Başka bir konum seçip tekrar deneyin.</string>
 </resources>

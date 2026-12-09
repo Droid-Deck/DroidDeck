@@ -1392,7 +1392,7 @@
     <string name="desktop_removal_unknown">請先更新 DroidDeck，再移除此桌面版本。</string>
     <string name="content_linux_desktop">Linux 桌面</string>
     <string name="content_linux_desktop_hint">KDE Plasma、Firefox 和你的模擬器</string>
-    <string name="games_empty">在 Steam 中安裝的遊戲會在工作階段結束後顯示在這裡。</string>
+    <string name="games_empty">在「商店」登入 Steam，即可在此查看完整遊戲庫。</string>
     <string name="games_play_steam">執行 Steam</string>
     <string name="games_play_steamvr">執行 SteamVR</string>
     <string name="games_files">遊戲檔案</string>
@@ -4174,4 +4174,6 @@
     <string name="theme_custom_rgb">RGB 模式</string>
     <string name="theme_custom_rgb_hint">讓主要顏色和強調色循環顯示彩虹色譜。</string>
     <string name="theme_custom_rgb_locked">啟用時由 RGB 模式控制。</string>
+<string name="stores_export_library">匯出遊戲庫</string>
+<string name="stores_library_export_failed">無法匯出遊戲庫。請選擇其他位置，然後再試一次。</string>
 </resources>

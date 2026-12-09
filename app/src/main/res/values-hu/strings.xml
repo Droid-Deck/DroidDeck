@@ -1399,7 +1399,7 @@
     <string name="desktop_removal_unknown">Frissítse a DroidDecket, mielőtt eltávolítja ezt az asztali verziót.</string>
     <string name="content_linux_desktop">Linux-asztal</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox és az emulátorai</string>
-    <string name="games_empty">A Steamben telepített játékok a munkamenet után itt jelennek meg.</string>
+    <string name="games_empty">Jelentkezz be a Steambe az Áruházak oldalon, hogy itt lásd a teljes könyvtáradat.</string>
     <string name="games_play_steam">Steam elindítása</string>
     <string name="games_play_steamvr">SteamVR elindítása</string>
     <string name="games_files">Játékfájlok</string>
@@ -4206,4 +4206,6 @@
     <string name="theme_custom_rgb">RGB mód</string>
     <string name="theme_custom_rgb_hint">A fő- és kiemelőszínt végigváltja a szivárvány színein.</string>
     <string name="theme_custom_rgb_locked">Bekapcsolt állapotban az RGB mód vezérli.</string>
+<string name="stores_export_library">Könyvtár exportálása</string>
+<string name="stores_library_export_failed">A könyvtár exportálása nem sikerült. Válassz másik helyet, és próbáld újra.</string>
 </resources>

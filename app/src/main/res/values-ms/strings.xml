@@ -1393,7 +1393,7 @@
     <string name="desktop_removal_unknown">Kemas kini DroidDeck sebelum mengalih keluar versi desktop ini.</string>
     <string name="content_linux_desktop">Desktop Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox dan emulator anda</string>
-    <string name="games_empty">Permainan yang anda pasang dalam Steam muncul di sini selepas sesi.</string>
+    <string name="games_empty">Log masuk ke Steam melalui Kedai untuk melihat seluruh pustaka anda di sini.</string>
     <string name="games_play_steam">Main Steam</string>
     <string name="games_play_steamvr">Main SteamVR</string>
     <string name="games_files">Fail permainan</string>
@@ -4176,4 +4176,6 @@
     <string name="theme_custom_rgb">Mod RGB</string>
     <string name="theme_custom_rgb_hint">Mengitar warna utama dan sorotan melalui seluruh spektrum pelangi.</string>
     <string name="theme_custom_rgb_locked">Dikawal oleh mod RGB apabila diaktifkan.</string>
+<string name="stores_export_library">Eksport pustaka</string>
+<string name="stores_library_export_failed">Pustaka tidak dapat dieksport. Pilih lokasi lain dan cuba lagi.</string>
 </resources>

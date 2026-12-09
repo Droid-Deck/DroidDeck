@@ -1399,7 +1399,7 @@
     <string name="desktop_removal_unknown">Opdater DroidDeck, før du fjerner denne skrivebordsversion.</string>
     <string name="content_linux_desktop">Linux-skrivebord</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox og dine emulatorer</string>
-    <string name="games_empty">Spil, du installerer i Steam, vises her efter sessionen.</string>
+    <string name="games_empty">Log ind på Steam under Butikker for at se hele dit bibliotek her.</string>
     <string name="games_play_steam">Spil Steam</string>
     <string name="games_play_steamvr">Spil SteamVR</string>
     <string name="games_files">Spilfiler</string>
@@ -4206,4 +4206,6 @@
     <string name="theme_custom_rgb">RGB-tilstand</string>
     <string name="theme_custom_rgb_hint">Skifter primærfarven og fremhævningsfarven gennem regnbuen.</string>
     <string name="theme_custom_rgb_locked">Styres af RGB-tilstand, når den er aktiveret.</string>
+<string name="stores_export_library">Eksportér biblioteket</string>
+<string name="stores_library_export_failed">Biblioteket kunne ikke eksporteres. Vælg en anden placering, og prøv igen.</string>
 </resources>

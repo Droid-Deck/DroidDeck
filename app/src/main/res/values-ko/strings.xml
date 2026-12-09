@@ -1393,7 +1393,7 @@
     <string name="desktop_removal_unknown">이 데스크톱 버전을 제거하기 전에 DroidDeck을 업데이트하세요.</string>
     <string name="content_linux_desktop">Linux 데스크톱</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox 및 에뮬레이터</string>
-    <string name="games_empty">Steam에서 설치한 게임은 세션 종료 후 여기에 표시됩니다.</string>
+    <string name="games_empty">스토어에서 Steam에 로그인하면 전체 라이브러리를 여기에서 볼 수 있습니다.</string>
     <string name="games_play_steam">Steam 실행</string>
     <string name="games_play_steamvr">SteamVR 실행</string>
     <string name="games_files">게임 파일</string>
@@ -4176,4 +4176,6 @@
     <string name="theme_custom_rgb">RGB 모드</string>
     <string name="theme_custom_rgb_hint">기본 색상과 강조 색상을 무지개 색상으로 순환합니다.</string>
     <string name="theme_custom_rgb_locked">활성화된 동안 RGB 모드로 제어됩니다.</string>
+<string name="stores_export_library">라이브러리 내보내기</string>
+<string name="stores_library_export_failed">라이브러리를 내보내지 못했습니다. 다른 위치를 선택한 후 다시 시도하세요.</string>
 </resources>

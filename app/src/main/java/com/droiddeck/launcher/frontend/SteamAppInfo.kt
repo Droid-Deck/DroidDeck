@@ -17,7 +17,7 @@ object SteamAppInfo {
     private const val RETRY_AFTER_MS = 7L * 24 * 3600 * 1000
     const val SHARED_APP = "228980"
 
-    class Info(val name: String, val sharedDepots: List<String>)
+    class Info(val name: String, val sharedDepots: List<String>, val type: String = "")
 
     fun appinfoFile(context: Context) = File(com.droiddeck.launcher.session.SessionPrefs.activeSteamRoot(context), "appcache/appinfo.vdf")
 
@@ -29,24 +29,131 @@ object SteamAppInfo {
         val mtime = appinfo.lastModified()
         val known = cache.optJSONObject(appId.toString())
         known?.let { o ->
-            if (!o.optBoolean("miss")) return Info(o.optString("name"), o.optJSONArray("depots").strings())
+            if (!o.optBoolean("miss")) {
+                val cachedType = o.optString("type")
+                val cachedName = o.optString("name")
+                val needsGameTitle = cachedType.equals("game", ignoreCase = true) && cachedName.isBlank()
+                if (cachedType.isNotBlank() && !needsGameTitle) return Info(cachedName, o.optJSONArray("depots").strings(), cachedType)
+                val disk = runCatching { read(appinfo, appId) }.getOrNull()
+                if (disk != null) {
+                    o.put("type", disk.type)
+                    o.put("name", disk.name)
+                    o.put("depots", JSONArray(disk.sharedDepots))
+                    val out = cacheFile.startWrite()
+                    try { out.write(cache.toString().toByteArray()); cacheFile.finishWrite(out) } catch (e: Exception) { cacheFile.failWrite(out) }
+                    return disk
+                }
+                return Info(cachedName, o.optJSONArray("depots").strings(), cachedType)
+            }
             if (now - o.optLong("at") < RETRY_AFTER_MS && o.optLong("mtime") == mtime) return null
         }
         val read = runCatching { read(appinfo, appId) }.onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }.getOrNull()
         val entry = JSONObject().put("at", now).put("mtime", mtime)
         known?.optLong("picsAt")?.takeIf { it > 0 }?.let { entry.put("picsAt", it) }
-        if (read == null) entry.put("miss", true) else entry.put("name", read.name).put("depots", JSONArray(read.sharedDepots))
+        if (read == null) entry.put("miss", true) else entry.put("name", read.name).put("depots", JSONArray(read.sharedDepots)).put("type", read.type)
         cache.put(appId.toString(), entry)
         val out = cacheFile.startWrite()
         try { out.write(cache.toString().toByteArray()); cacheFile.finishWrite(out) } catch (e: Exception) { cacheFile.failWrite(out) }
         return read
     }
 
+    @Synchronized
+    internal fun infoBatch(context: Context, appIds: List<Int>, appinfo: File = appinfoFile(context)): Map<Int, Info?> {
+        val ids = appIds.distinct().filter { it > 0 }
+        if (ids.isEmpty()) return emptyMap()
+        val file = AtomicFile(File(context.filesDir, CACHE))
+        val cache = runCatching { JSONObject(file.readFully().toString(Charsets.UTF_8)) }.getOrDefault(JSONObject())
+        val now = System.currentTimeMillis()
+        val mtime = appinfo.lastModified()
+        val infos = LinkedHashMap<Int, Info?>()
+        var changed = false
+
+        for (id in ids) {
+            val key = id.toString()
+            val known = cache.optJSONObject(key)
+            if (known != null && !known.optBoolean("miss")) {
+                val type = known.optString("type")
+                val name = known.optString("name")
+                val needsGameTitle = type.equals("game", ignoreCase = true) && name.isBlank()
+                if (type.isNotBlank() && !needsGameTitle) {
+                    infos[id] = Info(name, known.optJSONArray("depots").strings(), type)
+                    continue
+                }
+                val disk = runCatching { read(appinfo, id) }.getOrNull()
+                if (disk != null) {
+                    cache.put(key, infoEntry(disk, now, mtime, known.optLong("picsAt")))
+                    changed = true
+                    infos[id] = disk
+                } else {
+                    infos[id] = Info(name, known.optJSONArray("depots").strings(), type)
+                }
+                continue
+            }
+            if (known?.optBoolean("miss") == true && now - known.optLong("at") < RETRY_AFTER_MS && known.optLong("mtime") == mtime) {
+                infos[id] = null
+                continue
+            }
+            val disk = runCatching { read(appinfo, id) }.onFailure {
+                Log.w(TAG, "appinfo: ${it.javaClass.simpleName}")
+            }.getOrNull()
+            val entry = if (disk == null) JSONObject().put("at", now).put("mtime", mtime).put("miss", true)
+                else infoEntry(disk, now, mtime, known?.optLong("picsAt") ?: 0L)
+            cache.put(key, entry)
+            changed = true
+            infos[id] = disk
+        }
+
+        val needsPics = ids.filter { id ->
+            val info = infos[id]
+            (info == null || info.type.isBlank() || (info.type.equals("game", ignoreCase = true) && info.name.isBlank())) &&
+                now - (cache.optJSONObject(id.toString())?.optLong("picsAt") ?: 0L) >= RETRY_AFTER_MS
+        }
+        if (needsPics.isNotEmpty()) {
+            val answers = pics(needsPics)
+            if (answers != null) {
+                for (id in needsPics) {
+                    val info = answers[id]
+                    cache.put(id.toString(), picsEntry(cache.optJSONObject(id.toString()), info, now, mtime))
+                    if (info != null) infos[id] = info
+                    changed = true
+                }
+            }
+        }
+
+        if (changed) {
+            val out = runCatching { file.startWrite() }.getOrElse {
+                Log.w(TAG, "could not open appinfo cache (${it.javaClass.simpleName})")
+                null
+            }
+            if (out != null) {
+                try { out.write(cache.toString().toByteArray()); file.finishWrite(out) }
+                catch (e: Exception) { file.failWrite(out); Log.w(TAG, "could not save appinfo cache (${e.javaClass.simpleName})") }
+            }
+        }
+        return infos
+    }
+
+    private fun infoEntry(info: Info, at: Long, mtime: Long, picsAt: Long): JSONObject =
+        JSONObject().put("at", at).put("mtime", mtime).put("name", info.name)
+            .put("depots", JSONArray(info.sharedDepots)).put("type", info.type)
+            .apply { if (picsAt > 0) put("picsAt", picsAt) }
+
+    private fun picsEntry(previous: JSONObject?, info: Info?, at: Long, mtime: Long): JSONObject = when {
+        info != null -> infoEntry(info, at, mtime, at).put("source", "pics")
+        previous != null && !previous.optBoolean("miss") -> JSONObject(previous.toString())
+            .put("at", at).put("mtime", mtime).put("picsAt", at)
+        else -> JSONObject().put("at", at).put("mtime", mtime).put("picsAt", at).put("miss", true)
+    }
+
     @androidx.annotation.VisibleForTesting
     internal var pics: (List<Int>) -> Map<Int, Info?>? = { SteamPics.lookup(it) }
 
     fun needLookup(context: Context, appIds: List<Int>): List<Int> {
-        val wanted = appIds.distinct().filter { it > 0 && info(context, it) == null }
+        val wanted = appIds.distinct().filter { id ->
+            id > 0 && info(context, id).let {
+                it == null || it.type.isBlank() || (it.type.equals("game", ignoreCase = true) && it.name.isBlank())
+            }
+        }
         if (wanted.isEmpty()) return emptyList()
         val cache = cache(context)
         val now = System.currentTimeMillis()
@@ -63,9 +170,7 @@ object SteamAppInfo {
         val mtime = appinfoFile(context).lastModified()
         for (id in need) {
             val info = answers[id]
-            val entry = JSONObject().put("at", now).put("mtime", mtime).put("picsAt", now)
-            if (info == null) entry.put("miss", true) else entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots)).put("source", "pics")
-            cache.put(id.toString(), entry)
+            cache.put(id.toString(), picsEntry(cache.optJSONObject(id.toString()), info, now, mtime))
         }
         val file = AtomicFile(File(context.filesDir, CACHE))
         val out = file.startWrite()
@@ -128,7 +233,8 @@ object SteamAppInfo {
             val depot = value as? Map<String, Any> ?: return@mapNotNull null
             key.takeIf { (depot["depotfromapp"] as? String) == SHARED_APP || (key in SteamRedists.DEPOTS && depot["sharedinstall"] != null) }
         }
-        return Info(name, shared)
+        val type = (app["common"] as? Map<String, Any>)?.get("type") as? String ?: ""
+        return Info(name, shared, type)
     }
 
     private fun readStrings(raf: RandomAccessFile, at: Long): List<String> {

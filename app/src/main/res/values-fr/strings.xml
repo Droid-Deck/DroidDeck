@@ -1405,7 +1405,7 @@
     <string name="desktop_removal_unknown">Mettez à jour DroidDeck avant de supprimer cette version du bureau.</string>
     <string name="content_linux_desktop">Bureau Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox et vos émulateurs</string>
-    <string name="games_empty">Les jeux installés sur Steam apparaîtront ici après la fin de la session.</string>
+    <string name="games_empty">Connectez-vous à Steam depuis Boutiques pour voir toute votre bibliothèque ici.</string>
     <string name="games_play_steam">Lancer Steam</string>
     <string name="games_play_steamvr">Lancer SteamVR</string>
     <string name="games_files">Fichiers du jeu</string>
@@ -4245,4 +4245,6 @@
     <string name="theme_custom_rgb">Mode RGB</string>
     <string name="theme_custom_rgb_hint">Fait défiler les couleurs principale et de mise en évidence dans tout l’arc-en-ciel.</string>
     <string name="theme_custom_rgb_locked">Contrôlé par le mode RGB lorsqu’il est activé.</string>
+<string name="stores_export_library">Exporter la bibliothèque</string>
+<string name="stores_library_export_failed">Impossible d’exporter la bibliothèque. Choisissez un autre emplacement et réessayez.</string>
 </resources>

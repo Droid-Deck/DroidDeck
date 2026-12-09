@@ -1393,7 +1393,7 @@
     <string name="desktop_removal_unknown">Cập nhật DroidDeck trước khi gỡ phiên bản desktop này.</string>
     <string name="content_linux_desktop">Desktop Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox và các trình giả lập của bạn</string>
-    <string name="games_empty">Game bạn cài trong Steam sẽ xuất hiện ở đây sau phiên.</string>
+    <string name="games_empty">Đăng nhập Steam từ mục Cửa hàng để xem toàn bộ thư viện của bạn tại đây.</string>
     <string name="games_play_steam">Chơi trên Steam</string>
     <string name="games_play_steamvr">Chơi trên SteamVR</string>
     <string name="games_files">Tệp game</string>
@@ -4176,4 +4176,6 @@
     <string name="theme_custom_rgb">Chế độ RGB</string>
     <string name="theme_custom_rgb_hint">Luân phiên màu chính và màu nhấn qua toàn bộ dải màu cầu vồng.</string>
     <string name="theme_custom_rgb_locked">Được điều khiển bởi chế độ RGB khi bật.</string>
+<string name="stores_export_library">Xuất thư viện</string>
+<string name="stores_library_export_failed">Không thể xuất thư viện. Hãy chọn vị trí khác rồi thử lại.</string>
 </resources>

@@ -1399,7 +1399,7 @@
     <string name="desktop_removal_unknown">Ενημερώστε το DroidDeck πριν αφαιρέσετε αυτή την έκδοση επιφάνειας εργασίας.</string>
     <string name="content_linux_desktop">Επιφάνεια εργασίας Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox και οι προσομοιωτές σας</string>
-    <string name="games_empty">Τα παιχνίδια που εγκαθιστάτε στο Steam εμφανίζονται εδώ μετά τη συνεδρία.</string>
+    <string name="games_empty">Συνδεθείτε στο Steam από τα Καταστήματα για να δείτε εδώ ολόκληρη τη βιβλιοθήκη σας.</string>
     <string name="games_play_steam">Αναπαραγωγή Steam</string>
     <string name="games_play_steamvr">Αναπαραγωγή SteamVR</string>
     <string name="games_files">Αρχεία παιχνιδιού</string>
@@ -4206,4 +4206,6 @@
     <string name="theme_custom_rgb">Λειτουργία RGB</string>
     <string name="theme_custom_rgb_hint">Εναλλάσσει το βασικό χρώμα και το χρώμα επισήμανσης σε όλο το ουράνιο τόξο.</string>
     <string name="theme_custom_rgb_locked">Ελέγχεται από τη λειτουργία RGB όταν είναι ενεργή.</string>
+<string name="stores_export_library">Εξαγωγή βιβλιοθήκης</string>
+<string name="stores_library_export_failed">Δεν ήταν δυνατή η εξαγωγή της βιβλιοθήκης. Επιλέξτε άλλη τοποθεσία και δοκιμάστε ξανά.</string>
 </resources>

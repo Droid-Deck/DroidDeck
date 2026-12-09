@@ -1405,7 +1405,7 @@
     <string name="desktop_removal_unknown">Atualize o DroidDeck antes de remover esta versão da área de trabalho.</string>
     <string name="content_linux_desktop">Área de trabalho Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox e seus emuladores</string>
-    <string name="games_empty">Os jogos que você instala na Steam aparecem aqui após a sessão.</string>
+    <string name="games_empty">Entre na Steam em Lojas para ver toda a sua biblioteca aqui.</string>
     <string name="games_play_steam">Jogar na Steam</string>
     <string name="games_play_steamvr">Jogar no SteamVR</string>
     <string name="games_files">Arquivos do jogo</string>
@@ -4253,4 +4253,6 @@
     <string name="theme_custom_rgb">Modo RGB</string>
     <string name="theme_custom_rgb_hint">Alterna as cores principal e de destaque por todo o arco-íris.</string>
     <string name="theme_custom_rgb_locked">Controlado pelo modo RGB enquanto estiver ativado.</string>
+<string name="stores_export_library">Exportar biblioteca</string>
+<string name="stores_library_export_failed">Não foi possível exportar a biblioteca. Escolha outro destino e tente novamente.</string>
 </resources>
