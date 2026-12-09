@@ -31,6 +31,7 @@ object ShaderPrecompManager {
     private const val GUARD_MS = 3_000L
     private const val RETRY_MS = 15_000L
     private val waiting = AtomicBoolean(false)
+    private val requests = AtomicInteger(0)
     private const val GUEST_REPLAY = "/$REPLAY"
 
     data class Game(
@@ -191,10 +192,9 @@ object ShaderPrecompManager {
         games.filter { !it.soundtrack && it.library != Library.EPIC_LAUNCHER && it.library != Library.BATTLENET_LAUNCHER }
             .distinctBy { it.profileKey }
 
-    fun scan(context: Context, games: List<Library.SteamGame>): UiState {
+    internal fun scan(context: Context, games: List<Library.SteamGame>, driver: Driver = driver(context)): UiState {
         val found = candidates(games).flatMap { game -> shaderDirs(context, game.profileKey).map { game to it } }
         val fallback = fallbackEnv(found.map { File(it.second, ENV_FILE) })
-        val driver = driver(context)
         val ready = found.mapNotNull { (game, dir) ->
             val archives = findArchives(dir)
             if (archives.isEmpty()) return@mapNotNull null
@@ -244,14 +244,20 @@ object ShaderPrecompManager {
 
     fun request(context: Context) {
         val app = context.applicationContext
+        requests.incrementAndGet()
         if (!waiting.compareAndSet(false, true)) return
         Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            var seen = -1
             try {
-                while (!prepareInBackground(app)) Thread.sleep(RETRY_MS)
+                while (seen != requests.get()) {
+                    seen = requests.get()
+                    while (!prepareInBackground(app)) Thread.sleep(RETRY_MS)
+                }
             } catch (e: InterruptedException) {
             } finally {
                 waiting.set(false)
+                if (seen != requests.get()) request(app)
             }
         }, "shader-precomp-wait").apply { isDaemon = true; start() }
     }
@@ -290,10 +296,11 @@ object ShaderPrecompManager {
     private fun run(context: Context, games: List<Library.SteamGame>, cancelled: AtomicBoolean) {
         val failures = ArrayList<String>()
         try {
-            val state = scan(context, games)
+            val selected = driver(context)
+            val state = scan(context, games, selected)
             if (!state.supported) return
             val rootfs = LinuxRuntime.rootDir(context)
-            val driver = driver(context).env
+            val driver = selected.env
             val todo = state.ready.filter { !it.prepared }
             Log.i(TAG, "${games.size} game(s), ${state.ready.size} with recordings, ${todo.size} to prepare")
             for ((index, game) in todo.withIndex()) {
@@ -355,6 +362,12 @@ object ShaderPrecompManager {
                 }
             }
         }
-        if (!started) uiState = uiState.copy(clearing = false)
+        if (!started) {
+            val busy = synchronized(lock) { worker }
+            Thread({
+                runCatching { busy?.join() }
+                mainHandler.post { clear(app, games) }
+            }, "shader-precomp-clear-wait").apply { isDaemon = true; start() }
+        }
     }
 }
