@@ -2273,6 +2273,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE)) return true
         }
         if (!triggerKeys.synthesizing && triggerKeys.nativeKey(event)) return true
+        val confirm = event.keyCode == KeyEvent.KEYCODE_BUTTON_A
+        // A release still ends the confirm hold even if a mapping capture consumes it.
+        if (confirm && event.action != KeyEvent.ACTION_DOWN) com.droiddeck.launcher.ui.HeldKeys.confirm = false
+        if (com.droiddeck.launcher.ui.ButtonCapture.offer(event)) return true
         val tabStep = com.droiddeck.launcher.ui.dualPageStep(event)
         val tabs = com.droiddeck.launcher.ui.MainTabSteps.handler
         if (tabStep == null && event.action == KeyEvent.ACTION_DOWN) com.droiddeck.launcher.ui.MainTabSteps.otherKeys++
@@ -2282,7 +2286,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             return true
         }
         if (controllerHaptics) com.droiddeck.launcher.ui.ControllerHaptics.onKey(this, event)
-        if (event.keyCode == KeyEvent.KEYCODE_BUTTON_A) com.droiddeck.launcher.ui.HeldKeys.confirm = event.action == KeyEvent.ACTION_DOWN
+        if (confirm && event.action == KeyEvent.ACTION_DOWN) com.droiddeck.launcher.ui.HeldKeys.confirm = true
         if (showComponents && (event.keyCode == KeyEvent.KEYCODE_BUTTON_L1 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R1)) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 components.compComp = com.droiddeck.launcher.ui.layerStep(components.compComp, if (event.keyCode == KeyEvent.KEYCODE_BUTTON_R1) 1 else -1)

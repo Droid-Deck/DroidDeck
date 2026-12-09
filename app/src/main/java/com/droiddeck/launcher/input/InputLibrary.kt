@@ -35,6 +35,8 @@ data class SavedInputLayout(
     val rotated: List<InputSurfaceElement> = emptyList(),
     val rotatedAspect: Float = 0f,
     val rotatedScale: Float = 1f,
+    val frameWidth: Int = 0,
+    val frameHeight: Int = 0,
 ) {
     val editable get() = template == InputLayoutTemplate.CUSTOM
     val overlay get() = (origin ?: id).let { it == InputLibraries.OVERLAY || it.startsWith("migrated.layout.") }
@@ -106,6 +108,11 @@ data class InputLibrary(
         require(!isGameOwnedBindings(bindingsId)) { "Game-owned mappings cannot be used as shared mappings" }
         val previous = selection(isDesktop)
         return copy(selections = selections + (mode(isDesktop) to previous.copy(parts = previous.parts + (role to bindingsId))))
+    }
+    /** Whether the mode's picked parts differ from its profile; older migrations left picks that name the profile's own parts. */
+    fun mixed(isDesktop: Boolean): Boolean {
+        val profile = profile(activeId(isDesktop))
+        return selection(isDesktop).parts.keys.any { activePart(isDesktop, it) != profile.parts.getValue(it) }
     }
     fun activePart(isDesktop: Boolean, role: InputRole, game: String? = null): InputPart {
         games[game]?.parts?.get(role)?.let { return it }

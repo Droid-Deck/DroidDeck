@@ -65,7 +65,7 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
     val own = gameKey?.let { library.games[it] }
     val named = library.profiles.map { it.id to profileLabel(context, it) }
     val mixedId = quickMixedChoiceId(library)
-    val sharedMixed = library.selection(a.desktop).parts.isNotEmpty()
+    val sharedMixed = library.mixed(a.desktop)
     val activeLabel = profileLabel(context, active)
     val sharedLabel = profileLabel(context, library.profile(library.activeId(a.desktop)))
     val sharedSummary = if (sharedMixed) stringResource(R.string.input_quick_mixed, sharedLabel) else sharedLabel
