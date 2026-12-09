@@ -119,6 +119,13 @@ object PowerStore {
     /** Lower clocks on the Steam menus between games. One setting for all games, since the menus are not a game. */
     fun menus(context: Context): Boolean = prefs(context).getBoolean("menus", false)
 
+    /** Lowest clocks and a quiet fan while the screen is off during a session. One setting for the whole device. */
+    fun sleep(context: Context): Boolean = prefs(context).getBoolean("sleep", false)
+
+    fun setSleep(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("sleep", on).apply()
+    }
+
     fun setMenus(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("menus", on).apply()
     }

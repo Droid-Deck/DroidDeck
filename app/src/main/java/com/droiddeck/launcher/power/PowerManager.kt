@@ -52,6 +52,8 @@ class PowerUiState {
     var deviceMode: Int? by mutableStateOf(null)
     var menus: Boolean by mutableStateOf(false)
     var onMenus: Boolean by mutableStateOf(false)
+    var sleep: Boolean by mutableStateOf(false)
+    var asleep: Boolean by mutableStateOf(false)
     var foreignChoice: ForeignChoice? by mutableStateOf(null)
 }
 
@@ -70,8 +72,6 @@ object PowerManager {
     private const val CPU_FLOOR = 0.35
     private const val MAIN_FLOOR = 0.5
     private const val VENDOR_FAN = -100
-    private const val MENUS_BUDGET = 55
-    private val MENUS = PowerConfig(enabled = true, mode = PowerMode.CUSTOM, budget = MENUS_BUDGET)
     private const val STOP_WAIT_S = 6L
     private const val WATCH_FILE = "/data/local/tmp/ddpw.sh"
     private const val WATCH_MARKER = "/data/local/tmp/ddpw.m"
@@ -92,6 +92,8 @@ object PowerManager {
     @Volatile private var frameTask: ScheduledFuture<*>? = null
     @Volatile private var appContext: Context? = null
     @Volatile private var steamGame: String? = null
+    private var lastScene = PowerScene.NONE
+    private var ownershipLost = false
     @Volatile private var targetListener: (Int) -> Unit = {}
     @Volatile private var decision: ForeignChoice? = null
 
@@ -188,6 +190,11 @@ object PowerManager {
         }
     }
 
+    fun setSleep(context: Context, on: Boolean) {
+        ui.sleep = on
+        post { PowerStore.setSleep(context, on) }
+    }
+
     fun setMenus(context: Context, on: Boolean) {
         post {
             PowerStore.setMenus(context, on)
@@ -257,6 +264,7 @@ object PowerManager {
         ui.tuners = PowerTuners.installed(context)
         ui.deviceMode = w?.let { PowerDevice.read(it) }
         ui.menus = PowerStore.menus(context)
+        ui.sleep = PowerStore.sleep(context)
         fanInfo = w?.let { PowerFan.detect(it) }
         sensors = PowerSensors(if (w != null) fs else null)
         ui.fanPresent = fanInfo != null
@@ -312,12 +320,24 @@ object PowerManager {
             reloadConfig()
         }
         ui.live = readLive(context)
-        val onMenus = activeGame == null && SessionState.mode == SessionService.MODE_STEAM && ui.menus
-        ui.onMenus = onMenus
-        val config = if (onMenus) MENUS else ui.config
+        val screenOn = context.getSystemService(android.os.PowerManager::class.java)?.isInteractive ?: true
+        val scene = PowerProfiles.scene(
+            screenOn, ui.sleep, activeGame, SessionState.mode == SessionService.MODE_STEAM, ui.menus, ui.config,
+        )
+        if (scene != lastScene) {
+            Log.i(TAG, "scene $lastScene -> $scene")
+            lastScene = scene
+        }
+        ui.onMenus = scene == PowerScene.MENUS
+        ui.asleep = scene == PowerScene.SLEEP
+        val config = when (scene) {
+            PowerScene.SLEEP -> PowerProfiles.sleep(fanInfo != null)
+            PowerScene.MENUS -> PowerProfiles.MENUS
+            else -> ui.config
+        }
         val hw = ui.hardware
         val w = writer
-        if (hw == null || !hw.supported || w == null || (activeGame == null && !onMenus) || !config.enabled ||
+        if (hw == null || !hw.supported || w == null || scene == PowerScene.NONE ||
             ui.foreignPending || decision == ForeignChoice.READ_ONLY) {
             if (saved != null) restore(context)
             ui.active = false
@@ -329,16 +349,20 @@ object PowerManager {
         val last = applied
         if (read != null && last != null && !sameCeilings(read, last)) {
             ui.paused = PowerPause.SOMETHING_ELSE
-            Log.w(TAG, "a limit was changed by something else; stopped writing")
+            ownershipLost = true
+            // Neither the watchdog nor the next start may write the old values over the other tool's.
+            w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
+            PowerStore.setSnapshot(context, null)
+            Log.w(TAG, "a limit was changed by something else; stopped writing and left the limits to it")
             return
         }
         if (saved == null && !begin(context, hw, w)) return
-        val key = "${config.mode}.${config.bias}.${config.targetFps}.$game.$onMenus"
+        val key = "${config.mode}.${config.bias}.${config.targetFps}.$game.$scene"
         if (key != configKey) {
             configKey = key
             governor = null
             fanApplied = -1
-            if (config.mode == PowerMode.AUTO && !onMenus) targetListener(config.targetFps) else targetListener(0)
+            if (config.mode == PowerMode.AUTO && scene == PowerScene.GAME) targetListener(config.targetFps) else targetListener(0)
         }
         val wanted = when (config.mode) {
             PowerMode.AUTO -> auto(context, hw, config)
@@ -566,13 +590,17 @@ object PowerManager {
         val before = saved
         val w = writer
         if (hw != null && before != null && w != null) {
-            w.run(PowerScripts.restore(hw, before).joinToString("\n"))
+            // Limits another tool has since changed are its own now: writing the snapshot back would undo its work.
+            if (!ownershipLost) w.run(PowerScripts.restore(hw, before).joinToString("\n"))
+            else if (before.governors.isNotEmpty() && appliedGovernor != null) w.run(PowerScripts.governors(hw, before.governors, before.modes).joinToString("\n"))
             // The vendor sets its own fan mode whenever the performance mode changes, so the fan goes back last.
             if (appliedDeviceMode != null) before.performanceMode?.let { PowerDevice.set(w, it) }
             if (touchedFan) before.fan?.let { PowerFan.restore(w, it) }
             w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
         }
         val wasActive = before != null
+        ownershipLost = false
+        ui.paused = null
         appliedDeviceMode = null
         resumeOwnBoosts(context)
         appliedGovernor = null

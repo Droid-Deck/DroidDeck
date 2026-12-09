@@ -54,6 +54,8 @@ private fun fill(sample: PowerSample) {
     ui.deviceMode = if (sample == PowerSample.READ_ONLY) null else 0
     ui.menus = sample == PowerSample.AUTO
     ui.onMenus = false
+    ui.sleep = sample == PowerSample.AUTO
+    ui.asleep = false
     val auto = PowerConfig(enabled = true, mode = PowerMode.AUTO, bias = Bias.COOL, targetFps = 60, fan = FanMode.STEADY, batteryLimitC = 40)
     ui.config = when (sample) {
         PowerSample.OFF, PowerSample.READ_ONLY -> PowerConfig()

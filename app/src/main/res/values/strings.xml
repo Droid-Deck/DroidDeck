@@ -4938,4 +4938,7 @@
     <string name="power_thermal_2">Moderate: slowing</string>
     <string name="power_thermal_3">Severe: slowing hard</string>
     <string name="power_thermal_4">Critical</string>
+    <string name="power_sleep">Save power while the screen is off</string>
+    <string name="power_sleep_hint">With the screen off during a session, clocks drop to their lowest and the fan goes quiet. Everything comes back when you wake the device.</string>
+    <string name="power_sleep_active">Screen off</string>
 </resources>

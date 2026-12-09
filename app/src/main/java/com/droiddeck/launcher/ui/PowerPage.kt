@@ -85,6 +85,7 @@ private fun ManageGroup(
         !writable -> stringResource(R.string.power_access_none)
         !config.enabled -> null
         ui.paused != null -> stringResource(R.string.power_status_paused)
+        ui.asleep && ui.active -> stringResource(R.string.power_sleep_active)
         ui.onMenus && ui.active -> stringResource(R.string.power_menus_active)
         else -> statusText(ui.status)
     }
@@ -107,6 +108,10 @@ private fun ManageGroup(
             host, "power-menus", stringResource(R.string.power_menus), stringResource(R.string.power_menus_hint), ui.menus,
             chipModifier = track("power-menus"),
         ) { PowerManager.setMenus(context, it) }
+        if (writable) ToggleRow(
+            host, "power-sleep", stringResource(R.string.power_sleep), stringResource(R.string.power_sleep_hint), ui.sleep,
+            chipModifier = track("power-sleep"),
+        ) { PowerManager.setSleep(context, it) }
         SettingsRow(
             stringResource(R.string.power_access),
             if (hw != null && hw.supported) stringResource(
