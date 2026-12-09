@@ -6855,9 +6855,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
 
-    /** Honor's Game Space panel takes this window's focus while open, and only offers interpolation once frames reach
-     *  the app's own surface. Sending them there only while the window lacks focus keeps play free of the black frame
-     *  or hitch each switch off the game's layer can cost. */
+    /** A game assistant's panel (Honor's Game Space, for one) takes this window's focus while open, and only offers
+     *  interpolation once frames reach the app's own surface. Sending them there only while the window lacks focus
+     *  keeps play free of the black frame or hitch each switch off the game's layer can cost. */
     private fun updateSystemFrcProbe() {
         if (!com.droiddeck.launcher.wayland.CompositorHost.isStarted) return
         WaylandCompositor.nativeSetSystemFrcProbe(systemFrcOn && SessionPrefs.systemFrcSupported && !hasWindowFocus())

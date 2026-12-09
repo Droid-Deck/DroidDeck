@@ -2904,13 +2904,13 @@
     <string name="display_system_frc">Allow system frame interpolation</string>
     <string name="system_frc_title">System frame interpolation</string>
     <string name="system_frc_tip_title">Uneven frame rate</string>
-    <string name="system_frc_tip_body">This game\'s frames arrive unevenly, so Honor\'s frame interpolation may not start. Cap the game in Steam\'s performance overlay (for example to 30), and set the game\'s own frame limit higher (for example 60), so Steam alone sets the pace.</string>
+    <string name="system_frc_tip_body">This game\'s frames arrive unevenly, so the phone\'s frame interpolation may not start. Cap the game in Steam\'s performance overlay (for example to 30), and set the game\'s own frame limit higher (for example 60), so Steam alone sets the pace.</string>
     <string name="system_frc_tip_never">Don\'t show again</string>
     <string name="system_frc_status_label">Interpolation now</string>
     <string name="system_frc_status_on">On: the phone is interpolating this game</string>
-    <string name="system_frc_status_off">Off: switch it on in Honor\'s Game Space panel. It also needs a steady frame rate.</string>
-    <string name="system_frc_status_unused">Not used since the phone started: switch it on in Honor\'s Game Space panel.</string>
-    <string name="display_system_frc_summary">Honor phones only. Lets Honor\'s Game Space interpolate frames with Zero-copy on: while its panel is open, the game is drawn on the app\'s own surface so Game Space can offer and start interpolation, and once it runs the game stays there. Game Space only interpolates a steady frame rate it supports, such as 30 → 60: cap the game in Steam\'s performance overlay, and if the game has its own frame limit, set it higher than Steam\'s (for example 60 with Steam at 30), so Steam alone sets the pace.</string>
+    <string name="system_frc_status_off">Off: switch it on in the phone\'s game assistant. It also needs a steady frame rate.</string>
+    <string name="system_frc_status_unused">Not used since the phone started: switch it on in the phone\'s game assistant.</string>
+    <string name="display_system_frc_summary">Lets the phone\'s game assistant (such as Honor\'s Game Space) interpolate frames with Zero-copy on: while its panel is open, the game is drawn on the app\'s own surface so the assistant can offer and start interpolation, and once it runs the game stays there. Only phones with Qualcomm\'s frame interpolation show this. The assistant only interpolates a steady frame rate it supports, such as 30 → 60: cap the game in Steam\'s performance overlay, and if the game has its own frame limit, set it higher than Steam\'s (for example 60 with Steam at 30), so Steam alone sets the pace.</string>
     <string name="display_resolution_landscape">Landscape resolution</string>
     <string name="display_resolution_portrait">Portrait resolution</string>
     <string name="display_follow_landscape">Follow landscape (%1$d×%2$d)</string>

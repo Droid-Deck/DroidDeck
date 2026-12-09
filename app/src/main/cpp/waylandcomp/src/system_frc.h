@@ -7,9 +7,9 @@
 // bypasses it. Returns 1 while it interpolates; reads the property at most twice a second.
 int system_frc_active(int64_t now_ns);
 // The assistant only starts interpolation once frames reach the Surface, so a zero-copy game never shows it the
-// toggle. Honor's Game Space takes the window's focus while its panel is open: the app sets the probe for that time,
-// and on a device with GPP the game's frames then go through the Surface. Switching only then avoids the black frame
-// or hitch a layer switch can cost during play.
+// toggle. A game assistant's panel (Honor's Game Space, for one) takes the window's focus while open: the app sets the
+// probe for that time, and on a device with GPP the game's frames then go through the Surface. Switching only then
+// avoids the black frame or hitch a layer switch can cost during play.
 int system_frc_probe(void);
 void system_frc_set_probe(int on);
 int system_frc_supported(void);
