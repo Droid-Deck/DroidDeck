@@ -35,6 +35,10 @@ import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
+import com.droiddeck.launcher.gpu.LsfgNpu
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun FrameGenMenu(
@@ -49,6 +53,8 @@ internal fun FrameGenMenu(
     listLayout: Boolean = false,
     sessionHost: MenuHost? = null,
 ) {
+    val pickMode = onPick
+    @Suppress("NAME_SHADOWING") val onPick: (FrameGen.Mode) -> Unit = { pickMode(it.copy(npu = mode.npu)) }
     val sessionEngineAnchor = remember { FocusRequester() }
     val need = stringResource(R.string.lsfg_needs_steam)
     val selectedEngine = mode.engine.takeIf { it != FrameGen.ENGINE_OFF }
@@ -69,7 +75,7 @@ internal fun FrameGenMenu(
         }
         Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp)) {
             options.forEachIndexed { index, option ->
-                val selected = mode == option ||
+                val selected = mode.copy(npu = false) == option ||
                     (option.engine == FrameGen.ENGINE_OFF && selectedEngine == null)
                 val enabled = option.engine != FrameGen.ENGINE_LSFG || lossless.ready || selected
                 val pick = { onPick(option) }
@@ -86,6 +92,7 @@ internal fun FrameGenMenu(
                     ),
                 ) { Text(FrameGen.label(context, option)) }
             }
+            if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
             if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
                 Text(
                     need,
@@ -267,6 +274,8 @@ internal fun FrameGenMenu(
             }
         }
 
+        if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
+
         if (sessionHost == null && selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
             Text(need, color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
@@ -292,6 +301,26 @@ internal fun FrameGenMenu(
                 else stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
             }
         }
+    }
+}
+
+@Composable
+private fun LsfgNpuRow(mode: FrameGen.Mode, onPick: (FrameGen.Mode) -> Unit, live: Boolean) {
+    val context = LocalContext.current
+    LaunchedEffect(mode.npu, live) {
+        repeat(15) {
+            val answered = withContext(Dispatchers.IO) { LsfgNpu.refresh(context.applicationContext) }
+            if (answered && !(live && mode.npu)) return@LaunchedEffect
+            delay(1000)
+        }
+    }
+    val title = stringResource(R.string.lsfg_npu_title)
+    val reason = LsfgNpu.blocked(context, LsfgNpu.state)
+    SettingsRow(title, reason ?: stringResource(R.string.lsfg_npu_hint)) {
+        ToggleSwitch(
+            mode.npu, enabled = reason == null || mode.npu, label = title,
+            modifier = Modifier.testTag("setting-lsfg-npu"),
+        ) { on -> onPick(mode.copy(npu = on)) }
     }
 }
 

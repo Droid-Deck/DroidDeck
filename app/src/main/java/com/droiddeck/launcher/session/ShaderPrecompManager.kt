@@ -105,7 +105,7 @@ object ShaderPrecompManager {
 
     internal fun replayCommand(env: Map<String, String>, archives: List<String>, threads: Int): List<String> =
         listOf("/usr/bin/env") + env.toSortedMap().map { (k, v) -> "$k=$v" } +
-            listOf(GUEST_REPLAY, "--num-threads", threads.toString(), "--timeout-seconds", "30") + archives
+            listOf(GUEST_REPLAY, "--master-process", "--quiet-slave", "--num-threads", threads.toString(), "--timeout-seconds", "30") + archives
 
     internal fun dirBytes(dir: File): Long {
         if (!Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return 0L
@@ -174,7 +174,8 @@ object ShaderPrecompManager {
 
     fun supported(context: Context): Boolean =
         !VenusComponent.wanted(context) && !DeviceSupport.vkBridge(context) &&
-            File(LinuxRuntime.rootDir(context), REPLAY).isFile
+            (File(LinuxRuntime.rootDir(context), REPLAY).isFile ||
+                LinuxRuntime.isInstalled(context) && SessionFiles.bundled(context, REPLAY))
 
     private fun shaderDirs(context: Context, key: String): List<File> {
         val roots = Library.steamLibraries(context, "arm64").map { it.first } +

@@ -44,6 +44,7 @@ import com.droiddeck.launcher.core.HostProcess
 import com.droiddeck.launcher.frontend.GameLaunchLink
 import com.droiddeck.launcher.input.FakeInputWriter
 import com.droiddeck.launcher.input.SteamControllerBle
+import com.droiddeck.launcher.npu.NpuGuestBridge
 import com.droiddeck.launcher.runtime.BwrapSpawner
 import com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -65,6 +66,7 @@ class SessionService : Service() {
     private var deckBinds: List<String> = emptyList()
     private var inputSysfs: InputSysfsComponent? = null
     private val stopLock = Any()
+    private var npuBridge: NpuGuestBridge? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var sessionPid = -1
@@ -823,6 +825,13 @@ class SessionService : Service() {
         // an Adreno, or Setup's switch), and graphics-report.txt for every session.
         if (GraphicsReport.detailed(this)) guest.add("DD_GAME_LOGS=1")
         SessionEvents.step("graphics-report") { GraphicsReport.begin(this, sessionDir, guest) }
+        val npu = NpuGuestBridge.forSession(this, guest)?.takeIf { bridge ->
+            synchronized(stopLock) {
+                stillStarting().also { if (it) npuBridge = bridge }
+            }
+        }
+        val activeNpu = npu?.takeIf { it.awaitReady() }
+        if (activeNpu == null) npu?.close() else activeNpu.configureEnvironment(guest)
         val shellGuest = ArrayList(guest).apply {
             add("SHELL=/bin/bash")
             add("TERM=xterm-256color")
@@ -882,6 +891,7 @@ class SessionService : Service() {
         val nativeUserland = NativeGuest.enabled(this)
         val fastPath = ProotFastPath.enabled(this, nativeUserland)
         val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir, sharedStorage, fastPath)
+        activeNpu?.let { binds.add(it.layerBind) }
         synchronized(stopLock) {
             if (gen == sessionGen && SessionState.running) com.droiddeck.launcher.runtime.NativeGuest.sessionMode = nativeUserland
         }
@@ -2670,6 +2680,8 @@ class SessionService : Service() {
             workers = guestWorkerSession
             cancelQueuedSteamGame()
             gameExitWatchToken++
+            npuBridge?.close()
+            npuBridge = null
             // also when startup stopped before the guest ran
             com.droiddeck.launcher.runtime.NativeGuest.sessionMode = null
             com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = null
