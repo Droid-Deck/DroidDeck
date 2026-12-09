@@ -3735,4 +3735,24 @@
     <string name="wow_chat_listening">A ouvir…</string>
     <string name="wow_chat_voice_unavailable">A escrita por voz não está disponível neste dispositivo.</string>
     <string name="wow_chat_mic_denied">É necessário acesso ao microfone para a escrita por voz.</string>
+    <string name="sources_component_title">Fontes de componentes</string>
+    <string name="sources_updates_title">Fontes de atualizações</string>
+    <string name="sources_repository">Proprietário/repositório no GitHub</string>
+    <string name="sources_catalog_branch">Ramo do catálogo (opcional)</string>
+    <string name="sources_catalog_branch_default">Deixe em branco para utilizar o ramo predefinido do repositório.</string>
+    <string name="sources_add">Adicionar repositório</string>
+    <string name="sources_remove">Remover %1$s</string>
+    <string name="sources_hide">Ocultar %1$s</string>
+    <string name="sources_show">Mostrar %1$s</string>
+    <string name="sources_save">Guardar</string>
+    <string name="sources_saving">A guardar…</string>
+    <string name="sources_hidden_note">As fontes ocultas não são verificadas e as transferências disponíveis não são apresentadas. Os componentes já transferidos continuam disponíveis.</string>
+    <string name="sources_load_error">Não foi possível ler as fontes dos repositórios. Feche este menu e tente novamente.</string>
+    <string name="sources_github_rate_limited">O GitHub está a limitar a frequência de atualização das fontes. Tente novamente dentro de alguns minutos.</string>
+    <string name="sources_update_catalog_missing">Não foi possível encontrar esta fonte ou o respetivo catálogo de atualizações. Utilize um repositório público que publique catalog.json no ramo predefinido ou no ramo selecionado.</string>
+    <string name="sources_save_error">Não foi possível guardar as fontes dos repositórios. Verifique se existem repositórios duplicados e tente novamente.</string>
+    <string name="sources_invalid_repository">Utilize owner/repository ou o URL HTTPS de um repositório do GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Introduza um nome de ramo Git válido ou deixe em branco para utilizar o ramo predefinido.</string>
+    <string name="sources_update_from">Atualizar a partir de</string>
+    <string name="sources_selected_unavailable">A fonte selecionada está oculta ou foi removida</string>
 </resources>

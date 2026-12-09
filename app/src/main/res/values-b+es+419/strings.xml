@@ -3708,4 +3708,24 @@
     <string name="wow_chat_listening">Escuchando…</string>
     <string name="wow_chat_voice_unavailable">El dictado por voz no está disponible en este dispositivo.</string>
     <string name="wow_chat_mic_denied">Se necesita acceso al micrófono para el dictado por voz.</string>
+    <string name="sources_component_title">Fuentes de componentes</string>
+    <string name="sources_updates_title">Fuentes de actualizaciones</string>
+    <string name="sources_repository">Propietario/repositorio de GitHub</string>
+    <string name="sources_catalog_branch">Rama del catálogo (opcional)</string>
+    <string name="sources_catalog_branch_default">Déjalo en blanco para usar la rama predeterminada del repositorio.</string>
+    <string name="sources_add">Agregar repositorio</string>
+    <string name="sources_remove">Quitar %1$s</string>
+    <string name="sources_hide">Ocultar %1$s</string>
+    <string name="sources_show">Mostrar %1$s</string>
+    <string name="sources_save">Guardar</string>
+    <string name="sources_saving">Guardando…</string>
+    <string name="sources_hidden_note">Las fuentes ocultas no se comprueban ni muestran las descargas disponibles. Los componentes descargados siguen disponibles.</string>
+    <string name="sources_load_error">No se pudieron leer las fuentes de los repositorios. Cierra este menú e inténtalo de nuevo.</string>
+    <string name="sources_github_rate_limited">GitHub está limitando las consultas a las fuentes. Inténtalo de nuevo en unos minutos.</string>
+    <string name="sources_update_catalog_missing">No se encontró esta fuente o su catálogo de actualizaciones. Usa un repositorio público que publique catalog.json en su rama predeterminada o en la seleccionada.</string>
+    <string name="sources_save_error">No se pudieron guardar las fuentes de los repositorios. Revisa si hay repositorios duplicados e inténtalo de nuevo.</string>
+    <string name="sources_invalid_repository">Usa owner/repository o una URL HTTPS de un repositorio de GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Escribe un nombre de rama de Git válido o déjalo en blanco para usar la rama predeterminada.</string>
+    <string name="sources_update_from">Actualizar desde</string>
+    <string name="sources_selected_unavailable">La fuente seleccionada está oculta o se quitó</string>
 </resources>

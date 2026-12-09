@@ -3696,4 +3696,24 @@
     <string name="wow_chat_listening">Figyelés…</string>
     <string name="wow_chat_voice_unavailable">A hangalapú gépelés nem érhető el ezen az eszközön.</string>
     <string name="wow_chat_mic_denied">A hangalapú gépeléshez mikrofon-hozzáférés szükséges.</string>
+    <string name="sources_component_title">Összetevők forrásai</string>
+    <string name="sources_updates_title">Frissítési források</string>
+    <string name="sources_repository">GitHub-tulajdonos/tároló</string>
+    <string name="sources_catalog_branch">A katalógus ága (nem kötelező)</string>
+    <string name="sources_catalog_branch_default">Hagyd üresen a tároló alapértelmezett ágának használatához.</string>
+    <string name="sources_add">Tároló hozzáadása</string>
+    <string name="sources_remove">%1$s eltávolítása</string>
+    <string name="sources_hide">%1$s elrejtése</string>
+    <string name="sources_show">%1$s megjelenítése</string>
+    <string name="sources_save">Mentés</string>
+    <string name="sources_saving">Mentés…</string>
+    <string name="sources_hidden_note">A rejtett forrásokat az alkalmazás nem ellenőrzi, és az elérhető letöltéseiket nem jeleníti meg. A letöltött összetevők továbbra is elérhetők.</string>
+    <string name="sources_load_error">Nem sikerült beolvasni a tárolóforrásokat. Zárd be ezt a menüt, majd próbáld újra.</string>
+    <string name="sources_github_rate_limited">A GitHub korlátozza a források lekérdezésének gyakoriságát. Próbáld újra néhány perc múlva.</string>
+    <string name="sources_update_catalog_missing">Nem található a forrás vagy a frissítési katalógusa. Olyan nyilvános tárolót használj, amely az alapértelmezett vagy a kiválasztott ágán közzéteszi a catalog.json fájlt.</string>
+    <string name="sources_save_error">Nem sikerült menteni a tárolóforrásokat. Ellenőrizd, hogy nincs-e ismétlődő tároló, majd próbáld újra.</string>
+    <string name="sources_invalid_repository">Használd az owner/repository formátumot vagy egy GitHub-tároló HTTPS-címét.</string>
+    <string name="sources_invalid_catalog_branch">Adj meg érvényes Git-ágnevet, vagy hagyd üresen a mezőt az alapértelmezett ág használatához.</string>
+    <string name="sources_update_from">Frissítés innen</string>
+    <string name="sources_selected_unavailable">A kiválasztott forrás rejtett vagy el lett távolítva</string>
 </resources>

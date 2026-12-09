@@ -3774,4 +3774,24 @@
     <string name="wow_chat_listening">Słucham…</string>
     <string name="wow_chat_voice_unavailable">Pisanie głosowe nie jest dostępne na tym urządzeniu.</string>
     <string name="wow_chat_mic_denied">Pisanie głosowe wymaga dostępu do mikrofonu.</string>
+    <string name="sources_component_title">Źródła komponentów</string>
+    <string name="sources_updates_title">Źródła aktualizacji</string>
+    <string name="sources_repository">Właściciel/repozytorium w GitHubie</string>
+    <string name="sources_catalog_branch">Gałąź katalogu (opcjonalnie)</string>
+    <string name="sources_catalog_branch_default">Pozostaw puste, aby użyć domyślnej gałęzi repozytorium.</string>
+    <string name="sources_add">Dodaj repozytorium</string>
+    <string name="sources_remove">Usuń %1$s</string>
+    <string name="sources_hide">Ukryj %1$s</string>
+    <string name="sources_show">Pokaż %1$s</string>
+    <string name="sources_save">Zapisz</string>
+    <string name="sources_saving">Zapisywanie…</string>
+    <string name="sources_hidden_note">Ukryte źródła nie są sprawdzane, a ich pliki do pobrania nie są wyświetlane. Pobrane komponenty pozostają dostępne.</string>
+    <string name="sources_load_error">Nie udało się odczytać źródeł repozytoriów. Zamknij to menu i spróbuj ponownie.</string>
+    <string name="sources_github_rate_limited">GitHub ogranicza częstotliwość odświeżania źródeł. Spróbuj ponownie za kilka minut.</string>
+    <string name="sources_update_catalog_missing">Nie znaleziono tego źródła lub jego katalogu aktualizacji. Użyj publicznego repozytorium, które publikuje catalog.json w gałęzi domyślnej lub wybranej.</string>
+    <string name="sources_save_error">Nie udało się zapisać źródeł repozytoriów. Sprawdź, czy repozytoria się nie powtarzają, i spróbuj ponownie.</string>
+    <string name="sources_invalid_repository">Użyj formatu owner/repository lub adresu HTTPS repozytorium w GitHubie.</string>
+    <string name="sources_invalid_catalog_branch">Wpisz poprawną nazwę gałęzi Git lub pozostaw pole puste, aby użyć domyślnej gałęzi.</string>
+    <string name="sources_update_from">Aktualizuj z</string>
+    <string name="sources_selected_unavailable">Wybrane źródło jest ukryte lub zostało usunięte</string>
 </resources>

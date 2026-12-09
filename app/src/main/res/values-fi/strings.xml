@@ -3696,4 +3696,24 @@
     <string name="wow_chat_listening">Kuunnellaan…</string>
     <string name="wow_chat_voice_unavailable">Puhekirjoitus ei ole käytettävissä tällä laitteella.</string>
     <string name="wow_chat_mic_denied">Puhekirjoitus vaatii mikrofonin käyttöoikeuden.</string>
+    <string name="sources_component_title">Komponenttilähteet</string>
+    <string name="sources_updates_title">Päivityslähteet</string>
+    <string name="sources_repository">GitHubin omistaja/tietovarasto</string>
+    <string name="sources_catalog_branch">Luettelon haara (valinnainen)</string>
+    <string name="sources_catalog_branch_default">Jätä tyhjäksi, jos haluat käyttää tietovaraston oletushaaraa.</string>
+    <string name="sources_add">Lisää tietovarasto</string>
+    <string name="sources_remove">Poista %1$s</string>
+    <string name="sources_hide">Piilota %1$s</string>
+    <string name="sources_show">Näytä %1$s</string>
+    <string name="sources_save">Tallenna</string>
+    <string name="sources_saving">Tallennetaan…</string>
+    <string name="sources_hidden_note">Piilotettuja lähteitä ei tarkisteta eikä niiden saatavilla olevia latauksia näytetä. Ladatut komponentit ovat edelleen käytettävissä.</string>
+    <string name="sources_load_error">Tietovarastojen lähteitä ei voitu lukea. Sulje tämä valikko ja yritä uudelleen.</string>
+    <string name="sources_github_rate_limited">GitHub rajoittaa lähteiden päivitystiheyttä. Yritä uudelleen muutaman minuutin kuluttua.</string>
+    <string name="sources_update_catalog_missing">Lähdettä tai sen päivitysluetteloa ei löytynyt. Käytä julkista tietovarastoa, joka julkaisee catalog.json-tiedoston oletushaarassaan tai valitussa haarassa.</string>
+    <string name="sources_save_error">Tietovarastojen lähteitä ei voitu tallentaa. Tarkista, ettei samoja tietovarastoja ole lisätty kahdesti, ja yritä uudelleen.</string>
+    <string name="sources_invalid_repository">Käytä muotoa owner/repository tai GitHub-tietovaraston HTTPS-osoitetta.</string>
+    <string name="sources_invalid_catalog_branch">Anna kelvollinen Git-haaran nimi tai käytä oletushaaraa jättämällä kenttä tyhjäksi.</string>
+    <string name="sources_update_from">Päivitä lähteestä</string>
+    <string name="sources_selected_unavailable">Valittu lähde on piilotettu tai poistettu</string>
 </resources>

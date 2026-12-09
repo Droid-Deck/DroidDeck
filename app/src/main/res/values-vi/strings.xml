@@ -3666,4 +3666,24 @@
     <string name="wow_chat_listening">Đang nghe…</string>
     <string name="wow_chat_voice_unavailable">Thiết bị này không hỗ trợ nhập bằng giọng nói.</string>
     <string name="wow_chat_mic_denied">Cần quyền truy cập micrô để nhập bằng giọng nói.</string>
+    <string name="sources_component_title">Nguồn thành phần</string>
+    <string name="sources_updates_title">Nguồn cập nhật</string>
+    <string name="sources_repository">Chủ sở hữu/kho lưu trữ GitHub</string>
+    <string name="sources_catalog_branch">Nhánh của danh mục (không bắt buộc)</string>
+    <string name="sources_catalog_branch_default">Để trống để dùng nhánh mặc định của kho lưu trữ.</string>
+    <string name="sources_add">Thêm kho lưu trữ</string>
+    <string name="sources_remove">Xóa %1$s</string>
+    <string name="sources_hide">Ẩn %1$s</string>
+    <string name="sources_show">Hiện %1$s</string>
+    <string name="sources_save">Lưu</string>
+    <string name="sources_saving">Đang lưu…</string>
+    <string name="sources_hidden_note">Các nguồn bị ẩn sẽ không được kiểm tra và các mục có thể tải xuống từ đó sẽ không hiển thị. Các thành phần đã tải xuống vẫn dùng được.</string>
+    <string name="sources_load_error">Không thể đọc các nguồn kho lưu trữ. Hãy đóng trình đơn này rồi thử lại.</string>
+    <string name="sources_github_rate_limited">GitHub đang giới hạn tần suất làm mới nguồn. Hãy thử lại sau vài phút.</string>
+    <string name="sources_update_catalog_missing">Không tìm thấy nguồn này hoặc danh mục cập nhật của nguồn. Hãy dùng kho lưu trữ công khai có tệp catalog.json trên nhánh mặc định hoặc nhánh đã chọn.</string>
+    <string name="sources_save_error">Không thể lưu các nguồn kho lưu trữ. Hãy kiểm tra xem có kho lưu trữ trùng lặp không rồi thử lại.</string>
+    <string name="sources_invalid_repository">Dùng định dạng owner/repository hoặc URL HTTPS của kho lưu trữ GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Nhập tên nhánh Git hợp lệ hoặc để trống để dùng nhánh mặc định.</string>
+    <string name="sources_update_from">Cập nhật từ</string>
+    <string name="sources_selected_unavailable">Nguồn đã chọn bị ẩn hoặc đã bị xóa</string>
 </resources>

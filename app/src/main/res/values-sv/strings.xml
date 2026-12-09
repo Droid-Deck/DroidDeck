@@ -3696,4 +3696,24 @@
     <string name="wow_chat_listening">Lyssnar…</string>
     <string name="wow_chat_voice_unavailable">Röstinmatning är inte tillgänglig på den här enheten.</string>
     <string name="wow_chat_mic_denied">Mikrofonåtkomst krävs för röstinmatning.</string>
+    <string name="sources_component_title">Komponentkällor</string>
+    <string name="sources_updates_title">Uppdateringskällor</string>
+    <string name="sources_repository">Ägare/kodförråd på GitHub</string>
+    <string name="sources_catalog_branch">Kataloggren (valfritt)</string>
+    <string name="sources_catalog_branch_default">Lämna tomt för att använda kodförrådets standardgren.</string>
+    <string name="sources_add">Lägg till kodförråd</string>
+    <string name="sources_remove">Ta bort %1$s</string>
+    <string name="sources_hide">Dölj %1$s</string>
+    <string name="sources_show">Visa %1$s</string>
+    <string name="sources_save">Spara</string>
+    <string name="sources_saving">Sparar…</string>
+    <string name="sources_hidden_note">Dolda källor kontrolleras inte och deras tillgängliga hämtningar visas inte. Hämtade komponenter är fortfarande tillgängliga.</string>
+    <string name="sources_load_error">Kunde inte läsa kodförrådskällorna. Stäng menyn och försök igen.</string>
+    <string name="sources_github_rate_limited">GitHub begränsar hur ofta källor kan uppdateras. Försök igen om några minuter.</string>
+    <string name="sources_update_catalog_missing">Källan eller dess uppdateringskatalog hittades inte. Använd ett offentligt kodförråd som publicerar catalog.json på standardgrenen eller den valda grenen.</string>
+    <string name="sources_save_error">Kunde inte spara kodförrådskällorna. Leta efter dubbletter och försök igen.</string>
+    <string name="sources_invalid_repository">Använd owner/repository eller en HTTPS-adress till ett kodförråd på GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Ange ett giltigt Git-grennamn eller lämna fältet tomt för att använda standardgrenen.</string>
+    <string name="sources_update_from">Uppdatera från</string>
+    <string name="sources_selected_unavailable">Den valda källan är dold eller borttagen</string>
 </resources>

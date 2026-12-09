@@ -3852,4 +3852,24 @@
     <string name="wow_chat_listening">جارٍ الاستماع…</string>
     <string name="wow_chat_voice_unavailable">الكتابة بالصوت غير متاحة على هذا الجهاز.</string>
     <string name="wow_chat_mic_denied">يلزم الوصول إلى الميكروفون للكتابة بالصوت.</string>
+    <string name="sources_component_title">مصادر المكوّنات</string>
+    <string name="sources_updates_title">مصادر التحديثات</string>
+    <string name="sources_repository">مالك/مستودع على GitHub</string>
+    <string name="sources_catalog_branch">فرع الكتالوج (اختياري)</string>
+    <string name="sources_catalog_branch_default">اترك الحقل فارغًا لاستخدام الفرع الافتراضي للمستودع.</string>
+    <string name="sources_add">إضافة مستودع</string>
+    <string name="sources_remove">إزالة %1$s</string>
+    <string name="sources_hide">إخفاء %1$s</string>
+    <string name="sources_show">إظهار %1$s</string>
+    <string name="sources_save">حفظ</string>
+    <string name="sources_saving">جارٍ الحفظ…</string>
+    <string name="sources_hidden_note">إخفاء المصادر يوقف التحقق منها ويخفي التنزيلات المتاحة. تظل المكوّنات التي نُزّلت متاحة.</string>
+    <string name="sources_load_error">تعذّرت قراءة مصادر المستودعات. أغلق هذه القائمة وحاول مجددًا.</string>
+    <string name="sources_github_rate_limited">يحدّ GitHub من معدل تحديث المصادر. حاول مجددًا بعد بضع دقائق.</string>
+    <string name="sources_update_catalog_missing">لم يُعثر على المصدر أو كتالوج تحديثاته. استخدم مستودعًا عامًا ينشر catalog.json في فرعه الافتراضي أو الفرع المحدد.</string>
+    <string name="sources_save_error">تعذّر حفظ مصادر المستودعات. تحقّق من عدم تكرار المستودعات وحاول مجددًا.</string>
+    <string name="sources_invalid_repository">استخدم الصيغة owner/repository أو رابط HTTPS لمستودع على GitHub.</string>
+    <string name="sources_invalid_catalog_branch">أدخل اسم فرع Git صالحًا أو اترك الحقل فارغًا لاستخدام الفرع الافتراضي.</string>
+    <string name="sources_update_from">التحديث من</string>
+    <string name="sources_selected_unavailable">المصدر المحدد مخفي أو محذوف</string>
 </resources>

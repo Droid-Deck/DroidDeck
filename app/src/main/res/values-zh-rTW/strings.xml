@@ -3669,4 +3669,24 @@
     <string name="wow_chat_listening">正在聆聽…</string>
     <string name="wow_chat_voice_unavailable">此裝置不支援語音輸入。</string>
     <string name="wow_chat_mic_denied">語音輸入需要麥克風權限。</string>
+    <string name="sources_component_title">元件來源</string>
+    <string name="sources_updates_title">更新來源</string>
+    <string name="sources_repository">GitHub 擁有者/儲存庫</string>
+    <string name="sources_catalog_branch">目錄分支（選填）</string>
+    <string name="sources_catalog_branch_default">留空即可使用儲存庫的預設分支。</string>
+    <string name="sources_add">新增儲存庫</string>
+    <string name="sources_remove">移除 %1$s</string>
+    <string name="sources_hide">隱藏 %1$s</string>
+    <string name="sources_show">顯示 %1$s</string>
+    <string name="sources_save">儲存</string>
+    <string name="sources_saving">正在儲存…</string>
+    <string name="sources_hidden_note">系統不會檢查已隱藏的來源，也不會顯示其可下載項目。已下載的元件仍可使用。</string>
+    <string name="sources_load_error">無法讀取儲存庫來源。請關閉此選單後再試一次。</string>
+    <string name="sources_github_rate_limited">GitHub 限制了來源的重新整理頻率。請等幾分鐘再試一次。</string>
+    <string name="sources_update_catalog_missing">找不到此來源或其更新目錄。請使用在預設分支或所選分支上發布 catalog.json 的公開儲存庫。</string>
+    <string name="sources_save_error">無法儲存儲存庫來源。請檢查是否有重複的儲存庫，然後再試一次。</string>
+    <string name="sources_invalid_repository">請使用 owner/repository 格式或 GitHub 儲存庫的 HTTPS 網址。</string>
+    <string name="sources_invalid_catalog_branch">輸入有效的 Git 分支名稱，或留空以使用預設分支。</string>
+    <string name="sources_update_from">更新自</string>
+    <string name="sources_selected_unavailable">所選來源已隱藏或移除</string>
 </resources>

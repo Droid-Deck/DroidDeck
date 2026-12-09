@@ -3696,4 +3696,24 @@
     <string name="wow_chat_listening">Lytter…</string>
     <string name="wow_chat_voice_unavailable">Taleinntasting er ikke tilgjengelig på denne enheten.</string>
     <string name="wow_chat_mic_denied">Mikrofontilgang trengs for taleinntasting.</string>
+    <string name="sources_component_title">Komponentkilder</string>
+    <string name="sources_updates_title">Oppdateringskilder</string>
+    <string name="sources_repository">Eier/repositorium på GitHub</string>
+    <string name="sources_catalog_branch">Kataloggren (valgfritt)</string>
+    <string name="sources_catalog_branch_default">La feltet stå tomt for å bruke standardgrenen til repositoriet.</string>
+    <string name="sources_add">Legg til repositorium</string>
+    <string name="sources_remove">Fjern %1$s</string>
+    <string name="sources_hide">Skjul %1$s</string>
+    <string name="sources_show">Vis %1$s</string>
+    <string name="sources_save">Lagre</string>
+    <string name="sources_saving">Lagrer…</string>
+    <string name="sources_hidden_note">Skjulte kilder sjekkes ikke, og de tilgjengelige nedlastingene vises ikke. Nedlastede komponenter er fortsatt tilgjengelige.</string>
+    <string name="sources_load_error">Kunne ikke lese repositoriekildene. Lukk denne menyen og prøv igjen.</string>
+    <string name="sources_github_rate_limited">GitHub begrenser hvor ofte kildene kan sjekkes. Prøv igjen om noen minutter.</string>
+    <string name="sources_update_catalog_missing">Fant ikke kilden eller oppdateringskatalogen. Bruk et offentlig repositorium som publiserer catalog.json på standardgrenen eller den valgte grenen.</string>
+    <string name="sources_save_error">Kunne ikke lagre repositoriekildene. Se etter duplikater og prøv igjen.</string>
+    <string name="sources_invalid_repository">Bruk owner/repository eller en HTTPS-adresse til et GitHub-repositorium.</string>
+    <string name="sources_invalid_catalog_branch">Skriv inn et gyldig Git-grennavn, eller la feltet stå tomt for å bruke standardgrenen.</string>
+    <string name="sources_update_from">Oppdater fra</string>
+    <string name="sources_selected_unavailable">Den valgte kilden er skjult eller fjernet</string>
 </resources>

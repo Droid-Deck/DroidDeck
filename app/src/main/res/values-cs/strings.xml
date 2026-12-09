@@ -3774,4 +3774,24 @@
     <string name="wow_chat_listening">Poslouchám…</string>
     <string name="wow_chat_voice_unavailable">Hlasové psaní není na tomto zařízení k dispozici.</string>
     <string name="wow_chat_mic_denied">Pro hlasové psaní je potřeba přístup k mikrofonu.</string>
+    <string name="sources_component_title">Zdroje komponent</string>
+    <string name="sources_updates_title">Zdroje aktualizací</string>
+    <string name="sources_repository">Vlastník/repozitář na GitHubu</string>
+    <string name="sources_catalog_branch">Větev katalogu (volitelné)</string>
+    <string name="sources_catalog_branch_default">Chcete-li použít výchozí větev repozitáře, nechte pole prázdné.</string>
+    <string name="sources_add">Přidat repozitář</string>
+    <string name="sources_remove">Odebrat %1$s</string>
+    <string name="sources_hide">Skrýt %1$s</string>
+    <string name="sources_show">Zobrazit %1$s</string>
+    <string name="sources_save">Uložit</string>
+    <string name="sources_saving">Ukládání…</string>
+    <string name="sources_hidden_note">Skryté zdroje se nekontrolují a jejich dostupné soubory se nezobrazují. Stažené komponenty zůstávají dostupné.</string>
+    <string name="sources_load_error">Zdroje repozitářů se nepodařilo načíst. Zavřete tuto nabídku a zkuste to znovu.</string>
+    <string name="sources_github_rate_limited">GitHub omezuje četnost obnovování zdrojů. Zkuste to znovu za několik minut.</string>
+    <string name="sources_update_catalog_missing">Zdroj nebo jeho katalog aktualizací se nepodařilo najít. Použijte veřejný repozitář, který zveřejňuje catalog.json ve své výchozí nebo vybrané větvi.</string>
+    <string name="sources_save_error">Zdroje repozitářů se nepodařilo uložit. Zkontrolujte, zda se některé repozitáře neopakují, a zkuste to znovu.</string>
+    <string name="sources_invalid_repository">Použijte formát owner/repository nebo HTTPS adresu repozitáře na GitHubu.</string>
+    <string name="sources_invalid_catalog_branch">Zadejte platný název větve Gitu nebo nechte pole prázdné pro výchozí větev.</string>
+    <string name="sources_update_from">Aktualizovat ze zdroje</string>
+    <string name="sources_selected_unavailable">Vybraný zdroj je skrytý nebo odebraný</string>
 </resources>

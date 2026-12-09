@@ -3666,4 +3666,24 @@
     <string name="wow_chat_listening">듣는 중…</string>
     <string name="wow_chat_voice_unavailable">이 기기에서는 음성 입력을 사용할 수 없습니다.</string>
     <string name="wow_chat_mic_denied">음성 입력을 하려면 마이크 접근 권한이 필요합니다.</string>
+    <string name="sources_component_title">구성 요소 소스</string>
+    <string name="sources_updates_title">업데이트 소스</string>
+    <string name="sources_repository">GitHub 소유자/저장소</string>
+    <string name="sources_catalog_branch">카탈로그 브랜치(선택 사항)</string>
+    <string name="sources_catalog_branch_default">저장소의 기본 브랜치를 사용하려면 비워 두세요.</string>
+    <string name="sources_add">저장소 추가</string>
+    <string name="sources_remove">%1$s 제거</string>
+    <string name="sources_hide">%1$s 숨기기</string>
+    <string name="sources_show">%1$s 표시</string>
+    <string name="sources_save">저장</string>
+    <string name="sources_saving">저장 중…</string>
+    <string name="sources_hidden_note">숨긴 소스는 확인하지 않으며 다운로드 가능한 항목도 표시하지 않습니다. 이미 다운로드한 구성 요소는 계속 사용할 수 있습니다.</string>
+    <string name="sources_load_error">저장소 소스를 읽을 수 없습니다. 이 메뉴를 닫고 다시 시도하세요.</string>
+    <string name="sources_github_rate_limited">GitHub에서 소스 새로 고침 요청 횟수를 제한하고 있습니다. 몇 분 후에 다시 시도하세요.</string>
+    <string name="sources_update_catalog_missing">이 소스 또는 업데이트 카탈로그를 찾을 수 없습니다. 기본 브랜치 또는 선택한 브랜치에 catalog.json을 게시하는 공개 저장소를 사용하세요.</string>
+    <string name="sources_save_error">저장소 소스를 저장할 수 없습니다. 중복된 저장소가 있는지 확인하고 다시 시도하세요.</string>
+    <string name="sources_invalid_repository">owner/repository 형식 또는 GitHub 저장소의 HTTPS URL을 사용하세요.</string>
+    <string name="sources_invalid_catalog_branch">유효한 Git 브랜치 이름을 입력하세요. 기본 브랜치를 사용하려면 비워 두세요.</string>
+    <string name="sources_update_from">업데이트 출처</string>
+    <string name="sources_selected_unavailable">선택한 소스가 숨겨져 있거나 제거되었습니다</string>
 </resources>

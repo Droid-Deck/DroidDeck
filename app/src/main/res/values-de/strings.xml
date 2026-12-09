@@ -3696,4 +3696,24 @@
     <string name="wow_chat_listening">Hört zu…</string>
     <string name="wow_chat_voice_unavailable">Spracheingabe ist auf diesem Gerät nicht verfügbar.</string>
     <string name="wow_chat_mic_denied">Für die Spracheingabe wird Mikrofonzugriff benötigt.</string>
+    <string name="sources_component_title">Komponentenquellen</string>
+    <string name="sources_updates_title">Updatequellen</string>
+    <string name="sources_repository">Eigentümer/Repository auf GitHub</string>
+    <string name="sources_catalog_branch">Katalog-Branch (optional)</string>
+    <string name="sources_catalog_branch_default">Leer lassen, um den Standardbranch des Repositorys zu verwenden.</string>
+    <string name="sources_add">Repository hinzufügen</string>
+    <string name="sources_remove">%1$s entfernen</string>
+    <string name="sources_hide">%1$s ausblenden</string>
+    <string name="sources_show">%1$s anzeigen</string>
+    <string name="sources_save">Speichern</string>
+    <string name="sources_saving">Wird gespeichert…</string>
+    <string name="sources_hidden_note">Ausgeblendete Quellen werden nicht geprüft und ihre verfügbaren Downloads nicht angezeigt. Heruntergeladene Komponenten bleiben verfügbar.</string>
+    <string name="sources_load_error">Repository-Quellen konnten nicht gelesen werden. Schließe dieses Menü und versuche es erneut.</string>
+    <string name="sources_github_rate_limited">GitHub begrenzt die Abfragen für Quellen. Versuche es in ein paar Minuten erneut.</string>
+    <string name="sources_update_catalog_missing">Diese Quelle oder ihr Updatekatalog wurde nicht gefunden. Verwende ein öffentliches Repository, das catalog.json im Standardbranch oder im ausgewählten Branch veröffentlicht.</string>
+    <string name="sources_save_error">Repository-Quellen konnten nicht gespeichert werden. Prüfe, ob Repositorys doppelt eingetragen sind, und versuche es erneut.</string>
+    <string name="sources_invalid_repository">Verwende owner/repository oder die HTTPS-Adresse eines GitHub-Repositorys.</string>
+    <string name="sources_invalid_catalog_branch">Gib einen gültigen Git-Branch-Namen ein oder lass das Feld leer, um den Standardbranch zu verwenden.</string>
+    <string name="sources_update_from">Aktualisieren von</string>
+    <string name="sources_selected_unavailable">Ausgewählte Quelle ist ausgeblendet oder wurde entfernt</string>
 </resources>

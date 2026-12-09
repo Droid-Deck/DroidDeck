@@ -3696,4 +3696,24 @@
     <string name="wow_chat_listening">Слушане…</string>
     <string name="wow_chat_voice_unavailable">Гласовото въвеждане не е налично на това устройство.</string>
     <string name="wow_chat_mic_denied">За гласово въвеждане е нужен достъп до микрофона.</string>
+    <string name="sources_component_title">Източници на компоненти</string>
+    <string name="sources_updates_title">Източници на актуализации</string>
+    <string name="sources_repository">Собственик/хранилище в GitHub</string>
+    <string name="sources_catalog_branch">Клон на каталога (по избор)</string>
+    <string name="sources_catalog_branch_default">Оставете полето празно, за да използвате клона по подразбиране на хранилището.</string>
+    <string name="sources_add">Добавяне на хранилище</string>
+    <string name="sources_remove">Премахване на %1$s</string>
+    <string name="sources_hide">Скриване на %1$s</string>
+    <string name="sources_show">Показване на %1$s</string>
+    <string name="sources_save">Запазване</string>
+    <string name="sources_saving">Запазване…</string>
+    <string name="sources_hidden_note">Скритите източници не се проверяват и наличните изтегляния не се показват. Изтеглените компоненти остават достъпни.</string>
+    <string name="sources_load_error">Източниците на хранилища не можаха да бъдат прочетени. Затворете това меню и опитайте отново.</string>
+    <string name="sources_github_rate_limited">GitHub ограничава честотата на опресняване на източниците. Опитайте отново след няколко минути.</string>
+    <string name="sources_update_catalog_missing">Източникът или каталогът му с актуализации не е намерен. Използвайте публично хранилище, което публикува catalog.json в клона си по подразбиране или в избрания клон.</string>
+    <string name="sources_save_error">Източниците на хранилища не можаха да бъдат запазени. Проверете за дублирани хранилища и опитайте отново.</string>
+    <string name="sources_invalid_repository">Използвайте owner/repository или HTTPS адрес на хранилище в GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Въведете валидно име на клон на Git или оставете полето празно за клона по подразбиране.</string>
+    <string name="sources_update_from">Актуализиране от</string>
+    <string name="sources_selected_unavailable">Избраният източник е скрит или премахнат</string>
 </resources>

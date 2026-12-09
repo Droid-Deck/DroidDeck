@@ -3696,4 +3696,24 @@
     <string name="wow_chat_listening">Ακρόαση…</string>
     <string name="wow_chat_voice_unavailable">Η φωνητική πληκτρολόγηση δεν είναι διαθέσιμη σε αυτή τη συσκευή.</string>
     <string name="wow_chat_mic_denied">Απαιτείται πρόσβαση στο μικρόφωνο για φωνητική πληκτρολόγηση.</string>
+    <string name="sources_component_title">Πηγές στοιχείων</string>
+    <string name="sources_updates_title">Πηγές ενημερώσεων</string>
+    <string name="sources_repository">Κάτοχος/αποθετήριο στο GitHub</string>
+    <string name="sources_catalog_branch">Κλάδος καταλόγου (προαιρετικό)</string>
+    <string name="sources_catalog_branch_default">Αφήστε το πεδίο κενό για να χρησιμοποιήσετε τον προεπιλεγμένο κλάδο του αποθετηρίου.</string>
+    <string name="sources_add">Προσθήκη αποθετηρίου</string>
+    <string name="sources_remove">Αφαίρεση %1$s</string>
+    <string name="sources_hide">Απόκρυψη %1$s</string>
+    <string name="sources_show">Εμφάνιση %1$s</string>
+    <string name="sources_save">Αποθήκευση</string>
+    <string name="sources_saving">Αποθήκευση…</string>
+    <string name="sources_hidden_note">Οι κρυφές πηγές δεν ελέγχονται και οι διαθέσιμες λήψεις τους δεν εμφανίζονται. Τα στοιχεία που έχουν ληφθεί παραμένουν διαθέσιμα.</string>
+    <string name="sources_load_error">Δεν ήταν δυνατή η ανάγνωση των πηγών αποθετηρίων. Κλείστε αυτό το μενού και δοκιμάστε ξανά.</string>
+    <string name="sources_github_rate_limited">Το GitHub περιορίζει τη συχνότητα ανανέωσης των πηγών. Δοκιμάστε ξανά σε λίγα λεπτά.</string>
+    <string name="sources_update_catalog_missing">Δεν βρέθηκε αυτή η πηγή ή ο κατάλογος ενημερώσεών της. Χρησιμοποιήστε δημόσιο αποθετήριο που δημοσιεύει το catalog.json στον προεπιλεγμένο ή στον επιλεγμένο κλάδο.</string>
+    <string name="sources_save_error">Δεν ήταν δυνατή η αποθήκευση των πηγών αποθετηρίων. Ελέγξτε για διπλότυπα αποθετήρια και δοκιμάστε ξανά.</string>
+    <string name="sources_invalid_repository">Χρησιμοποιήστε owner/repository ή μια διεύθυνση HTTPS αποθετηρίου στο GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Πληκτρολογήστε ένα έγκυρο όνομα κλάδου Git ή αφήστε το πεδίο κενό για τον προεπιλεγμένο κλάδο.</string>
+    <string name="sources_update_from">Ενημέρωση από</string>
+    <string name="sources_selected_unavailable">Η επιλεγμένη πηγή έχει αποκρυφτεί ή αφαιρεθεί</string>
 </resources>

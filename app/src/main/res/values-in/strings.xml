@@ -3666,4 +3666,24 @@
     <string name="wow_chat_listening">Mendengarkan…</string>
     <string name="wow_chat_voice_unavailable">Ketik dengan suara tidak tersedia di perangkat ini.</string>
     <string name="wow_chat_mic_denied">Akses mikrofon diperlukan untuk mengetik dengan suara.</string>
+    <string name="sources_component_title">Sumber komponen</string>
+    <string name="sources_updates_title">Sumber pembaruan</string>
+    <string name="sources_repository">Pemilik/repositori GitHub</string>
+    <string name="sources_catalog_branch">Cabang katalog (opsional)</string>
+    <string name="sources_catalog_branch_default">Kosongkan untuk menggunakan cabang bawaan repositori.</string>
+    <string name="sources_add">Tambahkan repositori</string>
+    <string name="sources_remove">Hapus %1$s</string>
+    <string name="sources_hide">Sembunyikan %1$s</string>
+    <string name="sources_show">Tampilkan %1$s</string>
+    <string name="sources_save">Simpan</string>
+    <string name="sources_saving">Menyimpan…</string>
+    <string name="sources_hidden_note">Sumber tersembunyi tidak diperiksa dan unduhannya tidak ditampilkan. Komponen yang sudah diunduh tetap tersedia.</string>
+    <string name="sources_load_error">Tidak dapat membaca sumber repositori. Tutup menu ini dan coba lagi.</string>
+    <string name="sources_github_rate_limited">GitHub membatasi frekuensi pemuatan ulang sumber. Coba lagi dalam beberapa menit.</string>
+    <string name="sources_update_catalog_missing">Sumber ini atau katalog pembaruannya tidak ditemukan. Gunakan repositori publik yang menerbitkan catalog.json di cabang bawaan atau cabang yang dipilih.</string>
+    <string name="sources_save_error">Tidak dapat menyimpan sumber repositori. Periksa apakah ada repositori duplikat dan coba lagi.</string>
+    <string name="sources_invalid_repository">Gunakan owner/repository atau URL HTTPS repositori GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Masukkan nama cabang Git yang valid atau kosongkan untuk menggunakan cabang bawaan.</string>
+    <string name="sources_update_from">Perbarui dari</string>
+    <string name="sources_selected_unavailable">Sumber yang dipilih disembunyikan atau telah dihapus</string>
 </resources>

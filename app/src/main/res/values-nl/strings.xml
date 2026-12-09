@@ -3696,4 +3696,24 @@
     <string name="wow_chat_listening">Luisteren…</string>
     <string name="wow_chat_voice_unavailable">Spraakinvoer is niet beschikbaar op dit apparaat.</string>
     <string name="wow_chat_mic_denied">Voor spraakinvoer is toegang tot de microfoon nodig.</string>
+    <string name="sources_component_title">Componentbronnen</string>
+    <string name="sources_updates_title">Updatebronnen</string>
+    <string name="sources_repository">Eigenaar/repository op GitHub</string>
+    <string name="sources_catalog_branch">Catalogusbranch (optioneel)</string>
+    <string name="sources_catalog_branch_default">Laat leeg om de standaardbranch van de repository te gebruiken.</string>
+    <string name="sources_add">Repository toevoegen</string>
+    <string name="sources_remove">%1$s verwijderen</string>
+    <string name="sources_hide">%1$s verbergen</string>
+    <string name="sources_show">%1$s tonen</string>
+    <string name="sources_save">Opslaan</string>
+    <string name="sources_saving">Opslaan…</string>
+    <string name="sources_hidden_note">Verborgen bronnen worden niet gecontroleerd en hun beschikbare downloads worden niet getoond. Gedownloade componenten blijven beschikbaar.</string>
+    <string name="sources_load_error">Kan de repositorybronnen niet lezen. Sluit dit menu en probeer het opnieuw.</string>
+    <string name="sources_github_rate_limited">GitHub beperkt hoe vaak bronnen kunnen worden vernieuwd. Probeer het over een paar minuten opnieuw.</string>
+    <string name="sources_update_catalog_missing">Kan deze bron of de bijbehorende updatecatalogus niet vinden. Gebruik een openbare repository die catalog.json op de standaardbranch of de gekozen branch publiceert.</string>
+    <string name="sources_save_error">Kan de repositorybronnen niet opslaan. Controleer op dubbele repository’s en probeer het opnieuw.</string>
+    <string name="sources_invalid_repository">Gebruik owner/repository of een HTTPS-URL van een GitHub-repository.</string>
+    <string name="sources_invalid_catalog_branch">Voer een geldige Git-branchnaam in of laat het veld leeg om de standaardbranch te gebruiken.</string>
+    <string name="sources_update_from">Bijwerken vanuit</string>
+    <string name="sources_selected_unavailable">De geselecteerde bron is verborgen of verwijderd</string>
 </resources>
