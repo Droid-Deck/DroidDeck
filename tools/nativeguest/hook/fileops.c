@@ -337,7 +337,8 @@ int inotify_add_watch(int fd, const char *pathname, uint32_t mask) {
         // added again on the restored instance, which gives the replayed watch's number if it was. Not when
         // another thread changed or removed the watch since: the replay carried that, the later state.
         restores = now;
-        if (!mine || watch_seq_of(fd, wd) != mine) break;
+        // a record that could not be made (no memory) is repaired too: the replay had nothing of it
+        if (mine && watch_seq_of(fd, wd) != mine) break;
         int again = orig_inotify_add_watch(fd, target, mask & ~IN_MASK_CREATE);
         if (again != wd) watch_forget(fd, wd);
         wd = again;

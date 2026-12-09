@@ -6541,9 +6541,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private var freezeHold = false
+    private var freezeHoldAttempt = 0
 
-    private fun releaseFreezeHold() {
-        if (!freezeHold) return
+    /** Releases the freeze's hold on the composed output; [attempt] limits it to that freeze's own fallback timer. */
+    private fun releaseFreezeHold(attempt: Int = freezeHoldAttempt) {
+        if (!freezeHold || attempt != freezeHoldAttempt) return
         freezeHold = false
         holdComposedOutput(false)
     }
@@ -6590,8 +6592,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 asked = true
                 // the game goes back to its own layer only once the card covers it: sooner, the emptied surface shows for a frame
                 // released once the card has lifted over the whole screen; the fallback covers a capture that never came
+                // an earlier attempt's hold still standing is given up here: this attempt took its own above
+                releaseFreezeHold()
                 freezeHold = true
-                uiHandler.postDelayed({ releaseFreezeHold() }, FREEZE_HOLD_MS)
+                val attempt = ++freezeHoldAttempt
+                uiHandler.postDelayed({ releaseFreezeHold(attempt) }, FREEZE_HOLD_MS)
                 val shown = pausedFrame?.image?.asAndroidBitmap()
                 val picture = shown ?: external
                 rememberFrozenCard()
