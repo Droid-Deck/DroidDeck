@@ -391,8 +391,9 @@ int main(int argc, char **argv) {
             assert(timing_events[0] == TIMING_SUBMITTED);
             assert(timing_events[1] == TIMING_ABORTED);
         } else {
-            assert(timing_event_count == 1);
-            assert(timing_events[0] == TIMING_ABORTED);
+            assert(timing_event_count == 2);
+            assert(timing_events[0] == TIMING_SUBMITTED);
+            assert(timing_events[1] == TIMING_ABORTED);
         }
         assert(vkp_ready() == -1);
         assert(g_dev_state == -2 && g_recovery_attempted);
