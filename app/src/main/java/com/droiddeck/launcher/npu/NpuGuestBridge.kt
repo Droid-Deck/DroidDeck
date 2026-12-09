@@ -73,7 +73,7 @@ internal class NpuGuestBridge private constructor(
         fun availability(context: Context): NpuUpscalingAvailability {
             val chip = deviceChip() ?: return NpuUpscalingAvailability.UNSUPPORTED
             if (!BuildConfig.VELA_NPU_BRIDGE) return NpuUpscalingAvailability.BUILD_DISABLED
-            val ready = assetRoot(context.filesDir, File(context.applicationInfo.nativeLibraryDir), chip, npusr = true)
+            val ready = assets(context.filesDir, File(context.applicationInfo.nativeLibraryDir), chip, npusr = true)
             return if (ready == null) NpuUpscalingAvailability.MISSING_FILES else NpuUpscalingAvailability.READY
         }
 
@@ -95,19 +95,37 @@ internal class NpuGuestBridge private constructor(
                 (universal == "1" || (universal == null && fsr == null && upscalingEnabled))
             if (!npusr && (fsr != "1" || environment.env("DISABLE_VELA_NPU") != null)) return null
 
-            val root = assetRoot(files, libraries, chip, npusr) ?: return null
-            return Config(root, npusr, NpuPowerMode.parse(environment.env("DD_NPU_POWER_MODE")))
+            val model = environment.env("VELA_NPUSR_MODEL")?.takeIf { it.isNotBlank() }
+            val customSocket = !environment.env("VELA_NPUSR_SOCK").isNullOrBlank()
+            val assets = assets(files, libraries, chip, npusr, allowCustomGraph = model != null || customSocket)
+                ?: return null
+            return Config(
+                assets.root, npusr, NpuPowerMode.parse(environment.env("DD_NPU_POWER_MODE")),
+                if (npusr) model ?: assets.cunnyModel ?: "cunny" else null,
+            )
         }
 
-        private fun assetRoot(files: File, libraries: File, chip: VelaHtp, npusr: Boolean): File? {
+        private data class Assets(val root: File, val cunnyModel: String?)
+
+        private fun assets(
+            files: File, libraries: File, chip: VelaHtp, npusr: Boolean, allowCustomGraph: Boolean = false,
+        ): Assets? {
             if (!libraries.has(chip.stub) || QAIRT_LIBS.any { !libraries.has(it) }) return null
             val layer = if (npusr) "npusr" else "npu"
-            return sequenceOf(File(files, "npu/vela"), File(files, "npu/vela37")).firstOrNull {
-                val layers = File(it, "layers")
-                layers.has("VkLayer_VELA_$layer.json") && layers.has("libVkLayer_VELA_$layer.so") &&
-                    it.has(chip.skel) &&
-                    velaGraphStems(chip.graphs(it)).any { graph -> !npusr || graph.startsWith("cunny_") }
+            for (root in listOf(File(files, "npu/vela"), File(files, "npu/vela37"))) {
+                val layers = File(root, "layers")
+                if (!layers.has("VkLayer_VELA_$layer.json") || !layers.has("libVkLayer_VELA_$layer.so") ||
+                    !root.has(chip.skel)) continue
+                val graphs = velaGraphStems(chip.graphs(root))
+                if (graphs.isEmpty()) continue
+                val model = when {
+                    graphs.any { it.startsWith("cunny_8x32_") || it.startsWith("cunny8x32_") } -> "cunny_hq"
+                    graphs.any { it.startsWith("cunny_") || it.startsWith("cunny4x32_") } -> "cunny"
+                    else -> null
+                }
+                if (!npusr || model != null || allowCustomGraph) return Assets(root, model)
             }
+            return null
         }
 
         private fun File.has(path: String) = File(this, path).let { it.isFile && it.canRead() }
@@ -115,7 +133,7 @@ internal class NpuGuestBridge private constructor(
             lastOrNull { it.startsWith("$key=") }?.substringAfter('=')
     }
 
-    internal data class Config(val root: File, val npusr: Boolean, val power: NpuPowerMode) {
+    internal data class Config(val root: File, val npusr: Boolean, val power: NpuPowerMode, val universalModel: String?) {
         val layerBind: String get() = "${File(root, "layers").absolutePath}:$LAYER_DIR"
 
         fun configureEnvironment(environment: MutableList<String>) {
@@ -127,7 +145,7 @@ internal class NpuGuestBridge private constructor(
             set(LAYER_PATH, listOfNotNull(LAYER_DIR, previous).joinToString(":"))
             set("VELA_NPU", if (npusr) "0" else "1")
             set("VELA_NPUSR", if (npusr) "1" else "0")
-            if (npusr && environment.env("VELA_NPUSR_MODEL") == null) set("VELA_NPUSR_MODEL", "cunny")
+            universalModel?.let { set("VELA_NPUSR_MODEL", it) }
         }
     }
 

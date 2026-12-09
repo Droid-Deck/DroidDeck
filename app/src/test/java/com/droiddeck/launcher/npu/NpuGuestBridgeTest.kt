@@ -48,6 +48,32 @@ class NpuGuestBridgeTest {
         assertNotNull(config())
     }
 
+    @Test fun aPackWithOnlyHqGraphsUsesTheHqModel() {
+        val root = installAssets(layer = "npusr")
+        val graphs = File(root, "graphs/v81")
+        check(File(graphs, "cunny_m2x_540_d2s2.bin").delete())
+        for (stem in listOf("cunny_8x32_540_d2s2", "cunny8x32_m15x_720_d2s3")) {
+            val hq = File(graphs, "$stem.bin")
+            touch(hq)
+            assertEquals("cunny_hq", requireNotNull(rawConfig(uiOptIn = true)).universalModel)
+            check(hq.delete())
+        }
+        touch(File(graphs, "cunny4x32_m15x_720_d2s3.bin"))
+        assertEquals("cunny", requireNotNull(rawConfig(uiOptIn = true)).universalModel)
+    }
+
+    @Test fun explicitDeveloperModelOrSocketCanUseACustomGraphPack() {
+        val root = installAssets(layer = "npusr")
+        val graphs = File(root, "graphs/v81")
+        check(File(graphs, "cunny_m2x_540_d2s2.bin").delete())
+        touch(File(graphs, "sesr_m11_540_d2s2_fast.bin"))
+        assertNull(rawConfig(uiOptIn = true))
+        val env = mutableListOf("VELA_NPUSR=1", "VELA_NPUSR_MODEL=sesr")
+        requireNotNull(rawConfig(*env.toTypedArray())).configureEnvironment(env)
+        assertEquals(listOf("VELA_NPUSR_MODEL=sesr"), env.filter { it.startsWith("VELA_NPUSR_MODEL=") })
+        assertNotNull(rawConfig("VELA_NPUSR=1", "VELA_NPUSR_SOCK=custom"))
+    }
+
     @Test fun missingAssetsLeaveTheEnvironmentUntouched() {
         val environment = mutableListOf("VELA_NPU=1", "VK_ADD_IMPLICIT_LAYER_PATH=/opt/other")
         val original = environment.toList()
@@ -123,7 +149,7 @@ class NpuGuestBridgeTest {
         ), environment)
 
         val withModel = mutableListOf("VELA_NPUSR=1", "VELA_NPUSR_MODEL=cunny_hq")
-        config.configureEnvironment(withModel)
+        requireNotNull(rawConfig(*withModel.toTypedArray())).configureEnvironment(withModel)
         assertEquals(listOf("VELA_NPUSR_MODEL=cunny_hq"), withModel.filter { it.startsWith("VELA_NPUSR_MODEL=") })
     }
 
