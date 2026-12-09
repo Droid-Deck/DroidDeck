@@ -813,4 +813,11 @@ class InputLibraryTest {
             assertFalse(bound.compileActive(desktop).showsLeftMouseButton(InputRole.SECONDARY, layout.elements, bound.compileStock(desktop)))
         }
     }
+
+    @Test fun aPickThatNamesTheProfilesOwnPartIsNotAMix() {
+        val library = InputLibraries.read(context).duplicateProfile("game", "Other", "other")
+        val own = library.profile("game").binding(InputRole.PRIMARY)
+        assertFalse(library.selectPart(false, InputRole.PRIMARY, own).mixed(false))
+        assertTrue(library.selectPart(false, InputRole.PRIMARY, library.profile("other").binding(InputRole.PRIMARY)).mixed(false))
+    }
 }

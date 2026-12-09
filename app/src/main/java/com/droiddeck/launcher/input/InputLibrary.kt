@@ -107,6 +107,11 @@ data class InputLibrary(
         val previous = selection(isDesktop)
         return copy(selections = selections + (mode(isDesktop) to previous.copy(parts = previous.parts + (role to bindingsId))))
     }
+    /** Whether the mode's picked parts differ from its profile; older migrations left picks that name the profile's own parts. */
+    fun mixed(isDesktop: Boolean): Boolean {
+        val profile = profile(activeId(isDesktop))
+        return selection(isDesktop).parts.keys.any { activePart(isDesktop, it) != profile.parts.getValue(it) }
+    }
     fun activePart(isDesktop: Boolean, role: InputRole, game: String? = null): InputPart {
         games[game]?.parts?.get(role)?.let { return it }
         val binding = selection(isDesktop).parts[role]?.takeIf { games[game]?.profile == null }?.let(::preset)

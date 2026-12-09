@@ -172,6 +172,8 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
     }
     var shown by mutableStateOf<List<InputSurfaceElement>>(emptyList())
     private val canvasAspect get() = canvas.width.toFloat() / canvas.height.coerceAtLeast(1)
+    /** The orientation on screen; [aspect] keeps the saved frame until an edit adopts the screen's. */
+    val shownAspect get() = if (canvas.width > 0 && canvas.height > 0) canvasAspect else aspect
 
     private fun stored(id: String): Boolean {
         if (elements.any { it.id == id }) return true
@@ -466,7 +468,7 @@ private fun FloatingSurfaceTools(draft: SurfaceDraft, onSave: () -> Unit, onLeav
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("⠿", color = MaterialTheme.colorScheme.primary)
                     Text(stringResource(if (draft.toolsExpanded) R.string.input_hide_tools else R.string.input_tools), style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    if (draft.toolsExpanded && scope != null) ScopePill(editingLabel(scope, draft.aspect))
+                    if (draft.toolsExpanded && scope != null) ScopePill(editingLabel(scope, draft.shownAspect))
                 }
                 AnimatedVisibility(draft.toolsExpanded, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
                     exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()) {
@@ -517,7 +519,7 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
                     // The D-pad is picked by one arm but moves and sizes as one control.
                     Text(if (element.dpadPiece) stringResource(R.string.input_element_dpad) else element.name, style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    scope?.let { ScopePill(editingLabel(it, draft.aspect)) }
+                    scope?.let { ScopePill(editingLabel(it, draft.shownAspect)) }
                 }
                 SecondaryButton(stringResource(R.string.input_editor_undo), enabled = draft.history.isNotEmpty(), compact = true) { draft.undo() }
                 PrimaryButton(stringResource(R.string.input_editor_done), compact = true, modifier = Modifier.testTag("input-editor-done"), onClick = onSave)
@@ -591,7 +593,7 @@ private fun SurfaceSelection(draft: SurfaceDraft) {
                 if (e.hasClick) SecondaryButton(stringResource(R.string.input_click_properties), compact = true) { draft.clickProperties = true; draft.properties = true }
                 SecondaryButton(stringResource(R.string.input_remove_element), compact = true) { draft.remove(e.id) }
             }
-        } ?: Text(stringResource(R.string.flow_editor_hint) + " " + stringResource(if (draft.aspect > 0f && draft.aspect < 1f) R.string.flow_landscape_separate else R.string.flow_portrait_separate))
+        } ?: Text(stringResource(R.string.flow_editor_hint) + " " + stringResource(if (draft.shownAspect > 0f && draft.shownAspect < 1f) R.string.flow_landscape_separate else R.string.flow_portrait_separate))
     }
 }
 

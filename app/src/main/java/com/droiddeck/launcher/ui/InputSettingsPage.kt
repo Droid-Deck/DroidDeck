@@ -231,7 +231,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                         }
                         for (desktop in listOf(true, false)) {
                             val selection = library.selection(desktop)
-                            if (selection.profile != InputProfiles.AUTO || selection.parts.isNotEmpty()) InputHint(stringResource(R.string.flow_mode_override_hint,
+                            if (selection.profile != InputProfiles.AUTO || library.mixed(desktop)) InputHint(stringResource(R.string.flow_mode_override_hint,
                                 stringResource(if (desktop) R.string.input_desktop_mode else R.string.input_game_mode)))
                         }
                         PadTextButton(onClick = { newProfile(false) }, modifier = Modifier.padding(8.dp)) { Text(stringResource(R.string.input_new_profile)) }
@@ -453,7 +453,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
     if (capture) InputCaptureDialog(onDismiss = { capture = false }) { capture = false; edit = InputBindingEdit(preset.id, InputControl.A, key = it) }
     if (surface) InputSurfaceDialog(profileId, onDismiss = { surface = false; library = InputLibraries.read(context) }, onChanged = {
         library = InputLibraries.read(context); onChanged()
-    }, role = role, layoutId = layout?.id, bindingsId = preset.id)
+    }, role = role, layoutId = layout?.id, bindingsId = preset.id, scope = library.profiles.firstOrNull { it.id == profileId }?.let { profileLabel(context, it) })
     naming?.let { request -> key(request) { InputNameDialog(request) { naming = null } } }
     reuse?.let { request -> key(request) { InputReuseDialog(request) { reuse = null } } }
     confirmation?.let { request -> AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(request.title) },
