@@ -39,9 +39,75 @@ object PortsState {
         private set
     var errors by mutableStateOf<Map<String, String>>(emptyMap())
         private set
-    // Where each port's game files were last copied, for the "done" line.
+    // Where each port's game files were last copied, keyed by [deliveryKey]. Kept across restarts, so a set-up port's
+    // page reads as done.
     var delivered by mutableStateOf<Map<String, String>>(emptyMap())
         private set
+
+    fun deliveryKey(portId: String, need: PortCatalog.DataNeed?) = "$portId|${need?.id ?: ""}"
+
+    fun deliveredAny(portId: String) = delivered.keys.any { it.startsWith("$portId|") }
+
+    private fun deliveredFile(app: Context) = File(app.filesDir, "ports/delivered.json")
+
+    // The saved records, and the keys whose folders are verified gone.
+    private fun readDelivered(app: Context): Pair<Map<String, String>, Map<String, String>> = runCatching {
+        val json = org.json.JSONObject(String(android.util.AtomicFile(deliveredFile(app)).readFully()))
+        // A folder that is gone counts only when DroidDeck can see the whole of shared storage.
+        val sees = runCatching { !com.droiddeck.launcher.files.AllFilesAccess.missing() }.getOrDefault(false)
+        val all = json.keys().asSequence().associateWith { json.getString(it) }
+        val gone = if (sees) all.filterValues { !File(it).exists() } else emptyMap()
+        (all - gone.keys) to gone
+    }.getOrDefault(emptyMap<String, String>() to emptyMap())
+
+    // Which mark set each record, so a refresh that checked disk before it doesn't drop it.
+    private var marks = 0L
+    private val markedAt = mutableMapOf<String, Long>()
+
+    private fun markDelivered(app: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, path: String) = main.post {
+        val key = deliveryKey(port.id, need)
+        markedAt[key] = ++marks
+        delivered = delivered + (key to path)
+        val snapshot = delivered
+        worker.execute {
+            runCatching {
+                val file = android.util.AtomicFile(deliveredFile(app).apply { parentFile?.mkdirs() })
+                val out = file.startWrite()
+                try {
+                    out.write(org.json.JSONObject(snapshot).toString().toByteArray())
+                    file.finishWrite(out)
+                } catch (e: Exception) {
+                    file.failWrite(out)
+                    throw e
+                }
+            }.onFailure { Log.w(TAG, "delivered: $it") }
+        }
+    }
+
+    // An action held while the player grants a permission in Android's settings. It runs when they come back with it
+    // granted, so the press that asked isn't lost; coming back without it drops the action.
+    private var waiting: Pair<() -> Boolean, () -> Unit>? = null
+
+    fun whenAllowed(granted: () -> Boolean, ask: () -> Unit, action: () -> Unit) {
+        if (granted()) { waiting = null; action(); return }
+        waiting = granted to action
+        ask()
+    }
+
+    fun resumeWaiting() {
+        val (granted, action) = waiting ?: return
+        waiting = null
+        // Declined: the rest of an Update all would only ask again.
+        if (granted()) action() else queue.clear()
+    }
+
+    fun canInstall(context: Context) = com.droiddeck.launcher.update.SelfInstaller.canInstall(context)
+
+    fun askInstalls(context: Context) {
+        runCatching {
+            context.startActivity(com.droiddeck.launcher.update.SelfInstaller.permissionIntent(context).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
 
     // Each port's downloads and copies run in the Downloads queue, so they get its progress, speed, ETA, notification and
     // tab; these keys find them again. The rows borrow Steam as their store and carry "recomps:<port>" as their origin.
@@ -70,6 +136,7 @@ object PortsState {
             return
         }
         loading = true
+        val since = marks
         PortApk.onChanged = { main.post { refreshInstalled(app) } }
         PortApk.onFailed = { pkg, message -> main.post { ports.firstOrNull { pkg in it.packages }?.let { setError(it.id, message) } } }
         worker.execute {
@@ -80,8 +147,11 @@ object PortsState {
             val all = list.associate { p -> p.id to PortApk.installedAll(app, p) }.filterValues { it.isNotEmpty() }
             val inst = all.mapValues { it.value.first() }
             val bad = PortApk.incompatible(app)
+            val (copied, gone) = readDelivered(app)
             main.post {
                 ports = list; found = matches; installed = inst; installedAll = all; incompatible = bad
+                // A record made since the check stays.
+                delivered = copied + delivered.filter { (key, path) -> gone[key] != path || (markedAt[key] ?: 0) > since }
                 loading = false; loaded = loaded || !offline
                 if (installedAgain) { installedAgain = false; refreshInstalled(app) }
                 if (again) { again = false; refresh(app) }
@@ -226,6 +296,11 @@ object PortsState {
 
     fun installApk(context: Context, port: PortCatalog.Port, apk: PortCatalog.Apk) {
         val app = context.applicationContext
+        // Asked before the download, so granting it doesn't cost a second one.
+        if (!canInstall(app)) {
+            whenAllowed({ canInstall(app) }, { askInstalls(app) }) { installApk(app, port, apk) }
+            return
+        }
         enqueue(app, port, JobKind.APK, app.getString(R.string.ports_job_apk, port.name), apk.size) {
             object : DownloadQueue.DownloadJob {
                 private val stop = AtomicBoolean(false)
@@ -322,7 +397,7 @@ object PortsState {
                         finish(port.id, message, app)
                         throw IllegalStateException(message)
                     }
-                    main.post { delivered = delivered + (port.id to out.absolutePath) }
+                    markDelivered(app, port, need, out.absolutePath)
                     finish(port.id, null, app)
                     return out.absolutePath
                 }
@@ -333,7 +408,7 @@ object PortsState {
     }
 
     // The game's files straight from Steam into [target]: the build for [os] on [branch], no install and copy.
-    fun downloadFromSteam(context: Context, port: PortCatalog.Port, appId: Int, os: String, branch: String, target: File, bytes: Long, label: String) {
+    fun downloadFromSteam(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, appId: Int, os: String, branch: String, target: File, bytes: Long, label: String) {
         val app = context.applicationContext
         enqueue(app, port, JobKind.STORE, label, bytes, listOf(target)) {
             val inner = com.droiddeck.launcher.stores.steam.SteamExportJob(app, appId, os, branch, target)
@@ -345,7 +420,7 @@ object PortsState {
                         finish(port.id, e.message ?: e.toString(), app)
                         throw e
                     } ?: run { finish(port.id, null, app); return null }
-                    main.post { delivered = delivered + (port.id to out) }
+                    markDelivered(app, port, need, out)
                     finish(port.id, null, app)
                     return out
                 }
@@ -356,7 +431,7 @@ object PortsState {
     }
 
     // An owned GOG game straight into [target], for ports that use its Windows build.
-    fun downloadFromGog(context: Context, port: PortCatalog.Port, item: com.droiddeck.launcher.stores.CatalogItem, target: File, label: String) {
+    fun downloadFromGog(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, item: com.droiddeck.launcher.stores.CatalogItem, target: File, label: String) {
         val app = context.applicationContext
         enqueue(app, port, JobKind.STORE, label, item.sizeBytes, listOf(target)) {
             val inner = com.droiddeck.launcher.stores.gog.GogExportJob(app, item, target)
@@ -368,7 +443,7 @@ object PortsState {
                         finish(port.id, e.message ?: e.toString(), app)
                         throw e
                     } ?: run { finish(port.id, null, app); return null }
-                    main.post { delivered = delivered + (port.id to out) }
+                    markDelivered(app, port, need, out)
                     finish(port.id, null, app)
                     return out
                 }
