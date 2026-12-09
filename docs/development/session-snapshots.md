@@ -71,6 +71,11 @@ path points into it.
 
 ## Save
 
+0. Before anything else, every file a process has mapped must be reachable from where ddsnap runs.
+   A native game in Steam's container (Plants vs. Zombies on the Duo) sees its paths from inside it, and
+   maps dma-bufs ddsnap cannot reopen: such a session's snapshot could never be thawed, so the save is
+   given up (`ddsnap: process N (name) has <file> mapped, which a restore could not open`) and the
+   session runs on.
 1. Each rendering process's shim checkpoints its GPU state while the process still runs, in waves:
    clients first, then Xwayland, then the compositors (a swapchain teardown does a Wayland round
    trip to a compositor that must still answer). Which process is a display server is read off its

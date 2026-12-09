@@ -2236,6 +2236,41 @@ static int session_processes(pid_t *out, int max) {
   return n;
 }
 
+// A file a process has mapped that the restorer cannot open (a game in Steam's container sees its paths
+// from inside it) makes a snapshot that could never be thawed: the save is given up while the session is
+// still whole.
+static void refuse_unreachable_mappings(const pid_t *list, int count) {
+  char line[1024 + PATH_LEN], path[64];
+  for (int i = 0; i < count; i++) {
+    snprintf(path, sizeof(path), "/proc/%d/maps", list[i]);
+    FILE *f = fopen(path, "r");
+    if (!f) continue;
+    while (fgets(line, sizeof(line), f)) {
+      uint64_t start, end, offset;
+      unsigned long long ino;
+      char perms[8], dev[16];
+      int name = 0;
+      if (sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s %" SCNx64 " %15s %llu %n", &start, &end, perms, &offset, dev, &ino, &name) < 6 || !ino)
+        continue;
+      char *file = line + name;
+      file[strcspn(file, "\n")] = 0;
+      if (file[0] != '/' || !strncmp(file, "/memfd:", 7) || !strncmp(file, "/dev/", 5) || strstr(file, "(deleted)")) continue;
+      if (rsys(SYS_faccessat, AT_FDCWD, (long)file, F_OK, 0, 0, 0) != -ENOENT) continue;
+      char comm[32] = "";
+      snprintf(path, sizeof(path), "/proc/%d/comm", list[i]);
+      int fd = open(path, O_RDONLY | O_CLOEXEC);
+      if (fd >= 0) {
+        ssize_t got = read(fd, comm, sizeof(comm) - 1);
+        comm[got > 0 ? strcspn(comm, "\n") : 0] = 0;
+        close(fd);
+      }
+      fclose(f);
+      give_up("process %d (%s) has %s mapped, which a restore could not open: this session cannot be frozen", list[i], comm, file);
+    }
+    fclose(f);
+  }
+}
+
 static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   int64_t began = clock_ns(CLOCK_MONOTONIC), stopped = 0, written = 0;
   procs = xcalloc(MAX_PROCS, sizeof(*procs));
@@ -2248,6 +2283,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   pid_t list[MAX_PROCS];
   int count;
   collect_set(roots, nroots, list, &count);
+  refuse_unreachable_mappings(list, count);
   // GPU state first, while every process still runs: each shim waits for its GPU and lets the driver go.
   // Letting go of a swapchain is a round trip to the display server, which answers only while its own
   // GPU calls are not held: clients go first, then the X servers, then the Wayland compositors. Within a
