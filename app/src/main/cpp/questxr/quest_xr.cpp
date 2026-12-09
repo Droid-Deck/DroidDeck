@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
+#include <android/bitmap.h>
 #include <android/log.h>
 #include <android_native_app_glue.h>
 #include <time.h>
@@ -22,10 +23,14 @@
 #include <cerrno>
 #include <cstddef>
 #include <ctime>
+#include <pthread.h>
+#include <algorithm>
 #include "xr_tracking.h"
 #include "xr_frame_channel.h"
 #include "xr_frame_math.h"
 #include "gpu_frames.h"
+#include "xr_host.h"
+#include "xr_overlay.h"
 
 static void check(XrResult result, const char *operation) {
     if (XR_FAILED(result)) throw std::runtime_error(std::string(operation) + ": " + std::to_string(result));
@@ -36,6 +41,15 @@ struct Eye {
     int width = 0, height = 0;
     std::vector<XrSwapchainImageOpenGLESKHR> images;
 };
+
+struct SurfaceLayer {
+    XrSwapchain swapchain = XR_NULL_HANDLE;
+    jobject surface = nullptr;
+    int width = 0, height = 0;
+};
+
+class QuestXR;
+static QuestXR *g_runtime = nullptr;
 
 class QuestXR {
 public:
@@ -76,19 +90,72 @@ public:
             "\"headPosition\":[%.6f,%.6f,%.6f],\"controllersActive\":[%s,%s],"
             "\"periodNs\":%lld,\"surfaceSwapchain\":%s,\"source\":\"%s\",\"guestFrames\":%lld,\"steamvrState\":%d,"
             "\"receivedFrames\":%llu,\"rejectedFrames\":%llu,\"uploadedFrames\":%llu,\"sourceFrameId\":%llu,"
-            "\"gpuReceivedFrames\":%llu,\"gpuDroppedFrames\":%llu,\"gpuVerifiedFrameId\":%llu,\"gpuChecksum\":%u,\"error\":\"%s\"}\n",
+            "\"gpuReceivedFrames\":%llu,\"gpuDroppedFrames\":%llu,\"gpuVerifiedFrameId\":%llu,\"gpuChecksum\":%u,"
+            "\"hostVersion\":%u,\"visibleLayers\":%d,\"overlay\":%s,\"error\":\"%s\"}\n",
             (unsigned long long)frames_, (unsigned long long)rendered_, state_,
             (unsigned long long)head_.locationFlags,
             head_.pose.position.x, head_.pose.position.y, head_.pose.position.z,
             handActive_[0] ? "true" : "false", handActive_[1] ? "true" : "false",
-            (long long)period_, "false", "frames",
+            (long long)period_, surfaceSupported_ ? "true" : "false", "frames",
             0LL, steamvrState, (unsigned long long)(receiver_.Received() + gpuFrames_.Received()),
             (unsigned long long)(receiver_.Rejected() + gpuFrames_.Rejected()),
             (unsigned long long)uploadedFrames_, (unsigned long long)sourceHeader_.frame_id,
             (unsigned long long)gpuFrames_.Received(), (unsigned long long)gpuFrames_.Dropped(),
-            (unsigned long long)verifiedFrame_, gpuChecksum_, error);
+            (unsigned long long)verifiedFrame_, gpuChecksum_,
+            hostBuffers_ ? DROIDDECK_XR_HOST_VERSION : 0u, visibleLayers_,
+            XrOverlay::active(hostControl_) ? "true" : "false", error);
         std::fclose(file);
         std::rename(temp.c_str(), path.c_str());
+    }
+
+    bool onXrThread() const { return pthread_equal(pthread_self(), xrThread_); }
+
+    int createLayer(JNIEnv *env, int width, int height) {
+        if (!onXrThread() || !createSurfaceSwapchain_ || session_ == XR_NULL_HANDLE || width <= 0 || height <= 0) return -1;
+        for (int index = 0; index < DROIDDECK_XR_HOST_LAYERS; index++) {
+            SurfaceLayer &layer = layers_[index];
+            if (layer.swapchain) continue;
+            XrSwapchainCreateInfo create{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+            create.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+            create.width = width; create.height = height;
+            jobject surface = nullptr;
+            XrResult result = createSurfaceSwapchain_(session_, &create, &layer.swapchain, &surface);
+            if (XR_FAILED(result) || !surface) {
+                __android_log_print(ANDROID_LOG_ERROR, "DroidDeckXR", "surface layer %dx%d failed: %d", width, height, result);
+                if (layer.swapchain) xrDestroySwapchain(layer.swapchain);
+                layer = {};
+                return -1;
+            }
+            layer.surface = env->NewGlobalRef(surface);
+            layer.width = width; layer.height = height;
+            __android_log_print(ANDROID_LOG_INFO, "DroidDeckXR", "surface layer %d created %dx%d", index, width, height);
+            return index;
+        }
+        return -1;
+    }
+
+    jobject layerSurface(JNIEnv *env, int index) {
+        if (!onXrThread() || index < 0 || index >= DROIDDECK_XR_HOST_LAYERS || !layers_[index].surface) return nullptr;
+        return env->NewLocalRef(layers_[index].surface);
+    }
+
+    void setOrbImage(JNIEnv *env, jobject bitmap) {
+        if (!onXrThread() || !bitmap) return;
+        AndroidBitmapInfo info{};
+        void *pixels = nullptr;
+        if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS
+            || info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return;
+        if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) return;
+        overlay_.setLogo(pixels, (int)info.width, (int)info.height, (int)info.stride);
+        AndroidBitmap_unlockPixels(env, bitmap);
+    }
+
+    void destroyLayer(JNIEnv *env, int index) {
+        if (!onXrThread() || index < 0 || index >= DROIDDECK_XR_HOST_LAYERS) return;
+        SurfaceLayer &layer = layers_[index];
+        if (layer.swapchain) xrDestroySwapchain(layer.swapchain);
+        if (layer.surface) env->DeleteGlobalRef(layer.surface);
+        layer = {};
     }
 
 private:
@@ -104,6 +171,20 @@ private:
     XrAction primary_ = XR_NULL_HANDLE, secondary_ = XR_NULL_HANDLE, menu_ = XR_NULL_HANDLE;
     XrAction triggerTouch_ = XR_NULL_HANDLE, stickTouch_ = XR_NULL_HANDLE, primaryTouch_ = XR_NULL_HANDLE;
     XrAction secondaryTouch_ = XR_NULL_HANDLE, thumbrestTouch_ = XR_NULL_HANDLE;
+    PFN_xrCreateSwapchainAndroidSurfaceKHR createSurfaceSwapchain_ = nullptr;
+    bool surfaceSupported_ = false;
+    bool imageLayoutSupported_ = false;
+    pthread_t xrThread_{};
+    SurfaceLayer layers_[DROIDDECK_XR_HOST_LAYERS];
+    DroidDeckXrHostState hostState_{};
+    DroidDeckXrHostControl hostControl_{};
+    bool hostBuffers_ = false;
+    jmethodID hostFrameCallback_ = nullptr;
+    uint64_t hostPulse_[2]{};
+    int visibleLayers_ = 0;
+    XrOverlay overlay_;
+    Eye overlayEyes_[2];
+    GLuint overlayDepth_[2]{};
     DroidDeckXrHand inputs_[2]{};
     PFN_xrConvertTimeToTimespecTimeKHR convertTime_ = nullptr;
     bool timespecSupported_ = false;
@@ -220,6 +301,8 @@ private:
 
     void initialize() {
         app_->userData = this;
+        xrThread_ = pthread_self();
+        g_runtime = this;
         app_->onInputEvent = [](android_app *app, AInputEvent *event) -> int32_t {
             if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_KEY || AKeyEvent_getKeyCode(event) != AKEYCODE_BACK
                 || AKeyEvent_getAction(event) != AKEY_EVENT_ACTION_UP) return 0;
@@ -244,6 +327,10 @@ private:
         frameCallback_ = env_->GetMethodID(activityClass, "onXrFrame", "(J)V");
         statusCallback_ = env_->GetMethodID(activityClass, "onXrStatus", "()I");
         if (env_->ExceptionCheck()) { env_->ExceptionClear(); throw std::runtime_error("XR activity bridge methods unavailable"); }
+        hostFrameCallback_ = env_->GetMethodID(activityClass, "onXrHostFrame", "()V");
+        jmethodID hostBuffersCallback = hostFrameCallback_ ?
+            env_->GetMethodID(activityClass, "onXrHostBuffers", "(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)V") : nullptr;
+        if (env_->ExceptionCheck()) { env_->ExceptionClear(); hostFrameCallback_ = nullptr; hostBuffersCallback = nullptr; }
         env_->DeleteLocalRef(intentClass); env_->DeleteLocalRef(intent); env_->DeleteLocalRef(activityClass);
         PFN_xrInitializeLoaderKHR initializeLoader = nullptr;
         check(xrGetInstanceProcAddr(XR_NULL_HANDLE, "xrInitializeLoaderKHR",
@@ -261,10 +348,21 @@ private:
                 timespecSupported_ = true;
             if (!std::strcmp(extension.extensionName, XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME))
                 performanceSupported_ = true;
+            if (!std::strcmp(extension.extensionName, XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME))
+                surfaceSupported_ = true;
+            if (!std::strcmp(extension.extensionName, XR_FB_COMPOSITION_LAYER_IMAGE_LAYOUT_EXTENSION_NAME))
+                imageLayoutSupported_ = true;
         }
+        __android_log_print(ANDROID_LOG_INFO, "DroidDeckXR", "surface swapchain available=%d image layout=%d",
+            surfaceSupported_, imageLayoutSupported_);
+        // A surface swapchain's image arrives upside down, and a quad's back face is not drawn, so
+        // panels need the layout flag to flip it.
+        surfaceSupported_ = surfaceSupported_ && imageLayoutSupported_;
         std::vector<const char *> enabled{XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME};
         if (timespecSupported_) enabled.push_back(XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME);
         if (performanceSupported_) enabled.push_back(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
+        if (surfaceSupported_) enabled.push_back(XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME);
+        if (surfaceSupported_) enabled.push_back(XR_FB_COMPOSITION_LAYER_IMAGE_LAYOUT_EXTENSION_NAME);
         XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
         androidInfo.applicationVM = app_->activity->vm;
         androidInfo.applicationActivity = app_->activity->clazz;
@@ -280,6 +378,11 @@ private:
             XrResult result = xrGetInstanceProcAddr(instance_, "xrPerfSettingsSetPerformanceLevelEXT",
                 reinterpret_cast<PFN_xrVoidFunction *>(&setPerformance_));
             if (XR_FAILED(result)) setPerformance_ = nullptr;
+        }
+        if (surfaceSupported_ && XR_FAILED(xrGetInstanceProcAddr(instance_, "xrCreateSwapchainAndroidSurfaceKHR",
+                reinterpret_cast<PFN_xrVoidFunction *>(&createSurfaceSwapchain_)))) {
+            createSurfaceSwapchain_ = nullptr;
+            surfaceSupported_ = false;
         }
         if (timespecSupported_) check(xrGetInstanceProcAddr(instance_, "xrConvertTimeToTimespecTimeKHR",
             reinterpret_cast<PFN_xrVoidFunction *>(&convertTime_)), "time conversion entrypoint");
@@ -333,6 +436,16 @@ private:
             if (!receiver_.Start(filename)) throw std::runtime_error("XR frame receiver unavailable");
             bool gpu = !verifyPixels_ && gpuFrames_.Start(std::string(app_->activity->internalDataPath) + "/.wayland-rt/" DROIDDECK_XR_GPU_SOCKET, display_);
             __android_log_print(ANDROID_LOG_INFO, "DroidDeckXR", "GPU frame channel available=%d", gpu);
+        }
+        overlay_.initialize();
+        hostState_.version = DROIDDECK_XR_HOST_VERSION;
+        if (hostBuffersCallback) {
+            jobject state = env_->NewDirectByteBuffer(&hostState_, sizeof(hostState_));
+            jobject control = env_->NewDirectByteBuffer(&hostControl_, sizeof(hostControl_));
+            env_->CallVoidMethod(app_->activity->clazz, hostBuffersCallback, state, control);
+            if (env_->ExceptionCheck()) { env_->ExceptionDescribe(); env_->ExceptionClear(); hostFrameCallback_ = nullptr; }
+            else hostBuffers_ = true;
+            env_->DeleteLocalRef(state); env_->DeleteLocalRef(control);
         }
         health();
     }
@@ -422,6 +535,13 @@ private:
             target.images.resize(count, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
             check(xrEnumerateSwapchainImages(target.swapchain, count, &count,
                 reinterpret_cast<XrSwapchainImageBaseHeader *>(target.images.data())), "images");
+            Eye &overlay = overlayEyes_[eye];
+            overlay.width = target.width; overlay.height = target.height;
+            check(xrCreateSwapchain(session_, &create, &overlay.swapchain), "overlay swapchain");
+            check(xrEnumerateSwapchainImages(overlay.swapchain, 0, &count, nullptr), "overlay image count");
+            overlay.images.resize(count, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
+            check(xrEnumerateSwapchainImages(overlay.swapchain, count, &count,
+                reinterpret_cast<XrSwapchainImageBaseHeader *>(overlay.images.data())), "overlay images");
         }
     }
 
@@ -530,6 +650,12 @@ private:
 
     void initializeGraphics() {
         glGenFramebuffers(1, &framebuffer_);
+        glGenRenderbuffers(2, overlayDepth_);
+        for (int eye = 0; eye < 2; eye++) {
+            glBindRenderbuffer(GL_RENDERBUFFER, overlayDepth_[eye]);
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, overlayEyes_[eye].width, overlayEyes_[eye].height);
+        }
+        glBindRenderbuffer(GL_RENDERBUFFER, 0);
         glGenVertexArrays(1, &vertexArray_);
         GLuint vertex = shader(GL_VERTEX_SHADER,
             "#version 300 es\nout vec2 uv; uniform float eye; void main(){vec2 coordinate=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));uv=vec2(coordinate.x*0.5+eye*0.5,1.0-coordinate.y);gl_Position=vec4(coordinate*2.0-1.0,0.0,1.0);}");
@@ -584,21 +710,43 @@ private:
         if (verifyPixels_ || uploadedFrames_ % 72 == 1) health();
     }
 
-    void render(Eye &eye, uint32_t image) {
+    void render(Eye &eye, uint32_t image, bool source, const XrPosef &pose, const XrFovf &fov, float seconds) {
         glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, eye.images[image].image, 0);
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
             throw std::runtime_error("Incomplete eye framebuffer");
-        {
-            glViewport(0, 0, eye.width, eye.height); glDisable(GL_DEPTH_TEST);
+        glViewport(0, 0, eye.width, eye.height); glDisable(GL_DEPTH_TEST);
+        if (source) {
             glUseProgram(sourceProgram_); glBindVertexArray(vertexArray_);
             glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, sourceTexture_);
             glUniform1i(glGetUniformLocation(sourceProgram_, "source"), 0);
             glUniform1f(glGetUniformLocation(sourceProgram_, "eye"), &eye == &eyes_[1] ? 1.f : 0.f);
             glDrawArrays(GL_TRIANGLES, 0, 3);
+        } else {
+            glClearColor(0.f, 0.f, 0.f, 1.f);
+            glClear(GL_COLOR_BUFFER_BIT);
         }
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         if (glGetError() != GL_NO_ERROR) throw std::runtime_error("OpenGL render error");
+        glFlush();
+    }
+
+    // Lasers and the orb go in their own layer above the panels, which only the panels' depth hides.
+    void renderOverlay(int index, uint32_t image, const XrPosef &pose, const XrFovf &fov, float seconds) {
+        Eye &eye = overlayEyes_[index];
+        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, eye.images[image].image, 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, overlayDepth_[index]);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            throw std::runtime_error("Incomplete overlay framebuffer");
+        glViewport(0, 0, eye.width, eye.height);
+        glClearColor(0.f, 0.f, 0.f, 0.f); glClearDepthf(1.f);
+        glDepthMask(GL_TRUE);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        overlay_.draw(pose, fov, hostControl_, hostState_, seconds);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (glGetError() != GL_NO_ERROR) throw std::runtime_error("OpenGL overlay error");
         glFlush();
     }
 
@@ -685,6 +833,7 @@ private:
         XrViewState viewState{XR_TYPE_VIEW_STATE}; uint32_t count = 0;
         XrView views[2]{{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
         check(xrLocateViews(session_, &locate, &viewState, 2, &count, views), "xrLocateViews");
+        hostFrame(frameState.predictedDisplayTime);
         publishTracking(views, frameState.predictedDisplayTime);
         if (guestAttached_) {
             timespec now{}; clock_gettime(CLOCK_MONOTONIC, &now);
@@ -692,29 +841,34 @@ private:
             if (env_->ExceptionCheck()) { env_->ExceptionClear(); throw std::runtime_error("Guest frame callback failed"); }
         }
         XrCompositionLayerProjectionView projection[2]{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}, {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
-        bool valid = frameState.shouldRender && count == 2 &&
+        const bool viewsValid = frameState.shouldRender && count == 2 &&
             (viewState.viewStateFlags & (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT))
             == (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT);
-        {
-            valid = valid && sourceHeader_.frame_id && xr_frame_now() - sourceHeader_.captured_ns < 500000000LL;
-            if (valid) for (int eye = 0; eye < 2; eye++) {
-                auto source = xr_frame_view(sourceHeader_, eye);
-                views[eye].pose.orientation = {source.orientation[0], source.orientation[1], source.orientation[2], source.orientation[3]};
-                views[eye].pose.position = {source.position[0], source.position[1], source.position[2]};
-                views[eye].fov = {source.fov[0], source.fov[1], source.fov[2], source.fov[3]};
-            }
+        bool valid = viewsValid && sourceHeader_.frame_id && xr_frame_now() - sourceHeader_.captured_ns < 500000000LL;
+        if (valid) for (int eye = 0; eye < 2; eye++) {
+            auto source = xr_frame_view(sourceHeader_, eye);
+            views[eye].pose.orientation = {source.orientation[0], source.orientation[1], source.orientation[2], source.orientation[3]};
+            views[eye].pose.position = {source.position[0], source.position[1], source.position[2]};
+            views[eye].fov = {source.fov[0], source.fov[1], source.fov[2], source.fov[3]};
         }
+        std::vector<XrCompositionLayerQuad> quads;
+        std::vector<XrCompositionLayerImageLayoutFB> layouts;
+        if (viewsValid) collectQuads(quads, layouts);
+        const bool uiOnly = !valid && viewsValid && !quads.empty();
+        const bool draw = valid || uiOnly;
         const std::string capture = captureRequest();
         bool captured = valid;
         if (!capture.empty() && valid)
             captured = captureTexture(sourceTexture_, sourceHeader_.width, sourceHeader_.height, "source");
-        if (valid) for (int eye = 0; eye < 2; eye++) {
+        timespec clock{}; clock_gettime(CLOCK_MONOTONIC, &clock);
+        const float seconds = (float)(clock.tv_sec % 3600) + clock.tv_nsec * 1e-9f;
+        if (draw) for (int eye = 0; eye < 2; eye++) {
             uint32_t image = 0;
             XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
             check(xrAcquireSwapchainImage(eyes_[eye].swapchain, &acquire, &image), "acquire image");
             XrSwapchainImageWaitInfo imageWait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO}; imageWait.timeout = XR_INFINITE_DURATION;
             check(xrWaitSwapchainImage(eyes_[eye].swapchain, &imageWait), "wait image");
-            render(eyes_[eye], image);
+            render(eyes_[eye], image, valid, views[eye].pose, views[eye].fov, seconds);
             if (!capture.empty()) captured = captureTexture(eyes_[eye].images[image].image, eyes_[eye].width, eyes_[eye].height, eye ? "right" : "left") && captured;
             XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
             check(xrReleaseSwapchainImage(eyes_[eye].swapchain, &release), "release image");
@@ -722,19 +876,143 @@ private:
             projection[eye].subImage.swapchain = eyes_[eye].swapchain;
             projection[eye].subImage.imageRect.extent = {eyes_[eye].width, eyes_[eye].height};
         }
+        const bool overlay = viewsValid && hostBuffers_ && XrOverlay::active(hostControl_);
+        XrCompositionLayerProjectionView overlayViews[2]{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}, {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+        if (overlay) for (int eye = 0; eye < 2; eye++) {
+            uint32_t image = 0;
+            XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+            check(xrAcquireSwapchainImage(overlayEyes_[eye].swapchain, &acquire, &image), "acquire overlay image");
+            XrSwapchainImageWaitInfo imageWait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO}; imageWait.timeout = XR_INFINITE_DURATION;
+            check(xrWaitSwapchainImage(overlayEyes_[eye].swapchain, &imageWait), "wait overlay image");
+            renderOverlay(eye, image, views[eye].pose, views[eye].fov, seconds);
+            XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+            check(xrReleaseSwapchainImage(overlayEyes_[eye].swapchain, &release), "release overlay image");
+            overlayViews[eye].pose = views[eye].pose; overlayViews[eye].fov = views[eye].fov;
+            overlayViews[eye].subImage.swapchain = overlayEyes_[eye].swapchain;
+            overlayViews[eye].subImage.imageRect.extent = {overlayEyes_[eye].width, overlayEyes_[eye].height};
+        }
         XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         layer.space = world_; layer.viewCount = 2; layer.views = projection;
-        const XrCompositionLayerBaseHeader *layers[] = {reinterpret_cast<XrCompositionLayerBaseHeader *>(&layer)};
+        XrCompositionLayerProjection overlayLayer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+        overlayLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        overlayLayer.space = world_; overlayLayer.viewCount = 2; overlayLayer.views = overlayViews;
+        std::vector<const XrCompositionLayerBaseHeader *> layers;
+        if (draw) layers.push_back(reinterpret_cast<XrCompositionLayerBaseHeader *>(&layer));
+        for (auto &quad : quads) layers.push_back(reinterpret_cast<XrCompositionLayerBaseHeader *>(&quad));
+        if (overlay) layers.push_back(reinterpret_cast<XrCompositionLayerBaseHeader *>(&overlayLayer));
+        visibleLayers_ = (int)quads.size();
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO}; end.displayTime = frameState.predictedDisplayTime;
-        end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE; end.layerCount = valid ? 1 : 0; end.layers = layers;
+        end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        end.layerCount = (uint32_t)layers.size(); end.layers = layers.data();
         check(xrEndFrame(session_, &end), "xrEndFrame");
         if (!capture.empty()) captureResult(capture, captured, valid, projection, frameState.predictedDisplayTime);
         frames_++; if (valid) rendered_++;
         if (frames_ % 72 == 0) {
             health();
-            __android_log_print(ANDROID_LOG_INFO, "DroidDeckXR", "frames=%llu rendered=%llu head=%llu hands=%d,%d period=%lld",
+            __android_log_print(ANDROID_LOG_INFO, "DroidDeckXR", "frames=%llu rendered=%llu head=%llu hands=%d,%d period=%lld layers=%d",
                 (unsigned long long)frames_, (unsigned long long)rendered_, (unsigned long long)head_.locationFlags,
-                handActive_[0], handActive_[1], (long long)period_);
+                handActive_[0], handActive_[1], (long long)period_, visibleLayers_);
+        }
+    }
+
+    // Android surfaces are stored top row first, while OpenXR samples images bottom row first.
+    void collectQuads(std::vector<XrCompositionLayerQuad> &quads, std::vector<XrCompositionLayerImageLayoutFB> &layouts) {
+        if (!hostBuffers_) return;
+        quads.reserve(DROIDDECK_XR_HOST_LAYERS);
+        layouts.reserve(DROIDDECK_XR_HOST_LAYERS);
+        const DroidDeckXrHostLayer *ordered[DROIDDECK_XR_HOST_LAYERS];
+        int visible = 0;
+        for (const auto &layer : hostControl_.layers) {
+            if (!layer.visible || layer.id < 0 || layer.id >= DROIDDECK_XR_HOST_LAYERS || !layers_[layer.id].swapchain) continue;
+            if (!(layer.width > 0.f) || !(layer.height > 0.f)) continue;
+            ordered[visible++] = &layer;
+        }
+        std::sort(ordered, ordered + visible, [](const DroidDeckXrHostLayer *a, const DroidDeckXrHostLayer *b) { return a->order < b->order; });
+        for (int index = 0; index < visible; index++) {
+            const auto &layer = *ordered[index];
+            const SurfaceLayer &surface = layers_[layer.id];
+            XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+            quad.layerFlags = (layer.flags & DROIDDECK_XR_HOST_LAYER_ALPHA) ? XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT : 0;
+            quad.space = (layer.flags & DROIDDECK_XR_HOST_LAYER_HEAD_LOCKED) ? view_ : world_;
+            quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+            quad.subImage.swapchain = surface.swapchain;
+            quad.subImage.imageRect.extent = {surface.width, surface.height};
+            quad.pose.orientation = {layer.pose.orientation[0], layer.pose.orientation[1], layer.pose.orientation[2], layer.pose.orientation[3]};
+            quad.pose.position = {layer.pose.position[0], layer.pose.position[1], layer.pose.position[2]};
+            quad.size = {layer.width, layer.height};
+            layouts.push_back({XR_TYPE_COMPOSITION_LAYER_IMAGE_LAYOUT_FB, nullptr, XR_COMPOSITION_LAYER_IMAGE_LAYOUT_VERTICAL_FLIP_BIT_FB});
+            quad.next = &layouts.back();
+            quads.push_back(quad);
+        }
+    }
+
+    // SteamVR draws its laser from the "tip" of the Quest Touch render model the driver names
+    // (resources/rendermodels/oculus_quest_plus_controller_*), placed on the raw grip pose; panels
+    // use the same ray so there is one laser per controller.
+    static DroidDeckXrPose steamVrPointer(const XrSpaceLocation &grip, int hand) {
+        const float q[4] = {grip.pose.orientation.x, grip.pose.orientation.y, grip.pose.orientation.z, grip.pose.orientation.w};
+        const XrVec3 tip{hand == 0 ? 0.016694f : -0.016694f, -0.02522f, 0.024687f};
+        const XrVec3 at = XrVec3{grip.pose.position.x, grip.pose.position.y, grip.pose.position.z} + rotate(q, tip);
+        const float tx = -0.320613f, tw = 0.947210f;
+        DroidDeckXrPose pose{};
+        pose.orientation[0] = q[3] * tx + q[0] * tw;
+        pose.orientation[1] = q[1] * tw + q[2] * tx;
+        pose.orientation[2] = q[2] * tw - q[1] * tx;
+        pose.orientation[3] = q[3] * tw - q[0] * tx;
+        pose.position[0] = at.x; pose.position[1] = at.y; pose.position[2] = at.z;
+        pose.flags = (uint32_t)grip.locationFlags;
+        return pose;
+    }
+
+    void hostFrame(XrTime predicted) {
+        if (!hostBuffers_ || !hostFrameCallback_) return;
+        hostState_.version = DROIDDECK_XR_HOST_VERSION;
+        hostState_.session_state = state_;
+        hostState_.flags = (surfaceSupported_ ? DROIDDECK_XR_HOST_SURFACE_SWAPCHAIN : 0u) |
+            (state_ == XR_SESSION_STATE_FOCUSED ? DROIDDECK_XR_HOST_FOCUSED : 0u);
+        hostState_.frame = (int64_t)frames_;
+        hostState_.display_time_ns = 0;
+        if (convertTime_) {
+            timespec displayTime{};
+            if (XR_SUCCEEDED(convertTime_(instance_, predicted, &displayTime)))
+                hostState_.display_time_ns = (int64_t)displayTime.tv_sec * 1000000000LL + displayTime.tv_nsec;
+        }
+        hostState_.head = posePacket(head_.pose, head_.locationFlags);
+        const XrSpaceLocationFlags tracked = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
+        for (int hand = 0; hand < 2; hand++) {
+            auto &out = hostState_.hands[hand];
+            out.grip = posePacket(handLocations_[hand].pose, handLocations_[hand].locationFlags);
+            out.aim = steamVrPointer(handLocations_[hand], hand);
+            out.trigger = inputs_[hand].trigger; out.squeeze = inputs_[hand].squeeze;
+            out.stick[0] = inputs_[hand].stick[0]; out.stick[1] = inputs_[hand].stick[1];
+            out.buttons = inputs_[hand].buttons;
+            out.active = handActive_[hand] && (handLocations_[hand].locationFlags & tracked) == tracked;
+        }
+        env_->CallVoidMethod(app_->activity->clazz, hostFrameCallback_);
+        if (env_->ExceptionCheck()) {
+            env_->ExceptionDescribe(); env_->ExceptionClear();
+            hostControl_ = {};
+            return;
+        }
+        if (hostControl_.version != DROIDDECK_XR_HOST_VERSION) { hostControl_ = {}; return; }
+        for (int hand = 0; hand < 2; hand++) {
+            const auto &control = hostControl_.hands[hand];
+            if (control.mask & DROIDDECK_XR_HOST_MASK_INPUT) {
+                inputs_[hand].trigger = 0; inputs_[hand].squeeze = 0;
+                inputs_[hand].stick[0] = inputs_[hand].stick[1] = 0;
+                inputs_[hand].buttons = 0;
+            }
+            const auto &pulse = control.haptic;
+            if (pulse.id == hostPulse_[hand]) continue;
+            hostPulse_[hand] = pulse.id;
+            if (state_ != XR_SESSION_STATE_FOCUSED || !handActive_[hand]
+                || pulse.duration_ns < 1000000 || pulse.duration_ns > 1000000000
+                || !std::isfinite(pulse.amplitude) || pulse.amplitude < 0 || pulse.amplitude > 1
+                || !std::isfinite(pulse.frequency) || pulse.frequency < 0) continue;
+            XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO}; info.action = vibration_; info.subactionPath = hands_[hand];
+            XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
+            vibration.duration = pulse.duration_ns; vibration.amplitude = pulse.amplitude; vibration.frequency = pulse.frequency;
+            check(xrApplyHapticFeedback(session_, &info, reinterpret_cast<XrHapticBaseHeader *>(&vibration)), "host haptics");
         }
     }
 
@@ -749,11 +1027,17 @@ private:
             munmap(tracking_, sizeof(DroidDeckXrTracking));
         }
         if (haptics_) munmap(haptics_, sizeof(DroidDeckXrHaptics));
+        g_runtime = nullptr;
+        hostBuffers_ = false;
         if (display_ != EGL_NO_DISPLAY && context_ != EGL_NO_CONTEXT) {
             glDeleteFramebuffers(1, &framebuffer_); glDeleteVertexArrays(1, &vertexArray_);
             glDeleteTextures(1, &cpuTexture_); glDeleteProgram(sourceProgram_);
+            glDeleteRenderbuffers(2, overlayDepth_);
+            overlay_.destroy();
         }
+        if (env_) for (int index = 0; index < DROIDDECK_XR_HOST_LAYERS; index++) destroyLayer(env_, index);
         for (auto &eye : eyes_) if (eye.swapchain) xrDestroySwapchain(eye.swapchain);
+        for (auto &eye : overlayEyes_) if (eye.swapchain) xrDestroySwapchain(eye.swapchain);
         for (auto space : handSpaces_) if (space) xrDestroySpace(space);
         if (view_) xrDestroySpace(view_); if (world_) xrDestroySpace(world_);
         if (session_) xrDestroySession(session_);
@@ -768,6 +1052,26 @@ private:
         if (env_) app_->activity->vm->DetachCurrentThread();
     }
 };
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_QuestXrActivity_nativeCreateLayer(JNIEnv *env, jobject, jint width, jint height) {
+    return g_runtime ? g_runtime->createLayer(env, width, height) : -1;
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_droiddeck_launcher_QuestXrActivity_nativeLayerSurface(JNIEnv *env, jobject, jint index) {
+    return g_runtime ? g_runtime->layerSurface(env, index) : nullptr;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_QuestXrActivity_nativeDestroyLayer(JNIEnv *env, jobject, jint index) {
+    if (g_runtime) g_runtime->destroyLayer(env, index);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_QuestXrActivity_nativeSetOrbImage(JNIEnv *env, jobject, jobject bitmap) {
+    if (g_runtime) g_runtime->setOrbImage(env, bitmap);
+}
 
 void android_main(android_app *app) {
     QuestXR runtime(app);

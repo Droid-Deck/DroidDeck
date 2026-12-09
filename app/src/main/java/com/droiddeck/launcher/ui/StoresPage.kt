@@ -453,7 +453,7 @@ private fun StoreDot(store: Store, signedIn: Boolean) {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun StoreChips(
+internal fun StoreChips(
     selected: String, focused: String?, tabs: List<StoreTab>,
     onStore: (Store) -> Unit, onSettings: (Rect?) -> Unit, onFocusChip: (String?) -> Unit,
 ) {
@@ -470,27 +470,42 @@ private fun StoreChips(
     val tabScroll = rememberScrollState()
     Box(Modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Box(Modifier.weight(1f).edgeFade(tabScroll).horizontalScroll(tabScroll)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
-                    for (tab in tabs) {
-                        val store = tab.store
-                        if (tab.shown) {
-                            val signedIn = StoresState.isSignedIn(store) && StoresState.expired[store] != true
-                            key(store) {
-                                val reveal = remember { BringIntoViewRequester() }
-                                LaunchedEffect(selected) { if (selected == store.id) reveal.bringIntoView() }
-                                StoreChip(
-                                    label = store.shortLabel, on = selected == store.id, under = fillShown && highlighted == store.id, key = store.id, mark = sourceColours(store.id).dot,
-                                    modifier = Modifier.bringIntoViewRequester(reveal).onGloballyPositioned { bounds[store.id] = it.boundsInParent() },
-                                    lead = { StoreDot(store, signedIn) },
-                                    description = store.label + if (signedIn || !StoresState.accountsLoaded) "" else " " + stringResource(R.string.stores_chip_signed_out),
-                                    onFocused = onFocusChip,
-                                ) { onStore(store) }
+            val shown = tabs.filter { it.shown }.map { it.store }
+            BoxWithConstraints(Modifier.weight(1f)) {
+                if (sourceTabsAsMenu(maxWidth, shown.size)) TabMenu(
+                    shown.map { it.shortLabel }, shown.indexOfFirst { it.id == selected }, { onStore(shown[it]) },
+                    chipModifier = shown.fold(Modifier as Modifier) { m, st -> key(st) { m.paneItem("storechip:${st.id}") } },
+                    descriptions = shown.map { st ->
+                        val signedIn = StoresState.isSignedIn(st) && StoresState.expired[st] != true
+                        st.label + if (signedIn || !StoresState.accountsLoaded) "" else " " + stringResource(R.string.stores_chip_signed_out)
+                    },
+                    leading = { i, inList ->
+                        val signedIn = StoresState.isSignedIn(shown[i]) && StoresState.expired[shown[i]] != true
+                        if (inList) Box(Modifier.size(12.dp).background(sourceColours(shown[i].id).dot.copy(alpha = if (signedIn) 1f else 0.35f), CircleShape))
+                        else StoreDot(shown[i], signedIn)
+                    },
+                ) else Box(Modifier.edgeFade(tabScroll).horizontalScroll(tabScroll)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
+                        for (tab in tabs) {
+                            val store = tab.store
+                            if (tab.shown) {
+                                val signedIn = StoresState.isSignedIn(store) && StoresState.expired[store] != true
+                                key(store) {
+                                    val reveal = remember { BringIntoViewRequester() }
+                                    LaunchedEffect(selected) { if (selected == store.id) reveal.bringIntoView() }
+                                    StoreChip(
+                                        label = store.shortLabel, on = selected == store.id, under = fillShown && highlighted == store.id, key = store.id, mark = sourceColours(store.id).dot,
+                                        modifier = Modifier.bringIntoViewRequester(reveal).onGloballyPositioned { bounds[store.id] = it.boundsInParent() },
+                                        lead = { StoreDot(store, signedIn) },
+                                        description = store.label + if (signedIn || !StoresState.accountsLoaded) "" else " " + stringResource(R.string.stores_chip_signed_out),
+                                        onFocused = onFocusChip,
+                                    ) { onStore(store) }
+                                }
                             }
                         }
                     }
+                    ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
                 }
-                ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
             }
             var cogAt by remember { mutableStateOf<Rect?>(null) }
             Box(Modifier.onGloballyPositioned { cogAt = it.boundsInRoot() }) {
@@ -1300,14 +1315,23 @@ internal fun steadyLabel(d: com.droiddeck.launcher.stores.download.DownloadEntry
 internal fun activeStageLabel(d: com.droiddeck.launcher.stores.download.DownloadEntry): String = when (d.stage) {
     DownloadStage.MANIFEST -> when {
         d.store == Store.BATTLENET && d.detail.isNotBlank() -> d.detail
+        d.verb == com.droiddeck.launcher.stores.download.DownloadVerb.COPY -> stringResource(R.string.stores_stage_preparing_copy)
         d.stageItemsTotal > 0 -> stringResource(R.string.stores_stage_checking)
         else -> stringResource(R.string.stores_stage_manifest)
     }
-    DownloadStage.DOWNLOAD -> stringResource(R.string.stores_stage_downloading)
+    DownloadStage.DOWNLOAD -> stringResource(if (d.verb == com.droiddeck.launcher.stores.download.DownloadVerb.COPY) R.string.stores_stage_copying else R.string.stores_stage_downloading)
     DownloadStage.VERIFY -> stringResource(R.string.stores_stage_verifying)
     DownloadStage.INSTALL -> stringResource(R.string.stores_stage_installing)
     DownloadStage.DONE -> stringResource(R.string.stores_stage_done)
 }
+
+// "Installed" for a store install; what a Recomps copy or store fetch ended with otherwise.
+@Composable
+internal fun doneLabel(d: com.droiddeck.launcher.stores.download.DownloadEntry): String = stringResource(when (d.verb) {
+    com.droiddeck.launcher.stores.download.DownloadVerb.COPY -> R.string.stores_done_copied
+    com.droiddeck.launcher.stores.download.DownloadVerb.FETCH -> R.string.stores_done_downloaded
+    com.droiddeck.launcher.stores.download.DownloadVerb.INSTALL -> R.string.stores_installed_chip
+})
 
 @Composable
 internal fun ConfirmButton(label: String, confirm: String, compact: Boolean = false, onConfirm: () -> Unit) {

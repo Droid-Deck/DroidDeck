@@ -51,6 +51,7 @@ class LibraryVisibilityTest {
         StoreAccounts.keys = CredentialCipher.KeyProvider { SecretKeySpec(ByteArray(32) { 7 }, "AES") }
         StoreAccounts.keystoreFailed = false
         ctx.getSharedPreferences("session", 0).edit().clear().commit()
+        SessionPrefs.setLibraryShowTitle(ctx, true)
         LibraryView.source = LIBRARY_ALL
         LibraryView.query = ""
         LibraryView.focusFirst = false
@@ -72,6 +73,7 @@ class LibraryVisibilityTest {
         StoresState.library.clear()
         StoresState.accounts.clear()
         ctx.getSharedPreferences("session", 0).edit().clear().commit()
+        SessionPrefs.setLibraryShowTitle(ctx, true)
         LibraryView.source = LIBRARY_ALL
         LibraryView.query = ""
         LibraryView.focusFirst = false
@@ -238,7 +240,7 @@ class LibraryVisibilityTest {
 
     private fun state(games: List<Library.SteamGame> = listOf(Library.SteamGame(440, "Installed Steam game", null, "internal")), busy: Boolean = false) = FrontEndState(
         installed = "r9", ready = true, available = null, busy = busy, stage = "", percent = -1,
-        desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "",
+        desktopInstalled = true, offlineAccount = null, frameGenLabel = "",
         romsDir = null, logsEnabled = false,
         steamGames = games,
         emulators = emptyList(), running = null,
@@ -249,8 +251,8 @@ class LibraryVisibilityTest {
         onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
         onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
-        onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
-        onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
+        onProtons = {}, onComponents = {}, onPerformance = {},
+        onRoms = {}, onFiles = {}, onLogs = {},
         
         onSetPhantomProcessLimit = { _, _ -> },
     )

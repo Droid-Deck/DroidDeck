@@ -50,8 +50,9 @@ feature-level or game compatibility changes.
 
 - Compare the same scene on baseline main and this branch: FG off/on, Linear,
   FSR, GSR, GSR HQ, NIS, FSR Fit, sharpen-only and nearest.
-- Test each supported interpolation multiplier, both engines, warm-up/no
-  generated frames, 720p-to-1080p and 1080p-to-panel scaling, and no upscale.
+- Test each supported interpolation multiplier on LSFG, DDFG and ZeroFG,
+  including warm-up/no generated frames, 720p-to-1080p and 1080p-to-panel
+  scaling, and no upscale.
 - Check real and generated frames for consistent sharpness, halos, ghosting,
   text/cursor artifacts, black bars, stretching and frame-order errors.
 - Change resolution/filter/engine/multiplier live; open Steam/QAM, rotate,
