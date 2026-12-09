@@ -317,6 +317,21 @@
     <string name="mode_suspend_steam_note">Automaticky pozastaví relaci a obnoví ji při zobrazení. Nativně nejprve připraví Steam na spánek. Manuálně čeká na Obnovit. Nikdy běh nezastavuje.</string>
     <string name="mode_background_downloads">Nechat stahování běžet</string>
     <string name="mode_background_downloads_hint">Oddálí pozastavení na pozadí, pokud Steam aktivně stahuje.</string>
+    <string name="session_snapshots">Ukládat do úložiště</string>
+    <string name="session_snapshots_hint">Přidá do nabídky relace Zmrazit a ukončit. Celá relace i se hrou čeká v Zmrazeno, dokud ji nerozmrazíte, i po restartu. Projeví se při příštím spuštění.</string>
+    <string name="drawer_save_quit">Zmrazit a ukončit</string>
+    <string name="snapshot_saving">Zmrazování…</string>
+    <string name="snapshot_freezing">Zmrazování…</string>
+    <string name="snapshot_frozen">Zmrazeno</string>
+    <string name="snapshot_thawing">Rozmrazování…</string>
+    <string name="frozen_session">Zmrazeno</string>
+    <string name="frozen_thaw">Rozmrazit</string>
+    <string name="frozen_thaw_game">Rozmrazit %1$s</string>
+    <string name="frozen_discard">Zahodit</string>
+    <string name="frozen_detail">Zmrazeno %1$s · %2$s</string>
+    <string name="frozen_empty">Nic není zmrazeno. Zmrazte relaci z její nabídky a bude tu čekat, dokud ji nerozmrazíte nebo nezahodíte. Aktualizace aplikace zmrazené relace smaže.</string>
+    <string name="frozen_busy">Ukončete běžící relaci, abyste mohli tuto rozmrazit.</string>
+    <string name="snapshot_save_failed">Relaci se nepodařilo uložit: %1$s</string>
     <string name="mode_suspend_note">Automaticky pozastaví na pozadí a obnoví při zobrazení. Manuálně čeká na Obnovit. Nikdy běh nezastavuje.</string>
     <string name="mode_startup">Spouštění</string>
     <string name="mode_startup_session">Otevřít při spuštění</string>
@@ -603,6 +618,11 @@
     <string name="perf_pace_cores">Šetřit energii u stabilních her</string>
     <string name="perf_pace_cores_hint">Spouští hru na pomalejších jádrech, dokud drží stabilní snímkovou frekvenci, a vrátí ji na obvyklá jádra, jakmile začne zaostávat.</string>
     <string name="perf_client_ui">Rozhraní klienta</string>
+    <string name="perf_steam_ui">Rozhraní Steamu</string>
+    <string name="perf_steam_ui_lite">Odlehčené rozhraní Steamu</string>
+    <string name="perf_steam_ui_lite_hint">Vypne rozmazání a dlouhé ozdobné animace Steamu, které zpomalují Big Picture, když Steam kreslí bez GPU (většina zařízení s Mali). Automaticky je v takovém případě vypne. Projeví se při spuštění Steamu.</string>
+    <string name="perf_steam_download_pause">Pozastavit stahování při používání ovládání</string>
+    <string name="perf_steam_download_pause_hint">Stahování ve Steamu se pozastaví po stisku tlačítka a pokračuje 30 sekund po posledním stisku, aby Big Picture reagoval plynule. Ne při otevřené stránce Stahování. Automaticky se tak děje, když Steam kreslí bez GPU. Projeví se při spuštění Steamu.</string>
     <string name="perf_glthread">Vícevláknové GL</string>
     <string name="perf_glthread_hint">Může zrychlit odezvu nabídek Steamu.</string>
     <string name="perf_zink">Zink: líné deskriptory</string>
@@ -1890,7 +1910,6 @@
     <string name="game_sync_err_steam_library">Knihovna Steamu není dostupná</string>
     <string name="game_sync_err_previous_sd">Předchozí knihovna na SD kartě není dostupná</string>
     <string name="game_sync_err_game_storage">Úložiště her není dostupné</string>
-    <string name="game_sync_err_added_games">Složka přidaných her není dostupná</string>
     <string name="game_sync_err_manifests">Manifesty Steamu nejsou dostupné</string>
     <string name="content_system_many">Mnoho systémů</string>
     <string name="fm_drive_internal">Interní</string>
@@ -2491,7 +2510,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK dodává systémové běhové prostředí PowerVR. Ostatní balíčky DXVK lze uložit, ale s tímto ovladačem se nepoužijí.</string>
     <string name="gpuinfo_supported">Podporováno</string>
     <string name="gpuinfo_experimental">Experimentální: jeho ovladače jsou testovací sestavení</string>
-    <string name="gpuinfo_a850_experimental">Experimentální podpora Adreno 850: vyžaduje kompatibilní experimentální ovladače displeje a her; na tomto zařízení neověřeno</string>
     <string name="gpuinfo_below_tested">Pod testovaným hardwarem (Adreno 725 a novější): nemusí fungovat</string>
     <string name="gpuinfo_unsupported">Nepodporováno: pro tento GPU není k dispozici kompatibilní grafický backend</string>
     <string name="gpuinfo_bridge">Běží přes most Mali na vlastním ovladači Vulkan telefonu</string>
@@ -4282,5 +4300,15 @@
     <string name="theme_custom_rgb">Režim RGB</string>
     <string name="theme_custom_rgb_hint">Mění hlavní barvu a barvu zvýraznění v celém spektru duhy.</string>
     <string name="theme_custom_rgb_locked">Při zapnutí je řízeno režimem RGB.</string>
+    <string name="shader_prep_title">Připravit shadery</string>
+    <string name="shader_prep_button">Připravit</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d hra připravena</item>
+        <item quantity="few">%d hry připraveny</item>
+        <item quantity="many">%d hry připraveno</item>
+        <item quantity="other">%d her připraveno</item>
+    </plurals>
+    <string name="shader_prep_failed">Selhalo: %1$s</string>
+    <string name="shader_prep_clear">Vymazat mezipaměť shaderů</string>
     <string name="game_steam_offline_uncached">Steam je v režimu offline a %1$s ještě nenačetl. Jednou se ve Steamu připojte online, abyste ji mohli hrát.</string>
 </resources>

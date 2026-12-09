@@ -11,7 +11,12 @@ object OfflineMode {
     private const val TAG = "OfflineMode"
     private const val KEY = "steam_offline"
     private const val AUTO_KEY = "steam_offline_auto"
+    private const val MODE_KEY = "steam_offline_mode"
     private const val NETWORK_KEY = "steam_offline_by_network"
+    enum class Mode(val id: String) {
+        AUTO("auto"), ON("on"), OFF("off"),
+    }
+
     private val WANTS = Regex("""^(\s*"WantsOfflineMode"\s*")([01])(".*)$""")
     private val SKIP = Regex("""^(\s*"SkipOfflineModeWarning"\s*")([01])(".*)$""")
     private val REMEMBER = Regex(""""RememberPassword"\s*"1"""")
@@ -57,10 +62,37 @@ object OfflineMode {
 
     internal fun afterNetworkChange(manual: Boolean, online: Boolean): Boolean = manual && !online
 
-    fun auto(context: Context): Boolean = prefs(context).getBoolean(AUTO_KEY, true)
+    fun mode(context: Context): Mode = mode(context, LinuxRuntime.rootDir(context))
 
-    fun enabled(context: Context): Boolean = saved(context, LinuxRuntime.rootDir(context))
+    @Synchronized
+    private fun mode(context: Context, root: File): Mode {
+        val prefs = prefs(context)
+        val id = prefs.getString(MODE_KEY, null)
+        Mode.entries.firstOrNull { it.id == id }?.let { return it }
+        // Auto used the Steam account's own choice, which remains intact. Manual
+        // mode becomes an explicit override using the old effective choice.
+        val previous = when {
+            prefs.getBoolean(AUTO_KEY, true) -> Mode.AUTO
+            saved(context, root) -> Mode.ON
+            else -> Mode.OFF
+        }
+        prefs.edit().putString(MODE_KEY, previous.id).apply()
+        return previous
+    }
 
+    fun auto(context: Context): Boolean = mode(context) == Mode.AUTO
+
+    private fun manualChoice(context: Context, root: File): Boolean =
+        when (mode(context, root)) {
+            Mode.AUTO -> saved(context, root)
+            Mode.ON -> true
+            Mode.OFF -> false
+        }
+
+    @Synchronized
+    fun enabled(context: Context): Boolean = manualChoice(context, LinuxRuntime.rootDir(context))
+
+    @Synchronized
     fun active(context: Context): Boolean =
         offline(enabled(context), isOnline(context), auto(context))
 
@@ -68,30 +100,29 @@ object OfflineMode {
         active(context) && SteamAppInfo.cached(SteamAppInfo.appinfoFile(context), appId) == false
 
     @Synchronized
-    fun setEnabled(context: Context, on: Boolean) {
-        write(context, LinuxRuntime.rootDir(context), on)
+    fun setMode(context: Context, mode: Mode) {
+        val root = LinuxRuntime.rootDir(context)
+        prefs(context).edit()
+            .putString(MODE_KEY, mode.id)
+            .putBoolean(AUTO_KEY, mode == Mode.AUTO)
+            .apply()
+        write(context, root, mode == Mode.ON)
         SteamOfflineFollow.request()
     }
 
     @Synchronized
-    fun setAuto(context: Context, on: Boolean) {
-        val manual = if (on) false else steamWants(context, LinuxRuntime.rootDir(context)) ?: active(context)
-        prefs(context).edit().putBoolean(AUTO_KEY, on).commit()
-        setEnabled(context, manual)
-    }
-
-    fun apply(context: Context, root: File): Boolean = write(context, root, saved(context, root))
+    fun apply(context: Context, root: File): Boolean = write(context, root, manualChoice(context, root))
 
     fun sync(context: Context): Boolean? {
         val root = LinuxRuntime.rootDir(context)
-        val offline = synchronized(this) { write(context, root, saved(context, root)) }
+        val offline = synchronized(this) { apply(context, root) }
         return switchLive(context, offline)
     }
 
     fun follow(context: Context): Boolean? {
         val root = LinuxRuntime.rootDir(context)
         val (byNetwork, offline) = synchronized(this) {
-            if (!auto(context)) return false
+            if (mode(context, root) != Mode.AUTO) return false
             prefs(context).getBoolean(NETWORK_KEY, false) to
                 write(context, root, afterNetworkChange(saved(context, root), isOnline(context)))
         }
@@ -117,7 +148,7 @@ object OfflineMode {
     @Synchronized
     private fun remember(context: Context, manual: Boolean): Boolean {
         val online = isOnline(context)
-        val auto = auto(context)
+        val auto = prefs(context).getString(MODE_KEY, null) == Mode.AUTO.id
         val offline = offline(manual, online, auto)
         prefs(context).edit().putBoolean(KEY, manual).putBoolean(NETWORK_KEY, offline && !manual).apply()
         Log.i(TAG, "auto=$auto manual=$manual online=$online offline=$offline")

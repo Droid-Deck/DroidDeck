@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.session.OfflineMode.Mode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -111,13 +112,13 @@ class OfflineModeTest {
 
     @Test
     fun manualOfflineStaysOnWithInternet() {
-        OfflineMode.setEnabled(context, true)
+        OfflineMode.setMode(context, Mode.ON)
         assertEquals("1", steamWants())
         assertTrue(OfflineMode.apply(context, root))
         assertEquals("1", steamWants())
         assertTrue(OfflineMode.enabled(context))
 
-        OfflineMode.setEnabled(context, false)
+        OfflineMode.setMode(context, Mode.OFF)
         assertEquals("0", steamWants())
         assertFalse(OfflineMode.enabled(context))
     }
@@ -138,18 +139,6 @@ class OfflineModeTest {
         network(online = true)
         assertFalse(OfflineMode.apply(context, root))
         assertFalse(OfflineMode.enabled(context))
-        assertEquals("0", steamWants())
-    }
-
-    @Test
-    fun turningTheToggleOffWithoutInternetStillStartsOfflineButNotAsAChoice() {
-        OfflineMode.setEnabled(context, true)
-        network(online = false)
-        OfflineMode.setEnabled(context, false)
-        assertEquals("1", steamWants())
-        assertFalse(OfflineMode.enabled(context))
-        network(online = true)
-        assertFalse(OfflineMode.apply(context, root))
         assertEquals("0", steamWants())
     }
 
@@ -197,8 +186,7 @@ class OfflineModeTest {
         network(online = false)
         assertTrue(OfflineMode.apply(context, root))
         network(online = true)
-        OfflineMode.setAuto(context, false)
-        OfflineMode.setEnabled(context, true)
+        OfflineMode.setMode(context, Mode.ON)
         OfflineMode.restoreNetworkOffline(context)
         assertTrue(OfflineMode.enabled(context))
         assertTrue(OfflineMode.apply(context, root))
@@ -208,7 +196,7 @@ class OfflineModeTest {
     @Test
     fun autoIsOnByDefaultAndManualModeIgnoresTheNetwork() {
         assertTrue(OfflineMode.auto(context))
-        OfflineMode.setAuto(context, false)
+        OfflineMode.setMode(context, Mode.OFF)
         assertFalse(OfflineMode.auto(context))
         network(online = false)
         assertFalse(OfflineMode.apply(context, root))
@@ -219,8 +207,7 @@ class OfflineModeTest {
 
     @Test
     fun chosenOfflineInManualModeSurvivesANetworkDropAndReturn() {
-        OfflineMode.setAuto(context, false)
-        OfflineMode.setEnabled(context, true)
+        OfflineMode.setMode(context, Mode.ON)
         network(online = false)
         OfflineMode.follow(context)
         network(online = true)
@@ -231,38 +218,46 @@ class OfflineModeTest {
     }
 
     @Test
-    fun turningAutoOffKeepsTheCurrentStateAsTheChoice() {
-        network(online = false)
-        assertTrue(OfflineMode.apply(context, root))
-        OfflineMode.setAuto(context, false)
-        assertTrue(OfflineMode.enabled(context))
-        network(online = true)
+    fun legacyManualSelectionUsesTheSteamValueAndThenStaysFixed() {
+        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit()
+            .putBoolean("steam_offline_auto", false).apply()
+        writeSteam("1")
+        assertEquals(Mode.ON, OfflineMode.mode(context))
+        writeSteam("0")
+        assertTrue(OfflineMode.active(context))
         assertTrue(OfflineMode.apply(context, root))
         assertEquals("1", steamWants())
     }
 
     @Test
-    fun turningAutoOffRightAfterTheNetworkReturnsKeepsSteamOffline() {
-        network(online = false)
-        assertTrue(OfflineMode.apply(context, root))
-        network(online = true)
-        OfflineMode.setAuto(context, false)
-        assertTrue(OfflineMode.enabled(context))
-        assertEquals("1", steamWants())
+    fun legacyManualWithoutSteamFileFallsBackToSavedChoice() {
+        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit()
+            .putBoolean("steam_offline_auto", false)
+            .putBoolean("steam_offline", true).apply()
+        assertTrue(vdf.delete())
+        assertEquals(Mode.ON, OfflineMode.mode(context))
     }
 
     @Test
-    fun turningAutoOffWhileOnlineStaysOnline() {
-        OfflineMode.setAuto(context, false)
-        assertFalse(OfflineMode.enabled(context))
+    fun fixedOffOverridesBothClientsEvenWithoutInternet() {
+        val x64 = File(root, "root/.droiddeck-x64/.local/share/Steam/config/loginusers.vdf")
+        x64.parentFile!!.mkdirs()
+        writeSteam("1")
+        vdf.copyTo(x64)
+        network(online = false)
+        OfflineMode.setMode(context, Mode.OFF)
+        assertEquals("0", steamWants())
+        assertEquals("0", Regex(""""WantsOfflineMode"\s*"([01])"""").find(x64.readText())!!.groupValues[1])
+        writeSteam("1")
+        assertFalse(OfflineMode.active(context))
+        assertFalse(OfflineMode.apply(context, root))
         assertEquals("0", steamWants())
     }
 
     @Test
     fun turningAutoOnFollowsTheNetworkAgain() {
-        OfflineMode.setAuto(context, false)
-        OfflineMode.setEnabled(context, true)
-        OfflineMode.setAuto(context, true)
+        OfflineMode.setMode(context, Mode.ON)
+        OfflineMode.setMode(context, Mode.AUTO)
         assertFalse(OfflineMode.enabled(context))
         assertEquals("0", steamWants())
         network(online = false)

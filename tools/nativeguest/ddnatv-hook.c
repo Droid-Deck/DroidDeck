@@ -71,10 +71,13 @@
 // the static functions of earlier ones).
 #include "hook/syscalls.c"
 #include "hook/paths.c"
+#include "hook/procpids.c"
 #include "hook/hardlinks.c"
+#include "hook/clockshift.c"
 #include "hook/signals.c"
 #include "hook/setup.c"
 #include "hook/files.c"
+#include "hook/watches.c"
 #include "hook/fileops.c"
 #include "hook/identity.c"
 #include "hook/kept.c"

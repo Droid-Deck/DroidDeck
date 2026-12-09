@@ -317,6 +317,21 @@
     <string name="mode_suspend_steam_note">Авто: пауза и возобновление при показе. Штатный: сначала подготавливает Steam к переходу в режим сна. Вручную: ждет нажатия «Продолжить». Никогда: сессия продолжает работать.</string>
     <string name="mode_background_downloads">Не прерывать загрузки</string>
     <string name="mode_background_downloads_hint">Откладывает приостановку в фоне, пока Steam что-то скачивает.</string>
+    <string name="session_snapshots">Сохранять в хранилище</string>
+    <string name="session_snapshots_hint">Добавляет в меню сеанса пункт «Заморозить и выйти». Весь сеанс вместе с игрой ждёт в разделе «Заморожено», пока вы его не разморозите, даже после перезагрузки. Действует со следующего запуска.</string>
+    <string name="drawer_save_quit">Заморозить и выйти</string>
+    <string name="snapshot_saving">Заморозка…</string>
+    <string name="snapshot_freezing">Заморозка…</string>
+    <string name="snapshot_frozen">Заморожено</string>
+    <string name="snapshot_thawing">Разморозка…</string>
+    <string name="frozen_session">Заморожено</string>
+    <string name="frozen_thaw">Разморозить</string>
+    <string name="frozen_thaw_game">Разморозить %1$s</string>
+    <string name="frozen_discard">Отбросить</string>
+    <string name="frozen_detail">Заморожено %1$s · %2$s</string>
+    <string name="frozen_empty">Ничего не заморожено. Заморозьте сеанс из его меню, и он будет ждать здесь, пока вы не разморозите или не отбросите его. Обновление приложения удаляет замороженные сеансы.</string>
+    <string name="frozen_busy">Остановите запущенный сеанс, чтобы разморозить этот.</string>
+    <string name="snapshot_save_failed">Не удалось сохранить сеанс: %1$s</string>
     <string name="mode_suspend_note">Авто: пауза в фоне и возобновление при показе. Вручную: ждет нажатия «Продолжить». Никогда: сессия продолжает работать.</string>
     <string name="mode_startup">Запуск</string>
     <string name="mode_startup_session">Открывать при запуске</string>
@@ -603,6 +618,11 @@
     <string name="perf_pace_cores">Экономить энергию в стабильных играх</string>
     <string name="perf_pace_cores_hint">Запускает игру на более медленных ядрах, пока она держит стабильную частоту кадров, и возвращает её на обычные ядра, как только она отстаёт.</string>
     <string name="perf_client_ui">Интерфейс клиента</string>
+    <string name="perf_steam_ui">Интерфейс Steam</string>
+    <string name="perf_steam_ui_lite">Облегчённый интерфейс Steam</string>
+    <string name="perf_steam_ui_lite_hint">Отключает размытие и длинные декоративные анимации Steam, которые замедляют Big Picture, когда Steam рисует без GPU (большинство устройств с Mali). «Авто» отключает их в этом случае. Применяется при запуске Steam.</string>
+    <string name="perf_steam_download_pause">Приостанавливать загрузки, пока вы пользуетесь управлением</string>
+    <string name="perf_steam_download_pause_hint">Загрузки Steam приостанавливаются при нажатии кнопки и продолжаются через 30 секунд после последнего нажатия, чтобы Big Picture работал плавно. Кроме случаев, когда открыта страница «Загрузки». «Авто» делает так, когда Steam рисует без GPU. Применяется при запуске Steam.</string>
     <string name="perf_glthread">Многопоточность GL</string>
     <string name="perf_glthread_hint">Может ускорить отклик меню Steam.</string>
     <string name="perf_zink">Zink: отложенные дескрипторы</string>
@@ -1891,7 +1911,6 @@
     <string name="game_sync_err_steam_library">Библиотека Steam недоступна</string>
     <string name="game_sync_err_previous_sd">Предыдущая библиотека на SD-карте недоступна</string>
     <string name="game_sync_err_game_storage">Хранилище игр недоступно</string>
-    <string name="game_sync_err_added_games">Папка добавленных игр недоступна</string>
     <string name="game_sync_err_manifests">Манифесты Steam недоступны</string>
     <string name="content_system_many">Множество систем</string>
     <string name="fm_drive_internal">Внутреннее хранилище</string>
@@ -2492,7 +2511,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK предоставляется системной средой выполнения PowerVR. Другие пакеты DXVK можно хранить, но при использовании этого драйвера они не применяются.</string>
     <string name="gpuinfo_supported">Поддерживается</string>
     <string name="gpuinfo_experimental">Экспериментально: его драйверы — тестовые сборки</string>
-    <string name="gpuinfo_a850_experimental">Экспериментальная поддержка Adreno 850: требуются совместимые экспериментальные драйверы дисплея и игр; не проверено на этом устройстве</string>
     <string name="gpuinfo_below_tested">Ниже проверенного оборудования (Adreno 725 и новее): может не работать</string>
     <string name="gpuinfo_unsupported">Не поддерживается: для этого GPU нет совместимого графического бэкенда</string>
     <string name="gpuinfo_bridge">Работает через мост Mali на собственном драйвере Vulkan телефона</string>
@@ -4283,5 +4301,15 @@
     <string name="theme_custom_rgb">Режим RGB</string>
     <string name="theme_custom_rgb_hint">Переключает основной цвет и цвет выделения по всему спектру радуги.</string>
     <string name="theme_custom_rgb_locked">Управляется режимом RGB, пока он включён.</string>
+    <string name="shader_prep_title">Подготовить шейдеры</string>
+    <string name="shader_prep_button">Подготовить</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d игра готова</item>
+        <item quantity="few">%d игры готовы</item>
+        <item quantity="many">%d игр готово</item>
+        <item quantity="other">%d игры готово</item>
+    </plurals>
+    <string name="shader_prep_failed">Ошибка: %1$s</string>
+    <string name="shader_prep_clear">Очистить кеш шейдеров</string>
     <string name="game_steam_offline_uncached">Steam в автономном режиме и ещё не загрузил %1$s. Чтобы играть, один раз переведите Steam в сеть.</string>
 </resources>

@@ -317,6 +317,21 @@
     <string name="mode_suspend_steam_note">Automaattinen keskeyttää ja jatkaa, kun sovellus tulee näkyviin. Natiivi valmistelee Steamin lepotilaan ensin. Manuaalinen odottaa Jatka-painiketta. Ei koskaan pitää sovelluksen aina käynnissä.</string>
     <string name="mode_background_downloads">Pidä lataukset käynnissä</string>
     <string name="mode_background_downloads_hint">Viivästytä taustakeskeytystä, kun Steam lataa aktiivisesti.</string>
+    <string name="session_snapshots">Tallenna tallennustilaan</string>
+    <string name="session_snapshots_hint">Lisää istuntovalikkoon Jäädytä ja lopeta. Koko istunto peleineen odottaa Jäädytetty-kohdassa, kunnes sulatat sen, myös uudelleenkäynnistyksen jälkeen. Tulee voimaan seuraavalla käynnistyskerralla.</string>
+    <string name="drawer_save_quit">Jäädytä ja lopeta</string>
+    <string name="snapshot_saving">Jäädytetään…</string>
+    <string name="snapshot_freezing">Jäädytetään…</string>
+    <string name="snapshot_frozen">Jäädytetty</string>
+    <string name="snapshot_thawing">Sulatetaan…</string>
+    <string name="frozen_session">Jäädytetty</string>
+    <string name="frozen_thaw">Sulata</string>
+    <string name="frozen_thaw_game">Sulata %1$s</string>
+    <string name="frozen_discard">Hylkää</string>
+    <string name="frozen_detail">Jäädytetty %1$s · %2$s</string>
+    <string name="frozen_empty">Mitään ei ole jäädytetty. Jäädytä istunto sen valikosta, niin se odottaa täällä, kunnes sulatat tai hylkäät sen. Sovelluksen päivitys poistaa jäädytetyt istunnot.</string>
+    <string name="frozen_busy">Pysäytä käynnissä oleva istunto sulattaaksesi tämän.</string>
+    <string name="snapshot_save_failed">Istuntoa ei voitu tallentaa: %1$s</string>
     <string name="mode_suspend_note">Automaattinen keskeyttää taustalla ja jatkaa, kun sovellus tulee näkyviin. Manuaalinen odottaa Jatka-painiketta. Ei koskaan pitää sovelluksen aina käynnissä.</string>
     <string name="mode_startup">Käynnistys</string>
     <string name="mode_startup_session">Avaa käynnistyksessä</string>
@@ -599,6 +614,11 @@
     <string name="perf_pace_cores">Säästä virtaa tasaisissa peleissä</string>
     <string name="perf_pace_cores_hint">Ajaa pelin hitaammilla ytimillä, kun se pitää tasaisen ruudunpäivitysnopeuden, ja palauttaa sen tavallisille ytimilleen, kun se jää jälkeen.</string>
     <string name="perf_client_ui">Asiakasohjelman käyttöliittymä</string>
+    <string name="perf_steam_ui">Steamin käyttöliittymä</string>
+    <string name="perf_steam_ui_lite">Kevyempi Steam-käyttöliittymä</string>
+    <string name="perf_steam_ui_lite_hint">Poistaa Steamin sumennuksen ja pitkät koristeanimaatiot, jotka hidastavat Big Picturea, kun Steam piirtää ilman näytönohjainta (useimmat Mali-laitteet). Automaattinen poistaa ne silloin. Tulee voimaan, kun Steam käynnistyy.</string>
+    <string name="perf_steam_download_pause">Keskeytä lataukset, kun käytät ohjaimia</string>
+    <string name="perf_steam_download_pause_hint">Steamin lataukset keskeytyvät, kun painat painiketta, ja jatkuvat 30 sekuntia viimeisen painalluksen jälkeen, jotta Big Picture pysyy sujuvana. Ei, kun Lataukset-sivu on auki. Automaattinen tekee näin, kun Steam piirtää ilman näytönohjainta. Tulee voimaan, kun Steam käynnistyy.</string>
     <string name="perf_glthread">Säikeistetty GL</string>
     <string name="perf_glthread_hint">Voi tehdä Steamin valikoista reagoivampia.</string>
     <string name="perf_zink">Zink: laiskat deskriptorit</string>
@@ -1852,7 +1872,6 @@
     <string name="game_sync_err_steam_library">Steam-kirjasto ei ole käytettävissä</string>
     <string name="game_sync_err_previous_sd">Aiempi SD-kirjasto ei ole käytettävissä</string>
     <string name="game_sync_err_game_storage">Pelien tallennustila ei ole käytettävissä</string>
-    <string name="game_sync_err_added_games">Lisättyjen pelien kansio ei ole käytettävissä</string>
     <string name="game_sync_err_manifests">Steam-manifestit eivät ole käytettävissä</string>
     <string name="content_system_many">Useita järjestelmiä</string>
     <string name="fm_drive_internal">Sisäinen</string>
@@ -2439,7 +2458,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK tulee järjestelmän PowerVR-ajonajalta. Muut DXVK-paketit voidaan tallentaa, mutta niitä ei oteta käyttöön tämän ajurin kanssa.</string>
     <string name="gpuinfo_supported">Tuettu</string>
     <string name="gpuinfo_experimental">Kokeellinen: sen ajurit ovat testiversioita</string>
-    <string name="gpuinfo_a850_experimental">Kokeellinen Adreno 850 -tuki: vaatii yhteensopivat kokeelliset näyttö- ja peliajurit; ei vahvistettu tällä laitteella</string>
     <string name="gpuinfo_below_tested">Testatun laitteiston alapuolella (Adreno 725 ja uudemmat): ei välttämättä toimi</string>
     <string name="gpuinfo_unsupported">Ei tuettu: tälle GPU:lle ei ole saatavilla yhteensopivaa grafiikkataustajärjestelmää</string>
     <string name="gpuinfo_bridge">Toimii Mali-sillan kautta puhelimen omalla Vulkan-ajurilla</string>
@@ -4202,5 +4220,13 @@
     <string name="theme_custom_rgb">RGB-tila</string>
     <string name="theme_custom_rgb_hint">Vaihtaa pää- ja korostusväriä sateenkaaren koko värikirjossa.</string>
     <string name="theme_custom_rgb_locked">RGB-tila ohjaa tätä, kun se on käytössä.</string>
+    <string name="shader_prep_title">Valmistele varjostimet</string>
+    <string name="shader_prep_button">Valmistele</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d peli valmiina</item>
+        <item quantity="other">%d peliä valmiina</item>
+    </plurals>
+    <string name="shader_prep_failed">Epäonnistui: %1$s</string>
+    <string name="shader_prep_clear">Tyhjennä varjostinvälimuisti</string>
     <string name="game_steam_offline_uncached">Steam on offline-tilassa eikä ole vielä ladannut peliä %1$s. Siirry Steamissa kerran online-tilaan pelataksesi sitä.</string>
 </resources>

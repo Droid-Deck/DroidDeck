@@ -317,6 +317,21 @@
     <string name="mode_suspend_steam_note">Auto sætter på pause og genoptager, når den vises. Native forbereder Steam til dvale først. Manuel venter på Genoptag. Aldrig fortsætter med at køre.</string>
     <string name="mode_background_downloads">Fortsæt downloads</string>
     <string name="mode_background_downloads_hint">Udskyder baggrundspause, mens Steam aktivt downloader.</string>
+    <string name="session_snapshots">Gem på lager</string>
+    <string name="session_snapshots_hint">Tilføjer Frys og afslut til sessionsmenuen. Hele sessionen, inklusive spillet, venter i Frosset, indtil du tør den op, også efter en genstart. Træder i kraft ved næste start.</string>
+    <string name="drawer_save_quit">Frys og afslut</string>
+    <string name="snapshot_saving">Fryser…</string>
+    <string name="snapshot_freezing">Fryser…</string>
+    <string name="snapshot_frozen">Frosset</string>
+    <string name="snapshot_thawing">Tør op…</string>
+    <string name="frozen_session">Frosset</string>
+    <string name="frozen_thaw">Tø op</string>
+    <string name="frozen_thaw_game">Tø op %1$s</string>
+    <string name="frozen_discard">Kassér</string>
+    <string name="frozen_detail">Frosset %1$s · %2$s</string>
+    <string name="frozen_empty">Intet er frosset. Frys en session fra dens menu, så venter den her, indtil du tør den op eller kasserer den. En opdatering af appen sletter frosne sessioner.</string>
+    <string name="frozen_busy">Stop den kørende session for at tø denne op.</string>
+    <string name="snapshot_save_failed">Sessionen kunne ikke gemmes: %1$s</string>
     <string name="mode_suspend_note">Auto sætter på pause i baggrunden og genoptager, når den vises. Manuel venter på Genoptag. Aldrig fortsætter med at køre.</string>
     <string name="mode_startup">Opstart</string>
     <string name="mode_startup_session">Åbn ved start</string>
@@ -599,6 +614,11 @@
     <string name="perf_pace_cores">Spar strøm i stabile spil</string>
     <string name="perf_pace_cores_hint">Kører et spil på de langsommere kerner, mens det holder en stabil billedfrekvens, og flytter det tilbage til sine vante kerner, når det halter bagefter.</string>
     <string name="perf_client_ui">Klientgrænseflade</string>
+    <string name="perf_steam_ui">Steam-grænseflade</string>
+    <string name="perf_steam_ui_lite">Lettere Steam-grænseflade</string>
+    <string name="perf_steam_ui_lite_hint">Slår Steams sløring og lange dekorative animationer fra, som gør Big Picture langsom, når Steam tegner uden GPU’en (de fleste Mali-enheder). Auto slår dem fra der. Træder i kraft, når Steam starter.</string>
+    <string name="perf_steam_download_pause">Sæt downloads på pause, mens du bruger knapperne</string>
+    <string name="perf_steam_download_pause_hint">Steam-downloads sættes på pause, når du trykker på en knap, og fortsætter 30 sekunder efter dit sidste tryk, så Big Picture kan følge med. Ikke mens siden Downloads er åben. Auto gør dette, når Steam tegner uden GPU’en. Træder i kraft, når Steam starter.</string>
     <string name="perf_glthread">Threaded GL</string>
     <string name="perf_glthread_hint">Kan gøre Steam-menuer mere lydhøre.</string>
     <string name="perf_zink">Zink: dovne deskriptorer</string>
@@ -1852,7 +1872,6 @@
     <string name="game_sync_err_steam_library">Steam-biblioteket er ikke tilgængeligt</string>
     <string name="game_sync_err_previous_sd">Det tidligere SD-bibliotek er ikke tilgængeligt</string>
     <string name="game_sync_err_game_storage">Spillagring er ikke tilgængelig</string>
-    <string name="game_sync_err_added_games">Mappen med tilføjede spil er ikke tilgængelig</string>
     <string name="game_sync_err_manifests">Steam-manifester er ikke tilgængelige</string>
     <string name="content_system_many">Mange systemer</string>
     <string name="fm_drive_internal">Intern</string>
@@ -2439,7 +2458,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK leveres af systemets PowerVR-runtime. Andre DXVK-pakker kan gemmes, men bliver ikke anvendt med denne driver.</string>
     <string name="gpuinfo_supported">Understøttet</string>
     <string name="gpuinfo_experimental">Eksperimentel: dens drivere er testversioner</string>
-    <string name="gpuinfo_a850_experimental">Eksperimentel Adreno 850-understøttelse: kræver kompatible eksperimentelle skærm- og spildrivere; ikke bekræftet på denne enhed</string>
     <string name="gpuinfo_below_tested">Under testet hardware (Adreno 725 og nyere): kører muligvis ikke</string>
     <string name="gpuinfo_unsupported">Understøttes ikke: ingen kompatibel grafikbackend er tilgængelig for denne GPU</string>
     <string name="gpuinfo_bridge">Kører via Mali-broen på telefonens egen Vulkan-driver</string>
@@ -4202,5 +4220,13 @@
     <string name="theme_custom_rgb">RGB-tilstand</string>
     <string name="theme_custom_rgb_hint">Skifter primærfarven og fremhævningsfarven gennem regnbuen.</string>
     <string name="theme_custom_rgb_locked">Styres af RGB-tilstand, når den er aktiveret.</string>
+    <string name="shader_prep_title">Forbered shadere</string>
+    <string name="shader_prep_button">Forbered</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d spil klar</item>
+        <item quantity="other">%d spil klar</item>
+    </plurals>
+    <string name="shader_prep_failed">Mislykkedes: %1$s</string>
+    <string name="shader_prep_clear">Ryd shader-cache</string>
     <string name="game_steam_offline_uncached">Steam er i offlinetilstand og har ikke indlæst %1$s endnu. Gå online i Steam én gang for at spille det.</string>
 </resources>
