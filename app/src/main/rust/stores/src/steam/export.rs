@@ -264,12 +264,18 @@ pub fn materialize_links(root: &Path, links: &[(String, String)], cancel: &Atomi
     }
     // A link that couldn't be written now (its target is gone) must not leave an earlier export's copy behind.
     for (link, _) in &pending {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled_error());
+        }
         let dest = root.join(link);
         if dest.is_dir() && !fs::symlink_metadata(&dest).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
             fs::remove_dir_all(&dest)?;
         } else if fs::symlink_metadata(&dest).is_ok() {
             fs::remove_file(&dest)?;
         }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(cancelled_error());
     }
     skipped += pending.len();
     Ok((copied, skipped))
