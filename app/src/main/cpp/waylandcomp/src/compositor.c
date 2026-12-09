@@ -3484,9 +3484,11 @@ static void render_scene(void) {
             } else {
                 g_layer_hide_wait = 0;
                 g_overlay_refused = 0;
-                /* Quest shows the composed frame on the game layer itself, so there is no surface to hand over to. */
+                /* Quest shows the composed frame on the game layer itself (without frame generation or cardboard), so there is
+                 * no surface to hand over to. */
                 if ((!layer_was_shown || (g_layer_show_wait && g_layer_show_wait < LAYER_OVERLAP_FRAMES)) &&
-                    hdr_route == 0 && hs.n_hdr == 0 && !vkp_quest_layer_presentation()) {
+                    hdr_route == 0 && hs.n_hdr == 0 &&
+                    !(vkp_quest_layer_presentation() && !vkp_framegen_active() && !vkp_cardboard_active())) {
                     settle_unwaited();
                     rendered = vkp_render_without_framegen(w, h, dl.d, dl.n) == 0;
                     /* A failed copy keeps the overlap pending for the retry instead of falling back to black. */
@@ -3677,7 +3679,9 @@ static void on_vsync(int64_t frame_time_ns) {
     if (vkp_apply_window_request()) tick_change = 1;
     if (vkp_effects_sync()) tick_change = 1;
     if (vkp_cardboard_pose_changed()) tick_change = 1;
-    if ((g_layer_hide_wait || g_layer_show_wait) && !vkp_quest_layer_presentation()) tick_change = 1;
+    if ((g_layer_hide_wait || g_layer_show_wait) &&
+        !(vkp_quest_layer_presentation() && !vkp_framegen_active() && !vkp_cardboard_active()))
+        tick_change = 1;
     if (tick_change) g_dirty = 1;
     bfi_update();
     if (g_bfi_running) {

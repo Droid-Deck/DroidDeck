@@ -1059,7 +1059,7 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
             sessionHost = host,
         )
         // Shown here too: frame generation is usually switched on from this page, not the system interpolation's.
-        val systemInterpolating = a.systemFrc == true && rememberSystemFrcInterpolating() == true
+        val systemInterpolating = a.systemFrc != null && rememberSystemFrcInterpolating() == true
         if (systemInterpolating && a.frameGen.engine != FrameGen.ENGINE_OFF)
             SettingsRow(stringResource(R.string.system_frc_warning_title), stringResource(R.string.system_frc_framegen_warning)) {}
     }

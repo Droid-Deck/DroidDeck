@@ -72,16 +72,13 @@ object SystemFrcPacing {
 
 /** Games that already showed the pacing tip in this session; outlives the session's activity. */
 object SystemFrcTips {
-    private var session: String? = null
     private val shown = mutableSetOf<String>()
 
-    /** True the first time [game] asks in [sessionId]. */
+    /** Session folders can reuse a name, so a new session clears the claims itself. */
     @Synchronized
-    fun claim(sessionId: String?, game: String): Boolean {
-        if (sessionId != session) {
-            session = sessionId
-            shown.clear()
-        }
-        return shown.add(game)
-    }
+    fun newSession() = shown.clear()
+
+    /** True the first time [game] asks in this session. */
+    @Synchronized
+    fun claim(game: String): Boolean = shown.add(game)
 }

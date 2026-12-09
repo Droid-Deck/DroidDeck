@@ -6893,21 +6893,23 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         WaylandCompositor.nativeSetSystemFrcProbe(systemFrcOn && SessionPrefs.systemFrcSupported && !hasWindowFocus())
     }
 
-    private var systemFrcTipPending = false
+    /** The game a deferred tip is for, shown only if that game is still the active one. */
+    private var systemFrcTipPending: String? = null
+    private fun systemFrcTipGame(): String = frameGenActiveGameId?.toString() ?: SessionState.gameId ?: "session"
     private val systemFrcUneven: () -> Unit = { runOnUiThread { maybeShowSystemFrcTip() } }
 
     /** Once per game and session, unless turned off for good: how to give the interpolation a steady frame rate.
      *  Waits for the session to be on screen and focused, since the tip is a dialog. */
-    private fun maybeShowSystemFrcTip() {
-        systemFrcTipPending = false
+    private fun maybeShowSystemFrcTip(game: String = systemFrcTipGame()) {
+        systemFrcTipPending = null
         if (isFinishing || !systemFrcOn || !SessionPrefs.systemFrcSupported || SessionPrefs.systemFrcTipOff(this)) return
         if (SessionPrefs.systemFrcInterpolating() == true) return
+        if (game != systemFrcTipGame()) return
         if (!resumed || pipUi || !hasWindowFocus()) {
-            systemFrcTipPending = true
+            systemFrcTipPending = game
             return
         }
-        val game = frameGenActiveGameId?.toString() ?: SessionState.gameId ?: "session"
-        if (!SystemFrcTips.claim(SessionState.sessionId, game)) return
+        if (!SystemFrcTips.claim(game)) return
         android.app.AlertDialog.Builder(this)
             .setTitle(R.string.system_frc_tip_title)
             .setMessage(if (noSteamSession()) R.string.system_frc_tip_body_no_steam else R.string.system_frc_tip_body)
@@ -7701,7 +7703,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         updateSystemFrcProbe()
-        if (hasFocus && systemFrcTipPending) maybeShowSystemFrcTip()
+        if (hasFocus) systemFrcTipPending?.let { maybeShowSystemFrcTip(it) }
         if (!hasFocus) com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this)
         if (!hasFocus) backQamInput.cancel()
         if (!hasFocus) backTaps.cancel()
