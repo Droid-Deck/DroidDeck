@@ -2124,6 +2124,7 @@ struct pm_table {
 #define PM_FRESH_BASE 0x400000
 
 static pid_t dump_root;  // --root: the process the session was started as
+static int dump_root_virtual;  // dump_root is the id a restored root's programs know it by, not a real one
 
 // A session that was restored before runs with new ids, while its programs go on seeing the ones they had
 // (the preload's pid table). Those are the ids to save: restored under the kernel's, every id a program
@@ -2274,6 +2275,14 @@ static int session_processes(pid_t *out, int max) {
   return n;
 }
 
+// The index of the session's root in list: by its real id in a session that was not restored, by the id its
+// programs know it by in one that was (the two kinds of id can coincide, so only one is looked at).
+static int find_root(const pid_t *list, int count) {
+  for (int i = 0; i < count; i++)
+    if (dump_root_virtual ? seen_as(list[i]) == dump_root : list[i] == dump_root) return i;
+  return -1;
+}
+
 // A file a process has mapped that the restorer cannot open (a game in Steam's container sees its paths
 // from inside it) makes a snapshot that could never be thawed: the save is given up while the session is
 // still whole.
@@ -2392,6 +2401,10 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   if (count * 2 < selected) refuse("%d of %d processes ended while the session was being stopped", selected - count, selected);
   // A process can have mapped something new since the first look, while the others were being stopped.
   refuse_unreachable_mappings(list, count);
+  // The session's root is gone: the session ended while it was being saved, and what was left of it (a few
+  // helpers) would end the game if it were written and its originals killed. Before anything is drained.
+  if (dump_root > 0 && find_root(list, count) < 0)
+    refuse("the session's root %d is not among the processes saved: the session ended while it was being saved", dump_root);
   set.magic = SNAP_MAGIC;
   // as the session's programs read them, which is ahead of the kernel's in a session that runs shifted
   read_clock_shift(set.shift_ns);
@@ -2468,16 +2481,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     fprintf(stderr, "ddsnap: progress %d %d\n", i + 1, count);
   }
   set.nprocs = count;
-  set.root = -1;
-  // The real id first; in a session that was restored before, the root is named by the id its programs know
-  // it by, and only when no process has the real one.
-  for (int i = 0; i < count; i++)
-    if (list[i] == dump_root) set.root = i;
-  for (int i = 0; i < count && set.root < 0; i++)
-    if (procs[i].vpid == dump_root) set.root = i;
-  // The session's root is gone: the session ended while it was being saved, and what was left of it (a few
-  // helpers) would end the game if it were written and its originals killed.
-  if (dump_root > 0 && set.root < 0) refuse("the session's root %d is not among the processes saved: the session ended while it was being saved", dump_root);
+  set.root = dump_root > 0 ? find_root(list, count) : -1;
   for (int i = 0; i < count; i++) {
     procs[i].parent = -1;
     for (int j = 0; j < count; j++)
@@ -4496,6 +4500,7 @@ int main(int argc, char **argv) {
       if (!strncmp(name, ROOT_NAME, strlen(ROOT_NAME)) && atoi(name + strlen(ROOT_NAME)) > 0 && nexcluded < 17) {
         excluded[nexcluded++] = dump_root;
         dump_root = (pid_t)atoi(name + strlen(ROOT_NAME));
+        dump_root_virtual = 1;
       }
     }
     load_seen_ids();
