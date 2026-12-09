@@ -47,7 +47,7 @@ internal object XboxBackCompatComponents {
 
     internal fun pickProton(context: Context, scope: String, wanted: ComponentsManager.Proton, marks: SharedPreferences): Boolean {
         val key = "$scope/proton"
-        if (marks.contains(key) || ProtonDefault.gameChoice(context, scope) != null) return false
+        if (marks.contains(key) || ProtonDefault.gameEdited(context, scope)) return false
         ProtonDefault.requestGame(context, scope, wanted)
         marks.edit().putString(key, wanted.dir.name).apply()
         return true

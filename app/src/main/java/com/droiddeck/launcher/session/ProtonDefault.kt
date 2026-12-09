@@ -87,6 +87,9 @@ object ProtonDefault {
     fun gameChoice(context: Context, scope: String): GameChoice? =
         parseGames(read(File(dir(context), GAMES)))[scope]
 
+    fun gameEdited(context: Context, scope: String): Boolean =
+        scope in parseGames(read(File(dir(context), GAMES)))
+
     fun gameSelectedId(context: Context, scope: String, protons: List<ComponentsManager.Proton>): String? {
         val pick = gameChoice(context, scope) ?: return null
         return protons.firstOrNull { it.valve == pick.valve && it.dir.name == pick.dir }?.id
