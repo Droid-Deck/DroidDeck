@@ -1334,11 +1334,12 @@ class SessionService : Service() {
     private var bridgePauseStartedAt = 0L
     private var bridgePausedMs = 0L
     private fun hasPresentationOutput(): Boolean {
-        if (activityVisible || xrActivityVisible) return true
-        val displays = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return false
-        return listOf(sessionDisplayId, activityDisplayId).any { displayId ->
-            displayId != Display.DEFAULT_DISPLAY && displays.getDisplay(displayId) != null
-        }
+        if (xrActivityVisible) return true
+        val displays = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        if (activityVisible && (activityDisplayId == Display.DEFAULT_DISPLAY ||
+                displays?.getDisplay(activityDisplayId) != null)) return true
+        return sessionDisplayId != Display.DEFAULT_DISPLAY &&
+            displays?.getDisplay(sessionDisplayId) != null
     }
     private fun bridgeNoFrameShouldPause(): Boolean =
         SessionState.suspended || !hasPresentationOutput()
