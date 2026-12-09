@@ -363,6 +363,9 @@ class PortsTest {
         val cyport = PortCatalog.withForkOverrides(listOf(sonic.copy(id = "cyport"), sonic)).first()
         assertEquals(listOf("xXJSONDeruloXx/cyport-android"), cyport.apks.map { it.repo })
         assertEquals("com.cyport.android", cyport.apks.single().pkg)
+        // Upstream's CyPort on the same package reads as the old key: uninstall first.
+        assertEquals(PortApk.Trust.OLD_KEY, PortApk.trust(null, cyport.apks, "com.cyport.android",
+            listOf("e78570dbbb2ea64edaf784d258ea8ae52072dbe53e64f53d13229b7df271f3bd")))
         assertEquals(sonic.apks, PortCatalog.withForkOverrides(listOf(sonic)).single().apks)
         assertEquals(Store.GOG, PortCatalog.storeOnly(sonic, need("Cyberpunk 2077 for macOS, version 2.5 (GOG).")))
         assertEquals(Store.STEAM, PortCatalog.storeOnly(sonic, need("Use the Steam version of the game.")))

@@ -229,6 +229,9 @@ object PortCatalog {
         sha256 = "9ed6317feb58c684ff33b417852186f0445e60ab574f446cae8e05031cfe23c0",
         tag = "v0.1.299-steam", published = "2026-12-09T16:14:42Z", pkg = "com.cyport.android",
         signers = setOf("70af0bac9fc325d88d3f7021b4c2722d08c520a0e5383b5994a481314f6b3ea9"),
+        // Upstream's key (Recompa's signer_sha256 for K1rAQu/CyPort-Android): its installs read as an old key, so the page
+        // says to uninstall before installing this one.
+        formerLines = listOf(FormerLine("com.cyport.android", "e78570dbbb2ea64edaf784d258ea8ae52072dbe53e64f53d13229b7df271f3bd")),
     )
 
     internal fun withForkOverrides(ports: List<Port>): List<Port> =
