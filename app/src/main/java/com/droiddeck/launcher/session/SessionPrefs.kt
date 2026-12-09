@@ -1985,6 +1985,20 @@ object SessionPrefs {
 
     /** Qualcomm's GPP frame interpolation, which makers' game assistants (Honor's Game Space, others using GPP) switch
      *  on per app. DroidDeck starts it by leaving the game's layer while the assistant's panel has the window's focus. */
+    /** Qualcomm's library skips interpolation ("fallback to FRC 1x") on surfaces larger than 1728x3840, either way round;
+     *  the app's surface is the screen's size. */
+    fun systemFrcScreenTooLarge(context: Context): Boolean {
+        val wm = context.getSystemService(android.view.WindowManager::class.java) ?: return false
+        val (w, h) = if (android.os.Build.VERSION.SDK_INT >= 30) {
+            wm.maximumWindowMetrics.bounds.let { it.width() to it.height() }
+        } else {
+            val m = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(m)
+            m.widthPixels to m.heightPixels
+        }
+        return maxOf(w, h) > 3840 || minOf(w, h) > 1728
+    }
+
     val systemFrcSupported: Boolean by lazy {
         try {
             Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)

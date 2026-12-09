@@ -990,12 +990,18 @@ private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (Stri
             stringResource(R.string.drawer_low_latency_hint), a.lowLatency,
             chipModifier = track("low-latency"), onChange = a.onLowLatency)
     }
-    a.systemFrc?.let { on -> SystemFrcSettings(host, on, track, a.onSystemFrc) }
+    a.systemFrc?.let { on ->
+        SystemFrcSettings(host, on, a.frameGen.engine != FrameGen.ENGINE_OFF, track, a.onSystemFrc)
+    }
     DroidDeckHudSettings(host, a, track)
 }
 
 @Composable
-private fun SystemFrcSettings(host: MenuHost, on: Boolean, track: (String) -> Modifier, onChange: (Boolean) -> Unit) {
+private fun SystemFrcSettings(
+    host: MenuHost, on: Boolean, frameGenOn: Boolean, track: (String) -> Modifier, onChange: (Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val tooLarge = remember { SessionPrefs.systemFrcScreenTooLarge(context) }
     // The property changes when the game assistant's toggle does, so it is re-read while the menu is open.
     var interpolating by remember { mutableStateOf(SessionPrefs.systemFrcInterpolating()) }
     LaunchedEffect(Unit) {
@@ -1014,6 +1020,11 @@ private fun SystemFrcSettings(host: MenuHost, on: Boolean, track: (String) -> Mo
             stringResource(R.string.display_system_frc_summary), on,
             chipModifier = track("system-frame-interpolation"), onChange = onChange)
         SettingsRow(stringResource(R.string.system_frc_status_label), status) {}
+        // Both would interpolate: DroidDeck's generated frames reach the app's surface, where the assistant adds its own.
+        if (on && frameGenOn && interpolating == true)
+            SettingsRow(stringResource(R.string.system_frc_warning_title), stringResource(R.string.system_frc_framegen_warning)) {}
+        if (on && tooLarge)
+            SettingsRow(stringResource(R.string.system_frc_warning_title), stringResource(R.string.system_frc_screen_warning)) {}
     }
 }
 
