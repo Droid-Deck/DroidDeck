@@ -114,6 +114,19 @@ class GameStorageTest {
         assertFalse(GameStorage.disconnected(app))
     }
 
+    @Test fun aRawCardPathTheProcessCannotUseFallsBackToItsStoragePath() {
+        val usable = setOf("/storage/A042-9B16/Games")
+        assertEquals("/storage/A042-9B16/Games", GameStorage.reachable("/mnt/media_rw/A042-9B16/Games") { it.path in usable })
+    }
+
+    @Test fun aUsableRawPathAndOtherPathsAreKept() {
+        assertEquals("/mnt/media_rw/A042-9B16/Games", GameStorage.reachable("/mnt/media_rw/A042-9B16/Games") { true })
+        assertEquals("/mnt/media_rw/0000-0000/Games", GameStorage.reachable("/mnt/media_rw/0000-0000/Games") { false })
+        assertEquals("/storage/A042-9B16/Games", GameStorage.reachable("/storage/A042-9B16/Games") { false })
+        val folder = tmp.newFolder("library").path
+        assertEquals(folder, GameStorage.reachable(folder) { false })
+    }
+
     @Test fun onlyAVfatMountCountsAsFat32() {
         val mounts = """
             /dev/fuse /storage/emulated fuse rw 0 0

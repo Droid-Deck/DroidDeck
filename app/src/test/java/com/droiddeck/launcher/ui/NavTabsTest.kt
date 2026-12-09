@@ -77,6 +77,17 @@ class NavTabsTest {
         assertFalse("desktop" in navigationKeys(s))
     }
 
+    @Test fun moreStaysOnTheBarWhenNoTabIsShelvedSoTabsCanStillBeEdited() {
+        NavTabs.more(state()).forEach { place(it, TabPlace.HIDDEN) }
+        assertTrue(NavTabs.more(state()).isEmpty())
+        assertEquals(NavTabs.MORE, navigationKeys(state()).last())
+        NavTabs.reset(ctx)
+        NavTabs.more(state()).forEach { place(it, TabPlace.BAR) }
+        assertTrue(NavTabs.more(state()).isEmpty())
+        assertEquals(NavTabs.MORE, navigationKeys(state()).last())
+        assertEquals(1, navigationKeys(state()).count { it == NavTabs.MORE })
+    }
+
     @Test fun appsAndTheDevHarnessCanBeShownWithoutHomeScreenOrDeveloperTools() {
         place("android-apps", TabPlace.MORE)
         assertTrue("android-apps" in NavTabs.more(state()))
@@ -134,9 +145,9 @@ class NavTabsTest {
     }
 
     @Test fun tabsMissingFromASavedOrderSlotInAfterTheirDefaultNeighbour() {
-        assertEquals(listOf("updates", "stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "android-apps", "agent", "steam", "desktop", "games", "downloads", "setup"),
+        assertEquals(listOf("updates", "stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "android-apps", "agent", "steam", "desktop", "games", "frozen", "downloads", "setup"),
             NavTabs.arrange(listOf("updates", "steam")))
-        assertEquals(listOf("games", "downloads", "steam", "setup", "stores", "soundtracks", "desktop", "components", "storage", "sync", "decky", "boot-movies", "android-apps", "agent", "updates"),
+        assertEquals(listOf("games", "frozen", "downloads", "steam", "setup", "stores", "soundtracks", "desktop", "components", "storage", "sync", "decky", "boot-movies", "android-apps", "agent", "updates"),
             NavTabs.arrange(listOf("games", "steam", "setup", "stores", "desktop", "components", "android-apps", "updates", "bogus")))
     }
 
@@ -267,7 +278,7 @@ class NavTabsTest {
 
     private fun state(downloads: Int = 0, setupReady: Boolean = true) = FrontEndState(
         installed = "r9", ready = setupReady, available = null, busy = false, stage = "", percent = -1,
-        desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "", romsDir = null, logsEnabled = false,
+        desktopInstalled = true, offlineAccount = null, frameGenLabel = "", romsDir = null, logsEnabled = false,
         steamGames = emptyList(), emulators = emptyList(), running = null,
         storeDownloadsActive = downloads,
     )
@@ -275,8 +286,8 @@ class NavTabsTest {
     private fun actions() = FrontEndActions(
         onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {}, onRom = {}, onResume = {},
         onSteamSettings = {}, onDesktopSettings = {}, onInstallPackage = {}, onRemovePackage = {},
-        onRuntime = {}, onFrameGenPick = {}, onImportLossless = {}, onProtons = {}, onComponents = {},
-        onPerformance = {}, onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
+        onRuntime = {}, onFrameGenPick = {}, onProtons = {}, onComponents = {},
+        onPerformance = {}, onRoms = {}, onFiles = {}, onLogs = {},
         
         onSetPhantomProcessLimit = { _, _ -> }, onRemoveDesktop = {},
     )
