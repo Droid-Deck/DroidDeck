@@ -219,6 +219,17 @@ class SessionSnapshotsTest {
         assertNull(SessionSnapshots.held)
     }
 
+    @Test fun aDeletionForASessionThatHasEndedTakesNothing() {
+        slot("fSonic", 1L, gameId = "584400")
+        SessionSnapshots.held = null
+        val generation = SessionSnapshots.thawGeneration()
+        // the session ends (held cleared again) and another begins before the deletion thread gets to run
+        SessionSnapshots.held = null
+        assertEquals(emptyList<String>(), SessionSnapshots.discardForGame(app, "584400", generation))
+        assertNotNull(SessionSnapshots.saved(app, "fSonic"))
+        assertEquals(listOf("fSonic"), SessionSnapshots.discardForGame(app, "584400"))
+    }
+
     @Test fun aRetryAfterADumpThatEndedProcessesStaysDestructive() {
         val dumpFailed = SessionSnapshots.Failure("ddsnap: dump failed", untouched = false)
         val preflight = SessionSnapshots.Failure("the native userland is not available", untouched = true)

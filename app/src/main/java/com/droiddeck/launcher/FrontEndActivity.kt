@@ -3746,13 +3746,13 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     /**
      * A frozen session's picture for the list and the card it flies out of, kept decoded for every slot while
-     * the launcher lives: read at about 960 px on its long edge, a quarter of what a full-size one holds.
+     * the launcher lives: read at 1024 px or less on its long edge, a quarter of what a full-size one holds.
      */
     private fun decodeFrozenPicture(path: String): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
         val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeFile(path, bounds)
         var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 960) sample *= 2
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1024) sample *= 2
         val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
         android.graphics.BitmapFactory.decodeFile(path, options)?.asImageBitmap()
     }.getOrNull()

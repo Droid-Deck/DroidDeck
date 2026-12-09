@@ -165,7 +165,8 @@ static void proc_status_as_root(char *text, size_t *len) {
 // The status file with the app's ids as root's, in a memory file; -2 when `path` is no such file
 // or is opened for writing.
 static int open_proc_status(const char *path, int flags) {
-    if ((flags & O_ACCMODE) != O_RDONLY || app_user_mode() || !is_proc_status_path(path) || !reader_compares_process_ids()) return -2;
+    // O_DIRECTORY on a file is the kernel's to refuse (ENOTDIR), not a reason to hand out a memory file
+    if ((flags & O_ACCMODE) != O_RDONLY || (flags & O_DIRECTORY) || app_user_mode() || !is_proc_status_path(path) || !reader_compares_process_ids()) return -2;
     int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return -1;
     char text[16384];
