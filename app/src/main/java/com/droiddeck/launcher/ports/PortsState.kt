@@ -105,10 +105,50 @@ object PortsState {
             ?: port.apks.firstOrNull()
     }
 
+    // A newer release of the installed fork, signed so that it installs over it.
     fun update(port: PortCatalog.Port): PortCatalog.Apk? {
-        val inst = installed[port.id] ?: return null
+        val inst = installed[port.id]?.takeIf { it.trust == PortApk.Trust.OK } ?: return null
         val apk = preferredApk(port) ?: return null
-        return apk.takeIf { inst.tag != null && it.tag.isNotEmpty() && (it.pkg ?: inst.pkg) == inst.pkg && it.tag != inst.tag }
+        val tag = inst.tag ?: return null
+        return apk.takeIf { it.tag.isNotEmpty() && (it.pkg ?: inst.pkg) == inst.pkg && PortApk.normalize(it.tag) != PortApk.normalize(tag) }
+    }
+
+    // Ports with an update, for the tab's filter, "Update all" and the rail's dot.
+    val updates: List<PortCatalog.Port> get() = ports.filter { update(it) != null }
+
+    private val queue = ArrayDeque<String>()
+
+    // One at a time: each update is a download and then Android's own install, which may ask to confirm.
+    fun updateAll(context: Context) {
+        val app = context.applicationContext
+        queue.clear()
+        updates.forEach { queue.addLast(it.id) }
+        next(app)
+    }
+
+    val queued: Int get() = queue.size
+
+    private fun next(app: Context) {
+        if (job != null) return
+        while (queue.isNotEmpty()) {
+            val port = ports.firstOrNull { it.id == queue.removeFirst() } ?: continue
+            val apk = update(port) ?: continue
+            installApk(app, port, apk)
+            return
+        }
+    }
+
+    private const val CHECK_EVERY_MS = 6L * 60 * 60 * 1000
+    @Volatile private var checkedAt = 0L
+
+    // On each return to DroidDeck, at most every 6 hours, and only once the tab has been used: the catalogs are
+    // revalidated with their ETags, so an unchanged catalog costs three small requests.
+    fun checkInBackground(context: Context) {
+        val now = System.currentTimeMillis()
+        if (now - checkedAt < CHECK_EVERY_MS || loading) return
+        if (!java.io.File(context.filesDir, "ports/recompa.json").isFile) return
+        checkedAt = now
+        refresh(context, force = loaded)
     }
 
     private fun setError(portId: String, message: String?) {
@@ -127,9 +167,10 @@ object PortsState {
 
     private fun progress(update: (Job) -> Job) = main.post { job?.let { job = update(it) } }
 
-    private fun finish(portId: String, error: String?) = main.post {
+    private fun finish(portId: String, error: String?, app: Context? = null) = main.post {
         job = null
         setError(portId, error)
+        if (app != null && queue.isNotEmpty()) main.postDelayed({ next(app) }, 2000)
     }
 
     fun installApk(context: Context, port: PortCatalog.Port, apk: PortCatalog.Apk) {
@@ -146,22 +187,23 @@ object PortsState {
                 }
                 if (flag.get()) return@runCatching app.getString(R.string.ports_cancelled)
                 if (!ok) return@runCatching app.getString(R.string.ports_download_failed)
-                val file = if (download.name.endsWith(".zip", ignoreCase = true)) PortApk.unzipApk(download, apk.zipEntry, File(dir, "port.apk")) else download
+                val file = if (download.name.endsWith(".zip", ignoreCase = true)) PortApk.unzipApk(download, apk.zipEntry, File(dir, "port.apk"), apk.entryPath, apk.entrySha256) else download
                 PortApk.install(app, port, apk, file)
             }.getOrElse { it.message ?: it.toString() }
-            finish(port.id, error)
+            finish(port.id, error, app)
             if (error == null) main.postDelayed({ refreshInstalled(app) }, 1500)
         }
     }
 
-    fun copyData(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: PortData.Shape) {
+    fun copyData(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: PortData.Shape,
+                 named: List<String> = emptyList()) {
         val app = context.applicationContext
         if (!start(Job(port.id, JobKind.DATA, port.name))) return
         val flag = cancel
         jobs.execute {
             var last = 0L
             val error = runCatching {
-                val plan = PortData.plan(port, need, source, target, shape)
+                val plan = PortData.plan(port, need, source, target, shape, named)
                 val out = PortData.copy(plan, { flag.get() }) { p ->
                     val now = android.os.SystemClock.uptimeMillis()
                     if (now - last >= 200 || p.done == p.total) {

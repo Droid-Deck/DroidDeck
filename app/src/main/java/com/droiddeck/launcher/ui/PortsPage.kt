@@ -75,7 +75,7 @@ import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.formatBytes
 import java.io.File
 
-internal enum class PortFilter { ALL, YOURS, INSTALLED }
+internal enum class PortFilter { ALL, YOURS, INSTALLED, UPDATES }
 
 // Kept while the app runs, so leaving the tab and coming back keeps your place. [open] is also how the Library's
 // "Android port" button opens a port.
@@ -100,6 +100,7 @@ internal fun PortRow.matches(filter: PortFilter): Boolean = when (filter) {
     PortFilter.ALL -> true
     PortFilter.YOURS -> found.isNotEmpty()
     PortFilter.INSTALLED -> installed != null
+    PortFilter.UPDATES -> PortsState.update(port) != null
 }
 
 // Installed ports first, then games whose files are on this device, then games you own, each by popularity.
@@ -123,6 +124,8 @@ private val PortTileWidth = 116.dp
 @Composable
 internal fun PortsPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier) {
     val ctx = LocalContext.current
+    // Owned games only count once each store's library is loaded, which otherwise waits for the Library tab.
+    LaunchedEffect(Unit) { Store.entries.filter { StoresState.isSignedIn(it) }.forEach { StoresState.loadLibrary(ctx, it) } }
     LaunchedEffect(StoresState.installed.size, StoresState.library.size, s.steamGames.size) { PortsState.refresh(ctx) }
     val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -161,7 +164,15 @@ internal fun PortsPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
         ) {
             PortFilter.entries.forEach { f ->
                 val n = searched.count { it.matches(f) }
-                TabChip("${filterLabel(f)} · $n", PortsView.filter == f, Modifier.testTag("ports-filter-${f.name.lowercase()}")) { PortsView.filter = f }
+                if (f != PortFilter.UPDATES || n > 0 || PortsView.filter == f) {
+                    TabChip("${filterLabel(f)} · $n", PortsView.filter == f, Modifier.testTag("ports-filter-${f.name.lowercase()}")) { PortsView.filter = f }
+                }
+            }
+            val pending = PortsState.updates.size
+            if (pending > 0) {
+                val ctx = LocalContext.current
+                SecondaryButton(stringResource(R.string.ports_update_all, pending), enabled = PortsState.job == null,
+                    modifier = Modifier.testTag("ports-update-all")) { PortsState.updateAll(ctx) }
             }
         }
         when {
@@ -194,6 +205,7 @@ private fun filterLabel(f: PortFilter) = stringResource(when (f) {
     PortFilter.ALL -> R.string.ports_filter_all
     PortFilter.YOURS -> R.string.ports_filter_yours
     PortFilter.INSTALLED -> R.string.ports_filter_installed
+    PortFilter.UPDATES -> R.string.ports_filter_updates
 })
 
 @Composable
@@ -272,7 +284,7 @@ private fun PortDetail(row: PortRow, s: FrontEndState, modifier: Modifier) {
                     Text(p.name, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = colors.onBackground)
                     Text(stringResource(R.string.ports_kind, p.game.ifBlank { p.name }, originLabel(p.origin)), fontSize = 14.sp, color = colors.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        row.installed?.let { Chip(stringResource(R.string.ports_installed_version, it.version ?: it.tag ?: ""), ok = true) }
+                        row.installed?.let { Chip(stringResource(R.string.ports_installed_version, it.tag ?: it.version ?: ""), ok = true) }
                         ownershipLine(row).let { (t, ok) -> Chip(t, ok) }
                         if (p.vulkan) Chip(stringResource(R.string.ports_needs_vulkan), ok = false)
                         if (apk?.dualScreen == true) Chip(stringResource(R.string.ports_dual_screen), ok = true)
@@ -287,6 +299,11 @@ private fun PortDetail(row: PortRow, s: FrontEndState, modifier: Modifier) {
             }
             JobLine(p.id, PortsState.JobKind.APK)
             PortsState.errors[p.id]?.let { Box(Modifier.padding(top = 12.dp).testTag("port-error")) { Note(it) } }
+            when (row.installed?.trust) {
+                PortApk.Trust.OLD_KEY -> Box(Modifier.padding(top = 12.dp)) { Note(stringResource(R.string.ports_old_key)) }
+                PortApk.Trust.UNKNOWN_SIGNER -> Box(Modifier.padding(top = 12.dp)) { Note(stringResource(R.string.ports_unknown_signer)) }
+                else -> Unit
+            }
             if (p.description.isNotBlank()) Text(p.description, fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
             DetailSection(stringResource(R.string.ports_section_files)) {
                 if (p.needs.isEmpty()) GameFiles(row, null) else p.needs.forEach { GameFiles(row, it) }
@@ -376,7 +393,20 @@ private fun GameFiles(row: PortRow, need: PortCatalog.DataNeed?) {
     val portTarget = portFolder?.let { PortData.defaultTarget(p, need) }
     val portWritable = portTarget != null && (!privateFolder || PortData.canWrite(portTarget))
     val zipFits = need == null || need.zipOk || need.delivery == PortCatalog.Delivery.IN_APP_PICKER
-    var dest by remember(key) { mutableStateOf(if (portTarget != null && portWritable) Dest.PORT_FOLDER else Dest.NEW_FOLDER) }
+    var dest by remember(key) {
+        mutableStateOf(when {
+            portTarget != null && portWritable -> Dest.PORT_FOLDER
+            need?.wantsZip == true && zipFits -> Dest.ZIP
+            else -> Dest.NEW_FOLDER
+        })
+    }
+    var present by remember(key, source) { mutableStateOf(emptyList<String>()) }
+    var onlyNamed by remember(key, source) { mutableStateOf(false) }
+    LaunchedEffect(key, source) {
+        val from = source
+        present = if (from == null || need == null || need.fileName != null || need.names.isEmpty()) emptyList()
+            else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PortData.present(from, need.names) }
+    }
     var customDest by remember(key) { mutableStateOf<File?>(null) }
     val staging = PortData.defaultTarget(p, null)
     val pickSource = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -406,6 +436,12 @@ private fun GameFiles(row: PortRow, need: PortCatalog.DataNeed?) {
         Choice(stringResource(R.string.ports_from_choose), null, selected = false, modifier = Modifier.testTag("port-source-choose")) {
             pickSource.launch(InAppFilePicker.buildDirIntent(ctx, ctx.getString(R.string.ports_from_choose), PortData.storageRoot().path))
         }
+        if (present.isNotEmpty()) {
+            SubHeading(stringResource(R.string.ports_what))
+            Choice(stringResource(R.string.ports_what_all), null, selected = !onlyNamed, modifier = Modifier.testTag("port-what-all")) { onlyNamed = false }
+            Choice(stringResource(R.string.ports_what_named), present.joinToString(", "), selected = onlyNamed,
+                modifier = Modifier.testTag("port-what-named")) { onlyNamed = true }
+        }
         if (local.isEmpty()) ownedOnly.firstOrNull()?.let { f ->
             DetailText(stringResource(R.string.ports_owned_install_first, f.copy.store.shortLabel))
             SecondaryButton(stringResource(R.string.ports_install_game, f.copy.store.shortLabel), modifier = Modifier.testTag("port-install-game")) {
@@ -414,7 +450,12 @@ private fun GameFiles(row: PortRow, need: PortCatalog.DataNeed?) {
         } ?: run { if (local.isEmpty() && customSource == null) DetailText(stringResource(R.string.ports_no_copy)) }
         SubHeading(stringResource(R.string.ports_to))
         if (portTarget != null) {
-            Choice(stringResource(R.string.ports_to_port_folder), portTarget.path, selected = dest == Dest.PORT_FOLDER, enabled = portWritable,
+            val (label, hint) = when (need?.pathSource) {
+                PortCatalog.PathSource.INSTRUCTIONS -> R.string.ports_to_text_folder to stringResource(R.string.ports_suggested)
+                PortCatalog.PathSource.DECOMP_BUDDY -> R.string.ports_to_buddy_folder to stringResource(R.string.ports_suggested)
+                else -> R.string.ports_to_port_folder to null
+            }
+            Choice(stringResource(label), listOfNotNull(portTarget.path, hint).joinToString(" · "), selected = dest == Dest.PORT_FOLDER, enabled = portWritable,
                 modifier = Modifier.testTag("port-dest-port")) { dest = Dest.PORT_FOLDER }
             if (!portWritable) DetailText(stringResource(R.string.ports_private_folder, portFolder.orEmpty(), staging.path))
         }
@@ -441,7 +482,8 @@ private fun GameFiles(row: PortRow, need: PortCatalog.DataNeed?) {
                     AllFilesAccess.open(ctx)
                     return@PrimaryButton
                 }
-                PortsState.copyData(ctx, p, need, source!!, target!!, if (dest == Dest.ZIP) PortData.Shape.ZIP else PortData.Shape.FOLDER)
+                PortsState.copyData(ctx, p, need, source!!, target!!, if (dest == Dest.ZIP) PortData.Shape.ZIP else PortData.Shape.FOLDER,
+                    if (onlyNamed) present else emptyList())
             }
         }
         if (mine) JobLine(p.id, PortsState.JobKind.DATA)

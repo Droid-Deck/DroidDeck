@@ -26,22 +26,37 @@ object PortCatalog {
 
     val FEEDS = listOf(RECOMPA, DECOMP_BUDDY)
 
-    // An APK published by one fork of a port.
+    // A package and signer a fork published under before its author changed keys.
+    class FormerLine(val pkg: String?, val signer: String?)
+
+    // An APK published by one fork of a port, picked for this device's CPU when the release has several.
+    // [knownTags] maps the sha256 of every APK (or zip) the fork ever released to its tag, so an install DroidDeck
+    // did not make can still be placed, as Recompa does.
     class Apk(
         val repo: String, val label: String?, val url: String, val fileName: String, val size: Long, val sha256: String?,
         val tag: String, val published: String, val pkg: String?, val signers: Set<String>, val zipEntry: Regex? = null,
         val beta: Boolean = false, val dualScreen: Boolean = false, val downloads: Long = 0, val rating: Double = 0.0,
+        val entryPath: String? = null, val entrySha256: String? = null, val knownTags: Map<String, String> = emptyMap(),
+        val tags: List<String> = emptyList(), val formerLines: List<FormerLine> = emptyList(),
     )
 
     enum class Delivery { SHARED_FOLDER, IN_APP_PICKER }
 
+    // Where [DataNeed.path] came from: the catalog's own field, a path written in its instructions, or Decomp Buddy's
+    // plan for the same repo. Only the first is certain; the page says which.
+    enum class PathSource { CATALOG, INSTRUCTIONS, DECOMP_BUDDY }
+
     // What the port needs from the PC game and where it reads it: a folder on shared storage ([path], relative to
     // the storage root), or anywhere the player points the port's own file picker at. [fileName] is the one file
-    // it asks for, when it needs only that.
+    // it asks for, when it needs only that; [names] are the files and folders its instructions mention.
     class DataNeed(
         val id: String, val label: String, val instructions: String, val delivery: Delivery, val path: String?,
-        val fileName: String?, val zipOk: Boolean,
-    )
+        val fileName: String?, val zipOk: Boolean, val pathSource: PathSource = PathSource.CATALOG,
+        val wantsZip: Boolean = false, val names: List<String> = emptyList(),
+    ) {
+        fun withPath(path: String, source: PathSource) =
+            DataNeed(id, label, instructions, delivery, path, fileName, zipOk, source, wantsZip, names)
+    }
 
     data class Port(
         val id: String, val name: String, val game: String, val aliases: List<String>, val origin: String, val type: String,
@@ -116,12 +131,44 @@ object PortCatalog {
 
     private fun JSONArray?.objects(): List<JSONObject> = this?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
 
-    internal fun fromRecompa(root: JSONObject): List<Port> = root.optJSONArray("ports").objects().mapNotNull { p ->
+    private fun releaseAssets(release: JSONObject): List<JSONObject> =
+        listOfNotNull(release.optJSONObject("asset")) + release.optJSONArray("variants").objects()
+
+    // The release's APK for this device: the one whose CPUs come first in [device], else one with no native code,
+    // else the main asset (the install then explains why it cannot run).
+    internal fun pickAsset(release: JSONObject, device: List<String>): JSONObject? {
+        val all = releaseAssets(release)
+        fun rank(a: JSONObject): Int {
+            val abis = a.optJSONArray("abis")?.strings() ?: return device.size
+            if (abis.isEmpty()) return device.size
+            return abis.mapNotNull { abi -> device.indexOf(abi).takeIf { it >= 0 } }.minOrNull() ?: Int.MAX_VALUE
+        }
+        return all.minByOrNull(::rank)?.takeIf { rank(it) != Int.MAX_VALUE } ?: all.firstOrNull()
+    }
+
+    private val PATH_IN_TEXT = Regex("(?i)((?:/sdcard|/storage/emulated/0)/[^`\\s,;)*]+|\\bAndroid/(?:data|media|obb)/[a-z]\\w*(?:\\.\\w+)+(?:/[^`\\s,;)*]*)?)")
+    private val WANTS_ZIP = Regex("(?i)make a `?\\.?zip|compress (?:it |them |the [\\w ]+ )?(?:in)?to an? [`\\s]*\\.?zip|zipped|as an? [`\\s]*\\.?zip|a `?\\.?zip`? with|zip (?:it|the folder)")
+    private val NAMED = Regex("`([^`/\\\\]{2,48})`")
+    private val FILE_LIKE = Regex("[\\w .'&+-]+")
+
+    // A folder written in the instructions, as a path under the storage root, when there is exactly one.
+    internal fun pathInText(text: String): String? = PATH_IN_TEXT.findAll(text)
+        .map { it.value.replace(Regex("^(?:/sdcard|/storage/emulated/0)/"), "").trim('/', '.') }
+        .filter { it.isNotEmpty() }.distinct().singleOrNull()
+
+    internal fun wantsZip(text: String): Boolean = WANTS_ZIP.containsMatchIn(text)
+
+    // The files and folders the instructions name in code spans; the page keeps only the ones a copy really has.
+    internal fun namesIn(text: String): List<String> = NAMED.findAll(text).map { it.groupValues[1].trim() }
+        .filter { FILE_LIKE.matches(it) && !it.contains("  ") && it.split(' ').size <= 3 && !it.startsWith(".") }.distinct().toList()
+
+    internal fun fromRecompa(root: JSONObject, device: List<String> = android.os.Build.SUPPORTED_ABIS.toList()): List<Port> =
+        root.optJSONArray("ports").objects().mapNotNull { p ->
         val origin = p.optString("original_platform")
         if (origin !in PC_ORIGINS) return@mapNotNull null
         val apks = p.optJSONArray("forks").objects().mapNotNull { f ->
             val release = f.optJSONObject("release") ?: return@mapNotNull null
-            val asset = release.optJSONObject("asset") ?: return@mapNotNull null
+            val asset = pickAsset(release, device) ?: return@mapNotNull null
             val url = asset.str("url") ?: return@mapNotNull null
             val repo = f.str("repo") ?: return@mapNotNull null
             val signers = (listOfNotNull(f.str("signer_sha256")) +
@@ -135,15 +182,26 @@ object PortCatalog {
                     ?: if (url.endsWith(".zip", ignoreCase = true)) f.str("asset_pattern")?.let { runCatching { Regex(it) }.getOrNull() } else null,
                 beta = f.optString("channel") == "beta" || release.optBoolean("prerelease"), dualScreen = f.optBoolean("dual_screen"),
                 downloads = f.optLong("downloads"), rating = f.optJSONObject("rating")?.optDouble("avg", 0.0) ?: 0.0,
+                entryPath = asset.optJSONObject("entry")?.str("path"), entrySha256 = asset.optJSONObject("entry")?.str("sha256")?.lowercase(),
+                knownTags = knownTags(f), tags = allReleases(f).map { it.optString("tag") }.filter { it.isNotBlank() }.distinct(),
+                formerLines = f.optJSONArray("former_lines").objects().map { FormerLine(it.str("package"), it.str("signer_sha256")?.lowercase()) },
             )
         }
         if (apks.isEmpty()) return@mapNotNull null
         val needs = p.optJSONArray("assets").objects().map { a ->
             val d = a.optJSONObject("delivery") ?: JSONObject()
+            val instructions = a.optString("instructions_md").trim()
+            val text = a.optString("label") + "\n" + instructions
+            val catalogPath = d.str("path")?.trim('/')?.takeIf { it.isNotEmpty() }
+            val textPath = if (catalogPath == null) pathInText(text) else null
             DataNeed(
-                id = a.optString("id"), label = a.optString("label"), instructions = a.optString("instructions_md").trim(),
+                id = a.optString("id"), label = a.optString("label"), instructions = instructions,
                 delivery = if (d.optString("mode") == "shared_folder") Delivery.SHARED_FOLDER else Delivery.IN_APP_PICKER,
-                path = d.str("path")?.trim('/'), fileName = d.str("filename"), zipOk = a.optBoolean("zip_ok"),
+                path = catalogPath ?: textPath, fileName = d.str("filename"),
+                // Recompa reads a missing zip_ok as true.
+                zipOk = a.optBoolean("zip_ok", true),
+                pathSource = if (catalogPath == null && textPath != null) PathSource.INSTRUCTIONS else PathSource.CATALOG,
+                wantsZip = wantsZip(text), names = namesIn(text),
             )
         }
         val req = p.optJSONObject("requirements") ?: JSONObject()
@@ -157,6 +215,22 @@ object PortCatalog {
             downloads = p.optLong("downloads"), added = p.optString("added_at"),
             homepage = p.str("upstream") ?: "https://github.com/${apks.first().repo}",
         )
+    }
+
+    private fun allReleases(fork: JSONObject): List<JSONObject> =
+        listOfNotNull(fork.optJSONObject("release")) + fork.optJSONArray("history").objects() +
+            fork.optJSONArray("former_lines").objects().flatMap { listOfNotNull(it.optJSONObject("release")) + it.optJSONArray("history").objects() }
+
+    private fun knownTags(fork: JSONObject): Map<String, String> {
+        val out = HashMap<String, String>()
+        for (release in allReleases(fork)) {
+            val tag = release.optString("tag").takeIf { it.isNotBlank() } ?: continue
+            for (a in releaseAssets(release)) {
+                a.str("sha256")?.let { out.putIfAbsent(it.lowercase(), tag) }
+                a.optJSONObject("entry")?.str("sha256")?.let { out.putIfAbsent(it.lowercase(), tag) }
+            }
+        }
+        return out
     }
 
     class PlanFile(val label: String, val description: String, val fileName: String?, val how: String?, val pushTo: String?)
@@ -262,11 +336,13 @@ object PortCatalog {
             signers = emptySet(), downloads = g.optLong("downloads"),
         )
         val needs = plan.files.mapIndexed { i, f ->
-            val path = f.pushTo?.trim('/')?.takeIf { it.isNotEmpty() && !it.startsWith("/") }
+            val path = f.pushTo?.trim('/')?.takeIf { it.isNotEmpty() && !it.startsWith("/") && !it.equals("Download", ignoreCase = true) }
             DataNeed(
                 id = "db$i", label = f.label, instructions = f.description,
                 delivery = if (f.how == "folder" || (path != null && f.how != "in_app_picker")) Delivery.SHARED_FOLDER else Delivery.IN_APP_PICKER,
-                path = path, fileName = f.fileName?.takeIf { '.' in it }, zipOk = false,
+                path = path ?: pathInText(f.label + "\n" + f.description), fileName = f.fileName?.takeIf { '.' in it }, zipOk = true,
+                pathSource = if (path != null) PathSource.DECOMP_BUDDY else PathSource.INSTRUCTIONS,
+                wantsZip = wantsZip(f.description), names = namesIn(f.description),
             )
         }
         val title = g.optString("title")
@@ -298,9 +374,15 @@ object PortCatalog {
             } else {
                 val have = out[at]
                 // Decomp Buddy's titles are English; Recompa's are sometimes not ("Diablo y Hellfire"), so both are matched.
+                // Its plan's folder fills in a Recompa need that names none, when there is one of each to pair.
+                val theirPaths = p.needs.mapNotNull { it.path?.takeIf { _ -> it.pathSource == PathSource.DECOMP_BUDDY } }.distinct()
+                val open = have.needs.filter { it.path == null }
+                val needs = if (open.size == 1 && theirPaths.size == 1) have.needs.map { if (it === open[0]) it.withPath(theirPaths[0], PathSource.DECOMP_BUDDY) else it }
+                    else have.needs
                 if (DECOMP_BUDDY.id !in have.sources) out[at] = have.copy(
                     sources = have.sources + DECOMP_BUDDY.id, downloads = maxOf(have.downloads, p.downloads),
                     aliases = (have.aliases + p.game + p.name.substringBefore(" (").trim()).filter { it.isNotBlank() }.distinct(),
+                    needs = needs,
                 )
             }
         }

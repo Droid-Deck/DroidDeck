@@ -4710,5 +4710,15 @@
     <string name="ports_apk_fail_cancelled">The install was cancelled.</string>
     <string name="ports_apk_fail_blocked">Android blocked the install.</string>
     <string name="ports_apk_fail_invalid">The app file is damaged.</string>
+    <string name="ports_filter_updates">Updates</string>
+    <string name="ports_update_all">Update all (%1$d)</string>
+    <string name="ports_old_key">The app\'s author changed signing keys, so the new release can\'t install over this one. Uninstall it, then install again.</string>
+    <string name="ports_unknown_signer">This copy is signed by someone the catalogs don\'t list, so DroidDeck won\'t update it.</string>
+    <string name="ports_to_text_folder">The folder its instructions name</string>
+    <string name="ports_to_buddy_folder">The folder Decomp Buddy lists</string>
+    <string name="ports_suggested">suggested, check the instructions</string>
+    <string name="ports_what">What to copy</string>
+    <string name="ports_what_all">The whole game folder</string>
+    <string name="ports_what_named">Only what the instructions name</string>
     <string name="ports_apk_fail_other">The install failed: %1$s</string>
 </resources>

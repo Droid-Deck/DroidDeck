@@ -75,11 +75,11 @@ class PortsTest {
 
     private fun ports(): List<PortCatalog.Port> {
         val plans = PortCatalog.androidPlans(StringReader(buddyPlans))
-        return PortCatalog.merge(PortCatalog.fromRecompa(JSONObject(recompa)), PortCatalog.fromDecompBuddy(JSONObject(buddyCatalog), plans))
+        return PortCatalog.merge(PortCatalog.fromRecompa(JSONObject(recompa), listOf("arm64-v8a")), PortCatalog.fromDecompBuddy(JSONObject(buddyCatalog), plans))
     }
 
     @Test fun recompaKeepsOnlyPcPortsWithAReleasedApk() {
-        val list = PortCatalog.fromRecompa(JSONObject(recompa))
+        val list = PortCatalog.fromRecompa(JSONObject(recompa), listOf("arm64-v8a"))
         assertEquals(listOf("sonic-cd", "balatro"), list.map { it.id })
         val sonic = list[0]
         val apk = sonic.apks.single()
@@ -115,6 +115,85 @@ class PortsTest {
         assertEquals(PortCatalog.Delivery.SHARED_FOLDER, need.delivery)
         assertEquals("Android/data/org.diasurgical.devilutionx/files", need.path)
         assertEquals("DIABDAT.MPQ", need.fileName)
+    }
+
+    private val updates = """
+    {"ports":[{"id":"ac2","name":"AC2","game":"Assassin's Creed II","original_platform":"pc","type":"recomp",
+      "forks":[{"repo":"z/ac2","package":"ch.plum.ac2","signer_sha256":"NEW",
+        "release":{"tag":"v0.7.0","published_at":"x",
+          "asset":{"name":"ac2-x86_64.apk","url":"https://e.invalid/x86.apk","sha256":"x86sha","abis":["x86_64"]},
+          "variants":[{"name":"ac2-arm64.apk","url":"https://e.invalid/arm.apk","sha256":"ARMSHA","abis":["arm64-v8a"]}]},
+        "history":[{"tag":"v0.6.0","asset":{"name":"old.apk","url":"u","sha256":"OLDSHA"}}],
+        "former_lines":[{"signer_sha256":"OLDKEY","package":"ch.plum.ac2","release":{"tag":"v0.1.8","asset":{"name":"a","url":"u","sha256":"FORMERSHA"}}}]},
+        {"repo":"j/zipped","package":"j.z","signer_sha256":"aa","release":{"tag":"3.9","asset":{"name":"j.zip","url":"https://e.invalid/j.zip","sha256":"zipsha",
+          "entry":{"path":"inner/j.apk","sha256":"ENTRYSHA"}}}}],
+      "assets":[
+        {"id":"a","label":"Game folder","delivery":{"mode":"in_app_picker"},
+         "instructions_md":"Copy `main.pak` and the `properties` folder to `Android/data/io.x.pvz/files/`. Never `../bad`."},
+        {"id":"b","label":"ZIP of REPO_Data","zip_ok":true,"delivery":{"mode":"in_app_picker"},"instructions_md":"Compress it into a `.zip` and pick it."}],
+      "requirements":{"abi":["arm64-v8a"],"min_sdk":29},"description":"","added_at":""}]}
+    """.trimIndent()
+
+    @Test fun picksTheApkForThisCpuAndKnowsEveryReleasesHash() {
+        val port = PortCatalog.fromRecompa(JSONObject(updates), listOf("arm64-v8a", "armeabi-v7a")).single()
+        val apk = port.apks[0]
+        assertEquals("https://e.invalid/arm.apk", apk.url)
+        assertEquals("armsha", apk.sha256)
+        assertEquals(mapOf("x86sha" to "v0.7.0", "armsha" to "v0.7.0", "oldsha" to "v0.6.0", "formersha" to "v0.1.8"), apk.knownTags)
+        assertEquals("v0.6.0", PortApk.tagFor(apk, "OLDSHA", null))
+        assertEquals("v0.6.0", PortApk.tagFor(apk, null, "0.6.0"))
+        assertNull(PortApk.tagFor(apk, "nope", "9.9"))
+        val zipped = port.apks[1]
+        assertEquals("inner/j.apk", zipped.entryPath)
+        assertEquals("entrysha", zipped.entrySha256)
+    }
+
+    @Test fun signersDecideWhetherAnInstallIsUpdated() {
+        val port = PortCatalog.fromRecompa(JSONObject(updates), listOf("arm64-v8a")).single()
+        val apk = port.apks[0]
+        assertEquals(PortApk.Trust.OK, PortApk.trust(apk, port.apks, "ch.plum.ac2", listOf("new")))
+        assertEquals(PortApk.Trust.OLD_KEY, PortApk.trust(null, port.apks, "ch.plum.ac2", listOf("oldkey")))
+        assertEquals(PortApk.Trust.UNKNOWN_SIGNER, PortApk.trust(null, port.apks, "ch.plum.ac2", listOf("someone")))
+    }
+
+    @Test fun foldersZipsAndFileNamesComeFromTheInstructions() {
+        val port = PortCatalog.fromRecompa(JSONObject(updates), listOf("arm64-v8a")).single()
+        val (a, b) = port.needs
+        assertEquals("Android/data/io.x.pvz/files", a.path)
+        assertEquals(PortCatalog.PathSource.INSTRUCTIONS, a.pathSource)
+        assertEquals(listOf("main.pak", "properties"), a.names)
+        assertFalse(a.wantsZip)
+        assertNull(b.path)
+        assertTrue(b.wantsZip)
+        assertTrue(b.zipOk)
+        assertEquals("thor/x", PortCatalog.pathInText("Copy it to `/sdcard/thor/x` and `/sdcard/thor/x/`."))
+        assertNull(PortCatalog.pathInText("Copy it to `/sdcard/a` or `/sdcard/b`."))
+    }
+
+    @Test fun decompBuddysFolderFillsARecompaNeedWithoutOne() {
+        val recompa = PortCatalog.fromRecompa(JSONObject(recompa), listOf("arm64-v8a"))
+        val balatro = recompa[1]
+        val buddy = balatro.copy(id = "db:bal", sources = listOf("decomp-buddy"),
+            needs = listOf(PortCatalog.DataNeed("db0", "x", "", PortCatalog.Delivery.SHARED_FOLDER, "Balatro/game", null, true, PortCatalog.PathSource.DECOMP_BUDDY)))
+        val merged = PortCatalog.merge(recompa, listOf(buddy)).first { it.id == "balatro" }
+        assertEquals("Balatro/game", merged.needs.single().path)
+        assertEquals(PortCatalog.PathSource.DECOMP_BUDDY, merged.needs.single().pathSource)
+    }
+
+    @Test fun copiesOnlyWhatTheInstructionsName() {
+        val src = tmp.newFolder("pvz")
+        File(src, "properties").mkdirs()
+        File(src, "properties/a.xml").writeText("a")
+        File(src, "main.pak").writeText("pak")
+        File(src, "PlantsVsZombies.exe").writeText("exe")
+        val port = PortCatalog.fromRecompa(JSONObject(updates), listOf("arm64-v8a")).single()
+        val need = port.needs[0]
+        assertEquals(listOf("main.pak", "properties"), PortData.present(src, need.names))
+        val target = File(tmp.newFolder("out"), "t")
+        PortData.copy(PortData.plan(port, need, src, target, PortData.Shape.FOLDER, listOf("main.pak", "properties")))
+        assertEquals("pak", File(target, "main.pak").readText())
+        assertEquals("a", File(target, "properties/a.xml").readText())
+        assertFalse(File(target, "PlantsVsZombies.exe").exists())
     }
 
     @Test fun steamIdsComeFromStoreLinksAndAppNumbers() {
@@ -217,6 +296,17 @@ class PortsTest {
         assertFalse(PortData.isPrivateAppFolder("RSDK/v3"))
         assertEquals("org.x", PortData.packageOfPrivateFolder("Android/data/org.x/files"))
         assertEquals("Bad Name", PortData.safeName("Bad: Name?"))
+    }
+
+    @Test fun anotherAppsPrivateFolderNeedsToExist() {
+        val root = tmp.newFolder("storage")
+        File(root, "Android/data").mkdirs()
+        File(root, "Games").mkdirs()
+        assertFalse(PortData.canWrite(File(root, "Android/data/org.x/files"), root, 34))
+        assertTrue(PortData.canWrite(File(root, "Android/data/org.x/files"), root, 29))
+        File(root, "Android/data/org.x").mkdirs()
+        assertTrue(PortData.canWrite(File(root, "Android/data/org.x/files"), root, 34))
+        assertTrue(PortData.canWrite(File(root, "Games/New/Folder"), root, 34))
     }
 
     @Test fun cpuCheck() {

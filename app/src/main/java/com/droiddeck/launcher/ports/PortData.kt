@@ -14,9 +14,12 @@ object PortData {
     enum class Shape { FOLDER, ZIP }
 
     // What to copy: the whole game folder, or the one file the port asks for.
-    class Plan(val source: File, val target: File, val shape: Shape, val onlyFile: File?) {
+    // [only]: the files and folders to take, each placed at the top of the target (as instructions such as "copy
+    // `main.pak` and `properties`" mean); empty takes the whole game folder.
+    class Plan(val source: File, val target: File, val shape: Shape, val only: List<File> = emptyList()) {
+        val onlyFile: File? get() = only.singleOrNull()?.takeIf { it.isFile }
         val zipFile: File get() = if (target.name.endsWith(".zip", ignoreCase = true)) target else File(target.parentFile, target.name + ".zip")
-        val result: File get() = if (shape == Shape.ZIP) zipFile else if (onlyFile != null) File(target, onlyFile.name) else target
+        val result: File get() = if (shape == Shape.ZIP) zipFile else onlyFile?.let { File(target, it.name) } ?: target
     }
 
     fun storageRoot(): File = Environment.getExternalStorageDirectory()
@@ -36,10 +39,16 @@ object PortData {
     fun packageOfPrivateFolder(path: String?): String? =
         path?.trim('/')?.split('/')?.takeIf { it.size >= 3 && isPrivateAppFolder(path) }?.get(2)
 
-    fun canWrite(dir: File): Boolean {
+    // A folder the copy can create and fill. Inside another app's Android/data or Android/obb folder only an
+    // existing, writable folder of that app counts: from Android 11 the parent says nothing about it.
+    fun canWrite(dir: File, root: File = storageRoot(), sdk: Int = android.os.Build.VERSION.SDK_INT): Boolean {
+        val rel = dir.absolutePath.removePrefix(root.absolutePath).trim('/')
+        val private = isPrivateAppFolder(rel) && sdk >= 30
         var d: File? = dir
         while (d != null && !d.exists()) d = d.parentFile
-        return d != null && d.isDirectory && d.canWrite()
+        if (d == null || !d.isDirectory) return false
+        if (private && d.absolutePath.removePrefix(root.absolutePath).trim('/').split('/').size < 3) return false
+        return d.canWrite()
     }
 
     // A folder picked with ACTION_OPEN_DOCUMENT_TREE, as a path: internal storage ("primary:") or a volume by its UUID.
@@ -52,19 +61,29 @@ object PortData {
         return if (rel.isEmpty()) base else File(base, rel)
     }
 
-    fun plan(port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: Shape): Plan {
+    fun plan(port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: Shape, named: List<String> = emptyList()): Plan {
         val only = need?.fileName?.let { PortMatch.locate(source, it) }?.takeIf { it.isFile }
-        return Plan(source, target, shape, only)
+        if (only != null) return Plan(source, target, shape, listOf(only))
+        return Plan(source, target, shape, named.mapNotNull { PortMatch.locate(source, it) }.distinct())
     }
+
+    // Which of the names a port's instructions mention this copy of the game has, so the page can offer them alone.
+    fun present(source: File, names: List<String>): List<String> = names.filter { PortMatch.locate(source, it) != null }
 
     class Item(val file: File, val rel: String, val size: Long)
 
     // One attribute read per entry: shared storage and SD cards go through FUSE, where each stat costs milliseconds.
     fun files(plan: Plan): List<Item> {
-        plan.onlyFile?.let { return listOf(Item(it, it.name, it.length())) }
+        val roots = plan.only.ifEmpty { null }
         val out = mutableListOf<Item>()
-        val root = plan.source.toPath()
-        java.nio.file.Files.walkFileTree(root, object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+        if (roots == null) walk(plan.source, plan.source, out)
+        else roots.forEach { r -> if (r.isFile) out += Item(r, r.name, r.length()) else walk(r, r.parentFile ?: r, out) }
+        return out.distinctBy { it.rel }.sortedBy { it.rel }
+    }
+
+    private fun walk(dir: File, base: File, out: MutableList<Item>) {
+        val root = base.toPath()
+        java.nio.file.Files.walkFileTree(dir.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
             override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
                 if (attrs.isRegularFile) out += Item(file.toFile(), root.relativize(file).toString().replace('\\', '/'), attrs.size())
                 return java.nio.file.FileVisitResult.CONTINUE
@@ -72,7 +91,6 @@ object PortData {
 
             override fun visitFileFailed(file: java.nio.file.Path, exc: IOException): java.nio.file.FileVisitResult = java.nio.file.FileVisitResult.CONTINUE
         })
-        return out.sortedBy { it.rel }
     }
 
     class Progress(val done: Long, val total: Long, val file: String)

@@ -37,9 +37,26 @@ card) and every owned game in the signed-in stores (`StoresState.library`).
 - Installed copies rank before owned ones, ID matches before title matches. The page says which ("Steam app ID" or
   "same title"), so the player can tell a guess.
 
+## Where the files go
+
+Recompa's `delivery` says how a port reads its data. `in_app_picker` (210 of 267 entries) means the port has its own
+file picker, so any folder works and the page offers `Download/DroidDeck Ports/<game>`. When there is a folder, it
+comes from, in order:
+
+1. Recompa's `delivery.path` (27): "Where the app looks for it".
+2. Decomp Buddy's `push_to` for the same repo (43), when exactly one Recompa need lacks a folder and Decomp Buddy has
+   exactly one: "The folder Decomp Buddy lists", marked as a suggestion.
+3. A single path written in the instructions (`/sdcard/…`, `Android/data/<package>/…`) (4): "The folder its
+   instructions name", also marked as a suggestion.
+
+Instructions that ask for a ZIP ("compress it into a `.zip`", 9 entries) make *A ZIP file* the default. A missing
+`zip_ok` is read as true, as Recompa reads it. The file and folder names in an entry's code spans (`main.pak`,
+`Data Files`) are checked against the chosen copy; the ones it has can be copied alone (*Only what the instructions
+name*), each placed at the top of the target. A bare `Download` is not counted as a folder.
+
 ## Copying the game files
 
-For each thing the port needs, the page offers:
+For each thing the port needs, the page offers (see above for where folders come from):
 
 - **From:** every installed copy found, or a folder the player picks (data copied from a PC, for example). If the game
   is only owned, "Install from <store>" starts the store's own install; the copy is offered once it is installed.
@@ -58,14 +75,32 @@ ports the folder choice is disabled unless it is writable, and the page suggests
 
 ## Installing the app
 
-`PortApk.install` downloads the APK (checking the catalog's sha256), takes it out of a zip if needed, then checks:
+`PortApk.install` downloads the APK for this device's CPU (Recompa's `variants` and `abis`), checking the catalog's
+sha256. A zipped APK is taken out of the zip at Recompa's `entry.path` and checked against `entry.sha256`. Then it
+checks:
 
 - the APK's `lib/<abi>/` folders against `Build.SUPPORTED_ABIS`, so a 32-bit-only port fails with a sentence instead of
   Android's `NO_MATCHING_ABIS`; the package is remembered as not for this device;
 - the package name and signer against the catalog when it gives them.
 
-It then installs through `PackageInstaller`; Android shows its own prompt. The installed release tag is kept in
-`files/ports-apk/<package>`, so a newer release shows Update. Failures are shown in words on the port's page.
+It then installs through `PackageInstaller`; Android shows its own prompt. Failures are shown in words on the port's page.
+
+## Updates
+
+Nothing here is maintained by DroidDeck: updates come from the catalogs, the way Recompa finds them
+(`core/install/PortStatus.kt`, `InstalledRelease.kt`).
+
+- **Which release is installed:** the tag DroidDeck recorded when it installed the APK (`files/ports-apk/<package>`,
+  with the APK's `versionCode`, so a record stops counting once the app is replaced from elsewhere). Otherwise the
+  release whose sha256 matches the installed APK, from every release of the fork (current, `history`, `variants`, zip
+  `entry`, and `former_lines`). Otherwise the release whose tag reads as the app's version name. Hashes are cached by
+  path, size and modified time.
+- **Whether it may be updated:** the installed signer must be one the fork lists. One of the fork's `former_lines`
+  means the author changed keys; the page says to uninstall first. Any other signer is never updated.
+- **When:** the tab loads the catalogs when opened, and DroidDeck revalidates them (ETags) on return to the app at most
+  every 6 hours, once the tab has been used. Ports with a newer release show a dot on their tile, an *Updates* filter,
+  *Update all*, and a dot on the Recomps (or More) rail item. *Update all* installs one at a time; Android may ask to
+  confirm each.
 
 ## Library
 
@@ -77,5 +112,7 @@ catalogs, so opening a game never starts a download; it appears once the tab has
 
 - Writing into another app's `Android/data` folder on Android 11 and later (Shizuku or root would allow it).
 - Matching by store ID beyond Steam: neither catalog names GOG or Epic IDs.
+- Recompa's `intent` delivery and `accepted` sha1 checks (used by ROM ports, none of the PC ones today).
+- A notification for updates while DroidDeck is closed (Recompa uses WorkManager twice a day).
 - ROM and console dumps: the catalogs list them, but no store sells them.
 - A copy runs in the app's process, not the Downloads queue; leaving DroidDeck during a large copy can stop it.

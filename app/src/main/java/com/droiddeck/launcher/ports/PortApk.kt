@@ -27,7 +27,11 @@ object PortApk {
     @Volatile var onFailed: (pkg: String, message: String) -> Unit = { _, _ -> }
     private val sessions = ConcurrentHashMap<Int, String>()
 
-    class Installed(val pkg: String, val version: String?, val tag: String?, val repo: String?)
+    // OK: signed by a fork the catalog lists (or one with no signer listed); OLD_KEY: by a key the fork used before,
+    // so the new release needs an uninstall first; UNKNOWN_SIGNER: by someone else, so it is never updated.
+    enum class Trust { OK, OLD_KEY, UNKNOWN_SIGNER }
+
+    class Installed(val pkg: String, val version: String?, val tag: String?, val repo: String?, val trust: Trust = Trust.OK)
 
     private fun dir(context: Context) = File(context.filesDir, RECORDS).apply { mkdirs() }
     private fun record(context: Context, pkg: String) = File(dir(context), pkg)
@@ -52,25 +56,88 @@ object PortApk {
 
     internal fun fits(abis: Set<String>, device: List<String>): Boolean = abis.isEmpty() || abis.any { it in device }
 
-    // A port's installed app: any of its packages present on the device, with the release DroidDeck last installed.
+    // A port's installed app: any of its packages present on the device. Its release is the one DroidDeck recorded
+    // installing, else the release whose sha256 matches the installed APK, else the one whose tag reads as its
+    // version name. This is how Recompa places installs it has no record of (core/install/InstalledRelease.kt).
     fun installed(context: Context, port: PortCatalog.Port): Installed? {
         val pm = context.packageManager
         val known = portRecord(context, port).takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
         for (pkg in (port.packages + listOfNotNull(known)).distinct()) {
-            val info = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull() ?: continue
+            val info = runCatching { pm.getPackageInfo(pkg, flags) }.getOrNull() ?: continue
+            val signers = runCatching { SelfInstaller.archiveSignerDigests(info).map { it.lowercase() } }.getOrDefault(emptyList())
+            // A record describes the APK DroidDeck installed; once the app is replaced from elsewhere it no longer applies.
             val lines = record(context, pkg).takeIf { it.isFile }?.readLines().orEmpty()
-            return Installed(pkg, info.versionName, lines.getOrNull(0)?.takeIf { it.isNotEmpty() }, lines.getOrNull(1)?.takeIf { it.isNotEmpty() })
+                .takeIf { it.getOrNull(2)?.toLongOrNull()?.let { code -> code == versionCode(info) } ?: false }.orEmpty()
+            val recorded = lines.getOrNull(0)?.takeIf { it.isNotEmpty() }
+            val repo = lines.getOrNull(1)?.takeIf { it.isNotEmpty() }
+            val forks = port.apks.filter { it.pkg == null || it.pkg == pkg }.ifEmpty { port.apks }
+            val owner = forks.firstOrNull { f -> f.signers.isNotEmpty() && signers.any { it in f.signers } }
+                ?: forks.firstOrNull { it.repo == repo && it.signers.isEmpty() }
+                ?: forks.firstOrNull { it.signers.isEmpty() && repo == null }
+            val trust = trust(owner, forks, pkg, signers)
+            val apk = owner ?: forks.firstOrNull { it.repo == repo } ?: forks.first()
+            val tag = recorded ?: identify(context, info.applicationInfo?.sourceDir, info.versionName, apk)
+            return Installed(pkg, info.versionName, tag, owner?.repo ?: repo, trust)
         }
         return null
     }
 
+    @Suppress("DEPRECATION")
+    private fun versionCode(info: android.content.pm.PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+
+    internal fun trust(owner: PortCatalog.Apk?, forks: List<PortCatalog.Apk>, pkg: String, signers: List<String>): Trust = when {
+        owner != null -> Trust.OK
+        forks.any { f -> f.formerLines.any { (it.pkg == null || it.pkg == pkg) && it.signer != null && it.signer in signers } } -> Trust.OLD_KEY
+        forks.all { it.signers.isEmpty() } -> Trust.OK
+        else -> Trust.UNKNOWN_SIGNER
+    }
+
+    internal fun normalize(version: String): String = version.trim().lowercase().removePrefix("version").trim().removePrefix("v").trim()
+
+    internal fun tagFor(apk: PortCatalog.Apk, sha256: String?, versionName: String?): String? {
+        sha256?.let { apk.knownTags[it.lowercase()] }?.let { return it }
+        val version = versionName?.let(::normalize)?.takeIf { it.isNotEmpty() } ?: return null
+        return (apk.tags.ifEmpty { listOf(apk.tag) }).firstOrNull { normalize(it) == version }
+    }
+
+    private fun identify(context: Context, sourceDir: String?, versionName: String?, apk: PortCatalog.Apk): String? {
+        val sha = if (apk.knownTags.isEmpty()) null else sourceDir?.let { hashOf(context, File(it)) }
+        return tagFor(apk, sha, versionName)
+    }
+
+    // Hashing an installed APK is slow, so each answer is kept until its path, size or modified time changes.
+    private fun hashOf(context: Context, file: File): String? {
+        val cache = File(dir(context), "hashes.json")
+        val json = runCatching { org.json.JSONObject(cache.readText()) }.getOrDefault(org.json.JSONObject())
+        val key = "${file.path}|${file.length()}|${file.lastModified()}"
+        json.optString(key).takeIf { it.isNotEmpty() }?.let { return it }
+        val sha = runCatching { sha256(file) }.getOrNull() ?: return null
+        json.put(key, sha)
+        runCatching { cache.writeText(json.toString()) }
+        return sha
+    }
+
+    internal fun sha256(file: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered(1 shl 16).use { input ->
+            val buf = ByteArray(1 shl 16)
+            while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
     // The APK inside a release zip, for forks that ship one that way.
-    internal fun unzipApk(zip: File, entry: Regex?, out: File): File {
+    internal fun unzipApk(zip: File, entry: Regex?, out: File, path: String? = null, sha256: String? = null): File {
         ZipFile(zip).use { z ->
-            val e = z.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".apk", ignoreCase = true) }
+            val e = path?.let { z.getEntry(it) } ?: z.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".apk", ignoreCase = true) }
                 .sortedBy { if (entry != null && entry.containsMatchIn(it.name.substringAfterLast('/'))) 0 else 1 }.firstOrNull()
                 ?: throw IOException("no APK in ${zip.name}")
             z.getInputStream(e).use { input -> out.outputStream().use { input.copyTo(it) } }
+        }
+        if (sha256 != null && !sha256.equals(sha256(out), ignoreCase = true)) {
+            out.delete()
+            throw IOException("the APK in ${zip.name} is not the one the catalog lists")
         }
         return out
     }
@@ -95,7 +162,7 @@ object PortApk {
             return context.getString(R.string.ports_allow_installs)
         }
         listen(context)
-        record(context, pkg).writeText("${build.tag}\n${build.repo}\n")
+        record(context, pkg).writeText("${build.tag}\n${build.repo}\n${versionCode(info)}\n")
         portRecord(context, port).writeText(pkg)
         SelfInstaller.install(context, apk, pkg, ACTION_STATUS) { id -> sessions[id] = pkg }
         return null
