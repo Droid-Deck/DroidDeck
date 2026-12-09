@@ -75,7 +75,9 @@ path points into it.
    A native game in Steam's container (Plants vs. Zombies on the Duo) sees its paths from inside it, and
    maps dma-bufs ddsnap cannot reopen: such a session's snapshot could never be thawed, so the save is
    given up (`ddsnap: process N (name) has <file> mapped, which a restore could not open`) and the
-   session runs on.
+   session runs on. A process started in another mount namespace of the app reads its files without
+   the data directory (`/files/linuxfs/tmp/x` for `<app>/files/linuxfs/tmp/x`): where the full name
+   exists, that is the one saved (`heal_app_path`).
 1. Each rendering process's shim checkpoints its GPU state while the process still runs, in waves:
    clients first, then Xwayland, then the compositors (a swapchain teardown does a Wayland round
    trip to a compositor that must still answer). Which process is a display server is read off its

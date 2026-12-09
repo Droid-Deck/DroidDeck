@@ -1,0 +1,68 @@
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from tools.tests.test_usr2_preload import runner
+
+DDSNAP = Path(__file__).resolve().parents[1] / "snapshot/ddsnap.c"
+
+# A process in another mount namespace of the app reads its files without the data directory
+# ("/files/linuxfs/tmp/x" for "<app>/files/linuxfs/tmp/x"); heal_app_path() gives the name a restore can open.
+HARNESS = r"""
+#define main ddsnap_main
+#include "ddsnap.c"
+#undef main
+
+static void show(const char *label, const char *given) {
+  char path[PATH_LEN];
+  snprintf(path, sizeof(path), "%s", given);
+  heal_app_path(path, sizeof(path));
+  printf("%s %s\n", label, path);
+}
+
+int main(int argc, char **argv) {
+  char root[PATH_LEN];
+  snprintf(root, sizeof(root), "%s/app/files/linuxfs", argv[1]);
+  setenv("DDNATV_ROOT", root, 1);
+  show("cut", "/files/linuxfs/tmp/seen");
+  show("gone", "/files/linuxfs/tmp/missing");
+  show("other", "/usr/lib/libc.so.6");
+  show("sibling", "/files/linuxfs-other/tmp/seen");
+  show("bare", "/files/linuxfs");
+  return 0;
+}
+"""
+
+
+class DdsnapPathsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cc, cls.prefix = runner()
+        if cls.cc is None:
+            raise unittest.SkipTest("no aarch64 compiler and runner")
+        cls.tmp = tempfile.TemporaryDirectory()
+        tmp = Path(cls.tmp.name)
+        (tmp / "app/files/linuxfs/tmp").mkdir(parents=True)
+        (tmp / "app/files/linuxfs/tmp/seen").write_text("x")
+        (tmp / "harness.c").write_text(HARNESS)
+        cls.harness = tmp / "harness"
+        subprocess.run([cls.cc, "-O1", "-w", "-I", str(DDSNAP.parent), "-o", str(cls.harness), str(tmp / "harness.c")], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_a_path_missing_its_data_directory_is_named_in_full_only_where_that_file_exists(self):
+        out = subprocess.run(list(self.prefix or []) + [str(self.harness), self.tmp.name], capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        seen = dict(line.split(" ", 1) for line in out.stdout.splitlines())
+        self.assertEqual(f"{self.tmp.name}/app/files/linuxfs/tmp/seen", seen["cut"])
+        self.assertEqual("/files/linuxfs/tmp/missing", seen["gone"])
+        self.assertEqual("/usr/lib/libc.so.6", seen["other"])
+        self.assertEqual("/files/linuxfs-other/tmp/seen", seen["sibling"])
+        self.assertEqual(f"{self.tmp.name}/app/files/linuxfs", seen["bare"])
+
+
+if __name__ == "__main__":
+    unittest.main()

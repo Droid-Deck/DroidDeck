@@ -544,10 +544,34 @@ static int open_in(const char *dir, const char *name) {
   return fd;
 }
 
+// A process started in another mount namespace of the app sees its data directory through a mount that does
+// not show it under its full name: its maps and links read "/files/linuxfs/tmp/x" for
+// "/data/data/<package>/files/linuxfs/tmp/x", which no restorer can open. Where the full name does exist,
+// it is the one to save.
+static void heal_app_path(char *path, size_t cap) {
+  static const char tail[] = "/files/linuxfs";
+  const size_t tail_len = sizeof(tail) - 1;
+  const char *root = getenv("DDNATV_ROOT");
+  size_t r = root ? strlen(root) : 0;
+  while (r > 1 && root[r - 1] == '/') r--;
+  if (r <= tail_len || strncmp(root + r - tail_len, tail, tail_len) != 0) return;
+  if (strncmp(path, tail, tail_len) != 0 || (path[tail_len] != '/' && path[tail_len] != 0)) return;
+  if (rsys(SYS_faccessat, AT_FDCWD, (long)path, F_OK, 0, 0, 0) != -ENOENT) return;
+  char fixed[PATH_LEN];
+  size_t app = r - tail_len;
+  int n = snprintf(fixed, sizeof(fixed), "%.*s%s", (int)app, root, path);
+  if (n <= 0 || (size_t)n >= sizeof(fixed) || (size_t)n >= cap) return;
+  if (rsys(SYS_faccessat, AT_FDCWD, (long)fixed, F_OK, 0, 0, 0) != 0) return;
+  static int told;
+  if (told++ < 8) say("%s is seen without its directory: saved as %s", path, fixed);
+  memcpy(path, fixed, (size_t)n + 1);
+}
+
 // The native guest hook rewrites the links libc reads back into guest paths; the restore opens host paths.
 static ssize_t host_readlink(const char *path, char *buf, size_t len) {
   long n = syscall(SYS_readlinkat, AT_FDCWD, path, buf, len - 1);
   buf[n > 0 ? n : 0] = 0;
+  if (n > 0) heal_app_path(buf, len);
   return n;
 }
 
@@ -1662,6 +1686,7 @@ static void dump_memory(struct snap_proc *p, int data) {
     char *nm = line + name;
     nm[strcspn(nm, "\n")] = 0;
     snprintf(v->path, sizeof(v->path), "%s", nm);
+    heal_app_path(v->path, sizeof(v->path));
     if (own_memory(v->start, v->end, v->path)) continue;
     unsigned maj = 0, min = 0;
     sscanf(dev, "%x:%x", &maj, &min);
@@ -2254,6 +2279,7 @@ static void refuse_unreachable_mappings(const pid_t *list, int count) {
         continue;
       char *file = line + name;
       file[strcspn(file, "\n")] = 0;
+      heal_app_path(file, sizeof(line) - (size_t)name);
       if (file[0] != '/' || !strncmp(file, "/memfd:", 7) || !strncmp(file, "/dev/", 5) || strstr(file, "(deleted)")) continue;
       if (rsys(SYS_faccessat, AT_FDCWD, (long)file, F_OK, 0, 0, 0) != -ENOENT) continue;
       char comm[32] = "";
