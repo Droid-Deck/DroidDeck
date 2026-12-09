@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DesktopWindows
@@ -313,7 +314,7 @@ class DrawerActions(
     val gameSwapAvailable: Boolean = false,
     val gameSwapBuiltIn: Boolean = true,
     val onGameOnBottom: (Boolean) -> Unit = {},
-    val dashboardAvailable: Boolean = false,
+    val sessionPanelsAvailable: Boolean = false,
     val desktopAvailable: Boolean = false,
     val secondScreenDisplays: List<SecondScreenDisplay>,
     val selectedSecondScreenDisplay: Int,
@@ -405,6 +406,13 @@ class DrawerActions(
     val onPip: () -> Unit = {},
     val onPause: () -> Unit = {},
     val paused: Boolean = false,
+    /** The session can be saved to storage (it started with snapshots on); null hides it. */
+    val snapshotsOn: Boolean = false,
+    val savingSnapshot: Boolean = false,
+    val onSaveToStorage: () -> Unit = {},
+    /** The snapshots setting, for Steam sessions; null hides it. */
+    val sessionSnapshots: Boolean? = null,
+    val onSessionSnapshots: (Boolean) -> Unit = {},
     val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val onOrientation: (Int) -> Unit = {},
     val fullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
@@ -640,7 +648,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                     if (showPicker) Box(if (roomyHeader) Modifier.weight(1f) else Modifier) {
                         ScreenPickerChip(
                             ScreenPicker(
-                                secondScreenModes(a.secondScreenNone, com.droiddeck.launcher.session.SessionState.deckPad, a.dashboardAvailable, a.desktopAvailable),
+                                secondScreenModes(a.secondScreenNone, com.droiddeck.launcher.session.SessionState.deckPad, a.sessionPanelsAvailable, a.desktopAvailable),
                                 a.secondScreenMode, onPick = { host.open = null; a.onSecondScreenMode(it) },
                                 onMenu = if (docked) ({ host.open = null; a.onSelectMenuMode() }) else null, menuShown = docked,
                             ),
@@ -1157,6 +1165,15 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
             host.open = null
             if (a.paused) a.onResume() else a.onPause()
         }
+        if (a.snapshotsOn) DrawerActionButton(
+            stringResource(if (a.savingSnapshot) R.string.snapshot_saving else R.string.drawer_save_quit),
+            Icons.Outlined.Save, modifier = track("save-quit"),
+        ) {
+            if (!a.savingSnapshot) {
+                host.open = null
+                a.onSaveToStorage()
+            }
+        }
         if (a.pipSupported) DrawerActionButton(stringResource(R.string.pip_title), Icons.Outlined.PictureInPictureAlt, modifier = track("pip")) {
             host.open = null
             a.onPip()
@@ -1184,6 +1201,11 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
         )
         if (a.pipSupported) ToggleRow(host, "pip-auto", stringResource(R.string.pip_auto), null,
             a.pipAutoEnter, chipModifier = track("pip-auto"), onChange = a.onPipAutoEnter)
+        a.sessionSnapshots?.let { on ->
+            ToggleRow(host, "session-snapshots", stringResource(R.string.session_snapshots),
+                stringResource(R.string.session_snapshots_hint), on,
+                chipModifier = track("session-snapshots"), onChange = a.onSessionSnapshots)
+        }
     }
     if (a.isHomeApp) SettingsGroup(stringResource(R.string.drawer_android_apps), key = "session-apps",
         detail = a.androidApps.take(3).joinToString(", ") { it.label }) {
@@ -1707,13 +1729,13 @@ private fun SteamVrRow(a: DrawerActions) {
     }
 }
 
-internal fun secondScreenModes(none: Boolean, deckPad: Boolean, dashboard: Boolean, desktop: Boolean,
+internal fun secondScreenModes(none: Boolean, deckPad: Boolean, sessionPanels: Boolean, desktop: Boolean,
     steam: Boolean = com.droiddeck.launcher.session.SessionState.mode == com.droiddeck.launcher.session.SessionService.MODE_STEAM): List<SecondScreenMode> =
     (if (none) listOf(SecondScreenMode.NONE) else emptyList()) + listOf(SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.TERMINAL) +
         (if (deckPad) listOf(SecondScreenMode.DECK_CONTROLS) else emptyList()) + listOf(SecondScreenMode.CUSTOM_CONTROLS) +
-        (if (dashboard) listOf(SecondScreenMode.DASHBOARD) else emptyList()) +
-        (if (dashboard && steam) listOf(SecondScreenMode.STEAM_QAM, SecondScreenMode.ART) else emptyList()) +
-        (if (dashboard) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR) else emptyList()) +
+        (if (sessionPanels) SecondScreenMode.dashboardPanels else emptyList()) +
+        (if (sessionPanels && steam) listOf(SecondScreenMode.STEAM_QAM, SecondScreenMode.ART) else emptyList()) +
+        (if (sessionPanels) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR) else emptyList()) +
         (if (desktop) listOf(SecondScreenMode.DESKTOP) else emptyList())
 
 private val DRAWER_MIN_WIDTH = 300.dp
