@@ -2123,8 +2123,7 @@ struct pm_table {
 #define PM_MAGIC 0x70616d6469706464ULL
 #define PM_FRESH_BASE 0x400000
 
-static pid_t dump_root;  // --root: the process the session was started as
-static int dump_root_virtual;  // dump_root is the id a restored root's programs know it by, not a real one
+static pid_t dump_root;  // --root: the process the session was started as (its real id, or the one a restore's coordinator names)
 
 // A session that was restored before runs with new ids, while its programs go on seeing the ones they had
 // (the preload's pid table). Those are the ids to save: restored under the kernel's, every id a program
@@ -2275,11 +2274,12 @@ static int session_processes(pid_t *out, int max) {
   return n;
 }
 
-// The index of the session's root in list: by its real id in a session that was not restored, by the id its
-// programs know it by in one that was (the two kinds of id can coincide, so only one is looked at).
+// The index of the session's root in list, by its real id: the app names it so, and so does the coordinator
+// of a restore (ROOT_NAME carries the restored root's real id). The id its programs know it by is never
+// looked at: it can be a real, unrelated process's.
 static int find_root(const pid_t *list, int count) {
   for (int i = 0; i < count; i++)
-    if (dump_root_virtual ? seen_as(list[i]) == dump_root : list[i] == dump_root) return i;
+    if (list[i] == dump_root) return i;
   return -1;
 }
 
@@ -4500,7 +4500,6 @@ int main(int argc, char **argv) {
       if (!strncmp(name, ROOT_NAME, strlen(ROOT_NAME)) && atoi(name + strlen(ROOT_NAME)) > 0 && nexcluded < 17) {
         excluded[nexcluded++] = dump_root;
         dump_root = (pid_t)atoi(name + strlen(ROOT_NAME));
-        dump_root_virtual = 1;
       }
     }
     load_seen_ids();
