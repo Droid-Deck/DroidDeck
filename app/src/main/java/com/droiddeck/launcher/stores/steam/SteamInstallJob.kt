@@ -42,7 +42,9 @@ internal class SteamInstallJob(
         handle.stage(DownloadStage.MANIFEST)
         if (SteamClient.clientMayRun()) throw IllegalStateException(app.getString(R.string.steam_store_close_steam))
         val engine = SteamClient.engineLibraries(app)
-        val target = engine.libraries.firstOrNull { SteamClient.sameLibrary(app, it.first, libraryGuest) }
+        val target = engine.libraries.firstOrNull {
+            !it.first.sharedView && SteamClient.sameLibrary(app, it.first, libraryGuest) && SteamClient.writableLibrary(it.second)
+        }
             ?: throw IllegalStateException(app.getString(R.string.game_sync_err_steam_library))
         val signIn = SteamEngine.signIn(app)
         if (!signIn.optBoolean("ok")) {

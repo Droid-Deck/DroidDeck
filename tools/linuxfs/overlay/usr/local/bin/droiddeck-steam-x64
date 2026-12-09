@@ -593,7 +593,14 @@ keep = {os.path.realpath(sys.argv[1]), os.path.realpath(os.environ["DD_X64_SHARE
 if not sys.argv[2]:
     sys.exit(3)
 try:
-    keep |= {os.path.realpath(str(e["path"])) for e in json.load(open(sys.argv[2], encoding="utf-8"))}
+    with open(sys.argv[2], encoding="utf-8") as listing:
+        entries = json.load(listing)
+    if not isinstance(entries, list) or any(
+        not isinstance(e, dict) or not isinstance(e.get("path"), str) or not isinstance(e.get("label"), str)
+        for e in entries
+    ):
+        sys.exit(3)
+    keep |= {os.path.realpath(e["path"]) for e in entries}
 except (OSError, ValueError, KeyError, TypeError):
     sys.exit(3)
 for path in sys.argv[3:]:
@@ -611,7 +618,13 @@ for path in sys.argv[3:]:
             k += 1
         block = s[m.start():k]
         p = re.search(r'"path"\s*"([^"]*)"', block)
-        if p and os.path.realpath(p.group(1)) not in keep:
+        if not p:
+            continue
+        guest = p.group(1).rstrip("/")
+        # Only DroidDeck's exact x64 mount points are owned by this cleanup.
+        # Steam-created paths, including folders below those mount points, are not.
+        managed = guest == "/mnt/droiddeck-sd/x86-64" or re.fullmatch(r"/mnt/droiddeck-lib/[0-9]{1,6}/x86-64", guest)
+        if managed and os.path.realpath(guest) not in keep:
             out.append(s[i:m.start()])
             i = k + (1 if s[k:k + 1] == "\n" else 0)
             removed.append(p.group(1))
@@ -628,7 +641,7 @@ PY
       step "could not check the x86-64 client's library folders"
     fi
     if [ "$listing_ok" = 1 ]; then
-      DD_STEAM_LIBRARIES=$DD_X64_STEAM_LIBRARIES droiddeck-steam-library "$STEAM_X64" ||
+      DD_STEAM_LIBRARIES=$DD_X64_STEAM_LIBRARIES droiddeck-steam-library "$STEAM_X64" --x64 ||
         step "could not add the card to the x86-64 client's library folders"
     fi
   fi
