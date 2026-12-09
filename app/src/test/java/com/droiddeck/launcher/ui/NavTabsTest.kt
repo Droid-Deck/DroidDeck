@@ -41,7 +41,7 @@ class NavTabsTest {
 
     @Test fun aFreshInstallShowsTheDefaultBarMoreAndHiddenTabs() {
         assertEquals(listOf("steam", "desktop", "games", "downloads", "setup", "updates", NavTabs.MORE), navigationKeys(state()))
-        assertEquals(listOf("stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies"), NavTabs.more(state()))
+        assertEquals(listOf("frozen", "stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies"), NavTabs.more(state()))
         assertEquals(TabPlace.HIDDEN, NavTabs.place(state(), "android-apps"))
         assertEquals(TabPlace.HIDDEN, NavTabs.place(state(), "agent"))
         assertFalse(com.droiddeck.launcher.agent.AgentTab.shown)
@@ -72,7 +72,7 @@ class NavTabsTest {
     @Test fun shelvedTabsLeaveTheBarAndAddMoreAtTheEnd() {
         place("desktop", TabPlace.MORE)
         val s = state()
-        assertEquals(listOf("desktop", "stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies"), NavTabs.more(s))
+        assertEquals(listOf("desktop", "frozen", "stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies"), NavTabs.more(s))
         assertEquals(NavTabs.MORE, navigationKeys(s).last())
         assertFalse("desktop" in navigationKeys(s))
     }
@@ -112,11 +112,27 @@ class NavTabsTest {
         NavTabs.load(ctx)
         val s = state()
         assertEquals(listOf("steam", "games", "desktop", "components", "setup", "updates", NavTabs.MORE), navigationKeys(s))
-        assertEquals(listOf("storage", "sync", "decky", "boot-movies"), NavTabs.more(s))
+        assertEquals(listOf("frozen", "storage", "sync", "decky", "boot-movies"), NavTabs.more(s))
         listOf("stores", "downloads", "soundtracks", "android-apps", "agent").forEach { assertEquals(it, TabPlace.HIDDEN, NavTabs.place(s, it)) }
         val prefs = ctx.getSharedPreferences("session", Context.MODE_PRIVATE)
         assertFalse(prefs.contains("gameStoresEnabled"))
         assertFalse(prefs.contains("soundtracksEnabled"))
+    }
+
+    @Test fun frozenStaysUnderMoreWhenFreezingIsOff() {
+        assertEquals(TabPlace.MORE, NavTabs.place(state(), "frozen"))
+        assertTrue("frozen" in NavTabs.more(state(snapshots = false)))
+    }
+
+    @Test fun aLayoutSavedBeforeFrozenMovedPutsItUnderMore() {
+        ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear()
+            .putInt("navTabLayout", 2).putString("navTabOrder", NavTabs.ALL.joinToString(","))
+            .putString("navTabShelved", "stores").commit()
+        NavTabs.load(ctx)
+        assertEquals(listOf("frozen", "stores"), NavTabs.more(state()))
+        place("frozen", TabPlace.BAR)
+        NavTabs.load(ctx)
+        assertEquals(TabPlace.BAR, NavTabs.place(state(), "frozen"))
     }
 
     @Test fun hiddenTabsAreNowhereAndSetupCannotBeHidden() {
@@ -134,7 +150,7 @@ class NavTabsTest {
         assertEquals(TabPlace.HIDDEN, NavTabs.place(state(), "stores"))
         assertEquals(TabPlace.MORE, NavTabs.place(state(), "components"))
         assertEquals(TabPlace.BAR, NavTabs.place(state(), "downloads"))
-        assertEquals(listOf("components", "storage", "sync", "decky", "boot-movies"), NavTabs.more(state()))
+        assertEquals(listOf("frozen", "components", "storage", "sync", "decky", "boot-movies"), NavTabs.more(state()))
     }
 
     @Test fun movingSwapsWithTheNextVisibleTabAndPersists() {
@@ -276,11 +292,11 @@ class NavTabsTest {
 
     private fun hasParentTag(tag: String) = androidx.compose.ui.test.hasAnyAncestor(hasTestTag(tag))
 
-    private fun state(downloads: Int = 0, setupReady: Boolean = true) = FrontEndState(
+    private fun state(downloads: Int = 0, setupReady: Boolean = true, snapshots: Boolean = true) = FrontEndState(
         installed = "r9", ready = setupReady, available = null, busy = false, stage = "", percent = -1,
         desktopInstalled = true, offlineAccount = null, frameGenLabel = "", romsDir = null, logsEnabled = false,
         steamGames = emptyList(), emulators = emptyList(), running = null,
-        storeDownloadsActive = downloads,
+        storeDownloadsActive = downloads, sessionSnapshots = snapshots,
     )
 
     private fun actions() = FrontEndActions(

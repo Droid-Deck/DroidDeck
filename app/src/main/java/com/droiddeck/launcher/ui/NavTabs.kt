@@ -27,12 +27,12 @@ internal object DeveloperTools {
 internal object NavTabs {
     const val MORE = "more"
     val ALL = listOf("steam", "desktop", "games", "frozen", "downloads", "setup", "updates", "stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "android-apps", "agent")
-    val DEFAULT_SHELVED = setOf("stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "agent")
+    val DEFAULT_SHELVED = setOf("frozen", "stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "agent")
     val DEFAULT_HIDDEN = setOf("android-apps", "agent")
     private val SHELVED_WHEN_NEW = setOf("storage", "sync", "decky", "boot-movies", "agent")
     private val OLD_ORDER = listOf("steam", "games", "soundtracks", "stores", "downloads", "desktop", "agent", "components", "android-apps", "storage", "sync", "setup", "updates")
     private val OLD_SHELVED = setOf("soundtracks", "agent", "storage", "sync")
-    private const val LAYOUT_VERSION = 2
+    private const val LAYOUT_VERSION = 3
 
     var order by mutableStateOf(ALL)
         private set
@@ -63,10 +63,12 @@ internal object NavTabs {
 
     // Before layout 2, switches for game stores, soundtracks and the agent tab, and the home-screen requirement for Apps,
     // decided which tabs existed. A layout someone had already touched keeps showing what it showed then.
+    // Layout 3 moved Frozen under More, where it stays when freezing is off.
     private fun migrate(context: Context) {
-        if (SessionPrefs.navTabLayoutVersion(context) >= LAYOUT_VERSION) return
+        val version = SessionPrefs.navTabLayoutVersion(context)
+        if (version >= LAYOUT_VERSION) return
         val legacy = SessionPrefs.legacyTabSwitches(context)
-        if (legacy.touched) {
+        if (version < 2 && legacy.touched) {
             if (SessionPrefs.navTabOrder(context).isEmpty()) SessionPrefs.setNavTabOrder(context, OLD_ORDER)
             if (SessionPrefs.navTabShelved(context) == null) SessionPrefs.setNavTabShelved(context, OLD_SHELVED)
             val hide = (SessionPrefs.navTabHidden(context) ?: emptySet()).toMutableSet()
@@ -76,6 +78,7 @@ internal object NavTabs {
             if (!com.droiddeck.launcher.HomeApp.isHomeScreenEnabled(context) || !com.droiddeck.launcher.HomeApp.isDefault(context)) hide += "android-apps"
             SessionPrefs.setNavTabHidden(context, hide)
         }
+        SessionPrefs.navTabShelved(context)?.let { SessionPrefs.setNavTabShelved(context, it + "frozen") }
         SessionPrefs.finishTabSwitchMigration(context, LAYOUT_VERSION)
     }
 
@@ -92,7 +95,6 @@ internal object NavTabs {
 
     fun available(s: FrontEndState, key: String): Boolean = when (key) {
         "agent" -> AgentHost.available
-        "frozen" -> s.sessionSnapshots || s.frozenSessions.isNotEmpty()
         else -> true
     }
 

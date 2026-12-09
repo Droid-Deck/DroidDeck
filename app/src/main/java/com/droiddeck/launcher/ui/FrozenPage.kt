@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -64,8 +66,19 @@ internal fun FrozenTabPage(s: FrontEndState, a: FrontEndActions, modifier: Modif
     val actions by rememberUpdatedState(a)
     // a discard confirmed while its row still breaks up is done when the page goes (another tab), not dropped
     DisposableEffect(Unit) { onDispose { shattering?.let { actions.onDiscardSlot(it) } } }
+    var settings by remember { mutableStateOf(false) }
+    val host = rememberMenuHost()
     Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        PageHeader(stringResource(R.string.frozen_session))
+        PageHeader(stringResource(R.string.frozen_session)) {
+            Spacer(Modifier.weight(1f))
+            HeaderAction(Icons.Outlined.Settings, stringResource(R.string.drawer_page_settings), selected = settings, size = 36.dp, tag = "frozen-settings") {
+                settings = !settings
+            }
+        }
+        if (settings) SettingsGroup(stringResource(R.string.drawer_page_settings)) {
+            ToggleRow(host, "session-snapshots", stringResource(R.string.session_snapshots),
+                stringResource(R.string.session_snapshots_hint), s.sessionSnapshots, onChange = a.onSessionSnapshots)
+        }
         val sessions = s.frozenSessions
         if (sessions.isEmpty()) {
             Text(stringResource(R.string.frozen_empty), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
