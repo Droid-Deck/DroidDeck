@@ -4229,5 +4229,9 @@
     <string name="shader_prep_complete">Voltooid</string>
     <string name="shader_prep_waiting">Wachten</string>
     <string name="shader_prep_failed">Mislukt: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Handmatig voorbereiden</string>
+    <string name="shader_prep_start">Voorbereiden</string>
+    <string name="shader_prep_preparing">Shaders voorbereiden</string>
     <string name="shader_prep_clear">Shadercache wissen</string>
 </resources>

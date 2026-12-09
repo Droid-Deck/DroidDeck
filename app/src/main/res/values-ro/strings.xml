@@ -4269,5 +4269,9 @@
     <string name="shader_prep_complete">Finalizat</string>
     <string name="shader_prep_waiting">În așteptare</string>
     <string name="shader_prep_failed">Eșuat: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Pregătire manuală</string>
+    <string name="shader_prep_start">Pregătește</string>
+    <string name="shader_prep_preparing">Se pregătesc shaderele</string>
     <string name="shader_prep_clear">Șterge memoria cache a shaderelor</string>
 </resources>

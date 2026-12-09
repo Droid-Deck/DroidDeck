@@ -4389,5 +4389,9 @@
     <string name="shader_prep_complete">مكتمل</string>
     <string name="shader_prep_waiting">في الانتظار</string>
     <string name="shader_prep_failed">فشل: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">التحضير يدويًا</string>
+    <string name="shader_prep_start">تحضير</string>
+    <string name="shader_prep_preparing">جارٍ تحضير المظللات</string>
     <string name="shader_prep_clear">مسح ذاكرة المظللات المؤقتة</string>
 </resources>

@@ -4229,5 +4229,9 @@
     <string name="shader_prep_complete">Abgeschlossen</string>
     <string name="shader_prep_waiting">Wartet</string>
     <string name="shader_prep_failed">Fehlgeschlagen: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Manuell vorbereiten</string>
+    <string name="shader_prep_start">Vorbereiten</string>
+    <string name="shader_prep_preparing">Shader werden vorbereitet</string>
     <string name="shader_prep_clear">Shader-Cache löschen</string>
 </resources>
