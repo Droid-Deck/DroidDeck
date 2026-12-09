@@ -993,6 +993,19 @@ object SessionPrefs {
 
     fun returnAfterGame(context: Context): Boolean = prefs(context).getBoolean("returnAfterGame", true)
 
+    /** A sleeping session writes its memory to storage instead of zram. */
+    fun diskSpill(context: Context): Boolean = prefs(context).getBoolean("diskSpill", false)
+
+    /**
+     * Steam sessions can be saved to storage and resumed later (SessionSnapshots). It routes the session's
+     * Vulkan through the snapshot shim and its Wayland through a relay, so it takes effect at the next start.
+     */
+    fun sessionSnapshots(context: Context): Boolean = prefs(context).getBoolean("sessionSnapshots", false)
+
+    fun setSessionSnapshots(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("sessionSnapshots", on).apply()
+    }
+
     fun valveProtonOnDemand(context: Context): Boolean = prefs(context).getBoolean("valveProtonOnDemand", true)
 
     fun setValveProtonOnDemand(context: Context, on: Boolean) {

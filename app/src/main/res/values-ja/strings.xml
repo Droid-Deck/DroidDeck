@@ -316,6 +316,21 @@
     <string name="mode_suspend_steam_note">自動では一時停止し、表示すると再開します。ネイティブでは先にSteamをスリープに備えさせます。手動では「再開」をタップするまで待機します。「しない」では実行し続けます。</string>
     <string name="mode_background_downloads">ダウンロードを継続</string>
     <string name="mode_background_downloads_hint">Steamがダウンロード中は、バックグラウンドでの一時停止を遅らせます。</string>
+    <string name="session_snapshots">ストレージに保存</string>
+    <string name="session_snapshots_hint">セッションメニューに「凍結して終了」を追加します。ゲームを含むセッション全体が、再起動後でも解凍するまで「凍結済み」で待機します。次回の起動から有効になります。</string>
+    <string name="drawer_save_quit">凍結して終了</string>
+    <string name="snapshot_saving">凍結中…</string>
+    <string name="snapshot_freezing">凍結中…</string>
+    <string name="snapshot_frozen">凍結済み</string>
+    <string name="snapshot_thawing">解凍中…</string>
+    <string name="frozen_session">凍結済み</string>
+    <string name="frozen_thaw">解凍</string>
+    <string name="frozen_thaw_game">%1$s を解凍</string>
+    <string name="frozen_discard">破棄</string>
+    <string name="frozen_detail">%1$sに凍結 · %2$s</string>
+    <string name="frozen_empty">凍結されたものはありません。セッションのメニューから凍結すると、解凍または破棄するまでここで待機します。アプリを更新すると凍結したセッションは削除されます。</string>
+    <string name="frozen_busy">解凍するには、実行中のセッションを停止してください。</string>
+    <string name="snapshot_save_failed">セッションを保存できませんでした: %1$s</string>
     <string name="mode_suspend_note">自動ではバックグラウンドで一時停止し、表示すると再開します。手動では「再開」をタップするまで待機します。「しない」では実行し続けます。</string>
     <string name="mode_startup">起動</string>
     <string name="mode_startup_session">起動時に開く</string>
@@ -1838,7 +1853,6 @@
     <string name="game_sync_err_steam_library">Steamライブラリを利用できません</string>
     <string name="game_sync_err_previous_sd">以前のSDライブラリを利用できません</string>
     <string name="game_sync_err_game_storage">ゲームストレージを利用できません</string>
-    <string name="game_sync_err_added_games">追加したゲームのフォルダを利用できません</string>
     <string name="game_sync_err_manifests">Steamのマニフェストを利用できません</string>
     <string name="content_system_many">多数のシステム</string>
     <string name="fm_drive_internal">内部</string>
@@ -4175,4 +4189,11 @@
     <string name="theme_custom_rgb">RGB モード</string>
     <string name="theme_custom_rgb_hint">メインカラーと強調表示の色を虹色に切り替えます。</string>
     <string name="theme_custom_rgb_locked">有効時は RGB モードによって制御されます。</string>
+    <string name="shader_prep_title">シェーダーを準備</string>
+    <string name="shader_prep_button">準備</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="other">%d 本のゲームが準備完了</item>
+    </plurals>
+    <string name="shader_prep_failed">失敗: %1$s</string>
+    <string name="shader_prep_clear">シェーダーキャッシュを消去</string>
 </resources>

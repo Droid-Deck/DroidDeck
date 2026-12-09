@@ -21,6 +21,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Hold the GPU at its top clock | Settings › Performance (`droiddeck://settings/performance`) | gpu, clock, max |
 | Lighter Steam interface | Settings › Performance (`droiddeck://settings/performance`) | blur, animations, big picture, slow, mali |
 | Pause downloads while you use the controls | Settings › Performance (`droiddeck://settings/performance`) | downloads, big picture, slow, lag |
+| Prepare shaders | Settings › Performance (`droiddeck://settings/performance`) | shader, precompile, pre-compile, fossilize, cache, stutter |
 | Clear cached apps before a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, crash, sleep, killed |
 | Background apps during a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, background apps |
 | Memory readout | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, overlay |

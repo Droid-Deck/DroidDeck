@@ -316,6 +316,21 @@
     <string name="mode_suspend_steam_note">«تلقائي» يوقف مؤقتًا ويستأنف عند الظهور. «أصلي» يجهّز Steam للسكون أولًا. «يدوي» ينتظر الضغط على «استئناف». «أبدًا» يُبقيه قيد التشغيل.</string>
     <string name="mode_background_downloads">مواصلة التنزيلات</string>
     <string name="mode_background_downloads_hint">تأخير التعليق في الخلفية أثناء قيام Steam بالتنزيل.</string>
+    <string name="session_snapshots">الحفظ في التخزين</string>
+    <string name="session_snapshots_hint">يضيف «تجميد وخروج» إلى قائمة الجلسة. تنتظر الجلسة كاملة، مع اللعبة، في «مُجمَّدة» إلى أن تُذيبها، حتى بعد إعادة التشغيل. يسري عند البدء التالي.</string>
+    <string name="drawer_save_quit">تجميد وخروج</string>
+    <string name="snapshot_saving">جارٍ التجميد…</string>
+    <string name="snapshot_freezing">جارٍ التجميد…</string>
+    <string name="snapshot_frozen">مُجمَّدة</string>
+    <string name="snapshot_thawing">جارٍ إذابة التجميد…</string>
+    <string name="frozen_session">مُجمَّدة</string>
+    <string name="frozen_thaw">إذابة</string>
+    <string name="frozen_thaw_game">إذابة %1$s</string>
+    <string name="frozen_discard">تجاهل</string>
+    <string name="frozen_detail">جُمّدت %1$s · %2$s</string>
+    <string name="frozen_empty">لا شيء مُجمَّد. جمّد جلسة من قائمتها وستنتظر هنا إلى أن تُذيبها أو تتجاهلها. يحذف تحديث التطبيق الجلسات المُجمَّدة.</string>
+    <string name="frozen_busy">أوقف الجلسة الجارية لإذابة هذه الجلسة.</string>
+    <string name="snapshot_save_failed">تعذّر حفظ الجلسة: %1$s</string>
     <string name="mode_suspend_note">«تلقائي» يوقف مؤقتًا في الخلفية ويستأنف عند الظهور. «يدوي» ينتظر الضغط على «استئناف». «أبدًا» يُبقيه قيد التشغيل.</string>
     <string name="mode_startup">بدء التشغيل</string>
     <string name="mode_startup_session">الفتح عند التشغيل</string>
@@ -1932,7 +1947,6 @@
     <string name="game_sync_err_steam_library">مكتبة Steam غير متاحة</string>
     <string name="game_sync_err_previous_sd">مكتبة SD السابقة غير متاحة</string>
     <string name="game_sync_err_game_storage">مساحة تخزين الألعاب غير متاحة</string>
-    <string name="game_sync_err_added_games">مجلد الألعاب المضافة غير متاح</string>
     <string name="game_sync_err_manifests">ملفات البيان في Steam غير متاحة</string>
     <string name="content_system_many">أنظمة متعددة</string>
     <string name="fm_drive_internal">التخزين الداخلي</string>
@@ -4365,4 +4379,16 @@
     <string name="theme_custom_rgb">وضع RGB</string>
     <string name="theme_custom_rgb_hint">تدوير اللونين الأساسي والإبراز عبر ألوان قوس قزح.</string>
     <string name="theme_custom_rgb_locked">يتم التحكم فيه بواسطة وضع RGB عند تفعيله.</string>
+    <string name="shader_prep_title">تحضير المظللات</string>
+    <string name="shader_prep_button">تحضير</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="zero">%d ألعاب جاهزة</item>
+        <item quantity="one">%d لعبة جاهزة</item>
+        <item quantity="two">%d لعبتان جاهزتان</item>
+        <item quantity="few">%d ألعاب جاهزة</item>
+        <item quantity="many">%d لعبة جاهزة</item>
+        <item quantity="other">%d لعبة جاهزة</item>
+    </plurals>
+    <string name="shader_prep_failed">فشل: %1$s</string>
+    <string name="shader_prep_clear">مسح ذاكرة المظللات المؤقتة</string>
 </resources>

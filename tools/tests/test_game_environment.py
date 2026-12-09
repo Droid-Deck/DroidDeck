@@ -514,6 +514,43 @@ class EgoCorePlanTest(unittest.TestCase):
         self.assertIn("added a copy of its 4-core plan", result.stderr)
 
 
+class ReplayEnvRecordTest(unittest.TestCase):
+    def launch(self, shader, command=None, **extra):
+        env = {"STEAM_COMPAT_SHADER_PATH": str(shader), "TU_DEBUG": "sysmem", "MESA_SHADER_CACHE_DIR": str(shader),
+               "VK_DRIVER_FILES": "/drivers/icd.json", "WINEDEBUG": "-all", "SteamAppId": "42", **extra}
+        with mock.patch("os.execvpe") as execute:
+            MODULE["start_process"](command or ["/proton", "waitforexitandrun", "game.exe"], env, None)
+        return env, execute
+
+    def test_game_launch_records_only_driver_and_cache_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, execute = self.launch(Path(tmp))
+            self.assertEqual((Path(tmp) / "droiddeck-replay.env").read_text(),
+                             "MESA_SHADER_CACHE_DIR=%s\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/drivers/icd.json\n" % tmp)
+            self.assertEqual(execute.call_args.args[2], env)
+
+    def test_other_calls_powervr_and_missing_folders_record_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.launch(Path(tmp), ["/proton", "run", "setup.exe"])
+            self.assertFalse((Path(tmp) / "droiddeck-replay.env").exists())
+            self.launch(Path(tmp) / "missing")
+            self.assertFalse((Path(tmp) / "missing").exists())
+            with mock.patch.dict(MODULE["record_replay_env"].__globals__,
+                                 {"system_graphics_launch": lambda command, env: (command, env)}):
+                self.launch(Path(tmp), DROIDDECK_POWERVR_RUNTIME="/runtime")
+            self.assertFalse((Path(tmp) / "droiddeck-replay.env").exists())
+
+    def test_a_linked_settings_file_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            target.write_text("kept")
+            shader = Path(tmp) / "shader"
+            shader.mkdir()
+            (shader / "droiddeck-replay.env").symlink_to(target)
+            self.launch(shader)
+            self.assertEqual(target.read_text(), "kept")
+
+
 class SystemGraphicsLaunchTest(unittest.TestCase):
     def test_start_configures_ubisoft_with_proton_before_wrapping_the_game(self):
         with tempfile.TemporaryDirectory() as tmp:

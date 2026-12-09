@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DesktopWindows
@@ -408,6 +409,13 @@ class DrawerActions(
     val onPip: () -> Unit = {},
     val onPause: () -> Unit = {},
     val paused: Boolean = false,
+    /** The session can be saved to storage (it started with snapshots on); null hides it. */
+    val snapshotsOn: Boolean = false,
+    val savingSnapshot: Boolean = false,
+    val onSaveToStorage: () -> Unit = {},
+    /** The snapshots setting, for Steam sessions; null hides it. */
+    val sessionSnapshots: Boolean? = null,
+    val onSessionSnapshots: (Boolean) -> Unit = {},
     val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val onOrientation: (Int) -> Unit = {},
     val fullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
@@ -1158,6 +1166,15 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
             host.open = null
             if (a.paused) a.onResume() else a.onPause()
         }
+        if (a.snapshotsOn) DrawerActionButton(
+            stringResource(if (a.savingSnapshot) R.string.snapshot_saving else R.string.drawer_save_quit),
+            Icons.Outlined.Save, modifier = track("save-quit"),
+        ) {
+            if (!a.savingSnapshot) {
+                host.open = null
+                a.onSaveToStorage()
+            }
+        }
         if (a.pipSupported) DrawerActionButton(stringResource(R.string.pip_title), Icons.Outlined.PictureInPictureAlt, modifier = track("pip")) {
             host.open = null
             a.onPip()
@@ -1185,6 +1202,11 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
         )
         if (a.pipSupported) ToggleRow(host, "pip-auto", stringResource(R.string.pip_auto), null,
             a.pipAutoEnter, chipModifier = track("pip-auto"), onChange = a.onPipAutoEnter)
+        a.sessionSnapshots?.let { on ->
+            ToggleRow(host, "session-snapshots", stringResource(R.string.session_snapshots),
+                stringResource(R.string.session_snapshots_hint), on,
+                chipModifier = track("session-snapshots"), onChange = a.onSessionSnapshots)
+        }
     }
     if (a.isHomeApp) SettingsGroup(stringResource(R.string.drawer_android_apps), key = "session-apps",
         detail = a.androidApps.take(3).joinToString(", ") { it.label }) {

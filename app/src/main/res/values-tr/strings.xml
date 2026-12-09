@@ -316,6 +316,21 @@
     <string name="mode_suspend_steam_note">Otomatik: duraklatır, gösterilince devam eder. Yerel: önce Steam\'i uykuya hazırlar. Manuel: Devam et\'i bekler. Asla: çalışmaya devam eder.</string>
     <string name="mode_background_downloads">İndirmeleri sürdür</string>
     <string name="mode_background_downloads_hint">Steam etkin olarak indirme yaparken arka planda askıya almayı erteler.</string>
+    <string name="session_snapshots">Depolamaya kaydet</string>
+    <string name="session_snapshots_hint">Oturum menüsüne Dondur ve çık ekler. Oyun dahil tüm oturum, yeniden başlatmadan sonra bile siz çözene kadar Donduruldu bölümünde bekler. Bir sonraki başlatmada geçerli olur.</string>
+    <string name="drawer_save_quit">Dondur ve çık</string>
+    <string name="snapshot_saving">Donduruluyor…</string>
+    <string name="snapshot_freezing">Donduruluyor…</string>
+    <string name="snapshot_frozen">Donduruldu</string>
+    <string name="snapshot_thawing">Çözülüyor…</string>
+    <string name="frozen_session">Donduruldu</string>
+    <string name="frozen_thaw">Çöz</string>
+    <string name="frozen_thaw_game">%1$s oyununu çöz</string>
+    <string name="frozen_discard">At</string>
+    <string name="frozen_detail">%1$s donduruldu · %2$s</string>
+    <string name="frozen_empty">Dondurulmuş bir şey yok. Bir oturumu menüsünden dondurun; siz çözene veya atana kadar burada bekler. Uygulama güncellemesi dondurulmuş oturumları siler.</string>
+    <string name="frozen_busy">Bunu çözmek için çalışan oturumu durdurun.</string>
+    <string name="snapshot_save_failed">Oturum kaydedilemedi: %1$s</string>
     <string name="mode_suspend_note">Otomatik: arka planda duraklatır, gösterilince devam eder. Manuel: Devam et\'i bekler. Asla: çalışmaya devam eder.</string>
     <string name="mode_startup">Başlangıç</string>
     <string name="mode_startup_session">Açılışta başlat</string>
@@ -1848,7 +1863,6 @@
     <string name="game_sync_err_steam_library">Steam kütüphanesi kullanılamıyor</string>
     <string name="game_sync_err_previous_sd">Önceki SD kütüphanesi kullanılamıyor</string>
     <string name="game_sync_err_game_storage">Oyun depolama alanı kullanılamıyor</string>
-    <string name="game_sync_err_added_games">Eklenen oyunlar klasörü kullanılamıyor</string>
     <string name="game_sync_err_manifests">Steam manifest dosyaları kullanılamıyor</string>
     <string name="content_system_many">Birçok sistem</string>
     <string name="fm_drive_internal">Dahili</string>
@@ -4205,4 +4219,12 @@
     <string name="theme_custom_rgb">RGB modu</string>
     <string name="theme_custom_rgb_hint">Ana rengi ve vurgu rengini gökkuşağının tüm renkleri arasında döndürür.</string>
     <string name="theme_custom_rgb_locked">Etkin olduğunda RGB modu tarafından kontrol edilir.</string>
+    <string name="shader_prep_title">Gölgelendiricileri hazırla</string>
+    <string name="shader_prep_button">Hazırla</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d oyun hazır</item>
+        <item quantity="other">%d oyun hazır</item>
+    </plurals>
+    <string name="shader_prep_failed">Başarısız: %1$s</string>
+    <string name="shader_prep_clear">Gölgelendirici önbelleğini temizle</string>
 </resources>

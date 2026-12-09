@@ -316,6 +316,21 @@
     <string name="mode_suspend_steam_note">Automat pune pe pauză și reia atunci când este afișată. Nativ pregătește Steam pentru repaus mai întâi. Manual așteaptă Reluare. Niciodată continuă să ruleze.</string>
     <string name="mode_background_downloads">Continuă descărcările</string>
     <string name="mode_background_downloads_hint">Întârzie suspendarea în fundal cât timp Steam descarcă activ.</string>
+    <string name="session_snapshots">Salvează în stocare</string>
+    <string name="session_snapshots_hint">Adaugă Îngheață și ieși în meniul sesiunii. Întreaga sesiune, inclusiv jocul, așteaptă în Înghețată până o dezgheți, chiar și după o repornire. Se aplică la următoarea pornire.</string>
+    <string name="drawer_save_quit">Îngheață și ieși</string>
+    <string name="snapshot_saving">Se îngheață…</string>
+    <string name="snapshot_freezing">Se îngheață…</string>
+    <string name="snapshot_frozen">Înghețată</string>
+    <string name="snapshot_thawing">Se dezgheață…</string>
+    <string name="frozen_session">Înghețată</string>
+    <string name="frozen_thaw">Dezgheață</string>
+    <string name="frozen_thaw_game">Dezgheață %1$s</string>
+    <string name="frozen_discard">Renunță</string>
+    <string name="frozen_detail">Înghețată %1$s · %2$s</string>
+    <string name="frozen_empty">Nimic nu este înghețat. Înghețați o sesiune din meniul ei și va aștepta aici până o dezghețați sau renunțați la ea. O actualizare a aplicației șterge sesiunile înghețate.</string>
+    <string name="frozen_busy">Opriți sesiunea în desfășurare pentru a o dezgheța pe aceasta.</string>
+    <string name="snapshot_save_failed">Sesiunea nu a putut fi salvată: %1$s</string>
     <string name="mode_suspend_note">Automat pune pe pauză în fundal și reia atunci când este afișată. Manual așteaptă Reluare. Niciodată continuă să ruleze.</string>
     <string name="mode_startup">Pornire</string>
     <string name="mode_startup_session">Deschide la pornire</string>
@@ -1875,7 +1890,6 @@
     <string name="game_sync_err_steam_library">Biblioteca Steam nu este disponibilă</string>
     <string name="game_sync_err_previous_sd">Biblioteca SD anterioară nu este disponibilă</string>
     <string name="game_sync_err_game_storage">Stocarea jocurilor nu este disponibilă</string>
-    <string name="game_sync_err_added_games">Folderul de jocuri adăugate nu este disponibil</string>
     <string name="game_sync_err_manifests">Manifestele Steam nu sunt disponibile</string>
     <string name="content_system_many">Multe sisteme</string>
     <string name="fm_drive_internal">Internă</string>
@@ -4245,4 +4259,13 @@
     <string name="theme_custom_rgb">Mod RGB</string>
     <string name="theme_custom_rgb_hint">Parcurge culorile curcubeului pentru culoarea principală și cea de evidențiere.</string>
     <string name="theme_custom_rgb_locked">Este controlat de modul RGB cât timp este activat.</string>
+    <string name="shader_prep_title">Pregătește shaderele</string>
+    <string name="shader_prep_button">Pregătește</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d joc pregătit</item>
+        <item quantity="few">%d jocuri pregătite</item>
+        <item quantity="other">%d de jocuri pregătite</item>
+    </plurals>
+    <string name="shader_prep_failed">Eșuat: %1$s</string>
+    <string name="shader_prep_clear">Șterge memoria cache a shaderelor</string>
 </resources>
