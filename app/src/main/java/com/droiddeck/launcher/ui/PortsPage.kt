@@ -526,18 +526,19 @@ private fun GameFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatal
     val p = row.port
     val key = "${p.id}/${need?.id}"
     // DroidDeck's store installs are Windows builds, so a port that needs the macOS or Linux build is not offered them.
-    val local = if (need?.os != null) emptyList() else row.found.filter { it.installed }
-    val ownedOnly = row.found.filter { !it.installed && it.copy.item != null }
+    // A port that runs only one store's build is never offered another store's copy, download or install.
+    val onlyStore = PortCatalog.storeOnly(p, need)
+    val usable = row.found.filter { onlyStore == null || it.copy.store == onlyStore }
+    val local = if (need?.os != null) emptyList() else usable.filter { it.installed }
+    val ownedOnly = usable.filter { !it.installed && it.copy.item != null }
     var source by remember(key, local.size) { mutableStateOf(local.firstOrNull()?.copy?.folder) }
     var customSource by remember(key) { mutableStateOf<File?>(null) }
     // An owned Steam copy can be downloaded straight into the port's folder, as the build the port needs.
-    // A port that runs only one store's build is never offered another store's download.
-    val onlyStore = PortCatalog.storeOnly(p, need)
-    val steamAppId = row.found.firstOrNull { it.copy.store == Store.STEAM }?.copy?.id?.toIntOrNull()?.takeIf { onlyStore == null || onlyStore == Store.STEAM }
+    val steamAppId = usable.firstOrNull { it.copy.store == Store.STEAM }?.copy?.id?.toIntOrNull()
     val os = need?.os ?: "windows"
     val osName = when (os) { "macos" -> "macOS"; "linux" -> "Linux"; else -> "Windows" }
     // GOG installs the Windows build, so it can download straight into the folder only for ports that use that build.
-    val gogItem = if (os == "windows") row.found.firstOrNull { it.copy.store == Store.GOG && it.copy.item != null }?.copy?.item else null
+    val gogItem = if (os == "windows") usable.firstOrNull { it.copy.store == Store.GOG && it.copy.item != null }?.copy?.item else null
     var remote by remember(key, steamAppId, gogItem?.id) {
         mutableStateOf(if (local.isNotEmpty()) null else if (steamAppId != null) Store.STEAM else if (gogItem != null) Store.GOG else null)
     }

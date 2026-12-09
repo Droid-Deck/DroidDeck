@@ -362,6 +362,7 @@ class PortsTest {
         assertEquals(Store.GOG, PortCatalog.storeOnly(sonic, need("Cyberpunk 2077 for macOS, version 2.5 (GOG).")))
         assertEquals(Store.STEAM, PortCatalog.storeOnly(sonic, need("Use the Steam version of the game.")))
         assertNull(PortCatalog.storeOnly(sonic, need("Your copy from GOG or Steam works.")))
+        assertNull(PortCatalog.storeOnly(sonic, need("Use the Steam or GOG version of the game.")))
         assertNull(PortCatalog.storeOnly(sonic, need("Copy the game folder.")))
     }
 
