@@ -35,6 +35,8 @@ data class SavedInputLayout(
     val rotated: List<InputSurfaceElement> = emptyList(),
     val rotatedAspect: Float = 0f,
     val rotatedScale: Float = 1f,
+    val frameWidth: Int = 0,
+    val frameHeight: Int = 0,
 ) {
     val editable get() = template == InputLayoutTemplate.CUSTOM
     val overlay get() = (origin ?: id).let { it == InputLibraries.OVERLAY || it.startsWith("migrated.layout.") }

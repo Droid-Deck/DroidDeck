@@ -145,7 +145,7 @@ class InputLibraryGamesTest {
         assertEquals(portrait, migrated.activeLayout(false, InputRole.PRIMARY))
         assertEquals(bottom, migrated.activeLayout(false, InputRole.SECONDARY))
         assertEquals(80, ControllerPrefs.onScreenOpacity(context))
-        assertEquals(17, JSONObject(prefs.getString("library", null)!!).getInt("version"))
+        assertEquals(18, JSONObject(prefs.getString("library", null)!!).getInt("version"))
 
         ControllerPrefs.setOnScreenOpacity(context, 25)
         assertEquals(portrait, library().activeLayout(false, InputRole.PRIMARY))

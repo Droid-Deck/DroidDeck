@@ -63,7 +63,7 @@ import com.droiddeck.launcher.session.SessionState
 private data class SurfaceSnapshot(val elements: List<InputSurfaceElement>, val actions: Map<String, InputAction>,
     val clicks: Map<String, InputAction>, val scale: Float, val aspect: Float, val hidden: Set<InputCommand>)
 
-private class GamepadScaler(private val context: android.content.Context, private val width: Int, private val height: Int,
+private class GamepadScaler(private val context: android.content.Context, val width: Int, val height: Int,
     private val layout: SavedInputLayout) {
     private fun generator(scale: Float) = LegacyGamepadLayout(context, width, height, scale = scale)
     val ids = generator(1f).elements().map { it.id }.toSet()
@@ -80,6 +80,7 @@ private class GamepadScaler(private val context: android.content.Context, privat
 private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputBindings, val defaults: List<InputSurfaceElement>? = null,
     private val defaultsFrame: Float = 0f, private var gamepad: GamepadScaler? = null, snap: Boolean = true) {
     val hasGamepad get() = gamepad != null
+    val gamepadFrame get() = gamepad?.let { it.width to it.height }
     var elements by mutableStateOf(layout.elements)
     var actions by mutableStateOf(preset.elements)
     var clicks by mutableStateOf(preset.clicks)
@@ -299,8 +300,9 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
             // A name cleared while typing keeps the control's earlier name rather than failing the save.
             val named = draft.elements.map { e -> if (e.name.isNotBlank()) e
                 else e.copy(name = savedLayout.elements.firstOrNull { it.id == e.id }?.name?.takeIf { it.isNotBlank() } ?: e.control.label) }
+            val frame = draft.gamepadFrame
             return library.withLayout(OnScreenLayout.withFrame(context, layout, named, draft.aspect, draft.layoutScale)
-                .let { it.copy(style = it.style.copy(hidden = draft.hidden)) }).withPreset(bindings.copy(
+                .let { it.copy(style = it.style.copy(hidden = draft.hidden), frameWidth = frame?.first ?: it.frameWidth, frameHeight = frame?.second ?: it.frameHeight) }).withPreset(bindings.copy(
                     elements = draft.actions.filterKeys { id -> draft.elements.any { it.id == id } },
                     clicks = draft.clicks.filterKeys { id -> draft.elements.any { it.id == id && it.hasClick } },
                 ))

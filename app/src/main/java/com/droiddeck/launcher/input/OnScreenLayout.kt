@@ -353,7 +353,8 @@ object OnScreenLayout {
                 ?.takeIf { it.size == 2 && it.all { size -> size > 0 } }?.let { it[0] to it[1] }
             val aspectSize = layout.aspect.takeIf { layout.overlay && it > 0f }
                 ?.let { (it * height).roundToInt().coerceAtLeast(1) to height }
-            for ((w, h) in listOfNotNull(named, width to height, aspectSize, long to short, short to long).distinct()) {
+            val frame = (layout.frameWidth to layout.frameHeight).takeIf { it.first > 0 && it.second > 0 }
+            for ((w, h) in listOfNotNull(named, frame, width to height, aspectSize, long to short, short to long).distinct()) {
                 val generator = LegacyGamepadLayout(display, w, h, scale = layout.scale)
                 val sizedGenerator = LegacyGamepadLayout(
                     display, w, h, scale = layout.scale,

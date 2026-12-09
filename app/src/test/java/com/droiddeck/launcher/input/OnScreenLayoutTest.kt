@@ -383,6 +383,16 @@ class OnScreenLayoutTest {
 
     private fun round(v: Float) = Math.round(v * 10000f) / 10000f
 
+    @Test @Config(qualifiers = "w1092dp-h984dp-land-xhdpi")
+    fun theDefaultPadResetOnAnotherScreenShapeIsTheDefaultHere() {
+        SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_DECK)
+        val (w, h) = 2184 to 1968
+        val here = OnScreenLayout.elements(context, gamepad().copy(elements = LegacyGamepadLayout(context, w, h).elements(), aspect = 0f), w, h, Rect())
+        val elsewhere = OnScreenLayout.elements(context, gamepad().copy(elements = LegacyGamepadLayout(context, 1920, 1080).elements(), aspect = 1920f / 1080f,
+            frameWidth = 1920, frameHeight = 1080), w, h, Rect())
+        assertEquals(here.map { it.id to round(it.x) to round(it.y) }, elsewhere.map { it.id to round(it.x) to round(it.y) })
+    }
+
     @Test @Config(qualifiers = "w853dp-h480dp-land-xhdpi")
     fun aLayoutEditedOnAWideScreenKeepsItsDpadAndFaceButtonsTogetherOnANearlySquareOne() {
         val layout = gamepad()
