@@ -66,21 +66,13 @@ int main(void) {
     assert(system_frc_active(4 * s) == 0);
     puts("PASS: system frame interpolation property");
 
-    assert(system_frc_probe(10 * s) == 0);
-    system_frc_set_probe(1, 10 * s);
-    assert(system_frc_probe(10 * s) == 1);
-    assert(system_frc_probe(10 * s + 3 * half - 1) == 1);
-    assert(system_frc_probe(10 * s + 3 * half) == 0);
-    assert(system_frc_probe(19 * s + half) == 0);
-    assert(system_frc_probe(20 * s) == 1);
-    assert(system_frc_probe(60 * s) == 1);
-    assert(system_frc_probe(70 * s) == 0);
-    system_frc_set_probe(1, 75 * s);
-    assert(system_frc_probe(75 * s) == 1);
-    assert(system_frc_probe(20 * s) == 0);
+    assert(system_frc_probe() == 0);
+    system_frc_set_probe(1);
+    assert(system_frc_probe() == 1);
+    assert(system_frc_probe() == 1);
     assert(g_gpp_gets == 1);
-    system_frc_set_probe(0, 80 * s);
-    assert(system_frc_probe(20 * s) == 0);
+    system_frc_set_probe(0);
+    assert(system_frc_probe() == 0);
     puts("PASS: system frame interpolation probe");
     return 0;
 }

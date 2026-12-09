@@ -1489,7 +1489,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         kotlinx.coroutines.delay(3000)
                     }
                 }
-                LaunchedEffect(drawerOpen, AgentGuest.focusRevision) { armSystemFrcProbe() }
                 LaunchedEffect(drawerOpen, achievementsOpen, AgentGuest.focusRevision, StoreAchievements.revision) {
                     if (!drawerOpen && !achievementsOpen) {
                         achievementsInFront = null
@@ -2025,7 +2024,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onSystemFrc = { on ->
                 SessionPrefs.setSystemFrcProbe(this@SessionActivity, SessionState.mode, on)
                 systemFrcOn = on
-                if (com.droiddeck.launcher.wayland.CompositorHost.isStarted) WaylandCompositor.nativeSetSystemFrcProbe(on)
+                updateSystemFrcProbe()
             },
             lowLatency = lowLatency,
             onLowLatency = { on ->
@@ -2954,6 +2953,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         backDoubleTapMs = SessionPrefs.backDoubleTapMs(this)
         lowLatency = SessionPrefs.lowLatency(this)
         systemFrcOn = SessionPrefs.systemFrcProbe(this, SessionState.mode)
+        updateSystemFrcProbe()
         evdevMouseOn = SessionPrefs.evdevMouse(this)
         if (!evdevMouseOn) releaseEvdevMouse()
         directCursorOn = SessionPrefs.directCursor(this)
@@ -3238,7 +3238,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             SessionState.hdr = on
             WaylandCompositor.nativeSetHdrOutput(on)
             WaylandCompositor.nativeSetZeroCopy(on || SessionPrefs.zeroCopy(this, mode) && composedOutputFree())
-            WaylandCompositor.nativeSetSystemFrcProbe(SessionPrefs.systemFrcSupported && SessionPrefs.systemFrcProbe(this, mode))
+            WaylandCompositor.nativeSetSystemFrcProbe(
+                SessionPrefs.systemFrcSupported && SessionPrefs.systemFrcProbe(this, mode) && !hasWindowFocus()
+            )
             Log.i(TAG, "hdr: " + (if (on) "on" else "off") + " for this $mode session")
         }
         com.droiddeck.launcher.gpu.DriverSetupLog.write(this, "compositor.start driver=$driverId")
@@ -6604,12 +6606,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
 
-    /** Each layer switch of the probe risks a black frame, so it only runs for a minute after a new game, the menu
-     *  opening or closing, or the window's focus changing (as a maker's game panel opens): when the player is likely
-     *  to switch interpolation on. */
-    private fun armSystemFrcProbe() {
-        if (systemFrcOn && SessionPrefs.systemFrcSupported && com.droiddeck.launcher.wayland.CompositorHost.isStarted)
-            WaylandCompositor.nativeSetSystemFrcProbe(true)
+    /** Honor's Game Space panel takes this window's focus while open, and only offers interpolation once frames reach
+     *  the app's own surface. Sending them there only while the window lacks focus keeps play free of the black frame
+     *  or hitch each switch off the game's layer can cost. */
+    private fun updateSystemFrcProbe() {
+        if (!com.droiddeck.launcher.wayland.CompositorHost.isStarted) return
+        WaylandCompositor.nativeSetSystemFrcProbe(systemFrcOn && SessionPrefs.systemFrcSupported && !hasWindowFocus())
     }
 
     private val systemFrcTipShown = mutableSetOf<String>()
@@ -7410,7 +7412,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        armSystemFrcProbe()
+        updateSystemFrcProbe()
         if (!hasFocus) com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this)
         if (!hasFocus) backQamInput.cancel()
         if (!hasFocus) backTaps.cancel()

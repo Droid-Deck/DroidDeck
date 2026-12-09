@@ -51,7 +51,7 @@ class SystemFrcTest(unittest.TestCase):
         self.assertIn('const int frc_ok = !g_scene_layer_only && !vkp_quest_layer_presentation() && hdr_route == 0 && hs.n_hdr == 0;',
                       compositor)
         self.assertIn('const int sys_frc = frc_ok && system_frc_active(now_ns());', compositor)
-        self.assertIn('!framegen && !bfi && hdr_route == 0 && system_frc_probe(now_ns());', compositor)
+        self.assertIn('!framegen && !bfi && hdr_route == 0 && system_frc_probe();', compositor)
         self.assertIn('if (bfi && (hdr_route == 1 || (hdr_route == 0 && hs.n_hdr > 0))) hdr_route = 2;', compositor)
         self.assertIn('!bfi && !sys_frc && !frc_probe && !cardboard', compositor)
         self.assertIn('const int blocked = sys_frc ? 5 : frc_probe ? 6 :', compositor)

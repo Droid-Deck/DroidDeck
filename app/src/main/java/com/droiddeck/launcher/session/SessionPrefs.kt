@@ -1963,8 +1963,12 @@ object SessionPrefs {
         null
     }
 
-    /** Qualcomm's GPP frame interpolation, which some makers' game assistants switch on per app. */
+    /** Qualcomm's GPP frame interpolation as Honor's Game Space switches it on per app. DroidDeck starts it by leaving
+     *  the game's layer while the Game Space panel has the window's focus, which other makers' assistants may not do. */
     val systemFrcSupported: Boolean by lazy {
+        val honor = android.os.Build.MANUFACTURER.equals("HONOR", ignoreCase = true) ||
+            android.os.Build.BRAND.equals("HONOR", ignoreCase = true)
+        if (!honor) return@lazy false
         try {
             Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
                 .invoke(null, "vendor.gpp.create_frc_extension") == "1"

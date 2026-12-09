@@ -3331,7 +3331,7 @@ static void render_scene(void) {
     const int pass_on = fx_on || framegen;
     tell_overlay_planes();
     /* Probes stay off frame generation, and off HDR scenes the cursor moved to another route. */
-    const int frc_probe = frc_ok && !sys_frc && !framegen && !bfi && hdr_route == 0 && system_frc_probe(now_ns());
+    const int frc_probe = frc_ok && !sys_frc && !framegen && !bfi && hdr_route == 0 && system_frc_probe();
     const int fg_layer = framegen && !sys_frc && !g_mirror_capture && hdr_route == 0 && framegen_fits_layer();
     g_framegen_layer = fg_layer;
     int li = (g_zero_copy && !g_mirror_capture && (!framegen || fg_layer) && !bfi && !sys_frc && !frc_probe && !cardboard &&
