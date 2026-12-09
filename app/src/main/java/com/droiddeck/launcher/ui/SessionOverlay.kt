@@ -1014,7 +1014,10 @@ private fun SystemFrcSettings(
     host: MenuHost, on: Boolean, frameGenOn: Boolean, track: (String) -> Modifier, onChange: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    val tooLarge = remember { SessionPrefs.systemFrcScreenTooLarge(context) }
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val tooLarge = remember(config.screenWidthDp, config.screenHeightDp, config.densityDpi) {
+        SessionPrefs.systemFrcScreenTooLarge(context)
+    }
     val interpolating = rememberSystemFrcInterpolating()
     val status = stringResource(when (interpolating) {
         true -> R.string.system_frc_status_on
@@ -1027,7 +1030,7 @@ private fun SystemFrcSettings(
             chipModifier = track("system-frame-interpolation"), onChange = onChange)
         SettingsRow(stringResource(R.string.system_frc_status_label), status) {}
         // Both would interpolate: DroidDeck's generated frames reach the app's surface, where the assistant adds its own.
-        if (on && frameGenOn && interpolating == true)
+        if (frameGenOn && interpolating == true)
             SettingsRow(stringResource(R.string.system_frc_warning_title), stringResource(R.string.system_frc_framegen_warning)) {}
         if (on && tooLarge)
             SettingsRow(stringResource(R.string.system_frc_warning_title), stringResource(R.string.system_frc_screen_warning)) {}

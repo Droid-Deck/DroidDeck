@@ -142,6 +142,7 @@ import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.ProtonDefault
 import com.droiddeck.launcher.session.SelectedGameProfile
+import com.droiddeck.launcher.session.SystemFrcTips
 import com.droiddeck.launcher.session.WinComponents
 import com.droiddeck.launcher.ui.CursorOverlay
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -6887,20 +6888,29 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
      *  keeps play free of the black frame or hitch each switch off the game's layer can cost. */
     private fun updateSystemFrcProbe() {
         if (!com.droiddeck.launcher.wayland.CompositorHost.isStarted) return
+        // The launcher can change the setting while this activity stays resumed beside it.
+        systemFrcOn = SessionPrefs.systemFrcProbe(this, SessionState.mode)
         WaylandCompositor.nativeSetSystemFrcProbe(systemFrcOn && SessionPrefs.systemFrcSupported && !hasWindowFocus())
     }
 
-    private val systemFrcTipShown = mutableSetOf<String>()
+    private var systemFrcTipPending = false
     private val systemFrcUneven: () -> Unit = { runOnUiThread { maybeShowSystemFrcTip() } }
 
-    /** Once per game and session, unless turned off for good: how to give the interpolation a steady frame rate. */
+    /** Once per game and session, unless turned off for good: how to give the interpolation a steady frame rate.
+     *  Waits for the session to be on screen and focused, since the tip is a dialog. */
     private fun maybeShowSystemFrcTip() {
+        systemFrcTipPending = false
         if (isFinishing || !systemFrcOn || !SessionPrefs.systemFrcSupported || SessionPrefs.systemFrcTipOff(this)) return
         if (SessionPrefs.systemFrcInterpolating() == true) return
-        if (!systemFrcTipShown.add(SessionState.gameId ?: "session")) return
+        if (!resumed || pipUi || !hasWindowFocus()) {
+            systemFrcTipPending = true
+            return
+        }
+        val game = frameGenActiveGameId?.toString() ?: SessionState.gameId ?: "session"
+        if (!SystemFrcTips.claim(SessionState.sessionId, game)) return
         android.app.AlertDialog.Builder(this)
             .setTitle(R.string.system_frc_tip_title)
-            .setMessage(R.string.system_frc_tip_body)
+            .setMessage(if (noSteamSession()) R.string.system_frc_tip_body_no_steam else R.string.system_frc_tip_body)
             .setPositiveButton(android.R.string.ok, null)
             .setNeutralButton(R.string.system_frc_tip_never) { _, _ -> SessionPrefs.setSystemFrcTipOff(this) }
             .show()
@@ -7691,6 +7701,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         updateSystemFrcProbe()
+        if (hasFocus && systemFrcTipPending) maybeShowSystemFrcTip()
         if (!hasFocus) com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this)
         if (!hasFocus) backQamInput.cancel()
         if (!hasFocus) backTaps.cancel()

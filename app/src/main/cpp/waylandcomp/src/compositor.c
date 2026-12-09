@@ -3486,8 +3486,9 @@ static void render_scene(void) {
                 if ((!layer_was_shown || (g_layer_show_wait && g_layer_show_wait < LAYER_OVERLAP_FRAMES)) &&
                     hdr_route == 0 && hs.n_hdr == 0) {
                     settle_unwaited();
-                    rendered = vkp_render(w, h, dl.d, dl.n) == 0;
-                    g_layer_show_wait = rendered ? (layer_was_shown ? g_layer_show_wait + 1 : 1) : 0;
+                    rendered = vkp_render_without_framegen(w, h, dl.d, dl.n) == 0;
+                    /* A failed copy keeps the overlap pending for the retry instead of falling back to black. */
+                    g_layer_show_wait = layer_was_shown ? g_layer_show_wait + rendered : 1;
                 } else {
                     g_layer_show_wait = 0;
                     rendered = vkp_base_black(w, h) == 0;

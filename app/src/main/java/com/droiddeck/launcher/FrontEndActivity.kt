@@ -2196,6 +2196,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             stopRightStickScroll()
         }
         if (hasFocus) {
+            // The session's drawer can change it while both windows show.
+            settingsMode?.let { if (systemFrcProbeOn != null) systemFrcProbeOn = SessionPrefs.systemFrcProbe(this, it) }
             com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, false)
             applyLauncherFullscreen()
         }

@@ -1984,7 +1984,7 @@ object SessionPrefs {
     }
 
     /** Qualcomm's Hexagon (HEXLP) interpolation skips surfaces larger than 1728x3840, either way round ("fallback to
-     *  FRC 1x"); the app's surface is the screen's size. Other GPP paths have no known limit, so only HEXLP phones warn. */
+     *  FRC 1x"); the app's surface fills its window. Other GPP paths have no known limit, so only HEXLP phones warn. */
     fun systemFrcScreenTooLarge(context: Context): Boolean {
         val hexlp = try {
             (Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
@@ -1995,7 +1995,7 @@ object SessionPrefs {
         if (!hexlp) return false
         val wm = context.getSystemService(android.view.WindowManager::class.java) ?: return false
         val (w, h) = if (android.os.Build.VERSION.SDK_INT >= 30) {
-            wm.maximumWindowMetrics.bounds.let { it.width() to it.height() }
+            wm.currentWindowMetrics.bounds.let { it.width() to it.height() }
         } else {
             val m = android.util.DisplayMetrics()
             @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(m)

@@ -35,6 +35,7 @@ object SystemFrcPacing {
             // The first frame, or a pause (menu, suspend): start over.
             windowStartNs = nowNs
             frames = 0
+            unevenWindows = 0
             return
         }
         if (frames < intervals.size) intervals[frames] = nowNs - previous
@@ -66,5 +67,21 @@ object SystemFrcPacing {
         var onTime = 0
         for (i in 0 until n) if (kotlin.math.abs(intervals[i] - period) <= period / 8) onTime++
         return onTime < n * ON_TIME_SHARE
+    }
+}
+
+/** Games that already showed the pacing tip in this session; outlives the session's activity. */
+object SystemFrcTips {
+    private var session: String? = null
+    private val shown = mutableSetOf<String>()
+
+    /** True the first time [game] asks in [sessionId]. */
+    @Synchronized
+    fun claim(sessionId: String?, game: String): Boolean {
+        if (sessionId != session) {
+            session = sessionId
+            shown.clear()
+        }
+        return shown.add(game)
     }
 }

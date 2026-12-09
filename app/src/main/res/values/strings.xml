@@ -2906,6 +2906,7 @@
     <string name="system_frc_title">System frame interpolation</string>
     <string name="system_frc_tip_title">Uneven frame rate</string>
     <string name="system_frc_tip_body">This game\'s frames arrive unevenly, so the phone\'s frame interpolation may not start. Cap the game in Steam\'s performance overlay (for example to 30), and set the game\'s own frame limit higher (for example 60), so Steam alone sets the pace.</string>
+    <string name="system_frc_tip_body_no_steam">This game\'s frames arrive unevenly, so the phone\'s frame interpolation may not start. Set DroidDeck\'s Frame limit on the Performance page (for example to 30), and set the game\'s own frame limit higher (for example 60), so DroidDeck alone sets the pace.</string>
     <string name="system_frc_tip_never">Don\'t show again</string>
     <string name="system_frc_status_label">Interpolation now</string>
     <string name="system_frc_status_on">On: the phone is interpolating this game</string>
