@@ -254,6 +254,16 @@ static int copy_memfd_contents(int from, int to, off_t size) {
     return 0;
 }
 
+// Kernels that refuse an app the reopen of its memfd can refuse chmod on memfds too; the copy then keeps the mode
+// memfd_create gave it.
+static int give_copy_mode(int copy, mode_t mode) {
+    struct stat made;
+    if (call_orig_syscall(SYS_fstat, (unsigned long)copy, (unsigned long)&made, 0, 0, 0, 0) == 0 && (made.st_mode & 07777) == mode)
+        return 0;
+    if (call_orig_syscall(SYS_fchmod, (unsigned long)copy, mode, 0, 0, 0, 0) == 0) return 0;
+    return errno == EACCES || errno == EPERM ? 0 : -1;
+}
+
 static int copy_of_memfd(int src, int flags) {
     char link[48], target[PATH_MAX];
     snprintf(link, sizeof(link), "/proc/thread-self/fd/%d", src);
@@ -275,7 +285,7 @@ static int copy_of_memfd(int src, int flags) {
     if (copy < 0) return -1;
     int ok = copy_memfd_contents(src, (int)copy, st.st_size) == 0 &&
         call_orig_syscall(SYS_lseek, (unsigned long)copy, 0, SEEK_SET, 0, 0, 0) == 0 &&
-        call_orig_syscall(SYS_fchmod, (unsigned long)copy, st.st_mode & 07777, 0, 0, 0, 0) == 0 &&
+        give_copy_mode((int)copy, st.st_mode & 07777) == 0 &&
         call_orig_syscall(SYS_fcntl, (unsigned long)copy, F_ADD_SEALS, (unsigned long)(seals | F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK), 0, 0, 0) == 0;
     if (!ok) {
         call_orig_syscall(SYS_close, (unsigned long)copy, 0, 0, 0, 0, 0);

@@ -601,6 +601,11 @@
     <string name="perf_pace_cores">Ahorrar energía en juegos estables</string>
     <string name="perf_pace_cores_hint">Ejecuta un juego en los núcleos más lentos mientras mantiene una tasa de fotogramas estable, y lo devuelve a sus núcleos habituales cuando se queda atrás.</string>
     <string name="perf_client_ui">Interfaz del cliente</string>
+    <string name="perf_steam_ui">Interfaz de Steam</string>
+    <string name="perf_steam_ui_lite">Interfaz de Steam más ligera</string>
+    <string name="perf_steam_ui_lite_hint">Desactiva el desenfoque y las animaciones decorativas largas de Steam, que hacen lento Big Picture cuando Steam dibuja sin la GPU (la mayoría de los dispositivos Mali). Auto las desactiva en ese caso. Se aplica al iniciar Steam.</string>
+    <string name="perf_steam_download_pause">Pausar descargas mientras usas los controles</string>
+    <string name="perf_steam_download_pause_hint">Las descargas de Steam se pausan al presionar un botón y continúan 30 segundos después de la última pulsación, para que Big Picture responda bien. No mientras la página de Descargas esté abierta. Auto lo hace cuando Steam dibuja sin la GPU. Se aplica al iniciar Steam.</string>
     <string name="perf_glthread">GL con subprocesos</string>
     <string name="perf_glthread_hint">Puede hacer los menús de Steam más ágiles.</string>
     <string name="perf_zink">Zink: descriptores diferidos</string>
@@ -1941,7 +1946,6 @@
     <string name="game_sync_err_steam_library">La biblioteca de Steam no está disponible</string>
     <string name="game_sync_err_previous_sd">La biblioteca anterior de la SD no está disponible</string>
     <string name="game_sync_err_game_storage">El almacenamiento de juegos no está disponible</string>
-    <string name="game_sync_err_added_games">La carpeta de juegos agregados no está disponible</string>
     <string name="game_sync_err_manifests">Los manifiestos de Steam no están disponibles</string>
     <string name="content_system_many">Varios sistemas</string>
     <string name="fm_drive_internal">Interno</string>
@@ -4239,4 +4243,13 @@
     <string name="theme_custom_rgb">Modo RGB</string>
     <string name="theme_custom_rgb_hint">Alterna los colores principal y de resaltado por todo el arcoíris.</string>
     <string name="theme_custom_rgb_locked">Controlado por el modo RGB mientras esté activado.</string>
+    <string name="shader_prep_title">Preparar sombreadores</string>
+    <string name="shader_prep_button">Preparar</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d juego listo</item>
+        <item quantity="other">%d juegos listos</item>
+        <item quantity="many">%d de juegos listos</item>
+    </plurals>
+    <string name="shader_prep_failed">Falló: %1$s</string>
+    <string name="shader_prep_clear">Borrar caché de sombreadores</string>
 </resources>

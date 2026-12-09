@@ -603,6 +603,11 @@
     <string name="perf_pace_cores">Oszczędzaj energię w stabilnych grach</string>
     <string name="perf_pace_cores_hint">Uruchamia grę na wolniejszych rdzeniach, dopóki utrzymuje stabilną liczbę klatek, a gdy zaczyna nie nadążać, przywraca jej zwykłe rdzenie.</string>
     <string name="perf_client_ui">Interfejs klienta</string>
+    <string name="perf_steam_ui">Interfejs Steam</string>
+    <string name="perf_steam_ui_lite">Lżejszy interfejs Steam</string>
+    <string name="perf_steam_ui_lite_hint">Wyłącza rozmycie i długie animacje dekoracyjne Steam, które spowalniają Big Picture, gdy Steam rysuje bez GPU (większość urządzeń z Mali). W trybie Auto są wtedy wyłączone. Obowiązuje od uruchomienia Steam.</string>
+    <string name="perf_steam_download_pause">Wstrzymuj pobieranie podczas używania sterowania</string>
+    <string name="perf_steam_download_pause_hint">Pobieranie w Steam wstrzymuje się po naciśnięciu przycisku i wznawia się 30 sekund po ostatnim naciśnięciu, aby Big Picture działał płynnie. Nie przy otwartej stronie Pobieranie. W trybie Auto dzieje się tak, gdy Steam rysuje bez GPU. Obowiązuje od uruchomienia Steam.</string>
     <string name="perf_glthread">Wielowątkowy GL</string>
     <string name="perf_glthread_hint">Może poprawić responsywność menu Steam.</string>
     <string name="perf_zink">Zink: leniwe deskryptory</string>
@@ -1890,7 +1895,6 @@
     <string name="game_sync_err_steam_library">Biblioteka Steam jest niedostępna</string>
     <string name="game_sync_err_previous_sd">Poprzednia biblioteka na karcie SD jest niedostępna</string>
     <string name="game_sync_err_game_storage">Miejsce na gry jest niedostępne</string>
-    <string name="game_sync_err_added_games">Folder dodanych gier jest niedostępny</string>
     <string name="game_sync_err_manifests">Manifesty Steam są niedostępne</string>
     <string name="content_system_many">Wiele systemów</string>
     <string name="fm_drive_internal">Wewnętrzna</string>
@@ -4281,4 +4285,14 @@
     <string name="theme_custom_rgb">Tryb RGB</string>
     <string name="theme_custom_rgb_hint">Zmienia kolor główny i kolor wyróżnienia przez wszystkie barwy tęczy.</string>
     <string name="theme_custom_rgb_locked">Po włączeniu steruje tym tryb RGB.</string>
+    <string name="shader_prep_title">Przygotuj shadery</string>
+    <string name="shader_prep_button">Przygotuj</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d gra gotowa</item>
+        <item quantity="few">%d gry gotowe</item>
+        <item quantity="many">%d gier gotowych</item>
+        <item quantity="other">%d gry gotowej</item>
+    </plurals>
+    <string name="shader_prep_failed">Niepowodzenie: %1$s</string>
+    <string name="shader_prep_clear">Wyczyść pamięć podręczną shaderów</string>
 </resources>

@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -96,7 +99,7 @@ private fun DockedMenu(page: SessionDrawerPage) = PreviewHost {
 /** The bottom screen's bar on a panel: the panel's name is the screen picker. */
 @Composable
 private fun BottomPanelBar() = PreviewHost {
-    val modes = secondScreenModes(false, deckPad = false, dashboard = true, desktop = false)
+    val modes = secondScreenModes(false, deckPad = false, sessionPanels = true, desktop = false)
     Column(Modifier.fillMaxSize().background(Color.Black)) {
         BottomScreenBar(BottomBarModel("Keyboard + trackpad", {}, {}, {}, {},
             listOf(BarExtra("Keyboard", icon = R.drawable.ic_bottom_keyboard) {}),
@@ -104,6 +107,26 @@ private fun BottomPanelBar() = PreviewHost {
     }
 }
 
+/** Settings › Performance as the launcher embeds it, with the Steam interface choices on Auto. */
+@Composable
+private fun Performance() = PreviewHost {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState())) {
+        PerformancePage(
+            cores = (0..7).map { CoreRow(it, "cpu$it") }, clientOverride = false, clientCores = emptySet(), gameCores = setOf(4, 5, 6, 7),
+            paceCores = true, tuSysmem = false, zinkLazy = false, glThread = false, noGlError = false, noXalia = false, fastSync = true,
+            syncFallback = false, fsyncFirst = false, gamescopeRealtime = false, gpuClockPin = false,
+            steamUiLite = com.droiddeck.launcher.session.SessionPrefs.STEAM_UI_AUTO,
+            steamDownloadPause = com.droiddeck.launcher.session.SessionPrefs.STEAM_UI_AUTO,
+            nativeDesktopAvailable = false, desktopAsUser = false, cursorComposite = false, guestHostname = "droiddeck", phantomWarning = null,
+            onClientOverride = {}, onPaceCores = {}, onTuSysmem = {}, onZinkLazy = {}, onGlThread = {}, onNoGlError = {}, onNoXalia = {},
+            onFastSync = {}, onSyncFallback = {}, onFsyncFirst = {}, onGamescopeRealtime = {}, onGpuClockPin = {}, onSteamUiLite = {},
+            onSteamDownloadPause = {}, onDesktopAsUser = {}, onCursorComposite = {}, onGuestHostname = {}, onClientCore = { _, _ -> },
+            onGameCore = { _, _ -> }, onDismiss = {}, embedded = true,
+        )
+    }
+}
+
+@DroidDeckPreviews @Composable private fun PerformancePreview() = Performance()
 @DroidDeckPreviews @Composable private fun SessionMenuDockedPreview() = DockedMenu(SessionDrawerPage.CONTROLLER)
 @DroidDeckPreviews @Composable private fun SessionMenuDockedDisplayPreview() = DockedMenu(SessionDrawerPage.DISPLAY)
 @DroidDeckPreviews @Composable private fun BottomPanelBarPreview() = BottomPanelBar()
@@ -133,4 +156,5 @@ internal val previewCases: List<PreviewCase> = listOf(
     PreviewCase("session-menu-docked") { DockedMenu(SessionDrawerPage.CONTROLLER) },
     PreviewCase("session-menu-docked-display") { DockedMenu(SessionDrawerPage.DISPLAY) },
     PreviewCase("bottom-panel-bar") { BottomPanelBar() },
+    PreviewCase("performance") { Performance() },
 )

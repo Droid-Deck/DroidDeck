@@ -52,7 +52,7 @@ internal fun sampleState(
     ready: Boolean = true,
 ): FrontEndState = FrontEndState(
     installed = "ubuntu-r1", ready = ready, available = "ubuntu-r1", busy = false, stage = "", percent = 0,
-    desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "Off", romsDir = null, logsEnabled = true,
+    desktopInstalled = true, offlineAccount = null, frameGenLabel = "Off", romsDir = null, logsEnabled = true,
     steamGames = games, emulators = emptyList(), running = null, navigate = navigate,
 )
 
@@ -60,7 +60,7 @@ internal val sampleActions: FrontEndActions = FrontEndActions(
     onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {}, onRom = {}, onResume = {},
     onSteamSettings = {}, onDesktopSettings = {}, onInstallPackage = {}, onRemovePackage = {}, onRuntime = {},
     onFrameGenPick = {}, onProtons = {}, onComponents = {}, onPerformance = {}, onRoms = {},
-    onFiles = {}, onLogs = {}, onOffline = {},
+    onFiles = {}, onLogs = {},
     onSetPhantomProcessLimit = { _, _ -> },
 )
 
@@ -81,7 +81,7 @@ internal fun sampleDrawerActions(
     secondScreenMode = secondScreen ?: SecondScreenMode.NONE, onSecondScreenMode = {}, secondScreenNone = secondScreen == null,
     secondScreenDisplays = listOfNotNull(secondScreen?.let { SecondScreenDisplay(2, "Built-in · 1240×1080") }),
     selectedSecondScreenDisplay = if (secondScreen != null) 2 else -1, onSecondScreenDisplay = {},
-    gameSwapAvailable = secondScreen != null, dashboardAvailable = secondScreen != null,
+    gameSwapAvailable = secondScreen != null, sessionPanelsAvailable = secondScreen != null,
     onKeyboard = {}, onHardwareKeyboard = {},
     onSteamMenu = if (steam) ({}) else null, onQam = if (steam) ({}) else null,
     onLaunchAndroidApp = { _, _ -> }, onBackground = {}, onShareLogs = {}, onStop = {}, onClose = {},

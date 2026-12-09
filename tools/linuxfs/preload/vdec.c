@@ -1118,10 +1118,14 @@ static const struct {
     { "drmIoctl", (void *)drm_ioctl },
 };
 
+void *dd_real_sym(const char *name, const char *const *libs);
+
+static const char *const sdl_libs[] = {"libSDL2-2.0.so.0", "libSDL3.so.0", NULL};
+
 void *SDL_LoadObject(const char *name) {
     static void *(*real)(const char *);
     if (name && strcmp(name, "libdrm.so.2") == 0 && vd_enabled()) return &vd_drm_handle;
-    if (!real) real = (void *(*)(const char *))dlsym(RTLD_NEXT, "SDL_LoadObject");
+    if (!real) real = (void *(*)(const char *))dd_real_sym("SDL_LoadObject", sdl_libs);
     return real ? real(name) : NULL;
 }
 
@@ -1132,14 +1136,14 @@ void *SDL_LoadFunction(void *handle, const char *name) {
             if (strcmp(drm_table[i].name, name) == 0) return drm_table[i].fn;
         return NULL;
     }
-    if (!real) real = (void *(*)(void *, const char *))dlsym(RTLD_NEXT, "SDL_LoadFunction");
+    if (!real) real = (void *(*)(void *, const char *))dd_real_sym("SDL_LoadFunction", sdl_libs);
     return real ? real(handle, name) : NULL;
 }
 
 void SDL_UnloadObject(void *handle) {
     static void (*real)(void *);
     if (handle == &vd_drm_handle) return;
-    if (!real) real = (void (*)(void *))dlsym(RTLD_NEXT, "SDL_UnloadObject");
+    if (!real) real = (void (*)(void *))dd_real_sym("SDL_UnloadObject", sdl_libs);
     if (real) real(handle);
 }
 

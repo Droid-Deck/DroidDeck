@@ -24,7 +24,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.ViewSidebar
 import androidx.compose.material.icons.outlined.Wallpaper
@@ -240,7 +243,10 @@ internal val SecondScreenMode.icon: ImageVector get() = when (this) {
     SecondScreenMode.TERMINAL -> Icons.Outlined.Terminal
     SecondScreenMode.DECK_CONTROLS -> Icons.Outlined.SportsEsports
     SecondScreenMode.CUSTOM_CONTROLS -> Icons.Outlined.Tune
-    SecondScreenMode.DASHBOARD -> Icons.Outlined.Dashboard
+    SecondScreenMode.IN_GAME_STATS -> Icons.Filled.Speed
+    SecondScreenMode.DOWNLOADS -> Icons.Filled.Download
+    SecondScreenMode.SCREENSHOTS -> Icons.Filled.Image
+    SecondScreenMode.CHAT_VOICE -> Icons.Filled.People
     SecondScreenMode.GUIDES -> Icons.Outlined.MenuBook
     SecondScreenMode.MIRROR -> Icons.Outlined.CropFree
     SecondScreenMode.STEAM_QAM -> Icons.Outlined.ViewSidebar

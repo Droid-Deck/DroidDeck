@@ -514,6 +514,43 @@ class EgoCorePlanTest(unittest.TestCase):
         self.assertIn("added a copy of its 4-core plan", result.stderr)
 
 
+class ReplayEnvRecordTest(unittest.TestCase):
+    def launch(self, shader, command=None, **extra):
+        env = {"STEAM_COMPAT_SHADER_PATH": str(shader), "TU_DEBUG": "sysmem", "MESA_SHADER_CACHE_DIR": str(shader),
+               "VK_DRIVER_FILES": "/drivers/icd.json", "WINEDEBUG": "-all", "SteamAppId": "42", **extra}
+        with mock.patch("os.execvpe") as execute:
+            MODULE["start_process"](command or ["/proton", "waitforexitandrun", "game.exe"], env, None)
+        return env, execute
+
+    def test_game_launch_records_only_driver_and_cache_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, execute = self.launch(Path(tmp))
+            self.assertEqual((Path(tmp) / "droiddeck-replay.env").read_text(),
+                             "MESA_SHADER_CACHE_DIR=%s\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/drivers/icd.json\n" % tmp)
+            self.assertEqual(execute.call_args.args[2], env)
+
+    def test_other_calls_powervr_and_missing_folders_record_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.launch(Path(tmp), ["/proton", "run", "setup.exe"])
+            self.assertFalse((Path(tmp) / "droiddeck-replay.env").exists())
+            self.launch(Path(tmp) / "missing")
+            self.assertFalse((Path(tmp) / "missing").exists())
+            with mock.patch.dict(MODULE["record_replay_env"].__globals__,
+                                 {"system_graphics_launch": lambda command, env: (command, env)}):
+                self.launch(Path(tmp), DROIDDECK_POWERVR_RUNTIME="/runtime")
+            self.assertFalse((Path(tmp) / "droiddeck-replay.env").exists())
+
+    def test_a_linked_settings_file_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            target.write_text("kept")
+            shader = Path(tmp) / "shader"
+            shader.mkdir()
+            (shader / "droiddeck-replay.env").symlink_to(target)
+            self.launch(shader)
+            self.assertEqual(target.read_text(), "kept")
+
+
 class SystemGraphicsLaunchTest(unittest.TestCase):
     def test_start_configures_ubisoft_with_proton_before_wrapping_the_game(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2338,6 +2375,30 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertEqual((result["FEX_TSOENABLED"], result["FEX_VECTORTSOENABLED"]), ("1", "0"))
             performance["games"] = {"3405340": {"FEX_TSOENABLED": "0"}}
             self.assertEqual(MODULE["apply_config"]({}, performance, "3405340", env)["FEX_TSOENABLED"], "0")
+
+    def test_mono_games_keep_fex_code_tracking_over_the_preset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def game(*names):
+                for name in names:
+                    (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(tmp) / name).touch()
+                return str(Path(tmp) / names[0])
+
+            current = game("ULTRAKILL/ULTRAKILL.exe", "ULTRAKILL/UnityPlayer.dll",
+                           "ULTRAKILL/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll")
+            legacy = game("Old/Old.exe", "Old/Old_Data/Mono/mono.dll")
+            store = game("Store/.droiddeck-launch.bat", "Store/Bin/Old.exe", "Store/Bin/Old_Data/Mono/mono.dll")
+            (Path(tmp) / "Store/.droiddeck-store.json").write_text('{"exe": "Bin\\\\Old.exe"}')
+            il2cpp = game("Crab Game/Crab Game.exe", "Crab Game/UnityPlayer.dll", "Crab Game/GameAssembly.dll")
+            for exe in (current, legacy, store):
+                env = {"FEX_SMCCHECKS": "none", "FEX_TSOENABLED": "0"}
+                self.assertTrue(MODULE["mono_code_tracking"](exe, env), exe)
+                self.assertEqual(env, {"FEX_SMCCHECKS": "mtrack", "FEX_TSOENABLED": "0"})
+            for exe, value in ((il2cpp, "none"), (current, "full"), (current, None)):
+                env = {} if value is None else {"FEX_SMCCHECKS": value}
+                before = dict(env)
+                self.assertIsNone(MODULE["mono_code_tracking"](exe, env))
+                self.assertEqual(env, before)
 
     def test_a_new_fix_only_needs_registering(self):
         with tempfile.TemporaryDirectory() as tmp:

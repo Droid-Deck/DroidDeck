@@ -214,6 +214,26 @@ class SessionSecondScreenTest {
         }
     }
 
+    @Test fun bottomScreenOffOverlayStaysAboveTheDockedMenu() {
+        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
+        val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val panel = SecondScreenPresentation(activity, display, {}, {}, {}, menu = {})
+        try {
+            panel.show()
+            panel.showMenu(true)
+            panel.screenOff()
+            val overlay: View = ReflectionHelpers.getField(panel, "sleepView")
+            val menu: View = ReflectionHelpers.getField(panel, "menuView")
+            val frame = overlay.parent as ViewGroup
+            assertSame(frame, menu.parent)
+            assertEquals(View.VISIBLE, overlay.visibility)
+            assertEquals(1f, overlay.alpha, 0f)
+            assertTrue(frame.indexOfChild(menu) < frame.indexOfChild(overlay))
+        } finally {
+            panel.closeControls()
+        }
+    }
+
     @Test fun terminalOpenedBeforeItWasReadyIsRetriedButOtherPanelsAreLeftAlone() {
         SessionState.mode = SessionService.MODE_STEAM
         val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
@@ -237,13 +257,20 @@ class SessionSecondScreenTest {
         }
     }
 
-    @Test fun profileRefreshLeavesTerminalAndDashboardIntact() {
+    @Test fun theBottomScreenPickerListsEachFormerDashboardPage() {
+        val modes = secondScreenModes(none = false, deckPad = false, sessionPanels = true, desktop = false, steam = true)
+        assertEquals(SecondScreenMode.dashboardPanels, modes.filter { it.dashboardPanel })
+        assertEquals(modes.size, modes.distinct().size)
+        assertTrue(modes.none { it.id == "dashboard" })
+    }
+
+    @Test fun profileRefreshLeavesTerminalAndStandalonePanelsIntact() {
         val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
         val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
-        val panel = SecondScreenPresentation(activity, display, {}, {}, {}, dashboard = { androidx.compose.material3.Text("Dashboard") })
+        val panel = SecondScreenPresentation(activity, display, {}, {}, {}, panel = { { androidx.compose.material3.Text("Panel") } })
         try {
             panel.show()
-            for (mode in listOf(SecondScreenMode.TERMINAL, SecondScreenMode.DASHBOARD)) {
+            for (mode in listOf(SecondScreenMode.TERMINAL) + SecondScreenMode.dashboardPanels) {
                 panel.showMode(mode)
                 val root = panel.window!!.decorView
                 val before = descendants(root).toList()
