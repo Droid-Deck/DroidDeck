@@ -50,10 +50,13 @@ internal fun sampleState(
     games: List<Library.SteamGame> = sampleGames,
     navigate: String? = null,
     ready: Boolean = true,
+    frozen: androidx.compose.ui.graphics.ImageBitmap? = null,
 ): FrontEndState = FrontEndState(
     installed = "ubuntu-r1", ready = ready, available = "ubuntu-r1", busy = false, stage = "", percent = 0,
     desktopInstalled = true, offlineAccount = null, frameGenLabel = "Off", romsDir = null, logsEnabled = true,
-    steamGames = games, emulators = emptyList(), running = null, navigate = navigate,
+    steamGames = games, emulators = emptyList(), running = if (frozen != null) "Sonic Mania" else null, navigate = navigate,
+    frozenSessions = if (frozen != null) listOf(FrozenEntry("slot-1", "Sonic Mania", System.currentTimeMillis() - 12 * 60_000, 2_100_000_000L, frozen)) else emptyList(),
+    sessionSnapshots = frozen != null, sessionRunning = frozen != null,
 )
 
 internal val sampleActions: FrontEndActions = FrontEndActions(
@@ -66,7 +69,7 @@ internal val sampleActions: FrontEndActions = FrontEndActions(
 
 /** The in-game menu's actions with settled sample values; its switches do nothing. */
 internal fun sampleDrawerActions(
-    steam: Boolean = true, desktop: Boolean = false, secondScreen: SecondScreenMode? = null,
+    steam: Boolean = true, desktop: Boolean = false, secondScreen: SecondScreenMode? = null, inputGame: Pair<String, String>? = null,
 ): DrawerActions = DrawerActions(
     steam = steam, desktop = desktop, title = if (!steam && !desktop) "Hades" else null,
     isHomeApp = false, androidApps = emptyList(),
@@ -76,7 +79,7 @@ internal fun sampleDrawerActions(
     oscMode = SessionPrefs.OSC_AUTO, onOsc = {},
     suspendPolicy = SessionPrefs.SUSPEND_MANUAL, onSuspendPolicy = {},
     backActionsInverted = false, onBackActionsInverted = {},
-    touchMode = SessionPrefs.TOUCH_AUTO, onTouch = {}, touchAuto = "Auto (direct)",
+    touchMode = SessionPrefs.TOUCH_AUTO, onTouch = {}, touchAuto = "direct",
     fexPreset = "", onFexPreset = {},
     secondScreenMode = secondScreen ?: SecondScreenMode.NONE, onSecondScreenMode = {}, secondScreenNone = secondScreen == null,
     secondScreenDisplays = listOfNotNull(secondScreen?.let { SecondScreenDisplay(2, "Built-in · 1240×1080") }),
@@ -85,4 +88,5 @@ internal fun sampleDrawerActions(
     onKeyboard = {}, onHardwareKeyboard = {},
     onSteamMenu = if (steam) ({}) else null, onQam = if (steam) ({}) else null,
     onLaunchAndroidApp = { _, _ -> }, onBackground = {}, onShareLogs = {}, onStop = {}, onClose = {},
+    inputGame = inputGame, gesturesForGame = inputGame != null, onEditLayout = {},
 )

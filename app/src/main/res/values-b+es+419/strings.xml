@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG adaptativo %1$d</string>
     <string name="lsfg_needs_steam">Requiere Lossless Scaling en Steam</string>
     <string name="lsfg_problem_failed">LSFG no pudo preparar sus shaders desde Lossless.dll</string>
+    <string name="lsfg_npu_title">Usar la NPU</string>
+    <string name="lsfg_npu_hint">Pasa el cálculo de movimiento de LSFG de la GPU a la NPU. Agrega un cuadro de retraso.</string>
+    <string name="lsfg_npu_checking">Comprobando la NPU</string>
+    <string name="lsfg_npu_unavailable">Las apps no pueden usar la NPU de este dispositivo</string>
+    <string name="lsfg_npu_dll">Esta versión de Lossless Scaling no funciona con la NPU</string>
+    <string name="lsfg_npu_failed">El motor de la NPU no se inició</string>
     <string name="hud_fg_unsupported">%1$s: no compatible</string>
     <string name="hud_fg_failed">%1$s: falló el motor</string>
     <string name="hud_fg_needs_lossless">%1$s: requiere Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Táctil</string>
     <string name="mode_pen_button">Botón lateral</string>
     <string name="mode_osc">Controles en pantalla</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto muestra los controles en pantalla cuando no hay ningún control conectado.</string>
     <string name="osc_steam_touch">Táctil de Steam (beta)</string>
     <string name="osc_style_next_session">Los controles táctiles de Steam se activan en la próxima sesión de Steam</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">Auto pausa y reanuda al mostrarse. Nativo prepara Steam para la suspensión primero. Manual espera a Reanudar. Nunca sigue ejecutándose.</string>
     <string name="mode_background_downloads">Mantener las descargas activas</string>
     <string name="mode_background_downloads_hint">Retrasa la suspensión en segundo plano mientras Steam esté descargando.</string>
+    <string name="session_snapshots">Guardar en el almacenamiento</string>
+    <string name="session_snapshots_hint">Agrega Congelar y salir al menú de la sesión. Toda la sesión, juego incluido, espera en Congelada hasta que la descongeles, incluso después de reiniciar. Se aplica en el próximo inicio.</string>
+    <string name="drawer_save_quit">Congelar y salir</string>
+    <string name="snapshot_saving">Congelando…</string>
+    <string name="snapshot_freezing">Congelando…</string>
+    <string name="snapshot_frozen">Congelada</string>
+    <string name="snapshot_thawing">Descongelando…</string>
+    <string name="frozen_session">Congelada</string>
+    <string name="frozen_thaw">Descongelar</string>
+    <string name="frozen_thaw_game">Descongelar %1$s</string>
+    <string name="frozen_discard">Descartar</string>
+    <string name="frozen_detail">Congelada %1$s · %2$s</string>
+    <string name="frozen_empty">No hay nada congelado. Congela una sesión desde su menú y esperará aquí hasta que la descongeles o la descartes. Una actualización de la app elimina las sesiones congeladas.</string>
+    <string name="frozen_busy">Detén la sesión en curso para descongelar esta.</string>
+    <string name="snapshot_save_failed">No se pudo guardar la sesión: %1$s</string>
     <string name="mode_suspend_note">Auto pausa en segundo plano y reanuda al mostrarse. Manual espera a Reanudar. Nunca sigue ejecutándose.</string>
     <string name="mode_startup">Inicio</string>
     <string name="mode_startup_session">Abrir al iniciar</string>
@@ -4244,12 +4264,12 @@
     <string name="theme_custom_rgb_hint">Alterna los colores principal y de resaltado por todo el arcoíris.</string>
     <string name="theme_custom_rgb_locked">Controlado por el modo RGB mientras esté activado.</string>
     <string name="shader_prep_title">Preparar sombreadores</string>
-    <string name="shader_prep_button">Preparar</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="one">%d juego listo</item>
-        <item quantity="other">%d juegos listos</item>
-        <item quantity="many">%d de juegos listos</item>
-    </plurals>
+    <string name="shader_prep_complete">Completo</string>
+    <string name="shader_prep_waiting">En espera</string>
     <string name="shader_prep_failed">Falló: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Preparar manualmente</string>
+    <string name="shader_prep_start">Preparar</string>
+    <string name="shader_prep_preparing">Preparando shaders</string>
     <string name="shader_prep_clear">Borrar caché de sombreadores</string>
 </resources>

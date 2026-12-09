@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG adaptacyjne %1$d</string>
     <string name="lsfg_needs_steam">Wymaga Lossless Scaling ze Steam</string>
     <string name="lsfg_problem_failed">Nie udało się przygotować shaderów LSFG z pliku Lossless.dll</string>
+    <string name="lsfg_npu_title">Użyj NPU</string>
+    <string name="lsfg_npu_hint">Przenosi obliczanie ruchu LSFG z GPU na NPU. Dodaje opóźnienie jednej klatki.</string>
+    <string name="lsfg_npu_checking">Sprawdzanie NPU</string>
+    <string name="lsfg_npu_unavailable">Aplikacje nie mogą używać NPU tego urządzenia</string>
+    <string name="lsfg_npu_dll">Ta wersja Lossless Scaling nie działa z NPU</string>
+    <string name="lsfg_npu_failed">Silnik NPU nie uruchomił się</string>
     <string name="hud_fg_unsupported">%1$s: nieobsługiwane</string>
     <string name="hud_fg_failed">%1$s: błąd silnika</string>
     <string name="hud_fg_needs_lossless">%1$s: wymaga Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Dotyk</string>
     <string name="mode_pen_button">Przycisk boczny</string>
     <string name="mode_osc">Sterowanie ekranowe</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto pokazuje sterowanie, gdy nie jest podłączony żaden kontroler.</string>
     <string name="osc_steam_touch">Dotyk Steam (beta)</string>
     <string name="osc_style_next_session">Sterowanie dotykowe Steam zacznie działać od następnej sesji Steam</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">„Auto” wstrzymuje i wznawia po powrocie. „Natywnie” najpierw przygotowuje Steam do uśpienia. „Ręcznie” czeka na „Wznów”. „Nigdy” nie przerywa działania.</string>
     <string name="mode_background_downloads">Nie przerywaj pobierania</string>
     <string name="mode_background_downloads_hint">Opóźnia wstrzymanie w tle, gdy Steam aktywnie pobiera.</string>
+    <string name="session_snapshots">Zapisz w pamięci</string>
+    <string name="session_snapshots_hint">Dodaje Zamroź i zakończ do menu sesji. Cała sesja wraz z grą czeka w Zamrożona, aż ją rozmrozisz, nawet po ponownym uruchomieniu. Działa od następnego uruchomienia.</string>
+    <string name="drawer_save_quit">Zamroź i zakończ</string>
+    <string name="snapshot_saving">Zamrażanie…</string>
+    <string name="snapshot_freezing">Zamrażanie…</string>
+    <string name="snapshot_frozen">Zamrożona</string>
+    <string name="snapshot_thawing">Rozmrażanie…</string>
+    <string name="frozen_session">Zamrożona</string>
+    <string name="frozen_thaw">Rozmroź</string>
+    <string name="frozen_thaw_game">Rozmroź %1$s</string>
+    <string name="frozen_discard">Odrzuć</string>
+    <string name="frozen_detail">Zamrożona %1$s · %2$s</string>
+    <string name="frozen_empty">Nic nie jest zamrożone. Zamroź sesję z jej menu, a będzie tu czekać, aż ją rozmrozisz lub odrzucisz. Aktualizacja aplikacji usuwa zamrożone sesje.</string>
+    <string name="frozen_busy">Zatrzymaj uruchomioną sesję, aby rozmrozić tę.</string>
+    <string name="snapshot_save_failed">Nie udało się zapisać sesji: %1$s</string>
     <string name="mode_suspend_note">„Auto” wstrzymuje w tle i wznawia po powrocie. „Ręcznie” czeka na „Wznów”. „Nigdy” nie przerywa działania.</string>
     <string name="mode_startup">Uruchamianie</string>
     <string name="mode_startup_session">Otwórz przy uruchomieniu</string>
@@ -4286,13 +4306,12 @@
     <string name="theme_custom_rgb_hint">Zmienia kolor główny i kolor wyróżnienia przez wszystkie barwy tęczy.</string>
     <string name="theme_custom_rgb_locked">Po włączeniu steruje tym tryb RGB.</string>
     <string name="shader_prep_title">Przygotuj shadery</string>
-    <string name="shader_prep_button">Przygotuj</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="one">%d gra gotowa</item>
-        <item quantity="few">%d gry gotowe</item>
-        <item quantity="many">%d gier gotowych</item>
-        <item quantity="other">%d gry gotowej</item>
-    </plurals>
+    <string name="shader_prep_complete">Ukończono</string>
+    <string name="shader_prep_waiting">Oczekiwanie</string>
     <string name="shader_prep_failed">Niepowodzenie: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Przygotuj ręcznie</string>
+    <string name="shader_prep_start">Przygotuj</string>
+    <string name="shader_prep_preparing">Przygotowywanie shaderów</string>
     <string name="shader_prep_clear">Wyczyść pamięć podręczną shaderów</string>
 </resources>

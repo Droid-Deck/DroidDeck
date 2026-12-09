@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptif %1$d</string>
     <string name="lsfg_needs_steam">Memerlukan Lossless Scaling di Steam</string>
     <string name="lsfg_problem_failed">LSFG tidak dapat menyiapkan shader-nya dari Lossless.dll</string>
+    <string name="lsfg_npu_title">Gunakan NPU</string>
+    <string name="lsfg_npu_hint">Memindahkan perhitungan gerakan LSFG dari GPU ke NPU. Menambah penundaan satu frame.</string>
+    <string name="lsfg_npu_checking">Memeriksa NPU</string>
+    <string name="lsfg_npu_unavailable">Aplikasi tidak dapat menggunakan NPU perangkat ini</string>
+    <string name="lsfg_npu_dll">Versi Lossless Scaling ini tidak berfungsi dengan NPU</string>
+    <string name="lsfg_npu_failed">Mesin NPU gagal dimulai</string>
     <string name="hud_fg_unsupported">%1$s: tidak didukung</string>
     <string name="hud_fg_failed">%1$s: mesin gagal</string>
     <string name="hud_fg_needs_lossless">%1$s: memerlukan Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Sentuhan</string>
     <string name="mode_pen_button">Tombol samping</string>
     <string name="mode_osc">Kontrol di layar</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Otomatis menampilkan kontrol saat tidak ada pengontrol yang terhubung.</string>
     <string name="osc_steam_touch">Sentuhan Steam (beta)</string>
     <string name="osc_style_next_session">Kontrol sentuh Steam dimulai pada sesi Steam berikutnya</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">Otomatis menjeda dan melanjutkan saat ditampilkan. Native menyiapkan Steam untuk tidur terlebih dahulu. Manual menunggu Lanjutkan. Tidak pernah terus berjalan.</string>
     <string name="mode_background_downloads">Pertahankan unduhan tetap berjalan</string>
     <string name="mode_background_downloads_hint">Menunda penjedaan latar belakang saat Steam sedang aktif mengunduh.</string>
+    <string name="session_snapshots">Simpan ke penyimpanan</string>
+    <string name="session_snapshots_hint">Menambahkan Bekukan dan keluar ke menu sesi. Seluruh sesi, termasuk game, menunggu di Dibekukan sampai Anda mencairkannya, bahkan setelah memulai ulang. Berlaku pada mulai berikutnya.</string>
+    <string name="drawer_save_quit">Bekukan dan keluar</string>
+    <string name="snapshot_saving">Membekukan…</string>
+    <string name="snapshot_freezing">Membekukan…</string>
+    <string name="snapshot_frozen">Dibekukan</string>
+    <string name="snapshot_thawing">Mencairkan…</string>
+    <string name="frozen_session">Dibekukan</string>
+    <string name="frozen_thaw">Cairkan</string>
+    <string name="frozen_thaw_game">Cairkan %1$s</string>
+    <string name="frozen_discard">Buang</string>
+    <string name="frozen_detail">Dibekukan %1$s · %2$s</string>
+    <string name="frozen_empty">Tidak ada yang dibekukan. Bekukan sesi dari menunya dan sesi itu menunggu di sini sampai Anda mencairkan atau membuangnya. Pembaruan aplikasi menghapus sesi yang dibekukan.</string>
+    <string name="frozen_busy">Hentikan sesi yang sedang berjalan untuk mencairkan sesi ini.</string>
+    <string name="snapshot_save_failed">Sesi tidak dapat disimpan: %1$s</string>
     <string name="mode_suspend_note">Otomatis menjeda di latar belakang dan melanjutkan saat ditampilkan. Manual menunggu Lanjutkan. Tidak pernah terus berjalan.</string>
     <string name="mode_startup">Mulai</string>
     <string name="mode_startup_session">Buka saat peluncuran</string>
@@ -4176,10 +4196,12 @@
     <string name="theme_custom_rgb_hint">Menggilir warna utama dan sorotan melalui seluruh spektrum pelangi.</string>
     <string name="theme_custom_rgb_locked">Dikendalikan oleh mode RGB saat aktif.</string>
     <string name="shader_prep_title">Siapkan shader</string>
-    <string name="shader_prep_button">Siapkan</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="other">%d game siap</item>
-    </plurals>
+    <string name="shader_prep_complete">Selesai</string>
+    <string name="shader_prep_waiting">Menunggu</string>
     <string name="shader_prep_failed">Gagal: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Siapkan secara manual</string>
+    <string name="shader_prep_start">Siapkan</string>
+    <string name="shader_prep_preparing">Menyiapkan shader</string>
     <string name="shader_prep_clear">Hapus cache shader</string>
 </resources>
