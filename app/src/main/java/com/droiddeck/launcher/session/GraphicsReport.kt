@@ -71,8 +71,12 @@ object GraphicsReport {
             else -> "user (picked on its own)"
         })
         val linux = SessionPrefs.linuxDriver(context)
-        appendLine("runtime driver: " + (com.droiddeck.launcher.gpu.DeviceInfo.hostRoute(context)
-            ?.let { "$it (picked ${linux.ifEmpty { "runtime default" }}, not used)" } ?: linux.ifEmpty { "(runtime default)" }))
+        if (SessionState.mode == SessionService.MODE_DESKTOP && "DD_VKBRIDGE=1" in guest && guest.any { it.startsWith("DD_VKBRIDGE_FALLBACK_ICD=") }) {
+            appendLine("runtime driver at session start: the Mali bridge (KDE checks $linux for desktop applications)")
+        } else {
+            appendLine("runtime driver: " + (com.droiddeck.launcher.gpu.DeviceInfo.hostRoute(context)
+                ?.let { "$it (picked ${linux.ifEmpty { "runtime default" }}, not used)" } ?: linux.ifEmpty { "(runtime default)" }))
+        }
         if (linux.isNotEmpty()) {
             val dir = com.droiddeck.launcher.gpu.LinuxVulkanDriverManager(context).getDriverDir(linux)
             appendLine("runtime driver dir: ${dir.path} (" + (dir.listFiles()?.filter { it.name.endsWith(".so") }?.joinToString { it.name } ?: "missing") + ")")
@@ -194,6 +198,10 @@ object GraphicsReport {
             val audio = File(dir, "audio.log").takeIf { it.isFile }?.readText().orEmpty()
             report.appendText(buildString {
                 limits?.let { appendLine("open files limit: $it") }
+                File(dir, "desktop.log").takeIf { it.isFile }?.useLines { desktop ->
+                    desktop.firstOrNull { it.startsWith("== droiddeck-desktop: KWin uses MaliBridge") }
+                        ?.let { appendLine(it.removePrefix("== droiddeck-desktop: ")) }
+                }
                 fellBack?.let {
                     if (fallbackReason == "memory") appendLine("!! MALI BRIDGE FELL BACK: memory sharing = none (no method passed the server's self-test); the session ran on $it")
                     else appendLine("!! MALI BRIDGE FELL BACK: the self-test failed images or draws; the session ran on $it")
