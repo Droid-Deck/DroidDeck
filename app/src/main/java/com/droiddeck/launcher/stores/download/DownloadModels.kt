@@ -7,6 +7,10 @@ enum class DownloadStage { MANIFEST, DOWNLOAD, VERIFY, INSTALL, DONE }
 
 enum class DownloadState { QUEUED, RUNNING, PAUSED, INSTALLED, FAILED, CANCELLED }
 
+// What a Recomps job does, read from its id: copying game files ("Copying"/"Copied") or fetching a store build into a
+// port's folder ("Downloaded" rather than "Installed"). Other entries are store installs.
+enum class DownloadVerb { INSTALL, COPY, FETCH }
+
 data class DownloadEntry(
     val store: Store,
     val id: String,
@@ -37,6 +41,13 @@ data class DownloadEntry(
     /** Set for jobs that are not a store install, e.g. "recomps:<port id>"; such rows open where they came from instead of a game. */
     val origin: String? = null,
 ) {
+    val verb: DownloadVerb get() = when {
+        origin == null -> DownloadVerb.INSTALL
+        id.startsWith("recomps-data-") -> DownloadVerb.COPY
+        id.startsWith("recomps-store-") -> DownloadVerb.FETCH
+        else -> DownloadVerb.INSTALL
+    }
+
     fun passed(s: DownloadStage): Boolean = state == DownloadState.INSTALLED || (stagesPassed and (1 shl s.ordinal)) != 0
 
     val key: String get() = "${store.id}:$id"

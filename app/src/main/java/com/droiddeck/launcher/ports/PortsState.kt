@@ -32,6 +32,8 @@ object PortsState {
     var found by mutableStateOf<Map<String, List<PortMatch.Found>>>(emptyMap())
         private set
     var installed by mutableStateOf<Map<String, PortApk.Installed>>(emptyMap())
+    // Every installed build of each port; [installed] holds the first (the one DroidDeck last installed).
+    var installedAll by mutableStateOf<Map<String, List<PortApk.Installed>>>(emptyMap())
         private set
     var incompatible by mutableStateOf<Set<String>>(emptySet())
         private set
@@ -75,10 +77,11 @@ object PortsState {
             val copies = runCatching { PortMatch.copies(app) }.getOrDefault(emptyList())
             val index = PortMatch.Index(copies)
             val matches = list.associate { it.id to PortMatch.find(it, index) }.filterValues { it.isNotEmpty() }
-            val inst = list.mapNotNull { p -> PortApk.installed(app, p)?.let { p.id to it } }.toMap()
+            val all = list.associate { p -> p.id to PortApk.installedAll(app, p) }.filterValues { it.isNotEmpty() }
+            val inst = all.mapValues { it.value.first() }
             val bad = PortApk.incompatible(app)
             main.post {
-                ports = list; found = matches; installed = inst; incompatible = bad
+                ports = list; found = matches; installed = inst; installedAll = all; incompatible = bad
                 loading = false; loaded = loaded || !offline
                 if (installedAgain) { installedAgain = false; refreshInstalled(app) }
                 if (again) { again = false; refresh(app) }
@@ -97,11 +100,12 @@ object PortsState {
         // Before the first catalog there is nothing to check; the refresh that publishes it checks again afterwards.
         if (list.isEmpty()) { installedAgain = true; return }
         worker.execute {
-            val inst = list.mapNotNull { p -> PortApk.installed(app, p)?.let { p.id to it } }.toMap()
+            val all = list.associate { p -> p.id to PortApk.installedAll(app, p) }.filterValues { it.isNotEmpty() }
+            val inst = all.mapValues { it.value.first() }
             val bad = PortApk.incompatible(app)
             // A refresh that replaced the catalog meanwhile has published its own answer.
             // A catalog that changed meanwhile is read again rather than dropped, so a result found here isn't lost.
-            main.post { if (ports === list) { installed = inst; incompatible = bad } else refreshInstalled(app) }
+            main.post { if (ports === list) { installed = inst; installedAll = all; incompatible = bad } else refreshInstalled(app) }
         }
     }
 
@@ -262,7 +266,7 @@ object PortsState {
     fun copyData(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: PortData.Shape,
                  named: List<String> = emptyList()) {
         val app = context.applicationContext
-        enqueue(app, port, JobKind.DATA, app.getString(R.string.ports_job_copy, port.game.ifBlank { port.name }, port.name), 0) {
+        enqueue(app, port, JobKind.DATA, app.getString(R.string.ports_job_copy, port.game.ifBlank { port.name }), 0) {
             object : DownloadQueue.DownloadJob {
                 private val stop = AtomicBoolean(false)
 

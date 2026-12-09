@@ -32,8 +32,16 @@ card) and every owned game in the signed-in stores (`StoresState.library`).
 
 - A Steam app ID the catalog mentions (a store link, or "Steam … app 10150" in the instructions) decides Steam
   matches alone.
-- Otherwise titles are matched with Decomp Buddy's rules (`src/stores.js`): a subtitle after a colon or dash is
-  fine, a leading possessive ("Sid Meier's") is dropped, and only edition words (GOTY, Gold, Definitive, …) may follow.
+- Otherwise titles are matched after Decomp Buddy's rules (`src/stores.js`): a leading possessive ("Sid Meier's") is
+  dropped and only edition words (GOTY, Gold, Definitive, …) may follow. Stricter than Decomp Buddy, a subtitle after a
+  colon or dash counts only when it names an edition ("Game of the Year Edition", "Director's Cut") or is a tagline
+  starting with "A"/"An" ("Fallout: A Post Nuclear Role Playing Game"): "Fallout" no longer matches "Fallout: New Vegas",
+  nor "Half-Life" "Half-Life: Alyx". Punctuation is ignored ("The Sims: Legacy Collection" is "The Sims™ Legacy
+  Collection"), "Remastered" is another game (Oblivion Remastered is a new engine), and a few Steam remakes sold under the
+  original's name (DOOM 2016, Resident Evil 2/3, Need for Speed Most Wanted 2012) never match by title.
+- A port's builds can each be installed (forks with their own package sit side by side). The page follows the build
+  picked: its version, Open, Uninstall and the game-files folder, whose package name in the instructions is swapped for
+  that build's.
 - Installed copies rank before owned ones, ID matches before title matches. The page says which ("Steam app ID" or
   "same title"), so the player can tell a guess.
 

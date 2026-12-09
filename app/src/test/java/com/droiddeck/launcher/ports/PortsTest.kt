@@ -327,6 +327,18 @@ class PortsTest {
         assertTrue(PortMatch.sameGame("Diablo", "Diablo + Hellfire".substringBefore(" +")))
         assertTrue(PortMatch.sameGame("Batman: Arkham City", "Batman™: Arkham City - Game of the Year Edition"))
         assertFalse(PortMatch.sameGame("Doom", "Doom Eternal"))
+        // Another subtitle is another game; an edition's name or a tagline is not.
+        assertFalse(PortMatch.sameGame("Fallout", "Fallout: New Vegas"))
+        assertFalse(PortMatch.sameGame("Half-Life", "Half-Life: Alyx"))
+        assertFalse(PortMatch.sameGame("Deus Ex", "Deus Ex: Mankind Divided™"))
+        assertFalse(PortMatch.sameGame("Call of Duty", "Call of Duty: Infinite Warfare"))
+        assertTrue(PortMatch.sameGame("Deus Ex", "Deus Ex: Game of the Year Edition"))
+        assertTrue(PortMatch.sameGame("Fallout", "Fallout: A Post Nuclear Role Playing Game"))
+        assertTrue(PortMatch.sameGame("Mafia II", "Mafia II: Definitive Edition"))
+        assertFalse(PortMatch.sameGame("The Elder Scrolls IV: Oblivion", "The Elder Scrolls IV: Oblivion Remastered"))
+        assertTrue(PortMatch.sameGame("The Elder Scrolls IV: Oblivion", "The Elder Scrolls IV: Oblivion Game of the Year Edition (2009)"))
+        // Punctuation doesn't matter.
+        assertTrue(PortMatch.sameGame("The Sims: Legacy Collection", "The Sims™ Legacy Collection"))
     }
 
     @Test fun aSteamIdInTheCatalogDecidesSteamMatches() {
@@ -335,6 +347,18 @@ class PortsTest {
         assertEquals(PortMatch.How.EXACT, PortMatch.how(sonic, copy(Store.STEAM, "200940", "Sonic CD")))
         assertNull(PortMatch.how(sonic, copy(Store.STEAM, "1", "Sonic CD")))
         assertEquals(PortMatch.How.TITLE, PortMatch.how(sonic, copy(Store.GOG, "5", "Sonic CD")))
+        // Steam's DOOM (2016) shares the classic's name; a port of the classic names no id, so the title alone can't place it.
+        val doom = sonic.copy(name = "DOOM", game = "DOOM", aliases = emptyList(), steamAppIds = emptySet())
+        assertNull(PortMatch.how(doom, copy(Store.STEAM, "379720", "DOOM")))
+        assertEquals(PortMatch.How.TITLE, PortMatch.how(doom, copy(Store.STEAM, "2280", "DOOM")))
+    }
+
+    @Test fun recompsJobsSayWhatTheyDoInDownloads() {
+        fun entry(id: String, origin: String?) = com.droiddeck.launcher.stores.download.DownloadEntry(store = Store.STEAM, id = id, name = "x", origin = origin)
+        assertEquals(com.droiddeck.launcher.stores.download.DownloadVerb.COPY, entry("recomps-data-pvz", "recomps:pvz").verb)
+        assertEquals(com.droiddeck.launcher.stores.download.DownloadVerb.FETCH, entry("recomps-store-pvz", "recomps:pvz").verb)
+        assertEquals(com.droiddeck.launcher.stores.download.DownloadVerb.INSTALL, entry("recomps-apk-pvz", "recomps:pvz").verb)
+        assertEquals(com.droiddeck.launcher.stores.download.DownloadVerb.INSTALL, entry("recomps-data-pvz", null).verb)
     }
 
     @Test fun installedCopiesRankBeforeOwnedOnes() {
@@ -530,5 +554,11 @@ class PortsTest {
         assertEquals(listOf("db:devx", "balatro", "sonic-cd"), visiblePorts(rows, "", PortFilter.ALL).map { it.port.id })
         assertEquals(listOf("db:devx", "balatro"), visiblePorts(rows, "", PortFilter.YOURS).map { it.port.id })
         assertEquals(listOf("sonic-cd"), visiblePorts(rows, "sonic", PortFilter.ALL).map { it.port.id })
+        // The sort menu's orders.
+        val byName = visiblePorts(rows, "", PortFilter.ALL, com.droiddeck.launcher.ui.PortSort.TITLE_ASC).map { it.port.name.lowercase() }
+        assertEquals(byName.sorted(), byName)
+        assertEquals(byName.reversed(), visiblePorts(rows, "", PortFilter.ALL, com.droiddeck.launcher.ui.PortSort.TITLE_DESC).map { it.port.name.lowercase() })
+        val popular = visiblePorts(rows, "", PortFilter.ALL, com.droiddeck.launcher.ui.PortSort.POPULAR).map { it.port.downloads }
+        assertEquals(popular.sortedDescending(), popular)
     }
 }

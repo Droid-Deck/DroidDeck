@@ -61,6 +61,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.MaterialTheme
@@ -209,10 +210,10 @@ private fun ArtStrip(cover: String?, name: String, content: @Composable androidx
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.StripLabel(title: String, store: String, status: String, statusColor: Color) {
+private fun androidx.compose.foundation.layout.RowScope.StripLabel(title: String, store: String, status: String, statusColor: Color, label: String? = null) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
         Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        SourceChip(store, small = true)
+        SourceChip(store, small = true, label = label)
         Text(status, fontSize = 12.sp, color = statusColor, maxLines = 1)
     }
 }
@@ -222,9 +223,12 @@ private fun FinishedRow(d: DownloadEntry, s: FrontEndState, a: FrontEndActions, 
     val show = LocalShowSection.current
     val ctx = LocalContext.current
     ArtStrip(d.cover, d.name) {
-        StripLabel(d.name, d.store.id, stringResource(if (d.state == DownloadState.INSTALLED) R.string.stores_installed_chip else R.string.stores_dl_cancelled), Color.White.copy(alpha = 0.72f))
+        // A Recomps job is labelled as one, and its button opens it in Recomps rather than playing anything.
+        StripLabel(d.name, d.origin?.substringBefore(':') ?: d.store.id, if (d.state == DownloadState.INSTALLED) doneLabel(d) else stringResource(R.string.stores_dl_cancelled),
+            Color.White.copy(alpha = 0.72f), label = d.origin?.let { stringResource(R.string.rail_ports) })
         if (d.state == DownloadState.INSTALLED) Box(Modifier.bloomIn(bloom, GATHER_HOLD_MS + 150)) {
-            RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.origin != null) openOrigin(d, show) else if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else if (d.key == com.droiddeck.launcher.stores.battlenet.BattleNetClient.DOWNLOAD_KEY) a.onBattleNet() else launchStoreGame(d.store, d.id, s, a) }
+            if (d.origin != null) RoundAction(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.ports_open_in_recomps), primary = true) { openOrigin(d, show) }
+            else RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else if (d.key == com.droiddeck.launcher.stores.battlenet.BattleNetClient.DOWNLOAD_KEY) a.onBattleNet() else launchStoreGame(d.store, d.id, s, a) }
         }
     }
 }
@@ -335,7 +339,7 @@ private fun DownloadCard(d: DownloadEntry, s: FrontEndState, a: FrontEndActions)
                 StageBar(d)
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     val meta = when (d.state) {
-                        DownloadState.INSTALLED -> stringResource(R.string.stores_installed_chip)
+                        DownloadState.INSTALLED -> doneLabel(d)
                         DownloadState.CANCELLED -> stringResource(R.string.stores_dl_cancelled)
                         DownloadState.FAILED -> {
                             if (!d.error.isNullOrBlank()) stringResource(R.string.stores_dl_failed_reason, d.error)
@@ -383,7 +387,8 @@ private fun DownloadCard(d: DownloadEntry, s: FrontEndState, a: FrontEndActions)
                         CancelAction { DownloadQueue.clear(ctx, d.key) }
                     }
                     DownloadState.INSTALLED -> Box(Modifier.bloomIn(true, 420)) {
-                        RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.origin != null) openOrigin(d, show) else if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else if (d.key == com.droiddeck.launcher.stores.battlenet.BattleNetClient.DOWNLOAD_KEY) a.onBattleNet() else launchStoreGame(d.store, d.id, s, a) }
+                        if (d.origin != null) RoundAction(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.ports_open_in_recomps), primary = true) { openOrigin(d, show) }
+                        else RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else if (d.key == com.droiddeck.launcher.stores.battlenet.BattleNetClient.DOWNLOAD_KEY) a.onBattleNet() else launchStoreGame(d.store, d.id, s, a) }
                     }
                     DownloadState.CANCELLED -> {}
                 }

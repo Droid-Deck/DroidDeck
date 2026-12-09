@@ -3189,6 +3189,10 @@
     <string name="stores_stage_done">Done</string>
     <string name="stores_stage_checking">Checking</string>
     <string name="stores_stage_downloading">Downloading</string>
+    <string name="stores_stage_copying">Copying</string>
+    <string name="stores_stage_preparing_copy">Listing files</string>
+    <string name="stores_done_copied">Copied</string>
+    <string name="stores_done_downloaded">Downloaded</string>
     <string name="stores_dl_cancel_confirm">Delete download?</string>
     <string name="stores_dl_failed_kept">Failed · %1$s kept</string>
     <string name="stores_stage_verifying">Verifying</string>
@@ -3216,6 +3220,8 @@
     <string name="stores_notification_waiting">Preparing…</string>
     <string name="stores_notification_done_channel">Finished store downloads</string>
     <string name="stores_notification_installed">%1$s installed</string>
+    <string name="stores_notification_copied">%1$s copied</string>
+    <string name="stores_notification_downloaded">%1$s downloaded</string>
     <string name="stores_notification_failed">%1$s download failed</string>
     <string name="stores_notification_delete">Delete</string>
     <string name="stores_notification_keep">Keep</string>
@@ -4640,6 +4646,14 @@
     <string name="shader_prep_clear">Clear shader cache</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Search Android ports</string>
+    <string name="ports_sort_suggested">Suggested</string>
+    <string name="ports_copy_path">Copy path</string>
+    <string name="ports_open_in_recomps">Open in Recomps</string>
+    <string name="ports_library_button_many">Android ports (%1$d)</string>
+    <string name="ports_path_copied">Copied %1$s</string>
+    <string name="ports_sort_popular">Most popular</string>
+    <string name="ports_sort_updated">Recently updated</string>
+    <string name="ports_sort_added">Newest</string>
     <string name="ports_subtitle">Android apps made from PC games. Install the app, then copy your own copy of the game where it looks for it.</string>
     <string name="ports_filter_all">All</string>
     <string name="ports_filter_yours">Your games</string>
@@ -4732,8 +4746,8 @@
     <string name="ports_access_open">Let %1$s read its files</string>
     <string name="ports_needs_os">This port needs the %1$s version of %2$s. Store installs on this device are the Windows version, so they aren\'t offered here. Copy the %1$s version from a computer, or use the port\'s own download if it has one.</string>
     <string name="ports_job_apk">%1$s (Android app)</string>
-    <string name="ports_job_copy">%1$s files for %2$s</string>
-    <string name="ports_job_store">%1$s (%2$s)</string>
+    <string name="ports_job_copy">%1$s game files</string>
+    <string name="ports_job_store">%1$s (%2$s files)</string>
     <string name="ports_from_store">Download from %1$s into the folder</string>
     <string name="ports_store_size">%1$s download</string>
     <string name="ports_store_go">Download from %1$s</string>

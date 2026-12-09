@@ -49,7 +49,8 @@ object PortMatch {
 
     // Best first: installed before owned, an ID match before a title match.
     fun find(port: PortCatalog.Port, index: Index): List<Found> {
-        val candidates = port.titles.flatMap { index.byTitle[norm(it)].orEmpty() } + port.steamAppIds.flatMap { index.bySteamId[it].orEmpty() }
+        val candidates = port.titles.flatMap { t -> norm(t).let { n -> index.byTitle[n].orEmpty() + index.byTitle[flat(n)].orEmpty() } } +
+            port.steamAppIds.flatMap { index.bySteamId[it].orEmpty() }
         return candidates.distinct().mapNotNull { c -> how(port, c)?.let { Found(c, it) } }
             .sortedWith(compareBy({ !it.installed }, { it.how.ordinal }))
             .distinctBy { "${it.copy.store.id}:${it.copy.id ?: it.copy.title}:${it.installed}" }
@@ -59,13 +60,25 @@ object PortMatch {
 
     internal fun how(port: PortCatalog.Port, copy: Copy): How? {
         if (copy.store == Store.STEAM && port.steamAppIds.isNotEmpty()) return if (copy.id in port.steamAppIds) How.EXACT else null
+        // A remake Steam sells under the original's name is another game to a port of the original.
+        if (copy.store == Store.STEAM && copy.id in REMAKES) return null
         val keys = keys(copy.title)
-        return if (port.titles.any { norm(it) in keys }) How.TITLE else null
+        return if (port.titles.any { norm(it).let { n -> n in keys || flat(n) in keys } }) How.TITLE else null
     }
 
-    // Decomp Buddy's rules (src/stores.js): a subtitle after a colon or dash is fine, a leading possessive
-    // ("Sid Meier's") is dropped, and only store-edition words may follow the title.
-    private val EDITION = Regex(" (?:goty|game of the year|gold|complete|deluxe|definitive|anniversary|enhanced|remastered|classic|steam|gog)(?: edition)?$")
+    // Steam apps named like the classic a port was made for: DOOM (2016), Resident Evil 2 (2019) and 3 (2020),
+    // Need for Speed Most Wanted (2012), Oblivion Remastered. A port made for one of them names its app id.
+    private val REMAKES = setOf("379720", "883710", "952060", "1262560", "2623190")
+
+    // After Decomp Buddy's rules (src/stores.js): a leading possessive ("Sid Meier's") is dropped and store-edition words
+    // may follow the title. A subtitle after a colon or dash counts only when it names an edition ("Game of the Year
+    // Edition", "Director's Cut") or is a tagline ("Fallout: A Post Nuclear Role Playing Game"); another subtitle is
+    // another game ("Fallout: New Vegas", "Half-Life: Alyx"). "Remastered" is left out: those are often new engines.
+    private val EDITION = Regex(" (?:goty|game of the year|gold|complete|deluxe|definitive|anniversary|enhanced|classic|steam|gog)(?: edition)?$")
+    private val EDITION_WORDS = setOf("goty", "game", "of", "the", "year", "gold", "complete", "deluxe", "definitive", "anniversary", "enhanced",
+        "classic", "steam", "gog", "edition", "director", "directors", "s", "cut", "ultimate", "special", "collector", "collectors", "premium",
+        "platinum", "hd", "version", "original")
+    private val WORD = Regex("[^a-z0-9]+")
     private val MARKS = Regex("[™®©]")
     private val PARENS = Regex("\\([^)]*\\)")
     private val POSSESSIVE = Regex("^[\\w.]+(?: [\\w.]+)?'s ")
@@ -83,15 +96,26 @@ object PortMatch {
         for (sep in SEPARATORS) {
             var i = n.indexOf(sep)
             while (i > 0) {
-                out += n.substring(0, i)
+                if (minor(n.substring(i + sep.length))) out += n.substring(0, i)
                 i = n.indexOf(sep, i + 1)
             }
         }
         EDITION.find(n)?.let { out += n.substring(0, it.range.first) }
+        // The same title with or without its punctuation ("The Sims: Legacy Collection", "The Sims™ Legacy Collection").
+        out += out.map(::flat)
         return out.filterTo(HashSet()) { it.length >= 2 }
     }
 
-    internal fun sameGame(wanted: String, store: String): Boolean = norm(wanted) in keys(store)
+    // A subtitle that leaves the game the same: an edition's name, or a tagline that starts with "a"/"an".
+    private fun minor(rest: String): Boolean {
+        val words = rest.split(WORD).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return false
+        return words.first() == "a" || words.first() == "an" || words.all { it in EDITION_WORDS } && words.any { it !in setOf("the", "of", "s") }
+    }
+
+    internal fun flat(title: String): String = title.replace(Regex("[:–-]"), " ").replace(SPACES, " ").trim()
+
+    internal fun sameGame(wanted: String, store: String): Boolean = keys(store).let { k -> norm(wanted).let { n -> n in k || flat(n) in k } }
 
     // The file a port names, matched without case, up to 4 folders below [dir].
     // Names come from a remote catalog, so "." and ".." are refused and a match reached through a link that leaves

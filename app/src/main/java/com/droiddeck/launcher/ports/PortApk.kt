@@ -64,7 +64,12 @@ object PortApk {
     // A port's installed app: any of its packages present on the device. Its release is the one DroidDeck recorded
     // installing, else the release whose sha256 matches the installed APK, else the one whose tag reads as its
     // version name. This is how Recompa places installs it has no record of (core/install/InstalledRelease.kt).
-    fun installed(context: Context, port: PortCatalog.Port): Installed? {
+    fun installed(context: Context, port: PortCatalog.Port): Installed? = installedAll(context, port).firstOrNull()
+
+    // Every build of [port] on the device (forks with their own package can sit side by side), the one DroidDeck last
+    // installed first.
+    fun installedAll(context: Context, port: PortCatalog.Port): List<Installed> {
+        val out = mutableListOf<Installed>()
         val pm = context.packageManager
         val known = portRecord(context, port).takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
@@ -84,9 +89,9 @@ object PortApk {
             val apk = owner ?: forks.firstOrNull { it.repo == repo } ?: forks.first()
             // A saved tag names a release of the repo that recorded it; another fork sharing the package is identified afresh.
             val tag = recorded?.takeIf { apk.repo == repo } ?: identify(context, info.applicationInfo?.sourceDir, info.versionName, apk)
-            return Installed(pkg, info.versionName, tag, owner?.repo ?: repo, trust)
+            out += Installed(pkg, info.versionName, tag, owner?.repo ?: repo, trust)
         }
-        return null
+        return out
     }
 
     @Suppress("DEPRECATION")
