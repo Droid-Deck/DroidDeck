@@ -4230,5 +4230,9 @@
     <string name="shader_prep_complete">Kész</string>
     <string name="shader_prep_waiting">Várakozik</string>
     <string name="shader_prep_failed">Sikertelen: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Kézi előkészítés</string>
+    <string name="shader_prep_start">Előkészítés</string>
+    <string name="shader_prep_preparing">Shaderek előkészítése</string>
     <string name="shader_prep_clear">Shader-gyorsítótár törlése</string>
 </resources>

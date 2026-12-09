@@ -4198,5 +4198,9 @@
     <string name="shader_prep_complete">已完成</string>
     <string name="shader_prep_waiting">等待中</string>
     <string name="shader_prep_failed">失敗：%1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">手動準備</string>
+    <string name="shader_prep_start">準備</string>
+    <string name="shader_prep_preparing">正在準備著色器</string>
     <string name="shader_prep_clear">清除著色器快取</string>
 </resources>

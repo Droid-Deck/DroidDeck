@@ -4230,5 +4230,9 @@
     <string name="shader_prep_complete">पूर्ण</string>
     <string name="shader_prep_waiting">प्रतीक्षा में</string>
     <string name="shader_prep_failed">विफल: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">मैन्युअल रूप से तैयार करें</string>
+    <string name="shader_prep_start">तैयार करें</string>
+    <string name="shader_prep_preparing">शेडर तैयार हो रहे हैं</string>
     <string name="shader_prep_clear">शेडर कैश हटाएँ</string>
 </resources>

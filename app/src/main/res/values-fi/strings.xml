@@ -4230,5 +4230,9 @@
     <string name="shader_prep_complete">Valmis</string>
     <string name="shader_prep_waiting">Odottaa</string>
     <string name="shader_prep_failed">Epäonnistui: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Valmistele manuaalisesti</string>
+    <string name="shader_prep_start">Valmistele</string>
+    <string name="shader_prep_preparing">Valmistellaan varjostimia</string>
     <string name="shader_prep_clear">Tyhjennä varjostinvälimuisti</string>
 </resources>

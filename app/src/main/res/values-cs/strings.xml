@@ -4310,5 +4310,9 @@
     <string name="shader_prep_complete">Dokončeno</string>
     <string name="shader_prep_waiting">Čeká se</string>
     <string name="shader_prep_failed">Selhalo: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Připravit ručně</string>
+    <string name="shader_prep_start">Připravit</string>
+    <string name="shader_prep_preparing">Příprava shaderů</string>
     <string name="shader_prep_clear">Vymazat mezipaměť shaderů</string>
 </resources>

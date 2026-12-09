@@ -4200,5 +4200,9 @@
     <string name="shader_prep_complete">เสร็จสมบูรณ์</string>
     <string name="shader_prep_waiting">กำลังรอ</string>
     <string name="shader_prep_failed">ล้มเหลว: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">เตรียมด้วยตนเอง</string>
+    <string name="shader_prep_start">เตรียม</string>
+    <string name="shader_prep_preparing">กำลังเตรียมเชเดอร์</string>
     <string name="shader_prep_clear">ล้างแคชเชเดอร์</string>
 </resources>

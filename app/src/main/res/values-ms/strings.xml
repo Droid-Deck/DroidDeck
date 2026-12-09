@@ -4200,5 +4200,9 @@
     <string name="shader_prep_complete">Selesai</string>
     <string name="shader_prep_waiting">Menunggu</string>
     <string name="shader_prep_failed">Gagal: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Sediakan secara manual</string>
+    <string name="shader_prep_start">Sediakan</string>
+    <string name="shader_prep_preparing">Menyediakan shader</string>
     <string name="shader_prep_clear">Kosongkan cache shader</string>
 </resources>

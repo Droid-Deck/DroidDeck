@@ -4230,5 +4230,9 @@
     <string name="shader_prep_complete">Ολοκληρώθηκε</string>
     <string name="shader_prep_waiting">Σε αναμονή</string>
     <string name="shader_prep_failed">Απέτυχε: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Χειροκίνητη προετοιμασία</string>
+    <string name="shader_prep_start">Προετοιμασία</string>
+    <string name="shader_prep_preparing">Προετοιμασία shader</string>
     <string name="shader_prep_clear">Διαγραφή κρυφής μνήμης shader</string>
 </resources>
