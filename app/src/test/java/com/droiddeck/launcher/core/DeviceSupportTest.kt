@@ -17,8 +17,11 @@ class DeviceSupportTest {
         assertTrue(DeviceSupport.adreno(present("kgsl-3d0"), absent("sysfs"), absent("vulkan.adreno.so")))
     }
 
-    @Test fun adrenoIsStillFoundBySysfsOrTheHalAlone() {
+    @Test fun adrenoIsStillFoundBySysfsAlone() {
         assertTrue(DeviceSupport.adreno(absent("kgsl-3d0"), present("sysfs"), absent("vulkan.adreno.so")))
+    }
+
+    @Test fun adrenoIsStillFoundByTheHalAlone() {
         assertTrue(DeviceSupport.adreno(absent("kgsl-3d0"), absent("sysfs"), present("vulkan.adreno.so")))
     }
 
