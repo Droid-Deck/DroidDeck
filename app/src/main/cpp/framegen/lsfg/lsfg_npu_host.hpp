@@ -94,6 +94,7 @@ public:
     struct T2Done {
         VkExtent2D extent{};
         int ngen{};
+        bool realReady{true};
         lsfg_npu_t2_buf gen[LSFG_NPU_GENS]{};
         lsfg_npu_t2_buf real{};
     };
@@ -122,6 +123,7 @@ private:
     };
     struct RpcmemImport {
         int srcFd{-1};
+        uint64_t connId{0};
         VkBuffer buffer{VK_NULL_HANDLE};
         VkDeviceMemory memory{VK_NULL_HANDLE};
         VkDeviceSize size{};
@@ -130,7 +132,7 @@ private:
     };
     bool makeMem(Mem& m, VkDeviceSize size, VkBufferUsageFlags usage);
     void freeMem(Mem& m);
-    bool tryImportRpcmem(int memFd, VkDeviceSize size);
+    bool tryImportRpcmem(int memFd, uint64_t connId, VkDeviceSize size);
     void freeRpcmem();
     bool hasInputs() const;
     bool attach(LsfgChain* chain, VkExtent2D extent);

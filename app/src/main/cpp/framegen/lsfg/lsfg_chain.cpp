@@ -97,27 +97,42 @@ LsfgChain::LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2
 }
 
 bool LsfgChain::MakeQueue(const Device& device, const LsfgShaders& shaders, VkFormat format) {
-    DropQueue();
-    const uint32_t queue_sets = static_cast<uint32_t>(
-        queue_frames.size() * 2 +
-        LSFG_GENERATION_SLOTS * LsfgGenerate::kQueueFlights * LsfgGenerate::kQueueTargets);
-    queue_pool = CreateLsfgDescriptorPool(device, queue_sets);
-    if (!queue_pool) return false;
-    for (size_t pair = 0; pair < queue_frames.size(); ++pair) {
-        for (auto& image : queue_frames[pair]) {
-            image = LsfgImage(device, frames[0].Extent(), format);
-            if (!image.Valid()) { DropQueue(); return false; }
-        }
-        queue_mipmaps[pair] = LsfgMipmaps(device, shaders, resources, queue_pool,
-                                          queue_frames[pair], 1.0f, mipmaps.Output(0).Extent(),
-                                          true);
-        if (!queue_mipmaps[pair].Valid()) { DropQueue(); return false; }
-    }
-    if (!generate.InitQueue(device, queue_pool, queue_frames)) {
+    for (const bool allow_linear : {true, false}) {
         DropQueue();
-        return false;
+        const uint32_t queue_sets = static_cast<uint32_t>(
+            queue_frames.size() * 2 +
+            LSFG_GENERATION_SLOTS * LsfgGenerate::kQueueFlights * LsfgGenerate::kQueueTargets);
+        queue_pool = CreateLsfgDescriptorPool(device, queue_sets);
+        if (!queue_pool) return false;
+        bool ok = true;
+        for (size_t pair = 0; pair < queue_frames.size() && ok; ++pair) {
+            for (auto& image : queue_frames[pair]) {
+                image = LsfgImage(device, frames[0].Extent(), format);
+                if (!image.Valid()) { ok = false; break; }
+            }
+            if (!ok) break;
+            queue_mipmaps[pair] = LsfgMipmaps(device, shaders, resources, queue_pool,
+                                              queue_frames[pair], 1.0f, mipmaps.Output(0).Extent(),
+                                              allow_linear);
+            if (!queue_mipmaps[pair].Valid()) ok = false;
+        }
+        if (!ok) {
+            DropQueue();
+            return false;
+        }
+        if (allow_linear) {
+            const bool any_linear = std::any_of(
+                queue_mipmaps.begin(), queue_mipmaps.end(),
+                [](const LsfgMipmaps& m) { return m.IsLinearHost(); });
+            if (any_linear && !HasLinearQueuedMips()) continue;
+        }
+        if (!generate.InitQueue(device, queue_pool, queue_frames)) {
+            DropQueue();
+            return false;
+        }
+        return true;
     }
-    return true;
+    return false;
 }
 
 void LsfgChain::DropQueue() {

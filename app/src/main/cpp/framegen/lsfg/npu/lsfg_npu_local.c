@@ -553,13 +553,15 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     for (int l = 0; l < LSFG_NPU_LEVELS; l++) fits = fits && (uint32_t)fw[l] == ow[l] && (uint32_t)fh[l] == oh[l];
     for (int k = 0; k < LSFG_NPU_BETAS; k++) fits = fits && (uint32_t)bw[k] == s->beta[k].w && (uint32_t)bh[k] == s->beta[k].h;
     if (!fits) { say(s, "the engine's level sizes for %ux%u are not the protocol's", w, h); return 0; }
-    // Persistent rpcmem DMA-BUF slot 0 and Tier 2 capability probe (best effort; transparent fallback on older skel/FastRPC)
+    // Persistent rpcmem DMA-BUF slot 0 (only when map_static is enabled) and Tier 2 capability probe.
     s->slot0_mapped = 0; s->frun_fd_ok = 0; s->t2_ok = 0;
     if (lsfg_npu_engine_supports_fd(s->eng)) {
-        call_begin(s);
-        const int mrc = lsfg_npu_engine_fd_map(s->eng, 0, s->fd, s->mem, s->mem_size, NULL, NULL);
-        call_end(s);
-        if (mrc == 0) { s->slot0_mapped = 1; s->frun_fd_ok = 1; }
+        if (s->map_static) {
+            call_begin(s);
+            const int mrc = lsfg_npu_engine_fd_map(s->eng, 0, s->fd, s->mem, s->mem_size, NULL, NULL);
+            call_end(s);
+            if (mrc == 0) { s->slot0_mapped = 1; s->frun_fd_ok = 1; }
+        }
         call_begin(s);
         s->t2_ok = lsfg_npu_engine_probe_tier2(s->eng);
         call_end(s);
@@ -1045,10 +1047,16 @@ static void *serve(void *arg) {
             if (!s->made || !s->eng || slot < 1 || slot >= TF_FD_SLOTS) { fail(fd, m.seq, 4, 0, 0); continue; }
             if (s->t2_fds[slot] >= 0) {
                 call_begin(s);
-                lsfg_npu_engine_fd_unmap(s->eng, slot);
+                const int urc = lsfg_npu_engine_fd_unmap(s->eng, slot);
                 call_end(s);
                 close(s->t2_fds[slot]);
                 s->t2_fds[slot] = -1;
+                if (urc != 0) {
+                    say(s, "Tier 2 fd_unmap slot %d failed (0x%x): retiring session", slot, (unsigned)urc);
+                    net_free(s);
+                    fail(fd, m.seq, (uint32_t)urc, 0, 0);
+                    continue;
+                }
             }
             lsfg_npu_msg d;
             memset(&d, 0, sizeof d);

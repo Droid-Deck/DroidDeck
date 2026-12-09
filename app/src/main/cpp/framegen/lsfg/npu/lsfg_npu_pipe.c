@@ -36,6 +36,7 @@ struct lsfg_npu_pipe {
     lsfg_npu_host host;
     // The service (present thread; the worker reads n and mo while a frame is inside)
     lsfg_npu *n; uint32_t w, h; double retry_at, hello_deadline; int fails, told;
+    uint64_t conn_id, next_conn_id;
     int motion_ok; struct { const lsfg_npu_region *r; int img, ch0; } mo[LSFG_NPU_MOTIONS]; int nmo;
     // Since the last log line
     int frames, fallbacks, moved, early, gens; double wait_ms, in_ms, run_ms, exec_ms[2], out_ms, join_ms, mot_ms;
@@ -49,6 +50,8 @@ struct lsfg_npu_pipe {
     t2_fd_entry t2_fds[T2_CACHE_CAP];
     uint64_t t2_tick;
     int t2_unmap_pending;
+    int t2_draining, t2_closing;
+    int t2_conn_broken;
     _Atomic int t2_refused;
     uint32_t t2_history;
     int t2_last_cur_slot;
@@ -79,8 +82,11 @@ lsfg_npu_pipe *lsfg_npu_pipe_new(const lsfg_npu_host *host) {
     return p;
 }
 
-static void t2_clear_cache(lsfg_npu_pipe *p) {
+static void close_conn(lsfg_npu_pipe *p) {
+    lsfg_npu *old = NULL;
     pthread_mutex_lock(&p->mu);
+    p->t2_closing = 1;
+    while (p->t2_draining) pthread_cond_wait(&p->cv, &p->mu);
     for (int i = 0; i < T2_CACHE_CAP; i++) {
         if (p->t2_fds[i].dup_fd >= 0) close(p->t2_fds[i].dup_fd);
         p->t2_fds[i] = (t2_fd_entry){.in_use = 0, .retiring = 0, .key_fd = -1, .dup_fd = -1, .size = 0, .dsp_slot = -1, .used = 0};
@@ -88,7 +94,16 @@ static void t2_clear_cache(lsfg_npu_pipe *p) {
     p->t2_unmap_pending = 0;
     p->t2_history = 0;
     p->t2_last_cur_slot = -1;
+    p->t2_conn_broken = 0;
+    old = p->n;
+    p->n = NULL;
+    p->told = 0;
+    p->conn_id = 0;
+    p->motion_ok = 0;
+    p->t2_closing = 0;
+    pthread_cond_broadcast(&p->cv);
     pthread_mutex_unlock(&p->mu);
+    if (old) lsfg_npu_close(old);
 }
 
 // ---------- The service ----------
@@ -111,26 +126,28 @@ static int motion_map(lsfg_npu_pipe *p, const lsfg_npu_xfer *x) {
     return have[0] == 15 && have[1] == 15 && have[2] == 15;
 }
 void lsfg_npu_pipe_close(lsfg_npu_pipe *p) {
-    t2_clear_cache(p);
-    if (p->n) { lsfg_npu_close(p->n); p->n = NULL; }
-    p->told = 0; p->motion_ok = 0; p->retry_at = 0;
+    close_conn(p);
+    p->retry_at = 0;
 }
 void lsfg_npu_pipe_drop(lsfg_npu_pipe *p, const char *why, int only) {
-    t2_clear_cache(p);
-    if (p->n) { lsfg_npu_close(p->n); p->n = NULL; }
-    p->fails++; p->told = 0; p->motion_ok = 0; p->retry_at = mono_s() + (p->fails > 3 && !only ? 60.0 : 3.0);
+    close_conn(p);
+    p->fails++; p->retry_at = mono_s() + (p->fails > 3 && !only ? 60.0 : 3.0);
     say(p, "frame generation: NPU service dropped (%s); %s, next try in %d s", why, only ? "no frame is generated until it answers (NPU mode)" : "the GPU computes everything", p->fails > 3 && !only ? 60 : 3);
 }
 void lsfg_npu_pipe_set_connect(lsfg_npu_pipe *p, lsfg_npu_connect_fn fn, void *ctx) { p->connect = fn; p->connect_ctx = ctx; }
 int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, uint32_t *offer_w, uint32_t *offer_h) {
     if (offer_w) *offer_w = 0;
     if (offer_h) *offer_h = 0;
-    if (p->n && (p->w != x->w[0] || p->h != x->h[0])) { t2_clear_cache(p); lsfg_npu_close(p->n); p->n = NULL; p->told = 0; p->motion_ok = 0; }
+    if (p->n && (p->w != x->w[0] || p->h != x->h[0])) close_conn(p);
     if (!p->n) {
         double t = mono_s();
         if (t < p->retry_at) return 0;
         p->retry_at = t + 2.0;
-        if (!(p->n = p->connect ? p->connect(p->connect_ctx, x->w[0], x->h[0]) : NULL)) return 0;
+        lsfg_npu *conn = p->connect ? p->connect(p->connect_ctx, x->w[0], x->h[0]) : NULL;
+        if (!conn) return 0;
+        pthread_mutex_lock(&p->mu);
+        p->n = conn;
+        pthread_mutex_unlock(&p->mu);
         p->hello_deadline = t + LSFG_NPU_HELLO_TIMEOUT_MS / 1000.0;
         p->w = x->w[0]; p->h = x->h[0];
         say(p, "frame generation: NPU service found, asked for a %ux%u flow input", p->w, p->h);
@@ -152,7 +169,10 @@ int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, ui
         lsfg_npu_pipe_drop(p, "it refused, or its layout does not fit", only); return 0;
     }
     if (r == 1 && !p->told) {
-        p->told = 1; p->fails = 0; p->motion_ok = motion_map(p, x);
+        const int mok = motion_map(p, x);
+        pthread_mutex_lock(&p->mu);
+        p->told = 1; p->conn_id = ++p->next_conn_id; p->fails = 0; p->motion_ok = mok;
+        pthread_mutex_unlock(&p->mu);
         say(p, "frame generation: NPU service ready (%ux%u, %llu bytes shared, plans %#x, %u motion regions%s)", p->w, p->h, (unsigned long long)lsfg_npu_layout(p->n)->mem_size, lsfg_npu_layout(p->n)->plan,
             lsfg_npu_layout(p->n)->nmotion, p->motion_ok ? ": gamma and delta can come from it" : ": not the three images generate reads, so gamma and delta stay on the GPU");
     }
@@ -170,6 +190,7 @@ int lsfg_npu_pipe_threads(const lsfg_npu_pipe *p) {
     const int32_t t = lsfg_npu_layout(p->n)->t2[0];
     return t > 0 ? (int)t : 4;
 }
+uint64_t lsfg_npu_pipe_conn_id(const lsfg_npu_pipe *p) { return p && p->n && p->told ? p->conn_id : 0; }
 int lsfg_npu_pipe_mem_fd(const lsfg_npu_pipe *p) { return p && p->n && p->told ? lsfg_npu_mem_fd(p->n) : -1; }
 const lsfg_npu_msg *lsfg_npu_pipe_layout(const lsfg_npu_pipe *p) { return p && p->n && p->told ? lsfg_npu_layout(p->n) : NULL; }
 // The generated frames a game frame the service can give (lsfg_npu.h, "Other timestamps"): 1 unless its READY offers AGAIN, then the most n for which it offers
@@ -307,29 +328,45 @@ static int t2_register_locked(lsfg_npu_pipe *p, int fd, size_t size, int pin0, i
 
 static void t2_drain_retiring(lsfg_npu_pipe *p, int timeout_ms) {
     for (;;) {
-        int idx = -1, slot = -1, dfd = -1;
+        int idx = -1, slot = -1, dfd = -1, do_unmap = 0;
+        lsfg_npu *conn = NULL;
         pthread_mutex_lock(&p->mu);
         for (int i = 0; i < T2_CACHE_CAP; i++) {
             if (p->t2_fds[i].in_use && p->t2_fds[i].retiring) {
                 idx = i; slot = p->t2_fds[i].dsp_slot; dfd = p->t2_fds[i].dup_fd;
                 p->t2_fds[i].dsp_slot = -1; p->t2_fds[i].dup_fd = -1;
+                if (!p->t2_closing && !p->t2_conn_broken && slot >= 1 && p->n && p->told) {
+                    p->t2_draining = 1;
+                    conn = p->n;
+                    do_unmap = 1;
+                }
                 break;
             }
         }
         if (idx < 0) { p->t2_unmap_pending = 0; pthread_mutex_unlock(&p->mu); return; }
         pthread_mutex_unlock(&p->mu);
-        if (slot >= 1 && p->n && p->told) lsfg_npu_t2_unmap(p->n, slot, timeout_ms);
+        int unmap_ok = 1;
+        if (do_unmap) unmap_ok = lsfg_npu_t2_unmap(conn, slot, timeout_ms);
         if (dfd >= 0) close(dfd);
         pthread_mutex_lock(&p->mu);
+        if (do_unmap) {
+            p->t2_draining = 0;
+            if (!unmap_ok) p->t2_conn_broken = 1;
+            pthread_cond_broadcast(&p->cv);
+        }
         p->t2_fds[idx] = (t2_fd_entry){.in_use = 0, .retiring = 0, .key_fd = -1, .dup_fd = -1, .size = 0, .dsp_slot = -1, .used = 0};
         pthread_mutex_unlock(&p->mu);
     }
 }
 
+// Returns >= 1 (mapped slot), 0 (matching server FAIL refusal; socket still in sync), or -1 (timeout/desync/broken).
 static int t2_ensure_mapped(lsfg_npu_pipe *p, int idx, int timeout_ms) {
     if (idx < 0 || idx >= T2_CACHE_CAP) return -1;
     pthread_mutex_lock(&p->mu);
-    if (!p->t2_fds[idx].in_use || p->t2_fds[idx].retiring) { pthread_mutex_unlock(&p->mu); return -1; }
+    if (p->t2_conn_broken || p->t2_closing || !p->t2_fds[idx].in_use || p->t2_fds[idx].retiring) {
+        pthread_mutex_unlock(&p->mu);
+        return -1;
+    }
     if (p->t2_fds[idx].dsp_slot >= 1) {
         const int s = p->t2_fds[idx].dsp_slot;
         p->t2_fds[idx].used = ++p->t2_tick;
@@ -341,7 +378,13 @@ static int t2_ensure_mapped(lsfg_npu_pipe *p, int idx, int timeout_ms) {
     pthread_mutex_unlock(&p->mu);
     if (dfd < 0 || sz == 0 || !p->n) return -1;
     const int slot = lsfg_npu_t2_map(p->n, dfd, sz, timeout_ms);
-    if (slot < 1) return -1;
+    if (slot == 0) return 0;
+    if (slot < 0) {
+        pthread_mutex_lock(&p->mu);
+        p->t2_conn_broken = 1;
+        pthread_mutex_unlock(&p->mu);
+        return -1;
+    }
     pthread_mutex_lock(&p->mu);
     if (p->t2_fds[idx].in_use && !p->t2_fds[idx].retiring) {
         p->t2_fds[idx].dsp_slot = slot;
@@ -360,23 +403,27 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
                         int wait_ms, int deadline_ms, int ng, double idle) {
     t2_drain_retiring(p, deadline_ms);
     double t0 = mono_s();
-    int ok = p->host.wait_inputs ? p->host.wait_inputs(p->host.ctx, token, wait_ms) : 1;
+    const int input_ok = p->host.wait_inputs ? p->host.wait_inputs(p->host.ctx, token, wait_ms) : 1;
     double t1 = mono_s();
+    pthread_mutex_lock(&p->mu);
+    const int broken = p->t2_conn_broken;
+    const lsfg_npu_t2_cb cb = p->t2_cb;
+    pthread_mutex_unlock(&p->mu);
+    int ok = input_ok && !broken;
     int map_failed = 0, got = 0;
     lsfg_npu_t2_buf out_bufs[LSFG_NPU_GENS];
     memset(out_bufs, 0, sizeof out_bufs);
     lsfg_npu_msg done = {0};
-    pthread_mutex_lock(&p->mu);
-    const lsfg_npu_t2_cb cb = p->t2_cb;
-    pthread_mutex_unlock(&p->mu);
     int cur_slot = -1, prev_slot = -1;
     if (ok) {
         cur_slot = t2_ensure_mapped(p, cur_idx, deadline_ms);
-        if (cur_slot < 1) { map_failed = 1; ok = 0; atomic_store(&p->t2_refused, 1); }
+        if (cur_slot == 0) { map_failed = 1; ok = 0; atomic_store(&p->t2_refused, 1); }
+        else if (cur_slot < 0) { ok = 0; }
     }
     if (ok && prev_idx >= 0) {
         prev_slot = t2_ensure_mapped(p, prev_idx, deadline_ms);
-        if (prev_slot < 1) { map_failed = 1; ok = 0; atomic_store(&p->t2_refused, 1); }
+        if (prev_slot == 0) { map_failed = 1; ok = 0; atomic_store(&p->t2_refused, 1); }
+        else if (prev_slot < 0) { ok = 0; }
     }
     int out_slots[LSFG_NPU_GENS] = {-1, -1, -1};
     if (ok && p->t2_history >= 2 && prev_slot >= 1 && ng > 0 && cb.acquire_out) {
@@ -392,8 +439,11 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
             out_slots[g] = t2_ensure_mapped(p, oi, deadline_ms);
             if (out_slots[g] < 1) {
                 if (cb.abort_out) cb.abort_out(cb.ctx, out_bufs, got);
-                got = 0; map_failed = 1; ok = 0;
-                atomic_store(&p->t2_refused, 1);
+                got = 0; ok = 0;
+                if (out_slots[g] == 0) {
+                    map_failed = 1;
+                    atomic_store(&p->t2_refused, 1);
+                }
                 break;
             }
         }
@@ -459,7 +509,7 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
     while (p->t2_res_ready) pthread_cond_wait(&p->cv, &p->mu);
     memset(&p->t2_res, 0, sizeof p->t2_res);
     p->t2_res.w = img_w; p->t2_res.h = img_h;
-    p->t2_res.ok = ok; p->t2_res.map_failed = map_failed; p->t2_res.ngen = got;
+    p->t2_res.ok = ok; p->t2_res.input_ok = input_ok; p->t2_res.map_failed = map_failed; p->t2_res.ngen = got;
     for (int g = 0; g < got; g++) p->t2_res.gen[g] = out_bufs[g];
     p->t2_res.done = done;
     p->t2_res.ms[0] = (t1 - t0) * 1e3;
@@ -564,6 +614,9 @@ static void *pipe_main(void *arg) {
         int in_hand = owed.have;
         if (in_hand && early && (!owed.ok || spare_ms > 2.0 * conv_ms + 0.5) && p->host.wait_inputs && !p->host.wait_inputs(p->host.ctx, token, 0)) pipe_give(p, &owed, 1, &conv_ms);
         int ok = p->host.wait_inputs ? p->host.wait_inputs(p->host.ctx, token, wait_ms) : 1;
+        pthread_mutex_lock(&p->mu);
+        if (p->t2_conn_broken) ok = 0;
+        pthread_mutex_unlock(&p->mu);
         t1 = mono_s();
         if (in_hand) spare_ms = spare_ms * 0.9 + (t1 - t0) * 1e3 * 0.1;
         if (ok) put(p, x);

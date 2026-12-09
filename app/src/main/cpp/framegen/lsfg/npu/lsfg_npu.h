@@ -81,7 +81,7 @@ int lsfg_npu_send_word(lsfg_npu *n, uint32_t plan, uint32_t frame, uint32_t wait
 int lsfg_npu_send_ts(lsfg_npu *n, uint32_t plan, uint32_t frame, uint32_t ts, uint32_t wait_us, uint32_t idle_us);   // and a timestamp (RUN's status): only to a service with the AGAIN bit
 int lsfg_npu_recv(lsfg_npu *n, int timeout_ms, lsfg_npu_msg *done);
 // Tier 2 persistent AHB fd mapping and unified mipmaps+flow+generate run (only when READY.plan has LSFG_NPU_PLAN_TIER2)
-int lsfg_npu_t2_map(lsfg_npu *n, int fd, size_t size, int timeout_ms);   // returns allocated DSP slot (>= 1), or -1 on failure
-int lsfg_npu_t2_unmap(lsfg_npu *n, int slot, int timeout_ms);            // 1: unmapped; 0: failed
+int lsfg_npu_t2_map(lsfg_npu *n, int fd, size_t size, int timeout_ms);   // >= 1: DSP slot; 0: matching FAIL refusal (socket stays in sync); -1: timeout/transport error
+int lsfg_npu_t2_unmap(lsfg_npu *n, int slot, int timeout_ms);            // 1: unmapped; 0: failed or timed out
 int lsfg_npu_t2_send(lsfg_npu *n, uint32_t plan, uint32_t frame, uint32_t ts, const int32_t t2[16], uint32_t wait_us, uint32_t idle_us);
 void lsfg_npu_close(lsfg_npu *n);

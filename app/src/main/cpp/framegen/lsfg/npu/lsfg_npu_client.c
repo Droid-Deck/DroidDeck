@@ -130,7 +130,9 @@ int lsfg_npu_t2_map(lsfg_npu *n, int fd, size_t size, int timeout_ms) {
     lsfg_npu_msg r; int rfd = -1;
     if (take(n, &r, &rfd, timeout_ms)) return -1;
     if (rfd >= 0) close(rfd);
-    if (r.type != LSFG_NPU_DONE || r.seq != n->seq || r.status < 1u) return -1;
+    if (r.seq != n->seq) return -1;
+    if (r.type == LSFG_NPU_FAIL) return 0;
+    if (r.type != LSFG_NPU_DONE || r.status < 1u) return -1;
     return (int)r.status;
 }
 

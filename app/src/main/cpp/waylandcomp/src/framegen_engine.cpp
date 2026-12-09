@@ -531,6 +531,7 @@ int fge_lsfg_npu_t2_take(int make_room, fge_t2_done *out) {
         out->w = done.extent.width;
         out->h = done.extent.height;
         out->ngen = done.ngen;
+        out->real_ready = done.realReady ? 1 : 0;
         out->real = toFgeT2Buf(done.real);
         for (int g = 0; g < done.ngen && g < 3; g++) out->gen[g] = toFgeT2Buf(done.gen[g]);
     }

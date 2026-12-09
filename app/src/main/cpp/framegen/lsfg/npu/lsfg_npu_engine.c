@@ -460,7 +460,7 @@ int lsfg_npu_engine_fd_unmap_all(lsfg_npu_engine *f) {
 
 int lsfg_npu_engine_frame_fd(lsfg_npu_engine *f, int in_slot, int in_off, int in_len, int out_slot, int out_off, int out_len,
                              const int *offs, int flags, int64_t *stats, int nst) {
-    if (!f || !f->open || !offs || (nst > TFF_ST_N && !stats)) return LSFG_NPU_AEE_EBADPARM;
+    if (!f || !f->open || !offs || nst < 0 || (nst > 0 && !stats)) return LSFG_NPU_AEE_EBADPARM;
     if (f->frun_fd_state < 0) return LSFG_NPU_AEE_EUNSUPPORTED;
     if (in_slot >= 0) {
         if (in_slot >= TF_FD_SLOTS || f->fds[in_slot].fd < 0 || in_off < 0 || in_len < 0 ||
@@ -486,12 +486,12 @@ int lsfg_npu_engine_frame_fd(lsfg_npu_engine *f, int in_slot, int in_off, int in
         return LSFG_NPU_AEE_EUNSUPPORTED;
     }
     if (rc == 0) f->frun_fd_state = 1;
-    if (stats && st == st0) for (int i = 0; i < TFF_ST_N; i++) stats[i] = rc ? 0 : st[i];
+    if (stats && st == st0) for (int i = 0; i < nst; i++) stats[i] = rc ? 0 : st[i];
     return rc;
 }
 
 int lsfg_npu_engine_frame_gen_fd(lsfg_npu_engine *f, const int args[TFG_ARGS_N], int64_t *stats, int nst) {
-    if (!f || !f->open || !args || (nst > TFF_ST_N && !stats)) return LSFG_NPU_AEE_EBADPARM;
+    if (!f || !f->open || !args || nst < 0 || (nst > 0 && !stats)) return LSFG_NPU_AEE_EBADPARM;
     if (f->frame_gen_fd_state < 0) return LSFG_NPU_AEE_EUNSUPPORTED;
     int64_t st0[TFF_ST_N];
     memset(st0, 0, sizeof st0);
@@ -503,7 +503,7 @@ int lsfg_npu_engine_frame_gen_fd(lsfg_npu_engine *f, const int args[TFG_ARGS_N],
         return LSFG_NPU_AEE_EUNSUPPORTED;
     }
     if (rc == 0) f->frame_gen_fd_state = 1;
-    if (stats && st == st0) for (int i = 0; i < TFF_ST_N; i++) stats[i] = rc ? 0 : st[i];
+    if (stats && st == st0) for (int i = 0; i < nst; i++) stats[i] = rc ? 0 : st[i];
     return rc;
 }
 

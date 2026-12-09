@@ -70,6 +70,7 @@ static uint64_t g_source_frames;
 static uint32_t g_planned;
 static uint32_t g_run_serial;
 static int g_t2_active;
+static VkImage g_direct_lent_img;
 static int g_was_armed, g_generating_logged;
 static uint32_t g_built_w, g_built_h;
 static VkFormat g_built_fmt;
@@ -329,6 +330,7 @@ void vkp_framegen_device_lost(void) {
     g_built_fmt = VK_FORMAT_UNDEFINED;
     g_planned = 0;
     g_t2_active = 0;
+    g_direct_lent_img = VK_NULL_HANDLE;
     memset(&vk, 0, sizeof(vk));
     g_dev = VK_NULL_HANDLE;
     g_queue = VK_NULL_HANDLE;
@@ -531,13 +533,21 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     g_out_gens = 0;
     memset(g_out_planned, 0, sizeof(g_out_planned));
     g_completion_issue = 0;
+    const int lent = (g_direct_lent_img != VK_NULL_HANDLE && scene == g_direct_lent_img);
+    g_direct_lent_img = VK_NULL_HANDLE;
     if (!armed || !engine_usable() || w <= 0 || h <= 0) { log_arm_transition(0, kind, mult); return 0; }
-    if (!ensure_engine(kind)) { log_arm_transition(0, kind, mult); return 0; }
+    if (lent) {
+        if (!g_engine_ok || kind != g_engine_kind || g_engine_cache_gen != atomic_load(&g_cache_gen))
+            return 0;
+    } else if (!ensure_engine(kind)) {
+        log_arm_transition(0, kind, mult);
+        return 0;
+    }
     log_arm_transition(1, kind, mult);
 
-    if (atomic_exchange(&g_cfg_dirty, 0)) sync_engine_config(mult);
+    if (!lent && atomic_exchange(&g_cfg_dirty, 0)) sync_engine_config(mult);
     const int size_changed = g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != fmt;
-    if (!fge_prepare((uint32_t)w, (uint32_t)h, fmt)) {
+    if ((!lent || size_changed) && !fge_prepare((uint32_t)w, (uint32_t)h, fmt)) {
         if (vkp_completion_unknown()) return 0;
         if (fmt != VK_FORMAT_R8G8B8A8_UNORM && fge_unavailable()) {
             refuse_format(fmt, kind, w, h, "build its chain");
@@ -553,7 +563,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         g_built_w = (uint32_t)w; g_built_h = (uint32_t)h; g_built_fmt = fmt;
         g_generating_logged = 0;
     }
-    uint32_t want = (uint32_t)(mult - 1);
+    uint32_t want = (lent && g_ring_n > 0) ? g_ring_n : (uint32_t)(mult - 1);
     const int ring = ensure_ring((uint32_t)w, (uint32_t)h, fmt, want);
     if (!ring) {
         if (vkp_completion_unknown()) return 0;
@@ -672,11 +682,15 @@ int vkp_framegen_queue_ready(int make_room) {
 }
 
 VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) {
-    if (!g_engine_ok || !vkp_framegen_active() || !vkp_framegen_lsfg_npu() ||
+    if (!g_engine_ok || g_engine_kind != VKP_FG_ENGINE_LSFG ||
+        g_engine_cache_gen != atomic_load(&g_cache_gen) ||
+        !vkp_framegen_active() || !vkp_framegen_lsfg_npu() ||
         w <= 0 || h <= 0 || atomic_load(&g_cfg_dirty) ||
         g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != fmt)
         return VK_NULL_HANDLE;
-    return fge_lsfg_npu_queued_image((uint32_t)w, (uint32_t)h, fmt);
+    VkImage img = fge_lsfg_npu_queued_image((uint32_t)w, (uint32_t)h, fmt);
+    if (img != VK_NULL_HANDLE) g_direct_lent_img = img;
+    return img;
 }
 
 int vkp_framegen_queue_peek(int make_room, int *w, int *h, int *ngen) {
@@ -732,6 +746,8 @@ void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb) {
 }
 
 int vkp_framegen_t2_supported(int w, int h) {
+    g_direct_lent_img = VK_NULL_HANDLE;
+    if (!vkp_queue_supported()) return 0;
     const int kind = atomic_load(&g_kind);
     const int armed = atomic_load(&g_armed);
     if (!armed || !engine_usable() || kind != VKP_FG_ENGINE_LSFG ||
@@ -790,6 +806,7 @@ void vkp_framegen_t2_forget_fd(int fd) {
 
 void vkp_framegen_queue_drop(void) {
     g_t2_active = 0;
+    g_direct_lent_img = VK_NULL_HANDLE;
     if (g_engine_ok) fge_lsfg_npu_queue_drop();
 }
 

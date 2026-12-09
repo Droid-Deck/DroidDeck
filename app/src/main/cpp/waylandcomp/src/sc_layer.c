@@ -1813,18 +1813,16 @@ static int place_queued_direct(struct layer *l, int make_room, int pw, int ph, i
         int fd = -1;
         idx[m] = take_free_slot(l, pw, ph, AHB_RGBA8, &fd);
         if (idx[m] < 0) { direct_ok = 0; break; }
+        /* Wait on every generated slot's release fence upfront so DispatchGenerateQueued
+         * (recorded during vkp_pass_begin_queued_direct) never writes a slot SF still reads
+         * even if pass_finish later falls into pass_fail(). */
         if (fd >= 0) {
-            if (first_fd < 0) {
-                first_fd = fd;
-                first_fd_slot = idx[m];
-            } else {
-                if (fence_wait(fd, 100) == 0) {
-                    slot_keep_fence(&l->slots[idx[m]], fd);
-                    direct_ok = 0;
-                    break;
-                }
-                close(fd);
+            if (fence_wait(fd, 100) == 0) {
+                slot_keep_fence(&l->slots[idx[m]], fd);
+                direct_ok = 0;
+                break;
             }
+            close(fd);
         }
         pthread_mutex_lock(&g_lock);
         l->slots[idx[m]].busy = 1;
@@ -1903,7 +1901,7 @@ void sc_layer_queue_pump(int make_room) {
         const int waiting = l->pending_callbacks;
         pthread_mutex_unlock(&g_lock);
 
-        if (!mapped) {
+        if (!mapped || !t2.real_ready) {
             for (int k = 0; k < m; k++)
                 if (gen_idx[k] >= 0 && gen_idx[k] < POOL_MAX) slots_idle(l, gen_idx, k, k + 1);
             continue;

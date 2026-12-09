@@ -276,9 +276,23 @@ void NpuHost::freeMem(Mem& m) {
     m = Mem{};
 }
 
-bool NpuHost::tryImportRpcmem(int memFd, VkDeviceSize size) {
-    freeRpcmem();
+bool NpuHost::tryImportRpcmem(int memFd, uint64_t connId, VkDeviceSize size) {
+    if (rpcMem_.buffer || rpcMem_.memory) {
+        vkp_queue_settle();
+        if (vkp_completion_unknown()) {
+            // Do not destroy Vulkan handles that may still be referenced by in-flight GPU work.
+            rpcMem_ = RpcmemImport{};
+            rpcMem_.srcFd = memFd;
+            rpcMem_.connId = connId;
+            rpcMem_.tried = true;
+            return false;
+        }
+        freeRpcmem();
+    } else {
+        rpcMem_ = RpcmemImport{};
+    }
     rpcMem_.srcFd = memFd;
+    rpcMem_.connId = connId;
     rpcMem_.tried = true;
     if (!device_ || memFd < 0 || size == 0 || !vkd.GetMemoryFdPropertiesKHR) return false;
     const VkDevice dev = device_->Handle();
@@ -420,9 +434,10 @@ bool NpuHost::engineReady() {
     setOpen(ready);
     if (ready) {
         const int mfd = lsfg_npu_pipe_mem_fd(g_pipe);
+        const uint64_t connId = lsfg_npu_pipe_conn_id(g_pipe);
         const lsfg_npu_msg* L = lsfg_npu_pipe_layout(g_pipe);
-        if (mfd >= 0 && L && (!rpcMem_.tried || rpcMem_.srcFd != mfd)) {
-            tryImportRpcmem(mfd, (VkDeviceSize)L->mem_size);
+        if (connId != 0 && (!rpcMem_.tried || rpcMem_.connId != connId || rpcMem_.srcFd != mfd)) {
+            tryImportRpcmem(mfd, connId, L ? (VkDeviceSize)L->mem_size : 0);
         }
     }
     if (ow && oh) {
@@ -996,7 +1011,7 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
     if (!lsfg_npu_pipe_t2_ok(g_pipe)) return false;
     // Gate Tier 2 on estimated DSP frame time (measured on 4-HVX Hexagon V73 @ 1080p:
     // 3.4 ms mipmaps + 5.3 ms flow + 19.6 ms/gen + 4.5 ms/extra delta, scaled by pixels and HVX threads).
-    const int threads = std::max(lsfg_npu_pipe_threads(g_pipe), 4);
+    const int threads = std::max(lsfg_npu_pipe_threads(g_pipe), 1);
     const uint32_t ngen = budgetMult_ >= 2
         ? std::min<uint32_t>(budgetMult_ - 1, (uint32_t)LSFG_NPU_GENS)
         : 2u;
@@ -1081,7 +1096,8 @@ bool NpuHost::t2Take(bool makeRoom, T2Done* out) {
         if (t2Out_ >= t2Posted_ || (!lsfg_npu_pipe_t2_answered(g_pipe) && !(makeRoom && t2Full())))
             return false;
         lsfg_npu_t2_answer a{};
-        const bool ok = lsfg_npu_pipe_t2_join(g_pipe, &a) != 0 && !t2Failed_;
+        const bool arrived = lsfg_npu_pipe_t2_join(g_pipe, &a) != 0;
+        const bool ok = arrived && !t2Failed_;
         t2Owed_--;
         if (a.map_failed) {
             if (!t2Refused_) {
@@ -1093,23 +1109,29 @@ bool NpuHost::t2Take(bool makeRoom, T2Done* out) {
             t2Failed_ = true;
             t2Bare();
         }
+        const bool handGen = out != nullptr && ok && !a.map_failed && a.ngen > 0;
         if (out) {
             *out = T2Done{};
             out->extent = f.extent;
             out->real = f.in;
-            out->ngen = (ok && !a.map_failed && a.ngen > 0) ? std::min(a.ngen, (int)LSFG_NPU_GENS) : 0;
+            out->realReady = a.input_ok != 0;
+            out->ngen = handGen ? std::min(a.ngen, (int)LSFG_NPU_GENS) : 0;
             for (int g = 0; g < out->ngen; g++) out->gen[g] = a.gen[g];
-        } else if (ok && !a.map_failed && a.ngen > 0 && t2Cb_.abort_out) {
+        }
+        if (!handGen && a.ngen > 0 && t2Cb_.abort_out) {
             t2Cb_.abort_out(t2Cb_.ctx, a.gen, a.ngen);
         }
     } else {
+        bool ready = true;
         if (g_t2InputsDone[k] != VK_NULL_HANDLE && vkd.WaitForFences) {
-            vkd.WaitForFences(g_device, 1, &g_t2InputsDone[k], VK_TRUE, (uint64_t)kInputsMs * 1000000ULL);
+            ready = vkd.WaitForFences(g_device, 1, &g_t2InputsDone[k], VK_TRUE,
+                                      (uint64_t)kInputsMs * 1000000ULL) == VK_SUCCESS;
         }
         if (out) {
             *out = T2Done{};
             out->extent = f.extent;
             out->real = f.in;
+            out->realReady = ready;
             out->ngen = 0;
         }
     }

@@ -439,7 +439,7 @@ static struct { int number, w, h; VkFence inputs; } flights[8];
 static int nflights;
 
 /* ---------- Tier 2 simulated engine ---------- */
-static int t2_on, t2_decline_submit, t2_abort_next;
+static int t2_on, t2_decline_submit, t2_abort_next, t2_not_ready_next;
 static fge_t2_callbacks t2_cb;
 static int t2_submits, t2_takes, t2_aborts, t2_forgets;
 static struct {
@@ -542,8 +542,16 @@ int vkp_framegen_t2_take(int make_room, fge_t2_done *out) {
     memmove(t2_q, t2_q + 1, sizeof(t2_q[0]) * (size_t)--t2_qn);
     memset(out, 0, sizeof(*out));
     out->w = (uint32_t)w; out->h = (uint32_t)h;
+    out->real_ready = 1;
     out->real = in;
     if (in.fd >= 0 && in.fd < 1024) t2_fd_tags[in.fd] = n * 10 + 9;
+    if (t2_not_ready_next) {
+        t2_not_ready_next = 0;
+        out->real_ready = 0;
+        out->ngen = 0;
+        t2_takes++;
+        return 1;
+    }
     if (generations > 0 && t2_cb.acquire_out) {
         fge_t2_buf outs_buf[VKP_FG_MAX_GENERATIONS];
         const int got = t2_cb.acquire_out(t2_cb.ctx, (uint32_t)w, (uint32_t)h, generations, outs_buf);
@@ -762,6 +770,7 @@ static void tier2(void) {
     t2_on = 1;
     for (int i = 0; i < 80; i++) {
         if (i == 25) t2_abort_next = 1;
+        if (i == 40) t2_not_ready_next = 1;
         frame();
         for (int e = 0; e < 3; e++) { finish(1); sc_layer_queue_pump(0); refresh(); }
     }
@@ -770,8 +779,8 @@ static void tier2(void) {
     /* ZERO 2nd GPU pass: exactly 1 GPU submission per game frame, zero semaphore exports! */
     assert(submitted == 80 && exports == 0 && outs == 0 && layer_blits == 0);
     assert(blocked == 0 && idles == 0 && close_presents == 0);
-    /* 79 normal frames x 3 pictures + 1 aborted frame x 1 (real only) = 238 shown, 80 reals in strict order! */
-    assert(nshown == 79 * 3 + 1 && in_order() == 80);
+    /* 78 normal frames x 3 + 1 aborted x 1 (real only) + 1 real_ready=0 x 0 (skipped) = 235 shown, 79 reals! */
+    assert(nshown == 78 * 3 + 1 && in_order() == 79);
     /* Exactly 1 input slot still holds ref=1 as prev for the next frame; all others have ref=0. */
     int ref_sum = 0;
     for (int i = 0; i < 8; i++) {

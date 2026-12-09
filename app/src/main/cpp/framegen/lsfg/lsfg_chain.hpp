@@ -60,7 +60,10 @@ public:
     }
 
     [[nodiscard]] bool HasLinearQueuedMips() const {
-        return queue_mipmaps[0].IsLinearHost();
+        for (const auto& m : queue_mipmaps) {
+            if (!m.IsLinearHost()) return false;
+        }
+        return true;
     }
 
     [[nodiscard]] bool Valid() const {

@@ -92,6 +92,7 @@ typedef struct fge_t2_callbacks {
 typedef struct fge_t2_done {
     uint32_t w, h;
     int ngen;                         /* 0..VKP_FG_MAX_GENERATIONS generated linear AHBs finished by DSP */
+    int real_ready;                   /* 1 when the real input GPU fence completed; 0 if input wait failed */
     fge_t2_buf gen[3];                /* finished generated display AHBs (cache-flushed by DSP) */
     fge_t2_buf real;                  /* the real linear input AHB (finished by GPU detile blit) */
 } fge_t2_done;

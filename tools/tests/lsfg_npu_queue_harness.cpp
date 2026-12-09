@@ -93,7 +93,7 @@ struct lsfg_npu {
     int t2_last_gen;
 };
 static std::atomic<int> failNext, opened, openable{1};
-static std::atomic<int> advertiseF16{0}, advertiseTier2{0}, refuseT2Map{0}, advertiseThreads{4};
+static std::atomic<int> advertiseF16{0}, advertiseTier2{0}, refuseT2Map{0}, timeoutT2Map{0}, advertiseThreads{4};
 static std::atomic<int> t2Maps{0}, t2Unmaps{0}, t2Runs{0}, nextT2Slot{1};
 static std::vector<uint32_t> numbers;   // the frames' numbers as the service was told them
 static uint32_t history;
@@ -138,7 +138,8 @@ uint8_t* lsfg_npu_mem(const lsfg_npu* n) { return n->mem; }
 int lsfg_npu_mem_fd(const lsfg_npu*) { return -1; }
 int lsfg_npu_t2_map(lsfg_npu*, int fd, size_t size, int) {
     assert(fd >= 0 && size > 0);
-    if (refuseT2Map) return -1;
+    if (timeoutT2Map.exchange(0)) return -1;
+    if (refuseT2Map) return 0;
     t2Maps++;
     return nextT2Slot++;
 }
@@ -541,7 +542,7 @@ static void tier2() {
         gpu(1);
         NpuHost::T2Done done{};
         for (int w = 0; w < 400 && !host.t2Take(false, &done); w++) usleep(500);
-        assert(done.real.handle == inBuf.handle && done.extent.width == extent.width);
+        assert(done.real.handle == inBuf.handle && done.extent.width == extent.width && done.realReady);
         ngens.push_back(done.ngen);
     }
     assert(ngens[0] == 0 && ngens[1] == 0 && ngens[2] == 2 && ngens.back() == 2);
@@ -554,11 +555,10 @@ static void tier2() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
-/* Tier 2: refused T2_MAP delivers real frame with ngen=0, disables Tier 2, and leaves Tier 1 working! */
+/* Tier 2: transport timeout (-1) reconnects without disabling Tier 2; matching refusal (0) disables Tier 2 and leaves Tier 1 on the same session. */
 static void tier2_fallback() {
     advertiseF16 = 1;
     advertiseTier2 = 1;
-    refuseT2Map = 1;
     T2Pool pool{};
     for (int i = 0; i < 4; i++) { pool.outFds[i] = open("/dev/null", O_RDONLY | O_CLOEXEC); assert(pool.outFds[i] >= 0); }
     lsfg_npu_t2_cb cb{&pool, mockAcquire, mockAbort};
@@ -568,14 +568,30 @@ static void tier2_fallback() {
     int inFd = open("/dev/null", O_RDONLY | O_CLOEXEC);
     assert(inFd >= 0);
     lsfg_npu_t2_buf inBuf{inFd, extent.width * 4, extent.width * extent.height * 4, 0, (void*)(uintptr_t)0x3000};
-    const VkFence f = vkp_pass_queue();
+
+    // Transport timeout (-1) marks the socket broken and drops/reconnects without permanently refusing Tier 2.
+    timeoutT2Map = 1;
+    const int beforeTimeoutOpens = opened;
+    VkFence f = vkp_pass_queue();
     clockMs += 16;
     assert(host.t2Submit(&inBuf, f, extent, 1, ++serial));
     gpu(1);
     NpuHost::T2Done done{};
     for (int w = 0; w < 400 && !host.t2Take(false, &done); w++) usleep(500);
-    assert(done.real.handle == inBuf.handle && done.ngen == 0);
-    // Tier 2 is now disabled, and Tier 1 continues seamlessly on the SAME session!
+    assert(done.real.handle == inBuf.handle && done.realReady && done.ngen == 0);
+    usleep(3100000);   // pipe retries after its 3 s backoff following a transport drop
+    assert(host.t2Supported(extent));
+    assert(opened == beforeTimeoutOpens + 1);
+
+    // Matching FAIL refusal (0) disables Tier 2 and keeps Tier 1 alive on the SAME session!
+    refuseT2Map = 1;
+    f = vkp_pass_queue();
+    clockMs += 16;
+    assert(host.t2Submit(&inBuf, f, extent, 1, ++serial));
+    gpu(1);
+    done = {};
+    for (int w = 0; w < 400 && !host.t2Take(false, &done); w++) usleep(500);
+    assert(done.real.handle == inBuf.handle && done.realReady && done.ngen == 0);
     assert(!host.t2Supported(extent));
     const int beforeOpens = opened;
     run(8);
@@ -594,6 +610,13 @@ static void tier2_budget() {
     host.setT2Callbacks(&cb);
 
     const VkExtent2D e1080{1920, 1080}, e720{1280, 720};
+
+    // 2-HVX DSP: thread count must NOT be clamped up to 4; 720p x2 @ 120 Hz exceeds budget (~25 ms > 13.3 ms).
+    advertiseThreads = 2;
+    host.detach();
+    host.ensure(&chain, e720, shaders, VK_FORMAT_R8G8B8A8_UNORM);
+    host.configureBudget(2, 0, 120.0f);
+    assert(!host.t2Supported(e720));
 
     // 4-HVX (Snapdragon 8 Gen 2): 1080p stays on Tier 1 (leaves thermal headroom); 720p x2 @ 60/120 Hz use Tier 2.
     advertiseThreads = 4;

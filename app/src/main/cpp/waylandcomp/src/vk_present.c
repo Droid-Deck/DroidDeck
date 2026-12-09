@@ -3959,6 +3959,10 @@ int vkp_pass_begin_generate_t2(int scene_w, int scene_h, const struct vkp_draw *
         if (!vkp_effects_sharpening()) { mapped_w = scene_w; mapped_h = scene_h; }
         int out_w = input_w, out_h = input_h;
         VkImage result = vkp_effects_run(cmd, g_scene.img, input_w, input_h, mapped_w, mapped_h, &out_w, &out_h);
+        if (!result || g_dev_state != 1) {
+            g_vk.EndCommandBuffer(cmd);
+            return -1;
+        }
         effects_overlay_draws(cmd, result, out_w, out_h, scene_w, scene_h,
                               draws ? draws + overlay_start : NULL, n - overlay_start);
         release_external_client_draws(cmd, draws, n);
@@ -4223,12 +4227,14 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
 /* A queued pass that is not shown is still sent: the next frame's generated images need the picture it copies. */
 static int pass_fail(VkCommandBuffer cmd, int from_queue) {
     zfg_discard_history_update();
+    const int direct_gens = g_pass.direct_gens;
     g_pass.direct_gens = 0;
     if (!from_queue) {
         g_vk.EndCommandBuffer(cmd);
         return -1;
     }
     send_queued_pass(cmd, 0);
+    if (direct_gens > 0) vkp_queue_settle();
     const int fd = vkp_pass_take_finished();
     if (fd >= 0) close(fd);
     return -1;
