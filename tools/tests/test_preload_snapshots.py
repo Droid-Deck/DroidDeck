@@ -112,7 +112,15 @@ class PreloadSnapshotTest(unittest.TestCase):
 
     def test_x86_container_recipe_changes_rebuild_x86_only(self):
         script = self.root / 'tools/components/recipes/x86-preloads.sh'
-        script.write_text(script.read_text().replace('debian:bullseye', 'debian:bookworm'))
+        script.write_text(script.read_text().replace('linux/amd64', 'linux/arm64'))
+        result, _, _ = self.restore()
+        self.assertEqual(result, dict(arm64=True, x86=False))
+
+    def test_debian_image_pin_change_rebuilds_x86_only(self):
+        pin = self.root / 'tools/linuxfs/debian-image.env'
+        current = pin.read_text()
+        digest = current.split('@sha256:', 1)[1].strip()
+        pin.write_text(current.replace(digest, 'f' * 64))
         result, _, _ = self.restore()
         self.assertEqual(result, dict(arm64=True, x86=False))
 

@@ -15,6 +15,7 @@
       "tools/msitools",
       "tools/pipewire",
       "tools/vr",
+      "tools/ime",
       "tools/gpuload",
       "app/src/main/cpp/waylandcomp/generated",
       "app/src/main/cpp/waylandcomp/src/headpose_shm.h",
@@ -24,6 +25,10 @@
     "outputs": [
       "app/src/main/assets/linuxfs/usr/local/bin/gamescope",
       "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-vr/droiddeck/bin/linuxarm64/driver_droiddeck.so",
+      "app/src/main/assets/linuxfs/usr/local/share/droiddeck/ime-files.json",
+      "app/src/main/assets/linuxfs/usr/local/share/droiddeck/ibus.profile",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-ime/ibus-engine-pinyin",
+      "app/src/main/assets/linuxfs/usr/share/pyzy/db/android.db",
       "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_gpuload.so"
     ],
     "ndk": true,
@@ -32,7 +37,9 @@
       "libc6-dev-arm64-cross",
       "g++-aarch64-linux-gnu",
       "libvulkan1",
-      "mesa-vulkan-drivers"
+      "mesa-vulkan-drivers",
+      "rpm2cpio",
+      "cpio"
     ]
   },
   "esync": {
@@ -49,7 +56,8 @@
   "debian-image": {
     "script": "tools/components/recipes/debian-image.sh",
     "inputs": [
-      "tools/components/recipes/debian-image.sh"
+      "tools/components/recipes/debian-image.sh",
+      "tools/linuxfs/debian-image.env"
     ],
     "outputs": []
   },
@@ -265,6 +273,27 @@
       "clang",
       "lld",
       "llvm"
+    ]
+  },
+  "fossilize": {
+    "script": "tools/components/recipes/fossilize.sh",
+    "inputs": [
+      "tools/fossilize",
+      "tools/components/recipes/fossilize.sh"
+    ],
+    "outputs": [
+      "app/src/main/assets/linuxfs/usr/local/bin/droiddeck-fossilize-replay",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.miniz",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.rapidjson",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.volk"
+    ],
+    "packages": [
+      "cmake",
+      "g++-aarch64-linux-gnu",
+      "gcc-aarch64-linux-gnu",
+      "libc6-dev-arm64-cross",
+      "ninja-build"
     ]
   }
 }
