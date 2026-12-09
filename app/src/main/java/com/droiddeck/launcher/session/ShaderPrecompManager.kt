@@ -345,6 +345,7 @@ object ShaderPrecompManager {
                     generation.incrementAndGet()
                     uiState = fresh.copy(running = uiState.running, clearing = false, failed = null)
                     if (latestGames.isNotEmpty() && latestGames != games) refreshAsync(app, latestGames)
+                    request(app)
                 }
             }
         }
