@@ -71,6 +71,16 @@ path points into it.
 
 ## Save
 
+0. Before anything else, every file a process has mapped must be reachable from where ddsnap runs.
+   A native game in Steam's container (Plants vs. Zombies on the Duo) sees its paths from inside it, and
+   maps dma-bufs ddsnap cannot reopen: such a session's snapshot could never be thawed, so the save is
+   given up (`ddsnap: process N (name) has <file> mapped, which a restore could not open`) and the
+   session runs on. A process started in another mount namespace of the app reads its files without
+   the data directory (`/files/linuxfs/tmp/x` for `<app>/files/linuxfs/tmp/x`): where the full name
+   exists, that is the one saved (`heal_app_path`). A save is also refused (exit 76, which the app does
+   not retry) when most of the selected processes end while the set is being stopped, or when the session's
+   root is not among those saved: with a nearly full disk the Duo's session dies while it is saved, and what
+   is left of it cannot be thawed. The app refuses a freeze outright below 3 GB of free storage.
 1. Each rendering process's shim checkpoints its GPU state while the process still runs, in waves:
    clients first, then Xwayland, then the compositors (a swapchain teardown does a Wayland round
    trip to a compositor that must still answer). Which process is a display server is read off its
