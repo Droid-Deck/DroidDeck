@@ -383,6 +383,29 @@ class OnScreenLayoutTest {
 
     private fun round(v: Float) = Math.round(v * 10000f) / 10000f
 
+    @Test @Config(qualifiers = "w853dp-h480dp-land-xhdpi")
+    fun aLayoutEditedOnAWideScreenKeepsItsDpadAndFaceButtonsTogetherOnANearlySquareOne() {
+        val layout = gamepad()
+        val shown = OnScreenLayout.editorElements(context, layout, 1920, 1080)
+        val edited = OnScreenLayout.withFrame(context, layout, shown.map { if (it.control == InputControl.A) it.copy(x = it.x - .01f) else it }, 1920f / 1080f)
+        val (w, h) = 2184 to 1968
+        val placed = OnScreenLayout.elements(context, edited, w, h, Rect()).filter { it.id.startsWith("legacy:") }.associateBy { it.control }
+        fun cx(c: InputControl) = placed.getValue(c).let { (it.x + it.width / 2f) * w }
+        fun cy(c: InputControl) = placed.getValue(c).let { (it.y + it.height / 2f) * h }
+        assertEquals(cy(InputControl.LEFT) - cy(InputControl.UP), cy(InputControl.DOWN) - cy(InputControl.LEFT), 2f)
+        assertEquals(cy(InputControl.LEFT) - cy(InputControl.UP), cx(InputControl.RIGHT) - cx(InputControl.UP), 2f)
+        assertEquals(cy(InputControl.X) - cy(InputControl.Y), cx(InputControl.B) - cx(InputControl.Y), 2f)
+        assertInside(placed.values.toList(), w, h)
+    }
+
+    @Test @Config(qualifiers = "w947dp-h853dp-land-xhdpi")
+    fun theDefaultPadOnANearlySquareScreenIsNoSmallerThanOnAWideOne() {
+        SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_DECK)
+        val square = OnScreenLayout.elements(context, gamepad(), 2184, 1968, Rect()).first { it.id == "legacy:a" }.width * 2184
+        val wide = OnScreenLayout.elements(context, gamepad(), 1920, 1080, Rect()).first { it.id == "legacy:a" }.width * 1920
+        assertTrue("square $square wide $wide", square >= wide - 1f)
+    }
+
     @Test fun controlsStayOutOfTheDisplayCutout() {
         val safe = Rect(120, 0, 0, 40)
         val generated = OnScreenLayout.elements(context, gamepad(), 2400, 1080, safe)
@@ -791,6 +814,13 @@ class OnScreenLayoutTest {
         val placed = OnScreenLayout.elements(context, gamepad(), 1600, 900, Rect())
         assertTrue(placed.at(InputControl.LT).y < .15f)
         assertTrue(placed.at(InputControl.START).let { it.y + it.height } > .9f)
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun aHandheldThatReportsALowDensityStillUsesTheFullHeight() {
+        SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_DECK)
+        val placed = OnScreenLayout.elements(context, gamepad(), 1920, 1080, Rect())
+        assertTrue(placed.at(InputControl.LT).y < .15f)
     }
 
     @Test @Config(qualifiers = "w800dp-h450dp-land-320dpi")

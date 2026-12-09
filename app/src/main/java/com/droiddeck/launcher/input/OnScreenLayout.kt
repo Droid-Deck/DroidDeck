@@ -273,13 +273,40 @@ object OnScreenLayout {
         val w = width.toFloat()
         val h = height.toFloat()
         val scale = min(w / referenceWidth, h / referenceHeight)
-        return elements.map { e ->
-            val ew = e.width * referenceWidth * scale
-            val eh = e.height * referenceHeight * scale
-            val left = anchor(e.x, e.width, referenceWidth, w, scale).coerceIn(safe.left.toFloat(), max(safe.left.toFloat(), w - safe.right - ew))
-            val top = anchor(e.y, e.height, referenceHeight, h, scale).coerceIn(safe.top.toFloat(), max(safe.top.toFloat(), h - safe.bottom - eh))
-            e.copy(x = left / w, y = top / h, width = ew / w, height = eh / h).bounded()
+        val placed = arrayOfNulls<InputSurfaceElement>(elements.size)
+        // Touching controls (a D-pad's arms, a face cluster) move as one so a screen of another shape can't pull them apart.
+        for (group in touchingGroups(elements, referenceWidth, referenceHeight)) {
+            val gx = group.minOf { elements[it].x }
+            val gy = group.minOf { elements[it].y }
+            val gw = group.maxOf { elements[it].x + elements[it].width } - gx
+            val gh = group.maxOf { elements[it].y + elements[it].height } - gy
+            val left = anchor(gx, gw, referenceWidth, w, scale)
+                .coerceIn(safe.left.toFloat(), max(safe.left.toFloat(), w - safe.right - gw * referenceWidth * scale))
+            val top = anchor(gy, gh, referenceHeight, h, scale)
+                .coerceIn(safe.top.toFloat(), max(safe.top.toFloat(), h - safe.bottom - gh * referenceHeight * scale))
+            for (i in group) {
+                val e = elements[i]
+                val ew = e.width * referenceWidth * scale
+                val eh = e.height * referenceHeight * scale
+                placed[i] = e.copy(x = (left + (e.x - gx) * referenceWidth * scale) / w, y = (top + (e.y - gy) * referenceHeight * scale) / h,
+                    width = ew / w, height = eh / h).bounded()
+            }
         }
+        return placed.map { it!! }
+    }
+
+    private fun touchingGroups(elements: List<InputSurfaceElement>, referenceWidth: Float, referenceHeight: Float): List<List<Int>> {
+        val parent = IntArray(elements.size) { it }
+        fun root(i: Int): Int = if (parent[i] == i) i else root(parent[i]).also { parent[i] = it }
+        for (i in elements.indices) for (j in i + 1 until elements.size) {
+            val a = elements[i]
+            val b = elements[j]
+            val gap = minOf(a.width * referenceWidth, a.height * referenceHeight, b.width * referenceWidth, b.height * referenceHeight) * .25f
+            val apartX = max(a.x, b.x) * referenceWidth - min(a.x + a.width, b.x + b.width) * referenceWidth
+            val apartY = max(a.y, b.y) * referenceHeight - min(a.y + a.height, b.y + b.height) * referenceHeight
+            if (apartX <= gap && apartY <= gap) parent[root(i)] = root(j)
+        }
+        return elements.indices.groupBy(::root).values.toList()
     }
 
     private fun cluster(elements: List<InputSurfaceElement>, aspect: Float, width: Int, height: Int, safe: Rect): List<InputSurfaceElement> {
