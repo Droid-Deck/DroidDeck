@@ -103,7 +103,8 @@ object ShaderPrecompManager {
             Library.steamLibraries(context, "x86_64").map { it.first } +
             listOf(SessionPrefs.steamRoot(context, "arm64"), SessionPrefs.steamRoot(context, "x86_64")) +
             StoreInstallRoot.externalRoots(context).map { it.first }
-        return roots.map { File(it.toString()) }.flatMap { listOf(it, SecondaryLibrary.privateRoot(context.filesDir, it)) }
+        return roots.map { File(it.toString()) }
+            .map { root -> SecondaryLibrary.privateRoot(context.filesDir, root).takeIf { File(it, "steamapps/shadercache").isDirectory } ?: root }
             .map { File(it, "steamapps/shadercache/$key") }
             .filter { Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
             .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.path) }
@@ -118,8 +119,9 @@ object ShaderPrecompManager {
             shaderDirs(context, game.profileKey).mapNotNull { dir ->
                 val env = readEnv(File(dir, ENV_FILE))
                 val archives = findArchives(dir)
-                if (archives.isNotEmpty() && env.isNotEmpty() && !usesSingleFileCache(env)) {
-                    Log.i(TAG, "${game.name}: recorded launch does not use Mesa's single-file cache; skipped")
+                if (archives.isNotEmpty() && !usesSingleFileCache(env)) {
+                    val reason = if (env.isEmpty()) "no recorded launch settings" else "recorded launch does not use Mesa's single-file cache"
+                    Log.i(TAG, "${game.name}: $reason; skipped")
                 }
                 if (!usesSingleFileCache(env) || archives.isEmpty()) null else Game(game.profileKey, game.name, dir, archives, env)
             }
