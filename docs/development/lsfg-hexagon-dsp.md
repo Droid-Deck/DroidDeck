@@ -22,16 +22,21 @@ The switch is greyed out when the NPU can't be used:
 DroidDeck checks by opening a session on the NPU while the switch is on screen.
 There is no list of chips to keep up to date.
 
+Tier 2 (below) is experimental and off. To try it, run
+`adb shell setprop debug.droiddeck.lsfg.tier2 1`. It applies from the next time
+frame generation is turned on, and a reboot turns it off again. When frame
+generation starts, the log says `Tier 2 off` or `Tier 2 on`.
+
 ## How it works
 
 The NPU path has two tiers. Under either tier, if the NPU has no answer for a
 frame, that frame is shown without generated ones; motion estimation never falls
 back to the GPU.
 
-### Tier 2 (full NPU pipeline, zero second GPU pass)
+### Tier 2 (all of it on the NPU, off by default)
 
-When linear RGBA8 display buffers and persistent DMA-BUF mapping are available
-(and post-upscaling is not active):
+When it is turned on, linear RGBA8 display buffers and persistent DMA-BUF
+mapping are available, and post-upscaling is not active:
 
 1. The GPU runs a single detile pass (plus any pre-effects) directly into a
    linear RGBA8 input `AHardwareBuffer` and flushes it for external access.
@@ -42,10 +47,45 @@ When linear RGBA8 display buffers and persistent DMA-BUF mapping are available
 3. Finished generated buffers and the linear real buffer go straight to
    SurfaceFlinger with no second Vulkan command buffer, submission, or fence.
 
+It is off because it is not ready. In Skyrim on a Thor, at 960x540 x3 with a
+40 fps limit, Tier 2 handed over 120 images a second, but the screen showed 62
+of them outdoors and 107 in the menu, where Tier 1 showed 119 and 120. The cause
+is not known yet.
+
+When it is on, Tier 2 runs only if the NPU can do a game frame's work in 80 % of
+the time that frame and its generated ones are on screen at the refresh rate, or
+at the Adaptive target if that is lower. A game's own frame limit doesn't change
+it. The work is estimated from costs measured on the Thor's NPU (4 HVX threads)
+at 1920x1080 with flow at 100 %:
+
+| Step | Cost |
+|---|---|
+| Mipmaps | 5.2 ms |
+| Flow | 8.5 ms, scaled by the flow's pixels to the power 0.8 |
+| Each generated frame | 20.5 ms |
+| Each generated frame after the first | 6.2 ms more |
+| Cache work | 0.36 ms a frame, 0.18 ms more for each generated frame after the first |
+
+The mipmaps and the generated frames scale with the game's pixels, and all but
+the cache work with 4 / the HVX threads. At DroidDeck's flow scale of 80 % on a
+Thor at 120 Hz (Measured is the NPU's time per game frame in Tier 2 runs):
+
+| Game size | Multiplier | Estimate | Budget | Tier | Measured |
+|---|---|---|---|---|---|
+| 1920x1080 | x2 | 32.0 ms | 13.3 ms | 1 | |
+| 1280x720 | x2 | 14.9 ms | 13.3 ms | 1 | 13.4 to 14.4 ms |
+| 1280x720 | x4 | 39.0 ms | 26.7 ms | 1 | |
+| 960x540 | x3 | 15.6 ms | 20.0 ms | 2 | 17.4 to 17.6 ms |
+| 960x540 | x4 | 22.5 ms | 26.7 ms | 2 | 24.8 to 25.8 ms |
+
+If the system refuses to map one of Tier 2's buffers for the NPU, Tier 1 runs for
+30 seconds, then 60, then 90. After four refusals in one NPU session, Tier 1 runs
+until the next session.
+
 ### Tier 1 (GPU mipmaps and generate, DSP motion estimation)
 
-When Tier 2 is unavailable or post-upscaling is active, DroidDeck falls back
-seamlessly to Tier 1:
+Tier 1 is what runs by default. It also runs when Tier 2 is on but the budget or
+a refused map keeps it off, and when post-upscaling is active:
 
 1. The GPU composes directly into the queued NPU input image when no effects
    run, builds the seven linear mipmap levels, and hands them over via
@@ -109,8 +149,9 @@ The NPU library gives the same output in Qualcomm's simulator of the 8 Gen 3,
 
 ## Results
 
-Frames shown on the Thor's 120 Hz screen, by SurfaceFlinger's own timing, in
-Skyrim's menu at 1080p. "GPU full" means another program kept the GPU 99 % busy.
+All the results here are Tier 1's. Frames shown on the Thor's 120 Hz screen, by
+SurfaceFlinger's own timing, in Skyrim's menu at 1080p. "GPU full" means another
+program kept the GPU 99 % busy.
 
 | Multiplier | Game | GPU free | GPU full |
 |---|---|---|---|
@@ -160,6 +201,7 @@ build where it does. Same scene, no frame limit, flow scale 100 %:
 
 ## Known limits
 
+- Tier 2 is experimental and off by default (see How it works).
 - On a Thor as sold, turn the FPS counter off in games that fill the GPU. With it
   on, about 45 frames a second reach the screen. The main cause is the Thor's
   `debug.sf.latch_unsignaled=1` setting.
