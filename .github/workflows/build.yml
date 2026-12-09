@@ -671,6 +671,19 @@ jobs:
           export NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
           tools/syncthing/build.sh app/src/main/jniLibs/arm64-v8a
 
+      - name: Stage pinned Vela source for the side-by-side QA APK
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test/vela-pocket-fit-apk'
+        run: |
+          set -euo pipefail
+          vela="$RUNNER_TEMP/vela-source"
+          pin=84ba6be3efbc7c4eaf1ca6b90d749815ae319811
+          git init --quiet "$vela"
+          git -C "$vela" fetch --depth=1 --no-tags https://github.com/Droid-Deck/vela.git "$pin"
+          git -C "$vela" checkout --detach FETCH_HEAD
+          test "$(git -C "$vela" rev-parse HEAD)" = "$pin"
+          echo "DROIDDECK_VELA_NPU_DIR=$vela/npu/src" >> "$GITHUB_ENV"
+          echo "DROIDDECK_LOCAL_VELA_QA=1" >> "$GITHUB_ENV"
+
       - name: Check the proot pack pin against this build
         run: |
           set -euo pipefail
