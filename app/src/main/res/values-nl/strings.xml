@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG adaptief %1$d</string>
     <string name="lsfg_needs_steam">Vereist Lossless Scaling op Steam</string>
     <string name="lsfg_problem_failed">LSFG kan zijn shaders niet voorbereiden uit Lossless.dll</string>
+    <string name="lsfg_npu_title">NPU gebruiken</string>
+    <string name="lsfg_npu_hint">Verplaatst de bewegingsberekening van LSFG van de GPU naar de NPU. Voegt één frame vertraging toe.</string>
+    <string name="lsfg_npu_checking">NPU controleren</string>
+    <string name="lsfg_npu_unavailable">Apps kunnen de NPU van dit apparaat niet gebruiken</string>
+    <string name="lsfg_npu_dll">Deze versie van Lossless Scaling werkt niet met de NPU</string>
+    <string name="lsfg_npu_failed">De NPU-engine is niet gestart</string>
     <string name="hud_fg_unsupported">%1$s: niet ondersteund</string>
     <string name="hud_fg_failed">%1$s: engine mislukt</string>
     <string name="hud_fg_needs_lossless">%1$s: vereist Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Aanraken</string>
     <string name="mode_pen_button">Zijknop</string>
     <string name="mode_osc">Schermbediening</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Automatisch toont de bediening als er geen controller is verbonden.</string>
     <string name="osc_steam_touch">Steam-aanraakbediening (bèta)</string>
     <string name="osc_style_next_session">De aanraakbediening van Steam start bij de volgende Steam-sessie</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">Automatisch pauzeert en hervat zodra de app weer zichtbaar is. Systeemeigen maakt Steam eerst klaar voor de slaapstand. Handmatig wacht op Hervatten. Nooit laat alles doorlopen.</string>
     <string name="mode_background_downloads">Downloads laten doorlopen</string>
     <string name="mode_background_downloads_hint">Stel onderbreken op de achtergrond uit zolang Steam actief downloadt.</string>
+    <string name="session_snapshots">Opslaan in opslag</string>
+    <string name="session_snapshots_hint">Voegt Bevriezen en afsluiten toe aan het sessiemenu. De hele sessie, inclusief de game, wacht in Bevroren tot je haar ontdooit, ook na een herstart. Geldt vanaf de volgende start.</string>
+    <string name="drawer_save_quit">Bevriezen en afsluiten</string>
+    <string name="snapshot_saving">Bevriezen…</string>
+    <string name="snapshot_freezing">Bevriezen…</string>
+    <string name="snapshot_frozen">Bevroren</string>
+    <string name="snapshot_thawing">Ontdooien…</string>
+    <string name="frozen_session">Bevroren</string>
+    <string name="frozen_thaw">Ontdooien</string>
+    <string name="frozen_thaw_game">%1$s ontdooien</string>
+    <string name="frozen_discard">Weggooien</string>
+    <string name="frozen_detail">Bevroren %1$s · %2$s</string>
+    <string name="frozen_empty">Er is niets bevroren. Bevries een sessie via het menu en ze wacht hier tot je haar ontdooit of weggooit. Een app-update verwijdert bevroren sessies.</string>
+    <string name="frozen_busy">Stop de actieve sessie om deze te ontdooien.</string>
+    <string name="snapshot_save_failed">De sessie kon niet worden opgeslagen: %1$s</string>
     <string name="mode_suspend_note">Automatisch pauzeert op de achtergrond en hervat zodra de app weer zichtbaar is. Handmatig wacht op Hervatten. Nooit laat alles doorlopen.</string>
     <string name="mode_startup">Opstarten</string>
     <string name="mode_startup_session">Openen bij start</string>
@@ -599,6 +619,11 @@
     <string name="perf_pace_cores">Stroom besparen bij stabiele games</string>
     <string name="perf_pace_cores_hint">Draait een game op de tragere kernen zolang de framerate stabiel blijft, en zet hem terug op zijn gebruikelijke kernen zodra hij achterraakt.</string>
     <string name="perf_client_ui">Clientinterface</string>
+    <string name="perf_steam_ui">Steam-interface</string>
+    <string name="perf_steam_ui_lite">Lichtere Steam-interface</string>
+    <string name="perf_steam_ui_lite_hint">Schakelt de vervaging en lange decoratieve animaties van Steam uit, die Big Picture vertragen wanneer Steam zonder de GPU tekent (de meeste Mali-apparaten). Automatisch schakelt ze daar uit. Geldt vanaf de volgende start van Steam.</string>
+    <string name="perf_steam_download_pause">Downloads pauzeren terwijl je de knoppen gebruikt</string>
+    <string name="perf_steam_download_pause_hint">Steam-downloads pauzeren als je op een knop drukt en gaan 30 seconden na je laatste druk verder, zodat Big Picture vlot blijft. Niet terwijl de pagina Downloads open is. Automatisch doet dit wanneer Steam zonder de GPU tekent. Geldt vanaf de volgende start van Steam.</string>
     <string name="perf_glthread">GL-threading</string>
     <string name="perf_glthread_hint">Kan Steam-menu’s sneller laten reageren.</string>
     <string name="perf_zink">Zink: luie descriptors</string>
@@ -1852,7 +1877,6 @@
     <string name="game_sync_err_steam_library">Steam-bibliotheek is niet beschikbaar</string>
     <string name="game_sync_err_previous_sd">Vorige SD-bibliotheek is niet beschikbaar</string>
     <string name="game_sync_err_game_storage">Gameopslag is niet beschikbaar</string>
-    <string name="game_sync_err_added_games">Map met toegevoegde games is niet beschikbaar</string>
     <string name="game_sync_err_manifests">Steam-manifesten zijn niet beschikbaar</string>
     <string name="content_system_many">Veel systemen</string>
     <string name="fm_drive_internal">Intern</string>
@@ -2439,7 +2463,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK wordt geleverd door de PowerVR-systeemruntime. Andere DXVK-pakketten kunnen worden opgeslagen, maar worden met deze driver niet toegepast.</string>
     <string name="gpuinfo_supported">Ondersteund</string>
     <string name="gpuinfo_experimental">Experimenteel: de drivers zijn testbuilds</string>
-    <string name="gpuinfo_a850_experimental">Experimentele ondersteuning voor Adreno 850: vereist compatibele experimentele scherm- en gamedrivers; niet geverifieerd op dit apparaat</string>
     <string name="gpuinfo_below_tested">Onder de geteste hardware (Adreno 725 en nieuwer): werkt mogelijk niet</string>
     <string name="gpuinfo_unsupported">Niet ondersteund: er is geen compatibele grafische backend beschikbaar voor deze GPU</string>
     <string name="gpuinfo_bridge">Loopt via de Mali-brug, op de eigen Vulkan-driver van het toestel</string>
@@ -4202,4 +4225,13 @@
     <string name="theme_custom_rgb">RGB-modus</string>
     <string name="theme_custom_rgb_hint">Laat de primaire kleur en accentkleur door alle regenboogkleuren wisselen.</string>
     <string name="theme_custom_rgb_locked">Wordt geregeld door de RGB-modus zolang deze is ingeschakeld.</string>
+    <string name="shader_prep_title">Shaders voorbereiden</string>
+    <string name="shader_prep_complete">Voltooid</string>
+    <string name="shader_prep_waiting">Wachten</string>
+    <string name="shader_prep_failed">Mislukt: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Handmatig voorbereiden</string>
+    <string name="shader_prep_start">Voorbereiden</string>
+    <string name="shader_prep_preparing">Shaders voorbereiden</string>
+    <string name="shader_prep_clear">Shadercache wissen</string>
 </resources>
