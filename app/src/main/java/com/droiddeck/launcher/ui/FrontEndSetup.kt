@@ -1204,7 +1204,9 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     fun pickUpscale(choice: com.droiddeck.launcher.core.GameUpscaler.Choice?) {
         save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameUpscaler(it, scope, choice) }
         if (choice != null) com.droiddeck.launcher.session.UpscaleComponent.ensure(appContext,
-            com.droiddeck.launcher.session.UpscaleComponent.groups(choice.engine, npuHere))
+            com.droiddeck.launcher.session.UpscaleComponent.groups(choice.engine, npuHere)) { ok ->
+            if (ok) com.droiddeck.launcher.session.UpscaleNpuCache.afterFiles(appContext, prep = choice.engine.npu && npuHere)
+        }
     }
     AnchoredMenu(host.open == key, onDismiss = { if (host.open == key) host.open = null }, title = stringResource(R.string.game_settings_menu_title, game.name)) { first ->
         MenuItem(stringResource(R.string.game_no_steam_title), checked = noSteam, enabled = ready,
@@ -1265,7 +1267,9 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
                 }
                 MenuItem(stringResource(R.string.game_upscaler_files), checked = false, enabled = ready, detail = filesLabel) {
                     com.droiddeck.launcher.session.UpscaleComponent.ensure(appContext,
-                        com.droiddeck.launcher.session.UpscaleComponent.groups(upscale.engine, npuHere))
+                        com.droiddeck.launcher.session.UpscaleComponent.groups(upscale.engine, npuHere)) { ok ->
+                        if (ok) com.droiddeck.launcher.session.UpscaleNpuCache.afterFiles(appContext, prep = upscale.engine.npu && npuHere)
+                    }
                 }
             }
         }

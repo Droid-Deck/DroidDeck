@@ -33,7 +33,7 @@ object UpscaleComponent {
     const val GUEST_ROOT = "/usr/local/lib/droiddeck-upscale"
     const val GUEST_RUN = "/run/droiddeck-hud/upscale"
     private const val LOCAL_COPY = "droiddeck-upscale"
-    private const val LAYER_LIBRARY = "libVkLayer_droiddeck_upscale.so"
+    internal const val LAYER_LIBRARY = "libVkLayer_droiddeck_upscale.so"
     private const val BRIDGES_STAMP = ".pack"
 
     enum class Group { CORE, XESS, NPU }
@@ -443,7 +443,8 @@ object UpscaleComponent {
 
     /**
      * Fetches what the games' upscaler settings need, at session start. Games with nothing stored are on Auto
-     * ([GameUpscaler.Mode.AUTO]), so the core files and the bridge DLLs are always fetched.
+     * ([GameUpscaler.Mode.AUTO]), so the core files and the bridge DLLs are always fetched. Then the NPU graph caches
+     * are linked and, when a game uses an NPU engine, built in their own process ([UpscaleNpuCache]).
      */
     fun prepare(context: Context) {
         val config = runCatching { GameEnvironmentStore.read(context) }.getOrNull() ?: return
@@ -452,7 +453,10 @@ object UpscaleComponent {
         // staged, so a newer pack or local copy is staged here.
         if (bridgesReady(context)) runCatching { stageBridges(context) }.onFailure { Log.w(TAG, "upscaler DLLs not refreshed", it) }
         val npu = npuArch() != null
-        ensure(context, choices.flatMap { groups(it.engine, npu) }.toSet())
+        val wantNpu = npu && choices.any { it.engine.npu }
+        ensure(context, choices.flatMap { groups(it.engine, npu) }.toSet()) { ok ->
+            if (ok) UpscaleNpuCache.afterFiles(context, prep = wantNpu)
+        }
     }
 
     /** What droiddeck-game-env found at the last launch (UPSCALE_RUN/game), or null. */

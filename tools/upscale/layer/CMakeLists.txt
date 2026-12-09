@@ -11,6 +11,7 @@ add_library(VkLayer_droiddeck_upscale SHARED
     fsr3_gpu.c
     sgsr2_gpu.c
     fsr4_qnn.c
+    upscale_prep_jni.c
 )
 
 target_include_directories(VkLayer_droiddeck_upscale PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

@@ -85,6 +85,9 @@ const char  *wl_fsr4_qnn_last_error(void);
 void         wl_fsr4_qnn_free(wl_fsr4_qnn *q);
 // Writes <fsr4_dir>/<htp arch>/<name>; returns 0 when it does not fit or an argument is missing.
 int          wl_fsr4_qnn_cache_path(const char *fsr4_dir, const char *name, char *out, size_t out_sz);
+// Builds one graph's cache file without a session (UpscaleNpuPrepService). 2 = there already, 1 = built, 0 = failed.
+int          wl_fsr4_qnn_precompile(const char *fsr4_dir, const char *wpack_rel, const char *cache_rel,
+                                    const char *graph_name, const char *power_mode);
 
 // ---- Clean-room QNN C ABI definitions (QAIRT 2.47+ / HTP v81) ----
 
