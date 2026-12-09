@@ -18,14 +18,17 @@ def staging_text():
                   SESSION_FILES.read_text())
 
 
-def staged(relative, text):
-    if '"' + relative + '"' in text:
-        return True
-    for prefix in re.findall(r'"([^"$]+)/\$it"', text):
-        if relative.startswith(prefix + "/") and '"' + relative[len(prefix) + 1:] + '"' in text:
-            return True
-    folder, _, name = relative.rpartition("/")
-    return folder in ("x86_64", "i386") and '"$arch/$it"' in text and '"' + name + '"' in text
+def templated(text):
+    paths = set()
+    for items, template in re.findall(r'listOf\(([^()]*)\)(?:\s*\+\s*\w+\s*\))?\s*\.map\s*\{\s*"([^"]*)\$it"', text):
+        names = re.findall(r'"([^"]+)"', items)
+        prefixes = [template.replace("$arch", arch) for arch in ("x86_64", "i386")] if "$arch" in template else [template]
+        paths |= {prefix + name for prefix in prefixes for name in names}
+    return paths
+
+
+def staged(relative, text, paths):
+    return '"' + relative + '"' in text or relative in paths
 
 
 def ime_managed():
@@ -47,6 +50,7 @@ class RuntimeAssetStagingTest(unittest.TestCase):
     def test_every_recipe_output_in_the_runtime_is_installed_by_the_app(self):
         recipes = json.loads((ROOT / "tools/components/recipes.json").read_text())
         text = staging_text()
+        paths = templated(text)
         managed = ime_managed()
         packs = pack_folders()
         missing = []
@@ -57,7 +61,7 @@ class RuntimeAssetStagingTest(unittest.TestCase):
                 relative = output[len(ASSETS):]
                 if managed(relative) or packs.intersection(relative.split("/")[:-1]):
                     continue
-                if not staged(relative, text):
+                if not staged(relative, text, paths):
                     missing.append(f"{name}: {relative}")
         self.assertEqual(missing, [])
 
