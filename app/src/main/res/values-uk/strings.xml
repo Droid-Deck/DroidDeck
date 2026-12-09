@@ -4301,13 +4301,8 @@
     <string name="theme_custom_rgb_hint">Змінює основний колір і колір виділення в усьому спектрі веселки.</string>
     <string name="theme_custom_rgb_locked">Керується режимом RGB, коли його ввімкнено.</string>
     <string name="shader_prep_title">Підготувати шейдери</string>
-    <string name="shader_prep_button">Підготувати</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="one">%d гра готова</item>
-        <item quantity="few">%d гри готові</item>
-        <item quantity="many">%d ігор готово</item>
-        <item quantity="other">%d гри готово</item>
-    </plurals>
+    <string name="shader_prep_complete">Завершено</string>
+    <string name="shader_prep_waiting">Очікування</string>
     <string name="shader_prep_failed">Помилка: %1$s</string>
     <string name="shader_prep_clear">Очистити кеш шейдерів</string>
 </resources>

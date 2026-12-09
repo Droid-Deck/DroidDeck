@@ -4221,11 +4221,8 @@
     <string name="theme_custom_rgb_hint">मुख्य और हाइलाइट रंगों को इंद्रधनुष के रंगों में बदलता है।</string>
     <string name="theme_custom_rgb_locked">सक्रिय रहने पर RGB मोड द्वारा नियंत्रित।</string>
     <string name="shader_prep_title">शेडर तैयार करें</string>
-    <string name="shader_prep_button">तैयार करें</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="one">%d गेम तैयार</item>
-        <item quantity="other">%d गेम तैयार</item>
-    </plurals>
+    <string name="shader_prep_complete">पूर्ण</string>
+    <string name="shader_prep_waiting">प्रतीक्षा में</string>
     <string name="shader_prep_failed">विफल: %1$s</string>
     <string name="shader_prep_clear">शेडर कैश हटाएँ</string>
 </resources>

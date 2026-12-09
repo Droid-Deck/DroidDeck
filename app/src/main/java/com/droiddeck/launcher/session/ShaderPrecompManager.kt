@@ -43,6 +43,8 @@ object ShaderPrecompManager {
         val cacheBytes: Long = 0L,
         val supported: Boolean = false,
         val running: String? = null,
+        val done: Int = 0,
+        val total: Int = 0,
         val clearing: Boolean = false,
         val failed: String? = null,
     )
@@ -53,7 +55,6 @@ object ShaderPrecompManager {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
     private var worker: Thread? = null
-    private var cancelFlag = AtomicBoolean(false)
     private val generation = AtomicInteger()
     @Volatile private var latestGames: List<Library.SteamGame> = emptyList()
 
@@ -234,17 +235,6 @@ object ShaderPrecompManager {
         true
     }
 
-    fun start(context: Context, games: List<Library.SteamGame>) {
-        val app = context.applicationContext
-        val flag = AtomicBoolean(false)
-        synchronized(lock) {
-            if (worker?.isAlive == true) return
-            cancelFlag = flag
-            uiState = uiState.copy(running = uiState.ready.firstOrNull()?.name.orEmpty(), failed = null)
-            launch("shader-precomp-run") { run(app, games, flag, automatic = false) }
-        }
-    }
-
     private fun mustWait(context: Context): Boolean = SteamGameProcess.running() || AutoComponents.deviceBusy(context)
 
     fun prepareInBackground(context: Context): Boolean {
@@ -253,7 +243,6 @@ object ShaderPrecompManager {
         synchronized(lock) {
             if (!supported(app)) return true
             if (worker?.isAlive == true || mustWait(app)) return false
-            cancelFlag = flag
             launch("shader-precomp-auto") {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                 val guard = Thread({
@@ -265,7 +254,7 @@ object ShaderPrecompManager {
                     }
                 }, "shader-precomp-guard").apply { isDaemon = true; start() }
                 try {
-                    run(app, runCatching { Library.steamGames(app) }.getOrDefault(emptyList()), flag, automatic = true)
+                    run(app, runCatching { Library.steamGames(app) }.getOrDefault(emptyList()), flag)
                 } finally {
                     guard.interrupt()
                 }
@@ -274,24 +263,20 @@ object ShaderPrecompManager {
         return true
     }
 
-    fun stop() {
-        cancelFlag.set(true)
-    }
-
     private fun post(update: (UiState) -> UiState) = mainHandler.post { uiState = update(uiState) }
 
-    private fun run(context: Context, games: List<Library.SteamGame>, cancelled: AtomicBoolean, automatic: Boolean) {
+    private fun run(context: Context, games: List<Library.SteamGame>, cancelled: AtomicBoolean) {
         val failures = ArrayList<String>()
         try {
             val state = scan(context, games)
             if (!state.supported) return
             val rootfs = LinuxRuntime.rootDir(context)
             val driver = driver(context).env
-            val todo = if (automatic) state.ready.filter { !it.prepared } else state.ready
-            if (automatic && todo.isNotEmpty()) Log.i(TAG, "preparing ${todo.size} game(s) in the background")
-            for (game in todo) {
+            val todo = state.ready.filter { !it.prepared }
+            if (todo.isNotEmpty()) Log.i(TAG, "preparing ${todo.size} game(s) in the background")
+            for ((index, game) in todo.withIndex()) {
                 if (cancelled.get()) break
-                post { it.copy(running = game.name, failed = null) }
+                post { it.copy(running = game.name, done = index, total = todo.size, failed = null) }
                 val binds = ArrayList<String>()
                 val shaderDir = guestPath(context, rootfs, game.shaderDir, "/mnt/dd-shader-cache/${game.key}", binds)
                 val archives = game.archives.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }

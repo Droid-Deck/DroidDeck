@@ -4191,10 +4191,8 @@
     <string name="theme_custom_rgb_hint">Luân phiên màu chính và màu nhấn qua toàn bộ dải màu cầu vồng.</string>
     <string name="theme_custom_rgb_locked">Được điều khiển bởi chế độ RGB khi bật.</string>
     <string name="shader_prep_title">Chuẩn bị shader</string>
-    <string name="shader_prep_button">Chuẩn bị</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="other">%d trò chơi sẵn sàng</item>
-    </plurals>
+    <string name="shader_prep_complete">Hoàn tất</string>
+    <string name="shader_prep_waiting">Đang chờ</string>
     <string name="shader_prep_failed">Thất bại: %1$s</string>
     <string name="shader_prep_clear">Xóa bộ nhớ đệm shader</string>
 </resources>

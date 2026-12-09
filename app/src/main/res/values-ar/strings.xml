@@ -4381,15 +4381,8 @@
     <string name="theme_custom_rgb_hint">تدوير اللونين الأساسي والإبراز عبر ألوان قوس قزح.</string>
     <string name="theme_custom_rgb_locked">يتم التحكم فيه بواسطة وضع RGB عند تفعيله.</string>
     <string name="shader_prep_title">تحضير المظللات</string>
-    <string name="shader_prep_button">تحضير</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="zero">%d ألعاب جاهزة</item>
-        <item quantity="one">%d لعبة جاهزة</item>
-        <item quantity="two">%d لعبتان جاهزتان</item>
-        <item quantity="few">%d ألعاب جاهزة</item>
-        <item quantity="many">%d لعبة جاهزة</item>
-        <item quantity="other">%d لعبة جاهزة</item>
-    </plurals>
+    <string name="shader_prep_complete">مكتمل</string>
+    <string name="shader_prep_waiting">في الانتظار</string>
     <string name="shader_prep_failed">فشل: %1$s</string>
     <string name="shader_prep_clear">مسح ذاكرة المظللات المؤقتة</string>
 </resources>

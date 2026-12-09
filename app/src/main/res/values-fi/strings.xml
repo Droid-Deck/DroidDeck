@@ -4221,11 +4221,8 @@
     <string name="theme_custom_rgb_hint">Vaihtaa pää- ja korostusväriä sateenkaaren koko värikirjossa.</string>
     <string name="theme_custom_rgb_locked">RGB-tila ohjaa tätä, kun se on käytössä.</string>
     <string name="shader_prep_title">Valmistele varjostimet</string>
-    <string name="shader_prep_button">Valmistele</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="one">%d peli valmiina</item>
-        <item quantity="other">%d peliä valmiina</item>
-    </plurals>
+    <string name="shader_prep_complete">Valmis</string>
+    <string name="shader_prep_waiting">Odottaa</string>
     <string name="shader_prep_failed">Epäonnistui: %1$s</string>
     <string name="shader_prep_clear">Tyhjennä varjostinvälimuisti</string>
 </resources>
