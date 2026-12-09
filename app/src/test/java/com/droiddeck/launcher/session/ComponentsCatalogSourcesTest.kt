@@ -1000,6 +1000,58 @@ class ComponentsCatalogSourcesTest {
         assertFalse(File(packages, stale.localFile + ".source.json").exists())
     }
 
+    @Test fun cachedDroidDeckComponentsDownloadResumesBeforeTheSourceIsBound() {
+        val name = "DD-DXVK-2.0-nightly.wcp"
+        val payload = File(context.cacheDir, name)
+        writeWcp(payload, "legacy DroidDeck Components")
+        val repo = ComponentsManager.sourceBuiltIns("dxvk").last()
+        ComponentsManager.saveSources(context, "dxvk", ComponentsManager.sources(context, "dxvk").map { it.copy(hidden = it.repository != repo) })
+        writeLegacyCatalog(listOf(legacyItem("dxvk", name, payload.length(), Hashes.sha256(payload))
+            .put("release", ComponentsManager.DD_NIGHTLY)
+            .put("url", GitHubArtifacts.releaseAssetUrl(repo, ComponentsManager.DD_NIGHTLY, name))))
+        val item = ComponentsManager.catalog(context, false).items.single { it.file == name }
+        assertEquals(repo, item.repository)
+        assertEquals(0L, item.repositoryId)
+        var part: File? = null
+        ComponentsManager.packageDownloader = { _, destination, _, _ ->
+            part = destination
+            destination.writeBytes(payload.readBytes().take(10).toByteArray())
+            File(destination.path + ".resume.properties").writeText("etag=validator")
+            false
+        }
+        assertTrue(runCatching { ComponentsManager.download(context, item) {} }.isFailure)
+        ComponentsManager.packageDownloader = { _, destination, _, _ ->
+            assertEquals(part, destination)
+            assertEquals(10L, destination.length())
+            payload.copyTo(destination, overwrite = true)
+            true
+        }
+        assertEquals(repo, ComponentsManager.download(context, item) {}.source)
+        assertFalse(part!!.exists())
+        assertFalse(File(part!!.path + ".resume.properties").exists())
+    }
+
+    @Test fun downloadValidatesEntriesAfterTheProfileBeforePublishing() {
+        val file = File(context.cacheDir, "duplicates.wcp")
+        TarArchiveOutputStream(ZstdOutputStream(file.outputStream())).use { tar ->
+            val profile = """{"type":"DXVK-Linux"}""".toByteArray()
+            tar.putArchiveEntry(TarArchiveEntry("profile.json").apply { size = profile.size.toLong() })
+            tar.write(profile)
+            tar.closeArchiveEntry()
+            repeat(2) {
+                tar.putArchiveEntry(TarArchiveEntry("files/"))
+                tar.closeArchiveEntry()
+            }
+        }
+        val row = legacyItem("dxvk", file.name, file.length(), Hashes.sha256(file))
+        writeLegacyCatalog(listOf(row))
+        val item = ComponentsManager.catalog(context, false).items.single { it.file == file.name }
+        ComponentsManager.packageDownloader = { _, destination, _, _ -> file.copyTo(destination, overwrite = true); true }
+        val error = runCatching { ComponentsManager.download(context, item) {} }.exceptionOrNull()
+        assertTrue(error.toString(), error?.message?.contains("duplicate archive path") == true)
+        assertFalse(ComponentsManager.isStored(context, item.localFile))
+    }
+
     private fun bindBuiltIns(): Map<String, RepositorySources.Source> = ComponentsManager.COMPONENTS.associateWith { comp ->
         val source = testSource(comp)
         RepositorySources.bind(

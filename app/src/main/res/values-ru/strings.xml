@@ -4319,7 +4319,7 @@
     <string name="sources_saving">Сохранение…</string>
     <string name="sources_hidden_note">Скрытые источники не проверяются, а доступные загрузки из них не отображаются. Скачанные компоненты остаются доступными.</string>
     <string name="sources_load_error">Не удалось прочитать источники репозиториев. Закройте это меню и повторите попытку.</string>
-    <string name="sources_github_rate_limited">GitHub ограничивает частоту проверки источников. Повторите попытку через несколько минут.</string>
+    <string name="sources_github_rate_limited">GitHub ограничивает частоту проверки источников. Повторите попытку позже.</string>
     <string name="sources_update_catalog_missing">Не удалось найти источник или его каталог обновлений. Используйте общедоступный репозиторий, в котором catalog.json опубликован в выбранной ветке или в ветке по умолчанию.</string>
     <string name="sources_save_error">Не удалось сохранить источники репозиториев. Проверьте, нет ли дубликатов, и повторите попытку.</string>
     <string name="sources_invalid_repository">Используйте формат owner/repository или HTTPS-адрес репозитория на GitHub.</string>

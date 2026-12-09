@@ -519,4 +519,25 @@ class ComponentUpdatesTest {
         assertFalse(ComponentsManager.packageArm64x(context, "hybrid.wcp", "vkd3d"))
         assertFalse(ComponentsManager.packageArm64x(context, "missing.wcp", "dxvk"))
     }
+    @Test fun sourceQualifiedRejectionsKeepTheVersionCutoffWhenTheBadReleaseDisappears() {
+        val line = ComponentUpdates.line("dxvk", false)
+        fun item(version: String) = ComponentsManager.CatalogItem("${line.prefix}$version-nightly.wcp", line.comp, line.release,
+            "", 1L, "sha256:${"a".repeat(64)}", localFile = "store-$version.wcp")
+        val old = item("2.0")
+        val rejected = item("2.1")
+        val newer = item("2.2")
+        assertNull(ComponentUpdates.pick(listOf(old), line, setOf(rejected.file, rejected.localFile)))
+        assertEquals(newer, ComponentUpdates.pick(listOf(old, newer), line, setOf(rejected.file, rejected.localFile)))
+    }
+
+    @Test fun relistPrefersTheSameLineAndCanRecoverALegacyFilename() {
+        val line = ComponentUpdates.line("dxvk", false)
+        val file = "${line.prefix}2.0-nightly.wcp"
+        val item = ComponentsManager.CatalogItem(file, line.comp, line.release, "", 1L, "sha256:${"a".repeat(64)}",
+            sourceId = "official", repository = ComponentsManager.sourceBuiltIns("dxvk").last(), localFile = "qualified.wcp")
+        val duplicate = item.copy(release = "Dxvk-Linux", assetId = 8L)
+        assertEquals(item, ComponentUpdates.relist(listOf(duplicate, item), line, item.localFile))
+        assertEquals(item, ComponentUpdates.relist(listOf(item.copy(repository = "custom/source"), item), line, file))
+    }
+
 }

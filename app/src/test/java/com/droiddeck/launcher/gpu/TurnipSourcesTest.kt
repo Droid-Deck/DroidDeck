@@ -282,4 +282,50 @@ class TurnipSourcesTest {
         prefs.edit().putString("downloads", JSONObject().put(asset.name, "installed-2").toString()).commit()
         assertNull(TurnipReleases.installedId(context, forkAsset) { true })
     }
+    @Test fun legacyCacheDoesNotCombineDifferentBuiltInAdapters() {
+        val context = RuntimeEnvironment.getApplication()
+        val repo = TurnipReleases.sourceBuiltIns().first()
+        fun row(source: String, name: String, linux: Boolean) = JSONObject().put("source", source)
+            .put("tag", "r1").put("name", name).put("url", "https://example.com/$name").put("linux", linux)
+            .put("label", "A6xx").put("pair", "banner")
+        val rows = JSONArray().put(row("Banners-Turnip", "Turnip-r1.zip", false))
+            .put(row("WinNative", "Turnip-r1-Linux.zip", true))
+        val prefs = context.getSharedPreferences("turnip_releases", 0)
+        prefs.edit().putString("latest", JSONObject().put("assets", rows).toString()).commit()
+        val check = TurnipReleases.cached(context)!!
+        assertEquals(listOf(repo), check.assets.map { it.repository })
+        assertFalse(DriverPairs.from(check).single().complete)
+    }
+
+    @Test fun migrationKeepsOlderBuildMetadataAndReadsLegacyAssetIds() {
+        val context = RuntimeEnvironment.getApplication()
+        val repo = TurnipReleases.NON_ADRENO_REPO
+        val name = "PanVK-G610-Pair.zip"
+        val oldSha = "a".repeat(64)
+        val newSha = "b".repeat(64)
+        val previous = "2026-10-01T00:00:00Z"
+        val latest = JSONObject().put("source", TurnipReleases.NON_ADRENO_LABEL).put("tag", "r1").put("name", name)
+            .put("url", "https://github.com/$repo/releases/download/r1/$name").put("linux", false).put("label", "PanVK")
+            .put("bundle", true).put("pair", DriverPairs.nonAdreno("PanVK-G610")).put("sha256", newSha)
+            .put("id", 14).put("updated_at", "2026-10-02T00:00:00Z")
+        val receipt = JSONObject().put(name, "old-driver").put("sha256:$name", oldSha).put("asset:$name", 13)
+            .put("updated:$name", previous)
+        val prefs = context.getSharedPreferences("turnip_releases", 0)
+        prefs.edit().putString("latest", JSONObject().put("assets", JSONArray().put(latest))
+            .put("failed", JSONArray().put(TurnipReleases.NON_ADRENO_LABEL)).toString())
+            .putString("downloads", receipt.toString()).commit()
+        val check = TurnipReleases.cached(context)!!
+        val asset = check.assets.single()
+        assertEquals(listOf(repo), check.failed)
+        assertEquals(14L, asset.assetId)
+        for (exactFirst in listOf(true, false)) {
+            prefs.edit().putString("downloads", receipt.toString()).commit()
+            if (exactFirst) assertNull(TurnipReleases.installedId(context, asset) { true })
+            assertEquals("old-driver", TurnipReleases.installedIdAnyBuild(context, asset) { true })
+            assertNull(TurnipReleases.installedId(context, asset) { true })
+            assertTrue(TurnipReleases.updateAvailable(context, asset))
+            assertEquals("2026-10-01", TurnipReleases.installedBuiltOn(context, asset))
+        }
+    }
+
 }

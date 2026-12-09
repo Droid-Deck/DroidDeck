@@ -4318,7 +4318,7 @@
     <string name="sources_saving">Ukládání…</string>
     <string name="sources_hidden_note">Skryté zdroje se nekontrolují a jejich dostupné soubory se nezobrazují. Stažené komponenty zůstávají dostupné.</string>
     <string name="sources_load_error">Zdroje repozitářů se nepodařilo načíst. Zavřete tuto nabídku a zkuste to znovu.</string>
-    <string name="sources_github_rate_limited">GitHub omezuje četnost obnovování zdrojů. Zkuste to znovu za několik minut.</string>
+    <string name="sources_github_rate_limited">GitHub omezuje četnost obnovování zdrojů. Zkuste to znovu později.</string>
     <string name="sources_update_catalog_missing">Zdroj nebo jeho katalog aktualizací se nepodařilo najít. Použijte veřejný repozitář, který zveřejňuje catalog.json ve své výchozí nebo vybrané větvi.</string>
     <string name="sources_save_error">Zdroje repozitářů se nepodařilo uložit. Zkontrolujte, zda se některé repozitáře neopakují, a zkuste to znovu.</string>
     <string name="sources_invalid_repository">Použijte formát owner/repository nebo HTTPS adresu repozitáře na GitHubu.</string>

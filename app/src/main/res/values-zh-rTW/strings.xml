@@ -4206,7 +4206,7 @@
     <string name="sources_saving">正在儲存…</string>
     <string name="sources_hidden_note">系統不會檢查已隱藏的來源，也不會顯示其可下載項目。已下載的元件仍可使用。</string>
     <string name="sources_load_error">無法讀取儲存庫來源。請關閉此選單後再試一次。</string>
-    <string name="sources_github_rate_limited">GitHub 限制了來源的重新整理頻率。請等幾分鐘再試一次。</string>
+    <string name="sources_github_rate_limited">GitHub 限制了來源的重新整理頻率。請稍後再試一次。</string>
     <string name="sources_update_catalog_missing">找不到此來源或其更新目錄。請使用在預設分支或所選分支上發布 catalog.json 的公開儲存庫。</string>
     <string name="sources_save_error">無法儲存儲存庫來源。請檢查是否有重複的儲存庫，然後再試一次。</string>
     <string name="sources_invalid_repository">請使用 owner/repository 格式或 GitHub 儲存庫的 HTTPS 網址。</string>

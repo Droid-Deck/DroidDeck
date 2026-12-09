@@ -14,6 +14,7 @@ import com.droiddeck.launcher.runtime.NativeGuest
 import com.droiddeck.launcher.storage.SteamStorage
 import com.droiddeck.launcher.stores.steam.SteamClient
 import java.io.File
+import java.net.URI
 import java.nio.file.Files
 import java.util.Locale
 import java.util.function.BooleanSupplier
@@ -77,6 +78,15 @@ object ProtonExtras {
 
     @JvmStatic fun saveSources(context: Context, rows: List<RepositorySources.Source>): List<RepositorySources.Source> =
         RepositorySources.save(context, SOURCE_SCOPE, sourceBuiltIns(), rows)
+
+    internal val ownSourceId get() = RepositorySources.source(tools.first { it.id == OWN }.repo).id
+
+    fun ownSourceVisible(context: Context): Boolean = sources(context).any { it.id == ownSourceId && !it.hidden }
+
+    internal fun sourceGeneration(context: Context): Long = RepositorySources.generation(context, SOURCE_SCOPE, sourceBuiltIns())
+
+    internal fun ownSourceCurrent(context: Context, generation: Long): Boolean =
+        RepositorySources.isCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), ownSourceId, generation)
 
     @JvmStatic fun availableTools(context: Context): List<Tool> {
         val visible = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns()).associateBy { it.id }
@@ -167,7 +177,7 @@ object ProtonExtras {
     }
 
     private val ARCH = Regex("(?i)aarch64|arm64|x86_64|x86-64|amd64")
-    private val SOURCE_SUFFIX = Regex("--dd-[0-9a-f]{64}-[0-9a-f]{64}$")
+    private val SOURCE_SUFFIX = Regex("--dd-[0-9a-f]{64}-[0-9a-f]{64}(?:-[0-9a-f]{64})?$")
     private val NUMBER = Regex("\\d+")
 
     internal fun versionKey(name: String): List<Long> =
@@ -538,7 +548,8 @@ object ProtonExtras {
         // Stop can arrive during archive verification; keep the archive for retry.
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (SessionState.running) return context.getString(R.string.pextra_session_started)
-        val installing = context.getString(R.string.pextra_installing, tool.name)
+        val selected = selectedTool(tool, asset)
+        val installing = context.getString(R.string.pextra_installing, selected.name)
         onProgress(installing, -1)
         return try {
             val root = LinuxRuntime.rootDir(context)
@@ -548,7 +559,8 @@ object ProtonExtras {
                 "/usr/bin/env", "-i", "HOME=/root", "USER=root", "PATH=/usr/local/bin:/usr/bin:/bin",
                 "LANG=C.UTF-8", "XDG_DATA_HOME=/root/.local/share",
                 "/usr/local/bin/droiddeck-proton-extra", "/root/.local/share/Steam", archive.absolutePath,
-                "--identity", "${asset.sourceId}-${asset.sha256}", "--prefix", tool.prefix,
+                "--identity", placementIdentity(selected, asset), "--prefix", selected.prefix,
+                "--receipt", provenance(selected, asset).toString(),
             )
             val process = guestProcess(context, guest)
             val child = process.start()
@@ -576,21 +588,19 @@ object ProtonExtras {
                 if (freshPlacement) placed?.let { deleteTool(context, it) }
                 "Proton source changed while installing"
             }
-            else if (!freshPlacement && placed?.let { adoptedPlacementMatches(context, it, tool, asset) } != true) {
-                "Existing Proton source receipt does not match this archive"
+            else if (placed?.let { adoptedPlacementMatches(context, it, selected, asset) } != true) {
+                if (freshPlacement) placed?.let { deleteTool(context, it) }
+                "Installed Proton source receipt does not match this archive"
             }
             else {
                 archive.delete()
                 unqueue(context, tool)
-                if (freshPlacement) placed?.let {
-                    try {
-                        writeProvenance(context, it, tool, asset)
-                    } catch (error: Throwable) {
-                        if (freshPlacement) deleteTool(context, it)
-                        throw error
-                    }
-                }
-                record(context, tool, placed, asset.tag)
+                record(context, selected, placed, asset.tag)
+                runCatching {
+                    val register = guestProcess(context, listOf("/usr/local/bin/steam-compatibility", "/root/.local/share/Steam")).start()
+                    register.inputStream.bufferedReader().useLines { lines -> lines.forEach { Log.i(TAG, it) } }
+                    register.waitFor()
+                }.onFailure { Log.w(TAG, "register ${selected.id}", it) }
                 if (tool.id == OWN || tool.id == BIONIC || tool.id == ANTICHEAT) replaceOlder(context, tool)
                 // SessionService fetches these in the background once startup reaches the service.
                 // The optional network fetch should not hold the startup worker or its install lock.
@@ -610,6 +620,13 @@ object ProtonExtras {
         }
     }
 
+    internal fun selectedTool(tool: Tool, asset: Asset): Tool = tool.copy(
+        name = asset.toolName.ifEmpty { tool.name }, prefix = asset.toolPrefix.ifEmpty { tool.prefix },
+    )
+
+    internal fun placementIdentity(tool: Tool, asset: Asset): String =
+        "${asset.sourceId}-${asset.sha256}-${RepositorySources.digest("${tool.id}:${tool.prefix}")}"
+
     internal fun adoptedPlacementMatches(context: Context, directory: String, tool: Tool, asset: Asset): Boolean {
         val installed = File(toolsDir(context), directory)
         if (!installed.isDirectory || Files.isSymbolicLink(installed.toPath())) return false
@@ -622,12 +639,15 @@ object ProtonExtras {
         return runCatching {
             regular("toolmanifest.vdf")
             val config = FileUtils.readString(regular("compatibilitytool.vdf")) ?: return@runCatching false
-            val identity = "${asset.sourceId}-${asset.sha256}"
+            val selected = selectedTool(tool, asset)
+            val identity = placementIdentity(selected, asset).takeIf { directory.endsWith("--dd-$it") }
+                ?: "${asset.sourceId}-${asset.sha256}"
+            require(directory.endsWith("--dd-$identity"))
             require(Regex("\\\"[^\\\"]+--dd-${Regex.escape(identity)}\\\"").containsMatchIn(config))
             val receipt = JSONObject(FileUtils.readString(regular(".droiddeck-source.json")) ?: return@runCatching false)
             receipt.optInt("schema") == 1 && receipt.optString("sourceId") == asset.sourceId &&
                 receipt.optString("sha256") == asset.sha256 && receipt.optString("toolId") == tool.id &&
-                receipt.optString("baseId") == tool.baseId && receipt.optString("toolPrefix") == tool.prefix
+                receipt.optString("baseId") == tool.baseId && receipt.optString("toolPrefix") == selected.prefix
         }.getOrDefault(false)
     }
 
@@ -710,19 +730,12 @@ object ProtonExtras {
         return null
     }
 
-    private fun writeProvenance(context: Context, directory: String, tool: Tool, asset: Asset) {
-        val installed = File(toolsDir(context), directory)
-        if (!installed.isDirectory) return
-        val receipt = JSONObject().put("schema", 1).put("sourceId", asset.sourceId)
+    private fun provenance(tool: Tool, asset: Asset): JSONObject =
+        JSONObject().put("schema", 1).put("sourceId", asset.sourceId)
             .put("repository", asset.repository).put("repositoryId", asset.repositoryId)
             .put("releaseId", asset.releaseId).put("tag", asset.tag).put("assetId", asset.assetId)
             .put("name", asset.name).put("sha256", asset.sha256).put("toolId", tool.id)
             .put("baseId", tool.baseId).put("toolName", tool.name).put("toolPrefix", tool.prefix)
-        val file = File(installed, ".droiddeck-source.json")
-        val tmp = File(installed, ".droiddeck-source.json.tmp")
-        tmp.writeText(receipt.toString())
-        check(tmp.renameTo(file)) { "Could not record Proton source" }
-    }
 
     internal fun guestProcess(context: Context, guest: List<String>): ProcessBuilder {
         val root = LinuxRuntime.rootDir(context)
@@ -759,13 +772,21 @@ object ProtonExtras {
     }
 
     internal fun releasesForRemoval(tool: Tool, fetch: (Int) -> JSONArray? = { page ->
-        Downloader.downloadString(RELEASES.format(Locale.ROOT, tool.repo, page))?.let { body ->
-            runCatching { JSONArray(body) }.getOrNull()
-        }
+        val url = RELEASES.format(Locale.ROOT, tool.repo, page)
+        val expected = URI(url)
+        JSONArray(GitHubArtifacts.fetch(url, 2 * 1024 * 1024) { it == expected }.toString(Charsets.UTF_8))
     }): ReleaseFetch? = releasesResult(tool, fetch, stopAtStable = false)
 
-    internal fun releaseGone(tool: Tool, tag: String): Boolean =
-        Downloader.gone(RELEASE_TAG.format(Locale.ROOT, tool.repo, java.net.URLEncoder.encode(tag, "UTF-8").replace("+", "%20"))) == true
+    internal fun releaseGone(tool: Tool, tag: String): Boolean {
+        val url = RELEASE_TAG.format(Locale.ROOT, tool.repo, java.net.URLEncoder.encode(tag, "UTF-8").replace("+", "%20"))
+        val expected = URI(url)
+        return try {
+            GitHubArtifacts.fetch(url, 2 * 1024 * 1024) { it == expected }
+            false
+        } catch (error: GitHubArtifacts.HttpException) {
+            error.status == 404 || error.status == 410
+        }
+    }
 
     private fun releasesResult(tool: Tool, fetch: (Int) -> JSONArray?, stopAtStable: Boolean): ReleaseFetch? {
         val all = fetch(1) ?: return null

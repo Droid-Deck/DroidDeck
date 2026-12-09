@@ -156,7 +156,7 @@ internal class ProtonMenu(
     private fun refreshExperimental() {
         val installed = ExperimentalProtons.installed(activity)
         experimentalDirs = installed.map { it.dir }
-        experimentalReleases = ExperimentalProtons.available(Operation.fetchedReleases, installed)
+        experimentalReleases = if (ProtonExtras.ownSourceVisible(activity)) ExperimentalProtons.available(Operation.fetchedReleases, installed) else emptyList()
     }
 
     fun refreshProtons() {
@@ -175,7 +175,8 @@ internal class ProtonMenu(
         inFlightChecks.incrementAndGet()
         Thread({
             val result = runCatching { latestCheck(force) }
-            val experimental = runCatching { experimentalRefresh() }.getOrNull()
+            val experimentalResult = runCatching { experimentalRefresh() }
+            val experimental = experimentalResult.getOrNull()
             val posted = ui.post {
                 inFlightChecks.decrementAndGet()
                 if (id != checkRequest.get()) {
@@ -183,10 +184,11 @@ internal class ProtonMenu(
                     return@post
                 }
                 val before = experimentalDirs
-                Operation.fetchedReleases = experimental.orEmpty()
+                if (experimental != null) Operation.fetchedReleases = experimental
                 if (result.getOrDefault(false) || result.isFailure) refreshProtons() else refreshExperimental()
                 if (!experimentalDirs.containsAll(before)) onRemoved()
-                val feedback = if (force) result.exceptionOrNull()?.let { GitHubArtifacts.failureMessage(activity, it) } else null
+                val feedback = if (force) (result.exceptionOrNull() ?: experimentalResult.exceptionOrNull())
+                    ?.let { GitHubArtifacts.failureMessage(activity, it) } else null
                 if (feedback != null && onComplete == null) {
                     android.widget.Toast.makeText(activity, feedback, android.widget.Toast.LENGTH_LONG).show()
                 }
@@ -200,6 +202,7 @@ internal class ProtonMenu(
 
     fun sourcesChanged() {
         checkRequest.incrementAndGet()
+        Operation.fetchedReleases = emptyList()
         refreshProtons()
         checkUpdates(force = true)
     }

@@ -545,6 +545,20 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun aFreshManifestDefinesThePrefixAndDoesNotReuseAnotherToolsPlacement() {
+        val tool = ProtonExtras.Tool("source-ge", "Old label", "Old-Proton", "example/proton", Regex("a^"))
+        val asset = ProtonExtras.Asset("v1", "archive.tar.gz", "https://example.invalid/archive.tar.gz", null, 42,
+            "b".repeat(64), "a".repeat(64), "example/proton", toolName = "New label", toolPrefix = "New-Proton")
+        val selected = ProtonExtras.selectedTool(tool, asset)
+        assertEquals("New-Proton", selected.prefix)
+        assertEquals("New label", selected.name)
+        val plain = ProtonExtras.placementIdentity(selected, asset)
+        val manifest = ProtonExtras.placementIdentity(selected.copy(id = "source-manifest", baseId = "manifest"), asset)
+        assertFalse(plain == manifest)
+        assertEquals(ProtonExtras.versionKey("New-Proton-11--dd-$plain"), ProtonExtras.versionKey("New-Proton-11--dd-$manifest"))
+    }
+
+    @Test
     fun adoptedPlacementRequiresTheExactSourceReceiptAndToolIdentity() {
         val context = RuntimeEnvironment.getApplication()
         val sourceId = "a".repeat(64)

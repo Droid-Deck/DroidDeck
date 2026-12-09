@@ -4238,7 +4238,7 @@
     <string name="sources_saving">Gemmer…</string>
     <string name="sources_hidden_note">Skjulte kilder kontrolleres ikke, og deres tilgængelige downloads vises ikke. Downloadede komponenter er stadig tilgængelige.</string>
     <string name="sources_load_error">Lagerkilderne kunne ikke læses. Luk denne menu, og prøv igen.</string>
-    <string name="sources_github_rate_limited">GitHub begrænser, hvor ofte kilder kan opdateres. Prøv igen om et par minutter.</string>
+    <string name="sources_github_rate_limited">GitHub begrænser, hvor ofte kilder kan opdateres. Prøv igen senere.</string>
     <string name="sources_update_catalog_missing">Kilden eller dens opdateringskatalog kunne ikke findes. Brug et offentligt lager, der udgiver catalog.json på sin standardgren eller den valgte gren.</string>
     <string name="sources_save_error">Lagerkilderne kunne ikke gemmes. Se efter dubletter, og prøv igen.</string>
     <string name="sources_invalid_repository">Brug owner/repository eller en HTTPS-adresse til et GitHub-lager.</string>

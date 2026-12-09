@@ -4238,7 +4238,7 @@
     <string name="sources_saving">Запазване…</string>
     <string name="sources_hidden_note">Скритите източници не се проверяват и наличните изтегляния не се показват. Изтеглените компоненти остават достъпни.</string>
     <string name="sources_load_error">Източниците на хранилища не можаха да бъдат прочетени. Затворете това меню и опитайте отново.</string>
-    <string name="sources_github_rate_limited">GitHub ограничава честотата на опресняване на източниците. Опитайте отново след няколко минути.</string>
+    <string name="sources_github_rate_limited">GitHub ограничава честотата на опресняване на източниците. Опитайте отново по-късно.</string>
     <string name="sources_update_catalog_missing">Източникът или каталогът му с актуализации не е намерен. Използвайте публично хранилище, което публикува catalog.json в клона си по подразбиране или в избрания клон.</string>
     <string name="sources_save_error">Източниците на хранилища не можаха да бъдат запазени. Проверете за дублирани хранилища и опитайте отново.</string>
     <string name="sources_invalid_repository">Използвайте owner/repository или HTTPS адрес на хранилище в GitHub.</string>

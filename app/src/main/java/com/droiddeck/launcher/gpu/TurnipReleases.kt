@@ -7,7 +7,6 @@ import com.droiddeck.launcher.artifact.GitHubArtifacts
 import com.droiddeck.launcher.artifact.RepositorySources
 import android.content.Context
 import android.util.Log
-import com.droiddeck.launcher.core.FileUtils
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -20,6 +19,7 @@ object TurnipReleases {
     private const val KEY_RELEASE = "latest"
     private const val KEY_DOWNLOADS = "downloads"
     private const val KEY_PICKS = "autoPicks"
+    private val downloadReceiptsLock = Any()
     private const val MAX_AUTO_PICKS_BYTES = 256 * 1024
 
     const val SOURCE_SCOPE = "gpu/turnip"
@@ -81,7 +81,7 @@ object TurnipReleases {
         },
     )
 
-    private const val NON_ADRENO_REPO = "the412banner/droiddeck-nonadreno-drivers"
+    const val NON_ADRENO_REPO = "the412banner/droiddeck-nonadreno-drivers"
     const val NON_ADRENO_LABEL = "Non-Adreno"
 
     @JvmStatic fun sourceBuiltIns(): List<String> = SOURCES.map { it.repo }
@@ -131,9 +131,10 @@ object TurnipReleases {
                     if (newest == null) newest = tag
                     for (a in r.assets) {
                         val name = a.name
-                        val matches = (listOfNotNull(preferred) + SOURCES.filter { it !== preferred })
-                            .mapNotNull { adapter -> adapter.classify(name, tag)?.let { adapter to it } }
-                        val (adapter, kind) = matches.firstOrNull() ?: continue
+                        val adapters = preferred?.let(::listOf) ?: SOURCES
+                        val (adapter, kind) = adapters.firstNotNullOfOrNull { adapter ->
+                            adapter.classify(name, tag)?.let { adapter to it }
+                        } ?: continue
                         if (kind.bundle && r.prerelease && !adapter.prerelease) continue
                         val linux = kind.linux
                         val label = kind.label
@@ -202,6 +203,8 @@ object TurnipReleases {
             val tag = a.getString("tag")
             val name = a.getString("name")
             val pair = a.optString("pair", "")
+            val owner = SOURCES.firstOrNull { it.repo == repository }
+            if (owner != null && owner.classify(name, tag) == null && SOURCES.any { it.classify(name, tag) != null }) continue
             val pairKind = a.optString("pairKind").ifEmpty {
                 SOURCES.firstNotNullOfOrNull { adapter ->
                     adapter.classify(name, tag)?.pair?.takeIf { qualifiedPair(repository, sourceId, it) == pair }
@@ -210,7 +213,7 @@ object TurnipReleases {
             out.add(Asset(a.getString("source"), tag, name, a.getString("url"),
                 a.optLong("size"), a.getBoolean("linux"), a.getString("label"), a.optString("sha256", ""), pair,
                 a.optBoolean("bundle", false), sourceId, repository, a.optLong("repositoryId"),
-                a.optLong("releaseId"), a.optLong("assetId"), pairKind,
+                a.optLong("releaseId"), a.optLong("assetId", a.optLong("id")), pairKind,
                 a.optString("updatedAt").ifEmpty { a.optString("updated_at") }))
         }
         val latest = ArrayList<Pair<String, String>>()
@@ -223,20 +226,19 @@ object TurnipReleases {
         }
         val failed = ArrayList<String>()
         val f = json.optJSONArray("failed") ?: JSONArray()
-        for (i in 0 until f.length()) failed.add(f.getString(i))
+        for (i in 0 until f.length()) {
+            val key = f.getString(i)
+            val repository = SOURCES.firstOrNull { it.label == key }?.repo ?: key
+            if (visible == null || RepositorySources.source(repository).id in visible) failed.add(repository)
+        }
         return Check(out, latest, failed, json.optLong("checkedAt"), rateLimited)
     }
 
     fun installedId(context: Context, asset: Asset, isInstalled: (String) -> Boolean): String? {
         val saved = downloads(context)
         saved.optString(asset.id, "").takeIf { it.isNotEmpty() && isInstalled(it) }?.let { return it }
-        val legacy = saved.optString(asset.name, "").takeIf { it.isNotEmpty() && isInstalled(it) } ?: return null
-        if (!canMigrateLegacyDownload(context, asset)) return null
-        saved.remove(asset.name)
-        saved.put(asset.id, legacy)
-        recordBuildMetadata(saved, asset, legacy)
-        prefs(context).edit().putString(KEY_DOWNLOADS, saved.toString()).apply()
-        return legacy
+        if (saved.optString(asset.name).isEmpty() || !canMigrateLegacyDownload(context, asset)) return null
+        return migrateLegacyDownload(context, asset, isInstalled, anyBuild = false)
     }
 
     private fun canMigrateLegacyDownload(context: Context, asset: Asset): Boolean {
@@ -253,7 +255,7 @@ object TurnipReleases {
         return d.keys().asSequence().filterNot(::metadataKey).any { d.optString(it) == id }
     }
 
-    fun recordDownload(context: Context, asset: Asset, id: String) {
+    fun recordDownload(context: Context, asset: Asset, id: String) = synchronized(downloadReceiptsLock) {
         val saved = downloads(context).put(asset.id, id)
         recordBuildMetadata(saved, asset, id)
         prefs(context).edit().putString(KEY_DOWNLOADS, saved.toString()).apply()
@@ -262,12 +264,34 @@ object TurnipReleases {
     fun installedIdAnyBuild(context: Context, asset: Asset, isInstalled: (String) -> Boolean): String? {
         val saved = downloads(context)
         saved.optString(stableBuildKey(asset), "").takeIf { it.isNotEmpty() && isInstalled(it) }?.let { return it }
-        val legacy = saved.optString(asset.name, "").takeIf { it.isNotEmpty() && isInstalled(it) } ?: return null
-        if (!canMigrateLegacyDownload(context, asset)) return null
+        if (saved.optString(asset.name).isEmpty() || !canMigrateLegacyDownload(context, asset)) return null
+        return migrateLegacyDownload(context, asset, isInstalled, anyBuild = true)
+    }
+
+    private fun migrateLegacyDownload(
+        context: Context, asset: Asset, isInstalled: (String) -> Boolean, anyBuild: Boolean,
+    ): String? = synchronized(downloadReceiptsLock) {
+        val saved = downloads(context)
+        val currentKey = if (anyBuild) stableBuildKey(asset) else asset.id
+        saved.optString(currentKey).takeIf { it.isNotEmpty() && isInstalled(it) }?.let { return@synchronized it }
+        val installed = saved.optString(asset.name).takeIf { it.isNotEmpty() && isInstalled(it) } ?: return@synchronized null
+        val nonAdreno = DriverPairs.isNonAdreno(asset.pair)
+        val stable = stableBuildKey(asset)
+        val sha = saved.optString(SHA_PREFIX + asset.name)
+        val id = saved.optLong(ASSET_ID_PREFIX + asset.name)
+        val updated = saved.optString(UPDATED_PREFIX + asset.name)
+        val different = buildDiffers(sha, id, updated, asset)
+        val exact = !nonAdreno || (!different && sha.isNotEmpty() && sha.equals(asset.sha256, ignoreCase = true))
         saved.remove(asset.name)
-        saved.put(stableBuildKey(asset), legacy)
+        if (nonAdreno) {
+            saved.put(stable, installed)
+            for (prefix in listOf(SHA_PREFIX, ASSET_ID_PREFIX, UPDATED_PREFIX)) {
+                saved.remove(prefix + asset.name)?.let { saved.put(prefix + stable, it) }
+            }
+        }
+        if (exact) saved.put(asset.id, installed)
         prefs(context).edit().putString(KEY_DOWNLOADS, saved.toString()).apply()
-        return legacy
+        installed.takeIf { anyBuild || exact }
     }
 
     fun updateAvailable(context: Context, asset: Asset): Boolean {
@@ -278,18 +302,21 @@ object TurnipReleases {
         val sha = saved.optString(SHA_PREFIX + key)
         val id = saved.optLong(ASSET_ID_PREFIX + key)
         val updated = saved.optString(UPDATED_PREFIX + key)
-        return (sha.isNotEmpty() && asset.sha256.isNotEmpty() && !sha.equals(asset.sha256, ignoreCase = true)) ||
+        return buildDiffers(sha, id, updated, asset)
+    }
+
+    private fun buildDiffers(sha: String, id: Long, updated: String, asset: Asset): Boolean =
+        (sha.isNotEmpty() && asset.sha256.isNotEmpty() && !sha.equals(asset.sha256, ignoreCase = true)) ||
             (id != 0L && asset.assetId != 0L && id != asset.assetId) ||
             (updated.isNotEmpty() && asset.updatedAt.isNotEmpty() && updated != asset.updatedAt)
-    }
 
     fun installedBuiltOn(context: Context, asset: Asset): String =
         downloads(context).optString(UPDATED_PREFIX + stableBuildKey(asset)).take(10)
 
-    fun forget(context: Context, id: String) {
+    fun forget(context: Context, id: String) = synchronized(downloadReceiptsLock) {
         val d = downloads(context)
         val keys = d.keys().asSequence().filterNot(::metadataKey).filter { d.optString(it) == id }.toList()
-        if (keys.isEmpty()) return
+        if (keys.isEmpty()) return@synchronized
         keys.forEach { d.remove(it) }
         keys.filter { it.startsWith(PAIR_PREFIX) }.forEach { key ->
             d.remove(SHA_PREFIX + key)
@@ -312,9 +339,9 @@ object TurnipReleases {
         if (!DriverPairs.isNonAdreno(asset.pair)) return
         val key = stableBuildKey(asset)
         saved.put(key, installedId)
-        if (asset.sha256.isNotEmpty()) saved.put(SHA_PREFIX + key, asset.sha256)
-        if (asset.assetId != 0L) saved.put(ASSET_ID_PREFIX + key, asset.assetId)
-        if (asset.updatedAt.isNotEmpty()) saved.put(UPDATED_PREFIX + key, asset.updatedAt)
+        saved.put(SHA_PREFIX + key, asset.sha256.takeIf { it.isNotEmpty() })
+        saved.put(ASSET_ID_PREFIX + key, asset.assetId.takeIf { it != 0L })
+        saved.put(UPDATED_PREFIX + key, asset.updatedAt.takeIf { it.isNotEmpty() })
     }
 
     private fun metadataKey(key: String): Boolean =
@@ -327,19 +354,21 @@ object TurnipReleases {
                 throw IOException("Driver source is hidden or unavailable")
             }
         }
-        val sourceKey = asset.sourceId.ifEmpty { RepositorySources.digest(asset.source) }
-        val target = File(context.cacheDir, "${asset.sha256}-$sourceKey.zip")
-        val ok = Downloader.downloadFile(asset.url, target, true, asset.sha256) { f -> progress(if (f < 0) -1 else (f * 100).toInt()) }
-        if (!ok) throw IOException(context.getString(R.string.turnip_download_failed))
-        if (!asset.sha256.equals(Hashes.sha256(target), ignoreCase = true)) {
-            FileUtils.delete(target)
-            throw IOException(context.getString(R.string.turnip_checksum_mismatch))
+        val target = File.createTempFile("turnip-", ".zip", context.cacheDir)
+        try {
+            val ok = Downloader.downloadFile(asset.url, target, false, asset.sha256) { f -> progress(if (f < 0) -1 else (f * 100).toInt()) }
+            if (!ok) throw IOException(context.getString(R.string.turnip_download_failed))
+            if (!asset.sha256.equals(Hashes.sha256(target), ignoreCase = true)) {
+                throw IOException(context.getString(R.string.turnip_checksum_mismatch))
+            }
+            if (generation != null && !RepositorySources.isCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), asset.sourceId, generation)) {
+                throw IOException("Driver source changed while downloading")
+            }
+            return target
+        } catch (error: Exception) {
+            Downloader.clearPartial(target)
+            throw error
         }
-        if (generation != null && !RepositorySources.isCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), asset.sourceId, generation)) {
-            FileUtils.delete(target)
-            throw IOException("Driver source changed while downloading")
-        }
-        return target
     }
 
     private fun downloads(context: Context): JSONObject =

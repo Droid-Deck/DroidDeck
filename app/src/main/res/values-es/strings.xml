@@ -4278,7 +4278,7 @@
     <string name="sources_saving">Guardando…</string>
     <string name="sources_hidden_note">Las fuentes ocultas no se comprueban ni muestran las descargas disponibles. Los componentes descargados siguen disponibles.</string>
     <string name="sources_load_error">No se han podido leer las fuentes de los repositorios. Cierra este menú y vuelve a intentarlo.</string>
-    <string name="sources_github_rate_limited">GitHub está limitando las consultas a las fuentes. Vuelve a intentarlo en unos minutos.</string>
+    <string name="sources_github_rate_limited">GitHub está limitando las consultas a las fuentes. Inténtalo de nuevo más tarde.</string>
     <string name="sources_update_catalog_missing">No se ha encontrado esta fuente o su catálogo de actualizaciones. Usa un repositorio público que publique catalog.json en su rama predeterminada o en la seleccionada.</string>
     <string name="sources_save_error">No se han podido guardar las fuentes de los repositorios. Comprueba si hay repositorios duplicados y vuelve a intentarlo.</string>
     <string name="sources_invalid_repository">Usa owner/repository o una URL HTTPS de un repositorio de GitHub.</string>

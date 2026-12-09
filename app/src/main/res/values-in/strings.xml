@@ -4208,7 +4208,7 @@
     <string name="sources_saving">Menyimpan…</string>
     <string name="sources_hidden_note">Sumber tersembunyi tidak diperiksa dan unduhannya tidak ditampilkan. Komponen yang sudah diunduh tetap tersedia.</string>
     <string name="sources_load_error">Tidak dapat membaca sumber repositori. Tutup menu ini dan coba lagi.</string>
-    <string name="sources_github_rate_limited">GitHub membatasi frekuensi pemuatan ulang sumber. Coba lagi dalam beberapa menit.</string>
+    <string name="sources_github_rate_limited">GitHub membatasi frekuensi pemuatan ulang sumber. Coba lagi nanti.</string>
     <string name="sources_update_catalog_missing">Sumber ini atau katalog pembaruannya tidak ditemukan. Gunakan repositori publik yang menerbitkan catalog.json di cabang bawaan atau cabang yang dipilih.</string>
     <string name="sources_save_error">Tidak dapat menyimpan sumber repositori. Periksa apakah ada repositori duplikat dan coba lagi.</string>
     <string name="sources_invalid_repository">Gunakan owner/repository atau URL HTTPS repositori GitHub.</string>

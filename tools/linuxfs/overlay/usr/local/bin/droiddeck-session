@@ -897,7 +897,7 @@ case $mode in
     _dd_proton_root=$steam_root
     if [ "$steam_x64" = 1 ]; then
       _dd_proton_root=$XDG_DATA_HOME/Steam
-      if ! ls -d "$_dd_proton_root"/compatibilitytools.d/GE-Proton*-aarch64 >/dev/null 2>&1 &&
+      if ! droiddeck-steam-x64 --has-arm64-ge "$_dd_proton_root" &&
          ! grep -q '^ge' "$HOME/.dd-proton-extra" 2>/dev/null; then
         echo ge >> "$HOME/.dd-proton-extra"
       fi

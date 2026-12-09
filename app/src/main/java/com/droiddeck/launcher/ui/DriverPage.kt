@@ -78,6 +78,7 @@ fun DriverPage(
     sourceKey: String = "",
     sourceBuiltIns: List<String> = emptyList(),
     onSourcesChanged: () -> Unit = {},
+    canEditSources: Boolean = downloads.none { it.progress != null },
 ) {
     val host = rememberMenuHost()
     val colors = MaterialTheme.colorScheme
@@ -106,7 +107,7 @@ fun DriverPage(
                 if (sourceKey.isNotEmpty()) RepositorySourcesButton(
                     scopeKey = sourceKey,
                     builtIns = sourceBuiltIns,
-                    enabled = !checking && downloads.none { it.progress != null },
+                    enabled = !checking && canEditSources,
                     onSaved = onSourcesChanged,
                 )
                 Box(

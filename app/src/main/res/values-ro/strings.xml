@@ -4278,7 +4278,7 @@
     <string name="sources_saving">Se salvează…</string>
     <string name="sources_hidden_note">Sursele ascunse nu sunt verificate, iar descărcările lor disponibile nu sunt afișate. Componentele deja descărcate rămân disponibile.</string>
     <string name="sources_load_error">Sursele depozitelor nu au putut fi citite. Închide acest meniu și încearcă din nou.</string>
-    <string name="sources_github_rate_limited">GitHub limitează frecvența reîmprospătării surselor. Încearcă din nou peste câteva minute.</string>
+    <string name="sources_github_rate_limited">GitHub limitează frecvența reîmprospătării surselor. Încearcă din nou mai târziu.</string>
     <string name="sources_update_catalog_missing">Sursa sau catalogul său de actualizări nu a fost găsit. Folosește un depozit public care publică fișierul catalog.json în ramura implicită sau în cea selectată.</string>
     <string name="sources_save_error">Sursele depozitelor nu au putut fi salvate. Verifică dacă există depozite duplicate și încearcă din nou.</string>
     <string name="sources_invalid_repository">Folosește owner/repository sau adresa URL HTTPS a unui depozit GitHub.</string>

@@ -22,10 +22,11 @@ class SessionActivityProtonSeedTest {
 
     @Test fun theSessionInstallsTheProtonItsStartCheckWaitsFor() {
         val needed = File("src/main/java/com/droiddeck/launcher/runtime/DesktopCatalog.kt").readText()
-        assertTrue(Regex("""fun protonSeedNeeded[^=]*=\s*if \(\S*ownProtonFirst\(context\)\) ownProtonMissing\(context\)""").containsMatchIn(needed))
+        assertTrue(Regex("""fun protonSeedNeeded[^=]*=\s*if \(useOwnProtonSeed\(context\)\) ownProtonMissing\(context\)""").containsMatchIn(needed))
+        assertTrue(needed.contains("ownSourceVisible(context) || !ownProtonMissing(context)"))
 
         val install = body("SessionActivity.kt", "private fun installProton(")
-        val route = install.indexOf("ownProtonFirst(this)) return installOwnProton()")
+        val route = install.indexOf("useOwnProtonSeed(this)) return installOwnProton()")
         assertTrue("installProton must install DroidDeck-Proton when ownProtonFirst is on", route >= 0)
         assertTrue("the Valve Proton seed must only be fetched after the ownProtonFirst route",
             route < install.indexOf("STEAM_SEED_URL"))

@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 import posixpath
 import tarfile
+import tempfile
 
 RELEASES = "https://api.github.com/repos/%s/releases"
 SOURCES = {
@@ -99,10 +100,9 @@ def validate_archive(tarball):
     links = set()
     expanded = 0
     with tarfile.open(tarball, "r:*") as archive:
-        members = archive.getmembers()
-        if len(members) > MAX_ENTRIES:
-            raise SystemExit("droiddeck-proton-extra: archive has too many entries")
-        for member in members:
+        for index, member in enumerate(archive, 1):
+            if index > MAX_ENTRIES:
+                raise SystemExit("droiddeck-proton-extra: archive has too many entries")
             name = member.name.replace("\\", "/")
             normalized = posixpath.normpath(name)
             if (not name or name.startswith("/") or normalized in (".", "..")
@@ -193,7 +193,7 @@ def namespace_tool(tree, identity, staging_root=None):
     os.replace(staged, path)
 
 
-def validate_adopted_tool(final, identity, required_prefix):
+def validate_adopted_tool(final, identity, required_prefix, expected_receipt=None):
     if os.path.islink(final) or not os.path.isdir(final):
         raise SystemExit("droiddeck-proton-extra: existing source-qualified tool is unsafe or incomplete")
     receipt_path = regular_path(final, os.path.join(final, ".droiddeck-source.json"))
@@ -204,14 +204,35 @@ def validate_adopted_tool(final, identity, required_prefix):
             receipt = json.load(source)
     except (OSError, ValueError) as error:
         raise SystemExit("droiddeck-proton-extra: existing source receipt is unreadable (%s)" % error)
-    source_id, archive_sha = identity.split("-", 1)
-    if (receipt.get("schema") != 1 or receipt.get("sourceId") != source_id
+    source_id, archive_sha, *_ = identity.split("-")
+    if (not isinstance(receipt, dict) or receipt.get("schema") != 1 or receipt.get("sourceId") != source_id
             or receipt.get("sha256") != archive_sha
-            or receipt.get("toolPrefix") != required_prefix):
+            or receipt.get("toolPrefix") != required_prefix
+            or (expected_receipt is not None and any(receipt.get(key) != expected_receipt.get(key)
+                for key in ("repository", "toolId", "baseId")))):
         raise SystemExit("droiddeck-proton-extra: existing source receipt does not match this archive")
     _, _, installed_identity = compatibility_identity(config_path)
     if not installed_identity.endswith("--dd-" + identity):
         raise SystemExit("droiddeck-proton-extra: existing tool identity does not match this archive")
+
+
+def qualified_name(name, identity):
+    suffix = "--dd-%s" % identity
+    safe_name = re.sub(r"[^A-Za-z0-9._+ -]+", "_", name).strip(" .") or "Proton"
+    return "%s%s" % (safe_name[:255 - len(suffix)], suffix)
+
+
+def record_receipt(tree, receipt):
+    fd, path = tempfile.mkstemp(prefix=".droiddeck-source-", dir=tree)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            json.dump(receipt, output, ensure_ascii=False)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(path, os.path.join(tree, ".droiddeck-source.json"))
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
 
 
 def installed(tools):
@@ -245,19 +266,35 @@ def main():
 
     identity = None
     required_prefix = None
+    receipt = None
     while argv:
         option = argv.pop(0)
         if option == "--identity" and argv:
             identity = argv.pop(0)
-            if not re.fullmatch(r"[0-9a-f]{64}-[0-9a-f]{64}", identity):
+            if not re.fullmatch(r"[0-9a-f]{64}-[0-9a-f]{64}(?:-[0-9a-f]{64})?", identity):
                 raise SystemExit("droiddeck-proton-extra: invalid source identity")
         elif option == "--prefix" and argv:
             required_prefix = argv.pop(0)
             if (not required_prefix or len(required_prefix) > 100
                     or not re.fullmatch(r"[A-Za-z0-9._+ -]+", required_prefix)):
                 raise SystemExit("droiddeck-proton-extra: invalid tool prefix")
+        elif option == "--receipt" and argv:
+            receipt = json.loads(argv.pop(0))
         else:
             raise SystemExit("droiddeck-proton-extra: unknown or incomplete option %r" % option)
+
+    if receipt is not None:
+        if (not isinstance(receipt, dict) or not isinstance(receipt.get("toolId"), str)
+                or not isinstance(receipt.get("repository"), str) or not required_prefix):
+            raise SystemExit("droiddeck-proton-extra: invalid source receipt")
+        tool_key = hashlib.sha256((receipt["toolId"] + ":" + required_prefix).encode()).hexdigest()
+        repo_key = hashlib.sha256(receipt["repository"].encode()).hexdigest()
+        if (receipt.get("schema") != 1 or receipt.get("sourceId") != repo_key
+                or receipt.get("toolPrefix") != required_prefix
+                or identity != "%s-%s-%s" % (repo_key, receipt.get("sha256"), tool_key)):
+            raise SystemExit("droiddeck-proton-extra: invalid source receipt")
+    elif identity and identity.count("-") != 1:
+        raise SystemExit("droiddeck-proton-extra: qualified placement requires a source receipt")
 
     local = None
     if what in SOURCES:
@@ -292,24 +329,37 @@ def main():
     unpacked = os.path.join(staging, "unpacked")
     shutil.rmtree(unpacked, ignore_errors=True)
     tree = extract(tarball, unpacked)
-    name = os.path.basename(tree)
-    if required_prefix and not name.startswith(required_prefix):
+    original_name = os.path.basename(tree)
+    if required_prefix and not original_name.startswith(required_prefix):
         raise SystemExit("droiddeck-proton-extra: archive tool identity does not match its manifest")
-    if identity:
-        namespace_tool(tree, identity, unpacked)
-        suffix = "--dd-%s" % identity
-        safe_name = re.sub(r"[^A-Za-z0-9._+ -]+", "_", name).strip(" .") or "Proton"
-        name = "%s%s" % (safe_name[:255 - len(suffix)], suffix)
+    name = qualified_name(original_name, identity) if identity else original_name
     final = os.path.join(tools, name)
     adopted = False
     if os.path.lexists(final):
         if identity:
-            validate_adopted_tool(final, identity, required_prefix)
-            shutil.rmtree(tree)
+            validate_adopted_tool(final, identity, required_prefix, receipt)
             adopted = True
         else:
             shutil.rmtree(final, ignore_errors=True)
-    if not adopted:
+    elif receipt is not None:
+        old_identity = identity.rsplit("-", 1)[0]
+        old_name = qualified_name(original_name, old_identity)
+        previous = os.path.join(tools, old_name)
+        if os.path.lexists(previous):
+            try:
+                validate_adopted_tool(previous, old_identity, required_prefix, receipt)
+            except SystemExit:
+                pass
+            else:
+                name = old_name
+                adopted = True
+    if adopted:
+        shutil.rmtree(tree)
+    else:
+        if identity:
+            namespace_tool(tree, identity, unpacked)
+        if receipt is not None:
+            record_receipt(tree, receipt)
         os.rename(tree, final)
     if local:
         shutil.rmtree(os.path.join(staging, "unpacked"), ignore_errors=True)
@@ -317,7 +367,8 @@ def main():
         shutil.rmtree(staging, ignore_errors=True)
     log(("%s %s" % ("adopted" if adopted else "installed", name)))
 
-    subprocess.call(["steam-compatibility", steam_root])
+    if receipt is None:
+        subprocess.call(["steam-compatibility", steam_root])
 
 
 if __name__ == "__main__":

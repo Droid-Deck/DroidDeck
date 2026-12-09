@@ -2136,9 +2136,9 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
                 val managedDxvk = ComponentsManager.runtimeManaged(comp, a.systemPowerVr)
                 val options: List<Pair<String?, String>> =
                     listOf(null to stringResource(R.string.comp_game_use_general)) +
-                        if (managedDxvk) emptyList() else ComponentsManager.forTool(
+                        if (managedDxvk) emptyList() else ComponentsManager.forStoredTool(
                             comp, gameTool, snap.packages.filter { it.comp == comp }, gameProfile.componentFiles[comp],
-                        ) { it.file }.map { it.file to it.version }
+                        ).map { it.file to it.version }
                 DrawerStackedChoice(
                     host = host,
                     key = "game-cmp-$comp",
@@ -2215,7 +2215,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
             val managedDxvk = ComponentsManager.runtimeManaged(comp, a.systemPowerVr)
             val originals = view.originals.filter { it.comp == comp }
             val options = originals.map { "orig:${it.protonVersion}" to (if (it.protonVersion == build) originalLabel else stringResource(R.string.comp_original, it.protonVersion)) } +
-                ComponentsManager.forTool(comp, p.dir.name, snap.packages.filter { it.comp == comp }, st.activeFile) { it.file }.map { it.file to it.version }
+                ComponentsManager.forStoredTool(comp, p.dir.name, snap.packages.filter { it.comp == comp }, st.activeFile).map { it.file to it.version }
             if (options.isEmpty() && !managedDxvk) continue
             val current = st.activeFile ?: "orig:$build"
             val shown = options.firstOrNull { it.first == current }?.second

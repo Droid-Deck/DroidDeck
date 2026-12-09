@@ -4398,7 +4398,7 @@
     <string name="sources_saving">جارٍ الحفظ…</string>
     <string name="sources_hidden_note">إخفاء المصادر يوقف التحقق منها ويخفي التنزيلات المتاحة. تظل المكوّنات التي نُزّلت متاحة.</string>
     <string name="sources_load_error">تعذّرت قراءة مصادر المستودعات. أغلق هذه القائمة وحاول مجددًا.</string>
-    <string name="sources_github_rate_limited">يحدّ GitHub من معدل تحديث المصادر. حاول مجددًا بعد بضع دقائق.</string>
+    <string name="sources_github_rate_limited">يحدّ GitHub من معدل تحديث المصادر. حاول مجددًا لاحقًا.</string>
     <string name="sources_update_catalog_missing">لم يُعثر على المصدر أو كتالوج تحديثاته. استخدم مستودعًا عامًا ينشر catalog.json في فرعه الافتراضي أو الفرع المحدد.</string>
     <string name="sources_save_error">تعذّر حفظ مصادر المستودعات. تحقّق من عدم تكرار المستودعات وحاول مجددًا.</string>
     <string name="sources_invalid_repository">استخدم الصيغة owner/repository أو رابط HTTPS لمستودع على GitHub.</string>

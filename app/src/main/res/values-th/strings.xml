@@ -4208,7 +4208,7 @@
     <string name="sources_saving">กำลังบันทึก…</string>
     <string name="sources_hidden_note">ระบบจะไม่ตรวจสอบแหล่งที่มาที่ซ่อนหรือแสดงรายการดาวน์โหลดจากแหล่งนั้น คอมโพเนนต์ที่ดาวน์โหลดแล้วจะยังใช้งานได้</string>
     <string name="sources_load_error">ไม่สามารถอ่านแหล่งที่มาจากที่เก็บได้ ปิดเมนูนี้แล้วลองอีกครั้ง</string>
-    <string name="sources_github_rate_limited">GitHub จำกัดความถี่ในการรีเฟรชแหล่งที่มา โปรดลองอีกครั้งในอีกไม่กี่นาที</string>
+    <string name="sources_github_rate_limited">GitHub จำกัดความถี่ในการรีเฟรชแหล่งที่มา โปรดลองอีกครั้งในภายหลัง</string>
     <string name="sources_update_catalog_missing">ไม่พบแหล่งที่มานี้หรือแค็ตตาล็อกการอัปเดต ใช้ที่เก็บสาธารณะที่เผยแพร่ catalog.json ในสาขาเริ่มต้นหรือสาขาที่เลือก</string>
     <string name="sources_save_error">ไม่สามารถบันทึกแหล่งที่มาจากที่เก็บได้ ตรวจสอบว่ามีที่เก็บซ้ำหรือไม่ แล้วลองอีกครั้ง</string>
     <string name="sources_invalid_repository">ใช้รูปแบบ owner/repository หรือ URL แบบ HTTPS ของที่เก็บบน GitHub</string>

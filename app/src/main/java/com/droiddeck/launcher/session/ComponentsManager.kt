@@ -31,6 +31,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 
 object ComponentsManager {
     private const val TAG = "Components"
@@ -81,7 +82,7 @@ object ComponentsManager {
     data class Original(val comp: String, val protonVersion: String, val label: String, val size: Long)
     data class Package(
         val file: String, val comp: String, val version: String, val description: String, val size: Long,
-        val source: String? = null,
+        val source: String? = null, val releaseName: String = file,
     )
     data class CatalogItem(
         val file: String,
@@ -517,7 +518,8 @@ object ComponentsManager {
         return bytes
     }
 
-    private fun readProfile(context: Context, f: File): JSONObject = readWcp(f) { tar ->
+    private fun readProfile(context: Context, f: File, validateArchive: Boolean = false): JSONObject = readWcp(f) { tar ->
+        var profile: JSONObject? = null
         var entries = 0
         var expanded = 0L
         val seen = HashSet<String>()
@@ -532,19 +534,21 @@ object ComponentsManager {
                 require(expanded <= MAX_WCP_EXPANDED_BYTES) { "Component archive expands beyond its limit" }
             }
             if (e.isFile && rel == "profile.json") {
-                return@readWcp JSONObject(readEntry(tar, e.size, MAX_PROFILE_BYTES.toLong()).decodeToString())
+                profile = JSONObject(readEntry(tar, e.size, MAX_PROFILE_BYTES.toLong()).decodeToString())
+                if (!validateArchive) return@readWcp profile
             }
         }
-        throw IllegalArgumentException(context.getString(R.string.cmgr_no_profile, f.name))
+        profile ?: throw IllegalArgumentException(context.getString(R.string.cmgr_no_profile, f.name))
     }
 
-    private fun packageInfo(context: Context, f: File): Package {
-        val prof = readProfile(context, f)
+    private fun packageInfo(context: Context, f: File, validateArchive: Boolean = false): Package {
+        val prof = readProfile(context, f, validateArchive)
         val comp = TYPES[prof.optString("type")]
             ?: throw IllegalArgumentException(context.getString(R.string.cmgr_not_component_package, f.name, prof.optString("type")))
-        val origin = runCatching { JSONObject(FileUtils.readString(provenanceFile(f)) ?: "{}").optString("repository").ifEmpty { null } }
-            .getOrNull()
-        return Package(f.name, comp, prof.optString("versionName", f.nameWithoutExtension), prof.optString("description"), f.length(), origin)
+        val receipt = readProvenance(f)
+        val origin = receipt?.optString("repository")?.takeIf(String::isNotEmpty)
+        return Package(f.name, comp, prof.optString("versionName", f.nameWithoutExtension), prof.optString("description"), f.length(),
+            origin, receipt?.optString("name")?.takeIf(String::isNotEmpty) ?: f.name)
     }
 
     fun packages(context: Context): List<Package> = packagesDir(context).listFiles()
@@ -812,7 +816,7 @@ object ComponentsManager {
                 val version = safeName(file.removePrefix("original "))
                 "original-${p.id}-$version-$comp" to File(originalsDir(context), "${p.id}/$version/$comp.wcp")
             } else {
-                val fit = (if (comp == "fex") launchFex(p.dir.name, file) { File(packagesDir(context), it).isFile } else file) ?: return null
+                val fit = (if (comp == "fex") launchStoredFex(context, p.dir.name, file) else file) ?: return null
                 safeName(fit.removeSuffix(".wcp")) to File(packagesDir(context), fit)
             }.takeIf { it.second.isFile }
         }
@@ -847,7 +851,7 @@ object ComponentsManager {
                 val chosen = profile.optString(comp)
                 if (chosen.isEmpty()) continue
                 for (p in all) {
-                    val file = (if (comp == "fex") launchFex(p.dir.name, chosen) { File(packagesDir(context), it).isFile } else chosen) ?: continue
+                    val file = (if (comp == "fex") launchStoredFex(context, p.dir.name, chosen) else chosen) ?: continue
                     val wcp = File(packagesDir(context), file)
                     if (!wcp.isFile) continue
                     append(scope, p, comp, safeName(file.removeSuffix(".wcp")), wcp)
@@ -887,7 +891,7 @@ object ComponentsManager {
     }
 
     private fun requireFits(p: Proton, info: Package) =
-        check(info.comp != "fex" || fexFits(p.dir.name, info.file)) { "${info.file} is not a FEX build for ${p.name}" }
+        check(info.comp != "fex" || fexFits(p.dir.name, info.releaseName)) { "${info.file} is not a FEX build for ${p.name}" }
 
     private fun applyPackage(context: Context, p: Proton, info: Package, wcp: File, state: JSONObject, auto: Boolean = false) {
         requireFits(p, info)
@@ -1106,7 +1110,7 @@ object ComponentsManager {
             val queued = state.sub("queued").sub(target.id)
             var changed = false
             wanted.forEach { (comp, entry) ->
-                if (comp == "fex" && !fexFits(target.dir.name, entry.optString("file"))) return@forEach
+                if (comp == "fex" && !fexFits(target.dir.name, storedReleaseName(context, entry.optString("file")))) return@forEach
                 if (active?.has(comp) != true && !queued.has(comp)) {
                     queued.put(comp, entry)
                     changed = true
@@ -1474,9 +1478,7 @@ object ComponentsManager {
         val rows = legacy?.items.orEmpty().filter {
             it.comp == comp && releaseUrlMatches(source.repository, it.release, it.file, it.url)
         }.map { old ->
-            val sha = old.digest.substringAfter(':')
-            val forced = keepsBuiltInFilename(comp, source.repository, old.file, old.release)
-            val local = if (forced) safeName(old.file) else "$sha-${source.id}.wcp"
+            val local = storageFilename(comp, source.repository, old.file, old.release, old.digest.substringAfter(':'), source.id)
             old.copy(
                 sourceId = source.id,
                 repository = source.repository,
@@ -1559,8 +1561,7 @@ object ComponentsManager {
         asset: GitHubArtifacts.Asset,
     ): CatalogItem {
         val ref = GitHubArtifacts.artifactRef(sourceScope(comp), source, release, asset)
-        val forced = keepsBuiltInFilename(comp, source.repository, asset.name, release.tag)
-        val local = if (forced) safeName(asset.name) else "${ref.sha256}-${source.id}.wcp"
+        val local = storageFilename(comp, source.repository, asset.name, release.tag, ref.sha256, source.id)
         return CatalogItem(asset.name, comp, release.tag, asset.url, asset.size, "sha256:${asset.sha256}",
             source.id, source.repository, ref.repositoryId, ref.releaseId, ref.assetId, local)
     }
@@ -1608,24 +1609,36 @@ object ComponentsManager {
         url.startsWith("https://github.com/$it/releases/download/", ignoreCase = true)
     }
 
-    private fun resolveLegacyLocalFile(context: Context, item: CatalogItem): CatalogItem = synchronized(lock) {
-        val preferred = File(packagesDir(context), safeName(item.localFile))
-        if (preferred.isFile) {
-            if (receiptMatches(preferred, item)) return@synchronized item
-            if (matchesCatalogPackage(context, preferred, item)) {
-                writeProvenance(preferred, item)
-                return@synchronized item
+    private fun storageFilename(comp: String, repo: String, name: String, tag: String, sha: String, sourceId: String): String =
+        if (keepsBuiltInFilename(comp, repo, name, tag)) safeName(name)
+        else "$sha-$sourceId${if (comp == "fex" && bionicFex(name)) "-bionic" else ""}.wcp"
+
+    private fun resolveLegacyLocalFile(context: Context, item: CatalogItem): CatalogItem {
+        val dir = packagesDir(context)
+        val qualified = storageFilename(item.comp, item.repository, item.file, item.release, item.digest.substringAfter(':'), item.sourceId)
+        val preferred = File(dir, safeName(qualified))
+        val oldQualified = File(dir, "${item.digest.substringAfter(':')}-${item.sourceId}.wcp")
+        val builtIn = item.repository in DOWNLOAD_REPOS && item.sourceId == RepositorySources.source(item.repository).id
+        val candidates = listOfNotNull(preferred, oldQualified.takeIf { builtIn || item.comp == "fex" && bionicFex(item.file) },
+            File(dir, safeName(item.file)).takeIf { builtIn }).distinct()
+        for (file in candidates) {
+            if (!file.isFile || file.length() != item.size) continue
+            if (synchronized(lock) { receiptMatches(file, item) }) return item.copy(localFile = file.name)
+            if (file == oldQualified && preferred != oldQualified && readProvenance(file) != null) continue
+            val identity = runCatching { fileIdentity(file) }.getOrNull() ?: continue
+            if (!matchesCatalogPackage(context, file, item)) continue
+            synchronized(lock) {
+                if (unchangedFile(file, identity)) {
+                    writeProvenance(file, item)
+                    return item.copy(localFile = file.name)
+                }
             }
-            return@synchronized item.copy(localFile = "${item.digest.substringAfter(':')}-${item.sourceId}-remote.wcp")
         }
-        val builtIn = item.repository in DOWNLOAD_REPOS &&
-            item.sourceId == RepositorySources.source(item.repository).id
-        if (!builtIn) return@synchronized item
-        val legacy = File(packagesDir(context), safeName(item.file))
-        if (!legacy.isFile || legacy == preferred || legacy.length() != item.size) return@synchronized item
-        if (!receiptMatches(legacy, item) && !matchesCatalogPackage(context, legacy, item)) return@synchronized item
-        writeProvenance(legacy, item)
-        item.copy(localFile = legacy.name)
+        if (preferred.isFile) {
+            val abi = if (item.comp == "fex" && bionicFex(item.file)) "-bionic" else ""
+            return item.copy(localFile = "${item.digest.substringAfter(':')}-${item.sourceId}-remote$abi.wcp")
+        }
+        return item.copy(localFile = preferred.name)
     }
 
     private fun writeProvenance(file: File, item: CatalogItem) {
@@ -1635,22 +1648,28 @@ object ComponentsManager {
     }
 
     private fun matchesCatalogPackage(context: Context, file: File, item: CatalogItem): Boolean = runCatching {
-        file.length() == item.size && Hashes.sha256(file).equals(item.digest.substringAfter(':'), true) &&
-            packageInfo(context, file).comp == item.comp
+        file.length() == item.size && packageHasher(file).equals(item.digest.substringAfter(':'), true) &&
+            packageInfo(context, file, validateArchive = true).comp == item.comp
     }.getOrDefault(false)
 
-    private fun receiptMatches(file: File, item: CatalogItem): Boolean = runCatching {
-        if (file.length() != item.size) return@runCatching false
+    private fun readProvenance(file: File): JSONObject? = runCatching {
         val receiptFile = provenanceFile(file)
-        if (!receiptFile.isFile || receiptFile.length() !in 1..64L * 1024) return@runCatching false
-        val receipt = AtomicFile(receiptFile).openRead().use {
+        if (!receiptFile.isFile || receiptFile.length() !in 1..64L * 1024) return null
+        AtomicFile(receiptFile).openRead().use {
             JSONObject(RepositorySources.readBounded(it, 64 * 1024).toString(Charsets.UTF_8))
-        }
-        receipt.getInt("schema") == 1 && receipt.getString("scope") == sourceScope(item.comp) &&
-            receipt.getString("sourceId") == item.sourceId && receipt.getString("repository") == item.repository &&
-            receipt.getLong("repositoryId") == item.repositoryId && receipt.getLong("releaseId") == item.releaseId &&
-            receipt.getString("tag") == item.release && receipt.getLong("assetId") == item.assetId &&
-            receipt.getString("name") == item.file && receipt.getLong("size") == item.size &&
+        }.takeIf { it.optInt("schema") == 1 && it.optLong("size") == file.length() }
+    }.getOrNull()
+
+    internal fun storedReleaseName(context: Context, file: String): String =
+        readProvenance(File(packagesDir(context), safeName(file)))?.optString("name")?.takeIf(String::isNotEmpty) ?: file
+
+    private fun receiptMatches(file: File, item: CatalogItem): Boolean = runCatching {
+        if (file.length() != item.size) return false
+        val receipt = readProvenance(file) ?: return false
+        receipt.getString("scope") == sourceScope(item.comp) && receipt.getString("sourceId") == item.sourceId &&
+            receipt.getString("repository") == item.repository && receipt.getLong("repositoryId") == item.repositoryId &&
+            receipt.getLong("releaseId") == item.releaseId && receipt.getString("tag") == item.release &&
+            receipt.getLong("assetId") == item.assetId && receipt.getString("name") == item.file &&
             receipt.getString("sha256") == item.digest.substringAfter(':')
     }.getOrDefault(false)
 
@@ -1766,6 +1785,14 @@ object ComponentsManager {
 
     internal fun <T> forTool(comp: String, toolDir: String?, items: List<T>, selected: String? = null, file: (T) -> String): List<T> =
         if (comp != "fex") items else items.filter { file(it) == selected || fexFits(toolDir, file(it)) }
+
+    private fun launchStoredFex(context: Context, toolDir: String, file: String): String? {
+        val release = storedReleaseName(context, file)
+        return if (fexFits(toolDir, release)) file else fexTwin(release)?.takeIf { isStored(context, it) }
+    }
+
+    internal fun forStoredTool(comp: String, toolDir: String?, items: List<Package>, selected: String? = null): List<Package> =
+        if (comp != "fex") items else items.filter { it.file == selected || fexFits(toolDir, it.releaseName) }
 
     fun supports(p: Proton, comp: String): Boolean =
         if (comp == "fex") File(p.dir, FEX_FILES.first()).isFile else File(p.dir, "${COMP_DIR.getValue(comp)}/aarch64-windows").isDirectory
@@ -1995,7 +2022,7 @@ object ComponentsManager {
         val backup: File?,
     )
 
-    private data class FileIdentity(val fileKey: Any, val size: Long)
+    private data class FileIdentity(val fileKey: Any, val size: Long, val modified: FileTime)
 
     private fun fileIdentity(file: File): FileIdentity {
         val attributes = Files.readAttributes(
@@ -2004,7 +2031,7 @@ object ComponentsManager {
         require(attributes.isRegularFile && !attributes.isSymbolicLink && attributes.fileKey() != null) {
             "Downloaded component identity is unavailable"
         }
-        return FileIdentity(requireNotNull(attributes.fileKey()), attributes.size())
+        return FileIdentity(requireNotNull(attributes.fileKey()), attributes.size(), attributes.lastModifiedTime())
     }
 
     private fun unchangedFile(file: File, identity: FileIdentity): Boolean = runCatching {
@@ -2012,7 +2039,7 @@ object ComponentsManager {
             file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS,
         )
         attributes.isRegularFile && !attributes.isSymbolicLink &&
-            attributes.fileKey() == identity.fileKey && attributes.size() == identity.size
+            attributes.fileKey() == identity.fileKey && attributes.size() == identity.size && attributes.lastModifiedTime() == identity.modified
     }.getOrDefault(false)
 
     private fun prepareDownloadedPackage(dest: File, item: CatalogItem): DownloadPreparation {
@@ -2104,10 +2131,13 @@ object ComponentsManager {
         }
     }
 
+    private val downloadLocks = Array(64) { Any() }
+    private const val PARTIAL_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000L
+
     fun download(context: Context, item: CatalogItem, progress: (Int) -> Unit): Package {
         val repository = RepositorySources.canonicalRepository(item.repository)
-        val legacyUnbound = repository == NIGHTLIES &&
-            item.sourceId == RepositorySources.source(NIGHTLIES).id && item.repositoryId == 0L
+        val legacyUnbound = repository in DOWNLOAD_REPOS &&
+            item.sourceId == RepositorySources.source(repository).id && item.repositoryId == 0L
         val generation = if (item.sourceId.isEmpty()) null else {
             val scope = sourceScope(item.comp)
             val builtIns = sourceBuiltIns(item.comp)
@@ -2129,28 +2159,47 @@ object ComponentsManager {
         require(Hashes.isGithubSha256(item.digest)) { context.getString(R.string.cmgr_list_predates_checksums) }
         require(item.size in 1..(2L * 1024 * 1024 * 1024)) { "Component archive has an invalid size" }
         val dest = File(packagesDir(context), safeName(item.localFile))
-        val part = File.createTempFile(".component-", ".part", dest.parentFile)
-        try {
-            check(packageDownloader(item.url, part, item.digest.substringAfter(':'), progress)) {
-                context.getString(R.string.user_apps_download_failed)
+        val staging = File(dest.parentFile, ".downloads").apply { mkdirs() }
+        val artifactKey = RepositorySources.digest("${item.comp}:${item.sourceId}:${item.url}:${item.digest}")
+        val part = File(staging, "$artifactKey.part")
+        val stripe = downloadLocks[(artifactKey.hashCode() and Int.MAX_VALUE) % downloadLocks.size]
+        val current = {
+            generation == null || RepositorySources.isCurrent(context, sourceScope(item.comp), sourceBuiltIns(item.comp), item.sourceId, generation)
+        }
+        return synchronized(stripe) {
+            staging.listFiles { f -> System.currentTimeMillis() - f.lastModified() > PARTIAL_LIFETIME_MS }
+                ?.map { File(staging, it.name.removeSuffix(".resume.properties")) }
+                ?.filter { it.name.endsWith(".part") }
+                ?.distinct()
+                ?.forEach { stale ->
+                    val key = stale.name.removeSuffix(".part")
+                    if (downloadLocks[(key.hashCode() and Int.MAX_VALUE) % downloadLocks.size] === stripe) Downloader.clearPartial(stale)
+                }
+            var resume = false
+            try {
+                check(current()) { "Component source changed while downloading" }
+                check(!Files.isSymbolicLink(part.toPath())) { "Invalid component download staging file" }
+                if (!packageDownloader(item.url, part, item.digest.substringAfter(':'), progress)) {
+                    resume = current() && part.length() in 1 until item.size && Downloader.hasResumablePartial(part)
+                    if (resume) part.setLastModified(System.currentTimeMillis())
+                    error(context.getString(R.string.user_apps_download_failed))
+                }
+                val partIdentity = fileIdentity(part)
+                require(part.length() == item.size) { "Component archive size does not match" }
+                require(Hashes.sha256(part).equals(item.digest.substringAfter(':'), true)) {
+                    context.getString(R.string.cmgr_checksum_mismatch)
+                }
+                check(current()) { "Component source changed while downloading" }
+                val info = packageInfo(context, part, validateArchive = true)
+                require(info.comp == item.comp) { "Component archive type does not match its catalog" }
+                if (generation == null) commitDownloadedPackage(context, item, null) {
+                    check(unchangedFile(part, partIdentity)) { "Downloaded component changed before publication" }
+                    storePackage(context, part, dest)
+                } else storeDownloadedPackage(context, part, dest, item, generation, partIdentity)
+                info.copy(file = dest.name, source = item.repository, releaseName = item.file)
+            } finally {
+                if (!resume) Downloader.clearPartial(part)
             }
-            require(part.length() == item.size) { "Component archive size does not match" }
-            require(Hashes.sha256(part).equals(item.digest.substringAfter(':'), true)) {
-                context.getString(R.string.cmgr_checksum_mismatch)
-            }
-            if (generation != null && !RepositorySources.isCurrent(
-                    context, sourceScope(item.comp), sourceBuiltIns(item.comp), item.sourceId, generation,
-                )) error("Component source changed while downloading")
-            val info = packageInfo(context, part)
-            require(info.comp == item.comp) { "Component archive type does not match its catalog" }
-            val partIdentity = fileIdentity(part)
-            if (generation == null) commitDownloadedPackage(context, item, null) {
-                check(unchangedFile(part, partIdentity)) { "Downloaded component changed before publication" }
-                storePackage(context, part, dest)
-            } else storeDownloadedPackage(context, part, dest, item, generation, partIdentity)
-            return info.copy(file = dest.name, source = item.repository)
-        } finally {
-            part.delete()
         }
     }
 

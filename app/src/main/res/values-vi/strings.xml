@@ -4208,7 +4208,7 @@
     <string name="sources_saving">Đang lưu…</string>
     <string name="sources_hidden_note">Các nguồn bị ẩn sẽ không được kiểm tra và các mục có thể tải xuống từ đó sẽ không hiển thị. Các thành phần đã tải xuống vẫn dùng được.</string>
     <string name="sources_load_error">Không thể đọc các nguồn kho lưu trữ. Hãy đóng trình đơn này rồi thử lại.</string>
-    <string name="sources_github_rate_limited">GitHub đang giới hạn tần suất làm mới nguồn. Hãy thử lại sau vài phút.</string>
+    <string name="sources_github_rate_limited">GitHub đang giới hạn tần suất làm mới nguồn. Hãy thử lại sau.</string>
     <string name="sources_update_catalog_missing">Không tìm thấy nguồn này hoặc danh mục cập nhật của nguồn. Hãy dùng kho lưu trữ công khai có tệp catalog.json trên nhánh mặc định hoặc nhánh đã chọn.</string>
     <string name="sources_save_error">Không thể lưu các nguồn kho lưu trữ. Hãy kiểm tra xem có kho lưu trữ trùng lặp không rồi thử lại.</string>
     <string name="sources_invalid_repository">Dùng định dạng owner/repository hoặc URL HTTPS của kho lưu trữ GitHub.</string>

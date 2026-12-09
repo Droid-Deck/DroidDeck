@@ -4206,7 +4206,7 @@
     <string name="sources_saving">正在保存…</string>
     <string name="sources_hidden_note">隐藏的来源不会被检查，也不会显示其中可下载的项目。已下载的组件仍可使用。</string>
     <string name="sources_load_error">无法读取仓库来源。请关闭此菜单后重试。</string>
-    <string name="sources_github_rate_limited">GitHub 限制了来源的刷新频率。请几分钟后重试。</string>
+    <string name="sources_github_rate_limited">GitHub 限制了来源的刷新频率。请稍后重试。</string>
     <string name="sources_update_catalog_missing">找不到此来源或其更新目录。请使用在默认分支或所选分支上发布 catalog.json 的公开仓库。</string>
     <string name="sources_save_error">无法保存仓库来源。请检查是否存在重复的仓库，然后重试。</string>
     <string name="sources_invalid_repository">请使用 owner/repository 格式或 GitHub 仓库的 HTTPS 网址。</string>

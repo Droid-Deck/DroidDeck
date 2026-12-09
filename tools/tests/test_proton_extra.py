@@ -114,6 +114,67 @@ class ProtonExtraTest(unittest.TestCase):
             self.assertIn("droiddeck-proton-extra: installed DroidDeck-Proton 11-7.5\n", said.getvalue())
             self.assertEqual(EXTRA["installed"](str(tools)), ["DroidDeck-Proton 11-7.5"])
 
+    def test_archive_count_limit_checks_entries_without_loading_the_full_list(self):
+        class Archive:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def __iter__(self):
+                yield tarfile.TarInfo("one")
+                yield tarfile.TarInfo("two")
+                raise AssertionError("read beyond limit")
+
+        with mock.patch.dict(GLOBALS, MAX_ENTRIES=1), mock.patch.object(tarfile, "open", return_value=Archive()):
+            with self.assertRaisesRegex(SystemExit, "archive has too many entries"):
+                EXTRA["validate_archive"]("unused")
+
+    def test_provenance_is_committed_before_the_modern_tool_is_registered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "Custom-Proton-aarch64"
+            src.mkdir()
+            (src / "toolmanifest.vdf").write_text('"manifest" { "commandline" "/proton %verb%" }')
+            (src / "compatibilitytool.vdf").write_text('"compatibilitytools" { "compat_tools" { "Custom" { "install_path" "." } } }')
+            tarball = Path(tmp) / "build.tar.gz"
+            with tarfile.open(tarball, "w:gz") as archive:
+                archive.add(src, arcname=src.name)
+            steam = Path(tmp) / "Steam"
+            repo = "example/proton"
+            source_id = hashlib.sha256(repo.encode()).hexdigest()
+            digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
+            prefix = "Custom-Proton"
+            real = subprocess.call
+            with mock.patch.object(GLOBALS["subprocess"], "call", lambda args: real(args) if args[0] == "tar" else self.fail(args)):
+                for tool in ("source-ge", "source-manifest", "source-ge"):
+                    identity = "-".join((source_id, digest, hashlib.sha256((tool + ":" + prefix).encode()).hexdigest()))
+                    receipt = {"schema": 1, "toolId": tool, "baseId": tool, "sourceId": source_id, "repository": repo,
+                               "sha256": digest, "toolPrefix": prefix}
+                    argv = ["droiddeck-proton-extra", str(steam), str(tarball), "--identity", identity, "--prefix", prefix,
+                            "--receipt", json.dumps(receipt)]
+                    with mock.patch.object(GLOBALS["sys"], "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+                        EXTRA["main"]()
+                    final = steam / "compatibilitytools.d" / EXTRA["qualified_name"](src.name, identity)
+                    self.assertEqual(json.loads((final / ".droiddeck-source.json").read_text()), receipt)
+            self.assertEqual(len(EXTRA["installed"](str(steam / "compatibilitytools.d"))), 2)
+
+    def test_x64_startup_recognizes_legacy_and_qualified_arm64_ge_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / "compatibilitytools.d"
+            tools.mkdir()
+            env = dict(os.environ, HOME=tmp)
+            command = ["bash", str(BIN / "droiddeck-steam-x64"), "--has-arm64-ge", tmp]
+            identity = "-".join(["a" * 64, "b" * 64, "c" * 64])
+            (tools / ("GE-Proton99-x86_64--dd-" + identity)).mkdir()
+            self.assertEqual(subprocess.run(command, env=env).returncode, 1)
+            (tools / ("GE-Proton11-aarch64--dd-" + identity)).mkdir()
+            self.assertEqual(subprocess.run(command, env=env).returncode, 0)
+            (tools / ("GE-Proton11-aarch64--dd-" + identity)).rmdir()
+            (tools / "GE-Proton11-aarch64").mkdir()
+            self.assertEqual(subprocess.run(command, env=env).returncode, 0)
+
     def test_archive_rejects_a_link_escaping_the_staging_tree(self):
         with tempfile.TemporaryDirectory() as tmp:
             tarball = Path(tmp) / "unsafe.tar.gz"

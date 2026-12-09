@@ -26,7 +26,7 @@ object GitHubArtifacts {
     private const val DEFAULT_RETRY_MS = 3 * 60_000L
 
     class RateLimitException(val retryAtMillis: Long) : IOException(
-        "GitHub is rate limiting source refreshes. Try again after a few minutes.",
+        "GitHub is rate limiting source refreshes. Try again later.",
     )
 
     class HttpException(val status: Int) : IOException("GitHub metadata returned HTTP $status")

@@ -22,7 +22,7 @@ Each branch selection has its own cached catalog, and changing branches preserve
 the selected repository and update channel. A missing explicit branch does not
 fall back to another branch.
 
-GitHub rate limits produce a message asking you to try again after a few minutes.
+GitHub rate limits produce a message asking you to try again later.
 Cached releases stay available, and refresh requests wait for GitHub's retry or
 reset time before trying that host again. An Updates source must publish
 `catalog.json` on its default branch, or on the branch explicitly selected in

@@ -4238,7 +4238,7 @@
     <string name="sources_saving">Lagrer…</string>
     <string name="sources_hidden_note">Skjulte kilder sjekkes ikke, og de tilgjengelige nedlastingene vises ikke. Nedlastede komponenter er fortsatt tilgjengelige.</string>
     <string name="sources_load_error">Kunne ikke lese repositoriekildene. Lukk denne menyen og prøv igjen.</string>
-    <string name="sources_github_rate_limited">GitHub begrenser hvor ofte kildene kan sjekkes. Prøv igjen om noen minutter.</string>
+    <string name="sources_github_rate_limited">GitHub begrenser hvor ofte kildene kan sjekkes. Prøv igjen senere.</string>
     <string name="sources_update_catalog_missing">Fant ikke kilden eller oppdateringskatalogen. Bruk et offentlig repositorium som publiserer catalog.json på standardgrenen eller den valgte grenen.</string>
     <string name="sources_save_error">Kunne ikke lagre repositoriekildene. Se etter duplikater og prøv igjen.</string>
     <string name="sources_invalid_repository">Bruk owner/repository eller en HTTPS-adresse til et GitHub-repositorium.</string>

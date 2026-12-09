@@ -4318,7 +4318,7 @@
     <string name="sources_saving">Zapisywanie…</string>
     <string name="sources_hidden_note">Ukryte źródła nie są sprawdzane, a ich pliki do pobrania nie są wyświetlane. Pobrane komponenty pozostają dostępne.</string>
     <string name="sources_load_error">Nie udało się odczytać źródeł repozytoriów. Zamknij to menu i spróbuj ponownie.</string>
-    <string name="sources_github_rate_limited">GitHub ogranicza częstotliwość odświeżania źródeł. Spróbuj ponownie za kilka minut.</string>
+    <string name="sources_github_rate_limited">GitHub ogranicza częstotliwość odświeżania źródeł. Spróbuj ponownie później.</string>
     <string name="sources_update_catalog_missing">Nie znaleziono tego źródła lub jego katalogu aktualizacji. Użyj publicznego repozytorium, które publikuje catalog.json w gałęzi domyślnej lub wybranej.</string>
     <string name="sources_save_error">Nie udało się zapisać źródeł repozytoriów. Sprawdź, czy repozytoria się nie powtarzają, i spróbuj ponownie.</string>
     <string name="sources_invalid_repository">Użyj formatu owner/repository lub adresu HTTPS repozytorium w GitHubie.</string>

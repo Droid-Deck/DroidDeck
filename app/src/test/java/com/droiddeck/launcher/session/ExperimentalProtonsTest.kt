@@ -35,6 +35,19 @@ class ExperimentalProtonsTest {
     }
 
     @Test
+    fun hidingAndReopeningTheSourceInvalidatesAnAlreadyRenderedOffer() {
+        val generation = ProtonExtras.sourceGeneration(activity)
+        val offer = ExperimentalProtons.Release("old", "old.tar.gz", "https://example.invalid/old.tar.gz", null, 42,
+            sourceGeneration = generation)
+        val sources = ProtonExtras.sources(activity)
+        ProtonExtras.saveSources(activity, sources.map { if (it.id == ProtonExtras.ownSourceId) it.copy(hidden = true) else it })
+        val gone = activity.getString(com.droiddeck.launcher.R.string.pextra_no_release, "DroidDeck-Proton", "ARM64")
+        assertEquals(gone, ExperimentalProtons.installRelease(activity, offer) { _, _ -> error("unexpected download") })
+        ProtonExtras.saveSources(activity, sources)
+        assertEquals(gone, ExperimentalProtons.installRelease(activity, offer) { _, _ -> error("unexpected download") })
+    }
+
+    @Test
     fun fileLabelsDropTheWholeArchiveSuffix() {
         assertEquals("Build-12.8-r34", ExperimentalProtons.fileLabel("Build-12.8-r34.tar.xz"))
         assertEquals("Build-12.8-r34", ExperimentalProtons.fileLabel("Build-12.8-r34.tar"))

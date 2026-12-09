@@ -181,7 +181,8 @@ object DriverBundle {
         SessionPrefs.setLinuxDriver(context, bundle.linuxId)
     }
 
-    fun finishRemoteReplacement(context: Context, bundle: Bundle, previousId: String? = null) {
+    fun finishRemoteReplacement(context: Context, bundle: Bundle, previousId: String? = null,
+                                deferSelection: Boolean = false, protectedDrivers: Set<String> = emptySet()) {
         if (bundle.sourceId.isEmpty() || bundle.pairKind.isEmpty() || !DriverPairs.isNonAdreno(bundle.pairKind)) return
         val replaced = all(context).filter {
             it.id != bundle.id && (
@@ -190,13 +191,17 @@ object DriverBundle {
                 )
         }
         if (replaced.isEmpty()) return
-        val selected = replaced.any {
-            SessionPrefs.androidDriver(context) == it.androidId && SessionPrefs.linuxDriver(context) == it.linuxId
+        val display = SessionPrefs.androidDriver(context)
+        val runtime = SessionPrefs.linuxDriver(context)
+        if (!deferSelection) {
+            if (replaced.any { it.androidId == display }) SessionPrefs.setAndroidDriver(context, bundle.androidId)
+            if (replaced.any { it.linuxId == runtime }) SessionPrefs.setLinuxDriver(context, bundle.linuxId)
         }
-        if (selected) select(context, bundle)
-        replaced.forEach { previous ->
+        val keep = protectedDrivers + SessionPrefs.androidDriver(context) + SessionPrefs.linuxDriver(context)
+        replaced.filterNot { it.androidId in keep || it.linuxId in keep }.forEach { previous ->
             Log.i(TAG, "replacing bundle ${previous.id} (display ${previous.androidId}, runtime ${previous.linuxId})")
             remove(context, previous)
+            TurnipReleases.forget(context, previous.id)
         }
     }
 

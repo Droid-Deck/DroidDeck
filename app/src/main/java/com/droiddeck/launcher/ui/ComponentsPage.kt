@@ -922,6 +922,7 @@ fun ComponentsPage(
                         onSelect = gpuActions.onSelectLinux, onDelete = gpuActions.onRemoveLinux, onRefresh = gpuActions.onRefresh,
                         onDownload = gpuActions.onDownloadDriver, onImport = gpuActions.onImportLinux, onRestore = {}, onBack = { driverPage = null },
                         sourceKey = gpu.sourceKey, sourceBuiltIns = gpu.sourceBuiltIns, onSourcesChanged = gpuActions.onSourcesChanged,
+                        canEditSources = gpu.busy == null && (gpu.linuxDownloads + gpu.androidDownloads).none { it.progress != null },
                     )
                     else DriverPage(
                         title = stringResource(R.string.comp_display_driver), hint = stringResource(R.string.comp_display_driver_hint),
@@ -932,6 +933,7 @@ fun ComponentsPage(
                         onDownload = gpuActions.onDownloadDriver, onImport = gpuActions.onImportAndroid, onRestore = gpuActions.onRestoreBundled,
                         onBack = { driverPage = null },
                         sourceKey = gpu.sourceKey, sourceBuiltIns = gpu.sourceBuiltIns, onSourcesChanged = gpuActions.onSourcesChanged,
+                        canEditSources = gpu.busy == null && (gpu.linuxDownloads + gpu.androidDownloads).none { it.progress != null },
                     )
                 }
             }
@@ -998,7 +1000,7 @@ private fun installedFor(l: String, view: ComponentsManager.ProtonView?, snapsho
             o.label.substringAfterLast(" · ", "").ifEmpty { o.label }.let { if (isCurrent) stringResource(R.string.comp_this_build, it) else stringResource(R.string.comp_earlier_build, it) },
             "ORIGINAL", activeIsOriginal && isCurrent, !isCurrent, null, o.protonVersion,
         )
-    } + ComponentsManager.forTool(l, view.proton.dir.name, (snapshot?.packages ?: emptyList()).filter { it.comp == l }, st.activeFile) { it.file }.map { s ->
+    } + ComponentsManager.forStoredTool(l, view.proton.dir.name, (snapshot?.packages ?: emptyList()).filter { it.comp == l }, st.activeFile).map { s ->
         InstalledItem(s.version, stringResource(R.string.common_size_mb, s.size / 1048576.0), "STORED", !runtimeManaged && s.file == st.activeFile, true, s.file, null)
     }
 }
@@ -1225,7 +1227,7 @@ private fun GameComponentOverrides(
             }
             GamePackageRow(
                 comp = "fex",
-                packages = ComponentsManager.forTool("fex", protonChoice?.dir ?: generalProton?.dir?.name, packages, componentChoices["fex"]) { it.file },
+                packages = ComponentsManager.forStoredTool("fex", protonChoice?.dir ?: generalProton?.dir?.name, packages, componentChoices["fex"]),
                 selectedFile = componentChoices["fex"],
                 open = componentMenu == "fex",
                 busy = busy,

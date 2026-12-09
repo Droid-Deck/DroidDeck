@@ -4208,7 +4208,7 @@
     <string name="sources_saving">Menyimpan…</string>
     <string name="sources_hidden_note">Sumber tersembunyi tidak disemak dan muat turun yang tersedia tidak ditunjukkan. Komponen yang telah dimuat turun masih tersedia.</string>
     <string name="sources_load_error">Sumber repositori tidak dapat dibaca. Tutup menu ini dan cuba lagi.</string>
-    <string name="sources_github_rate_limited">GitHub mengehadkan kekerapan sumber boleh dimuat semula. Cuba lagi selepas beberapa minit.</string>
+    <string name="sources_github_rate_limited">GitHub mengehadkan kekerapan sumber boleh dimuat semula. Cuba lagi kemudian.</string>
     <string name="sources_update_catalog_missing">Sumber ini atau katalog kemas kininya tidak ditemui. Gunakan repositori awam yang menerbitkan catalog.json pada cabang lalai atau cabang yang dipilih.</string>
     <string name="sources_save_error">Sumber repositori tidak dapat disimpan. Semak jika ada repositori pendua dan cuba lagi.</string>
     <string name="sources_invalid_repository">Gunakan owner/repository atau URL HTTPS repositori GitHub.</string>

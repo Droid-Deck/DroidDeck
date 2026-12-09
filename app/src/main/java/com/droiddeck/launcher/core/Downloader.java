@@ -217,6 +217,15 @@ public final class Downloader {
         return new File(dest.getPath() + ".resume.properties");
     }
 
+    public static boolean hasResumablePartial(File destination) {
+        return destination.isFile() && destination.length() > 0 && resumeFile(destination).isFile();
+    }
+
+    public static void clearPartial(File destination) {
+        destination.delete();
+        resumeFile(destination).delete();
+    }
+
     private static boolean strongETag(String value) {
         return value != null && !value.isEmpty() && !value.startsWith("W/");
     }

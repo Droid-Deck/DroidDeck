@@ -38,7 +38,8 @@ object ExperimentalProtons {
     private val DOWNLOAD_PREFIX = "droiddeck-"
 
     data class Installed(val dir: String, val label: String, val source: String, val releaseTag: String? = null)
-    data class Release(val tag: String, val asset: String, val url: String, val sha512: String?, val size: Long, val name: String = tag)
+    data class Release(val tag: String, val asset: String, val url: String, val sha512: String?, val size: Long, val name: String = tag,
+                       val sourceGeneration: Long? = null)
     enum class ArchiveType { ZIP, SEVEN_Z, TAR, UNKNOWN }
 
     private fun toolsDir(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_TOOLS.removePrefix("/"))
@@ -81,13 +82,16 @@ object ExperimentalProtons {
     }
 
     fun refresh(context: Context): List<Release>? {
+        val generation = ProtonExtras.sourceGeneration(context)
         val tool = ProtonExtras.availableTools(context).firstOrNull { it.id == ProtonExtras.OWN } ?: return emptyList()
+        if (!ProtonExtras.ownSourceCurrent(context, generation)) return emptyList()
         val fetched = ProtonExtras.releasesForRemoval(tool) ?: return null
         val assets = listed(ProtonExtras.assets(tool, fetched.releases, prerelease = true))
-        val rows = assets.map { Release(it.tag, it.name, it.url, it.sha512, it.size, it.releaseName) }.distinctBy { it.tag }
+        val rows = assets.map { Release(it.tag, it.name, it.url, it.sha512, it.size, it.releaseName, generation) }.distinctBy { it.tag }
+        if (!ProtonExtras.ownSourceCurrent(context, generation)) return emptyList()
         if (!SessionState.running) {
-            reconcile(context, fetched)
-            if (fetched.complete) removeStaleDownloads(context, fetched.releases.tags())
+            reconcile(context, fetched, current = { ProtonExtras.ownSourceCurrent(context, generation) })
+            if (fetched.complete && ProtonExtras.ownSourceCurrent(context, generation)) removeStaleDownloads(context, fetched.releases.tags())
         }
         return rows
     }
@@ -115,11 +119,12 @@ object ExperimentalProtons {
     internal fun reconcile(
         context: Context,
         fetched: ProtonExtras.ReleaseFetch,
+        current: () -> Boolean = { true },
         gone: (String) -> Boolean = { tag -> ProtonExtras.releaseGone(ProtonExtras.tools.first { it.id == ProtonExtras.OWN }, tag) },
     ) {
         for (build in installed(context)) {
-            if (SessionState.running) return
-            if (shouldRemove(build.releaseTag, fetched, gone)) remove(context, build.dir)
+            if (SessionState.running || !current()) return
+            if (shouldRemove(build.releaseTag, fetched, gone) && current()) remove(context, build.dir)
         }
     }
 
@@ -150,6 +155,9 @@ object ExperimentalProtons {
         if (TARBALL.containsMatchIn(name)) name.replace(TARBALL, "") else name.substringBeforeLast('.')
 
     fun installRelease(context: Context, release: Release, onProgress: (String, Int) -> Unit): String? {
+        val generation = release.sourceGeneration ?: ProtonExtras.sourceGeneration(context)
+        val cancelled = Downloader.Cancellation { !ProtonExtras.ownSourceCurrent(context, generation) }
+        if (cancelled.asBoolean) return context.getString(R.string.pextra_no_release, "DroidDeck-Proton", "ARM64")
         preflight(context)?.let { return it }
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "droiddeck-${ComponentsManager.safeName(release.tag)}-${release.asset}")
@@ -159,19 +167,28 @@ object ExperimentalProtons {
         if (StatFs(LinuxRuntime.rootDir(context).path).availableBytes < NEED_BYTES + missing + copyBytes) return context.getString(R.string.xproton_no_space)
         val title = context.getString(R.string.pextra_downloading, "Proton", release.tag)
         onProgress(title, 0)
-        if (!Downloader.downloadFile(release.url, archive, true) { fraction ->
+        if (!Downloader.downloadFile(release.url, archive, true, null, cancelled) { fraction ->
                 onProgress(title, if (fraction < 0) -1 else (fraction * 100f).toInt().coerceIn(0, 100))
-            }) return context.getString(R.string.pextra_download_failed)
+            }) {
+            if (cancelled.asBoolean) Downloader.clearPartial(archive)
+            return context.getString(if (cancelled.asBoolean) R.string.pextra_interrupted else R.string.pextra_download_failed)
+        }
         if (release.size > 0 && archive.length() != release.size) return context.getString(R.string.pextra_incomplete)
         if (release.sha512 != null) {
-            val expected = Downloader.downloadDirect(release.sha512)?.let(::checksumIn)
-                ?: return context.getString(R.string.pextra_checksum_unreadable)
+            val expected = Downloader.downloadDirect(release.sha512, cancelled)?.let(::checksumIn)
+                ?: run {
+                    if (cancelled.asBoolean) Downloader.clearPartial(archive)
+                    return context.getString(if (cancelled.asBoolean) R.string.pextra_interrupted else R.string.pextra_checksum_unreadable)
+                }
             if (!expected.equals(Hashes.sha512(archive), true)) {
                 archive.delete()
                 return context.getString(R.string.pextra_checksum_mismatch)
             }
         }
-        return try { install(context, archive, release.tag, release.tag, release.tag, onProgress, true) }
+        return try {
+            if (cancelled.asBoolean) context.getString(R.string.pextra_interrupted)
+            else install(context, archive, release.tag, release.tag, release.tag, onProgress, true, cancelled)
+        }
         finally { archive.delete() }
     }
 
@@ -186,7 +203,8 @@ object ExperimentalProtons {
         else -> null
     }
 
-    private fun install(context: Context, archive: File, label: String, source: String, releaseTag: String?, onProgress: (String, Int) -> Unit, downloaded: Boolean): String? {
+    private fun install(context: Context, archive: File, label: String, source: String, releaseTag: String?, onProgress: (String, Int) -> Unit, downloaded: Boolean,
+                        cancelled: java.util.function.BooleanSupplier? = null): String? {
         val tools = toolsDir(context).apply { mkdirs() }
         val staging = File(tools, STAGING)
         val forget = { name: String -> ComponentsManager.forgetProton(context, name) }
@@ -236,6 +254,7 @@ object ExperimentalProtons {
             if (Files.isRegularFile(settings.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 settings.copyTo(ownFile(tree, USER_SETTINGS))
             }
+            if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
             if (!placeTree(tree, tools, name, forget)) return context.getString(R.string.xproton_place_failed)
 
             onProgress(context.getString(R.string.pextra_installing, name), -1)

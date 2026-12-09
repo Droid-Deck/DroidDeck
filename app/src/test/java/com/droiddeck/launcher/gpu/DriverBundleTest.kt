@@ -242,4 +242,21 @@ class DriverBundleTest {
         assertNull(DriverBundle.get(context, legacy.id))
         assertEquals(replacement.id, DriverBundle.active(context)?.id)
     }
+    @Test fun selectedMaliRuntimeSurvivesDeferredReplacementAndKeepsSystemDisplay() {
+        val legacy = DriverBundle.install(context, bundle())
+        SessionPrefs.setAndroidDriver(context, TurnipDriver.AUTO)
+        SessionPrefs.setLinuxDriver(context, legacy.linuxId)
+        val replacement = DriverBundle.install(context, bundle(), remoteAsset("builtin-source", "b".repeat(64), 2))
+
+        DriverBundle.finishRemoteReplacement(context, replacement, legacy.id, deferSelection = true)
+        assertNotNull(DriverBundle.get(context, legacy.id))
+        assertEquals(legacy.linuxId, SessionPrefs.linuxDriver(context))
+        assertEquals(TurnipDriver.AUTO, SessionPrefs.androidDriver(context))
+
+        DriverBundle.finishRemoteReplacement(context, replacement, legacy.id)
+        assertNull(DriverBundle.get(context, legacy.id))
+        assertEquals(replacement.linuxId, SessionPrefs.linuxDriver(context))
+        assertEquals(TurnipDriver.AUTO, SessionPrefs.androidDriver(context))
+    }
+
 }

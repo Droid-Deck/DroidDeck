@@ -65,6 +65,17 @@ object ComponentUpdates {
             .maxWithOrNull { a, b -> ProtonExtras.compareVersions(a.file, b.file) }
     }
 
+    internal fun relist(items: List<ComponentsManager.CatalogItem>, line: Line, storage: String): ComponentsManager.CatalogItem? {
+        val local = items.filter { it.comp == line.comp && it.localFile == storage }
+        if (local.isNotEmpty()) {
+            if (local.map { Triple(it.repository, it.sourceId, it.digest) }.distinct().size != 1) return null
+            return local.firstOrNull { it.release == line.release } ?: local.first()
+        }
+        if (!belongs(storage, line)) return null
+        val legacy = items.filter { it.comp == line.comp && it.release == line.release && it.file == storage }
+        return ComponentsManager.catalogMatch(legacy, storage, line.release)
+    }
+
     fun belongs(file: String, line: Line): Boolean =
         file.startsWith(line.prefix) && file.removePrefix(line.prefix).firstOrNull()?.isDigit() == true &&
             (line.comp != "fex" || ComponentsManager.bionicFex(file) == (line.release == ComponentsManager.DD_BIONIC))

@@ -4277,7 +4277,7 @@
     <string name="sources_saving">A guardar…</string>
     <string name="sources_hidden_note">As fontes ocultas não são verificadas e as transferências disponíveis não são apresentadas. Os componentes já transferidos continuam disponíveis.</string>
     <string name="sources_load_error">Não foi possível ler as fontes dos repositórios. Feche este menu e tente novamente.</string>
-    <string name="sources_github_rate_limited">O GitHub está a limitar a frequência de atualização das fontes. Tente novamente dentro de alguns minutos.</string>
+    <string name="sources_github_rate_limited">O GitHub está a limitar a frequência de atualização das fontes. Tente novamente mais tarde.</string>
     <string name="sources_update_catalog_missing">Não foi possível encontrar esta fonte ou o respetivo catálogo de atualizações. Utilize um repositório público que publique catalog.json no ramo predefinido ou no ramo selecionado.</string>
     <string name="sources_save_error">Não foi possível guardar as fontes dos repositórios. Verifique se existem repositórios duplicados e tente novamente.</string>
     <string name="sources_invalid_repository">Utilize owner/repository ou o URL HTTPS de um repositório do GitHub.</string>

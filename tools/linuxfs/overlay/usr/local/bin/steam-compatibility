@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+import hashlib
 import json
 import os
 import re
@@ -1412,8 +1413,11 @@ def tool_catalog(steam_root, extras=None):
             extras[first_key(os.path.join(tool_dir, "compatibilitytool.vdf"), ["compatibilitytools", "compat_tools"]) or entry] = entry
     for name, entry in sorted(extras.items()):
         tool = tool_entry(name, display_name(entry), os.path.join(tools, entry), False)
-        if x86_64_layout(os.path.join(tools, entry)):
+        path = os.path.join(tools, entry)
+        if x86_64_layout(path):
             tool["x86_64"] = True
+        if QUALIFIED_PROTON.search(entry):
+            tool["builtInOwn"] = builtin_own_proton(path)
         catalog.append(tool)
     return catalog
 
@@ -1556,16 +1560,41 @@ def requested_games(requests, catalog, runnable=None):
 
 
 OWN_PROTON = "DroidDeck-Proton"
+OWN_PROTON_REPO = "droid-deck/droiddeck-proton"
+QUALIFIED_PROTON = re.compile(r"--dd-([0-9a-f]{64})-([0-9a-f]{64})(?:-[0-9a-f]{64})?$")
 ARCH_WORDS = re.compile(r"(?i)aarch64|arm64|x86_64|x86-64|amd64")
+
+
+def builtin_own_proton(path):
+    name = os.path.basename(path)
+    if not name.startswith(OWN_PROTON) or x86_64_layout(path):
+        return False
+    qualified = QUALIFIED_PROTON.search(name)
+    if not qualified:
+        return True
+    receipt = os.path.join(path, ".droiddeck-source.json")
+    try:
+        if os.path.islink(path) or os.path.islink(receipt) or not os.path.isfile(receipt):
+            return False
+        with open(receipt, encoding="utf-8") as source:
+            data = json.loads(source.read(16384))
+        source_id, digest = qualified.groups()
+        return (isinstance(data, dict) and data.get("schema") == 1 and data.get("toolId") == "droiddeck"
+                and data.get("baseId") == "droiddeck" and data.get("repository") == OWN_PROTON_REPO
+                and data.get("sourceId") == source_id == hashlib.sha256(OWN_PROTON_REPO.encode()).hexdigest()
+                and data.get("sha256") == digest)
+    except (OSError, ValueError):
+        return False
 
 
 def own_builds(tools):
     return [t for t in tools if isinstance(t, dict) and not t.get("valve") and
-            isinstance(t.get("dir"), str) and t["dir"].startswith(OWN_PROTON) and t.get("name") and not t.get("x86_64")]
+            isinstance(t.get("dir"), str) and t["dir"].startswith(OWN_PROTON) and t.get("name") and not t.get("x86_64")
+            and (not QUALIFIED_PROTON.search(t["dir"]) or t.get("builtInOwn") is True)]
 
 
 def build_key(name):
-    return [int(n) for n in re.findall(r"\d+", ARCH_WORDS.sub(" ", name))]
+    return [int(n) for n in re.findall(r"\d+", ARCH_WORDS.sub(" ", QUALIFIED_PROTON.sub("", name)))]
 
 
 def own_proton_moves(state, catalog):
@@ -1949,6 +1978,8 @@ def x64_repoint(steam_root, tool, live=False):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--is-builtin-own":
+        sys.exit(0 if builtin_own_proton(sys.argv[2]) else 1)
     steam_root = sys.argv[1]
     if "--valve-proton-needed" in sys.argv[2:]:
         sys.exit(0 if valve_proton_needed(steam_root) else 1)

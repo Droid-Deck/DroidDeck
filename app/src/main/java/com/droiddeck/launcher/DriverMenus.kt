@@ -352,7 +352,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                     gpu = GpuInfo.detect()
                     Log.i(TAG, "auto: Mali named by its driver: ${gpu.name} -> ${gpu.family}")
                     lastAutoCheck = 0L
-                    ensureAuto(force)
+                    if (sourceRefreshPending) checkLatestTurnip() else ensureAuto(force)
                 }
             }, "gpu-name").start()
             return
@@ -407,7 +407,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         refreshDrivers()
                     }
                     gpu.family.mali && (pair == null || !pair.complete) &&
-                        (problem != null || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true) -> {
+                        (problem != null || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_REPO) == true) -> {
                         // The list could not be read: nothing is known to be missing, so a working route stays.
                         // With no open driver, Venus or bridge the session would run the runtime's Turnip,
                         // which finds no GPU on a Mali, so the stand-in goes on anyway.
@@ -536,7 +536,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 val zips = pair.assets
                 val ids = zips.mapIndexed { i, asset ->
                     (if (force) null else installedIdOf(asset))
-                        ?: installAsset(asset) { pct -> ui.post { pairPercent = (i * 100 + pct) / zips.size } }.also { downloaded = true }
+                        ?: installAsset(asset, deferSelection = select) { pct -> ui.post { pairPercent = (i * 100 + pct) / zips.size } }.also { downloaded = true }
                 }
                 if (pair.bundle != null) DriverBundle.get(activity, ids[0])!!.let { listOf(it.androidId, it.linuxId) } else ids
             }
@@ -614,39 +614,48 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         else -> TurnipReleases.installedId(activity, asset, TurnipDriver(activity)::isInstalled)
     }
 
-    private fun installAsset(asset: TurnipReleases.Asset, progress: (Int) -> Unit): String {
+    private fun installAsset(asset: TurnipReleases.Asset, deferSelection: Boolean = false, progress: (Int) -> Unit): String {
         var file: File? = null
         try {
             require(asset.sourceId.isNotEmpty()) { "Driver release has no source identity" }
             val sourceGeneration = RepositorySources.generation(
                 activity, TurnipReleases.SOURCE_SCOPE, TurnipReleases.sourceBuiltIns(),
             )
-            val previousBundle = asset.takeIf { it.bundle }?.let(::installedBundleAnyBuild)
-            file = TurnipReleases.download(activity, asset, progress)
-            val uri = Uri.fromFile(file)
-            val id = when {
-                asset.bundle -> DriverBundle.install(activity, uri, asset).id
-                asset.linux -> LinuxVulkanDriverManager(activity).installDriver(uri, asset.name)
-                else -> TurnipDriver(activity).installFromZip(uri, asset.name)
-            }
-            val rollback: () -> Unit = {
-                when {
-                    asset.bundle -> DriverBundle.get(activity, id)?.let { DriverBundle.remove(activity, it) }
-                    asset.linux -> LinuxVulkanDriverManager(activity).removeDriver(id)
-                    else -> TurnipDriver(activity).remove(id)
+            val archive = TurnipReleases.download(activity, asset, progress)
+            file = archive
+            return synchronized(remoteDriverInstallLock) {
+                val previousBundle = asset.takeIf { it.bundle }?.let(::installedBundleAnyBuild)
+                val uri = Uri.fromFile(archive)
+                val id = when {
+                    asset.bundle -> DriverBundle.install(activity, uri, asset).id
+                    asset.linux -> LinuxVulkanDriverManager(activity).installDriver(uri, asset.name)
+                    else -> TurnipDriver(activity).installFromZip(uri, asset.name)
                 }
-            }
-            finishRemoteDriverInstall(
-                activity, asset.sourceId, sourceGeneration,
-                rollback = rollback,
-                record = {
-                    TurnipReleases.recordDownload(activity, asset, id)
-                    if (asset.bundle) DriverBundle.get(activity, id)?.let {
-                        DriverBundle.finishRemoteReplacement(activity, it, previousBundle?.id)
+                val rollback: () -> Unit = {
+                    when {
+                        asset.bundle -> DriverBundle.get(activity, id)?.let { DriverBundle.remove(activity, it) }
+                        asset.linux -> LinuxVulkanDriverManager(activity).removeDriver(id)
+                        else -> TurnipDriver(activity).remove(id)
                     }
-                },
-            )
-            return id
+                }
+                finishRemoteDriverInstall(
+                    activity, asset.sourceId, sourceGeneration,
+                    rollback = rollback,
+                    record = {
+                        val bundle = if (asset.bundle) DriverBundle.get(activity, id)
+                            ?: throw IOException("Installed driver bundle disappeared") else null
+                        TurnipReleases.recordDownload(activity, asset, id)
+                        if (bundle != null) {
+                            val trial = AutoDriverTrial.current(activity)
+                            DriverBundle.finishRemoteReplacement(activity, bundle, previousBundle?.id,
+                                deferSelection = deferSelection || held() || SessionPrefs.gpuDriverMode(activity) == SessionPrefs.GPU_DRIVERS_AUTO,
+                                protectedDrivers = trial?.let { setOf(it.previousDisplay, it.previousLinux) }.orEmpty(),
+                            )
+                        }
+                    },
+                )
+                id
+            }
         } finally {
             file?.let { com.droiddeck.launcher.core.FileUtils.delete(it) }
         }
@@ -830,6 +839,8 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         const val RELEASE_CHECK_INTERVAL_MS = 3_600_000L
     }
 }
+
+private val remoteDriverInstallLock = Any()
 
 internal fun releaseAssetById(assets: List<TurnipReleases.Asset>, id: String): TurnipReleases.Asset? =
     assets.firstOrNull { it.id == id }
