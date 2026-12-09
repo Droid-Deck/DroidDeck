@@ -372,7 +372,7 @@ object PortsState {
         val versions = Regex("(?<![\\d.])\\d+(?:\\.\\d+)+(?!\\d|\\.\\d)").findAll(text).map { it.value.split('.') }.toList()
         for (parts in versions.sortedByDescending { it.size }) {
             val sep = parts.joinToString("[._]")
-            val pattern = Regex("(^|[^0-9])$sep(?![._]?[0-9])")
+            val pattern = Regex("(?<![0-9])(?<![0-9][._])$sep(?![._]?[0-9])")
             branches.firstOrNull { b -> b.name != "public" && (pattern.containsMatchIn(b.name) || pattern.containsMatchIn(b.description)) }?.let { return it.name }
         }
         return null

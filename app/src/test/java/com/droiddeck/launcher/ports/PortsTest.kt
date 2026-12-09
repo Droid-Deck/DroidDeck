@@ -299,6 +299,8 @@ class PortsTest {
         assertEquals("1_5_12620", PortsState.branchFor("version 1.5.12620 (\"Voidheart\")", b))
         // A longer version that starts the same is another build.
         assertEquals("1_5_12620", PortsState.branchFor("version 1.5.12620", listOf(PortsState.SteamBranch("1_5_12620_1", "", 9)) + b))
+        assertEquals("2_5_old", PortsState.branchFor("version 2.5", listOf(PortsState.SteamBranch("1_2_5", "", 10)) + b))
+        assertEquals("beta_2_5", PortsState.branchFor("version 2.5", listOf(PortsState.SteamBranch("beta_2_5", "", 11))))
         assertEquals("2_5_old", PortsState.branchFor("macOS game folder (version 2.5)", b))
         assertNull(PortsState.branchFor("version 3.1", b))
         assertEquals("1_5_12620", PortsState.branchFor("Requires version 1.5.12620.", b))

@@ -38,21 +38,27 @@ fn journal_for(root: &Path, app_id: u32, os: &str, branch: &str, target: &Path) 
     root.join(format!("export-{app_id}")).join(format!("{:08x}", crc32fast::hash(key.as_bytes())))
 }
 
-fn claim_target(root: &Path, app_id: u32, target: &Path, journal: &Path) {
+// An export stops when the last owner's journal can't be dropped or the new owner can't be recorded: either would let
+// a stale journal vouch for files another build replaced.
+fn claim_target(root: &Path, app_id: u32, target: &Path, journal: &Path) -> io::Result<()> {
     let owner = root
         .join(format!("export-{app_id}"))
         .join(format!("owner-{:08x}", crc32fast::hash(target.display().to_string().as_bytes())));
     if let Ok(previous) = fs::read_to_string(&owner) {
         let previous = PathBuf::from(previous.trim());
         if previous != journal && previous.starts_with(root) {
-            let _ = fs::remove_dir_all(&previous);
-            let _ = fs::remove_file(&previous);
+            match fs::symlink_metadata(&previous) {
+                Ok(m) if m.is_dir() => fs::remove_dir_all(&previous)?,
+                Ok(_) => fs::remove_file(&previous)?,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
         }
     }
     if let Some(dir) = owner.parent() {
-        let _ = fs::create_dir_all(dir);
+        fs::create_dir_all(dir)?;
     }
-    let _ = fs::write(&owner, journal.display().to_string());
+    fs::write(&owner, journal.display().to_string())
 }
 
 // Whether [path] (or, when it doesn't exist yet, its nearest existing ancestor) resolves inside [root], links followed.
@@ -92,7 +98,9 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
     let journal_path = journal_for(&req.journal_dir, req.app_id, &req.os, &req.branch, &req.target_dir);
     // One journal vouches for a folder at a time: another build written into it (a different branch or OS) makes the
     // last one's records describe files that are no longer there, so that journal goes.
-    claim_target(&req.journal_dir, req.app_id, &req.target_dir, &journal_path);
+    if let Err(err) = claim_target(&req.journal_dir, req.app_id, &req.target_dir, &journal_path) {
+        return fail(format!("journal: {err}"));
+    }
     let mut journal = DepotConfigStore::load(journal_path, plan.build_id);
     log(&format!(
         "export app={} os={} branch={} build={} depots={} to {}",
@@ -214,6 +222,10 @@ fn copy_tree(from: &Path, to: &Path, cancel: &AtomicBool) -> io::Result<()> {
         fs::create_dir_all(to)?;
         for entry in fs::read_dir(from)? {
             let entry = entry?;
+            // A link inside what is copied could lead out of the export; the depot's own links are written separately.
+            if entry.file_type()?.is_symlink() {
+                continue;
+            }
             copy_tree(&entry.path(), &to.join(entry.file_name()), cancel)?;
         }
         Ok(())
@@ -290,10 +302,17 @@ pub fn materialize_links(root: &Path, links: &[(String, String)], cancel: &Atomi
                 let _ = fs::remove_file(&temp);
                 return Err(e);
             }
-            if dest.is_dir() && !fs::symlink_metadata(&dest).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
-                fs::remove_dir_all(&dest)?;
+            // Whatever is there (a folder, a file, a link) makes way, so a link that became a folder replaces a file.
+            let replaced = match fs::symlink_metadata(&dest) {
+                Ok(m) if m.is_dir() => fs::remove_dir_all(&dest),
+                Ok(_) => fs::remove_file(&dest),
+                Err(_) => Ok(()),
+            };
+            if let Err(e) = replaced.and_then(|_| fs::rename(&temp, &dest)) {
+                let _ = fs::remove_dir_all(&temp);
+                let _ = fs::remove_file(&temp);
+                return Err(e);
             }
-            fs::rename(&temp, &dest)?;
             done.insert(link.to_string());
             copied += 1;
             pending.remove(i);
@@ -405,6 +424,24 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_link_replaces_a_file_and_skips_links_inside() {
+        let base = std::env::temp_dir().join(format!("dd-export5-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (root, outside) = (base.join("T"), base.join("outside"));
+        fs::create_dir_all(root.join("A")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(root.join("A/bin"), b"a").unwrap();
+        fs::write(outside.join("secret"), b"s").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("A/private")).unwrap();
+        fs::write(root.join("F"), b"old file").unwrap();
+        let (copied, _) = materialize_links(&root, &[("F".to_string(), "A".to_string())], &AtomicBool::new(false)).unwrap();
+        assert_eq!(copied, 1);
+        assert_eq!(fs::read(root.join("F/bin")).unwrap(), b"a");
+        assert!(!root.join("F/private").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn another_build_into_the_same_folder_drops_the_last_journal() {
         let base = std::env::temp_dir().join(format!("dd-export4-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
@@ -413,9 +450,9 @@ mod tests {
         let b = journal_for(&base, 7, "macos", "b", &target);
         fs::create_dir_all(a.parent().unwrap()).unwrap();
         fs::write(&a, b"{}").unwrap();
-        claim_target(&base, 7, &target, &a);
+        claim_target(&base, 7, &target, &a).unwrap();
         assert!(a.exists());
-        claim_target(&base, 7, &target, &b);
+        claim_target(&base, 7, &target, &b).unwrap();
         assert!(!a.exists());
         let _ = fs::remove_dir_all(&base);
     }
