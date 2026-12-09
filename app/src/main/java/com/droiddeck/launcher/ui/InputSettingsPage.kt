@@ -174,14 +174,15 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
             detail = if (library.usersOfBindings(b.id).size > 1) stringResource(R.string.input_shared_detail, b.name, library.usersOfBindings(b.id).size)
                 else "${profile.name} · ${roleLabel(role)}", onSave = { action ->
                 if (update { l ->
+                    val currentPreset = l.preset(editing.preset)
                     val geometry = if (!editing.click && elementProperties != null && layout != null) l.withLayout(layout.copy(elements = layout.elements.map {
                         if (it.id == elementProperties!!.id) elementProperties!!.copy(name = elementProperties!!.name.trim().ifBlank { it.name }) else it
                     })) else l
                     geometry.withPreset(when {
-                    editing.element != null && editing.click -> b.copy(clicks = b.clicks + (editing.element.id to action))
-                    editing.element != null -> b.copy(elements = b.elements + (editing.element.id to action))
-                    editing.key != null -> b.copy(keys = b.keys.filterNot { it.key == editing.key } + PhysicalInputBinding(editing.key, action))
-                    else -> b.copy(controls = b.controls + (editing.control to action))
+                    editing.element != null && editing.click -> currentPreset.copy(clicks = currentPreset.clicks + (editing.element.id to action))
+                    editing.element != null -> currentPreset.copy(elements = currentPreset.elements + (editing.element.id to action))
+                    editing.key != null -> currentPreset.copy(keys = currentPreset.keys.filterNot { it.key == editing.key } + PhysicalInputBinding(editing.key, action))
+                    else -> currentPreset.copy(controls = currentPreset.controls + (editing.control to action))
                 }) }) edit = null
             })
     } else if (!surface) key(page, profileId, role) {
@@ -211,7 +212,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                         }
                     }
                     if (InputLibraries.hasPendingScreenKeyMigration(context)) InputHint(stringResource(R.string.input_import_failed))
-                    if (InputLibraries.hasLibraryRecovery(context)) InputHint(stringResource(R.string.input_library_recovered))
+                    if (InputLibraries.hasLibraryRecovery(context)) InputHint(stringResource(R.string.input_library_recovery_saved))
                     if (library.profiles.any { it.id.startsWith("migrated.screenkeys.") }) Text(stringResource(R.string.input_imported_keys_hint),
                         Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     SettingsGroup(stringResource(R.string.input_profiles)) {

@@ -20,10 +20,11 @@ object Library {
         val logo: File? = null,
         val installedAt: Long = 0L,
         val soundtrack: Boolean = false,
+        internal val addedShortcutOrigin: String? = null,
         val manifest: File? = null,
     ) {
         fun withArt(art: File?, hero: File?, icon: File?, logo: File? = this.logo) =
-            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, manifest)
+            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, addedShortcutOrigin, manifest)
 
         val gameIdString: String get() = java.lang.Long.toUnsignedString(gameId)
         val launchKey: String get() = if (storeId != null) "$source:$storeId" else gameIdString
@@ -139,6 +140,7 @@ object Library {
         val libraries = steamLibraries(context, arch)
         val roots = libraries.map { it.first }
         val out = LinkedHashMap<Int, SteamGame>()
+        val seededOrigins by lazy(LazyThreadSafetyMode.NONE) { AddedGames.seededShortcutOrigins(context) }
         for ((library, label) in libraries) {
             val steamapps = File(library, "steamapps")
             val manifests = steamapps.listFiles { f -> f.isFile && f.name.startsWith("appmanifest_") && f.name.endsWith(".acf") }
@@ -155,6 +157,10 @@ object Library {
                     val installDir = INSTALL_DIR.find(text)?.groupValues?.get(1)?.trim()
                         ?.takeIf { it.isNotEmpty() && it != "." && it != ".." && '/' !in it && '\\' !in it }
                     val gameFiles = installDir?.let { File(steamapps, "common/$it").takeIf(File::isDirectory) }
+                    // A seeded install can use a guest symlink that Android cannot follow.
+                    val addedOrigin = if (installDir == "DroidDeck-$appId") runCatching {
+                        java.nio.file.Files.readSymbolicLink(File(steamapps, "common/$installDir").toPath()).toString()
+                    }.getOrNull()?.let { seededOrigins[it] } else null
                     val musicFiles = if (gameFiles == null) installDir?.let { File(steamapps, "music/$it").takeIf(File::isDirectory) } else null
                     if (musicFiles != null && !soundtracks) return@forEach
                     if (soundtracksOnly && musicFiles == null) return@forEach
@@ -168,6 +174,7 @@ object Library {
                         protonPrefix = protonPrefix(context, appId.toLong(), library, roots),
                         icon = images.icon(),
                         logo = images.find(STEAM_LOGOS),
+                        addedShortcutOrigin = addedOrigin,
                         manifest = manifest,
                     ))
                 }
