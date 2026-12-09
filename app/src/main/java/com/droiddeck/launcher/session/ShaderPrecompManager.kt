@@ -174,7 +174,8 @@ object ShaderPrecompManager {
 
     fun supported(context: Context): Boolean =
         !VenusComponent.wanted(context) && !DeviceSupport.vkBridge(context) &&
-            File(LinuxRuntime.rootDir(context), REPLAY).isFile
+            (File(LinuxRuntime.rootDir(context), REPLAY).isFile ||
+                LinuxRuntime.isInstalled(context) && SessionFiles.bundled(context, REPLAY))
 
     private fun shaderDirs(context: Context, key: String): List<File> {
         val roots = Library.steamLibraries(context, "arm64").map { it.first } +
