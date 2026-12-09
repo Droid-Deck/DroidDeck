@@ -998,7 +998,7 @@ private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (Stri
 
 /** The property changes when the game assistant's toggle does, so it is re-read while the menu is open. */
 @Composable
-private fun rememberSystemFrcInterpolating(): Boolean? {
+internal fun rememberSystemFrcInterpolating(): Boolean? {
     var interpolating by remember { mutableStateOf(SessionPrefs.systemFrcInterpolating()) }
     LaunchedEffect(Unit) {
         while (true) {
