@@ -190,6 +190,20 @@ class LsfgNpuSettingTest(unittest.TestCase):
         self.assertIn('lastCopiedCount_ = count;', fn)
         self.assertIn('haveCopied_ = true;', fn)
 
+    def test_only_the_per_frame_release_skips_an_empty_host(self):
+        engine = (HOST.parent / 'lsfg_engine.cpp').read_text()
+        prepare = function(engine, 'Engine::prepare')
+        npu_off = prepare[prepare.index('} else if ('):prepare.index('if (!needsRebuild(')]
+        self.assertIn('npu_.detachIfAttached()', npu_off)
+        self.assertNotIn('npu_.detach()', npu_off)
+        rebuild = prepare[prepare.index('if (!needsRebuild('):]
+        self.assertIn('npu_.detach()', rebuild)
+        self.assertNotIn('detachIfAttached', rebuild)
+        start = engine.index('Engine::~Engine() {')
+        destructor = engine[start:engine.index('\n}\n', start)]
+        self.assertIn('npu_.detach()', destructor)
+        self.assertNotIn('detachIfAttached', destructor)
+
 
 if __name__ == '__main__':
     unittest.main()

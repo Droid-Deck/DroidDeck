@@ -358,6 +358,27 @@ static void off() {
     assert(settles > 0 && chain.queueDrops == drops + 1);
 }
 
+/* The NPU path off while LSFG queues its frames on the GPU: the engine lets go of the host every frame. Only a host that holds something
+ * waits for the GPU's queue; an empty one would otherwise wait for each frame's whole GPU pass. detach() itself always waits. */
+static void offEachFrame() {
+    run(10);
+    frame(); frame(); frame();
+    gpu(1000);
+    const int before = settles;
+    const uint32_t drops = chain.queueDrops;
+    assert(host.detachIfAttached());
+    assert(settles == before + 1 && chain.queueDrops == drops + 1 && !host.queueReady(true));
+    for (int i = 0; i < 100; i++) assert(host.detachIfAttached());
+    assert(settles == before + 1);
+    host.detach();   // the destructor and the chain's rebuild
+    assert(settles == before + 2);
+    host.ensure(&chain, extent, shaders, VK_FORMAT_R8G8B8A8_UNORM);   // (attach() begins with a detach() of its own)
+    assert(host.queues());
+    const int attached = settles;
+    assert(host.detachIfAttached() && settles == attached + 1);
+    assert(host.detachIfAttached() && settles == attached + 1);
+}
+
 /* Frames that cannot be queued in between: neither order is left waiting for the other. */
 static void between() {
     const VkImage images[3]{};
@@ -710,6 +731,7 @@ int main(int argc, char** argv) {
     else if (name == "pause") standstill();
     else if (name == "motion") motion();
     else if (name == "off") off();
+    else if (name == "off_each_frame") offEachFrame();
     else if (name == "between") between();
     else if (name == "fit") fit();
     else if (name == "unopened") unopened();
