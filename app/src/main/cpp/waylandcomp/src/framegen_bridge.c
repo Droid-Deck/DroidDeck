@@ -689,6 +689,9 @@ VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) {
         w <= 0 || h <= 0 || atomic_load(&g_cfg_dirty) ||
         g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != fmt)
         return VK_NULL_HANDLE;
+    /* A lent frame keeps the generation ring at its size, and the Tier 2 check may already have taken the
+     * multiplier change (g_cfg_dirty) above: lend nothing until a drawn frame has grown the ring to the multiplier. */
+    if (g_ring_n < (uint32_t)vkp_framegen_extra_images()) return VK_NULL_HANDLE;
     VkImage img = fge_lsfg_npu_queued_image((uint32_t)w, (uint32_t)h, fmt);
     if (img != VK_NULL_HANDLE) g_direct_lent_img = img;
     return img;
