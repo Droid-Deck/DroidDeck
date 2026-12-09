@@ -6,9 +6,13 @@
 #define VK_PRESENT_H
 const char *vkp_gpu_name(void) { return "cache test"; }
 void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
-static unsigned settles;
-void vkp_queue_settle(void) { settles++; }
-int vkp_completion_unknown(void) { return 0; }
+static unsigned settles, barrier_calls;
+static int fail_settle, completion_unknown;
+void vkp_queue_settle(void) {
+    settles++;
+    if (fail_settle) completion_unknown = 1;
+}
+int vkp_completion_unknown(void) { return completion_unknown; }
 #include "vk_loader.h"
 struct vk_api g_vk;
 #include "effects_chain.c"
@@ -60,6 +64,7 @@ static VkPipelineStageFlags restored_stage;
 static void VKAPI_CALL pipeline_barrier(VkCommandBuffer cmd, VkPipelineStageFlags src, VkPipelineStageFlags dst,
     VkDependencyFlags flags, uint32_t nm, const VkMemoryBarrier *m, uint32_t nb,
     const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *images) {
+    barrier_calls++;
     for (uint32_t k = 0; k < ni; k++) {
         if (images[k].image == (VkImage)(uintptr_t)10 && images[k].newLayout == VK_IMAGE_LAYOUT_GENERAL) {
             restored_layout = images[k].oldLayout;
@@ -120,6 +125,47 @@ static void check_smaa_tables(void) {
         assert(vkp_effects_run(VK_NULL_HANDLE, (VkImage)(uintptr_t)10, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
         assert(weight_passes == frame && area_copies == frame && search_copies == frame);
     }
+}
+
+static VkResult VKAPI_CALL fail_create_image(VkDevice dev, const VkImageCreateInfo *info,
+                                             const VkAllocationCallbacks *alloc, VkImage *out) {
+    (void)dev; (void)info; (void)alloc; (void)out;
+    return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+}
+
+static void check_settle_quarantine(void) {
+    record_into_stubs();
+    g_vk.CreateImage = fail_create_image;
+    g_vk.DestroyImage = destroy_image;
+    g_rp = (VkRenderPass)(uintptr_t)5;
+    g_pipe[P_COLOR] = (VkPipeline)(uintptr_t)7;
+    g_ready = 1;
+    vkp_effects_set_screen(0.1f, 0, 1, 100, 0, 0, 0, 0);
+    VkImage input = (VkImage)(uintptr_t)10;
+    int w = 0, h = 0;
+
+    /* Normal allocation failure while device is ready still falls back to returning scene. */
+    barrier_calls = 0;
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1920, 1080, &w, &h) == input);
+    assert(w == 1280 && h == 720 && barrier_calls == 1);
+
+    /* Resize target with a failing settle: device becomes quarantined, no barrier recorded, returns NULL. */
+    VkImage old_target = (VkImage)(uintptr_t)77;
+    g_t[0].img = old_target;
+    g_t[0].w = 1280;
+    g_t[0].h = 720;
+    fail_settle = 1;
+    barrier_calls = 0;
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1920, 1080, &w, &h) == VK_NULL_HANDLE);
+    assert(completion_unknown == 1);
+    assert(barrier_calls == 0);
+    assert(g_t[0].img == old_target);
+    assert(vkp_effects_prepare_generated(1280, 720, 1920, 1080) == 0);
+    assert(vkp_effects_run_generated(VK_NULL_HANDLE, input, 1280, 720, 1920, 1080, 0, &w, &h) == VK_NULL_HANDLE);
+
+    fail_settle = 0;
+    completion_unknown = 0;
+    g_t[0] = (struct fx_target){0};
 }
 
 static void check_generated_settings_and_layout(void) {
@@ -193,6 +239,8 @@ int main(int argc, char **argv) {
     VkImageView original = bound_view;
     if (!strcmp(argv[1], "generated-layout")) {
         check_generated_settings_and_layout();
+    } else if (!strcmp(argv[1], "settle-quarantine")) {
+        check_settle_quarantine();
     } else if (!strcmp(argv[1], "smaa-tables")) {
         check_smaa_tables();
     } else if (!strcmp(argv[1], "generated")) {

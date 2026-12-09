@@ -585,6 +585,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     if (kind == VKP_FG_ENGINE_ZEROFG && n_gen > 0 && !scene_view) {
         scene_view = vkp_effects_framegen_image_view(scene, w, h, fmt);
         if (!scene_view) {
+            if (vkp_completion_unknown()) return 0;
             static int view_warning;
             if (!view_warning++) FGLOG("ZeroFG could not create a view for the source image; showing real frames only");
             n_gen = 0;

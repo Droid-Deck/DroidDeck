@@ -4267,7 +4267,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         if (post_upscale)
             src = vkp_effects_run_generated(cmd, src, g_pass.rw, g_pass.rh, g_pass.ow, g_pass.oh,
                                             from_queue && src == g_pass.result ? VKP_FX_QUEUED_SLOT : i, &sw, &sh);
-        if (!src) { zfg_discard_history_update(); return -1; }
+        if (!src) { g_pass.direct_gens = 0; zfg_discard_history_update(); return -1; }
         VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                             .srcOffsets = {{0, 0, 0}, {sw, sh, 1}},
                             .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},

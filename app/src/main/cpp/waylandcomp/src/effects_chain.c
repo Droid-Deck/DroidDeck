@@ -371,7 +371,7 @@ static int target_ensure(struct fx_target *t, int w, int h,
 
 static void scene_free(struct fx_scene *s) {
     if (s->view) vkp_queue_settle();
-    if (s->view && vkp_completion_unknown()) return;
+    if (vkp_completion_unknown()) return;
     if (s->ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &s->ds);
     if (s->view) g_vk.DestroyImageView(g_dev, s->view, NULL);
     memset(s, 0, sizeof(*s));
@@ -452,7 +452,7 @@ void vkp_effects_release_generated_sources(void) {
 static int scene_ensure(VkImage img, int w, int h) {
     if (g_scene.img == img && g_scene.w == w && g_scene.h == h && g_scene.ds) return 0;
     scene_release();
-    if (vkp_completion_unknown()) return -1;
+    if (g_scene.view || vkp_completion_unknown()) return -1;
     if (!(g_scene.view = make_view(img, g_scene_fmt))) return -1;
     if (!(g_scene.ds = alloc_ds(g_scene.view))) { scene_release(); return -1; }
     g_scene.img = img; g_scene.w = w; g_scene.h = h;
@@ -562,6 +562,7 @@ fail:
 
 static void smaa_tables_destroy(void) {
     target_destroy(&g_smaa_area); target_destroy(&g_smaa_search);
+    if (vkp_completion_unknown()) return;
     if (g_smaa_buf) g_vk.DestroyBuffer(g_dev, g_smaa_buf, NULL);
     if (g_smaa_mem) g_vk.FreeMemory(g_dev, g_smaa_mem, NULL);
     g_smaa_buf = VK_NULL_HANDLE; g_smaa_mem = VK_NULL_HANDLE;
@@ -614,6 +615,7 @@ static void objects_destroy(void) {
     queued_release();
     target_destroy(&g_smaa_edges); target_destroy(&g_smaa_weights);
     smaa_tables_destroy();
+    if (vkp_completion_unknown()) return;
     for (int i = 0; i < P_COUNT; i++) { if (g_pipe[i]) g_vk.DestroyPipeline(g_dev, g_pipe[i], NULL); g_pipe[i] = VK_NULL_HANDLE; }
     if (g_dpool) g_vk.DestroyDescriptorPool(g_dev, g_dpool, NULL);
     if (g_pl) g_vk.DestroyPipelineLayout(g_dev, g_pl, NULL);
@@ -1013,8 +1015,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
             cur = dst; cur_ds = dst->ds;
         } else if (resize) {
             struct fx_target *dst = FREE_TARGET();
-            if (vkp_completion_unknown()) return VK_NULL_HANDLE;
-    if (source_state) *source_state = (struct fx_source_state){VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            if (source_state) *source_state = (struct fx_source_state){VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT};
             barrier(cmd, scene, input_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
@@ -1119,6 +1120,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
         return scene;
     }
 
+    if (vkp_completion_unknown()) return VK_NULL_HANDLE;
     if (source_state) *source_state = (struct fx_source_state){VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT};
     barrier(cmd, scene, input_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -1139,6 +1141,7 @@ int vkp_effects_light_upscaler(void) {
 }
 
 int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
+    if (vkp_completion_unknown()) return 0;
     vkp_effects_sync();
     pthread_mutex_lock(&g_lock);
     g_generated_settings = g_cur;
@@ -1167,6 +1170,7 @@ VkImage vkp_effects_run_before_generated(VkCommandBuffer cmd, VkImage scene, int
 
 VkImage vkp_effects_run_generated(VkCommandBuffer cmd, VkImage scene, int scene_w, int scene_h,
                                   int out_w, int out_h, int slot, int *res_w, int *res_h) {
+    if (vkp_completion_unknown()) return VK_NULL_HANDLE;
     if (slot < 0 || slot > VKP_FX_QUEUED_SLOT) {
         *res_w = scene_w; *res_h = scene_h;
         return scene;

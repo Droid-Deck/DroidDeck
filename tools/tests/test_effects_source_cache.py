@@ -69,6 +69,9 @@ class EffectsSourceCacheTest(unittest.TestCase):
     def test_every_recorded_frame_fills_the_smaa_tables(self):
         self.check_cache('smaa-tables')
 
+    def test_failed_settle_during_target_resize_aborts_effects_pass(self):
+        self.check_cache('settle-quarantine')
+
 
 if __name__ == '__main__':
     unittest.main()
