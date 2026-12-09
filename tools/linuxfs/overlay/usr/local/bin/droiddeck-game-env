@@ -105,6 +105,8 @@ def pe_sections(head):
         return None, []
     count = int.from_bytes(head[pe + 6:pe + 8], "little")
     table = pe + 24 + int.from_bytes(head[pe + 20:pe + 22], "little")
+    if len(head) < pe + 24 or len(head) < table + 40 * count:
+        return None, []
     sections = [(head[entry:entry + 8].rstrip(b"\0"), int.from_bytes(head[entry + 20:entry + 24], "little"),
                  int.from_bytes(head[entry + 16:entry + 20], "little")) for entry in range(table, table + 40 * count, 40)]
     return int.from_bytes(head[pe + 4:pe + 6], "little"), sections
@@ -136,12 +138,11 @@ VULKAN_LOADER = b"vulkan-1.dll"
 
 def lacks_vulkan_loader(path):
     try:
-        with open(path, "rb") as exe:
-            machine, sections = pe_sections(exe.read(4096))
+        with open(path, "rb") as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            machine, sections = pe_sections(image)
             if machine is None or not sections:
                 return False
-            with mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
-                return not any(image.find(VULKAN_LOADER, offset, offset + size) >= 0 for _, offset, size in sections if size)
+            return not any(image.find(VULKAN_LOADER, offset, offset + size) >= 0 for _, offset, size in sections if size)
     except (OSError, ValueError):
         return False
 
