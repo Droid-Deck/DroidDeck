@@ -169,8 +169,9 @@ static size_t proc_pid_text(int kind, const char *in, size_t len, char *out, siz
 // is translated here, or it is opened for writing. [real_ids]: the ids in path are the kernel's already.
 static int open_proc_pid_file(const char *path, int flags, int real_ids) {
     int kind = proc_pid_file(path);
-    // O_DIRECTORY on a file is the kernel's to refuse (ENOTDIR), not a reason to hand out a memory file
-    if (!kind || (flags & O_ACCMODE) != O_RDONLY || (flags & O_DIRECTORY) || !proc_pids_on()) return -2;
+    // O_DIRECTORY on a file is the kernel's to refuse (ENOTDIR), and O_PATH asks for a descriptor that reads
+    // nothing: neither is a reason to hand out a memory file
+    if (!kind || (flags & O_ACCMODE) != O_RDONLY || (flags & (O_DIRECTORY | O_PATH)) || !proc_pids_on()) return -2;
     char real_path[PATH_MAX];
     const char *real = real_ids ? NULL : proc_pid_path(path, real_path, sizeof(real_path));
     int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)(real ? real : path), O_RDONLY | O_CLOEXEC, 0, 0, 0);
@@ -196,7 +197,12 @@ static int open_proc_pid_file(const char *path, int flags, int real_ids) {
     if (mfd < 0) return -2;
     for (size_t written = 0; written < used;) {
         ssize_t n = (ssize_t)syscall(SYS_write, mfd, out + written, used - written);
-        if (n <= 0) break;
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            // a record cut short is no record: the kernel's own file is opened instead
+            syscall(SYS_close, mfd);
+            return -2;
+        }
         written += (size_t)n;
     }
     syscall(SYS_lseek, mfd, 0, SEEK_SET);
@@ -207,6 +213,7 @@ static int open_proc_pid_file(const char *path, int flags, int real_ids) {
 // name starts with below /proc or a task directory, or after a process directory's "task/", is the caller's.
 static int open_proc_pid_file_at(int dirfd, const char *name, int flags) {
     if (dirfd < 0 || !name || name[0] == '/' || (flags & O_ACCMODE) != O_RDONLY) return -2;
+    while (name[0] == '.' && name[1] == '/') name += 2;  // "./stat" is "stat"
     const char *base = strrchr(name, '/');
     base = base ? base + 1 : name;
     if ((strcmp(base, "stat") != 0 && strcmp(base, "status") != 0) || !proc_pids_on()) return -2;

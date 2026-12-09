@@ -2650,8 +2650,12 @@ class SessionService : Service() {
         File(LinuxRuntime.rootDir(this), "tmp/.dd-clock-shift").delete()
         // A thawed session that ran and ends without being frozen again has moved on from what was saved.
         // One that never came up keeps it, to be thawed again or discarded.
-        gameFocusListener = null
-        SessionSnapshots.held = null
+        // a stop of an older session that races a newer one's start must not release the newer one's slot
+        synchronized(stopLock) {
+            if (gen != null && gen != sessionGen) return
+            gameFocusListener = null
+            SessionSnapshots.held = null
+        }
         restoreFrom?.takeIf { !snapshotSaved && !thawCancelled && SessionState.firstFrameSeen }?.let { thawed ->
             restoreFrom = null
             val app = applicationContext

@@ -183,8 +183,13 @@ object SessionSnapshots {
             val base = hostDir(context)
             val stage = File(base, STAGE)
             if (runCatching { stage.canonicalFile == File(base, "$id/$STAGE").canonicalFile }.getOrDefault(false)) stage.delete()
-            File(base, id).deleteRecursively()
+            val gone = File(base, id).deleteRecursively()
             File(base, "$id.new").deleteRecursively()
+            // the marker is what keeps a half-deleted slot from being offered again
+            if (!gone) {
+                Log.w(TAG, "frozen session $id could not be deleted completely and stays hidden")
+                return false
+            }
             File(base, "$id$USED").delete()
             Log.i(TAG, "frozen session $id deleted")
             return true
