@@ -96,6 +96,24 @@ export ADRENOTOOLS_DRIVER_NAME=$(drvlib "$DRVDIR")
 # The in-game upscaler's layer is in the APK; DroidDeck writes its manifest to DROIDDECK_UPSCALE_LAYER.
 UPSCALE_LAYER=""
 [ -n "${DROIDDECK_UPSCALE:-}" ] && [ -n "${DROIDDECK_UPSCALE_LAYER:-}" ] && [ -d "$DROIDDECK_UPSCALE_LAYER" ] && UPSCALE_LAYER=":$DROIDDECK_UPSCALE_LAYER"
+# droiddeck-game-env writes the upscaler's files as the glibc root sees them; a bionic game opens Android paths.
+if [ -n "${DROIDDECK_UPSCALE:-}" ]; then
+  for v in DROIDDECK_UPSCALE_DIR DROIDDECK_UPSCALE_NATIVELIB_DIR DROIDDECK_UPSCALE_STATUS_FILE DROIDDECK_UPSCALE_CTRL_FILE; do
+    eval "p=\${$v:-}"
+    case $p in /usr/local/lib/droiddeck-upscale/*|/run/droiddeck-hud/*) export "$v=$ROOTFS$p" ;; esac
+  done
+  rooted() { # $1 = list, $2 = separator: entries under the upscaler folder get the root in front
+    out=""; rest=$1$2
+    while [ -n "$rest" ]; do
+      e=${rest%%"$2"*}; rest=${rest#*"$2"}
+      case $e in /usr/local/lib/droiddeck-upscale/*) e=$ROOTFS$e ;; esac
+      out=${out:+$out$2}$e
+    done
+    printf '%s' "$out"
+  }
+  [ -n "${WINEDLLPATH:-}" ] && export WINEDLLPATH="$(rooted "$WINEDLLPATH" :)"
+  [ -n "${ADSP_LIBRARY_PATH:-}" ] && export ADSP_LIBRARY_PATH="$(rooted "$ADSP_LIBRARY_PATH" ';')"
+fi
 export VK_ADD_IMPLICIT_LAYER_PATH=$PACK/layer$UPSCALE_LAYER ENABLE_GAMESCOPE_WSI=1 GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-gamescope-0}
 export XDG_RUNTIME_DIR=$RTD DROIDDECK_WSI_BYPASS_CHECK_MS=100 GAMESCOPE_WSI_FORCE_BYPASS=0
 echo "WSI forced XWayland bypass disabled (GAMESCOPE_WSI_FORCE_BYPASS=$GAMESCOPE_WSI_FORCE_BYPASS)"
