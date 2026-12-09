@@ -3,6 +3,7 @@ package com.droiddeck.launcher.core
 import com.droiddeck.launcher.session.NoSteamLaunch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GameResolutionTest {
@@ -27,6 +28,20 @@ class GameResolutionTest {
         assertEquals(1706 to 1066, GameResolution.resolve(GameResolution.Scaled(1.5f), 2560 to 1600))
         assertEquals(1280 to 800, GameResolution.resolve(GameResolution.Scaled(2f), 2560 to 1600))
         assertEquals(1280 to 720, GameResolution.resolve(GameResolution.Fixed(1280, 720), 2560 to 1600))
+    }
+
+    @Test
+    fun aScaleBelowTheMinimumGrowsBothSidesAndKeepsTheShape() {
+        assertEquals(320 to 426, GameResolution.resolve(GameResolution.Scaled(2f), 480 to 640))
+        assertEquals(320 to 568, GameResolution.resolve(GameResolution.Scaled(3f), 540 to 960))
+        assertEquals(426 to 240, GameResolution.resolve(GameResolution.Scaled(3f), 960 to 540))
+        assertEquals(320 to 240, GameResolution.resolve(GameResolution.Scaled(2f), 640 to 480))
+        for (scale in listOf(1.5f, 2f, 3f, 8f)) {
+            val (w, h) = GameResolution.resolve(GameResolution.Scaled(scale), 480 to 640)
+            assertTrue("$scale gave ${w}x$h", h > w)
+            assertTrue("$scale gave ${w}x$h", GameResolution.valid(w, h))
+        }
+        assertEquals(GameResolution.MIN_WIDTH to GameResolution.MIN_HEIGHT, GameResolution.resolve(GameResolution.Scaled(2f), 0 to 0))
     }
 
     @Test
