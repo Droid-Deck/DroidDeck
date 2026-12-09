@@ -382,7 +382,8 @@ object InputLibraries {
         for ((key, game) in library.games) {
             val parts = JSONObject()
             game.parts.forEach { (role, part) -> parts.put(role.name, JSONObject().put("bindings", part.bindings).put("layout", part.layout)) }
-            games.put(key, JSONObject().put("name", game.name).put("profile", game.profile ?: JSONObject.NULL).put("parts", parts))
+            games.put(key, JSONObject().put("name", game.name).put("profile", game.profile ?: JSONObject.NULL).put("parts", parts)
+                .apply { game.deadZone?.let { put("deadZone", it) } })
         }
         return JSONObject().put("selections", selections).put("version", VERSION).put("selected", library.selected).put("steam", library.steam).put("desktop", library.desktop)
             .put("profiles", profiles).put("layouts", layouts).put("bindings", bindings).put("games", games).toString()
@@ -442,7 +443,7 @@ object InputLibraries {
                 val parts = game.getJSONObject("parts")
                 GameInput(game.getString("name"), game.optionalString("profile"), parts.keys().asSequence().associate { role ->
                     val part = parts.getJSONObject(role); InputRole.valueOf(role) to InputPart(part.getString("bindings"), part.optionalString("layout"))
-                })
+                }, if (game.has("deadZone")) game.getInt("deadZone") else null)
             }
         }.orEmpty()
         val library = InputLibrary(profiles, layouts, bindings, doc.getString("selected"), doc.getString("steam"), doc.getString("desktop"), selections, games)
