@@ -471,6 +471,8 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
             if (find_dynamic_linker_for_machine(g_ddnatv_root, probe.e_machine, ld_so, sizeof(ld_so)) && strcmp(elf_target, ld_so) != 0) {
                 ensure_exec_bit(elf_target, probe.mode);
 
+                char prev_real_exe[PATH_MAX];
+                ddnatv_copy_cstr(prev_real_exe, sizeof(prev_real_exe), g_real_exe);
                 if (!in_exec_rehearsal()) ddnatv_copy_cstr(g_real_exe, sizeof(g_real_exe), elf_target);
 
                 char hook_buf[PATH_MAX];
@@ -479,10 +481,17 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
                 build_ld_library_path(envp, probe.runpath, probe.runpath_is_rpath, elf_target, ld_lib_path, sizeof(ld_lib_path));
                 char **new_argv = build_ldso_argv(ld_so, hook_so, ld_lib_path, elf_target, exec_prog_name(target), argv);
                 if (!new_argv) {
+                    ddnatv_copy_cstr(g_real_exe, sizeof(g_real_exe), prev_real_exe);
                     errno = ENOMEM;
                     return -1;
                 }
                 char **new_env = ensure_hook_in_envp(envp, elf_target, ld_lib_path);
+                if (!new_env) {
+                    free(new_argv);
+                    ddnatv_copy_cstr(g_real_exe, sizeof(g_real_exe), prev_real_exe);
+                    errno = ENOMEM;
+                    return -1;
+                }
                 int ret = run_execve(orig_execve, ld_so, new_argv, new_env);
                 if (errno == EACCES && chmod(ld_so, 0755) == 0) {
                     // ld.so without its exec bit (an unusual restore): fix it once and retry
@@ -491,6 +500,7 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
                 int saved_errno = errno;
                 free(new_argv);
                 free_modified_env(new_env, envp);
+                ddnatv_copy_cstr(g_real_exe, sizeof(g_real_exe), prev_real_exe);
                 errno = saved_errno;
                 return ret;
             }
@@ -507,6 +517,11 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
             if (new_argv) {
                 prepare_static_program(static_elf); // ld.so is a static program itself
                 char **ddnatv_env = prepare_ddnatv_env(envp, target, NULL);
+                if (!ddnatv_env) {
+                    free(new_argv);
+                    errno = ENOMEM;
+                    return -1;
+                }
                 int ret = run_execve(orig_execve, target, new_argv, ddnatv_env);
                 int saved_errno = errno;
                 free_modified_env(ddnatv_env, envp);
@@ -559,6 +574,10 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
 
     if (static_elf) prepare_static_program(static_elf);
     char **ddnatv_env = prepare_ddnatv_env(envp, target, NULL);
+    if (!ddnatv_env) {
+        errno = ENOMEM;
+        return -1;
+    }
     int ret = run_execve(orig_execve, target, argv, ddnatv_env);
     int saved_errno = errno;
     free_modified_env(ddnatv_env, envp);
@@ -1021,6 +1040,7 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
         build_ld_library_path(orig_ep, probe.runpath, probe.runpath_is_rpath, elf_target, ld_lib_path, sizeof(ld_lib_path));
     char **new_envp = in_root ? ensure_hook_in_envp(orig_ep, elf_target, via_ld_so ? ld_lib_path : NULL)
                               : clean_env_for_system(orig_ep);
+    if (in_root && !new_envp) return ENOMEM;
 
     int ret = -1;
     if (via_ld_so) {

@@ -291,9 +291,12 @@ object DeviceReport {
         k("Linux x86 (FEX)", if (com.droiddeck.launcher.runtime.LinuxFex.ready(context)) "ready" else "not set up")
         k("gamescope realtime", SessionPrefs.gamescopeRealtime(context))
         k("pace cores", SessionPrefs.paceCores(context))
-        k("proot without seccomp", SessionPrefs.prootNoSeccomp(context))
-        k("native userland (no proot)", SessionPrefs.nativeUserland(context))
-        k("proot fast path", SessionPrefs.prootFastPath(context))
+        k("guest runtime policy", "native preferred with PRoot fallback")
+        k("guest runtime", when (com.droiddeck.launcher.runtime.NativeGuest.sessionMode) {
+            true -> "native"
+            false -> "PRoot"
+            null -> if (com.droiddeck.launcher.runtime.NativeGuest.enabled(context)) "native available" else "native unavailable"
+        })
         k("proot binary", LinuxRuntime.prootSource(context) + " " + LinuxRuntime.prootBinary(context).path)
         k("proot fast path (eligible)", com.droiddeck.launcher.runtime.ProotFastPath.enabled(context))
         k("Guest host name", SessionPrefs.guestHostname(context))

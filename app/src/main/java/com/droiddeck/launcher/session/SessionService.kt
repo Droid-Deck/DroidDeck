@@ -44,9 +44,11 @@ import com.droiddeck.launcher.core.HostProcess
 import com.droiddeck.launcher.frontend.GameLaunchLink
 import com.droiddeck.launcher.input.FakeInputWriter
 import com.droiddeck.launcher.input.SteamControllerBle
+import com.droiddeck.launcher.npu.NpuGuestBridge
 import com.droiddeck.launcher.runtime.BwrapSpawner
 import com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.runtime.NativeGuest
 import com.droiddeck.launcher.runtime.ProotFastPath
 import com.droiddeck.launcher.runtime.UserApps
 import com.droiddeck.launcher.wayland.WaylandCompositor
@@ -64,6 +66,7 @@ class SessionService : Service() {
     private var deckBinds: List<String> = emptyList()
     private var inputSysfs: InputSysfsComponent? = null
     private val stopLock = Any()
+    private var npuBridge: NpuGuestBridge? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var sessionPid = -1
@@ -183,6 +186,8 @@ class SessionService : Service() {
         updateSuspendPolicy()
     }
     @Volatile private var sessionGen = 0
+    // What this session's agent observer is told when a game comes to the front (null in a thawed session)
+    private var gameFocusListener: ((Long) -> Unit)? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -234,6 +239,28 @@ class SessionService : Service() {
             }
             ACTION_STOP -> {
                 Log.i(TAG, "stop requested from the notification")
+                stopSession(0)
+                return START_NOT_STICKY
+            }
+            ACTION_CANCEL_THAW -> {
+                // The screen offers Cancel until it hears of the first frame, a moment after it came: stopped
+                // now, the thawed session would count as having run, and its slot would be purged.
+                if (restoreFrom != null && SessionState.firstFrameSeen) {
+                    Log.i(TAG, "thaw cancelled after it came up: it keeps running")
+                    return START_NOT_STICKY
+                }
+                if (restoreFrom != null) {
+                    Log.i(TAG, "thaw cancelled; the frozen session stays")
+                    // a first frame reported from here on must not make the stop purge the slot
+                    thawCancelled = true
+                    SessionSnapshots.thawCancelled(this)
+                    // killed, not asked to end: programs that clean up after themselves would take files the slot needs
+                    com.droiddeck.launcher.runtime.GuestWorkers.killGuests(guestWorkerSession)
+                    runCatching {
+                        val rootfs = File(filesDir, "linuxfs").canonicalPath + "/"
+                        GuestLeftovers.find(rootfs, null, OrphanReaper.spared() + android.os.Process.myPid()).forEach { android.os.Process.killProcess(it) }
+                    }
+                }
                 stopSession(0)
                 return START_NOT_STICKY
             }
@@ -346,6 +373,10 @@ class SessionService : Service() {
                 resumeSession()
                 return START_NOT_STICKY
             }
+            ACTION_SAVE_SNAPSHOT -> {
+                saveSnapshot()
+                return START_NOT_STICKY
+            }
         }
         if (com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.isMaintaining()) {
             stopSelf(startId)
@@ -359,6 +390,29 @@ class SessionService : Service() {
             return START_NOT_STICKY
         }
         SessionState.mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_STEAM
+        snapshotSaved = false
+        thawCancelled = false
+        val thaw = intent?.getBooleanExtra(EXTRA_RESTORE_SNAPSHOT, false) == true && SessionState.mode == MODE_STEAM
+        val thawSlot = if (thaw) intent?.getStringExtra(EXTRA_SNAPSHOT_SLOT) else null
+        // chosen and held in one step, so a Discard cannot take it in between
+        restoreFrom = if (thaw) SessionSnapshots.reserve(this, thawSlot) else null
+        restoreMissing = thaw && restoreFrom == null
+        if (restoreFrom == null) SessionSnapshots.held = null
+        // A game started afresh rewrites caches in its Wine prefix that the frozen sessions of that game have
+        // mapped, so those cannot be thawed any more: in a fresh session a game coming to the front takes them.
+        // A thawed session takes none: what it reports in front is mostly what it was restored with, and which
+        // launches there are fresh cannot be told. The slot a deletion may still touch is checked against this
+        // session's own hold, under the lock that ending the session takes.
+        val appContext = applicationContext
+        val holdGeneration = SessionSnapshots.thawGeneration()
+        gameFocusListener = if (restoreFrom != null) null else { appId ->
+            if (appId != STEAM_UI_APP) Thread({
+                SessionSnapshots.discardForGame(appContext, appId.toString(), holdGeneration)
+            }, "snapshot-restarted-game").start()
+        }
+        // The frozen sessions stay as they are; only the GPU memory staged for the last one running goes,
+        // or is put where the one being thawed looks for it.
+        restoreStageFailed = restoreFrom?.let { !SessionSnapshots.linkStage(this, it.id) } ?: run { SessionSnapshots.clearStage(this); false }
         SessionState.fpsLimit = 0
         suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
         steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
@@ -508,6 +562,18 @@ class SessionService : Service() {
 
 
     private fun runSession(gen: Int, launchSteamUrl: String?, frontendSteamGame: Boolean) {
+        if (restoreMissing) {
+            Log.w(TAG, "the frozen session to thaw is not there")
+            failSession(gen, "SNAPSHOT_MISSING", "The frozen session is no longer available", -1)
+            stopSession(-1, gen)
+            return
+        }
+        if (restoreStageFailed) {
+            Log.w(TAG, "the frozen session's GPU memory could not be put where it is read; it stays frozen")
+            failSession(gen, "SNAPSHOT_STAGE_FAILED", "The frozen session's GPU memory could not be prepared", -1)
+            stopSession(-1, gen)
+            return
+        }
         SessionPrefs.ensurePowerVrAutoDriversAfterGpuQuery(this)
         if (!com.droiddeck.launcher.core.DeviceSupport.adreno()) {
             com.droiddeck.launcher.gpu.VulkanInfo.query()["api"]?.let { SessionPrefs.setHostVulkanApi(this, it) }
@@ -566,6 +632,7 @@ class SessionService : Service() {
             .onFailure { Log.w(TAG, "agent environment skipped", it) }
         val agentEnvironment = nextAgentEnvironment.getOrDefault(emptyList())
         val customEnvironment = extraEnv()
+        val lseEmu = (customEnvironment + agentEnvironment).lastOrNull { it.startsWith("LSE_EMU=") }?.substringAfter('=')
         try {
             if (systemVulkan) {
                 SystemVulkanDriver.prepare(this)
@@ -575,7 +642,7 @@ class SessionService : Service() {
                 }
                 pruneSystemVulkanRuntime()
             }
-            SessionFiles.stage(this, root, startsSession = true)
+            SessionFiles.stage(this, root, startsSession = true, lseEmu = lseEmu)
         } catch (error: Exception) {
             Log.e(TAG, "Could not prepare the session graphics runtime", error)
             failSession(gen, "GRAPHICS_RUNTIME_FAILED", getString(R.string.session_graphics_runtime_failed), -1)
@@ -593,7 +660,7 @@ class SessionService : Service() {
         }
         SessionArtifacts.finishAbandoned(this, beforeGuestStart = true)
         VacDiagnostics.arm(this)
-        com.droiddeck.launcher.agent.AgentGuest.reset(this)
+        com.droiddeck.launcher.agent.AgentGuest.reset(this, gameFocusListener)
         com.droiddeck.launcher.stores.gog.GogComet.begin()
         com.droiddeck.launcher.stores.StoreLaunchRequests.start(this)
 
@@ -694,7 +761,13 @@ class SessionService : Service() {
         deckBinds = emptyList()
         inputSysfs = null
         if (controllersOn) {
-            SessionEvents.step("controller-environment") { addControllerEnvironment(guest, fakeInputDir, sessionDir) }
+            if (!SessionEvents.step("controller-environment") { addControllerEnvironment(guest, fakeInputDir, sessionDir) }) {
+                // the slot stays: a thaw that never came up keeps what it was thawed from
+                failSession(gen, "SNAPSHOT_INPUT_FAILED", "The frozen session's controllers could not be put back", -1)
+                stopSession(-1, gen)
+                abandonStart(gen, sessionDir)
+                return
+            }
             SessionEvents.step("controller-sync") { SessionState.padBridge?.syncConnectedControllers() }
         }
         val noSteamGame = noSteamGame()
@@ -752,6 +825,13 @@ class SessionService : Service() {
         // an Adreno, or Setup's switch), and graphics-report.txt for every session.
         if (GraphicsReport.detailed(this)) guest.add("DD_GAME_LOGS=1")
         SessionEvents.step("graphics-report") { GraphicsReport.begin(this, sessionDir, guest) }
+        val npu = NpuGuestBridge.forSession(this, guest)?.takeIf { bridge ->
+            synchronized(stopLock) {
+                stillStarting().also { if (it) npuBridge = bridge }
+            }
+        }
+        val activeNpu = npu?.takeIf { it.awaitReady() }
+        if (activeNpu == null) npu?.close() else activeNpu.configureEnvironment(guest)
         val shellGuest = ArrayList(guest).apply {
             add("SHELL=/bin/bash")
             add("TERM=xterm-256color")
@@ -760,9 +840,26 @@ class SessionService : Service() {
             add("cd \"\$HOME\" && exec /bin/bash -i")
         }
         val desktopGuest = ArrayList(guest)
-        guest.add(LinuxRuntime.SESSION_SCRIPT)
-        guest.add(SessionState.mode)
-        if (SessionState.mode == MODE_STEAM) launchSteamUrl?.takeIf { it.startsWith("steam://") }?.let {
+        val restoring = restoreFrom
+        val snapshots = SessionState.mode == MODE_STEAM && (restoring != null || SessionPrefs.sessionSnapshots(this)) &&
+            com.droiddeck.launcher.runtime.NativeGuest.enabled(this) && SessionSnapshots.toolsStaged(this)
+        mainHandler.post { SessionState.snapshotsOn = snapshots }
+        if (snapshots) guest.add("DD_SNAPSHOTS=1")
+        if (restoring != null) {
+            // The saved session's own processes come back, the session script among them: ddsnap stands in
+            // for it as the process the app watches, and ends when the restored session's does.
+            if (ownWorkers > 0) com.droiddeck.launcher.runtime.GuestWorkers.alias(restoring.spawnSession, ownWorkers)
+            guest.add("DDSNAP_LOG=" + File(sessionDir, "ddsnap.log").absolutePath)
+            guest.add("DDSNAP_VERBOSE=1")
+            guest.add("/usr/local/bin/ddsnap")
+            guest.add("restore")
+            guest.add(SessionSnapshots.guestPath(restoring.id))
+            Log.i(TAG, "restoring the session saved ${java.util.Date(restoring.savedAt)} (slot ${restoring.id})")
+        } else {
+            guest.add(LinuxRuntime.SESSION_SCRIPT)
+            guest.add(SessionState.mode)
+        }
+        if (restoring == null && SessionState.mode == MODE_STEAM) launchSteamUrl?.takeIf { it.startsWith("steam://") }?.let {
             guest.add(it)
             Log.i(TAG, "steam: handing the client $it")
         }
@@ -780,15 +877,23 @@ class SessionService : Service() {
             Log.i(TAG, "run: $program (${SessionState.programArgs.size} arguments) under gamescope")
         }
 
-        SessionEvents.step("shm-clear") { FileUtils.clear(File(LinuxRuntime.liveDir(this), "shm")) }
+        // a restored session maps its shared memory files again by name
+        if (restoring == null) SessionEvents.step("shm-clear") { FileUtils.clear(File(LinuxRuntime.liveDir(this), "shm")) }
+        // A restored session's pid table: every guest process maps it as it starts, and a new session's
+        // processes must see their own pids (tools/linuxfs/preload/pidmap.c).
+        if (restoring == null) File(LinuxRuntime.rootDir(this), "tmp/.dd-pidmap").delete()
+        // and the clock shift of a session restored after a restart: a new session reads the kernel's clocks
+        if (restoring == null) File(LinuxRuntime.rootDir(this), "tmp/.dd-clock-shift").delete()
 
         val sharedStorage = LinuxRuntime.sharedStorage(this)
-        val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir, sharedStorage)
-        val nativeUserland = com.droiddeck.launcher.runtime.NativeGuest.enabled(this)
+        val nativeUserland = NativeGuest.enabled(this)
+        val fastPath = ProotFastPath.enabled(this, nativeUserland)
+        val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir, sharedStorage, fastPath)
+        activeNpu?.let { binds.add(it.layerBind) }
         synchronized(stopLock) {
             if (gen == sessionGen && SessionState.running) com.droiddeck.launcher.runtime.NativeGuest.sessionMode = nativeUserland
         }
-        val fastPathKey = if (ProotFastPath.enabled(this)) {
+        val fastPathKey = if (fastPath) {
             val prootBinds = LinuxRuntime.binds(
                 this, sessionRoot, runtimeDir, sharedStorage, binds,
             )
@@ -809,16 +914,14 @@ class SessionService : Service() {
             LinuxRuntime.rememberSessionBinds(sessionBindSpecs)
             com.droiddeck.launcher.runtime.NativeGuest.command(root, guest.first(), guest.drop(1))
         } else {
+            val reason = if (NativeGuest.loader(root) == null) "missing glibc loader" else "missing native hook"
+            Log.i(TAG, "guest runtime: using PRoot ($reason)")
             LinuxRuntime.command(this, sessionRoot, runtimeDir, sharedStorage, binds, guest)
         }
 
         val prootEnv = HostEnvironment()
         prootEnv["PROOT_LOADER"] = LinuxRuntime.prootLoader(this).path
         prootEnv["PROOT_TMP_DIR"] = LinuxRuntime.prootTempDir(this).path
-        if (SessionPrefs.prootNoSeccomp(this)) {
-            prootEnv["PROOT_NO_SECCOMP"] = "1"
-            if (!nativeUserland) Log.i(TAG, "proot: seccomp acceleration off by request")
-        }
         fastPathKey?.let { ProotFastPath.hostEnv(it).let { (k, v) -> prootEnv[k] = v } }
         for (key in listOf("PROOT_PROFILE", "PROOT_PROFILE_SLOW_US")) {
             guest.lastOrNull { it.startsWith("$key=") }?.substringAfter('=')?.let { prootEnv[key] = it }
@@ -830,8 +933,11 @@ class SessionService : Service() {
         if (drives > 0) Log.i(TAG, "$drives Wine drive links given their guest paths back")
         val hostEnv = if (nativeUserland) HostEnvironment().also { env ->
             Log.i(TAG, "native userland: no proot (${sessionBindSpecs.size} mounts)")
-            com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(root, sessionBindSpecs, guest.first(), SessionPrefs.guestHostname(this))
+            com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(root, sessionBindSpecs, guest.first(), SessionPrefs.guestHostname(this), lseEmu)
                 .forEach { (k, v) -> env[k] = v }
+            // A session that may be saved keeps reaching the exec helper after the app is reinstalled,
+            // which moves its native libraries: through a link this app keeps current.
+            if (snapshots) com.droiddeck.launcher.runtime.NativeGuest.stableExecLoader(this)?.let { env["DDNATV_EXEC"] = it }
         } else prootEnv
 
         // The terminal and the bottom desktop run the way the session does: without proot when it does
@@ -895,6 +1001,17 @@ class SessionService : Service() {
             abandonStart(gen, sessionDir, started)
             return
         }
+        // the guest's audio, and a thawed game's ring handed over by ddsnap, connect to the relay as they start
+        components.firstNotNullOfOrNull { it as? DirectAudioRelayComponent }?.let { relay ->
+            if (!SessionEvents.step("audio-relay") { relay.awaitListening(RELAY_LISTEN_TIMEOUT_MS) }) {
+                Log.w(TAG, "audio: the DirectAudio relay did not accept connections within $RELAY_LISTEN_TIMEOUT_MS ms")
+            }
+        }
+        if (!stillStarting()) {
+            Log.i(TAG, "session stopped while its audio relay was starting; not launching it")
+            abandonStart(gen, sessionDir, started)
+            return
+        }
 
         val line = command.joinToString(" ") {
             it.replace("\\", "\\\\").replace(" ", "\\ ")
@@ -909,7 +1026,22 @@ class SessionService : Service() {
             }
             val program = programStatus(sessionRoot)
             Log.i(TAG, "session ended: $status" + if (program != null) " (program $program)" else "")
-            stopSession(program ?: status ?: -1, gen)
+            // saved to storage: its processes were ended on purpose. ddsnap ends them before the save is in
+            // place, so a session that ends while it saves is stopped once the save has reported.
+            val code = program ?: status ?: -1
+            // read together: a save that ends clears both under this lock, so no half of that is seen here
+            val deferred: Boolean
+            val saved: Boolean
+            synchronized(saveStateLock) {
+                deferred = snapshotSaving && savingGen == gen
+                saved = snapshotSaved
+            }
+            if (deferred) {
+                mainHandler.post {
+                    if (snapshotSaving && savingGen == gen) exitDuringSave = code
+                    else stopSession(if (snapshotSaved) 0 else code, gen)
+                }
+            } else stopSession(if (saved) 0 else code, gen)
         }, null, sessionLog.takeIf { "PROOT_PROFILE=1" in hostEnv.asArray() }) }
         Log.i(TAG, "session pid $pid, log ${sessionLog.path}")
         if (gen != sessionGen || !SessionState.running) {
@@ -990,6 +1122,26 @@ class SessionService : Service() {
                         SessionEvents.record("session.paged_in", mapOf(
                             "processes" to processes, "swapMb" to swapKb / 1024, "swapBeforeMb" to swapBeforeKb / 1024,
                             "availableMb" to availableKb / 1024, "ms" to millis,
+                        ))
+                    }
+                },
+                spilled = { processes, spilledKb, residentKb, millis ->
+                    Log.i(TAG, "wrote $processes processes to storage in $millis ms: ${spilledKb / 1024} MB, " +
+                        "resident ${residentKb / 1024} MB")
+                    mainHandler.post {
+                        SessionEvents.record("session.spilled", mapOf(
+                            "processes" to processes, "spilledMb" to spilledKb / 1024, "residentMb" to residentKb / 1024,
+                            "ms" to millis,
+                        ))
+                    }
+                },
+                restored = { processes, unacknowledged, residentKb, millis ->
+                    Log.i(TAG, "restored $processes processes ($unacknowledged unacknowledged) from storage in $millis ms: " +
+                        "resident ${residentKb / 1024} MB")
+                    mainHandler.post {
+                        SessionEvents.record("session.restored", mapOf(
+                            "processes" to processes, "unacknowledged" to unacknowledged,
+                            "residentMb" to residentKb / 1024, "ms" to millis,
                         ))
                     }
                 },
@@ -1141,6 +1293,7 @@ class SessionService : Service() {
         UpscaleComponent.prepare(this)
         guest.add("GLIBC_TUNABLES=glibc.pthread.rseq=0:glibc.malloc.top_pad=16777216")
         if (SessionState.mode == MODE_STEAM) guest.add("DD_MANGOAPP=" + (if (SessionPrefs.mangoapp(this)) "1" else "0"))
+        if (SessionState.mode == MODE_STEAM) guest.addAll(SessionPrefs.steamUiEnvironment(this))
         SessionPaths.current()?.let { SessionArtifacts.markRpcs3Log(it, LinuxRuntime.rootDir(this)) }
         SessionState.steamClientArch = if (steamHere) SessionPrefs.steamClientArch(this) else null
         SessionState.steamClientArch?.let { arch ->
@@ -1249,7 +1402,9 @@ class SessionService : Service() {
         return pulse
     }
 
-    private fun addControllerEnvironment(guest: MutableList<String>, fakeInputDir: File, sessionDir: File) {
+    /** False when a thawed session's virtual pads could not be put back: its programs need them. */
+    private fun addControllerEnvironment(guest: MutableList<String>, fakeInputDir: File, sessionDir: File): Boolean {
+        DirectControllerSwitch.clear(this)
         FakeInputWriter.prepareRingSlots(fakeInputDir, 5)
         val builtinPad = SessionPrefs.builtinPad(this)
         val hiddenPad = SessionState.mode == MODE_STEAM && !builtinPad &&
@@ -1260,6 +1415,7 @@ class SessionService : Service() {
             if (file.name.startsWith(".uinput-") || (node != null && node >= FIRST_VIRTUAL_PAD) ||
                 (hiddenPad && node == 0)) file.delete()
         }
+        val padsBack = restoreFrom?.let { SessionSnapshots.putBackInput(this, it.id, fakeInputDir) } ?: true
         guest.add("FAKE_EVDEV_DIR=" + fakeInputDir.path)
         val rings = FakeInputWriter.getRingEnv(fakeInputDir)
         val presented = if (hiddenPad) rings?.split(';')?.filterNot { it.startsWith("0=") }?.joinToString(";") else rings
@@ -1304,6 +1460,7 @@ class SessionService : Service() {
             File(LinuxRuntime.rootDir(this), "run/udev/data"), SessionState.deckPad, !uinput && SessionState.mode == MODE_STEAM)
             .takeIf { it.prepare() }
         SessionState.fakeInputDir = fakeInputDir
+        return padsBack
     }
 
     private fun sessionBinds(
@@ -1314,6 +1471,7 @@ class SessionService : Service() {
         sessionRoot: File,
         runtimeDir: File,
         sharedStorage: File?,
+        fastPath: Boolean,
     ): ArrayList<String> {
         val binds = ArrayList<String>()
         if (controllersOn) binds.add(fakeInputDir.path + ":/dev/input")
@@ -1447,7 +1605,7 @@ class SessionService : Service() {
         if (storageDiagnosticLibrary != null && library != null) libraries.add(SecondaryLibrary.CARD_GUESTS[0] to library.label)
         val gamesLibraries = GameStorage.gamesFolderLibraries(this)
         if (gamesLibraries.isNotEmpty()) {
-            var room = if (ProotFastPath.enabled(this)) {
+            var room = if (fastPath) {
                 ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
             } else Int.MAX_VALUE
             for (games in gamesLibraries) {
@@ -1489,7 +1647,7 @@ class SessionService : Service() {
                 continue
             }
             try {
-                val room = if (ProotFastPath.enabled(this)) {
+                val room = if (fastPath) {
                     ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
                 } else Int.MAX_VALUE
                 val content = SecondaryLibrary.contentPath(entry.host)
@@ -1518,7 +1676,7 @@ class SessionService : Service() {
             if (problem != null) {
                 Log.w(TAG, "x86-64 steam library: $problem")
             } else try {
-                val room = if (ProotFastPath.enabled(this)) {
+                val room = if (fastPath) {
                     ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
                 } else Int.MAX_VALUE
                 val extra = SecondaryLibrary.binds(filesDir, x64, listOf(GameStorage.X64_CARD_GUEST)).drop(1)
@@ -1540,7 +1698,7 @@ class SessionService : Service() {
                 continue
             }
             try {
-                val room = if (ProotFastPath.enabled(this)) {
+                val room = if (fastPath) {
                     ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
                 } else Int.MAX_VALUE
                 val extra = SecondaryLibrary.binds(filesDir, entry.x64Host, listOf(entry.x64Guest)).drop(1)
@@ -1576,7 +1734,7 @@ class SessionService : Service() {
             try {
                 val listing = File(filesDir, "session/desktop-volumes.json").apply { parentFile?.mkdirs() }
                 val volumes = org.json.JSONArray()
-                var room = if (ProotFastPath.enabled(this)) {
+                var room = if (fastPath) {
                     ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
                 } else Int.MAX_VALUE
                 for (root in com.droiddeck.launcher.files.StorageRoots.list(this)) {
@@ -1599,6 +1757,111 @@ class SessionService : Service() {
 
     // The workers' session number of the session running now (GuestWorkers.serve)
     @Volatile private var guestWorkerSession = 0
+    // The saved session this one restores, null for a new session
+    @Volatile private var restoreFrom: SessionSnapshots.Saved? = null
+    // A thaw was asked for by slot and the slot is not there: the start fails instead of opening a new session
+    @Volatile private var restoreMissing = false
+    @Volatile private var restoreStageFailed = false
+    // Set when a thaw's Cancel was accepted (main thread); cleared as the next session starts
+    @Volatile private var thawCancelled = false
+    // Set once the session's processes were saved and ended: their exit is the session's normal end
+    @Volatile private var snapshotSaved = false
+    @Volatile private var snapshotSaving = false
+    // How the session's process ended while a save was under way (main thread)
+    private var exitDuringSave: Int? = null
+    // The session generation the running save belongs to
+    @Volatile private var savingGen = 0
+    private val saveStateLock = Any()
+
+    private fun saveSnapshot() {
+        if (!SessionState.running || !SessionState.snapshotsOn || snapshotSaving) return
+        val gen = sessionGen
+        val root = SessionState.guestPid
+        // A thawed session's programs still name the session they were first started in.
+        val spawnSession = restoreFrom?.spawnSession?.takeIf { it > 0 } ?: guestWorkerSession
+        val focusedApp = com.droiddeck.launcher.agent.AgentGuest.focus(this)?.optLong("focusedApp", 0L)?.takeIf { it > 0 }
+        // 769 is the client's own interface: a session frozen there has no game in front.
+        val gameId = if (focusedApp == null) restoreFrom?.gameId?.takeIf { it.isNotEmpty() }
+            else focusedApp.takeIf { it != STEAM_UI_APP }?.toString()
+        val noRelay = SessionPaths.file(SessionSnapshots.NO_RELAY)?.isFile == true
+        val noShim = SessionPaths.file(SessionSnapshots.NO_VKSHIM)?.isFile == true
+        val thawed = restoreFrom?.id
+        // A thawed session frozen again takes the place of what it was thawed from; a new session gets a
+        // slot of its own.
+        val slot = thawed ?: SessionSnapshots.newSlot()
+        val inputDir = SessionState.fakeInputDir
+        // the picture taken for this save, and only for it: a save that fails leaves none behind for the next
+        val frame = SessionSnapshots.pendingFrame
+        SessionSnapshots.pendingFrame = null
+        // the processes end before the save is in place: the activity waits for it, then leaves as the card
+        com.droiddeck.launcher.ui.FrozenHandoff.freezing(slot)
+        snapshotSaving = true
+        savingGen = gen
+        exitDuringSave = null
+        SessionState.snapshotProgress = 0f
+        SessionState.snapshotSealed = false
+        SessionState.savingSnapshot = true
+        val progress = { done: Float -> mainHandler.post { SessionState.snapshotProgress = done }; Unit }
+        Thread({
+            // A sleeping session's threads are held (and its memory possibly written out) by the sleep's
+            // own helper, which the dump cannot stop them through: wake it first.
+            val asleep = { SessionState.suspended || SessionState.resuming || SessionState.suspending }
+            if (asleep()) {
+                mainHandler.post { resumeSession() }
+                val until = android.os.SystemClock.elapsedRealtime() + 30_000
+                while (asleep() && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
+            }
+            // A process that ends while it is being saved fails the save; the session goes on (its GPU state
+            // built again), so a second attempt usually gets it.
+            // The activity waits on the hand-off until this thread reports the end of the save, whatever it was.
+            val failure = when {
+                noRelay -> SessionSnapshots.Failure("the session's display relay did not start", untouched = true)
+                noShim -> SessionSnapshots.Failure("the session's Vulkan programs run without the snapshot shim", untouched = true)
+                asleep() -> SessionSnapshots.Failure("the session did not wake up", untouched = true)
+                // ddsnap takes the guest's preloaded processes, not only this session's
+                gen != sessionGen || !SessionState.running -> SessionSnapshots.Failure("the session ended", untouched = true)
+                else -> {
+                    snapshotSaved = true
+                    runCatching {
+                        SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame)?.let { first ->
+                            if (first.final || gen != sessionGen || !SessionState.running) first
+                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame))
+                        }
+                    }.getOrElse { e ->
+                        Log.w(TAG, "saving the session failed", e)
+                        SessionSnapshots.Failure(e.message ?: e.javaClass.simpleName, untouched = false)
+                    }
+                }
+            }
+            // tells the activity and the launcher this session left as a frozen card, for their hand-off
+            if (failure == null) com.droiddeck.launcher.ui.FrozenHandoff.frozen(slot) else com.droiddeck.launcher.ui.FrozenHandoff.failed()
+            SessionState.snapshotFailure = failure?.why
+            SessionState.snapshotSaves++
+            mainHandler.post {
+                synchronized(saveStateLock) {
+                    snapshotSaving = false
+                    if (failure != null) snapshotSaved = false
+                }
+                SessionState.savingSnapshot = false
+                val exited = exitDuringSave
+                exitDuringSave = null
+                if (failure != null) {
+                    Toast.makeText(this, getString(R.string.snapshot_save_failed, failure.why), Toast.LENGTH_LONG).show()
+                    // the dump ends what it stopped even when it fails: the session cannot go on. One that
+                    // failed before the dump began left the session as it was.
+                    if (!failure.untouched && gen == sessionGen && SessionState.running) stopSession(0, gen)
+                    else if (exited != null) stopSession(exited, gen)
+                } else if (gen == sessionGen && SessionState.running) {
+                    // the frozen picture stays up for its closing flourish before the session's screen goes
+                    SessionState.snapshotSealed = true
+                    mainHandler.postDelayed({
+                        if (gen == sessionGen && SessionState.running) stopSession(0, gen)
+                        SessionState.snapshotSealed = false
+                    }, SNAPSHOT_SEALED_MS)
+                }
+            }
+        }, "snapshot-save").start()
+    }
 
     private fun teardown(prootPid: Int, expectedStartTime: Long? = null, workerSession: Int = guestWorkerSession) {
         fun stillSameProcess(): Boolean = expectedStartTime == null || readStat(prootPid)?.second == expectedStartTime
@@ -2184,9 +2447,8 @@ class SessionService : Service() {
             freezeCancelled = false
             val freezeSteamToken = steamSleepToken
             val freezeNativeToken = nativeSleepToken
-            controller.freeze(
-                pageOut = steamSleepToken != null || nativeSleepToken != null || !activityVisible || !screenOn,
-            ) { success ->
+            val pageOut = steamSleepToken != null || nativeSleepToken != null || !activityVisible || !screenOn
+            controller.freeze(pageOut = pageOut, spill = pageOut && SessionPrefs.diskSpill(this)) { success ->
                 mainHandler.post {
                     if (gen != sessionGen || !SessionState.running) return@post
                     SessionState.suspending = false
@@ -2335,6 +2597,7 @@ class SessionService : Service() {
                 SessionState.pipActive = false
                 pipTask = false
                 SessionState.guestPid = -1
+                SessionState.snapshotsOn = false
                 com.droiddeck.launcher.agent.AgentGuest.stop()
                 com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
                 Thread({ com.droiddeck.launcher.stores.CloudSaves.uploadAllDirty(applicationContext, "session-end", running = false) }, "cloud-session-end").start()
@@ -2394,6 +2657,22 @@ class SessionService : Service() {
             return
         }
         completeNativeSleep()
+        // The clock shift of a thawed session is for its own programs: what the app runs in the guest afterwards
+        // reads the kernel's clocks.
+        File(LinuxRuntime.rootDir(this), "tmp/.dd-clock-shift").delete()
+        // A thawed session that ran and ends without being frozen again has moved on from what was saved.
+        // One that never came up keeps it, to be thawed again or discarded.
+        // a stop of an older session that races a newer one's start must not release the newer one's slot
+        synchronized(stopLock) {
+            if (gen != null && gen != sessionGen) return
+            gameFocusListener = null
+            SessionSnapshots.held = null
+        }
+        restoreFrom?.takeIf { !snapshotSaved && !thawCancelled && SessionState.firstFrameSeen }?.let { thawed ->
+            restoreFrom = null
+            val app = applicationContext
+            Thread({ SessionSnapshots.purge(app, thawed.id) }, "snapshot-purge").start()
+        }
         var workers = 0
         val (ended, endedArch) = synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return
@@ -2401,6 +2680,8 @@ class SessionService : Service() {
             workers = guestWorkerSession
             cancelQueuedSteamGame()
             gameExitWatchToken++
+            npuBridge?.close()
+            npuBridge = null
             // also when startup stopped before the guest ran
             com.droiddeck.launcher.runtime.NativeGuest.sessionMode = null
             com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = null
@@ -2739,7 +3020,16 @@ class SessionService : Service() {
         private const val CHANNEL_ID = "session"
         private const val NOTIFICATION_ID = 1001
         const val ACTION_STOP = "com.droiddeck.launcher.STOP_SESSION"
+        private const val ACTION_CANCEL_THAW = "com.droiddeck.launcher.CANCEL_THAW"
         const val ACTION_RESUME = "com.droiddeck.launcher.RESUME_SESSION"
+        private const val ACTION_SAVE_SNAPSHOT = "com.droiddeck.launcher.SAVE_SESSION"
+        /** Restores the session saved to storage (SessionSnapshots) instead of starting a new one. */
+        const val EXTRA_RESTORE_SNAPSHOT = "com.droiddeck.launcher.RESTORE_SNAPSHOT"
+        /** Which frozen session to restore; the newest without it. */
+        const val EXTRA_SNAPSHOT_SLOT = "com.droiddeck.launcher.SNAPSHOT_SLOT"
+        private const val STEAM_UI_APP = 769L
+        private const val SNAPSHOT_SEALED_MS = 900L
+        private const val RELAY_LISTEN_TIMEOUT_MS = 3_000L
         const val ACTION_SUSPEND_NOW = "com.droiddeck.launcher.SUSPEND_NOW"
         private const val ACTION_PAUSE_NOW = "com.droiddeck.launcher.PAUSE_NOW"
         private const val ACTION_PIP_BEGIN = "com.droiddeck.launcher.PIP_BEGIN"
@@ -2804,12 +3094,16 @@ class SessionService : Service() {
             gameId: String? = null,
             displayId: Int = Display.DEFAULT_DISPLAY,
             frontendSteamGame: Boolean = false,
+            restore: Boolean = false,
+            restoreSlot: String? = null,
         ) {
             SteamClientPrefetch.cancel()
             SessionState.activityDisplayId = displayId
             val intent = Intent(context, SessionService::class.java).putExtra(EXTRA_MODE, mode)
                 .putExtra(EXTRA_DISPLAY_ID, displayId)
                 .putExtra(EXTRA_ACTIVITY_DISPLAY_ID, displayId)
+            if (restore) intent.putExtra(EXTRA_RESTORE_SNAPSHOT, true)
+            if (restore && restoreSlot != null) intent.putExtra(EXTRA_SNAPSHOT_SLOT, restoreSlot)
             if (program != null) intent.putExtra(EXTRA_PROGRAM, program)
             if (programArgs != null) intent.putExtra(EXTRA_PROGRAM_ARGS, programArgs)
             if (steamUi != null) intent.putExtra(EXTRA_STEAM_UI, steamUi)
@@ -2820,6 +3114,17 @@ class SessionService : Service() {
             else context.startService(intent)
         }
 
+        /** Saves the running Steam session to storage and ends it. */
+        /** Saves the session to storage: through its screen when it has one up (which takes its picture first). */
+        fun saveToStorage(context: Context) {
+            val screen = SessionState.freezeScreen
+            if (screen != null) screen() else saveNow(context)
+        }
+
+        fun saveNow(context: Context) {
+            if (SessionState.running) context.startService(Intent(context, SessionService::class.java).setAction(ACTION_SAVE_SNAPSHOT))
+        }
+
         fun stop(context: Context) {
             if (!SessionState.running) {
                 SessionState.stopRequested = true
@@ -2827,6 +3132,12 @@ class SessionService : Service() {
                 return
             }
             context.startService(Intent(context, SessionService::class.java).setAction(ACTION_STOP))
+        }
+
+        /** Gives up a start that has not come up: a thaw keeps its frozen session, any other start is stopped as by [stop]. */
+        fun cancelThaw(context: Context) {
+            if (!SessionState.running) return stop(context)
+            context.startService(Intent(context, SessionService::class.java).setAction(ACTION_CANCEL_THAW))
         }
 
         fun beginPip(context: Context) {
