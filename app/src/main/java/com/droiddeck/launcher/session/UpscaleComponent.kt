@@ -7,6 +7,7 @@ import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.GameUpscaler
+import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
@@ -177,22 +178,50 @@ object UpscaleComponent {
     private val systemNpu: String? by lazy { runCatching { systemNpuArch() }.getOrNull() }
 
     /**
-     * This phone's NPU, or null. The phone's own QNN runtime first (any HTP generation, nothing to download);
-     * else the bundled QNN files: v79 on the Snapdragon 8 Elite, v81 on the 8 Elite Gen 5.
+     * The HTP generation the bundled QNN files serve on this chip: v79 on the Snapdragon 8 Elite and on the
+     * Dragonwing Q-8750 (CQ8725S, AYN Odin 3 / Odin 3 Portal, platform "sun"), v81 on the 8 Elite Gen 5 / 8 Gen 5.
      */
-    fun npu(model: String = SocNames.model()): Npu? {
-        systemNpu?.let { return Npu(it, systemLibs = true) }
+    internal fun packArch(model: String, platform: String): String? {
         val soc = SocNames.normalizedModel(model)
-        val arch = when {
-            soc.startsWith("SM8750") -> "v79"
+        return when {
+            soc.startsWith("SM8750") || soc.startsWith("CQ8725") -> "v79"
             soc.startsWith("SM8850") || soc.startsWith("SM8845") -> "v81"
+            soc.isEmpty() && platform.equals("sun", ignoreCase = true) -> "v79"
+            soc.isEmpty() && platform.equals("canoe", ignoreCase = true) -> "v81"
             else -> null
-        } ?: return null
-        val fastrpc = listOf("/dev/fastrpc-cdsp", "/dev/fastrpc-cdsp-secure", "/dev/adsprpc-smd").any { File(it).exists() }
-        return Npu(arch, systemLibs = false).takeIf { fastrpc }
+        }
+    }
+
+    private val FASTRPC_NODES = listOf("/dev/fastrpc-cdsp", "/dev/fastrpc-cdsp-secure", "/dev/adsprpc-smd")
+    private val CDSPRPC_LIBS = listOf("/vendor/lib64/libcdsprpc.so", "/system/vendor/lib64/libcdsprpc.so")
+
+    /**
+     * FastRPC to the compute DSP is there now. Checked on every call, never kept: the Odin 3 Portal's NPU is off at
+     * stock and its device node only appears once a kernel module switches it on, possibly after the app started.
+     */
+    internal fun fastRpcNow(nodes: List<String> = FASTRPC_NODES, libs: List<String> = CDSPRPC_LIBS): Boolean =
+        nodes.any { File(it).exists() } && libs.any { File(it).isFile }
+
+    private fun platform(): String = runCatching { GpuInfo.systemProperty("ro.board.platform") }.getOrDefault("")
+
+    /**
+     * This phone's NPU, or null. The phone's own QNN runtime first (any HTP generation, nothing to download);
+     * else the bundled QNN files ([packArch]). Either way only while FastRPC is there ([fastRpcNow]).
+     */
+    fun npu(model: String = SocNames.model(), fastRpc: Boolean = fastRpcNow()): Npu? {
+        if (!fastRpc) return null
+        systemNpu?.let { return Npu(it, systemLibs = true) }
+        return packArch(model, platform())?.let { Npu(it, systemLibs = false) }
     }
 
     fun npuArch(model: String = SocNames.model()): String? = npu(model)?.arch
+
+    /**
+     * The chip has an NPU these files serve but FastRPC is missing: the NPU is switched off (the Odin 3 Portal at
+     * stock). Null when the NPU works or the chip has none.
+     */
+    fun npuOffArch(model: String = SocNames.model(), fastRpc: Boolean = fastRpcNow()): String? =
+        if (fastRpc) null else systemNpu ?: packArch(model, platform())
 
     fun groups(engine: GameUpscaler.Engine, npu: Boolean = npuArch() != null): Set<Group> = buildSet {
         add(Group.CORE)
@@ -401,10 +430,13 @@ object UpscaleComponent {
     /** Session-wide guest variables: whether NPU engines can run here (and its HTP generation), and the bionic layer's manifest folder. */
     fun guestEnv(context: Context): List<String> {
         runCatching { runDir(context).mkdirs() }
-        val here = npu()
+        val fastRpc = fastRpcNow()
+        val here = npu(fastRpc = fastRpc)
+        // With the NPU switched off the arch still goes along: droiddeck-game-env checks FastRPC again at each launch.
+        val arch = here?.arch ?: npuOffArch(fastRpc = fastRpc)
         return listOfNotNull(
             "DROIDDECK_UPSCALE_NPU=" + (if (here != null) "1" else "0"),
-            here?.let { "DROIDDECK_UPSCALE_HTP_ARCH=${it.arch}" },
+            arch?.let { "DROIDDECK_UPSCALE_HTP_ARCH=$it" },
             "DROIDDECK_UPSCALE_LAYER=" + bionicLayerDir(context).absolutePath,
         )
     }

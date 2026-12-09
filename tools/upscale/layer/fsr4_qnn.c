@@ -180,6 +180,7 @@ static const char *htp_arch_from_soc(void) {
     // SoCs whose HTP skel ships with the layer's data files (adsp/libQnnHtpV79Skel.so, V81Skel.so).
     static const struct { const char *model_prefix, *platform, *arch; } k_socs[] = {
         {"SM8750", "sun", "v79"},   // Snapdragon 8 Elite
+        {"CQ8725", "sun", "v79"},   // Dragonwing Q-8750 (AYN Odin 3 / Odin 3 Portal): an 8 Elite part
         {"SM8850", "canoe", "v81"}, // Snapdragon 8 Elite Gen 5
     };
     char v[PROP_VALUE_MAX];

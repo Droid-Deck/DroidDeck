@@ -1299,6 +1299,14 @@ def upscale_control(engine, sharpness, npu_sync, run=None):
     os.replace(staged, os.path.join(run, "ctrl"))
 
 
+def upscale_npu_now(env):
+    """NPU engines can run: the app said so at session start, or the NPU was switched on since (FastRPC is there now)."""
+    if env.get("DROIDDECK_UPSCALE_NPU") == "1":
+        return True
+    return bool(env.get("DROIDDECK_UPSCALE_HTP_ARCH")) and any(
+        os.path.exists(node) for node in ("/dev/fastrpc-cdsp", "/dev/fastrpc-cdsp-secure", "/dev/adsprpc-smd"))
+
+
 def upscale_settings(env, prefix):
     """The game's upscaler choice -> DLL overrides, bridge folder, layer switch and the files the layer reads."""
     mode = (env.get("DROIDDECK_UPSCALE_MODE") or "").strip().lower()
@@ -1314,9 +1322,13 @@ def upscale_settings(env, prefix):
     engine = UPSCALE_ENGINE_ALIASES.get(engine, engine)
     if engine not in UPSCALE_ENGINES:
         engine = "fsr4_1_lite_gpu"
-    if engine in UPSCALE_NPU_FALLBACK and env.get("DROIDDECK_UPSCALE_NPU") != "1":
-        notes.append("no usable NPU on this device: %s runs as %s" % (engine, UPSCALE_NPU_FALLBACK[engine]))
-        engine = UPSCALE_NPU_FALLBACK[engine]
+    if engine in UPSCALE_NPU_FALLBACK:
+        if not upscale_npu_now(env):
+            notes.append("no usable NPU on this device: %s runs as %s" % (engine, UPSCALE_NPU_FALLBACK[engine]))
+            engine = UPSCALE_NPU_FALLBACK[engine]
+        elif env.get("DROIDDECK_UPSCALE_NPU") != "1":
+            result["DROIDDECK_UPSCALE_NPU"] = "1"
+            notes.append("NPU switched on since the session started: %s runs on it" % engine)
     try:
         sharpness = min(100, max(0, int(env.get("DROIDDECK_UPSCALE_SHARPNESS") or "55")))
     except ValueError:

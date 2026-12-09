@@ -43,6 +43,17 @@ class UpscalerSettingsTest(unittest.TestCase):
         env = {"DROIDDECK_UPSCALE_MODE": "off", "WINEDLLOVERRIDES": "dxgi=n"}
         self.assertEqual((env, []), MODULE["upscale_settings"](env, None))
 
+    def test_an_npu_switched_on_after_the_session_started_runs_npu_engines(self):
+        env = {"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_lite_npu",
+               "DROIDDECK_UPSCALE_NPU": "0", "DROIDDECK_UPSCALE_HTP_ARCH": "v79"}
+        with patch.object(MODULE["upscale_settings"].__globals__["os"].path, "exists", return_value=True):
+            result, _ = MODULE["upscale_settings"](env, None)
+        self.assertEqual("fsr4_1_lite_npu", result["DROIDDECK_UPSCALE_BACKEND"])
+        self.assertEqual("1", result["DROIDDECK_UPSCALE_NPU"])
+        with patch.object(MODULE["upscale_settings"].__globals__["os"].path, "exists", return_value=False):
+            result, _ = MODULE["upscale_settings"](env, None)
+        self.assertEqual("fsr4_1_lite_gpu", result["DROIDDECK_UPSCALE_BACKEND"])
+
     def test_fsr_mode_overrides_the_upscaler_dlls_without_spoofing(self):
         env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "WINEDLLOVERRIDES": "dxgi=n"}, None)
         self.assertEqual("1", env["DROIDDECK_UPSCALE"])
