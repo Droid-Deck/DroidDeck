@@ -6,6 +6,7 @@ import android.content.Context
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.LegacyDeviceConfigSync
 import com.droiddeck.launcher.core.WirelessAdbFix
+import com.droiddeck.launcher.core.WirelessAdbPairingService
 
 internal object LegacySyncRecoveryDialog {
     const val CANCELLED = "droiddeck:legacy-sync-recovery-cancelled"
@@ -23,6 +24,12 @@ internal object LegacySyncRecoveryDialog {
         isRecoveryFailure(error) -> error.removePrefix(RECOVERY_FAILED)
         else -> error
     }
+
+    fun startPairing(activity: Activity, enabled: Boolean, onStarted: () -> Unit): AlertDialog? =
+        request(activity, enabled, onCancelled = {}) { recoverLegacySync ->
+            WirelessAdbPairingService.start(activity, enabled, recoverLegacySync)
+            onStarted()
+        }
 
     fun request(
         activity: Activity,

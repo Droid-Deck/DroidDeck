@@ -1,7 +1,9 @@
 package com.droiddeck.launcher.frontend
 
+import com.droiddeck.launcher.assumeFilePermissionsEnforced
 import android.os.Environment
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.stores.StoreInstallRoot
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -61,6 +63,68 @@ class AddedExesTest {
         assertEquals(1, AddedGames.scan(app).size)
     }
 
+    @Test fun aPickedSteamInstallSurvivesFullScansWithAndWithoutAManifest() {
+        for (manifestFirst in listOf(false, true)) {
+            val storage = tmp.newFolder("Library-$manifestFirst")
+            val pick = exe(File(storage, "steamapps/common/Example/Example.exe"))
+            val other = exe(File(storage, "steamapps/common/Other/Other.exe"))
+            val manifest = File(storage, "steamapps/appmanifest_123.acf")
+            exe(File(storage, "steamapps/common/Unselected/Unselected.exe"))
+            File(storage, "steamapps/appmanifest_456.acf").writeText("\"installdir\" \"Unselected\"")
+            SessionPrefs.setAddedGamesDirs(app, emptyList())
+            SessionPrefs.setGameStorage(app, storage.path, "Card")
+            if (manifestFirst) manifest.writeText("\"installdir\" \"Example\"")
+            SessionPrefs.setAddedGameLaunch(app, pick.parentFile!!.path, "--custom")
+            val game = result(AddedGames.addExe(app, pick))
+            assertEquals(pick.path, AddedExes.list(app).single { it.folder == game.folder.path }.exe)
+            assertEquals(game.appId, AddedGames.scan(app).single { it.folder == game.folder }.appId)
+            manifest.writeText("\"installdir\" \"Example\"")
+            val scanned = AddedGames.scan(app).single { it.folder == game.folder }
+            assertEquals(game.appId, scanned.appId)
+            assertEquals(pick.path, scanned.exe.path)
+            assertEquals("--custom", scanned.launchOptions)
+            assertTrue(AddedGames.scan(app).none { it.folder.name == "Unselected" })
+            assertTrue(AddedGames.scan(app).any { it.exe == other })
+            AddedGames.remove(app, game.folder)
+            assertTrue(AddedGames.scan(app).none { it.folder == game.folder })
+            assertTrue(AddedGames.addExe(app, pick) is AddedGames.AddResult.Switched)
+            assertEquals(game.appId, AddedGames.scan(app).single { it.folder == game.folder }.appId)
+            AddedExes.drop(app, game.folder.path)
+        }
+    }
+
+    @Test fun reselectingTheCurrentExeKeepsItWhenTheRankingChanges() {
+        val storage = tmp.newFolder("Ranked")
+        exe(File(storage, "Example/Example.exe"))
+        exe(File(storage, "Example/Other.exe"))
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        SessionPrefs.setGameStorage(app, storage.path, "Card")
+        val folder = File(storage, "Example")
+        val current = AddedGames.scan(app).single { it.folder == folder }.exe
+        val other = listOf("Example.exe", "Other.exe").map { File(folder, it) }.single { it.path != current.path }
+        val existing = AddedGames.addExe(app, current)
+        assertTrue(existing is AddedGames.AddResult.Existing)
+        assertEquals(current.path, SessionPrefs.addedGameExe(app, folder.path))
+        File(folder, "MicrosoftGame.config").writeText("<Executable Name=\"${other.name}\" />")
+        assertEquals(other.path, AddedGames.rank(folder).exes.first().path)
+        assertEquals(current.path, AddedGames.scan(app).single { it.folder == folder }.exe.path)
+    }
+
+    @Test fun reselectingASteamInstallsExeThroughAnAliasStoresTheReachablePath() {
+        val storage = tmp.newFolder("Aliased")
+        val pick = exe(File(storage, "steamapps/common/Example/Example.exe"))
+        File(storage, "steamapps/appmanifest_123.acf").writeText("\"installdir\" \"Example\"")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        SessionPrefs.setGameStorage(app, storage.path, "Card")
+        val alias = File(tmp.newFolder("Links"), "Example.exe")
+        java.nio.file.Files.createSymbolicLink(alias.toPath(), pick.toPath())
+        assertTrue(AddedGames.addExe(app, alias) is AddedGames.AddResult.Existing)
+        assertEquals(pick.path, AddedExes.list(app).single { it.folder == pick.parentFile!!.path }.exe)
+        assertEquals(pick.path, SessionPrefs.addedGameExe(app, pick.parentFile!!.path))
+        assertEquals(pick.path, AddedGames.scan(app).single { it.folder == pick.parentFile }.exe.path)
+        AddedExes.drop(app, pick.parentFile!!.path)
+    }
+
     @Test fun anotherExeInTheSameGameSwitchesItsExe() {
         noGamesFolders()
         val first = onStorage("Games2/Hades/Hades.exe")
@@ -112,6 +176,148 @@ class AddedExesTest {
         assertEquals(listOf(pick.path), AddedGames.scan(app).map { it.exe.path })
     }
 
+    private fun result(r: AddedGames.AddResult): AddedGames.Game = when (r) {
+        is AddedGames.AddResult.Added -> r.game
+        is AddedGames.AddResult.Existing -> r.game
+        is AddedGames.AddResult.Switched -> r.game
+        else -> throw AssertionError("not added: $r")
+    }
+
+    private fun visualNovels(): File {
+        val storage = tmp.newFolder("PC Games")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        SessionPrefs.setGameStorage(app, storage.path, "SD card")
+        exe(File(storage, "VNs/Albatross/Albatross Log.exe"))
+        exe(File(storage, "VNs/Rance 01/Rance01.exe"))
+        exe(File(storage, "VNs/Angel Beats/SiglusEngine.exe"))
+        exe(File(storage, "VNs/Sayonara/SiglusEngine.exe"))
+        return storage
+    }
+
+    @Test fun aGroupFolderOnGameStorageListsEachGameInsideIt() {
+        val storage = visualNovels()
+        val vns = File(storage, "VNs")
+        assertEquals(listOf("Albatross", "Angel Beats", "Rance 01", "Sayonara").map { File(vns, it).path },
+            AddedGames.scan(app).map { it.folder.path })
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+    }
+
+    @Test fun aGroupFolderWithFoldersHoldingNoGameStillListsEachGame() {
+        val storage = visualNovels()
+        val vns = File(storage, "VNs")
+        File(vns, "steamapps/common").mkdirs()
+        File(vns, "Notes/readme.txt").apply { parentFile!!.mkdirs(); writeText("x") }
+        assertEquals(listOf("Albatross", "Angel Beats", "Rance 01", "Sayonara").map { File(vns, it).path },
+            AddedGames.scan(app).map { it.folder.path })
+        val pick = File(vns, "Rance 01/Rance01.exe")
+        assertEquals(pick.parentFile!!.path, result(AddedGames.addExe(app, pick)).folder.path)
+        assertEquals(4, AddedGames.scan(app).size)
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+    }
+
+    @Test fun anExePickedInAGroupFolderOnGameStorageIsItsOwnGame() {
+        val storage = visualNovels()
+        val vns = File(storage, "VNs")
+        SessionPrefs.setAddedGameExe(app, vns.path, File(vns, "Albatross/Albatross Log.exe").path)
+        for (pick in listOf("Rance 01/Rance01.exe", "Sayonara/SiglusEngine.exe", "Angel Beats/SiglusEngine.exe")) {
+            val game = result(AddedGames.addExe(app, File(vns, pick)))
+            assertEquals(File(vns, pick).parentFile!!.path, game.folder.path)
+        }
+        assertEquals(4, AddedGames.scan(app).size)
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+    }
+
+    @Test fun aRemovedGroupFolderOnGameStorageStaysRemoved() {
+        val storage = visualNovels()
+        val group = File(storage, "VNs")
+        val pick = File(group, "Rance 01/Rance01.exe")
+        AddedGames.remove(app, group)
+        val game = result(AddedGames.addExe(app, pick))
+        assertEquals(pick.parentFile!!.path, game.folder.path)
+        assertTrue(group.path in SessionPrefs.removedAddedGames(app))
+        assertEquals(listOf(pick.parentFile!!.path), AddedGames.scan(app).map { it.folder.path })
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+    }
+
+    @Test fun aSiblingExeOfAnAddedGameOnGameStorageSwitchesThatGame() {
+        val storage = tmp.newFolder("PC Games")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        SessionPrefs.setGameStorage(app, storage.path, "SD card")
+        val held = exe(File(storage, "Game/bin/Game.exe"))
+        val pick = exe(File(storage, "Game/launcher/Launcher.exe"))
+        val game = File(storage, "Game")
+        AddedExes.put(app, AddedExes.Entry(game.path, held.path))
+        val result = AddedGames.addExe(app, pick)
+        assertTrue(result is AddedGames.AddResult.Switched)
+        assertEquals(game.path, (result as AddedGames.AddResult.Switched).game.folder.path)
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+    }
+
+    @Test fun aHiddenFolderInAGroupIsAddedAsItsOwnGame() {
+        val storage = visualNovels()
+        val vns = File(storage, "VNs")
+        val pick = exe(File(vns, ".Gamma/Gamma.exe"))
+        val game = result(AddedGames.addExe(app, pick))
+        assertEquals(pick.parentFile!!.path, game.folder.path)
+        assertTrue(AddedGames.scan(app).any { it.folder.path == pick.parentFile!!.path })
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+    }
+
+    @Test fun aFolderThatDeclaresItsExeInASubfolderStaysOneGame() {
+        val storage = tmp.newFolder("PC Games")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        SessionPrefs.setGameStorage(app, storage.path, "SD card")
+        exe(File(storage, "Halo/Content/Halo.exe"))
+        exe(File(storage, "Halo/Tools/ModKit.exe"))
+        File(storage, "Halo/MicrosoftGame.config").writeText("<Game><Executable Name=\"Content\\Halo.exe\" /></Game>")
+        assertEquals(listOf(File(storage, "Halo").path), AddedGames.scan(app).map { it.folder.path })
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+    }
+
+    @Test fun aGroupFolderTheUserAddedAsOneGameStaysOneGame() {
+        val storage = visualNovels()
+        val vns = File(storage, "VNs")
+        AddedExes.put(app, AddedExes.Entry(vns.path, File(vns, "Albatross/Albatross Log.exe").path))
+        assertEquals(listOf(vns.path), AddedGames.scan(app).map { it.folder.path })
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+    }
+
+    @Test fun aGameWithBuildFoldersOnGameStorageStaysOneGame() {
+        val storage = tmp.newFolder("PC Games")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        SessionPrefs.setGameStorage(app, storage.path, "SD card")
+        exe(File(storage, "Oddworld/x64/Oddworld.exe"))
+        exe(File(storage, "Oddworld/x86/Oddworld.exe"))
+        exe(File(storage, "Episodes/Episode1/Episode1.exe"))
+        File(storage, "Episodes/Movies").mkdirs()
+        assertEquals(listOf("Episodes", "Oddworld").map { File(storage, it).path }, AddedGames.scan(app).map { it.folder.path })
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+    }
+
+    @Test fun aSiblingExeOfAGameOnGameStorageSwitchesThatGame() {
+        val storage = tmp.newFolder("PC Games")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        SessionPrefs.setGameStorage(app, storage.path, "SD card")
+        exe(File(storage, "Game/bin/Game.exe"))
+        val pick = exe(File(storage, "Game/launcher/Launcher.exe"))
+        val result = AddedGames.addExe(app, pick)
+        assertTrue(result is AddedGames.AddResult.Switched)
+        assertEquals(File(storage, "Game").path, (result as AddedGames.AddResult.Switched).game.folder.path)
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+    }
+
+    @Test fun aDeeperExeOfAGameOnGameStorageStillSwitchesThatGame() {
+        val storage = tmp.newFolder("PC Games")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        SessionPrefs.setGameStorage(app, storage.path, "SD card")
+        exe(File(storage, "Example/Example.exe"))
+        val deep = exe(File(storage, "Example/bin/Example64.exe"))
+        val result = AddedGames.addExe(app, deep)
+        assertTrue(result is AddedGames.AddResult.Switched)
+        assertEquals(File(storage, "Example").path, (result as AddedGames.AddResult.Switched).game.folder.path)
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+    }
+
     @Test fun anotherBuildOfTheSameExeInASiblingFolderSwitchesTheGame() {
         noGamesFolders()
         val held = onStorage("Games2/Oddworld/x64/Oddworld.exe")
@@ -122,6 +328,39 @@ class AddedExesTest {
         assertTrue(switched is AddedGames.AddResult.Switched)
         assertEquals(folder.path, (switched as AddedGames.AddResult.Switched).game.folder.path)
         assertEquals(listOf(other.path), AddedGames.scan(app).map { it.exe.path })
+    }
+
+    private fun routeEveryGameTo(steamApp: Int) {
+        val config = File(SessionPrefs.activeSteamRoot(app), "userdata/123/config").apply { mkdirs() }
+        val routes = org.json.JSONObject()
+        AddedGames.scan(app).forEach { routes.put(it.appId.toString(), steamApp) }
+        File(config, ".droiddeck-routes.json").writeText(routes.toString())
+    }
+
+    @Test fun anotherProgramOfASteamInstallIsNotRoutedToTheSteamApp() {
+        noGamesFolders()
+        val main = onStorage("Games2/The Binding of Isaac Rebirth/isaac-ng.exe")
+        val launcher = onStorage("Games2/The Binding of Isaac Rebirth/REPENTOGONLauncher.exe")
+        AddedExes.put(app, AddedExes.Entry(main.parent!!, launcher.path))
+        routeEveryGameTo(250900)
+        val game = AddedGames.scan(app).single()
+        assertEquals(launcher.path, game.exe.path)
+        assertEquals(main.path, game.candidates.first().path)
+        assertNull(game.steamAppId)
+        assertTrue(!game.steamProgram)
+        assertTrue(File(AddedGames.writeListing(app, listOf(game), emptyList()).path).readText().contains("\"route\":false"))
+    }
+
+    @Test fun theSteamAppsOwnProgramStillRoutesToTheSteamApp() {
+        noGamesFolders()
+        val main = onStorage("Games2/The Binding of Isaac Rebirth/isaac-ng.exe")
+        onStorage("Games2/The Binding of Isaac Rebirth/REPENTOGONLauncher.exe")
+        AddedExes.put(app, AddedExes.Entry(main.parent!!, main.path))
+        routeEveryGameTo(250900)
+        val game = AddedGames.scan(app).single()
+        assertEquals(250900, game.steamAppId)
+        assertTrue(game.steamProgram)
+        assertTrue(!File(AddedGames.writeListing(app, listOf(game), emptyList()).path).readText().contains("route"))
     }
 
     @Test fun aDifferentGameWithANumberedNameIsNotTakenAsAnotherBuild() {
@@ -166,6 +405,7 @@ class AddedExesTest {
     }
 
     @Test fun anExeInAFolderTheAppCannotReadIsNotAdded() {
+        assumeFilePermissionsEnforced()
         noGamesFolders()
         val outside = exe(File(tmp.newFolder("elsewhere"), "Game/Game.exe"))
         outside.parentFile!!.setReadable(false)
@@ -220,6 +460,15 @@ class AddedExesTest {
         assertEquals(3, guests.size)
         assertEquals(3, guests.toSet().size)
         assertEquals("$clash-2", guests.last())
+    }
+
+    @Test fun aFolderNamedStoresIsNotBoundOverTheInternalStoreRoot() {
+        noGamesFolders()
+        val stores = File(tmp.newFolder("card"), "Stores").apply { exe(File(this, "One/One.exe")) }
+        val result = AddedGames.addFolder(app, stores)
+        val guest = SessionPrefs.gameFolderBinds(app).single().second
+        assertTrue(guest != StoreInstallRoot.INTERNAL_GUEST && guest.startsWith("${AddedGames.GUEST_DIR}/Stores-"))
+        assertEquals("$guest/One/One.exe", result.added.single().guestExe)
     }
 
     @Test fun aRemovedSingleExeGameStaysOffUntilPickedAgain() {

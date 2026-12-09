@@ -31,7 +31,6 @@ inline XrGpuFrameState xr_gpu_frame_state(const XrGpuFrame &frame, uint32_t widt
     return now - frame.header.captured_ns > 200000000LL ? XrGpuFrameState::Stale : XrGpuFrameState::Ready;
 }
 
-// SEQPACKET keeps descriptor transfer and its metadata in one indivisible message.
 inline bool xr_gpu_send(int socket, const void *data, size_t size, const int *fds = nullptr, unsigned count = 0) {
     if (count > XR_GPU_SLOTS) return false;
     iovec bytes{const_cast<void *>(data), size};
@@ -110,6 +109,21 @@ public:
         uint64_t ack{};
         if (!xr_gpu_send(socket_, &frame, sizeof(frame)) || !xr_gpu_wait(socket_, 5000)
             || !xr_gpu_receive(socket_, &ack, sizeof(ack)) || ack != header.frame_id) { Close(); return false; }
+        return true;
+    }
+    bool Post(const DroidDeckXrFrameHeader &header, uint32_t slot, uint32_t flags = 0) {
+        if (socket_ < 0 || slot >= XR_GPU_SLOTS || (flags & ~XR_GPU_BGRA) || !xr_frame_valid(header)) return false;
+        XrGpuFrame frame; frame.header = header; frame.slot = slot; frame.flags = flags;
+        if (!xr_gpu_send(socket_, &frame, sizeof(frame))) { Close(); return false; }
+        return true;
+    }
+    template <typename Visit> bool Acks(int timeout, Visit visit) {
+        if (socket_ < 0) return false;
+        while (xr_gpu_wait(socket_, timeout)) {
+            uint64_t ack{};
+            if (!xr_gpu_receive(socket_, &ack, sizeof(ack)) || !visit(ack)) { Close(); return false; }
+            timeout = 0;
+        }
         return true;
     }
     void Close() { if (socket_ >= 0) close(socket_); socket_ = -1; }

@@ -3,6 +3,7 @@ package com.droiddeck.launcher.core
 import android.app.Application
 import android.content.Context
 import android.provider.Settings
+import com.droiddeck.launcher.runtime.GuestWorkers
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -25,6 +26,7 @@ class WirelessAdbVerificationTest {
 
     @Before
     fun setUp() {
+        GuestWorkers.sessionRootUncounted = false
         Settings.Global.putString(context.contentResolver, "settings_enable_monitor_phantom_procs", "true")
         rememberUnlimitedCount()
         assertEquals(PhantomProcessStatus.DISABLED, PhantomProcessLimit.read(context))
@@ -37,8 +39,34 @@ class WirelessAdbVerificationTest {
 
     @After
     fun tearDown() {
+        GuestWorkers.sessionRootUncounted = null
         PhantomProcessLimit.clearVerification()
         pairingFiles.forEach { File(context.noBackupFilesDir, it).delete() }
+    }
+
+    @Test
+    fun guestWorkersStillHandleTheLimitWhenVerificationIsUnavailable() {
+        PhantomProcessLimit.clearVerification()
+        GuestWorkers.sessionRootUncounted = true
+
+        assertEquals(PhantomProcessStatus.UNCOUNTED, PhantomProcessLimit.read(context))
+        assertFalse(PhantomProcessLimit.blocksSteam(PhantomProcessLimit.read(context)))
+    }
+
+    @Test
+    fun explicitDisabledSettingStillTakesPrecedenceOverGuestWorkers() {
+        GuestWorkers.sessionRootUncounted = true
+
+        assertEquals(PhantomProcessStatus.DISABLED, PhantomProcessLimit.read(context))
+    }
+
+    @Test
+    fun oldAndroid12AcknowledgementAloneDoesNotApproveCountedProcesses() {
+        PhantomProcessLimit.clearVerification()
+        context.getSharedPreferences("phantom-process-limit", Context.MODE_PRIVATE)
+            .edit().putBoolean("android12-off", true).commit()
+
+        assertEquals(PhantomProcessStatus.UNREADABLE, PhantomProcessLimit.read(context, 31))
     }
 
     private fun rememberUnlimitedCount() {

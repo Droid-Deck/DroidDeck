@@ -7,6 +7,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.AddedGames
 import com.droiddeck.launcher.runtime.BattleNet
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.session.GameStorage
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.InstalledStoreGame
 import com.droiddeck.launcher.stores.Store
@@ -130,13 +131,13 @@ object BattleNetClient {
         StoresState.post { opener?.invoke(args) }
     }
 
-    fun library(context: Context, root: File = preferred(context)): List<String> =
-        AddedGames.guestPath(context, StoreInstallRoot.storeDir(root, Store.BATTLENET))?.let { listOf("--library", it) }.orEmpty()
+    fun library(context: Context, root: File? = preferred(context)): List<String> =
+        root?.let { AddedGames.guestPath(context, StoreInstallRoot.storeDir(it, Store.BATTLENET)) }?.let { listOf("--library", it) }.orEmpty()
 
-    internal fun preferred(context: Context): File {
+    internal fun preferred(context: Context): File? {
         val second = StoreInstallRoot.libraryRoot(context)?.absolutePath
         return StoreInstallRoot.targets(context).firstOrNull { it.root.absolutePath == second && (it.root.isDirectory || it.root.mkdirs()) }?.root
-            ?: StoreInstallRoot.internalRoot(context)
+            ?: StoreInstallRoot.internalRoot(context).takeIf { second == null && !GameStorage.disconnected(context) }
     }
 
     fun installGame(context: Context, uid: String, root: File) {
@@ -192,6 +193,7 @@ object BattleNetBackend : StoreBackend {
     override fun install(context: Context, item: CatalogItem, root: File) {
         if (!BattleNetInstall.headless(item)) return BattleNetClient.installGame(context, item.id, root)
         val app = context.applicationContext
+        BattleNetInstall.updateFolder(item)?.let { return BattleNetInstall.enqueue(app, item, it, update = true) }
         BattleNetInstall.enqueue(app, item, StoreInstallRoot.folderFor(app, store, item.id, item.title, root))
     }
 
@@ -204,7 +206,8 @@ object BattleNetBackend : StoreBackend {
     fun installedGames(context: Context): List<InstalledStoreGame> = installed(context).map { game ->
         val art = BattleNet.art(context, game.title)
         val cover = art.cover?.let { Uri.fromFile(it).toString() }
-        InstalledStoreGame(StoreGameSidecar(store, game.title.uid, game.name, "", cover = cover, hero = art.header?.let { Uri.fromFile(it).toString() } ?: cover), game.folder)
+        InstalledStoreGame(StoreGameSidecar(store, game.title.uid, game.name, "", installedAt = game.folder.lastModified(),
+            cover = cover, hero = art.header?.let { Uri.fromFile(it).toString() } ?: cover), game.folder)
     }
 
     private fun shelves(context: Context): StoreShelves {

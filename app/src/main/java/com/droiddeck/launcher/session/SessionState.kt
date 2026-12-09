@@ -43,8 +43,13 @@ object SessionState {
     @Volatile
     var stopRequested = false
 
+    val startLock = Any()
+
     @Volatile
     var running = false
+    /** Zoom level retained across activity recreation for the active session. */
+    @Volatile
+    var gameZoom = 1.0f
     @Volatile
     var activityDisplayId = 0
     @Volatile
@@ -54,9 +59,23 @@ object SessionState {
     var suspended by mutableStateOf(false)
     var resumeRequested by mutableStateOf(false)
     var resuming by mutableStateOf(false)
+    /** A freeze has begun and has not finished; it already chose which processes it stops. */
+    @Volatile var suspending = false
     var resumeFailures by mutableIntStateOf(0)
     var resumeFailed by mutableStateOf(false)
     var manualPause by mutableStateOf(false)
+    /** The session is being saved to storage (SessionSnapshots). */
+    var savingSnapshot by mutableStateOf(false)
+    /** How far the save has got, 0..1, and whether it finished (until the session it ended is gone). */
+    var snapshotProgress by mutableStateOf(0f)
+    var snapshotSealed by mutableStateOf(false)
+    /** The session's screen, while it is up: asked to save, it takes the session's picture and then saves. */
+    @Volatile var freezeScreen: (() -> Unit)? = null
+    /** Saves to storage that have finished, and why the last one failed (null when it worked). */
+    @Volatile var snapshotSaves = 0
+    @Volatile var snapshotFailure: String? = null
+    /** The running session can be saved to storage: it started with snapshots on, or from a snapshot. */
+    var snapshotsOn by mutableStateOf(false)
     @Volatile var pipActive = false
     @Volatile
     var program: String? = null
@@ -70,11 +89,50 @@ object SessionState {
     var steamUrl: String? = null
     @Volatile
     var steamClientArch: String? = null
-    // A Play SteamVR request can arrive while an existing session is visible.
-    // Wake the status/launch effect even if no glasses surface has attached yet.
     var steamVr by mutableStateOf(false)
+    @Volatile
     var relaunch: android.content.Intent? = null
+    @Volatile
+    private var relaunchSessionId: String? = null
+    @Volatile
+    private var relaunchStopRequested = false
+
+    fun queueRelaunch(intent: android.content.Intent) {
+        synchronized(this) {
+            relaunch = intent
+            relaunchSessionId = sessionId
+            relaunchStopRequested = false
+        }
+    }
+
+    fun confirmRelaunchStop() {
+        synchronized(this) {
+            relaunchStopRequested = relaunch != null && relaunchSessionId == sessionId
+        }
+    }
+
+    fun takeRelaunch(): android.content.Intent? = synchronized(this) {
+        val next = relaunch
+        val valid = relaunchStopRequested && relaunchSessionId == sessionId
+        relaunch = null
+        relaunchSessionId = null
+        relaunchStopRequested = false
+        next.takeIf { valid }
+    }
+
+    fun clearRelaunch() {
+        synchronized(this) {
+            relaunch = null
+            relaunchSessionId = null
+            relaunchStopRequested = false
+        }
+    }
+
     @JvmStatic var hdr = false
+
+    @JvmStatic var hdrCapable = false
+
+    @JvmStatic var hdrDisplay = false
 
     @Volatile private var deckPadValue = false
     @JvmStatic var deckPad: Boolean
@@ -90,8 +148,14 @@ object SessionState {
     @Volatile var padBridge: com.droiddeck.launcher.input.PadBridge? = null
 
     @Volatile var secondScreenMode = com.droiddeck.launcher.input.SecondScreenMode.NONE
+    @Volatile var bottomMenu = false
     @Volatile var secondScreenDisplay = -1
     @Volatile var secondScreenAutoOpened = false
+    @Volatile var secondScreenProvisional = false
+    @Volatile var secondScreenAutomatic = false
+    @Volatile var gameOnBottom = false
+
+    @Volatile var steamLibraryMounts: Map<String, java.io.File> = emptyMap()
 
     @Volatile
     var mode = "steam"
@@ -100,13 +164,20 @@ object SessionState {
     var outputSize: Pair<Int, Int> = Pair(1920, 1080)
 
     @Volatile
+    var followScales: Pair<Float?, Float?> = null to null
+
+    @Volatile
     var followScreen = false
+    var followScale = 1f
 
     @Volatile
     var refreshHz: Float = 60f
 
     @Volatile
     var upscaleRatio: Float = 0f
+
+    @Volatile
+    var fpsLimit: Int = 0
 
     @Volatile
     var firstFrameSeen = false

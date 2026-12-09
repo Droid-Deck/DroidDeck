@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.session
 
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
@@ -33,11 +35,12 @@ class SessionSuspendControllerTest {
         val urgent = fixture.signals.filter { it.signal == URG }
         assertEquals(listOf(GAME), urgent.map { it.pid })
         assertTrue(fixture.signals.indexOfFirst { it.signal == URG } < fixture.signals.indexOfFirst { it.signal == STOP })
-        assertEquals("1", fixture.control.readText())
+        assertEquals(listOf<String?>("1"), fixture.held)
+        assertEquals("0", fixture.control.readText())
         assertEquals(listOf(Triple(1, 1_000_000L, 3_000_000L)), fixture.pagedOut)
         assertEquals(0, fixture.unacknowledged)
         assertTrue(fixture.game.threads.all { it.state == 't' })
-        assertFalse(File(fixture.control.parentFile, ".bl-zram.ack.$GAME").exists())
+        assertFalse(File(fixture.control.parentFile, ".dd-zram.ack.$GAME").exists())
     }
 
     @Test fun unchangedSwapIsNotTakenForAFinishedPageOut() {
@@ -47,6 +50,22 @@ class SessionSuspendControllerTest {
         var stoppedEarly = false
         fixture.afterSleep = {
             if (fixture.now == 3000L) fixture.handlerStalls = false
+            if (fixture.handlerStalls && fixture.signals.any { it.signal == STOP }) stoppedEarly = true
+        }
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        assertFalse(stoppedEarly)
+        assertEquals(0, fixture.unacknowledged)
+    }
+
+    @Test fun aTrimAcknowledgementIsNotTakenForAFinishedPageOut() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.handlerStalls = true
+        val ack = File(fixture.control.parentFile, ".dd-zram.ack.$GAME")
+        var stoppedEarly = false
+        fixture.afterSleep = {
+            if (fixture.now == 3000L) fixture.handlerStalls = false
+            if (fixture.handlerStalls && fixture.signals.any { it.signal == URG }) ack.writeText("4096")
             if (fixture.handlerStalls && fixture.signals.any { it.signal == STOP }) stoppedEarly = true
         }
         fixture.controller.freeze(pageOut = true) { assertTrue(it) }
@@ -84,6 +103,202 @@ class SessionSuspendControllerTest {
         disabled.controller.freeze(pageOut = true) { assertTrue(it) }
         assertFalse(disabled.signals.any { it.signal == URG })
         assertTrue(disabled.pagedOut.isEmpty())
+    }
+
+    @Test fun resumeReadsThePagedOutMemoryBack() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        val before = fixture.signals.size
+        fixture.controller.resume { assertTrue(it) }
+        val resumed = fixture.signals.drop(before)
+        assertEquals(listOf(GAME), resumed.filter { it.signal == URG }.map { it.pid })
+        assertTrue(resumed.indexOfLast { it.signal == CONT } < resumed.indexOfFirst { it.signal == URG })
+        assertEquals("0", fixture.control.readText())
+        assertEquals(listOf(Triple(1, 0L, 3_000_000L)), fixture.pagedIn)
+        assertTrue(fixture.game.threads.all { it.state == 'S' })
+        val again = fixture.signals.size
+        fixture.controller.freeze { assertTrue(it) }
+        fixture.controller.resume { assertTrue(it) }
+        assertFalse(fixture.signals.drop(again).any { it.signal == URG })
+        assertEquals(1, fixture.pagedIn.size)
+    }
+
+    @Test fun aSpillWritesThePreloadedGuestsToStorageBeforeTheyStop() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        assertEquals(listOf<String?>("4"), fixture.held)
+        assertTrue(fixture.signals.indexOfFirst { it.signal == URG } < fixture.signals.indexOfFirst { it.signal == STOP })
+        assertEquals(listOf(1 to 4_000_000L), fixture.spills)
+        assertTrue(fixture.pagedOut.isEmpty())
+        assertTrue(fixture.game.threads.all { it.state == 't' })
+        assertFalse(File(fixture.control.parentFile, ".dd-zram.ack.$GAME").exists())
+        assertFalse(File(fixture.control.parentFile, ".dd-zram.hold").exists())
+    }
+
+    @Test fun resumeMovesTheCounterBeforeContinuingAndWaitsForTheRestore() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        val before = fixture.signals.size
+        var reported = false
+        fixture.controller.resume {
+            assertTrue(it)
+            // reported once the helper has put the memory back and let the game go, not at SIGCONT
+            assertEquals(listOf(1 to 0), fixture.restores)
+            assertTrue(fixture.game.threads.none { thread -> thread.state == 't' })
+            reported = true
+        }
+        assertTrue(reported)
+        assertEquals(listOf<String?>("1"), fixture.resumeAtContinue)
+        assertFalse(fixture.signals.drop(before).any { it.signal == URG })
+        assertEquals(listOf(1 to 0), fixture.restores)
+        assertTrue(fixture.pagedIn.isEmpty())
+        assertFalse(File(fixture.control.parentFile, ".dd-zram.restored.$GAME").exists())
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf<String?>("1", "2"), fixture.resumeAtContinue)
+        assertEquals(2, fixture.restores.size)
+    }
+
+    @Test fun aResumeWhoseCounterCannotMoveFailsAndCanBeRetried() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        val counter = File(fixture.control.parentFile, ".dd-zram.resume").apply { delete(); mkdirs() }
+        val before = fixture.signals.size
+        fixture.controller.resume { assertFalse(it) }
+        assertFalse(fixture.signals.drop(before).any { it.signal == CONT })
+        counter.delete()
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf<String?>("1"), fixture.resumeAtContinue)
+        assertEquals(listOf(1 to 0), fixture.restores)
+    }
+
+    @Test fun aCancelledFreezeWaitsForASpillUnderWay() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.spillUnderWayPolls = 3
+        val ack = File(fixture.control.parentFile, ".dd-zram.ack.$GAME")
+        fixture.afterSleep = { if (ack.isFile && ack.readText() == "-1") fixture.controller.cancelFreeze() }
+        fixture.controller.freeze(pageOut = true, spill = true) { assertFalse(it) }
+        assertEquals(listOf(1 to 4_000_000L), fixture.spills)
+        assertEquals(listOf<String?>("1"), fixture.resumeAtContinue)
+        assertEquals(listOf(1 to 0), fixture.restores)
+    }
+
+    @Test fun aGuestThatCouldNotSpillIsReadBackFromZram() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.spillFallsBack = true
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        assertEquals(listOf(0 to 0L), fixture.spills)
+        val before = fixture.signals.size
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf(GAME), fixture.signals.drop(before).filter { it.signal == URG }.map { it.pid })
+        assertTrue(fixture.restores.isEmpty())
+        assertEquals(1, fixture.pagedIn.size)
+    }
+
+    @Test fun aSpillCutShortByACancelledFreezeIsStillRestored() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.afterSleep = { if (fixture.spills.isNotEmpty()) fixture.controller.cancelFreeze() }
+        fixture.controller.freeze(pageOut = true, spill = true) { assertFalse(it) }
+        assertEquals(listOf<String?>("1"), fixture.resumeAtContinue)
+        assertEquals(listOf(1 to 0), fixture.restores)
+    }
+
+    @Test fun theMonitorIsHeldOffWhilePagingOutAndReadingBack() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        val hold = File(fixture.control.parentFile, ".dd-zram.hold")
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        assertFalse(hold.exists())
+        fixture.controller.resume { assertTrue(it) }
+        assertFalse(hold.exists())
+        assertEquals(listOf<String?>("1", "0"), fixture.held)
+    }
+
+    @Test fun noReadBackAfterAFreezeWithoutPageOut() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze { assertTrue(it) }
+        fixture.controller.resume { assertTrue(it) }
+        assertFalse(fixture.signals.any { it.signal == URG })
+        assertTrue(fixture.pagedIn.isEmpty())
+    }
+
+    @Test fun aTrimRequestInTheControlFileDoesNotReplaceThePageOut() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.afterSleep = { fixture.control.writeText("2 4096\n") }
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf<String?>("1", "0"), fixture.held)
+        assertEquals("2 4096\n", fixture.control.readText())
+        assertEquals(listOf(Triple(1, 1_000_000L, 3_000_000L)), fixture.pagedOut)
+        assertEquals(listOf(Triple(1, 0L, 3_000_000L)), fixture.pagedIn)
+    }
+
+    @Test fun readBackIsSkippedWhenAvailableMemoryCannotTakeIt() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.availableKb = 3_500_000L
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        val before = fixture.signals.size
+        fixture.controller.resume { assertTrue(it) }
+        assertFalse(fixture.signals.drop(before).any { it.signal == URG })
+        assertEquals(listOf<String?>("1"), fixture.held)
+        assertEquals(listOf(Triple(0, 3_000_000L, 3_000_000L)), fixture.pagedIn)
+    }
+
+    @Test fun readBackNeedsTwiceTheSwapAvailable() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.availableKb = 5_500_000L
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        val before = fixture.signals.size
+        fixture.controller.resume { assertTrue(it) }
+        assertFalse(fixture.signals.drop(before).any { it.signal == URG })
+        assertEquals(listOf(Triple(0, 3_000_000L, 3_000_000L)), fixture.pagedIn)
+    }
+
+    @Test fun readBackKeepsATenthOfMemTotalAvailable() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.totalKb = 40_000_000L
+        fixture.availableKb = 6_500_000L
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        val before = fixture.signals.size
+        fixture.controller.resume { assertTrue(it) }
+        assertFalse(fixture.signals.drop(before).any { it.signal == URG })
+        assertEquals(listOf(Triple(0, 3_000_000L, 3_000_000L)), fixture.pagedIn)
+    }
+
+    @Test fun cancelledFreezeReadsBackWhatThePageOutAlreadyMoved() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.afterSleep = { if (fixture.now >= 200 && fixture.signals.none { it.signal == STOP }) fixture.controller.cancelFreeze() }
+        fixture.controller.freeze(pageOut = true) { assertFalse(it) }
+        assertFalse(fixture.signals.any { it.signal == STOP })
+        assertEquals(2, fixture.signals.count { it.signal == URG })
+        assertEquals(listOf<String?>("1", "0"), fixture.held)
+        assertEquals(1, fixture.pagedIn.single().first)
+        assertEquals(0L, fixture.pagedIn.single().second)
+        assertTrue(fixture.pagedIn.single().third > 0L)
+    }
+
+    @Test fun cancelledFreezeLeavesAPendingPageOutHandlerReadingBack() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.handlerStalls = true
+        fixture.afterSleep = { if (fixture.now >= 500) fixture.controller.cancelFreeze() }
+        fixture.controller.freeze(pageOut = true) { assertFalse(it) }
+        assertEquals(2, fixture.signals.count { it.signal == URG })
+        assertEquals(listOf<String?>("1", "0"), fixture.held)
+        assertEquals(Triple(1, 0L, 0L), fixture.pagedIn.single())
     }
 
     @Test fun cpuMustBeStableAcrossTwoCompleteSnapshots() {
@@ -166,6 +381,43 @@ class SessionSuspendControllerTest {
         val before = fixture.signals.size
         fixture.controller.freeze { assertTrue(it) }
         assertFalse(fixture.signals.drop(before).any { it.pid == helper.pid })
+    }
+
+    @Test fun frozenTimeIsAddedToTheGuestClockBeforeItContinues() {
+        val fixture = fixture(17)
+        fixture.clock.writeBytes(shift(5_000_000L))
+        fixture.controller.freeze { assertTrue(it) }
+        fixture.clock.delete()
+        fixture.clock.writeBytes(shift(5_000_000L))
+        fixture.now += 90_000L
+        fixture.controller.resume { assertTrue(it) }
+        val expected = 5_000_000L + 90_000L * 1_000_000L
+        assertEquals(5_000_000L, fixture.clockAtMapping)
+        assertEquals(expected, fixture.clockAtContinue)
+        assertEquals(expected, shift(fixture.clock))
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(expected, shift(fixture.clock))
+        fixture.controller.freeze { assertTrue(it) }
+        fixture.now += 1_000L
+        fixture.controller.closeAndResume {}
+        assertEquals(expected + 1_000L * 1_000_000L, shift(fixture.clock))
+    }
+
+    @Test fun rolledBackFreezeLeavesTheGuestClockAlone() {
+        val fixture = fixture(17)
+        fixture.clock.writeBytes(shift(0L))
+        fixture.neverStop = true
+        fixture.controller.freeze { assertFalse(it) }
+        fixture.controller.resume { }
+        assertEquals(0L, shift(fixture.clock))
+    }
+
+    @Test fun missingClockFileIsNotCreated() {
+        val fixture = fixture(17)
+        fixture.controller.freeze { assertTrue(it) }
+        fixture.now += 5_000L
+        fixture.controller.resume { assertTrue(it) }
+        assertFalse(fixture.clock.exists())
     }
 
     @Test fun timeoutRollsBackAllKnownProcessesAndAudio() {
@@ -312,6 +564,10 @@ class SessionSuspendControllerTest {
         assertEquals(0, fixture.audioSuspends)
     }
 
+    private fun shift(value: Long) = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(value).array()
+
+    private fun shift(file: File) = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN).long
+
     private fun fixture(count: Int, executor: QueueExecutor = InlineExecutor()) =
         Fixture(temporary.newFolder(), temporary.newFolder(), count, executor)
 
@@ -325,6 +581,7 @@ class SessionSuspendControllerTest {
         val groups = mutableListOf(root, game)
         val helpers = mutableListOf<Int>()
         val signals = mutableListOf<SentSignal>()
+        val held = mutableListOf<String?>()
         var rootPid = ROOT
         var now = 0L
         var audioSuspends = 0
@@ -336,29 +593,54 @@ class SessionSuspendControllerTest {
         var emptyGameTasks = false
         var rootGone = false
         var afterSleep: (() -> Unit)? = null
-        val control = File(tmp, ".bl-zram")
+        val control = File(tmp, ".dd-zram")
+        val clock = File(tmp, ".dd-clock")
+        var clockAtContinue: Long? = null
+        var clockAtMapping: Long? = null
         val pagedOut = mutableListOf<Triple<Int, Long, Long>>()
+        val pagedIn = mutableListOf<Triple<Int, Long, Long>>()
+        var availableKb = 8_000_000L
+        var totalKb = 16_000_000L
         private var gameResidentKb = 4_000_000L
         private var gameSwapKb = 0L
         private var pagingOut = false
+        private var pagingIn = false
         var unacknowledged = -1
         var handlerStalls = false
         var handlerReplaced = false
+        var spillFallsBack = false
+        var spillUnderWayPolls = 0
+        val spills = mutableListOf<Pair<Int, Long>>()
+        val restores = mutableListOf<Pair<Int, Int>>()
+        val resumeAtContinue = mutableListOf<String?>()
+        private var spilling = false
+        private var spilledBase: String? = null
+        private var restoring = false
+        private var restorePolls = 0
+        private val resume = File(tmp, ".dd-zram.resume")
         private var continuing = false
         val controller = SessionSuspendController(
             { rootPid }, { helpers }, { audioSuspends++ }, { audioResumes++ },
             proc, ::signal, ::threadSignal, ::sleep, { now }, executor,
             zramControl = control,
+            clockControl = clock,
+            mapClockControl = { clockAtMapping = ByteBuffer.wrap(it.readBytes()).order(ByteOrder.LITTLE_ENDIAN).long },
+            nowNanos = { now * 1_000_000L },
             pagedOut = { processes, unacknowledged, resident, swap, _, _ ->
                 pagedOut += Triple(processes, resident, swap)
                 this.unacknowledged = unacknowledged
             },
+            pagedIn = { processes, swap, swapBefore, _, _ -> pagedIn += Triple(processes, swap, swapBefore) },
+            spilled = { processes, spilledKb, _, _ -> spills += processes to spilledKb },
+            restored = { processes, unacknowledged, _, _ -> restores += processes to unacknowledged },
         )
 
         init { sync() }
 
         private fun signal(pid: Int, signal: Int) {
             signals += SentSignal(pid, signal)
+            val request = if (signal == URG) File(control.parentFile, "${control.name}.hold").takeIf { it.isFile }?.readText() else null
+            if (signal == URG) held += request
             val group = groups.first { it.pid == pid }
             if (signal == STOP) {
                 continuing = false
@@ -367,10 +649,16 @@ class SessionSuspendControllerTest {
                     it.state !in listOf('T', 't', 'Z', 'X') && !(neverStop && it == game.threads.last())
                 }?.state = 't'
             } else if (signal == URG) {
-                pagingOut = true
+                if (request == "4") spilling = true
+                else if (request == "0") { pagingOut = false; pagingIn = true } else pagingOut = true
             } else if (signal == CONT) {
+                if (pid == GAME) resumeAtContinue += resume.takeIf { it.isFile }?.readText()
+                if (clockAtContinue == null && clock.isFile) {
+                    clockAtContinue = ByteBuffer.wrap(clock.readBytes()).order(ByteOrder.LITTLE_ENDIAN).long
+                }
                 continuing = true
-                if (!(pid == GAME && blockGameContinue)) group.threads.forEach { if (it.state != 'Z') it.state = 'S' }
+                // a spilled game stays parked by its helper until the memory is back
+                if (!(pid == GAME && (blockGameContinue || restoring))) group.threads.forEach { if (it.state != 'Z') it.state = 'S' }
             }
             sync()
         }
@@ -386,6 +674,30 @@ class SessionSuspendControllerTest {
 
         private fun sleep(millis: Long) {
             now += millis
+            if (spilling && spillUnderWayPolls > 0) {
+                spillUnderWayPolls--
+                File(control.parentFile, "${control.name}.ack.$GAME").writeText("-1")
+            } else if (spilling) {
+                spilling = false
+                val ack = File(control.parentFile, "${control.name}.ack.$GAME")
+                if (spillFallsBack) {
+                    gameSwapKb += gameResidentKb
+                    gameResidentKb = 0L
+                    ack.writeText("0")
+                } else {
+                    spilledBase = resume.takeIf { it.isFile }?.readText()
+                    ack.writeText(gameResidentKb.toString())
+                    gameResidentKb = 0L
+                    restoring = true
+                    restorePolls = 0
+                }
+            }
+            if (restoring && continuing && resume.takeIf { it.isFile }?.readText() != spilledBase && ++restorePolls >= 5) {
+                restoring = false
+                gameResidentKb = 4_000_000L
+                File(control.parentFile, "${control.name}.restored.$GAME").writeText("120")
+                game.threads.forEach { if (it.state != 'Z') it.state = 'S' }
+            }
             if (pagingOut && !handlerReplaced) {
                 File(control.parentFile, "${control.name}.ack.$GAME").apply { if (!exists()) writeText("") }
             }
@@ -398,6 +710,12 @@ class SessionSuspendControllerTest {
                     pagingOut = false
                 }
             }
+            if (pagingIn) {
+                val moved = minOf(gameSwapKb, 1_000_000L)
+                gameSwapKb -= moved
+                gameResidentKb += moved
+                if (gameSwapKb == 0L) pagingIn = false
+            }
             if (root.threads.first().state != 'T' && !continuing) game.threads.forEach {
                 if (it.state != 'Z') { it.state = 'S'; it.cpu++ }
             }
@@ -406,6 +724,7 @@ class SessionSuspendControllerTest {
         }
 
         fun sync() {
+            File(proc, "meminfo").writeText("MemTotal:\t$totalKb kB\nMemFree:\t1000 kB\nMemAvailable:\t$availableKb kB\n")
             for (group in groups) {
                 val dir = File(proc, group.pid.toString())
                 if (group == root && rootGone) { dir.deleteRecursively(); continue }
@@ -417,7 +736,7 @@ class SessionSuspendControllerTest {
                     "TracerPid: ${group.tracer}\n" +
                         if (group == game) "VmRSS:\t$gameResidentKb kB\nVmSwap:\t$gameSwapKb kB\n" else "",
                 )
-                if (group == game) File(dir, "maps").writeText("7f00000000-7f00001000 r-xp 00000000 fe:05 42  /usr/local/lib/libblsession.so\n")
+                if (group == game) File(dir, "maps").writeText("7f00000000-7f00001000 r-xp 00000000 fe:05 42  /usr/local/lib/libddsession.so\n")
                 val taskDir = File(dir, "task")
                 if (group == game && missingGameTasks) { taskDir.deleteRecursively(); continue }
                 taskDir.mkdirs()

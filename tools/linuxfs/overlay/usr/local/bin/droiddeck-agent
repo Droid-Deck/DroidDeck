@@ -1,24 +1,7 @@
 #!/usr/bin/python3
-"""The guest side of the agent bridge (docs/agent-control.md).
-
-Started by droiddeck-session inside the session, so whatever it runs has the session's own
-environment: DISPLAY, the games' Xwayland, XDG_RUNTIME_DIR, and the preloads every guest process
-gets - which is what lets it reach the Steam client's DevTools port, open to guest processes only.
-
-The app talks to it through files under $BL_LAUNCH_DIR/agent (the session root, the same path on
-both sides):
-
-    req/<id>.json    a request the app wrote (tmp + rename)
-    resp/<id>.json   the answer, written the same way
-    hello.json       this daemon is up: pid, version, what it can do
-    focus.json       gamescope's focus and every server's top-level windows, rewritten on change
-    cdp-port         the client's DevTools port, written by droiddeck-session
-
-Requests: ping, exec, focus, cdp, quit. Each answer is {"ok": true, ...} or
-{"ok": false, "error": {"code", "message"}}.
-"""
 
 import base64
+import ctypes
 import json
 import math
 import re
@@ -37,6 +20,7 @@ import urllib.parse
 from pathlib import Path
 
 VERSION = 1
+PR_SET_CHILD_SUBREAPER = 36
 OUTPUT_CAP = 256 * 1024
 REQUEST_CAP = 256 * 1024
 RESPONSE_CAP = 1024 * 1024
@@ -72,7 +56,6 @@ class AgentError(Exception):
 
 
 class X:
-    """One connection to an Xwayland server. The rootfs has xprop but no python X library."""
 
     def __init__(self, display):
         num = display.lstrip(":").split(".")[0]
@@ -116,7 +99,6 @@ class X:
         return buf
 
     def request(self, data):
-        """Send one request and return its reply, or None for an X error (a window that went)."""
         self.s.sendall(data)
         while True:
             head = self._read(32)
@@ -186,7 +168,6 @@ class X:
 
 
 def windows(x):
-    """Top-level windows that are mapped or carry an app id: what gamescope picks focus from."""
     out = []
     for win in x.children(x.root):
         attrs = x.attributes(win)
@@ -230,9 +211,6 @@ def displays():
 
 
 def focus_snapshot():
-    """gamescope's focus as Steam sees it (root properties on the client's server) and every
-    server's windows. GAMESCOPE_FOCUSABLE_WINDOWS is the list the client orders the base layer
-    from: a game missing there stays behind the client however healthy its window looks."""
     shown = displays()
     if not shown:
         raise AgentError("NO_DISPLAY", "This session has no X display")
@@ -306,8 +284,10 @@ def sandboxed_apps(proc=Path("/proc")):
 
 def window_steam_app(win, flatpaks, proc=Path("/proc")):
     match = STEAM_APP_CLASS.match(win.get("class") or "")
-    if match:
-        return match.group(1) if os.environ.get("BL_STEAM_CLIENT_ARCH") == "x86_64" else None
+    if match and os.environ.get("DD_STEAM_CLIENT_ARCH") == "x86_64":
+        return match.group(1)
+    # Gamescope finds the app of a window whose process runs under Steam's reaper. A game the
+    # session runs in a worker process (GuestWorkers) is not under it, whatever its class.
     pid = win.get("pid")
     if pid:
         if under_reaper(pid, proc):
@@ -349,7 +329,6 @@ def tag_game_windows(snap, proc=Path("/proc")):
 
 
 def vr_scene_app(path=Path('/run/droiddeck/droiddeck-steamvr/scene-focus.json'), proc=Path('/proc')):
-    """Only a live SteamVR scene with its dashboard hidden may claim game focus."""
     try:
         state = json.loads(path.read_text())
         server, scene = int(state['serverPid']), int(state['scenePid'])
@@ -385,8 +364,6 @@ class VrSceneFocus:
 
 
 class FocusWatcher(threading.Thread):
-    """Rewrites focus.json when gamescope's focus properties change, and every few seconds when
-    the windows do (a window can change without any root property moving)."""
 
     def __init__(self, path):
         super().__init__(daemon=True, name="focus")
@@ -418,18 +395,27 @@ class FocusWatcher(threading.Thread):
                         x.close()
             except (OSError, AgentError) as e:
                 log("focus snapshot failed: %s" % e)
+                self.publish({})
                 time.sleep(2)
                 continue
             if tag_game_windows(snap):
                 self.changed.set()
                 continue
-            body = {k: v for k, v in snap.items() if k != "t"}
-            if body == self.last:
-                continue
-            self.last = body
-            self.seq += 1
-            snap["seq"] = self.seq
-            write_json(self.path, snap)
+            self.publish(snap)
+
+    def publish(self, snap):
+        body = {k: v for k, v in snap.items() if k != "t"}
+        # A session restored from a snapshot starts with the directory cleared: the same focus is published again.
+        if body == self.last and self.path.exists():
+            return
+        try:
+            write_json(self.path, dict(snap, seq=self.seq + 1))
+        except OSError as e:
+            log("focus publication failed: %s" % e)
+            self.changed.set()
+            return
+        self.seq += 1
+        self.last = body
 
     def listen(self):
         while True:
@@ -450,9 +436,8 @@ class FocusWatcher(threading.Thread):
 
 
 class WebSocket:
-    """A minimal RFC 6455 client: text frames out, text frames in. Enough for CDP."""
 
-    def __init__(self, url, timeout):
+    def __init__(self, url, timeout, bounded=False):
         target = urllib.parse.urlsplit(url)
         if (target.scheme != "ws" or target.hostname not in ("127.0.0.1", "::1", "localhost")
                 or target.username is not None or target.password is not None or target.fragment):
@@ -462,6 +447,7 @@ class WebSocket:
         if target.query:
             path += "?" + target.query
         host = "127.0.0.1" if target.hostname == "localhost" else target.hostname
+        self.deadline = time.monotonic() + timeout if bounded else None
         self.s = socket.create_connection((host, target.port or 80), timeout=timeout)
         try:
             self._handshake(path, hostport)
@@ -477,6 +463,7 @@ class WebSocket:
         ).encode())
         head = b""
         while b"\r\n\r\n" not in head:
+            self._wait()
             chunk = self.s.recv(4096)
             if not chunk:
                 raise OSError("DevTools closed the connection during the handshake")
@@ -488,8 +475,17 @@ class WebSocket:
             raise OSError("DevTools refused the WebSocket: " + status.decode(errors="replace"))
         self.buffer = head.split(b"\r\n\r\n", 1)[1]
 
+    def _wait(self):
+        if self.deadline is None:
+            return
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise socket.timeout("DevTools did not answer in time")
+        self.s.settimeout(left)
+
     def _read(self, n):
         while len(self.buffer) < n:
+            self._wait()
             chunk = self.s.recv(65536)
             if not chunk:
                 raise OSError("DevTools closed the connection")
@@ -549,7 +545,7 @@ def cdp_port(agent_dir):
     try:
         port = (agent_dir / "cdp-port").read_text().strip()
     except OSError:
-        port = os.environ.get("BL_CDP_PORT", "")
+        port = os.environ.get("DD_CDP_PORT", "")
     if not port.isdigit():
         raise AgentError("NO_DEVTOOLS", "The Steam client's DevTools port is not known (no Steam client in this session yet)")
     return int(port)
@@ -567,22 +563,51 @@ def cdp_targets(agent_dir, timeout=5):
         raise AgentError("DEVTOOLS_UNREACHABLE", "Could not reach the client's DevTools at %s: %s" % (url, e))
 
 
-def cdp_eval(agent_dir, expression, target=None, await_promise=True, timeout=15):
-    targets = [t for t in cdp_targets(agent_dir) if t.get("webSocketDebuggerUrl")]
-    want = target or "SharedJSContext"
-    match = [t for t in targets if want in (t.get("title") or "") or want in (t.get("url") or "")]
-    if not match:
-        names = ", ".join(sorted({t.get("title") or t.get("url") or "?" for t in targets}))
-        raise AgentError("NO_TARGET", "No DevTools target matches '%s' (have: %s)" % (want, names))
-    ws = WebSocket(match[0]["webSocketDebuggerUrl"], timeout)
+INSPECTOR_URL = re.compile(r"ws://127\.0\.0\.1:([0-9]{4,5})/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def inspector_url(url):
+    found = INSPECTOR_URL.fullmatch(url) if isinstance(url, str) else None
+    if not found or not 1024 <= int(found.group(1)) <= 65535:
+        raise AgentError("INVALID_REQUEST", "inspector must be a ws://127.0.0.1 inspector URL with its session id")
+    return url
+
+
+def cdp_eval(agent_dir, expression, target=None, await_promise=True, timeout=15, inspector=None,
+             command_line_api=False, connect_timeout=5):
+    if inspector is not None:
+        url, name = inspector_url(inspector), "inspector"
+    else:
+        targets = [t for t in cdp_targets(agent_dir, timeout=connect_timeout) if t.get("webSocketDebuggerUrl")]
+        want = target or "SharedJSContext"
+        match = [t for t in targets if want in (t.get("title") or "") or want in (t.get("url") or "")]
+        if not match:
+            names = ", ".join(sorted({t.get("title") or t.get("url") or "?" for t in targets}))
+            raise AgentError("NO_TARGET", "No DevTools target matches '%s' (have: %s)" % (want, names))
+        url, name = match[0]["webSocketDebuggerUrl"], match[0].get("title")
     try:
-        ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {
-            "expression": expression, "returnByValue": True, "awaitPromise": await_promise,
-            "userGesture": True,
-        }}))
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            message = json.loads(ws.recv())
+        ws = WebSocket(url, timeout, bounded=True)
+    except socket.timeout:
+        raise AgentError("TIMEOUT", "No answer from DevTools in %ss" % timeout)
+    except OSError as e:
+        raise AgentError("DEVTOOLS_UNREACHABLE", "Could not reach DevTools: %s" % e)
+    try:
+        try:
+            ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {
+                "expression": expression, "returnByValue": True, "awaitPromise": await_promise,
+                "userGesture": True, "includeCommandLineAPI": command_line_api,
+            }}))
+        except socket.timeout:
+            raise AgentError("TIMEOUT", "No answer from DevTools in %ss" % timeout)
+        except OSError as e:
+            raise AgentError("DEVTOOLS_UNREACHABLE", "DevTools went away: %s" % e)
+        while True:
+            try:
+                message = json.loads(ws.recv())
+            except socket.timeout:
+                raise AgentError("TIMEOUT", "No answer from DevTools in %ss" % timeout)
+            except OSError as e:
+                raise AgentError("DEVTOOLS_UNREACHABLE", "DevTools went away: %s" % e)
             if message.get("id") != 1:
                 continue
             if "error" in message:
@@ -593,9 +618,8 @@ def cdp_eval(agent_dir, expression, target=None, await_promise=True, timeout=15)
                 text = (details.get("exception") or {}).get("description") or details.get("text") or "exception"
                 raise AgentError("JS_EXCEPTION", text)
             value = result.get("result", {})
-            return {"target": match[0].get("title"), "type": value.get("type"),
+            return {"target": name, "type": value.get("type"),
                     "value": value.get("value"), "description": value.get("description")}
-        raise AgentError("TIMEOUT", "No answer from DevTools in %ss" % timeout)
     finally:
         ws.close()
 
@@ -818,6 +842,75 @@ class KeyboardWatcher(threading.Thread):
                 self.report(params.get("payload") == "true")
 
 
+NATIVE_SUSPEND_JS = r"""/* Template arguments are inserted by Python after validation. */
+async (operation, token, value, order) => {
+    const root = globalThis;
+    const leases = root.__droiddeckNativeSleep ??= { current: null, order: 0n, canceled: false };
+    const sequence = BigInt(order);
+    if (sequence < leases.order) return operation === "wake" ? "miss" : "expired";
+    if (sequence > leases.order) {
+        // An older renderer evaluation can arrive after a newer one. Only
+        // the newest Android request may own a still-in-flight preparation,
+        // including when its own preparation cannot start before deadline.
+        leases.order = sequence;
+        leases.canceled = false;
+        if (leases.current && !leases.current.result) {
+            leases.current.owner = token;
+            leases.current.wake = false;
+        } else {
+            leases.current = null;
+        }
+    }
+    const busy = () => root.SuspendResumeStore?.m_bSuspending === true;
+    const user = root.SteamClient?.User;
+    async function recover(lease) {
+        if (leases.current !== lease || lease.recovered || !lease.wake || busy()) return;
+        if (typeof user?.ResumeSuspendedGames !== "function") return;
+        lease.recovered = true;
+        try { await user.ResumeSuspendedGames(false); } catch { /* no session kick or retry */ }
+    }
+
+    if (operation === "wake") {
+        leases.canceled = true;
+        const lease = leases.current;
+        if (lease?.owner !== token) return "miss";
+        lease.wake = true;
+        // If login1 already signaled sleep and preparation had settled before
+        // wake, its normal resume notification owns recovery. A late success
+        // must recover again only because that notification could precede it.
+        if (lease.result === "prepared" && value !== "signaled") void recover(lease);
+        return "ack";
+    }
+
+    if (leases.canceled) return "expired";
+    const active = leases.current;
+    // A reused in-flight call still requires wake recovery, even when
+    // this request is too late to issue its own call.
+    if (active && !active.result) return "coalesced";
+    if (Date.now() >= value) return "expired";
+    if (typeof user?.PrepareForSystemSuspend !== "function") return "unavailable";
+    if (busy()) return "steam-busy";
+    if (active) return active.result;
+    const lease = { owner: token, result: null, wake: false, recovered: false };
+    leases.current = lease;
+    try {
+        const reply = await user.PrepareForSystemSuspend();
+        lease.result = reply?.result === 1 ? "prepared" : "rejected";
+    } catch {
+        lease.result = "uncertain";
+    }
+    if (lease.result === "prepared" && lease.wake) void recover(lease);
+    return lease.result;
+}
+"""
+
+
+def native_suspend_lease(agent_dir, command, token, value, order):
+    expression = "(" + NATIVE_SUSPEND_JS + ")(" + ", ".join(map(json.dumps, (command, token, value, order))) + ")"
+    return cdp_eval(agent_dir, expression, timeout=1.45 if command == "prepare" else 0.75,
+                    connect_timeout=0.35).get("value")
+
+
 def steam_idle_inhibit(agent_dir, inhibit):
     expression = """(async want => {
         const toggle = () => new Promise(done => {
@@ -887,11 +980,6 @@ def steam_selection(agent_dir, timeout=5):
 
 
 def steam_shortcut_app_id(game_id):
-    """Return the 32-bit app id in Steam's shortcut CGameID form, or None for other ids.
-
-    DroidDeck's shortcut IDs are `(appid << 32) | 0x02000000`. The URL still needs that full
-    CGameID for RunGame; the app-details API separately needs the unsigned 32-bit app id.
-    """
     if not isinstance(game_id, str) or not game_id.isascii() or not game_id.isdigit():
         return None
     try:
@@ -907,7 +995,6 @@ def steam_shortcut_app_id(game_id):
 
 
 def wait_for_steam_shortcut_overview(agent_dir, game_id, timeout=45):
-    """Wait until Steam can map a shortcut CGameID to its 32-bit app overview."""
     app_id = steam_shortcut_app_id(game_id)
     if app_id is None:
         return {"supported": False, "ready": False}
@@ -961,9 +1048,34 @@ def steam_shortcut_state(agent_dir, game_id, timeout=6):
         time.sleep(min(0.5, max(0, deadline - time.monotonic())))
 
 
+def steam_ready(agent_dir):
+    expression = """(() => {
+        const store = globalThis.appStore;
+        return !!store?.m_bIsInitialized && typeof globalThis.SteamClient?.Apps?.ContinueGameAction === 'function';
+    })()"""
+    return cdp_eval(agent_dir, expression, await_promise=False, timeout=3).get("value") is True
+
+
+def steam_clear_pending_interstitial(agent_dir, app_id):
+    if not isinstance(app_id, str) or not app_id.isascii() or not app_id.isdigit() or int(app_id) <= 0:
+        raise AgentError("INVALID_APP_ID", "appId must be a positive decimal Steam app id")
+    expression = """(async () => {
+        const apps = globalThis.SteamClient?.Apps;
+        if (typeof apps?.GetActiveGameActions !== 'function' || typeof apps.ContinueGameAction !== 'function') return false;
+        const active = await apps.GetActiveGameActions() || [];
+        for (const action of active) {
+            const appid = String(action?.strAppID ?? action?.gameid ?? action?.nAppID ?? '');
+            if (appid === %s && action?.strTaskName === 'ShowInterstitials') {
+                apps.ContinueGameAction(action.nGameActionID, appid, 'ShowInterstitials');
+                return true;
+            }
+        }
+        return false;
+    })()""" % json.dumps(app_id)
+    return cdp_eval(agent_dir, expression, timeout=3).get("value") is True
+
+
 def game_pids(app_id):
-    """Our processes started for this Steam app (Steam sets SteamAppId / SteamGameId in their
-    environment, and Proton's wine processes inherit it)."""
     wanted = [("SteamAppId=%s" % app_id).encode(), ("SteamGameId=%s" % app_id).encode()]
     me = os.getpid()
     pids = []
@@ -1022,8 +1134,6 @@ VR_ACTIONS = ("status", "install", "start", "stop")
 
 
 def steamvr(req):
-    """Cardboard mode's SteamVR: a fixed helper with four actions, unlike exec (no command line from
-    the request). install downloads 571 MB, so it runs detached and status reports it."""
     action = req.get("action", "status")
     if action not in VR_ACTIONS:
         raise AgentError("INVALID_REQUEST", "vr action must be one of " + ", ".join(VR_ACTIONS))
@@ -1160,7 +1270,7 @@ def handle(agent_dir, req):
         if not isinstance(expression, str) or not expression:
             raise AgentError("INVALID_REQUEST", "cdp eval needs an expression")
         return cdp_eval(agent_dir, expression, req.get("target"), bool(req.get("awaitPromise", True)),
-                        request_timeout(req, 15))
+                        request_timeout(req, 15), req.get("inspector"), req.get("commandLineApi") is True)
     if kind == "steam-selection":
         return steam_selection(agent_dir, request_timeout(req, 5))
     if kind == "quit":
@@ -1168,6 +1278,15 @@ def handle(agent_dir, req):
     if kind == "vr":
         return steamvr(req)
     raise AgentError("UNKNOWN_REQUEST", "Unknown agent request '%s'" % kind)
+
+
+def reply(agent_dir, req):
+    try:
+        return dict(handle(agent_dir, req), ok=True)
+    except AgentError as e:
+        return {"ok": False, "error": {"code": e.code, "message": str(e)}}
+    except Exception as e:
+        return {"ok": False, "error": {"code": "AGENT_FAILED", "message": "%s: %s" % (type(e).__name__, e)}}
 
 
 def answer(agent_dir, path):
@@ -1189,28 +1308,96 @@ def answer(agent_dir, path):
         except OSError:
             pass
     if req is not None:
-        try:
-            result = dict(handle(agent_dir, req), ok=True)
-        except AgentError as e:
-            result = {"ok": False, "error": {"code": e.code, "message": str(e)}}
-        except Exception as e:
-            result = {"ok": False, "error": {"code": "AGENT_FAILED", "message": "%s: %s" % (type(e).__name__, e)}}
+        result = reply(agent_dir, req)
     write_json(agent_dir / "resp" / (rid + ".json"), result)
 
 
-def serve(agent_dir, focus=True, poll=0.1):
+def stop_adopting_orphans():
+    # libddsession makes every session process a child subreaper. The agent never reaps adopted orphans, so
+    # SteamVR left zombies that its helper's stop counted as still running. The session shell above reaps them.
+    try:
+        ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0)
+    except (OSError, AttributeError):
+        pass
+
+
+def real_pid():
+    # In a session restored from a snapshot getpid() answers with the pid from before; the app checks the
+    # real one.
+    try:
+        return int(os.readlink("/proc/self"))
+    except (OSError, ValueError):
+        return os.getpid()
+
+
+def steam_cdp_port():
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            args = Path(entry.path, "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"-devtools-port" in args and args.index(b"-devtools-port") + 1 < len(args):
+            port = args[args.index(b"-devtools-port") + 1].decode(errors="replace")
+            if port.isdigit():
+                return port
+    return None
+
+
+def announce(agent_dir, can_focus):
     (agent_dir / "req").mkdir(parents=True, exist_ok=True)
     (agent_dir / "resp").mkdir(parents=True, exist_ok=True)
+    write_json(agent_dir / "hello.json", {"pid": real_pid(), "version": VERSION, "started": int(time.time() * 1000),
+                                          "displays": displays(), "focus": can_focus})
+
+
+def serve(agent_dir, focus=True, poll=0.1):
+    stop_adopting_orphans()
     can_focus = focus and bool(os.environ.get("DISPLAY"))
     if can_focus:
         FocusWatcher(agent_dir / "focus.json").start()
     if focus:
         KeyboardWatcher(agent_dir).start()
-    write_json(agent_dir / "hello.json", {"pid": os.getpid(), "version": VERSION, "started": int(time.time() * 1000),
-                                          "displays": displays(), "focus": can_focus})
+    announce(agent_dir, can_focus)
     log("serving %s (focus %s)" % (agent_dir, "on" if can_focus else "off"))
     taken = set()
+    # The client's DevTools port: the session script wrote it here at the start, and a restored session's
+    # client still listens on it. Its command line no longer names it.
+    known_port = os.environ.get("DD_CDP_PORT", "")
+    announce_failed = False
     while True:
+        try:
+            known_port = (agent_dir / "cdp-port").read_text().strip() or known_port
+        except OSError:
+            pass
+        if not (agent_dir / "hello.json").exists():
+            # A new session of the app adopted this one (restored from a snapshot) and cleared the
+            # directory: announce again, with what the session script wrote there at its start.
+            try:
+                port = steam_cdp_port() or (known_port if known_port.isdigit() else None)
+                try:
+                    written = (agent_dir / "cdp-port").read_text().strip()
+                except OSError:
+                    written = ""
+                # also when a write that failed left it empty
+                if port and not written.isdigit():
+                    agent_dir.mkdir(parents=True, exist_ok=True)
+                    tmp = agent_dir / "cdp-port.tmp"
+                    tmp.write_text(port + "\n")
+                    os.replace(tmp, agent_dir / "cdp-port")
+                # last: the app takes hello.json for the agent being ready
+                announce(agent_dir, can_focus)
+            except OSError as error:
+                # tried again on the next round, until it can be written
+                if not announce_failed:
+                    log("could not announce again: %s" % error)
+                announce_failed = True
+                time.sleep(poll)
+                continue
+            announce_failed = False
+            taken.clear()
+            log("announced again to a new session of the app")
         for path in sorted((agent_dir / "req").glob("*.json")):
             if path.name in taken:
                 continue
@@ -1221,9 +1408,16 @@ def serve(agent_dir, focus=True, poll=0.1):
 
 
 def main(argv):
-    base = os.environ.get("BL_LAUNCH_DIR")
+    if argv and argv[0] == "--cdp-inspector":
+        if len(argv) != 4:
+            print("usage: droiddeck-agent --cdp-inspector <inspector url> <seconds> <expression>", file=sys.stderr)
+            return 2
+        print(json.dumps(reply(Path("/"), {"kind": "cdp", "inspector": argv[1], "timeout": argv[2],
+                                            "expression": argv[3], "commandLineApi": True})))
+        return 0
+    base = os.environ.get("DD_LAUNCH_DIR")
     if not base:
-        print("BL_LAUNCH_DIR is not set", file=sys.stderr)
+        print("DD_LAUNCH_DIR is not set", file=sys.stderr)
         return 2
     if argv and argv[0] == "--wait-steam-shortcut-overview":
         if len(argv) not in (2, 3):
@@ -1244,11 +1438,10 @@ def main(argv):
         if len(argv) != 2 or not argv[1].isascii() or not argv[1].isdecimal():
             print("usage: droiddeck-agent --steam-supports-vr <appid>", file=sys.stderr)
             return 2
-        # Optional-VR games (Thumper, VRChat) carry vr_supported without vr_only.
         expression = ("(o => o ? (o.vr_supported === true || o.vr_only === true) : null)"
                       "(window.appStore?.GetAppOverviewByGameID?.(%s))" % json.dumps(argv[1]))
         value = None
-        deadline = time.monotonic() + 12  # Steam's UI is busiest while a game starts.
+        deadline = time.monotonic() + 12
         while value is None and time.monotonic() < deadline:
             try:
                 value = cdp_eval(Path(base) / "agent", expression, await_promise=False, timeout=8).get("value")
@@ -1258,6 +1451,23 @@ def main(argv):
                 time.sleep(0.5)
         print({True: "yes", False: "no"}.get(value, "unknown"))
         return {True: 0, False: 5}.get(value, 1)
+    if argv and argv[0] in ("--steam-prepare-native-suspend", "--steam-wake-native-suspend"):
+        if (len(argv) != 4 or re.fullmatch(r"[0-9a-f]{32}", argv[1]) is None or
+                re.fullmatch(r"[1-9][0-9]{0,19}", argv[3]) is None):
+            return 2
+        prepare = argv[0] == "--steam-prepare-native-suspend"
+        if prepare and (not argv[2].isascii() or not argv[2].isdigit() or len(argv[2]) > 14):
+            return 2
+        if not prepare and argv[2] not in ("signaled", "unsignaled", "uncertain"):
+            return 2
+        kind = "prepare" if prepare else "wake"
+        value = int(argv[2]) if prepare else argv[2]
+        try:
+            result = native_suspend_lease(Path(base) / "agent", kind, argv[1], value, argv[3])
+        except (AgentError, OSError, ValueError):
+            result = "uncertain"
+        print(result or "uncertain")
+        return 0 if result in ("prepared", "ack", "miss") else 1
     if argv and argv[0] == "--steam-asleep":
         expression = """(() => {
             const store = globalThis.SuspendResumeStore;
@@ -1300,6 +1510,19 @@ def main(argv):
             return 1
         print(state)
         return {"ready": 0, "missing": 4, "not-shortcut": 3}.get(state, 1)
+    if argv and argv[0] == "--steam-ready":
+        try:
+            return 0 if steam_ready(Path(base) / "agent") else 1
+        except (AgentError, OSError, ValueError):
+            return 1
+    if argv and argv[0] == "--steam-clear-pending-interstitial":
+        if len(argv) != 2:
+            print("usage: droiddeck-agent --steam-clear-pending-interstitial <appid>", file=sys.stderr)
+            return 2
+        try:
+            return 0 if steam_clear_pending_interstitial(Path(base) / "agent", argv[1]) else 1
+        except (AgentError, OSError, ValueError):
+            return 1
     serve(Path(base) / "agent", focus="--no-focus" not in argv)
     return 0
 

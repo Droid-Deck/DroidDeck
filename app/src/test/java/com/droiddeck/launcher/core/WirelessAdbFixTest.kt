@@ -15,6 +15,39 @@ class WirelessAdbFixTest {
     private val deviceConfigOn = "device_config delete activity_manager max_phantom_processes"
 
     @Test
+    fun cancelledPairingDoesNotStartAnySettingsCommands() {
+        val commands = mutableListOf<String>()
+        val result = WirelessAdbFix.changeLimit(true, 33, legacySyncPending = true, recoverLegacySync = true,
+            stillCurrent = { false }) { command ->
+            commands += command
+            WirelessAdbFix.ShellResult(0, "true")
+        }
+
+        assertFalse(result.confirmed)
+        assertTrue(commands.isEmpty())
+    }
+
+    @Test
+    fun cancellationDuringLegacyModeReadPreventsTheDeviceWideWrite() {
+        var active = true
+        val commands = mutableListOf<String>()
+        val shell = Shell(global = WirelessAdbFix.ShellResult(0, "true"), maxPhantom = WirelessAdbFix.ShellResult(0, "32"))
+        val result = WirelessAdbFix.changeLimit(true, 33, legacySyncPending = true, recoverLegacySync = true,
+            stillCurrent = { active }) { command ->
+            commands += command
+            if (command == LegacyDeviceConfigSync.GET_MODE) {
+                active = false
+                WirelessAdbFix.ShellResult(0, "persistent")
+            } else shell.execute(command)
+        }
+
+        assertTrue(commands.contains(LegacyDeviceConfigSync.GET_MODE))
+        assertFalse(commands.contains(LegacyDeviceConfigSync.RESTORE))
+        assertTrue(result.legacySyncFailure)
+        assertFalse(result.confirmed)
+    }
+
+    @Test
     fun legacyPersistentSyncIsRestoredOnlyAfterChildLimitsAreVerified() {
         val shell = Shell(
             global = WirelessAdbFix.ShellResult(0, "true"),
@@ -168,21 +201,17 @@ class WirelessAdbFixTest {
 
     @Test
     fun localHostGuardUsesResolvedNumericAddressForTheConnection() {
-        var verificationPresent = true
         val connected = WirelessAdbFix.usingLocalHost(
             "device.example",
             { "Local device required" },
             resolve = { address(127, 0, 0, 1) },
-            clearVerification = { verificationPresent = false },
         ) { host -> host }
 
         assertEquals("127.0.0.1", connected)
-        assertFalse(verificationPresent)
     }
 
     @Test
-    fun remoteHostIsRejectedBeforeShellCallsAndClearsOldVerification() {
-        var verificationPresent = true
+    fun remoteHostIsRejectedBeforeShellCalls() {
         var shellCalls = 0
         val remote = address(192, 168, 1, 21)
         val local = address(192, 168, 1, 20)
@@ -193,20 +222,16 @@ class WirelessAdbFixTest {
                 { "Local device required" },
                 resolve = { remote },
                 localAddress = { candidate -> WirelessAdbFix.isLocalAddress(candidate) { listOf(local) } },
-                clearVerification = { verificationPresent = false },
             ) {
                 shellCalls++
-                verificationPresent = true
             }
         }
 
         assertEquals(0, shellCalls)
-        assertFalse(verificationPresent)
     }
 
     @Test
-    fun addressResolutionFailureDoesNotRunShellOrRetainVerification() {
-        var verificationPresent = true
+    fun addressResolutionFailureDoesNotRunShell() {
         var shellCalls = 0
 
         assertThrows(IllegalArgumentException::class.java) {
@@ -214,19 +239,16 @@ class WirelessAdbFixTest {
                 "unresolvable.example",
                 { "Local device required" },
                 resolve = { throw UnknownHostException("No address") },
-                clearVerification = { verificationPresent = false },
             ) {
                 shellCalls++
             }
         }
 
         assertEquals(0, shellCalls)
-        assertFalse(verificationPresent)
     }
 
     @Test
-    fun localAddressCheckFailureDoesNotRunShellOrRetainVerification() {
-        var verificationPresent = true
+    fun localAddressCheckFailureDoesNotRunShell() {
         var shellCalls = 0
 
         assertThrows(IllegalArgumentException::class.java) {
@@ -235,14 +257,12 @@ class WirelessAdbFixTest {
                 { "Local device required" },
                 resolve = { address(192, 168, 1, 20) },
                 localAddress = { throw SecurityException("Network interfaces unavailable") },
-                clearVerification = { verificationPresent = false },
             ) {
                 shellCalls++
             }
         }
 
         assertEquals(0, shellCalls)
-        assertFalse(verificationPresent)
     }
 
     private class Shell(

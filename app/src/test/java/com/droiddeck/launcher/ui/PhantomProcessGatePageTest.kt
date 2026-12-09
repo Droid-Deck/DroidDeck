@@ -55,7 +55,7 @@ class PhantomProcessGatePageTest {
                             applyingSavedPairing = false,
                             onDismiss = {}, onOpenDeveloperOptions = {},
                             onFixWithWirelessDebugging = { wirelessRequests++ },
-                            onEnterAddressManually = {}, onCopyCommand = {}, onOpenNotificationSettings = {},
+                            onCopyCommand = {},
                         )
                     }
                 }

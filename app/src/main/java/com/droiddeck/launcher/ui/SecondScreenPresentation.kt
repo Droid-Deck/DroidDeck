@@ -2,53 +2,42 @@ package com.droiddeck.launcher.ui
 
 import com.droiddeck.launcher.R
 import android.app.Presentation
-import android.content.ClipboardManager
-import android.content.Context
-import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
-import android.util.Log
 import android.view.Display
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.view.inputmethod.InputMethodManager
-import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Tune
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.droiddeck.launcher.input.ControllerPrefs
+import com.droiddeck.launcher.input.DeckPanel
+import com.droiddeck.launcher.input.DualScreen
 import com.droiddeck.launcher.input.KeyboardHost
 import com.droiddeck.launcher.input.PadBridge
-import com.droiddeck.launcher.input.PointerGestures
+import com.droiddeck.launcher.wayland.WaylandCompositor
 import com.droiddeck.launcher.input.SecondScreenMode
-import com.droiddeck.launcher.input.TouchpadGestures
 import com.droiddeck.launcher.SessionActivity
+import com.droiddeck.launcher.session.BottomDesktop
+import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
-import com.droiddeck.launcher.session.SessionTerminal
-import com.termux.terminal.TerminalEmulator
-import com.termux.terminal.TerminalSession
-import com.termux.terminal.TerminalSessionClient
-import com.termux.view.TerminalView
-import com.termux.view.TerminalViewClient
 
 class SecondScreenPresentation(
     private val sessionActivity: SessionActivity,
     display: Display,
-    private val sendPointer: (x: Float, y: Float, width: Float, height: Float) -> Unit,
-    private val sendButton: (button: Int, pressed: Boolean) -> Unit,
-    private val sendWheel: (steps: Int) -> Unit,
     private val onSteamMenu: () -> Unit,
     private val onQam: () -> Unit,
     private val onClose: () -> Unit,
@@ -56,28 +45,49 @@ class SecondScreenPresentation(
     private val onKeyboardClosed: () -> Unit = {},
     private val onMenu: (() -> Unit)? = null,
     private val menu: (@androidx.compose.runtime.Composable () -> Unit)? = null,
+    private val onSwap: (() -> Unit)? = null,
+    private val onMenuTouched: () -> Unit = {},
+    private val onDeckPanel: (DeckPanel) -> Unit = { SessionPrefs.setDeckPanel(sessionActivity, it) },
+    private val picker: ((SecondScreenMode) -> ScreenPicker?)? = null,
+    private val panel: (SecondScreenMode) -> (@androidx.compose.runtime.Composable () -> Unit)? = { null },
 ) : Presentation(sessionActivity, display) {
+    private val usePanelDimmer = BottomLightOutput.usePanelDimmer(Build.MODEL, DualScreen.builtIn(display))
     private val frame = FrameLayout(context)
     private var menuView: androidx.compose.ui.platform.ComposeView? = null
+    private var panelView: androidx.compose.ui.platform.ComposeView? = null
+    private var chatView: androidx.compose.ui.platform.ComposeView? = null
+    private var chatLost: (() -> Unit)? = null
     var menuShown = false
         private set
     private val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(Color.rgb(15, 18, 22))
+        setBackgroundColor(Color.BLACK)
         isFocusableInTouchMode = true
     }
     private var currentMode = SecondScreenMode.NONE
     private var keyboardHost: KeyboardHost? = null
-    private var keyboardButton: TextView? = null
+    private val keyboardShown = androidx.compose.runtime.mutableStateOf(false)
+    private val deckPanel = androidx.compose.runtime.mutableStateOf(DeckPanel.BOTH)
     private var keyboardPending = false
     private var imeSeen = false
     private var fieldKeyboard = false
-    private var terminalSession: TerminalSession? = null
-    private var terminalView: TerminalView? = null
-    private var terminalPid = -1
-    private var ctrlActive = false
-    private var altActive = false
+    private var terminalPanel: SessionTerminalPanel? = null
+    var controlsView: InputSurfaceView? = null
+        private set
     private var created = false
+    private val brightnessOpen = androidx.compose.runtime.mutableStateOf(false)
+    private val brightness = androidx.compose.runtime.mutableIntStateOf(BottomBrightness.MIN)
+    private val brightnessView by lazy {
+        androidx.compose.ui.platform.ComposeView(context).apply {
+            setContent {
+                DroidDeckTheme {
+                    if (!BottomChrome.barShown && currentMode.hasBar) PullTab()
+                    if (brightnessOpen.value) BrightnessDrop(brightness.intValue, ::setBrightness,
+                        onScreenOff = { brightnessOpen.value = false; screenOff() }, onDismiss = { brightnessOpen.value = false })
+                }
+            }
+        }
+    }
 
     init {
         setCancelable(false)
@@ -91,11 +101,14 @@ class SecondScreenPresentation(
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         frame.addView(root, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(brightnessView, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(sleepView, FrameLayout.LayoutParams(-1, -1))
+        light(BottomScreenLight.ON)
         setContentView(frame)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             root.setOnApplyWindowInsetsListener { view, insets ->
                 if (insets.isVisible(WindowInsets.Type.ime())) imeSeen = true
-                else if (imeSeen) keyboardClosed()
+                else if (imeSeen && chatView == null) keyboardClosed()
                 view.onApplyWindowInsets(insets)
             }
         }
@@ -105,6 +118,7 @@ class SecondScreenPresentation(
 
     fun requestKeyboard(forField: Boolean = false) {
         if (!showsKeyboard || keyboardHost == null) return
+        wake()
         if (forField) fieldKeyboard = true
         keyboardPending = true
         if (window?.decorView?.hasWindowFocus() == true) showPendingKeyboard()
@@ -112,10 +126,10 @@ class SecondScreenPresentation(
 
     private fun showPendingKeyboard() {
         keyboardPending = false
-        keyboardButton?.text = context.getString(R.string.second_hide_keyboard)
+        keyboardShown.value = true
+        val host = keyboardHost ?: return
         for (delay in longArrayOf(150L, 450L)) root.postDelayed({
-            val host = keyboardHost
-            if (host != null && !imeSeen && showsKeyboard) host.show()
+            if (keyboardHost === host && keyboardShown.value && !imeSeen && showsKeyboard) host.show()
         }, delay)
     }
 
@@ -131,17 +145,55 @@ class SecondScreenPresentation(
         fieldKeyboard = false
         imeSeen = false
         keyboardHost?.takeIf { it.shown }?.hide()
-        keyboardButton?.text = context.getString(R.string.second_show_keyboard)
+        keyboardShown.value = false
         onKeyboardClosed()
     }
 
     fun showMode(mode: SecondScreenMode) {
         if (currentMode == mode && isShowing) return
         currentMode = mode
+        brightnessOpen.value = false
+        BottomChrome.reset()
         if (created) renderMode()
     }
 
-    val showsKeyboard: Boolean get() = isShowing && !menuShown && currentMode == SecondScreenMode.KEYBOARD_TRACKPAD
+    fun retryTerminal() {
+        if (created && isShowing && currentMode == SecondScreenMode.TERMINAL && terminalPanel?.ready != true) renderMode()
+    }
+
+    fun showChat(onLost: () -> Unit, content: @androidx.compose.runtime.Composable () -> Unit) {
+        if (!showsKeyboard || chatView != null) return
+        wake()
+        keyboardHost?.takeIf { it.shown }?.hide()
+        keyboardShown.value = false
+        keyboardPending = false
+        fieldKeyboard = false
+        chatLost = onLost
+        ownComposeViews()
+        val view = androidx.compose.ui.platform.ComposeView(context).apply {
+            isFocusable = true
+            isFocusableInTouchMode = true
+            setContent { PresentationWindows(content) }
+        }
+        chatView = view
+        root.addView(view, 1.coerceAtMost(root.childCount), LinearLayout.LayoutParams(-1, -2))
+    }
+
+    fun hideChat() {
+        chatLost = null
+        dropChat()
+    }
+
+    private fun dropChat() {
+        val view = chatView ?: return
+        chatView = null
+        chatLost?.let { lost -> chatLost = null; sessionActivity.runOnUiThread(lost) }
+        imeSeen = false
+        root.removeView(view)
+        view.disposeComposition()
+    }
+
+    val showsKeyboard: Boolean get() = isShowing && !menuShown && currentMode.controls
 
     val showsControls: Boolean get() = isShowing && currentMode != SecondScreenMode.NONE
 
@@ -150,19 +202,16 @@ class SecondScreenPresentation(
         val content = menu ?: return
         menuShown = on
         if (on) {
+            wake()
             keyboardHost?.takeIf { it.shown }?.hide()
-            window?.decorView?.let { decor ->
-                decor.setViewTreeLifecycleOwner(sessionActivity)
-                decor.setViewTreeViewModelStoreOwner(sessionActivity)
-                decor.setViewTreeSavedStateRegistryOwner(sessionActivity)
-                decor.setViewTreeOnBackPressedDispatcherOwner(sessionActivity)
-            }
+            keyboardShown.value = false
+            ownComposeViews()
             val view = menuView ?: androidx.compose.ui.platform.ComposeView(context).apply {
                 isFocusable = true
                 isFocusableInTouchMode = true
                 defaultFocusHighlightEnabled = false
-                setContent { content() }
-                frame.addView(this, FrameLayout.LayoutParams(-1, -1))
+                setContent { PresentationWindows(content) }
+                frame.addView(this, frame.indexOfChild(sleepView), FrameLayout.LayoutParams(-1, -1))
                 menuView = this
             }
             view.visibility = View.VISIBLE
@@ -175,27 +224,119 @@ class SecondScreenPresentation(
         }
     }
 
+    private fun ownComposeViews() {
+        window?.decorView?.let { decor ->
+            decor.setViewTreeLifecycleOwner(sessionActivity)
+            decor.setViewTreeViewModelStoreOwner(sessionActivity)
+            decor.setViewTreeSavedStateRegistryOwner(sessionActivity)
+            decor.setViewTreeOnBackPressedDispatcherOwner(sessionActivity)
+        }
+    }
+
     fun focusMenu(): Boolean = menuView?.requestFocus() == true
 
-    fun dispatchMenuKey(event: KeyEvent): Boolean = menuView?.dispatchKeyEvent(event) == true
+    fun dispatchMenuKey(event: KeyEvent): Boolean {
+        KeyWindows.topOn(display.displayId)?.let { return it.rootView.dispatchKeyEvent(event) }
+        return menuView?.dispatchKeyEvent(event) == true
+    }
 
     fun closeControls() {
         showMenu(false)
+        closePanel()
         closeTerminal()
+        dropChat()
         keyboardHost?.hide()
         keyboardHost = null
+        controlsView = null
         dismiss()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val forward = menuShown || currentMode != SecondScreenMode.TERMINAL || PadBridge.isControllerKeyEvent(event)
+        val ownKeys = currentMode == SecondScreenMode.TERMINAL || currentMode.sessionPanel ||
+            currentMode == SecondScreenMode.DESKTOP
+        val back = event.keyCode == KeyEvent.KEYCODE_BACK && currentMode.dashboardPanel
+        val pad = PadBridge.isControllerKeyEvent(event)
+        val forward = menuShown || !ownKeys || back || pad
         if (forward && sessionActivity.dispatchKeyEvent(event)) return true
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && screen == BottomScreenLight.ON) waking = false
+        if (screen != BottomScreenLight.ON || waking) {
+            // The touch that wakes the screen is swallowed whole, so its release does not click what is under it.
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> if (screen != BottomScreenLight.ON) { waking = true; wake() }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> waking = false
+            }
+            return true
+        }
+        if (menuShown && event.actionMasked == MotionEvent.ACTION_DOWN) onMenuTouched()
+        return super.dispatchTouchEvent(event)
+    }
+
+    private val sleepView = View(context).apply {
+        setBackgroundColor(Color.BLACK)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        visibility = View.GONE
+    }
+    private var screen = BottomScreenLight.ON
+    private var waking = false
+
+    fun screenOff() {
+        // A control held by another finger would keep its press, since the screen-off overlay takes the release.
+        controlsView?.releaseInputs()
+        light(BottomScreenLight.OFF)
+    }
+
+    fun wake() {
+        light(BottomScreenLight.ON)
+    }
+
+    private fun light(state: BottomScreenLight) {
+        screen = state
+        val level = when (state) {
+            BottomScreenLight.ON -> BottomBrightness.level(context) ?: state.brightness
+            BottomScreenLight.OFF -> state.brightness
+        }
+        val output = BottomLightOutput.resolve(usePanelDimmer, level, state == BottomScreenLight.OFF)
+        sleepView.alpha = output.overlayOpacity
+        sleepView.visibility = if (output.overlayOpacity > 0f) View.VISIBLE else View.GONE
+        val windowBrightness = output.windowBrightness ?: return
+        val w = window ?: return
+        w.attributes = w.attributes.apply { screenBrightness = windowBrightness }
+    }
+
+    private fun toggleBrightness() {
+        if (!brightnessOpen.value) brightness.intValue = BottomBrightness.initial(context)
+        brightnessOpen.value = !brightnessOpen.value
+    }
+
+    private fun setBrightness(percent: Int) {
+        val value = BottomBrightness.clamp(percent)
+        brightness.intValue = value
+        SessionPrefs.setBottomBrightness(context, value)
+        if (screen == BottomScreenLight.ON) light(BottomScreenLight.ON)
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (PadBridge.isControllerMotionEvent(event) && sessionActivity.dispatchGenericMotionEvent(event)) return true
         return super.dispatchGenericMotionEvent(event)
+    }
+
+    fun refreshControls() {
+        if (!created || !currentMode.controls) return
+        val controls = controlsView ?: return
+        val layout = panelLayout(currentMode)
+        controls.updateCustomLayout(layout?.elements.orEmpty())
+        controls.updateStyle(layout?.style ?: com.droiddeck.launcher.input.InputSurfaceStyle())
+    }
+
+    fun showKeyboard(): Boolean {
+        val host = keyboardHost ?: return false
+        host.toggle()
+        keyboardShown.value = host.shown
+        return true
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -208,190 +349,153 @@ class SecondScreenPresentation(
     }
 
     private fun renderMode() {
+        if (created) wake()
+        dropChat()
         fieldKeyboard = false
         keyboardHost?.hide()
         keyboardHost = null
-        keyboardButton = null
+        keyboardShown.value = false
         keyboardPending = false
+        imeSeen = false
         closeTerminal()
+        closePanel()
         root.removeAllViews()
-        val mode = if (currentMode == SecondScreenMode.DECK_CONTROLS && !SessionState.deckPad) SecondScreenMode.NONE
-        else currentMode
+        controlsView = null
+        ownComposeViews()
+        val requested = currentMode
+        val mode = when {
+            requested == SecondScreenMode.DECK_CONTROLS && !SessionState.deckPad -> SecondScreenMode.NONE
+            requested.sessionPanel && panel(requested) == null -> SecondScreenMode.NONE
+            requested == SecondScreenMode.DESKTOP && !BottomDesktop.available() -> SecondScreenMode.NONE
+            else -> requested
+        }
         if (mode == SecondScreenMode.NONE) return
 
         when (mode) {
-            SecondScreenMode.KEYBOARD_TRACKPAD -> renderKeyboardAndTrackpad()
             SecondScreenMode.TERMINAL -> renderTerminal()
-            SecondScreenMode.DECK_CONTROLS -> root.addView(DeckControlsPanel(context, onClose, onSteamMenu, onQam, pad, onMenu = onMenu), weightParams())
-            SecondScreenMode.NONE -> Unit
+            SecondScreenMode.CUSTOM_CONTROLS, SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.DECK_CONTROLS -> {
+                if (mode == SecondScreenMode.DECK_CONTROLS) deckPanel.value = SessionPrefs.deckPanel(context)
+                bar(mode)
+                val layout = panelLayout(mode)
+                val controls = InputSurfaceView(context, pad, layout?.elements.orEmpty(),
+                    surfaceStyle = layout?.style ?: com.droiddeck.launcher.input.InputSurfaceStyle())
+                controls.alpha = ControllerPrefs.onScreenOpacity(context) / 100f
+                controlsView = controls
+                root.addView(controls, weightParams())
+                attachKeyboard()
+            }
+            SecondScreenMode.IN_GAME_STATS, SecondScreenMode.DOWNLOADS, SecondScreenMode.SCREENSHOTS,
+            SecondScreenMode.CHAT_VOICE, SecondScreenMode.GUIDES, SecondScreenMode.MIRROR,
+            SecondScreenMode.STEAM_QAM, SecondScreenMode.ART -> renderPanel(mode)
+            SecondScreenMode.DESKTOP -> {
+                root.addView(BottomDesktopPanel(context, onClose, onMenu,
+                    (onSteamMenu to onQam).takeIf { SessionState.mode == SessionService.MODE_STEAM }, onSwap,
+                    picker = picker?.let { pick -> { pick(SecondScreenMode.DESKTOP) } }), weightParams())
+            }
+            SecondScreenMode.NONE, SecondScreenMode.MENU -> Unit
         }
     }
 
-    private fun renderKeyboardAndTrackpad() {
-        val panel = FrameLayout(context)
-        panel.addView(trackpadView(), FrameLayout.LayoutParams(-1, -1))
-        val controls = LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(12), dp(10), dp(12), dp(6))
-            setBackgroundColor(Color.BLACK)
-        }
-        fun gap() = View(context).apply { layoutParams = LinearLayout.LayoutParams(dp(8), 1) }
-        controls.addView(DeckControlsPanel.roundButton(context, "×", context.getString(R.string.deck_close), onClose))
-        controls.addView(TextView(context).apply {
-            text = context.getString(R.string.second_trackpad)
-            textSize = 14f
-            typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
-            setTextColor(Color.rgb(0x7A, 0x80, 0x8A))
-            setPadding(dp(14), 0, dp(8), 0)
-            isSingleLine = true
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        lateinit var keyboardButton: TextView
-        keyboardButton = DeckControlsPanel.roundButton(context, context.getString(R.string.second_show_keyboard),
-            context.getString(R.string.second_show_keyboard), {
-                val host = keyboardHost
-                if (host != null) {
-                    host.toggle()
-                    keyboardButton.text = context.getString(if (host.shown) R.string.second_hide_keyboard else R.string.second_show_keyboard)
+    private fun panelLayout(mode: SecondScreenMode) = com.droiddeck.launcher.input.InputLibraries.read(context)
+        .panelLayout(SessionState.mode == SessionService.MODE_DESKTOP, mode.panel(context))
+
+    private fun bar(mode: SecondScreenMode) {
+        val first = barModel(mode) ?: return
+        root.addView(androidx.compose.ui.platform.ComposeView(context).apply {
+            setContent {
+                DroidDeckTheme {
+                    androidx.compose.animation.AnimatedVisibility(BottomChrome.barShown,
+                        enter = androidx.compose.animation.expandVertically(), exit = androidx.compose.animation.shrinkVertically()) {
+                        BottomScreenBar(barModel(mode) ?: first)
+                    }
                 }
-            }, wide = true)
-        controls.addView(keyboardButton)
-        this.keyboardButton = keyboardButton
-        onMenu?.let {
-            controls.addView(gap())
-            controls.addView(DeckControlsPanel.menuButton(context, it))
+            }
+        }, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    internal fun barModel(mode: SecondScreenMode): BottomBarModel? {
+        val extras = listOfNotNull(onSwap?.let { BarExtra(context.getString(R.string.swap_screens), icon = R.drawable.ic_bottom_swap, tag = "bottom-swap", onClick = it) }) +
+            BarExtra(context.getString(R.string.bottom_brightness), vector = Icons.Outlined.LightMode, active = brightnessOpen.value,
+                tag = "bottom-brightness-toggle", onClick = ::toggleBrightness) +
+            BarExtra(context.getString(R.string.bottom_bar_hide), vector = Icons.Outlined.ExpandLess, tag = "bottom-bar-hide") {
+                brightnessOpen.value = false
+                BottomChrome.show(false)
+            }
+        fun model(extras: List<BarExtra>, tabs: BarTabs? = null) =
+            sessionBarModel(context.getString(mode.label), onClose, onMenu, onSteamMenu, onQam, extras, tabs, picker?.invoke(mode))
+        return when (mode) {
+            SecondScreenMode.KEYBOARD_TRACKPAD -> model(listOf(BarExtra(
+                context.getString(if (keyboardShown.value) R.string.second_hide_keyboard else R.string.second_show_keyboard),
+                icon = R.drawable.ic_bottom_keyboard, active = keyboardShown.value, tag = "bottom-keyboard") { showKeyboard() }) + extras)
+            SecondScreenMode.DECK_CONTROLS -> model(extras, deckPanelTabs(context, deckPanel.value, ::selectDeckPanel))
+            SecondScreenMode.STEAM_QAM -> {
+                val fit = QamFit.current(context)
+                model(listOf(BarExtra(context.getString(R.string.bottom_qam_layout, context.getString(fit.label)), vector = fit.icon,
+                    tag = "bottom-qam-layout") { QamFit.choose(context, fit.next) }) + extras)
+            }
+            SecondScreenMode.MIRROR -> model(listOf(BarExtra(context.getString(R.string.bottom_mirror_options), vector = Icons.Outlined.Tune,
+                active = MirrorOptions.open.value, tag = "bottom-mirror-options-toggle") {
+                brightnessOpen.value = false
+                MirrorOptions.open.value = !MirrorOptions.open.value
+            }) + extras)
+            SecondScreenMode.IN_GAME_STATS, SecondScreenMode.DOWNLOADS, SecondScreenMode.SCREENSHOTS,
+            SecondScreenMode.CHAT_VOICE, SecondScreenMode.CUSTOM_CONTROLS, SecondScreenMode.GUIDES,
+            SecondScreenMode.ART -> model(extras)
+            SecondScreenMode.TERMINAL -> model(listOf(BarExtra(context.getString(R.string.drawer_keyboard), icon = R.drawable.ic_bottom_keyboard,
+                tag = "bottom-keyboard") { terminalPanel?.showKeyboard() }) + extras)
+            else -> null
         }
-        if (SessionState.mode == SessionService.MODE_STEAM) {
-            controls.addView(gap())
-            controls.addView(DeckControlsPanel.roundButton(context, "STEAM", context.getString(R.string.deck_open_steam_menu), onSteamMenu, wide = true))
-            controls.addView(gap())
-            controls.addView(DeckControlsPanel.roundButton(context, "•••", context.getString(R.string.drawer_open_qam), onQam, wide = true))
-        }
-        panel.addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        root.addView(panel, weightParams())
-        val host = KeyboardHost(context) { event ->
-            val handled = sessionActivity.dispatchKeyEvent(event)
-            if (fieldKeyboard && event.action == KeyEvent.ACTION_UP &&
-                (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) root.post { closeFieldKeyboard() }
-            handled
-        }
+    }
+
+    private fun selectDeckPanel(panel: DeckPanel) {
+        if (deckPanel.value == panel) return
+        deckPanel.value = panel
+        onDeckPanel(panel)
+        refreshControls()
+    }
+
+    private fun renderPanel(mode: SecondScreenMode) {
+        val content = panel(mode) ?: return
+        bar(mode)
+        val view = androidx.compose.ui.platform.ComposeView(context).apply { setContent { PresentationWindows(content) } }
+        panelView = view
+        root.addView(view, weightParams())
+    }
+
+    private fun closePanel() {
+        panelView?.disposeComposition()
+        panelView = null
+    }
+
+    private fun attachKeyboard() {
+        val host = KeyboardHost(
+            context,
+            sendKeyEvent = { event ->
+                val handled = sessionActivity.dispatchImeKeyEvent(event)
+                if (fieldKeyboard && event.action == KeyEvent.ACTION_UP &&
+                    (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) root.post { closeFieldKeyboard() }
+                handled
+            },
+            sendText = { text ->
+                WaylandCompositor.textInputCommit(text)
+                if (fieldKeyboard && text == "\r") root.post { closeFieldKeyboard() }
+            },
+        )
+        host.onImeChanged = { visible -> if (!visible && keyboardShown.value) keyboardClosed() }
         keyboardHost = host
         root.addView(host, ViewGroup.LayoutParams(1, 1))
     }
 
-    private fun trackpadView(): View = TrackpadView(context)
-
     private fun renderTerminal() {
-        val bar = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            setBackgroundColor(Color.rgb(27, 32, 38))
-        }
-        bar.addView(Button(context).apply {
-            text = "×"
-            contentDescription = context.getString(R.string.deck_close)
-            minWidth = dp(48)
-            setOnClickListener { onClose() }
-        })
-        bar.addView(TextView(context).apply {
-            text = context.getString(R.string.second_terminal)
-            textSize = 14f
-            setTextColor(Color.WHITE)
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(Button(context).apply {
-            text = context.getString(R.string.drawer_keyboard)
-            setOnClickListener { showTerminalKeyboard() }
-        })
-        root.addView(bar, LinearLayout.LayoutParams(-1, -2))
-
-        val terminalClient = TerminalClient()
-        val view = TerminalView(context, null).apply {
-            setTerminalViewClient(terminalClient)
-            setTextSize(dp(14))
-            isFocusable = true
-            isFocusableInTouchMode = true
-        }
-        terminalView = view
-        val session = SessionTerminal.create(terminalClient)
-        if (session == null) {
-            root.addView(TextView(context).apply {
-                text = context.getString(R.string.second_terminal_not_ready)
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(-1, 0, 1f))
-            return
-        }
-        terminalSession = session
-
-        val keyStrip = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
-        val keys = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(2), dp(4), dp(2)) }
-        fun key(label: String, input: String, onClick: ((Button) -> Unit)? = null) {
-            val button = Button(context).apply {
-                text = label
-                setOnClickListener { if (onClick != null) onClick(this) else session.write(input) }
-            }
-            keys.addView(button)
-        }
-        val ctrl = context.getString(R.string.pckb_key_ctrl)
-        val alt = context.getString(R.string.pckb_key_alt)
-        key(context.getString(R.string.pckb_key_esc), "\u001b")
-        key(context.getString(R.string.second_key_tab), "\t")
-        key(ctrl, "") { button ->
-            ctrlActive = !ctrlActive
-            button.text = if (ctrlActive) context.getString(R.string.second_key_on, ctrl) else ctrl
-        }
-        key(alt, "") { button ->
-            altActive = !altActive
-            button.text = if (altActive) context.getString(R.string.second_key_on, alt) else alt
-        }
-        key("↑", "\u001b[A")
-        key("↓", "\u001b[B")
-        key("←", "\u001b[D")
-        key("→", "\u001b[C")
-        key(context.getString(R.string.second_key_ctrl_c), "\u0003")
-        key(context.getString(R.string.second_key_ctrl_d), "\u0004")
-        keyStrip.addView(keys)
-        root.addView(keyStrip, LinearLayout.LayoutParams(-1, -2))
-
-        root.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
-        view.attachSession(session)
-
-        view.post {
-            registerTerminalPid()
-            view.requestFocus()
-            showTerminalKeyboard()
-        }
-    }
-
-    private fun showTerminalKeyboard() {
-        terminalView?.let { view ->
-            view.requestFocus()
-            (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
-                .showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
-        }
-    }
-
-    private fun registerTerminalPid() {
-        val pid = terminalSession?.pid ?: -1
-        if (pid > 1 && pid != terminalPid) {
-            terminalPid = pid
-            SessionService.registerTerminalProcess(context, pid)
-        }
+        bar(SecondScreenMode.TERMINAL)
+        val panel = SessionTerminalPanel(context, keepShell = true)
+        terminalPanel = panel
+        root.addView(panel, weightParams())
     }
 
     private fun closeTerminal() {
-        terminalView?.let { view ->
-            (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
-                .hideSoftInputFromWindow(view.windowToken, 0)
-        }
-        val pid = terminalPid.takeIf { it > 1 } ?: (terminalSession?.pid ?: -1)
-        if (pid > 1) SessionService.stopTerminalProcess(context, pid)
-        terminalPid = -1
-        terminalSession = null
-        terminalView = null
-        ctrlActive = false
-        altActive = false
+        terminalPanel?.close()
+        terminalPanel = null
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
@@ -407,107 +511,17 @@ class SecondScreenPresentation(
             or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
             or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
     }
-
-    private inner class TrackpadView(context: Context) : View(context) {
-        private val gestures = TouchpadGestures(ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
-            object : PointerGestures.Listener {
-                override fun onMove(x: Float, y: Float) {
-                    sendPointer(x, y, width.toFloat(), height.toFloat())
-                    invalidate()
-                }
-
-                override fun onButton(button: Int, pressed: Boolean, x: Float, y: Float) {
-                    sendPointer(x, y, width.toFloat(), height.toFloat())
-                    sendButton(button, pressed)
-                }
-
-                override fun onWheel(steps: Int) = sendWheel(steps)
-                override fun onLongPress() { performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }
-            })
-
-        init { isFocusable = true }
-
-        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-            gestures.bounds = android.graphics.RectF(0f, 0f, w.toFloat(), h.toFloat())
-            if (oldw == 0 || oldh == 0) gestures.place(w / 2f, h / 2f)
-        }
-
-        private val surface = android.graphics.RectF()
-        private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0x0A, 0x0B, 0x0D) }
-        private val edge = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            style = android.graphics.Paint.Style.STROKE
-            color = Color.rgb(0x26, 0x29, 0x2E)
-            strokeWidth = resources.displayMetrics.density
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            canvas.drawColor(Color.BLACK)
-            val inset = dp(12).toFloat()
-            surface.set(inset, dp(72).toFloat(), width - inset, height - inset)
-            if (surface.height() <= inset) return
-            val radius = dp(20).toFloat()
-            canvas.drawRoundRect(surface, radius, radius, fill)
-            canvas.drawRoundRect(surface, radius, radius, edge)
-        }
-
-        override fun onTouchEvent(event: MotionEvent): Boolean = gestures.onTouch(event)
-    }
-
-    private inner class TerminalClient : TerminalSessionClient, TerminalViewClient {
-        override fun onTextChanged(changedSession: TerminalSession) {
-            terminalView?.onScreenUpdated()
-        }
-        override fun onTitleChanged(changedSession: TerminalSession) = Unit
-        override fun onSessionFinished(finishedSession: TerminalSession) {
-            val pid = terminalPid.takeIf { it > 1 } ?: finishedSession.pid
-            if (pid > 1) SessionService.terminalProcessExited(context, pid)
-            terminalPid = -1
-            terminalView?.onScreenUpdated()
-        }
-        override fun onCopyTextToClipboard(session: TerminalSession, text: String) {
-            (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                .setPrimaryClip(android.content.ClipData.newPlainText("Terminal", text))
-        }
-        override fun onPasteTextFromClipboard(session: TerminalSession) {
-            val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
-            if (clip != null && clip.itemCount > 0) session.write(clip.getItemAt(0).coerceToText(context).toString())
-        }
-        override fun onBell(session: TerminalSession) {
-            terminalView?.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-        }
-        override fun onColorsChanged(changedSession: TerminalSession) {
-            terminalView?.invalidate()
-        }
-        override fun onTerminalCursorStateChange(state: Boolean) {
-            terminalView?.setTerminalCursorBlinkerRate(if (state) 600 else 0)
-        }
-        override fun getTerminalCursorStyle(): Int = TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK
-        override fun logError(tag: String, message: String) { Log.e(tag, message) }
-        override fun logWarn(tag: String, message: String) { Log.w(tag, message) }
-        override fun logInfo(tag: String, message: String) { Log.i(tag, message) }
-        override fun logDebug(tag: String, message: String) { Log.d(tag, message) }
-        override fun logVerbose(tag: String, message: String) { Log.v(tag, message) }
-        override fun logStackTraceWithMessage(tag: String, message: String, e: Exception) { Log.e(tag, message, e) }
-        override fun logStackTrace(tag: String, e: Exception) { Log.e(tag, e.message, e) }
-
-        override fun onScale(scale: Float): Float = 1f
-        override fun onSingleTapUp(e: MotionEvent) = showTerminalKeyboard()
-        override fun shouldBackButtonBeMappedToEscape(): Boolean = true
-        override fun shouldEnforceCharBasedInput(): Boolean = false
-        override fun shouldUseCtrlSpaceWorkaround(): Boolean = false
-        override fun isTerminalViewSelected(): Boolean = true
-        override fun copyModeChanged(copyMode: Boolean) = Unit
-        override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean = false
-        override fun onKeyUp(keyCode: Int, e: KeyEvent): Boolean = false
-        override fun onLongPress(event: MotionEvent): Boolean = false
-        override fun readControlKey(): Boolean = ctrlActive
-        override fun readAltKey(): Boolean = altActive
-        override fun readShiftKey(): Boolean = false
-        override fun readFnKey(): Boolean = false
-        override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean = false
-        override fun onEmulatorSet() {
-            terminalView?.onScreenUpdated()
-            registerTerminalPid()
-        }
-    }
 }
+
+@androidx.compose.runtime.Composable
+private fun PresentationWindows(content: @androidx.compose.runtime.Composable () -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalPresentationWindow provides true) { content() }
+}
+
+internal enum class BottomScreenLight(val brightness: Float) {
+    ON(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE),
+    OFF(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF),
+}
+
+/** Modes drawn with the bottom bar, which the pull tab can bring back. */
+internal val SecondScreenMode.hasBar: Boolean get() = this != SecondScreenMode.NONE && this != SecondScreenMode.MENU && this != SecondScreenMode.DESKTOP

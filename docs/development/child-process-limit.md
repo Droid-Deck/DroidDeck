@@ -48,6 +48,10 @@ that hide DeviceConfig, a computer-only ADB change still needs Wireless debuggin
 verification in DroidDeck. The gate exposes that action even on Android versions
 that normally have a Developer options switch.
 
+The current GuestWorkers launch path remains independent of these settings checks.
+When it handles the session's process count, the launcher reports `UNCOUNTED` and
+allows launch; an explicitly verified disabled limit still reports `DISABLED`.
+
 ## Restoring an older Android 12 repair
 
 Older releases wrote `set_sync_disabled_for_tests persistent` and stored the
@@ -74,6 +78,13 @@ then queries the synchronization mode:
 When child-process restrictions are already restored, Setup still offers
 "Restore older settings" while the marker remains, so a failed synchronization
 recovery can be retried without first removing restrictions again.
+
+If the saved pairing no longer works, guided re-pairing requests confirmation
+before starting either the pairing service or its guide. The confirmed recovery
+intent travels with that pairing session; cancellation starts neither. A canceled
+session must not begin settings writes after its connection-port discovery ends.
+A partial recovery failure refreshes the process status while preserving its
+specific diagnostic and the recovery marker.
 
 Clear the marker only after the full operation succeeds. These commands have no
 ownership or compare-and-set facility, and a device restart may be needed before

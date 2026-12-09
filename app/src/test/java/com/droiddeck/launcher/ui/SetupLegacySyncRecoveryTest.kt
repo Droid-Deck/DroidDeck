@@ -161,16 +161,15 @@ class SetupLegacySyncRecoveryTest {
                     FocusGlideHost {
                         SetupPanel(FrontEndState(
                             installed = null, ready = false, available = null, busy = false, stage = "", percent = -1,
-                            desktopInstalled = false, offlineAccount = null, offline = false, frameGenLabel = "",
+                            desktopInstalled = false, offlineAccount = null, frameGenLabel = "",
                             romsDir = null, logsEnabled = false, steamGames = emptyList(), emulators = emptyList(), running = null,
                             phantomProcessStatus = status,
                         ), FrontEndActions(
                             onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
                             onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
                             onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
-                            onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
-                            onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
-                            onWirelessAdbPair = { _, _, _, _ -> }, onWirelessAdbApply = { _, _, _, _ -> },
+                            onProtons = {}, onComponents = {}, onPerformance = {},
+                            onRoms = {}, onFiles = {}, onLogs = {},
                             onSetPhantomProcessLimit = { enabled, done -> requests += enabled; completions.addLast(done) },
                             onShowPhantomGate = { gateRequests++ },
                         ), onOpenDeveloperOptions = {}, onRequestWirelessAdb = { wirelessRequests++ }, onPairWirelessDebugging = {})

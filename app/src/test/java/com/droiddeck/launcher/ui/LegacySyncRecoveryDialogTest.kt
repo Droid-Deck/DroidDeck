@@ -42,6 +42,53 @@ class LegacySyncRecoveryDialogTest {
         controller.pause().stop().destroy()
     }
 
+    @Test
+    fun legacyPairingWaitsForConsentBeforeStartingServiceAndGuide() {
+        markLegacyRepair()
+        var guideStarts = 0
+        dialog = LegacySyncRecoveryDialog.startPairing(activity, true) { guideStarts++ }
+
+        assertNull(shadowOf(activity).nextStartedService)
+        assertEquals(0, guideStarts)
+        dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val intent = shadowOf(activity).nextStartedService
+        assertNotNull(intent)
+        assertEquals(com.droiddeck.launcher.core.WirelessAdbPairingService::class.java.name, intent.component!!.className)
+        assertTrue(intent.getBooleanExtra("enable_limit", false))
+        assertTrue(intent.getBooleanExtra("recover_legacy_sync", false))
+        assertEquals(1, guideStarts)
+        assertTrue(com.droiddeck.launcher.core.LegacyDeviceConfigSync.pending(activity))
+    }
+
+    @Test
+    fun cancellingLegacyPairingStartsNeitherServiceNorGuide() {
+        markLegacyRepair()
+        var guideStarts = 0
+        dialog = LegacySyncRecoveryDialog.startPairing(activity, true) { guideStarts++ }
+        dialog!!.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(shadowOf(activity).nextStartedService)
+        assertEquals(0, guideStarts)
+        assertTrue(com.droiddeck.launcher.core.LegacyDeviceConfigSync.pending(activity))
+    }
+
+    @Test
+    fun normalPairingDoesNotAuthorizeDeviceWideRecovery() {
+        markLegacyRepair()
+        var guideStarts = 0
+        dialog = LegacySyncRecoveryDialog.startPairing(activity, false) { guideStarts++ }
+
+        assertNull(dialog)
+        val intent = shadowOf(activity).nextStartedService
+        assertNotNull(intent)
+        assertFalse(intent.getBooleanExtra("enable_limit", true))
+        assertFalse(intent.getBooleanExtra("recover_legacy_sync", true))
+        assertEquals(1, guideStarts)
+    }
+
     private fun markLegacyRepair() {
         activity.getSharedPreferences("phantom-process-limit", Context.MODE_PRIVATE)
             .edit().putBoolean("android12-off", true).commit()

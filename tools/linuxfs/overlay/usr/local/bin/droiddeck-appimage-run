@@ -12,6 +12,7 @@ fi
 export MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GMP_SANDBOX=1 MOZ_DISABLE_RDD_SANDBOX=1
 export MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1 MOZ_DISABLE_UTILITY_SANDBOX=1
 export MOZ_SHM_NO_SEALS=1
+export QTWEBENGINE_DISABLE_SANDBOX=1
 if [ -s /etc/ld.so.preload ]; then
   preload=$(tr -s '\n' ':' < /etc/ld.so.preload)
   export LD_PRELOAD="${preload%:}${LD_PRELOAD:+:$LD_PRELOAD}" SHARUN_ALLOW_LD_PRELOAD=1
@@ -45,16 +46,28 @@ if [ "$qt" = wayland ] && [ -n "$wayland" ]; then
 elif [ "$qt" = xcb ] && [ -n "${DISPLAY:-}" ]; then
   export QT_QPA_PLATFORM=xcb
 fi
+arch=$(cat "$dir/arch" 2>/dev/null)
+if [ "$arch" = arm64 ]; then
+  find -H "$APPDIR" -maxdepth 6 ! -type d \( -name libGL.so.1 -o -name libGLX.so.0 -o -name libEGL.so.1 -o -name libGLESv2.so.2 \
+    -o -name libOpenGL.so.0 -o -name libGLdispatch.so.0 \) -print 2>/dev/null |
+    while IFS= read -r lib; do
+      kept=$dir/bundled-gl/${lib#"$APPDIR"/}
+      mkdir -p "${kept%/*}" && mv -f "$lib" "$kept" && echo "== appimage: the session's ${lib##*/} replaces the bundled one"
+    done
+fi
 fex=$(cat "$dir/fex" 2>/dev/null)
 case $fex in on|off) ;; *) fex=auto ;; esac
 run=("$APPDIR/AppRun")
 if [ -x /usr/local/bin/droiddeck-fex ]; then
-  case $fex:$(cat "$dir/arch" 2>/dev/null) in
+  case $fex:$arch in
     auto:x86_64|auto:i386) run=(/usr/local/bin/droiddeck-fex run --mode on -- "$APPDIR/AppRun") ;;
     auto:arm64) ;;
     *) run=(/usr/local/bin/droiddeck-fex run --mode "$fex" --for "$APPDIR" -- "$APPDIR/AppRun") ;;
   esac
 fi
+gpu=("${BASH_SOURCE[0]%/*}/droiddeck-game-gpu")
+[ ${#flags[@]} -gt 0 ] && gpu+=(--chromium)
+run=("${gpu[@]}" -- "${run[@]}")
 echo "== appimage $ARGV0 ($APPDIR) ${flags[*]} FEX $fex Qt $qt${QT_QPA_PLATFORM:+ ($QT_QPA_PLATFORM)}"
 cd "$APPDIR" || exit 1
 started=$(mktemp "${TMPDIR:-/tmp}/droiddeck-appimage.XXXXXX")

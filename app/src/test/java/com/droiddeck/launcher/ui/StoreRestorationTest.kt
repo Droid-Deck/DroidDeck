@@ -64,7 +64,7 @@ class StoreRestorationTest {
         }
         compose.mainClock.advanceTimeBy(100)
         compose.onNodeWithText(ctx.getString(R.string.stores_xbox_content_title)).assertExists()
-        compose.onNodeWithText("Missing or ambiguous MicrosoftGame.config.").assertExists()
+        compose.onNodeWithText("Missing or ambiguous game manifest.").assertExists()
         compose.onNodeWithText(ctx.getString(android.R.string.ok)).performClick()
         compose.runOnIdle { assertNull(XboxContent.plan) }
     }
@@ -134,7 +134,7 @@ class StoreRestorationTest {
 
     private fun state() = FrontEndState(
         installed = "r9", ready = true, available = null, busy = false, stage = "", percent = -1,
-        desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "",
+        desktopInstalled = true, offlineAccount = null, frameGenLabel = "",
         romsDir = null, logsEnabled = false, steamGames = emptyList(), emulators = emptyList(), running = null,
         pageKey = "test-game", navigate = "games",
     )
@@ -143,9 +143,9 @@ class StoreRestorationTest {
         onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
         onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
-        onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
-        onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
-        onWirelessAdbPair = { _, _, _, _ -> }, onWirelessAdbApply = { _, _, _, _ -> },
+        onProtons = {}, onComponents = {}, onPerformance = {},
+        onRoms = {}, onFiles = {}, onLogs = {},
+        
         onSetPhantomProcessLimit = { _, _ -> },
     )
 }
