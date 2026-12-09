@@ -38,6 +38,12 @@ x64_client_parts() {
   ' "$1" | sort
 }
 
+x64_build() {
+  local chan
+  chan=$(cat "$STEAM_X64/package/beta" 2>/dev/null || echo "$X64_CHANNEL")
+  awk -F'"' '$2 == "version" { print $4; exit }' "$STEAM_X64/package/steam_client_${chan}_steamrt64.manifest" 2>/dev/null || true
+}
+
 x64_sync_client() {
   local chan cur version work total i block file sum old
   chan=$(cat "$STEAM_X64/package/beta" 2>/dev/null || echo "$X64_CHANNEL")
@@ -587,7 +593,14 @@ keep = {os.path.realpath(sys.argv[1]), os.path.realpath(os.environ["DD_X64_SHARE
 if not sys.argv[2]:
     sys.exit(3)
 try:
-    keep |= {os.path.realpath(str(e["path"])) for e in json.load(open(sys.argv[2], encoding="utf-8"))}
+    with open(sys.argv[2], encoding="utf-8") as listing:
+        entries = json.load(listing)
+    if not isinstance(entries, list) or any(
+        not isinstance(e, dict) or not isinstance(e.get("path"), str) or not isinstance(e.get("label"), str)
+        for e in entries
+    ):
+        sys.exit(3)
+    keep |= {os.path.realpath(e["path"]) for e in entries}
 except (OSError, ValueError, KeyError, TypeError):
     sys.exit(3)
 for path in sys.argv[3:]:
@@ -605,7 +618,13 @@ for path in sys.argv[3:]:
             k += 1
         block = s[m.start():k]
         p = re.search(r'"path"\s*"([^"]*)"', block)
-        if p and os.path.realpath(p.group(1)) not in keep:
+        if not p:
+            continue
+        guest = p.group(1).rstrip("/")
+        # Only DroidDeck's exact x64 mount points are owned by this cleanup.
+        # Steam-created paths, including folders below those mount points, are not.
+        managed = guest == "/mnt/droiddeck-sd/x86-64" or re.fullmatch(r"/mnt/droiddeck-lib/[0-9]{1,6}/x86-64", guest)
+        if managed and os.path.realpath(guest) not in keep:
             out.append(s[i:m.start()])
             i = k + (1 if s[k:k + 1] == "\n" else 0)
             removed.append(p.group(1))
@@ -622,7 +641,7 @@ PY
       step "could not check the x86-64 client's library folders"
     fi
     if [ "$listing_ok" = 1 ]; then
-      DD_STEAM_LIBRARIES=$DD_X64_STEAM_LIBRARIES droiddeck-steam-library "$STEAM_X64" ||
+      DD_STEAM_LIBRARIES=$DD_X64_STEAM_LIBRARIES droiddeck-steam-library "$STEAM_X64" --x64 ||
         step "could not add the card to the x86-64 client's library folders"
     fi
   fi
@@ -853,10 +872,9 @@ x64_exec() {
   cd "$STEAM_X64"
   if [ "${DD_X64_X86_WEBHELPER:-0}" != 1 ] && [ -x /usr/local/bin/droiddeck-x64-arm-webhelper ] &&
      [ -x "$ARM_STEAM/steamrtarm64/steamwebhelper" ] && x64_arm_webhelper_cpu_supported; then
-    local chan x86_build arm_build
-    chan=$(cat "$STEAM_X64/package/beta" 2>/dev/null || echo "$X64_CHANNEL")
-    x86_build=$(awk -F'"' '$2 == "version" { print $4; exit }' "$STEAM_X64/package/steam_client_${chan}_steamrt64.manifest" 2>/dev/null || true)
-    arm_build=$(awk -F'"' '$2 == "version" { print $4; exit }' "$ARM_STEAM/package/steam_client_${chan}_linuxarm64.manifest" 2>/dev/null || true)
+    local x86_build arm_build
+    x86_build=$(x64_build)
+    arm_build=$(XDG_DATA_HOME=${ARM_STEAM%/Steam} droiddeck-steam-install --build 2>/dev/null || true)
     if [ -n "$x86_build" ] && [ "$x86_build" = "$arm_build" ]; then
       export DD_X64_ARM_WEBHELPER=/usr/local/bin/droiddeck-x64-arm-webhelper
     else
@@ -1011,6 +1029,7 @@ case "${1:-}" in
   --sync-login) x64_sync_login; exit 0 ;;
   --share) x64_share arm64; exit 0 ;;
   --prepare) x64_prepare; exit 0 ;;
+  --build) x64_build; exit 0 ;;
   --exec) shift; x64_exec "$@" ;;
   --gpu) x64_gpu; exit $? ;;
   --webhelper-gpu) x64_webhelper_gpu; exit $? ;;

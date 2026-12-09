@@ -76,6 +76,8 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -103,8 +105,8 @@ class FrontEndState(
     val desktopInstalled: Boolean,
     val desktopPresent: Boolean = desktopInstalled,
     val offlineAccount: String?,
-    val offline: Boolean,
-    val offlineAuto: Boolean = true,
+    val offlineManually: Boolean = false,
+    val offlineMode: com.droiddeck.launcher.session.OfflineMode.Mode = com.droiddeck.launcher.session.OfflineMode.Mode.AUTO,
     val frameGenLabel: String,
     val romsDir: String?,
     val logsEnabled: Boolean,
@@ -129,6 +131,8 @@ class FrontEndState(
     val steamGamesX64: Boolean = false,
     val emulators: List<Library.Emulator>,
     val running: String?,
+    val frozenSessions: List<FrozenEntry> = emptyList(),
+    val sessionSnapshots: Boolean = true,
     val frameGen: FrameGen.Mode = FrameGen.Mode.OFF,
     val lossless: Lossless.State = Lossless.State.NONE,
     val shortcutPicker: Boolean = false,
@@ -236,6 +240,9 @@ class FrontEndActions(
     val onBattleNet: () -> Unit = {},
     val onRom: (Library.Rom) -> Unit,
     val onResume: () -> Unit,
+    val onThawSlot: (String) -> Unit = {},
+    val onDiscardSlot: (String) -> Unit = {},
+    val onSessionSnapshots: (Boolean) -> Unit = {},
     val onSteamSettings: () -> Unit,
     val onDesktopSettings: () -> Unit,
     val modeSheet: @Composable (mode: String, tab: String, extras: SheetExtras) -> Unit = { _, _, _ -> },
@@ -280,8 +287,7 @@ class FrontEndActions(
     val onDeleteSessionLog: (File, () -> Unit) -> Unit = { _, done -> done() },
     val onClearLogs: (() -> Unit) -> Unit = {},
     val onResetSettings: () -> Unit = {},
-    val onOffline: () -> Unit,
-    val onOfflineAuto: () -> Unit = {},
+    val onOfflineMode: (com.droiddeck.launcher.session.OfflineMode.Mode) -> Unit = {},
     val onPageBack: () -> Unit = {},
     val onTheme: (String) -> Unit = {},
     val onLanguage: (String) -> Unit = {},
@@ -624,6 +630,11 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
     LaunchedEffect(s.soundtracksEnabled) {
         if (!s.soundtracksEnabled && (selected == "soundtracks" || selected.startsWith("sound:"))) selected = "games"
     }
+    val frozenAvailable = NavTabs.available(s, "frozen")
+    LaunchedEffect(frozenAvailable, FrozenHandoff.landing) {
+        if (!frozenAvailable && selected == "frozen" && FrozenHandoff.landing == null)
+            selected = if (NavTabs.place(s, "steam") == TabPlace.HIDDEN) navigationKeys(s).first { it != "components" } else "steam"
+    }
     LaunchedEffect(s.steamGames.isEmpty(), s.soundtracks, s.soundtracksLoaded) {
         if (s.steamGames.isEmpty() && selected.startsWith("app:")) {
             val id = GameRef.parse(selected).appId
@@ -653,6 +664,12 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             Hops.restore = null
             Hops.sinking = null
             selected = key
+        }
+    }
+    LaunchedEffect(FrozenHandoff.openRequests) {
+        if (FrozenHandoff.openPending) {
+            FrozenHandoff.openPending = false
+            showRailPage("frozen", false)
         }
     }
     LaunchedEffect(com.droiddeck.launcher.storage.StorageState.openRequests) {
@@ -843,13 +860,18 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                 .then(if (openTab == "agent") Modifier.imePadding() else Modifier),
             navigation = {
                 if (s.dualScreen || (bottomNavigation && agentKeyboardOpen)) Unit
-                else if (bottomNavigation) BottomBar(s, railSelection, onRailSelect, onRailFocus, a, railFocus)
-                else SideRail(s, railSelection, onRailSelect, onRailFocus, a, railFocus.fillMaxHeight())
+                else if (bottomNavigation) BottomBar(s, railSelection, onRailSelect, onRailFocus, a,
+                    railFocus.offset { IntOffset(0, ((1f - FrozenHandoff.enter) * 160.dp.toPx()).roundToInt()) })
+                else SideRail(s, railSelection, onRailSelect, onRailFocus, a,
+                    railFocus.fillMaxHeight().offset { IntOffset((-(1f - FrozenHandoff.enter) * 100.dp.toPx()).roundToInt(), 0) })
             },
         ) {
                 Pane(
                     s, selected, a, page,
-                    Modifier.fillMaxSize().then(paneFocus).pageSwipe({ !processSettingsPageVisible && appToChooseDisplay == null }, edgeGuard = { !bottomNavigation }) { dir ->
+                    Modifier.fillMaxSize()
+                        // after a freeze the page comes in from the right edge, behind the card landing in it
+                        .offset { IntOffset(((1f - FrozenHandoff.enter) * 240.dp.toPx()).roundToInt(), 0) }
+                        .then(paneFocus).pageSwipe({ !processSettingsPageVisible && appToChooseDisplay == null }, edgeGuard = { !bottomNavigation }) { dir ->
                         val keys = navigationKeys(s)
                         val at = keys.indexOf(railSelectionNow.value)
                         if (at >= 0) keys.getOrNull(at + dir)?.let { key ->

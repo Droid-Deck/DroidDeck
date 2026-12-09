@@ -1648,5 +1648,19 @@ class AppInfoTest(unittest.TestCase):
                           '/usr/local/bin/droiddeck-fex steam "$verb" "$@"', self.COMPAT["FEX_LAUNCHER_SH"])
 
 
+class GameEnvironmentTest(FexTestCase):
+    def test_a_mono_game_under_an_x86_64_proton_keeps_code_tracking(self):
+        game = self.write(self.tmp / "ULTRAKILL/ULTRAKILL.exe")
+        self.write(game.parent / "MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll")
+        config = self.write(self.tmp / "game-environment.json",
+                            json.dumps({"version": 1, "games": {"1229490": {"FEX_SMCCHECKS": "none"}}}))
+        proton = ["/tool/proton", "waitforexitandrun", str(game)]
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), contextlib.redirect_stderr(io.StringIO()):
+            launched = G["game_environment"]({"SteamAppId": "1229490"}, proton[2:], proton)
+            started = G["game_environment"]({"SteamAppId": "1229490"}, proton[2:], proton[:1] + ["run"] + proton[2:])
+        self.assertEqual(launched["FEX_SMCCHECKS"], "mtrack")
+        self.assertEqual(started["FEX_SMCCHECKS"], "none")
+
+
 if __name__ == "__main__":
     unittest.main()
