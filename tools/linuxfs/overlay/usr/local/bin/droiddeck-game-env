@@ -1602,6 +1602,8 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
         ubisoft_composition_off(launch[0], launch_env)
     launch, launch_env = system_graphics_launch(launch, launch_env)
+    if len(launch) > 1 and launch[1] == "waitforexitandrun":
+        record_replay_env(launch_env)
     if after or diagnostic_app_id is not None or output is not None:
         process = subprocess.Popen(launch, env=launch_env, stderr=output)
         if diagnostic_app_id is not None:
@@ -1627,6 +1629,33 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
             record_install_scripts(digest, launch_env)
         return code
     return os.execvpe(launch[0], launch, launch_env)
+
+
+REPLAY_ENV_FILE = "droiddeck-replay.env"
+REPLAY_ENV_KEYS = ("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
+REPLAY_ENV_PREFIXES = ("TU_", "FD_", "IR3_", "MESA_")
+
+
+def replay_env(env):
+    return {key: value for key, value in env.items()
+            if (key in REPLAY_ENV_KEYS or key.startswith(REPLAY_ENV_PREFIXES)) and "\n" not in value}
+
+
+def record_replay_env(env):
+    shader_dir = env.get("STEAM_COMPAT_SHADER_PATH", "")
+    if not shader_dir.startswith("/") or env.get("DROIDDECK_POWERVR_RUNTIME") or not os.path.isdir(shader_dir):
+        return
+    text = "".join("%s=%s\n" % item for item in sorted(replay_env(env).items()))
+    path = os.path.join(shader_dir, REPLAY_ENV_FILE)
+    staged = path + ".tmp"
+    try:
+        if os.path.islink(path) or os.path.islink(staged):
+            return
+        with open(staged, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.replace(staged, path)
+    except OSError as error:
+        print("droiddeck-game-env: shader replay settings not saved (%s)" % error, file=sys.stderr)
 
 
 class SystemGraphicsError(ValueError):

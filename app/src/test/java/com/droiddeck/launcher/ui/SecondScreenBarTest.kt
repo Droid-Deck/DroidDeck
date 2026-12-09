@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.ui
 
 import android.hardware.display.DisplayManager
+import android.os.Looper
 import android.view.Display
 import android.view.MotionEvent
 import android.view.View
@@ -36,9 +37,11 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], qualifiers = "w800dp-h600dp")
@@ -61,10 +64,13 @@ class SecondScreenBarTest {
         SessionState.deckPad = previousDeckPad
     }
 
-    private fun presentation(swap: (() -> Unit)? = {}): SecondScreenPresentation {
+    private fun presentation(
+        panel: (SecondScreenMode) -> (@androidx.compose.runtime.Composable () -> Unit)? = { null },
+        swap: (() -> Unit)? = {},
+    ): SecondScreenPresentation {
         val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
         val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
-        return SecondScreenPresentation(activity, display, {}, {}, {}, onMenu = {}, onSwap = swap)
+        return SecondScreenPresentation(activity, display, {}, {}, {}, onMenu = {}, onSwap = swap, panel = panel)
     }
 
     private fun descendants(view: View): Sequence<View> = sequence {
@@ -75,6 +81,25 @@ class SecondScreenBarTest {
     private fun rootChildren(panel: SecondScreenPresentation): List<View> {
         val root: ViewGroup = ReflectionHelpers.getField(panel, "root")
         return (0 until root.childCount).map { root.getChildAt(it) }
+    }
+
+    @Test fun standaloneStatsPanelStaysAtTheChosenBrightnessWhenIdle() {
+        SessionState.mode = SessionService.MODE_STEAM
+        val panel = presentation(panel = { { } })
+        val originalBrightness = SessionPrefs.bottomBrightness(context)
+        try {
+            SessionPrefs.setBottomBrightness(context, 60)
+            panel.show()
+            panel.showMode(SecondScreenMode.IN_GAME_STATS)
+
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61))
+
+            assertEquals(0.6f, panel.window!!.attributes.screenBrightness, 0.001f)
+            assertEquals(BottomScreenLight.ON, ReflectionHelpers.getField<BottomScreenLight>(panel, "screen"))
+        } finally {
+            panel.closeControls()
+            SessionPrefs.setBottomBrightness(context, originalBrightness ?: -1)
+        }
     }
 
     @Test fun theTouchThatWakesTheScreenDoesNotReachThePanel() {

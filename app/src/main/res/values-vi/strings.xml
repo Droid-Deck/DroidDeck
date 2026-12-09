@@ -317,6 +317,21 @@
     <string name="mode_suspend_steam_note">Tự động tạm dừng và tiếp tục khi được hiển thị lại. Gốc chuẩn bị Steam để ngủ trước. Thủ công chờ nhấn Tiếp tục. Không bao giờ giữ nó luôn chạy.</string>
     <string name="mode_background_downloads">Giữ tải xuống tiếp tục chạy</string>
     <string name="mode_background_downloads_hint">Trì hoãn tạm dừng nền khi Steam đang tải xuống.</string>
+    <string name="session_snapshots">Lưu vào bộ nhớ</string>
+    <string name="session_snapshots_hint">Thêm Đóng băng và thoát vào menu phiên. Toàn bộ phiên, kể cả trò chơi, chờ trong Đã đóng băng cho đến khi bạn rã băng, ngay cả sau khi khởi động lại. Có hiệu lực từ lần khởi động tiếp theo.</string>
+    <string name="drawer_save_quit">Đóng băng và thoát</string>
+    <string name="snapshot_saving">Đang đóng băng…</string>
+    <string name="snapshot_freezing">Đang đóng băng…</string>
+    <string name="snapshot_frozen">Đã đóng băng</string>
+    <string name="snapshot_thawing">Đang rã băng…</string>
+    <string name="frozen_session">Đã đóng băng</string>
+    <string name="frozen_thaw">Rã băng</string>
+    <string name="frozen_thaw_game">Rã băng %1$s</string>
+    <string name="frozen_discard">Bỏ</string>
+    <string name="frozen_detail">Đã đóng băng %1$s · %2$s</string>
+    <string name="frozen_empty">Chưa có gì được đóng băng. Hãy đóng băng một phiên từ menu của phiên đó, phiên sẽ chờ ở đây cho đến khi bạn rã băng hoặc bỏ nó. Bản cập nhật ứng dụng sẽ xóa các phiên đã đóng băng.</string>
+    <string name="frozen_busy">Hãy dừng phiên đang chạy để rã băng phiên này.</string>
+    <string name="snapshot_save_failed">Không thể lưu phiên: %1$s</string>
     <string name="mode_suspend_note">Tự động tạm dừng ở nền và tiếp tục khi hiển thị lại. Thủ công chờ nhấn Tiếp tục. Không bao giờ giữ nó luôn chạy.</string>
     <string name="mode_startup">Khởi động</string>
     <string name="mode_startup_session">Mở khi khởi chạy</string>
@@ -597,6 +612,11 @@
     <string name="perf_pace_cores">Tiết kiệm pin với game ổn định</string>
     <string name="perf_pace_cores_hint">Chạy game trên các nhân chậm hơn khi game giữ tốc độ khung hình ổn định, và đưa game về các nhân thường dùng khi bị tụt lại.</string>
     <string name="perf_client_ui">Giao diện client</string>
+    <string name="perf_steam_ui">Giao diện Steam</string>
+    <string name="perf_steam_ui_lite">Giao diện Steam nhẹ hơn</string>
+    <string name="perf_steam_ui_lite_hint">Tắt hiệu ứng làm mờ và các hoạt ảnh trang trí dài của Steam, vốn làm Big Picture chậm khi Steam vẽ không dùng GPU (phần lớn thiết bị Mali). Tự động sẽ tắt chúng trong trường hợp đó. Áp dụng khi Steam khởi động.</string>
+    <string name="perf_steam_download_pause">Tạm dừng tải xuống khi bạn dùng nút điều khiển</string>
+    <string name="perf_steam_download_pause_hint">Tải xuống của Steam tạm dừng khi bạn nhấn một nút và tiếp tục 30 giây sau lần nhấn cuối, để Big Picture phản hồi mượt mà. Không áp dụng khi trang Tải xuống đang mở. Tự động làm vậy khi Steam vẽ không dùng GPU. Áp dụng khi Steam khởi động.</string>
     <string name="perf_glthread">GL đa luồng</string>
     <string name="perf_glthread_hint">Có thể giúp menu Steam phản hồi nhanh hơn.</string>
     <string name="perf_zink">Zink: descriptor trễ (lazy)</string>
@@ -1834,7 +1854,6 @@
     <string name="game_sync_err_steam_library">Thư viện Steam không khả dụng</string>
     <string name="game_sync_err_previous_sd">Thư viện SD trước đó không khả dụng</string>
     <string name="game_sync_err_game_storage">Lưu trữ game không khả dụng</string>
-    <string name="game_sync_err_added_games">Thư mục game đã thêm không khả dụng</string>
     <string name="game_sync_err_manifests">Manifest của Steam không khả dụng</string>
     <string name="content_system_many">Nhiều hệ máy</string>
     <string name="fm_drive_internal">Nội bộ</string>
@@ -4171,4 +4190,9 @@
     <string name="theme_custom_rgb">Chế độ RGB</string>
     <string name="theme_custom_rgb_hint">Luân phiên màu chính và màu nhấn qua toàn bộ dải màu cầu vồng.</string>
     <string name="theme_custom_rgb_locked">Được điều khiển bởi chế độ RGB khi bật.</string>
+    <string name="shader_prep_title">Chuẩn bị shader</string>
+    <string name="shader_prep_complete">Hoàn tất</string>
+    <string name="shader_prep_waiting">Đang chờ</string>
+    <string name="shader_prep_failed">Thất bại: %1$s</string>
+    <string name="shader_prep_clear">Xóa bộ nhớ đệm shader</string>
 </resources>

@@ -317,6 +317,21 @@
     <string name="mode_suspend_steam_note">อัตโนมัติจะหยุดชั่วคราวและดำเนินการต่อเมื่อแสดงผล ดั้งเดิมเตรียม Steam เข้าสู่โหมดพักก่อน กำหนดเองรอการกดดำเนินการต่อ ไม่มีวันทำงานต่อเนื่องตลอด</string>
     <string name="mode_background_downloads">ให้การดาวน์โหลดทำงานต่อไป</string>
     <string name="mode_background_downloads_hint">เลื่อนการหยุดพื้นหลังชั่วคราวออกไปขณะ Steam กำลังดาวน์โหลดอยู่</string>
+    <string name="session_snapshots">บันทึกลงที่เก็บข้อมูล</string>
+    <string name="session_snapshots_hint">เพิ่ม แช่แข็งแล้วออก ในเมนูเซสชัน ทั้งเซสชันรวมถึงเกมจะรออยู่ใน แช่แข็งแล้ว จนกว่าคุณจะละลาย แม้หลังรีสตาร์ต มีผลเมื่อเริ่มครั้งถัดไป</string>
+    <string name="drawer_save_quit">แช่แข็งแล้วออก</string>
+    <string name="snapshot_saving">กำลังแช่แข็ง…</string>
+    <string name="snapshot_freezing">กำลังแช่แข็ง…</string>
+    <string name="snapshot_frozen">แช่แข็งแล้ว</string>
+    <string name="snapshot_thawing">กำลังละลาย…</string>
+    <string name="frozen_session">แช่แข็งแล้ว</string>
+    <string name="frozen_thaw">ละลาย</string>
+    <string name="frozen_thaw_game">ละลาย %1$s</string>
+    <string name="frozen_discard">ทิ้ง</string>
+    <string name="frozen_detail">แช่แข็ง %1$s · %2$s</string>
+    <string name="frozen_empty">ไม่มีสิ่งใดถูกแช่แข็ง แช่แข็งเซสชันจากเมนูของเซสชัน แล้วเซสชันจะรออยู่ที่นี่จนกว่าคุณจะละลายหรือทิ้ง การอัปเดตแอปจะลบเซสชันที่แช่แข็งไว้</string>
+    <string name="frozen_busy">หยุดเซสชันที่กำลังทำงานอยู่เพื่อละลายเซสชันนี้</string>
+    <string name="snapshot_save_failed">บันทึกเซสชันไม่ได้: %1$s</string>
     <string name="mode_suspend_note">อัตโนมัติจะหยุดชั่วคราวเมื่ออยู่ในพื้นหลังและดำเนินการต่อเมื่อแสดงผล กำหนดเองรอการกดดำเนินการต่อ ไม่มีวันทำงานต่อเนื่องตลอด</string>
     <string name="mode_startup">การเริ่มทำงาน</string>
     <string name="mode_startup_session">เปิดเมื่อเริ่มต้น</string>
@@ -597,6 +612,11 @@
     <string name="perf_pace_cores">ประหยัดพลังงานในเกมที่นิ่ง</string>
     <string name="perf_pace_cores_hint">รันเกมบนคอร์ที่ช้ากว่าขณะที่เฟรมเรตคงที่ และย้ายกลับไปยังคอร์ปกติทันทีที่ตามไม่ทัน</string>
     <string name="perf_client_ui">อินเทอร์เฟซไคลเอนต์</string>
+    <string name="perf_steam_ui">อินเทอร์เฟซ Steam</string>
+    <string name="perf_steam_ui_lite">อินเทอร์เฟซ Steam แบบเบา</string>
+    <string name="perf_steam_ui_lite_hint">ปิดเอฟเฟกต์เบลอและแอนิเมชันตกแต่งที่ยาวของ Steam ซึ่งทำให้ Big Picture ช้าเมื่อ Steam วาดโดยไม่ใช้ GPU (อุปกรณ์ Mali ส่วนใหญ่) อัตโนมัติจะปิดในกรณีนั้น มีผลเมื่อ Steam เริ่มทำงาน</string>
+    <string name="perf_steam_download_pause">หยุดดาวน์โหลดชั่วคราวขณะใช้ปุ่มควบคุม</string>
+    <string name="perf_steam_download_pause_hint">การดาวน์โหลดของ Steam จะหยุดชั่วคราวเมื่อคุณกดปุ่ม และดำเนินต่อ 30 วินาทีหลังการกดครั้งสุดท้าย เพื่อให้ Big Picture ตอบสนองได้ทัน ยกเว้นขณะเปิดหน้าดาวน์โหลด อัตโนมัติจะทำเช่นนี้เมื่อ Steam วาดโดยไม่ใช้ GPU มีผลเมื่อ Steam เริ่มทำงาน</string>
     <string name="perf_glthread">GL แบบเธรด</string>
     <string name="perf_glthread_hint">อาจทำให้เมนู Steam ตอบสนองไวขึ้น</string>
     <string name="perf_zink">Zink: descriptor แบบเลซี่</string>
@@ -1834,7 +1854,6 @@
     <string name="game_sync_err_steam_library">ไลบรารี Steam ไม่พร้อมใช้งาน</string>
     <string name="game_sync_err_previous_sd">ไลบรารี SD ก่อนหน้าไม่พร้อมใช้งาน</string>
     <string name="game_sync_err_game_storage">พื้นที่จัดเก็บเกมไม่พร้อมใช้งาน</string>
-    <string name="game_sync_err_added_games">โฟลเดอร์เกมที่เพิ่มไม่พร้อมใช้งาน</string>
     <string name="game_sync_err_manifests">ไฟล์ manifest ของ Steam ไม่พร้อมใช้งาน</string>
     <string name="content_system_many">หลายระบบ</string>
     <string name="fm_drive_internal">ภายใน</string>
@@ -4171,4 +4190,9 @@
     <string name="theme_custom_rgb">โหมด RGB</string>
     <string name="theme_custom_rgb_hint">เปลี่ยนสีหลักและสีเน้นวนไปตามสีรุ้ง</string>
     <string name="theme_custom_rgb_locked">ควบคุมโดยโหมด RGB ขณะเปิดใช้งาน</string>
+    <string name="shader_prep_title">เตรียมเชเดอร์</string>
+    <string name="shader_prep_complete">เสร็จสมบูรณ์</string>
+    <string name="shader_prep_waiting">กำลังรอ</string>
+    <string name="shader_prep_failed">ล้มเหลว: %1$s</string>
+    <string name="shader_prep_clear">ล้างแคชเชเดอร์</string>
 </resources>

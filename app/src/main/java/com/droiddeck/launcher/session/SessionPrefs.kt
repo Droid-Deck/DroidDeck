@@ -244,12 +244,6 @@ object SessionPrefs {
         prefs(context).edit().putInt("bottomBrightness", percent).apply()
     }
 
-    fun bottomAutoDim(context: Context): Boolean = prefs(context).getBoolean("bottomAutoDim", true)
-
-    fun setBottomAutoDim(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("bottomAutoDim", on).apply()
-    }
-
     fun mirrorRegion(context: Context, game: String): String? = prefs(context).getString("mirrorRegion.app.$game", null)
 
     fun setMirrorRegion(context: Context, game: String, region: String) {
@@ -998,6 +992,19 @@ object SessionPrefs {
 
     fun returnAfterGame(context: Context): Boolean = prefs(context).getBoolean("returnAfterGame", true)
 
+    /** A sleeping session writes its memory to storage instead of zram. */
+    fun diskSpill(context: Context): Boolean = prefs(context).getBoolean("diskSpill", false)
+
+    /**
+     * Steam sessions can be saved to storage and resumed later (SessionSnapshots). It routes the session's
+     * Vulkan through the snapshot shim and its Wayland through a relay, so it takes effect at the next start.
+     */
+    fun sessionSnapshots(context: Context): Boolean = prefs(context).getBoolean("sessionSnapshots", false)
+
+    fun setSessionSnapshots(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("sessionSnapshots", on).apply()
+    }
+
     fun valveProtonOnDemand(context: Context): Boolean = prefs(context).getBoolean("valveProtonOnDemand", true)
 
     fun setValveProtonOnDemand(context: Context, on: Boolean) {
@@ -1302,6 +1309,34 @@ object SessionPrefs {
     fun setSteamGpuCompositing(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("steamGpuCompositing", on && steamGpuCompositingAllowed()).apply()
     }
+
+    const val STEAM_UI_AUTO = "auto"
+    const val STEAM_UI_ON = "on"
+    const val STEAM_UI_OFF = "off"
+
+    private fun steamUiChoice(context: Context, key: String): String =
+        prefs(context).getString(key, STEAM_UI_AUTO)?.takeIf { it == STEAM_UI_ON || it == STEAM_UI_OFF } ?: STEAM_UI_AUTO
+
+    private fun setSteamUiChoice(context: Context, key: String, value: String) {
+        require(value == STEAM_UI_AUTO || value == STEAM_UI_ON || value == STEAM_UI_OFF)
+        prefs(context).edit().putString(key, value).apply()
+    }
+
+    /** Steam's blur and long decorative animations; automatic turns them off where its UI draws in software. */
+    fun steamUiLite(context: Context): String = steamUiChoice(context, "steamUiLite")
+
+    fun setSteamUiLite(context: Context, value: String) = setSteamUiChoice(context, "steamUiLite", value)
+
+    /** Steam downloads pausing while the controls are in use; automatic does so where its UI draws in software. */
+    fun steamDownloadPause(context: Context): String = steamUiChoice(context, "steamDownloadPause")
+
+    fun setSteamDownloadPause(context: Context, value: String) = setSteamUiChoice(context, "steamDownloadPause", value)
+
+    /** The session's environment for [steamUiLite] and [steamDownloadPause]: nothing when automatic. */
+    fun steamUiEnvironment(context: Context): List<String> = listOfNotNull(
+        steamUiLite(context).takeIf { it != STEAM_UI_AUTO }?.let { "DD_STEAM_UI_LITE=" + if (it == STEAM_UI_ON) "1" else "0" },
+        steamDownloadPause(context).takeIf { it != STEAM_UI_AUTO }?.let { "DD_STEAM_DOWNLOAD_PAUSE=" + if (it == STEAM_UI_ON) "1" else "0" },
+    )
 
     fun takeMemoryKillNotice(context: Context): Boolean {
         val on = prefs(context).getBoolean("memoryKillNotice", false)
