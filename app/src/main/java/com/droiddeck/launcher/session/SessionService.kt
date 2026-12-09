@@ -138,7 +138,9 @@ class SessionService : Service() {
     }
     private var displayListenerRegistered = false
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayAdded(displayId: Int) {
+            updateBridgeNoFramePauseState()
+        }
         override fun onDisplayRemoved(displayId: Int) {
             if (displayId == sessionDisplayId) {
                 sessionDisplayId = Display.DEFAULT_DISPLAY
@@ -148,6 +150,7 @@ class SessionService : Service() {
                 suspendAttemptFailed = false
                 updateSuspendPolicy()
             }
+            updateBridgeNoFramePauseState()
         }
         override fun onDisplayChanged(displayId: Int) {
             if (displayId == sessionDisplayId && displayId != Display.DEFAULT_DISPLAY) refreshScreenOn()
@@ -273,6 +276,7 @@ class SessionService : Service() {
                 activityDisplayId = intent.getIntExtra(EXTRA_ACTIVITY_DISPLAY_ID, activityDisplayId)
                 sessionDisplayId = intent.getIntExtra(EXTRA_DISPLAY_ID, sessionDisplayId)
                 screenOn = readScreenOn()
+                updateBridgeNoFramePauseState()
                 suspendDownloadNow = false
                 resumeSteamSleepOnReturn()
                 suspendAttemptFailed = false
@@ -282,11 +286,13 @@ class SessionService : Service() {
             ACTION_ACTIVITY_DISPLAY -> {
                 sessionDisplayId = intent.getIntExtra(EXTRA_DISPLAY_ID, sessionDisplayId)
                 refreshScreenOn()
+                updateBridgeNoFramePauseState()
                 return START_NOT_STICKY
             }
             ACTION_ACTIVITY_DISPLAY_CHANGED -> {
                 activityDisplayId = intent.getIntExtra(EXTRA_ACTIVITY_DISPLAY_ID, activityDisplayId)
                 resumeSteamSleepOnReturn()
+                updateBridgeNoFramePauseState()
                 suspendAttemptFailed = false
                 updateSuspendPolicy()
                 return START_NOT_STICKY
@@ -295,17 +301,20 @@ class SessionService : Service() {
                 activityVisible = false
                 browserHandoff.sessionHidden()
                 activityDisplayId = intent.getIntExtra(EXTRA_ACTIVITY_DISPLAY_ID, activityDisplayId)
+                updateBridgeNoFramePauseState()
                 suspendAttemptFailed = false
                 updateSuspendPolicy()
                 return START_NOT_STICKY
             }
             ACTION_XR_ACTIVITY_VISIBLE -> {
                 xrActivityVisible = true
+                updateBridgeNoFramePauseState()
                 resumeSession(panelVisible = false)
                 return START_NOT_STICKY
             }
             ACTION_XR_ACTIVITY_HIDDEN -> {
                 xrActivityVisible = false
+                updateBridgeNoFramePauseState()
                 suspendAttemptFailed = false
                 updateSuspendPolicy()
                 return START_NOT_STICKY
@@ -1322,19 +1331,42 @@ class SessionService : Service() {
 
     private val bridgeNoFrameLock = Any()
     private var bridgeStartedAt = 0L
-    private var bridgeSuspendedAt = 0L
-    private var bridgeSuspendedMs = 0L
+    private var bridgePauseStartedAt = 0L
+    private var bridgePausedMs = 0L
+    private fun hasPresentationOutput(): Boolean {
+        if (activityVisible || xrActivityVisible) return true
+        val displays = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return false
+        return listOf(sessionDisplayId, activityDisplayId).any { displayId ->
+            displayId != Display.DEFAULT_DISPLAY && displays.getDisplay(displayId) != null
+        }
+    }
+    private fun bridgeNoFrameShouldPause(): Boolean =
+        SessionState.suspended || !hasPresentationOutput()
+
+    private fun updateBridgeNoFramePauseState() {
+        synchronized(bridgeNoFrameLock) {
+            if (bridgeStartedAt <= 0L || SessionState.firstFrameSeen) return
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (bridgeNoFrameShouldPause()) {
+                if (bridgePauseStartedAt == 0L) bridgePauseStartedAt = now
+            } else if (bridgePauseStartedAt > 0L) {
+                bridgePausedMs += now - bridgePauseStartedAt
+                bridgePauseStartedAt = 0L
+            }
+        }
+    }
+
     private fun resetBridgeNoFrameTimer() {
         synchronized(bridgeNoFrameLock) {
             bridgeStartedAt = android.os.SystemClock.elapsedRealtime()
-            bridgeSuspendedMs = 0L
-            bridgeSuspendedAt = if (SessionState.suspended) bridgeStartedAt else 0L
+            bridgePausedMs = 0L
+            bridgePauseStartedAt = if (bridgeNoFrameShouldPause()) bridgeStartedAt else 0L
         }
     }
     private fun bridgeNoFrameElapsedMs(): Long = synchronized(bridgeNoFrameLock) {
         val now = android.os.SystemClock.elapsedRealtime()
-        now - bridgeStartedAt - bridgeSuspendedMs -
-            (if (bridgeSuspendedAt > 0L) now - bridgeSuspendedAt else 0L)
+        now - bridgeStartedAt - bridgePausedMs -
+            (if (bridgePauseStartedAt > 0L) now - bridgePauseStartedAt else 0L)
     }
 
     private var clientInstallPendingNow = false
@@ -2467,11 +2499,7 @@ class SessionService : Service() {
                     freezePending = false
                     if (success) {
                         SessionState.suspended = true
-                        synchronized(bridgeNoFrameLock) {
-                            if (bridgeStartedAt > 0L && !SessionState.firstFrameSeen) {
-                                bridgeSuspendedAt = android.os.SystemClock.elapsedRealtime()
-                            }
-                        }
+                        updateBridgeNoFramePauseState()
                         SessionState.resumeFailed = false
                         SessionEvents.transition(SessionPhase.SUSPENDED, "session.suspended")
                         releaseLocks()
@@ -2502,12 +2530,7 @@ class SessionService : Service() {
                     SessionState.resumeRequested = false
                     if (success) {
                         SessionState.suspended = false
-                        synchronized(bridgeNoFrameLock) {
-                            if (bridgeSuspendedAt > 0L) {
-                                bridgeSuspendedMs += android.os.SystemClock.elapsedRealtime() - bridgeSuspendedAt
-                                bridgeSuspendedAt = 0L
-                            }
-                        }
+                        updateBridgeNoFramePauseState()
                         SessionState.resumeFailed = false
                         SessionEvents.transition(SessionEvents.resumePhase(), "session.resumed")
                         refreshNotification()
@@ -2709,6 +2732,7 @@ class SessionService : Service() {
             if (relaunch) SessionState.confirmRelaunchStop()
             synchronized(bridgeNoFrameLock) {
                 if (bridgeStartedAt > 0L) {
+                    updateBridgeNoFramePauseState()
                     if (!SessionState.firstFrameSeen && !clientInstallPendingNow && !clientInstallWasPending &&
                         !(SessionState.mode == MODE_STEAM && SteamDownloadMonitor.clientInstallPending(LinuxRuntime.rootDir(this))) &&
                         bridgeNoFrameElapsedMs() > BRIDGE_NO_FRAME_MS) {
