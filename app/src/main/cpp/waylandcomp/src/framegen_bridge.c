@@ -26,6 +26,7 @@ static _Atomic int   g_model = 3;
 static _Atomic int   g_preset = 2;
 static _Atomic int   g_cfg_dirty = 1;
 static _Atomic int   g_lsfg_npu;
+static _Atomic int   g_lsfg_npu_blocked;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
 static float g_flow = 0.8f, g_refresh_hz;
 static char *g_cache_path;
@@ -211,8 +212,23 @@ void vkp_framegen_set_lsfg_npu(int on, const char *dsp_dir, const char *params_d
     if (atomic_exchange(&g_lsfg_npu, on) != on || changed) atomic_store(&g_cfg_dirty, 1);
 }
 
+static int lsfg_npu_on(void) {
+    return atomic_load(&g_lsfg_npu) && !atomic_load(&g_lsfg_npu_blocked);
+}
+
+/* Qualcomm's GPP interpolation can run on the same Hexagon DSP. With both on it, the screen stopped releasing buffers
+ * and the system restarted (Honor BRM-AN00), so the NPU path waits while the system interpolates. */
+void vkp_framegen_block_lsfg_npu(int blocked) {
+    blocked = blocked ? 1 : 0;
+    if (atomic_exchange(&g_lsfg_npu_blocked, blocked) == blocked) return;
+    atomic_store(&g_cfg_dirty, 1);
+    if (atomic_load(&g_lsfg_npu))
+        FGLOG(blocked ? "LSFG's NPU motion estimation paused: the system's frame interpolation uses the same DSP"
+                      : "LSFG's NPU motion estimation allowed again: the system's frame interpolation is off");
+}
+
 int vkp_framegen_lsfg_npu(void) {
-    return atomic_load(&g_lsfg_npu) && atomic_load(&g_kind) == VKP_FG_ENGINE_LSFG;
+    return lsfg_npu_on() && atomic_load(&g_kind) == VKP_FG_ENGINE_LSFG;
 }
 
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
@@ -517,7 +533,7 @@ static void sync_engine_config(int mult) {
     pthread_mutex_unlock(&g_lock);
     fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
                   atomic_load(&g_model), atomic_load(&g_preset));
-    fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu), dsp_dir, params_dir);
+    fge_configure_lsfg_npu(lsfg_npu_on(), dsp_dir, params_dir);
     free(dsp_dir);
     free(params_dir);
 }
@@ -752,7 +768,7 @@ int vkp_framegen_t2_supported(int w, int h) {
     const int kind = atomic_load(&g_kind);
     const int armed = atomic_load(&g_armed);
     if (!armed || !engine_usable() || kind != VKP_FG_ENGINE_LSFG ||
-        !atomic_load(&g_lsfg_npu) || w <= 0 || h <= 0)
+        !lsfg_npu_on() || w <= 0 || h <= 0)
         return 0;
     if (!ensure_engine(kind)) return 0;
     if (atomic_exchange(&g_cfg_dirty, 0)) sync_engine_config(atomic_load(&g_mult));

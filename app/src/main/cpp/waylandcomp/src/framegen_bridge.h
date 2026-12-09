@@ -15,6 +15,8 @@ void vkp_framegen_set_lsfg_cache_path(const char *path);
 void vkp_framegen_set_lsfg_npu(int on, const char *dsp_dir, const char *params_dir);
 /* 1 with LSFG's motion estimation on the NPU. */
 int vkp_framegen_lsfg_npu(void);
+/* Keeps LSFG's motion estimation off the NPU while set, without changing the saved choice. */
+void vkp_framegen_block_lsfg_npu(int blocked);
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz);
 void vkp_framegen_set_ddfg_tuning(int model, int perf_preset);
 int vkp_framegen_problem(void);
