@@ -545,20 +545,20 @@ static int open_in(const char *dir, const char *name) {
 }
 
 // A process started in another mount namespace of the app sees its data directory through a mount that does
-// not show it under its full name: its maps and links read "/files/linuxfs/tmp/x" for
-// "/data/data/<package>/files/linuxfs/tmp/x", which no restorer can open. Where the full name does exist,
-// it is the one to save.
+// not show it under its full name: its maps and links read "/files/linuxfs/tmp/x" or
+// "/no_backup/guest-runtime/shm/y" for "/data/data/<package>/files/linuxfs/tmp/x" and so on, which no
+// restorer can open. Where the full name does exist, it is the one to save.
 static void heal_app_path(char *path, size_t cap) {
   static const char tail[] = "/files/linuxfs";
   const size_t tail_len = sizeof(tail) - 1;
   const char *root = getenv("DDNATV_ROOT");
   size_t r = root ? strlen(root) : 0;
   while (r > 1 && root[r - 1] == '/') r--;
-  if (r <= tail_len || strncmp(root + r - tail_len, tail, tail_len) != 0) return;
-  if (strncmp(path, tail, tail_len) != 0 || (path[tail_len] != '/' && path[tail_len] != 0)) return;
+  if (r <= tail_len || strncmp(root + r - tail_len, tail, tail_len) != 0 || path[0] != '/') return;
+  size_t app = r - tail_len;
+  if (strncmp(path, root, app) == 0 && (path[app] == '/' || path[app] == 0)) return;
   if (rsys(SYS_faccessat, AT_FDCWD, (long)path, F_OK, 0, 0, 0) != -ENOENT) return;
   char fixed[PATH_LEN];
-  size_t app = r - tail_len;
   int n = snprintf(fixed, sizeof(fixed), "%.*s%s", (int)app, root, path);
   if (n <= 0 || (size_t)n >= sizeof(fixed) || (size_t)n >= cap) return;
   if (rsys(SYS_faccessat, AT_FDCWD, (long)fixed, F_OK, 0, 0, 0) != 0) return;
@@ -2335,6 +2335,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     }
     vk_await(list, asked, count);
   }
+  const int selected = count;
   // Stop everything before reading anything: the processes share objects. Processes keep forking and
   // exiting until they are stopped, so this repeats until the set holds still.
   for (int again = 1; again;) {
@@ -2366,6 +2367,9 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     vk_controls[count] = c;
     i--;
   }
+  // Most of the session gone while it was being stopped (its game quit when the shims let go of the GPU,
+  // say): what is left could never be thawed into a session, and writing it would end what remains.
+  if (count * 2 < selected) give_up("%d of %d processes ended while the session was being stopped", selected - count, selected);
   set.magic = SNAP_MAGIC;
   // as the session's programs read them, which is ahead of the kernel's in a session that runs shifted
   read_clock_shift(set.shift_ns);
@@ -2443,8 +2447,9 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   }
   set.nprocs = count;
   set.root = -1;
+  // in a session that was restored before, the root is named by the id its programs know it by
   for (int i = 0; i < count; i++)
-    if (list[i] == dump_root) set.root = i;
+    if (list[i] == dump_root || procs[i].vpid == dump_root) set.root = i;
   if (dump_root > 0 && set.root < 0) say("the session's root %d is not among the processes saved", dump_root);
   for (int i = 0; i < count; i++) {
     procs[i].parent = -1;

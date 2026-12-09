@@ -26,6 +26,10 @@ int main(int argc, char **argv) {
   snprintf(root, sizeof(root), "%s/app/files/linuxfs", argv[1]);
   setenv("DDNATV_ROOT", root, 1);
   show("cut", "/files/linuxfs/tmp/seen");
+  show("elsewhere", "/no_backup/guest-runtime/shm/seen");
+  char full[PATH_LEN];
+  snprintf(full, sizeof(full), "%s/tmp/seen", root);
+  show("full", full);
   show("gone", "/files/linuxfs/tmp/missing");
   show("other", "/usr/lib/libc.so.6");
   show("sibling", "/files/linuxfs-other/tmp/seen");
@@ -45,6 +49,8 @@ class DdsnapPathsTest(unittest.TestCase):
         tmp = Path(cls.tmp.name)
         (tmp / "app/files/linuxfs/tmp").mkdir(parents=True)
         (tmp / "app/files/linuxfs/tmp/seen").write_text("x")
+        (tmp / "app/no_backup/guest-runtime/shm").mkdir(parents=True)
+        (tmp / "app/no_backup/guest-runtime/shm/seen").write_text("x")
         (tmp / "harness.c").write_text(HARNESS)
         cls.harness = tmp / "harness"
         subprocess.run([cls.cc, "-O1", "-w", "-I", str(DDSNAP.parent), "-o", str(cls.harness), str(tmp / "harness.c")], check=True)
@@ -58,6 +64,9 @@ class DdsnapPathsTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         seen = dict(line.split(" ", 1) for line in out.stdout.splitlines())
         self.assertEqual(f"{self.tmp.name}/app/files/linuxfs/tmp/seen", seen["cut"])
+        self.assertEqual(f"{self.tmp.name}/app/no_backup/guest-runtime/shm/seen", seen["elsewhere"])
+        # a name that already is under the data directory is left as it is
+        self.assertEqual(f"{self.tmp.name}/app/files/linuxfs/tmp/seen", seen["full"])
         self.assertEqual("/files/linuxfs/tmp/missing", seen["gone"])
         self.assertEqual("/usr/lib/libc.so.6", seen["other"])
         self.assertEqual("/files/linuxfs-other/tmp/seen", seen["sibling"])
