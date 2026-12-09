@@ -739,7 +739,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     // Files copied before DroidDeck kept a note of it, or by hand, count when the port's folder or the Download one has them.
     val recorded = PortsState.delivered[PortsState.deliveryKey(p.id, need)]
         // A copy into another build's private folder doesn't serve this one.
-        ?.takeUnless { appFolder.containsMatchIn(it) && (portTarget == null || !it.startsWith(portTarget.path)) }
+        ?.takeUnless { appFolder.containsMatchIn(it) && (portTarget == null || (it != portTarget.path && !it.startsWith(portTarget.path.trimEnd('/') + "/"))) }
     var onDisk by remember(key, portTarget?.path) { mutableStateOf<String?>(null) }
     LaunchedEffect(key, portTarget?.path, PortsView.resumes, recorded) {
         onDisk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
