@@ -38,6 +38,7 @@ import com.droiddeck.launcher.input.InputButtonShape
 import com.droiddeck.launcher.input.InputButtonImages
 import com.droiddeck.launcher.input.PadBridge
 import com.droiddeck.launcher.input.PadKit
+import com.droiddeck.launcher.input.ScreenKeyTiming
 import com.droiddeck.launcher.input.ThrottledRedraw
 import com.droiddeck.launcher.input.pcKeyLabel
 import com.droiddeck.launcher.session.SessionPrefs
@@ -66,7 +67,7 @@ class InputSurfaceView(
     private val artworkDpadBounds = RectF()
     private var crossDpads = emptyList<Pair<List<HoldButton>, RectF>>()
     private var requestedLayout = customLayout
-    init { customLayout = surfaceStyle.shown(customLayout); addView(content, LayoutParams(-1, -1)); renderCustom(pad) }
+    init { ScreenKeyTiming.load(context); customLayout = surfaceStyle.shown(customLayout); addView(content, LayoutParams(-1, -1)); renderCustom(pad) }
 
     val shownElements: List<InputSurfaceElement> get() = customLayout
     var onTouchMiss: ((MotionEvent) -> Unit)? = null
@@ -507,11 +508,13 @@ class InputSurfaceView(
 
         override fun onDetachedFromWindow() { cancel(); super.onDetachedFromWindow() }
 
+        init { source?.onHoldStarted = { feedback(this, HapticFeedbackConstants.LONG_PRESS) } }
+
         private fun set(pressed: Boolean, cancelled: Boolean = false, touch: Boolean = true) {
             if (down == pressed) return
             down = pressed
             if (pressed && touch) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
-            if (!pressed && cancelled) source?.cancel() else source?.update(if (pressed) 1f else 0f)
+            if (!pressed && cancelled) source?.cancel() else if (pressed) source?.press() else source?.releasePress()
             invalidate()
             if (artwork != null && this in artworkDpad) customCanvas?.invalidate()
         }

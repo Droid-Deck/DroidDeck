@@ -4206,4 +4206,16 @@
     <string name="theme_custom_rgb">RGB-tila</string>
     <string name="theme_custom_rgb_hint">Vaihtaa pää- ja korostusväriä sateenkaaren koko värikirjossa.</string>
     <string name="theme_custom_rgb_locked">RGB-tila ohjaa tätä, kun se on käytössä.</string>
+    <string name="input_hold_properties">Pitkän painalluksen ominaisuudet</string>
+    <string name="input_hold_name">%1$s · Pitkä painallus</string>
+    <string name="input_double_properties">Kaksoisnapautuksen ominaisuudet</string>
+    <string name="input_double_name">%1$s · Kaksoisnapautus</string>
+    <string name="input_repeat">Toista pidettäessä</string>
+    <string name="input_record_keys">Tallenna</string>
+    <string name="input_recording">Tallennetaan…</string>
+    <string name="input_hold_delay">Pitkän painalluksen viive</string>
+    <string name="input_double_window">Kaksoisnapautuksen ikkuna</string>
+    <string name="input_millis">ms</string>
+    <string name="input_repeat_delay">Toistoväli</string>
+    <string name="input_export_dropped">Steamin asettelumuoto ei tallenna pitkää painallusta, kaksoisnapautusta tai toistoa, joten tätä asettelua ei voi viedä.</string>
 </resources>

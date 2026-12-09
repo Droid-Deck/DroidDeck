@@ -51,6 +51,27 @@ class InputLibraryTest {
         assertEquals(library, InputLibraries.decode(InputLibraries.encode(library)))
     }
 
+    @Test fun physicalKeyGesturesAreEncodedOutsideTheNormalKeyList() {
+        val library = InputLibraries.read(context)
+        val key = PhysicalInputKey("1:2:descriptor", "Thor", 131, 59)
+        val keys = listOf(
+            PhysicalInputBinding(key, InputAction.Keys(listOf(29)), repeat = true),
+            PhysicalInputBinding(key, InputAction.Keys(listOf(30)), ElementSource.HOLD),
+            PhysicalInputBinding(key, InputAction.Keys(listOf(31)), ElementSource.DOUBLE))
+        val binding = SavedInputBindings("gestures", "Gestures", physical = true, controls = emptyMap(), elements = emptyMap(), keys = keys)
+        val saved = library.copy(bindings = library.bindings + binding)
+        saved.validate()
+        val doc = JSONObject(InputLibraries.encode(saved))
+        val encoded = doc.getJSONArray("bindings")
+        val entry = (0 until encoded.length()).map { encoded.getJSONObject(it) }.single { it.getString("id") == binding.id }
+        assertEquals(1, entry.getJSONArray("keys").length())
+        assertEquals(2, entry.getJSONArray("keyGestures").length())
+        assertFalse(entry.getJSONArray("keys").getJSONObject(0).has("part"))
+        val decoded = runCatching { requireNotNull(InputLibraries.decode(doc.toString())) }
+        assertTrue(decoded.exceptionOrNull()?.toString() ?: "", decoded.isSuccess)
+        assertEquals(keys.toSet(), decoded.getOrThrow().bindings.single { it.id == binding.id }.keys.toSet())
+    }
+
     @Test fun reopeningARedesignLibraryRestoresTheGamepadAndKeepsCustomBindings() {
         val original = InputLibraries.read(context)
         val overlay = original.activeLayout(false, InputRole.PRIMARY)!!

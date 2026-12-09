@@ -4206,4 +4206,16 @@
     <string name="theme_custom_rgb">Λειτουργία RGB</string>
     <string name="theme_custom_rgb_hint">Εναλλάσσει το βασικό χρώμα και το χρώμα επισήμανσης σε όλο το ουράνιο τόξο.</string>
     <string name="theme_custom_rgb_locked">Ελέγχεται από τη λειτουργία RGB όταν είναι ενεργή.</string>
+    <string name="input_hold_properties">Ιδιότητες παρατεταμένου πατήματος</string>
+    <string name="input_hold_name">%1$s · Παρατεταμένο πάτημα</string>
+    <string name="input_double_properties">Ιδιότητες διπλού πατήματος</string>
+    <string name="input_double_name">%1$s · Διπλό πάτημα</string>
+    <string name="input_repeat">Επανάληψη κατά το κράτημα</string>
+    <string name="input_record_keys">Εγγραφή</string>
+    <string name="input_recording">Εγγραφή…</string>
+    <string name="input_hold_delay">Καθυστέρηση παρατεταμένου πατήματος</string>
+    <string name="input_double_window">Παράθυρο διπλού πατήματος</string>
+    <string name="input_millis">ms</string>
+    <string name="input_repeat_delay">Διάστημα επανάληψης</string>
+    <string name="input_export_dropped">Η μορφή διάταξης του Steam δεν αποθηκεύει παρατεταμένο πάτημα, διπλό πάτημα ή επανάληψη, οπότε αυτή η διάταξη δεν εξάγεται.</string>
 </resources>
