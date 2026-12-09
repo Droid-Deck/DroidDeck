@@ -3154,6 +3154,9 @@ static int64_t scene_next_due(int64_t now, int64_t due, int limit) {
     return due > 0 && now - due < interval ? due + interval : now + interval;
 }
 
+/* SurfaceFlinger does not always latch a frame on the refresh after it is queued, so a one-frame overlap still let
+ * the black base show now and then. Overlap the layer and the composed frame for this many frames instead. */
+#define LAYER_OVERLAP_FRAMES 3
 static int g_layer_hide_wait;
 static int g_layer_show_wait;
 static int g_overlay_refused;
@@ -3168,14 +3171,14 @@ static void hide_layer_for_copy(void) {
         sc_layer_hide();
         return;
     }
-    if (g_layer_hide_wait) {
+    if (g_layer_hide_wait >= LAYER_OVERLAP_FRAMES) {
         sc_layer_hide();
-        g_layer_hide_wait = sc_layer_game_shown();
+        g_layer_hide_wait = sc_layer_game_shown() ? LAYER_OVERLAP_FRAMES : 0;
     }
 }
 
 static void copy_frame_queued(int ok) {
-    if (ok && !g_layer_hide_wait && sc_layer_game_shown()) g_layer_hide_wait = 1;
+    if (ok && g_layer_hide_wait < LAYER_OVERLAP_FRAMES && sc_layer_game_shown()) g_layer_hide_wait++;
 }
 
 /* The game layer is presented before the overlay is tried, so after the first refusal the composed frame is already
@@ -3183,7 +3186,7 @@ static void copy_frame_queued(int ok) {
 static void hide_layer_for_refused_overlay(void) {
     if (g_overlay_refused) {
         sc_layer_hide();
-        g_layer_hide_wait = sc_layer_game_shown();
+        g_layer_hide_wait = sc_layer_game_shown() ? LAYER_OVERLAP_FRAMES : 0;
     } else {
         hide_layer_for_copy();
     }
@@ -3312,7 +3315,7 @@ static void render_scene(void) {
     if (hdr_route == 2) {
         int how = 0;
         sc_layer_hide();
-        g_layer_hide_wait = sc_layer_game_shown();
+        g_layer_hide_wait = sc_layer_game_shown() ? LAYER_OVERLAP_FRAMES : 0;
         g_layer_show_wait = 0;
         rendered = vkp_render_hdr(w, h, dl.d, dl.n, &hs.hf, &how) == 0;
         copy = 1;
@@ -3436,10 +3439,11 @@ static void render_scene(void) {
             } else {
                 g_layer_hide_wait = 0;
                 g_overlay_refused = 0;
-                if (!layer_was_shown && hdr_route == 0 && hs.n_hdr == 0) {
+                if ((!layer_was_shown || (g_layer_show_wait && g_layer_show_wait < LAYER_OVERLAP_FRAMES)) &&
+                    hdr_route == 0 && hs.n_hdr == 0) {
                     settle_unwaited();
                     rendered = vkp_render(w, h, dl.d, dl.n) == 0;
-                    g_layer_show_wait = rendered;
+                    g_layer_show_wait = rendered ? (layer_was_shown ? g_layer_show_wait + 1 : 1) : 0;
                 } else {
                     g_layer_show_wait = 0;
                     rendered = vkp_base_black(w, h) == 0;

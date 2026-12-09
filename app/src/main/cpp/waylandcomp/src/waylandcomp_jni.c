@@ -1,3 +1,4 @@
+#include <time.h>
 #include <jni.h>
 #include <errno.h>
 #include <stdbool.h>
@@ -464,7 +465,9 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetZeroCopy(JNIEnv *
 
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetSystemFrcProbe(JNIEnv *env, jclass clazz, jboolean on) {
-    system_frc_set_probe(on ? 1 : 0);
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    system_frc_set_probe(on ? 1 : 0, (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec);
 }
 
 JNIEXPORT void JNICALL

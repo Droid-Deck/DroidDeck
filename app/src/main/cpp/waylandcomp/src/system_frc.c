@@ -10,6 +10,7 @@
 #define SYSTEM_FRC_GPP_PROP "vendor.gpp.create_frc_extension"
 #define SYSTEM_FRC_PROBE_PERIOD_NS 10000000000LL
 #define SYSTEM_FRC_PROBE_NS 1500000000LL
+#define SYSTEM_FRC_ARMED_NS 60000000000LL
 
 struct rate_read {
     int active;
@@ -45,6 +46,7 @@ int system_frc_active(int64_t now_ns) {
 }
 
 static atomic_int g_probe_on;
+static _Atomic int64_t g_armed_ns;
 
 int system_frc_supported(void) {
     static atomic_int supported = -1;
@@ -57,8 +59,13 @@ int system_frc_supported(void) {
     return v;
 }
 
-void system_frc_set_probe(int on) { atomic_store(&g_probe_on, on ? 1 : 0); }
+void system_frc_set_probe(int on, int64_t now_ns) {
+    if (on) atomic_store(&g_armed_ns, now_ns);
+    atomic_store(&g_probe_on, on ? 1 : 0);
+}
 
 int system_frc_probe(int64_t now_ns) {
-    return atomic_load(&g_probe_on) && system_frc_supported() && now_ns % SYSTEM_FRC_PROBE_PERIOD_NS < SYSTEM_FRC_PROBE_NS;
+    if (!atomic_load(&g_probe_on) || !system_frc_supported()) return 0;
+    const int64_t since = now_ns - atomic_load(&g_armed_ns);
+    return since >= 0 && since < SYSTEM_FRC_ARMED_NS && since % SYSTEM_FRC_PROBE_PERIOD_NS < SYSTEM_FRC_PROBE_NS;
 }

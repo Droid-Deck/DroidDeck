@@ -1489,6 +1489,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         kotlinx.coroutines.delay(3000)
                     }
                 }
+                LaunchedEffect(drawerOpen, AgentGuest.focusRevision) { armSystemFrcProbe() }
                 LaunchedEffect(drawerOpen, achievementsOpen, AgentGuest.focusRevision, StoreAchievements.revision) {
                     if (!drawerOpen && !achievementsOpen) {
                         achievementsInFront = null
@@ -6603,6 +6604,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
 
+    /** Each layer switch of the probe risks a black frame, so it only runs for a minute after a new game, the menu
+     *  opening or closing, or the window's focus changing (as a maker's game panel opens): when the player is likely
+     *  to switch interpolation on. */
+    private fun armSystemFrcProbe() {
+        if (systemFrcOn && SessionPrefs.systemFrcSupported && com.droiddeck.launcher.wayland.CompositorHost.isStarted)
+            WaylandCompositor.nativeSetSystemFrcProbe(true)
+    }
+
     private val systemFrcTipShown = mutableSetOf<String>()
     private val systemFrcUneven: () -> Unit = { runOnUiThread { maybeShowSystemFrcTip() } }
 
@@ -7401,6 +7410,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        armSystemFrcProbe()
         if (!hasFocus) com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this)
         if (!hasFocus) backQamInput.cancel()
         if (!hasFocus) backTaps.cancel()
