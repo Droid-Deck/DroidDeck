@@ -1018,8 +1018,13 @@ static void *serve(void *arg) {
             if (!again && s->pre_runs % 600 == 0) stats(s, "running");
         } else if (m.type == LSFG_NPU_T2_MAP) {
             if (s->made && s->counted && handle_dead(s->gen)) { say(s, "the DSP session was killed: the engine is closed until the next HELLO"); net_free(s); }
+            if (!s->made || !s->eng) {
+                if (in_fd >= 0) close(in_fd);
+                fail(fd, m.seq, LSFG_NPU_FAIL_SESSION_GONE, 0, 0);
+                continue;
+            }
             int slot = -1;
-            if (s->made && s->t2_ok && s->eng && in_fd >= 0 && m.mem_size > 0 && m.mem_size <= ((uint64_t)256 << 20)) {
+            if (s->t2_ok && in_fd >= 0 && m.mem_size > 0 && m.mem_size <= ((uint64_t)256 << 20)) {
                 for (int i = 1; i < TF_FD_SLOTS; i++) if (s->t2_fds[i] < 0) { slot = i; break; }
             }
             if (slot < 0) {

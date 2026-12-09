@@ -344,28 +344,31 @@ static void t2_drain_retiring(lsfg_npu_pipe *p, int timeout_ms) {
             }
         }
         if (idx < 0) { p->t2_unmap_pending = 0; pthread_mutex_unlock(&p->mu); return; }
+        if (!do_unmap) {
+            p->t2_fds[idx] = (t2_fd_entry){.in_use = 0, .retiring = 0, .key_fd = -1, .dup_fd = -1, .size = 0, .dsp_slot = -1, .used = 0};
+            pthread_mutex_unlock(&p->mu);
+            if (dfd >= 0) close(dfd);
+            continue;
+        }
         pthread_mutex_unlock(&p->mu);
-        int unmap_ok = 1;
-        if (do_unmap) unmap_ok = lsfg_npu_t2_unmap(conn, slot, timeout_ms);
+        const int unmap_ok = lsfg_npu_t2_unmap(conn, slot, timeout_ms);
         if (dfd >= 0) close(dfd);
         pthread_mutex_lock(&p->mu);
-        if (do_unmap) {
-            p->t2_draining = 0;
-            if (!unmap_ok) p->t2_conn_broken = 1;
-            pthread_cond_broadcast(&p->cv);
-        }
+        p->t2_draining = 0;
+        if (!unmap_ok) p->t2_conn_broken = 1;
         p->t2_fds[idx] = (t2_fd_entry){.in_use = 0, .retiring = 0, .key_fd = -1, .dup_fd = -1, .size = 0, .dsp_slot = -1, .used = 0};
+        pthread_cond_broadcast(&p->cv);
         pthread_mutex_unlock(&p->mu);
     }
 }
 
-// Returns >= 1 (mapped slot), 0 (matching server FAIL refusal; socket still in sync), or -1 (timeout/desync/broken).
+// Returns >= 1 (mapped slot), 0 (live-engine FAIL refusal; in sync), -2 (session retired/gone), -1 (timeout/transport error).
 static int t2_ensure_mapped(lsfg_npu_pipe *p, int idx, int timeout_ms) {
-    if (idx < 0 || idx >= T2_CACHE_CAP) return -1;
+    if (idx < 0 || idx >= T2_CACHE_CAP) return -2;
     pthread_mutex_lock(&p->mu);
     if (p->t2_conn_broken || p->t2_closing || !p->t2_fds[idx].in_use || p->t2_fds[idx].retiring) {
         pthread_mutex_unlock(&p->mu);
-        return -1;
+        return -2;
     }
     if (p->t2_fds[idx].dsp_slot >= 1) {
         const int s = p->t2_fds[idx].dsp_slot;
@@ -376,14 +379,14 @@ static int t2_ensure_mapped(lsfg_npu_pipe *p, int idx, int timeout_ms) {
     const int dfd = p->t2_fds[idx].dup_fd;
     const size_t sz = p->t2_fds[idx].size;
     pthread_mutex_unlock(&p->mu);
-    if (dfd < 0 || sz == 0 || !p->n) return -1;
+    if (dfd < 0 || sz == 0 || !p->n) return -2;
     const int slot = lsfg_npu_t2_map(p->n, dfd, sz, timeout_ms);
     if (slot == 0) return 0;
     if (slot < 0) {
         pthread_mutex_lock(&p->mu);
         p->t2_conn_broken = 1;
         pthread_mutex_unlock(&p->mu);
-        return -1;
+        return slot;
     }
     pthread_mutex_lock(&p->mu);
     if (p->t2_fds[idx].in_use && !p->t2_fds[idx].retiring) {
@@ -410,7 +413,7 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
     const lsfg_npu_t2_cb cb = p->t2_cb;
     pthread_mutex_unlock(&p->mu);
     int ok = input_ok && !broken;
-    int map_failed = 0, got = 0;
+    int map_failed = 0, map_timed_out = 0, got = 0;
     lsfg_npu_t2_buf out_bufs[LSFG_NPU_GENS];
     memset(out_bufs, 0, sizeof out_bufs);
     lsfg_npu_msg done = {0};
@@ -418,12 +421,12 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
     if (ok) {
         cur_slot = t2_ensure_mapped(p, cur_idx, deadline_ms);
         if (cur_slot == 0) { map_failed = 1; ok = 0; atomic_store(&p->t2_refused, 1); }
-        else if (cur_slot < 0) { ok = 0; }
+        else if (cur_slot < 0) { if (cur_slot == -1) map_timed_out = 1; ok = 0; }
     }
     if (ok && prev_idx >= 0) {
         prev_slot = t2_ensure_mapped(p, prev_idx, deadline_ms);
         if (prev_slot == 0) { map_failed = 1; ok = 0; atomic_store(&p->t2_refused, 1); }
-        else if (prev_slot < 0) { ok = 0; }
+        else if (prev_slot < 0) { if (prev_slot == -1) map_timed_out = 1; ok = 0; }
     }
     int out_slots[LSFG_NPU_GENS] = {-1, -1, -1};
     if (ok && p->t2_history >= 2 && prev_slot >= 1 && ng > 0 && cb.acquire_out) {
@@ -443,6 +446,8 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
                 if (out_slots[g] == 0) {
                     map_failed = 1;
                     atomic_store(&p->t2_refused, 1);
+                } else if (out_slots[g] == -1) {
+                    map_timed_out = 1;
                 }
                 break;
             }
@@ -509,7 +514,7 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
     while (p->t2_res_ready) pthread_cond_wait(&p->cv, &p->mu);
     memset(&p->t2_res, 0, sizeof p->t2_res);
     p->t2_res.w = img_w; p->t2_res.h = img_h;
-    p->t2_res.ok = ok; p->t2_res.input_ok = input_ok; p->t2_res.map_failed = map_failed; p->t2_res.ngen = got;
+    p->t2_res.ok = ok; p->t2_res.input_ok = input_ok; p->t2_res.map_failed = map_failed; p->t2_res.map_timed_out = map_timed_out; p->t2_res.ngen = got;
     for (int g = 0; g < got; g++) p->t2_res.gen[g] = out_bufs[g];
     p->t2_res.done = done;
     p->t2_res.ms[0] = (t1 - t0) * 1e3;

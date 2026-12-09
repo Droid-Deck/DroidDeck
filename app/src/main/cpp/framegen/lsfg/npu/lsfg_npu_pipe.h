@@ -103,6 +103,7 @@ typedef struct {
     int ok;
     int input_ok;
     int map_failed;
+    int map_timed_out;
     int ngen;
     lsfg_npu_t2_buf gen[LSFG_NPU_GENS];
     lsfg_npu_msg done;

@@ -217,6 +217,8 @@ private:
     uint64_t t2In_{}, t2Posted_{}, t2Out_{}, t2Count_{};
     int t2Owed_{};
     bool t2Failed_{}, t2Refused_{}, t2Last_{};
+    int t2MapTimeouts_{};
+    double t2CooldownUntilMs_{};
     uint32_t budgetMult_{2};
     uint32_t budgetTarget_{};
     float budgetRefreshHz_{};

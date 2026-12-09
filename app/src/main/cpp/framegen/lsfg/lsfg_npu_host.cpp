@@ -1003,6 +1003,7 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
     if (!enabled() || !chain_ || !device_ || !vkd.WaitForFences) return false;
     if (extent_.width != extent.width || extent_.height != extent.height) return false;
     if (!t2Cb_.acquire_out || t2Refused_ || t2Failed_ || failed_) return false;
+    if (t2CooldownUntilMs_ > 0.0 && nowMs() < t2CooldownUntilMs_) return false;
     if (!g_pipe) return false;
     if (!lsfg_npu_pipe_connected(g_pipe)) {
         if (inside_ || queueOut_ != queueIn_ || t2Out_ != t2In_) return false;
@@ -1106,8 +1107,20 @@ bool NpuHost::t2Take(bool makeRoom, T2Done* out) {
             }
             t2Bare();
         } else if (!ok) {
+            if (a.map_timed_out) {
+                t2MapTimeouts_++;
+                if (t2MapTimeouts_ >= 2) {
+                    const double waitMs = 30000.0 * (double)std::min(t2MapTimeouts_ - 1, 4);
+                    t2CooldownUntilMs_ = nowMs() + waitMs;
+                    NLOG("LSFG Native: repeated Tier 2 AHB map timeout (%d in a row); using Tier 1 for %.0f s",
+                         t2MapTimeouts_, waitMs / 1000.0);
+                }
+            }
             t2Failed_ = true;
             t2Bare();
+        } else {
+            t2MapTimeouts_ = 0;
+            t2CooldownUntilMs_ = 0.0;
         }
         const bool handGen = out != nullptr && ok && !a.map_failed && a.ngen > 0;
         if (out) {

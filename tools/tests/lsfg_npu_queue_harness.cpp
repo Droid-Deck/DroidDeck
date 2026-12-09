@@ -93,7 +93,7 @@ struct lsfg_npu {
     int t2_last_gen;
 };
 static std::atomic<int> failNext, opened, openable{1};
-static std::atomic<int> advertiseF16{0}, advertiseTier2{0}, refuseT2Map{0}, timeoutT2Map{0}, advertiseThreads{4};
+static std::atomic<int> advertiseF16{0}, advertiseTier2{0}, refuseT2Map{0}, timeoutT2Map{0}, goneT2Map{0}, advertiseThreads{4};
 static std::atomic<int> t2Maps{0}, t2Unmaps{0}, t2Runs{0}, nextT2Slot{1};
 static std::vector<uint32_t> numbers;   // the frames' numbers as the service was told them
 static uint32_t history;
@@ -138,6 +138,7 @@ uint8_t* lsfg_npu_mem(const lsfg_npu* n) { return n->mem; }
 int lsfg_npu_mem_fd(const lsfg_npu*) { return -1; }
 int lsfg_npu_t2_map(lsfg_npu*, int fd, size_t size, int) {
     assert(fd >= 0 && size > 0);
+    if (goneT2Map.exchange(0)) return -2;
     if (timeoutT2Map.exchange(0)) return -1;
     if (refuseT2Map) return 0;
     t2Maps++;
@@ -569,9 +570,9 @@ static void tier2_fallback() {
     assert(inFd >= 0);
     lsfg_npu_t2_buf inBuf{inFd, extent.width * 4, extent.width * extent.height * 4, 0, (void*)(uintptr_t)0x3000};
 
-    // Transport timeout (-1) marks the socket broken and drops/reconnects without permanently refusing Tier 2.
-    timeoutT2Map = 1;
-    const int beforeTimeoutOpens = opened;
+    // Retired session (-2) reconnects without latching Tier 2 refusal or charging the MAP-timeout cooldown.
+    goneT2Map = 1;
+    const int beforeGoneOpens = opened;
     VkFence f = vkp_pass_queue();
     clockMs += 16;
     assert(host.t2Submit(&inBuf, f, extent, 1, ++serial));
@@ -579,9 +580,41 @@ static void tier2_fallback() {
     NpuHost::T2Done done{};
     for (int w = 0; w < 400 && !host.t2Take(false, &done); w++) usleep(500);
     assert(done.real.handle == inBuf.handle && done.realReady && done.ngen == 0);
+    usleep(3100000);
+    assert(host.t2Supported(extent));
+    assert(opened == beforeGoneOpens + 1);
+
+    // Single transient MAP timeout (-1) reconnects and allows Tier 2 recovery on the next connection.
+    timeoutT2Map = 1;
+    const int beforeTimeoutOpens = opened;
+    f = vkp_pass_queue();
+    clockMs += 16;
+    assert(host.t2Submit(&inBuf, f, extent, 1, ++serial));
+    gpu(1);
+    done = {};
+    for (int w = 0; w < 400 && !host.t2Take(false, &done); w++) usleep(500);
+    assert(done.real.handle == inBuf.handle && done.realReady && done.ngen == 0);
     usleep(3100000);   // pipe retries after its 3 s backoff following a transport drop
     assert(host.t2Supported(extent));
     assert(opened == beforeTimeoutOpens + 1);
+
+    // Second consecutive MAP timeout enters cooldown so Tier 1 runs on the replacement connection.
+    timeoutT2Map = 1;
+    f = vkp_pass_queue();
+    clockMs += 16;
+    assert(host.t2Submit(&inBuf, f, extent, 1, ++serial));
+    gpu(1);
+    done = {};
+    for (int w = 0; w < 400 && !host.t2Take(false, &done); w++) usleep(500);
+    assert(done.real.handle == inBuf.handle && done.realReady && done.ngen == 0);
+    usleep(3100000);
+    assert(!host.t2Supported(extent));
+    run(6);
+    drain();
+    assert(generated.back() == 2);
+    // After the 30 s cooldown expires, Tier 2 is eligible again.
+    clockMs += 31000;
+    assert(host.t2Supported(extent));
 
     // Matching FAIL refusal (0) disables Tier 2 and keeps Tier 1 alive on the SAME session!
     refuseT2Map = 1;

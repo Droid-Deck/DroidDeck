@@ -38,6 +38,7 @@ enum { LSFG_NPU_LEVELS = 7, LSFG_NPU_BETAS = 6, LSFG_NPU_MOTIONS = 8 };
 enum { LSFG_NPU_HELLO = 1, LSFG_NPU_READY, LSFG_NPU_RUN, LSFG_NPU_DONE, LSFG_NPU_FAIL, LSFG_NPU_T2_MAP = 6, LSFG_NPU_T2_UNMAP = 7, LSFG_NPU_T2_RUN = 8 };
 enum { LSFG_NPU_PLAN_PRE = 1, LSFG_NPU_PLAN_FULL = 2, LSFG_NPU_PLAN_MOTION = 3 };   // MOTION: as FULL, and the alpha and beta regions may be left unwritten (asked only of a service whose READY.plan has its bit)
 enum { LSFG_NPU_PLAN_AGAIN = 4, LSFG_NPU_PLAN_F16 = 5, LSFG_NPU_PLAN_TIER2 = 6 };   // AGAIN: other timestamps; F16: motion regions already IEEE FP16; TIER2: CALL 12 direct linear AHB mipmaps+flow+generate
+enum { LSFG_NPU_FAIL_SESSION_GONE = 5 };   // FAIL.status when the DSP session was retired/killed and the client must reconnect
 #define LSFG_NPU_TS(k, n) ((uint32_t)(k) << 8 | (uint32_t)(n))   // RUN.status, DONE.status: generated frame k of a multiplier n (0 < k < n <= 8)
 static inline uint32_t lsfg_npu_ts_num(uint32_t ts) { return ts ? (ts >> 8) & 255u : 1u; }
 static inline uint32_t lsfg_npu_ts_den(uint32_t ts) { return ts ? ts & 255u : 2u; }
@@ -81,7 +82,7 @@ int lsfg_npu_send_word(lsfg_npu *n, uint32_t plan, uint32_t frame, uint32_t wait
 int lsfg_npu_send_ts(lsfg_npu *n, uint32_t plan, uint32_t frame, uint32_t ts, uint32_t wait_us, uint32_t idle_us);   // and a timestamp (RUN's status): only to a service with the AGAIN bit
 int lsfg_npu_recv(lsfg_npu *n, int timeout_ms, lsfg_npu_msg *done);
 // Tier 2 persistent AHB fd mapping and unified mipmaps+flow+generate run (only when READY.plan has LSFG_NPU_PLAN_TIER2)
-int lsfg_npu_t2_map(lsfg_npu *n, int fd, size_t size, int timeout_ms);   // >= 1: DSP slot; 0: matching FAIL refusal (socket stays in sync); -1: timeout/transport error
+int lsfg_npu_t2_map(lsfg_npu *n, int fd, size_t size, int timeout_ms);   // >= 1: DSP slot; 0: live-engine FAIL refusal (in sync); -2: session retired (reconnect); -1: timeout/transport error
 int lsfg_npu_t2_unmap(lsfg_npu *n, int slot, int timeout_ms);            // 1: unmapped; 0: failed or timed out
 int lsfg_npu_t2_send(lsfg_npu *n, uint32_t plan, uint32_t frame, uint32_t ts, const int32_t t2[16], uint32_t wait_us, uint32_t idle_us);
 void lsfg_npu_close(lsfg_npu *n);
