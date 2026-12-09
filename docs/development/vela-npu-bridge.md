@@ -1,7 +1,7 @@
 # Vela NPU upscaling bridge
 
 DroidDeck can host [Vela](https://github.com/zrprod9-cmyk/vela)'s `fsr4npud`
-daemon inside an isolated Android Bionic service process (`:npu`) so the Linux
+daemon inside a separate Android Bionic service process (`:npu`) so the Linux
 guest can offload FSR 4 and CuNNy HQ upscaling to Qualcomm Hexagon HTP on
 unrooted, SELinux-enforcing devices.
 
@@ -26,6 +26,10 @@ unrooted, SELinux-enforcing devices.
 
 DroidDeck keeps `minSdk 26`. Default builds omit Vela and compile a no-op stub
 so neither Vela sources nor Qualcomm QAIRT libraries are required.
+
+This bridge is not an end-user upscaling option by itself. The current asset
+layout targets Hexagon HTP v81 on Android 12 or newer. The standard APK does
+not enable the bridge or install the required assets.
 
 1. Point `DROIDDECK_VELA_NPU_DIR` (Gradle property, environment variable, or
    `droiddeck.velaNpuDir` in ignored `local.properties`) at Vela's `npu/src`

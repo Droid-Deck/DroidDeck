@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG アダプティブ %1$d</string>
     <string name="lsfg_needs_steam">Steam版のLossless Scalingが必要です</string>
     <string name="lsfg_problem_failed">LSFGはこのLossless.dllからシェーダーを準備できませんでした</string>
+    <string name="lsfg_npu_title">NPUを使用</string>
+    <string name="lsfg_npu_hint">LSFGの動き計算をGPUからNPUに移します。1フレーム分の遅延が加わります。</string>
+    <string name="lsfg_npu_checking">NPUを確認中</string>
+    <string name="lsfg_npu_unavailable">このデバイスのNPUはアプリから使用できません</string>
+    <string name="lsfg_npu_dll">このバージョンのLossless ScalingはNPUに対応していません</string>
+    <string name="lsfg_npu_failed">NPUエンジンを起動できませんでした</string>
     <string name="hud_fg_unsupported">%1$s：サポート外</string>
     <string name="hud_fg_failed">%1$s：エンジンエラー</string>
     <string name="hud_fg_needs_lossless">%1$s：Lossless Scalingが必要です</string>
@@ -317,6 +323,21 @@
     <string name="mode_suspend_steam_note">自動では一時停止し、表示すると再開します。ネイティブでは先にSteamをスリープに備えさせます。手動では「再開」をタップするまで待機します。「しない」では実行し続けます。</string>
     <string name="mode_background_downloads">ダウンロードを継続</string>
     <string name="mode_background_downloads_hint">Steamがダウンロード中は、バックグラウンドでの一時停止を遅らせます。</string>
+    <string name="session_snapshots">ストレージに保存</string>
+    <string name="session_snapshots_hint">セッションメニューに「凍結して終了」を追加します。ゲームを含むセッション全体が、再起動後でも解凍するまで「凍結済み」で待機します。次回の起動から有効になります。</string>
+    <string name="drawer_save_quit">凍結して終了</string>
+    <string name="snapshot_saving">凍結中…</string>
+    <string name="snapshot_freezing">凍結中…</string>
+    <string name="snapshot_frozen">凍結済み</string>
+    <string name="snapshot_thawing">解凍中…</string>
+    <string name="frozen_session">凍結済み</string>
+    <string name="frozen_thaw">解凍</string>
+    <string name="frozen_thaw_game">%1$s を解凍</string>
+    <string name="frozen_discard">破棄</string>
+    <string name="frozen_detail">%1$sに凍結 · %2$s</string>
+    <string name="frozen_empty">凍結されたものはありません。セッションのメニューから凍結すると、解凍または破棄するまでここで待機します。アプリを更新すると凍結したセッションは削除されます。</string>
+    <string name="frozen_busy">解凍するには、実行中のセッションを停止してください。</string>
+    <string name="snapshot_save_failed">セッションを保存できませんでした: %1$s</string>
     <string name="mode_suspend_note">自動ではバックグラウンドで一時停止し、表示すると再開します。手動では「再開」をタップするまで待機します。「しない」では実行し続けます。</string>
     <string name="mode_startup">起動</string>
     <string name="mode_startup_session">起動時に開く</string>
@@ -597,6 +618,11 @@
     <string name="perf_pace_cores">安定したゲームで省電力</string>
     <string name="perf_pace_cores_hint">フレームレートが安定している間はゲームを低速コアで動かし、遅れ始めたら元のコアに戻します。</string>
     <string name="perf_client_ui">クライアントUI</string>
+    <string name="perf_steam_ui">Steamインターフェース</string>
+    <string name="perf_steam_ui_lite">Steamインターフェースを軽量化</string>
+    <string name="perf_steam_ui_lite_hint">Steamのぼかしと長い装飾アニメーションをオフにします。SteamがGPUなしで描画する場合（多くのMali端末）、これらがBig Pictureを遅くします。自動ではその場合にオフにします。Steamの起動時に適用されます。</string>
+    <string name="perf_steam_download_pause">操作中はダウンロードを一時停止</string>
+    <string name="perf_steam_download_pause_hint">ボタンを押すとSteamのダウンロードが一時停止し、最後に押してから30秒後に再開するので、Big Pictureが快適に動きます。ダウンロードページを開いている間は除きます。自動では、SteamがGPUなしで描画する場合にこうします。Steamの起動時に適用されます。</string>
     <string name="perf_glthread">GLマルチスレッド</string>
     <string name="perf_glthread_hint">Steamメニューの応答が速くなる可能性があります。</string>
     <string name="perf_zink">Zink：遅延ディスクリプタ</string>
@@ -1834,7 +1860,6 @@
     <string name="game_sync_err_steam_library">Steamライブラリを利用できません</string>
     <string name="game_sync_err_previous_sd">以前のSDライブラリを利用できません</string>
     <string name="game_sync_err_game_storage">ゲームストレージを利用できません</string>
-    <string name="game_sync_err_added_games">追加したゲームのフォルダを利用できません</string>
     <string name="game_sync_err_manifests">Steamのマニフェストを利用できません</string>
     <string name="content_system_many">多数のシステム</string>
     <string name="fm_drive_internal">内部</string>
@@ -4171,4 +4196,9 @@
     <string name="theme_custom_rgb">RGB モード</string>
     <string name="theme_custom_rgb_hint">メインカラーと強調表示の色を虹色に切り替えます。</string>
     <string name="theme_custom_rgb_locked">有効時は RGB モードによって制御されます。</string>
+    <string name="shader_prep_title">シェーダーを準備</string>
+    <string name="shader_prep_complete">完了</string>
+    <string name="shader_prep_waiting">待機中</string>
+    <string name="shader_prep_failed">失敗: %1$s</string>
+    <string name="shader_prep_clear">シェーダーキャッシュを消去</string>
 </resources>

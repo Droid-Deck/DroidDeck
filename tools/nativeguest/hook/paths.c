@@ -705,7 +705,7 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
     }
 
 #ifndef DDNATV_HOST_TEST
-    if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && path[6] >= '1' && path[6] <= '9') {
+    if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && (path[6] == '.' || (path[6] >= '1' && path[6] <= '9'))) {
         const char *other = proc_root_host(path, buffer, bufsize, 0, 0);
         if (other) return other;
     }

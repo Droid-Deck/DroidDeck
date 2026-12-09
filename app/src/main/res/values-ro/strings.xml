@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptiv %1$d</string>
     <string name="lsfg_needs_steam">Necesită Lossless Scaling pe Steam</string>
     <string name="lsfg_problem_failed">LSFG nu a putut pregăti shaderele din Lossless.dll</string>
+    <string name="lsfg_npu_title">Folosește NPU</string>
+    <string name="lsfg_npu_hint">Mută calculul mișcării LSFG de pe GPU pe NPU. Adaugă o întârziere de un cadru.</string>
+    <string name="lsfg_npu_checking">Se verifică NPU</string>
+    <string name="lsfg_npu_unavailable">Aplicațiile nu pot folosi NPU-ul acestui dispozitiv</string>
+    <string name="lsfg_npu_dll">Această versiune de Lossless Scaling nu funcționează cu NPU</string>
+    <string name="lsfg_npu_failed">Motorul NPU nu a pornit</string>
     <string name="hud_fg_unsupported">%1$s: neacceptat</string>
     <string name="hud_fg_failed">%1$s: motor eșuat</string>
     <string name="hud_fg_needs_lossless">%1$s: necesită Lossless Scaling</string>
@@ -317,6 +323,21 @@
     <string name="mode_suspend_steam_note">Automat pune pe pauză și reia atunci când este afișată. Nativ pregătește Steam pentru repaus mai întâi. Manual așteaptă Reluare. Niciodată continuă să ruleze.</string>
     <string name="mode_background_downloads">Continuă descărcările</string>
     <string name="mode_background_downloads_hint">Întârzie suspendarea în fundal cât timp Steam descarcă activ.</string>
+    <string name="session_snapshots">Salvează în stocare</string>
+    <string name="session_snapshots_hint">Adaugă Îngheață și ieși în meniul sesiunii. Întreaga sesiune, inclusiv jocul, așteaptă în Înghețată până o dezgheți, chiar și după o repornire. Se aplică la următoarea pornire.</string>
+    <string name="drawer_save_quit">Îngheață și ieși</string>
+    <string name="snapshot_saving">Se îngheață…</string>
+    <string name="snapshot_freezing">Se îngheață…</string>
+    <string name="snapshot_frozen">Înghețată</string>
+    <string name="snapshot_thawing">Se dezgheață…</string>
+    <string name="frozen_session">Înghețată</string>
+    <string name="frozen_thaw">Dezgheață</string>
+    <string name="frozen_thaw_game">Dezgheață %1$s</string>
+    <string name="frozen_discard">Renunță</string>
+    <string name="frozen_detail">Înghețată %1$s · %2$s</string>
+    <string name="frozen_empty">Nimic nu este înghețat. Înghețați o sesiune din meniul ei și va aștepta aici până o dezghețați sau renunțați la ea. O actualizare a aplicației șterge sesiunile înghețate.</string>
+    <string name="frozen_busy">Opriți sesiunea în desfășurare pentru a o dezgheța pe aceasta.</string>
+    <string name="snapshot_save_failed">Sesiunea nu a putut fi salvată: %1$s</string>
     <string name="mode_suspend_note">Automat pune pe pauză în fundal și reia atunci când este afișată. Manual așteaptă Reluare. Niciodată continuă să ruleze.</string>
     <string name="mode_startup">Pornire</string>
     <string name="mode_startup_session">Deschide la pornire</string>
@@ -601,6 +622,11 @@
     <string name="perf_pace_cores">Economisește energie în jocurile stabile</string>
     <string name="perf_pace_cores_hint">Rulează jocul pe nucleele mai lente cât timp își menține o rată de cadre stabilă și îl readuce pe nucleele obișnuite când rămâne în urmă.</string>
     <string name="perf_client_ui">Interfața clientului</string>
+    <string name="perf_steam_ui">Interfața Steam</string>
+    <string name="perf_steam_ui_lite">Interfață Steam mai ușoară</string>
+    <string name="perf_steam_ui_lite_hint">Dezactivează estomparea și animațiile decorative lungi ale Steam, care încetinesc Big Picture când Steam desenează fără GPU (majoritatea dispozitivelor Mali). Automat le dezactivează în acest caz. Se aplică la pornirea Steam.</string>
+    <string name="perf_steam_download_pause">Pune descărcările pe pauză cât folosești comenzile</string>
+    <string name="perf_steam_download_pause_hint">Descărcările Steam se opresc când apeși un buton și continuă la 30 de secunde după ultima apăsare, ca Big Picture să răspundă fluid. Nu cât timp pagina Descărcări este deschisă. Automat face asta când Steam desenează fără GPU. Se aplică la pornirea Steam.</string>
     <string name="perf_glthread">GL pe fire</string>
     <string name="perf_glthread_hint">Poate face meniurile Steam mai receptive.</string>
     <string name="perf_zink">Zink: descriptori leneși</string>
@@ -1871,7 +1897,6 @@
     <string name="game_sync_err_steam_library">Biblioteca Steam nu este disponibilă</string>
     <string name="game_sync_err_previous_sd">Biblioteca SD anterioară nu este disponibilă</string>
     <string name="game_sync_err_game_storage">Stocarea jocurilor nu este disponibilă</string>
-    <string name="game_sync_err_added_games">Folderul de jocuri adăugate nu este disponibil</string>
     <string name="game_sync_err_manifests">Manifestele Steam nu sunt disponibile</string>
     <string name="content_system_many">Multe sisteme</string>
     <string name="fm_drive_internal">Internă</string>
@@ -4241,4 +4266,9 @@
     <string name="theme_custom_rgb">Mod RGB</string>
     <string name="theme_custom_rgb_hint">Parcurge culorile curcubeului pentru culoarea principală și cea de evidențiere.</string>
     <string name="theme_custom_rgb_locked">Este controlat de modul RGB cât timp este activat.</string>
+    <string name="shader_prep_title">Pregătește shaderele</string>
+    <string name="shader_prep_complete">Finalizat</string>
+    <string name="shader_prep_waiting">În așteptare</string>
+    <string name="shader_prep_failed">Eșuat: %1$s</string>
+    <string name="shader_prep_clear">Șterge memoria cache a shaderelor</string>
 </resources>

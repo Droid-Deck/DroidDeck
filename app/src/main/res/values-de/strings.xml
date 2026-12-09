@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptiv %1$d</string>
     <string name="lsfg_needs_steam">Benötigt Lossless Scaling auf Steam</string>
     <string name="lsfg_problem_failed">LSFG konnte seine Shader nicht aus Lossless.dll vorbereiten</string>
+    <string name="lsfg_npu_title">NPU verwenden</string>
+    <string name="lsfg_npu_hint">Verlagert die Bewegungsberechnung von LSFG von der GPU auf die NPU. Erhöht die Verzögerung um ein Bild.</string>
+    <string name="lsfg_npu_checking">NPU wird geprüft</string>
+    <string name="lsfg_npu_unavailable">Apps können die NPU dieses Geräts nicht nutzen</string>
+    <string name="lsfg_npu_dll">Diese Version von Lossless Scaling funktioniert nicht mit der NPU</string>
+    <string name="lsfg_npu_failed">Die NPU-Engine ist nicht gestartet</string>
     <string name="hud_fg_unsupported">%1$s: nicht unterstützt</string>
     <string name="hud_fg_failed">%1$s: Engine-Fehler</string>
     <string name="hud_fg_needs_lossless">%1$s: benötigt Lossless Scaling</string>
@@ -317,6 +323,21 @@
     <string name="mode_suspend_steam_note">Auto pausiert und setzt fort, sobald die App wieder sichtbar ist. Nativ bereitet Steam zuerst auf den Ruhemodus vor. Manuell wartet auf „Fortsetzen“. Nie lässt alles weiterlaufen.</string>
     <string name="mode_background_downloads">Downloads weiterlaufen lassen</string>
     <string name="mode_background_downloads_hint">Verzögert das Anhalten im Hintergrund, solange Steam aktiv herunterlädt.</string>
+    <string name="session_snapshots">Im Speicher sichern</string>
+    <string name="session_snapshots_hint">Fügt dem Sitzungsmenü „Einfrieren und beenden“ hinzu. Die ganze Sitzung samt Spiel wartet unter „Eingefroren“, bis du sie auftaust, auch nach einem Neustart. Gilt ab dem nächsten Start.</string>
+    <string name="drawer_save_quit">Einfrieren und beenden</string>
+    <string name="snapshot_saving">Wird eingefroren…</string>
+    <string name="snapshot_freezing">Wird eingefroren…</string>
+    <string name="snapshot_frozen">Eingefroren</string>
+    <string name="snapshot_thawing">Wird aufgetaut…</string>
+    <string name="frozen_session">Eingefroren</string>
+    <string name="frozen_thaw">Auftauen</string>
+    <string name="frozen_thaw_game">%1$s auftauen</string>
+    <string name="frozen_discard">Verwerfen</string>
+    <string name="frozen_detail">Eingefroren %1$s · %2$s</string>
+    <string name="frozen_empty">Nichts ist eingefroren. Friere eine Sitzung über ihr Menü ein, dann wartet sie hier, bis du sie auftaust oder verwirfst. Ein App-Update löscht eingefrorene Sitzungen.</string>
+    <string name="frozen_busy">Beende die laufende Sitzung, um diese aufzutauen.</string>
+    <string name="snapshot_save_failed">Die Sitzung konnte nicht gespeichert werden: %1$s</string>
     <string name="mode_suspend_note">Auto pausiert im Hintergrund und setzt fort, sobald die App wieder sichtbar ist. Manuell wartet auf „Fortsetzen“. Nie lässt alles weiterlaufen.</string>
     <string name="mode_startup">Start</string>
     <string name="mode_startup_session">Beim Start öffnen</string>
@@ -599,6 +620,11 @@
     <string name="perf_pace_cores">Strom sparen bei stabilen Spielen</string>
     <string name="perf_pace_cores_hint">Lässt ein Spiel auf den langsameren Kernen laufen, solange es eine stabile Bildrate hält, und gibt ihm seine üblichen Kerne zurück, sobald es zurückfällt.</string>
     <string name="perf_client_ui">Client-Oberfläche</string>
+    <string name="perf_steam_ui">Steam-Oberfläche</string>
+    <string name="perf_steam_ui_lite">Leichtere Steam-Oberfläche</string>
+    <string name="perf_steam_ui_lite_hint">Schaltet Steams Unschärfe und lange Zieranimationen ab, die Big Picture bremsen, wenn Steam ohne GPU zeichnet (die meisten Mali-Geräte). Auto schaltet sie dort ab. Gilt ab dem nächsten Steam-Start.</string>
+    <string name="perf_steam_download_pause">Downloads pausieren, während du die Tasten benutzt</string>
+    <string name="perf_steam_download_pause_hint">Steam-Downloads pausieren bei einem Tastendruck und laufen 30 Sekunden nach dem letzten Druck weiter, damit Big Picture flüssig bleibt. Nicht, solange die Download-Seite offen ist. Auto tut dies, wenn Steam ohne GPU zeichnet. Gilt ab dem nächsten Steam-Start.</string>
     <string name="perf_glthread">Threaded GL</string>
     <string name="perf_glthread_hint">Kann Steam-Menüs reaktionsschneller machen.</string>
     <string name="perf_zink">Zink: verzögerte Deskriptoren</string>
@@ -1844,7 +1870,6 @@
     <string name="game_sync_err_steam_library">Steam-Bibliothek ist nicht verfügbar</string>
     <string name="game_sync_err_previous_sd">Vorherige SD-Bibliothek ist nicht verfügbar</string>
     <string name="game_sync_err_game_storage">Spielspeicher ist nicht verfügbar</string>
-    <string name="game_sync_err_added_games">Ordner für hinzugefügte Spiele ist nicht verfügbar</string>
     <string name="game_sync_err_manifests">Steam-Manifeste sind nicht verfügbar</string>
     <string name="content_system_many">Viele Systeme</string>
     <string name="fm_drive_internal">Intern</string>
@@ -4201,4 +4226,9 @@
     <string name="theme_custom_rgb">RGB-Modus</string>
     <string name="theme_custom_rgb_hint">Lässt die Haupt- und Akzentfarbe durch das gesamte Farbspektrum wechseln.</string>
     <string name="theme_custom_rgb_locked">Bei aktiviertem RGB-Modus gesteuert.</string>
+    <string name="shader_prep_title">Shader vorbereiten</string>
+    <string name="shader_prep_complete">Abgeschlossen</string>
+    <string name="shader_prep_waiting">Wartet</string>
+    <string name="shader_prep_failed">Fehlgeschlagen: %1$s</string>
+    <string name="shader_prep_clear">Shader-Cache löschen</string>
 </resources>

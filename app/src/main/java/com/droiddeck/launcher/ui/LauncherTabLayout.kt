@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.SessionPrefs
 
@@ -29,6 +30,10 @@ internal enum class LauncherTabLayout(val id: String, val label: Int) {
             DROPDOWN -> true
             TABS -> false
         }
+
+    fun usesLiftSheetDropdown(width: Dp, count: Int, orientation: Int): Boolean =
+        usesDropdown(count, orientation, automatic =
+            orientation != Configuration.ORIENTATION_LANDSCAPE && tabsAsMenu(width, count))
 
     companion object {
         const val PREF_KEY = "launcherTabLayout"
