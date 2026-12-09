@@ -224,7 +224,8 @@ object SteamTouchConfig {
         if (touchIndex == null) null else {
             val loaded = Regex("""Loaded Config for [^\n]*? Path for App ID ${steamId(appId)}, Controller $touchIndex: ([^\n]+)""")
                 .findAll(tail).lastOrNull()?.groupValues?.get(1)?.trim()
-            loaded?.let { guestPath -> File(LinuxRuntime.rootDir(context), guestPath.trimStart('/').replace("//", "/")) }
+            // Steam logs the Android path of the rootfs when it resolves configs outside the guest's view.
+            loaded?.let { path -> File(LinuxRuntime.rootDir(context), path.substringAfter("/files/linuxfs/").trimStart('/').replace("//", "/")) }
         }
     } catch (_: Exception) {
         null
@@ -390,7 +391,7 @@ object SteamTouchConfig {
         options: Options? = null,
     ): File? {
         val dir = configDir(context) ?: return null
-        val base = config.text ?: if (config.file == null && bindings.isEmpty()) "\"controller_mappings\"\n{\n\t\"controller_type\"\t\t\"controller_mobile_touch\"\n}\n" else return null
+        val base = config.text ?: if (config.file == null) "\"controller_mappings\"\n{\n\t\"controller_type\"\t\t\"controller_mobile_touch\"\n}\n" else return null
         val source = bindings.entries.fold(base) { text, (ref, change) ->
             SteamTouchBindings.rewrite(text, ref, change) ?: text
         }
