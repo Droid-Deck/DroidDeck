@@ -230,6 +230,14 @@ class SessionSnapshotsTest {
         assertEquals(listOf("fSonic"), SessionSnapshots.discardForGame(app, "584400"))
     }
 
+    @Test fun aSaveWithTooLittleStorageIsRefusedBeforeAnythingIsStopped() {
+        assertFalse(SessionSnapshots.roomToSave(2L shl 30))
+        assertTrue(SessionSnapshots.roomToSave(3L shl 30))
+        val failure = SessionSnapshots.noRoomFailure(30L shl 20)
+        assertTrue(failure.untouched)
+        assertTrue(failure.why.contains("30 MB free"))
+    }
+
     @Test fun aRetryAfterADumpThatEndedProcessesStaysDestructive() {
         val dumpFailed = SessionSnapshots.Failure("ddsnap: dump failed", untouched = false)
         val preflight = SessionSnapshots.Failure("the native userland is not available", untouched = true)
