@@ -29,6 +29,8 @@ object ShaderPrecompManager {
     internal const val STAMP_FILE = "droiddeck-shaders-prepared"
     internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
     private const val GUARD_MS = 3_000L
+    private const val RETRY_MS = 15_000L
+    private val waiting = AtomicBoolean(false)
     private const val GUEST_REPLAY = "/$REPLAY"
 
     data class Game(
@@ -237,7 +239,21 @@ object ShaderPrecompManager {
 
     private fun mustWait(context: Context): Boolean = SteamGameProcess.running() || AutoComponents.deviceBusy(context)
 
-    fun prepareInBackground(context: Context): Boolean {
+    fun request(context: Context) {
+        val app = context.applicationContext
+        if (!waiting.compareAndSet(false, true)) return
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            try {
+                while (!prepareInBackground(app)) Thread.sleep(RETRY_MS)
+            } catch (e: InterruptedException) {
+            } finally {
+                waiting.set(false)
+            }
+        }, "shader-precomp-wait").apply { isDaemon = true; start() }
+    }
+
+    private fun prepareInBackground(context: Context): Boolean {
         val app = context.applicationContext
         val flag = AtomicBoolean(false)
         synchronized(lock) {

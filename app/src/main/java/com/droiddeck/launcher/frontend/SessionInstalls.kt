@@ -70,7 +70,7 @@ object SessionInstalls {
                 var waited = 0L
                 while (!SessionState.running && waited < 120_000L) { Thread.sleep(POLL_MS); waited += POLL_MS }
                 watch.poll()
-                var shaders = true
+                ShaderPrecompManager.request(app)
                 var playing = false
                 while (SessionState.running) {
                     val installed = watch.poll()
@@ -79,8 +79,7 @@ object SessionInstalls {
                         AutoComponents.queueInSession(app, gameOf(m))
                     }
                     val now = SteamGameProcess.running()
-                    if (installed.isNotEmpty() || (playing && !now)) shaders = true
-                    if (shaders) shaders = !ShaderPrecompManager.prepareInBackground(app)
+                    if (installed.isNotEmpty() || (playing && !now)) ShaderPrecompManager.request(app)
                     playing = now
                     Thread.sleep(POLL_MS)
                 }
