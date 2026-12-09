@@ -297,7 +297,9 @@ object PortsState {
     fun copyData(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: PortData.Shape,
                  named: List<String> = emptyList()) {
         val app = context.applicationContext
-        enqueue(app, port, JobKind.DATA, app.getString(R.string.ports_job_copy, port.game.ifBlank { port.name }), 0, target) {
+        // A ZIP is written beside the folder it is named after, so it holds that file, not the folder.
+        val writes = if (shape == PortData.Shape.ZIP) PortData.Plan(source, target, shape).zipFile else target
+        enqueue(app, port, JobKind.DATA, app.getString(R.string.ports_job_copy, port.game.ifBlank { port.name }), 0, writes) {
             object : DownloadQueue.DownloadJob {
                 private val stop = AtomicBoolean(false)
 
