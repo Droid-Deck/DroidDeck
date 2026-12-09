@@ -126,11 +126,14 @@ object PortsState {
     }
 
     // A newer release of the installed fork, signed so that it installs over it.
-    fun update(port: PortCatalog.Port): PortCatalog.Apk? {
-        val inst = installed[port.id]?.takeIf { it.trust == PortApk.Trust.OK } ?: return null
-        val apk = preferredApk(port) ?: return null
+    fun update(port: PortCatalog.Port): PortCatalog.Apk? = installed[port.id]?.let { updateFor(port, it) }
+
+    // A newer release of the fork [inst] came from (any installed build, not only the first), signed to install over it.
+    fun updateFor(port: PortCatalog.Port, inst: PortApk.Installed): PortCatalog.Apk? {
+        if (inst.trust != PortApk.Trust.OK) return null
         val tag = inst.tag ?: return null
-        return apk.takeIf { it.tag.isNotEmpty() && (it.pkg ?: inst.pkg) == inst.pkg && PortApk.normalize(it.tag) != PortApk.normalize(tag) }
+        val apk = port.apks.firstOrNull { (it.pkg ?: inst.pkg) == inst.pkg && (inst.repo == null || it.repo == inst.repo) } ?: return null
+        return apk.takeIf { it.tag.isNotEmpty() && PortApk.normalize(it.tag) != PortApk.normalize(tag) }
     }
 
     // Ports with an update, for the tab's filter, "Update all" and the rail's dot.

@@ -347,7 +347,10 @@ private fun PortDetail(row: PortRow, s: FrontEndState, modifier: Modifier) {
     fun installedOf(a: PortCatalog.Apk): PortApk.Installed? = all.firstOrNull { i -> (a.pkg ?: i.pkg) == i.pkg && (i.repo == null || i.repo == a.repo) }
     // What the page acts on: the chosen build when it is installed; nothing when it has a package of its own that isn't;
     // otherwise the installed build it would replace.
-    val inst = apk?.let(::installedOf) ?: if (apk?.pkg != null && all.none { it.pkg == apk.pkg }) null else row.installed
+    val inst = apk?.let(::installedOf) ?: when {
+        apk?.pkg != null -> all.firstOrNull { it.pkg == apk.pkg }
+        else -> row.installed
+    }
     BoxWithConstraints(modifier) {
         val stacked = maxWidth < 640.dp
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp).testTag("port-detail-${p.id}")) {
@@ -418,7 +421,7 @@ private fun PortActions(row: PortRow, apk: PortCatalog.Apk?, inst: PortApk.Insta
     val job = PortsState.active(p.id, PortsState.JobKind.APK)
     val mine = job != null
     // A newer release of the build shown, when it is the one updates are checked for.
-    val update = PortsState.update(p)?.takeIf { inst != null && inst.pkg == row.installed?.pkg }
+    val update = inst?.let { PortsState.updateFor(p, it) }
     // Another build than the one installed: a different package, or another fork publishing the same package.
     // An installed copy of unknown origin counts as another build once the player picks one.
     val switching = inst != null && apk != null && ((apk.pkg != null && apk.pkg != inst.pkg) ||
@@ -514,8 +517,9 @@ private fun GameFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatal
     // Instructions name the first build's package ("Android/data/<its package>/files"); another build reads its own.
     val need = need0?.let { n ->
         val mine = apk?.pkg
-        val other = row.port.packages.firstOrNull { it != mine && n.path?.contains(it) == true }
-        if (mine != null && other != null) n.withPath(n.path!!.replace(other, mine), n.pathSource) else n
+        val parts = n.path?.split('/')
+        val other = row.port.packages.firstOrNull { it != mine && parts?.contains(it) == true }
+        if (mine != null && other != null) n.withPath(parts!!.joinToString("/") { if (it == other) mine else it }, n.pathSource) else n
     }
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -568,7 +572,8 @@ private fun GameFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatal
     val portTarget = portFolder?.let { PortData.defaultTarget(p, need) }
     val portWritable = portTarget != null && PortData.canWrite(portTarget, ownerInstalled = ownerInstalled)
     val zipFits = need == null || need.zipOk || need.delivery == PortCatalog.Delivery.IN_APP_PICKER
-    var dest by remember(key) {
+    // Picked again when the folder or whether it can be written changes (another build picked, its app installed).
+    var dest by remember(key, portTarget?.path, portWritable) {
         mutableStateOf(when {
             portTarget != null && portWritable -> Dest.PORT_FOLDER
             need?.wantsZip == true && zipFits -> Dest.ZIP
@@ -680,7 +685,7 @@ private fun GameFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatal
             pickDest.launch(InAppFilePicker.buildDirIntent(ctx, ctx.getString(R.string.ports_to_choose), PortData.storageRoot().path))
         }
         val target = when (dest) {
-            Dest.PORT_FOLDER -> portTarget
+            Dest.PORT_FOLDER -> portTarget?.takeIf { portWritable }
             Dest.NEW_FOLDER, Dest.ZIP -> staging
             Dest.CUSTOM -> customDest
         }
