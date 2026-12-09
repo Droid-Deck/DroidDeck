@@ -273,7 +273,7 @@ object ShaderPrecompManager {
             val rootfs = LinuxRuntime.rootDir(context)
             val driver = driver(context).env
             val todo = state.ready.filter { !it.prepared }
-            if (todo.isNotEmpty()) Log.i(TAG, "preparing ${todo.size} game(s) in the background")
+            Log.i(TAG, "${games.size} game(s), ${state.ready.size} with recordings, ${todo.size} to prepare")
             for ((index, game) in todo.withIndex()) {
                 if (cancelled.get()) break
                 post { it.copy(running = game.name, done = index, total = todo.size, failed = null) }
