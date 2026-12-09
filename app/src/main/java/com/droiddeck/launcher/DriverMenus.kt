@@ -266,10 +266,13 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
             (!DeviceSupport.adreno() && cached.assets.none { DriverPairs.isNonAdreno(it.pair) })
     }
 
+    /** A frozen session has the driver mapped by path, so it holds drivers in place like a running one. */
+    private fun held() = SessionState.running || com.droiddeck.launcher.session.SessionSnapshots.any(activity)
+
     fun ensureAuto(force: Boolean) {
         mode = SessionPrefs.gpuDriverMode(activity)
         if (mode != SessionPrefs.GPU_DRIVERS_AUTO || pairBusy != null || releaseChecking) return
-        if (SessionState.running) {
+        if (held()) {
             if (force) autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
             return
         }
@@ -405,7 +408,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                             refreshDrivers()
                         }
                     }
-                    SessionState.running -> autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
+                    held() -> autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
                     holdBack && row?.installed != true -> autoStatus = activity.getString(R.string.drivers_auto_waits_for_network, pair.name, pair.version)
                     else -> installPair(pair, auto = true)
                 }
@@ -521,7 +524,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         android.widget.Toast.makeText(activity, activity.getString(R.string.drivers_pair_updated, pair.name), android.widget.Toast.LENGTH_LONG).show()
                         return@onSuccess
                     }
-                    if (auto && SessionState.running) {
+                    if (auto && held()) {
                         lastAutoCheck = 0L
                         autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
                         return@onSuccess
@@ -555,7 +558,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                             activity, AutoDriverTrial.release(pair), "${pair.name} ${pair.version}", displayId, linuxId,
                             trial?.previousDisplay ?: previousDisplay, trial?.previousLinux ?: previousLinux,
                         )
-                        if (!SessionState.running) AutoDriverTrial.prune(activity, lastGood + setOf(displayId, linuxId))
+                        if (!held()) AutoDriverTrial.prune(activity, lastGood + setOf(displayId, linuxId))
                         autoStatus = activity.getString(
                             if (downloaded) { if (restart) R.string.drivers_updated_to_restart else R.string.drivers_updated_to }
                             else { if (restart) R.string.drivers_switched_to_restart else R.string.drivers_switched_to },

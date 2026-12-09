@@ -26,6 +26,8 @@ object ProtonExtras {
     const val CHECK_EVERY_MS = 60L * 60 * 1000
     @Volatile
     var installInProgress = false
+        private set
+    private val installLock = java.util.concurrent.locks.ReentrantLock()
     @Volatile var prefetching = false
         private set
     @Volatile private var checkedArchive: Triple<String, Long, Long>? = null
@@ -273,12 +275,17 @@ object ProtonExtras {
         }
     }
 
-    @Synchronized
     fun install(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier? = null,
-                onProgress: (String, Int) -> Unit): String? {
-        if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
-        installInProgress = true
-        return try { installNow(context, tool, cancelled, onProgress) } finally { installInProgress = false }
+                startingSession: Boolean = false, onProgress: (String, Int) -> Unit): String? {
+        if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
+        return try {
+            if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
+            if (startingSession && installed(context, tool) != null) return null
+            installInProgress = true
+            try { installNow(context, tool, cancelled, startingSession, onProgress) } finally { installInProgress = false }
+        } finally {
+            installLock.unlock()
+        }
     }
 
     private fun fetchArchive(context: Context, tool: Tool, asset: Asset, archive: File, onProgress: (String, Int) -> Unit,
@@ -305,11 +312,15 @@ object ProtonExtras {
     }
 
     /** Downloads the newest build of [tool] ahead of the runtime it installs into; [install] verifies and unpacks it later. */
-    @Synchronized
     fun prefetch(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
-        if (installInProgress) return context.getString(R.string.pextra_busy)
-        prefetching = true
-        try { return prefetchNow(context, tool, onProgress) } finally { prefetching = false }
+        installLock.lock()
+        return try {
+            if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
+            prefetching = true
+            try { prefetchNow(context, tool, onProgress) } finally { prefetching = false }
+        } finally {
+            installLock.unlock()
+        }
     }
 
     private fun prefetchNow(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
@@ -326,11 +337,13 @@ object ProtonExtras {
     }
 
     private fun installNow(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier?,
-                           onProgress: (String, Int) -> Unit): String? {
+                           startingSession: Boolean, onProgress: (String, Int) -> Unit): String? {
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
 
-        val asset = releases(tool)?.let { pickAsset(tool, it) } ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        val asset = releases(tool, cancelled)?.let { pickAsset(tool, it) }
+        if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+        if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
@@ -355,8 +368,9 @@ object ProtonExtras {
             checked -> true
             asset.sha256 != null -> asset.sha256.equals(Hashes.sha256(archive), ignoreCase = true)
             asset.sha512 != null -> {
-                val expected = Downloader.downloadDirect(asset.sha512)?.let { Regex("(?i)\\b[0-9a-f]{128}\\b").find(it)?.value }
-                    ?: return context.getString(R.string.pextra_checksum_unreadable)
+                val expected = Downloader.downloadDirect(asset.sha512, cancelled)?.let { Regex("(?i)\\b[0-9a-f]{128}\\b").find(it)?.value }
+                if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+                if (expected == null) return context.getString(R.string.pextra_checksum_unreadable)
                 expected.equals(Hashes.sha512(archive), ignoreCase = true)
             }
             else -> {
@@ -369,6 +383,8 @@ object ProtonExtras {
             return context.getString(R.string.pextra_checksum_mismatch)
         }
 
+        // Stop can arrive during archive verification; keep the archive for retry.
+        if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (SessionState.running) return context.getString(R.string.pextra_session_started)
         val installing = context.getString(R.string.pextra_installing, tool.name)
         onProgress(installing, -1)
@@ -400,7 +416,9 @@ object ProtonExtras {
                 unqueue(context, tool)
                 record(context, tool, placed, asset.tag)
                 if (tool.id == OWN || tool.id == BIONIC || tool.id == ANTICHEAT) replaceOlder(context, tool)
-                if (EsyncPacks.enabled(context)) {
+                // SessionService fetches these in the background once startup reaches the service.
+                // The optional network fetch should not hold the startup worker or its install lock.
+                if (!startingSession && EsyncPacks.enabled(context)) {
                     onProgress(context.getString(R.string.esync_fetching), -1)
                     try {
                         EsyncPacks.fetchWanted(context, root, onProgress)
@@ -435,8 +453,8 @@ object ProtonExtras {
         }
     }
 
-    internal fun releases(tool: Tool): JSONArray? = releases(tool) { page ->
-        Downloader.downloadString(RELEASES.format(Locale.ROOT, tool.repo, page))?.let { body ->
+    internal fun releases(tool: Tool, cancelled: java.util.function.BooleanSupplier? = null): JSONArray? = releases(tool) { page ->
+        Downloader.downloadString(RELEASES.format(Locale.ROOT, tool.repo, page), cancelled)?.let { body ->
             try {
                 JSONArray(body)
             } catch (e: Exception) {
