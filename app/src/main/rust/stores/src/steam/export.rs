@@ -38,6 +38,30 @@ fn journal_for(root: &Path, app_id: u32, os: &str, branch: &str, target: &Path) 
     root.join(format!("export-{app_id}")).join(format!("{:08x}", crc32fast::hash(key.as_bytes())))
 }
 
+static BUSY: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+// Held from before the journal is claimed until the export returns, keyed by the folder's canonical path.
+struct DestinationLock(PathBuf);
+
+impl DestinationLock {
+    fn take(target: &Path) -> Option<Self> {
+        let key = target.canonicalize().unwrap_or_else(|_| target.to_path_buf());
+        let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        if busy.contains(&key) {
+            return None;
+        }
+        busy.push(key.clone());
+        Some(DestinationLock(key))
+    }
+}
+
+impl Drop for DestinationLock {
+    fn drop(&mut self) {
+        let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        busy.retain(|p| p != &self.0);
+    }
+}
+
 // An export stops when the last owner's journal can't be dropped or the new owner can't be recorded: either would let
 // a stale journal vouch for files another build replaced.
 fn claim_target(root: &Path, app_id: u32, target: &Path, journal: &Path) -> io::Result<()> {
@@ -95,6 +119,11 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
         .filter(|s| s.allowed_app_ids.is_empty() || s.allowed_app_ids.contains(&req.app_id))
         .cloned()
         .collect();
+    // One export writes into a folder at a time; two at once could interleave a file's chunks.
+    let _busy = match DestinationLock::take(&req.target_dir) {
+        Some(lock) => lock,
+        None => return fail("another download is writing to this folder".to_string()),
+    };
     let journal_path = journal_for(&req.journal_dir, req.app_id, &req.os, &req.branch, &req.target_dir);
     // One journal vouches for a folder at a time: another build written into it (a different branch or OS) makes the
     // last one's records describe files that are no longer there, so that journal goes.
@@ -439,6 +468,18 @@ mod tests {
         assert_eq!(fs::read(root.join("F/bin")).unwrap(), b"a");
         assert!(!root.join("F/private").exists());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn one_export_at_a_time_per_folder() {
+        let dir = std::env::temp_dir().join(format!("dd-export6-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let first = DestinationLock::take(&dir).unwrap();
+        assert!(DestinationLock::take(&dir).is_none());
+        assert!(DestinationLock::take(&dir.join(".")).is_none());
+        drop(first);
+        assert!(DestinationLock::take(&dir).is_some());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
