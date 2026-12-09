@@ -203,9 +203,15 @@ private:
     VkFormat format_{};
 
     // Tier 2 direct linear AHB ring.
+    // A buffer's fd is the compositor's: it frees the buffer, and the number can then name another file, while a flight
+    // still holds it. So a flight also keeps the file the number named when it was handed over.
+    struct FileId {
+        uint64_t dev{}, ino{};
+    };
     struct T2Flight {
         lsfg_npu_t2_buf in{};
         lsfg_npu_t2_buf prev{};
+        FileId inFile{}, prevFile{};
         bool hasPrev{};
         uint64_t number{};
         int generations{1};
@@ -217,7 +223,11 @@ private:
     lsfg_npu_t2_cb t2Cb_{};
     uint64_t t2In_{}, t2Posted_{}, t2Out_{}, t2Count_{};
     int t2Owed_{};
+    // t2Last_: the frame before was a Tier 2 frame; t2Break_ says why it is not (null: an ordinary start).
     bool t2Failed_{}, t2Refused_{}, t2Last_{};
+    const char* t2Break_{};
+    uint64_t t2Restarts_{};
+    void t2EndHistory(const char* why);
     void t2NoteRefusal();
     int t2MapTimeouts_{}, t2MapRefusals_{};
     double t2CooldownUntilMs_{}, t2RefusedUntilMs_{};

@@ -137,8 +137,14 @@ void lsfg_npu_offer(const lsfg_npu*, uint32_t* w, uint32_t* h) { *w = *h = 0; }
 const lsfg_npu_msg* lsfg_npu_layout(const lsfg_npu* n) { return &n->layout; }
 uint8_t* lsfg_npu_mem(const lsfg_npu* n) { return n->mem; }
 int lsfg_npu_mem_fd(const lsfg_npu*) { return -1; }
+static std::atomic<uint64_t> mappedFiles[512];   // the inodes of the files the service was asked to map, in order
+static std::atomic<int> mappedN{0};
 int lsfg_npu_t2_map(lsfg_npu*, int fd, size_t size, int) {
     assert(fd >= 0 && size > 0);
+    struct stat st{};
+    assert(fstat(fd, &st) == 0);
+    const int i = mappedN++;
+    if (i < 512) mappedFiles[i] = (uint64_t)st.st_ino;
     if (goneT2Map.exchange(0)) return -2;
     if (timeoutT2Map.exchange(0)) return -1;
     if (refuseT2Map) return 0;
@@ -635,6 +641,94 @@ static void tier2_fallback() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
+/* A file of its own, as each DMA-BUF is. */
+static int ownFile() {
+    char path[] = "/tmp/droiddeck-t2-XXXXXX";
+    const int fd = mkstemp(path);
+    assert(fd >= 0);
+    unlink(path);
+    return fd;
+}
+static uint64_t inodeOf(int fd) {
+    struct stat st{};
+    assert(fstat(fd, &st) == 0);
+    return (uint64_t)st.st_ino;
+}
+/* The service was asked to map this file since the `from`th map (a freed file's inode number can come back). */
+static bool mappedSince(int from, uint64_t ino) {
+    const int n = std::min(mappedN.load(), 512);
+    for (int i = from; i < n; i++)
+        if (mappedFiles[i] == ino) return true;
+    return false;
+}
+/* One Tier 2 frame in the buffer `fd`, handed over and taken back. Returns its generated frames. */
+static int t2Frame(int fd) {
+    lsfg_npu_t2_buf b{};
+    b.fd = fd;
+    b.stride = extent.width * 4;
+    b.size = extent.width * extent.height * 4;
+    b.handle = (void*)(uintptr_t)(0x4000 + fd);
+    const VkFence f = vkp_pass_queue();
+    clockMs += 16;
+    count++;   // a game frame, as Tier 1's frames count them
+    assert(host.t2Submit(&b, f, extent, 2, ++serial));
+    gpu(1);
+    NpuHost::T2Done done{};
+    for (int w = 0; w < 400 && !host.t2Take(false, &done); w++) usleep(500);
+    assert(done.real.handle == b.handle && done.realReady);
+    return done.ngen;
+}
+/* The compositor frees the buffer behind `fd` (it forgets the fd first) and the number then names another file, as a
+ * sync fence's would. Returns that file's inode. */
+static uint64_t freeAndReuse(int fd) {
+    host.t2ForgetFd(fd);
+    const int other = ownFile();
+    const uint64_t ino = inodeOf(other);
+    assert(dup2(other, fd) == fd);
+    close(other);
+    return ino;
+}
+
+/* Tier 2 takes its previous frame only from the Tier 2 frame just before it. On a device, after Tier 1 frames, a Tier 2
+ * frame sent the number of a buffer freed in between, by then another file, and its map was refused. */
+static void tier2_history() {
+    advertiseF16 = 1;
+    advertiseTier2 = 1;
+    T2Pool pool{};
+    for (int i = 0; i < 4; i++) pool.outFds[i] = ownFile();
+    lsfg_npu_t2_cb cb{&pool, mockAcquire, mockAbort};
+    host.setT2Callbacks(&cb);
+    assert(host.t2Supported(extent));
+    int fds[4];
+    for (int& fd : fds) fd = ownFile();
+
+    // Three Tier 2 frames build the history: the third generates.
+    t2Frame(fds[0]);
+    t2Frame(fds[1]);
+    assert(t2Frame(fds[2]) == 2);
+
+    // The last Tier 2 frame's buffer is freed before the next: that one has no previous frame, and the freed buffer's
+    // number is not sent.
+    const uint64_t other1 = freeAndReuse(fds[2]);
+    int from = mappedN;
+    assert(t2Frame(fds[3]) == 0);
+    assert(!mappedSince(from, other1));
+    t2Frame(fds[0]);
+    assert(t2Frame(fds[1]) == 2);   // the history builds again
+
+    // The same with a Tier 1 frame between (the order a launch with frame generation already on produces).
+    run(1);
+    const uint64_t other2 = freeAndReuse(fds[1]);
+    from = mappedN;
+    assert(t2Frame(fds[0]) == 0);
+    assert(!mappedSince(from, other2));
+    t2Frame(fds[3]);
+    assert(t2Frame(fds[0]) == 2);
+
+    for (int fd : fds) close(fd);
+    for (int i = 0; i < 4; i++) close(pool.outFds[i]);
+}
+
 /* The chain's flow levels (and the motion images that go with them) as DroidDeck makes them, at its 80 % flow scale. */
 static void flowAt80(VkExtent2D e) {
     const uint32_t w = e.width * 4 / 5, h = e.height * 4 / 5;
@@ -741,6 +835,7 @@ int main(int argc, char** argv) {
     else if (name == "linear_mips") linear_mips();
     else if (name == "tier2") tier2();
     else if (name == "tier2_fallback") tier2_fallback();
+    else if (name == "tier2_history") tier2_history();
     else if (name == "tier2_budget") tier2_budget();
     else return 2;
     return 0;

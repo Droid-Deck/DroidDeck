@@ -4,6 +4,7 @@
 
 #include <fcntl.h>
 #include <sys/eventfd.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -91,6 +92,15 @@ int waitInputs(void*, uint64_t token, int ms) {
 void answered(void*) {
     const uint64_t one = 1;
     (void)!write(g_answerFd, &one, sizeof one);
+}
+
+// The file an fd names (each DMA-BUF is its own inode): false when the fd is closed.
+bool fileOf(int fd, uint64_t* dev, uint64_t* ino) {
+    struct stat st{};
+    if (fd < 0 || fstat(fd, &st) != 0) return false;
+    *dev = (uint64_t)st.st_dev;
+    *ino = (uint64_t)st.st_ino;
+    return true;
 }
 
 bool engage() {
@@ -724,6 +734,7 @@ bool NpuHost::queueFrame(VkCommandBuffer cmd, VkImage source, uint64_t count, ui
     const bool going = queueOut_ != queueIn_;
     const bool follows = queuedLast_ && serial == lastSerial_ + 1;
     queuedLast_ = false;
+    t2EndHistory("a Tier 1 frame came between");
     if (!queues() || !vkp_pass_can_queue() || queueFull()) return false;
     planned = std::min({planned, capacity, genCap(), (uint32_t)LSFG_NPU_GENS});
     const bool asked = planned >= 1 && warm;
@@ -877,6 +888,7 @@ void NpuHost::queueDrop(const char* why) {
 uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uint32_t planned, bool warm,
                         bool target, const VkImage* images, const VkImageView* views, uint32_t capacity,
                         uint32_t serial) {
+    t2EndHistory("a Tier 1 frame came between");
     lsfg_npu_pipe* p = g_pipe;
     if (!p) return 0;
     queueDrop("a frame could not be queued");
@@ -1072,9 +1084,17 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
 void NpuHost::t2Feed() {
     for (; t2Posted_ < t2In_; t2Posted_++) {
         const uint64_t k = t2Posted_ % kFlights;
-        const T2Flight& f = t2Flight_[k];
+        T2Flight& f = t2Flight_[k];
         if (f.bare) continue;
         if (!lsfg_npu_pipe_room(g_pipe)) return;
+        // Sent only while its fds still name the files they named when it was handed over.
+        uint64_t dev = 0, ino = 0;
+        if (!fileOf(f.in.fd, &dev, &ino) || dev != f.inFile.dev || ino != f.inFile.ino) {
+            f.bare = true;
+            continue;
+        }
+        if (f.hasPrev && (!fileOf(f.prev.fd, &dev, &ino) || dev != f.prevFile.dev || ino != f.prevFile.ino))
+            f.hasPrev = false;
         const uint64_t tok = g_t2InputsDone[k] != VK_NULL_HANDLE ? (kFlights + k + 1) : 0;
         if (!lsfg_npu_pipe_t2_post(g_pipe, tok, f.number, f.hasPrev ? &f.prev : nullptr, &f.in,
                                    f.extent.width, f.extent.height, kInputsMs, kDeadlineMs, f.generations)) {
@@ -1091,21 +1111,46 @@ void NpuHost::t2Bare() {
 
 bool NpuHost::t2Submit(const lsfg_npu_t2_buf* in, VkFence gpuFence, VkExtent2D extent, uint32_t planned,
                        uint32_t serial) {
-    if (!in || in->fd < 0 || in->stride < extent.width * 4u || (uint64_t)in->stride * extent.height > in->size)
+    uint64_t inDev = 0, inIno = 0;
+    if (!in || in->fd < 0 || in->stride < extent.width * 4u || (uint64_t)in->stride * extent.height > in->size ||
+        !fileOf(in->fd, &inDev, &inIno))
         return false;
     if (!t2Supported(extent) || t2Full()) return false;
     if (queueOut_ != queueIn_) queueDrop("switching to Tier 2");
+    queuedLast_ = false;   // the next queued Tier 1 frame does not follow the last one
     if (inside_) { skip_ += 2; quiesce(); }
     g_device = device_->Handle();
-    const bool follows = t2Last_ && serial == lastSerial_ + 1;
-    if (!follows || (t2In_ && nowMs() - t2Flight_[(t2In_ - 1) % kFlights].sentMs > kStaleMs)) skip_ += 2;
+    // The last Tier 2 frame is this one's previous frame only if it came just before it, not long ago, at this size,
+    // and its buffer is still the file it was. Otherwise the engine's history starts again.
+    const T2Flight* last = t2In_ ? &t2Flight_[(t2In_ - 1) % kFlights] : nullptr;
+    const bool next = last && serial == lastSerial_ + 1;
+    const char* why = t2Last_ ? nullptr : t2Break_;
+    if (next && t2Last_) {
+        uint64_t dev = 0, ino = 0;
+        if (nowMs() - last->sentMs > kStaleMs)
+            why = "the last one is more than 250 ms old";
+        else if (last->extent.width != extent.width || last->extent.height != extent.height)
+            why = "the size changed";
+        else if (!fileOf(last->in.fd, &dev, &ino) || dev != last->inFile.dev || ino != last->inFile.ino)
+            why = "its buffer was freed";
+    }
+    const bool hasPrev = next && t2Last_ && !why;
+    if (next && why && (++t2Restarts_ <= 5 || t2Restarts_ % 100 == 0))
+        NLOG("LSFG Native: a Tier 2 frame without its previous frame (%s): the engine's history starts again (%llu so far)",
+             why, (unsigned long long)t2Restarts_);
+    t2Break_ = nullptr;
+    if (!hasPrev) skip_ += 2;
     lastSerial_ = serial;
     planned = std::min({planned, genCap(), (uint32_t)LSFG_NPU_GENS});
     const uint64_t k = t2In_ % kFlights;
     T2Flight& f = t2Flight_[k];
     f.in = *in;
-    f.hasPrev = follows && t2In_ > 0;
-    if (f.hasPrev) f.prev = t2Flight_[(t2In_ - 1) % kFlights].in;
+    f.inFile = FileId{inDev, inIno};
+    f.hasPrev = hasPrev;
+    if (hasPrev) {
+        f.prev = last->in;
+        f.prevFile = last->inFile;
+    }
     f.number = t2Count_++ + skip_;
     f.generations = (int)planned;
     f.bare = false;
@@ -1190,7 +1235,16 @@ void NpuHost::t2ForgetFd(int fd) {
     if (g_pipe && fd >= 0) lsfg_npu_pipe_t2_forget_fd(g_pipe, fd);
 }
 
+// The next Tier 2 frame has no previous frame: the last frame was not a Tier 2 one, or Tier 2 was let go. The flag goes
+// even with nothing on its way, or a Tier 2 frame after Tier 1 frames would take a buffer from before them.
+void NpuHost::t2EndHistory(const char* why) {
+    if (!t2Last_) return;
+    t2Last_ = false;
+    t2Break_ = why;
+}
+
 void NpuHost::t2Drop() {
+    t2EndHistory("Tier 2 was let go");
     if (t2Out_ == t2In_ && t2Owed_ == 0) return;
     for (; t2Owed_ > 0; t2Owed_--) {
         lsfg_npu_t2_answer a{};
@@ -1204,7 +1258,6 @@ void NpuHost::t2Drop() {
         lsfg_npu_pipe_drop(g_pipe, "Tier 2 late or failed", 1);
     }
     t2Posted_ = t2Out_ = t2In_;
-    t2Last_ = false;
     skip_ += 2;
 }
 

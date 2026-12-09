@@ -191,6 +191,9 @@ class LsfgNpuQueueTest(unittest.TestCase):
     def test_tier2_dsp_frame_budget_gates_by_resolution_and_threads(self):
         self.check('tier2_budget')
 
+    def test_tier2_takes_its_previous_frame_only_from_the_frame_just_before(self):
+        self.check('tier2_history')
+
 
 if __name__ == '__main__':
     unittest.main()
