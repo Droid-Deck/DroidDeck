@@ -5321,6 +5321,25 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             secondScreenDisplays.map { it.id }, com.droiddeck.launcher.input.DualScreen::taken).firstNotNullOfOrNull(displayManager::getDisplay)
     }
 
+    /** Where the primary on-screen controls sit on screen, or null when they are docked or on another display. */
+    fun inputEditorFrame(): android.graphics.Rect? {
+        if (bottomGame != null || unfoldedPanel != null) return null
+        // The controls fill this container's padded area, which stays laid out while settings hide them.
+        val container = onScreenControls?.parent as? View ?: return null
+        val at = IntArray(2).also(container::getLocationOnScreen)
+        return android.graphics.Rect(at[0] + container.paddingLeft, at[1] + container.paddingTop,
+            at[0] + container.width - container.paddingRight, at[1] + container.height - container.paddingBottom)
+            .takeIf { it.width() > 0 && it.height() > 0 }
+    }
+
+    /** Calls [onChange] whenever [inputEditorFrame] may have moved or resized; the returned function stops it. */
+    fun watchInputEditorFrame(onChange: () -> Unit): () -> Unit {
+        val container = onScreenControls?.parent as? View ?: return {}
+        val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> onChange() }
+        container.addOnLayoutChangeListener(listener)
+        return { container.removeOnLayoutChangeListener(listener) }
+    }
+
     fun inputWindowShown(displayId: Int) { inputWindowDisplays += displayId }
 
     fun inputWindowClosed(displayId: Int) {
