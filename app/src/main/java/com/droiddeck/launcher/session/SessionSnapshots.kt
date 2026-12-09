@@ -102,21 +102,29 @@ object SessionSnapshots {
             val id = held ?: return
             if (generation != thawGen || cancelledThaw == id) return
             val base = hostDir(context)
-            val marked = runCatching { File(base, "$id$USED").let { it.exists() || it.createNewFile() } }.getOrDefault(false)
+            val marked = runCatching { File(base, "$id$USED").let { it.exists() || createMark(it) } }.getOrDefault(false)
             if (marked) return
             // Without the mark the slot would outlive a kill with its staged memory changed: take it out of
-            // use the other way, by removing what says it can be thawed.
-            val invalidated = runCatching { File(base, "$id/meta.json").delete() }.getOrDefault(false)
+            // use the other way, by putting aside what says it can be thawed (a cancel puts it back).
+            val invalidated = runCatching { File(base, "$id/meta.json").renameTo(File(base, "$id/$ASIDE")) }.getOrDefault(false)
             Log.w(TAG, "slot $id could not be marked as used; ${if (invalidated) "invalidated instead" else "left as it is"}")
         }
     }
+
+    private const val ASIDE = "meta.json.aside"
+
+    /** Makes the mark file; replaced where a test needs the write to fail. */
+    internal var createMark: (File) -> Boolean = { it.createNewFile() }
 
     /** The thaw of the held slot was cancelled: it stays whole, and a mark an earlier first frame made is taken back. */
     fun thawCancelled(context: Context) {
         synchronized(lock) {
             val id = held ?: return
             cancelledThaw = id
-            File(hostDir(context), "$id$USED").delete()
+            val base = hostDir(context)
+            File(base, "$id$USED").delete()
+            // what a failed mark put aside comes back: an accepted cancel leaves the slot whole
+            File(base, "$id/$ASIDE").takeIf { it.exists() }?.renameTo(File(base, "$id/meta.json"))
         }
     }
 

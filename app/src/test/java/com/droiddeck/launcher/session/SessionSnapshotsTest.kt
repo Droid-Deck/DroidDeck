@@ -149,6 +149,29 @@ class SessionSnapshotsTest {
         assertNotNull(SessionSnapshots.saved(app, "fA"))
     }
 
+    @Test fun aMarkThatCannotBeWrittenPutsTheSlotAsideAndACancelBringsItBack() {
+        slot("fA", 1L)
+        SessionSnapshots.createMark = { false }
+        try {
+            SessionSnapshots.held = "fA"
+            SessionSnapshots.markUsed(app)
+            assertFalse(File(base, "fA.used").exists())
+            // not offered while it is put aside, as after a kill
+            assertNull(SessionSnapshots.saved(app, "fA"))
+            assertFalse(File(base, "fA/meta.json").exists())
+
+            SessionSnapshots.thawCancelled(app)
+            assertTrue(File(base, "fA/meta.json").exists())
+            SessionSnapshots.markUsed(app)
+            assertTrue(File(base, "fA/meta.json").exists())
+            SessionSnapshots.held = null
+            assertNotNull(SessionSnapshots.saved(app, "fA"))
+        } finally {
+            SessionSnapshots.createMark = { it.createNewFile() }
+            SessionSnapshots.held = null
+        }
+    }
+
     @Test fun aRetryAfterADumpThatEndedProcessesStaysDestructive() {
         val dumpFailed = SessionSnapshots.Failure("ddsnap: dump failed", untouched = false)
         val preflight = SessionSnapshots.Failure("the native userland is not available", untouched = true)
