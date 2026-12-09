@@ -136,7 +136,7 @@ internal enum class PortStatus { UPDATE, READY, INSTALLED, FILES_FOUND, OWNED }
 
 internal fun PortRow.status(): PortStatus? = when {
     installed != null && PortsState.update(port) != null -> PortStatus.UPDATE
-    installed != null && PortsState.delivered[port.id] != null -> PortStatus.READY
+    installed != null && PortsState.deliveredAny(port.id) -> PortStatus.READY
     installed != null -> PortStatus.INSTALLED
     local != null -> PortStatus.FILES_FOUND
     found.isNotEmpty() -> PortStatus.OWNED
@@ -446,9 +446,11 @@ private fun PortDetail(row: PortRow, s: FrontEndState, modifier: Modifier) {
                 }
             }
             if (stacked) Box(Modifier.padding(top = 12.dp)) { actions() }
+            // A running update or its error shows even while the installed build stays playable.
+            val pending = steps.firstOrNull { it.state != CheckState.OK }?.title
             val line = when {
-                ready -> update?.let { stringResource(R.string.ports_update, it.tag) }.orEmpty()
-                else -> steps.firstOrNull { it.state != CheckState.OK }?.title.orEmpty()
+                ready -> pending ?: update?.let { stringResource(R.string.ports_update, it.tag) }.orEmpty()
+                else -> pending.orEmpty()
             }
             Box(Modifier.testTag("port-readiness")) {
                 ReadinessCard(passing, steps.size, line, open = open, onDetails = { open = !open }, ready = ready) {
@@ -695,12 +697,12 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
             plan != null && plan.error == null && target != null && steamAppId != null,
         ) {
             withAccess {
-                PortsState.downloadFromSteam(ctx, p, steamAppId!!, os, steamBranch ?: "public", target!!, plan!!.downloadBytes.takeIf { it > 0 } ?: plan.installBytes,
+                PortsState.downloadFromSteam(ctx, p, need, steamAppId!!, os, steamBranch ?: "public", target!!, plan!!.downloadBytes.takeIf { it > 0 } ?: plan.installBytes,
                     ctx.getString(R.string.ports_job_store, p.game.ifBlank { p.name }, if (os == "windows") Store.STEAM.shortLabel else osName))
             }
         }
         remote == Store.GOG && gogItem != null -> Triple(stringResource(R.string.ports_store_go, Store.GOG.shortLabel), target != null) {
-            withAccess { PortsState.downloadFromGog(ctx, p, gogItem, target!!, ctx.getString(R.string.ports_job_store, p.game.ifBlank { p.name }, Store.GOG.shortLabel)) }
+            withAccess { PortsState.downloadFromGog(ctx, p, need, gogItem, target!!, ctx.getString(R.string.ports_job_store, p.game.ifBlank { p.name }, Store.GOG.shortLabel)) }
         }
         else -> Triple(
             if (sourceSize > 0) stringResource(R.string.ports_copy_size, formatBytes(sourceSize)) else stringResource(R.string.ports_copy),
@@ -732,14 +734,17 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     })
     val destPath = when (dest) { Dest.ZIP -> staging.path + ".zip"; else -> target?.path }
     // Files copied before DroidDeck kept a note of it, or by hand, count when the port's folder or the Download one has them.
+    val recorded = PortsState.delivered[PortsState.deliveryKey(p.id, need)]
+        // A copy into another build's private folder doesn't serve this one.
+        ?.takeUnless { "/Android/data/" in it && (portTarget == null || !it.startsWith(portTarget.path)) }
     var onDisk by remember(key, portTarget?.path) { mutableStateOf<String?>(null) }
-    LaunchedEffect(key, portTarget?.path, PortsView.resumes, PortsState.delivered[p.id]) {
+    LaunchedEffect(key, portTarget?.path, PortsView.resumes, recorded) {
         onDisk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { listOfNotNull(portTarget, staging).firstOrNull { holdsGame(it, need) }?.path
-                ?: File(staging.path + ".zip").takeIf { it.isFile }?.path }.getOrNull()
+                ?: File(staging.path + ".zip").takeIf { zipFits && zipHoldsGame(it, need) }?.path }.getOrNull()
         }
     }
-    val out = (PortsState.delivered[p.id] ?: onDisk)?.takeIf { running == null }
+    val out = (recorded ?: onDisk)?.takeIf { running == null }
     val stepTitle: (Int) -> String = { res -> if (several && need != null) "${ctx.getString(res)}: ${need.label}" else ctx.getString(res) }
     val error = failed(p.id, PortsState.JobKind.DATA) ?: failed(p.id, PortsState.JobKind.STORE)
     val steps = buildList {
@@ -893,12 +898,25 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     return Files(steps, done = out != null, group = group)
 }
 
-// Whether [dir] has what [need] names: its file, the files its instructions list, or for a need that names none, anything.
+// Whether [dir] has what [need] names: its file, every file its instructions list, or for a need that names none, anything.
 private fun holdsGame(dir: File, need: PortCatalog.DataNeed?): Boolean {
     if (!dir.isDirectory) return false
-    need?.fileName?.let { return PortMatch.locate(dir, it) != null }
-    if (need != null && need.names.isNotEmpty()) return PortData.present(dir, need.names).isNotEmpty()
+    need?.fileName?.let { return PortMatch.locate(dir, it)?.isFile == true }
+    if (need != null && need.names.isNotEmpty()) return PortData.present(dir, need.names).size == need.names.size
     return !dir.list().isNullOrEmpty()
+}
+
+// The same for a ZIP DroidDeck made: its entries, matched by their last path parts.
+private fun zipHoldsGame(zip: File, need: PortCatalog.DataNeed?): Boolean {
+    if (!zip.isFile) return false
+    val entries = java.util.zip.ZipFile(zip).use { z -> z.entries().asSequence().map { it.name.trimEnd('/').lowercase() }.toList() }
+    fun has(name: String): Boolean {
+        val n = name.replace('\\', '/').trim('/').lowercase()
+        return entries.any { it == n || it.endsWith("/$n") }
+    }
+    need?.fileName?.let { return has(it) }
+    if (need != null && need.names.isNotEmpty()) return need.names.all(::has)
+    return entries.isNotEmpty()
 }
 
 // A summary row of the "Game files" group; Change opens its choices under it.

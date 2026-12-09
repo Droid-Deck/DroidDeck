@@ -4665,7 +4665,7 @@
     <string name="ports_filter_installed">Installed</string>
     <string name="ports_empty">The catalogs could not be loaded. Check the connection and open this tab again.</string>
     <string name="ports_none_here">Nothing matches.</string>
-    <string name="ports_none_yours">None of the games in your stores has an Android port yet.</string>
+    <string name="ports_none_yours">No Android ports left to set up for the games in your stores.</string>
     <string name="ports_credits_short">Catalogs by Recompa and Decomp Buddy · each app has its own author and licence · game files only come from your own copy</string>
     <string name="ports_working">Working…</string>
     <string name="ports_kind">Android port of %1$s (%2$s)</string>
@@ -4786,7 +4786,7 @@
     <string name="ports_check_installs">Let DroidDeck install apps</string>
     <string name="ports_check_installs_detail">Android asks once, before the download starts</string>
     <string name="ports_check_app">Install the Android app</string>
-    <string name="ports_check_app_detail">DroidDeck checks the package, signer and CPU before Android asks you</string>
+    <string name="ports_check_app_detail">DroidDeck checks the package and CPU, and the signer when the catalog lists one, before Android asks you</string>
     <string name="ports_check_app_busy">Installing the Android app</string>
     <string name="ports_check_app_ok">Android app installed</string>
     <string name="ports_check_files_access">Let DroidDeck copy files</string>

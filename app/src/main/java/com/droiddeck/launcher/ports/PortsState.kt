@@ -39,25 +39,36 @@ object PortsState {
         private set
     var errors by mutableStateOf<Map<String, String>>(emptyMap())
         private set
-    // Where each port's game files were last copied. Kept across restarts, so a set-up port's page reads as done.
+    // Where each port's game files were last copied, keyed by [deliveryKey]. Kept across restarts, so a set-up port's
+    // page reads as done.
     var delivered by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
+    fun deliveryKey(portId: String, need: PortCatalog.DataNeed?) = "$portId|${need?.id ?: ""}"
+
+    fun deliveredAny(portId: String) = delivered.keys.any { it.startsWith("$portId|") }
+
     private fun deliveredFile(app: Context) = File(app.filesDir, "ports/delivered.json")
 
-    private fun readDelivered(app: Context): Map<String, String> = runCatching {
+    // The saved records, and the keys whose folders are verified gone.
+    private fun readDelivered(app: Context): Pair<Map<String, String>, Map<String, String>> = runCatching {
         val json = org.json.JSONObject(deliveredFile(app).readText())
         // A folder that is gone counts only when DroidDeck can see the whole of shared storage.
         val sees = runCatching { !com.droiddeck.launcher.files.AllFilesAccess.missing() }.getOrDefault(false)
-        json.keys().asSequence().associateWith { json.getString(it) }.filterValues { !sees || File(it).exists() }
-    }.getOrDefault(emptyMap())
+        val all = json.keys().asSequence().associateWith { json.getString(it) }
+        val gone = if (sees) all.filterValues { !File(it).exists() } else emptyMap()
+        (all - gone.keys) to gone
+    }.getOrDefault(emptyMap<String, String>() to emptyMap())
 
-    private fun markDelivered(app: Context, portId: String, path: String) = main.post {
-        delivered = delivered + (portId to path)
+    private fun markDelivered(app: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, path: String) = main.post {
+        delivered = delivered + (deliveryKey(port.id, need) to path)
         val snapshot = delivered
         worker.execute {
             runCatching {
-                deliveredFile(app).apply { parentFile?.mkdirs() }.writeText(org.json.JSONObject(snapshot).toString())
+                val file = deliveredFile(app).apply { parentFile?.mkdirs() }
+                val part = File(file.path + ".part")
+                part.writeText(org.json.JSONObject(snapshot).toString())
+                if (!part.renameTo(file)) { file.delete(); check(part.renameTo(file)) { "rename failed" } }
             }.onFailure { Log.w(TAG, "delivered: $it") }
         }
     }
@@ -75,7 +86,8 @@ object PortsState {
     fun resumeWaiting() {
         val (granted, action) = waiting ?: return
         waiting = null
-        if (granted()) action()
+        // Declined: the rest of an Update all would only ask again.
+        if (granted()) action() else queue.clear()
     }
 
     fun canInstall(context: Context) = com.droiddeck.launcher.update.SelfInstaller.canInstall(context)
@@ -123,10 +135,11 @@ object PortsState {
             val all = list.associate { p -> p.id to PortApk.installedAll(app, p) }.filterValues { it.isNotEmpty() }
             val inst = all.mapValues { it.value.first() }
             val bad = PortApk.incompatible(app)
-            val copied = readDelivered(app)
+            val (copied, gone) = readDelivered(app)
             main.post {
                 ports = list; found = matches; installed = inst; installedAll = all; incompatible = bad
-                delivered = copied + delivered
+                // A record made since the check, to another folder, stays.
+                delivered = copied + delivered.filter { (key, path) -> gone[key] != path }
                 loading = false; loaded = loaded || !offline
                 if (installedAgain) { installedAgain = false; refreshInstalled(app) }
                 if (again) { again = false; refresh(app) }
@@ -372,7 +385,7 @@ object PortsState {
                         finish(port.id, message, app)
                         throw IllegalStateException(message)
                     }
-                    markDelivered(app, port.id, out.absolutePath)
+                    markDelivered(app, port, need, out.absolutePath)
                     finish(port.id, null, app)
                     return out.absolutePath
                 }
@@ -383,7 +396,7 @@ object PortsState {
     }
 
     // The game's files straight from Steam into [target]: the build for [os] on [branch], no install and copy.
-    fun downloadFromSteam(context: Context, port: PortCatalog.Port, appId: Int, os: String, branch: String, target: File, bytes: Long, label: String) {
+    fun downloadFromSteam(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, appId: Int, os: String, branch: String, target: File, bytes: Long, label: String) {
         val app = context.applicationContext
         enqueue(app, port, JobKind.STORE, label, bytes, listOf(target)) {
             val inner = com.droiddeck.launcher.stores.steam.SteamExportJob(app, appId, os, branch, target)
@@ -395,7 +408,7 @@ object PortsState {
                         finish(port.id, e.message ?: e.toString(), app)
                         throw e
                     } ?: run { finish(port.id, null, app); return null }
-                    markDelivered(app, port.id, out)
+                    markDelivered(app, port, need, out)
                     finish(port.id, null, app)
                     return out
                 }
@@ -406,7 +419,7 @@ object PortsState {
     }
 
     // An owned GOG game straight into [target], for ports that use its Windows build.
-    fun downloadFromGog(context: Context, port: PortCatalog.Port, item: com.droiddeck.launcher.stores.CatalogItem, target: File, label: String) {
+    fun downloadFromGog(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, item: com.droiddeck.launcher.stores.CatalogItem, target: File, label: String) {
         val app = context.applicationContext
         enqueue(app, port, JobKind.STORE, label, item.sizeBytes, listOf(target)) {
             val inner = com.droiddeck.launcher.stores.gog.GogExportJob(app, item, target)
@@ -418,7 +431,7 @@ object PortsState {
                         finish(port.id, e.message ?: e.toString(), app)
                         throw e
                     } ?: run { finish(port.id, null, app); return null }
-                    markDelivered(app, port.id, out)
+                    markDelivered(app, port, need, out)
                     finish(port.id, null, app)
                     return out
                 }
