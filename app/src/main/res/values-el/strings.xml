@@ -605,6 +605,11 @@
     <string name="perf_pace_cores">Εξοικονόμηση ενέργειας σε σταθερά παιχνίδια</string>
     <string name="perf_pace_cores_hint">Τρέχει το παιχνίδι στους πιο αργούς πυρήνες όσο κρατά σταθερό ρυθμό καρέ, και το επιστρέφει στους συνήθεις πυρήνες του όταν μένει πίσω.</string>
     <string name="perf_client_ui">Διεπαφή πελάτη</string>
+    <string name="perf_steam_ui">Περιβάλλον Steam</string>
+    <string name="perf_steam_ui_lite">Ελαφρύτερο περιβάλλον Steam</string>
+    <string name="perf_steam_ui_lite_hint">Απενεργοποιεί το θόλωμα και τα μεγάλα διακοσμητικά κινούμενα εφέ του Steam, που επιβραδύνουν το Big Picture όταν το Steam σχεδιάζει χωρίς GPU (οι περισσότερες συσκευές Mali). Η επιλογή Αυτόματο τα απενεργοποιεί εκεί. Ισχύει με την εκκίνηση του Steam.</string>
+    <string name="perf_steam_download_pause">Παύση λήψεων όσο χρησιμοποιείτε τα χειριστήρια</string>
+    <string name="perf_steam_download_pause_hint">Οι λήψεις του Steam σταματούν προσωρινά όταν πατάτε ένα κουμπί και συνεχίζουν 30 δευτερόλεπτα μετά το τελευταίο πάτημα, ώστε το Big Picture να ανταποκρίνεται. Όχι όσο είναι ανοιχτή η σελίδα Λήψεις. Η επιλογή Αυτόματο το κάνει όταν το Steam σχεδιάζει χωρίς GPU. Ισχύει με την εκκίνηση του Steam.</string>
     <string name="perf_glthread">Νηματοποιημένο GL</string>
     <string name="perf_glthread_hint">Μπορεί να κάνει τα μενού του Steam πιο αποκρίσιμα.</string>
     <string name="perf_zink">Zink: καθυστερημένοι περιγραφείς</string>
@@ -4207,4 +4212,12 @@
     <string name="theme_custom_rgb">Λειτουργία RGB</string>
     <string name="theme_custom_rgb_hint">Εναλλάσσει το βασικό χρώμα και το χρώμα επισήμανσης σε όλο το ουράνιο τόξο.</string>
     <string name="theme_custom_rgb_locked">Ελέγχεται από τη λειτουργία RGB όταν είναι ενεργή.</string>
+    <string name="shader_prep_title">Προετοιμασία shader</string>
+    <string name="shader_prep_button">Προετοιμασία</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d παιχνίδι έτοιμο</item>
+        <item quantity="other">%d παιχνίδια έτοιμα</item>
+    </plurals>
+    <string name="shader_prep_failed">Απέτυχε: %1$s</string>
+    <string name="shader_prep_clear">Διαγραφή κρυφής μνήμης shader</string>
 </resources>

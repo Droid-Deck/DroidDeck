@@ -605,6 +605,11 @@
     <string name="perf_pace_cores">Пестене на енергия при стабилни игри</string>
     <string name="perf_pace_cores_hint">Пуска играта на по-бавните ядра, докато държи стабилна кадрова честота, и я връща на обичайните ѝ ядра, щом изостане.</string>
     <string name="perf_client_ui">Интерфейс на клиента</string>
+    <string name="perf_steam_ui">Интерфейс на Steam</string>
+    <string name="perf_steam_ui_lite">По-лек интерфейс на Steam</string>
+    <string name="perf_steam_ui_lite_hint">Изключва замъгляването и дългите декоративни анимации на Steam, които забавят Big Picture, когато Steam рисува без GPU (повечето устройства с Mali). Автоматично ги изключва в този случай. Прилага се при стартиране на Steam.</string>
+    <string name="perf_steam_download_pause">Пауза на изтеглянията, докато използвате контролите</string>
+    <string name="perf_steam_download_pause_hint">Изтеглянията в Steam спират при натискане на бутон и продължават 30 секунди след последното натискане, за да реагира Big Picture бързо. Не и докато е отворена страницата „Изтегляния“. Автоматично прави това, когато Steam рисува без GPU. Прилага се при стартиране на Steam.</string>
     <string name="perf_glthread">Многонишков GL</string>
     <string name="perf_glthread_hint">Може да направи менютата на Steam по-отзивчиви.</string>
     <string name="perf_zink">Zink: лениви дескриптори</string>
@@ -4207,4 +4212,12 @@
     <string name="theme_custom_rgb">RGB режим</string>
     <string name="theme_custom_rgb_hint">Превключва основния цвят и цвета за акценти през дъгата.</string>
     <string name="theme_custom_rgb_locked">Управлява се от RGB режима, докато е включен.</string>
+    <string name="shader_prep_title">Подготовка на шейдъри</string>
+    <string name="shader_prep_button">Подготви</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d игра готова</item>
+        <item quantity="other">%d игри готови</item>
+    </plurals>
+    <string name="shader_prep_failed">Неуспех: %1$s</string>
+    <string name="shader_prep_clear">Изчистване на кеша на шейдърите</string>
 </resources>

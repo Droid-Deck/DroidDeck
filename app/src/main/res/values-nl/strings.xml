@@ -605,6 +605,11 @@
     <string name="perf_pace_cores">Stroom besparen bij stabiele games</string>
     <string name="perf_pace_cores_hint">Draait een game op de tragere kernen zolang de framerate stabiel blijft, en zet hem terug op zijn gebruikelijke kernen zodra hij achterraakt.</string>
     <string name="perf_client_ui">Clientinterface</string>
+    <string name="perf_steam_ui">Steam-interface</string>
+    <string name="perf_steam_ui_lite">Lichtere Steam-interface</string>
+    <string name="perf_steam_ui_lite_hint">Schakelt de vervaging en lange decoratieve animaties van Steam uit, die Big Picture vertragen wanneer Steam zonder de GPU tekent (de meeste Mali-apparaten). Automatisch schakelt ze daar uit. Geldt vanaf de volgende start van Steam.</string>
+    <string name="perf_steam_download_pause">Downloads pauzeren terwijl je de knoppen gebruikt</string>
+    <string name="perf_steam_download_pause_hint">Steam-downloads pauzeren als je op een knop drukt en gaan 30 seconden na je laatste druk verder, zodat Big Picture vlot blijft. Niet terwijl de pagina Downloads open is. Automatisch doet dit wanneer Steam zonder de GPU tekent. Geldt vanaf de volgende start van Steam.</string>
     <string name="perf_glthread">GL-threading</string>
     <string name="perf_glthread_hint">Kan Steam-menu’s sneller laten reageren.</string>
     <string name="perf_zink">Zink: luie descriptors</string>
@@ -4207,4 +4212,12 @@
     <string name="theme_custom_rgb">RGB-modus</string>
     <string name="theme_custom_rgb_hint">Laat de primaire kleur en accentkleur door alle regenboogkleuren wisselen.</string>
     <string name="theme_custom_rgb_locked">Wordt geregeld door de RGB-modus zolang deze is ingeschakeld.</string>
+    <string name="shader_prep_title">Shaders voorbereiden</string>
+    <string name="shader_prep_button">Voorbereiden</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d game klaar</item>
+        <item quantity="other">%d games klaar</item>
+    </plurals>
+    <string name="shader_prep_failed">Mislukt: %1$s</string>
+    <string name="shader_prep_clear">Shadercache wissen</string>
 </resources>

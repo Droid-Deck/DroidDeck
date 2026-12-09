@@ -609,6 +609,11 @@
     <string name="perf_pace_cores">Šetřit energii u stabilních her</string>
     <string name="perf_pace_cores_hint">Spouští hru na pomalejších jádrech, dokud drží stabilní snímkovou frekvenci, a vrátí ji na obvyklá jádra, jakmile začne zaostávat.</string>
     <string name="perf_client_ui">Rozhraní klienta</string>
+    <string name="perf_steam_ui">Rozhraní Steamu</string>
+    <string name="perf_steam_ui_lite">Odlehčené rozhraní Steamu</string>
+    <string name="perf_steam_ui_lite_hint">Vypne rozmazání a dlouhé ozdobné animace Steamu, které zpomalují Big Picture, když Steam kreslí bez GPU (většina zařízení s Mali). Automaticky je v takovém případě vypne. Projeví se při spuštění Steamu.</string>
+    <string name="perf_steam_download_pause">Pozastavit stahování při používání ovládání</string>
+    <string name="perf_steam_download_pause_hint">Stahování ve Steamu se pozastaví po stisku tlačítka a pokračuje 30 sekund po posledním stisku, aby Big Picture reagoval plynule. Ne při otevřené stránce Stahování. Automaticky se tak děje, když Steam kreslí bez GPU. Projeví se při spuštění Steamu.</string>
     <string name="perf_glthread">Vícevláknové GL</string>
     <string name="perf_glthread_hint">Může zrychlit odezvu nabídek Steamu.</string>
     <string name="perf_zink">Zink: líné deskriptory</string>
@@ -4287,4 +4292,14 @@
     <string name="theme_custom_rgb">Režim RGB</string>
     <string name="theme_custom_rgb_hint">Mění hlavní barvu a barvu zvýraznění v celém spektru duhy.</string>
     <string name="theme_custom_rgb_locked">Při zapnutí je řízeno režimem RGB.</string>
+    <string name="shader_prep_title">Připravit shadery</string>
+    <string name="shader_prep_button">Připravit</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d hra připravena</item>
+        <item quantity="few">%d hry připraveny</item>
+        <item quantity="many">%d hry připraveno</item>
+        <item quantity="other">%d her připraveno</item>
+    </plurals>
+    <string name="shader_prep_failed">Selhalo: %1$s</string>
+    <string name="shader_prep_clear">Vymazat mezipaměť shaderů</string>
 </resources>

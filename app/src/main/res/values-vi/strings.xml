@@ -603,6 +603,11 @@
     <string name="perf_pace_cores">Tiết kiệm pin với game ổn định</string>
     <string name="perf_pace_cores_hint">Chạy game trên các nhân chậm hơn khi game giữ tốc độ khung hình ổn định, và đưa game về các nhân thường dùng khi bị tụt lại.</string>
     <string name="perf_client_ui">Giao diện client</string>
+    <string name="perf_steam_ui">Giao diện Steam</string>
+    <string name="perf_steam_ui_lite">Giao diện Steam nhẹ hơn</string>
+    <string name="perf_steam_ui_lite_hint">Tắt hiệu ứng làm mờ và các hoạt ảnh trang trí dài của Steam, vốn làm Big Picture chậm khi Steam vẽ không dùng GPU (phần lớn thiết bị Mali). Tự động sẽ tắt chúng trong trường hợp đó. Áp dụng khi Steam khởi động.</string>
+    <string name="perf_steam_download_pause">Tạm dừng tải xuống khi bạn dùng nút điều khiển</string>
+    <string name="perf_steam_download_pause_hint">Tải xuống của Steam tạm dừng khi bạn nhấn một nút và tiếp tục 30 giây sau lần nhấn cuối, để Big Picture phản hồi mượt mà. Không áp dụng khi trang Tải xuống đang mở. Tự động làm vậy khi Steam vẽ không dùng GPU. Áp dụng khi Steam khởi động.</string>
     <string name="perf_glthread">GL đa luồng</string>
     <string name="perf_glthread_hint">Có thể giúp menu Steam phản hồi nhanh hơn.</string>
     <string name="perf_zink">Zink: descriptor trễ (lazy)</string>
@@ -4177,4 +4182,11 @@
     <string name="theme_custom_rgb">Chế độ RGB</string>
     <string name="theme_custom_rgb_hint">Luân phiên màu chính và màu nhấn qua toàn bộ dải màu cầu vồng.</string>
     <string name="theme_custom_rgb_locked">Được điều khiển bởi chế độ RGB khi bật.</string>
+    <string name="shader_prep_title">Chuẩn bị shader</string>
+    <string name="shader_prep_button">Chuẩn bị</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="other">%d trò chơi sẵn sàng</item>
+    </plurals>
+    <string name="shader_prep_failed">Thất bại: %1$s</string>
+    <string name="shader_prep_clear">Xóa bộ nhớ đệm shader</string>
 </resources>

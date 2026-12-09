@@ -214,6 +214,26 @@ class SessionSecondScreenTest {
         }
     }
 
+    @Test fun bottomScreenOffOverlayStaysAboveTheDockedMenu() {
+        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
+        val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val panel = SecondScreenPresentation(activity, display, {}, {}, {}, menu = {})
+        try {
+            panel.show()
+            panel.showMenu(true)
+            panel.screenOff()
+            val overlay: View = ReflectionHelpers.getField(panel, "sleepView")
+            val menu: View = ReflectionHelpers.getField(panel, "menuView")
+            val frame = overlay.parent as ViewGroup
+            assertSame(frame, menu.parent)
+            assertEquals(View.VISIBLE, overlay.visibility)
+            assertEquals(1f, overlay.alpha, 0f)
+            assertTrue(frame.indexOfChild(menu) < frame.indexOfChild(overlay))
+        } finally {
+            panel.closeControls()
+        }
+    }
+
     @Test fun terminalOpenedBeforeItWasReadyIsRetriedButOtherPanelsAreLeftAlone() {
         SessionState.mode = SessionService.MODE_STEAM
         val activity = Robolectric.buildActivity(SessionActivity::class.java).get()

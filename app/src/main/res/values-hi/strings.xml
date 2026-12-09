@@ -605,6 +605,11 @@
     <string name="perf_pace_cores">स्थिर गेम में बिजली बचाएँ</string>
     <string name="perf_pace_cores_hint">जब तक गेम स्थिर फ़्रेम रेट बनाए रखता है, उसे धीमे कोर पर चलाता है, और पिछड़ते ही उसके सामान्य कोर पर लौटा देता है।</string>
     <string name="perf_client_ui">क्लाइंट इंटरफ़ेस</string>
+    <string name="perf_steam_ui">Steam इंटरफ़ेस</string>
+    <string name="perf_steam_ui_lite">हल्का Steam इंटरफ़ेस</string>
+    <string name="perf_steam_ui_lite_hint">Steam का ब्लर और लंबे सजावटी एनिमेशन बंद करता है, जो Steam के GPU के बिना ड्रॉ करने पर (ज़्यादातर Mali डिवाइस) Big Picture को धीमा करते हैं। ऑटो वहाँ इन्हें बंद करता है। Steam शुरू होने पर लागू होता है।</string>
+    <string name="perf_steam_download_pause">कंट्रोल इस्तेमाल करते समय डाउनलोड रोकें</string>
+    <string name="perf_steam_download_pause_hint">बटन दबाने पर Steam डाउनलोड रुक जाते हैं और आखिरी बार दबाने के 30 सेकंड बाद फिर चलते हैं, ताकि Big Picture तेज़ बना रहे। डाउनलोड पेज खुला होने पर नहीं। ऑटो ऐसा तब करता है जब Steam GPU के बिना ड्रॉ करता है। Steam शुरू होने पर लागू होता है।</string>
     <string name="perf_glthread">थ्रेडेड GL</string>
     <string name="perf_glthread_hint">Steam मेनू को ज़्यादा रिस्पॉन्सिव बना सकता है।</string>
     <string name="perf_zink">Zink: लेज़ी डिस्क्रिप्टर</string>
@@ -4207,4 +4212,12 @@
     <string name="theme_custom_rgb">RGB मोड</string>
     <string name="theme_custom_rgb_hint">मुख्य और हाइलाइट रंगों को इंद्रधनुष के रंगों में बदलता है।</string>
     <string name="theme_custom_rgb_locked">सक्रिय रहने पर RGB मोड द्वारा नियंत्रित।</string>
+    <string name="shader_prep_title">शेडर तैयार करें</string>
+    <string name="shader_prep_button">तैयार करें</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d गेम तैयार</item>
+        <item quantity="other">%d गेम तैयार</item>
+    </plurals>
+    <string name="shader_prep_failed">विफल: %1$s</string>
+    <string name="shader_prep_clear">शेडर कैश हटाएँ</string>
 </resources>

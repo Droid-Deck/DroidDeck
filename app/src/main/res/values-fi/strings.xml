@@ -605,6 +605,11 @@
     <string name="perf_pace_cores">Säästä virtaa tasaisissa peleissä</string>
     <string name="perf_pace_cores_hint">Ajaa pelin hitaammilla ytimillä, kun se pitää tasaisen ruudunpäivitysnopeuden, ja palauttaa sen tavallisille ytimilleen, kun se jää jälkeen.</string>
     <string name="perf_client_ui">Asiakasohjelman käyttöliittymä</string>
+    <string name="perf_steam_ui">Steamin käyttöliittymä</string>
+    <string name="perf_steam_ui_lite">Kevyempi Steam-käyttöliittymä</string>
+    <string name="perf_steam_ui_lite_hint">Poistaa Steamin sumennuksen ja pitkät koristeanimaatiot, jotka hidastavat Big Picturea, kun Steam piirtää ilman näytönohjainta (useimmat Mali-laitteet). Automaattinen poistaa ne silloin. Tulee voimaan, kun Steam käynnistyy.</string>
+    <string name="perf_steam_download_pause">Keskeytä lataukset, kun käytät ohjaimia</string>
+    <string name="perf_steam_download_pause_hint">Steamin lataukset keskeytyvät, kun painat painiketta, ja jatkuvat 30 sekuntia viimeisen painalluksen jälkeen, jotta Big Picture pysyy sujuvana. Ei, kun Lataukset-sivu on auki. Automaattinen tekee näin, kun Steam piirtää ilman näytönohjainta. Tulee voimaan, kun Steam käynnistyy.</string>
     <string name="perf_glthread">Säikeistetty GL</string>
     <string name="perf_glthread_hint">Voi tehdä Steamin valikoista reagoivampia.</string>
     <string name="perf_zink">Zink: laiskat deskriptorit</string>
@@ -4207,4 +4212,12 @@
     <string name="theme_custom_rgb">RGB-tila</string>
     <string name="theme_custom_rgb_hint">Vaihtaa pää- ja korostusväriä sateenkaaren koko värikirjossa.</string>
     <string name="theme_custom_rgb_locked">RGB-tila ohjaa tätä, kun se on käytössä.</string>
+    <string name="shader_prep_title">Valmistele varjostimet</string>
+    <string name="shader_prep_button">Valmistele</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d peli valmiina</item>
+        <item quantity="other">%d peliä valmiina</item>
+    </plurals>
+    <string name="shader_prep_failed">Epäonnistui: %1$s</string>
+    <string name="shader_prep_clear">Tyhjennä varjostinvälimuisti</string>
 </resources>

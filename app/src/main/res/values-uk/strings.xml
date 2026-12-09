@@ -609,6 +609,11 @@
     <string name="perf_pace_cores">Заощаджувати енергію в стабільних іграх</string>
     <string name="perf_pace_cores_hint">Запускає гру на повільніших ядрах, поки вона тримає стабільну частоту кадрів, і повертає її на звичні ядра, щойно вона відстає.</string>
     <string name="perf_client_ui">Інтерфейс клієнта</string>
+    <string name="perf_steam_ui">Інтерфейс Steam</string>
+    <string name="perf_steam_ui_lite">Полегшений інтерфейс Steam</string>
+    <string name="perf_steam_ui_lite_hint">Вимикає розмиття та довгі декоративні анімації Steam, які сповільнюють Big Picture, коли Steam малює без GPU (більшість пристроїв із Mali). «Авто» вимикає їх у такому разі. Застосовується під час запуску Steam.</string>
+    <string name="perf_steam_download_pause">Призупиняти завантаження, поки ви користуєтеся керуванням</string>
+    <string name="perf_steam_download_pause_hint">Завантаження Steam призупиняються при натисканні кнопки й продовжуються через 30 секунд після останнього натискання, щоб Big Picture працював плавно. Крім випадків, коли відкрита сторінка «Завантаження». «Авто» робить так, коли Steam малює без GPU. Застосовується під час запуску Steam.</string>
     <string name="perf_glthread">Багатопотоковий GL</string>
     <string name="perf_glthread_hint">Меню Steam можуть реагувати швидше.</string>
     <string name="perf_zink">Zink: ліниві дескриптори</string>
@@ -4287,4 +4292,14 @@
     <string name="theme_custom_rgb">Режим RGB</string>
     <string name="theme_custom_rgb_hint">Змінює основний колір і колір виділення в усьому спектрі веселки.</string>
     <string name="theme_custom_rgb_locked">Керується режимом RGB, коли його ввімкнено.</string>
+    <string name="shader_prep_title">Підготувати шейдери</string>
+    <string name="shader_prep_button">Підготувати</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d гра готова</item>
+        <item quantity="few">%d гри готові</item>
+        <item quantity="many">%d ігор готово</item>
+        <item quantity="other">%d гри готово</item>
+    </plurals>
+    <string name="shader_prep_failed">Помилка: %1$s</string>
+    <string name="shader_prep_clear">Очистити кеш шейдерів</string>
 </resources>

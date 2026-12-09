@@ -603,6 +603,11 @@
     <string name="perf_pace_cores">Hemat daya pada game yang stabil</string>
     <string name="perf_pace_cores_hint">Menjalankan game di core yang lebih lambat selama frame rate-nya stabil, dan mengembalikannya ke core biasanya begitu tertinggal.</string>
     <string name="perf_client_ui">Antarmuka klien</string>
+    <string name="perf_steam_ui">Antarmuka Steam</string>
+    <string name="perf_steam_ui_lite">Antarmuka Steam lebih ringan</string>
+    <string name="perf_steam_ui_lite_hint">Mematikan efek blur dan animasi dekoratif panjang Steam, yang memperlambat Big Picture saat Steam menggambar tanpa GPU (sebagian besar perangkat Mali). Otomatis mematikannya di sana. Berlaku saat Steam dimulai.</string>
+    <string name="perf_steam_download_pause">Jeda unduhan saat kamu memakai kontrol</string>
+    <string name="perf_steam_download_pause_hint">Unduhan Steam dijeda saat kamu menekan tombol dan berlanjut 30 detik setelah tekanan terakhir, agar Big Picture tetap lancar. Tidak saat halaman Unduhan terbuka. Otomatis melakukannya saat Steam menggambar tanpa GPU. Berlaku saat Steam dimulai.</string>
     <string name="perf_glthread">GL berulir (threaded)</string>
     <string name="perf_glthread_hint">Dapat membuat menu Steam lebih responsif.</string>
     <string name="perf_zink">Zink: deskriptor lazy</string>
@@ -4177,4 +4182,11 @@
     <string name="theme_custom_rgb">Mode RGB</string>
     <string name="theme_custom_rgb_hint">Menggilir warna utama dan sorotan melalui seluruh spektrum pelangi.</string>
     <string name="theme_custom_rgb_locked">Dikendalikan oleh mode RGB saat aktif.</string>
+    <string name="shader_prep_title">Siapkan shader</string>
+    <string name="shader_prep_button">Siapkan</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="other">%d game siap</item>
+    </plurals>
+    <string name="shader_prep_failed">Gagal: %1$s</string>
+    <string name="shader_prep_clear">Hapus cache shader</string>
 </resources>

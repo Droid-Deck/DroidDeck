@@ -605,6 +605,11 @@
     <string name="perf_pace_cores">Spar strøm i stabile spill</string>
     <string name="perf_pace_cores_hint">Kjører et spill på de tregere kjernene mens det holder en stabil bildefrekvens, og flytter det tilbake til de vanlige kjernene når det henger etter.</string>
     <string name="perf_client_ui">Klientgrensesnitt</string>
+    <string name="perf_steam_ui">Steam-grensesnitt</string>
+    <string name="perf_steam_ui_lite">Lettere Steam-grensesnitt</string>
+    <string name="perf_steam_ui_lite_hint">Slår av Steams uskarphet og lange dekorative animasjoner, som gjør Big Picture treg når Steam tegner uten GPU-en (de fleste Mali-enheter). Auto slår dem av der. Gjelder når Steam starter.</string>
+    <string name="perf_steam_download_pause">Sett nedlastinger på pause mens du bruker kontrollene</string>
+    <string name="perf_steam_download_pause_hint">Steam-nedlastinger settes på pause når du trykker på en knapp, og fortsetter 30 sekunder etter siste trykk, slik at Big Picture henger med. Ikke mens Nedlastinger-siden er åpen. Auto gjør dette når Steam tegner uten GPU-en. Gjelder når Steam starter.</string>
     <string name="perf_glthread">Trådet GL</string>
     <string name="perf_glthread_hint">Kan gjøre Steam-menyer mer responsive.</string>
     <string name="perf_zink">Zink: late deskriptorer</string>
@@ -4207,4 +4212,12 @@
     <string name="theme_custom_rgb">RGB-modus</string>
     <string name="theme_custom_rgb_hint">Veksler hovedfargen og fremhevingsfargen gjennom regnbuens farger.</string>
     <string name="theme_custom_rgb_locked">Styres av RGB-modus når den er aktivert.</string>
+    <string name="shader_prep_title">Forbered shadere</string>
+    <string name="shader_prep_button">Forbered</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d spill klart</item>
+        <item quantity="other">%d spill klare</item>
+    </plurals>
+    <string name="shader_prep_failed">Mislyktes: %1$s</string>
+    <string name="shader_prep_clear">Tøm shader-hurtigbuffer</string>
 </resources>
