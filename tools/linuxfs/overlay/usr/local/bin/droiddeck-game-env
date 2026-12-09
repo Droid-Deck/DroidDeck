@@ -861,6 +861,10 @@ def apply_config(env, config, app_id, fixes=None):
         raise ValueError("unsupported environment configuration")
     result = env.copy()
     entries = split_game_gpu(config.get("shared", {}))
+    # An explicit empty shared value clears what the launcher added before this runs, so it must
+    # act on the inherited value before fixes and the game's own value are merged into it.
+    if entries.get("WINEDLLOVERRIDES") == "":
+        result.pop("WINEDLLOVERRIDES", None)
     for name, value in (fixes or {}).items():
         if name == "WINEDLLOVERRIDES" and entries.get(name) and isinstance(value, str):
             merged = merge_overrides(entries[name], value)
@@ -874,6 +878,8 @@ def apply_config(env, config, app_id, fixes=None):
         merged = merge_overrides(stored, own)
         if len(merged) <= 8192:
             game = dict(game, WINEDLLOVERRIDES=merged)
+        elif len(stored + ";" + own) <= 8192:
+            game = dict(game, WINEDLLOVERRIDES=stored + ";" + own)
         else:
             print("droiddeck-game-env: game WINEDLLOVERRIDES too long to combine; using both as stored", file=sys.stderr)
     entries.update(game)
@@ -890,6 +896,8 @@ def apply_config(env, config, app_id, fixes=None):
                 merged = merge_overrides(result[name], value)
                 if len(merged) <= 8192:
                     value = merged
+                elif len(result[name] + ";" + value) <= 8192:
+                    value = result[name] + ";" + value
             result[name] = value
         else:
             raise ValueError("invalid environment value")

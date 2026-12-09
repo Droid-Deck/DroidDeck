@@ -2467,6 +2467,20 @@ class GameEnvironmentTest(unittest.TestCase):
         result = MODULE["apply_config"]({}, config, "42", {"WINEDLLOVERRIDES": "d3dgear64=d"})
         self.assertEqual(result["WINEDLLOVERRIDES"], compact + ";d3dgear64=d")
 
+    def test_an_empty_shared_override_clears_the_inherited_value_before_fixes(self):
+        config = {"version": 1, "shared": {"WINEDLLOVERRIDES": ""}, "games": {}}
+        result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "dxgi=n"}, config, "42",
+                                        {"WINEDLLOVERRIDES": "d3dgear64=d"})
+        self.assertEqual(result["WINEDLLOVERRIDES"], "d3dgear64=d")
+
+    def test_a_compact_list_keeps_the_fix_and_the_game_override_when_the_merge_expands(self):
+        compact = ",".join("d%04d" % i for i in range(1300)) + "=n"
+        config = {"version": 1, "shared": {"WINEDLLOVERRIDES": compact},
+                  "games": {"42": {"WINEDLLOVERRIDES": "foo=b"}}}
+        result = MODULE["apply_config"]({}, config, "42", {"WINEDLLOVERRIDES": "d3dgear64=d"})
+        self.assertEqual(result["WINEDLLOVERRIDES"], compact + ";d3dgear64=d;foo=b")
+        self.assertEqual(len(result["WINEDLLOVERRIDES"]), 7819)
+
     def test_invalid_configuration_is_atomic(self):
         env = {"ORIGINAL": "unchanged"}
         for entries in ({"A": "ok", "BAD=KEY": "x"}, {"A": "bad\0value"}, {"A": 1}):
