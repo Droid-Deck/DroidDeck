@@ -105,7 +105,9 @@ path points into it.
    for the same reason, and kept as memory of their own (one kernel maps every buffer through the
    device's inode, another gives each its own file).
 4. Processes are left out when a restore would get them wrong: the log writer, Chromium's GPU process
-   (its browser starts a new one) and a process the hook keeps lingering after its program exited.
+   (its browser starts a new one) and a process the hook keeps lingering after its program exited. The
+   Agent tab's programs load the session preload too, but are not the session's: they carry
+   `DD_AGENT=1` and are left out, or a freeze would end the agent.
 5. The originals are killed.
 
 ## Restore

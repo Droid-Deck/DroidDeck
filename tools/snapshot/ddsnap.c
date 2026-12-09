@@ -2248,6 +2248,18 @@ static int lingering(pid_t pid) {
   return rsys(SYS_process_vm_readv, pid, (long)&l, 1, (long)&r, 1, 0) == sizeof(value) && value;
 }
 
+// The Agent tab's programs (AgentHost.guest gives them DD_AGENT=1) run in the same userland and load the session
+// preload too. They are not the session's: a save that took them would end the agent with it.
+static int agent_process(pid_t pid) {
+  static char env[65536];
+  char path[64];
+  snprintf(path, sizeof(path), "/proc/%d/environ", pid);
+  int n = read_text(path, env, sizeof(env));
+  for (int at = 0; n > 0 && at < n; at += (int)strlen(env + at) + 1)
+    if (!strcmp(env + at, "DD_AGENT=1")) return 1;
+  return 0;
+}
+
 // Every guest process of the session (they all load the session preload) that is not excluded.
 static int session_processes(pid_t *out, int max) {
   int n = 0;
@@ -2255,7 +2267,7 @@ static int session_processes(pid_t *out, int max) {
   struct dirent *e;
   while (d && (e = readdir(d)) && n < max) {
     pid_t pid = (pid_t)atoi(e->d_name);
-    if (pid <= 0 || is_excluded(pid) || !process_alive(pid)) continue;
+    if (pid <= 0 || is_excluded(pid) || !process_alive(pid) || agent_process(pid)) continue;
     if (lingering(pid)) {
       say("%d has exited and only lingers: left out", pid);
       continue;
