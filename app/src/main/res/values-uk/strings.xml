@@ -4309,5 +4309,9 @@
     <string name="shader_prep_complete">Завершено</string>
     <string name="shader_prep_waiting">Очікування</string>
     <string name="shader_prep_failed">Помилка: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Готувати вручну</string>
+    <string name="shader_prep_start">Підготувати</string>
+    <string name="shader_prep_preparing">Підготовка шейдерів</string>
     <string name="shader_prep_clear">Очистити кеш шейдерів</string>
 </resources>

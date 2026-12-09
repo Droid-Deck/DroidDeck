@@ -1194,6 +1194,12 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("gpuClockPin", on).apply()
     }
 
+    fun shaderPrepManual(context: Context): Boolean = prefs(context).getBoolean("shaderPrepManual", false)
+
+    fun setShaderPrepManual(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("shaderPrepManual", on).apply()
+    }
+
     fun gameThreadHints(context: Context): Boolean = prefs(context).getBoolean("gameThreadHints", true)
 
     /** Whether the phone's shared storage (/sdcard) is mounted into the Linux container. */

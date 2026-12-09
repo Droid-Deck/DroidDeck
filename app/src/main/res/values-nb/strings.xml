@@ -4229,5 +4229,9 @@
     <string name="shader_prep_complete">Fullført</string>
     <string name="shader_prep_waiting">Venter</string>
     <string name="shader_prep_failed">Mislyktes: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Forbered manuelt</string>
+    <string name="shader_prep_start">Forbered</string>
+    <string name="shader_prep_preparing">Forbereder shadere</string>
     <string name="shader_prep_clear">Tøm shader-hurtigbuffer</string>
 </resources>
