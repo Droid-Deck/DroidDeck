@@ -14,11 +14,38 @@ class NpuGuestBridgeTest {
     private val files get() = File(temp.root, "files")
     private val libraries get() = File(temp.root, "lib")
 
-    @Test fun disabledFsrDoesNotActivateTheBridge() {
+    @Test fun stagedAssetsNeverStartUpscalingWithoutExplicitOptIn() {
         installAssets()
+        installAssets(layer = "npusr")
+        assertNull(rawConfig())
+        assertNull(rawConfig("VELA_NPU=1", "VELA_NPU=0"))
+        assertNull(rawConfig("VELA_NPU=0", "VELA_NPUSR=0"))
+        assertNotNull(rawConfig("VELA_NPU=1"))
+        assertNotNull(rawConfig("VELA_NPUSR=1"))
+    }
+
+    @Test fun uiOptInSelectsCunnyButDoesNotOverrideDeveloperSettings() {
+        installAssets()
+        assertNull(rawConfig(uiOptIn = true))
+        installAssets(layer = "npusr")
+        val fromUi = requireNotNull(rawConfig(uiOptIn = true))
+        val guest = mutableListOf<String>()
+        fromUi.configureEnvironment(guest)
+        assertEquals(listOf(
+            "VK_ADD_IMPLICIT_LAYER_PATH=/opt/droiddeck-vela", "VELA_NPU=0", "VELA_NPUSR=1", "VELA_NPUSR_MODEL=cunny",
+        ), guest)
+        assertEquals(false, requireNotNull(rawConfig("VELA_NPU=1", uiOptIn = true)).npusr)
+        assertNull(rawConfig("VELA_NPUSR=0", uiOptIn = true))
+        assertNull(rawConfig("DISABLE_VELA_NPUSR=0", uiOptIn = true))
+        assertNull(rawConfig("VELA_NPUSR=1", "DISABLE_VELA_NPUSR=1"))
+    }
+
+    @Test fun neitherAnFsrGraphNorAMissingUniversalGraphMakesTheSwitchUsable() {
+        val root = installAssets()
+        installAssets(layer = "npusr")
+        check(File(root, "graphs/v81/cunny_m2x_540_d2s2.bin").delete())
+        assertNull(rawConfig(uiOptIn = true))
         assertNotNull(config())
-        assertNull(config("VELA_NPU=1", "VELA_NPU=0"))
-        assertNull(config("VELA_NPU=0", "VELA_NPUSR=0"))
     }
 
     @Test fun missingAssetsLeaveTheEnvironmentUntouched() {
@@ -74,7 +101,7 @@ class NpuGuestBridgeTest {
 
     @Test fun exposesOnlyTheLayerDirectoryAndKeepsExistingVulkanPaths() {
         val root = installAssets()
-        val environment = mutableListOf("VK_ADD_IMPLICIT_LAYER_PATH=/old", "FOO=bar", "VK_ADD_IMPLICIT_LAYER_PATH=/other:/more")
+        val environment = mutableListOf("VK_ADD_IMPLICIT_LAYER_PATH=/old", "FOO=bar", "VK_ADD_IMPLICIT_LAYER_PATH=/other:/more", "VELA_NPU=1")
         val config = requireNotNull(NpuGuestBridge.config(files, libraries, environment, VelaHtp.V81))
 
         assertEquals("${File(root, "layers").absolutePath}:/opt/droiddeck-vela", config.layerBind)
@@ -92,12 +119,12 @@ class NpuGuestBridgeTest {
         val config = requireNotNull(NpuGuestBridge.config(files, libraries, environment, VelaHtp.V81))
         config.configureEnvironment(environment)
         assertEquals(listOf(
-            "VK_ADD_IMPLICIT_LAYER_PATH=/opt/droiddeck-vela", "VELA_NPU=0", "VELA_NPUSR=1", "VELA_NPUSR_MODEL=cunny_hq",
+            "VK_ADD_IMPLICIT_LAYER_PATH=/opt/droiddeck-vela", "VELA_NPU=0", "VELA_NPUSR=1", "VELA_NPUSR_MODEL=cunny",
         ), environment)
 
-        val withModel = mutableListOf("VELA_NPUSR=1", "VELA_NPUSR_MODEL=cunny")
+        val withModel = mutableListOf("VELA_NPUSR=1", "VELA_NPUSR_MODEL=cunny_hq")
         config.configureEnvironment(withModel)
-        assertEquals(listOf("VELA_NPUSR_MODEL=cunny"), withModel.filter { it.startsWith("VELA_NPUSR_MODEL=") })
+        assertEquals(listOf("VELA_NPUSR_MODEL=cunny_hq"), withModel.filter { it.startsWith("VELA_NPUSR_MODEL=") })
     }
 
     @Test fun recognizesOnlyTheSupportedSocFamilies() {
@@ -131,7 +158,10 @@ class NpuGuestBridgeTest {
     }
 
     private fun config(vararg environment: String, chip: VelaHtp = VelaHtp.V81) =
-        NpuGuestBridge.config(files, libraries, environment.toList(), chip)
+        NpuGuestBridge.config(files, libraries, listOf("VELA_NPU=1") + environment, chip)
+
+    private fun rawConfig(vararg environment: String, uiOptIn: Boolean = false) =
+        NpuGuestBridge.config(files, libraries, environment.toList(), VelaHtp.V81, uiOptIn)
 
     private fun installAssets(
         directory: String = "vela", layer: String = "npu", chip: VelaHtp = VelaHtp.V81,
@@ -141,7 +171,7 @@ class NpuGuestBridgeTest {
             File(root, "layers/VkLayer_VELA_$layer.json"),
             File(root, "layers/libVkLayer_VELA_$layer.so"),
             File(root, chip.skel),
-            File(chip.graphs(root), "test.bin"),
+            File(chip.graphs(root), if (layer == "npusr") "cunny_m2x_540_d2s2.bin" else "test.bin"),
             File(libraries, "libQnnHtp.so"),
             File(libraries, "libQnnSystem.so"),
             File(libraries, chip.stub),

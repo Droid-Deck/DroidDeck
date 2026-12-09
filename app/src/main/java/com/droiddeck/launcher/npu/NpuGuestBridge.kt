@@ -53,6 +53,8 @@ internal fun velaGraphStems(directory: File): List<String> = directory.listFiles
     .sorted()
     .toList()
 
+internal enum class NpuUpscalingAvailability { UNSUPPORTED, BUILD_DISABLED, MISSING_FILES, READY }
+
 internal class NpuGuestBridge private constructor(
     private val context: Context,
     private val config: Config,
@@ -63,28 +65,49 @@ internal class NpuGuestBridge private constructor(
         private const val LAYER_PATH = "VK_ADD_IMPLICIT_LAYER_PATH"
         private val QAIRT_LIBS = listOf("libQnnHtp.so", "libQnnSystem.so", "libQnnHtpPrepare.so")
 
-        fun forSession(context: Context, environment: List<String>): NpuGuestBridge? {
-            if (!BuildConfig.VELA_NPU_BRIDGE || Build.VERSION.SDK_INT < 31 ||
-                !Build.SUPPORTED_ABIS.contains("arm64-v8a")) return null
-            val chip = VelaHtp.forSoc(Build.SOC_MODEL) ?: return null
-            val config = config(context.filesDir, File(context.applicationInfo.nativeLibraryDir), environment, chip)
+        private fun deviceChip(): VelaHtp? {
+            if (Build.VERSION.SDK_INT < 31 || !Build.SUPPORTED_ABIS.contains("arm64-v8a")) return null
+            return VelaHtp.forSoc(Build.SOC_MODEL)
+        }
+
+        fun availability(context: Context): NpuUpscalingAvailability {
+            val chip = deviceChip() ?: return NpuUpscalingAvailability.UNSUPPORTED
+            if (!BuildConfig.VELA_NPU_BRIDGE) return NpuUpscalingAvailability.BUILD_DISABLED
+            val ready = assetRoot(context.filesDir, File(context.applicationInfo.nativeLibraryDir), chip, npusr = true)
+            return if (ready == null) NpuUpscalingAvailability.MISSING_FILES else NpuUpscalingAvailability.READY
+        }
+
+        fun forSession(context: Context, environment: List<String>, upscalingEnabled: Boolean): NpuGuestBridge? {
+            if (!BuildConfig.VELA_NPU_BRIDGE) return null
+            val chip = deviceChip() ?: return null
+            val config = config(context.filesDir, File(context.applicationInfo.nativeLibraryDir), environment, chip, upscalingEnabled)
                 ?: return null
             return NpuGuestBridge(context.applicationContext, config)
         }
 
-        internal fun config(files: File, libraries: File, environment: List<String>, chip: VelaHtp): Config? {
-            val npusr = environment.env("VELA_NPUSR") == "1"
-            if (!npusr && environment.env("VELA_NPU") == "0") return null
+        internal fun config(
+            files: File, libraries: File, environment: List<String>, chip: VelaHtp,
+            upscalingEnabled: Boolean = false,
+        ): Config? {
+            val universal = environment.env("VELA_NPUSR")
+            val fsr = environment.env("VELA_NPU")
+            val npusr = environment.env("DISABLE_VELA_NPUSR") == null &&
+                (universal == "1" || (universal == null && fsr == null && upscalingEnabled))
+            if (!npusr && (fsr != "1" || environment.env("DISABLE_VELA_NPU") != null)) return null
 
+            val root = assetRoot(files, libraries, chip, npusr) ?: return null
+            return Config(root, npusr, NpuPowerMode.parse(environment.env("DD_NPU_POWER_MODE")))
+        }
+
+        private fun assetRoot(files: File, libraries: File, chip: VelaHtp, npusr: Boolean): File? {
+            if (!libraries.has(chip.stub) || QAIRT_LIBS.any { !libraries.has(it) }) return null
             val layer = if (npusr) "npusr" else "npu"
-            val root = sequenceOf(File(files, "npu/vela"), File(files, "npu/vela37")).firstOrNull {
+            return sequenceOf(File(files, "npu/vela"), File(files, "npu/vela37")).firstOrNull {
                 val layers = File(it, "layers")
                 layers.has("VkLayer_VELA_$layer.json") && layers.has("libVkLayer_VELA_$layer.so") &&
                     it.has(chip.skel) &&
-                    velaGraphStems(chip.graphs(it)).isNotEmpty()
-            } ?: return null
-            if (!libraries.has(chip.stub) || QAIRT_LIBS.any { !libraries.has(it) }) return null
-            return Config(root, npusr, NpuPowerMode.parse(environment.env("DD_NPU_POWER_MODE")))
+                    velaGraphStems(chip.graphs(it)).any { graph -> !npusr || graph.startsWith("cunny_") }
+            }
         }
 
         private fun File.has(path: String) = File(this, path).let { it.isFile && it.canRead() }
@@ -104,7 +127,7 @@ internal class NpuGuestBridge private constructor(
             set(LAYER_PATH, listOfNotNull(LAYER_DIR, previous).joinToString(":"))
             set("VELA_NPU", if (npusr) "0" else "1")
             set("VELA_NPUSR", if (npusr) "1" else "0")
-            if (npusr && environment.env("VELA_NPUSR_MODEL") == null) set("VELA_NPUSR_MODEL", "cunny_hq")
+            if (npusr && environment.env("VELA_NPUSR_MODEL") == null) set("VELA_NPUSR_MODEL", "cunny")
         }
     }
 
