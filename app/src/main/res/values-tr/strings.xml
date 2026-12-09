@@ -56,6 +56,8 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Uyarlanabilir %1$d</string>
     <string name="lsfg_needs_steam">Steam\'de Lossless Scaling gerekli</string>
     <string name="lsfg_problem_failed">LSFG, gölgelendiricilerini Lossless.dll dosyasından hazırlayamadı</string>
+    <string name="lsfg_flow_scale">Akış ölçeği %%%1$d</string>
+    <string name="lsfg_flow_scale_hint">Tüm oyunlar için geçerlidir. Daha yüksek değer daha az bozulma gösterir ve daha fazla GPU kullanır</string>
     <string name="hud_fg_unsupported">%1$s: desteklenmiyor</string>
     <string name="hud_fg_failed">%1$s: motor hatası</string>
     <string name="hud_fg_needs_lossless">%1$s: Lossless Scaling gerekli</string>

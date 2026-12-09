@@ -116,7 +116,11 @@ void Engine::configure(uint32_t multiplier, uint32_t targetRate, float flowScale
     config.target_rate  = targetRate;
     config.refresh_rate = refreshRate;
     pacer_.SetConfig(config);
-    flowScale_ = std::clamp(flowScale, kFlowScaleMin, kFlowScaleMax);
+    const float clamped = std::clamp(flowScale, kFlowScaleMin, kFlowScaleMax);
+    if (clamped != flowScale_) {
+        flowScale_ = clamped;
+        unavailable_ = false;
+    }
 }
 
 void Engine::setRefreshRate(float refreshRate) {
