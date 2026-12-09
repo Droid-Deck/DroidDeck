@@ -416,6 +416,13 @@
             </intent-filter>
         </provider>
         <receiver
+            android:name=".ports.PortInstallReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.droiddeck.launcher.ports.INSTALL_STATUS" />
+            </intent-filter>
+        </receiver>
+        <receiver
             android:name=".agent.AgentCallReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP">

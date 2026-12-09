@@ -1315,14 +1315,23 @@ internal fun steadyLabel(d: com.droiddeck.launcher.stores.download.DownloadEntry
 internal fun activeStageLabel(d: com.droiddeck.launcher.stores.download.DownloadEntry): String = when (d.stage) {
     DownloadStage.MANIFEST -> when {
         d.store == Store.BATTLENET && d.detail.isNotBlank() -> d.detail
+        d.verb == com.droiddeck.launcher.stores.download.DownloadVerb.COPY -> stringResource(R.string.stores_stage_preparing_copy)
         d.stageItemsTotal > 0 -> stringResource(R.string.stores_stage_checking)
         else -> stringResource(R.string.stores_stage_manifest)
     }
-    DownloadStage.DOWNLOAD -> stringResource(R.string.stores_stage_downloading)
+    DownloadStage.DOWNLOAD -> stringResource(if (d.verb == com.droiddeck.launcher.stores.download.DownloadVerb.COPY) R.string.stores_stage_copying else R.string.stores_stage_downloading)
     DownloadStage.VERIFY -> stringResource(R.string.stores_stage_verifying)
     DownloadStage.INSTALL -> stringResource(R.string.stores_stage_installing)
     DownloadStage.DONE -> stringResource(R.string.stores_stage_done)
 }
+
+// "Installed" for a store install; what a Recomps copy or store fetch ended with otherwise.
+@Composable
+internal fun doneLabel(d: com.droiddeck.launcher.stores.download.DownloadEntry): String = stringResource(when (d.verb) {
+    com.droiddeck.launcher.stores.download.DownloadVerb.COPY -> R.string.stores_done_copied
+    com.droiddeck.launcher.stores.download.DownloadVerb.FETCH -> R.string.stores_done_downloaded
+    com.droiddeck.launcher.stores.download.DownloadVerb.INSTALL -> R.string.stores_installed_chip
+})
 
 @Composable
 internal fun ConfirmButton(label: String, confirm: String, compact: Boolean = false, onConfirm: () -> Unit) {
