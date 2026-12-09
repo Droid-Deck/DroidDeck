@@ -20,12 +20,21 @@ if [ "$rootless" = true ] && [ -x /usr/local/libexec/droiddeck-panvk-x11/Xwaylan
             # A worker inherits KWin's XWM socket. Its peer still identifies the compositor.
             [ -n "${DD_SPAWN:-}" ] && [ -n "$wm_fd" ] || exec /usr/bin/Xwayland "$@"
             if ! python3 -c '
+from pathlib import Path
 import socket, struct, sys
 try:
-    fd, expected = map(int, sys.argv[1:])
-    with socket.socket(fileno=fd) as wm:
-        pid, _, _ = struct.unpack("3i", wm.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
-        valid = wm.family == socket.AF_UNIX and wm.type == socket.SOCK_STREAM and pid == expected and pid > 0
+    with socket.socket(fileno=int(sys.argv[1])) as wm:
+        creds = wm.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        pid, _, _ = struct.unpack("3i", creds)
+        valid = wm.family == socket.AF_UNIX and wm.type == socket.SOCK_STREAM and pid > 0
+    if valid and sys.argv[2] == "self":
+        # A KWin binary with file capabilities can start without the preload constructor.
+        proc = Path("/proc") / str(pid)
+        argv = (proc / "cmdline").read_bytes().split(b"\0")
+        valid = (proc / "comm").read_bytes().rstrip(b"\n") == b"kwin_wayland" and (
+            argv[0] == b"kwin_wayland" or any(a.endswith(b"/usr/bin/kwin_wayland") for a in argv))
+    else:
+        valid = valid and sys.argv[2] == str(pid)
 except (ValueError, OSError, OverflowError):
     valid = False
 sys.exit(0 if valid else 1)

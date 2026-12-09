@@ -65,8 +65,11 @@ class MaliServerEnvironmentTest(unittest.TestCase):
         wrapper = (SCRIPTS / "droiddeck-xwayland").read_text()
         wrapper = wrapper.replace("/usr/bin/Xwayland", str(stock)).replace("/usr/local/bin/droiddeck-kwin-mesa", str(launch))
         wrapper = self.script("Xwayland", wrapper.replace("/usr/local/libexec/droiddeck-panvk-x11/Xwayland", str(private)))
+        compositor_exe = self.root / "usr/bin/kwin_wayland"
+        compositor_exe.parent.mkdir(parents=True)
+        shutil.copy2(sys.executable, compositor_exe)
         kwin_mesa = (SCRIPTS / "droiddeck-kwin-mesa").read_text().replace(MESA, str(self.root))
-        kwin_mesa = self.script("kwin-mesa", kwin_mesa.replace("/usr/bin/kwin_wayland", sys.executable))
+        kwin_mesa = self.script("kwin-mesa", kwin_mesa.replace("/usr/bin/kwin_wayland", str(compositor_exe)))
         env = dict(PATH=f"{self.root}:/usr/bin:/bin", DD_SPAWN="worker", DD_XWAYLAND_PANVK_ROUTE="1")
         # KWin owns the socketpair. The worker receives the child's end, then launches the wrapper itself.
         compositor = """
@@ -77,7 +80,7 @@ with socket.socket(fileno=int(sys.argv[1])) as control:
     control.recv(1)
 """
         worker, control = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        with worker, control, subprocess.Popen([kwin_mesa, sys.executable, "-c", compositor, str(control.fileno())],
+        with worker, control, subprocess.Popen([kwin_mesa, compositor_exe, "-c", compositor, str(control.fileno())],
                                                pass_fds=(control.fileno(),), env=env) as kwin:
             control.close()
             worker.settimeout(8)
@@ -89,9 +92,11 @@ with socket.socket(fileno=int(sys.argv[1])) as control:
                     self.assertEqual(value.decode(), str(kwin.pid))
                     origin = env | {"DD_XWAYLAND_KWIN_PID": value.decode()}
                     for source, changes, args, expected in [
-                            (wm, {}, [], "private"), (wm, {"DD_SPAWN": ""}, [], "stock"),
+                            (wm, {}, [], "private"), (wm, {"DD_XWAYLAND_KWIN_PID": "self"}, [], "private"),
+                            (wm, {"DD_SPAWN": ""}, [], "stock"),
                             (wm, {"DD_XWAYLAND_KWIN_PID": str(os.getpid())}, [], "stock"),
-                            (unrelated, {}, [], "stock"), (wm, {}, ["-shm"], "stock")]:
+                            (unrelated, {}, [], "stock"), (unrelated, {"DD_XWAYLAND_KWIN_PID": "self"}, [], "stock"),
+                            (wm, {}, ["-shm"], "stock")]:
                         with self.subTest(changes=changes, args=args, expected=expected):
                             got = subprocess.check_output([wrapper, "-wm", str(source.fileno()), "-rootless", *args],
                                                           env=origin | changes, pass_fds=(source.fileno(),),
