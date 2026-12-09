@@ -2911,8 +2911,8 @@
     <string name="system_frc_status_off">Off: switch it on in the phone\'s game assistant. It also needs a steady frame rate.</string>
     <string name="system_frc_status_unused">Not used since the phone started: switch it on in the phone\'s game assistant.</string>
     <string name="system_frc_warning_title">Warning</string>
-    <string name="system_frc_framegen_warning">DroidDeck's frame generation is on too, so frames get interpolated twice. Turn one of them off.</string>
-    <string name="system_frc_screen_warning">This screen is larger than Qualcomm's frame interpolation supports (3840×1728), so the phone may not interpolate.</string>
+    <string name="system_frc_framegen_warning">DroidDeck\'s frame generation is on too, so frames get interpolated twice. Turn one of them off.</string>
+    <string name="system_frc_screen_warning">This screen is larger than Qualcomm\'s frame interpolation supports (3840×1728), so the phone may not interpolate.</string>
     <string name="display_system_frc_summary">Lets the phone\'s game assistant (such as Honor\'s Game Space) interpolate frames with Zero-copy on: while its panel is open, the game is drawn on the app\'s own surface so the assistant can offer and start interpolation, and once it runs the game stays there. Only phones with Qualcomm\'s frame interpolation show this. The assistant only interpolates a steady frame rate it supports, such as 30 → 60: cap the game in Steam\'s performance overlay, and if the game has its own frame limit, set it higher than Steam\'s (for example 60 with Steam at 30), so Steam alone sets the pace.</string>
     <string name="display_resolution_landscape">Landscape resolution</string>
     <string name="display_resolution_portrait">Portrait resolution</string>
