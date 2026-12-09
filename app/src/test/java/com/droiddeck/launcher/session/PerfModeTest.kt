@@ -102,8 +102,30 @@ class PerfModeTest {
         assertTrue(PerfMode.panelHeld(60f, 120f))
         assertFalse(PerfMode.panelHeld(120f, 119.88f))
         assertFalse(PerfMode.panelHeld(0f, 120f))
-        assertEquals(listOf(120), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, true).toList())
-        assertEquals(listOf(60, 120, 185), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, false).toList())
+        assertEquals(listOf(120), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, 120f).toList())
+        assertEquals(listOf(60, 120, 185), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, 0f).toList())
+    }
+
+    @Test fun aHeldPanelKeepsItsRateWhenTheSystemDropsItForAMoment() {
+        val modes = arrayOf(mode(1, 30f), mode(2, 50f), mode(3, 60f), mode(4, 144f))
+        assertEquals(60f, PerfMode.heldRate(60f, 50f), 0f)
+        assertEquals(60f, PerfMode.heldRate(60f, 30f), 0f)
+        assertEquals(listOf(60), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, 60f).toList())
+        assertEquals(listOf(60), PerfMode.panelRates(modes, modes[0], Float.POSITIVE_INFINITY, 60f).toList())
+    }
+
+    @Test fun aHeldPanelFollowsTheSystemWhenItRaisesTheRate() {
+        val modes = arrayOf(mode(1, 50f), mode(2, 60f), mode(3, 120f))
+        assertEquals(120f, PerfMode.heldRate(60f, 120f), 0f)
+        assertEquals(listOf(120), PerfMode.panelRates(modes, modes[2], Float.POSITIVE_INFINITY, 60f).toList())
+    }
+
+    @Test fun aPanelTheSystemDoesNotHoldReportsItsRunningRate() {
+        val modes = arrayOf(mode(1, 50f), mode(2, 60f), mode(3, 120f))
+        assertEquals(50f, PerfMode.heldRate(0f, 50f), 0f)
+        assertEquals(120f, PerfMode.heldRate(0f, 120f), 0f)
+        assertEquals(listOf(50, 60, 120), PerfMode.panelRates(modes, modes[0], Float.POSITIVE_INFINITY, 0f).toList())
+        assertEquals(listOf(50, 60), PerfMode.panelRates(modes, modes[0], 60f, 0f).toList())
     }
 
     @Test
