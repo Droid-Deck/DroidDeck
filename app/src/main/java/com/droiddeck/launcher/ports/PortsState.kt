@@ -188,13 +188,13 @@ object PortsState {
         if (app != null) main.postDelayed({ next(app) }, 500)
     }
 
-    private fun enqueue(context: Context, port: PortCatalog.Port, kind: JobKind, name: String, bytes: Long, folder: File? = null,
+    private fun enqueue(context: Context, port: PortCatalog.Port, kind: JobKind, name: String, bytes: Long, folders: List<File> = emptyList(),
                         job: () -> DownloadQueue.DownloadJob) {
         setError(port.id, null)
         val app = context.applicationContext
         DownloadQueue.enqueue(app, DownloadEntry(
             store = Store.STEAM, id = jobId(port.id, kind), name = name, cover = port.cover, bytesTotal = bytes, origin = origin(port.id),
-        )) { job().let { if (folder != null) exclusive(app, port.id, folder, it) else it } }
+        )) { job().let { if (folders.isNotEmpty()) exclusive(app, port.id, folders, it) else it } }
     }
 
     // Folders a copy or store download is writing to. A job whose folder is one of them, or inside or around one, waits
@@ -202,21 +202,22 @@ object PortsState {
     // taken before the job creates the folder.
     private val busyFolders = mutableListOf<String>()
 
-    private fun exclusive(app: Context, portId: String, folder: File, inner: DownloadQueue.DownloadJob) = object : DownloadQueue.DownloadJob {
+    // A copy holds the folder it reads as well as what it writes, so nothing changes its source mid-copy.
+    private fun exclusive(app: Context, portId: String, folders: List<File>, inner: DownloadQueue.DownloadJob) = object : DownloadQueue.DownloadJob {
         override fun run(handle: DownloadQueue.JobHandle): String? {
-            val key = runCatching { folder.canonicalPath }.getOrDefault(folder.absolutePath).trimEnd('/') + "/"
+            val keys = folders.map { f -> runCatching { f.canonicalPath }.getOrDefault(f.absolutePath).trimEnd('/') + "/" }.distinct()
             synchronized(busyFolders) {
-                if (busyFolders.any { it.startsWith(key) || key.startsWith(it) }) {
+                if (keys.any { key -> busyFolders.any { it.startsWith(key) || key.startsWith(it) } }) {
                     val msg = app.getString(R.string.ports_folder_busy)
                     finish(portId, msg)
                     throw IllegalStateException(msg)
                 }
-                busyFolders += key
+                busyFolders += keys
             }
             try {
                 return inner.run(handle)
             } finally {
-                synchronized(busyFolders) { busyFolders.remove(key) }
+                synchronized(busyFolders) { keys.forEach { busyFolders.remove(it) } }
             }
         }
 
@@ -299,7 +300,7 @@ object PortsState {
         val app = context.applicationContext
         // A ZIP is written beside the folder it is named after, so it holds that file, not the folder.
         val writes = if (shape == PortData.Shape.ZIP) PortData.Plan(source, target, shape).zipFile else target
-        enqueue(app, port, JobKind.DATA, app.getString(R.string.ports_job_copy, port.game.ifBlank { port.name }), 0, writes) {
+        enqueue(app, port, JobKind.DATA, app.getString(R.string.ports_job_copy, port.game.ifBlank { port.name }), 0, listOf(writes, source)) {
             object : DownloadQueue.DownloadJob {
                 private val stop = AtomicBoolean(false)
 
@@ -334,7 +335,7 @@ object PortsState {
     // The game's files straight from Steam into [target]: the build for [os] on [branch], no install and copy.
     fun downloadFromSteam(context: Context, port: PortCatalog.Port, appId: Int, os: String, branch: String, target: File, bytes: Long, label: String) {
         val app = context.applicationContext
-        enqueue(app, port, JobKind.STORE, label, bytes, target) {
+        enqueue(app, port, JobKind.STORE, label, bytes, listOf(target)) {
             val inner = com.droiddeck.launcher.stores.steam.SteamExportJob(app, appId, os, branch, target)
             object : DownloadQueue.DownloadJob {
                 override fun run(handle: DownloadQueue.JobHandle): String? {
@@ -357,7 +358,7 @@ object PortsState {
     // An owned GOG game straight into [target], for ports that use its Windows build.
     fun downloadFromGog(context: Context, port: PortCatalog.Port, item: com.droiddeck.launcher.stores.CatalogItem, target: File, label: String) {
         val app = context.applicationContext
-        enqueue(app, port, JobKind.STORE, label, item.sizeBytes, target) {
+        enqueue(app, port, JobKind.STORE, label, item.sizeBytes, listOf(target)) {
             val inner = com.droiddeck.launcher.stores.gog.GogExportJob(app, item, target)
             object : DownloadQueue.DownloadJob {
                 override fun run(handle: DownloadQueue.JobHandle): String? {
