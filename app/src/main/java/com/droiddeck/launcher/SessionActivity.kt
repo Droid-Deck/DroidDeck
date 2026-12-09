@@ -5324,9 +5324,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     /** Where the primary on-screen controls sit on screen, or null when they are docked or on another display. */
     fun inputEditorFrame(): android.graphics.Rect? {
         if (bottomGame != null || unfoldedPanel != null) return null
-        val controls = onScreenControls?.takeIf { it.width > 0 && it.height > 0 } ?: return null
-        val at = IntArray(2).also(controls::getLocationOnScreen)
-        return android.graphics.Rect(at[0], at[1], at[0] + controls.width, at[1] + controls.height)
+        // The controls fill this container, which stays laid out while settings hide them.
+        val container = (onScreenControls?.parent as? View)?.takeIf { it.width > 0 && it.height > 0 } ?: return null
+        val at = IntArray(2).also(container::getLocationOnScreen)
+        return android.graphics.Rect(at[0], at[1], at[0] + container.width, at[1] + container.height)
+    }
+
+    /** Calls [onChange] whenever [inputEditorFrame] may have moved or resized; the returned function stops it. */
+    fun watchInputEditorFrame(onChange: () -> Unit): () -> Unit {
+        val container = onScreenControls?.parent as? View ?: return {}
+        val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> onChange() }
+        container.addOnLayoutChangeListener(listener)
+        return { container.removeOnLayoutChangeListener(listener) }
     }
 
     fun inputWindowShown(displayId: Int) { inputWindowDisplays += displayId }

@@ -407,9 +407,14 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
                     SurfaceSelection(draft)
                 }
                 else -> Box(Modifier.fillMaxSize()) {
-                    val frame = remember(host, role) { (host as? SessionActivity)?.takeIf { role == InputRole.PRIMARY }?.inputEditorFrame() }
+                    val session = (host as? SessionActivity)?.takeIf { role == InputRole.PRIMARY }
+                    var frame by remember(session) { mutableStateOf(session?.inputEditorFrame()) }
+                    if (session != null) DisposableEffect(session) {
+                        val stop = session.watchInputEditorFrame { frame = session.inputEditorFrame() }
+                        onDispose { stop() }
+                    }
                     SurfaceCanvas(draft, transparent = host is SessionActivity && role == InputRole.PRIMARY,
-                        modifier = if (frame == null) Modifier.fillMaxSize() else Modifier.onScreenFrame(frame))
+                        modifier = frame?.let { Modifier.onScreenFrame(it) } ?: Modifier.fillMaxSize())
                     val selected = draft.element
                     if (selected != null) DockedElementPanel(draft, selected, ::save, scope)
                     else FloatingSurfaceTools(draft, ::save, ::leave, scope)
