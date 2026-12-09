@@ -986,6 +986,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         sessionRoot = root
         window.decorView.setOnApplyWindowInsetsListener { view, insets ->
             applyNotchInset(insets)
+            @Suppress("DEPRECATION")
+            val fitted = (view.systemUiVisibility and View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN) == 0
+            if (Build.VERSION.SDK_INT >= 30) windowKeyboard = if (fitted) insets.getInsets(android.view.WindowInsets.Type.ime()).bottom else 0
             view.onApplyWindowInsets(insets)
         }
         surfaceView = SurfaceView(this)
@@ -1213,11 +1216,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         watchSession()
     }
 
+    /** The keyboard's height in pixels: while this window fits the system bars, Compose inside it sees no keyboard. */
+    private var windowKeyboard by androidx.compose.runtime.mutableIntStateOf(0)
+
     private fun createSessionOverlay(): ComposeView = ComposeView(this).apply {
         isFocusable = true
         isFocusableInTouchMode = true
         defaultFocusHighlightEnabled = false
         setContent {
+            androidx.compose.runtime.CompositionLocalProvider(com.droiddeck.launcher.ui.LocalWindowKeyboard provides windowKeyboard) {
             androidx.compose.runtime.LaunchedEffect(SessionState.running, SessionState.sessionId) {
                 if (SessionState.running) {
                     gameZoom = SessionState.gameZoom
@@ -1599,6 +1606,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     ) { finishFlooded() }
                 }
             }
+        }
         }
         }
         }
