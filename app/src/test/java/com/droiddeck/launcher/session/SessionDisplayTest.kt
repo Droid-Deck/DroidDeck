@@ -188,5 +188,15 @@ class SessionDisplayTest {
         assertFalse(SessionPrefs.upscalerHasSharpness(1))
         assertFalse(SessionPrefs.upscalerHasSharpness(2))
         for (mode in 3..8) assertTrue(SessionPrefs.upscalerHasSharpness(mode))
+        assertFalse(SessionPrefs.upscalerIsSpatial(0))
+        assertFalse(SessionPrefs.upscalerIsSpatial(2))
+        assertFalse(SessionPrefs.upscalerIsSpatial(6))
+        for (mode in listOf(3, 4, 5, 7, 8)) assertTrue(SessionPrefs.upscalerIsSpatial(mode))
+        assertTrue(SessionPrefs.autoUpscaleAfterFrameGen(3, lsfgNpu = true))
+        assertTrue(SessionPrefs.autoUpscaleAfterFrameGen(8, lsfgNpu = true))
+        assertFalse(SessionPrefs.autoUpscaleAfterFrameGen(4, lsfgNpu = true))
+        assertFalse(SessionPrefs.autoUpscaleAfterFrameGen(7, lsfgNpu = true))
+        assertTrue(SessionPrefs.autoUpscaleAfterFrameGen(4, lsfgNpu = false))
+        assertTrue(SessionPrefs.autoUpscaleAfterFrameGen(7, lsfgNpu = false))
     }
 }

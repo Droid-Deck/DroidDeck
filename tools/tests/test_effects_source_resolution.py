@@ -37,6 +37,7 @@ class EffectsSourceResolutionTest(unittest.TestCase):
                      function(effects, 'int vkp_effects_upscaling(') +
                      function(effects, 'int vkp_effects_sharpening(') +
                      function(effects, 'int vkp_effects_light_upscaler(') +
+                     function(effects, 'int vkp_effects_framegen_order(') +
                      function(effects, 'int vkp_effects_postprocessing(') + functions)
         image = source[source.index('struct vkp_image {'):source.index('\n};', source.index('struct vkp_image {')) + 3]
         draw = header[header.index('struct vkp_draw {'):header.index('\n};', header.index('struct vkp_draw {')) + 3]
@@ -113,6 +114,9 @@ class EffectsSourceResolutionTest(unittest.TestCase):
     def test_display_layer_interpolates_before_the_spatial_upscale(self):
         self.check_case('framegen-layer-upscale')
 
+    def test_explicit_scaler_order_moves_spatial_upscaler_before_or_after_framegen(self):
+        self.check_case('framegen-order')
+
 
 TYPES = r'''
 #include <assert.h>
@@ -165,6 +169,9 @@ typedef struct {
 #define HDR_FMT 101
 #define FG_HDR_FMT 102
 #define VK_FORMAT_R8G8B8A8_UNORM SCENE_FMT
+#define VKP_FX_FG_ORDER_AUTO 0
+#define VKP_FX_FG_ORDER_BEFORE 1
+#define VKP_FX_FG_ORDER_AFTER 2
 #define VKP_FG_MAX_GENERATIONS 3
 #define HDRC_OUT_PQ 1
 #define HDRC_OUT_SDR 2
@@ -226,8 +233,8 @@ static struct { int active, rw, rh, ow, oh, post_upscale, ngen, from_queue, queu
 static struct queued_upscale { int w, h, ow, oh; } g_queued_upscale;
 static struct { int64_t present_ns, present_max_ns; unsigned presents; } g_perf;
 static int effects_active = 1, framegen, cardboard;
-struct fx_settings { int scaling, cas_on, cas_pct; };
-static struct fx_settings g_cur = {4};
+struct fx_settings { int scaling, cas_on, cas_pct, fg_order; };
+static struct fx_settings g_cur = {4, 0, 0, 0};
 static int copy_count, effects_count, screen_count, hdr_count, fail_scene, fail_effects, postprocessing;
 static int copied_w, copied_h, target_w, target_h;
 static int effects_w, effects_h, output_w, output_h, logical_w, logical_h;
@@ -738,6 +745,46 @@ static void check_framegen_layer_upscale(void) {
     run_path(0, &draw, 1, NULL); assert(post_count == 1);
     npu = 0;
 }
+static void check_framegen_order(void) {
+    struct vkp_draw draw = fullscreen();
+    int rw = 0, rh = 0;
+    const int spatials[] = {3, 4, 5, 7, 8};
+
+    /* Explicit BEFORE moves every spatial upscaler before frame generation on both GPU and NPU. */
+    for (int use_npu = 0; use_npu <= 1; use_npu++) {
+        for (int i = 0; i < 5; i++) {
+            reset(); framegen = 1; npu = use_npu;
+            g_cur = (struct fx_settings){spatials[i], 0, 0, VKP_FX_FG_ORDER_BEFORE};
+            run_path(0, &draw, 1, NULL);
+            assert(post_count == 0 && fg_w == 1920 && fg_h == 1080);
+            reset(); framegen = 1; npu = use_npu;
+            g_cur = (struct fx_settings){spatials[i], 0, 0, VKP_FX_FG_ORDER_BEFORE};
+            assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 1, &rw, &rh) == 0);
+            assert(!g_pass.post_upscale && fg_w == 1920 && fg_h == 1080 && rw == 1920 && rh == 1080);
+        }
+    }
+
+    /* Explicit AFTER moves every spatial upscaler after frame generation on both GPU and NPU. */
+    for (int use_npu = 0; use_npu <= 1; use_npu++) {
+        for (int i = 0; i < 5; i++) {
+            reset(); framegen = 1; npu = use_npu; generations = 2;
+            g_cur = (struct fx_settings){spatials[i], 0, 0, VKP_FX_FG_ORDER_AFTER};
+            run_path(0, &draw, 1, NULL);
+            assert(post_count == 3 && fg_w == 1280 && fg_h == 720);
+            reset(); framegen = 1; npu = use_npu; generations = 2;
+            g_cur = (struct fx_settings){spatials[i], 0, 0, VKP_FX_FG_ORDER_AFTER};
+            assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 1, &rw, &rh) == 0);
+            assert(g_pass.post_upscale && fg_w == 1280 && fg_h == 720 && rw == 1920 && rh == 1080);
+        }
+    }
+
+    /* Post-processing effects still keep the combined chain before framegen even with AFTER. */
+    reset(); framegen = 1; npu = 1; postprocessing = 1;
+    g_cur = (struct fx_settings){4, 0, 0, VKP_FX_FG_ORDER_AFTER};
+    run_path(0, &draw, 1, NULL);
+    assert(post_count == 0);
+    npu = 0;
+}
 int main(int argc, char **argv) {
     assert(argc == 2); reset();
     if (!strcmp(argv[1], "helper")) check_helper();
@@ -756,6 +803,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "framegen-sharpening")) check_framegen_sharpening();
     else if (!strcmp(argv[1], "framegen-upscale")) check_framegen_upscale();
     else if (!strcmp(argv[1], "framegen-layer-upscale")) check_framegen_layer_upscale();
+    else if (!strcmp(argv[1], "framegen-order")) check_framegen_order();
     else assert(0);
     puts("PASS");
 }

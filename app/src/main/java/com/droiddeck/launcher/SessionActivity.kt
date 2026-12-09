@@ -687,6 +687,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var hudOpacity by mutableStateOf(SessionPrefs.HUD_OPACITY_DEFAULT)
     private var upscaler by mutableStateOf(0)
     private var upscaleSharpness by mutableStateOf(75)
+    private var upscaleFrameGenOrder by mutableStateOf(SessionPrefs.UPSCALE_ORDER_AUTO)
     private var effects by mutableStateOf(ScreenEffects.OFF)
     private var observedScreenEffectsProfileId by mutableStateOf<String?>(null)
     private var screenEffectsTarget by mutableStateOf(SCREEN_EFFECTS_TARGET_AUTO)
@@ -1761,6 +1762,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         SessionPrefs.setUpscaleSharpness(this@SessionActivity, pct); upscaleSharpness = pct
         WaylandCompositor.nativeSetUpscaleSharpness(pct)
     }
+    private val menuOnUpscaleFrameGenOrder: (Int) -> Unit = { order ->
+        SessionPrefs.setUpscaleFrameGenOrder(this@SessionActivity, order)
+        upscaleFrameGenOrder = SessionPrefs.upscaleFrameGenOrder(this@SessionActivity)
+        WaylandCompositor.nativeSetUpscaleFrameGenOrder(upscaleFrameGenOrder)
+    }
     private val menuOnTextureAnisotropy: (Int?) -> Unit = { value ->
         drawerGameProfileId?.let { appId ->
             SessionPrefs.setGameTextureAnisotropy(this@SessionActivity, appId.toString(), value)
@@ -1915,7 +1921,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             hudOn = hudOn,
             hudConfig = hudConfig,
             gpuClockPin = gpuClockPin,
-            upscaler = upscaler, upscaleSharpness = upscaleSharpness,
+            upscaler = upscaler, upscaleSharpness = upscaleSharpness, upscaleFrameGenOrder = upscaleFrameGenOrder,
             effects = effects,
             screenEffectsTarget = screenEffectsTarget,
             screenEffectsTargets = screenEffectsTargetOptions(),
@@ -1995,6 +2001,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onUpscaler = { m -> editUpscaler(m, effectsEditorTarget, effectsEditorProfileId) },
             onPresetUpscaler = { m -> presetUpscaler(m, effectsEditorTarget, effectsEditorProfileId) },
             onUpscaleSharpness = menuOnUpscaleSharpness,
+            onUpscaleFrameGenOrder = menuOnUpscaleFrameGenOrder,
             onEffects = { e -> editEffects(e, docked, effectsEditorTarget, effectsEditorProfileId) },
             onScreenEffectsTarget = ::selectScreenEffectsTarget,
             onScreenEffectsReset = {
@@ -3029,6 +3036,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         hudOpacity = SessionPrefs.hudOpacity(this)
         upscaler = SessionPrefs.screenEffectsUpscaler(this, screenEffectsProfileIdForTarget(screenEffectsTarget))
         upscaleSharpness = SessionPrefs.upscaleSharpness(this)
+        upscaleFrameGenOrder = SessionPrefs.upscaleFrameGenOrder(this)
         effects = SessionPrefs.screenEffects(this, screenEffectsProfileIdForTarget(screenEffectsTarget))
         applyCardboard(SessionPrefs.cardboard(this))
         if (SessionPrefs.cardboardSourceBeforeSteamVr(this) >= 0 && !steamVrSwitchedPicture) {
@@ -3323,6 +3331,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val activeEffects = SessionPrefs.screenEffects(this, activeProfileId)
         WaylandCompositor.nativeSetUpscaler(activeUpscaler)
         WaylandCompositor.nativeSetUpscaleSharpness(SessionPrefs.upscaleSharpness(this))
+        WaylandCompositor.nativeSetUpscaleFrameGenOrder(SessionPrefs.upscaleFrameGenOrder(this))
         activeEffects.push(activeUpscaler)
         activeCardboard = effectiveCardboard(SessionPrefs.cardboard(this))
         pushCardboard(activeCardboard)

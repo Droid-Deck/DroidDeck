@@ -2930,6 +2930,12 @@
     <string name="display_filter_game_profile">Using %1$s profile: %2$s</string>
     <string name="display_filter_default_profile">Using Default profile: %1$s</string>
     <string name="display_sharpness">Filter sharpness</string>
+    <string name="display_upscale_order">Upscale order</string>
+    <string name="display_upscale_order_before">Before frame gen</string>
+    <string name="display_upscale_order_after">After frame gen</string>
+    <string name="display_upscale_order_auto_after">Auto currently upscales after frame generation.</string>
+    <string name="display_upscale_order_auto_before">Auto currently upscales before frame generation.</string>
+    <string name="display_upscale_order_note">Before upscales each game frame once before frame generation. After runs frame generation at game resolution and upscales each output frame. Ignored when screen post-processing effects are active.</string>
     <string name="display_look_filter">%1$s Sets scaling to %2$s.</string>
     <string name="display_match_screen">Match screen (%1$d×%2$d)</string>
     <string name="display_follow_screen">Follow screen (resizes when folded or unfolded)</string>

@@ -1993,6 +1993,38 @@ object SessionPrefs {
 
     fun upscalerHasSharpness(mode: Int): Boolean = canonicalUpscaler(mode) in 3..8
 
+    fun upscalerIsSpatial(mode: Int): Boolean {
+        val m = canonicalUpscaler(mode)
+        return m in 3..8 && m != 6
+    }
+
+    const val UPSCALE_ORDER_AUTO = 0
+    const val UPSCALE_ORDER_BEFORE_FRAMEGEN = 1
+    const val UPSCALE_ORDER_AFTER_FRAMEGEN = 2
+
+    fun upscaleOrderChoices(context: Context): List<Pair<Int, String>> = listOf(
+        UPSCALE_ORDER_AUTO to context.getString(R.string.common_auto),
+        UPSCALE_ORDER_BEFORE_FRAMEGEN to context.getString(R.string.display_upscale_order_before),
+        UPSCALE_ORDER_AFTER_FRAMEGEN to context.getString(R.string.display_upscale_order_after),
+    )
+
+    fun upscaleFrameGenOrder(context: Context): Int =
+        prefs(context).getInt("upscaleFrameGenOrder", UPSCALE_ORDER_AUTO)
+            .coerceIn(UPSCALE_ORDER_AUTO, UPSCALE_ORDER_AFTER_FRAMEGEN)
+
+    fun setUpscaleFrameGenOrder(context: Context, order: Int) {
+        prefs(context).edit().putInt(
+            "upscaleFrameGenOrder",
+            order.coerceIn(UPSCALE_ORDER_AUTO, UPSCALE_ORDER_AFTER_FRAMEGEN),
+        ).apply()
+    }
+
+    /** Mirrors vk_present.c upscale_after_generation() for Auto mode. */
+    fun autoUpscaleAfterFrameGen(upscaler: Int, lsfgNpu: Boolean): Boolean {
+        val m = canonicalUpscaler(upscaler)
+        return !lsfgNpu || m == 3 || m == 8
+    }
+
     fun upscaler(context: Context): Int = canonicalUpscaler(prefs(context).getInt("upscaler", 2))
 
     fun setUpscaler(context: Context, mode: Int) {

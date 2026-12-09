@@ -18,8 +18,14 @@ VkFilter vkp_effects_blit_filter(void);
 
 VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int scene_h,
                         int out_w, int out_h, int *res_w, int *res_h);
+/* Spatial upscaler placement relative to frame generation. */
+#define VKP_FX_FG_ORDER_AUTO   0
+#define VKP_FX_FG_ORDER_BEFORE 1
+#define VKP_FX_FG_ORDER_AFTER  2
+
 /* 1 with a filter cheap enough to run on every picture shown (Snapdragon GSR). */
 int vkp_effects_light_upscaler(void);
+int vkp_effects_framegen_order(void);
 int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h);
 void vkp_effects_release_generated_sources(void);
 VkImage vkp_effects_run_before_generated(VkCommandBuffer cmd, VkImage scene, int w, int h,
@@ -38,6 +44,7 @@ void vkp_effects_set_formats(VkFormat scene_fmt, VkFormat target_fmt, int scene_
 
 void vkp_effects_set_scaling(int mode);
 void vkp_effects_set_upscale_sharpness(int pct);
+void vkp_effects_set_framegen_order(int order);
 void vkp_effects_set_cas(int enabled, int pct);
 void vkp_effects_set_hdr(int enabled);
 void vkp_effects_set_deband(int enabled, int pct);
