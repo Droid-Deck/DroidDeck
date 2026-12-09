@@ -75,6 +75,40 @@ So the page:
   *Let <port> read its files* opens that setting. Android doesn't tell other apps whether it was granted, so it is
   offered, not checked. If it targets Android 10 and lacks the storage permission, the button opens its app settings.
 
+## Downloads, progress and the queue
+
+Every Recomps job (an APK download and install, a copy, a store download into a folder) runs in the Downloads queue, so
+it gets the queue's progress, speed and time left, its notification (pause, cancel, done), and a row in Downloads. The
+rows borrow Steam as their store and carry `origin = "recomps:<port>"`: they show a Recomps chip, their Play opens the
+port's page, and the done notification opens the Recomps tab. They are not saved across restarts (a stopped copy or store
+download resumes when started again: copies from their record, store downloads from the engine's journal).
+
+The port's page shows the same progress inline, with *Downloads ›*, which opens Downloads as a hop (`Hops.go`) so its
+*Back to Recomps* chip and the B button return to the same port. Sizes are shown before anything starts: the APK on
+*Install app · 208 MB*, a store download's size and size on disk, and the copy's total once the folder is read.
+
+## Downloading the game straight into the port's folder
+
+Instead of installing a game in a store library and copying it, an owned game can be downloaded straight into the folder
+the port reads:
+
+- **Steam**, any OS and branch (`steam/export.rs`, `SteamExportJob`). The planner takes an OS (`windows`, `macos`,
+  `linux`) and an unencrypted branch; the manifest request code is asked for that branch. The export writes the depots
+  into the folder and registers nothing with Steam (no app manifest, no library entry, no shared depots). Shared storage
+  can't hold symlinks, which macOS `.app` bundles use for their frameworks, so they are written as copies of what they
+  point to after the download (chains like `F -> Versions/Current/F`, `Current -> A` included; links leaving the folder
+  are dropped). A stopped export resumes from a journal keyed by app, OS, branch and folder.
+- **Version:** the page lists the branches that have the OS's depots (password branches never), Latest first. When the
+  port's text names a version a branch is named or described by ("version 2.5" → `2_5_old`, "Patch 2.5"), that branch is
+  preselected.
+- **GOG**, Windows builds (`GogExportJob`): GOG's own installer writes the game into the folder; no sidecar, launcher or
+  Library entry, and its chunk cache is removed at the end. Epic and the other stores install only into their library
+  roots today.
+
+Tested on the Retroid Pocket Duo: CyPort's page planned Cyberpunk 2077's macOS build on `2_5_old` (58.1 GB download,
+61.1 GB on disk) and downloaded it into a folder on the SD card at up to 38 MB/s, with progress in the page, Downloads and
+the notification.
+
 ## Ports that need another build of the game
 
 Seven PC ports say they need the **macOS** (CyPort, for Cyberpunk 2077) or **Linux** build (RimWorld, Valheim, Silksong,
@@ -82,7 +116,8 @@ Project Zomboid, Prison Architect, Factorio). `PortCatalog.osIn` reads that from
 Linux version"). DroidDeck's store installs are Windows builds, so for these the page offers no store copy and says
 which build to bring. Decomp Buddy's "Mac" plans are read too, which gives CyPort its folder (`cyport-android/game`).
 
-Downloading another build from Steam is possible but not done here. DroidDeck's own depot downloader keeps only
+Downloading another build from Steam: see *Downloading the game straight into the port's folder* above. The notes below
+were the feasibility study. DroidDeck's own depot downloader keeps only
 depots whose `oslist` is empty or has `windows` (`plan.rs` `os_ok`); the depot key, manifest request code and CDN steps
 don't depend on the OS. Cyberpunk 2077 (app 1091500) lists `windows,macos`; its macOS depots are 1460472 (about 62 GB)
 and 2060314, plus language depots, and Phantom Liberty's 2224089 (14 GB). CyPort checks for version 2.5, which is the
@@ -151,4 +186,3 @@ catalogs, so opening a game never starts a download; it appears once the tab has
 - Recompa's `intent` delivery and `accepted` sha1 checks (used by ROM ports, none of the PC ones today).
 - A notification for updates while DroidDeck is closed (Recompa uses WorkManager twice a day).
 - ROM and console dumps: the catalogs list them, but no store sells them.
-- A copy runs in the app's process, not the Downloads queue; leaving DroidDeck during a large copy can stop it.

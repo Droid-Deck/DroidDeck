@@ -4731,5 +4731,25 @@
     <string name="ports_access_storage">%1$s needs storage access to read these files.</string>
     <string name="ports_access_open">Let %1$s read its files</string>
     <string name="ports_needs_os">This port needs the %1$s version of %2$s. Store installs on this device are the Windows version, so they aren\'t offered here. Copy the %1$s version from a computer, or use the port\'s own download if it has one.</string>
+    <string name="ports_job_apk">%1$s (Android app)</string>
+    <string name="ports_job_copy">%1$s files for %2$s</string>
+    <string name="ports_job_store">%1$s (%2$s)</string>
+    <string name="ports_from_store">Download from %1$s into the folder</string>
+    <string name="ports_store_size">%1$s download</string>
+    <string name="ports_store_go">Download from %1$s</string>
+    <string name="ports_job_queued">Waiting in Downloads (#%1$d)</string>
+    <string name="ports_left">%1$s left</string>
+    <string name="ports_see_downloads">Downloads ›</string>
+    <string name="ports_from_steam">Download from Steam into the folder</string>
+    <string name="ports_from_steam_os">Download the %1$s version from Steam into the folder</string>
+    <string name="ports_steam_size">%1$s download · %2$s on disk</string>
+    <string name="ports_steam_checking">Checking the download size…</string>
+    <string name="ports_steam_version">Version</string>
+    <string name="ports_steam_latest">Latest</string>
+    <string name="ports_steam_go">Download from Steam (%1$s)</string>
+    <string name="ports_steam_go_unknown">Download from Steam</string>
+    <string name="ports_copy_size">Copy game files (%1$s)</string>
+    <string name="ports_source_size">%1$s · %2$s</string>
+    <string name="ports_reinstall">Reinstall from here</string>
     <string name="ports_apk_fail_other">The install failed: %1$s</string>
 </resources>

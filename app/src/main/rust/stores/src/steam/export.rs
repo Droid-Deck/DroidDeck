@@ -1,0 +1,251 @@
+//! One `nativeExport` run: download an owned app's depots for a chosen OS and branch straight into a
+//! folder, for a port that reads the game's files from there (CyPort runs Cyberpunk 2077's macOS
+//! build). Nothing is registered with the Steam client: no app manifest, no library index, no shared
+//! depots. A resume journal keyed by the target folder lets a stopped export pick up where it was.
+//!
+//! Shared storage can't hold symlinks, which macOS `.app` bundles use for their frameworks, so the
+//! writer leaves them out and [`materialize_links`] writes each one as a copy of what it points to.
+
+use crate::steam::depot_config::DepotConfigStore;
+use crate::steam::depot_downloader::{download_prepared_with, prepare_depot_on_branch, DepotError, PreparedDepot};
+use crate::steam::install::{build_plan_for, Events, DEFAULT_MAX_WORKERS, PHASE_DOWNLOADING, PHASE_PREPARING};
+use serde_json::{json, Value};
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+pub const PHASE_LINKS: &str = "links";
+
+pub struct ExportRequest {
+    pub app_id: u32,
+    pub language: String,
+    pub os: String,
+    pub branch: String,
+    pub target_dir: PathBuf,
+    pub journal_dir: PathBuf,
+    pub ca_bundle_path: String,
+    pub max_workers: usize,
+    pub process_workers: usize,
+}
+
+fn fail(error: impl Into<String>) -> Value {
+    json!({"ok": false, "error": error.into()})
+}
+
+fn journal_for(root: &Path, app_id: u32, os: &str, branch: &str, target: &Path) -> PathBuf {
+    let key = format!("{os}|{branch}|{}", target.display());
+    root.join(format!("export-{app_id}")).join(format!("{:08x}", crc32fast::hash(key.as_bytes())))
+}
+
+pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel: &AtomicBool, events: &dyn Events) -> Value {
+    let log = |line: &str| crate::steam::log(line);
+    let cancelled = || cancel.load(Ordering::Relaxed);
+    events.progress(0, 0, PHASE_PREPARING);
+    let plan = match build_plan_for(session, req.app_id, &req.language, &req.os, &req.branch, true) {
+        Ok(plan) => plan,
+        Err(err) => return fail(err),
+    };
+    if let Err(err) = fs::create_dir_all(&req.target_dir) {
+        return fail(format!("target: {err}"));
+    }
+    let Some(all_servers) = session.cdn_servers() else {
+        return fail("CDN server request failed");
+    };
+    let servers: Vec<_> = all_servers
+        .iter()
+        .filter(|s| s.allowed_app_ids.is_empty() || s.allowed_app_ids.contains(&req.app_id))
+        .cloned()
+        .collect();
+    let mut journal = DepotConfigStore::load(journal_for(&req.journal_dir, req.app_id, &req.os, &req.branch, &req.target_dir), plan.build_id);
+    log(&format!(
+        "export app={} os={} branch={} build={} depots={} to {}",
+        req.app_id, req.os, req.branch, plan.build_id, plan.depots.len(), req.target_dir.display()
+    ));
+
+    let mut prepared: Vec<PreparedDepot> = Vec::new();
+    for depot in &plan.depots {
+        match prepare_depot_on_branch(
+            session, &servers, Some(&journal), &req.ca_bundle_path, req.app_id, depot.depot_id, depot.manifest_id, &req.branch, cancel,
+        ) {
+            Ok(p) => prepared.push(p),
+            Err(DepotError::AccessDenied(id)) if depot.dlc_app_id != 0 => log(&format!("skipping DLC depot {id}: access denied")),
+            Err(err) => return fail(err.message()),
+        }
+        if cancelled() {
+            return fail("cancelled");
+        }
+    }
+    let total: u64 = prepared.iter().map(|p| crate::steam::depot_writer::depot_total_bytes(&p.manifest)).sum();
+    let base = AtomicU64::new(0);
+    events.progress(0, total, PHASE_DOWNLOADING);
+    let workers = if req.max_workers == 0 { DEFAULT_MAX_WORKERS } else { req.max_workers };
+    let process = if req.process_workers == 0 { crate::steam::install::default_process_workers() } else { req.process_workers };
+    let last = std::sync::Mutex::new(std::time::Instant::now());
+    for depot in &prepared {
+        let bytes = crate::steam::depot_writer::depot_total_bytes(&depot.manifest);
+        if journal.is_installed(depot.depot_id, depot.manifest_id) {
+            base.fetch_add(bytes, Ordering::Relaxed);
+            continue;
+        }
+        if cancelled() {
+            return fail("cancelled");
+        }
+        journal.begin_depot(depot.depot_id);
+        let outcome = download_prepared_with(
+            depot, &servers, &req.target_dir, &req.ca_bundle_path, workers, process, true, cancel,
+            &|done| {
+                let mut at = last.lock().expect("progress poisoned");
+                if at.elapsed().as_millis() >= 250 {
+                    *at = std::time::Instant::now();
+                    events.progress(base.load(Ordering::Relaxed) + done, total, PHASE_DOWNLOADING);
+                }
+            },
+            &log,
+        );
+        if outcome.cancelled {
+            return fail("cancelled");
+        }
+        if let Some(err) = outcome.error {
+            return fail(format!("depot {}: {err}", depot.depot_id));
+        }
+        journal.finish_depot(depot.depot_id, depot.manifest_id);
+        base.fetch_add(bytes, Ordering::Relaxed);
+        events.progress(base.load(Ordering::Relaxed), total, PHASE_DOWNLOADING);
+    }
+
+    events.progress(total, total, PHASE_LINKS);
+    let links: Vec<(String, String)> = prepared
+        .iter()
+        .flat_map(|p| p.manifest.files.iter())
+        .filter(|f| !f.linktarget.is_empty())
+        .map(|f| (f.filename.replace('\\', "/"), f.linktarget.clone()))
+        .collect();
+    let (copied, skipped) = materialize_links(&req.target_dir, &links);
+    if skipped > 0 {
+        log(&format!("export: {skipped} link(s) point outside the game or nowhere; left out"));
+    }
+    journal.discard();
+    json!({
+        "ok": true,
+        "path": req.target_dir.display().to_string(),
+        "bytes": total,
+        "buildId": plan.build_id,
+        "linksCopied": copied,
+        "linksSkipped": skipped,
+    })
+}
+
+/// Where a link inside `root` at `link` (relative) pointing at `target` resolves, still relative to
+/// `root`; None when it would leave `root` or is absolute.
+pub fn resolve_link(link: &str, target: &str) -> Option<PathBuf> {
+    if target.starts_with('/') {
+        return None;
+    }
+    let mut out: Vec<String> = Path::new(link).parent().map(|p| p.components().filter_map(|c| match c {
+        Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+        _ => None,
+    }).collect()).unwrap_or_default();
+    for part in target.replace('\\', "/").split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                out.pop()?;
+            }
+            other => out.push(other.to_string()),
+        }
+    }
+    Some(out.iter().collect())
+}
+
+fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+    if from.is_dir() {
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(from, to).map(|_| ())
+    }
+}
+
+/// Writes each link as a copy of what it points to. A link may point at another link (macOS
+/// frameworks: `Foo -> Versions/Current/Foo`, `Current -> A`), so passes repeat until none makes progress.
+pub fn materialize_links(root: &Path, links: &[(String, String)]) -> (usize, usize) {
+    let mut pending: Vec<&(String, String)> = links.iter().filter(|(l, _)| crate::steam::depot_writer::path_is_safe(l)).collect();
+    let mut copied = 0;
+    loop {
+        let before = pending.len();
+        pending.retain(|(link, target)| {
+            let Some(rel) = resolve_link(link, target) else {
+                return false;
+            };
+            let source = root.join(&rel);
+            if !source.exists() {
+                return true;
+            }
+            let dest = root.join(link);
+            if fs::symlink_metadata(&dest).is_ok() {
+                return false;
+            }
+            match copy_tree(&source, &dest) {
+                Ok(()) => {
+                    copied += 1;
+                    false
+                }
+                Err(err) => {
+                    crate::steam::log(&format!("export: link {link}: {err}"));
+                    false
+                }
+            }
+        });
+        if pending.is_empty() || pending.len() == before {
+            break;
+        }
+    }
+    let skipped = links.len() - copied;
+    (copied, skipped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_links_inside_the_folder_only() {
+        assert_eq!(resolve_link("A.app/Contents/Frameworks/F.framework/F", "Versions/Current/F"),
+            Some(PathBuf::from("A.app/Contents/Frameworks/F.framework/Versions/Current/F")));
+        assert_eq!(resolve_link("a/b/c", "../d"), Some(PathBuf::from("a/d")));
+        assert_eq!(resolve_link("a", "../../etc/passwd"), None);
+        assert_eq!(resolve_link("a", "/etc/passwd"), None);
+    }
+
+    #[test]
+    fn writes_framework_links_as_copies_through_chained_links() {
+        let root = std::env::temp_dir().join(format!("dd-export-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let fw = root.join("G.app/Contents/Frameworks/F.framework");
+        fs::create_dir_all(fw.join("Versions/A/Resources")).unwrap();
+        fs::write(fw.join("Versions/A/F"), b"binary").unwrap();
+        fs::write(fw.join("Versions/A/Resources/info.plist"), b"plist").unwrap();
+        let base = "G.app/Contents/Frameworks/F.framework";
+        let links = vec![
+            (format!("{base}/F"), "Versions/Current/F".to_string()),
+            (format!("{base}/Resources"), "Versions/Current/Resources".to_string()),
+            (format!("{base}/Versions/Current"), "A".to_string()),
+            (format!("{base}/Evil"), "../../../../../outside".to_string()),
+        ];
+        let (copied, skipped) = materialize_links(&root, &links);
+        assert_eq!((copied, skipped), (3, 1));
+        assert_eq!(fs::read(fw.join("F")).unwrap(), b"binary");
+        assert_eq!(fs::read(fw.join("Resources/info.plist")).unwrap(), b"plist");
+        assert!(fw.join("Versions/Current/F").is_file());
+        assert!(!fs::symlink_metadata(fw.join("F")).unwrap().file_type().is_symlink());
+        let _ = fs::remove_dir_all(&root);
+    }
+}

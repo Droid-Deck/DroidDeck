@@ -52,10 +52,15 @@ object PortCatalog {
     class DataNeed(
         val id: String, val label: String, val instructions: String, val delivery: Delivery, val path: String?,
         val fileName: String?, val zipOk: Boolean, val pathSource: PathSource = PathSource.CATALOG,
-        val wantsZip: Boolean = false, val names: List<String> = emptyList(), val os: String? = null,
+        val wantsZip: Boolean = false, val names: List<String> = emptyList(), val os: String? = null, val hint: String = "",
     ) {
-        fun withPath(path: String, source: PathSource) =
-            DataNeed(id, label, instructions, delivery, path, fileName, zipOk, source, wantsZip, names, os)
+        // [hint]: another catalog's words for the same need ("macOS game folder (version 2.5)"), kept for the version and OS.
+        fun withPath(path: String, source: PathSource, hint: String = this.hint) =
+            DataNeed(id, label, instructions, delivery, path, fileName, zipOk, source, wantsZip, names, os, hint)
+
+        fun withHint(hint: String) = DataNeed(id, label, instructions, delivery, path, fileName, zipOk, pathSource, wantsZip, names, os, hint)
+
+        val text: String get() = listOf(label, instructions, hint).joinToString("\n")
     }
 
     data class Port(
@@ -89,7 +94,10 @@ object PortCatalog {
         val recompa = get(RECOMPA, has("ports"))?.let { f -> runCatching { fromRecompa(JSONObject(f.readText())) }.onFailure { Log.w(TAG, "recompa: $it") }.getOrNull() }.orEmpty()
         val buddy = runCatching {
             val catalog = get(DECOMP_BUDDY, has("games")) ?: return@runCatching emptyList()
-            val plans = get(DECOMP_BUDDY_PLANS, ::looksLikePlans)?.let { f -> f.bufferedReader().use { androidPlans(it) } }.orEmpty()
+            // A download is parsed in full before it may replace the cache; that parse is then the one used.
+            var parsed: Map<String, AndroidPlan>? = null
+            val plansFile = get(DECOMP_BUDDY_PLANS) { f -> f.bufferedReader().use { androidPlans(it) }.also { parsed = it }.isNotEmpty() }
+            val plans = parsed ?: plansFile?.let { f -> f.bufferedReader().use { androidPlans(it) } }.orEmpty()
             fromDecompBuddy(JSONObject(catalog.readText()), plans)
         }.onFailure { Log.w(TAG, "decomp-buddy: $it") }.getOrNull().orEmpty()
         val list = merge(recompa, buddy)
@@ -122,8 +130,11 @@ object PortCatalog {
                         tmp.delete()
                         return file.takeIf { it.isFile }
                     }
+                    // The old ETag goes first: whatever fails after, no ETag is left beside a body it doesn't describe, and
+                    // the next request is a full one.
+                    etag.delete()
                     java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                    conn.getHeaderField("ETag")?.let { etag.writeText(it) } ?: etag.delete()
+                    conn.getHeaderField("ETag")?.let { runCatching { etag.writeText(it) } }
                     file
                 }
                 else -> file.takeIf { it.isFile }
@@ -167,17 +178,6 @@ object PortCatalog {
     private val WANTS_ZIP = Regex("(?i)make a `?\\.?zip|compress (?:it |them |the [\\w ]+ )?(?:in)?to an? [`\\s]*\\.?zip|zipped|as an? [`\\s]*\\.?zip|a `?\\.?zip`? with|zip (?:it|the folder)")
     private val NAMED = Regex("`([^`/\\\\]{2,48})`")
     private val FILE_LIKE = Regex("[\\w .'&+-]+")
-
-    // The plans are too large to parse twice; a complete download starts with its "plans" object and ends with a brace.
-    internal fun looksLikePlans(f: File): Boolean {
-        if (f.length() < 16) return false
-        java.io.RandomAccessFile(f, "r").use { r ->
-            val head = ByteArray(minOf(4096L, r.length()).toInt()).also { r.readFully(it) }.toString(Charsets.UTF_8)
-            r.seek(r.length() - 64.coerceAtMost(r.length().toInt()))
-            val tail = ByteArray(minOf(64L, r.length()).toInt()).also { r.readFully(it) }.toString(Charsets.UTF_8)
-            return head.trimStart().startsWith("{") && "\"plans\"" in head && tail.trimEnd().endsWith("}")
-        }
-    }
 
     // A catalog folder as a plain relative path under the storage root: no "..", "." or empty parts, nothing absolute.
     internal fun safePath(path: String?): String? {
@@ -421,8 +421,16 @@ object PortCatalog {
                 // Its plan's folder fills in a Recompa need that names none, when there is one of each to pair.
                 val theirPaths = p.needs.mapNotNull { it.path?.takeIf { _ -> it.pathSource == PathSource.DECOMP_BUDDY } }.distinct()
                 val open = have.needs.filter { it.path == null }
-                val needs = if (open.size == 1 && theirPaths.size == 1) have.needs.map { if (it === open[0]) it.withPath(theirPaths[0], PathSource.DECOMP_BUDDY) else it }
-                    else have.needs
+                val hint = p.needs.singleOrNull()?.let { it.label + "\n" + it.instructions }.orEmpty()
+                val needs = have.needs.map { n ->
+                    val pairPath = open.size == 1 && theirPaths.size == 1 && n === open[0]
+                    val pairHint = hint.isNotEmpty() && have.needs.size == 1
+                    when {
+                        pairPath -> n.withPath(theirPaths[0], PathSource.DECOMP_BUDDY, if (pairHint) hint else n.hint)
+                        pairHint -> n.withHint(hint)
+                        else -> n
+                    }
+                }
                 if (DECOMP_BUDDY.id !in have.sources) out[at] = have.copy(
                     sources = have.sources + DECOMP_BUDDY.id, downloads = maxOf(have.downloads, p.downloads),
                     aliases = (have.aliases + p.game + p.name.substringBefore(" (").trim()).filter { it.isNotBlank() }.distinct(),

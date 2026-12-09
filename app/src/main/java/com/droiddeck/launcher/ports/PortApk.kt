@@ -26,7 +26,7 @@ object PortApk {
     @Volatile var onChanged: () -> Unit = {}
     @Volatile var onFailed: (pkg: String, message: String) -> Unit = { _, _ -> }
     // Called once Android has finished with a session, installed or not, so the next queued update can start.
-    @Volatile var onFinished: () -> Unit = {}
+    @Volatile var onFinished: (pkg: String) -> Unit = {}
     // What each install session will be once Android confirms it: the record is written only on success, so a
     // cancelled or failed update keeps the old one and stays offered.
     private class Pending(val pkg: String, val portRecord: File, val record: String)
@@ -73,7 +73,8 @@ object PortApk {
         val pm = context.packageManager
         val known = portRecord(context, port).takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
-        for (pkg in (port.packages + listOfNotNull(known)).distinct().filter { PACKAGE.matches(it) }) {
+        // The package DroidDeck last installed for this port first: another fork's may still be installed beside it.
+        for (pkg in (listOfNotNull(known) + port.packages).distinct().filter { PACKAGE.matches(it) }) {
             val info = runCatching { pm.getPackageInfo(pkg, flags) }.getOrNull() ?: continue
             val signers = runCatching { SelfInstaller.archiveSignerDigests(info).map { it.lowercase() } }.getOrDefault(emptyList())
             // A record describes the APK DroidDeck installed; once the app is replaced from elsewhere it no longer applies.
@@ -163,7 +164,7 @@ object PortApk {
     }
 
     // Runs on a worker thread. Returns why it cannot install, or null once Android has the session.
-    fun install(context: Context, port: PortCatalog.Port, build: PortCatalog.Apk, apk: File): String? {
+    fun install(context: Context, port: PortCatalog.Port, build: PortCatalog.Apk, apk: File, onSubmitted: (pkg: String) -> Unit = {}): String? {
         val abis = apkAbis(apk)
         val device = Build.SUPPORTED_ABIS.toList()
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
@@ -184,6 +185,7 @@ object PortApk {
         listen(context)
         val pending = Pending(pkg, portRecord(context, port), "${build.tag}\n${build.repo}\n${versionCode(info)}\n")
         SelfInstaller.install(context, apk, pkg, ACTION_STATUS) { id -> sessions[id] = pending }
+        onSubmitted(pkg)
         return null
     }
 
@@ -247,14 +249,14 @@ object PortApk {
                             pending.portRecord.writeText(pkg)
                         }
                         onChanged()
-                        onFinished()
+                        onFinished(pkg)
                     }
                     else -> {
                         val raw = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                         if (raw?.contains("NO_MATCHING_ABIS") == true) markIncompatible(app, pkg)
                         onFailed(pkg, failure(app, status, raw))
                         onChanged()
-                        onFinished()
+                        onFinished(pkg)
                     }
                 }
             }

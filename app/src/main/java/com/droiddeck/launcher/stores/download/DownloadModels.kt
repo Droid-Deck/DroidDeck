@@ -34,6 +34,8 @@ data class DownloadEntry(
     val interruptible: Boolean = true,
     val reusedBytes: Long = 0L,
     val appliedBytes: Long = 0L,
+    /** Set for jobs that are not a store install, e.g. "recomps:<port id>"; such rows open where they came from instead of a game. */
+    val origin: String? = null,
 ) {
     fun passed(s: DownloadStage): Boolean = state == DownloadState.INSTALLED || (stagesPassed and (1 shl s.ordinal)) != 0
 

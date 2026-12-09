@@ -14,7 +14,9 @@ object PortData {
     // What to copy: the whole game folder, or the one file the port asks for.
     // [only]: the files and folders to take, each placed at the top of the target (as instructions such as "copy
     // `main.pak` and `properties`" mean); empty takes the whole game folder.
-    class Plan(val source: File, val target: File, val shape: Shape, val only: List<File> = emptyList()) {
+    // [record]: where this copy notes which source file each output came from (in DroidDeck's own storage, since some
+    // ports check their folder's file list); a stopped copy reuses only outputs it can prove are the same file.
+    class Plan(val source: File, val target: File, val shape: Shape, val only: List<File> = emptyList(), val record: File? = null) {
         val onlyFile: File? get() = only.singleOrNull()?.takeIf { it.isFile }
         val zipFile: File get() = if (target.name.endsWith(".zip", ignoreCase = true)) target else File(target.parentFile, target.name + ".zip")
         val result: File get() = if (shape == Shape.ZIP) zipFile else onlyFile?.let { File(target, it.name) } ?: target
@@ -32,7 +34,8 @@ object PortData {
         file.canonicalPath.startsWith(root.canonicalPath.trimEnd('/') + "/")
     }.getOrDefault(false)
 
-    internal fun safeName(name: String): String = name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), " ").replace(Regex("\\s+"), " ").trim().ifEmpty { "Game" }
+    internal fun safeName(name: String): String = name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), " ").replace(Regex("\\s+"), " ").trim()
+        .takeIf { it.isNotEmpty() && it.any { c -> c != '.' } } ?: "Game"
 
     // Android keeps other apps' Android/data and Android/obb folders from every app but the owner since Android 11.
     fun isPrivateAppFolder(path: String?): Boolean {
@@ -77,12 +80,14 @@ object PortData {
 
     class Overlap : IOException("the target is inside the source or the source inside the target")
 
-    fun plan(port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: Shape, named: List<String> = emptyList()): Plan {
+    fun plan(port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: Shape, named: List<String> = emptyList(),
+             record: File? = null): Plan {
         need?.fileName?.let { name ->
             val only = PortMatch.locate(source, name)?.takeIf { it.isFile } ?: throw MissingFile(name)
-            return Plan(source, target, shape, listOf(only))
+            return Plan(source, target, shape, listOf(only), record)
         }
-        return Plan(source, target, shape, named.mapNotNull { PortMatch.locate(source, it) }.distinct())
+        // Every name picked must still be there; an empty list here would otherwise mean the whole folder.
+        return Plan(source, target, shape, named.map { PortMatch.locate(source, it) ?: throw MissingFile(it) }.distinct(), record)
     }
 
     // Which of the names a port's instructions mention this copy of the game has, so the page can offer them alone.
@@ -121,10 +126,26 @@ object PortData {
         return x.startsWith(y) || y.startsWith(x)
     }
 
-    // A copy this run made earlier: same size and the source's modified time, which each copied file is given. Two
-    // seconds of slack cover FAT's timestamps.
-    internal fun alreadyCopied(dest: File, item: Item): Boolean =
-        dest.isFile && dest.length() == item.size && kotlin.math.abs(dest.lastModified() - item.file.lastModified()) <= 2000
+    internal fun sourceKey(item: Item): String = "${item.file.absolutePath}|${item.size}|${item.file.lastModified()}"
+
+    // An output this copy (or a stopped one into the same folder) wrote from this very source file, still whole.
+    internal fun alreadyCopied(dest: File, item: Item, record: Map<String, String>): Boolean =
+        record[item.rel] == sourceKey(item) && dest.isFile && dest.length() == item.size
+
+    private fun readRecord(file: File?): MutableMap<String, String> = runCatching {
+        val json = org.json.JSONObject(file!!.readText())
+        json.keys().asSequence().associateWith { json.getString(it) }.toMutableMap()
+    }.getOrDefault(HashMap())
+
+    private fun writeRecord(file: File?, record: Map<String, String>) {
+        file ?: return
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(org.json.JSONObject(record).toString())
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
 
     // Each output is written to a temporary file of its own, created exclusively beside it, and only then moved over
     // the old one, so a failed copy never truncates a file that was already there.
@@ -178,12 +199,21 @@ object PortData {
             return zip
         }
         if (!plan.target.isDirectory && !plan.target.mkdirs()) throw IOException("could not create ${plan.target}")
-        for (item in list) {
-            if (cancelled()) throw InterruptedException()
-            val dest = File(plan.target, item.rel)
-            if (alreadyCopied(dest, item)) { done += item.size; progress(Progress(done, total, item.rel)); continue }
-            publish(dest) { part -> part.outputStream().use { pump(item.file, it, item.rel) } }
-            dest.setLastModified(item.file.lastModified())
+        val record = readRecord(plan.record)
+        var unsaved = 0
+        try {
+            for (item in list) {
+                if (cancelled()) throw InterruptedException()
+                val dest = File(plan.target, item.rel)
+                if (alreadyCopied(dest, item, record)) { done += item.size; progress(Progress(done, total, item.rel)); continue }
+                record.remove(item.rel)
+                publish(dest) { part -> part.outputStream().use { pump(item.file, it, item.rel) } }
+                dest.setLastModified(item.file.lastModified())
+                record[item.rel] = sourceKey(item)
+                if (++unsaved >= 50) { writeRecord(plan.record, record); unsaved = 0 }
+            }
+        } finally {
+            writeRecord(plan.record, record)
         }
         return plan.result
     }
