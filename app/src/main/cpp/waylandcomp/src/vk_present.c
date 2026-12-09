@@ -2968,7 +2968,9 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                  * acquire may have reported real device loss. Neither permits
                  * a completion-marker submit or another fence wait. */
                 if (g_dev_state != 1) {
-                    if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
+                    /* A failed acquire for a generated present terminates this
+                     * frame's timing interval even if no history update was staged. */
+                    vkp_framegen_timing_aborted();
                     if (history_staged) zfg_discard_history_update();
                     return -1;
                 }
