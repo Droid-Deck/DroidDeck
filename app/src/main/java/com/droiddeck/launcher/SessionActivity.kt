@@ -181,7 +181,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override val petBlocked: Boolean get() = drawerOpenState || pipUi || pcKeyboardOpen
     private var pipAutoEnter by mutableStateOf(false)
-    private var sessionSnapshotsPref by mutableStateOf(false)
     private var unfoldedControls by mutableStateOf(false)
     private var unfoldedControlsWithController by mutableStateOf(false)
     private var adaptiveSticks by mutableStateOf<Boolean?>(null)
@@ -1689,11 +1688,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
-    private fun setSessionSnapshots(on: Boolean) {
-        SessionPrefs.setSessionSnapshots(this, on)
-        sessionSnapshotsPref = on
-    }
-
     private val menuOnHud: (Boolean) -> Unit = { on -> SessionPrefs.setHudEnabled(this@SessionActivity, on); hudOn = on; hud.refresh() }
     private val menuOnHudOnlyDuringGame: (Boolean) -> Unit = { on ->
         SessionPrefs.setHudOnlyDuringGame(this@SessionActivity, on)
@@ -2083,8 +2077,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             snapshotsOn = SessionState.snapshotsOn,
             savingSnapshot = SessionState.savingSnapshot,
             onSaveToStorage = ::freezeSession,
-            sessionSnapshots = sessionSnapshotsPref.takeIf { SessionState.mode == SessionService.MODE_STEAM },
-            onSessionSnapshots = ::setSessionSnapshots,
             onResume = { SessionService.resume(this@SessionActivity) },
             fullscreenMode = sessionFullscreenMode,
             onFullscreenMode = { mode ->
@@ -2982,7 +2974,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun readPrefs() {
         pipAutoEnter = SessionPrefs.pipAutoEnter(this)
-        sessionSnapshotsPref = SessionPrefs.sessionSnapshots(this)
         unfoldedControls = SessionPrefs.unfoldedControls(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
         picturePosition = SessionPrefs.picturePosition(this, picturePortrait())

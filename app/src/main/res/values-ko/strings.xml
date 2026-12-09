@@ -4199,5 +4199,9 @@
     <string name="shader_prep_complete">완료</string>
     <string name="shader_prep_waiting">대기 중</string>
     <string name="shader_prep_failed">실패: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">수동으로 준비</string>
+    <string name="shader_prep_start">준비</string>
+    <string name="shader_prep_preparing">셰이더 준비 중</string>
     <string name="shader_prep_clear">셰이더 캐시 지우기</string>
 </resources>

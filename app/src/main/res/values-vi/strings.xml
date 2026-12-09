@@ -4199,5 +4199,9 @@
     <string name="shader_prep_complete">Hoàn tất</string>
     <string name="shader_prep_waiting">Đang chờ</string>
     <string name="shader_prep_failed">Thất bại: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Chuẩn bị thủ công</string>
+    <string name="shader_prep_start">Chuẩn bị</string>
+    <string name="shader_prep_preparing">Đang chuẩn bị shader</string>
     <string name="shader_prep_clear">Xóa bộ nhớ đệm shader</string>
 </resources>

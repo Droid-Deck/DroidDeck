@@ -2,6 +2,7 @@ package com.droiddeck.launcher.session
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -72,10 +73,17 @@ class ShaderPrecompManagerTest {
     @Test fun replayCommandRunsTheShippedReplayerWithAllArchives() {
         val cmd = ShaderPrecompManager.replayCommand(mapOf("TU_DEBUG" to "sysmem", "A_B" to "1"), listOf("/s/a.foz", "/s/b.foz"), 3)
         assertEquals(
-            listOf("/usr/bin/env", "A_B=1", "TU_DEBUG=sysmem", "/usr/local/bin/droiddeck-fossilize-replay", "--master-process", "--quiet-slave",
-                "--num-threads", "3", "--timeout-seconds", "30", "/s/a.foz", "/s/b.foz"),
+            listOf("/usr/bin/env", "A_B=1", "TU_DEBUG=sysmem", "/usr/local/bin/droiddeck-fossilize-replay",
+                "--progress", "--num-threads", "3", "--timeout-seconds", "30", "/s/a.foz", "/s/b.foz"),
             cmd,
         )
+    }
+
+    @Test fun progressLinesGivePipelinesDoneAndTotal() {
+        assertEquals(340448 to 1028873, ShaderPrecompManager.pipelineCount("Fossilize INFO: Pipelines 340448 / 1028873"))
+        assertEquals(0 to 0, ShaderPrecompManager.pipelineCount("Pipelines 0 / 0"))
+        assertNull(ShaderPrecompManager.pipelineCount("Fossilize INFO: Graphics pipelines: 12"))
+        assertNull(ShaderPrecompManager.pipelineCount("Pipelines 99999999999 / 1"))
     }
 
     @Test fun threadsUseHalfTheCoresUpToFour() {

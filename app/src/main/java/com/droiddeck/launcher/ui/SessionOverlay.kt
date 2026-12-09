@@ -415,8 +415,6 @@ class DrawerActions(
     val savingSnapshot: Boolean = false,
     val onSaveToStorage: () -> Unit = {},
     /** The snapshots setting, for Steam sessions; null hides it. */
-    val sessionSnapshots: Boolean? = null,
-    val onSessionSnapshots: (Boolean) -> Unit = {},
     val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val onOrientation: (Int) -> Unit = {},
     val fullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
@@ -1203,11 +1201,6 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
         )
         if (a.pipSupported) ToggleRow(host, "pip-auto", stringResource(R.string.pip_auto), null,
             a.pipAutoEnter, chipModifier = track("pip-auto"), onChange = a.onPipAutoEnter)
-        a.sessionSnapshots?.let { on ->
-            ToggleRow(host, "session-snapshots", stringResource(R.string.session_snapshots),
-                stringResource(R.string.session_snapshots_hint), on,
-                chipModifier = track("session-snapshots"), onChange = a.onSessionSnapshots)
-        }
     }
     if (a.isHomeApp) SettingsGroup(stringResource(R.string.drawer_android_apps), key = "session-apps",
         detail = a.androidApps.take(3).joinToString(", ") { it.label }) {
