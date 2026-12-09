@@ -587,6 +587,8 @@ private fun GameFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatal
             else -> Dest.NEW_FOLDER
         })
     }
+    // A store download is written as a folder: a ZIP chosen before it gives way to a new folder, the one shown.
+    LaunchedEffect(remote, dest) { if (remote != null && dest == Dest.ZIP) dest = Dest.NEW_FOLDER }
     var present by remember(key, source) { mutableStateOf(emptyList<String>()) }
     var onlyNamed by remember(key, source) { mutableStateOf(false) }
     LaunchedEffect(key, source) {

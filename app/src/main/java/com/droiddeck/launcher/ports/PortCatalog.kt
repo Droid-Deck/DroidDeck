@@ -222,7 +222,8 @@ object PortCatalog {
     // macOS game (its launcher compares the executable and GOG's libraries against that build). Null: any store.
     private val STORE_ONLY = Regex("(?i)\\b(gog|steam)\\s+(?:release|version|build|copy)\\b|\\((gog|steam)\\)")
     private val KNOWN_STORE = mapOf("cyport" to Store.GOG)
-    private val EITHER_STORE = Regex("(?i)\\b(?:steam\\s*(?:or|/|and)\\s*gog|gog\\s*(?:or|/|and)\\s*steam)\\b")
+    private val EITHER_STORE = Regex("(?i)\\b(?:steam(?:\\s+(?:version|release|build|copy))?\\s*(?:or|/|and)\\s*(?:the\\s+)?gog|" +
+        "gog(?:\\s+(?:version|release|build|copy))?\\s*(?:or|/|and)\\s*(?:the\\s+)?steam)\\b")
 
     internal fun storeOnly(port: Port, need: DataNeed?): Store? = KNOWN_STORE[port.id] ?: need?.let { n ->
         val names = STORE_ONLY.findAll(n.text).map { m -> m.groupValues.drop(1).first { it.isNotEmpty() }.lowercase() }.toSet()
