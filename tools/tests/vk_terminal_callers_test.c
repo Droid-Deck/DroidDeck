@@ -83,7 +83,8 @@ int vkp_effects_upscaling(void) { return 0; }
 int vkp_effects_sharpening(void) { return 0; }
 int vkp_effects_postprocessing(void) { return 0; }
 void vkp_effects_release_generated_sources(void) {}
-int vkp_effects_prepare_generated(void) { assert(0); return 0; }
+int vkp_effects_light_upscaler(void) { return 0; }
+int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) { (void)in_w; (void)in_h; (void)out_w; (void)out_h; assert(0); return 0; }
 VkImage vkp_effects_run_before_generated(VkCommandBuffer c, VkImage i, int w, int h, int *rw, int *rh) {
     assert(0); *rw = w; *rh = h; return i;
 }
@@ -108,6 +109,16 @@ int vkp_framegen_run(VkCommandBuffer c, VkImage s, VkImageView v, int w, int h,
     return generated;
 }
 void vkp_framegen_presented(int n) { ++presented_notifications; }
+void vkp_framegen_set_layer_timing(int layer) {}
+void vkp_framegen_completed(void) {}
+void zfg_discard_history_update(void) {}
+void zfg_commit_history_update(void) {}
+int vkp_framegen_lsfg_npu(void) { return 0; }
+int vkp_framegen_queue_ready(int make_room) { return 0; }
+int vkp_framegen_queue_out(VkCommandBuffer c, VkImage g[VKP_FG_MAX_GENERATIONS], VkImage *r, int *w, int *h) { return 0; }
+VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) { return VK_NULL_HANDLE; }
+int vkp_framegen_queue_out_direct(VkCommandBuffer c, const VkImage *di, const VkImageView *dv, int dc,
+                                  VkImage g[VKP_FG_MAX_GENERATIONS], VkImage *r, int *w, int *h) { return 0; }
 void vkp_gpu_busy_device(VkPhysicalDevice p, VkDevice d, uint32_t f) {}
 void vkp_gpu_busy_device_lost(void) {}
 void hdrc_bind_device(VkDevice d, const VkPhysicalDeviceMemoryProperties *m) {}
@@ -202,6 +213,11 @@ static void setup(int extra) {
 
 /* Probe the public GPU entry points after a terminal result. This includes an
  * active off-screen pass and consumed release fds, not just the render guard. */
+static int blit_one(struct vkp_image *src, struct vkp_image *dst, int wait_fd) {
+    const struct vkp_blit b = {.src = src, .dst = dst, .wait_fd = wait_fd};
+    return vkp_blit_images(&b, 1);
+}
+
 static void assert_stopped(void) {
     assert(g_dev_state == -3 || (g_dev_state == -2 && g_recovery_attempted));
     unsigned before = operations, before_destroys = destroys;
@@ -220,7 +236,7 @@ static void assert_stopped(void) {
     assert(vkp_image_readback(&src, &pixel, 1) == -1);
     assert(vkp_pass_begin(64, 64, NULL, 0, NULL, NULL) == -1);
     int fd[2]; assert(pipe(fd) == 0);
-    assert(vkp_blit_image(&src, &dst, fd[0]) == -1);
+    assert(blit_one(&src, &dst, fd[0]) == -1);
     errno = 0; assert(close(fd[0]) == -1 && errno == EBADF); close(fd[1]);
     g_pass.active = 1;
     assert(pipe(fd) == 0);
@@ -263,7 +279,7 @@ static void upload_wait_error(int single_pixel) {
     memcpy(saved, bytes, sizeof(saved));
     struct vkp_image dst = {.image = (VkImage)(uintptr_t)9, .blit_dst = 1, .w = img->w, .h = img->h};
     fence_answer = VK_ERROR_OUT_OF_HOST_MEMORY;
-    assert(vkp_blit_image(img, &dst, -1) == -1);
+    assert(blit_one(img, &dst, -1) == -1);
     assert(g_dev_state == -3 && submits == 1 && waits == 1);
     memset(data, 0x7e, sizeof(data));
     if (single_pixel) take_pixel(&s, data, &resource); else take_shm(&s, &b, &resource);
@@ -311,10 +327,24 @@ int main(int argc, char **argv) {
         struct vkp_image src = {.image = (VkImage)(uintptr_t)7, .w = 1, .h = 1};
         struct vkp_image dst = {.image = (VkImage)(uintptr_t)8, .w = 1, .h = 1, .blit_dst = 1};
         fence_timeouts = 3;
-        assert(vkp_blit_image(&src, &dst, -1) == 0);
+        assert(blit_one(&src, &dst, -1) == 0);
         assert(g_dev_state == 1 && submits == 1 && waits == 4 && destroys == 0);
-        assert(vkp_blit_image(&src, &dst, -1) == 0);
+        assert(blit_one(&src, &dst, -1) == 0);
         assert(g_dev_state == 1 && submits == 2 && waits == 5 && destroys == 0);
+        free(g_images);
+    }
+    else if (!strcmp(name, "blit-batched")) {
+        setup(0);
+        struct vkp_image a = {.image = (VkImage)(uintptr_t)7, .w = 4, .h = 4};
+        struct vkp_image b = {.image = (VkImage)(uintptr_t)8, .w = 1, .h = 1};
+        struct vkp_image da = {.image = (VkImage)(uintptr_t)9, .w = 4, .h = 4, .blit_dst = 1};
+        struct vkp_image db = {.image = (VkImage)(uintptr_t)10, .w = 1, .h = 1, .blit_dst = 1};
+        const struct vkp_blit both[2] = {{.src = &a, .dst = &da, .wait_fd = -1}, {.src = &b, .dst = &db, .wait_fd = -1}};
+        assert(vkp_blit_images(both, 2) == 0);
+        assert(g_dev_state == 1 && submits == 1 && waits == 1 && destroys == 0);
+        const struct vkp_blit bad[2] = {{.src = &a, .dst = &da, .wait_fd = -1}, {.src = &b, .dst = &b, .wait_fd = -1}};
+        assert(vkp_blit_images(bad, 2) == -1);
+        assert(submits == 1 && waits == 1);
         free(g_images);
     }
     else if (!strcmp(name, "normal") || !strcmp(name, "framegen")) {

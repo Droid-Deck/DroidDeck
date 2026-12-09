@@ -36,9 +36,11 @@ GAMESCOPE_PATCHES="0117-wsi-cache-present-bypass-check.patch 0119-wsi-default-im
 VULKAN_HEADERS_TAG=v1.4.341
 # The bionic DroidDeck-Proton layer the pack is made for: linked against (libwayland-client) and checked against, not packed.
 # Layer v18: DroidDeck-Proton 11-14.1 (Valve Wine a47c73f52fd7, as GE-Proton11-14), the build Bannerlator ships; it
-# carries the ARM64EC code-map and unwind fixes the 12.8 layer had (5ebfaa6f, 2515a989, e88fab40).
-LAYER_URL=https://github.com/The412Banner/proton-wine/releases/download/build-bionic-layers-20261124-v18/DroidDeck-proton-11.0-14.1-arm64ec.wcp
-LAYER_SHA256=bf94176180e96584185835f9e80b168666f9fa752aa9583cfedb8fe493134ff6   # proton-wine 1a5735e7 (run 45926928349)
+# carries the ARM64EC code-map and unwind fixes the 12.8 layer had (5ebfaa6f, 2515a989, e88fab40). This build adds the
+# original Xbox fixes on top of v18 (special APC delivery, boot video aperture, 0 timer resolution: each off unless
+# droiddeck-game-env sets its variable; FileAllocationInfo, MFCreateWaveFormatEx NULL size).
+LAYER_URL=https://github.com/The412Banner/proton-wine/releases/download/build-bionic-layers-20261203-ogxbox/DroidDeck-proton-11.0-14.1-arm64ec.wcp
+LAYER_SHA256=a779747c880c64bacc0171cf26822f3398eaf32f0b214bca3448a95bf4127a90   # proton-wine ee646200 (run 47122517177)
 LAYER_VERSION=14.1
 # Packed into the DroidDeck-Bionic tool next to the layer: FEX with Android-built unix libraries, and default
 # DXVK / VKD3D-Proton (DroidDeck components can swap these in files/lib/wine/{dxvk,vkd3d-proton} later).
@@ -181,10 +183,10 @@ for j in gpu_load:gpuload; do
 done
 
 echo "== DroidDeck fake input (app/src/main/cpp/fakeinput_steam.cpp), heap-tagging off, window tagger"
-"$CXX" -shared -fPIC -O2 -Wall -Wno-attributes -pthread -std=c++17 "$ROOT/app/src/main/cpp/fakeinput_steam.cpp" \
+"$CXX" -shared -fPIC -O2 -Wall -Wno-attributes -pthread -std=c++17 -fno-exceptions "$ROOT/app/src/main/cpp/fakeinput_steam.cpp" \
   -ldl -static-libstdc++ -o "$PACK/preload/libfakeinput.so"
 "$CC" -shared -fPIC -O2 -Wall "$HERE/notag.c" -ldl -o "$PACK/preload/libnotag.so"
-"$CC" -shared -fPIC -O2 -Wall "$HERE/execshim.c" -ldl -o "$PACK/preload/libexecshim.so"
+"$CC" -shared -fPIC -O2 -Wall "$HERE/execshim.c" "$HERE/handoff.c" -ldl -o "$PACK/preload/libexecshim.so"
 "$CC" -shared -fPIC -O2 -Wall -Wextra -fvisibility=hidden "$HERE/steamshm.c" -ldl -o "$PACK/preload/libsteamshm.so"
 "$CC" -O2 -Wall "$HERE/gstag.c" -o "$PACK/bin/gstag"
 "$STRIP" --strip-unneeded "$PACK/layer/"*.so "$PACK/preload/"*.so "$PACK/bin/gstag"
@@ -238,6 +240,16 @@ cp "$WORK/FEX/system32/"*.dll "$T/files/runtime/fex/aarch64-windows/"
 install -m 755 "$HERE/tool/proton" "$T/proton"
 install -m 755 "$HERE/tool/launch.sh" "$T/bionic/launch.sh"
 cp "$HERE/tool/desktop.reg" "$HERE/tool/Xdefaults" "$T/bionic/"
+# dd-directcontroller: the XInput DLLs launch.sh puts in the prefix of a game set to start without Steam, and the
+# host test of their ring reader
+"$HERE/dd-directcontroller/build.sh" host "$WORK/dd-directcontroller-host"
+"$WORK/dd-directcontroller-host/host_test"
+"$HERE/dd-directcontroller/build.sh" dlls "$T/bionic/dd-directcontroller"
+# ... and its DirectInput DLLs (dinput.dll / dinput8.dll, Rust, dd-directcontroller/dinput) next to them: the host
+# tests of their ring reader and Wine models, the DLLs, and their exports against this layer's own builtins
+"$HERE/dd-directcontroller/dinput/build.sh" host
+"$HERE/dd-directcontroller/dinput/build.sh" dlls "$T/bionic/dd-directcontroller"
+"$HERE/dd-directcontroller/dinput/build.sh" wine-check "$T/bionic/dd-directcontroller" "$T/files/lib/wine"
 cp "$HERE/tool/toolmanifest.vdf" "$T/"
 # The name Steam registers the tool under ends in -Proton: Steam maps Windows save folders (WinAppDataLocal, WinMyDocuments
 # ...) into compatdata/<app>/pfx only for tools whose name contains "proton" (a case-insensitive search in

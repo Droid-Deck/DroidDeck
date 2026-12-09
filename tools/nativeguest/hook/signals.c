@@ -10,6 +10,12 @@
 #define SYS_SECCOMP 1
 #endif
 
+#if defined(__aarch64__)
+#define DDNATV_HOST_AUDIT_ARCH 0xC00000B7U
+#else
+#define DDNATV_HOST_AUDIT_ARCH 0x40000028U
+#endif
+
 static int (*get_real_sigaction(void))(int, const struct sigaction *, struct sigaction *);
 
 // A program's own SIGSYS handler, for the traps of a seccomp filter it installed itself (Firefox's
@@ -33,10 +39,38 @@ static void remember_app_sigsys(const struct sigaction *act, struct sigaction *o
     }
 }
 
+#if defined(__aarch64__)
+// An id change the filter refused: root's succeed, an ordinary user's only to the ids it has (as in
+// identity.c). setfsuid() and setfsgid() return the id they had.
+static long sigsys_id_change(int nr, const unsigned long long *regs, long ret_val) {
+    if (!app_user_mode()) return ret_val;
+    uint32_t a = (uint32_t)regs[0], b = (uint32_t)regs[1], c = (uint32_t)regs[2];
+    switch (nr) {
+    case 146: return may_set_ids(0, a, UINT32_MAX, UINT32_MAX) ? 0 : -EPERM; // setuid
+    case 144: return may_set_ids(1, a, UINT32_MAX, UINT32_MAX) ? 0 : -EPERM; // setgid
+    case 145: return may_set_ids(0, a, b, UINT32_MAX) ? 0 : -EPERM;          // setreuid
+    case 143: return may_set_ids(1, a, b, UINT32_MAX) ? 0 : -EPERM;          // setregid
+    case 147: return may_set_ids(0, a, b, c) ? 0 : -EPERM;                   // setresuid
+    case 149: return may_set_ids(1, a, b, c) ? 0 : -EPERM;                   // setresgid
+    case 151: return (long)app_uid_now();                                    // setfsuid
+    case 152: return (long)app_gid_now();                                    // setfsgid
+    case 159: return -EPERM;                                                 // setgroups
+    default: return ret_val;
+    }
+}
+#endif
+
 // Intercept SECCOMP blocked syscalls (SIGSYS), resolve sandbox/landlock gracefully, and advance PC
 static void ddnatv_sigsys_handler(int sig, siginfo_t *info, void *ctx) {
     if (!ctx || !info) return;
-    if (info->si_code != SYS_SECCOMP) {
+    if (clockshift_sigsys(info, (ucontext_t *)ctx)) return;
+    int host_trap = info->si_code == SYS_SECCOMP && info->si_errno == 0 && info->si_arch == DDNATV_HOST_AUDIT_ARCH;
+    if (!host_trap && g_app_sigsys_set) {
+        if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
+        else g_app_sigsys.sa_handler(sig);
+        return;
+    }
+    if (!host_trap) {
         int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
         if (real_sig) {
             struct sigaction sa_dfl;
@@ -48,15 +82,13 @@ static void ddnatv_sigsys_handler(int sig, siginfo_t *info, void *ctx) {
         raise(sig);
         return;
     }
-    if (info->si_errno != 0 && g_app_sigsys_set) {
-        if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
-        else g_app_sigsys.sa_handler(sig);
-        return;
-    }
     ucontext_t *uctx = (ucontext_t *)ctx;
 
     int sys_nr = info->si_syscall;
     long ret_val = is_sigsys_synthetic_success_syscall(sys_nr) ? 0 : -ENOSYS;
+#if defined(__aarch64__)
+    ret_val = sigsys_id_change(sys_nr, uctx->uc_mcontext.regs, ret_val);
+#endif
 
 #if defined(__aarch64__)
     uctx->uc_mcontext.regs[0] = (uint64_t)ret_val;
@@ -150,10 +182,83 @@ __attribute__((constructor(101))) static void install_sigsys_handler(void) {
     real_sig(SIGSYS, &sa, NULL);
 }
 
+// SIGCHLD in a session with a parents file (handoff.c, DD_PARENTS): the program's action as it set it
+// runs from ddnatv_sigchld_handler(), which then reaps the children no wait will come for
+// (ddh_reap_unclaimed()). sigaction() shows the program its own action. A program that leaves SIGCHLD
+// alone gets the handler only when DD_REAP_ADOPTED names it: with a handler, poll(), sleep() and the
+// like return EINTR when a child exits, which a program that never had one may not expect.
+static struct sigaction g_app_sigchld;
+static int g_sigchld_managed;
+static int g_sigchld_on_default;
+
+static void ddh_reap_unclaimed(void);
+static int ddh_listed(const char *list, const char *name, char *const argv[]);
+static int ddnatv_apply_sigchld(int (*real_sig)(int, const struct sigaction *, struct sigaction *));
+
+static void ddnatv_sigchld_handler(int sig, siginfo_t *info, void *ctx) {
+    struct sigaction app = g_app_sigchld;
+    if (app.sa_handler != SIG_DFL && app.sa_handler != SIG_IGN) {
+        if (app.sa_flags & SA_RESETHAND) {
+            // as the kernel would: the default from now on, with the handler only for a named program
+            g_app_sigchld.sa_handler = SIG_DFL;
+            g_app_sigchld.sa_flags &= ~(SA_SIGINFO | SA_RESETHAND);
+            int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
+            int saved = errno;
+            if (real_sig) ddnatv_apply_sigchld(real_sig);
+            errno = saved;
+        }
+        if (app.sa_flags & SA_SIGINFO) app.sa_sigaction(sig, info, ctx);
+        else app.sa_handler(sig);
+    }
+    ddh_reap_unclaimed();
+}
+
+// Puts g_app_sigchld into effect: as it is where the kernel reaps every child itself (SIG_IGN,
+// SA_NOCLDWAIT) or the program wants no handler and is not named, else through the handler above.
+static int ddnatv_apply_sigchld(int (*real_sig)(int, const struct sigaction *, struct sigaction *)) {
+    const struct sigaction *app = &g_app_sigchld;
+    int handler = app->sa_handler != SIG_DFL && app->sa_handler != SIG_IGN;
+    if (app->sa_handler == SIG_IGN || (app->sa_flags & SA_NOCLDWAIT) || (!handler && !g_sigchld_on_default))
+        return real_sig(SIGCHLD, app, NULL);
+    struct sigaction k;
+    memset(&k, 0, sizeof(k));
+    k.sa_sigaction = ddnatv_sigchld_handler;
+    k.sa_mask = app->sa_mask;
+    k.sa_flags = SA_SIGINFO | (handler ? (app->sa_flags & ~(SA_SIGINFO | SA_RESETHAND)) : (SA_RESTART | SA_NOCLDSTOP));
+    return real_sig(SIGCHLD, &k, NULL);
+}
+
+static int ddnatv_sigchld_action(int (*real_sig)(int, const struct sigaction *, struct sigaction *),
+                                 const struct sigaction *act, struct sigaction *oldact) {
+    struct sigaction prev = g_app_sigchld;
+    if (act) {
+        g_app_sigchld = *act;
+        if (ddnatv_apply_sigchld(real_sig) != 0) {
+            int err = errno;
+            g_app_sigchld = prev;
+            errno = err;
+            return -1;
+        }
+    }
+    if (oldact) *oldact = prev;
+    return 0;
+}
+
+// From the hook's start (handoff.c), once the parents file is open
+static void ddnatv_manage_sigchld(void) {
+    if (!getenv("DD_PARENTS")) return;
+    int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
+    if (!real_sig || real_sig(SIGCHLD, NULL, &g_app_sigchld) != 0) return;
+    const char *named = getenv("DD_REAP_ADOPTED");
+    g_sigchld_on_default = named && ddh_listed(named, program_invocation_short_name, NULL);
+    if (ddnatv_apply_sigchld(real_sig) == 0) g_sigchld_managed = 1;
+}
+
 int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact) {
     int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
     if (!real_sig) return -1;
 
+    if (signum == SIGCHLD && g_sigchld_managed) return ddnatv_sigchld_action(real_sig, act, oldact);
     if (signum == SIGSYS) {
         if (act && act->sa_sigaction == ddnatv_sigsys_handler) {
             return real_sig(signum, act, oldact);
@@ -168,6 +273,7 @@ int rt_sigaction(int signum, const struct sigaction *act, struct sigaction *olda
     static int (*orig_rt_sigaction)(int, const struct sigaction *, struct sigaction *, size_t) = NULL;
     if (!orig_rt_sigaction) orig_rt_sigaction = (int (*)(int, const struct sigaction *, struct sigaction *, size_t))dlsym(RTLD_NEXT, "rt_sigaction");
 
+    if (signum == SIGCHLD && g_sigchld_managed) return sigaction(signum, act, oldact);
     if (signum == SIGSYS) {
         if (act && act->sa_sigaction == ddnatv_sigsys_handler) {
             return orig_rt_sigaction ? orig_rt_sigaction(signum, act, oldact, sigsetsize) : 0;
@@ -186,6 +292,16 @@ typedef void (*sighandler_t)(int);
 sighandler_t signal(int signum, sighandler_t handler) {
     static sighandler_t (*orig_signal)(int, sighandler_t) = NULL;
     if (!orig_signal) orig_signal = (sighandler_t (*)(int, sighandler_t))dlsym(RTLD_NEXT, "signal");
+    if (signum == SIGCHLD && g_sigchld_managed) {
+        // glibc's signal(): BSD semantics
+        struct sigaction act, old;
+        memset(&act, 0, sizeof(act));
+        act.sa_handler = handler;
+        act.sa_flags = SA_RESTART;
+        sigemptyset(&act.sa_mask);
+        sigaddset(&act.sa_mask, SIGCHLD);
+        return sigaction(SIGCHLD, &act, &old) == 0 ? old.sa_handler : SIG_ERR;
+    }
     if (signum == SIGSYS) {
         struct sigaction act, old;
         memset(&act, 0, sizeof(act));

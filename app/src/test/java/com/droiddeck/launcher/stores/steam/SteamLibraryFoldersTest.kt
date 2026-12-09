@@ -138,6 +138,48 @@ class SteamLibraryFoldersTest {
         assertEquals("/mnt/droiddeck-lib/1/x86-64", libraries[2].guest)
     }
 
+    @Test fun fallsBackToConfigOnlyUntilSteamappsRegistryExists() {
+        val root = Files.createTempDirectory("steam-library-registry").toFile()
+        try {
+            val config = File(root, "config/libraryfolders.vdf")
+            config.parentFile!!.mkdirs()
+            config.writeText(vdf)
+            assertEquals(SteamLibraryFolders.parse(vdf), SteamLibraryFolders.read(root))
+
+            val primary = File(root, "steamapps/libraryfolders.vdf")
+            primary.parentFile!!.mkdirs()
+            primary.writeText("incomplete write")
+            assertEquals(SteamLibraryFolders.parse(vdf), SteamLibraryFolders.read(root))
+
+            primary.writeText(""" "libraryfolders" { "0" { "path" "/root/.local/share/Steam" } } """)
+            assertEquals(listOf(armAliases.first()), SteamLibraryFolders.read(root).map { it.path })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun newlyAddedLibrariesArePendingWithoutDuplicatingSteamAliases() {
+        val pending = SteamLibraryFolders.Library("/mnt/droiddeck-lib/2/x86-64", File(lib, "second/x86-64"), "Second", false)
+        val cardLibrary = SteamLibraryFolders.Library("/mnt/droiddeck-sd", card, "Card", false)
+        val cardAlias = cardLibrary.copy(guest = "/mnt/bannerlator-sd")
+        val x64Library = SteamLibraryFolders.Library("/mnt/droiddeck-lib/1/x86-64", File(lib, "x86-64"), "First", false)
+        val x64Registered = x64Library.copy(guest = x64Library.guest + "/")
+        assertEquals(
+            listOf(pending),
+            SteamLibraryFolders.awaitingRegistration(listOf(cardLibrary, x64Library, pending), listOf(cardAlias, x64Registered), File::getPath),
+        )
+        assertTrue(
+            SteamLibraryFolders.awaitingRegistration(listOf(pending), listOf(pending), File::getPath).isEmpty(),
+        )
+    }
+
+    @Test fun sharedCrossClientViewIsNotAnOwnedLibrary() {
+        val libraries = SteamLibraryFolders.resolve(
+            SteamLibraryFolders.parse(vdf), armAliases.first(), armAliases, armRoot, mounts, rootfs,
+        )
+        assertEquals(listOf("/root/.droiddeck-x64/shared/x86-64"), libraries.filter { it.sharedView }.map { it.guest })
+    }
+
     @Test fun aGuestPathWithoutItsBindIsNotAnInstallTarget() {
         assertNull(SteamLibraryFolders.hostFor("/mnt/droiddeck-sd", emptyList(), rootfs))
         assertNull(SteamLibraryFolders.hostFor("/root/Games/Gone", mounts, rootfs))
