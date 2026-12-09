@@ -2190,11 +2190,24 @@ static int rebuilt_by_its_parent(pid_t pid) {
   return 0;
 }
 
+// The Agent tab's programs (AgentHost.guest gives them DD_AGENT=1) run in the same userland and load the session
+// preload too. They are not the session's: a save that took them would end the agent with it. is_excluded() asks
+// this of every ancestor, so a program started with a cleared environment (env -i) is still the agent's.
+static int agent_process(pid_t pid) {
+  static char env[65536];
+  char path[64];
+  snprintf(path, sizeof(path), "/proc/%d/environ", pid);
+  int n = read_text(path, env, sizeof(env));
+  for (int at = 0; n > 0 && at < n; at += (int)strlen(env + at) + 1)
+    if (!strcmp(env + at, "DD_AGENT=1")) return 1;
+  return 0;
+}
+
 static int is_excluded(pid_t pid) {
   for (int depth = 0; pid > 1 && depth < 64; pid = parent_of(pid), depth++) {
     for (int i = 0; i < nexcluded; i++)
       if (pid == excluded[i]) return 1;
-    if (log_writer(pid) || rebuilt_by_its_parent(pid)) return 1;
+    if (log_writer(pid) || rebuilt_by_its_parent(pid) || agent_process(pid)) return 1;
   }
   return 0;
 }
@@ -2248,18 +2261,6 @@ static int lingering(pid_t pid) {
   return rsys(SYS_process_vm_readv, pid, (long)&l, 1, (long)&r, 1, 0) == sizeof(value) && value;
 }
 
-// The Agent tab's programs (AgentHost.guest gives them DD_AGENT=1) run in the same userland and load the session
-// preload too. They are not the session's: a save that took them would end the agent with it.
-static int agent_process(pid_t pid) {
-  static char env[65536];
-  char path[64];
-  snprintf(path, sizeof(path), "/proc/%d/environ", pid);
-  int n = read_text(path, env, sizeof(env));
-  for (int at = 0; n > 0 && at < n; at += (int)strlen(env + at) + 1)
-    if (!strcmp(env + at, "DD_AGENT=1")) return 1;
-  return 0;
-}
-
 // Every guest process of the session (they all load the session preload) that is not excluded.
 static int session_processes(pid_t *out, int max) {
   int n = 0;
@@ -2267,7 +2268,7 @@ static int session_processes(pid_t *out, int max) {
   struct dirent *e;
   while (d && (e = readdir(d)) && n < max) {
     pid_t pid = (pid_t)atoi(e->d_name);
-    if (pid <= 0 || is_excluded(pid) || !process_alive(pid) || agent_process(pid)) continue;
+    if (pid <= 0 || is_excluded(pid) || !process_alive(pid)) continue;
     if (lingering(pid)) {
       say("%d has exited and only lingers: left out", pid);
       continue;
