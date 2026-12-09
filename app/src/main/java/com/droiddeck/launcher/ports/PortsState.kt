@@ -52,7 +52,7 @@ object PortsState {
 
     // The saved records, and the keys whose folders are verified gone.
     private fun readDelivered(app: Context): Pair<Map<String, String>, Map<String, String>> = runCatching {
-        val json = org.json.JSONObject(deliveredFile(app).readText())
+        val json = org.json.JSONObject(String(android.util.AtomicFile(deliveredFile(app)).readFully()))
         // A folder that is gone counts only when DroidDeck can see the whole of shared storage.
         val sees = runCatching { !com.droiddeck.launcher.files.AllFilesAccess.missing() }.getOrDefault(false)
         val all = json.keys().asSequence().associateWith { json.getString(it) }
@@ -71,10 +71,15 @@ object PortsState {
         val snapshot = delivered
         worker.execute {
             runCatching {
-                val file = deliveredFile(app).apply { parentFile?.mkdirs() }
-                val part = File(file.path + ".part")
-                part.writeText(org.json.JSONObject(snapshot).toString())
-                if (!part.renameTo(file)) { file.delete(); check(part.renameTo(file)) { "rename failed" } }
+                val file = android.util.AtomicFile(deliveredFile(app).apply { parentFile?.mkdirs() })
+                val out = file.startWrite()
+                try {
+                    out.write(org.json.JSONObject(snapshot).toString().toByteArray())
+                    file.finishWrite(out)
+                } catch (e: Exception) {
+                    file.failWrite(out)
+                    throw e
+                }
             }.onFailure { Log.w(TAG, "delivered: $it") }
         }
     }
