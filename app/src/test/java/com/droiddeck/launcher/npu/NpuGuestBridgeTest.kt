@@ -66,6 +66,7 @@ class NpuGuestBridgeTest {
         File(graphs, "directory.bin").mkdir()
         File(graphs, "empty.bin").createNewFile()
         File(graphs, "bad,name.bin").writeText("graph")
+        File(graphs, "._nf4_k1h_540.bin").writeText("AppleDouble metadata")
         File(graphs, "graph.bin.bak").writeText("graph")
 
         assertEquals(listOf("nf4_k1h", "nf4_k1h_540"), velaGraphStems(graphs))

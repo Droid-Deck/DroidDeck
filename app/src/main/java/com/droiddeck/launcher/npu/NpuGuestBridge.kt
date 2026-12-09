@@ -49,7 +49,7 @@ internal fun velaGraphStems(directory: File): List<String> = directory.listFiles
     .asSequence()
     .filter { it.extension == "bin" && it.isFile && it.canRead() && it.length() > 0 }
     .map { it.nameWithoutExtension }
-    .filter { it.isNotEmpty() && ',' !in it }
+    .filter { it.isNotEmpty() && !it.startsWith('.') && ',' !in it }
     .sorted()
     .toList()
 
