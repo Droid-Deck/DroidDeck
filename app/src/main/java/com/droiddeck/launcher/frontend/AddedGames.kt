@@ -412,6 +412,22 @@ object AddedGames {
         Log.i(TAG, "games: bound $dir at $guest")
     }
 
+    internal fun seededShortcutOrigins(context: Context): Map<String, String> {
+        val removed = SessionPrefs.removedAddedGames(context).toSet()
+        return buildMap {
+            for (entry in AddedExes.list(context)) {
+                if (entry.folder in removed) continue
+                val appId = SessionPrefs.addedGameStoredAppId(context, entry.folder) ?: continue
+                val guest = guestPath(context, File(entry.folder)) ?: continue
+                val origin = com.droiddeck.launcher.stores.epic.EpicClient.gameId(appId)
+                put(guest, origin)
+                if (guest == LIBRARY || guest.startsWith("$LIBRARY/")) {
+                    put(LEGACY_LIBRARY + guest.removePrefix(LIBRARY), origin)
+                }
+            }
+        }
+    }
+
     internal fun unmountedShortcuts(
         context: Context,
         listed: List<Library.SteamGame>,

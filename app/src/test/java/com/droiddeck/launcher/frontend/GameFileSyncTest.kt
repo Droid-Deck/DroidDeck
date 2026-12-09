@@ -196,6 +196,81 @@ class GameFileSyncTest {
         GameFileSync.disable(context)
     }
 
+    @Test fun seededManifestRetainsTheAddedOriginWithoutClaimingAnUnrelatedNativeInstall() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        listOf("usr/bin/gamescope", LinuxRuntime.SESSION_SCRIPT.removePrefix("/")).forEach { path ->
+            File(root, path).apply { parentFile!!.mkdirs(); writeText("") }
+        }
+        AddonPack.PROOT.file(context, AddonPack.COMPLETE).apply { parentFile!!.mkdirs(); writeText("") }
+        SessionPrefs.setGameStorage(context, SessionPrefs.GAME_STORAGE_OFF, "")
+        SessionPrefs.setAddedGamesDirs(context, emptyList())
+        val steam = SessionPrefs.activeSteamRoot(context)
+        val steamapps = File(steam, "steamapps").apply { mkdirs() }
+        val common = File(steamapps, "common").apply { mkdirs() }
+        val bind = File(context.filesDir, "seeded-card").apply { mkdirs() }
+        val guest = "${AddedGames.GUEST_DIR}/seeded"
+        SessionPrefs.setGameFolderBinds(context, listOf(bind.path to guest))
+        val addedId = 0xC0FFEE31L
+        val unrelatedAddedId = 0xC0FFEE32L
+        val imported = File(bind, "Imported Source")
+        val unrelated = File(bind, "Other Source")
+        for ((dir, id) in listOf(imported to addedId, unrelated to unrelatedAddedId)) {
+            assertTrue(dir.mkdirs())
+            val exe = File(dir, "Game.exe").apply { writeText("game") }
+            AddedExes.put(context, AddedExes.Entry(dir.path, exe.path))
+            SessionPrefs.addedGameAppId(context, dir.path, id)
+        }
+        val routes = File(steam, "userdata/42/config/.droiddeck-routes.json").apply {
+            parentFile!!.mkdirs()
+            writeText(org.json.JSONObject().put(addedId.toString(), 620).put(unrelatedAddedId.toString(), 440).toString())
+        }
+        // Steam seeds a symlink to the guest path, not to the Android host path.
+        java.nio.file.Files.createSymbolicLink(File(common, "DroidDeck-620").toPath(), File("$guest/${imported.name}").toPath())
+        File(common, "Native Install").mkdirs()
+        fun manifest(id: Int, name: String, installDir: String) = File(steamapps, "appmanifest_$id.acf").apply {
+            writeText("""
+                "AppState"
+                {
+                    "name" "$name"
+                    "StateFlags" "4"
+                    "installdir" "$installDir"
+                }
+            """.trimIndent())
+        }
+        val seeded = manifest(620, "Steam Import", "DroidDeck-620")
+        val native = manifest(440, "Native Install", "Native Install")
+        assertEquals(setOf(620, 440), AddedGames.scan(context).map { it.steamAppId }.toSet())
+        val games = Library.launchableGames(context, strictRead = true)
+        assertEquals(listOf("internal"), games.filter { it.gameId == 620L }.map { it.library })
+        assertEquals(listOf("internal"), games.filter { it.gameId == 440L }.map { it.library })
+        val exports = File(context.filesDir, "exports-seeded").apply { mkdirs() }
+        val importedExport = File(exports, "Steam Import.steam")
+        val nativeExport = File(exports, "Native Install.steam")
+        GameFileSync.enable(context, exports)
+        assertEquals("620", importedExport.readText())
+        assertEquals("440", nativeExport.readText())
+
+        assertTrue(bind.renameTo(File(bind.parentFile, "seeded-card-detached")))
+        // Sync may run before Steam has parked the now-dangling manifest.
+        GameFileSync.syncConfigured(context)
+        assertEquals("620", importedExport.readText())
+        val parked = File(steamapps, ".droiddeck-parked").apply { mkdirs() }
+        assertTrue(seeded.renameTo(File(parked, seeded.name)))
+        assertTrue(native.delete())
+        routes.writeText("{}")
+        repeat(2) {
+            GameFileSync.syncConfigured(context)
+            assertEquals("620", importedExport.readText())
+            assertFalse(nativeExport.exists())
+        }
+
+        SessionPrefs.setAddedGameRemoved(context, imported.path, true)
+        GameFileSync.syncConfigured(context)
+        assertFalse(importedExport.exists())
+        GameFileSync.disable(context)
+    }
+
     @Test fun libraryReadableOnlyWhenListableOrNotCreatedOnPresentParent() {
         val base = File(RuntimeEnvironment.getApplication().filesDir, "readable").apply { mkdirs() }
         assertTrue(GameFileSync.libraryReadable(File(base, "dir").apply { mkdirs() }))

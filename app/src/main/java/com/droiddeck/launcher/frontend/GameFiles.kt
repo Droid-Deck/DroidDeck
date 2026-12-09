@@ -178,8 +178,9 @@ object GameFiles {
                 !matches(target, text)) target else exportNamed(context, folder, game, target.name)
             if (!existed || owned) {
                 next.put(file.name, game.gameIdString)
-                val origin = if (game.library != Library.ADDED) NON_ADDED else game.gameFiles?.path
-                    ?.let { SessionPrefs.addedGameStoredAppId(context, it) }?.let(EpicClient::gameId)
+                val origin = if (game.library == Library.ADDED) {
+                    game.gameFiles?.path?.let { SessionPrefs.addedGameStoredAppId(context, it) }?.let(EpicClient::gameId)
+                } else game.addedShortcutOrigin ?: NON_ADDED
                 if (origin != null) nextOrigins.put(file.name, origin)
             }
             file
