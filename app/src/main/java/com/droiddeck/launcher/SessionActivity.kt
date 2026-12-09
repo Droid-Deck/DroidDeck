@@ -962,6 +962,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             SessionState.fpsLimit = SessionPrefs.savedFpsLimit(this, fpsLimitKey())
         }
         fpsLimit = SessionState.fpsLimit
+        com.droiddeck.launcher.power.PowerManager.setTargetListener { fps ->
+            runOnUiThread {
+                val value = if (fps > 0) fps else SessionPrefs.savedFpsLimit(this, fpsLimitKey())
+                if (SessionState.fpsLimit != value) {
+                    SessionState.fpsLimit = value
+                    fpsLimit = value
+                    applyOutputPacing()
+                }
+            }
+        }
         cornerTap = SessionPrefs.drawerCornerTap(this)
         applyOutputPacing()
         if (!SessionState.running) {
@@ -1410,6 +1420,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         if (target.first != frameGenActiveGameId) {
                             val previousActiveGameId = frameGenActiveGameId
                             frameGenActiveGameId = target.first
+                            com.droiddeck.launcher.power.PowerManager.setSteamGame(target.first?.toString())
                             if ((target.first != null || previousActiveGameId != null) &&
                                 SessionPrefs.activeScreenEffectsProfileId(this@SessionActivity) ==
                                     startingActiveEffectsProfileId
@@ -7737,6 +7748,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onDestroy() {
         com.droiddeck.launcher.agent.AgentDrawer.detach(agentDrawerHost)
+        com.droiddeck.launcher.power.PowerManager.setTargetListener {}
         releaseFreezeHold()
         com.droiddeck.launcher.session.xr.XrPanels.clearMenuHost(this)
         if (drawerXr) com.droiddeck.launcher.session.xr.XrPanels.hideMenu()
