@@ -1002,9 +1002,27 @@ void NpuHost::setT2Callbacks(const lsfg_npu_t2_cb* cb) {
 bool NpuHost::t2Supported(VkExtent2D extent) {
     if (!enabled() || !chain_ || !device_ || !vkd.WaitForFences) return false;
     if (extent_.width != extent.width || extent_.height != extent.height) return false;
-    if (!t2Cb_.acquire_out || t2Refused_ || t2Failed_ || failed_) return false;
+    if (!t2Cb_.acquire_out || t2Failed_ || failed_) return false;
     if (t2CooldownUntilMs_ > 0.0 && nowMs() < t2CooldownUntilMs_) return false;
     if (!g_pipe) return false;
+    // A refused AHB map turns Tier 2 off for a while, not for the process: a new READY (a new engine session,
+    // or this host's first) starts clean, and inside one session Tier 2 is tried again once the cooldown runs out,
+    // up to kT2MaxRefusals refusals.
+    const uint64_t connId = lsfg_npu_pipe_conn_id(g_pipe);
+    if (connId != 0 && connId != t2ConnId_) {
+        t2ConnId_ = connId;
+        t2Refused_ = false;
+        t2MapRefusals_ = 0;
+        t2RefusedUntilMs_ = 0.0;
+        lsfg_npu_pipe_t2_clear_refused(g_pipe);
+    }
+    if (!t2Refused_ && lsfg_npu_pipe_t2_refused(g_pipe)) t2NoteRefusal();   // its answer was joined where none is read
+    if (t2Refused_) {
+        if (t2MapRefusals_ >= kT2MaxRefusals || nowMs() < t2RefusedUntilMs_) return false;
+        t2Refused_ = false;
+        lsfg_npu_pipe_t2_clear_refused(g_pipe);
+        NLOG("LSFG Native: trying Tier 2 again after a refused AHB map");
+    }
     if (!lsfg_npu_pipe_connected(g_pipe)) {
         if (inside_ || queueOut_ != queueIn_ || t2Out_ != t2In_) return false;
         if (!engineReady()) return false;
@@ -1101,10 +1119,7 @@ bool NpuHost::t2Take(bool makeRoom, T2Done* out) {
         const bool ok = arrived && !t2Failed_;
         t2Owed_--;
         if (a.map_failed) {
-            if (!t2Refused_) {
-                t2Refused_ = true;
-                NLOG("LSFG Native: Tier 2 AHB DMA-BUF map refused by FastRPC/gralloc; falling back to Tier 1");
-            }
+            if (!t2Refused_) t2NoteRefusal();
             t2Bare();
         } else if (!ok) {
             if (a.map_timed_out) {
@@ -1121,6 +1136,7 @@ bool NpuHost::t2Take(bool makeRoom, T2Done* out) {
         } else {
             t2MapTimeouts_ = 0;
             t2CooldownUntilMs_ = 0.0;
+            t2MapRefusals_ = 0;
         }
         const bool handGen = out != nullptr && ok && !a.map_failed && a.ngen > 0;
         if (out) {
@@ -1167,6 +1183,7 @@ void NpuHost::t2Drop() {
     for (; t2Owed_ > 0; t2Owed_--) {
         lsfg_npu_t2_answer a{};
         lsfg_npu_pipe_t2_join(g_pipe, &a);
+        if (a.map_failed && !t2Refused_) t2NoteRefusal();
         if (a.ngen > 0 && t2Cb_.abort_out) t2Cb_.abort_out(t2Cb_.ctx, a.gen, a.ngen);
     }
     if (t2Failed_) {
@@ -1177,6 +1194,22 @@ void NpuHost::t2Drop() {
     t2Posted_ = t2Out_ = t2In_;
     t2Last_ = false;
     skip_ += 2;
+}
+
+// A Tier 2 buffer map was refused: Tier 1 for 30 s, then 60, then 90, and after kT2MaxRefusals refusals in one engine
+// session Tier 1 until the next READY (each retry is a tier switch that gives up the frames in flight).
+void NpuHost::t2NoteRefusal() {
+    t2Refused_ = true;
+    t2MapRefusals_++;
+    if (t2MapRefusals_ >= kT2MaxRefusals) {
+        NLOG("LSFG Native: Tier 2 AHB DMA-BUF map refused %d times in this engine session; Tier 1 until the next one",
+             t2MapRefusals_);
+        return;
+    }
+    const double waitMs = 30000.0 * (double)t2MapRefusals_;
+    t2RefusedUntilMs_ = nowMs() + waitMs;
+    NLOG("LSFG Native: Tier 2 AHB DMA-BUF map refused by FastRPC/gralloc (%d in this engine session); "
+         "using Tier 1 for %.0f s", t2MapRefusals_, waitMs / 1000.0);
 }
 
 }  // namespace lsfg

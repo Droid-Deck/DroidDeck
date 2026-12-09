@@ -104,6 +104,7 @@ public:
     bool t2Take(bool makeRoom, T2Done* out);
     void t2ForgetFd(int fd);
     void t2Drop();
+    static constexpr int kT2MaxRefusals = 4;   // refused Tier 2 maps in one engine session before Tier 1 until the next
 
     // A frame that is not queued: `count` is this frame's number, `planned` the generated frames the pacer wants for it
     // (shown with the next frame). Records the frames generated between count - 2 and count - 1 into images[0 ..], this frame's
@@ -217,8 +218,10 @@ private:
     uint64_t t2In_{}, t2Posted_{}, t2Out_{}, t2Count_{};
     int t2Owed_{};
     bool t2Failed_{}, t2Refused_{}, t2Last_{};
-    int t2MapTimeouts_{};
-    double t2CooldownUntilMs_{};
+    void t2NoteRefusal();
+    int t2MapTimeouts_{}, t2MapRefusals_{};
+    double t2CooldownUntilMs_{}, t2RefusedUntilMs_{};
+    uint64_t t2ConnId_{};   // the READY connection the refusal state above belongs to
     uint32_t budgetMult_{2};
     uint32_t budgetTarget_{};
     float budgetRefreshHz_{};
