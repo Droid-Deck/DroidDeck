@@ -25,6 +25,9 @@ class ShaderPrecompManagerTest {
 
         assertEquals(listOf(flat, recorded), ShaderPrecompManager.findArchives(shader))
         assertEquals(emptyList<File>(), ShaderPrecompManager.findArchives(temp.newFolder("none")))
+        val linkedGame = temp.newFolder("441")
+        Files.createSymbolicLink(File(linkedGame, "fozpipelinesv6").toPath(), foz.toPath())
+        assertEquals(emptyList<File>(), ShaderPrecompManager.findArchives(linkedGame))
     }
 
     @Test fun recordedEnvKeepsDriverAndCacheModeKeysAndDropsTheCacheLocation() {

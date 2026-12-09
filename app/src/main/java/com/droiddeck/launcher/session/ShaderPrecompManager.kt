@@ -53,7 +53,7 @@ object ShaderPrecompManager {
                 else if (child.isDirectory && depth < 1) walk(child, depth + 1)
             }
         }
-        walk(root, 0)
+        if (Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) walk(root, 0)
         return found
     }
 
