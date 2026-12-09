@@ -1812,7 +1812,7 @@ class SessionService : Service() {
                     snapshotSaved = true
                     runCatching {
                         SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame)?.let { first ->
-                            if (gen != sessionGen || !SessionState.running) first
+                            if (first.final || gen != sessionGen || !SessionState.running) first
                             else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame))
                         }
                     }.getOrElse { e ->

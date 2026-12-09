@@ -354,13 +354,12 @@ static void die(const char *fmt, ...) {
 // A save given up before anything of the session was saved or ended: its processes run on as they were, and
 // the app keeps the session (SessionSnapshots.kt knows the code).
 #define EXIT_UNTOUCHED 75
+// The same, for a session that cannot be saved however often it is tried: the app does not try again.
+#define EXIT_REFUSED 76
 
-static void give_up(const char *fmt, ...) {
+static void give_up_with(int code, const char *fmt, va_list ap) {
   char line[512];
-  va_list ap;
-  va_start(ap, fmt);
   int n = vsnprintf(line, sizeof(line) - 1, fmt, ap);
-  va_end(ap);
   if (n < 0) n = 0;
   if (n > (int)sizeof(line) - 2) n = (int)sizeof(line) - 2;
   line[n++] = '\n';
@@ -368,8 +367,22 @@ static void give_up(const char *fmt, ...) {
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
   if (vk_nasked && !dump_committed) vk_rebuild_asked();
-  syscall(SYS_exit_group, EXIT_UNTOUCHED);
+  syscall(SYS_exit_group, code);
   __builtin_unreachable();
+}
+
+static void give_up(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  give_up_with(EXIT_UNTOUCHED, fmt, ap);
+  va_end(ap);
+}
+
+static void refuse(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  give_up_with(EXIT_REFUSED, fmt, ap);
+  va_end(ap);
 }
 
 static int verbose = -1;
@@ -2281,7 +2294,12 @@ static void refuse_unreachable_mappings(const pid_t *list, int count) {
       file[strcspn(file, "\n")] = 0;
       heal_app_path(file, sizeof(line) - (size_t)name);
       if (file[0] != '/' || !strncmp(file, "/memfd:", 7) || !strncmp(file, "/dev/", 5) || strstr(file, "(deleted)")) continue;
-      if (rsys(SYS_faccessat, AT_FDCWD, (long)file, F_OK, 0, 0, 0) != -ENOENT) continue;
+      // opened as a restore opens it: a file that exists and cannot be opened that way fails the thaw too
+      long probe = rsys(SYS_openat, AT_FDCWD, (long)file, (perms[3] == 's' && perms[1] == 'w' ? O_RDWR : O_RDONLY) | O_CLOEXEC, 0, 0, 0);
+      if (probe >= 0) {
+        rsys(SYS_close, probe, 0, 0, 0, 0, 0);
+        continue;
+      }
       char comm[32] = "";
       snprintf(path, sizeof(path), "/proc/%d/comm", list[i]);
       int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -2291,7 +2309,7 @@ static void refuse_unreachable_mappings(const pid_t *list, int count) {
         close(fd);
       }
       fclose(f);
-      give_up("process %d (%s) has %s mapped, which a restore could not open: this session cannot be frozen", list[i], comm, file);
+      refuse("process %d (%s) has %s mapped, which a restore could not open (%ld): this session cannot be frozen", list[i], comm, file, probe);
     }
     fclose(f);
   }
@@ -2369,7 +2387,9 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   }
   // Most of the session gone while it was being stopped (its game quit when the shims let go of the GPU,
   // say): what is left could never be thawed into a session, and writing it would end what remains.
-  if (count * 2 < selected) give_up("%d of %d processes ended while the session was being stopped", selected - count, selected);
+  if (count * 2 < selected) refuse("%d of %d processes ended while the session was being stopped", selected - count, selected);
+  // A process can have mapped something new since the first look, while the others were being stopped.
+  refuse_unreachable_mappings(list, count);
   set.magic = SNAP_MAGIC;
   // as the session's programs read them, which is ahead of the kernel's in a session that runs shifted
   read_clock_shift(set.shift_ns);
@@ -2447,9 +2467,12 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   }
   set.nprocs = count;
   set.root = -1;
-  // in a session that was restored before, the root is named by the id its programs know it by
+  // The real id first; in a session that was restored before, the root is named by the id its programs know
+  // it by, and only when no process has the real one.
   for (int i = 0; i < count; i++)
-    if (list[i] == dump_root || procs[i].vpid == dump_root) set.root = i;
+    if (list[i] == dump_root) set.root = i;
+  for (int i = 0; i < count && set.root < 0; i++)
+    if (procs[i].vpid == dump_root) set.root = i;
   if (dump_root > 0 && set.root < 0) say("the session's root %d is not among the processes saved", dump_root);
   for (int i = 0; i < count; i++) {
     procs[i].parent = -1;
