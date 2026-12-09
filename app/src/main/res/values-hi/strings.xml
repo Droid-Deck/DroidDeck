@@ -317,6 +317,21 @@
     <string name="mode_suspend_steam_note">ऑटो दिखने पर रुकता है और फिर से शुरू होता है। नेटिव पहले Steam को स्लीप के लिए तैयार करता है। मैनुअल फिर से शुरू करें का इंतज़ार करता है। कभी नहीं वाला चलता रहता है।</string>
     <string name="mode_background_downloads">डाउनलोड चलते रहने दें</string>
     <string name="mode_background_downloads_hint">Steam के सक्रिय रूप से डाउनलोड करते समय बैकग्राउंड सस्पेंशन को टालें।</string>
+    <string name="session_snapshots">स्टोरेज में सहेजें</string>
+    <string name="session_snapshots_hint">सत्र मेनू में फ़्रीज़ करके बंद करें जोड़ता है। पूरा सत्र, गेम सहित, फ़्रीज़ किया गया में तब तक रहता है जब तक आप उसे वापस चालू नहीं करते, रीस्टार्ट के बाद भी। अगली शुरुआत से लागू होता है।</string>
+    <string name="drawer_save_quit">फ़्रीज़ करके बंद करें</string>
+    <string name="snapshot_saving">फ़्रीज़ हो रहा है…</string>
+    <string name="snapshot_freezing">फ़्रीज़ हो रहा है…</string>
+    <string name="snapshot_frozen">फ़्रीज़ किया गया</string>
+    <string name="snapshot_thawing">वापस चालू हो रहा है…</string>
+    <string name="frozen_session">फ़्रीज़ किया गया</string>
+    <string name="frozen_thaw">वापस चालू करें</string>
+    <string name="frozen_thaw_game">%1$s वापस चालू करें</string>
+    <string name="frozen_discard">हटाएँ</string>
+    <string name="frozen_detail">%1$s फ़्रीज़ किया गया · %2$s</string>
+    <string name="frozen_empty">कुछ भी फ़्रीज़ नहीं है। किसी सेशन को उसके मेनू से फ़्रीज़ करें, वह यहाँ तब तक रहेगा जब तक आप उसे वापस चालू नहीं करते या हटा नहीं देते। ऐप अपडेट फ़्रीज़ किए गए सेशन हटा देता है।</string>
+    <string name="frozen_busy">इसे वापस चालू करने के लिए चल रहे सेशन को रोकें।</string>
+    <string name="snapshot_save_failed">सत्र सहेजा नहीं जा सका: %1$s</string>
     <string name="mode_suspend_note">ऑटो बैकग्राउंड में रुकता है और दिखने पर फिर से शुरू होता है। मैनुअल फिर से शुरू करें का इंतज़ार करता है। कभी नहीं वाला चलता रहता है।</string>
     <string name="mode_startup">स्टार्टअप</string>
     <string name="mode_startup_session">लॉन्च पर खोलें</string>
@@ -599,6 +614,11 @@
     <string name="perf_pace_cores">स्थिर गेम में बिजली बचाएँ</string>
     <string name="perf_pace_cores_hint">जब तक गेम स्थिर फ़्रेम रेट बनाए रखता है, उसे धीमे कोर पर चलाता है, और पिछड़ते ही उसके सामान्य कोर पर लौटा देता है।</string>
     <string name="perf_client_ui">क्लाइंट इंटरफ़ेस</string>
+    <string name="perf_steam_ui">Steam इंटरफ़ेस</string>
+    <string name="perf_steam_ui_lite">हल्का Steam इंटरफ़ेस</string>
+    <string name="perf_steam_ui_lite_hint">Steam का ब्लर और लंबे सजावटी एनिमेशन बंद करता है, जो Steam के GPU के बिना ड्रॉ करने पर (ज़्यादातर Mali डिवाइस) Big Picture को धीमा करते हैं। ऑटो वहाँ इन्हें बंद करता है। Steam शुरू होने पर लागू होता है।</string>
+    <string name="perf_steam_download_pause">कंट्रोल इस्तेमाल करते समय डाउनलोड रोकें</string>
+    <string name="perf_steam_download_pause_hint">बटन दबाने पर Steam डाउनलोड रुक जाते हैं और आखिरी बार दबाने के 30 सेकंड बाद फिर चलते हैं, ताकि Big Picture तेज़ बना रहे। डाउनलोड पेज खुला होने पर नहीं। ऑटो ऐसा तब करता है जब Steam GPU के बिना ड्रॉ करता है। Steam शुरू होने पर लागू होता है।</string>
     <string name="perf_glthread">थ्रेडेड GL</string>
     <string name="perf_glthread_hint">Steam मेनू को ज़्यादा रिस्पॉन्सिव बना सकता है।</string>
     <string name="perf_zink">Zink: लेज़ी डिस्क्रिप्टर</string>
@@ -1852,7 +1872,6 @@
     <string name="game_sync_err_steam_library">Steam लाइब्रेरी उपलब्ध नहीं है</string>
     <string name="game_sync_err_previous_sd">पिछली SD लाइब्रेरी उपलब्ध नहीं है</string>
     <string name="game_sync_err_game_storage">गेम स्टोरेज उपलब्ध नहीं है</string>
-    <string name="game_sync_err_added_games">जोड़े गए गेम का फ़ोल्डर उपलब्ध नहीं है</string>
     <string name="game_sync_err_manifests">Steam मेनिफ़ेस्ट उपलब्ध नहीं हैं</string>
     <string name="content_system_many">कई सिस्टम</string>
     <string name="fm_drive_internal">इंटरनल</string>
@@ -2439,7 +2458,6 @@
     <string name="cmgr_powervr_dxvk_managed">सिस्टम का PowerVR रनटाइम DXVK उपलब्ध कराता है। दूसरे DXVK पैकेज सहेजे जा सकते हैं, लेकिन इस ड्राइवर के साथ लागू नहीं होते।</string>
     <string name="gpuinfo_supported">समर्थित</string>
     <string name="gpuinfo_experimental">एक्सपेरिमेंटल: इसके ड्राइवर टेस्ट बिल्ड हैं</string>
-    <string name="gpuinfo_a850_experimental">प्रयोगात्मक Adreno 850 समर्थन: कम्पैटिबल प्रयोगात्मक डिस्प्ले और गेम ड्राइवर चाहिए; इस डिवाइस पर जांचा नहीं गया</string>
     <string name="gpuinfo_below_tested">जांचे गए हार्डवेयर से नीचे (Adreno 725 और नए): यह शायद न चले</string>
     <string name="gpuinfo_unsupported">समर्थित नहीं: इस GPU के लिए कोई संगत ग्राफ़िक्स बैकएंड उपलब्ध नहीं है</string>
     <string name="gpuinfo_bridge">Mali ब्रिज से होकर, फ़ोन के अपने Vulkan ड्राइवर पर चलता है</string>
@@ -4202,4 +4220,9 @@
     <string name="theme_custom_rgb">RGB मोड</string>
     <string name="theme_custom_rgb_hint">मुख्य और हाइलाइट रंगों को इंद्रधनुष के रंगों में बदलता है।</string>
     <string name="theme_custom_rgb_locked">सक्रिय रहने पर RGB मोड द्वारा नियंत्रित।</string>
+    <string name="shader_prep_title">शेडर तैयार करें</string>
+    <string name="shader_prep_complete">पूर्ण</string>
+    <string name="shader_prep_waiting">प्रतीक्षा में</string>
+    <string name="shader_prep_failed">विफल: %1$s</string>
+    <string name="shader_prep_clear">शेडर कैश हटाएँ</string>
 </resources>

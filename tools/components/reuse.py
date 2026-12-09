@@ -24,7 +24,8 @@ import prepare  # noqa: E402
 RUNNER_ARCHITECTURES = ('X64', 'ARM64')
 # The components job builds these outside the recipe registry.
 UNREGISTERED_INPUTS = ['.github/workflows/build.yml', 'tools/linuxfs/xclipse-layer', 'tools/linuxfs/lse-emu',
-                       'tools/venus/glprobe.c', 'tools/venus/layer', 'tools/venus/build-layer.sh', 'tools/quest']
+                       'tools/venus/glprobe.c', 'tools/venus/layer', 'tools/venus/build-layer.sh', 'tools/quest',
+                       'tools/snapshot', 'app/src/main/cpp/waylandcomp/protocols']
 
 
 def ci_environment(architecture, root):

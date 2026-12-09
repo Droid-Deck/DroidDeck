@@ -348,6 +348,21 @@
     <string name="mode_suspend_steam_note">Auto pauses and resumes when shown. Native prepares Steam for sleep first. Manual waits for Resume. Never keeps running.</string>
     <string name="mode_background_downloads">Keep downloads running</string>
     <string name="mode_background_downloads_hint">Delay background suspension while Steam is actively downloading.</string>
+    <string name="session_snapshots">Save to storage</string>
+    <string name="session_snapshots_hint">Adds Freeze and quit to the session menu. The whole session, game included, waits in Frozen until you thaw it, even after a restart. Takes effect at the next start.</string>
+    <string name="drawer_save_quit">Freeze and quit</string>
+    <string name="snapshot_saving">Freezing…</string>
+    <string name="snapshot_freezing">Freezing…</string>
+    <string name="snapshot_frozen">Frozen</string>
+    <string name="snapshot_thawing">Thawing…</string>
+    <string name="frozen_session">Frozen</string>
+    <string name="frozen_thaw">Thaw</string>
+    <string name="frozen_thaw_game">Thaw %1$s</string>
+    <string name="frozen_discard">Discard</string>
+    <string name="frozen_detail">Frozen %1$s · %2$s</string>
+    <string name="frozen_empty">Nothing is frozen. Freeze a session from its menu and it waits here until you thaw or discard it. An app update discards frozen sessions.</string>
+    <string name="frozen_busy">Stop the running session to thaw this.</string>
+    <string name="snapshot_save_failed">The session could not be saved: %1$s</string>
     <string name="mode_suspend_note">Auto pauses in the background and resumes when shown. Manual waits for Resume. Never keeps running.</string>
     <string name="mode_startup">Startup</string>
     <string name="mode_startup_session">Open at launch</string>
@@ -631,6 +646,11 @@
     <string name="perf_pace_cores">Save power on steady games</string>
     <string name="perf_pace_cores_hint">Runs a game on the slower cores while it holds a steady frame rate, and back on its usual cores once it falls behind.</string>
     <string name="perf_client_ui">Client interface</string>
+    <string name="perf_steam_ui">Steam interface</string>
+    <string name="perf_steam_ui_lite">Lighter Steam interface</string>
+    <string name="perf_steam_ui_lite_hint">Turns off Steam’s blur and long decorative animations, which slow Big Picture down where Steam draws without the GPU (most Mali devices). Auto turns them off there. Applies when Steam starts.</string>
+    <string name="perf_steam_download_pause">Pause downloads while you use the controls</string>
+    <string name="perf_steam_download_pause_hint">Steam downloads pause when you press a button and continue 30 seconds after your last press, so Big Picture keeps up. Not while the Downloads page is open. Auto does this where Steam draws without the GPU. Applies when Steam starts.</string>
     <string name="perf_glthread">Threaded GL</string>
     <string name="perf_glthread_hint">May make Steam menus more responsive.</string>
     <string name="perf_zink">Zink: lazy descriptors</string>
@@ -1438,6 +1458,11 @@
     <string name="agent_action_sign_in">Sign in</string>
     <string name="agent_action_free">Free models</string>
     <string name="agent_action_add_key">Add key</string>
+    <string name="agent_action_manage_keys">Manage API keys</string>
+    <string name="agent_action_sign_out">Sign out</string>
+    <string name="agent_sign_out_title">Sign out of %1$s?</string>
+    <string name="agent_sign_out_message">This clears credentials saved by this CLI on this device. Your chats and files stay here, and your browser stays signed in. Keys set through environment variables are unchanged.</string>
+    <string name="agent_sign_out_failed">Could not sign out. Try again.</string>
     <string name="agent_key_hint">Paste your %1$s key</string>
     <string name="agent_key_optional_hint">API key, if the server needs one</string>
     <string name="agent_key_server_hint">Server address, like 192.168.1.20:11434</string>
@@ -1656,6 +1681,8 @@
     <string name="games_play_steam">Play Steam</string>
     <string name="games_play_steamvr">Play SteamVR</string>
     <string name="games_files">Game files</string>
+    <string name="games_files_android">Open in Android Files</string>
+    <string name="games_files_android_unavailable">Could not open this folder in Android Files.</string>
     <string name="games_prefix">Proton prefix</string>
     <string name="games_saves_looking">Looking for saves…</string>
     <string name="games_saves_none">No save folder found by name. Export takes the whole user folder.</string>
@@ -2137,7 +2164,6 @@
     <string name="game_sync_err_steam_library">Steam library is unavailable</string>
     <string name="game_sync_err_previous_sd">Previous SD library is unavailable</string>
     <string name="game_sync_err_game_storage">Game storage is unavailable</string>
-    <string name="game_sync_err_added_games">Added games folder is unavailable</string>
     <string name="game_sync_err_manifests">Steam manifests are unavailable</string>
     <string name="content_system_many">Many systems</string>
     <string name="fm_drive_internal">Internal</string>
@@ -2783,7 +2809,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK is provided by the system PowerVR runtime. Other DXVK packages can be stored but are not applied with this driver.</string>
     <string name="gpuinfo_supported">Supported</string>
     <string name="gpuinfo_experimental">Experimental: its drivers are test builds</string>
-    <string name="gpuinfo_a850_experimental">Experimental Adreno 850 support: requires compatible experimental display and game drivers; not verified on this device</string>
     <string name="gpuinfo_below_tested">Below tested hardware (Adreno 725 and newer): it may not run</string>
     <string name="gpuinfo_unsupported">Not supported: no compatible graphics backend is available for this GPU</string>
     <string name="gpuinfo_bridge">Runs through the Mali bridge, on the phone\'s own Vulkan driver</string>
@@ -4595,4 +4620,16 @@
     <string name="steam_store_linux_build">This game installs its Linux build. Install it from Steam.</string>
     <string name="producer_acquire_fences">Direct game frames (experimental)</string>
     <string name="producer_acquire_fences_summary">With Zero-copy enabled, compatible Steam games can avoid a frame copy. Takes effect next session.</string>
+    <string name="setup_launcher_tab_layout">Tab layout</string>
+    <string name="setup_launcher_tab_layout_hint">When to use dropdowns in Settings, Library, Stores, and the Steam and Desktop swipe-up menus.</string>
+    <string name="setup_launcher_tab_auto">Automatic</string>
+    <string name="setup_launcher_tab_portrait">Dropdown in portrait</string>
+    <string name="setup_launcher_tab_landscape">Dropdown in landscape</string>
+    <string name="setup_launcher_tab_dropdown">Always dropdown</string>
+    <string name="setup_launcher_tab_row">Always tabs</string>
+    <string name="shader_prep_title">Prepare shaders</string>
+    <string name="shader_prep_complete">Complete</string>
+    <string name="shader_prep_waiting">Waiting</string>
+    <string name="shader_prep_failed">Failed: %1$s</string>
+    <string name="shader_prep_clear">Clear shader cache</string>
 </resources>

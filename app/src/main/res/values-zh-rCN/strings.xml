@@ -317,6 +317,21 @@
     <string name="mode_suspend_steam_note">自动会暂停并在显示时恢复。原生会先让 Steam 做好睡眠准备。手动会等待点按恢复。“从不”则保持运行。</string>
     <string name="mode_background_downloads">后台继续下载</string>
     <string name="mode_background_downloads_hint">Steam 正在下载时推迟后台暂停。</string>
+    <string name="session_snapshots">保存到存储空间</string>
+    <string name="session_snapshots_hint">在会话菜单中添加“冻结并退出”。整个会话（包括游戏）会在“已冻结”中等待，直到你解冻它，即使重启后也是如此。下次启动时生效。</string>
+    <string name="drawer_save_quit">冻结并退出</string>
+    <string name="snapshot_saving">正在冻结…</string>
+    <string name="snapshot_freezing">正在冻结…</string>
+    <string name="snapshot_frozen">已冻结</string>
+    <string name="snapshot_thawing">正在解冻…</string>
+    <string name="frozen_session">已冻结</string>
+    <string name="frozen_thaw">解冻</string>
+    <string name="frozen_thaw_game">解冻 %1$s</string>
+    <string name="frozen_discard">舍弃</string>
+    <string name="frozen_detail">%1$s冻结 · %2$s</string>
+    <string name="frozen_empty">没有已冻结的内容。从会话菜单中冻结会话后，它会在此等待，直到你解冻或舍弃它。更新应用会删除已冻结的会话。</string>
+    <string name="frozen_busy">请先停止正在运行的会话，才能解冻此会话。</string>
+    <string name="snapshot_save_failed">无法保存会话：%1$s</string>
     <string name="mode_suspend_note">自动会在后台暂停并在显示时恢复。手动会等待点按恢复。“从不”则保持运行。</string>
     <string name="mode_startup">启动</string>
     <string name="mode_startup_session">启动时打开</string>
@@ -597,6 +612,11 @@
     <string name="perf_pace_cores">稳定的游戏省电运行</string>
     <string name="perf_pace_cores_hint">游戏帧率稳定时在较慢的核心上运行，一旦跟不上就回到原来的核心。</string>
     <string name="perf_client_ui">客户端界面</string>
+    <string name="perf_steam_ui">Steam 界面</string>
+    <string name="perf_steam_ui_lite">更轻量的 Steam 界面</string>
+    <string name="perf_steam_ui_lite_hint">关闭 Steam 的模糊效果和较长的装饰动画。当 Steam 不使用 GPU 绘制时（大多数 Mali 设备），它们会拖慢 Big Picture。自动会在这种情况下关闭它们。在 Steam 启动时生效。</string>
+    <string name="perf_steam_download_pause">使用按键时暂停下载</string>
+    <string name="perf_steam_download_pause_hint">按下按键时 Steam 下载会暂停，并在最后一次按下 30 秒后继续，让 Big Picture 保持流畅。下载页面打开时除外。自动会在 Steam 不使用 GPU 绘制时这样做。在 Steam 启动时生效。</string>
     <string name="perf_glthread">线程化 GL</string>
     <string name="perf_glthread_hint">可能让 Steam 菜单更流畅。</string>
     <string name="perf_zink">Zink：惰性描述符</string>
@@ -1911,7 +1931,6 @@
     <string name="game_sync_err_steam_library">Steam 库不可用</string>
     <string name="game_sync_err_previous_sd">之前的 SD 卡库不可用</string>
     <string name="game_sync_err_game_storage">游戏存储不可用</string>
-    <string name="game_sync_err_added_games">已添加游戏的文件夹不可用</string>
     <string name="game_sync_err_manifests">Steam 清单文件不可用</string>
     <string name="content_system_many">多种平台</string>
     <string name="fm_drive_internal">内部存储</string>
@@ -2491,7 +2510,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK 由系统 PowerVR 运行时提供。其他 DXVK 包可以保存，但搭配此驱动时不会生效。</string>
     <string name="gpuinfo_supported">受支持</string>
     <string name="gpuinfo_experimental">实验性：其驱动为测试构建</string>
-    <string name="gpuinfo_a850_experimental">Adreno 850 实验支持：需要配套的实验版显示驱动和游戏驱动；尚未在此设备上验证</string>
     <string name="gpuinfo_below_tested">低于已测试的硬件（Adreno 725 及更新）：可能无法运行</string>
     <string name="gpuinfo_unsupported">不受支持：没有适用于此 GPU 的兼容图形后端</string>
     <string name="gpuinfo_bridge">通过 Mali 桥接运行，使用手机自带的 Vulkan 驱动</string>
@@ -4170,4 +4188,9 @@
     <string name="theme_custom_rgb">RGB 模式</string>
     <string name="theme_custom_rgb_hint">让主色和强调色循环显示彩虹色谱。</string>
     <string name="theme_custom_rgb_locked">启用时由 RGB 模式控制。</string>
+    <string name="shader_prep_title">准备着色器</string>
+    <string name="shader_prep_complete">已完成</string>
+    <string name="shader_prep_waiting">等待中</string>
+    <string name="shader_prep_failed">失败：%1$s</string>
+    <string name="shader_prep_clear">清除着色器缓存</string>
 </resources>

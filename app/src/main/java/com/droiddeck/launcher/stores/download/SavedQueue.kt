@@ -5,16 +5,20 @@ import android.util.Log
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoresState
+import com.droiddeck.launcher.stores.xbox.XboxInstallReceipt
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 object SavedQueue {
     private const val TAG = "StoreDownloads"
     private const val FILE = "store-queue.json"
 
-    private class Wanted(val item: CatalogItem, val root: File?)
+    private class Wanted(val item: CatalogItem, val root: File?, val xboxAttempt: XboxInstallReceipt.Attempt?)
+    private data class Restored(val item: CatalogItem, val root: File?, val paused: Boolean, val xboxStarted: Boolean)
 
     private val wanted = HashMap<String, Wanted>()
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "store-queue-save") }
@@ -23,14 +27,16 @@ object SavedQueue {
 
     private fun key(item: CatalogItem) = "${item.store.id}:${item.id}"
 
+    fun remember(context: Context, item: CatalogItem, root: File?) = remember(context, item, root, null)
+
     @Synchronized
-    fun remember(context: Context, item: CatalogItem, root: File?) {
+    internal fun remember(context: Context, item: CatalogItem, root: File?, xboxAttempt: XboxInstallReceipt.Attempt?) {
         app = context.applicationContext
-        wanted[key(item)] = Wanted(item, root)
+        wanted[key(item)] = Wanted(item, root, xboxAttempt)
     }
 
-    fun save(entries: List<DownloadEntry>) {
-        val context = app ?: return
+    internal fun save(entries: List<DownloadEntry>): Future<Boolean>? {
+        val context = app ?: return null
         val rows = synchronized(this) {
             entries.filter { it.isActive }.mapNotNull { e -> wanted[e.key]?.let { e to it } }
         }
@@ -39,15 +45,16 @@ object SavedQueue {
             put("paused", e.state == DownloadState.PAUSED)
             put("root", w.root?.absolutePath ?: "")
             put("item", itemJson(w.item))
+            if (w.xboxAttempt?.started == true) put("xboxStarted", true)
         })
-        writer.execute {
+        return writer.submit(Callable {
             runCatching {
                 val f = File(context.filesDir, FILE)
                 val tmp = File(context.filesDir, "$FILE.tmp")
                 tmp.writeText(out.toString())
                 java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            }.onFailure { Log.w(TAG, "could not save the queue", it) }
-        }
+            }.onFailure { Log.w(TAG, "could not save the queue", it) }.isSuccess
+        })
     }
 
     fun restore(context: Context) {
@@ -60,12 +67,13 @@ object SavedQueue {
             val back = (0 until rows.length()).mapNotNull { i ->
                 runCatching {
                     val o = rows.getJSONObject(i)
-                    Triple(itemOf(o.getJSONObject("item")), o.optString("root").takeIf { it.isNotEmpty() }?.let(::File), o.optBoolean("paused"))
+                    Restored(itemOf(o.getJSONObject("item")), o.optString("root").takeIf { it.isNotEmpty() }?.let(::File),
+                        o.optBoolean("paused"), o.optBoolean("xboxStarted"))
                 }.getOrNull()
             }
             if (back.isEmpty()) return@Thread
             StoresState.post {
-                for ((item, root, paused) in back) {
+                for ((item, root, paused, xboxStarted) in back) {
                     if (DownloadQueue.entry(key(item)) != null) continue
                     if (paused) DownloadQueue.holdPaused(key(item))
                     if (item.store == Store.GOG && item.extra.containsKey(com.droiddeck.launcher.stores.gog.GogMaintenance.OPERATION)) {
@@ -73,7 +81,7 @@ object SavedQueue {
                             runCatching { com.droiddeck.launcher.stores.gog.GogMaintenance.restore(app, item) }
                                 .onFailure { DownloadQueue.recordFailed(app, DownloadEntry(item.store, item.id, item.title), it.message ?: "GOG recovery failed") }
                         }, "gog-restore").start()
-                    } else StoresState.install(app, item, root)
+                    } else StoresState.install(app, item, root, xboxStarted = xboxStarted)
                 }
             }
         }, "store-queue-restore").start()

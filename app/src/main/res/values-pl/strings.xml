@@ -317,6 +317,21 @@
     <string name="mode_suspend_steam_note">„Auto” wstrzymuje i wznawia po powrocie. „Natywnie” najpierw przygotowuje Steam do uśpienia. „Ręcznie” czeka na „Wznów”. „Nigdy” nie przerywa działania.</string>
     <string name="mode_background_downloads">Nie przerywaj pobierania</string>
     <string name="mode_background_downloads_hint">Opóźnia wstrzymanie w tle, gdy Steam aktywnie pobiera.</string>
+    <string name="session_snapshots">Zapisz w pamięci</string>
+    <string name="session_snapshots_hint">Dodaje Zamroź i zakończ do menu sesji. Cała sesja wraz z grą czeka w Zamrożona, aż ją rozmrozisz, nawet po ponownym uruchomieniu. Działa od następnego uruchomienia.</string>
+    <string name="drawer_save_quit">Zamroź i zakończ</string>
+    <string name="snapshot_saving">Zamrażanie…</string>
+    <string name="snapshot_freezing">Zamrażanie…</string>
+    <string name="snapshot_frozen">Zamrożona</string>
+    <string name="snapshot_thawing">Rozmrażanie…</string>
+    <string name="frozen_session">Zamrożona</string>
+    <string name="frozen_thaw">Rozmroź</string>
+    <string name="frozen_thaw_game">Rozmroź %1$s</string>
+    <string name="frozen_discard">Odrzuć</string>
+    <string name="frozen_detail">Zamrożona %1$s · %2$s</string>
+    <string name="frozen_empty">Nic nie jest zamrożone. Zamroź sesję z jej menu, a będzie tu czekać, aż ją rozmrozisz lub odrzucisz. Aktualizacja aplikacji usuwa zamrożone sesje.</string>
+    <string name="frozen_busy">Zatrzymaj uruchomioną sesję, aby rozmrozić tę.</string>
+    <string name="snapshot_save_failed">Nie udało się zapisać sesji: %1$s</string>
     <string name="mode_suspend_note">„Auto” wstrzymuje w tle i wznawia po powrocie. „Ręcznie” czeka na „Wznów”. „Nigdy” nie przerywa działania.</string>
     <string name="mode_startup">Uruchamianie</string>
     <string name="mode_startup_session">Otwórz przy uruchomieniu</string>
@@ -603,6 +618,11 @@
     <string name="perf_pace_cores">Oszczędzaj energię w stabilnych grach</string>
     <string name="perf_pace_cores_hint">Uruchamia grę na wolniejszych rdzeniach, dopóki utrzymuje stabilną liczbę klatek, a gdy zaczyna nie nadążać, przywraca jej zwykłe rdzenie.</string>
     <string name="perf_client_ui">Interfejs klienta</string>
+    <string name="perf_steam_ui">Interfejs Steam</string>
+    <string name="perf_steam_ui_lite">Lżejszy interfejs Steam</string>
+    <string name="perf_steam_ui_lite_hint">Wyłącza rozmycie i długie animacje dekoracyjne Steam, które spowalniają Big Picture, gdy Steam rysuje bez GPU (większość urządzeń z Mali). W trybie Auto są wtedy wyłączone. Obowiązuje od uruchomienia Steam.</string>
+    <string name="perf_steam_download_pause">Wstrzymuj pobieranie podczas używania sterowania</string>
+    <string name="perf_steam_download_pause_hint">Pobieranie w Steam wstrzymuje się po naciśnięciu przycisku i wznawia się 30 sekund po ostatnim naciśnięciu, aby Big Picture działał płynnie. Nie przy otwartej stronie Pobieranie. W trybie Auto dzieje się tak, gdy Steam rysuje bez GPU. Obowiązuje od uruchomienia Steam.</string>
     <string name="perf_glthread">Wielowątkowy GL</string>
     <string name="perf_glthread_hint">Może poprawić responsywność menu Steam.</string>
     <string name="perf_zink">Zink: leniwe deskryptory</string>
@@ -1890,7 +1910,6 @@
     <string name="game_sync_err_steam_library">Biblioteka Steam jest niedostępna</string>
     <string name="game_sync_err_previous_sd">Poprzednia biblioteka na karcie SD jest niedostępna</string>
     <string name="game_sync_err_game_storage">Miejsce na gry jest niedostępne</string>
-    <string name="game_sync_err_added_games">Folder dodanych gier jest niedostępny</string>
     <string name="game_sync_err_manifests">Manifesty Steam są niedostępne</string>
     <string name="content_system_many">Wiele systemów</string>
     <string name="fm_drive_internal">Wewnętrzna</string>
@@ -2491,7 +2510,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK jest dostarczany przez systemowe środowisko uruchomieniowe PowerVR. Inne pakiety DXVK można przechowywać, ale nie są stosowane z tym sterownikiem.</string>
     <string name="gpuinfo_supported">Obsługiwany</string>
     <string name="gpuinfo_experimental">Eksperymentalny: jego sterowniki to wersje testowe</string>
-    <string name="gpuinfo_a850_experimental">Eksperymentalna obsługa Adreno 850: wymaga zgodnych eksperymentalnych sterowników ekranu i gier; nie zweryfikowano na tym urządzeniu</string>
     <string name="gpuinfo_below_tested">Poniżej testowanego sprzętu (Adreno 725 i nowsze): może nie działać</string>
     <string name="gpuinfo_unsupported">Nieobsługiwany: brak zgodnego zaplecza graficznego dla tego GPU</string>
     <string name="gpuinfo_bridge">Działa przez mostek Mali, na własnym sterowniku Vulkan telefonu</string>
@@ -4282,4 +4300,9 @@
     <string name="theme_custom_rgb">Tryb RGB</string>
     <string name="theme_custom_rgb_hint">Zmienia kolor główny i kolor wyróżnienia przez wszystkie barwy tęczy.</string>
     <string name="theme_custom_rgb_locked">Po włączeniu steruje tym tryb RGB.</string>
+    <string name="shader_prep_title">Przygotuj shadery</string>
+    <string name="shader_prep_complete">Ukończono</string>
+    <string name="shader_prep_waiting">Oczekiwanie</string>
+    <string name="shader_prep_failed">Niepowodzenie: %1$s</string>
+    <string name="shader_prep_clear">Wyczyść pamięć podręczną shaderów</string>
 </resources>
