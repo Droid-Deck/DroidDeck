@@ -32,7 +32,7 @@ enum class StatsHud(val id: String) {
     fun next(): StatsHud = entries[(ordinal + 1) % entries.size]
 
     companion object {
-        fun from(id: String?): StatsHud = entries.firstOrNull { it.id == id } ?: BIG_FPS
+        fun from(id: String?): StatsHud = entries.firstOrNull { it.id == id } ?: GAME
     }
 }
 

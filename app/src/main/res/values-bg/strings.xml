@@ -317,6 +317,21 @@
     <string name="mode_suspend_steam_note">Автоматично поставя на пауза и продължава, когато се покаже отново. Системно подготвя Steam за заспиване първо. Ръчно изчаква „Продължи“. Никога продължава да работи.</string>
     <string name="mode_background_downloads">Продължаване на изтеглянията</string>
     <string name="mode_background_downloads_hint">Отлага фоновото спиране, докато Steam активно изтегля.</string>
+    <string name="session_snapshots">Запазване в паметта</string>
+    <string name="session_snapshots_hint">Добавя „Замразяване и изход“ в менюто на сесията. Цялата сесия, заедно с играта, чака в „Замразена“, докато я размразите, дори след рестартиране. Влиза в сила при следващото стартиране.</string>
+    <string name="drawer_save_quit">Замразяване и изход</string>
+    <string name="snapshot_saving">Замразяване…</string>
+    <string name="snapshot_freezing">Замразяване…</string>
+    <string name="snapshot_frozen">Замразена</string>
+    <string name="snapshot_thawing">Размразяване…</string>
+    <string name="frozen_session">Замразена</string>
+    <string name="frozen_thaw">Размразяване</string>
+    <string name="frozen_thaw_game">Размразяване %1$s</string>
+    <string name="frozen_discard">Отхвърляне</string>
+    <string name="frozen_detail">Замразена %1$s · %2$s</string>
+    <string name="frozen_empty">Нищо не е замразено. Замразете сесия от менюто ѝ и тя ще чака тук, докато я размразите или отхвърлите. Обновяване на приложението изтрива замразените сесии.</string>
+    <string name="frozen_busy">Спрете работещата сесия, за да размразите тази.</string>
+    <string name="snapshot_save_failed">Сесията не можа да бъде запазена: %1$s</string>
     <string name="mode_suspend_note">Автоматично поставя на пауза във фонов режим и продължава при показване. Ръчно изчаква „Продължи“. Никога продължава да работи.</string>
     <string name="mode_startup">Стартиране</string>
     <string name="mode_startup_session">Отваряне при стартиране</string>
@@ -599,6 +614,11 @@
     <string name="perf_pace_cores">Пестене на енергия при стабилни игри</string>
     <string name="perf_pace_cores_hint">Пуска играта на по-бавните ядра, докато държи стабилна кадрова честота, и я връща на обичайните ѝ ядра, щом изостане.</string>
     <string name="perf_client_ui">Интерфейс на клиента</string>
+    <string name="perf_steam_ui">Интерфейс на Steam</string>
+    <string name="perf_steam_ui_lite">По-лек интерфейс на Steam</string>
+    <string name="perf_steam_ui_lite_hint">Изключва замъгляването и дългите декоративни анимации на Steam, които забавят Big Picture, когато Steam рисува без GPU (повечето устройства с Mali). Автоматично ги изключва в този случай. Прилага се при стартиране на Steam.</string>
+    <string name="perf_steam_download_pause">Пауза на изтеглянията, докато използвате контролите</string>
+    <string name="perf_steam_download_pause_hint">Изтеглянията в Steam спират при натискане на бутон и продължават 30 секунди след последното натискане, за да реагира Big Picture бързо. Не и докато е отворена страницата „Изтегляния“. Автоматично прави това, когато Steam рисува без GPU. Прилага се при стартиране на Steam.</string>
     <string name="perf_glthread">Многонишков GL</string>
     <string name="perf_glthread_hint">Може да направи менютата на Steam по-отзивчиви.</string>
     <string name="perf_zink">Zink: лениви дескриптори</string>
@@ -1852,7 +1872,6 @@
     <string name="game_sync_err_steam_library">Библиотеката на Steam не е достъпна</string>
     <string name="game_sync_err_previous_sd">Предишната SD библиотека не е достъпна</string>
     <string name="game_sync_err_game_storage">Хранилището за игри не е достъпно</string>
-    <string name="game_sync_err_added_games">Папката с добавени игри не е достъпна</string>
     <string name="game_sync_err_manifests">Манифестите на Steam не са достъпни</string>
     <string name="content_system_many">Много системи</string>
     <string name="fm_drive_internal">Вътрешна</string>
@@ -2439,7 +2458,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK се предоставя от системната среда за изпълнение PowerVR. Други DXVK пакети могат да се съхраняват, но не се прилагат с този драйвер.</string>
     <string name="gpuinfo_supported">Поддържан</string>
     <string name="gpuinfo_experimental">Експериментален: драйверите му са тестови версии</string>
-    <string name="gpuinfo_a850_experimental">Експериментална поддръжка на Adreno 850: изисква съвместими експериментални драйвери за дисплея и игрите; не е проверена на това устройство</string>
     <string name="gpuinfo_below_tested">Под тестваните устройства (Adreno 725 и по-нови): може да не работи</string>
     <string name="gpuinfo_unsupported">Не се поддържа: няма съвместим графичен бекенд за този GPU</string>
     <string name="gpuinfo_bridge">Работи през моста Mali, със собствения драйвер Vulkan на телефона</string>
@@ -4202,4 +4220,12 @@
     <string name="theme_custom_rgb">RGB режим</string>
     <string name="theme_custom_rgb_hint">Превключва основния цвят и цвета за акценти през дъгата.</string>
     <string name="theme_custom_rgb_locked">Управлява се от RGB режима, докато е включен.</string>
+    <string name="shader_prep_title">Подготовка на шейдъри</string>
+    <string name="shader_prep_button">Подготви</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d игра готова</item>
+        <item quantity="other">%d игри готови</item>
+    </plurals>
+    <string name="shader_prep_failed">Неуспех: %1$s</string>
+    <string name="shader_prep_clear">Изчистване на кеша на шейдърите</string>
 </resources>
