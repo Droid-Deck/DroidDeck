@@ -1,7 +1,6 @@
 #version 450
 // ─────────────────────────────────────────────────────────────────────────────
-// EXPERIMENTAL: reuse flow scaling + squared content-difference gate.
-// This changes the smoothstep curve between the same threshold endpoints.
+// Production synthesis shader: reuse flow scaling + squared content-difference gate.
 // win-fg — interpolated-frame synthesis (models 3 & 4 back end).
 //
 // CLEAN-ROOM STATEMENT
