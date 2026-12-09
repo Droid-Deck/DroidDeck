@@ -1193,7 +1193,6 @@ bool NpuHost::t2Take(bool makeRoom, T2Done* out) {
         } else {
             t2MapTimeouts_ = 0;
             t2CooldownUntilMs_ = 0.0;
-            t2MapRefusals_ = 0;
         }
         const bool handGen = out != nullptr && ok && !a.map_failed && a.ngen > 0;
         if (out) {

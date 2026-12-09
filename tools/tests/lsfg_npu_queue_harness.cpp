@@ -729,6 +729,61 @@ static void tier2_history() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
+/* One Tier 2 frame in a buffer the engine has not mapped yet, whose map is refused. */
+static void t2RefusedFrame() {
+    const int fd = ownFile();
+    refuseT2Map = 1;
+    assert(t2Frame(fd) == 0);
+    refuseT2Map = 0;
+    assert(!host.t2Supported(extent));
+    host.t2ForgetFd(fd);
+    close(fd);
+}
+
+/* A refused map gives Tier 1 for 30 s, then 60, then 90, with good Tier 2 frames between them, and after four refusals
+ * in one engine session Tier 1 until the next session, which starts clean. */
+static void tier2_refusals() {
+    advertiseF16 = 1;
+    advertiseTier2 = 1;
+    T2Pool pool{};
+    for (int i = 0; i < 4; i++) pool.outFds[i] = ownFile();
+    lsfg_npu_t2_cb cb{&pool, mockAcquire, mockAbort};
+    host.setT2Callbacks(&cb);
+    int fds[3];
+    for (int& fd : fds) fd = ownFile();
+
+    for (int n = 1; n <= 3; n++) {
+        assert(host.t2Supported(extent));
+        for (int fd : fds) t2Frame(fd);
+        t2RefusedFrame();
+        clockMs += 30000.0 * n - 1000;
+        assert(!host.t2Supported(extent));
+        clockMs += 2000;
+    }
+    assert(host.t2Supported(extent));
+    for (int fd : fds) t2Frame(fd);
+    t2RefusedFrame();
+    clockMs += 600000;
+    assert(!host.t2Supported(extent));
+
+    // A new engine session: Tier 2 again, and its first refusal waits 30 s.
+    const int before = opened;
+    failNext = 1;
+    run(5);
+    drain();
+    usleep(3100000);   // the worker asks for the engine again after three seconds
+    run(10);
+    drain();
+    assert(opened == before + 1);
+    assert(host.t2Supported(extent));
+    t2RefusedFrame();
+    clockMs += 31000;
+    assert(host.t2Supported(extent));
+
+    for (int fd : fds) close(fd);
+    for (int i = 0; i < 4; i++) close(pool.outFds[i]);
+}
+
 /* The chain's flow levels (and the motion images that go with them) as DroidDeck makes them, at its 80 % flow scale. */
 static void flowAt80(VkExtent2D e) {
     const uint32_t w = e.width * 4 / 5, h = e.height * 4 / 5;
@@ -836,6 +891,7 @@ int main(int argc, char** argv) {
     else if (name == "tier2") tier2();
     else if (name == "tier2_fallback") tier2_fallback();
     else if (name == "tier2_history") tier2_history();
+    else if (name == "tier2_refusals") tier2_refusals();
     else if (name == "tier2_budget") tier2_budget();
     else return 2;
     return 0;

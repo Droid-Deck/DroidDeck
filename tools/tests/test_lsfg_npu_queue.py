@@ -194,6 +194,9 @@ class LsfgNpuQueueTest(unittest.TestCase):
     def test_tier2_takes_its_previous_frame_only_from_the_frame_just_before(self):
         self.check('tier2_history')
 
+    def test_tier2_map_refusals_count_per_engine_session(self):
+        self.check('tier2_refusals')
+
 
 if __name__ == '__main__':
     unittest.main()
