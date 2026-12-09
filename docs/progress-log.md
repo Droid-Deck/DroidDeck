@@ -7,6 +7,48 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
 
 ---
 
+## 2026-12-09 - `feat/neural-upscaler`: Bannerlator's 12-09 NPU work ported (Odin chip, Auto mode, graph caches, Prepare NPU)
+
+- **Why:** user 12-09: port today's Bannerlator NeuralScale/NPU work (device-proven on the AYN Odin 3 Portal) into this
+  branch and build it in CI; no PR, no merge, no install.
+- **Sync:** main merged twice today: `1a0508fa4` (14:22 EST, Build APK 48382690737 green) and `c33ee9626` (main
+  `50afc5ecb`, #3983 + #3984, no conflicts).
+- **Ported (Bannerlator `da4a0fe7`, `b9c9800c`, `175591cf`), by meaning into DroidDeck's structure:**
+  - `87aff7c65` chip + NPU off: CQ8725S (Dragonwing Q-8750, platform `sun`) uses the v79 QNN files; FastRPC
+    (`/dev/fastrpc-cdsp` node + `libcdsprpc.so`) checked on every call, also for the phone's own QNN runtime; a
+    switched-off NPU shows its engines greyed out with "NPU switched off"; droiddeck-game-env re-checks FastRPC at
+    each launch.
+  - `aee0f4adb` Auto mode: nothing stored = Auto, Off stored as `off`, fsr/dlss/native unchanged. droiddeck-game-env
+    scans the game folder at launch (DLSS / XeSS / FSR DLLs, EXE folder + Unreal Plugins, 800 folders / 1.5 s cap)
+    and runs DLSS mode only with DLSS files; the result goes to `/run/droiddeck-hud/upscale/game`, which the in-game
+    drawer uses to show the upscaler for games that have those files (new Mode row). "Waiting for the game" in the
+    engine row's status line. Session start now fetches the core files (5.8 MB) + bridges for everyone, because
+    unset games are Auto.
+  - `405ef8967` NPU graph caches in `files/upscale/npu-cache/<arch>_<qnn runtime>_<data>`, linked from
+    `<data>/fsr4/<arch>`; `UpscaleNpuPrepService` (process `:upscale_prep`) + `wl_fsr4_qnn_precompile` +
+    `upscale_prep_jni.c` build missing graphs at session start (NPU engine games), after a download, or from the
+    button. Shipped graphs: mechanism only, no files (Bannerlator's key names NPU pack `qairt-2.48.40.260702-1` +
+    data `neuralscale-v6-6d102e33-2`; DroidDeck has no pack version and pins NeuralScale `71c140d9`; the QNN files
+    and both S8 .wpack files are byte-identical by sha256, so shipping them would technically fit, but the version
+    keys differ).
+  - `168e3cee9` Prepare NPU row (game menu + in-game drawer): the button fills behind "Preparing… 37%", stays full
+    as "Ready · 100%".
+- **Adapted / skipped:** no "Takes effect at the next launch" hints and no Odin script instructions (Kurt's rule);
+  no launch-time prep of "the graph the session does not start with" (the engine is decided in the guest; session
+  start builds both instead); no container level (DroidDeck's upscaler is per game only); strings English-only like
+  the rest of this feature.
+- **Coexists with main's Vela NPU bridge** (#3896, `npu.NpuUpscalerService`, `:npu`, `libdd_vela_npu`): different
+  package, process, library, files; nothing of it touched.
+- **Tests:** Python (isolated env) `test_game_environment` 248 OK incl. 9 new upscaler tests; glibc layer build OK;
+  Android-target syntax check of `fsr4_qnn.c` + `upscale_prep_jni.c` shows only the 5 pre-existing API-level
+  header notes. Kotlin: GameUpscalerTest, UpscaleComponentNpuTest, new UpscaleNpuCacheTest (run in CI).
+- **Proof level:** compiled locally (C only); Kotlin compile + tests = CI; NOT device-tested.
+- **Open / next:** CI run (see the next entry update); device test on the Odin 3 Portal (Auto on a DLSS game,
+  Prepare NPU, cache kept across a runtime reinstall); whether to ship the BL graphs under DroidDeck's own key
+  (user's call).
+
+---
+
 ## 2026-12-05 - `feat/neural-upscaler`: brought up to main, stall fix device-proven in Hellblade (+10-12 %)
 
 - **Why:** user 12-05 ~17:4x EST: "bring our npu upscaling branch up to main and install it". The branch was 56
