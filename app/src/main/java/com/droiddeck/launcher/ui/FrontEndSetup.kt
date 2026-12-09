@@ -414,8 +414,8 @@ internal fun SetupPanel(
                                 stringResource(R.string.setup_account),
                                 s.offlineAccount?.let {
                                     when {
-                                        it.isEmpty() -> stringResource(if (s.offline) R.string.setup_signed_in_offline_unnamed else R.string.setup_signed_in_unnamed)
-                                        s.offline -> stringResource(R.string.setup_signed_in_offline, it)
+                                        it.isEmpty() -> stringResource(if (s.offlineManually) R.string.setup_signed_in_offline_unnamed else R.string.setup_signed_in_unnamed)
+                                        s.offlineManually -> stringResource(R.string.setup_signed_in_offline, it)
                                         else -> stringResource(R.string.setup_signed_in, it)
                                     }
                                 } ?: stringResource(R.string.setup_sign_in),

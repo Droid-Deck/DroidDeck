@@ -26,7 +26,7 @@ internal object DeveloperTools {
 
 internal object NavTabs {
     const val MORE = "more"
-    val ALL = listOf("steam", "desktop", "games", "downloads", "setup", "updates", "stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "android-apps", "agent")
+    val ALL = listOf("steam", "desktop", "games", "frozen", "downloads", "setup", "updates", "stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "android-apps", "agent")
     val DEFAULT_SHELVED = setOf("stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "agent")
     val DEFAULT_HIDDEN = setOf("android-apps", "agent")
     private val SHELVED_WHEN_NEW = setOf("storage", "sync", "decky", "boot-movies", "agent")
@@ -92,6 +92,7 @@ internal object NavTabs {
 
     fun available(s: FrontEndState, key: String): Boolean = when (key) {
         "agent" -> AgentHost.available
+        "frozen" -> s.sessionSnapshots || s.frozenSessions.isNotEmpty()
         else -> true
     }
 

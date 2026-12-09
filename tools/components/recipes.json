@@ -56,7 +56,8 @@
   "debian-image": {
     "script": "tools/components/recipes/debian-image.sh",
     "inputs": [
-      "tools/components/recipes/debian-image.sh"
+      "tools/components/recipes/debian-image.sh",
+      "tools/linuxfs/debian-image.env"
     ],
     "outputs": []
   },
@@ -272,6 +273,27 @@
       "clang",
       "lld",
       "llvm"
+    ]
+  },
+  "fossilize": {
+    "script": "tools/components/recipes/fossilize.sh",
+    "inputs": [
+      "tools/fossilize",
+      "tools/components/recipes/fossilize.sh"
+    ],
+    "outputs": [
+      "app/src/main/assets/linuxfs/usr/local/bin/droiddeck-fossilize-replay",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.miniz",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.rapidjson",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.volk"
+    ],
+    "packages": [
+      "cmake",
+      "g++-aarch64-linux-gnu",
+      "gcc-aarch64-linux-gnu",
+      "libc6-dev-arm64-cross",
+      "ninja-build"
     ]
   }
 }
