@@ -174,6 +174,33 @@ class GameFilesTest {
         assertTrue(File(folder, GameFiles.filename(movedRenamed)).isFile)
     }
 
+    @Test fun currentSteamImportReplacesTheShortcutEvenWhenItsBindCannotBeListed() {
+        val folder = tmp.newFolder()
+        val install = tmp.newFolder()
+        val originalId = 0xC0FFEE01L
+        val encodedId = (originalId shl 32) or 0x02000000L
+        val origin = java.lang.Long.toUnsignedString(encodedId)
+        com.droiddeck.launcher.session.SessionPrefs.addedGameAppId(app, install.path, originalId)
+        val shortcut = Library.SteamGame(0, "Old Shortcut", null, Library.ADDED, encodedId, gameFiles = install)
+        val seeded = Library.SteamGame(620, "Steam Import", null, "internal", addedShortcutOrigin = origin)
+        val oldFile = File(folder, GameFiles.filename(shortcut))
+        val newFile = File(folder, GameFiles.filename(seeded))
+
+        GameFiles.sync(app, folder, listOf(shortcut))
+        assertEquals(origin, oldFile.readText())
+
+        // Neither a lingering old export nor an old shortcut still in the scan should appear beside the import.
+        GameFiles.sync(app, folder, listOf(seeded), unmounted = setOf(origin))
+        assertFalse(oldFile.exists())
+        assertEquals("620", newFile.readText())
+        GameFiles.sync(app, folder, listOf(seeded, shortcut), unmounted = setOf(origin))
+        assertFalse(oldFile.exists())
+        assertEquals("620", newFile.readText())
+
+        GameFiles.sync(app, folder, emptyList(), unmounted = setOf(origin))
+        assertEquals("620", newFile.readText())
+    }
+
     @Test fun failedExportDoesNotPruneOldInventoryAndNeverOverwritesCollisions() {
         val folder = tmp.newFolder()
         val first = game()

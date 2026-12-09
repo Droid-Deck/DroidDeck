@@ -163,9 +163,16 @@ object GameFiles {
         val previousOrigins = previousRecord?.optJSONObject("origins") ?: JSONObject()
         val next = JSONObject()
         val nextOrigins = JSONObject()
-        val unique = games.distinctBy { it.gameId }
-        val names = unique.groupingBy { filename(it).lowercase(java.util.Locale.ROOT) }.eachCount()
-        val exports = unique.map { game ->
+        val listedOrigins = hashSetOf<String>()
+        val unique = games.distinctBy { it.gameId }.mapNotNull { game ->
+            val origin = if (game.library == Library.ADDED) {
+                game.gameFiles?.path?.let { SessionPrefs.addedGameStoredAppId(context, it) }?.let(EpicClient::gameId)
+            } else game.addedShortcutOrigin
+            // Steam imports come first. Don't export the old shortcut beside the import.
+            if (origin == null || listedOrigins.add(origin)) game to origin else null
+        }
+        val names = unique.groupingBy { (game, _) -> filename(game).lowercase(java.util.Locale.ROOT) }.eachCount()
+        val exports = unique.map { (game, origin) ->
             val name = filename(game, disambiguate = names.getValue(filename(game).lowercase(java.util.Locale.ROOT)) > 1)
             val preferred = child(context, folder, name)
             val target = if (inventoryOwns(context, folder, previous, preferred, game.gameIdString)) preferred
@@ -177,14 +184,11 @@ object GameFiles {
                 !matches(target, text)) target else exportNamed(context, folder, game, target.name)
             if (!existed || owned) {
                 next.put(file.name, game.gameIdString)
-                val origin = if (game.library == Library.ADDED) {
-                    game.gameFiles?.path?.let { SessionPrefs.addedGameStoredAppId(context, it) }?.let(EpicClient::gameId)
-                } else game.addedShortcutOrigin
                 if (origin != null) nextOrigins.put(file.name, origin)
             }
             file
         }
-        val listedIds = unique.map { it.gameIdString }.toSet()
+        val listedIds = unique.map { (game, _) -> game.gameIdString }.toSet()
         for (name in previous.keys()) {
             val id = previous.getString(name)
             if (!next.has(name) && ours(name) && GameLaunchLink.validId(id)) {
@@ -193,7 +197,7 @@ object GameFiles {
                     val retained = exports.any { java.nio.file.Files.isSameFile(it.toPath(), file.toPath()) }
                     // A legacy shortcut's encoded ID identifies its owner. A numeric Steam ID alone does not.
                     val origin = previousOrigins.opt(name) as? String ?: id
-                    if (!retained && id !in listedIds && origin in unmounted) {
+                    if (!retained && id !in listedIds && origin in unmounted && origin !in listedOrigins) {
                         next.put(name, id)
                         nextOrigins.put(name, origin)
                     } else if (!retained) check(file.delete()) { context.getString(R.string.gfiles_remove_failed, name) }
