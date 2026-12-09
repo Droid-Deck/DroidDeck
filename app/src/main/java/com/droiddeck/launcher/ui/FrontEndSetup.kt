@@ -1177,6 +1177,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     // Checked again each time this menu opens: the NPU can be switched on while the app runs (Odin 3 Portal).
     val npuHere = remember(host.open == key) { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
     val npuOff = remember(host.open == key) { com.droiddeck.launcher.session.UpscaleComponent.npuOffArch() != null }
+    val npuPrep = if (upscale != null && upscale.engine.npu && npuHere) rememberNpuPrep() else null
     val upFiles by com.droiddeck.launcher.session.UpscaleComponent.state.collectAsState()
     val modeLabels = mapOf(
         com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO to stringResource(R.string.game_upscaler_auto),
@@ -1269,6 +1270,12 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
                     com.droiddeck.launcher.session.UpscaleComponent.ensure(appContext,
                         com.droiddeck.launcher.session.UpscaleComponent.groups(upscale.engine, npuHere)) { ok ->
                         if (ok) com.droiddeck.launcher.session.UpscaleNpuCache.afterFiles(appContext, prep = upscale.engine.npu && npuHere)
+                    }
+                }
+                if (upscale.engine.npu && npuHere) {
+                    MenuItem(npuPrepLabel(npuPrep), checked = false, enabled = ready && npuPrep?.running == null,
+                        trailing = { NpuPrepPill(npuPrepButton(npuPrep), npuPrepFill(npuPrep)) }) {
+                        com.droiddeck.launcher.session.UpscaleNpuCache.prepare(appContext)
                     }
                 }
             }

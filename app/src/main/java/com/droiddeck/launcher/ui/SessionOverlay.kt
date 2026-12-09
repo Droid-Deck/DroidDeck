@@ -2044,6 +2044,11 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
             engines, current.engine, chipModifier = track("upscale-engine")) { engine -> applyChoice(current.copy(engine = engine)) }
         ChoiceRow(host, "upscale-sharpness", stringResource(R.string.game_upscaler_sharpness), null,
             sharpness, current.sharpness, chipModifier = track("upscale-sharpness")) { value -> applyChoice(current.copy(sharpness = value)) }
+        if (current.engine.npu && npuHere) {
+            val prep = rememberNpuPrep()
+            ActionRow(npuPrepLabel(prep), null, npuPrepButton(prep), onClick = { com.droiddeck.launcher.session.UpscaleNpuCache.prepare(context) },
+                modifier = track("upscale-npu-prep"), fill = npuPrepFill(prep), enabled = prep?.running == null)
+        }
     }
 }
 

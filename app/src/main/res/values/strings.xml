@@ -587,6 +587,12 @@
     <string name="game_upscaler_mode">Mode</string>
     <string name="game_upscaler_npu_off">NPU switched off</string>
     <string name="game_upscaler_waiting">Waiting for the game</string>
+    <string name="game_upscaler_npu_prep">Prepare NPU</string>
+    <string name="game_upscaler_npu_prep_running">Preparing NPU: %1$s…</string>
+    <string name="game_upscaler_npu_prep_ready">NPU ready</string>
+    <string name="game_upscaler_npu_prep_failed">NPU preparation failed</string>
+    <string name="game_upscaler_npu_prep_progress">Preparing… %1$d%%</string>
+    <string name="game_upscaler_npu_prep_button_ready">Ready · %1$d%%</string>
     <string name="game_settings_card">Settings</string>
     <string name="game_settings_menu_title">%1$s Settings</string>
     <string name="game_settings_default">Default</string>

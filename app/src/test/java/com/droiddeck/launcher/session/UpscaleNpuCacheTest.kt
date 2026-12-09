@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.ui.npuPrepFill
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
@@ -71,6 +72,7 @@ class UpscaleNpuCacheTest {
         val state = UpscaleNpuCache.prepState(true, setOf("lite"), st, 3000L)
         assertEquals("full", state.running)
         assertFalse(state.allReady)
+        assertEquals(0.75f, npuPrepFill(state)!!, 0.001f)
     }
 
     @Test fun aDeadPrepAndAFailureAreNotShownAsRunning() {
@@ -78,8 +80,10 @@ class UpscaleNpuCacheTest {
         assertNull(UpscaleNpuCache.prepState(true, emptySet(), stale, 11L * 60L * 1000L).running)
         val failed = UpscaleNpuCache.prepState(true, emptySet(), mapOf("state" to "failed", "error" to "qnn_dev_0x1", "ts" to "5"), 10L)
         assertEquals("qnn_dev_0x1", failed.failed)
+        assertNull(npuPrepFill(failed))
         val ready = UpscaleNpuCache.prepState(true, setOf("lite", "full"), mapOf("state" to "done"), 10L)
         assertTrue(ready.allReady)
+        assertEquals(1f, npuPrepFill(ready)!!, 0f)
         assertFalse(UpscaleNpuCache.prepState(false, setOf("lite", "full"), emptyMap(), 10L).allReady)
     }
 
