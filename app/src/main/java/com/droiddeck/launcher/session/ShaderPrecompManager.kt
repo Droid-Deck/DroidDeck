@@ -86,6 +86,7 @@ object ShaderPrecompManager {
     private val OWN_KEYS = setOf("MESA_SHADER_CACHE_DIR", "MESA_SHADER_CACHE_DISABLE")
     private val DRIVER_KEYS = setOf("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
     private val LIBRARY_PATH = Regex(""""library_path"\s*:\s*"([^"]*)"""")
+    private val LIBRARY_DIRS = listOf("usr/lib/aarch64-linux-gnu", "usr/lib64", "usr/lib")
     private val LIST_DB = Regex("""_(white|black)list\.foz$""")
 
     internal fun usesSingleFileCache(env: Map<String, String>): Boolean =
@@ -118,10 +119,12 @@ object ShaderPrecompManager {
         val path = runCatching { LIBRARY_PATH.find(icd.readText())?.groupValues?.get(1)?.replace("\\/", "/") }.getOrNull() ?: return null
         val direct = File(path)
         return when {
+            !direct.isAbsolute && '/' !in path ->
+                (listOf(File(icd.parentFile, path)) + LIBRARY_DIRS.map { File(rootfs, "$it/$path") }).firstOrNull { it.isFile }
             !direct.isAbsolute -> File(icd.parentFile, path)
             direct.isFile -> direct
             else -> File(rootfs, path.removePrefix("/"))
-        }.takeIf { it.isFile }
+        }?.takeIf { it.isFile }
     }
 
     internal fun identity(file: File): String = "${file.path}:${file.length()}:${file.lastModified()}"
@@ -256,10 +259,10 @@ object ShaderPrecompManager {
     private fun prepareInBackground(context: Context): Boolean {
         val app = context.applicationContext
         val flag = AtomicBoolean(false)
-        synchronized(lock) {
+        val started = synchronized(lock) {
             if (!supported(app)) return true
             if (worker?.isAlive == true || mustWait(app)) return false
-            launch("shader-precomp-auto") {
+            val launched = launch("shader-precomp-auto") {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                 val guard = Thread({
                     try {
@@ -275,8 +278,11 @@ object ShaderPrecompManager {
                     guard.interrupt()
                 }
             }
+            if (!launched) return false
+            worker
         }
-        return true
+        started?.join()
+        return !flag.get()
     }
 
     private fun post(update: (UiState) -> UiState) = mainHandler.post { uiState = update(uiState) }
@@ -311,8 +317,7 @@ object ShaderPrecompManager {
                     -1
                 }
                 if (cancelled.get()) break
-                writeStamp(game.shaderDir, game.stamp)
-                if (rc != 0) {
+                if (rc == 0) writeStamp(game.shaderDir, game.stamp) else {
                     failures.add(game.name)
                     Log.w(TAG, "${game.name}: replay exited $rc: $last")
                 }
@@ -337,7 +342,8 @@ object ShaderPrecompManager {
             try {
                 runCatching { scan(app, games) }.getOrNull()?.ready?.forEach {
                     ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR))
-                    Files.deleteIfExists(File(it.shaderDir, STAMP_FILE).toPath())
+                    runCatching { Files.deleteIfExists(File(it.shaderDir, STAMP_FILE).toPath()) }
+                        .onFailure { e -> Log.w(TAG, "${it.name}: preparation record not removed", e) }
                 }
             } finally {
                 val fresh = runCatching { scan(app, games) }.getOrDefault(uiState)

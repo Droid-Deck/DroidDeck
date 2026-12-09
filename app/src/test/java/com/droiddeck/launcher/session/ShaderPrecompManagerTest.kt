@@ -112,6 +112,17 @@ class ShaderPrecompManagerTest {
         assertTrue(ShaderPrecompManager.driverFor(null, rootfs, adreno = false).env.isEmpty())
     }
 
+    @Test fun runtimeIcdWithABareLibraryNameTracksTheMultiarchLibrary() {
+        val rootfs = temp.newFolder("multiarch")
+        val lib = File(rootfs, "usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(7)) }
+        val icd = File(rootfs, ShaderPrecompManager.RUNTIME_ICD).apply { parentFile!!.mkdirs() }
+        icd.writeText("""{"ICD": {"library_path": "libvulkan_freedreno.so"}}""")
+        assertEquals(lib, ShaderPrecompManager.icdLibrary(icd, rootfs))
+        assertEquals(ShaderPrecompManager.identity(lib), ShaderPrecompManager.driverFor(null, rootfs, adreno = true).id)
+        icd.writeText("""{"ICD": {"library_path": "libmissing.so"}}""")
+        assertEquals(null, ShaderPrecompManager.icdLibrary(icd, rootfs))
+    }
+
     @Test fun stampChangesWithTheDriverOrNewRecordingsAndIgnoresLinks() {
         val shader = temp.newFolder("450")
         val foz = File(shader, "fozpipelinesv6").apply { mkdirs() }
