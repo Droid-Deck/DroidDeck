@@ -191,6 +191,21 @@ class SessionSnapshotsTest {
         SessionSnapshots.held = null
     }
 
+    @Test fun aMarkReadFromAFirstFrameThatStalledPastARefreezeDoesNotMarkTheNewSnapshot() {
+        slot("fA", 1L)
+        SessionSnapshots.held = "fA"
+        val staged = SessionSnapshots.beginSave(base, "fA")
+        dumped("fA")
+        assertNull(SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input")))
+        SessionSnapshots.endSave(base, "fA")
+        // the callback only now reads the generation, which the replacement advanced, while the slot is still held
+        val late = SessionSnapshots.thawGeneration()
+        SessionSnapshots.markUsed(app, late)
+        assertFalse(File(base, "fA.used").exists())
+        SessionSnapshots.held = null
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
+    }
+
     @Test fun aRetryAfterADumpThatEndedProcessesStaysDestructive() {
         val dumpFailed = SessionSnapshots.Failure("ddsnap: dump failed", untouched = false)
         val preflight = SessionSnapshots.Failure("the native userland is not available", untouched = true)

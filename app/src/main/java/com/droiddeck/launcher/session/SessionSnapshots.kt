@@ -39,6 +39,7 @@ object SessionSnapshots {
             synchronized(lock) {
                 field = value
                 cancelledThaw = null
+                replacedWhileHeld = null
                 thawGen++
             }
         }
@@ -51,6 +52,10 @@ object SessionSnapshots {
 
     // The held slot whose thaw was cancelled: a frame that arrives afterwards does not consume it.
     @Volatile private var cancelledThaw: String? = null
+
+    // The held slot a freeze of the session that was thawed from it has put new files in: a first frame seen
+    // before that, and reported after, does not mark the new snapshot.
+    @Volatile private var replacedWhileHeld: String? = null
 
     // The slot a save is writing, from the start of its dump until it is in place or has failed.
     @Volatile private var saving: String? = null
@@ -100,7 +105,7 @@ object SessionSnapshots {
     fun markUsed(context: Context, generation: Int = thawGen) {
         synchronized(lock) {
             val id = held ?: return
-            if (generation != thawGen || cancelledThaw == id) return
+            if (generation != thawGen || cancelledThaw == id || replacedWhileHeld == id) return
             val base = hostDir(context)
             val marked = runCatching { File(base, "$id$USED").let { it.exists() || createMark(it) } }.getOrDefault(false)
             if (marked) return
@@ -448,6 +453,7 @@ object SessionSnapshots {
             if (!fresh.renameTo(current)) return Failure("the snapshot could not be put in place", untouched = false)
             File(base, "$id$USED").delete()
             thawGen++
+            if (held == id) replacedWhileHeld = id
         }
         Log.i(TAG, "slot $id: ${bytes / (1024 * 1024)} MiB")
         return null
