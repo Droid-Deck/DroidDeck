@@ -40,14 +40,16 @@ fn journal_for(root: &Path, app_id: u32, os: &str, branch: &str, target: &Path) 
 
 static BUSY: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
-// Held from before the journal is claimed until the export returns, keyed by the folder's canonical path.
+// Held from before the journal is claimed until the export returns, keyed by the folder's canonical path. Folders
+// that contain one another count as the same destination.
 struct DestinationLock(PathBuf);
 
 impl DestinationLock {
     fn take(target: &Path) -> Option<Self> {
         let key = target.canonicalize().unwrap_or_else(|_| target.to_path_buf());
         let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-        if busy.contains(&key) {
+        // A folder inside another export's folder (or around it) is the same files.
+        if busy.iter().any(|p| p.starts_with(&key) || key.starts_with(p)) {
             return None;
         }
         busy.push(key.clone());
@@ -477,6 +479,12 @@ mod tests {
         let first = DestinationLock::take(&dir).unwrap();
         assert!(DestinationLock::take(&dir).is_none());
         assert!(DestinationLock::take(&dir.join(".")).is_none());
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        assert!(DestinationLock::take(&dir.join("sub")).is_none());
+        let sibling = std::env::temp_dir().join(format!("dd-export6b-{}", std::process::id()));
+        fs::create_dir_all(&sibling).unwrap();
+        assert!(DestinationLock::take(&sibling).is_some());
+        let _ = fs::remove_dir_all(&sibling);
         drop(first);
         assert!(DestinationLock::take(&dir).is_some());
         let _ = fs::remove_dir_all(&dir);
