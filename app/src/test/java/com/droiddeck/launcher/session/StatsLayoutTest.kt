@@ -4,6 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class StatsLayoutTest {
+    @Test fun theStatsHudDefaultsToGameArtworkButKeepsSavedStyles() {
+        assertEquals(StatsHud.GAME, StatsHud.from(null))
+        assertEquals(StatsHud.GAME, StatsHud.from("gone"))
+        assertEquals(StatsHud.BIG_FPS, StatsHud.from("bigfps"))
+    }
+
     @Test fun unknownIdsFallBackToTheDefaults() {
         assertEquals(StatsStrip.LINE, StatsStrip.from(null))
         assertEquals(StatsStrip.LINE, StatsStrip.from("gone"))
