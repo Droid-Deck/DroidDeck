@@ -2305,6 +2305,11 @@ static void refuse_unreachable_mappings(const pid_t *list, int count) {
       if (file[0] != '/' || !strncmp(file, "/memfd:", 7) || !strncmp(file, "/dev/", 5) || strstr(file, "(deleted)")) continue;
       // shared memory the guest made is saved as an object and made again from memory, not reopened by name
       if (perms[3] == 's' && strstr(file, "/shm/")) continue;
+      // the snapshot keeps a path in PATH_LEN bytes: a longer one is cut, and the restore opens the cut one
+      if (strlen(file) >= PATH_LEN) {
+        fclose(f);
+        refuse("process %d has a %zu byte path mapped, longer than a snapshot keeps (%d): this session cannot be frozen", list[i], strlen(file), PATH_LEN - 1);
+      }
       // opened as a restore opens it: a file that exists and cannot be opened that way fails the thaw too
       long probe = rsys(SYS_openat, AT_FDCWD, (long)file, (perms[3] == 's' && perms[1] == 'w' ? O_RDWR : O_RDONLY) | O_CLOEXEC, 0, 0, 0);
       if (probe >= 0) {
