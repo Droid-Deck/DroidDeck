@@ -30,8 +30,9 @@ object ShaderPrecompManager {
     internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
     private const val GUARD_MS = 3_000L
     private const val RETRY_MS = 15_000L
-    private val waiting = AtomicBoolean(false)
-    private val requests = AtomicInteger(0)
+    private val admission = Any()
+    private var waiting = false
+    private var requests = 0
     @Volatile private var manualRun = false
     @Volatile private var activeFlag: AtomicBoolean? = null
     private const val GUEST_REPLAY = "/$REPLAY"
@@ -262,22 +263,31 @@ object ShaderPrecompManager {
 
     fun request(context: Context, manual: Boolean = false) {
         val app = context.applicationContext
-        if (manual) manualRun = true else if (SessionPrefs.shaderPrepManual(app)) return
-        requests.incrementAndGet()
-        if (!waiting.compareAndSet(false, true)) return
+        synchronized(admission) {
+            if (manual) manualRun = true else if (SessionPrefs.shaderPrepManual(app)) return
+            requests++
+            if (waiting) return
+            waiting = true
+        }
         Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            var seen = -1
             try {
-                while (seen != requests.get()) {
-                    seen = requests.get()
+                while (true) {
+                    val seen = synchronized(admission) { requests }
                     while (!halted(app) && !prepareInBackground(app)) Thread.sleep(RETRY_MS)
+                    synchronized(admission) {
+                        if (seen == requests) {
+                            manualRun = false
+                            waiting = false
+                            return@Thread
+                        }
+                    }
                 }
             } catch (e: InterruptedException) {
-            } finally {
-                manualRun = false
-                waiting.set(false)
-                if (seen != requests.get()) request(app)
+                synchronized(admission) {
+                    manualRun = false
+                    waiting = false
+                }
             }
         }, "shader-precomp-wait").apply { isDaemon = true; start() }
     }
@@ -285,8 +295,10 @@ object ShaderPrecompManager {
     private fun halted(context: Context): Boolean = SessionPrefs.shaderPrepManual(context) && !manualRun
 
     fun stop() {
-        manualRun = false
-        activeFlag?.set(true)
+        synchronized(admission) {
+            manualRun = false
+            activeFlag?.set(true)
+        }
     }
 
     private fun prepareInBackground(context: Context): Boolean {
@@ -295,6 +307,10 @@ object ShaderPrecompManager {
         val started = synchronized(lock) {
             if (!supported(app)) return true
             if (worker?.isAlive == true || mustWait(app)) return false
+            synchronized(admission) {
+                if (halted(app)) return true
+                activeFlag = flag
+            }
             val launched = launch("shader-precomp-auto") {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                 val guard = Thread({
@@ -312,7 +328,6 @@ object ShaderPrecompManager {
                 }
             }
             if (!launched) return false
-            activeFlag = flag
             worker
         }
         started?.join()
