@@ -126,7 +126,9 @@ internal fun PortsPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
     val ctx = LocalContext.current
     // Owned games only count once each store's library is loaded, which otherwise waits for the Library tab.
     LaunchedEffect(Unit) { Store.entries.filter { StoresState.isSignedIn(it) }.forEach { StoresState.loadLibrary(ctx, it) } }
-    LaunchedEffect(StoresState.installed.size, StoresState.library.size, s.steamGames.size) { PortsState.refresh(ctx) }
+    // Stores replace a library's list in place (cache first, then the network), so the lists' identities are watched.
+    val libraries = StoresState.library.values.map { System.identityHashCode(it) }
+    LaunchedEffect(StoresState.installed, libraries, s.steamGames.size) { PortsState.refresh(ctx) }
     val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -232,7 +234,7 @@ private fun PortTile(row: PortRow, first: Boolean, onOpen: () -> Unit) {
     }
 }
 
-private fun originLabel(origin: String) = if (origin == "dos") "DOS" else "PC"
+private fun originLabel(origin: String) = when (origin) { "dos" -> "DOS"; "mac" -> "Mac"; else -> "PC" }
 
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.TileBadges(row: PortRow) {
@@ -302,6 +304,7 @@ private fun PortDetail(row: PortRow, s: FrontEndState, modifier: Modifier) {
             when (row.installed?.trust) {
                 PortApk.Trust.OLD_KEY -> Box(Modifier.padding(top = 12.dp)) { Note(stringResource(R.string.ports_old_key)) }
                 PortApk.Trust.UNKNOWN_SIGNER -> Box(Modifier.padding(top = 12.dp)) { Note(stringResource(R.string.ports_unknown_signer)) }
+                PortApk.Trust.UNVERIFIED -> Box(Modifier.padding(top = 12.dp)) { Note(stringResource(R.string.ports_unverified)) }
                 else -> Unit
             }
             if (p.description.isNotBlank()) Text(p.description, fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
@@ -337,7 +340,8 @@ private fun PortActions(row: PortRow, apk: PortCatalog.Apk?, s: FrontEndState) {
     val mine = job?.portId == p.id && job.kind == PortsState.JobKind.APK
     val inst = row.installed
     val update = PortsState.update(p)
-    val switching = inst != null && apk != null && apk.pkg != null && apk.pkg != inst.pkg
+    // Another build than the one installed: a different package, or another fork publishing the same package.
+    val switching = inst != null && apk != null && ((apk.pkg != null && apk.pkg != inst.pkg) || (inst.repo != null && apk.repo != inst.repo))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val lead = Modifier.paneEntry()
         when {
@@ -349,6 +353,9 @@ private fun PortActions(row: PortRow, apk: PortCatalog.Apk?, s: FrontEndState) {
             else -> PrimaryButton(stringResource(R.string.ports_play), main = true, modifier = lead.testTag("port-play-${p.id}")) {
                 if (!PortApk.launch(ctx, inst.pkg)) Toast.makeText(ctx, R.string.ports_cannot_open, Toast.LENGTH_LONG).show()
             }
+        }
+        if (switching && !mine) SecondaryButton(stringResource(R.string.ports_play), modifier = Modifier.testTag("port-open-installed-${p.id}")) {
+            if (!PortApk.launch(ctx, inst!!.pkg)) Toast.makeText(ctx, R.string.ports_cannot_open, Toast.LENGTH_LONG).show()
         }
         if (inst != null && update != null && !mine) SecondaryButton(stringResource(R.string.ports_update, update.tag), enabled = job == null) {
             PortsState.installApk(ctx, p, update)
@@ -384,14 +391,19 @@ private fun GameFiles(row: PortRow, need: PortCatalog.DataNeed?) {
     val colors = MaterialTheme.colorScheme
     val p = row.port
     val key = "${p.id}/${need?.id}"
-    val local = row.found.filter { it.installed }
+    // DroidDeck's store installs are Windows builds, so a port that needs the macOS or Linux build is not offered them.
+    val local = if (need?.os != null) emptyList() else row.found.filter { it.installed }
     val ownedOnly = row.found.filter { !it.installed && it.copy.item != null }
     var source by remember(key, local.size) { mutableStateOf(local.firstOrNull()?.copy?.folder) }
     var customSource by remember(key) { mutableStateOf<File?>(null) }
     val portFolder = need?.path
-    val privateFolder = PortData.isPrivateAppFolder(portFolder)
+    val kind = PortData.kindOf(portFolder)
+    val ownerPkg = PortData.packageOfFolder(portFolder)
+    val ownerInstalled = remember(ownerPkg, row.installed) {
+        ownerPkg != null && runCatching { ctx.packageManager.getPackageInfo(ownerPkg, 0) }.isSuccess
+    }
     val portTarget = portFolder?.let { PortData.defaultTarget(p, need) }
-    val portWritable = portTarget != null && (!privateFolder || PortData.canWrite(portTarget))
+    val portWritable = portTarget != null && PortData.canWrite(portTarget, ownerInstalled = ownerInstalled)
     val zipFits = need == null || need.zipOk || need.delivery == PortCatalog.Delivery.IN_APP_PICKER
     var dest by remember(key) {
         mutableStateOf(when {
@@ -425,6 +437,11 @@ private fun GameFiles(row: PortRow, need: PortCatalog.DataNeed?) {
         } else {
             DetailText(stringResource(R.string.ports_needs_unknown))
         }
+        need?.os?.let { os ->
+            Box(Modifier.testTag("port-needs-os")) {
+                Note(stringResource(R.string.ports_needs_os, if (os == "macos") "macOS" else "Linux", p.game.ifBlank { p.name }))
+            }
+        }
         SubHeading(stringResource(R.string.ports_from))
         local.forEach { f ->
             val folder = f.copy.folder!!
@@ -442,7 +459,7 @@ private fun GameFiles(row: PortRow, need: PortCatalog.DataNeed?) {
             Choice(stringResource(R.string.ports_what_named), present.joinToString(", "), selected = onlyNamed,
                 modifier = Modifier.testTag("port-what-named")) { onlyNamed = true }
         }
-        if (local.isEmpty()) ownedOnly.firstOrNull()?.let { f ->
+        if (local.isEmpty() && need?.os == null) ownedOnly.firstOrNull()?.let { f ->
             DetailText(stringResource(R.string.ports_owned_install_first, f.copy.store.shortLabel))
             SecondaryButton(stringResource(R.string.ports_install_game, f.copy.store.shortLabel), modifier = Modifier.testTag("port-install-game")) {
                 StoresState.requestInstall(ctx, f.copy.item!!)
@@ -457,7 +474,13 @@ private fun GameFiles(row: PortRow, need: PortCatalog.DataNeed?) {
             }
             Choice(stringResource(label), listOfNotNull(portTarget.path, hint).joinToString(" · "), selected = dest == Dest.PORT_FOLDER, enabled = portWritable,
                 modifier = Modifier.testTag("port-dest-port")) { dest = Dest.PORT_FOLDER }
-            if (!portWritable) DetailText(stringResource(R.string.ports_private_folder, portFolder.orEmpty(), staging.path))
+            when {
+                kind == PortData.Kind.APP_PRIVATE && android.os.Build.VERSION.SDK_INT >= 30 ->
+                    DetailText(stringResource(R.string.ports_private_folder, portFolder.orEmpty(), staging.path))
+                kind == PortData.Kind.APP_PRIVATE && !ownerInstalled -> DetailText(stringResource(R.string.ports_private_install_first, p.name))
+                kind == PortData.Kind.APP_PRIVATE -> DetailText(stringResource(R.string.ports_private_removed))
+                dest == Dest.PORT_FOLDER -> DetailText(stringResource(R.string.ports_public_folder))
+            }
         }
         Choice(stringResource(R.string.ports_to_new_folder), staging.path, selected = dest == Dest.NEW_FOLDER, modifier = Modifier.testTag("port-dest-folder")) { dest = Dest.NEW_FOLDER }
         if (zipFits) Choice(stringResource(R.string.ports_to_zip), staging.path + ".zip", selected = dest == Dest.ZIP, modifier = Modifier.testTag("port-dest-zip")) { dest = Dest.ZIP }
@@ -490,6 +513,20 @@ private fun GameFiles(row: PortRow, need: PortCatalog.DataNeed?) {
         PortsState.delivered[p.id]?.takeIf { !mine }?.let { out ->
             DetailText(stringResource(R.string.ports_copied, out), strong = true)
             if (need?.delivery == PortCatalog.Delivery.IN_APP_PICKER || dest != Dest.PORT_FOLDER) DetailText(stringResource(R.string.ports_copied_pick, p.name))
+            // Files outside Download reach the port by path, which takes its own file access; Download is for its picker.
+            if (dest == Dest.PORT_FOLDER || dest == Dest.CUSTOM) {
+                val pkg = row.installed?.pkg
+                val access = remember(pkg, out) { pkg?.let { PortApk.storageAccess(ctx, it) } }
+                when {
+                    pkg == null -> DetailText(stringResource(R.string.ports_access_later, p.name))
+                    access != null -> {
+                        DetailText(stringResource(if (access == PortApk.StorageAccess.ALL_FILES) R.string.ports_access_all_files else R.string.ports_access_storage, p.name))
+                        SecondaryButton(stringResource(R.string.ports_access_open, p.name), modifier = Modifier.testTag("port-file-access")) {
+                            PortApk.openStorageSettings(ctx, pkg, access)
+                        }
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(2.dp).fillMaxWidth().background(colors.outline.copy(alpha = 0.15f)))
     }

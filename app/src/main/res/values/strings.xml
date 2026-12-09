@@ -4689,7 +4689,7 @@
     <string name="ports_to_new_folder">A new folder</string>
     <string name="ports_to_zip">A ZIP file</string>
     <string name="ports_to_choose">Choose a folder…</string>
-    <string name="ports_private_folder">Android lets only the app itself write to %1$s. Copy to %2$s instead and import it from the app.</string>
+    <string name="ports_private_folder">Android lets only the app itself write to %1$s. Copy to %2$s instead and import it from the app, or copy it there from a computer over USB.</string>
     <string name="ports_copy">Copy game files</string>
     <string name="ports_need_files_access">Allow access to all files, then press Copy again.</string>
     <string name="ports_copied">Copied to %1$s</string>
@@ -4720,5 +4720,16 @@
     <string name="ports_what">What to copy</string>
     <string name="ports_what_all">The whole game folder</string>
     <string name="ports_what_named">Only what the instructions name</string>
+    <string name="ports_missing_file">%1$s is not in that folder, so nothing was copied. Choose the folder that has it.</string>
+    <string name="ports_overlap">The folder to copy to is inside the game folder, or the other way round. Choose a separate folder.</string>
+    <string name="ports_unverified">The catalogs don\'t list this app\'s signing key and DroidDeck didn\'t install this copy, so it can\'t check updates for it. Install it from here to get updates.</string>
+    <string name="ports_private_install_first">Install %1$s first: Android makes this folder for it when it is installed.</string>
+    <string name="ports_private_removed">Android deletes this folder, and the files in it, if the app is uninstalled.</string>
+    <string name="ports_public_folder">DroidDeck creates this folder if it isn\'t there. It stays if the app is uninstalled.</string>
+    <string name="ports_access_later">Once %1$s is installed, give it file access when it asks, so it can read these files.</string>
+    <string name="ports_access_all_files">%1$s reads these files with all-files access. Android doesn\'t show other apps whether it has it, so check its setting.</string>
+    <string name="ports_access_storage">%1$s needs storage access to read these files.</string>
+    <string name="ports_access_open">Let %1$s read its files</string>
+    <string name="ports_needs_os">This port needs the %1$s version of %2$s. Store installs on this device are the Windows version, so they aren\'t offered here. Copy the %1$s version from a computer, or use the port\'s own download if it has one.</string>
     <string name="ports_apk_fail_other">The install failed: %1$s</string>
 </resources>

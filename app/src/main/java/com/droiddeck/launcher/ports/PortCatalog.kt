@@ -52,10 +52,10 @@ object PortCatalog {
     class DataNeed(
         val id: String, val label: String, val instructions: String, val delivery: Delivery, val path: String?,
         val fileName: String?, val zipOk: Boolean, val pathSource: PathSource = PathSource.CATALOG,
-        val wantsZip: Boolean = false, val names: List<String> = emptyList(),
+        val wantsZip: Boolean = false, val names: List<String> = emptyList(), val os: String? = null,
     ) {
         fun withPath(path: String, source: PathSource) =
-            DataNeed(id, label, instructions, delivery, path, fileName, zipOk, source, wantsZip, names)
+            DataNeed(id, label, instructions, delivery, path, fileName, zipOk, source, wantsZip, names, os)
     }
 
     data class Port(
@@ -71,26 +71,38 @@ object PortCatalog {
     }
 
     @Volatile private var cached: List<Port>? = null
+    // When [cached] was read and whether every feed was in it; a stale or partial list is loaded again.
+    @Volatile private var cachedAt = 0L
+    @Volatile private var complete = false
 
     fun cachedPorts(): List<Port>? = cached
 
     // [offline] reads only what an earlier load saved, however old, so a Library page never starts a download.
     fun load(context: Context, refresh: Boolean = false, offline: Boolean = false): List<Port> {
-        if (!refresh) cached?.let { return it }
+        if (!refresh) cached?.let { list ->
+            if (offline || (complete && System.currentTimeMillis() - cachedAt < MAX_AGE_MS)) return list
+        }
         val dir = File(context.filesDir, "ports").apply { mkdirs() }
-        fun get(feed: Feed) = if (offline) File(dir, "${feed.id}.json").takeIf { it.isFile } else runCatching { fetch(feed, dir, refresh) }.onFailure { Log.w(TAG, "${feed.id}: $it") }.getOrNull()
-        val recompa = get(RECOMPA)?.let { f -> runCatching { fromRecompa(JSONObject(f.readText())) }.onFailure { Log.w(TAG, "recompa: $it") }.getOrNull() }.orEmpty()
+        fun get(feed: Feed, valid: (File) -> Boolean) = if (offline) File(dir, "${feed.id}.json").takeIf { it.isFile }
+            else runCatching { fetch(feed, dir, refresh, valid) }.onFailure { Log.w(TAG, "${feed.id}: $it") }.getOrNull()
+        fun has(key: String): (File) -> Boolean = { f -> JSONObject(f.readText()).optJSONArray(key) != null }
+        val recompa = get(RECOMPA, has("ports"))?.let { f -> runCatching { fromRecompa(JSONObject(f.readText())) }.onFailure { Log.w(TAG, "recompa: $it") }.getOrNull() }.orEmpty()
         val buddy = runCatching {
-            val catalog = get(DECOMP_BUDDY) ?: return@runCatching emptyList()
-            val plans = get(DECOMP_BUDDY_PLANS)?.let { f -> f.bufferedReader().use { androidPlans(it) } }.orEmpty()
+            val catalog = get(DECOMP_BUDDY, has("games")) ?: return@runCatching emptyList()
+            val plans = get(DECOMP_BUDDY_PLANS, ::looksLikePlans)?.let { f -> f.bufferedReader().use { androidPlans(it) } }.orEmpty()
             fromDecompBuddy(JSONObject(catalog.readText()), plans)
         }.onFailure { Log.w(TAG, "decomp-buddy: $it") }.getOrNull().orEmpty()
         val list = merge(recompa, buddy)
-        if (list.isNotEmpty() && !offline) cached = list
+        if (list.isNotEmpty() && !offline) {
+            cached = list
+            cachedAt = System.currentTimeMillis()
+            complete = recompa.isNotEmpty() && buddy.isNotEmpty()
+        }
         return list
     }
 
-    private fun fetch(feed: Feed, dir: File, force: Boolean): File? {
+    // A download replaces the cached copy and its ETag only once [valid] accepts it, so a broken response keeps the last good one.
+    private fun fetch(feed: Feed, dir: File, force: Boolean, valid: (File) -> Boolean): File? {
         val file = File(dir, "${feed.id}.json")
         val etag = File(dir, "${feed.id}.etag")
         if (!force && file.isFile && System.currentTimeMillis() - file.lastModified() < MAX_AGE_MS) return file
@@ -105,7 +117,12 @@ object PortCatalog {
                 HttpURLConnection.HTTP_OK -> {
                     val tmp = File(dir, "${feed.id}.json.part")
                     conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                    if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+                    if (!runCatching { valid(tmp) }.getOrDefault(false)) {
+                        Log.w(TAG, "${feed.id}: the download is not a catalog; keeping the cached one")
+                        tmp.delete()
+                        return file.takeIf { it.isFile }
+                    }
+                    java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                     conn.getHeaderField("ETag")?.let { etag.writeText(it) } ?: etag.delete()
                     file
                 }
@@ -119,7 +136,7 @@ object PortCatalog {
         }
     }
 
-    private val PC_ORIGINS = setOf("pc", "dos")
+    private val PC_ORIGINS = setOf("pc", "dos", "mac")
     private val STEAM_APP = Regex("(?i)store\\.steampowered\\.com/app/(\\d{2,8})|\\bsteam\\b[^.\\n]{0,40}?\\bapp(?:id)?[ :#]*(\\d{2,8})")
 
     internal fun steamIdsIn(text: String): Set<String> =
@@ -151,12 +168,38 @@ object PortCatalog {
     private val NAMED = Regex("`([^`/\\\\]{2,48})`")
     private val FILE_LIKE = Regex("[\\w .'&+-]+")
 
+    // The plans are too large to parse twice; a complete download starts with its "plans" object and ends with a brace.
+    internal fun looksLikePlans(f: File): Boolean {
+        if (f.length() < 16) return false
+        java.io.RandomAccessFile(f, "r").use { r ->
+            val head = ByteArray(minOf(4096L, r.length()).toInt()).also { r.readFully(it) }.toString(Charsets.UTF_8)
+            r.seek(r.length() - 64.coerceAtMost(r.length().toInt()))
+            val tail = ByteArray(minOf(64L, r.length()).toInt()).also { r.readFully(it) }.toString(Charsets.UTF_8)
+            return head.trimStart().startsWith("{") && "\"plans\"" in head && tail.trimEnd().endsWith("}")
+        }
+    }
+
+    // A catalog folder as a plain relative path under the storage root: no "..", "." or empty parts, nothing absolute.
+    internal fun safePath(path: String?): String? {
+        val p = path?.trim()?.trim('/')?.takeIf { it.isNotEmpty() } ?: return null
+        val parts = p.split('/')
+        return p.takeIf { parts.none { it.isEmpty() || it == "." || it == ".." || it.contains('\\') } }
+    }
+
     // A folder written in the instructions, as a path under the storage root, when there is exactly one.
     internal fun pathInText(text: String): String? = PATH_IN_TEXT.findAll(text)
         .map { it.value.replace(Regex("^(?:/sdcard|/storage/emulated/0)/"), "").trim('/', '.') }
-        .filter { it.isNotEmpty() }.distinct().singleOrNull()
+        .mapNotNull { safePath(it) }.distinct().singleOrNull()
 
     internal fun wantsZip(text: String): Boolean = WANTS_ZIP.containsMatchIn(text)
+
+    private val OS_NEEDED = Regex("(?i)\\b(?:for|the|your)\\s+(?:\\*\\*)?(macos|mac|linux)\\b|\\b(macos|linux)\\s+(?:version|build|copy)\\b")
+
+    // The build of the PC game a port needs when it is not the Windows one ("your copy of Cyberpunk 2077 for macOS",
+    // "the Linux version"): "macos" or "linux".
+    internal fun osIn(text: String): String? = OS_NEEDED.find(text)?.let { m ->
+        (m.groupValues[1].ifEmpty { m.groupValues[2] }).lowercase().let { if (it == "mac") "macos" else it }
+    }
 
     // The files and folders the instructions name in code spans; the page keeps only the ones a copy really has.
     internal fun namesIn(text: String): List<String> = NAMED.findAll(text).map { it.groupValues[1].trim() }
@@ -192,16 +235,16 @@ object PortCatalog {
             val d = a.optJSONObject("delivery") ?: JSONObject()
             val instructions = a.optString("instructions_md").trim()
             val text = a.optString("label") + "\n" + instructions
-            val catalogPath = d.str("path")?.trim('/')?.takeIf { it.isNotEmpty() }
+            val catalogPath = safePath(d.str("path"))
             val textPath = if (catalogPath == null) pathInText(text) else null
             DataNeed(
                 id = a.optString("id"), label = a.optString("label"), instructions = instructions,
                 delivery = if (d.optString("mode") == "shared_folder") Delivery.SHARED_FOLDER else Delivery.IN_APP_PICKER,
-                path = catalogPath ?: textPath, fileName = d.str("filename"),
+                path = catalogPath ?: textPath, fileName = safePath(d.str("filename")),
                 // Recompa reads a missing zip_ok as true.
                 zipOk = a.optBoolean("zip_ok", true),
                 pathSource = if (catalogPath == null && textPath != null) PathSource.INSTRUCTIONS else PathSource.CATALOG,
-                wantsZip = wantsZip(text), names = namesIn(text),
+                wantsZip = wantsZip(text), names = namesIn(text), os = osIn(text),
             )
         }
         val req = p.optJSONObject("requirements") ?: JSONObject()
@@ -320,7 +363,8 @@ object PortCatalog {
         return AndroidPlan(title, a, tag, sha?.lowercase(), pkg, files)
     }
 
-    private val DB_PC = setOf("PC (Windows)", "IBM PC (MS-DOS)")
+    // Mac is here for ports such as CyPort, which run a game's macOS build.
+    private val DB_PC = setOf("PC (Windows)", "IBM PC (MS-DOS)", "Mac")
 
     internal fun fromDecompBuddy(root: JSONObject, plans: Map<String, AndroidPlan>): List<Port> = root.optJSONArray("games").objects().mapNotNull { g ->
         val console = g.optString("console")
@@ -336,20 +380,20 @@ object PortCatalog {
             signers = emptySet(), downloads = g.optLong("downloads"),
         )
         val needs = plan.files.mapIndexed { i, f ->
-            val path = f.pushTo?.trim('/')?.takeIf { it.isNotEmpty() && !it.startsWith("/") && !it.equals("Download", ignoreCase = true) }
+            val path = f.pushTo?.takeIf { !it.startsWith("/") }?.let { safePath(it) }?.takeIf { !it.equals("Download", ignoreCase = true) }
             DataNeed(
                 id = "db$i", label = f.label, instructions = f.description,
                 delivery = if (f.how == "folder" || (path != null && f.how != "in_app_picker")) Delivery.SHARED_FOLDER else Delivery.IN_APP_PICKER,
-                path = path ?: pathInText(f.label + "\n" + f.description), fileName = f.fileName?.takeIf { '.' in it }, zipOk = true,
+                path = path ?: pathInText(f.label + "\n" + f.description), fileName = safePath(f.fileName)?.takeIf { '.' in it }, zipOk = true,
                 pathSource = if (path != null) PathSource.DECOMP_BUDDY else PathSource.INSTRUCTIONS,
-                wantsZip = wantsZip(f.description), names = namesIn(f.description),
+                wantsZip = wantsZip(f.description), names = namesIn(f.description), os = osIn(f.label + "\n" + f.description),
             )
         }
         val title = g.optString("title")
         val game = plan.title ?: title.substringBefore(" (").trim()
         Port(
             id = "db:" + g.optString("slug", id), name = title, game = game, aliases = g.optJSONArray("aka").strings(),
-            origin = if (console.contains("DOS")) "dos" else "pc", type = "port", description = g.optString("description"),
+            origin = when { console.contains("DOS") -> "dos"; console == "Mac" -> "mac"; else -> "pc" }, type = "port", description = g.optString("description"),
             cover = g.str("boxartUrl") ?: g.str("iconUrl"), screenshots = emptyList(), apks = listOf(apk), needs = needs,
             abis = emptyList(), minSdk = 0, vulkan = false, steamAppIds = steamIdsIn(needs.joinToString("\n") { it.label + "\n" + it.instructions }),
             sources = listOf(DECOMP_BUDDY.id), downloads = g.optLong("downloads"), added = g.optString("listedAt"),

@@ -54,6 +54,42 @@ Instructions that ask for a ZIP ("compress it into a `.zip`", 9 entries) make *A
 `Data Files`) are checked against the chosen copy; the ones it has can be copied alone (*Only what the instructions
 name*), each placed at the top of the target. A bare `Download` is not counted as a folder.
 
+## Which folders DroidDeck may create
+
+Android's storage rules decide this, not the catalog ([scoped storage](https://source.android.com/docs/core/storage/scoped),
+[all-files access](https://developer.android.com/training/data-storage/manage-all-files)). `PortData.kindOf` sorts a
+folder into one of three kinds:
+
+| Folder | DroidDeck can write it | When it is created | The port reads it |
+|---|---|---|---|
+| Shared storage (`RSDK/v3`, `re3GTA`, `Download/…`) | Yes, with all-files access | When the copy runs (`mkdir -p`), before or after the port is installed. It stays if the port is uninstalled | Through Android's file picker, or by path with its own all-files access |
+| `Android/media/<package>` | Yes, with all-files access | When the copy runs | Yes: MediaProvider gives files there to `<package>` by their path |
+| `Android/data` or `Android/obb/<package>` | Android 11+: never, all-files access included. Android 10 and older: only once the port is installed | Never before the port exists, so Android knows its owner | Yes, but Android deletes it with the app |
+
+So the page:
+
+- creates shared folders only when copying, never ahead of time, so nothing is left behind unless files are in it;
+- disables another app's private folder on Android 11+, says why, and preselects the staging folder (the port's own importer, or a computer over USB, as the instructions say);
+- on Android 10 and older, asks for the port to be installed first, and says the folder goes with the app;
+- after a copy outside `Download`, checks how the installed port reads shared storage. If it asks for all-files access,
+  *Let <port> read its files* opens that setting. Android doesn't tell other apps whether it was granted, so it is
+  offered, not checked. If it targets Android 10 and lacks the storage permission, the button opens its app settings.
+
+## Ports that need another build of the game
+
+Seven PC ports say they need the **macOS** (CyPort, for Cyberpunk 2077) or **Linux** build (RimWorld, Valheim, Silksong,
+Project Zomboid, Prison Architect, Factorio). `PortCatalog.osIn` reads that from the instructions ("for macOS", "the
+Linux version"). DroidDeck's store installs are Windows builds, so for these the page offers no store copy and says
+which build to bring. Decomp Buddy's "Mac" plans are read too, which gives CyPort its folder (`cyport-android/game`).
+
+Downloading another build from Steam is possible but not done here. DroidDeck's own depot downloader keeps only
+depots whose `oslist` is empty or has `windows` (`plan.rs` `os_ok`); the depot key, manifest request code and CDN steps
+don't depend on the OS. Cyberpunk 2077 (app 1091500) lists `windows,macos`; its macOS depots are 1460472 (about 62 GB)
+and 2060314, plus language depots, and Phantom Liberty's 2224089 (14 GB). CyPort checks for version 2.5, which is the
+`2_5_old` branch. The work: an OS and branch parameter through `plan_app`, `manifest_code` and `nativePlan`/`nativeStart`;
+an export mode that writes to a folder without registering a Steam install; and writing `.app` bundles' symlinks as
+copies, since shared storage can't hold symlinks.
+
 ## Copying the game files
 
 For each thing the port needs, the page offers (see above for where folders come from):

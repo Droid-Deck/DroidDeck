@@ -25,16 +25,26 @@ object PortApk {
     @Volatile private var registered = false
     @Volatile var onChanged: () -> Unit = {}
     @Volatile var onFailed: (pkg: String, message: String) -> Unit = { _, _ -> }
-    private val sessions = ConcurrentHashMap<Int, String>()
+    // Called once Android has finished with a session, installed or not, so the next queued update can start.
+    @Volatile var onFinished: () -> Unit = {}
+    // What each install session will be once Android confirms it: the record is written only on success, so a
+    // cancelled or failed update keeps the old one and stays offered.
+    private class Pending(val pkg: String, val portRecord: File, val record: String)
+    private val sessions = ConcurrentHashMap<Int, Pending>()
+    private val PACKAGE = Regex("[A-Za-z][\\w]*(?:\\.[A-Za-z][\\w]*)+")
 
-    // OK: signed by a fork the catalog lists (or one with no signer listed); OLD_KEY: by a key the fork used before,
-    // so the new release needs an uninstall first; UNKNOWN_SIGNER: by someone else, so it is never updated.
-    enum class Trust { OK, OLD_KEY, UNKNOWN_SIGNER }
+    // OK: signed by a key a fork lists, or (for forks that list none) installed by DroidDeck itself, which is
+    // Recompa's rule; only these are updated. UNVERIFIED: a fork with no listed key, installed elsewhere. OLD_KEY: a key
+    // the fork used before, so the new release needs an uninstall first. UNKNOWN_SIGNER: someone else's build.
+    enum class Trust { OK, UNVERIFIED, OLD_KEY, UNKNOWN_SIGNER }
 
     class Installed(val pkg: String, val version: String?, val tag: String?, val repo: String?, val trust: Trust = Trust.OK)
 
     private fun dir(context: Context) = File(context.filesDir, RECORDS).apply { mkdirs() }
-    private fun record(context: Context, pkg: String) = File(dir(context), pkg)
+    private fun record(context: Context, pkg: String): File {
+        require(PACKAGE.matches(pkg)) { "not a package name: $pkg" }
+        return File(dir(context), pkg)
+    }
 
     // Decomp Buddy does not always name the package, so the one an install turned out to be is kept per port.
     private fun portRecord(context: Context, port: PortCatalog.Port) = File(dir(context), "port." + port.id.replace(Regex("[^A-Za-z0-9._-]"), "_"))
@@ -63,18 +73,16 @@ object PortApk {
         val pm = context.packageManager
         val known = portRecord(context, port).takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
-        for (pkg in (port.packages + listOfNotNull(known)).distinct()) {
+        for (pkg in (port.packages + listOfNotNull(known)).distinct().filter { PACKAGE.matches(it) }) {
             val info = runCatching { pm.getPackageInfo(pkg, flags) }.getOrNull() ?: continue
             val signers = runCatching { SelfInstaller.archiveSignerDigests(info).map { it.lowercase() } }.getOrDefault(emptyList())
             // A record describes the APK DroidDeck installed; once the app is replaced from elsewhere it no longer applies.
-            val lines = record(context, pkg).takeIf { it.isFile }?.readLines().orEmpty()
+            val lines = runCatching { record(context, pkg) }.getOrNull()?.takeIf { it.isFile }?.readLines().orEmpty()
                 .takeIf { it.getOrNull(2)?.toLongOrNull()?.let { code -> code == versionCode(info) } ?: false }.orEmpty()
             val recorded = lines.getOrNull(0)?.takeIf { it.isNotEmpty() }
             val repo = lines.getOrNull(1)?.takeIf { it.isNotEmpty() }
             val forks = port.apks.filter { it.pkg == null || it.pkg == pkg }.ifEmpty { port.apks }
-            val owner = forks.firstOrNull { f -> f.signers.isNotEmpty() && signers.any { it in f.signers } }
-                ?: forks.firstOrNull { it.repo == repo && it.signers.isEmpty() }
-                ?: forks.firstOrNull { it.signers.isEmpty() && repo == null }
+            val owner = owner(forks, signers, repo, recorded != null)
             val trust = trust(owner, forks, pkg, signers)
             val apk = owner ?: forks.firstOrNull { it.repo == repo } ?: forks.first()
             val tag = recorded ?: identify(context, info.applicationInfo?.sourceDir, info.versionName, apk)
@@ -86,10 +94,19 @@ object PortApk {
     @Suppress("DEPRECATION")
     private fun versionCode(info: android.content.pm.PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 
+    // The fork an install belongs to: one whose listed key signed it (the recorded repo first, as forks can share a key),
+    // else, for forks that list no key, the one DroidDeck recorded installing.
+    internal fun owner(forks: List<PortCatalog.Apk>, signers: List<String>, recordedRepo: String?, recorded: Boolean): PortCatalog.Apk? {
+        val signed = forks.filter { f -> f.signers.isNotEmpty() && signers.any { it in f.signers } }
+        signed.firstOrNull { it.repo == recordedRepo }?.let { return it }
+        signed.firstOrNull()?.let { return it }
+        return if (recorded) forks.firstOrNull { it.repo == recordedRepo && it.signers.isEmpty() } else null
+    }
+
     internal fun trust(owner: PortCatalog.Apk?, forks: List<PortCatalog.Apk>, pkg: String, signers: List<String>): Trust = when {
         owner != null -> Trust.OK
         forks.any { f -> f.formerLines.any { (it.pkg == null || it.pkg == pkg) && it.signer != null && it.signer in signers } } -> Trust.OLD_KEY
-        forks.all { it.signers.isEmpty() } -> Trust.OK
+        forks.all { it.signers.isEmpty() } -> Trust.UNVERIFIED
         else -> Trust.UNKNOWN_SIGNER
     }
 
@@ -130,9 +147,12 @@ object PortApk {
     // The APK inside a release zip, for forks that ship one that way.
     internal fun unzipApk(zip: File, entry: Regex?, out: File, path: String? = null, sha256: String? = null): File {
         ZipFile(zip).use { z ->
-            val e = path?.let { z.getEntry(it) } ?: z.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".apk", ignoreCase = true) }
-                .sortedBy { if (entry != null && entry.containsMatchIn(it.name.substringAfterLast('/'))) 0 else 1 }.firstOrNull()
-                ?: throw IOException("no APK in ${zip.name}")
+            val apks = z.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".apk", ignoreCase = true) }.toList()
+            val e = when {
+                path != null -> z.getEntry(path)
+                entry != null -> apks.firstOrNull { entry.containsMatchIn(it.name.substringAfterLast('/')) }
+                else -> apks.firstOrNull()
+            } ?: throw IOException("no matching APK in ${zip.name}")
             z.getInputStream(e).use { input -> out.outputStream().use { input.copyTo(it) } }
         }
         if (sha256 != null && !sha256.equals(sha256(out), ignoreCase = true)) {
@@ -162,10 +182,36 @@ object PortApk {
             return context.getString(R.string.ports_allow_installs)
         }
         listen(context)
-        record(context, pkg).writeText("${build.tag}\n${build.repo}\n${versionCode(info)}\n")
-        portRecord(context, port).writeText(pkg)
-        SelfInstaller.install(context, apk, pkg, ACTION_STATUS) { id -> sessions[id] = pkg }
+        val pending = Pending(pkg, portRecord(context, port), "${build.tag}\n${build.repo}\n${versionCode(info)}\n")
+        SelfInstaller.install(context, apk, pkg, ACTION_STATUS) { id -> sessions[id] = pending }
         return null
+    }
+
+    // How a port reads files DroidDeck leaves in shared storage. Scoped storage only shows an app another app's
+    // non-media files through all-files access (or, for apps targeting Android 10 and older, the storage permission);
+    // a port that imports through Android's file picker needs neither. Android does not tell other apps whether
+    // all-files access was granted, so that case can only be offered, not checked.
+    enum class StorageAccess { ALL_FILES, STORAGE_MISSING }
+
+    fun storageAccess(context: Context, pkg: String): StorageAccess? {
+        val pm = context.packageManager
+        val info = runCatching { pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS) }.getOrNull() ?: return null
+        val asked = info.requestedPermissions.orEmpty()
+        if ("android.permission.MANAGE_EXTERNAL_STORAGE" in asked && Build.VERSION.SDK_INT >= 30) return StorageAccess.ALL_FILES
+        val legacy = (info.applicationInfo?.targetSdkVersion ?: 0) < 30
+        if (legacy && "android.permission.READ_EXTERNAL_STORAGE" in asked &&
+            pm.checkPermission("android.permission.READ_EXTERNAL_STORAGE", pkg) != PackageManager.PERMISSION_GRANTED) return StorageAccess.STORAGE_MISSING
+        return null
+    }
+
+    // The settings page where the player gives a port its file access.
+    fun openStorageSettings(context: Context, pkg: String, access: StorageAccess) {
+        val uri = Uri.parse("package:$pkg")
+        val page = if (access == StorageAccess.ALL_FILES) Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, uri)
+            else Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)
+        runCatching { context.startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.recoverCatching {
+            context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
 
     fun launch(context: Context, pkg: String): Boolean {
@@ -177,31 +223,38 @@ object PortApk {
         runCatching { context.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
-    fun forget(context: Context, pkg: String) { record(context, pkg).delete() }
-
     private fun listen(context: Context) {
         if (registered) return
         registered = true
         val app = context.applicationContext
         val receiver = object : BroadcastReceiver() {
+            // Before Android 13 a runtime receiver can't be made private, so only sessions this process started are
+            // acted on, and only with the package name it recorded, never one taken from the broadcast.
             override fun onReceive(c: Context, intent: Intent) {
                 val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
                 val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-                val pkg = (if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) sessions[session] else sessions.remove(session))
-                    ?: intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME).orEmpty()
+                val pending = (if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) sessions[session] else sessions.remove(session)) ?: return
+                val pkg = pending.pkg
                 when (status) {
                     PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                         val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                             else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
                         confirm?.let { SelfInstaller.safeConfirmIntent(app, it) }?.let { runCatching { app.startActivity(it) } }
                     }
-                    PackageInstaller.STATUS_SUCCESS -> onChanged()
+                    PackageInstaller.STATUS_SUCCESS -> {
+                        runCatching {
+                            record(app, pkg).writeText(pending.record)
+                            pending.portRecord.writeText(pkg)
+                        }
+                        onChanged()
+                        onFinished()
+                    }
                     else -> {
                         val raw = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-                        if (raw?.contains("NO_MATCHING_ABIS") == true && pkg.isNotEmpty()) markIncompatible(app, pkg)
-                        if (pkg.isNotEmpty() && runCatching { app.packageManager.getPackageInfo(pkg, 0) }.isFailure) forget(app, pkg)
-                        if (pkg.isNotEmpty()) onFailed(pkg, failure(app, status, raw))
+                        if (raw?.contains("NO_MATCHING_ABIS") == true) markIncompatible(app, pkg)
+                        onFailed(pkg, failure(app, status, raw))
                         onChanged()
+                        onFinished()
                     }
                 }
             }

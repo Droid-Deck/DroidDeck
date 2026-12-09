@@ -94,12 +94,15 @@ object PortMatch {
     internal fun sameGame(wanted: String, store: String): Boolean = norm(wanted) in keys(store)
 
     // The file a port names, matched without case, up to 4 folders below [dir].
+    // Names come from a remote catalog, so "." and ".." are refused and a match reached through a link that leaves
+    // [dir] does not count.
     fun locate(dir: File, name: String): File? {
         val parts = name.replace('\\', '/').split('/').filter { it.isNotEmpty() }
-        if (parts.isEmpty()) return null
+        if (parts.isEmpty() || parts.any { it == "." || it == ".." }) return null
+        val base = runCatching { dir.canonicalPath.trimEnd('/') + "/" }.getOrNull() ?: return null
         var level = listOf(dir)
         repeat(5) {
-            for (d in level) resolve(d, parts)?.let { return it }
+            for (d in level) resolve(d, parts)?.takeIf { runCatching { it.canonicalPath.startsWith(base) }.getOrDefault(false) }?.let { return it }
             level = level.flatMap { d -> d.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }.orEmpty() }
             if (level.size > 400) return null
         }

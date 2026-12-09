@@ -1,8 +1,6 @@
 package com.droiddeck.launcher.ports
 
-import android.net.Uri
 import android.os.Environment
-import android.provider.DocumentsContract
 import java.io.File
 import java.io.IOException
 import java.util.zip.Deflater
@@ -26,7 +24,13 @@ object PortData {
 
     // The folder the catalog names, or a folder of DroidDeck's own under Download that the port's file picker can open.
     fun defaultTarget(port: PortCatalog.Port, need: PortCatalog.DataNeed?, root: File = storageRoot()): File =
-        need?.path?.let { File(root, it) } ?: File(root, "Download/DroidDeck Ports/${safeName(port.game.ifBlank { port.name })}")
+        need?.path?.let { PortCatalog.safePath(it) }?.let { File(root, it) }?.takeIf { inside(it, root) }
+            ?: File(root, "Download/DroidDeck Ports/${safeName(port.game.ifBlank { port.name })}")
+
+    // Whether [file] resolves (links included) to somewhere under [root].
+    internal fun inside(file: File, root: File): Boolean = runCatching {
+        file.canonicalPath.startsWith(root.canonicalPath.trimEnd('/') + "/")
+    }.getOrDefault(false)
 
     internal fun safeName(name: String): String = name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), " ").replace(Regex("\\s+"), " ").trim().ifEmpty { "Game" }
 
@@ -39,31 +43,45 @@ object PortData {
     fun packageOfPrivateFolder(path: String?): String? =
         path?.trim('/')?.split('/')?.takeIf { it.size >= 3 && isPrivateAppFolder(path) }?.get(2)
 
-    // A folder the copy can create and fill. Inside another app's Android/data or Android/obb folder only an
-    // existing, writable folder of that app counts: from Android 11 the parent says nothing about it.
-    fun canWrite(dir: File, root: File = storageRoot(), sdk: Int = android.os.Build.VERSION.SDK_INT): Boolean {
+    // Where a catalog folder sits, which decides whether DroidDeck may make and fill it:
+    // PUBLIC: anywhere else on shared storage. Writable with all-files access; created when the copy runs (like
+    //   mkdir -p), before or after the port is installed, and kept if the port is uninstalled.
+    // APP_MEDIA: Android/media/<package>. Also writable with all-files access, and MediaProvider gives files there to
+    //   <package> by their path, so the port can read them whoever wrote them.
+    // APP_PRIVATE: Android/data or Android/obb/<package>. From Android 11 no other app may write there, all-files access
+    //   included; before that only once <package> is installed, so the folder isn't made before Android knows its
+    //   owner. Android deletes it with the app.
+    enum class Kind { PUBLIC, APP_MEDIA, APP_PRIVATE }
+
+    fun kindOf(path: String?): Kind {
+        val p = path?.trim('/')?.lowercase() ?: return Kind.PUBLIC
+        return when {
+            isPrivateAppFolder(p) -> Kind.APP_PRIVATE
+            p.startsWith("android/media/") -> Kind.APP_MEDIA
+            else -> Kind.PUBLIC
+        }
+    }
+
+    fun packageOfFolder(path: String?): String? =
+        path?.trim('/')?.split('/')?.takeIf { it.size >= 3 && it[0].equals("Android", ignoreCase = true) && kindOf(path) != Kind.PUBLIC }?.get(2)
+
+    fun canWrite(dir: File, root: File = storageRoot(), sdk: Int = android.os.Build.VERSION.SDK_INT, ownerInstalled: Boolean = false): Boolean {
         val rel = dir.absolutePath.removePrefix(root.absolutePath).trim('/')
-        val private = isPrivateAppFolder(rel) && sdk >= 30
+        if (kindOf(rel) == Kind.APP_PRIVATE && (sdk >= 30 || !ownerInstalled)) return false
         var d: File? = dir
         while (d != null && !d.exists()) d = d.parentFile
-        if (d == null || !d.isDirectory) return false
-        if (private && d.absolutePath.removePrefix(root.absolutePath).trim('/').split('/').size < 3) return false
-        return d.canWrite()
+        return d != null && d.isDirectory && d.canWrite()
     }
 
-    // A folder picked with ACTION_OPEN_DOCUMENT_TREE, as a path: internal storage ("primary:") or a volume by its UUID.
-    fun treeToFile(uri: Uri): File? {
-        if (uri.authority != "com.android.externalstorage.documents") return null
-        val id = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull() ?: return null
-        val volume = id.substringBefore(':')
-        val rel = id.substringAfter(':', "")
-        val base = if (volume.equals("primary", ignoreCase = true)) storageRoot() else File("/storage/$volume")
-        return if (rel.isEmpty()) base else File(base, rel)
-    }
+    class MissingFile(val name: String) : IOException("$name is not in the chosen folder")
+
+    class Overlap : IOException("the target is inside the source or the source inside the target")
 
     fun plan(port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: Shape, named: List<String> = emptyList()): Plan {
-        val only = need?.fileName?.let { PortMatch.locate(source, it) }?.takeIf { it.isFile }
-        if (only != null) return Plan(source, target, shape, listOf(only))
+        need?.fileName?.let { name ->
+            val only = PortMatch.locate(source, name)?.takeIf { it.isFile } ?: throw MissingFile(name)
+            return Plan(source, target, shape, listOf(only))
+        }
         return Plan(source, target, shape, named.mapNotNull { PortMatch.locate(source, it) }.distinct())
     }
 
@@ -89,65 +107,83 @@ object PortData {
                 return java.nio.file.FileVisitResult.CONTINUE
             }
 
-            override fun visitFileFailed(file: java.nio.file.Path, exc: IOException): java.nio.file.FileVisitResult = java.nio.file.FileVisitResult.CONTINUE
+            // A file that can't be read would make the copy incomplete, so the copy stops instead of skipping it.
+            override fun visitFileFailed(file: java.nio.file.Path, exc: IOException): java.nio.file.FileVisitResult = throw exc
         })
     }
 
     class Progress(val done: Long, val total: Long, val file: String)
 
-    // Files already in the target with the same size are kept, so a stopped copy picks up where it was.
+    // Writing into the tree being read would overwrite files before they are read.
+    internal fun overlaps(a: File, b: File): Boolean {
+        val x = a.canonicalPath.trimEnd('/') + "/"
+        val y = b.canonicalPath.trimEnd('/') + "/"
+        return x.startsWith(y) || y.startsWith(x)
+    }
+
+    // A copy this run made earlier: same size and the source's modified time, which each copied file is given. Two
+    // seconds of slack cover FAT's timestamps.
+    internal fun alreadyCopied(dest: File, item: Item): Boolean =
+        dest.isFile && dest.length() == item.size && kotlin.math.abs(dest.lastModified() - item.file.lastModified()) <= 2000
+
+    // Each output is written to a temporary file of its own, created exclusively beside it, and only then moved over
+    // the old one, so a failed copy never truncates a file that was already there.
+    private inline fun <T> publish(dest: File, write: (File) -> T): T {
+        val dir = dest.parentFile ?: throw IOException("no folder for $dest")
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("could not create $dir")
+        val part = File.createTempFile(".dd-", ".part", dir)
+        try {
+            val result = write(part)
+            try {
+                java.nio.file.Files.move(part.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(part.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+            return result
+        } finally {
+            part.delete()
+        }
+    }
+
     fun copy(plan: Plan, cancelled: () -> Boolean = { false }, progress: (Progress) -> Unit = {}): File {
+        val out = if (plan.shape == Shape.ZIP) plan.zipFile else plan.target
+        if (overlaps(plan.source, out)) throw Overlap()
         val list = files(plan)
         if (list.isEmpty()) throw IOException("no files in ${plan.source}")
         val total = list.sumOf { it.size }
         var done = 0L
         val buf = ByteArray(1 shl 20)
+        fun pump(from: File, to: java.io.OutputStream, rel: String) = from.inputStream().use { input ->
+            while (true) {
+                val n = input.read(buf); if (n < 0) break
+                to.write(buf, 0, n); done += n
+                progress(Progress(done, total, rel))
+                if (cancelled()) throw InterruptedException()
+            }
+        }
         if (plan.shape == Shape.ZIP) {
             val zip = plan.zipFile
-            zip.parentFile?.mkdirs()
-            val part = File(zip.parentFile, zip.name + ".part")
-            ZipOutputStream(part.outputStream().buffered(1 shl 20)).use { out ->
-                out.setLevel(Deflater.BEST_SPEED)
-                for (item in list) {
-                    val file = item.file; val rel = item.rel
-                    if (cancelled()) throw InterruptedException()
-                    out.putNextEntry(ZipEntry(rel).apply { time = file.lastModified() })
-                    file.inputStream().use { input ->
-                        while (true) {
-                            val n = input.read(buf); if (n < 0) break
-                            out.write(buf, 0, n); done += n
-                            progress(Progress(done, total, rel))
-                            if (cancelled()) throw InterruptedException()
-                        }
+            publish(zip) { part ->
+                ZipOutputStream(part.outputStream().buffered(1 shl 20)).use { z ->
+                    z.setLevel(Deflater.BEST_SPEED)
+                    for (item in list) {
+                        if (cancelled()) throw InterruptedException()
+                        z.putNextEntry(ZipEntry(item.rel).apply { time = item.file.lastModified() })
+                        pump(item.file, z, item.rel)
+                        z.closeEntry()
                     }
-                    out.closeEntry()
                 }
             }
-            if (zip.exists()) zip.delete()
-            if (!part.renameTo(zip)) throw IOException("could not write $zip")
             return zip
         }
         if (!plan.target.isDirectory && !plan.target.mkdirs()) throw IOException("could not create ${plan.target}")
         for (item in list) {
-            val file = item.file; val rel = item.rel
             if (cancelled()) throw InterruptedException()
-            val dest = File(plan.target, rel)
-            if (dest.isFile && dest.length() == item.size) { done += item.size; progress(Progress(done, total, rel)); continue }
-            dest.parentFile?.mkdirs()
-            val part = File(dest.parentFile, dest.name + ".part")
-            file.inputStream().use { input ->
-                part.outputStream().use { out ->
-                    while (true) {
-                        val n = input.read(buf); if (n < 0) break
-                        out.write(buf, 0, n); done += n
-                        progress(Progress(done, total, rel))
-                        if (cancelled()) throw InterruptedException()
-                    }
-                }
-            }
-            if (dest.exists()) dest.delete()
-            if (!part.renameTo(dest)) throw IOException("could not write $dest")
-            dest.setLastModified(file.lastModified())
+            val dest = File(plan.target, item.rel)
+            if (alreadyCopied(dest, item)) { done += item.size; progress(Progress(done, total, item.rel)); continue }
+            publish(dest) { part -> part.outputStream().use { pump(item.file, it, item.rel) } }
+            dest.setLastModified(item.file.lastModified())
         }
         return plan.result
     }

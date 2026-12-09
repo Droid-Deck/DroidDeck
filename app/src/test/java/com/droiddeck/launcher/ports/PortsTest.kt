@@ -154,6 +154,43 @@ class PortsTest {
         assertEquals(PortApk.Trust.OK, PortApk.trust(apk, port.apks, "ch.plum.ac2", listOf("new")))
         assertEquals(PortApk.Trust.OLD_KEY, PortApk.trust(null, port.apks, "ch.plum.ac2", listOf("oldkey")))
         assertEquals(PortApk.Trust.UNKNOWN_SIGNER, PortApk.trust(null, port.apks, "ch.plum.ac2", listOf("someone")))
+        val unsigned = listOf(apk.copyAs("a/one", emptySet()), apk.copyAs("b/two", emptySet()))
+        assertEquals(PortApk.Trust.UNVERIFIED, PortApk.trust(PortApk.owner(unsigned, listOf("x"), null, false), unsigned, "ch.plum.ac2", listOf("x")))
+        assertEquals("b/two", PortApk.owner(unsigned, listOf("x"), "b/two", true)?.repo)
+        val shared = listOf(apk.copyAs("a/one", setOf("k")), apk.copyAs("b/two", setOf("k")))
+        assertEquals("b/two", PortApk.owner(shared, listOf("k"), "b/two", true)?.repo)
+        assertEquals("a/one", PortApk.owner(shared, listOf("k"), null, false)?.repo)
+    }
+
+    private fun PortCatalog.Apk.copyAs(repo: String, signers: Set<String>) = PortCatalog.Apk(repo, label, url, fileName, size, sha256, tag, published, pkg, signers)
+
+    @Test fun catalogPathsCannotLeaveTheStorageRoot() {
+        assertNull(PortCatalog.safePath("../../data/data/com.droiddeck.launcher"))
+        assertNull(PortCatalog.safePath("a/./b"))
+        assertEquals("RSDK/v3", PortCatalog.safePath("/RSDK/v3/"))
+        val root = tmp.newFolder("sd")
+        val port = ports()[0]
+        val bad = PortCatalog.DataNeed("x", "x", "", PortCatalog.Delivery.SHARED_FOLDER, "../escape", null, true)
+        assertEquals(File(root, "Download/DroidDeck Ports/Sonic CD"), PortData.defaultTarget(port, bad, root))
+        val src = tmp.newFolder("src2")
+        File(tmp.root, "secret.txt").writeText("s")
+        assertNull(PortMatch.locate(src, "../secret.txt"))
+    }
+
+    @Test fun aCopyReplacesOnlyFilesItDidNotAlreadyCopy() {
+        val src = tmp.newFolder("ed1")
+        File(src, "a.bin").writeText("AAAA")
+        val target = File(tmp.newFolder("dst"), "game")
+        PortData.copy(PortData.Plan(src, target, PortData.Shape.FOLDER))
+        File(src, "a.bin").writeText("BBBB")
+        File(src, "a.bin").setLastModified(File(src, "a.bin").lastModified() + 60_000)
+        PortData.copy(PortData.Plan(src, target, PortData.Shape.FOLDER))
+        assertEquals("BBBB", File(target, "a.bin").readText())
+        assertTrue(target.listFiles()!!.none { it.name.endsWith(".part") })
+        File(target.parentFile, "keep.zip").writeText("old")
+        File(target.parentFile, "keep.zip.part").writeText("mine")
+        PortData.copy(PortData.Plan(src, File(target.parentFile, "keep.zip"), PortData.Shape.ZIP))
+        assertEquals("mine", File(target.parentFile, "keep.zip.part").readText())
     }
 
     @Test fun foldersZipsAndFileNamesComeFromTheInstructions() {
@@ -194,6 +231,13 @@ class PortsTest {
         assertEquals("pak", File(target, "main.pak").readText())
         assertEquals("a", File(target, "properties/a.xml").readText())
         assertFalse(File(target, "PlantsVsZombies.exe").exists())
+    }
+
+    @Test fun theBuildAPortNeedsComesFromItsInstructions() {
+        assertEquals("macos", PortCatalog.osIn("You need the files from your own copy of Cyberpunk 2077 **for macOS**."))
+        assertEquals("linux", PortCatalog.osIn("Hollow Knight: Silksong from Steam (Linux version)"))
+        assertEquals("linux", PortCatalog.osIn("RimWorld for Linux (Steam or GOG)"))
+        assertNull(PortCatalog.osIn("Copy your PC installation to the nfsu1 folder."))
     }
 
     @Test fun steamIdsComeFromStoreLinksAndAppNumbers() {
@@ -298,15 +342,63 @@ class PortsTest {
         assertEquals("Bad Name", PortData.safeName("Bad: Name?"))
     }
 
-    @Test fun anotherAppsPrivateFolderNeedsToExist() {
+    @Test fun privateMediaAndPublicFoldersFollowAndroidsRules() {
         val root = tmp.newFolder("storage")
-        File(root, "Android/data").mkdirs()
-        File(root, "Games").mkdirs()
-        assertFalse(PortData.canWrite(File(root, "Android/data/org.x/files"), root, 34))
-        assertTrue(PortData.canWrite(File(root, "Android/data/org.x/files"), root, 29))
         File(root, "Android/data/org.x").mkdirs()
-        assertTrue(PortData.canWrite(File(root, "Android/data/org.x/files"), root, 34))
+        File(root, "Games").mkdirs()
+        val data = File(root, "Android/data/org.x/files")
+        assertFalse(PortData.canWrite(data, root, 34, ownerInstalled = true))
+        assertFalse(PortData.canWrite(data, root, 29, ownerInstalled = false))
+        assertTrue(PortData.canWrite(data, root, 29, ownerInstalled = true))
+        assertTrue(PortData.canWrite(File(root, "Android/media/org.x/mw2"), root, 34))
         assertTrue(PortData.canWrite(File(root, "Games/New/Folder"), root, 34))
+        assertEquals(PortData.Kind.APP_MEDIA, PortData.kindOf("Android/media/dev.iw4j.iw4l/mw2/"))
+        assertEquals(PortData.Kind.APP_PRIVATE, PortData.kindOf("Android/obb/com.x/base"))
+        assertEquals(PortData.Kind.PUBLIC, PortData.kindOf("RSDK/v3"))
+        assertEquals("dev.iw4j.iw4l", PortData.packageOfFolder("Android/media/dev.iw4j.iw4l/mw2"))
+        assertNull(PortData.packageOfFolder("Games/Android/x"))
+    }
+
+    @Test fun aMissingRequestedFileStopsTheCopy() {
+        val src = tmp.newFolder("nodata")
+        File(src, "readme.txt").writeText("x")
+        val sonic = ports()[0]
+        try {
+            PortData.plan(sonic, sonic.needs[0], src, tmp.newFolder("t1"), PortData.Shape.FOLDER)
+            throw AssertionError("expected MissingFile")
+        } catch (e: PortData.MissingFile) {
+            assertEquals("Data.rsdk", e.name)
+        }
+    }
+
+    @Test fun overlappingFoldersAreRefused() {
+        val game = tmp.newFolder("Game")
+        File(game, "A").mkdirs()
+        File(game, "A/a.bin").writeText("12345")
+        assertTrue(PortData.overlaps(File(game, "A"), game))
+        assertTrue(PortData.overlaps(game, File(game, "A/out")))
+        assertFalse(PortData.overlaps(File(game, "A"), File(game, "B")))
+        assertFalse(PortData.overlaps(File(tmp.root, "Gam"), game))
+        try {
+            PortData.copy(PortData.Plan(File(game, "A"), game, PortData.Shape.FOLDER))
+            throw AssertionError("expected Overlap")
+        } catch (_: PortData.Overlap) {
+        }
+        assertEquals("12345", File(game, "A/a.bin").readText())
+    }
+
+    @Test fun aZipSelectorThatMatchesNothingFails() {
+        val zip = File(tmp.root, "r.zip")
+        java.util.zip.ZipOutputStream(zip.outputStream()).use { z ->
+            listOf("x86/a-x86.apk", "arm/a-arm.apk").forEach { z.putNextEntry(java.util.zip.ZipEntry(it)); z.write(it.toByteArray()); z.closeEntry() }
+        }
+        assertEquals("arm/a-arm.apk", PortApk.unzipApk(zip, Regex("arm"), File(tmp.root, "o1.apk")).readText())
+        assertEquals("x86/a-x86.apk", PortApk.unzipApk(zip, null, File(tmp.root, "o2.apk")).readText())
+        try {
+            PortApk.unzipApk(zip, Regex("riscv"), File(tmp.root, "o3.apk"))
+            throw AssertionError("expected IOException")
+        } catch (_: java.io.IOException) {
+        }
     }
 
     @Test fun cpuCheck() {

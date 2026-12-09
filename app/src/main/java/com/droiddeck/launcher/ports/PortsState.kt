@@ -58,6 +58,7 @@ object PortsState {
         }
         loading = true
         PortApk.onChanged = { main.post { refreshInstalled(app) } }
+        PortApk.onFinished = { main.post { installing = false; next(app) } }
         PortApk.onFailed = { pkg, message -> main.post { ports.firstOrNull { pkg in it.packages }?.let { setError(it.id, message) } } }
         worker.execute {
             val list = runCatching { PortCatalog.load(app, force, offline) }.onFailure { Log.w(TAG, "load: $it") }.getOrDefault(emptyList())
@@ -82,10 +83,12 @@ object PortsState {
     fun refreshInstalled(context: Context) {
         val app = context.applicationContext
         val list = ports
+        if (list.isEmpty()) return
         worker.execute {
             val inst = list.mapNotNull { p -> PortApk.installed(app, p)?.let { p.id to it } }.toMap()
             val bad = PortApk.incompatible(app)
-            main.post { installed = inst; incompatible = bad }
+            // A refresh that replaced the catalog meanwhile has published its own answer.
+            main.post { if (ports === list) { installed = inst; incompatible = bad } }
         }
     }
 
@@ -128,10 +131,14 @@ object PortsState {
 
     val queued: Int get() = queue.size
 
+    // Set while Android still has an install session open (its prompt may be waiting), so the queue holds.
+    @Volatile private var installing = false
+
     private fun next(app: Context) {
-        if (job != null) return
+        if (job != null || installing) return
         while (queue.isNotEmpty()) {
-            val port = ports.firstOrNull { it.id == queue.removeFirst() } ?: continue
+            val id = queue.removeFirst()
+            val port = ports.firstOrNull { it.id == id } ?: continue
             val apk = update(port) ?: continue
             installApk(app, port, apk)
             return
@@ -167,10 +174,16 @@ object PortsState {
 
     private fun progress(update: (Job) -> Job) = main.post { job?.let { job = update(it) } }
 
-    private fun finish(portId: String, error: String?, app: Context? = null) = main.post {
+    // A job that handed Android an install session waits for its result (PortApk.onFinished) before the queue moves on;
+    // one that stopped earlier moves it on now.
+    private fun finish(portId: String, error: String?, app: Context? = null, submitted: Boolean = false) = main.post {
         job = null
         setError(portId, error)
-        if (app != null && queue.isNotEmpty()) main.postDelayed({ next(app) }, 2000)
+        if (submitted) {
+            installing = true
+            main.postDelayed({ if (installing) { installing = false; app?.let { next(it) } } }, 10 * 60_000L)
+        }
+        if (app != null && !installing) next(app)
     }
 
     fun installApk(context: Context, port: PortCatalog.Port, apk: PortCatalog.Apk) {
@@ -190,7 +203,7 @@ object PortsState {
                 val file = if (download.name.endsWith(".zip", ignoreCase = true)) PortApk.unzipApk(download, apk.zipEntry, File(dir, "port.apk"), apk.entryPath, apk.entrySha256) else download
                 PortApk.install(app, port, apk, file)
             }.getOrElse { it.message ?: it.toString() }
-            finish(port.id, error, app)
+            finish(port.id, error, app, submitted = error == null)
             if (error == null) main.postDelayed({ refreshInstalled(app) }, 1500)
         }
     }
@@ -215,6 +228,8 @@ object PortsState {
                 null
             }.getOrElse { e ->
                 if (e is InterruptedException) app.getString(R.string.ports_cancelled)
+                else if (e is PortData.MissingFile) app.getString(R.string.ports_missing_file, e.name)
+                else if (e is PortData.Overlap) app.getString(R.string.ports_overlap)
                 else app.getString(R.string.ports_copy_failed, e.message ?: e.toString())
             }
             finish(port.id, error)
