@@ -4221,4 +4221,12 @@
     <string name="theme_custom_rgb">RGB режим</string>
     <string name="theme_custom_rgb_hint">Превключва основния цвят и цвета за акценти през дъгата.</string>
     <string name="theme_custom_rgb_locked">Управлява се от RGB режима, докато е включен.</string>
+    <string name="shader_prep_title">Подготовка на шейдъри</string>
+    <string name="shader_prep_button">Подготви</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d игра готова</item>
+        <item quantity="other">%d игри готови</item>
+    </plurals>
+    <string name="shader_prep_failed">Неуспех: %1$s</string>
+    <string name="shader_prep_clear">Изчистване на кеша на шейдърите</string>
 </resources>

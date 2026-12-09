@@ -245,6 +245,11 @@ cp "$HERE/tool/desktop.reg" "$HERE/tool/Xdefaults" "$T/bionic/"
 "$HERE/dd-directcontroller/build.sh" host "$WORK/dd-directcontroller-host"
 "$WORK/dd-directcontroller-host/host_test"
 "$HERE/dd-directcontroller/build.sh" dlls "$T/bionic/dd-directcontroller"
+# ... and its DirectInput DLLs (dinput.dll / dinput8.dll, Rust, dd-directcontroller/dinput) next to them: the host
+# tests of their ring reader and Wine models, the DLLs, and their exports against this layer's own builtins
+"$HERE/dd-directcontroller/dinput/build.sh" host
+"$HERE/dd-directcontroller/dinput/build.sh" dlls "$T/bionic/dd-directcontroller"
+"$HERE/dd-directcontroller/dinput/build.sh" wine-check "$T/bionic/dd-directcontroller" "$T/files/lib/wine"
 cp "$HERE/tool/toolmanifest.vdf" "$T/"
 # The name Steam registers the tool under ends in -Proton: Steam maps Windows save folders (WinAppDataLocal, WinMyDocuments
 # ...) into compatdata/<app>/pfx only for tools whose name contains "proton" (a case-insensitive search in

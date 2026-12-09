@@ -4191,4 +4191,11 @@
     <string name="theme_custom_rgb">Mode RGB</string>
     <string name="theme_custom_rgb_hint">Menggilir warna utama dan sorotan melalui seluruh spektrum pelangi.</string>
     <string name="theme_custom_rgb_locked">Dikendalikan oleh mode RGB saat aktif.</string>
+    <string name="shader_prep_title">Siapkan shader</string>
+    <string name="shader_prep_button">Siapkan</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="other">%d game siap</item>
+    </plurals>
+    <string name="shader_prep_failed">Gagal: %1$s</string>
+    <string name="shader_prep_clear">Hapus cache shader</string>
 </resources>

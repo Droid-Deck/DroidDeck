@@ -4301,4 +4301,14 @@
     <string name="theme_custom_rgb">Režim RGB</string>
     <string name="theme_custom_rgb_hint">Mění hlavní barvu a barvu zvýraznění v celém spektru duhy.</string>
     <string name="theme_custom_rgb_locked">Při zapnutí je řízeno režimem RGB.</string>
+    <string name="shader_prep_title">Připravit shadery</string>
+    <string name="shader_prep_button">Připravit</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d hra připravena</item>
+        <item quantity="few">%d hry připraveny</item>
+        <item quantity="many">%d hry připraveno</item>
+        <item quantity="other">%d her připraveno</item>
+    </plurals>
+    <string name="shader_prep_failed">Selhalo: %1$s</string>
+    <string name="shader_prep_clear">Vymazat mezipaměť shaderů</string>
 </resources>

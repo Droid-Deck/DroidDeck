@@ -4261,4 +4261,13 @@
     <string name="theme_custom_rgb">Mod RGB</string>
     <string name="theme_custom_rgb_hint">Parcurge culorile curcubeului pentru culoarea principală și cea de evidențiere.</string>
     <string name="theme_custom_rgb_locked">Este controlat de modul RGB cât timp este activat.</string>
+    <string name="shader_prep_title">Pregătește shaderele</string>
+    <string name="shader_prep_button">Pregătește</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d joc pregătit</item>
+        <item quantity="few">%d jocuri pregătite</item>
+        <item quantity="other">%d de jocuri pregătite</item>
+    </plurals>
+    <string name="shader_prep_failed">Eșuat: %1$s</string>
+    <string name="shader_prep_clear">Șterge memoria cache a shaderelor</string>
 </resources>

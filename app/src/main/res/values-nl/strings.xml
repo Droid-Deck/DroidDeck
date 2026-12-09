@@ -4221,4 +4221,12 @@
     <string name="theme_custom_rgb">RGB-modus</string>
     <string name="theme_custom_rgb_hint">Laat de primaire kleur en accentkleur door alle regenboogkleuren wisselen.</string>
     <string name="theme_custom_rgb_locked">Wordt geregeld door de RGB-modus zolang deze is ingeschakeld.</string>
+    <string name="shader_prep_title">Shaders voorbereiden</string>
+    <string name="shader_prep_button">Voorbereiden</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d game klaar</item>
+        <item quantity="other">%d games klaar</item>
+    </plurals>
+    <string name="shader_prep_failed">Mislukt: %1$s</string>
+    <string name="shader_prep_clear">Shadercache wissen</string>
 </resources>

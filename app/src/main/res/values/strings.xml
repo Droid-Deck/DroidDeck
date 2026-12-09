@@ -4628,4 +4628,12 @@
     <string name="setup_launcher_tab_landscape">Dropdown in landscape</string>
     <string name="setup_launcher_tab_dropdown">Always dropdown</string>
     <string name="setup_launcher_tab_row">Always tabs</string>
+    <string name="shader_prep_title">Prepare shaders</string>
+    <string name="shader_prep_button">Prepare</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d game ready</item>
+        <item quantity="other">%d games ready</item>
+    </plurals>
+    <string name="shader_prep_failed">Failed: %1$s</string>
+    <string name="shader_prep_clear">Clear shader cache</string>
 </resources>

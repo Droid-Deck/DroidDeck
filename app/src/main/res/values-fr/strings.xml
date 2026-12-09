@@ -4260,4 +4260,13 @@
     <string name="theme_custom_rgb">Mode RGB</string>
     <string name="theme_custom_rgb_hint">Fait défiler les couleurs principale et de mise en évidence dans tout l’arc-en-ciel.</string>
     <string name="theme_custom_rgb_locked">Contrôlé par le mode RGB lorsqu’il est activé.</string>
+    <string name="shader_prep_title">Préparer les shaders</string>
+    <string name="shader_prep_button">Préparer</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d jeu prêt</item>
+        <item quantity="many">%d de jeux prêts</item>
+        <item quantity="other">%d jeux prêts</item>
+    </plurals>
+    <string name="shader_prep_failed">Échec : %1$s</string>
+    <string name="shader_prep_clear">Vider le cache des shaders</string>
 </resources>

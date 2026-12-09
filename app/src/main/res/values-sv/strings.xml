@@ -4221,4 +4221,12 @@
     <string name="theme_custom_rgb">RGB-läge</string>
     <string name="theme_custom_rgb_hint">Växlar huvudfärgen och markeringsfärgen genom regnbågens färger.</string>
     <string name="theme_custom_rgb_locked">Styrs av RGB-läget när det är aktiverat.</string>
+    <string name="shader_prep_title">Förbered shaders</string>
+    <string name="shader_prep_button">Förbered</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d spel klart</item>
+        <item quantity="other">%d spel klara</item>
+    </plurals>
+    <string name="shader_prep_failed">Misslyckades: %1$s</string>
+    <string name="shader_prep_clear">Rensa shadercache</string>
 </resources>
