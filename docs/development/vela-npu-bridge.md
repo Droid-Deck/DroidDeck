@@ -27,7 +27,7 @@ unrooted, SELinux-enforcing devices.
 DroidDeck keeps `minSdk 26`. Default builds omit Vela and compile a no-op stub
 so neither Vela sources nor Qualcomm QAIRT libraries are required.
 
-This bridge is not an end-user upscaling option by itself. On Android 12 or
+NPU Upscaling is off by default, including in Vela-enabled builds. On Android 12 or
 newer, it selects HTP v79 assets for Snapdragon 8 Elite (SM8750), or v81 for
 8 Elite Gen 5 (SM8850). Unknown SoCs and incomplete or mismatched assets do not
 start the service. The standard APK does not enable the bridge or install the
@@ -57,10 +57,16 @@ This bridge does not install Package 39 or turn its universal weights into
 Android graph contexts.
 
 Only `layers/` is exposed to the guest via `VK_ADD_IMPLICIT_LAYER_PATH`.
-Session environment knobs: `VELA_NPU=0` disables FSR 4 NPU, `VELA_NPUSR=1`
-selects CuNNy (default `VELA_NPUSR_MODEL=cunny_hq`), and `DD_NPU_POWER_MODE`
-selects `auto` (default), `eco`, or `perf`. Do not commit QAIRT libraries or
-graph binaries to this repository.
+On a compatible device with the CuNNy assets installed, **Session menu →
+Frame Generation → NPU Upscaling** enables CuNNy for the next session. The
+switch is independent of frame generation and applies to all sessions. The
+layer only upscales compatible Vulkan surfaces; if it or the service cannot
+run, the game continues without NPU upscaling.
+
+For development, explicit session settings `VELA_NPU=1` (FSR 4) or
+`VELA_NPUSR=1` (CuNNy, default `VELA_NPUSR_MODEL=cunny`) override the UI
+choice. `DD_NPU_POWER_MODE` selects `auto` (default), `eco`, or `perf`.
+Do not commit QAIRT libraries or graph binaries to this repository.
 
 ## Device verification
 

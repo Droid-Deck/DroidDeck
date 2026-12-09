@@ -105,7 +105,7 @@ object ShaderPrecompManager {
 
     internal fun replayCommand(env: Map<String, String>, archives: List<String>, threads: Int): List<String> =
         listOf("/usr/bin/env") + env.toSortedMap().map { (k, v) -> "$k=$v" } +
-            listOf(GUEST_REPLAY, "--num-threads", threads.toString(), "--timeout-seconds", "30") + archives
+            listOf(GUEST_REPLAY, "--master-process", "--quiet-slave", "--num-threads", threads.toString(), "--timeout-seconds", "30") + archives
 
     internal fun dirBytes(dir: File): Long {
         if (!Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return 0L

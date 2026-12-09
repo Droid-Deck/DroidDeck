@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vela_upscaling_title">NPU Upscaling</string>
+    <string name="vela_upscaling_next_session">Applies to the next session.</string>
+    <string name="vela_upscaling_build_disabled">Requires a Vela-enabled build.</string>
+    <string name="vela_upscaling_missing_files">Vela runtime or model files are missing.</string>
+</resources>

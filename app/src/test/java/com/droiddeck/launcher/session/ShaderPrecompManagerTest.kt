@@ -72,7 +72,7 @@ class ShaderPrecompManagerTest {
     @Test fun replayCommandRunsTheShippedReplayerWithAllArchives() {
         val cmd = ShaderPrecompManager.replayCommand(mapOf("TU_DEBUG" to "sysmem", "A_B" to "1"), listOf("/s/a.foz", "/s/b.foz"), 3)
         assertEquals(
-            listOf("/usr/bin/env", "A_B=1", "TU_DEBUG=sysmem", "/usr/local/bin/droiddeck-fossilize-replay",
+            listOf("/usr/bin/env", "A_B=1", "TU_DEBUG=sysmem", "/usr/local/bin/droiddeck-fossilize-replay", "--master-process", "--quiet-slave",
                 "--num-threads", "3", "--timeout-seconds", "30", "/s/a.foz", "/s/b.foz"),
             cmd,
         )
