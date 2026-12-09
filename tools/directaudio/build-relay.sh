@@ -11,6 +11,8 @@ case "$(uname -s)" in
 esac
 toolchain="$NDK/toolchains/llvm/prebuilt/$host/bin"
 patch -d "$source_dir" -p1 < "$repo_root/tools/directaudio/microphone-toggle.patch"
+# a restored game hands the relay back the ring an earlier one made for it (tools/snapshot/ddsnap.c)
+patch -d "$source_dir" -p1 < "$repo_root/tools/directaudio/relay-resume.patch"
 patch -d "$source_dir" -p1 < "$repo_root/tools/directaudio/output-pause.patch"
 "$toolchain/aarch64-linux-android28-clang" -O2 -Wl,-z,max-page-size=16384 \
   "$source_dir/directaudio-relay.c" -o "$repo_root/app/src/main/jniLibs/arm64-v8a/libdirectaudiorelay.so" \

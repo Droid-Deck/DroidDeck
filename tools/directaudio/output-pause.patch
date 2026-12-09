@@ -88,17 +88,27 @@
  static void *mic_reopen_thread(void *unused)
  {
      (void)unused;
-@@ -1313,7 +1355,9 @@
-         ack.status = AAUDIO_ERROR_NO_MEMORY;
+@@ -1385,7 +1427,9 @@
+         }
+         c->out_fd = given[0];
+         if (ngiven > 1) close(given[1]);
++        pthread_mutex_lock(&g_output_operations);
+         r = open_output(c, &c->aq);
++        pthread_mutex_unlock(&g_output_operations);
+         if (r != AAUDIO_OK)
+         {
+             REVENT("[%d] output open failed on resume: %d", c->pid, r);
+@@ -1407,7 +1451,9 @@
          goto reply;
      }
+     keep_hello(c->out_fd, c->out->cap_frames, &h);
 +    pthread_mutex_lock(&g_output_operations);
      r = open_output(c, &c->aq);
 +    pthread_mutex_unlock(&g_output_operations);
      if (r != AAUDIO_OK)
      {
          REVENT("[%d] output open failed: %d", c->pid, r);
-@@ -1383,6 +1427,7 @@
+@@ -1478,6 +1524,7 @@
  
          nanosleep(&iv, NULL);
          mic_control_update();
@@ -106,7 +116,7 @@
          if (++tick % 10) continue;
  
          if (g_rt_path[0])
-@@ -1430,8 +1475,9 @@
+@@ -1525,8 +1572,9 @@
          if (!strcmp(argv[i], "--socket") && i + 1 < argc) path = argv[++i];
          else if (!strcmp(argv[i], "--mic-fifo") && i + 1 < argc) fifo_path = argv[++i];
          else if (!strcmp(argv[i], "--mic-control") && i + 1 < argc) g_mic_control = argv[++i];
@@ -117,7 +127,7 @@
      }
      if (!path)
      {
-@@ -1459,6 +1505,7 @@
+@@ -1554,6 +1602,7 @@
  
      mic_control_update();
      REVENT("mic enabled=%d", __atomic_load_n(&g_mic_enabled, __ATOMIC_ACQUIRE));

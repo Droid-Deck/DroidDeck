@@ -95,7 +95,7 @@ public class DirectAudioRelayComponent extends SessionPart {
             }
         }
         final java.io.PrintWriter log = out;
-        pid = HostProcess.start(command.toString(), env.toArray(new String[0]),
+        pid = HostProcess.startUncounted(command.toString(), env.toArray(new String[0]),
                 app().getFilesDir(), null,
                 line -> {
                     Log.i(TAG, line);
@@ -105,6 +105,35 @@ public class DirectAudioRelayComponent extends SessionPart {
                 });
         Log.i(TAG, "started pid=" + pid + " socket=" + socketPath
                 + (withMic ? " mic=" + micFifoPath : " (no microphone)"));
+    }
+
+    /** Waits up to [timeoutMs] for the helper to accept connections: a thawed game's ring is handed to it at once. */
+    public boolean awaitListening(long timeoutMs) {
+        if (pid <= 0) return false;
+        long deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs;
+        while (true) {
+            if (socketPath.exists()) {
+                android.net.LocalSocket probe = new android.net.LocalSocket();
+                try {
+                    probe.connect(new android.net.LocalSocketAddress(socketPath.getAbsolutePath(),
+                            android.net.LocalSocketAddress.Namespace.FILESYSTEM));
+                    return true;
+                } catch (java.io.IOException ignored) {
+                } finally {
+                    try {
+                        probe.close();
+                    } catch (java.io.IOException ignored) {
+                    }
+                }
+            }
+            if (android.os.SystemClock.elapsedRealtime() >= deadline) return false;
+            try {
+                Thread.sleep(50L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
     }
 
     public synchronized boolean setMicEnabled(boolean enabled) {

@@ -1,0 +1,58 @@
+// The Vulkan snapshot shim: an ICD the loader loads in place of the real driver, which it loads itself.
+// It forwards every call, records what is needed to recreate the driver's objects, and at a checkpoint
+// tears the driver down; after the process is restored it recreates every object at its old address.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <vulkan/vulkan.h>
+
+// Deep copies of call arguments live in a per-record arena of chunks.
+struct dc_chunk;
+struct dc {
+  struct dc_chunk *head;
+  size_t left;
+  char *at;
+  int failed;  // a copy did not get memory: the record is incomplete
+};
+void *dc_alloc(struct dc *a, size_t n);
+void *dc_bytes(struct dc *a, const void *p, size_t n);
+const char *dc_str(struct dc *a, const char *s);
+const char *const *dc_strs(struct dc *a, const char *const *s, size_t n);
+void dc_unknown(VkStructureType type);
+void dc_free(struct dc *a);
+
+// One recorded call. Creating calls also remember which allocation of the call each handle came from.
+struct shim_steer {
+  uint64_t handle;
+  uint32_t ordinal;  // the allocation's place among the call's allocations
+  uint32_t live;
+  uint64_t addr, size;
+  uint64_t loader;  // a dispatchable object's first word (the loader's dispatch pointer), kept at checkpoint
+};
+
+struct shim_rec {
+  int cmd;
+  VkResult replay_result;
+  uint64_t owner;  // the first argument's handle (instance, device, queue or command buffer)
+  uint64_t seq;
+  struct dc dc;
+  struct shim_rec *prev, *next;      // the creation order
+  struct shim_rec *cb_next;          // a command buffer's recorded commands
+  struct shim_steer *made;           // handles a creating call returned
+  size_t nmade;
+  void *out;                         // where a replay writes the handles it gets
+  uint64_t import_ino;               // memory imported from a dma-buf: that buffer's inode
+  struct shim_steer *steer;          // a call that made objects it did not return (the physical devices of
+  size_t nsteer;                     // a count query): its allocations, which its replay is steered to
+};
+
+void *shim_rec_new(int cmd, size_t size, uint64_t owner);
+void shim_enter(void);
+void shim_enter_cmd(int cmd);
+void shim_leave(void);
+const VkAllocationCallbacks *shim_allocator(void);
+void shim_create_begin(struct shim_rec *r);
+void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, size_t hsize, size_t n);
+void shim_destroyed(uint64_t owner, const uint64_t *handles, size_t hsize, size_t n);
+void shim_recorded(struct shim_rec *r, VkResult res);
+void shim_log(const char *fmt, ...);
