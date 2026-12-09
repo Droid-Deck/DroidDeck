@@ -1,5 +1,7 @@
 #version 450
 // ─────────────────────────────────────────────────────────────────────────────
+// EXPERIMENTAL: reuse flow scaling + squared content-difference gate.
+// This changes the smoothstep curve between the same threshold endpoints.
 // win-fg — interpolated-frame synthesis (models 3 & 4 back end).
 //
 // CLEAN-ROOM STATEMENT
@@ -113,8 +115,9 @@ void main() {
     // a warped candidate is trusted at all.
     float flowConfidence = min(cf01, cf10);
     float adaptiveFlowScale = flowScale * mix(0.35, 1.0, flowConfidence);
-    vec2 F01  = sBwd.xy * adaptiveFlowScale * invDim;
-    vec2 F10  = sFwd.xy * adaptiveFlowScale * invDim;
+    vec2 flowToUv = adaptiveFlowScale * invDim;
+    vec2 F01  = sBwd.xy * flowToUv;
+    vec2 F10  = sFwd.xy * flowToUv;
 
     // Clamp flow magnitude. In low-texture regions (sky, grass, foliage) the SAD
     // search locks onto spurious far-away matches; unclamped, those melt the whole
@@ -148,12 +151,12 @@ void main() {
 
     if (insideA > 0.0) {
         vec4 pFlowA = texture(uFlowBwd, pA);
-        vec2 flowA = pFlowA.xy * adaptiveFlowScale * invDim;
+        vec2 flowA = pFlowA.xy * flowToUv;
         vec2 qA = pA + flowA;
         bool validA = all(greaterThanEqual(qA, vec2(0.0))) && all(lessThanEqual(qA, vec2(1.0)));
         if (validA) {
             vec4 backFlowA = texture(uFlowFwd, qA);
-            vec2 backA = backFlowA.xy * adaptiveFlowScale * invDim;
+            vec2 backA = backFlowA.xy * flowToUv;
             eA = abs(luma(C0) - luma(texture(uCurr, qA).rgb));
             float scaleA = length(flowA) + length(backA) + invDim.x;
             float confA = clamp(pFlowA.w, 0.0, 1.0) * clamp(backFlowA.w, 0.0, 1.0);
@@ -162,12 +165,12 @@ void main() {
     }
     if (insideB > 0.0) {
         vec4 pFlowB = texture(uFlowFwd, pB);
-        vec2 flowB = pFlowB.xy * adaptiveFlowScale * invDim;
+        vec2 flowB = pFlowB.xy * flowToUv;
         vec2 qB = pB + flowB;
         bool validB = all(greaterThanEqual(qB, vec2(0.0))) && all(lessThanEqual(qB, vec2(1.0)));
         if (validB) {
             vec4 backFlowB = texture(uFlowBwd, qB);
-            vec2 backB = backFlowB.xy * adaptiveFlowScale * invDim;
+            vec2 backB = backFlowB.xy * flowToUv;
             eB = abs(luma(C1) - luma(texture(uPrev, qB).rgb));
             float scaleB = length(flowB) + length(backB) + invDim.x;
             float confB = clamp(pFlowB.w, 0.0, 1.0) * clamp(backFlowB.w, 0.0, 1.0);
@@ -225,9 +228,10 @@ void main() {
     // on those specific pixels for that frame, but no visible ghost. The rest
     // of the frame keeps its interpolation. Soft switch so we don't create
     // hard seams around moving edges.
-    float contentDiff = length(currC - prevC);      // 0 = identical, ~1.7 = max diff
+    vec3 contentDelta = currC - prevC;
+    float contentDiffSq = dot(contentDelta, contentDelta);
     float untrusted   = 1.0 - smoothstep(0.10, 0.25, trust);   // 1 when trust < ~0.15
-    float bigDiff     = smoothstep(0.20, 0.40, contentDiff);    // 1 when diff > ~0.30
+    float bigDiff     = smoothstep(0.04, 0.16, contentDiffSq); // squared thresholds: 0.20^2 .. 0.40^2
     float snapToCurr  = untrusted * bigDiff;
     crossfade = mix(crossfade, currC, snapToCurr);
 
