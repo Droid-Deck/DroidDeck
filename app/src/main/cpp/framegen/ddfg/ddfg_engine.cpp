@@ -257,10 +257,55 @@ void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t w, uint32_t h
 
 void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t count,
                           VkImage targetImage, VkImageView targetView, uint32_t w, uint32_t h) {
-    if (!valid() || history_ < 2) return;
-    const Slot& prev = ring_[1 - curr_];
     const Slot& curr = ring_[curr_];
-    if (!prev.valid || !curr.valid) return;
+    auto fallbackCopy = [&]() {
+        if (!curr.valid || curr.img == VK_NULL_HANDLE || targetImage == VK_NULL_HANDLE) return false;
+        VkImageMemoryBarrier before[2] = {
+            bar(curr.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT),
+            bar(targetImage, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                    VK_ACCESS_TRANSFER_READ_BIT,
+                VK_ACCESS_TRANSFER_WRITE_BIT),
+        };
+        dd_.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, before);
+
+        VkImageCopy copy{};
+        copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.extent = {w, h, 1};
+        dd_.CmdCopyImage(cmd, curr.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         targetImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+
+        VkImageMemoryBarrier after[2] = {
+            bar(curr.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT),
+            bar(targetImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT),
+        };
+        dd_.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, after);
+        return true;
+    };
+    auto finishGeneration = [&]() {
+        if (count != 0 && generation + 1 == count) {
+            writeTimingEnd(cmd);
+            gmSlot_ = (gmSlot_ + 1) % (uint32_t)FrameGen::kGmSlots;
+        }
+    };
+
+    if (!valid() || history_ < 2) {
+        (void)fallbackCopy();
+        finishGeneration();
+        return;
+    }
+    const Slot& prev = ring_[1 - curr_];
+    if (!prev.valid || !curr.valid) {
+        (void)fallbackCopy();
+        finishGeneration();
+        return;
+    }
 
     VkImageMemoryBarrier toWrite = bar(targetImage, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
         VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT);
@@ -269,38 +314,9 @@ void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t cou
 
     if (!fg_.record(cmd, prev.view, curr.view, targetView, alphaFor(generation, count), gmSlot_,
                     generation, generation > 0)) {
-        VkImageMemoryBarrier fallbackBefore[2] = {
-            bar(curr.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT),
-            bar(targetImage, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT),
-        };
-        dd_.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, fallbackBefore);
-
-        VkImageCopy fallbackCopy{};
-        fallbackCopy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        fallbackCopy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        fallbackCopy.extent = {w, h, 1};
-        dd_.CmdCopyImage(cmd, curr.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                         targetImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &fallbackCopy);
-
-        VkImageMemoryBarrier fallbackAfter[2] = {
-            bar(curr.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT),
-            bar(targetImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT),
-        };
-        dd_.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            0, 0, nullptr, 0, nullptr, 2, fallbackAfter);
+        (void)fallbackCopy();
     }
-    if (generation + 1 == count) {
-        writeTimingEnd(cmd);
-        gmSlot_ = (gmSlot_ + 1) % (uint32_t)FrameGen::kGmSlots;
-    }
-
-    (void)w; (void)h;
+    finishGeneration();
 }
 
 void Engine::writeTimingEnd(VkCommandBuffer cmd) {
