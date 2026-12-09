@@ -230,13 +230,15 @@ object OnScreenLayout {
             aspect = layout.rotatedAspect, scale = layout.rotatedScale, rotated = emptyList(), rotatedAspect = 0f, rotatedScale = 1f)
     }
 
-    fun withFrame(context: Context, saved: SavedInputLayout, elements: List<InputSurfaceElement>, aspect: Float, scale: Float = saved.scale): SavedInputLayout {
+    fun withFrame(context: Context, saved: SavedInputLayout, elements: List<InputSurfaceElement>, aspect: Float,
+        scale: Float = saved.scale, frame: Pair<Int, Int>? = null): SavedInputLayout {
         val (_, metrics) = InputLibraries.primaryDisplay(context)
         val generated = generatedSize(context, saved, metrics.widthPixels, metrics.heightPixels) != null
         val portraitMain = saved.aspect > 0f && saved.aspect < 1f
         if (aspect <= 0f || aspect >= 1f || portraitMain && !generated) {
             val rotated = if (aspect >= 1f && portraitMain && !generated) Triple(saved.elements, saved.aspect, saved.scale) else Triple(saved.rotated, saved.rotatedAspect, saved.rotatedScale)
             return saved.copy(elements = elements, aspect = aspect, scale = scale, rotated = rotated.first,
+                frameWidth = frame?.first ?: saved.frameWidth, frameHeight = frame?.second ?: saved.frameHeight,
                 rotatedAspect = if (rotated.first.isEmpty()) 0f else rotated.second, rotatedScale = if (rotated.first.isEmpty()) 1f else rotated.third)
         }
         val main = if (portraitMain) 1f / saved.aspect else saved.aspect.takeIf { it > 0f } ?: (1f / aspect)
@@ -272,7 +274,9 @@ object OnScreenLayout {
     fun fit(elements: List<InputSurfaceElement>, referenceWidth: Float, referenceHeight: Float, width: Int, height: Int, safe: Rect): List<InputSurfaceElement> {
         val w = width.toFloat()
         val h = height.toFloat()
-        val scale = min(w / referenceWidth, h / referenceHeight)
+        val screenScale = min(w / referenceWidth, h / referenceHeight)
+        val safeWidth = (w - safe.left - safe.right).coerceAtLeast(0f)
+        val safeHeight = (h - safe.top - safe.bottom).coerceAtLeast(0f)
         val placed = arrayOfNulls<InputSurfaceElement>(elements.size)
         // Touching controls (a D-pad's arms, a face cluster) move as one so a screen of another shape can't pull them apart.
         for (group in touchingGroups(elements, referenceWidth, referenceHeight)) {
@@ -280,6 +284,9 @@ object OnScreenLayout {
             val gy = group.minOf { elements[it].y }
             val gw = group.maxOf { elements[it].x + elements[it].width } - gx
             val gh = group.maxOf { elements[it].y + elements[it].height } - gy
+            val scale = minOf(screenScale,
+                if (gw > 0f) safeWidth / (gw * referenceWidth) else screenScale,
+                if (gh > 0f) safeHeight / (gh * referenceHeight) else screenScale)
             val left = anchor(gx, gw, referenceWidth, w, scale)
                 .coerceIn(safe.left.toFloat(), max(safe.left.toFloat(), w - safe.right - gw * referenceWidth * scale))
             val top = anchor(gy, gh, referenceHeight, h, scale)
@@ -288,8 +295,10 @@ object OnScreenLayout {
                 val e = elements[i]
                 val ew = e.width * referenceWidth * scale
                 val eh = e.height * referenceHeight * scale
-                placed[i] = e.copy(x = (left + (e.x - gx) * referenceWidth * scale) / w, y = (top + (e.y - gy) * referenceHeight * scale) / h,
-                    width = ew / w, height = eh / h).bounded()
+                val fitted = e.copy(x = (left + (e.x - gx) * referenceWidth * scale) / w, y = (top + (e.y - gy) * referenceHeight * scale) / h,
+                    width = ew / w, height = eh / h)
+                // The editor's minimum size would expand a shrunken member out of the safe area.
+                placed[i] = if (scale < screenScale) fitted else fitted.bounded()
             }
         }
         return placed.map { it!! }

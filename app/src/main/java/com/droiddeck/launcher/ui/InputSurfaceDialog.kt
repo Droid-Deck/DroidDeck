@@ -61,7 +61,7 @@ import com.droiddeck.launcher.input.*
 import com.droiddeck.launcher.session.SessionState
 
 private data class SurfaceSnapshot(val elements: List<InputSurfaceElement>, val actions: Map<String, InputAction>,
-    val clicks: Map<String, InputAction>, val scale: Float, val aspect: Float, val hidden: Set<InputCommand>)
+    val clicks: Map<String, InputAction>, val scale: Float, val aspect: Float, val hidden: Set<InputCommand>, val gamepad: GamepadScaler?)
 
 private class GamepadScaler(private val context: android.content.Context, val width: Int, val height: Int,
     private val layout: SavedInputLayout) {
@@ -123,8 +123,22 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
     val dirty get() = elements != layout.elements || actions != preset.elements || clicks != preset.clicks || layoutScale != layout.scale ||
         aspect != layout.aspect || hidden != layout.style.hidden
     private var lastAssigned: String? = null
-    fun checkpoint() { lastAssigned = null; history = (history + SurfaceSnapshot(elements, actions, clicks, layoutScale, aspect, hidden)).takeLast(40) }
-    fun undo() { lastAssigned = null; history.lastOrNull()?.let { elements = it.elements; actions = it.actions; clicks = it.clicks; layoutScale = it.scale; aspect = it.aspect; hidden = it.hidden; history = history.dropLast(1) } }
+    fun checkpoint() { lastAssigned = null; history = (history + SurfaceSnapshot(elements, actions, clicks, layoutScale, aspect, hidden, gamepad)).takeLast(40) }
+    fun undo() {
+        val saved = history.lastOrNull() ?: return
+        lastAssigned = null
+        elements = saved.elements
+        actions = saved.actions
+        clicks = saved.clicks
+        layoutScale = saved.scale
+        aspect = saved.aspect
+        hidden = saved.hidden
+        gamepad = saved.gamepad
+        scaleBase = null
+        pieceBase = null
+        pieceLayout = null
+        history = history.dropLast(1)
+    }
     private fun adoptDisplayedFrame(context: android.content.Context): Boolean {
         if (canvas.width <= 0 || canvas.height <= 0 || shown.isEmpty() || aspect <= 0f || (aspect < 1f) == (canvasAspect < 1f)) return false
         val open = toolsExpanded
@@ -300,9 +314,8 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
             // A name cleared while typing keeps the control's earlier name rather than failing the save.
             val named = draft.elements.map { e -> if (e.name.isNotBlank()) e
                 else e.copy(name = savedLayout.elements.firstOrNull { it.id == e.id }?.name?.takeIf { it.isNotBlank() } ?: e.control.label) }
-            val frame = draft.gamepadFrame
-            return library.withLayout(OnScreenLayout.withFrame(context, layout, named, draft.aspect, draft.layoutScale)
-                .let { it.copy(style = it.style.copy(hidden = draft.hidden), frameWidth = frame?.first ?: it.frameWidth, frameHeight = frame?.second ?: it.frameHeight) }).withPreset(bindings.copy(
+            val framed = OnScreenLayout.withFrame(context, layout, named, draft.aspect, draft.layoutScale, draft.gamepadFrame)
+            return library.withLayout(framed.copy(style = framed.style.copy(hidden = draft.hidden))).withPreset(bindings.copy(
                     elements = draft.actions.filterKeys { id -> draft.elements.any { it.id == id } },
                     clicks = draft.clicks.filterKeys { id -> draft.elements.any { it.id == id && it.hasClick } },
                 ))

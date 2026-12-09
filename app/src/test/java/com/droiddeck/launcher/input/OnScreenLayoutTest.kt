@@ -49,6 +49,27 @@ class OnScreenLayoutTest {
         }
     }
 
+    @Test fun anOversizedTouchingGroupShrinksUniformlyInsideBothSafeInsets() {
+        val controls = listOf(
+            InputSurfaceElement(InputControl.A, 0f, .2f, .5f, .5f),
+            InputSurfaceElement(InputControl.B, .5f, .2f, .5f, .5f),
+        )
+        val safe = Rect(100, 450, 100, 450)
+        val placed = OnScreenLayout.fit(controls, 2000f, 1000f, 2000, 1000, safe)
+        assertInside(placed, 2000, 1000, safe)
+        assertEquals(placed[0].x + placed[0].width, placed[1].x, .0001f)
+        for (element in placed) {
+            assertEquals(200f, element.width * 2000, .001f)
+            assertEquals(100f, element.height * 1000, .001f)
+        }
+        val wideSafe = Rect(100, 0, 100, 0)
+        val widthLimited = OnScreenLayout.fit(controls, 2000f, 1000f, 2000, 1000, wideSafe)
+        assertInside(widthLimited, 2000, 1000, wideSafe)
+        assertEquals(widthLimited[0].x + widthLimited[0].width, widthLimited[1].x, .0001f)
+        assertEquals(900f, widthLimited[1].width * 2000, .001f)
+        assertEquals(450f, widthLimited[1].height * 1000, .001f)
+    }
+
     @Test fun theFloatingSteamPadOffersIndependentVisibilityAndLowersOnlyTheDefaultShortcuts() {
         val w = 1280
         val h = 960
@@ -854,9 +875,11 @@ class OnScreenLayoutTest {
         SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_XBOX360)
         val layout = gamepad()
         val landscape = OnScreenLayout.elements(context, layout, 1600, 900, Rect()).map { if (it.control == InputControl.A) it.copy(x = .5f, y = .5f) else it }
-        val edited = OnScreenLayout.withFrame(context, layout, landscape, 1600f / 900f)
+        val edited = OnScreenLayout.withFrame(context, layout, landscape, 1600f / 900f, frame = 1600 to 900)
+        assertEquals(1600 to 900, edited.frameWidth to edited.frameHeight)
         val portrait = OnScreenLayout.elements(context, edited, 900, 1600, Rect()).map { if (it.control == InputControl.B) it.copy(x = .1f, y = .2f) else it }
-        val both = OnScreenLayout.withFrame(context, edited, portrait, 900f / 1600f)
+        val both = OnScreenLayout.withFrame(context, edited, portrait, 900f / 1600f, frame = 900 to 1600)
+        assertEquals(1600 to 900, both.frameWidth to both.frameHeight)
         assertEquals(landscape.map { it.id to floatArrayOf(it.x, it.y).toList() }, both.elements.map { it.id to floatArrayOf(it.x, it.y).toList() })
         val wide = OnScreenLayout.elements(context, both, 1600, 900, Rect())
         val tall = OnScreenLayout.elements(context, both, 900, 1600, Rect())
