@@ -8,13 +8,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.core.DeviceSupport
+import com.droiddeck.launcher.frontend.AutoComponents
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.gpu.LinuxVulkanDriver
 import com.droiddeck.launcher.runtime.GuestCommand
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -23,9 +26,17 @@ object ShaderPrecompManager {
     internal const val REPLAY = "usr/local/bin/droiddeck-fossilize-replay"
     internal const val ENV_FILE = "droiddeck-replay.env"
     internal const val CACHE_DIR = "mesa_shader_cache_sf"
+    internal const val STAMP_FILE = "droiddeck-shaders-prepared"
+    internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
+    private const val GUARD_MS = 3_000L
     private const val GUEST_REPLAY = "/$REPLAY"
 
-    data class Game(val key: String, val name: String, val shaderDir: File, val archives: List<File>, val env: Map<String, String>)
+    data class Game(
+        val key: String, val name: String, val shaderDir: File, val archives: List<File>, val env: Map<String, String>,
+        val stamp: String = "", val prepared: Boolean = false,
+    )
+
+    internal data class Driver(val env: Map<String, String>, val id: String)
 
     data class UiState(
         val ready: List<Game> = emptyList(),
@@ -52,7 +63,7 @@ object ShaderPrecompManager {
         fun walk(dir: File, depth: Int) {
             for (child in dir.listFiles().orEmpty().sortedBy { it.name }) {
                 if (Files.isSymbolicLink(child.toPath())) continue
-                if (child.isFile && child.name.endsWith(".foz") && child.length() > 0L) found.add(child)
+                if (child.isFile && child.name.endsWith(".foz") && !LIST_DB.containsMatchIn(child.name) && child.length() > 0L) found.add(child)
                 else if (child.isDirectory && depth < 1) walk(child, depth + 1)
             }
         }
@@ -70,12 +81,15 @@ object ShaderPrecompManager {
 
     private val ENV_KEY = Regex("""(VK_ICD_FILENAMES|VK_DRIVER_FILES|(TU|FD|IR3|MESA)_[A-Z0-9_]+)""")
     private val OWN_KEYS = setOf("MESA_SHADER_CACHE_DIR", "MESA_SHADER_CACHE_DISABLE")
+    private val DRIVER_KEYS = setOf("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
+    private val LIBRARY_PATH = Regex(""""library_path"\s*:\s*"([^"]*)"""")
+    private val LIST_DB = Regex("""_(white|black)list\.foz$""")
 
     internal fun usesSingleFileCache(env: Map<String, String>): Boolean =
         env["MESA_DISK_CACHE_SINGLE_FILE"]?.trim()?.lowercase() in setOf("1", "true", "yes", "y")
 
-    internal fun replayEnv(recorded: Map<String, String>, guestShaderDir: String): Map<String, String> =
-        recorded + mapOf(
+    internal fun replayEnv(recorded: Map<String, String>, guestShaderDir: String, driver: Map<String, String>): Map<String, String> =
+        recorded.filterKeys { it !in DRIVER_KEYS } + driver + mapOf(
             "MESA_SHADER_CACHE_DIR" to guestShaderDir,
             "MESA_SHADER_CACHE_DISABLE" to "false",
             "DISABLE_GAMESCOPE_WSI" to "1",
@@ -96,6 +110,60 @@ object ShaderPrecompManager {
             }
         }.getOrDefault(0L)
     }
+
+    internal fun icdLibrary(icd: File, rootfs: File): File? {
+        val path = runCatching { LIBRARY_PATH.find(icd.readText())?.groupValues?.get(1)?.replace("\\/", "/") }.getOrNull() ?: return null
+        val direct = File(path)
+        return when {
+            !direct.isAbsolute -> File(icd.parentFile, path)
+            direct.isFile -> direct
+            else -> File(rootfs, path.removePrefix("/"))
+        }.takeIf { it.isFile }
+    }
+
+    internal fun identity(file: File): String = "${file.path}:${file.length()}:${file.lastModified()}"
+
+    internal fun driverFor(imported: String?, rootfs: File, adreno: Boolean): Driver {
+        val runtime = File(rootfs, RUNTIME_ICD).takeIf { imported == null && adreno && it.isFile }
+        val guest = imported ?: runtime?.let { "/$RUNTIME_ICD" } ?: return Driver(emptyMap(), "runtime")
+        val host = runtime ?: File(guest)
+        return Driver(mapOf("VK_DRIVER_FILES" to guest, "VK_ICD_FILENAMES" to guest), identity(icdLibrary(host, rootfs) ?: host))
+    }
+
+    private fun driver(context: Context): Driver = driverFor(
+        runCatching { LinuxVulkanDriver.resolveIcdPath(context, SessionPrefs.linuxDriver(context)) }.getOrNull(),
+        LinuxRuntime.rootDir(context), DeviceSupport.adreno(),
+    )
+
+    internal fun stamp(driver: Driver, env: Map<String, String>, shaderDir: File, archives: List<File>): String {
+        val text = buildString {
+            append(driver.id).append('\n')
+            env.filterKeys { it !in DRIVER_KEYS }.toSortedMap().forEach { (k, v) -> append(k).append('=').append(v).append('\n') }
+            archives.forEach { append(it.relativeTo(shaderDir).path).append(':').append(it.length()).append(':').append(it.lastModified()).append('\n') }
+        }
+        return MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+
+    internal fun readStamp(shaderDir: File): String {
+        val file = File(shaderDir, STAMP_FILE)
+        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return ""
+        return runCatching { file.readText().trim() }.getOrDefault("")
+    }
+
+    internal fun writeStamp(shaderDir: File, stamp: String) {
+        val file = File(shaderDir, STAMP_FILE)
+        val staged = File(shaderDir, "$STAMP_FILE.tmp")
+        if (Files.isSymbolicLink(file.toPath()) || Files.isSymbolicLink(staged.toPath())) return
+        runCatching {
+            staged.writeText(stamp + "\n")
+            Files.move(staged.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        }.onFailure { Log.w(TAG, "${shaderDir.name}: preparation not recorded", it) }
+    }
+
+    internal fun fallbackEnv(recorded: List<File>): Map<String, String> =
+        recorded.filter { Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+            .sortedByDescending { it.lastModified() }
+            .map { readEnv(it) }.firstOrNull { usesSingleFileCache(it) }.orEmpty()
 
     fun supported(context: Context): Boolean =
         !VenusComponent.wanted(context) && !DeviceSupport.vkBridge(context) &&
@@ -118,16 +186,21 @@ object ShaderPrecompManager {
             .distinctBy { it.profileKey }
 
     fun scan(context: Context, games: List<Library.SteamGame>): UiState {
-        val ready = candidates(games).flatMap { game ->
-            shaderDirs(context, game.profileKey).mapNotNull { dir ->
-                val env = readEnv(File(dir, ENV_FILE))
-                val archives = findArchives(dir)
-                if (archives.isNotEmpty() && !usesSingleFileCache(env)) {
-                    val reason = if (env.isEmpty()) "no recorded launch settings" else "recorded launch does not use Mesa's single-file cache"
-                    Log.i(TAG, "${game.name}: $reason; skipped")
-                }
-                if (!usesSingleFileCache(env) || archives.isEmpty()) null else Game(game.profileKey, game.name, dir, archives, env)
+        val found = candidates(games).flatMap { game -> shaderDirs(context, game.profileKey).map { game to it } }
+        val fallback = fallbackEnv(found.map { File(it.second, ENV_FILE) })
+        val driver = driver(context)
+        val ready = found.mapNotNull { (game, dir) ->
+            val archives = findArchives(dir)
+            if (archives.isEmpty()) return@mapNotNull null
+            val env = readEnv(File(dir, ENV_FILE)).ifEmpty { fallback }
+            if (!usesSingleFileCache(env)) {
+                val reason = if (env.isEmpty()) "no recorded launch settings" else "recorded launch does not use Mesa's single-file cache"
+                Log.i(TAG, "${game.name}: $reason; skipped")
+                return@mapNotNull null
             }
+            val stamp = stamp(driver, env, dir, archives)
+            val prepared = readStamp(dir) == stamp && Files.isDirectory(File(dir, CACHE_DIR).toPath(), LinkOption.NOFOLLOW_LINKS)
+            Game(game.profileKey, game.name, dir, archives, env, stamp, prepared)
         }
         return UiState(ready = ready, cacheBytes = ready.sumOf { dirBytes(File(it.shaderDir, CACHE_DIR)) }, supported = supported(context))
     }
@@ -168,7 +241,34 @@ object ShaderPrecompManager {
             if (worker?.isAlive == true) return
             cancelFlag = flag
             uiState = uiState.copy(running = uiState.ready.firstOrNull()?.name.orEmpty(), failed = null)
-            launch("shader-precomp-run") { run(app, games, flag) }
+            launch("shader-precomp-run") { run(app, games, flag, automatic = false) }
+        }
+    }
+
+    private fun mustWait(context: Context): Boolean = SteamGameProcess.running() || AutoComponents.deviceBusy(context)
+
+    fun prepareInBackground(context: Context) {
+        val app = context.applicationContext
+        val flag = AtomicBoolean(false)
+        synchronized(lock) {
+            if (worker?.isAlive == true || !supported(app) || mustWait(app)) return
+            cancelFlag = flag
+            launch("shader-precomp-auto") {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                val guard = Thread({
+                    try {
+                        while (!flag.get()) {
+                            if (mustWait(app)) flag.set(true) else Thread.sleep(GUARD_MS)
+                        }
+                    } catch (e: InterruptedException) {
+                    }
+                }, "shader-precomp-guard").apply { isDaemon = true; start() }
+                try {
+                    run(app, runCatching { Library.steamGames(app) }.getOrDefault(emptyList()), flag, automatic = true)
+                } finally {
+                    guard.interrupt()
+                }
+            }
         }
     }
 
@@ -178,13 +278,16 @@ object ShaderPrecompManager {
 
     private fun post(update: (UiState) -> UiState) = mainHandler.post { uiState = update(uiState) }
 
-    private fun run(context: Context, games: List<Library.SteamGame>, cancelled: AtomicBoolean) {
+    private fun run(context: Context, games: List<Library.SteamGame>, cancelled: AtomicBoolean, automatic: Boolean) {
         val failures = ArrayList<String>()
         try {
             val state = scan(context, games)
             if (!state.supported) return
             val rootfs = LinuxRuntime.rootDir(context)
-            for (game in state.ready) {
+            val driver = driver(context).env
+            val todo = if (automatic) state.ready.filter { !it.prepared } else state.ready
+            if (automatic && todo.isNotEmpty()) Log.i(TAG, "preparing ${todo.size} game(s) in the background")
+            for (game in todo) {
                 if (cancelled.get()) break
                 post { it.copy(running = game.name, failed = null) }
                 val binds = ArrayList<String>()
@@ -195,7 +298,7 @@ object ShaderPrecompManager {
                 val rc = try {
                     GuestCommand.run(
                         context = context,
-                        argv = replayCommand(replayEnv(game.env, shaderDir), archives, threads()),
+                        argv = replayCommand(replayEnv(game.env, shaderDir, driver), archives, threads()),
                         logName = "shader-precomp-${game.key}",
                         extraBinds = binds.takeIf { it.isNotEmpty() },
                         cancelled = cancelled,
@@ -204,7 +307,9 @@ object ShaderPrecompManager {
                     Log.w(TAG, "${game.name}: replay could not start", e)
                     -1
                 }
-                if (rc != 0 && !cancelled.get()) {
+                if (cancelled.get()) break
+                writeStamp(game.shaderDir, game.stamp)
+                if (rc != 0) {
                     failures.add(game.name)
                     Log.w(TAG, "${game.name}: replay exited $rc: $last")
                 }
@@ -217,7 +322,7 @@ object ShaderPrecompManager {
             mainHandler.post {
                 generation.incrementAndGet()
                 uiState = fresh.copy(running = null, clearing = false, failed = failed)
-                if (latestGames != games) refreshAsync(context, latestGames)
+                if (latestGames.isNotEmpty() && latestGames != games) refreshAsync(context, latestGames)
             }
         }
     }
@@ -227,13 +332,16 @@ object ShaderPrecompManager {
         uiState = uiState.copy(clearing = true)
         val started = launch("shader-precomp-clear") {
             try {
-                runCatching { scan(app, games) }.getOrNull()?.ready?.forEach { ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR)) }
+                runCatching { scan(app, games) }.getOrNull()?.ready?.forEach {
+                    ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR))
+                    Files.deleteIfExists(File(it.shaderDir, STAMP_FILE).toPath())
+                }
             } finally {
                 val fresh = runCatching { scan(app, games) }.getOrDefault(uiState)
                 mainHandler.post {
                     generation.incrementAndGet()
                     uiState = fresh.copy(running = uiState.running, clearing = false, failed = null)
-                    if (latestGames != games) refreshAsync(app, latestGames)
+                    if (latestGames.isNotEmpty() && latestGames != games) refreshAsync(app, latestGames)
                 }
             }
         }

@@ -5,6 +5,8 @@ import android.util.Log
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.GameStorage
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.session.ShaderPrecompManager
+import com.droiddeck.launcher.session.SteamGameProcess
 import java.io.File
 
 object SessionInstalls {
@@ -68,11 +70,17 @@ object SessionInstalls {
                 var waited = 0L
                 while (!SessionState.running && waited < 120_000L) { Thread.sleep(POLL_MS); waited += POLL_MS }
                 watch.poll()
+                ShaderPrecompManager.prepareInBackground(app)
+                var playing = false
                 while (SessionState.running) {
-                    for (m in watch.poll()) {
+                    val installed = watch.poll()
+                    for (m in installed) {
                         Log.i(TAG, "wincomp: ${m.name} (${m.appId}) finished installing in the session")
                         AutoComponents.queueInSession(app, gameOf(m))
                     }
+                    val now = SteamGameProcess.running()
+                    if (installed.isNotEmpty() || (playing && !now)) ShaderPrecompManager.prepareInBackground(app)
+                    playing = now
                     Thread.sleep(POLL_MS)
                 }
             } catch (e: InterruptedException) {
