@@ -86,9 +86,12 @@ static VkDevice Device = reinterpret_cast<VkDevice>(0x1000);
 static VkCommandPool ReusingPool;
 static uint32_t Reused;
 static std::vector<VkCommandBuffer> PoolBuffers;
+static std::vector<uint32_t> OldHandles;
+static bool Forgotten;
 
 // Like another thread allocating from ReusingPool and getting the address the driver just freed
-static void Reuse(VkCommandBuffer buffer) {
+static void Reuse(VkCommandBuffer buffer, uint32_t old) {
+  Forgotten = !GuestToHostObject(old);
   Reused = HostObjectToGuest(buffer);
   const VkCommandBuffer allocated[] = {buffer};
   TrackCommandBuffers32(Device, ReusingPool, allocated);
@@ -96,13 +99,13 @@ static void Reuse(VkCommandBuffer buffer) {
 
 static void DriverFreeCommandBuffers(VkDevice, VkCommandPool, uint32_t count, const VkCommandBuffer* buffers) {
   for (uint32_t i = 0; i < count; ++i) {
-    Reuse(buffers[i]);
+    Reuse(buffers[i], OldHandles[i]);
   }
 }
 
 static void DriverDestroyCommandPool(VkDevice, VkCommandPool, const VkAllocationCallbacks*) {
-  for (auto buffer : PoolBuffers) {
-    Reuse(buffer);
+  for (size_t i = 0; i < PoolBuffers.size(); ++i) {
+    Reuse(PoolBuffers[i], OldHandles[i]);
   }
 }
 
@@ -116,18 +119,114 @@ int main() {
   TrackCommandBuffers32(Device, pool, allocated);
 
   ReusingPool = reinterpret_cast<VkCommandPool>(0x20);
+  OldHandles = {handles[0]};
   FreeCommandBuffers(Device, pool, 1, handles);
+  const bool forgotten_by_free = Forgotten;
   const bool freed = GuestToHostObject(Reused) == first;
 
   ReusingPool = reinterpret_cast<VkCommandPool>(0x30);
   PoolBuffers = {second};
+  OldHandles = {handles[1]};
   fexfn_impl_libvulkan_vkDestroyCommandPool(Device, pool, nullptr);
+  const bool forgotten_by_destroy = Forgotten;
   const bool destroyed = GuestToHostObject(Reused) == second;
-  printf("%d %d\n", freed, destroyed);
+  printf("%d %d %d %d\n", forgotten_by_free, freed, forgotten_by_destroy, destroyed);
+}
+"""
+
+ALLOCATE_HARNESS = r"""
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <mutex>
+#include <unordered_map>
+#include <utility>
+
+using VkDeviceSize = uint64_t;
+using VkResult = int;
+constexpr VkResult VK_SUCCESS = 0;
+struct VkDevice_T;
+using VkDevice = VkDevice_T*;
+using VkDeviceMemory = uint64_t;
+using PFN_vkMapMemory2KHR = void (*)();
+using PFN_vkUnmapMemory2KHR = void (*)();
+struct VkAllocationCallbacks;
+enum VkStructureType {
+  VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO = 1000060000,
+  VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO = 1000127001,
+  VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT = 1000178000,
+  VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT = 1000238001,
+};
+struct VkBaseInStructure {
+  VkStructureType sType;
+  const VkBaseInStructure* pNext;
+};
+struct VkMemoryAllocateInfo {
+  int sType;
+  const void* pNext;
+  VkDeviceSize allocationSize;
+  uint32_t memoryTypeIndex;
+};
+
+static VkDeviceSize DriverSize;
+static VkDeviceMemory NextMemory = 1;
+static VkResult DriverAllocateMemory(VkDevice, const VkMemoryAllocateInfo* info, const VkAllocationCallbacks*, VkDeviceMemory* memory) {
+  DriverSize = info->allocationSize;
+  *memory = NextMemory++;
+  return VK_SUCCESS;
+}
+#define LDR_PTR(name) fexldr_ptr_libvulkan_##name
+static auto fexldr_ptr_libvulkan_vkAllocateMemory = DriverAllocateMemory;
+
+PLACED_MEMORY
+
+static void Allocate(VkDevice device, VkDeviceSize size, int chained) {
+  VkBaseInStructure next {static_cast<VkStructureType>(chained), nullptr};
+  VkMemoryAllocateInfo info {0, chained ? &next : nullptr, size, 0};
+  VkDeviceMemory memory;
+  AllocateMemory32(device, &info, &memory);
+  const auto& tracked = DeviceMemories32.at({device, memory});
+  printf("%llu/%llu/%d ", static_cast<unsigned long long>(DriverSize), static_cast<unsigned long long>(tracked.size), tracked.placeable);
+}
+
+int main() {
+  auto placed = reinterpret_cast<VkDevice>(0x10);
+  auto plain = reinterpret_cast<VkDevice>(0x20);
+  PlacedDevices32[placed] = {};
+  Allocate(placed, 6144, 0);
+  Allocate(placed, 6144, VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO);
+  Allocate(placed, 6144, VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO);
+  Allocate(placed, 8192, VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT);
+  Allocate(plain, 6144, 0);
+  printf("\n");
+}
+"""
+
+REMEMBER_HARNESS = r"""
+#include <cstdio>
+#include <mutex>
+
+using PFN_vkVoidFunction = void (*)();
+using PFN_vkCmdDraw = void (*)(int);
+
+REMEMBER
+
+static void First(int) {}
+static void Second(int) {}
+
+int main() {
+  PFN_vkCmdDraw slot = nullptr;
+  RememberOnce(slot, nullptr);
+  const bool empty = !slot;
+  RememberOnce(slot, reinterpret_cast<PFN_vkVoidFunction>(First));
+  RememberOnce(slot, reinterpret_cast<PFN_vkVoidFunction>(Second));
+  printf("%d %d\n", empty, slot == First);
 }
 """
 
 RELEASE_HARNESS = r"""
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -137,6 +236,32 @@ struct VkBaseInStructure {
   int sType;
   const VkBaseInStructure* pNext;
 };
+
+enum { VK_STRUCTURE_TYPE_DEVICE_GROUP_DEVICE_CREATE_INFO = 1000070001 };
+struct VkPhysicalDevice_T;
+using VkPhysicalDevice = VkPhysicalDevice_T*;
+struct VkDeviceGroupDeviceCreateInfo {
+  int sType;
+  const void* pNext;
+  uint32_t physicalDeviceCount;
+  const VkPhysicalDevice* pPhysicalDevices;
+};
+
+static const void* DeletedArray;
+void* operator new[](std::size_t size) {
+  if (void* p = malloc(size ? size : 1)) {
+    return p;
+  }
+  abort();
+}
+void operator delete[](void* p) noexcept {
+  DeletedArray = p;
+  free(p);
+}
+void operator delete[](void* p, std::size_t) noexcept {
+  DeletedArray = p;
+  free(p);
+}
 
 template<typename T>
 struct host_layout {
@@ -226,6 +351,13 @@ int main() {
   DeleteRepackedStructArray(3, static_cast<Plain*>(nullptr), absent);
   printf("%d %d %d %d %d %d %d\n", Exits, Freed, ExitNext == nullptr, guest_chained->data.value, guest_plain->data.value,
          guest_array[0].data.value, guest_array[1].data.value);
+
+  auto devices = new VkPhysicalDevice[1] {};
+  auto group = static_cast<VkDeviceGroupDeviceCreateInfo*>(malloc(sizeof(VkDeviceGroupDeviceCreateInfo)));
+  *group = {VK_STRUCTURE_TYPE_DEVICE_GROUP_DEVICE_CREATE_INFO, nullptr, 1, devices};
+  DeletedArray = nullptr;
+  FreeHostChain(group);
+  printf("%d %d\n", Freed, DeletedArray == devices);
 }
 """
 
@@ -314,6 +446,18 @@ class VulkanThunk32Test(unittest.TestCase):
             self.assertTrue(release in new, release)
         self.assertEqual([], [line for line in new if "fex_apply_custom_repacking_exit(*into." in line])
 
+    def test_device_creation_fills_the_submit_slots_only_while_empty(self):
+        new = [line for hunk in hunks("ThunkLibs/libvulkan/Host.cpp") for line in view(hunk, "new")]
+        for name in ("vkCmdSetVertexInputEXT", "vkQueueSubmit"):
+            self.assertIn(f'  RememberOnce(LDR_PTR({name}), LDR_PTR(vkGetDeviceProcAddr)(out, "{name}"));', new)
+            self.assertEqual([], [line for line in new if f"fexldr_ptr_libvulkan_{name} = " in line])
+
+    def test_chained_device_groups_get_host_physical_devices(self):
+        new = [line for hunk in hunks("ThunkLibs/libvulkan/Host.cpp") for line in view(hunk, "new")]
+        self.assertIn("  converters<VkStructureType::VK_STRUCTURE_TYPE_DEVICE_GROUP_DEVICE_CREATE_INFO, VkDeviceGroupDeviceCreateInfo>,", new)
+        self.assertIn("  into.data.pPhysicalDevices = RepackStructArray<false>(from.data.physicalDeviceCount.data, from.data.pPhysicalDevices).data();",
+                      new)
+
 
 def host_code(first, last_function):
     lines = [line[1:] for hunk in hunks("ThunkLibs/libvulkan/Host.cpp") for line in hunk.splitlines() if line[:1] in (" ", "+")]
@@ -356,13 +500,23 @@ class VulkanThunk32HostCodeTest(unittest.TestCase):
         free_body = "  auto HostBuffers = RepackStructArray<false>(num_buffers, buffers);"
         source = (COMMAND_POOL_HARNESS.replace("HANDLE_TABLE", table).replace("HOST32", host32)
                   .replace("COMMAND_POOLS", pools).replace("FREE_BODY", host_code(free_body, free_body)))
-        self.assertEqual(["1", "1"], self.run_harness("command_pools", source))
+        self.assertEqual(["1", "1", "1", "1"], self.run_harness("command_pools", source))
 
     def test_released_inputs_leave_read_only_guest_structs_alone_and_free_the_host_chain(self):
         release = host_code("static void FreeHostChain(const void* next) {", "static void ReleaseRepackedInput(Guest guest, HostT host) {")
         delete = "void DeleteRepackedStructArray(uint32_t Count, T* HostData, guest_layout<T*>& GuestData) {"
         source = RELEASE_HARNESS.replace("RELEASE_INPUT", release).replace("DELETE_ARRAY", host_code(delete, delete))
-        self.assertEqual(["4", "2", "1", "7", "9", "20", "21"], self.run_harness("release", source))
+        self.assertEqual(["4", "2", "1", "7", "9", "20", "21", "3", "1"], self.run_harness("release", source))
+
+    def test_only_allocations_aligned_for_whole_placed_maps_are_placed(self):
+        memory = host_code("struct PlacedDevice32 {",
+                           "static VkResult AllocateMemory32(VkDevice device, const VkMemoryAllocateInfo* info, VkDeviceMemory* memory) {")
+        out = self.run_harness("allocate", ALLOCATE_HARNESS.replace("PLACED_MEMORY", memory))
+        self.assertEqual(["8192/8192/1", "8192/8192/1", "6144/6144/0", "8192/8192/0", "6144/6144/0"], out)
+
+    def test_a_remembered_slot_keeps_its_first_function(self):
+        remember = host_code("static std::mutex RememberMutex;", "static void RememberOnce(Fn*& slot, PFN_vkVoidFunction fn) {")
+        self.assertEqual(["1", "1"], self.run_harness("remember", REMEMBER_HARNESS.replace("REMEMBER", remember)))
 
 
 if __name__ == "__main__":
