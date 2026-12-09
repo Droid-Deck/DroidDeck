@@ -48,7 +48,7 @@ card) and every owned game in the signed-in stores (`StoresState.library`).
 ## Where the files go
 
 Recompa's `delivery` says how a port reads its data. `in_app_picker` (210 of 267 entries) means the port has its own
-file picker, so any folder works and the page offers `Download/DroidDeck Ports/<game>`. When there is a folder, it
+file picker, so any folder works and the page offers `Download/DroidDeckPorts/<game>`. When there is a folder, it
 comes from, in order:
 
 1. Recompa's `delivery.path` (27): "Where the app looks for it".
@@ -142,7 +142,7 @@ For each thing the port needs, the page offers (see above for where folders come
   is only owned, "Install from <store>" starts the store's own install; the copy is offered once it is installed.
 - **To:**
   - *Where the app looks for it:* `/storage/emulated/0/<path>` from the catalog, created if missing.
-  - *A new folder* or *a ZIP file* in `Download/DroidDeck Ports/<game>`, for ports with their own file picker.
+  - *A new folder* or *a ZIP file* in `Download/DroidDeckPorts/<game>`, for ports with their own file picker.
   - *Choose a folder…*
 - When the catalog names one file (`DIABDAT.MPQ`, `Data.rsdk`), only that file is copied, found without case up to four
   folders deep. Otherwise the whole game folder is copied.

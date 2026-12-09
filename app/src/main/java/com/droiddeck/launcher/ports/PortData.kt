@@ -28,10 +28,10 @@ object PortData {
     fun defaultTarget(port: PortCatalog.Port, need: PortCatalog.DataNeed?, root: File = storageRoot()): File =
         need?.path?.let { PortCatalog.safePath(it) }?.let { File(root, it) }?.takeIf { inside(it, root) } ?: staging(port, root)
 
-    // Download/DroidDeck Ports/<game>, unless that resolves (through a link) somewhere else; then the first numbered
+    // Download/DroidDeckPorts/<game>, unless that resolves (through a link) somewhere else; then the first numbered
     // name that doesn't. A name that doesn't exist yet always resolves inside, so this never settles on a link out.
     internal fun staging(port: PortCatalog.Port, root: File): File {
-        val ports = File(root, "Download/DroidDeck Ports")
+        val ports = File(root, "Download/DroidDeckPorts")
         val name = safeName(port.game.ifBlank { port.name })
         return (sequenceOf(name, "$name (DroidDeck)") + (2..1000).asSequence().map { "$name (DroidDeck $it)" })
             .map { File(ports, it) }.firstOrNull { inside(it, ports) }
