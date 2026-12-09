@@ -4245,4 +4245,13 @@
     <string name="theme_custom_rgb">Modalità RGB</string>
     <string name="theme_custom_rgb_hint">Alterna i colori principale e di evidenziazione lungo tutto l’arcobaleno.</string>
     <string name="theme_custom_rgb_locked">Controllato dalla modalità RGB quando è attiva.</string>
+    <string name="shader_prep_title">Prepara shader</string>
+    <string name="shader_prep_button">Prepara</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d gioco pronto</item>
+        <item quantity="many">%d di giochi pronti</item>
+        <item quantity="other">%d giochi pronti</item>
+    </plurals>
+    <string name="shader_prep_failed">Non riuscito: %1$s</string>
+    <string name="shader_prep_clear">Cancella cache degli shader</string>
 </resources>

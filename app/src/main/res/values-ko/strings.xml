@@ -4176,4 +4176,11 @@
     <string name="theme_custom_rgb">RGB 모드</string>
     <string name="theme_custom_rgb_hint">기본 색상과 강조 색상을 무지개 색상으로 순환합니다.</string>
     <string name="theme_custom_rgb_locked">활성화된 동안 RGB 모드로 제어됩니다.</string>
+    <string name="shader_prep_title">셰이더 준비</string>
+    <string name="shader_prep_button">준비</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="other">게임 %d개 준비됨</item>
+    </plurals>
+    <string name="shader_prep_failed">실패: %1$s</string>
+    <string name="shader_prep_clear">셰이더 캐시 지우기</string>
 </resources>

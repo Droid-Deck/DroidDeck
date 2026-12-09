@@ -4206,4 +4206,12 @@
     <string name="theme_custom_rgb">RGB-tilstand</string>
     <string name="theme_custom_rgb_hint">Skifter primærfarven og fremhævningsfarven gennem regnbuen.</string>
     <string name="theme_custom_rgb_locked">Styres af RGB-tilstand, når den er aktiveret.</string>
+    <string name="shader_prep_title">Forbered shadere</string>
+    <string name="shader_prep_button">Forbered</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d spil klar</item>
+        <item quantity="other">%d spil klar</item>
+    </plurals>
+    <string name="shader_prep_failed">Mislykkedes: %1$s</string>
+    <string name="shader_prep_clear">Ryd shader-cache</string>
 </resources>

@@ -4286,4 +4286,14 @@
     <string name="theme_custom_rgb">Tryb RGB</string>
     <string name="theme_custom_rgb_hint">Zmienia kolor główny i kolor wyróżnienia przez wszystkie barwy tęczy.</string>
     <string name="theme_custom_rgb_locked">Po włączeniu steruje tym tryb RGB.</string>
+    <string name="shader_prep_title">Przygotuj shadery</string>
+    <string name="shader_prep_button">Przygotuj</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d gra gotowa</item>
+        <item quantity="few">%d gry gotowe</item>
+        <item quantity="many">%d gier gotowych</item>
+        <item quantity="other">%d gry gotowej</item>
+    </plurals>
+    <string name="shader_prep_failed">Niepowodzenie: %1$s</string>
+    <string name="shader_prep_clear">Wyczyść pamięć podręczną shaderów</string>
 </resources>

@@ -3153,6 +3153,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             onDismiss = { showPerformance = false },
             embedded = embedded,
             memory = memory,
+            games = steamGames,
         )
     }
 

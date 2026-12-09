@@ -4174,4 +4174,11 @@
     <string name="theme_custom_rgb">RGB 模式</string>
     <string name="theme_custom_rgb_hint">讓主要顏色和強調色循環顯示彩虹色譜。</string>
     <string name="theme_custom_rgb_locked">啟用時由 RGB 模式控制。</string>
+    <string name="shader_prep_title">準備著色器</string>
+    <string name="shader_prep_button">準備</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="other">%d 個遊戲已就緒</item>
+    </plurals>
+    <string name="shader_prep_failed">失敗：%1$s</string>
+    <string name="shader_prep_clear">清除著色器快取</string>
 </resources>
