@@ -6,8 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.io.StringWriter
-import java.nio.file.Files
 
 class LogRedactorTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -262,9 +262,11 @@ class LogRedactorTest {
     }
 
     @Test fun learnAccountsAndFamilyNameWithApostropheAreRedacted() {
-        val users = Files.createTempFile("loginusers", ".vdf")
-        Files.writeString(users, "\"AccountName\"\t\t\"obrien_player\"")
-        LogRedactor.learnAccounts(users.toFile())
+        val users = File.createTempFile("loginusers", ".vdf").apply {
+            deleteOnExit()
+            writeText("\"AccountName\"\t\t\"obrien_player\"")
+        }
+        LogRedactor.learnAccounts(users)
         try {
             assertEquals(
                 "Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>\", role=1) owner=<redacted:account>",
@@ -272,7 +274,7 @@ class LogRedactorTest {
             )
         } finally {
             LogRedactor.learnAccounts()
-            Files.deleteIfExists(users)
+            users.delete()
         }
     }
 
