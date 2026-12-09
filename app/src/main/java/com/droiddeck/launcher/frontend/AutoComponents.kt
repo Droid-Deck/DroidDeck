@@ -140,7 +140,7 @@ object AutoComponents {
 
     internal fun mustWait(context: Context, job: Job): Boolean =
         if (job.inSession && sessionRunning()) gameRunning() || (job.online && !online(context))
-        else sessionRunning() || (job.online && !online(context)) || (!job.asked && unfavourable(context))
+        else sessionRunning() || com.droiddeck.launcher.session.SessionSnapshots.any(context) || (job.online && !online(context)) || (!job.asked && unfavourable(context))
 
     @VisibleForTesting internal var gameRunning: () -> Boolean = { gameProcessRunning() }
 
@@ -546,10 +546,12 @@ object AutoComponents {
         context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true ||
             context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
 
-    fun constrained(context: Context): Boolean {
+    fun constrained(context: Context): Boolean =
+        deviceBusy(context) || context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+
+    fun deviceBusy(context: Context): Boolean {
         val power = context.getSystemService(PowerManager::class.java)
         if (power?.isPowerSaveMode == true) return true
-        if (Build.VERSION.SDK_INT >= 29 && (power?.currentThermalStatus ?: 0) >= PowerManager.THERMAL_STATUS_MODERATE) return true
-        return context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+        return Build.VERSION.SDK_INT >= 29 && (power?.currentThermalStatus ?: 0) >= PowerManager.THERMAL_STATUS_MODERATE
     }
 }

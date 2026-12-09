@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Mukautuva %1$d</string>
     <string name="lsfg_needs_steam">Vaatii Lossless Scalingin Steamista</string>
     <string name="lsfg_problem_failed">LSFG ei pystynyt valmistelemaan sävyttimiään Lossless.dll-tiedostosta</string>
+    <string name="lsfg_npu_title">Käytä NPU:ta</string>
+    <string name="lsfg_npu_hint">Siirtää LSFG:n liikelaskennan GPU:lta NPU:lle. Lisää yhden kuvan viiveen.</string>
+    <string name="lsfg_npu_checking">Tarkistetaan NPU:ta</string>
+    <string name="lsfg_npu_unavailable">Sovellukset eivät voi käyttää tämän laitteen NPU:ta</string>
+    <string name="lsfg_npu_dll">Tämä Lossless Scaling -versio ei toimi NPU:n kanssa</string>
+    <string name="lsfg_npu_failed">NPU-moottori ei käynnistynyt</string>
     <string name="hud_fg_unsupported">%1$s: ei tuettu</string>
     <string name="hud_fg_failed">%1$s: moottori epäonnistui</string>
     <string name="hud_fg_needs_lossless">%1$s: vaatii Lossless Scalingin</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Kosketus</string>
     <string name="mode_pen_button">Sivupainike</string>
     <string name="mode_osc">Näytön ohjaimet</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Automaattinen näyttää ohjaimet, kun yhtään ohjainta ei ole kytketty.</string>
     <string name="osc_steam_touch">Steam-kosketus (beta)</string>
     <string name="osc_style_next_session">Steamin kosketusohjaimet otetaan käyttöön seuraavassa Steam-istunnossa</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">Automaattinen keskeyttää ja jatkaa, kun sovellus tulee näkyviin. Natiivi valmistelee Steamin lepotilaan ensin. Manuaalinen odottaa Jatka-painiketta. Ei koskaan pitää sovelluksen aina käynnissä.</string>
     <string name="mode_background_downloads">Pidä lataukset käynnissä</string>
     <string name="mode_background_downloads_hint">Viivästytä taustakeskeytystä, kun Steam lataa aktiivisesti.</string>
+    <string name="session_snapshots">Tallenna tallennustilaan</string>
+    <string name="session_snapshots_hint">Lisää istuntovalikkoon Jäädytä ja lopeta. Koko istunto peleineen odottaa Jäädytetty-kohdassa, kunnes sulatat sen, myös uudelleenkäynnistyksen jälkeen. Tulee voimaan seuraavalla käynnistyskerralla.</string>
+    <string name="drawer_save_quit">Jäädytä ja lopeta</string>
+    <string name="snapshot_saving">Jäädytetään…</string>
+    <string name="snapshot_freezing">Jäädytetään…</string>
+    <string name="snapshot_frozen">Jäädytetty</string>
+    <string name="snapshot_thawing">Sulatetaan…</string>
+    <string name="frozen_session">Jäädytetty</string>
+    <string name="frozen_thaw">Sulata</string>
+    <string name="frozen_thaw_game">Sulata %1$s</string>
+    <string name="frozen_discard">Hylkää</string>
+    <string name="frozen_detail">Jäädytetty %1$s · %2$s</string>
+    <string name="frozen_empty">Mitään ei ole jäädytetty. Jäädytä istunto sen valikosta, niin se odottaa täällä, kunnes sulatat tai hylkäät sen. Sovelluksen päivitys poistaa jäädytetyt istunnot.</string>
+    <string name="frozen_busy">Pysäytä käynnissä oleva istunto sulattaaksesi tämän.</string>
+    <string name="snapshot_save_failed">Istuntoa ei voitu tallentaa: %1$s</string>
     <string name="mode_suspend_note">Automaattinen keskeyttää taustalla ja jatkaa, kun sovellus tulee näkyviin. Manuaalinen odottaa Jatka-painiketta. Ei koskaan pitää sovelluksen aina käynnissä.</string>
     <string name="mode_startup">Käynnistys</string>
     <string name="mode_startup_session">Avaa käynnistyksessä</string>
@@ -599,6 +619,11 @@
     <string name="perf_pace_cores">Säästä virtaa tasaisissa peleissä</string>
     <string name="perf_pace_cores_hint">Ajaa pelin hitaammilla ytimillä, kun se pitää tasaisen ruudunpäivitysnopeuden, ja palauttaa sen tavallisille ytimilleen, kun se jää jälkeen.</string>
     <string name="perf_client_ui">Asiakasohjelman käyttöliittymä</string>
+    <string name="perf_steam_ui">Steamin käyttöliittymä</string>
+    <string name="perf_steam_ui_lite">Kevyempi Steam-käyttöliittymä</string>
+    <string name="perf_steam_ui_lite_hint">Poistaa Steamin sumennuksen ja pitkät koristeanimaatiot, jotka hidastavat Big Picturea, kun Steam piirtää ilman näytönohjainta (useimmat Mali-laitteet). Automaattinen poistaa ne silloin. Tulee voimaan, kun Steam käynnistyy.</string>
+    <string name="perf_steam_download_pause">Keskeytä lataukset, kun käytät ohjaimia</string>
+    <string name="perf_steam_download_pause_hint">Steamin lataukset keskeytyvät, kun painat painiketta, ja jatkuvat 30 sekuntia viimeisen painalluksen jälkeen, jotta Big Picture pysyy sujuvana. Ei, kun Lataukset-sivu on auki. Automaattinen tekee näin, kun Steam piirtää ilman näytönohjainta. Tulee voimaan, kun Steam käynnistyy.</string>
     <string name="perf_glthread">Säikeistetty GL</string>
     <string name="perf_glthread_hint">Voi tehdä Steamin valikoista reagoivampia.</string>
     <string name="perf_zink">Zink: laiskat deskriptorit</string>
@@ -1852,7 +1877,6 @@
     <string name="game_sync_err_steam_library">Steam-kirjasto ei ole käytettävissä</string>
     <string name="game_sync_err_previous_sd">Aiempi SD-kirjasto ei ole käytettävissä</string>
     <string name="game_sync_err_game_storage">Pelien tallennustila ei ole käytettävissä</string>
-    <string name="game_sync_err_added_games">Lisättyjen pelien kansio ei ole käytettävissä</string>
     <string name="game_sync_err_manifests">Steam-manifestit eivät ole käytettävissä</string>
     <string name="content_system_many">Useita järjestelmiä</string>
     <string name="fm_drive_internal">Sisäinen</string>
@@ -4201,4 +4225,9 @@
     <string name="theme_custom_rgb">RGB-tila</string>
     <string name="theme_custom_rgb_hint">Vaihtaa pää- ja korostusväriä sateenkaaren koko värikirjossa.</string>
     <string name="theme_custom_rgb_locked">RGB-tila ohjaa tätä, kun se on käytössä.</string>
+    <string name="shader_prep_title">Valmistele varjostimet</string>
+    <string name="shader_prep_complete">Valmis</string>
+    <string name="shader_prep_waiting">Odottaa</string>
+    <string name="shader_prep_failed">Epäonnistui: %1$s</string>
+    <string name="shader_prep_clear">Tyhjennä varjostinvälimuisti</string>
 </resources>

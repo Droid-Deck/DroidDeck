@@ -194,19 +194,29 @@ object DownloadQueue {
 
     fun anyActive(): Boolean = synchronized(lock) { items.values.any { it.entry.isActive } }
 
-    fun enqueue(context: Context, entry: DownloadEntry, factory: () -> DownloadJob) {
+    fun enqueue(context: Context, entry: DownloadEntry, factory: () -> DownloadJob) = enqueue(context, entry, {}, factory)
+
+    internal fun enqueue(context: Context, entry: DownloadEntry, remember: () -> Unit, factory: () -> DownloadJob) {
         val app = context.applicationContext
         synchronized(lock) {
             if (entry.key in removing) { Log.i(TAG, "${entry.key}: being uninstalled"); return }
             items[entry.key]?.let { if (it.entry.isActive) { Log.i(TAG, "${entry.key}: already queued"); return } }
             items.remove(entry.key)
             val state = if (heldPaused.remove(entry.key)) DownloadState.PAUSED else DownloadState.QUEUED
+            remember()
             items[entry.key] = Item(entry.copy(state = state, stage = DownloadStage.MANIFEST, startedAt = System.currentTimeMillis()), factory)
             renumber()
         }
         StoresState.logLine("${entry.store.label}: queued \"${entry.name}\"" + if (entry.bytesTotal > 0) " (${com.droiddeck.launcher.stores.formatBytes(entry.bytesTotal)})" else "")
         publish(app)
         advance(app)
+    }
+
+    // Wait until the queue snapshot has the start boundary before the native
+    // installer can create a publication receipt. Ordinary snapshots stay async.
+    internal fun checkpointXboxStart() {
+        val saved = synchronized(lock) { SavedQueue.save(items.values.map { it.entry }) }
+        check(saved?.get() == true) { "Could not save Xbox install progress." }
     }
 
     fun recordFailed(context: Context, entry: DownloadEntry, error: String, retry: (() -> Unit)? = null) {
