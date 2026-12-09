@@ -127,6 +127,72 @@ class GameFileSyncTest {
         SessionPrefs.setGameFolderBinds(context, emptyList())
     }
 
+    @Test fun unavailableBindKeepsAnUnscannedGameWhoseSubdirectoryStillExists() {
+        val context = RuntimeEnvironment.getApplication()
+        SessionPrefs.setAddedGamesDirs(context, emptyList())
+        val bind = File(context.filesDir, "accessible-child").apply { mkdirs() }
+        val game = File(bind, "Game").apply { mkdirs() }
+        val nearby = File(context.filesDir, "accessible-child-other/Game").apply { mkdirs() }
+        SessionPrefs.setGameFolderBinds(context, listOf(bind.path to "${AddedGames.GUEST_DIR}/test"))
+        val appId = 0xC0FFEE10L
+        val otherId = 0xC0FFEE11L
+        for ((folder, id) in listOf(game to appId, nearby to otherId)) {
+            AddedExes.put(context, AddedExes.Entry(folder.path, File(folder, "Game.exe").path))
+            SessionPrefs.addedGameAppId(context, folder.path, id)
+        }
+
+        assertTrue(game.isDirectory)
+        assertEquals(
+            setOf(java.lang.Long.toUnsignedString((appId shl 32) or 0x02000000L)),
+            AddedGames.unmountedShortcuts(context, emptyList(), canList = { it != bind }),
+        )
+        assertTrue(AddedGames.unmountedShortcuts(context, emptyList()).isEmpty())
+    }
+
+    @Test fun routedAddedGameKeepsItsFrontendFileWithoutKeepingUninstalledSteamGames() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        listOf("usr/bin/gamescope", LinuxRuntime.SESSION_SCRIPT.removePrefix("/")).forEach { path ->
+            File(root, path).apply { parentFile!!.mkdirs(); writeText("") }
+        }
+        AddonPack.PROOT.file(context, AddonPack.COMPLETE).apply { parentFile!!.mkdirs(); writeText("") }
+        SessionPrefs.setGameStorage(context, SessionPrefs.GAME_STORAGE_OFF, "")
+        SessionPrefs.setAddedGamesDirs(context, emptyList())
+        val steam = SessionPrefs.activeSteamRoot(context)
+        val steamapps = File(steam, "steamapps").apply { mkdirs() }
+        val native = File(steamapps, "appmanifest_8400.acf").apply {
+            writeText("\"AppState\"\n{\n\"name\" \"Geometry Wars\"\n\"StateFlags\" \"4\"\n}")
+        }
+        val appId = 0xC0FFEE20L
+        File(steam, "userdata/42/config/.droiddeck-routes.json").apply {
+            parentFile!!.mkdirs()
+            writeText(org.json.JSONObject().put(appId.toString(), 620).toString())
+        }
+        val bind = File(context.filesDir, "routed-card").apply { mkdirs() }
+        val game = File(bind, "Routed Game").apply { mkdirs() }
+        val exe = File(game, "Game.exe").apply { writeText("game") }
+        SessionPrefs.setGameFolderBinds(context, listOf(bind.path to "${AddedGames.GUEST_DIR}/routed"))
+        AddedExes.put(context, AddedExes.Entry(game.path, exe.path))
+        SessionPrefs.addedGameAppId(context, game.path, appId)
+
+        val exports = File(context.filesDir, "exports-routed").apply { mkdirs() }
+        val routed = File(exports, "Routed Game.steam")
+        GameFileSync.enable(context, exports)
+        assertEquals("620", routed.readText())
+        assertEquals("8400", File(exports, "Geometry Wars.steam").readText())
+
+        assertTrue(bind.renameTo(File(bind.parentFile, "routed-card-detached")))
+        assertTrue(native.delete())
+        GameFileSync.syncConfigured(context)
+        assertEquals("620", routed.readText())
+        assertFalse(File(exports, "Geometry Wars.steam").exists())
+
+        SessionPrefs.setAddedGameRemoved(context, game.path, true)
+        GameFileSync.syncConfigured(context)
+        assertFalse(routed.exists())
+        GameFileSync.disable(context)
+    }
+
     @Test fun libraryReadableOnlyWhenListableOrNotCreatedOnPresentParent() {
         val base = File(RuntimeEnvironment.getApplication().filesDir, "readable").apply { mkdirs() }
         assertTrue(GameFileSync.libraryReadable(File(base, "dir").apply { mkdirs() }))
