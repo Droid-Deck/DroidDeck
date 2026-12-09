@@ -16,6 +16,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 object ShaderPrecompManager {
     private const val TAG = "ShaderPrecomp"
@@ -42,6 +43,7 @@ object ShaderPrecompManager {
     private val lock = Any()
     private var worker: Thread? = null
     private var cancelFlag = AtomicBoolean(false)
+    private val generation = AtomicInteger()
 
     internal fun findArchives(shaderDir: File): List<File> {
         val root = File(shaderDir, "fozpipelinesv6")
@@ -131,9 +133,12 @@ object ShaderPrecompManager {
 
     fun refreshAsync(context: Context, games: List<Library.SteamGame>) {
         val app = context.applicationContext
+        val stamp = generation.get()
         Thread({
             val fresh = runCatching { scan(app, games) }.getOrNull() ?: return@Thread
-            mainHandler.post { uiState = fresh.copy(running = uiState.running, clearing = uiState.clearing, failed = uiState.failed) }
+            mainHandler.post {
+                if (stamp == generation.get()) uiState = fresh.copy(running = uiState.running, clearing = uiState.clearing, failed = uiState.failed)
+            }
         }, "shader-precomp-scan").start()
     }
 
@@ -149,6 +154,7 @@ object ShaderPrecompManager {
 
     private fun launch(name: String, body: () -> Unit): Boolean = synchronized(lock) {
         if (worker?.isAlive == true) return false
+        generation.incrementAndGet()
         worker = Thread(body, name).also { it.start() }
         true
     }
@@ -206,7 +212,7 @@ object ShaderPrecompManager {
         } finally {
             val fresh = runCatching { scan(context, games) }.getOrDefault(uiState)
             val failed = failures.takeIf { it.isNotEmpty() }?.joinToString(", ")
-            mainHandler.post { uiState = fresh.copy(running = null, clearing = false, failed = failed) }
+            mainHandler.post { generation.incrementAndGet(); uiState = fresh.copy(running = null, clearing = false, failed = failed) }
         }
     }
 
@@ -218,7 +224,7 @@ object ShaderPrecompManager {
                 runCatching { scan(app, games) }.getOrNull()?.ready?.forEach { ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR)) }
             } finally {
                 val fresh = runCatching { scan(app, games) }.getOrDefault(uiState)
-                mainHandler.post { uiState = fresh.copy(running = uiState.running, clearing = false, failed = null) }
+                mainHandler.post { generation.incrementAndGet(); uiState = fresh.copy(running = uiState.running, clearing = false, failed = null) }
             }
         }
         if (!started) uiState = uiState.copy(clearing = false)
