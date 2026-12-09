@@ -1690,6 +1690,12 @@ case $mode in
     export LD_LIBRARY_PATH=$steam_root/steamrtarm64:$steam_root/steamrtarm64/panorama${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
     export SDL_VIDEO_X11_DGAMOUSE=0
     dd_steam_path="/usr/local/libexec/droiddeck-steam:$PATH"
+    # CEF appends a private directory and SingletonSocket to TMPDIR. The Android
+    # path to the guest's /tmp can fill sockaddr_un.sun_path before the first frame.
+    dd_steam_tmpdir=${TMPDIR:-/tmp}
+    if [[ "$dd_steam_tmpdir" -ef /tmp ]]; then
+      dd_steam_tmpdir=/tmp
+    fi
     dd_steam_angle=vulkan
     dd_steam_presentation=()
     if [ "${DD_STEAM_GL_PRESENT:-}" = 1 ]; then
@@ -2210,6 +2216,7 @@ case $mode in
       fi
       steam_started=$SECONDS
       PATH="$dd_steam_path" \
+      TMPDIR="$dd_steam_tmpdir" \
       DD_STEAM_WEBHELPER="$steam_root/steamrtarm64/steamwebhelper" \
       "${steam_client[@]}" "${_dd_ui[@]}" "${_dd_cdp[@]}" "${_dd_lang[@]}" -clientbeta "$steam_channel" \
         -no-cef-sandbox -cef-ozone-platform=x11 "${_dd_cef[@]}" "$@"
