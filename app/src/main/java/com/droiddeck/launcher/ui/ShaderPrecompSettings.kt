@@ -8,7 +8,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
@@ -22,22 +21,20 @@ internal fun ShaderPrecompRows(games: List<Library.SteamGame>) {
     val state = ShaderPrecompManager.uiState
     if (!state.supported) return
     val running = state.running
-    val hint = when {
+    val status = when {
         running != null -> running
         state.failed != null -> stringResource(R.string.shader_prep_failed, state.failed)
-        else -> pluralStringResource(R.plurals.shader_prep_ready, state.ready.size, state.ready.size)
+        state.ready.isEmpty() -> null
+        state.ready.all { it.prepared } -> stringResource(R.string.shader_prep_complete)
+        else -> stringResource(R.string.shader_prep_waiting)
     }
-    SettingsRow(stringResource(R.string.shader_prep_title), hint, sideBySide = true) {
-        if (running != null) {
-            SecondaryButton(stringResource(R.string.drawer_stop)) { ShaderPrecompManager.stop() }
-        } else {
-            SecondaryButton(stringResource(R.string.shader_prep_button), enabled = state.ready.isNotEmpty() && !state.clearing) {
-                ShaderPrecompManager.start(context, games)
-            }
-        }
-    }
+    if (status != null) SettingsRow(stringResource(R.string.shader_prep_title), status) {}
     if (running != null) {
-        LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp))
+        val total = state.total.coerceAtLeast(1)
+        LinearProgressIndicator(
+            progress = { state.done.coerceIn(0, total).toFloat() / total },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+        )
     }
     SettingsRow(
         stringResource(R.string.shader_prep_clear),

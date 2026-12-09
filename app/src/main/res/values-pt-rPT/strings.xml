@@ -4260,12 +4260,8 @@
     <string name="theme_custom_rgb_hint">Percorre as cores principal e de destaque por todo o arco-íris.</string>
     <string name="theme_custom_rgb_locked">Controlado pelo modo RGB enquanto estiver ativado.</string>
     <string name="shader_prep_title">Preparar shaders</string>
-    <string name="shader_prep_button">Preparar</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="one">%d jogo pronto</item>
-        <item quantity="many">%d de jogos prontos</item>
-        <item quantity="other">%d jogos prontos</item>
-    </plurals>
+    <string name="shader_prep_complete">Concluído</string>
+    <string name="shader_prep_waiting">A aguardar</string>
     <string name="shader_prep_failed">Falhou: %1$s</string>
     <string name="shader_prep_clear">Limpar cache de shaders</string>
 </resources>

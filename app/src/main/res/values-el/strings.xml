@@ -4221,11 +4221,8 @@
     <string name="theme_custom_rgb_hint">Εναλλάσσει το βασικό χρώμα και το χρώμα επισήμανσης σε όλο το ουράνιο τόξο.</string>
     <string name="theme_custom_rgb_locked">Ελέγχεται από τη λειτουργία RGB όταν είναι ενεργή.</string>
     <string name="shader_prep_title">Προετοιμασία shader</string>
-    <string name="shader_prep_button">Προετοιμασία</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="one">%d παιχνίδι έτοιμο</item>
-        <item quantity="other">%d παιχνίδια έτοιμα</item>
-    </plurals>
+    <string name="shader_prep_complete">Ολοκληρώθηκε</string>
+    <string name="shader_prep_waiting">Σε αναμονή</string>
     <string name="shader_prep_failed">Απέτυχε: %1$s</string>
     <string name="shader_prep_clear">Διαγραφή κρυφής μνήμης shader</string>
 </resources>
