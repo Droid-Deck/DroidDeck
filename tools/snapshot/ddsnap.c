@@ -2473,7 +2473,9 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     if (list[i] == dump_root) set.root = i;
   for (int i = 0; i < count && set.root < 0; i++)
     if (procs[i].vpid == dump_root) set.root = i;
-  if (dump_root > 0 && set.root < 0) say("the session's root %d is not among the processes saved", dump_root);
+  // The session's root is gone: the session ended while it was being saved, and what was left of it (a few
+  // helpers) would end the game if it were written and its originals killed.
+  if (dump_root > 0 && set.root < 0) refuse("the session's root %d is not among the processes saved: the session ended while it was being saved", dump_root);
   for (int i = 0; i < count; i++) {
     procs[i].parent = -1;
     for (int j = 0; j < count; j++)
