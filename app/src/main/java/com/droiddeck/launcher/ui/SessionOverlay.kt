@@ -1062,10 +1062,6 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
         val systemInterpolating = a.systemFrc != null && rememberSystemFrcInterpolating() == true
         if (systemInterpolating && a.frameGen.engine != FrameGen.ENGINE_OFF)
             SettingsRow(stringResource(R.string.system_frc_warning_title), stringResource(R.string.system_frc_framegen_warning)) {}
-        if (systemInterpolating && a.frameGen.engine == FrameGen.ENGINE_LSFG && a.frameGen.npu)
-            SettingsRow(stringResource(R.string.system_frc_warning_title), stringResource(R.string.system_frc_npu_paused)) {}
-        if (systemInterpolating && a.frameGen.engine == FrameGen.ENGINE_DDFG)
-            SettingsRow(stringResource(R.string.system_frc_warning_title), stringResource(R.string.system_frc_ddfg_warning)) {}
     }
 }
 

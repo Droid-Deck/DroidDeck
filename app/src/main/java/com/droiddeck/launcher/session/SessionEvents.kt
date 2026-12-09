@@ -11,7 +11,6 @@ object SessionEvents {
     private val lock = Any()
 
     fun begin(context: Context, mode: String, label: String? = null) {
-        SystemFrcTips.newSession()
         SessionPaths.take()
         val dir = SessionPaths.beginOrCurrent(context, label ?: SessionPaths.label(mode, null))
         synchronized(SessionState) {

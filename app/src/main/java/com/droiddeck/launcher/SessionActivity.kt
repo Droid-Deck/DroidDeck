@@ -142,7 +142,6 @@ import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.ProtonDefault
 import com.droiddeck.launcher.session.SelectedGameProfile
-import com.droiddeck.launcher.session.SystemFrcTips
 import com.droiddeck.launcher.session.WinComponents
 import com.droiddeck.launcher.ui.CursorOverlay
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -6893,33 +6892,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         WaylandCompositor.nativeSetSystemFrcProbe(systemFrcOn && SessionPrefs.systemFrcSupported && !hasWindowFocus())
     }
 
-    /** The game a deferred tip is for, shown only if that game is still the active one. */
-    private var systemFrcTipPending: String? = null
-    private fun systemFrcTipGame(): String = frameGenActiveGameId?.toString() ?: SessionState.gameId ?: "session"
-    private val systemFrcUneven: () -> Unit = { runOnUiThread { maybeShowSystemFrcTip() } }
-
-    /** Once per game and session, unless turned off for good: how to give the interpolation a steady frame rate.
-     *  Waits for the session to be on screen and focused, since the tip is a dialog. */
-    private fun maybeShowSystemFrcTip(game: String = systemFrcTipGame()) {
-        systemFrcTipPending = null
-        if (isFinishing || !systemFrcOn || !SessionPrefs.systemFrcSupported || SessionPrefs.systemFrcTipOff(this)) return
-        if (SessionPrefs.systemFrcInterpolating() == true) return
-        if (game != systemFrcTipGame()) return
-        if (!resumed || pipUi || !hasWindowFocus()) {
-            systemFrcTipPending = game
-            return
-        }
-        if (!SystemFrcTips.claim(game)) return
-        android.app.AlertDialog.Builder(this)
-            .setTitle(R.string.system_frc_tip_title)
-            .setMessage(if (noSteamSession()) R.string.system_frc_tip_body_no_steam else R.string.system_frc_tip_body)
-            .setPositiveButton(android.R.string.ok, null)
-            .setNeutralButton(R.string.system_frc_tip_never) { _, _ -> SessionPrefs.setSystemFrcTipOff(this) }
-            .show()
-    }
-
     override fun onStart() {
-        com.droiddeck.launcher.session.SystemFrcPacing.listener = systemFrcUneven
         super.onStart()
         if (runtimeRemovalBlocked) return
         started = true
@@ -7703,7 +7676,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         updateSystemFrcProbe()
-        if (hasFocus) systemFrcTipPending?.let { maybeShowSystemFrcTip(it) }
         if (!hasFocus) com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this)
         if (!hasFocus) backQamInput.cancel()
         if (!hasFocus) backTaps.cancel()
@@ -7772,8 +7744,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onDestroy() {
         releaseFreezeHold()
-        if (com.droiddeck.launcher.session.SystemFrcPacing.listener === systemFrcUneven)
-            com.droiddeck.launcher.session.SystemFrcPacing.listener = null
         com.droiddeck.launcher.session.xr.XrPanels.clearMenuHost(this)
         if (drawerXr) com.droiddeck.launcher.session.xr.XrPanels.hideMenu()
         uiHandler.removeCallbacks(panelHeldCheck)

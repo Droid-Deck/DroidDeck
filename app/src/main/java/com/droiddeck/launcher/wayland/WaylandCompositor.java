@@ -71,7 +71,6 @@ public final class WaylandCompositor {
             long smoothed = frameIntervalNanos;
             frameIntervalNanos = smoothed == 0 ? interval : (smoothed * 3 + interval) / 4;
         }
-        com.droiddeck.launcher.session.SystemFrcPacing.onGameFrame(now);
         GameListener l = gameListener;
         if (l != null) l.onGameFrame();
     }

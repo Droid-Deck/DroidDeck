@@ -1957,12 +1957,6 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("zeroCopy.${prefMode(mode)}", on).apply()
     }
 
-    /** The uneven-frame-rate tip for the system frame interpolation was turned off for good. */
-    fun systemFrcTipOff(context: Context): Boolean = prefs(context).getBoolean("systemFrcTipOff", false)
-
-    fun setSystemFrcTipOff(context: Context) {
-        prefs(context).edit().putBoolean("systemFrcTipOff", true).apply()
-    }
 
     fun systemFrcProbe(context: Context, mode: String): Boolean =
         prefs(context).getBoolean("systemFrcProbe.${prefMode(mode)}", false)

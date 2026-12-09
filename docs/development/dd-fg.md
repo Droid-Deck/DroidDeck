@@ -70,4 +70,4 @@ It does not execute shaders on a GPU or replace on-device validation.
 On a Honor BRM-AN00 (Adreno 850), DD-FG Native lost the GPU (`VK_ERROR_DEVICE_LOST in present`) within half a second
 of starting, every time, while Qualcomm's GPP interpolation was on: three tries, each recovered by the compositor and
 ended by "lost the GPU 2 times in a row ... frame generation stays off". LSFG on the GPU ran in the same state. Other
-phones are untested, so DD-FG is not blocked there; the frame generation page warns while the system interpolates.
+phones are untested, so DD-FG is not blocked.
