@@ -3344,6 +3344,7 @@ static void render_scene(void) {
         if (framegen ? generated >= 0 : sc_layer_present_hdr_scene(dl.d, dl.n, &hs.hf, w, h, hs.color) == 0) {
             g_layer_hide_wait = 0;
             g_layer_show_wait = 0;
+            g_overlay_refused = 0;
             rendered = vkp_base_black(w, h) == 0;
             if (fell_back) { fell_back = 0; droiddeck_log("color", "the composed picture is on the game's display layer again"); }
         } else {
@@ -3483,8 +3484,9 @@ static void render_scene(void) {
             } else {
                 g_layer_hide_wait = 0;
                 g_overlay_refused = 0;
+                /* Quest shows the composed frame on the game layer itself, so there is no surface to hand over to. */
                 if ((!layer_was_shown || (g_layer_show_wait && g_layer_show_wait < LAYER_OVERLAP_FRAMES)) &&
-                    hdr_route == 0 && hs.n_hdr == 0) {
+                    hdr_route == 0 && hs.n_hdr == 0 && !vkp_quest_layer_presentation()) {
                     settle_unwaited();
                     rendered = vkp_render_without_framegen(w, h, dl.d, dl.n) == 0;
                     /* A failed copy keeps the overlap pending for the retry instead of falling back to black. */
@@ -3675,7 +3677,7 @@ static void on_vsync(int64_t frame_time_ns) {
     if (vkp_apply_window_request()) tick_change = 1;
     if (vkp_effects_sync()) tick_change = 1;
     if (vkp_cardboard_pose_changed()) tick_change = 1;
-    if (g_layer_hide_wait || g_layer_show_wait) tick_change = 1;
+    if ((g_layer_hide_wait || g_layer_show_wait) && !vkp_quest_layer_presentation()) tick_change = 1;
     if (tick_change) g_dirty = 1;
     bfi_update();
     if (g_bfi_running) {
