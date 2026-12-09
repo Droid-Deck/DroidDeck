@@ -4,7 +4,7 @@ On a Redmi K Pad, X11 Chromium could continue to show horizontal rows from the p
 
 The OpenGL KDE desktop reads **Settings → Overview → Details → Xwayland redraw fix** at the next session start. **Automatic** selects the tested Redmi K Pad (`turner`, Immortalis-G925 MC12, PanVK-kbase `git-5a07217f03`). **On** permits other Mali devices and PanVK builds. **Off** starts the normal desktop. Both active modes require the Mali render-node stand-in, the matching Ubuntu packages (`xwayland 2:24.1.10-1` and `libgl1-mesa-dri:arm64 26.0.8-*`), and a working per-executable MaliBridge profile.
 
-The session probes both drivers before it changes the launch environment. KWin uses MaliBridge and the rootless Xwayland server and desktop applications use PanVK. Only KWin and its Xwayland load the private Mesa libraries. The desktop log records the private Xwayland launch. The standard server handles explicit `-shm` or `-glamor` requests.
+The session probes both drivers before it changes the launch environment. KWin uses MaliBridge and the rootless Xwayland server and desktop applications use PanVK. Only KWin and its Xwayland load the private Mesa libraries. When a native worker starts Xwayland, the launcher checks that KWin created its window-manager socket. The desktop log records the private Xwayland launch. The standard server handles explicit `-shm` or `-glamor` requests.
 
 The Mesa patch preserves dma-buf modifiers on import and allocation and includes the sampler-view fix in DroidDeck's Ubuntu Mesa. The Xwayland patch performs a read-access transition after glamor flushes and before the Wayland commit. The quirk applies to server-owned, single-plane, linear 32-bit RGB buffers on the implicit-sync path. Client pixmaps and explicit-sync presentation keep their existing behavior.
 
@@ -36,7 +36,7 @@ meson setup build-mesa mesa-26.0.8 --cross-file "$candidate/arm64.ini" \
   -Ddri-drivers-path="$mesa/dri" -Dgbm-backends-path="$mesa/gbm"
 ninja -C build-mesa
 DESTDIR="$PWD/staged-mesa" ninja -C build-mesa install
-aarch64-linux-gnu-gcc -O2 -shared -fPIC "$repo/tools/linuxfs/desktop/mesa-server-env.c" -o libdroiddeck-server-env.so
+aarch64-linux-gnu-gcc -O2 -shared -fPIC "$repo/tools/linuxfs/desktop/mesa-server-env.c" -o libdroiddeck-server-env.so -ldl
 meson setup build-xwayland xwayland-24.1.10 --cross-file "$candidate/arm64.ini" \
   --prefix=/usr --buildtype=release -Dglamor=true -Dglx=true -Ddri3=true -Dxwayland_ei=portal \
   -Dxkb_bin_dir=/usr/bin -Dxkb_dir=/usr/share/X11/xkb -Dxvfb=false -Ddocs=false -Ddevel-docs=false

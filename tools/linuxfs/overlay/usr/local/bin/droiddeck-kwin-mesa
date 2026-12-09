@@ -12,9 +12,12 @@ if [ "${1:-}" = --available ]; then
     done
     exit 0
 fi
-case "${1:-}" in /usr/bin/kwin_wayland|/usr/bin/Xwayland|/usr/local/libexec/droiddeck-panvk-x11/Xwayland) ;; *) exit 2 ;; esac
-# glibc keeps its own lookup path. The preloaded constructor removes only the
-# two prefixes below from the environment before the server starts children.
+case "${1:-}" in
+    /usr/bin/kwin_wayland) export DD_XWAYLAND_KWIN_PID=self ;;
+    /usr/bin/Xwayland|/usr/local/libexec/droiddeck-panvk-x11/Xwayland) ;;
+    *) exit 2 ;;
+esac
+# glibc keeps its startup lookup path; the constructor restores the child environment.
 export LD_LIBRARY_PATH="$mesa${LD_LIBRARY_PATH+:$LD_LIBRARY_PATH}"
 export LD_PRELOAD="$mesa/libdroiddeck-server-env.so${LD_PRELOAD+:$LD_PRELOAD}"
 exec "$@"
