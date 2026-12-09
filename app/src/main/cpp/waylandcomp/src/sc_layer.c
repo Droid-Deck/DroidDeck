@@ -762,7 +762,7 @@ static int take_free_slot(struct layer *l, int w, int h, uint32_t fmt, int *wait
         memset(s, 0, sizeof(*s)); s->release_fd = -1; s->dmabuf_fd = -1; s->generation = generation;
     }
     if (fd >= 0 && !vkp_can_wait_sync_fd()) {
-        if (fence_wait(fd, 100) == 0) { slot_keep_fence(s, fd); return -1; }
+        if (fence_wait(fd, 100) <= 0) { slot_keep_fence(s, fd); return -1; }
         close(fd);
         fd = -1;
     }
@@ -1758,7 +1758,7 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
         idx[m] = take_free_slot(l, rw, rh, deep ? g_hdr_pool_fmt : AHB_RGBA8, &fd);
         if (idx[m] < 0) { log_drop(l); break; }
         if (have_fd && fd >= 0) {
-            if (fence_wait(fd, 100) == 0) { slot_keep_fence(&l->slots[idx[m]], fd); log_drop(l); break; }
+            if (fence_wait(fd, 100) <= 0) { slot_keep_fence(&l->slots[idx[m]], fd); log_drop(l); break; }
             close(fd);
         }
         pthread_mutex_lock(&g_lock);
@@ -1817,7 +1817,7 @@ static int place_queued_direct(struct layer *l, int make_room, int pw, int ph, i
          * (recorded during vkp_pass_begin_queued_direct) never writes a slot SF still reads
          * even if pass_finish later falls into pass_fail(). */
         if (fd >= 0) {
-            if (fence_wait(fd, 100) == 0) {
+            if (fence_wait(fd, 100) <= 0) {
                 slot_keep_fence(&l->slots[idx[m]], fd);
                 direct_ok = 0;
                 break;
