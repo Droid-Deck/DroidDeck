@@ -11,6 +11,11 @@ reviews:
   high_level_summary_in_walkthrough: true
   poem: false
   sequence_diagrams: false
+  path_filters:
+    - "!tools/mali-xwayland/runtime/linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libEGL_mesa.so.0"
+    - "!tools/mali-xwayland/runtime/linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libGLX_mesa.so.0"
+    - "!tools/mali-xwayland/runtime/linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libgbm.so.1"
+    - "!tools/mali-xwayland/runtime/linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland"
   tools:
     github-checks:
       enabled: false
