@@ -6,6 +6,7 @@ import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -142,7 +143,7 @@ class GameFilesTest {
         assertEquals("user edit", modified.readText())
     }
 
-    @Test fun syncKeepsOnlyVanishedGamesItIsAskedToKeep() {
+    @Test fun legacyInventoryKeepsOnlyVanishedGamesItIsAskedToKeep() {
         val folder = tmp.newFolder()
         val steam = game()
         val second = game("620", "Portal 2")
@@ -150,12 +151,14 @@ class GameFilesTest {
         val dropped = game(java.lang.Long.toUnsignedString((0xC0FFEE03L shl 32) or 0x02000000L), "Card Removed")
         val moved = game(java.lang.Long.toUnsignedString((0xC0FFEE02L shl 32) or 0x02000000L), "Card Tool")
         GameFiles.sync(app, folder, listOf(steam, second, shortcut, dropped, moved))
+        val inventory = File(folder, ".droiddeck-sync.json")
+        inventory.writeText(JSONObject(inventory.readText()).apply { remove("origins") }.toString())
         val renamed = game("620", "Portal 2 Remastered")
         val third = game("1", "New install")
         val movedRenamed = game(moved.gameIdString, "Card Tool Deluxe")
-        val keep = setOf(steam.gameIdString, shortcut.gameIdString, moved.gameIdString)
-        GameFiles.sync(app, folder, listOf(renamed, third, movedRenamed), keep = keep)
-        assertEquals("8400", File(folder, GameFiles.filename(steam)).readText())
+        val keep = setOf(shortcut.gameIdString, moved.gameIdString)
+        GameFiles.sync(app, folder, listOf(renamed, third, movedRenamed), unmounted = keep)
+        assertFalse(File(folder, GameFiles.filename(steam)).exists())
         assertEquals(shortcut.gameIdString, File(folder, GameFiles.filename(shortcut)).readText())
         assertFalse(File(folder, GameFiles.filename(dropped)).exists())
         assertFalse(File(folder, GameFiles.filename(second)).exists())
@@ -169,6 +172,33 @@ class GameFilesTest {
         assertTrue(File(folder, GameFiles.filename(renamed)).isFile)
         assertTrue(File(folder, GameFiles.filename(third)).isFile)
         assertTrue(File(folder, GameFiles.filename(movedRenamed)).isFile)
+    }
+
+    @Test fun currentSteamImportReplacesTheShortcutEvenWhenItsBindCannotBeListed() {
+        val folder = tmp.newFolder()
+        val install = tmp.newFolder()
+        val originalId = 0xC0FFEE01L
+        val encodedId = (originalId shl 32) or 0x02000000L
+        val origin = java.lang.Long.toUnsignedString(encodedId)
+        com.droiddeck.launcher.session.SessionPrefs.addedGameAppId(app, install.path, originalId)
+        val shortcut = Library.SteamGame(0, "Old Shortcut", null, Library.ADDED, encodedId, gameFiles = install)
+        val seeded = Library.SteamGame(620, "Steam Import", null, "internal", addedShortcutOrigin = origin)
+        val oldFile = File(folder, GameFiles.filename(shortcut))
+        val newFile = File(folder, GameFiles.filename(seeded))
+
+        GameFiles.sync(app, folder, listOf(shortcut))
+        assertEquals(origin, oldFile.readText())
+
+        // Neither a lingering old export nor an old shortcut still in the scan should appear beside the import.
+        GameFiles.sync(app, folder, listOf(seeded), unmounted = setOf(origin))
+        assertFalse(oldFile.exists())
+        assertEquals("620", newFile.readText())
+        GameFiles.sync(app, folder, listOf(seeded, shortcut), unmounted = setOf(origin))
+        assertFalse(oldFile.exists())
+        assertEquals("620", newFile.readText())
+
+        GameFiles.sync(app, folder, emptyList(), unmounted = setOf(origin))
+        assertEquals("620", newFile.readText())
     }
 
     @Test fun failedExportDoesNotPruneOldInventoryAndNeverOverwritesCollisions() {

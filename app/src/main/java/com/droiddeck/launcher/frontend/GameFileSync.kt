@@ -47,7 +47,7 @@ object GameFileSync {
         }
         storage?.let { check(libraryReadable(File(it.path))) { context.getString(R.string.game_sync_err_game_storage) } }
         val games = Library.launchableGames(context, strictRead = true)
-        GameFiles.sync(context, folder, games, keep = AddedGames.unmountedShortcuts(context, games))
+        GameFiles.sync(context, folder, games, unmounted = AddedGames.unmountedShortcuts(context, games))
         prefs(context).edit().putString("storageSetting", storageSetting).putString("storagePath", storage?.path).apply()
     }
 

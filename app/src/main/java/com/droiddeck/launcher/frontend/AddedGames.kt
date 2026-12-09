@@ -412,13 +412,33 @@ object AddedGames {
         Log.i(TAG, "games: bound $dir at $guest")
     }
 
-    fun unmountedShortcuts(context: Context, listed: List<Library.SteamGame>): Set<String> {
-        val gone = roots(context).filter { it.host.listFiles() == null }.map { it.host.path }
+    internal fun seededShortcutOrigins(context: Context): Map<String, String> {
+        val removed = SessionPrefs.removedAddedGames(context).toSet()
+        return buildMap {
+            for (entry in AddedExes.list(context)) {
+                if (entry.folder in removed) continue
+                val appId = SessionPrefs.addedGameStoredAppId(context, entry.folder) ?: continue
+                val guest = guestPath(context, File(entry.folder)) ?: continue
+                val origin = com.droiddeck.launcher.stores.epic.EpicClient.gameId(appId)
+                put(guest, origin)
+                if (guest == LIBRARY || guest.startsWith("$LIBRARY/")) {
+                    put(LEGACY_LIBRARY + guest.removePrefix(LIBRARY), origin)
+                }
+            }
+        }
+    }
+
+    internal fun unmountedShortcuts(
+        context: Context,
+        listed: List<Library.SteamGame>,
+        canList: (File) -> Boolean = { it.listFiles() != null },
+    ): Set<String> {
+        val gone = roots(context).map { it.host }.filterNot(canList).map { it.path }
         if (gone.isEmpty()) return emptySet()
         val removed = SessionPrefs.removedAddedGames(context).toSet()
         val present = listed.filter { it.library == Library.ADDED }.mapNotNull { it.gameFiles?.name?.lowercase() }.toSet()
         return AddedExes.list(context).map { File(it.folder) }
-            .filter { f -> f.path !in removed && gone.any { f.path == it || inside(f.path, it) } && !f.isDirectory && f.name.lowercase() !in present }
+            .filter { f -> f.path !in removed && gone.any { f.path == it || inside(f.path, it) } && f.name.lowercase() !in present }
             .mapNotNull { SessionPrefs.addedGameStoredAppId(context, it.path) }
             .map(com.droiddeck.launcher.stores.epic.EpicClient::gameId)
             .toSet()
