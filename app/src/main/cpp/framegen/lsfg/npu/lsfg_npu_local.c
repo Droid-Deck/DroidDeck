@@ -1036,9 +1036,15 @@ static void *serve(void *arg) {
             const int mrc = lsfg_npu_engine_fd_map(s->eng, slot, in_fd, NULL, (size_t)m.mem_size, NULL, NULL);
             call_end(s);
             if (mrc != 0) {
-                say(s, "Tier 2 fd_map slot %d (%llu bytes) refused (0x%x)", slot, (unsigned long long)m.mem_size, (unsigned)mrc);
                 close(in_fd);
-                fail(fd, m.seq, 4, 0, 0);
+                if (s->counted && handle_dead(s->gen)) {
+                    say(s, "the DSP session was killed during Tier 2 fd_map: retiring session");
+                    net_free(s);
+                    fail(fd, m.seq, LSFG_NPU_FAIL_SESSION_GONE, 0, 0);
+                } else {
+                    say(s, "Tier 2 fd_map slot %d (%llu bytes) refused (0x%x)", slot, (unsigned long long)m.mem_size, (unsigned)mrc);
+                    fail(fd, m.seq, 4, 0, 0);
+                }
                 continue;
             }
             s->t2_fds[slot] = in_fd;
