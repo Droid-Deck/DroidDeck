@@ -69,6 +69,29 @@ class GraphicsReportTest {
         assertEquals("first\n" + EnhancedSessionLogShare.TRUNCATION_MARKER + "last\n", log.readText())
     }
 
+    @Test fun aFirstLineLongerThanHalfTheLimitIsKeptWhole() {
+        val log = tmp.newFile("steam-1.log")
+        val first = "a".repeat(600)
+        log.writeText(first + "\n" + "m\n".repeat(1_000) + "last\n")
+        val max = 1_000L + EnhancedSessionLogShare.TRUNCATION_MARKER.length
+        GraphicsReport.keepHeadAndTail(log, max)
+        val text = log.readText()
+        assertTrue(log.length() <= max)
+        assertTrue(text.startsWith(first + EnhancedSessionLogShare.TRUNCATION_MARKER))
+        assertTrue(text.endsWith("m\nlast\n"))
+    }
+
+    @Test fun aLastLineLongerThanTheTailShareIsKeptWhole() {
+        val log = tmp.newFile("steam-1.log")
+        val last = "x".repeat(600)
+        log.writeText("first\n" + "m\n".repeat(500) + last + "\n")
+        GraphicsReport.keepHeadAndTail(log, 1_000)
+        val text = log.readText()
+        assertTrue(log.length() <= 1_000)
+        assertTrue(text.startsWith("first\nm\n"))
+        assertTrue(text.endsWith("m\n" + EnhancedSessionLogShare.TRUNCATION_MARKER + last + "\n"))
+    }
+
     @Test fun aLogWithoutLineBreaksIsStillCutToTheLimit() {
         val log = tmp.newFile("steam-1.log").apply { writeBytes(ByteArray(10_000) { 'a'.code.toByte() }) }
         GraphicsReport.keepHeadAndTail(log, 1_000)

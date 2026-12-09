@@ -260,8 +260,11 @@ object GraphicsReport {
                 file.setLength(max)
                 return
             }
-            val headEnd = lineEndBefore(file, content / 2)
-            val tailStart = lineStartFrom(file, size - (content - headEnd), size)
+            var headEnd = lastLineEnd(file, 0, content / 2) ?: firstLineEnd(file, 0, content) ?: (content / 2)
+            val nearTail = firstLineEnd(file, size - (content - headEnd) - 1, size - 1)
+            val lastLine = if (nearTail == null) lastLineEnd(file, size - content - 1, size - 1) else null
+            if (lastLine != null) headEnd = lastLineEnd(file, 0, content - (size - lastLine)) ?: 0
+            val tailStart = nearTail ?: lastLine ?: (size - (content - headEnd))
             file.seek(headEnd)
             file.write(marker)
             var dest = headEnd + marker.size
@@ -282,11 +285,11 @@ object GraphicsReport {
 
     private const val LINE_SCAN = 64 * 1024
 
-    private fun lineEndBefore(file: RandomAccessFile, limit: Long): Long {
+    private fun lastLineEnd(file: RandomAccessFile, from: Long, until: Long): Long? {
         val buffer = ByteArray(LINE_SCAN)
-        var end = limit
-        while (end > 0) {
-            val start = (end - LINE_SCAN).coerceAtLeast(0)
+        var end = until
+        while (end > from) {
+            val start = maxOf(end - LINE_SCAN, from)
             val count = (end - start).toInt()
             file.seek(start)
             file.readFully(buffer, 0, count)
@@ -294,20 +297,20 @@ object GraphicsReport {
             if (last != null) return start + last + 1
             end = start
         }
-        return limit
+        return null
     }
 
-    private fun lineStartFrom(file: RandomAccessFile, from: Long, size: Long): Long {
+    private fun firstLineEnd(file: RandomAccessFile, from: Long, until: Long): Long? {
         val buffer = ByteArray(LINE_SCAN)
-        var start = from - 1
-        while (start < size) {
-            val count = minOf(LINE_SCAN.toLong(), size - start).toInt()
+        var start = from
+        while (start < until) {
+            val count = minOf(LINE_SCAN.toLong(), until - start).toInt()
             file.seek(start)
             file.readFully(buffer, 0, count)
             val first = (0 until count).firstOrNull { buffer[it] == '\n'.code.toByte() }
-            if (first != null) return if (start + first + 1 >= size) from else start + first + 1
+            if (first != null) return start + first + 1
             start += count
         }
-        return from
+        return null
     }
 }
