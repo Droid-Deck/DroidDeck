@@ -30,6 +30,7 @@ object ShaderPrecompManager {
     internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
     private const val GUARD_MS = 3_000L
     private const val RETRY_MS = 15_000L
+    private const val SHORTCUT_FLAG = 0x02000000L
     private val admission = Any()
     private var waiting = false
     private var requests = 0
@@ -39,8 +40,10 @@ object ShaderPrecompManager {
 
     data class Game(
         val key: String, val name: String, val shaderDir: File, val archives: List<File>, val env: Map<String, String>,
-        val stamp: String = "", val prepared: Boolean = false,
-    )
+        val stamp: String = "", val pending: List<File> = archives,
+    ) {
+        val prepared: Boolean get() = pending.isEmpty()
+    }
 
     internal data class Driver(val env: Map<String, String>, val id: String)
 
@@ -60,6 +63,10 @@ object ShaderPrecompManager {
 
     var uiState by mutableStateOf(UiState())
         private set
+
+    var queuedKeys by mutableStateOf(emptySet<String>())
+        private set
+    private val queued = HashSet<String>()
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
@@ -156,9 +163,18 @@ object ShaderPrecompManager {
         val text = buildString {
             append(driver.id).append('\n')
             env.filterKeys { it !in DRIVER_KEYS }.toSortedMap().forEach { (k, v) -> append(k).append('=').append(v).append('\n') }
-            archives.forEach { append(it.relativeTo(shaderDir).path).append(':').append(it.length()).append(':').append(it.lastModified()).append('\n') }
         }
-        return MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+        val header = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+        return (listOf(header) + archives.map { archiveEntry(shaderDir, it) }).joinToString("\n")
+    }
+
+    private fun archiveEntry(shaderDir: File, archive: File): String = "${archive.relativeTo(shaderDir).path}:${archive.length()}"
+
+    internal fun pendingArchives(stored: String, stamp: String, shaderDir: File, archives: List<File>): List<File> {
+        val done = stored.lines()
+        if (done.first() != stamp.lines().first()) return archives
+        val entries = done.drop(1).toHashSet()
+        return archives.filter { archiveEntry(shaderDir, it) !in entries }
     }
 
     internal fun readStamp(shaderDir: File): String {
@@ -187,25 +203,36 @@ object ShaderPrecompManager {
             (File(LinuxRuntime.rootDir(context), REPLAY).isFile ||
                 LinuxRuntime.isInstalled(context) && SessionFiles.bundled(context, REPLAY))
 
-    private fun shaderDirs(context: Context, key: String): List<File> {
+    private fun shaderCacheRoots(context: Context): List<File> {
         val roots = Library.steamLibraries(context, "arm64").map { it.first } +
             Library.steamLibraries(context, "x86_64").map { it.first } +
             listOf(SessionPrefs.steamRoot(context, "arm64"), SessionPrefs.steamRoot(context, "x86_64")) +
             StoreInstallRoot.externalRoots(context).map { it.first }
         return roots.map { File(it.toString()) }
             .map { root -> SecondaryLibrary.privateRoot(context.filesDir, root).takeIf { File(it, "steamapps/shadercache").isDirectory } ?: root }
-            .map { File(it, "steamapps/shadercache/$key") }
-            .filter { Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
-            .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.path) }
+            .map { File(it, "steamapps/shadercache") }
     }
+
+    private fun realDirs(dirs: List<File>): List<File> =
+        dirs.filter { Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+            .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.path) }
+
+    private fun recordedEnvs(roots: List<File>): List<File> =
+        realDirs(roots).flatMap { root -> realDirs(root.listFiles()?.toList().orEmpty()) }.map { File(it, ENV_FILE) }
+
+    internal fun shaderKey(appId: Int, gameId: Long): String =
+        if (gameId and SHORTCUT_FLAG != 0L && gameId ushr 32 != 0L) (gameId ushr 32).toString() else Integer.toUnsignedString(appId)
+
+    val Library.SteamGame.shaderKey: String get() = shaderKey(appId, gameId)
 
     private fun candidates(games: List<Library.SteamGame>) =
         games.filter { !it.soundtrack && it.library != Library.EPIC_LAUNCHER && it.library != Library.BATTLENET_LAUNCHER }
-            .distinctBy { it.profileKey }
+            .distinctBy { it.shaderKey }
 
     internal fun scan(context: Context, games: List<Library.SteamGame>, driver: Driver = driver(context)): UiState {
-        val found = candidates(games).flatMap { game -> shaderDirs(context, game.profileKey).map { game to it } }
-        val fallback = fallbackEnv(found.map { File(it.second, ENV_FILE) })
+        val roots = shaderCacheRoots(context)
+        val found = candidates(games).flatMap { game -> realDirs(roots.map { File(it, game.shaderKey) }).map { game to it } }
+        val fallback = fallbackEnv(recordedEnvs(roots))
         val ready = found.mapNotNull { (game, dir) ->
             val archives = findArchives(dir)
             if (archives.isEmpty()) return@mapNotNull null
@@ -216,8 +243,9 @@ object ShaderPrecompManager {
                 return@mapNotNull null
             }
             val stamp = stamp(driver, env, dir, archives)
-            val prepared = readStamp(dir) == stamp && Files.isDirectory(File(dir, CACHE_DIR).toPath(), LinkOption.NOFOLLOW_LINKS)
-            Game(game.profileKey, game.name, dir, archives, env, stamp, prepared)
+            val cached = Files.isDirectory(File(dir, CACHE_DIR).toPath(), LinkOption.NOFOLLOW_LINKS)
+            val pending = if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives
+            Game(game.shaderKey, game.name, dir, archives, env, stamp, pending)
         }
         return UiState(ready = ready, cacheBytes = ready.sumOf { dirBytes(File(it.shaderDir, CACHE_DIR)) }, supported = supported(context))
     }
@@ -301,17 +329,45 @@ object ShaderPrecompManager {
         }
     }
 
-    private fun prepareInBackground(context: Context): Boolean {
+    private fun prepareInBackground(context: Context): Boolean =
+        prepare(context, "shader-precomp-auto", auto = true) { runCatching { Library.steamGames(it) }.getOrDefault(emptyList()) }
+
+    fun prepareGame(context: Context, game: Library.SteamGame) {
+        val app = context.applicationContext
+        val key = game.shaderKey
+        synchronized(admission) { if (!queued.add(key)) return }
+        mainHandler.post { queuedKeys = queuedKeys + key }
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            try {
+                while (!prepare(app, "shader-precomp-game", auto = false) { listOf(game) }) Thread.sleep(RETRY_MS)
+            } catch (e: InterruptedException) {
+            } finally {
+                synchronized(admission) { queued.remove(key) }
+                mainHandler.post { queuedKeys = queuedKeys - key }
+            }
+        }, "shader-precomp-game-wait").apply { isDaemon = true; start() }
+    }
+
+    internal fun offered(steamClientGame: Boolean, manualMode: Boolean): Boolean = !steamClientGame || manualMode
+
+    fun offered(context: Context, game: Library.SteamGame): Boolean =
+        offered(Library.fromSteamClient(game), SessionPrefs.shaderPrepManual(context))
+
+    fun pending(context: Context, game: Library.SteamGame): Boolean =
+        supported(context) && scan(context, listOf(game)).ready.any { !it.prepared }
+
+    private fun prepare(context: Context, name: String, auto: Boolean, games: (Context) -> List<Library.SteamGame>): Boolean {
         val app = context.applicationContext
         val flag = AtomicBoolean(false)
         val started = synchronized(lock) {
             if (!supported(app)) return true
             if (worker?.isAlive == true || mustWait(app)) return false
             synchronized(admission) {
-                if (halted(app)) return true
+                if (auto && halted(app)) return true
                 activeFlag = flag
             }
-            val launched = launch("shader-precomp-auto") {
+            val launched = launch(name) {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                 val guard = Thread({
                     try {
@@ -322,7 +378,7 @@ object ShaderPrecompManager {
                     }
                 }, "shader-precomp-guard").apply { isDaemon = true; start() }
                 try {
-                    run(app, runCatching { Library.steamGames(app) }.getOrDefault(emptyList()), flag)
+                    run(app, games(app), flag)
                 } finally {
                     guard.interrupt()
                 }
@@ -352,7 +408,7 @@ object ShaderPrecompManager {
                 post { it.copy(running = game.name, runningKey = game.key, done = index, total = todo.size, pipelinesDone = 0, pipelinesTotal = 0, failed = null) }
                 val binds = ArrayList<String>()
                 val shaderDir = guestPath(context, rootfs, game.shaderDir, "/mnt/dd-shader-cache/${game.key}", binds)
-                val archives = game.archives.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
+                val archives = game.pending.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
                 val cache = File(game.shaderDir, CACHE_DIR).apply { mkdirs() }
                 val otherBytes = knownBytes - dirBytes(cache)
                 var last = ""
