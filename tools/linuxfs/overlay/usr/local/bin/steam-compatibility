@@ -368,6 +368,15 @@ dd_anticheat_bridge() {
   fi
 }
 
+dd_fex_proton() {
+  local tool=$1 entry=$2
+  shift 2
+  DD_STORE_PROTON="$tool/droiddeck-proton-wrap"; export DD_STORE_PROTON
+  dd_store_launch "$@"
+  DD_STORE_ARGS=("$@")
+  dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/$entry" "$verb" "$@"
+}
+
 dd_anticheat_x86_64() {
   local found=0
   dd_anticheat_files "$@" || found=$?
@@ -413,7 +422,7 @@ dd_anticheat() {
   dd_game_cpus
   declare -F dd_components >/dev/null && dd_components "$tool"
   echo "droiddeck-proton: anti-cheat files in ${DD_AC_FOUND#$game/}; running ${tool##*/} under FEX" >&2
-  exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
+  dd_fex_proton "$tool" proton "$@"
 }
 """
 
@@ -619,7 +628,7 @@ fi
 if dd_x86_64_proton "$here"; then
   dd_anticheat_x86_64 "$@"
   dd_game_cpus
-  exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
+  dd_fex_proton "$here" "%s" "$@"
 fi
 DD_AC_TOOL=$(basename "$(cd "$here" && pwd -P)") dd_anticheat "$@"
 dd_components "$here"

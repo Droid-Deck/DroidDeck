@@ -10,6 +10,8 @@ import unittest
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
 COMPAT = runpy.run_path(str(BIN / "steam-compatibility"), run_name="steam_compatibility")
 SETUP = COMPAT["DD_ANTICHEAT_SETUP"]
+STORE_SETUP = COMPAT["DD_STORE_SETUP"]
+STORE_LAUNCH = "/usr/local/bin/droiddeck-store-launch"
 
 
 class AntiCheatRoutingTest(unittest.TestCase):
@@ -28,9 +30,14 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.fex.write_text("#!/bin/bash\nif [ \"$1\" = update ]; then echo \"$1\" >> \"$DD_RECORD.update\"; "
                             "[ -n \"${DD_UPDATED_PATCHES:-}\" ] && printf '%s\\n' \"$DD_UPDATED_PATCHES\" > \"$DD_PATCHES\"; exit 0; fi\n"
                             "python3 -c 'import json,os,sys; json.dump({\"argv\": sys.argv[2:], "
-                            "\"eac\": os.environ.get(\"PROTON_EAC_RUNTIME\"), \"be\": os.environ.get(\"PROTON_BATTLEYE_RUNTIME\")}, "
+                            "\"eac\": os.environ.get(\"PROTON_EAC_RUNTIME\"), \"be\": os.environ.get(\"PROTON_BATTLEYE_RUNTIME\"), "
+                            "\"stores\": open(sys.argv[1] + \".store\").read().splitlines() if os.path.exists(sys.argv[1] + \".store\") else []}, "
                             "open(sys.argv[1], \"w\"))' \"$DD_RECORD\" \"$@\"\n")
         self.fex.chmod(0o755)
+        self.store = self.root / "droiddeck-store-launch"
+        self.store.write_text("#!/bin/bash\nprintf '%s\\t%s\\n' \"${DD_STORE_PROTON:-}\" \"$*\" >> \"$DD_RECORD.store\"\n"
+                              "[ \"${1:-}\" = --exited ] && exit 0\nexit ${DD_STORE_RC:-0}\n")
+        self.store.chmod(0o755)
         self.patches = self.root / "fex-patches"
         self.patches.write_text("openat2-enosys-fallback\nfixed-guest-memory-above-host-address-limit\n")
 
@@ -55,8 +62,8 @@ class AntiCheatRoutingTest(unittest.TestCase):
         path.write_text("{}")
 
     def launch(self, verb="waitforexitandrun", extra=None, exe=None):
-        script = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
-            "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)) + (
+        script = (SETUP + STORE_SETUP).replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
+            "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)).replace(STORE_LAUNCH, str(self.store)) + (
             "dd_game_cpus() { :; }\n"
             "verb=$1; shift\n"
             "dd_anticheat \"$@\"\n"
@@ -73,7 +80,8 @@ class AntiCheatRoutingTest(unittest.TestCase):
         exe = str(exe or self.game / "game.exe")
         tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
         wrapper = tool / "droiddeck-proton-wrap"
-        wrapper.write_text(COMPAT["extra_wrapper_sh"]("proton").replace("/usr/local/bin/droiddeck-fex", str(self.fex)))
+        wrapper.write_text(COMPAT["extra_wrapper_sh"]("proton").replace("/usr/local/bin/droiddeck-fex", str(self.fex))
+                           .replace(STORE_LAUNCH, str(self.store)))
         wrapper.chmod(0o755)
         env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record),
                "STEAM_COMPAT_INSTALL_PATH": str(self.game), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.steam)}
@@ -173,6 +181,30 @@ class AntiCheatRoutingTest(unittest.TestCase):
         result, routed = self.chosen_x86_64(verb="getcompatpath")
         self.assertEqual((routed["eac"], routed["be"]), (None, None))
         self.assertNotIn("anti-cheat", result.stderr)
+        self.assertEqual(routed["stores"], [])
+
+    def test_a_shortcut_on_a_chosen_x86_64_tool_runs_its_store_launch_before_fex(self):
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        launcher, env = self.shortcut()
+        tool = self.tools / "DroidDeck-Proton-11.0-1-x86_64"
+        _, routed = self.chosen_x86_64(extra=env, exe=launcher)
+        self.assertEqual(routed["stores"], ["%s\t%s" % (tool / "droiddeck-proton-wrap", launcher)])
+
+    def test_a_store_game_on_a_chosen_x86_64_tool_reports_its_exit(self):
+        launcher, env = self.shortcut()
+        tool = self.tools / "DroidDeck-Proton-11.0-1-x86_64"
+        self.chosen_x86_64(extra=dict(env, DD_STORE_RC="10"), exe=launcher)
+        wrap = tool / "droiddeck-proton-wrap"
+        self.assertEqual((self.root / "record.json.store").read_text().splitlines(),
+                         ["%s\t%s" % (wrap, launcher), "%s\t--exited --code 0 %s" % (wrap, launcher)])
+
+    def test_a_steam_game_on_a_chosen_x86_64_tool_reports_no_exit(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        tool = self.tools / "DroidDeck-Proton-11.0-1-x86_64"
+        _, routed = self.chosen_x86_64()
+        self.assertEqual(routed["stores"], ["%s\t%s" % (tool / "droiddeck-proton-wrap", self.game / "game.exe")])
+        self.assertEqual(len((self.root / "record.json.store").read_text().splitlines()), 1)
 
     def test_markers_are_classified_by_their_own_name_not_a_parent_folder(self):
         self.game = self.common / "easyanticheat-tests" / "Game"
@@ -198,6 +230,18 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertEqual(routed["argv"], ["proton", str(newest / "proton"), "waitforexitandrun", str(self.game / "game.exe")])
         self.assertEqual(routed["eac"], str(runtime))
         self.assertIn("running DroidDeck-Proton-11.0-10-x86_64 under FEX", result.stderr)
+        self.assertEqual(routed["stores"], ["%s\t%s" % (newest / "droiddeck-proton-wrap", self.game / "game.exe")])
+
+    def test_routing_reports_a_store_game_exit(self):
+        self.file("EasyAntiCheat/Settings.json")
+        tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        result, routed = self.launch(extra={"DD_STORE_RC": "10"})
+        self.assertNotIn("stayed", result.stdout)
+        self.assertEqual(routed["argv"], ["proton", str(tool / "proton"), "waitforexitandrun", str(self.game / "game.exe")])
+        wrap, exe = tool / "droiddeck-proton-wrap", self.game / "game.exe"
+        self.assertEqual((self.root / "record.json.store").read_text().splitlines(),
+                         ["%s\t%s" % (wrap, exe), "%s\t--exited --code 0 %s" % (wrap, exe)])
 
     def test_battleye_sets_its_own_runtime(self):
         self.file("BattlEye/BEClient_x64.so")
@@ -355,7 +399,10 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertLess(launcher.index('dd_anticheat "$@"'), launcher.index('dd_components "$depot"'))
         wrapper = COMPAT["extra_wrapper_sh"]("proton")
         self.assertLess(wrapper.index("dd_x86_64_proton() {"), wrapper.index("dd_fallback="))
-        self.assertLess(wrapper.index('droiddeck-fex proton "$here/proton"'), wrapper.index('dd_components "$here"'))
+        self.assertLess(wrapper.index('dd_fex_proton "$here" "proton" "$@"'), wrapper.index('dd_components "$here"'))
+        self.assertIn('dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/$entry" "$verb" "$@"', wrapper)
+        self.assertIn('dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/$entry" "$verb" "$@"', launcher)
+        self.assertNotIn("exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex", wrapper + launcher)
         self.assertIn('! dd_x86_64_proton "$d"', wrapper)
 
 
