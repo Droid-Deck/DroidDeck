@@ -34,7 +34,7 @@ std::map<VkBuffer, unsigned> buffer_ids;
 std::vector<Dispatch> dispatches;
 std::vector<VkImageView> external_views;
 uintptr_t serial = 100;
-unsigned buffer_creates, set_creates, pipeline_creates, idle_calls, image_creates, fail_image_at;
+unsigned buffer_creates, set_creates, pipeline_creates, idle_calls, image_creates, fail_image_at, copy_image_calls;
 bool gpu_pending;
 VkResult idle_result = VK_SUCCESS, reset_result = VK_SUCCESS;
 const ddfg::DeviceDispatch *engine_dispatch;
@@ -273,6 +273,7 @@ void VKAPI_CALL clear_image(VkCommandBuffer, VkImage image, VkImageLayout layout
 void VKAPI_CALL copy_image(VkCommandBuffer, VkImage src, VkImageLayout sl, VkImage dst,
                            VkImageLayout dl, uint32_t count, const VkImageCopy *region) {
     assert(count == 1);
+    copy_image_calls++;
     hash(4); hash_image(src); hash(sl); hash_image(dst); hash(dl);
     hash(region->extent.width); hash(region->extent.height); hash(region->extent.depth);
 }
@@ -295,7 +296,8 @@ VkImageView external_image(uint32_t width, uint32_t height) {
     VkImage image = handle<VkImage>();
     VkImageView view = handle<VkImageView>();
     images[image] = {{width, height, 1}, VK_FORMAT_R8G8B8A8_UNORM,
-                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT};
+                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
     views[view] = image;
     external_views.push_back(view);
     return view;
@@ -468,6 +470,14 @@ int main(int argc, char **argv) {
                 idle_result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
                 assert(!engine.prepare(width + 17, height + 9, VK_FORMAT_R8G8B8A8_UNORM));
                 assert(engine.unavailable() && !engine.valid());
+                const auto prior_copies = copy_image_calls;
+                for (unsigned generation = 0; generation < 2; generation++) {
+                    const auto output = external_image(width, height);
+                    engine.generateInto(reinterpret_cast<VkCommandBuffer>(1), generation, 2,
+                                        views.at(output), output, width, height);
+                }
+                assert(copy_image_calls == prior_copies + 2);
+                clear_external_images();
             }
         }
         if (mode == "engine") check_empty();
