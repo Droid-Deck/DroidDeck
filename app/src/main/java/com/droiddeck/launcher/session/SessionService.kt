@@ -478,6 +478,9 @@ class SessionService : Service() {
             synchronized(stopLock) {
                 SessionState.steamClientArch = null
                 SessionState.gameZoom = 1.0f
+                // what a freeze of an earlier session said is not about this one: cleared with the generation
+                // that replaces it, under the lock, so no older startup can clear a newer session's
+                SessionState.snapshotFailure = null
                 SessionState.running = true
                 ++sessionGen
             }
@@ -843,8 +846,6 @@ class SessionService : Service() {
         val restoring = restoreFrom
         val snapshots = SessionState.mode == MODE_STEAM && (restoring != null || SessionPrefs.sessionSnapshots(this)) &&
             com.droiddeck.launcher.runtime.NativeGuest.enabled(this) && SessionSnapshots.toolsStaged(this)
-        // what a freeze of an earlier session said is not about this one
-        if (gen == sessionGen) SessionState.snapshotFailure = null
         mainHandler.post { SessionState.snapshotsOn = snapshots }
         if (snapshots) guest.add("DD_SNAPSHOTS=1")
         if (restoring != null) {
