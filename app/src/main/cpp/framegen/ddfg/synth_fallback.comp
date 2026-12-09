@@ -157,9 +157,12 @@ void main() {
             vec4 backFlowA = texture(uFlowFwd, qA);
             vec2 backA = backFlowA.xy * flowToUv;
             eA = abs(luma(C0) - luma(texture(uCurr, qA).rgb));
-            float scaleA = length(flowA) + length(backA) + invDim.x;
+            float flowMagA = length(flowA);
+            float backMagA = length(backA);
+            float residualMagA = length(flowA + backA);
+            float scaleA = flowMagA + backMagA + invDim.x;
             float confA = clamp(pFlowA.w, 0.0, 1.0) * clamp(backFlowA.w, 0.0, 1.0);
-            consistA = confA * exp(-length(flowA + backA) / scaleA);
+            consistA = confA * exp(-residualMagA / scaleA);
         }
     }
     if (insideB > 0.0) {
@@ -171,9 +174,12 @@ void main() {
             vec4 backFlowB = texture(uFlowBwd, qB);
             vec2 backB = backFlowB.xy * flowToUv;
             eB = abs(luma(C1) - luma(texture(uPrev, qB).rgb));
-            float scaleB = length(flowB) + length(backB) + invDim.x;
+            float flowMagB = length(flowB);
+            float backMagB = length(backB);
+            float residualMagB = length(flowB + backB);
+            float scaleB = flowMagB + backMagB + invDim.x;
             float confB = clamp(pFlowB.w, 0.0, 1.0) * clamp(backFlowB.w, 0.0, 1.0);
-            consistB = confB * exp(-length(flowB + backB) / scaleB);
+            consistB = confB * exp(-residualMagB / scaleB);
         }
     }
 
