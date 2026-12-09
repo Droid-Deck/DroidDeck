@@ -428,14 +428,23 @@ class DroidDeckHudView(context: Context) : View(context) {
         colGraph = lighten(accent, 0.3f)
     }
 
+    private fun isRgbThemeActive(): Boolean {
+        val theme = SessionPrefs.theme(context)
+        return theme == Themes.INNER_GAMER || (theme == Themes.CUSTOM && Themes.customRgbEnabled)
+    }
+
     private fun startHueCycle() {
+        if (!isRgbThemeActive()) {
+            applyPalette(Themes.current(context))
+            rebuildAndInvalidate()
+            return
+        }
         if (hueJob?.isActive == true) return
-        if (SessionPrefs.theme(context) != Themes.INNER_GAMER) return
         hueJob = scope.launch {
             var hue = Themes.rgbHue
             var shown = Float.NaN
             var last = SystemClock.uptimeMillis()
-            while (isActive && SessionPrefs.theme(context) == Themes.INNER_GAMER) {
+            while (isActive && isRgbThemeActive()) {
                 val now = SystemClock.uptimeMillis()
                 val cycle = Themes.rgbCycleMillis(Themes.rgbSpeed).toFloat()
                 if (Motion.scale == 0f) {
@@ -449,7 +458,7 @@ class DroidDeckHudView(context: Context) : View(context) {
                 if (stepped != shown) {
                     shown = stepped
                     Themes.moveRgbHue(stepped)
-                    applyPalette(Themes.innerGamer(stepped))
+                    applyPalette(Themes.current(context))
                     rebuildAndInvalidate()
                 }
                 delay((cycle * Themes.RGB_HUE_STEP / 360f).toLong().coerceAtLeast(16L))

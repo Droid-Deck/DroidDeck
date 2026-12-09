@@ -317,6 +317,21 @@
     <string name="mode_suspend_steam_note">Auto pausar och återupptar när den visas. Inbyggd förbereder Steam för vila först. Manuell väntar på Återuppta. Aldrig fortsätter köra.</string>
     <string name="mode_background_downloads">Håll nedladdningar igång</string>
     <string name="mode_background_downloads_hint">Skjut upp bakgrundspausning medan Steam aktivt laddar ned.</string>
+    <string name="session_snapshots">Spara till lagring</string>
+    <string name="session_snapshots_hint">Lägger till Frys och avsluta i sessionsmenyn. Hela sessionen, spelet inräknat, väntar i Fryst tills du tinar den, även efter en omstart. Gäller från nästa start.</string>
+    <string name="drawer_save_quit">Frys och avsluta</string>
+    <string name="snapshot_saving">Fryser…</string>
+    <string name="snapshot_freezing">Fryser…</string>
+    <string name="snapshot_frozen">Fryst</string>
+    <string name="snapshot_thawing">Tinar…</string>
+    <string name="frozen_session">Fryst</string>
+    <string name="frozen_thaw">Tina</string>
+    <string name="frozen_thaw_game">Tina %1$s</string>
+    <string name="frozen_discard">Släng</string>
+    <string name="frozen_detail">Fryst %1$s · %2$s</string>
+    <string name="frozen_empty">Inget är fryst. Frys en session från dess meny så väntar den här tills du tinar eller slänger den. En appuppdatering tar bort frysta sessioner.</string>
+    <string name="frozen_busy">Stoppa den pågående sessionen för att tina den här.</string>
+    <string name="snapshot_save_failed">Sessionen kunde inte sparas: %1$s</string>
     <string name="mode_suspend_note">Auto pausar i bakgrunden och återupptar när den visas. Manuell väntar på Återuppta. Aldrig fortsätter köra.</string>
     <string name="mode_startup">Uppstart</string>
     <string name="mode_startup_session">Öppna vid start</string>
@@ -599,6 +614,11 @@
     <string name="perf_pace_cores">Spara ström i stabila spel</string>
     <string name="perf_pace_cores_hint">Kör ett spel på de långsammare kärnorna medan det håller en stabil bildfrekvens, och flyttar tillbaka det till sina vanliga kärnor när det halkar efter.</string>
     <string name="perf_client_ui">Klientgränssnitt</string>
+    <string name="perf_steam_ui">Steam-gränssnitt</string>
+    <string name="perf_steam_ui_lite">Lättare Steam-gränssnitt</string>
+    <string name="perf_steam_ui_lite_hint">Stänger av Steams oskärpa och långa dekorativa animationer, som gör Big Picture långsamt när Steam ritar utan GPU:n (de flesta Mali-enheter). Auto stänger av dem där. Gäller när Steam startar.</string>
+    <string name="perf_steam_download_pause">Pausa nedladdningar medan du använder kontrollerna</string>
+    <string name="perf_steam_download_pause_hint">Steam-nedladdningar pausas när du trycker på en knapp och fortsätter 30 sekunder efter ditt senaste tryck, så att Big Picture hänger med. Inte medan sidan Nedladdningar är öppen. Auto gör detta när Steam ritar utan GPU:n. Gäller när Steam startar.</string>
     <string name="perf_glthread">Trådad GL</string>
     <string name="perf_glthread_hint">Kan göra Steams menyer mer responsiva.</string>
     <string name="perf_zink">Zink: lata deskriptorer</string>
@@ -1852,7 +1872,6 @@
     <string name="game_sync_err_steam_library">Steam-biblioteket är inte tillgängligt</string>
     <string name="game_sync_err_previous_sd">Det tidigare SD-biblioteket är inte tillgängligt</string>
     <string name="game_sync_err_game_storage">Spellagringen är inte tillgänglig</string>
-    <string name="game_sync_err_added_games">Mappen för tillagda spel är inte tillgänglig</string>
     <string name="game_sync_err_manifests">Steam-manifesten är inte tillgängliga</string>
     <string name="content_system_many">Många system</string>
     <string name="fm_drive_internal">Internt</string>
@@ -2439,7 +2458,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK tillhandahålls av systemets PowerVR-körmiljö. Andra DXVK-paket kan lagras men tillämpas inte med den här drivrutinen.</string>
     <string name="gpuinfo_supported">Stöds</string>
     <string name="gpuinfo_experimental">Experimentell: dess drivrutiner är testversioner</string>
-    <string name="gpuinfo_a850_experimental">Experimentellt stöd för Adreno 850: kräver kompatibla experimentella skärm- och speldrivrutiner; inte verifierat på den här enheten</string>
     <string name="gpuinfo_below_tested">Under testad maskinvara (Adreno 725 och nyare): det kan hända att det inte fungerar</string>
     <string name="gpuinfo_unsupported">Stöds inte: ingen kompatibel grafikbackend är tillgänglig för denna GPU</string>
     <string name="gpuinfo_bridge">Körs via Mali-bryggan, på telefonens egen Vulkan-drivrutin</string>
@@ -4199,4 +4217,15 @@
     <string name="display_filter_default_profile">Använder standardprofilen: %1$s</string>
     <string name="settings_search_history">Sökhistorik</string>
     <string name="settings_search_history_clear">Rensa sökhistorik</string>
+    <string name="theme_custom_rgb">RGB-läge</string>
+    <string name="theme_custom_rgb_hint">Växlar huvudfärgen och markeringsfärgen genom regnbågens färger.</string>
+    <string name="theme_custom_rgb_locked">Styrs av RGB-läget när det är aktiverat.</string>
+    <string name="shader_prep_title">Förbered shaders</string>
+    <string name="shader_prep_button">Förbered</string>
+    <plurals name="shader_prep_ready">
+        <item quantity="one">%d spel klart</item>
+        <item quantity="other">%d spel klara</item>
+    </plurals>
+    <string name="shader_prep_failed">Misslyckades: %1$s</string>
+    <string name="shader_prep_clear">Rensa shadercache</string>
 </resources>

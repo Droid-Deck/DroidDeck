@@ -218,6 +218,8 @@ internal fun SetupPanel(
         onSave = { a.onDownloadProxy(it); editDownloadProxy = false },
     )
     val tabs = SettingsSection.entries.map { stringResource(it.title) }
+    val launcherTabLayout = rememberLauncherTabLayout()
+    val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
     var tab by rememberSaveable { mutableStateOf(SetupTabs.openSection?.ordinal ?: if (SetupTabs.openLauncher) LAUNCHER_TAB else OVERVIEW_TAB) }
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -264,10 +266,13 @@ internal fun SetupPanel(
                     m, searching, query, { query = it; fromHistory = false },
                     onOpen = { searching = true }, onClose = { keepSearch(); searching = false; query = "" },
                     keepOpen = SettingsSearchHistory.items.isNotEmpty(), onSearch = keepSearch,
-                ) { SheetChips(tabs, tab, chipFocus, onPick = pick) }
+                ) {
+                    SheetChips(tabs, tab, chipFocus, useDropdown = { width ->
+                        launcherTabLayout.usesDropdown(tabs.size, orientation, tabsAsMenu(width, tabs.size))
+                    }, onPick = pick)
+                }
             }
-            val portrait = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
-            if (portrait) {
+            if (orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) {
                 PageHeader(stringResource(R.string.setup_title))
                 Row(Modifier.fillMaxWidth().padding(bottom = 10.dp)) { sectionBar(Modifier.weight(1f)) }
             } else PageHeader(stringResource(R.string.setup_title)) { sectionBar(Modifier.weight(1f)) }
@@ -409,8 +414,8 @@ internal fun SetupPanel(
                                 stringResource(R.string.setup_account),
                                 s.offlineAccount?.let {
                                     when {
-                                        it.isEmpty() -> stringResource(if (s.offline) R.string.setup_signed_in_offline_unnamed else R.string.setup_signed_in_unnamed)
-                                        s.offline -> stringResource(R.string.setup_signed_in_offline, it)
+                                        it.isEmpty() -> stringResource(if (s.offlineManually) R.string.setup_signed_in_offline_unnamed else R.string.setup_signed_in_unnamed)
+                                        s.offlineManually -> stringResource(R.string.setup_signed_in_offline, it)
                                         else -> stringResource(R.string.setup_signed_in, it)
                                     }
                                 } ?: stringResource(R.string.setup_sign_in),
@@ -442,11 +447,10 @@ internal fun SetupPanel(
                             }
                         }
                         SettingsGroup(stringResource(R.string.setup_runtime)) { runtimeCheck(false) }
-                        SteamIntegrationGroup(s.integration, s.integrationFocus, a.onIntegration, a.onIntegrationAppInfo, a.onIntegrationLocation)
+                        SteamIntegrationGroup(s.integration, s.integrationFocus, a.onIntegration, a.onIntegrationAppInfo, a.onIntegrationLocation, collapsible = true)
                     }
                     PERFORMANCE_TAB -> {
-                        a.performancePanel()
-                        MemoryGroup(s, a, host, onPairWirelessDebugging)
+                        a.performancePanel { MemoryGroup(s, a, host, onPairWirelessDebugging) }
                     }
                     CONTROLLER_TAB -> {
                         val controller = s.controller
@@ -469,6 +473,7 @@ internal fun SetupPanel(
                                         }
                                     }
                                 }
+                                LauncherTabLayoutRow(launcherTabLayout, host)
                                 if (s.theme == Themes.INNER_GAMER) RgbSpeedRow()
                                 if (s.theme == Themes.GRADIENT) GradientColorRows()
                                 if (s.theme == Themes.CUSTOM) CustomColorRows()
@@ -528,11 +533,11 @@ internal fun SetupPanel(
                             }
                         }
                         val device: @Composable () -> Unit = {
-                            SettingsGroup(stringResource(R.string.setup_group_device)) {
+                            SettingsGroup(stringResource(R.string.setup_group_home_navigation)) {
                                 ToggleRow(
                                     host, "home-screen", stringResource(R.string.setup_home),
                                     if (s.homeScreenEnabled) stringResource(R.string.setup_home_on) else stringResource(R.string.setup_home_off),
-                                    s.homeScreenEnabled,
+                                    s.homeScreenEnabled, sideBySide = true,
                                 ) { a.onHomeScreen(it) }
                                 if (s.homeScreenEnabled) {
                                     ActionRow(stringResource(R.string.setup_default_home), s.defaultHomeLabel ?: stringResource(R.string.setup_choose_home), stringResource(R.string.setup_choose), a.onHomeApp)
@@ -549,10 +554,35 @@ internal fun SetupPanel(
                                         s.homePage, onPick = a.onHomePage,
                                     )
                                 }
+                                ToggleRow(
+                                    host, "page-swipe", stringResource(R.string.setup_page_swipe),
+                                    stringResource(R.string.setup_page_swipe_hint), PageSwipe.on, sideBySide = true,
+                                ) { on ->
+                                    PageSwipe.on = on
+                                    com.droiddeck.launcher.core.AppUiPrefs.setPageSwipe(ctx, on)
+                                }
+                            }
+                            SettingsGroup(stringResource(R.string.setup_group_display)) {
+                                var sessionDisplay by rememberSaveable { mutableStateOf(false) }
+                                val jump = SettingsJump.target
+                                val sessionLabels = listOf(
+                                    stringResource(R.string.setup_session_orientation),
+                                    stringResource(R.string.setup_session_fullscreen),
+                                    stringResource(R.string.setup_dual_screen_sessions),
+                                )
+                                LaunchedEffect(jump) {
+                                    if (jump != null && jump.label in sessionLabels) sessionDisplay = true
+                                }
                                 ChoiceRow(
                                     host, "launcher-orientation", stringResource(R.string.setup_launcher_orientation), null,
                                     com.droiddeck.launcher.core.AppUiPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
-                                    s.launcherOrientation, onPick = a.onLauncherOrientation,
+                                    s.launcherOrientation, onPick = a.onLauncherOrientation, sideBySide = true,
+                                )
+                                val fullscreenModes = FullscreenMode.entries.map { it to stringResource(it.label) }
+                                ChoiceRow(
+                                    host, "launcher-fullscreen", stringResource(R.string.setup_launcher_fullscreen),
+                                    stringResource(R.string.setup_fullscreen_on),
+                                    fullscreenModes, s.launcherFullscreenMode, onPick = a.onLauncherFullscreenMode, sideBySide = true,
                                 )
                                 s.tpUbwcMode?.let { ubwc ->
                                     ChoiceRow(
@@ -568,74 +598,74 @@ internal fun SetupPanel(
                                         else Note(stringResource(R.string.gpu_ubwc_restart))
                                     }
                                 }
-                                ChoiceRow(
-                                    host, "orientation", stringResource(R.string.setup_session_orientation), stringResource(R.string.setup_session_orientation_hint),
-                                    SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
-                                    s.orientation, onPick = { value ->
-                                        a.onOrientation(value)
-                                        steamOrientation = SessionPrefs.orientation(ctx, "steam")
-                                        desktopOrientation = SessionPrefs.orientation(ctx, "desktop")
-                                    },
+                                val dualModes = listOf(
+                                    com.droiddeck.launcher.input.DualScreen.MODE_AUTO to stringResource(R.string.setup_dual_screen_auto),
+                                    com.droiddeck.launcher.input.DualScreen.MODE_ON to stringResource(R.string.setup_dual_screen_on),
+                                    com.droiddeck.launcher.input.DualScreen.MODE_OFF to stringResource(R.string.setup_dual_screen_off),
                                 )
-                                ChoiceRow(
-                                    host, "orientation-steam", stringResource(R.string.setup_session_orientation) + " (Steam)", stringResource(R.string.setup_session_orientation_hint),
-                                    SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
-                                    steamOrientation, onPick = { value ->
-                                        steamOrientation = value
-                                        SessionPrefs.setOrientation(ctx, "steam", value)
-                                    },
-                                )
-                                ChoiceRow(
-                                    host, "orientation-desktop", stringResource(R.string.setup_session_orientation) + " (Desktop)", stringResource(R.string.setup_session_orientation_hint),
-                                    SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
-                                    desktopOrientation, onPick = { value ->
-                                        desktopOrientation = value
-                                        SessionPrefs.setOrientation(ctx, "desktop", value)
-                                    },
-                                )
-                                val fullscreenModes = FullscreenMode.entries.map { it to stringResource(it.label) }
-                                ChoiceRow(
-                                    host, "launcher-fullscreen", stringResource(R.string.setup_launcher_fullscreen),
-                                    stringResource(R.string.setup_fullscreen_on),
-                                    fullscreenModes, s.launcherFullscreenMode, onPick = a.onLauncherFullscreenMode,
-                                )
-                                ChoiceRow(
-                                    host, "session-fullscreen", stringResource(R.string.setup_session_fullscreen),
-                                    stringResource(R.string.setup_fullscreen_on),
-                                    fullscreenModes, s.sessionFullscreenMode, onPick = a.onSessionFullscreenMode,
-                                )
-                                ToggleRow(
-                                    host, "page-swipe", stringResource(R.string.setup_page_swipe),
-                                    stringResource(R.string.setup_page_swipe_hint), PageSwipe.on,
-                                ) { on ->
-                                    PageSwipe.on = on
-                                    com.droiddeck.launcher.core.AppUiPrefs.setPageSwipe(ctx, on)
-                                }
-                                ToggleRow(
-                                    host, "controller-haptics", stringResource(R.string.setup_controller_haptics),
-                                    stringResource(R.string.setup_controller_haptics_hint),
-                                    s.controllerHaptics,
-                                ) { a.onControllerHaptics(it) }
                                 if (s.dualScreenDevice) {
-                                    val dualModes = listOf(
-                                        com.droiddeck.launcher.input.DualScreen.MODE_AUTO to stringResource(R.string.setup_dual_screen_auto),
-                                        com.droiddeck.launcher.input.DualScreen.MODE_ON to stringResource(R.string.setup_dual_screen_on),
-                                        com.droiddeck.launcher.input.DualScreen.MODE_OFF to stringResource(R.string.setup_dual_screen_off),
-                                    )
                                     ChoiceRow(
                                         host, "dual-screen", stringResource(R.string.setup_dual_screen_launcher), stringResource(R.string.setup_dual_screen_launcher_hint),
                                         dualModes, s.dualScreenMode, onPick = a.onDualScreenMode,
                                     )
+                                }
+                                ActionRow(
+                                    stringResource(R.string.setup_session_display), stringResource(R.string.setup_session_display_hint),
+                                    stringResource(if (sessionDisplay) R.string.common_close else R.string.setup_expand_open),
+                                    onClick = { sessionDisplay = !sessionDisplay }, sideBySide = true,
+                                )
+                                if (sessionDisplay) {
                                     ChoiceRow(
-                                        host, "dual-screen-sessions", stringResource(R.string.setup_dual_screen_sessions), stringResource(R.string.setup_dual_screen_sessions_hint),
-                                        dualModes.take(2) + (com.droiddeck.launcher.input.DualScreen.MODE_SWAPPED to stringResource(R.string.setup_dual_screen_swapped)) + dualModes.drop(2), s.dualScreenSessions, onPick = a.onDualScreenSessions,
+                                        host, "orientation", stringResource(R.string.setup_session_orientation), stringResource(R.string.setup_session_orientation_hint),
+                                        SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
+                                        s.orientation, onPick = { value ->
+                                            a.onOrientation(value)
+                                            steamOrientation = SessionPrefs.orientation(ctx, "steam")
+                                            desktopOrientation = SessionPrefs.orientation(ctx, "desktop")
+                                        },
                                     )
-                                    if (s.dualScreenSessions != com.droiddeck.launcher.input.DualScreen.MODE_OFF) {
-                                        ToggleRow(host, "dual-screen-controls", stringResource(R.string.setup_dual_screen_controls),
-                                            stringResource(R.string.setup_dual_screen_controls_hint), s.dualScreenControls) { a.onDualScreenControls(it) }
+                                    ChoiceRow(
+                                        host, "orientation-steam", stringResource(R.string.setup_session_orientation) + " (Steam)", stringResource(R.string.setup_session_orientation_hint),
+                                        SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
+                                        steamOrientation, onPick = { value ->
+                                            steamOrientation = value
+                                            SessionPrefs.setOrientation(ctx, "steam", value)
+                                        },
+                                    )
+                                    ChoiceRow(
+                                        host, "orientation-desktop", stringResource(R.string.setup_session_orientation) + " (Desktop)", stringResource(R.string.setup_session_orientation_hint),
+                                        SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
+                                        desktopOrientation, onPick = { value ->
+                                            desktopOrientation = value
+                                            SessionPrefs.setOrientation(ctx, "desktop", value)
+                                        },
+                                    )
+                                    ChoiceRow(
+                                        host, "session-fullscreen", stringResource(R.string.setup_session_fullscreen),
+                                        stringResource(R.string.setup_fullscreen_on),
+                                        fullscreenModes, s.sessionFullscreenMode, onPick = a.onSessionFullscreenMode,
+                                    )
+                                    if (s.dualScreenDevice) {
+                                        ChoiceRow(
+                                            host, "dual-screen-sessions", stringResource(R.string.setup_dual_screen_sessions), stringResource(R.string.setup_dual_screen_sessions_hint),
+                                            dualModes.take(2) + (com.droiddeck.launcher.input.DualScreen.MODE_SWAPPED to stringResource(R.string.setup_dual_screen_swapped)) + dualModes.drop(2), s.dualScreenSessions, onPick = a.onDualScreenSessions,
+                                        )
+                                        if (s.dualScreenSessions != com.droiddeck.launcher.input.DualScreen.MODE_OFF) {
+                                            ToggleRow(host, "dual-screen-controls", stringResource(R.string.setup_dual_screen_controls),
+                                                stringResource(R.string.setup_dual_screen_controls_hint), s.dualScreenControls) { a.onDualScreenControls(it) }
+                                        }
                                     }
+                                }
+                            }
+                            SettingsGroup(stringResource(R.string.setup_group_input)) {
+                                ToggleRow(
+                                    host, "controller-haptics", stringResource(R.string.setup_controller_haptics),
+                                    stringResource(R.string.setup_controller_haptics_hint),
+                                    s.controllerHaptics, sideBySide = true,
+                                ) { a.onControllerHaptics(it) }
+                                if (s.dualScreenDevice) {
                                     ToggleRow(host, "android-text-field-keyboard", stringResource(R.string.setup_android_text_field_keyboard),
-                                        null, s.androidTextFieldKeyboard) { a.onAndroidTextFieldKeyboard(it) }
+                                        null, s.androidTextFieldKeyboard, sideBySide = true) { a.onAndroidTextFieldKeyboard(it) }
                                 }
                             }
                         }
@@ -685,9 +715,9 @@ internal fun SetupPanel(
                         }
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
                             if (maxWidth >= 840.dp && !LocalNarrowPane.current) Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
-                                Column(Modifier.weight(1f)) { look() }
-                                Column(Modifier.weight(1f)) { device(); art(); download() }
-                            } else Column { look(); device(); art(); download() }
+                                Column(Modifier.weight(1f)) { device() }
+                                Column(Modifier.weight(1f)) { look(); art(); download() }
+                            } else Column { device(); look(); art(); download() }
                         }
                     }
                     DEVELOPER_TAB -> {
@@ -812,11 +842,11 @@ internal fun SetupPanel(
 
 @Composable
 private fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, onPairWirelessDebugging: () -> Unit) {
-    SettingsGroup(stringResource(R.string.setup_group_background_apps)) {
+    SettingsGroup(stringResource(R.string.setup_group_memory)) {
         ToggleRow(
             host, "clear-cached-apps", stringResource(R.string.setup_clear_cached),
             stringResource(if (s.adbPaired) R.string.setup_clear_cached_hint else R.string.setup_clear_cached_unpaired),
-            s.clearCachedApps, enabled = s.adbPaired || s.clearCachedApps,
+            s.clearCachedApps, enabled = s.adbPaired || s.clearCachedApps, sideBySide = true,
         ) { a.onClearCachedApps(it) }
         ChoiceRow(
             host, "background-app-limit", stringResource(R.string.setup_bg_limit),
@@ -828,7 +858,7 @@ private fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, on
                 0 to stringResource(R.string.setup_bg_limit_0),
             ),
             s.backgroundAppLimit, enabled = s.adbPaired || s.backgroundAppLimit != com.droiddeck.launcher.core.BackgroundAppLimit.OFF,
-            onPick = a.onBackgroundAppLimit,
+            onPick = a.onBackgroundAppLimit, sideBySide = true,
         )
         ChoiceRow(
             host, "memory-hud", stringResource(R.string.setup_memory_hud), stringResource(R.string.setup_memory_hud_hint),
@@ -837,7 +867,7 @@ private fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, on
                 com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_SIMPLE to stringResource(R.string.setup_memory_hud_simple),
                 com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_ADVANCED to stringResource(R.string.setup_memory_hud_advanced),
             ),
-            s.memoryHud, onPick = a.onMemoryHud,
+            s.memoryHud, onPick = a.onMemoryHud, sideBySide = true,
         )
         if (!s.adbPaired) ActionRow(
             stringResource(R.string.setup_adb_pair), stringResource(R.string.setup_adb_pair_hint),
@@ -1403,6 +1433,13 @@ private fun CustomColorRows() {
     val colors = Themes.customColors
     var picking by remember { mutableStateOf<String?>(null) }
 
+    SettingsRow(stringResource(R.string.theme_custom_rgb), stringResource(R.string.theme_custom_rgb_hint)) {
+        ToggleSwitch(Themes.customRgbEnabled, label = stringResource(R.string.theme_custom_rgb)) {
+            Themes.setCustomRgbEnabled(ctx, it)
+        }
+    }
+    if (Themes.customRgbEnabled) RgbSpeedRow()
+
     val rows = listOf(
         Triple("background", stringResource(R.string.theme_custom_background), colors.background),
         Triple("surface", stringResource(R.string.theme_custom_surface), colors.surface),
@@ -1420,8 +1457,13 @@ private fun CustomColorRows() {
     )
 
     rows.forEach { (key, label, argb) ->
-        SettingsRow(label, null) {
-            ColorCube(Color(argb), label) { picking = key }
+        val rgbDriven = Themes.customRgbEnabled && (key == "primary" || key == "onPrimary" || key == "signal")
+        SettingsRow(label, if (rgbDriven) stringResource(R.string.theme_custom_rgb_locked) else null) {
+            if (rgbDriven) {
+                Text(stringResource(R.string.theme_custom_rgb))
+            } else {
+                ColorCube(Color(argb), label) { picking = key }
+            }
         }
     }
 
