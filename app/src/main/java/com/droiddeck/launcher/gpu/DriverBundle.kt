@@ -220,6 +220,10 @@ object DriverBundle {
     private fun matchesReplacement(context: Context, next: Bundle, previous: Bundle): Boolean =
         if (next.sourceId.isEmpty()) replacesLocal(context, next, previous) else replacesRemote(next, previous, legacy = true)
 
+    internal fun hasInstalledReplacement(context: Context, previous: Bundle): Boolean =
+        previous.supersededBy.isNotEmpty() &&
+            get(context, previous.supersededBy)?.let { matchesReplacement(context, it, previous) } == true
+
     private fun queueReplacement(
         context: Context, replacement: Bundle, installed: List<Bundle>, replaced: List<Bundle>,
     ): List<Bundle> {

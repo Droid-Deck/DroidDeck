@@ -312,6 +312,76 @@ class ComponentsMenuSourceRaceTest {
     }
 
     @Test
+    fun drawerCacheReadLeavesForcedScopeAloneAndUpdatesOtherComponents() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))
+        val forcedEntered = CountDownLatch(1)
+        val releaseForced = CountDownLatch(1)
+        val fresh = item("dxvk", "fresh-forced.wcp")
+        val fex = item("fex", "cached-fex.wcp")
+        componentsCatalogReader = { _, force, components ->
+            if (force) {
+                forcedEntered.countDown()
+                releaseForced.await()
+                ComponentsManager.Catalog(listOf(fresh), 20)
+            } else {
+                val cached = listOf(item("dxvk", "stale-drawer-cache.wcp"), fex)
+                ComponentsManager.Catalog(cached.filter { it.comp in components }, 10)
+            }
+        }
+
+        menu.refreshComponentCatalog(components = setOf("dxvk"))
+        try {
+            assertTrue(forcedEntered.await(5, TimeUnit.SECONDS))
+            menu.refreshComponentCatalog(force = false)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (menu.compCatalog.none { it.id == fex.id } && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            assertEquals(listOf(fex.id), menu.compCatalog.map { it.id })
+            assertTrue(menu.compChecking)
+        } finally {
+            releaseForced.countDown()
+            waitForWorker("components-catalog")
+        }
+
+        assertFalse(menu.compChecking)
+        assertEquals(setOf(fresh.id, fex.id), menu.compCatalog.map { it.id }.toSet())
+        assertEquals(20L, menu.compCatalogAt)
+    }
+
+    @Test
+    fun reopeningDrawerDoesNotSuppressTheForcedRefreshError() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))
+        val forcedEntered = CountDownLatch(1)
+        val releaseForced = CountDownLatch(1)
+        val feedback = ArrayList<String?>()
+        componentsCatalogReader = { _, force, _ ->
+            if (force) {
+                forcedEntered.countDown()
+                releaseForced.await()
+                throw java.io.IOException("forced refresh failed")
+            }
+            ComponentsManager.Catalog(listOf(item("dxvk", "drawer-cache.wcp")), 10)
+        }
+
+        menu.refreshComponentCatalog(onComplete = feedback::add)
+        try {
+            assertTrue(forcedEntered.await(5, TimeUnit.SECONDS))
+            menu.refreshComponentCatalog(force = false)
+        } finally {
+            releaseForced.countDown()
+            waitForWorker("components-catalog")
+        }
+
+        assertFalse(menu.compChecking)
+        assertEquals(listOf(activity.getString(R.string.comp_nightlies_unreachable)), feedback)
+        assertTrue(menu.compCatalog.isEmpty())
+    }
+
+    @Test
     fun laterCheckAllSupersedesAnEarlierScopedRefresh() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))

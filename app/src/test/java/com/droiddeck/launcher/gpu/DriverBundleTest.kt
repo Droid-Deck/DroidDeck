@@ -65,10 +65,10 @@ class DriverBundleTest {
         "manifest.json" to manifest.toString().toByteArray(),
     ) + extra)
 
-    private fun remoteAsset(sourceId: String, sha: String, assetId: Long) = TurnipReleases.Asset(
+    private fun remoteAsset(sourceId: String, sha: String, assetId: Long, pairKind: String = DriverPairs.NAD_MALI_G710) = TurnipReleases.Asset(
         "Non-Adreno", "panvk-g610", "PanVK-Mali-G610-Pair.zip", "https://example/$sourceId", 9_000_000,
-        false, "PanVK", sha, DriverPairs.NAD_MALI_G710, bundle = true, sourceId = sourceId,
-        repository = "owner/$sourceId", assetId = assetId, pairKind = DriverPairs.NAD_MALI_G710,
+        false, "PanVK", sha, pairKind, bundle = true, sourceId = sourceId,
+        repository = "owner/$sourceId", assetId = assetId, pairKind = pairKind,
     )
 
     @Test fun manifestNeedsBothHalvesInSeparateSafeDirectories() {
@@ -350,6 +350,44 @@ class DriverBundleTest {
         DriverBundle.retireReplacements(context, activeDisplay = null)
         assertNull(DriverBundle.get(context, previous.id))
         assertEquals(replacement.id, DriverBundle.active(context)?.id)
+    }
+
+    @Test fun aLaterAutoTrialCanPruneThePredecessorOfARolledBackReplacement() {
+        val oldAsset = remoteAsset("source-a", "a".repeat(64), 1)
+        val previous = DriverBundle.install(context, bundle(), oldAsset)
+        TurnipReleases.recordDownload(context, oldAsset, previous.id)
+        val rejected = DriverBundle.install(context, bundle(), remoteAsset("source-a", "b".repeat(64), 2))
+        DriverBundle.finishRemoteReplacement(context, rejected, deferSelection = true)
+        DriverBundle.select(context, rejected)
+        AutoDriverTrial.begin(context, "trial-b", "Replacement", rejected.androidId, rejected.linuxId,
+            previous.androidId, previous.linuxId)
+        SessionPrefs.setGpuAutoInstalled(context, setOf(previous.linuxId, rejected.linuxId))
+        AutoDriverTrial.rollBack(context, requireNotNull(AutoDriverTrial.current(context)))
+        assertNull(DriverBundle.get(context, rejected.id))
+        assertEquals(previous.id, DriverBundle.active(context)?.id)
+
+        val next = DriverBundle.install(context, bundle(), remoteAsset("source-a", "c".repeat(64), 3, DriverPairs.NAD_MALI_KBASE))
+        DriverBundle.finishRemoteReplacement(context, next, deferSelection = true)
+        DriverBundle.select(context, next)
+        SessionPrefs.setGpuAutoInstalled(context, setOf(previous.linuxId, next.linuxId))
+        AutoDriverTrial.begin(context, "trial-c", "Kbase", next.androidId, next.linuxId, previous.androidId, previous.linuxId)
+        AutoDriverTrial.prune(context, setOf(previous.androidId, previous.linuxId, next.androidId, next.linuxId))
+        assertNotNull(DriverBundle.get(context, previous.id))
+        try {
+            SessionState.running = true
+            SessionState.runtimeDriver = next.linuxId
+            AutoDriverTrial.sessionStarting(context, next.androidId, next.linuxId)
+            AutoDriverTrial.sessionReady()
+            assertFalse(TurnipDriver(context).isInstalled(previous.androidId))
+            assertFalse(LinuxVulkanDriverManager(context).isInstalled(previous.linuxId))
+            assertFalse(TurnipReleases.isDownloaded(context, previous.id))
+            assertEquals(setOf(next.linuxId), SessionPrefs.gpuAutoInstalled(context))
+            assertEquals(next.id, DriverBundle.active(context)?.id)
+        } finally {
+            SessionState.running = false
+            SessionState.runtimeDriver = null
+            AutoDriverTrial.clear(context)
+        }
     }
 
     @Test fun successiveRemoteUpdatesKeepThePendingLegacyPredecessorUntilIdle() {

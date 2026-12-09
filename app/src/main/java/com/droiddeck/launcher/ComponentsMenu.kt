@@ -47,7 +47,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     private val catalogRequestByComponent = ComponentsManager.COMPONENTS.associateWith { 0 }.toMutableMap()
     private val catalogAppliedByComponent = ComponentsManager.COMPONENTS.associateWith { 0 }.toMutableMap()
     private val catalogAtByComponent = ComponentsManager.COMPONENTS.associateWith { 0L }.toMutableMap()
-    private val activeCatalogRequests = HashSet<Int>()
+    private val activeCatalogRequests = HashMap<Int, Boolean>()
 
     fun refreshComponents(snapshotFirst: Boolean = false) {
         val requested = catalogRequestByComponent.toMap()
@@ -145,11 +145,14 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         components: Set<String> = ComponentsManager.COMPONENTS.toSet(),
         onComplete: ((String?) -> Unit)? = null,
     ) {
-        val wanted = components.filterTo(LinkedHashSet()) { it in ComponentsManager.COMPONENTS }
+        val wanted = components.filterTo(LinkedHashSet()) { component ->
+            val owner = catalogRequestByComponent[component] ?: return@filterTo false
+            force || activeCatalogRequests[owner] != true
+        }
         if (wanted.isEmpty()) return
         val id = ++nextCatalogRequest
         wanted.forEach { catalogRequestByComponent[it] = id }
-        activeCatalogRequests.add(id)
+        activeCatalogRequests[id] = force
         compChecking = true
         Thread({
             val result = runCatching { componentsCatalogReader(activity, force, wanted) }
