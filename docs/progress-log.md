@@ -7,6 +7,27 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
 
 ---
 
+## 2026-12-09 - `feat/neural-upscaler`: Bionic upscaler path fix + Cyberpunk NPU test on the Odin 3 Portal (paused)
+
+- **Why:** user 12-09: test Cyberpunk 2077 with the NPU upscaler in DroidDeck like the Bannerlator A/B/C test, HTML
+  report with metrics and screenshots.
+- **Found:** published Bionic tools (r192) drop every `DROIDDECK_UPSCALE*` variable, so the upscaler never runs
+  there; the branch tool (r220) lets them through, but the layer then read
+  `/usr/local/lib/droiddeck-upscale/...` (glibc-root paths from droiddeck-game-env) and logged "Missing or invalid
+  FSR 4.1.2 Lite weights.bin", NPU never opened. A bionic game opens Android paths.
+- **Fix `0d0b0c53`:** `tools/bionic-runtime/tool/launch.sh` puts `$ROOTFS` in front of the upscaler's data, native
+  lib, status and ctrl paths and of the upscaler entries in `WINEDLLPATH` / `ADSP_LIBRARY_PATH`. Shell-tested (host
+  sh + Android sh), then swapped into the Odin's r192 `bionic/launch.sh` (backup kept).
+- **Device test (Odin 3 Portal, app = branch code `836d5e620` signed, DD-Turnip v1.4.2, no Steam, 1280x720, DLSS
+  Quality through the NVIDIA spoof, on battery):** NPU upscaling DEVICE-PROVEN in DroidDeck: status `active=1 npu=1`,
+  852x479 -> 1280x720, NPU ~5.5 ms + GPU ~3.7 ms per frame (same as Bannerlator). Runs so far: B (FSR 4.1 Lite GPU)
+  23.6 fps, C (FSR 4.1 Lite NPU) 25.1 / 24.6 fps; A1 (no upscaler) lost the GPU (`vkWaitSemaphores vr -4`) at the
+  end of the benchmark and hung (only device-lost run of 7). Bannerlator on the same device: A 26.0 / B 28.0 / C
+  30.7 fps. With DroidDeck in front the CPU is capped at 2.4 / 3.28 GHz (2.92 / 4.2 GHz with Bannerlator) and the
+  GPU sits at 99 % busy (91 % in Bannerlator) - cause of the cap not proven (AYN game list).
+- **Open / next:** paused 17:2x EST (user, Wi-Fi). Left: A2, Turbo, Burst, extra A3; menu screenshots (Prepare NPU
+  fill, Full switch); HTML report. Bionic pack with `0d0b0c53` not published.
+
 ## 2026-12-09 - `feat/neural-upscaler`: Bannerlator's 12-09 NPU work ported (Odin chip, Auto mode, graph caches, Prepare NPU)
 
 - **Why:** user 12-09: port today's Bannerlator NeuralScale/NPU work (device-proven on the AYN Odin 3 Portal) into this
