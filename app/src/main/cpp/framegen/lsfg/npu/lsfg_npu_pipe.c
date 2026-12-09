@@ -172,6 +172,7 @@ int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, ui
         const int mok = motion_map(p, x);
         pthread_mutex_lock(&p->mu);
         p->told = 1; p->conn_id = ++p->next_conn_id; p->fails = 0; p->motion_ok = mok;
+        atomic_store(&p->t2_refused, 0);   // a map refused in an earlier engine session says nothing about this one
         pthread_mutex_unlock(&p->mu);
         say(p, "frame generation: NPU service ready (%ux%u, %llu bytes shared, plans %#x, %u motion regions%s)", p->w, p->h, (unsigned long long)lsfg_npu_layout(p->n)->mem_size, lsfg_npu_layout(p->n)->plan,
             lsfg_npu_layout(p->n)->nmotion, p->motion_ok ? ": gamma and delta can come from it" : ": not the three images generate reads, so gamma and delta stay on the GPU");
@@ -184,6 +185,9 @@ int lsfg_npu_pipe_out_f16(const lsfg_npu_pipe *p) { return p && p->n && p->told 
 int lsfg_npu_pipe_t2_ok(const lsfg_npu_pipe *p) {
     return p && p->n && p->told && !atomic_load(&p->t2_refused) && ((lsfg_npu_layout(p->n)->plan >> LSFG_NPU_PLAN_TIER2) & 1u);
 }
+// The host's cooldown after a refused map ran out: the next Tier 2 job maps its buffers afresh (a refused entry keeps no slot)
+void lsfg_npu_pipe_t2_clear_refused(lsfg_npu_pipe *p) { if (p) atomic_store(&p->t2_refused, 0); }
+int lsfg_npu_pipe_t2_refused(const lsfg_npu_pipe *p) { return p && atomic_load(&p->t2_refused); }
 
 int lsfg_npu_pipe_threads(const lsfg_npu_pipe *p) {
     if (!p || !p->n || !p->told) return 4;
