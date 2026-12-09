@@ -65,7 +65,13 @@ class NpuUpscalerService : Service() {
             control.postDelayed({ start(root, preset) }, POLL_MS)
             return
         }
-        val graphs = File(root, "graphs/v81")
+        val chip = VelaHtp.forSoc(Build.SOC_MODEL)
+        if (chip == null) {
+            error = "Unsupported Hexagon for Vela"
+            reportHealth()
+            return
+        }
+        val graphs = chip.graphs(root)
         val stems = velaGraphStems(graphs)
         if (stems.isEmpty()) {
             error = "No readable Vela graphs in $graphs"

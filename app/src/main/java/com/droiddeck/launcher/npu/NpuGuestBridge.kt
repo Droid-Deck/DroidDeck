@@ -26,6 +26,25 @@ internal enum class NpuPowerMode(val value: String) {
     }
 }
 
+internal enum class VelaHtp(val version: String) {
+    V79("79"), V81("81");
+
+    val stub get() = "libQnnHtpV${version}Stub.so"
+    val skel get() = "adsp/libQnnHtpV${version}Skel.so"
+    fun graphs(root: File) = File(root, "graphs/v$version")
+
+    companion object {
+        private val supportedModels = Regex("SM(8750|8850)(P)?(-[A-Z0-9]+)?", RegexOption.IGNORE_CASE)
+
+        fun forSoc(model: String?): VelaHtp? =
+            when (model?.trim()?.let(supportedModels::matchEntire)?.groupValues?.get(1)) {
+                "8750" -> V79
+                "8850" -> V81
+                else -> null
+            }
+    }
+}
+
 internal fun velaGraphStems(directory: File): List<String> = directory.listFiles().orEmpty()
     .asSequence()
     .filter { it.extension == "bin" && it.isFile && it.canRead() && it.length() > 0 }
@@ -42,17 +61,18 @@ internal class NpuGuestBridge private constructor(
         private const val TAG = "NpuGuestBridge"
         private const val LAYER_DIR = "/opt/droiddeck-vela"
         private const val LAYER_PATH = "VK_ADD_IMPLICIT_LAYER_PATH"
-        private val QAIRT_LIBS = listOf("libQnnHtp.so", "libQnnSystem.so", "libQnnHtpV81Stub.so", "libQnnHtpPrepare.so")
+        private val QAIRT_LIBS = listOf("libQnnHtp.so", "libQnnSystem.so", "libQnnHtpPrepare.so")
 
         fun forSession(context: Context, environment: List<String>): NpuGuestBridge? {
             if (!BuildConfig.VELA_NPU_BRIDGE || Build.VERSION.SDK_INT < 31 ||
                 !Build.SUPPORTED_ABIS.contains("arm64-v8a")) return null
-            val config = config(context.filesDir, File(context.applicationInfo.nativeLibraryDir), environment)
+            val chip = VelaHtp.forSoc(Build.SOC_MODEL) ?: return null
+            val config = config(context.filesDir, File(context.applicationInfo.nativeLibraryDir), environment, chip)
                 ?: return null
             return NpuGuestBridge(context.applicationContext, config)
         }
 
-        internal fun config(files: File, libraries: File, environment: List<String>): Config? {
+        internal fun config(files: File, libraries: File, environment: List<String>, chip: VelaHtp): Config? {
             val npusr = environment.env("VELA_NPUSR") == "1"
             if (!npusr && environment.env("VELA_NPU") == "0") return null
 
@@ -60,10 +80,10 @@ internal class NpuGuestBridge private constructor(
             val root = sequenceOf(File(files, "npu/vela"), File(files, "npu/vela37")).firstOrNull {
                 val layers = File(it, "layers")
                 layers.has("VkLayer_VELA_$layer.json") && layers.has("libVkLayer_VELA_$layer.so") &&
-                    it.has("adsp/libQnnHtpV81Skel.so") &&
-                    velaGraphStems(File(it, "graphs/v81")).isNotEmpty()
+                    it.has(chip.skel) &&
+                    velaGraphStems(chip.graphs(it)).isNotEmpty()
             } ?: return null
-            if (QAIRT_LIBS.any { !libraries.has(it) }) return null
+            if (!libraries.has(chip.stub) || QAIRT_LIBS.any { !libraries.has(it) }) return null
             return Config(root, npusr, NpuPowerMode.parse(environment.env("DD_NPU_POWER_MODE")))
         }
 

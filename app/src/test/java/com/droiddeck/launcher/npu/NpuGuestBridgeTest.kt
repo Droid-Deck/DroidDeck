@@ -24,7 +24,7 @@ class NpuGuestBridgeTest {
     @Test fun missingAssetsLeaveTheEnvironmentUntouched() {
         val environment = mutableListOf("VELA_NPU=1", "VK_ADD_IMPLICIT_LAYER_PATH=/opt/other")
         val original = environment.toList()
-        assertNull(NpuGuestBridge.config(files, libraries, environment))
+        assertNull(NpuGuestBridge.config(files, libraries, environment, VelaHtp.V81))
         val root = installAssets()
         for (asset in listOf(
             File(root, "layers/VkLayer_VELA_npu.json"),
@@ -34,7 +34,7 @@ class NpuGuestBridgeTest {
             File(libraries, "libQnnHtpV81Stub.so"),
         )) {
             check(asset.delete())
-            NpuGuestBridge.config(files, libraries, environment)?.configureEnvironment(environment)
+            NpuGuestBridge.config(files, libraries, environment, VelaHtp.V81)?.configureEnvironment(environment)
             assertEquals(original, environment)
             touch(asset)
         }
@@ -74,7 +74,7 @@ class NpuGuestBridgeTest {
     @Test fun exposesOnlyTheLayerDirectoryAndKeepsExistingVulkanPaths() {
         val root = installAssets()
         val environment = mutableListOf("VK_ADD_IMPLICIT_LAYER_PATH=/old", "FOO=bar", "VK_ADD_IMPLICIT_LAYER_PATH=/other:/more")
-        val config = requireNotNull(NpuGuestBridge.config(files, libraries, environment))
+        val config = requireNotNull(NpuGuestBridge.config(files, libraries, environment, VelaHtp.V81))
 
         assertEquals("${File(root, "layers").absolutePath}:/opt/droiddeck-vela", config.layerBind)
         config.configureEnvironment(environment)
@@ -86,9 +86,9 @@ class NpuGuestBridgeTest {
     @Test fun npusrRequiresItsOwnAssetsAndDisablesFsr() {
         installAssets()
         val environment = mutableListOf("VELA_NPU=0", "VELA_NPUSR=1")
-        assertNull(NpuGuestBridge.config(files, libraries, environment))
+        assertNull(NpuGuestBridge.config(files, libraries, environment, VelaHtp.V81))
         installAssets(layer = "npusr")
-        val config = requireNotNull(NpuGuestBridge.config(files, libraries, environment))
+        val config = requireNotNull(NpuGuestBridge.config(files, libraries, environment, VelaHtp.V81))
         config.configureEnvironment(environment)
         assertEquals(listOf(
             "VK_ADD_IMPLICIT_LAYER_PATH=/opt/droiddeck-vela", "VELA_NPU=0", "VELA_NPUSR=1", "VELA_NPUSR_MODEL=cunny_hq",
@@ -99,18 +99,51 @@ class NpuGuestBridgeTest {
         assertEquals(listOf("VELA_NPUSR_MODEL=cunny"), withModel.filter { it.startsWith("VELA_NPUSR_MODEL=") })
     }
 
-    private fun config(vararg environment: String) = NpuGuestBridge.config(files, libraries, environment.toList())
+    @Test fun recognizesOnlyTheSupportedSocFamilies() {
+        for (model in listOf("SM8750", "SM8750P", " sm8750-ab ")) {
+            assertEquals(VelaHtp.V79, VelaHtp.forSoc(model))
+        }
+        for (model in listOf("SM8850", "SM8850P", "SM8850-AC")) {
+            assertEquals(VelaHtp.V81, VelaHtp.forSoc(model))
+        }
+        for (model in listOf(null, "", "unknown", "SM8650", "SM87501", "SM8840", "sun")) {
+            assertNull(VelaHtp.forSoc(model))
+        }
+    }
 
-    private fun installAssets(directory: String = "vela", layer: String = "npu"): File {
+    @Test fun neverUsesAnotherHtpGenerationAsFallback() {
+        val v81 = installAssets()
+        val v79 = installAssets("vela37", chip = VelaHtp.V79)
+        assertEquals(v79, requireNotNull(config(chip = VelaHtp.V79)).root)
+        assertEquals(v81, requireNotNull(config(chip = VelaHtp.V81)).root)
+
+        for (asset in listOf(
+            File(v79, VelaHtp.V79.skel),
+            File(VelaHtp.V79.graphs(v79), "test.bin"),
+            File(libraries, VelaHtp.V79.stub),
+        )) {
+            check(asset.delete())
+            assertNull(config(chip = VelaHtp.V79))
+            assertEquals(v81, requireNotNull(config(chip = VelaHtp.V81)).root)
+            touch(asset)
+        }
+    }
+
+    private fun config(vararg environment: String, chip: VelaHtp = VelaHtp.V81) =
+        NpuGuestBridge.config(files, libraries, environment.toList(), chip)
+
+    private fun installAssets(
+        directory: String = "vela", layer: String = "npu", chip: VelaHtp = VelaHtp.V81,
+    ): File {
         val root = File(files, "npu/$directory")
         listOf(
             File(root, "layers/VkLayer_VELA_$layer.json"),
             File(root, "layers/libVkLayer_VELA_$layer.so"),
-            File(root, "adsp/libQnnHtpV81Skel.so"),
-            File(root, "graphs/v81/test.bin"),
+            File(root, chip.skel),
+            File(chip.graphs(root), "test.bin"),
             File(libraries, "libQnnHtp.so"),
             File(libraries, "libQnnSystem.so"),
-            File(libraries, "libQnnHtpV81Stub.so"),
+            File(libraries, chip.stub),
             File(libraries, "libQnnHtpPrepare.so"),
         ).forEach(::touch)
         return root
