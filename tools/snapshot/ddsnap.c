@@ -1318,20 +1318,25 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
   char *f;
   switch (kind) {
     case OBJ_PIPE: {
-      // Read ends hold the pending data; the session is killed after the dump, so reading it is fine.
-      long fl = syscall(SYS_fcntl, ofd, F_GETFL);
-      if ((fl & O_ACCMODE) == O_WRONLY) {
-        char p2[64];
-        snprintf(p2, sizeof(p2), "/proc/self/fd/%d", ofd);
-        int r = (int)syscall(SYS_openat, AT_FDCWD, p2, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0);
-        if (r < 0) break;
-        ofd = r;
-      } else {
-        syscall(SYS_fcntl, ofd, F_SETFL, fl | O_NONBLOCK);
+      // The pending data is copied, not read: ofd shares the program's open file, its flags and its data,
+      // and a save that fails leaves the program running on them (a Wine client whose server pipe turned
+      // nonblocking and empty ends with "wine client error ... read: Resource temporarily unavailable").
+      char p2[64];
+      snprintf(p2, sizeof(p2), "/proc/self/fd/%d", ofd);
+      int r = (int)syscall(SYS_openat, AT_FDCWD, p2, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0);
+      if (r < 0) break;
+      int copy[2];
+      if (pipe2(copy, O_CLOEXEC | O_NONBLOCK) == 0) {
+        long size = syscall(SYS_fcntl, r, F_GETPIPE_SZ);
+        if (size > 0) syscall(SYS_fcntl, copy[1], F_SETPIPE_SZ, size);
+        char buf[65536];
+        long n;
+        if (tee(r, copy[1], SIZE_MAX, SPLICE_F_NONBLOCK) > 0)
+          while ((n = syscall(SYS_read, copy[0], buf, sizeof(buf))) > 0) obj_append(o, buf, (size_t)n);
+        close(copy[0]);
+        close(copy[1]);
       }
-      char buf[65536];
-      long n;
-      while ((n = syscall(SYS_read, ofd, buf, sizeof(buf))) > 0) obj_append(o, buf, (size_t)n);
+      close(r);
       break;
     }
     case OBJ_UNIX: {

@@ -87,7 +87,9 @@ path points into it.
    own listening sockets; `/proc/net/unix` is closed to apps on newer Android. A checkpoint takes
    20 to 250 ms per process. A save that fails after this has the shims build their state again.
 2. Every thread of every process is seized and interrupted with ptrace; the set is collected again
-   until it holds still. A thread in a system call is rewound to re-issue it.
+   until it holds still. A thread in a system call is rewound to re-issue it. A save given up lets
+   every thread go before ddsnap exits: a thread a step or an injected call left in its SIGTRAP stop
+   would otherwise get that SIGTRAP once its tracer is gone, which ends the process.
 3. Per process: registers, FP state, TLS, signal state and limits, the command line, auxv and the
    kernel's layout fields; every descriptor, classified into shared objects by identity (pipes,
    socket pairs, TCP pairs, eventfds, timerfds with their pending expiries, epoll sets, pidfds,
@@ -97,6 +99,9 @@ path points into it.
    a view of the object with its written pages on top. Kept as a copy, a game would never see the
    flag wineserver sets there when its X connection has input, and wineserver stops watching that
    connection until the game drains it: no keyboard or mouse after a thaw.
+   A pipe's pending data is copied with `tee()` through a pipe of ddsnap's own: read from the
+   program's pipe, it would leave a failed save's session with the data gone and the pipe nonblocking
+   (Wine's `wine client error … read: Resource temporarily unavailable`).
    Shared memory reached only through a mapping is read without making it grow: swapped pages are
    called back (`MADV_WILLNEED`), `mincore()` then tells written pages from holes, and holes are not
    read. The native hook maps a 32 MB table in every process and writes a few pages of it; read
