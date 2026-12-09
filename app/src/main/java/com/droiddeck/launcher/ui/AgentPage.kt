@@ -91,6 +91,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -108,6 +109,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -151,6 +153,25 @@ internal fun AgentPage(
     modifier: Modifier, inputModifier: Modifier = Modifier, visible: Boolean = true, startTyping: Boolean = true, hidesPet: Boolean = true,
     menuSlot: AgentMenuSlot? = null,
 ) = AgentPageContent(modifier, inputModifier, visible, hidesPet, menuSlot)
+
+/** The keyboard's height in pixels, given by a host window whose Compose content sees no keyboard; null in other windows. */
+internal val LocalWindowKeyboard = androidx.compose.runtime.compositionLocalOf<Int?> { null }
+
+@Composable
+private fun keyboardHeight(): Int =
+    WindowInsets.ime.getBottom(LocalDensity.current).takeIf { it > 0 } ?: LocalWindowKeyboard.current ?: 0
+
+/** [imePadding], or where the host window gives the keyboard's height instead, room for the part of this node it covers. */
+private fun Modifier.keyboardPadding(): Modifier = composed {
+    val keyboard = LocalWindowKeyboard.current
+    if (keyboard == null || WindowInsets.ime.getBottom(LocalDensity.current) > 0) imePadding() else {
+        val window = LocalView.current.rootView
+        var bottom by remember { mutableStateOf(0f) }
+        val covered = (bottom - (window.height - keyboard)).coerceAtLeast(0f)
+        onGloballyPositioned { bottom = it.boundsInWindow().bottom }
+            .padding(bottom = with(LocalDensity.current) { covered.toDp() })
+    }
+}
 
 // Lab overlays run against the installed APK, so these entry points keep their JVM signatures.
 @Suppress("UNUSED_PARAMETER")
@@ -250,7 +271,7 @@ private fun AgentPageContent(
         onDispose { menuSlot.content = null }
     }
     // The keyboard leaves too little height for a panel and the editor together, so typing closes the panel.
-    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val keyboardOpen = keyboardHeight() > 0
     LaunchedEffect(keyboardOpen) { if (keyboardOpen && (panel == AgentPanel.MODEL || panel == AgentPanel.USAGE)) panel = AgentPanel.NONE }
     // History, processes and tools take the whole page, which would hide an approval the turn is waiting on.
     LaunchedEffect(AgentHost.approvals.size, panel) {
@@ -260,7 +281,7 @@ private fun AgentPageContent(
     // On a short page the picker would take it all and leave no conversation, so it scrolls within a share of the page.
     val panelMax = maxHeight * 0.5f
     Column(
-        Modifier.fillMaxSize().imePadding().onPreviewKeyEvent { e ->
+        Modifier.fillMaxSize().keyboardPadding().onPreviewKeyEvent { e ->
             val k = e.nativeKeyEvent
             if (k.keyCode != KeyEvent.KEYCODE_BUTTON_Y || composer.focused) return@onPreviewKeyEvent false
             if (k.action == KeyEvent.ACTION_UP) composer.open()
@@ -766,7 +787,7 @@ private fun AgentComposer(
         }
         draft = ""
     }
-    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val keyboardOpen = keyboardHeight() > 0
     Column(Modifier.fillMaxWidth().padding(bottom = if (keyboardOpen) 4.dp else 8.dp)) {
         if (labOpen) AgentLabCard()
         AgentHost.approvals.firstOrNull()?.let { AgentApprovalCard(it, AgentHost.approvals.size - 1) }
@@ -828,7 +849,7 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
     LaunchedEffect(composer.focusRequests) { if (composer.hasUnconsumedFocusRequest()) runCatching { field.requestFocus() } }
     val picks = LocalActivityResultRegistryOwner.current != null
     val density = LocalDensity.current
-    val imeHeight = WindowInsets.ime.getBottom(density)
+    val imeHeight = keyboardHeight()
     LaunchedEffect(imeHeight) {
         val height = with(density) { imeHeight.toDp() }
         if (height > composer.keyboardHeight) composer.keyboardHeight = height
