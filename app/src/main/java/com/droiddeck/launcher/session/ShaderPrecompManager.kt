@@ -44,6 +44,7 @@ object ShaderPrecompManager {
     private var worker: Thread? = null
     private var cancelFlag = AtomicBoolean(false)
     private val generation = AtomicInteger()
+    @Volatile private var latestGames: List<Library.SteamGame> = emptyList()
 
     internal fun findArchives(shaderDir: File): List<File> {
         val root = File(shaderDir, "fozpipelinesv6")
@@ -133,6 +134,7 @@ object ShaderPrecompManager {
 
     fun refreshAsync(context: Context, games: List<Library.SteamGame>) {
         val app = context.applicationContext
+        latestGames = games
         val stamp = generation.get()
         Thread({
             val fresh = runCatching { scan(app, games) }.getOrNull() ?: return@Thread
@@ -212,7 +214,11 @@ object ShaderPrecompManager {
         } finally {
             val fresh = runCatching { scan(context, games) }.getOrDefault(uiState)
             val failed = failures.takeIf { it.isNotEmpty() }?.joinToString(", ")
-            mainHandler.post { generation.incrementAndGet(); uiState = fresh.copy(running = null, clearing = false, failed = failed) }
+            mainHandler.post {
+                generation.incrementAndGet()
+                uiState = fresh.copy(running = null, clearing = false, failed = failed)
+                if (latestGames != games) refreshAsync(context, latestGames)
+            }
         }
     }
 
@@ -224,7 +230,11 @@ object ShaderPrecompManager {
                 runCatching { scan(app, games) }.getOrNull()?.ready?.forEach { ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR)) }
             } finally {
                 val fresh = runCatching { scan(app, games) }.getOrDefault(uiState)
-                mainHandler.post { generation.incrementAndGet(); uiState = fresh.copy(running = uiState.running, clearing = false, failed = null) }
+                mainHandler.post {
+                    generation.incrementAndGet()
+                    uiState = fresh.copy(running = uiState.running, clearing = false, failed = null)
+                    if (latestGames != games) refreshAsync(app, latestGames)
+                }
             }
         }
         if (!started) uiState = uiState.copy(clearing = false)
