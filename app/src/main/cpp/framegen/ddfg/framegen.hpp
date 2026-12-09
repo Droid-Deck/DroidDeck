@@ -19,7 +19,7 @@ public:
               VkPhysicalDevice phys, VkDevice dev, uint32_t queueFamily, VkQueue queue);
     bool configure(const Config& c);
     bool onResize(VkExtent2D extent, VkFormat colorFormat, bool force = false);
-    void record(VkCommandBuffer cmd, VkImageView prevView, VkImageView currView,
+    bool record(VkCommandBuffer cmd, VkImageView prevView, VkImageView currView,
                 VkImageView outView, float alpha, uint32_t gmSlot = 0,
                 uint32_t synthSlot = 0, bool reuseFlow = false);
     bool destroy();
