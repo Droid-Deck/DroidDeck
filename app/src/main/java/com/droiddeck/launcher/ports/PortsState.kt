@@ -39,9 +39,52 @@ object PortsState {
         private set
     var errors by mutableStateOf<Map<String, String>>(emptyMap())
         private set
-    // Where each port's game files were last copied, for the "done" line.
+    // Where each port's game files were last copied. Kept across restarts, so a set-up port's page reads as done.
     var delivered by mutableStateOf<Map<String, String>>(emptyMap())
         private set
+
+    private fun deliveredFile(app: Context) = File(app.filesDir, "ports/delivered.json")
+
+    private fun readDelivered(app: Context): Map<String, String> = runCatching {
+        val json = org.json.JSONObject(deliveredFile(app).readText())
+        // A folder that is gone counts only when DroidDeck can see the whole of shared storage.
+        val sees = runCatching { !com.droiddeck.launcher.files.AllFilesAccess.missing() }.getOrDefault(false)
+        json.keys().asSequence().associateWith { json.getString(it) }.filterValues { !sees || File(it).exists() }
+    }.getOrDefault(emptyMap())
+
+    private fun markDelivered(app: Context, portId: String, path: String) = main.post {
+        delivered = delivered + (portId to path)
+        val snapshot = delivered
+        worker.execute {
+            runCatching {
+                deliveredFile(app).apply { parentFile?.mkdirs() }.writeText(org.json.JSONObject(snapshot).toString())
+            }.onFailure { Log.w(TAG, "delivered: $it") }
+        }
+    }
+
+    // An action held while the player grants a permission in Android's settings. It runs when they come back with it
+    // granted, so the press that asked isn't lost; coming back without it drops the action.
+    private var waiting: Pair<() -> Boolean, () -> Unit>? = null
+
+    fun whenAllowed(granted: () -> Boolean, ask: () -> Unit, action: () -> Unit) {
+        if (granted()) { waiting = null; action(); return }
+        waiting = granted to action
+        ask()
+    }
+
+    fun resumeWaiting() {
+        val (granted, action) = waiting ?: return
+        waiting = null
+        if (granted()) action()
+    }
+
+    fun canInstall(context: Context) = com.droiddeck.launcher.update.SelfInstaller.canInstall(context)
+
+    fun askInstalls(context: Context) {
+        runCatching {
+            context.startActivity(com.droiddeck.launcher.update.SelfInstaller.permissionIntent(context).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
 
     // Each port's downloads and copies run in the Downloads queue, so they get its progress, speed, ETA, notification and
     // tab; these keys find them again. The rows borrow Steam as their store and carry "recomps:<port>" as their origin.
@@ -80,8 +123,10 @@ object PortsState {
             val all = list.associate { p -> p.id to PortApk.installedAll(app, p) }.filterValues { it.isNotEmpty() }
             val inst = all.mapValues { it.value.first() }
             val bad = PortApk.incompatible(app)
+            val copied = readDelivered(app)
             main.post {
                 ports = list; found = matches; installed = inst; installedAll = all; incompatible = bad
+                delivered = copied + delivered
                 loading = false; loaded = loaded || !offline
                 if (installedAgain) { installedAgain = false; refreshInstalled(app) }
                 if (again) { again = false; refresh(app) }
@@ -226,6 +271,11 @@ object PortsState {
 
     fun installApk(context: Context, port: PortCatalog.Port, apk: PortCatalog.Apk) {
         val app = context.applicationContext
+        // Asked before the download, so granting it doesn't cost a second one.
+        if (!canInstall(app)) {
+            whenAllowed({ canInstall(app) }, { askInstalls(app) }) { installApk(app, port, apk) }
+            return
+        }
         enqueue(app, port, JobKind.APK, app.getString(R.string.ports_job_apk, port.name), apk.size) {
             object : DownloadQueue.DownloadJob {
                 private val stop = AtomicBoolean(false)
@@ -322,7 +372,7 @@ object PortsState {
                         finish(port.id, message, app)
                         throw IllegalStateException(message)
                     }
-                    main.post { delivered = delivered + (port.id to out.absolutePath) }
+                    markDelivered(app, port.id, out.absolutePath)
                     finish(port.id, null, app)
                     return out.absolutePath
                 }
@@ -345,7 +395,7 @@ object PortsState {
                         finish(port.id, e.message ?: e.toString(), app)
                         throw e
                     } ?: run { finish(port.id, null, app); return null }
-                    main.post { delivered = delivered + (port.id to out) }
+                    markDelivered(app, port.id, out)
                     finish(port.id, null, app)
                     return out
                 }
@@ -368,7 +418,7 @@ object PortsState {
                         finish(port.id, e.message ?: e.toString(), app)
                         throw e
                     } ?: run { finish(port.id, null, app); return null }
-                    main.post { delivered = delivered + (port.id to out) }
+                    markDelivered(app, port.id, out)
                     finish(port.id, null, app)
                     return out
                 }
