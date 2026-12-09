@@ -117,22 +117,24 @@ OPENING_ALLOCATOR = r"""
 extern void *__libc_malloc(size_t);
 extern void *__libc_calloc(size_t, size_t);
 extern void *__libc_realloc(void *, size_t);
-static int ready;
+static int busy;
 
 static void start(void) {
-  if (ready) return;
+  if (busy) return;
+  busy = 1;
   int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
   if (fd >= 0) close(fd);
-  ready = 1;
+  busy = 0;
 }
 
 void *malloc(size_t size) { start(); return __libc_malloc(size); }
 void *calloc(size_t count, size_t size) { start(); return __libc_calloc(count, size); }
 void *realloc(void *p, size_t size) { start(); return __libc_realloc(p, size); }
 
-int main(void) {
+int main(int argc, char **argv) {
+  if (argc < 2) return 2;
   char buf[32] = {0};
-  int fd = open("/opt/allocator-probe", O_RDONLY | O_CLOEXEC);
+  int fd = open(argv[1], O_RDONLY | O_CLOEXEC);
   if (fd < 0 || read(fd, buf, sizeof(buf) - 1) <= 0) return 3;
   close(fd);
   fputs(buf, stdout);
@@ -223,9 +225,22 @@ class NativeHookPathSyscallsTest(unittest.TestCase):
     def test_an_allocator_calling_a_hooked_function_while_the_hook_starts_does_not_recurse(self):
         (self.root / "opt/allocator-probe").write_text("in the root\n")
         self.addCleanup((self.root / "opt/allocator-probe").unlink)
-        out = self.run_program([str(self.opening_allocator)], {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook)})
+        out = self.run_program([str(self.opening_allocator), "/opt/allocator-probe"],
+                               {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook)})
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual("in the root\n", out.stdout)
+
+    def test_an_allocator_calling_a_hooked_function_while_binds_load_sees_no_half_built_bind(self):
+        source = Path(self.tmp.name) / "bound"
+        source.mkdir()
+        self.addCleanup(source.rmdir)
+        (source / "probe").write_text("through the bind\n")
+        self.addCleanup((source / "probe").unlink)
+        hook_env = {"DDNATV_ROOT": str(self.root), "DDNATV_BINDS": f"/proc:/proc|{source}:/mnt/bound",
+                    "LD_PRELOAD": str(self.hook)}
+        out = self.run_program([str(self.opening_allocator), "/mnt/bound/probe"], hook_env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual("through the bind\n", out.stdout)
 
 
 if __name__ == "__main__":
