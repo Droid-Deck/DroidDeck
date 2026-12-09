@@ -114,11 +114,11 @@ class GameFileSyncTest {
         val copy = Library.SteamGame(0, "Card Copy", null, Library.ADDED, (0xBEEF0003L shl 32) or 0x02000000L,
             gameFiles = File(context.filesDir, "new-card/Games/Card Copy"))
         val steamCopy = Library.SteamGame(8400, "Card Game", null, "internal", gameFiles = File(context.filesDir, "steam/Card Game"))
-        assertEquals(setOf(kept.gameIdString, single.gameIdString), AddedGames.unmountedShortcuts(context, listOf(copy, steamCopy)))
+        assertEquals(setOf(kept.gameIdString, single.gameIdString), AddedGames.unmountedShortcuts(context, listOf(copy, steamCopy)).keys)
         assertTrue(card.mkdirs())
-        assertEquals(setOf(single.gameIdString), AddedGames.unmountedShortcuts(context, emptyList()))
+        assertEquals(setOf(single.gameIdString), AddedGames.unmountedShortcuts(context, emptyList()).keys)
         assertTrue(solo.mkdirs())
-        assertEquals(emptySet<String>(), AddedGames.unmountedShortcuts(context, emptyList()))
+        assertTrue(AddedGames.unmountedShortcuts(context, emptyList()).isEmpty())
         GameFileSync.syncConfigured(context)
         shortcuts.forEach { assertFalse(File(folder, "${it.name}.steam").exists()) }
         assertTrue(File(folder, "Portal 2.steam").isFile)
@@ -144,12 +144,12 @@ class GameFileSyncTest {
         assertTrue(game.isDirectory)
         assertEquals(
             setOf(java.lang.Long.toUnsignedString((appId shl 32) or 0x02000000L)),
-            AddedGames.unmountedShortcuts(context, emptyList(), canList = { it != bind }),
+            AddedGames.unmountedShortcuts(context, emptyList(), canList = { it != bind }).keys,
         )
         assertTrue(AddedGames.unmountedShortcuts(context, emptyList()).isEmpty())
     }
 
-    @Test fun routedAddedGameKeepsItsFrontendFileWithoutKeepingUninstalledSteamGames() {
+    @Test fun routedAddedGameKeepsItsFrontendFileAfterSteamRegeneratesRoutes() {
         val context = RuntimeEnvironment.getApplication()
         val root = LinuxRuntime.rootDir(context)
         listOf("usr/bin/gamescope", LinuxRuntime.SESSION_SCRIPT.removePrefix("/")).forEach { path ->
@@ -164,7 +164,7 @@ class GameFileSyncTest {
             writeText("\"AppState\"\n{\n\"name\" \"Geometry Wars\"\n\"StateFlags\" \"4\"\n}")
         }
         val appId = 0xC0FFEE20L
-        File(steam, "userdata/42/config/.droiddeck-routes.json").apply {
+        val routes = File(steam, "userdata/42/config/.droiddeck-routes.json").apply {
             parentFile!!.mkdirs()
             writeText(org.json.JSONObject().put(appId.toString(), 620).toString())
         }
@@ -182,10 +182,13 @@ class GameFileSyncTest {
         assertEquals("8400", File(exports, "Geometry Wars.steam").readText())
 
         assertTrue(bind.renameTo(File(bind.parentFile, "routed-card-detached")))
+        routes.writeText("{}")
         assertTrue(native.delete())
-        GameFileSync.syncConfigured(context)
-        assertEquals("620", routed.readText())
-        assertFalse(File(exports, "Geometry Wars.steam").exists())
+        repeat(2) {
+            GameFileSync.syncConfigured(context)
+            assertEquals("620", routed.readText())
+            assertFalse(File(exports, "Geometry Wars.steam").exists())
+        }
 
         SessionPrefs.setAddedGameRemoved(context, game.path, true)
         GameFileSync.syncConfigured(context)

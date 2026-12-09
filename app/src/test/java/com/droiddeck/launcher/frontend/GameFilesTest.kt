@@ -6,6 +6,7 @@ import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -142,7 +143,7 @@ class GameFilesTest {
         assertEquals("user edit", modified.readText())
     }
 
-    @Test fun syncKeepsOnlyVanishedGamesItIsAskedToKeep() {
+    @Test fun legacyInventoryKeepsOnlyVanishedGamesItIsAskedToKeep() {
         val folder = tmp.newFolder()
         val steam = game()
         val second = game("620", "Portal 2")
@@ -150,11 +151,13 @@ class GameFilesTest {
         val dropped = game(java.lang.Long.toUnsignedString((0xC0FFEE03L shl 32) or 0x02000000L), "Card Removed")
         val moved = game(java.lang.Long.toUnsignedString((0xC0FFEE02L shl 32) or 0x02000000L), "Card Tool")
         GameFiles.sync(app, folder, listOf(steam, second, shortcut, dropped, moved))
+        val inventory = File(folder, ".droiddeck-sync.json")
+        inventory.writeText(JSONObject(inventory.readText()).apply { remove("origins") }.toString())
         val renamed = game("620", "Portal 2 Remastered")
         val third = game("1", "New install")
         val movedRenamed = game(moved.gameIdString, "Card Tool Deluxe")
         val keep = setOf(steam.gameIdString, shortcut.gameIdString, moved.gameIdString)
-        GameFiles.sync(app, folder, listOf(renamed, third, movedRenamed), keep = keep)
+        GameFiles.sync(app, folder, listOf(renamed, third, movedRenamed), unmounted = keep.associateWith { it })
         assertEquals("8400", File(folder, GameFiles.filename(steam)).readText())
         assertEquals(shortcut.gameIdString, File(folder, GameFiles.filename(shortcut)).readText())
         assertFalse(File(folder, GameFiles.filename(dropped)).exists())
@@ -169,6 +172,34 @@ class GameFilesTest {
         assertTrue(File(folder, GameFiles.filename(renamed)).isFile)
         assertTrue(File(folder, GameFiles.filename(third)).isFile)
         assertTrue(File(folder, GameFiles.filename(movedRenamed)).isFile)
+    }
+
+    @Test fun nativeSteamExportIsNotKeptByAnUnavailableAddedGamesRoute() {
+        val folder = tmp.newFolder()
+        val game = game("620", "Native Steam Game")
+        val native = File(folder, GameFiles.filename(game))
+        GameFiles.sync(app, folder, listOf(game))
+        assertTrue(native.isFile)
+
+        GameFiles.sync(app, folder, emptyList(), unmounted = mapOf("123456" to "620"))
+
+        assertFalse(native.exists())
+    }
+
+    @Test fun legacyRouteIsRememberedOnceMatchedToAnUnavailableShortcut() {
+        val folder = tmp.newFolder()
+        val game = game("620", "Routed Game")
+        val shortcut = File(folder, GameFiles.filename(game))
+        GameFiles.sync(app, folder, listOf(game))
+        val inventory = File(folder, ".droiddeck-sync.json")
+        inventory.writeText(JSONObject(inventory.readText()).apply { remove("origins") }.toString())
+
+        GameFiles.sync(app, folder, emptyList(), unmounted = mapOf("123456" to "620"))
+        GameFiles.sync(app, folder, emptyList(), unmounted = mapOf("123456" to "123456"))
+        assertEquals("620", shortcut.readText())
+
+        GameFiles.sync(app, folder, emptyList())
+        assertFalse(shortcut.exists())
     }
 
     @Test fun failedExportDoesNotPruneOldInventoryAndNeverOverwritesCollisions() {

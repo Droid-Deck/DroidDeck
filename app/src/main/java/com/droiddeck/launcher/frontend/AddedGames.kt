@@ -416,20 +416,20 @@ object AddedGames {
         context: Context,
         listed: List<Library.SteamGame>,
         canList: (File) -> Boolean = { it.listFiles() != null },
-    ): Set<String> {
+    ): Map<String, String> {
         val gone = roots(context).map { it.host }.filterNot(canList).map { it.path }
-        if (gone.isEmpty()) return emptySet()
+        if (gone.isEmpty()) return emptyMap()
         val removed = SessionPrefs.removedAddedGames(context).toSet()
         val present = listed.filter { it.library == Library.ADDED }.mapNotNull { it.gameFiles?.name?.lowercase() }.toSet()
         val routes = accountConfig(SessionPrefs.activeSteamRoot(context))?.let(::steamRoutes)
-        return buildSet {
+        return buildMap {
             for (entry in AddedExes.list(context)) {
                 val folder = File(entry.folder)
                 if (folder.path in removed || folder.name.lowercase() in present) continue
                 if (gone.none { folder.path == it || inside(folder.path, it) }) continue
                 val appId = SessionPrefs.addedGameStoredAppId(context, folder.path) ?: continue
-                add(com.droiddeck.launcher.stores.epic.EpicClient.gameId(appId))
-                steamRoute(routes, appId)?.let { add(it.toString()) }
+                val origin = com.droiddeck.launcher.stores.epic.EpicClient.gameId(appId)
+                put(origin, steamRoute(routes, appId)?.toString() ?: origin)
             }
         }
     }

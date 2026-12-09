@@ -7,6 +7,8 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.AtomicFile
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.stores.epic.EpicClient
 import androidx.core.util.readText
 import androidx.core.util.writeBytes
 import androidx.core.util.writeText
@@ -20,6 +22,7 @@ object GameFiles {
     private const val MAX_NAME_BYTES = 200
     private const val INVENTORY = ".droiddeck-sync.json"
     private const val FORMAT = "droiddeck-game-files-v1"
+    private const val NON_ADDED = ""
 
     fun readIntent(context: Context, request: Intent): GameRequest? = runCatching {
         if (request.action != Intent.ACTION_VIEW) return null
@@ -144,15 +147,23 @@ object GameFiles {
         if (!target.exists()) AtomicFile(target).writeBytes(art.readBytes())
     }
 
-    @Synchronized fun sync(context: Context, folder: File, games: List<Library.SteamGame>, keep: Set<String> = emptySet()) {
+    @Synchronized fun sync(
+        context: Context,
+        folder: File,
+        games: List<Library.SteamGame>,
+        unmounted: Map<String, String> = emptyMap(),
+    ) {
         require(folder.isDirectory) { context.getString(R.string.gfiles_folder_unavailable) }
         val inventory = child(context, folder, INVENTORY)
-        val previous = if (inventory.exists()) {
-            val record = JSONObject(AtomicFile(inventory).readText())
-            require(record.optString("format") == FORMAT) { context.getString(R.string.gfiles_unrelated_inventory) }
-            record.getJSONObject("games")
-        } else JSONObject()
+        val previousRecord = if (inventory.exists()) {
+            JSONObject(AtomicFile(inventory).readText()).also {
+                require(it.optString("format") == FORMAT) { context.getString(R.string.gfiles_unrelated_inventory) }
+            }
+        } else null
+        val previous = previousRecord?.getJSONObject("games") ?: JSONObject()
+        val previousOrigins = previousRecord?.optJSONObject("origins") ?: JSONObject()
         val next = JSONObject()
+        val nextOrigins = JSONObject()
         val unique = games.distinctBy { it.gameId }
         val names = unique.groupingBy { filename(it).lowercase(java.util.Locale.ROOT) }.eachCount()
         val exports = unique.map { game ->
@@ -165,22 +176,37 @@ object GameFiles {
             val owned = inventoryOwns(context, folder, previous, target, game.gameIdString)
             val file = if (owned && target.exists() &&
                 !matches(target, text)) target else exportNamed(context, folder, game, target.name)
-            if (!existed || owned) next.put(file.name, game.gameIdString)
+            if (!existed || owned) {
+                next.put(file.name, game.gameIdString)
+                val origin = if (game.library != Library.ADDED) NON_ADDED else game.gameFiles?.path
+                    ?.let { SessionPrefs.addedGameStoredAppId(context, it) }?.let(EpicClient::gameId)
+                if (origin != null) nextOrigins.put(file.name, origin)
+            }
             file
         }
-        val kept = keep - unique.map { it.gameIdString }.toSet()
+        val listedIds = unique.map { it.gameIdString }.toSet()
+        val legacyRoutes = unmounted.entries.groupBy({ it.value }, { it.key })
         for (name in previous.keys()) {
             val id = previous.getString(name)
             if (!next.has(name) && ours(name) && GameLaunchLink.validId(id)) {
                 val file = child(context, folder, name)
                 if (matches(file, contents(id))) {
                     val retained = exports.any { java.nio.file.Files.isSameFile(it.toPath(), file.toPath()) }
-                    if (!retained && id in kept) next.put(name, id)
-                    else if (!retained) check(file.delete()) { context.getString(R.string.gfiles_remove_failed, name) }
+                    val origin = previousOrigins.opt(name) as? String
+                    // Older inventories know only the exported ID, not the added game's stable shortcut ID.
+                    val recovered = if (origin != null) origin else id.takeIf { it in unmounted }
+                        ?: legacyRoutes[id]?.singleOrNull()
+                    val keep = id !in listedIds && ((recovered != null && recovered in unmounted) || (origin == null && id in legacyRoutes))
+                    if (!retained && keep) {
+                        next.put(name, id)
+                        if (recovered != null) nextOrigins.put(name, recovered)
+                    } else if (!retained) check(file.delete()) { context.getString(R.string.gfiles_remove_failed, name) }
                 }
             }
         }
-        if (previous.toString() != next.toString()) write(inventory, JSONObject().put("format", FORMAT).put("games", next).toString())
+        if (previous.toString() != next.toString() || previousOrigins.toString() != nextOrigins.toString()) {
+            write(inventory, JSONObject().put("format", FORMAT).put("games", next).put("origins", nextOrigins).toString())
+        }
     }
 
     private fun ours(name: String) = name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
