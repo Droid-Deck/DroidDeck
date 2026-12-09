@@ -352,7 +352,8 @@ private fun PortActions(row: PortRow, apk: PortCatalog.Apk?, s: FrontEndState, p
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val lead = Modifier.paneEntry()
         when {
-            mine -> SecondaryButton(stringResource(R.string.ports_cancel), progress = job!!.fraction.takeIf { it > 0f }, modifier = lead.testTag("port-cancel")) {
+            // Once Android has the install (its prompt is open) the job can't be stopped from here; answer the prompt.
+            mine -> SecondaryButton(stringResource(R.string.ports_cancel), enabled = job!!.interruptible, progress = job.fraction.takeIf { it > 0f }, modifier = lead.testTag("port-cancel")) {
                 PortsState.cancel(ctx, p.id, PortsState.JobKind.APK)
             }
             inst == null || switching -> PrimaryButton(

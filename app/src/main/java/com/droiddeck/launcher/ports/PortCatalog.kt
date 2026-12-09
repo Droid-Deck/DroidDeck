@@ -455,7 +455,7 @@ object PortCatalog {
                 if (DECOMP_BUDDY.id !in have.sources) out[at] = have.copy(
                     sources = have.sources + DECOMP_BUDDY.id, downloads = maxOf(have.downloads, p.downloads),
                     aliases = (have.aliases + p.game + p.name.substringBefore(" (").trim()).filter { it.isNotBlank() }.distinct(),
-                    needs = needs,
+                    needs = needs, steamAppIds = have.steamAppIds.ifEmpty { p.steamAppIds },
                 )
             }
         }

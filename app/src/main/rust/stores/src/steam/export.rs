@@ -38,6 +38,38 @@ fn journal_for(root: &Path, app_id: u32, os: &str, branch: &str, target: &Path) 
     root.join(format!("export-{app_id}")).join(format!("{:08x}", crc32fast::hash(key.as_bytes())))
 }
 
+fn claim_target(root: &Path, app_id: u32, target: &Path, journal: &Path) {
+    let owner = root
+        .join(format!("export-{app_id}"))
+        .join(format!("owner-{:08x}", crc32fast::hash(target.display().to_string().as_bytes())));
+    if let Ok(previous) = fs::read_to_string(&owner) {
+        let previous = PathBuf::from(previous.trim());
+        if previous != journal && previous.starts_with(root) {
+            let _ = fs::remove_dir_all(&previous);
+            let _ = fs::remove_file(&previous);
+        }
+    }
+    if let Some(dir) = owner.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let _ = fs::write(&owner, journal.display().to_string());
+}
+
+// Whether [path] (or, when it doesn't exist yet, its nearest existing ancestor) resolves inside [root], links followed.
+fn confined(root: &Path, path: &Path) -> bool {
+    let Ok(root) = root.canonicalize() else { return false };
+    let mut at = path;
+    loop {
+        if fs::symlink_metadata(at).is_ok() {
+            return at.canonicalize().map(|c| c.starts_with(&root)).unwrap_or(false);
+        }
+        match at.parent() {
+            Some(parent) => at = parent,
+            None => return false,
+        }
+    }
+}
+
 pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel: &AtomicBool, events: &dyn Events) -> Value {
     let log = |line: &str| crate::steam::log(line);
     let cancelled = || cancel.load(Ordering::Relaxed);
@@ -57,7 +89,11 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
         .filter(|s| s.allowed_app_ids.is_empty() || s.allowed_app_ids.contains(&req.app_id))
         .cloned()
         .collect();
-    let mut journal = DepotConfigStore::load(journal_for(&req.journal_dir, req.app_id, &req.os, &req.branch, &req.target_dir), plan.build_id);
+    let journal_path = journal_for(&req.journal_dir, req.app_id, &req.os, &req.branch, &req.target_dir);
+    // One journal vouches for a folder at a time: another build written into it (a different branch or OS) makes the
+    // last one's records describe files that are no longer there, so that journal goes.
+    claim_target(&req.journal_dir, req.app_id, &req.target_dir, &journal_path);
+    let mut journal = DepotConfigStore::load(journal_path, plan.build_id);
     log(&format!(
         "export app={} os={} branch={} build={} depots={} to {}",
         req.app_id, req.os, req.branch, plan.build_id, plan.depots.len(), req.target_dir.display()
@@ -236,6 +272,13 @@ pub fn materialize_links(root: &Path, links: &[(String, String)], cancel: &Atomi
                 continue;
             }
             let dest = root.join(link);
+            // A folder inside the export that is itself a link out of it must not carry a copy (or a removal) outside.
+            let parent = dest.parent().unwrap_or(root);
+            if !confined(root, &source) || !confined(root, parent) {
+                pending.remove(i);
+                skipped += 1;
+                continue;
+            }
             // A staging name nothing in the depot has: never delete a path this pass didn't create.
             let base = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let temp = (0u32..)
@@ -268,6 +311,9 @@ pub fn materialize_links(root: &Path, links: &[(String, String)], cancel: &Atomi
             return Err(cancelled_error());
         }
         let dest = root.join(link);
+        if !confined(root, dest.parent().unwrap_or(root)) {
+            continue;
+        }
         if dest.is_dir() && !fs::symlink_metadata(&dest).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
             fs::remove_dir_all(&dest)?;
         } else if fs::symlink_metadata(&dest).is_ok() {
@@ -339,5 +385,38 @@ mod tests {
         assert_eq!((copied, skipped), (0, 1));
         assert!(!root.join("F").exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn never_writes_through_a_folder_that_links_out() {
+        let base = std::env::temp_dir().join(format!("dd-export3-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (root, outside) = (base.join("T"), base.join("outside"));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(root.join("payload"), b"p").unwrap();
+        fs::write(outside.join("alias"), b"keep").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("data")).unwrap();
+        let links = vec![("data/alias".to_string(), "../payload".to_string()), ("data/gone".to_string(), "../missing".to_string())];
+        let (copied, skipped) = materialize_links(&root, &links, &AtomicBool::new(false)).unwrap();
+        assert_eq!((copied, skipped), (0, 2));
+        assert_eq!(fs::read(outside.join("alias")).unwrap(), b"keep");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn another_build_into_the_same_folder_drops_the_last_journal() {
+        let base = std::env::temp_dir().join(format!("dd-export4-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let target = base.join("game");
+        let a = journal_for(&base, 7, "macos", "a", &target);
+        let b = journal_for(&base, 7, "macos", "b", &target);
+        fs::create_dir_all(a.parent().unwrap()).unwrap();
+        fs::write(&a, b"{}").unwrap();
+        claim_target(&base, 7, &target, &a);
+        assert!(a.exists());
+        claim_target(&base, 7, &target, &b);
+        assert!(!a.exists());
+        let _ = fs::remove_dir_all(&base);
     }
 }

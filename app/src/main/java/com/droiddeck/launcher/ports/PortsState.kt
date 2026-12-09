@@ -147,7 +147,8 @@ object PortsState {
 
 
     private fun next(app: Context) {
-        if (ports.any { active(it.id, JobKind.APK) != null }) return
+        // The last job's row turns terminal only once its job returns: wait for it rather than drop the queue.
+        if (ports.any { active(it.id, JobKind.APK) != null }) { if (queue.isNotEmpty()) main.postDelayed({ next(app) }, 1000); return }
         while (queue.isNotEmpty()) {
             val id = queue.removeFirst()
             val port = ports.firstOrNull { it.id == id } ?: continue
@@ -165,7 +166,7 @@ object PortsState {
     fun checkInBackground(context: Context) {
         val now = System.currentTimeMillis()
         if (now - checkedAt < CHECK_EVERY_MS || loading) return
-        if (!java.io.File(context.filesDir, "ports/recompa.json").isFile) return
+        if (listOf("recompa", "decomp-buddy").none { java.io.File(context.filesDir, "ports/$it.json").isFile }) return
         checkedAt = now
         refresh(context, force = loaded)
     }
@@ -194,6 +195,8 @@ object PortsState {
                 private val stop = AtomicBoolean(false)
 
                 override fun run(handle: DownloadQueue.JobHandle): String? {
+                    // A retried row keeps the last attempt's flags: this attempt may be paused until it submits.
+                    handle.interruptible(true)
                     handle.stage(DownloadStage.DOWNLOAD)
                     // Each job its own folder: the queue may run two APK jobs at once.
                     // Old leftovers are swept, never a folder a running job holds (a long download doesn't touch its folder's time).
@@ -232,7 +235,8 @@ object PortsState {
                         val result = PortApk.awaitResult(session, 15 * 60_000L) { stop.get() || handle.isCancelled }
                         // No answer (stopped or timed out): end Android's session too, so its prompt can't still install
                         // this port while the next update in a batch starts.
-                        if (result == null) PortApk.abandon(app, session)
+                        // If Android won't end it, its prompt may still be open: the rest of a batch waits for the player.
+                        if (result == null && !PortApk.abandon(app, session)) main.post { queue.clear() }
                         main.postDelayed({ refreshInstalled(app) }, 1000)
                         when {
                             result == null && (stop.get() || handle.isCancelled) -> { finish(port.id, null, app); return null }
@@ -364,7 +368,7 @@ object PortsState {
         val versions = Regex("(?<![\\d.])\\d+(?:\\.\\d+)+(?!\\d|\\.\\d)").findAll(text).map { it.value.split('.') }.toList()
         for (parts in versions.sortedByDescending { it.size }) {
             val sep = parts.joinToString("[._]")
-            val pattern = Regex("(^|[^0-9])$sep([^0-9]|$)")
+            val pattern = Regex("(^|[^0-9])$sep(?![._]?[0-9])")
             branches.firstOrNull { b -> b.name != "public" && (pattern.containsMatchIn(b.name) || pattern.containsMatchIn(b.description)) }?.let { return it.name }
         }
         return null

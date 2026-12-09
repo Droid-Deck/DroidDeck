@@ -255,6 +255,13 @@ class PortsTest {
         val merged = PortCatalog.merge(recompa, listOf(buddy)).first { it.id == "balatro" }
         assertEquals("Balatro/game", merged.needs.single().path)
         assertEquals(PortCatalog.PathSource.DECOMP_BUDDY, merged.needs.single().pathSource)
+        // Buddy's Steam app id fills in when Recompa names none; Recompa's own stays when it does.
+        val withId = PortCatalog.merge(recompa.map { if (it.id == "balatro") it.copy(steamAppIds = emptySet()) else it },
+            listOf(buddy.copy(steamAppIds = setOf("2379780")))).first { it.id == "balatro" }
+        assertEquals(setOf("2379780"), withId.steamAppIds)
+        val own = PortCatalog.merge(recompa.map { if (it.id == "balatro") it.copy(steamAppIds = setOf("1")) else it },
+            listOf(buddy.copy(steamAppIds = setOf("2379780")))).first { it.id == "balatro" }
+        assertEquals(setOf("1"), own.steamAppIds)
     }
 
     @Test fun copiesOnlyWhatTheInstructionsName() {
@@ -290,6 +297,8 @@ class PortsTest {
             PortsState.SteamBranch("1_5_12620", "", 3), PortsState.SteamBranch("2_5_old", "Patch 2.5", 4), PortsState.SteamBranch("2_51_old", "", 5),
         )
         assertEquals("1_5_12620", PortsState.branchFor("version 1.5.12620 (\"Voidheart\")", b))
+        // A longer version that starts the same is another build.
+        assertEquals("1_5_12620", PortsState.branchFor("version 1.5.12620", listOf(PortsState.SteamBranch("1_5_12620_1", "", 9)) + b))
         assertEquals("2_5_old", PortsState.branchFor("macOS game folder (version 2.5)", b))
         assertNull(PortsState.branchFor("version 3.1", b))
         assertEquals("1_5_12620", PortsState.branchFor("Requires version 1.5.12620.", b))

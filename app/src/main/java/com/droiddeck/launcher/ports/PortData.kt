@@ -145,7 +145,7 @@ object PortData {
 
     // An output this copy (or a stopped one into the same folder) wrote from this very source file, still whole.
     internal fun alreadyCopied(dest: File, item: Item, record: Map<String, String>): Boolean =
-        record[item.rel] == sourceKey(item) && dest.isFile && dest.length() == item.size
+        record[item.rel] == sourceKey(item) && dest.isFile && dest.length() == item.size && item.file.length() == item.size
 
     private fun readRecord(file: File?): MutableMap<String, String> = runCatching {
         val json = org.json.JSONObject(file!!.readText())
@@ -202,9 +202,12 @@ object PortData {
                     z.setLevel(Deflater.BEST_SPEED)
                     for (item in list) {
                         if (cancelled()) throw InterruptedException()
+                        val before = sourceKey(item)
                         z.putNextEntry(ZipEntry(item.rel).apply { time = item.file.lastModified() })
                         pump(item.file, z, item.rel)
                         z.closeEntry()
+                        // A source that changed while it was read fails the archive before it replaces the old one.
+                        if (sourceKey(item) != before || item.file.length() != item.size) throw IOException("${item.rel} changed while it was copied; copy again")
                     }
                 }
             }

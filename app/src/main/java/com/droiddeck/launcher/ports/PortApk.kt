@@ -82,7 +82,8 @@ object PortApk {
             val owner = owner(forks, signers, repo, recorded != null)
             val trust = trust(owner, forks, pkg, signers)
             val apk = owner ?: forks.firstOrNull { it.repo == repo } ?: forks.first()
-            val tag = recorded ?: identify(context, info.applicationInfo?.sourceDir, info.versionName, apk)
+            // A saved tag names a release of the repo that recorded it; another fork sharing the package is identified afresh.
+            val tag = recorded?.takeIf { apk.repo == repo } ?: identify(context, info.applicationInfo?.sourceDir, info.versionName, apk)
             return Installed(pkg, info.versionName, tag, owner?.repo ?: repo, trust)
         }
         return null
@@ -225,13 +226,15 @@ object PortApk {
 
     private val results = ConcurrentHashMap<Int, Result>()
 
-    // Ends a session DroidDeck started and stopped waiting for; a late answer from it is then ignored.
-    fun abandon(context: Context, session: Int) {
-        if (session < 0) return
+    // Ends a session DroidDeck started and stopped waiting for; a late answer from it is then ignored. False when
+    // Android may still hold it open (it refused to abandon a session that still exists).
+    fun abandon(context: Context, session: Int): Boolean {
+        if (session < 0) return true
         sessions.remove(session)
         results.remove(session)
-        runCatching { context.packageManager.packageInstaller.abandonSession(session) }
-            .onFailure { android.util.Log.w("PortApk", "abandon $session: $it") }
+        val installer = context.packageManager.packageInstaller
+        return runCatching { installer.abandonSession(session) }.isSuccess ||
+            runCatching { installer.getSessionInfo(session) == null }.getOrDefault(false)
     }
     private val waiting = ConcurrentHashMap<Int, java.util.concurrent.CountDownLatch>()
 
