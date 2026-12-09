@@ -159,6 +159,15 @@ object SessionSnapshots {
     fun saved(context: Context, id: String? = null): Saved? =
         if (id == null) all(context).firstOrNull { it.id != saving } else if (id == saving) null else read(File(hostDir(context), id))
 
+    /**
+     * [saved], and the slot held in the same step: a Discard that runs between choosing a slot and holding it
+     * would delete what the thaw is about to read. If the discard came first the slot is not there, and the
+     * discard that comes after is refused.
+     */
+    fun reserve(context: Context, id: String? = null): Saved? = synchronized(lock) {
+        saved(context, id).also { held = it?.id }
+    }
+
     fun any(context: Context): Boolean = all(context).isNotEmpty()
 
     /**

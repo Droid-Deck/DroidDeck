@@ -65,7 +65,7 @@ object AgentGuest {
                             SessionEvents.record("agent.ready", mapOf("pid" to it.optInt("pid"), "focus" to it.optBoolean("focus")))
                             readyListener?.invoke()
                         }
-                        "focus.json" -> readJson(File(dir, path))?.let(::recordFocus)
+                        "focus.json" -> readJson(File(dir, path))?.let { recordFocus(this, it) }
                         "keyboard.json" -> readJson(File(dir, path))?.let { recordKeyboard(this, it) }
                         "ime.json" -> readJson(File(dir, path))?.let { recordTextField(this, it) }
                         "wine-ime.json" -> readJson(File(dir, path))?.let { recordGameTextField(this, it) }
@@ -149,20 +149,24 @@ object AgentGuest {
         SessionEvents.record("game.ime.changed", mapOf("textField" to focused, "program" to program, "seq" to snapshot.optInt("seq")))
     }
 
-    private fun recordFocus(snapshot: JSONObject) {
+    private fun recordFocus(source: FileObserver, snapshot: JSONObject) {
         val fields = linkedMapOf<String, Any?>(
             "focusedApp" to snapshot.opt("focusedApp"),
             "focusableApps" to snapshot.optJSONArray("focusableApps")?.toString(),
             "baselayerAppIds" to snapshot.optJSONArray("baselayerAppIds")?.toString(),
         )
         val key = fields.values.joinToString("|")
+        val listener: ((Long) -> Unit)?
         synchronized(lock) {
+            // a read that finished after the next session's agent was started is that session's no longer
+            if (source !== observer) return
             if (key == lastFocusKey) return
             lastFocusKey = key
+            listener = gameFocusListener
         }
         main.post { focusRevision++ }
         SessionEvents.record("focus.changed", fields + ("seq" to snapshot.optInt("seq")))
-        if (snapshot.has("focusedApp")) snapshot.optLong("focusedApp").takeIf { it > 0 }?.let { gameFocusListener?.invoke(it) }
+        if (snapshot.has("focusedApp")) snapshot.optLong("focusedApp").takeIf { it > 0 }?.let { listener?.invoke(it) }
     }
 
     fun hello(context: Context): JSONObject? {

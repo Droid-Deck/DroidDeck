@@ -169,7 +169,8 @@ static size_t proc_pid_text(int kind, const char *in, size_t len, char *out, siz
 // is translated here, or it is opened for writing. [real_ids]: the ids in path are the kernel's already.
 static int open_proc_pid_file(const char *path, int flags, int real_ids) {
     int kind = proc_pid_file(path);
-    if (!kind || (flags & O_ACCMODE) != O_RDONLY || !proc_pids_on()) return -2;
+    // O_DIRECTORY on a file is the kernel's to refuse (ENOTDIR), not a reason to hand out a memory file
+    if (!kind || (flags & O_ACCMODE) != O_RDONLY || (flags & O_DIRECTORY) || !proc_pids_on()) return -2;
     char real_path[PATH_MAX];
     const char *real = real_ids ? NULL : proc_pid_path(path, real_path, sizeof(real_path));
     int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)(real ? real : path), O_RDONLY | O_CLOEXEC, 0, 0, 0);

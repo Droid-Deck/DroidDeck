@@ -3608,7 +3608,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             Thread({
                 // pictures already decoded are kept; only new slots are read
                 val images = pictured.mapNotNull { (key, file) ->
-                    (kept[key] ?: runCatching { android.graphics.BitmapFactory.decodeFile(file.path)?.asImageBitmap() }.getOrNull())?.let { key to it }
+                    (kept[key] ?: decodeFrozenPicture(file.path))?.let { key to it }
                 }.toMap()
                 ui.post {
                     val now = frozenSessions.filter { it.frame != null }.mapTo(HashSet()) { "${it.id}@${it.savedAt}" }
@@ -3741,6 +3741,19 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         com.droiddeck.launcher.ui.FrozenHandoff.inFlight = slot
         thawFlight = ThawFlight(slot, image, tile)
     }
+
+    /**
+     * A frozen session's picture for the list and the card it flies out of, kept decoded for every slot while
+     * the launcher lives: read at about 960 px on its long edge, a quarter of what a full-size one holds.
+     */
+    private fun decodeFrozenPicture(path: String): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(path, bounds)
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 960) sample *= 2
+        val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        android.graphics.BitmapFactory.decodeFile(path, options)?.asImageBitmap()
+    }.getOrNull()
 
     private fun thawSession(slot: String? = frozenSessions.firstOrNull()?.id): Boolean =
         startSession(Intent(this, SessionActivity::class.java)

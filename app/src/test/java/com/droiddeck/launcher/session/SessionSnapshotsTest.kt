@@ -206,6 +206,19 @@ class SessionSnapshotsTest {
         assertNotNull(SessionSnapshots.saved(app, "fA"))
     }
 
+    @Test fun aSlotIsChosenAndHeldInOneStepSoADiscardCannotTakeItBetween() {
+        slot("fA", 1L)
+        val reserved = SessionSnapshots.reserve(app, "fA")
+        assertEquals("fA", reserved?.id)
+        assertFalse(SessionSnapshots.purge(app, "fA"))
+        assertTrue(File(base, "fA").exists())
+        SessionSnapshots.held = null
+        assertTrue(SessionSnapshots.purge(app, "fA"))
+        // a discard that came first leaves nothing to hold
+        assertNull(SessionSnapshots.reserve(app, "fA"))
+        assertNull(SessionSnapshots.held)
+    }
+
     @Test fun aRetryAfterADumpThatEndedProcessesStaysDestructive() {
         val dumpFailed = SessionSnapshots.Failure("ddsnap: dump failed", untouched = false)
         val preflight = SessionSnapshots.Failure("the native userland is not available", untouched = true)

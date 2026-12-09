@@ -184,6 +184,8 @@ class SessionService : Service() {
         updateSuspendPolicy()
     }
     @Volatile private var sessionGen = 0
+    // Whose session the game-focus listener belongs to: a deletion it started for an earlier one is dropped
+    @Volatile private var focusOwner: Any? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -390,14 +392,22 @@ class SessionService : Service() {
         thawCancelled = false
         val thaw = intent?.getBooleanExtra(EXTRA_RESTORE_SNAPSHOT, false) == true && SessionState.mode == MODE_STEAM
         val thawSlot = if (thaw) intent?.getStringExtra(EXTRA_SNAPSHOT_SLOT) else null
-        restoreFrom = if (thaw) SessionSnapshots.saved(this, thawSlot) else null
+        // chosen and held in one step, so a Discard cannot take it in between
+        restoreFrom = if (thaw) SessionSnapshots.reserve(this, thawSlot) else null
         restoreMissing = thaw && restoreFrom == null
-        SessionSnapshots.held = restoreFrom?.id
+        if (restoreFrom == null) SessionSnapshots.held = null
         // A game started afresh rewrites caches in its Wine prefix that the frozen sessions of that game have
         // mapped, so those cannot be thawed any more: they go, but for the one this session was thawed from.
+        // The game a thawed session was restored with is reported in front again as it comes up: that is no
+        // launch, so it takes nothing (a game started afresh in it, or in any other session, does).
         val appContext = applicationContext
+        val owner = Any()
+        focusOwner = owner
+        val restoredGame = restoreFrom?.gameId
         com.droiddeck.launcher.agent.AgentGuest.gameFocusListener = { appId ->
-            if (appId != STEAM_UI_APP) Thread({ SessionSnapshots.discardForGame(appContext, appId.toString()) }, "snapshot-restarted-game").start()
+            if (appId != STEAM_UI_APP && appId.toString() != restoredGame) Thread({
+                if (focusOwner === owner && SessionState.running) SessionSnapshots.discardForGame(appContext, appId.toString())
+            }, "snapshot-restarted-game").start()
         }
         // The frozen sessions stay as they are; only the GPU memory staged for the last one running goes,
         // or is put where the one being thawed looks for it.
@@ -2642,6 +2652,7 @@ class SessionService : Service() {
         // A thawed session that ran and ends without being frozen again has moved on from what was saved.
         // One that never came up keeps it, to be thawed again or discarded.
         com.droiddeck.launcher.agent.AgentGuest.gameFocusListener = null
+        focusOwner = null
         SessionSnapshots.held = null
         restoreFrom?.takeIf { !snapshotSaved && !thawCancelled && SessionState.firstFrameSeen }?.let { thawed ->
             restoreFrom = null
