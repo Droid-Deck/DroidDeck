@@ -132,6 +132,21 @@ class UpdatesMenuSourcesTest {
         assertNull(menu.stage)
     }
 
+    @Test
+    fun historicalPreviewCanOnlyBeInstalledFromTheSelectedSource() {
+        menu.actions().onFollow(AppUpdates.Follow(AppUpdates.Channel.NIGHTLY))
+        val newest = release("preview-new")
+        val older = release("preview-old")
+        menu.catalog = AppUpdates.Catalog(
+            null, newest, emptyList(), 0L, sourceId = menu.follow.sourceId, previews = listOf(newest, older),
+        )
+        menu.actions().onInstall(release("preview-old"))
+        assertFalse(menu.askPermission)
+
+        menu.actions().onInstall(older)
+        assertTrue(menu.askPermission)
+    }
+
     private fun release(tag: String) = AppUpdates.Release(
         tag, tag, "", "a".repeat(40), 0, "1.0.0", BuildConfig.VERSION_CODE, 0L, "",
         AppUpdates.Apk(

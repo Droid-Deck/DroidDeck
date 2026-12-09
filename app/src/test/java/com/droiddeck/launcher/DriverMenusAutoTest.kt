@@ -7,7 +7,6 @@ import android.os.Looper
 import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.session.QuestExperimental
 import com.droiddeck.launcher.session.SessionPrefs
-import com.droiddeck.launcher.gpu.TurnipReleases
 import com.droiddeck.launcher.gpu.TpUbwcHint
 import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.gpu.TurnipReleases
@@ -67,9 +66,8 @@ class DriverMenusAutoTest {
         ShadowBuild.setModel("Generic phone")
         ShadowBuild.setDevice("generic")
         ReflectionHelpers.setStaticField(VulkanInfo::class.java, "cached", mapOf("device" to "Xclipse 540"))
-        val originalFetch = TurnipReleases.fetch
-        TurnipReleases.fetch = { _, _, _ -> "[]" }
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        TurnipReleases.saveSources(activity, TurnipReleases.sources(activity).map { it.copy(hidden = true) })
         SessionPrefs.setGpuDriverMode(activity, SessionPrefs.GPU_DRIVERS_AUTO)
         SessionPrefs.setAndroidDriver(activity, "old-display")
         SessionPrefs.setLinuxDriver(activity, "old-linux")
@@ -90,7 +88,6 @@ class DriverMenusAutoTest {
             assertEquals("", SessionPrefs.linuxDriver(activity))
             assertTrue(menus.restartPending)
         } finally {
-            TurnipReleases.fetch = originalFetch
             ReflectionHelpers.setStaticField(VulkanInfo::class.java, "cached", null)
             ReflectionHelpers.setStaticField(CompositorHost::class.java, "started", false)
             CompositorHost.displayChoice = null

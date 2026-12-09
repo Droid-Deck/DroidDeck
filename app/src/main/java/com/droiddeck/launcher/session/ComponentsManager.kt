@@ -1711,10 +1711,14 @@ object ComponentsManager {
         val dlls = runCatching {
             readWcp(f) { tar ->
                 val found = HashMap<String, ByteArray>()
+                var entries = 0
                 while (true) {
                     val e = tar.nextTarEntry ?: break
-                    val rel = normalize(e.name)
-                    if (!e.isDirectory && rel.startsWith(dir) && '/' !in rel.removePrefix(dir)) found[rel.removePrefix(dir)] = tar.readBytes()
+                    require(++entries <= MAX_WCP_ENTRIES) { "Component archive has too many entries" }
+                    val rel = safeArchivePath(e)
+                    if (e.isFile && rel.startsWith(dir) && '/' !in rel.removePrefix(dir)) {
+                        found[rel.removePrefix(dir)] = readEntry(tar, e.size, MAX_WCP_FILE_BYTES)
+                    }
                 }
                 found
             }

@@ -247,6 +247,10 @@ object AppUpdates {
         Channel.TEST -> catalog.tests.firstOrNull { it.pr == follow.pr }
     }
 
+    internal fun canOfferDownload(catalog: Catalog, follow: Follow, candidate: Release): Boolean =
+        catalog.sourceId == follow.sourceId && (release(catalog, follow) === candidate ||
+            follow.channel == Channel.NIGHTLY && catalog.previewBuilds.any { it === candidate })
+
     fun offer(catalog: Catalog, follow: Follow, me: Installed = installed()): Offer {
         val r = release(catalog, follow) ?: return Offer.GONE
         if (isRunning(r, me)) return Offer.CURRENT

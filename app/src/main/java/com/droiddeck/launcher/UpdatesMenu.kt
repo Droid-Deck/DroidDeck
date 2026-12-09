@@ -142,7 +142,7 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
         if (stage != null) return
         val selectedCatalog = catalog
         if (selectedCatalog == null || selectedCatalog.sourceId != follow.sourceId ||
-            sources.none { it.id == follow.sourceId } || AppUpdates.release(selectedCatalog, follow) !== r) {
+            sources.none { it.id == follow.sourceId } || !AppUpdates.canOfferDownload(selectedCatalog, follow, r)) {
             error = activity.getString(R.string.upd_no_download)
             return
         }
@@ -168,8 +168,9 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
                     // Each push replaces a test build's APK, so a list read before the push names a file that is gone.
                     if (r.pr <= 0) throw e
                     val fresh = runCatching { AppUpdates.refresh(activity, sourceId) }.getOrNull() ?: throw e
-                    val newer = fresh.tests.firstOrNull { it.tag == r.tag }?.apk?.takeIf { it.url != apk.url || it.sha256 != apk.sha256 } ?: throw e
-                    AppUpdates.installBlock(fresh.tests.first { it.tag == r.tag })?.let { throw e }
+                    val replacement = fresh.tests.firstOrNull { it.tag == r.tag && it.pr == r.pr } ?: throw e
+                    AppUpdates.installBlock(replacement)?.let { throw e }
+                    val newer = replacement.apk?.takeIf { it.url != apk.url || it.sha256 != apk.sha256 } ?: throw e
                     ui.post { percent = 0 }
                     SelfInstaller.download(activity, newer) { pct -> ui.post { percent = pct } }
                 }
