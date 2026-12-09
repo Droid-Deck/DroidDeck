@@ -47,10 +47,13 @@ lands it in the tile (`FrozenHandoff`), and discarding shatters it.
 The virtual pad's files (`SessionSnapshots.keepInput`) are kept with the slot and put back before a
 restore, so the controller works in a thawed session.
 
-Frozen sessions do not depend on each other or on what runs in between: with Sonic Mania and GRIS
-frozen side by side on the Thor, each was thawed and frozen again twice in turn, and a session started
-and quit in between left a frozen one thawable (the restore made two runtime files again). What they
-do depend on:
+Frozen sessions do not depend on each other or on a session of another game that runs in between: with
+Sonic Mania and GRIS frozen side by side on the Thor, each was thawed and frozen again twice in turn,
+and a session started and quit in between left a frozen one thawable (the restore made two runtime
+files again). A later session of the same game is different: it rewrites caches in the game's Wine
+prefix (`.image-cache`, FEX's `DiskCache`) that the frozen processes have mapped, and the thaw then
+fails on the missing file (`open …: -2`). A frozen game should be thawed before the game is started
+afresh. What they do depend on:
 
 - The app build (`meta.json` names it): slots of another build are not offered.
 - The files their programs have mapped. Proton tools count as in use while any session is frozen, so
