@@ -422,6 +422,9 @@ private fun PortDetail(row: PortRow, s: FrontEndState, modifier: Modifier) {
     val ready = inst != null && files.all { it.done } && steps.none { it.state == CheckState.WARN && it.tag == "port-check-access" }
     val passing = steps.count { it.state == CheckState.OK }
     var open by remember(p.id, ready) { mutableStateOf(!ready) }
+    // A failed update leaves the port playable; its error opens the card rather than hide behind Details.
+    val warning = steps.firstOrNull { it.state == CheckState.WARN }?.tag
+    LaunchedEffect(warning) { if (warning != null) open = true }
     BoxWithConstraints(modifier) {
         val stacked = maxWidth < 640.dp
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp).testTag("port-detail-${p.id}")) {
@@ -736,7 +739,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     // Files copied before DroidDeck kept a note of it, or by hand, count when the port's folder or the Download one has them.
     val recorded = PortsState.delivered[PortsState.deliveryKey(p.id, need)]
         // A copy into another build's private folder doesn't serve this one.
-        ?.takeUnless { "/Android/data/" in it && (portTarget == null || !it.startsWith(portTarget.path)) }
+        ?.takeUnless { appFolder.containsMatchIn(it) && (portTarget == null || !it.startsWith(portTarget.path)) }
     var onDisk by remember(key, portTarget?.path) { mutableStateOf<String?>(null) }
     LaunchedEffect(key, portTarget?.path, PortsView.resumes, recorded) {
         onDisk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -906,17 +909,22 @@ private fun holdsGame(dir: File, need: PortCatalog.DataNeed?): Boolean {
     return !dir.list().isNullOrEmpty()
 }
 
-// The same for a ZIP DroidDeck made: its entries, matched by their last path parts.
+// A build's own folder under Android/data, media or obb.
+private val appFolder = Regex("/Android/(data|media|obb)/")
+
+// The same for a ZIP DroidDeck made: its entries, matched by their last path parts. Its writer stores files only, so a
+// named folder is there when something under it is.
 private fun zipHoldsGame(zip: File, need: PortCatalog.DataNeed?): Boolean {
     if (!zip.isFile) return false
-    val entries = java.util.zip.ZipFile(zip).use { z -> z.entries().asSequence().map { it.name.trimEnd('/').lowercase() }.toList() }
-    fun has(name: String): Boolean {
-        val n = name.replace('\\', '/').trim('/').lowercase()
-        return entries.any { it == n || it.endsWith("/$n") }
+    val files = java.util.zip.ZipFile(zip).use { z ->
+        z.entries().asSequence().filterNot { it.isDirectory }.map { "/" + it.name.lowercase() }.toList()
     }
-    need?.fileName?.let { return has(it) }
+    fun norm(name: String) = "/" + name.replace('\\', '/').trim('/').lowercase()
+    fun hasFile(name: String) = norm(name).let { n -> files.any { it.endsWith(n) } }
+    fun has(name: String) = norm(name).let { n -> files.any { it.endsWith(n) || "$n/" in it } }
+    need?.fileName?.let { return hasFile(it) }
     if (need != null && need.names.isNotEmpty()) return need.names.all(::has)
-    return entries.isNotEmpty()
+    return files.isNotEmpty()
 }
 
 // A summary row of the "Game files" group; Change opens its choices under it.

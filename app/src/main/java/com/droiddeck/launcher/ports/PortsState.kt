@@ -60,8 +60,14 @@ object PortsState {
         (all - gone.keys) to gone
     }.getOrDefault(emptyMap<String, String>() to emptyMap())
 
+    // Which mark set each record, so a refresh that checked disk before it doesn't drop it.
+    private var marks = 0L
+    private val markedAt = mutableMapOf<String, Long>()
+
     private fun markDelivered(app: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, path: String) = main.post {
-        delivered = delivered + (deliveryKey(port.id, need) to path)
+        val key = deliveryKey(port.id, need)
+        markedAt[key] = ++marks
+        delivered = delivered + (key to path)
         val snapshot = delivered
         worker.execute {
             runCatching {
@@ -125,6 +131,7 @@ object PortsState {
             return
         }
         loading = true
+        val since = marks
         PortApk.onChanged = { main.post { refreshInstalled(app) } }
         PortApk.onFailed = { pkg, message -> main.post { ports.firstOrNull { pkg in it.packages }?.let { setError(it.id, message) } } }
         worker.execute {
@@ -138,8 +145,8 @@ object PortsState {
             val (copied, gone) = readDelivered(app)
             main.post {
                 ports = list; found = matches; installed = inst; installedAll = all; incompatible = bad
-                // A record made since the check, to another folder, stays.
-                delivered = copied + delivered.filter { (key, path) -> gone[key] != path }
+                // A record made since the check stays.
+                delivered = copied + delivered.filter { (key, path) -> gone[key] != path || (markedAt[key] ?: 0) > since }
                 loading = false; loaded = loaded || !offline
                 if (installedAgain) { installedAgain = false; refreshInstalled(app) }
                 if (again) { again = false; refresh(app) }
