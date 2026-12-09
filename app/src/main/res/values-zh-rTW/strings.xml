@@ -317,6 +317,21 @@
     <string name="mode_suspend_steam_note">「自動」會暫停，並在重新顯示時繼續。「原生」會先讓 Steam 做好睡眠準備。「手動」會等你點擊「繼續」。「從不」則會持續執行。</string>
     <string name="mode_background_downloads">讓下載持續進行</string>
     <string name="mode_background_downloads_hint">Steam 正在下載時，延後在背景暫停。</string>
+    <string name="session_snapshots">儲存至儲存空間</string>
+    <string name="session_snapshots_hint">在工作階段選單中加入「凍結並結束」。整個工作階段（包含遊戲）會在「已凍結」中等候，直到你解凍它，即使重新啟動後也是如此。下次啟動時生效。</string>
+    <string name="drawer_save_quit">凍結並結束</string>
+    <string name="snapshot_saving">正在凍結…</string>
+    <string name="snapshot_freezing">正在凍結…</string>
+    <string name="snapshot_frozen">已凍結</string>
+    <string name="snapshot_thawing">正在解凍…</string>
+    <string name="frozen_session">已凍結</string>
+    <string name="frozen_thaw">解凍</string>
+    <string name="frozen_thaw_game">解凍 %1$s</string>
+    <string name="frozen_discard">捨棄</string>
+    <string name="frozen_detail">%1$s凍結 · %2$s</string>
+    <string name="frozen_empty">沒有已凍結的內容。從工作階段選單凍結後，它會在此等候，直到你解凍或捨棄它。更新應用程式會刪除已凍結的工作階段。</string>
+    <string name="frozen_busy">請先停止執行中的工作階段，才能解凍此工作階段。</string>
+    <string name="snapshot_save_failed">無法儲存工作階段：%1$s</string>
     <string name="mode_suspend_note">「自動」會在背景時暫停，並在重新顯示時繼續。「手動」會等你點擊「繼續」。「從不」則會持續執行。</string>
     <string name="mode_startup">啟動</string>
     <string name="mode_startup_session">啟動時開啟</string>
@@ -597,6 +612,11 @@
     <string name="perf_pace_cores">穩定的遊戲省電執行</string>
     <string name="perf_pace_cores_hint">遊戲影格率穩定時在較慢的核心上執行，一旦跟不上就回到原本的核心。</string>
     <string name="perf_client_ui">用戶端介面</string>
+    <string name="perf_steam_ui">Steam 介面</string>
+    <string name="perf_steam_ui_lite">更輕量的 Steam 介面</string>
+    <string name="perf_steam_ui_lite_hint">關閉 Steam 的模糊效果和較長的裝飾動畫。當 Steam 不使用 GPU 繪製時（大多數 Mali 裝置），它們會拖慢 Big Picture。自動會在這種情況下關閉它們。在 Steam 啟動時生效。</string>
+    <string name="perf_steam_download_pause">使用按鍵時暫停下載</string>
+    <string name="perf_steam_download_pause_hint">按下按鍵時 Steam 下載會暫停，並在最後一次按下 30 秒後繼續，讓 Big Picture 保持流暢。下載頁面開啟時除外。自動會在 Steam 不使用 GPU 繪製時這樣做。在 Steam 啟動時生效。</string>
     <string name="perf_glthread">GL 多執行緒</string>
     <string name="perf_glthread_hint">可能讓 Steam 選單回應更快。</string>
     <string name="perf_zink">Zink：延遲描述元</string>
@@ -875,7 +895,6 @@
     <string name="setup_game_debug_logs_hint">在下次啟動遊戲時加入 Proton、Wine 和圖形診斷資訊。可能降低效能並佔用更多儲存空間。</string>
     <string name="setup_game_debug_logs_restart">重新啟動此工作階段以儲存遊戲偵錯日誌</string>
     <string name="setup_logging_update_failed">無法更新日誌設定。請檢查開關後再試一次。</string>
-    <string name="setup_agent_commands">偵錯工具</string>
     <string name="setup_graphics_logs">詳細圖形記錄</string>
     <string name="setup_steam_gpu_drawing">Steam 介面：GPU 繪製</string>
     <string name="setup_steam_gpu_drawing_hint">使用 Xclipse 驅動程式組合時，Steam 會改用軟體繪製頁面（GPU 繪製曾出現圖塊破損）。若這支手機上顯示正常，開啟此選項可加快 Steam 介面。</string>
@@ -1302,6 +1321,7 @@
     <string name="ctrl_size">按鍵大小</string>
     <string name="ctrl_adaptive">自適應搖桿</string>
     <string name="ctrl_rumble">遊戲震動</string>
+    <string name="ctrl_direct_controller">直連控制器</string>
     <string name="air_triggers_title">紅魔肩鍵</string>
     <string name="air_triggers_open">開啟</string>
     <string name="air_triggers_use">使用肩鍵</string>
@@ -1833,7 +1853,6 @@
     <string name="game_sync_err_steam_library">無法使用 Steam 收藏庫</string>
     <string name="game_sync_err_previous_sd">無法使用先前的 SD 卡收藏庫</string>
     <string name="game_sync_err_game_storage">無法使用遊戲儲存空間</string>
-    <string name="game_sync_err_added_games">無法使用已新增遊戲的資料夾</string>
     <string name="game_sync_err_manifests">無法使用 Steam 資訊清單</string>
     <string name="content_system_many">多種主機</string>
     <string name="fm_drive_internal">內部</string>
@@ -2289,7 +2308,6 @@
     <string name="adbpair_waiting_text">開啟無線偵錯，然後點擊「使用配對碼配對裝置」。</string>
     <string name="adbpair_waiting_long">開啟無線偵錯，然後點擊「使用配對碼配對裝置」。請留在「設定」中：配對碼要輸入在這則通知裡。</string>
     <string name="adbpair_code_label">6 位數配對碼</string>
-    <string name="adbpair_code_hint">點擊「輸入配對碼」，然後輸入「Android 設定」中顯示的 6 位數字。</string>
     <string name="adbpair_title_code">輸入 Wi-Fi 配對碼</string>
     <string name="adbpair_title_retry">請再次輸入配對碼</string>
     <string name="adbpair_enter_code">輸入配對碼</string>
@@ -2414,7 +2432,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK 由系統 PowerVR 執行環境提供。其他 DXVK 套件仍可存放，但搭配此驅動程式時不會套用。</string>
     <string name="gpuinfo_supported">受支援</string>
     <string name="gpuinfo_experimental">實驗性：其驅動程式為測試版本</string>
-    <string name="gpuinfo_a850_experimental">Adreno 850 實驗性支援：需要相容的實驗版顯示驅動程式及遊戲驅動程式；尚未在此裝置上驗證</string>
     <string name="gpuinfo_below_tested">低於已測試的硬體（Adreno 725 及更新機型）：可能無法執行</string>
     <string name="gpuinfo_unsupported">不受支援：沒有適用於此 GPU 的相容圖形後端</string>
     <string name="turnip_rate_limited">已達 GitHub 速率限制 - 請稍後再試</string>
@@ -4166,4 +4183,14 @@
     <string name="glasses_show_shortcut_hint">在遊戲畫面上顯示浮動的 Smart Glasses 按鈕。</string>
     <string name="display_filter_game_profile">正在使用 %1$s 設定檔：%2$s</string>
     <string name="display_filter_default_profile">正在使用預設設定檔：%1$s</string>
+    <string name="settings_search_history">搜尋記錄</string>
+    <string name="settings_search_history_clear">清除搜尋記錄</string>
+    <string name="theme_custom_rgb">RGB 模式</string>
+    <string name="theme_custom_rgb_hint">讓主要顏色和強調色循環顯示彩虹色譜。</string>
+    <string name="theme_custom_rgb_locked">啟用時由 RGB 模式控制。</string>
+    <string name="shader_prep_title">準備著色器</string>
+    <string name="shader_prep_complete">已完成</string>
+    <string name="shader_prep_waiting">等待中</string>
+    <string name="shader_prep_failed">失敗：%1$s</string>
+    <string name="shader_prep_clear">清除著色器快取</string>
 </resources>

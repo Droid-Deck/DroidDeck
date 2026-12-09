@@ -39,7 +39,8 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
         }
         if (!a.hudOn) return@SettingsGroup
         val size = DroidDeckHudSize.from(cfg["hudSize"])
-        ChoiceRow(host, "hud-size", stringResource(R.string.hud_size), stringResource(R.string.hud_size_hint),
+        ChoiceRow(host, "hud-size", stringResource(R.string.hud_size),
+            stringResource(if (size == DroidDeckHudSize.SIDE_STRIP) R.string.hud_size_side_strip_hint else R.string.hud_size_hint),
             listOf(
                 DroidDeckHudSize.FULL to stringResource(R.string.hud_size_full),
                 DroidDeckHudSize.TILES to stringResource(R.string.hud_size_tiles),
@@ -47,6 +48,7 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
                 DroidDeckHudSize.MINIMAL to stringResource(R.string.hud_size_minimal),
                 DroidDeckHudSize.MEGA to stringResource(R.string.hud_size_mega),
                 DroidDeckHudSize.STRIP to stringResource(R.string.hud_size_strip),
+                DroidDeckHudSize.SIDE_STRIP to stringResource(R.string.hud_size_side_strip),
             ),
             size, chipModifier = track("hud-size")) { a.onHudSetting("hudSize", it.token) }
         ChoiceRow(host, "hud-hold", stringResource(R.string.hud_hold), null,
@@ -60,7 +62,7 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
             chipModifier = track("hud-snap")) { a.onHudSetting("hudSnap", flag(it)) }
     }
     if (GpuClockPin.supported) GpuClockGroup(host, a.gpuClockPin, track("gpuclock"), a.onGpuClockPin)
-    if (a.dashboardAvailable && a.secondScreenDisplays.isNotEmpty()) BottomStripSettings(host, track)
+    if (a.sessionPanelsAvailable && a.secondScreenDisplays.isNotEmpty()) BottomStatsSettings(host, track)
     if (!a.hudOn) return
 
     SettingsGroup(stringResource(R.string.hud_group_look), key = "performance-hud-look") {
@@ -141,21 +143,15 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
 private fun flag(on: Boolean) = if (on) "1" else "0"
 
 @Composable
-private fun BottomStripSettings(host: MenuHost, track: (String) -> Modifier) {
+private fun BottomStatsSettings(host: MenuHost, track: (String) -> Modifier) {
     val context = LocalContext.current
     var hudOn by remember { mutableStateOf(SessionPrefs.bottomHud(context)) }
-    var onTabs by remember { mutableStateOf(SessionPrefs.bottomStripOnTabs(context)) }
     var shown by remember { mutableStateOf(SessionPrefs.bottomStripMetrics(context)) }
     SettingsGroup(stringResource(R.string.bottom_hud_group), key = "performance-bottom-hud") {
         ToggleRow(host, "bottom-hud", stringResource(R.string.bottom_hud_group), null, hudOn,
             chipModifier = track("bottom-hud")) { on ->
             hudOn = on
             SessionPrefs.setBottomHud(context, on)
-        }
-        ToggleRow(host, "bottom-strip-tabs", stringResource(R.string.bottom_strip_tabs), null, onTabs,
-            enabled = hudOn, chipModifier = track("bottom-strip-tabs")) { on ->
-            onTabs = on
-            SessionPrefs.setBottomStripOnTabs(context, on)
         }
         for ((metric, label) in BOTTOM_STRIP_ROWS) {
             ToggleRow(host, "bottom-strip-${metric.id}", stringResource(label), null, metric in shown,
