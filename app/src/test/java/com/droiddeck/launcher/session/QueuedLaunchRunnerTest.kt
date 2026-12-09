@@ -25,15 +25,48 @@ class QueuedLaunchRunnerTest {
     }
 
     private class Owner(clock: Clock, queue: QueuedLaunch<String>, val state: State) {
-        class State { var blocked = true; var busy = false }
+        class State { var blocked = true; var busy = false; var resumed = true }
         val started = mutableListOf<String>()
         val runner = QueuedLaunchRunner(
-            queue = queue, now = { clock.now }, blocked = { state.blocked }, busy = { state.busy },
+            queue = queue, now = { clock.now }, blocked = { state.blocked || !state.resumed }, busy = { state.busy },
             schedule = clock::schedule, unschedule = clock::cancel, start = { started += it }, retryMs = 2_000,
         )
     }
 
     private val minute = 60_000L
+
+    @Test fun aBackgroundVerificationLeavesTheLaunchQueuedUntilResume() {
+        val clock = Clock()
+        val state = Owner.State().apply { blocked = false; resumed = false }
+        val queue = QueuedLaunch<String>(15 * minute).also { it.queue("steam", 0) }
+        val owner = Owner(clock, queue, state)
+        owner.runner.poke()
+        clock.advance(1)
+        assertEquals(emptyList<String>(), owner.started)
+        assertEquals("steam", queue.launch)
+
+        state.resumed = true
+        owner.runner.poke()
+        clock.advance(1)
+        assertEquals(listOf("steam"), owner.started)
+    }
+
+    @Test fun pausingAfterTheAttemptIsPostedDoesNotConsumeTheLaunch() {
+        val clock = Clock()
+        val state = Owner.State().apply { blocked = false }
+        val queue = QueuedLaunch<String>(15 * minute).also { it.queue("steam", 0) }
+        val owner = Owner(clock, queue, state)
+        owner.runner.poke()
+        state.resumed = false
+        clock.advance(1)
+        assertEquals(emptyList<String>(), owner.started)
+        assertEquals("steam", queue.launch)
+
+        state.resumed = true
+        owner.runner.poke()
+        clock.advance(1)
+        assertEquals(listOf("steam"), owner.started)
+    }
 
     @Test fun aLaunchWaitsWhileTheSettingBlocksItAndStartsOnceItDoesNot() {
         val clock = Clock()

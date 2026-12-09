@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.droiddeck.launcher.R
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
@@ -33,6 +34,39 @@ class WirelessAdbShellTest {
         for (name in listOf("wireless-adb-cert.pem", "wireless-adb-key.pem", "wireless-adb-host.txt", "wireless-adb-connection.txt")) {
             File(context.noBackupFilesDir, name).delete()
         }
+    }
+
+    @Test
+    fun partialRecoveryFailureIsNotRetriedAsAStaleConnection() {
+        val failure = WirelessAdbFix.LegacySyncRecoveryException("sync mode read failed")
+        var discoveries = 0
+        val error = assertThrows(WirelessAdbFix.LegacySyncRecoveryException::class.java) {
+            WirelessAdbFix.connectUsingSavedAddress(context, WirelessAdbFix.SavedConnection("127.0.0.1", 37123),
+                discoverPort = { _, _, _ -> discoveries++; throw java.io.IOException("discovery failed") },
+            ) { _, _ -> throw failure }
+        }
+
+        assertSame(failure, error)
+        assertEquals(0, discoveries)
+    }
+
+    @Test
+    fun staleConnectionStillRetriesTheRediscoveredPort() {
+        val attempts = mutableListOf<Int>()
+        val result = WirelessAdbFix.connectUsingSavedAddress(context, WirelessAdbFix.SavedConnection("127.0.0.1", 37123),
+            discoverPort = { _, host, excluded ->
+                assertEquals("127.0.0.1", host)
+                assertEquals(37123, excluded)
+                38234
+            },
+        ) { _, port ->
+            attempts += port
+            if (port == 37123) throw java.io.IOException("stale port")
+            "connected"
+        }
+
+        assertEquals("connected", result)
+        assertEquals(listOf(37123, 38234), attempts)
     }
 
     @Test

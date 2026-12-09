@@ -26,9 +26,20 @@ object WirelessAdbFix {
     private const val WIRELESS_START_MS = 2_000L
     private const val NETWORK_PROMPT_MS = 30_000L
 
-    private data class SavedConnection(val host: String, val port: Int?)
+    internal data class SavedConnection(val host: String, val port: Int?)
 
     internal class LegacySyncRecoveryException(message: String) : IllegalStateException(message)
+
+    class Operation {
+        private var active = true
+
+        @Synchronized fun cancel() { active = false }
+        @Synchronized fun isCurrent(): Boolean = active
+        @Synchronized fun commit(action: () -> Unit) {
+            check(active) { "Wireless ADB operation cancelled" }
+            action()
+        }
+    }
 
     internal data class ShellResult(val exitCode: Int, val output: String, val allOutput: String = output)
 
@@ -117,11 +128,12 @@ object WirelessAdbFix {
         )
         if (!enabled || !legacySyncPending || !normal.confirmed) return normal
         val recovery = LegacyDeviceConfigSync.recover(guardedShell)
+        val confirmed = recovery.confirmed && stillCurrent()
         return normal.copy(
-            confirmed = recovery.confirmed,
+            confirmed = confirmed,
             diagnostics = "$diagnostics\n${recovery.diagnostics}",
-            legacySyncRecovered = recovery.confirmed,
-            legacySyncFailure = !recovery.confirmed,
+            legacySyncRecovered = confirmed,
+            legacySyncFailure = !confirmed,
         )
     }
 
@@ -390,15 +402,15 @@ object WirelessAdbFix {
     @Synchronized
     fun setChildProcessLimit(
         context: Context, host: String, port: Int, enabled: Boolean,
-        recoverLegacySync: Boolean = false, stillCurrent: () -> Boolean = { true },
+        recoverLegacySync: Boolean = false, operation: Operation = Operation(),
     ) {
-        check(stillCurrent()) { "Wireless ADB operation cancelled" }
+        check(operation.isCurrent()) { "Wireless ADB operation cancelled" }
         PhantomProcessLimit.clearVerification()
         val legacySyncPending = requireLegacySyncConsent(context, enabled, recoverLegacySync)
         usingLocalHost(host, { context.getString(R.string.adbfix_local_only) }) { localHost ->
             loadOrCreateIdentity(context.applicationContext)
             val result = Kadb.create(localHost, port).use { adb ->
-                val result = changeLimit(enabled, Build.VERSION.SDK_INT, legacySyncPending, recoverLegacySync, stillCurrent) { command ->
+                val result = changeLimit(enabled, Build.VERSION.SDK_INT, legacySyncPending, recoverLegacySync, operation::isCurrent) { command ->
                     val response = adb.shell(command)
                     ShellResult(response.exitCode, response.output, response.allOutput)
                 }
@@ -412,9 +424,11 @@ object WirelessAdbFix {
                 }
                 result
             }
-            saveConnection(context, host, port)
-            if (result.legacySyncRecovered) LegacyDeviceConfigSync.clear(context)
-            rememberVerification(context, result.readings)
+            operation.commit {
+                saveConnection(context, host, port)
+                if (result.legacySyncRecovered) LegacyDeviceConfigSync.clear(context)
+                rememberVerification(context, result.readings)
+            }
         }
     }
 
@@ -433,6 +447,7 @@ object WirelessAdbFix {
 
     @Synchronized
     fun refreshUsingSavedPairing(context: Context): Boolean {
+        if (!GlobalSettings.wirelessDebuggingOn(context)) return false
         PhantomProcessLimit.clearVerification()
         return runCatching {
             val readings = usingSavedConnection(context) { host, port ->
@@ -502,25 +517,31 @@ object WirelessAdbFix {
         val saved = savedConnection(appContext)
             ?: error(appContext.getString(R.string.adbfix_no_pairing))
         return usingLocalHost(saved.host, { appContext.getString(R.string.adbfix_local_only) }) {
-            connectUsingSavedAddress(appContext, saved, action)
+            connectUsingSavedAddress(appContext, saved, action = action)
         }
     }
 
-    private fun <T> connectUsingSavedAddress(context: Context, saved: SavedConnection, action: (String, Int) -> T): T {
+    internal fun <T> connectUsingSavedAddress(
+        context: Context,
+        saved: SavedConnection,
+        discoverPort: (Context, String, Int?) -> Int? = ::discoverConnectPort,
+        action: (String, Int) -> T,
+    ): T {
         val cachedPort = saved.port
         if (cachedPort != null) {
             val cachedResult = runCatching {
                 action(saved.host, cachedPort)
             }
             if (cachedResult.isSuccess) return cachedResult.getOrThrow()
-            val discoveredPort = discoverConnectPort(context, saved.host, exclude = cachedPort)
+            cachedResult.exceptionOrNull()?.let { if (it is LegacySyncRecoveryException) throw it }
+            val discoveredPort = discoverPort(context, saved.host, cachedPort)
             return if (discoveredPort != null && discoveredPort != cachedPort) {
                 action(saved.host, discoveredPort)
             } else {
                 cachedResult.getOrThrow()
             }
         } else {
-            val discoveredPort = discoverConnectPort(context, saved.host)
+            val discoveredPort = discoverPort(context, saved.host, null)
                 ?: error(context.getString(R.string.adbfix_enter_address))
             return action(saved.host, discoveredPort)
         }

@@ -43,10 +43,13 @@ expiry and current-setting checks. The old persistent Android 12 acknowledgement
 is no longer trusted.
 
 When a saved pairing exists and a local check blocks Steam, the launcher retries
-a read-only shell check off the UI thread, at most once every 30 seconds. On ROMs
+a read-only shell check off the UI thread, at most once every 30 seconds and only
+while Wireless debugging is on. Turning it off does not trigger background port scans. On ROMs
 that hide DeviceConfig, a computer-only ADB change still needs Wireless debugging
 verification in DroidDeck. The gate exposes that action even on Android versions
-that normally have a Developer options switch.
+that normally have a Developer options switch. A background verification can
+update the setting status, but a queued Steam launch waits until the launcher
+resumes. Its blocking conditions are checked again immediately before dispatch.
 
 The current GuestWorkers launch path remains independent of these settings checks.
 When it handles the session's process count, the launcher reports `UNCOUNTED` and
@@ -84,7 +87,12 @@ before starting either the pairing service or its guide. The confirmed recovery
 intent travels with that pairing session; cancellation starts neither. A canceled
 session must not begin settings writes after its connection-port discovery ends.
 A partial recovery failure refreshes the process status while preserving its
-specific diagnostic and the recovery marker.
+specific diagnostic and the recovery marker. A typed partial-recovery error is
+not retried as a stale connection; port rediscovery still handles connection
+failures. A canceled pairing cannot commit a stale verification or clear the
+recovery marker after its final query returns. Cancellation and result publication
+share an operation lock, so an already-started result commit finishes before
+cancellation returns.
 
 Clear the marker only after the full operation succeeds. These commands have no
 ownership or compare-and-set facility, and a device restart may be needed before

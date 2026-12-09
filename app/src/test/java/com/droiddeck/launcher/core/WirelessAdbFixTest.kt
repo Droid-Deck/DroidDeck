@@ -48,6 +48,50 @@ class WirelessAdbFixTest {
     }
 
     @Test
+    fun cancellationDuringTheFinalSyncReadDoesNotConfirmAStaleRecovery() {
+        var active = true
+        var mode = "persistent"
+        val shell = Shell(global = WirelessAdbFix.ShellResult(0, "true"), maxPhantom = WirelessAdbFix.ShellResult(0, "32"))
+        val result = WirelessAdbFix.changeLimit(true, 33, legacySyncPending = true, recoverLegacySync = true,
+            stillCurrent = { active }) { command ->
+            when (command) {
+                LegacyDeviceConfigSync.GET_MODE -> {
+                    if (mode == "none") active = false
+                    WirelessAdbFix.ShellResult(0, mode)
+                }
+                LegacyDeviceConfigSync.RESTORE -> {
+                    mode = "none"
+                    WirelessAdbFix.ShellResult(0, "")
+                }
+                else -> shell.execute(command)
+            }
+        }
+
+        assertFalse(result.confirmed)
+        assertFalse(result.legacySyncRecovered)
+        assertTrue(result.legacySyncFailure)
+    }
+
+    @Test
+    fun deniedGlobalWriteCanStillRestoreUsingTheEffectiveProperty() {
+        val shell = Shell(global = WirelessAdbFix.ShellResult(0, "null"), maxPhantom = WirelessAdbFix.ShellResult(0, "32"),
+            override = WirelessAdbFix.ShellResult(0, "true"),
+            failures = mapOf(globalOn to WirelessAdbFix.ShellResult(1, "", "permission denied")))
+        var mode = "persistent"
+        val result = WirelessAdbFix.changeLimit(true, 33, legacySyncPending = true, recoverLegacySync = true) { command ->
+            when (command) {
+                LegacyDeviceConfigSync.GET_MODE -> WirelessAdbFix.ShellResult(0, mode)
+                LegacyDeviceConfigSync.RESTORE -> { mode = "none"; WirelessAdbFix.ShellResult(0, "") }
+                else -> shell.execute(command)
+            }
+        }
+
+        assertTrue(result.confirmed)
+        assertTrue(result.legacySyncRecovered)
+        assertEquals("none", mode)
+    }
+
+    @Test
     fun legacyPersistentSyncIsRestoredOnlyAfterChildLimitsAreVerified() {
         val shell = Shell(
             global = WirelessAdbFix.ShellResult(0, "true"),

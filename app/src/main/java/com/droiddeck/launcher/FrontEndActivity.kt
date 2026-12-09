@@ -3858,7 +3858,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private val queuedLaunchRunner = com.droiddeck.launcher.session.QueuedLaunchRunner(
         queue = queuedLaunch,
         now = System::currentTimeMillis,
-        blocked = { PhantomProcessLimit.blocksSteam(phantomProcessStatus) },
+        blocked = { !inFront || PhantomProcessLimit.blocksSteam(phantomProcessStatus) },
         busy = ::steamStartBusy,
         schedule = { delay, task -> if (delay <= 0L) ui.post(task) else ui.postDelayed(task, delay) },
         unschedule = ui::removeCallbacks,

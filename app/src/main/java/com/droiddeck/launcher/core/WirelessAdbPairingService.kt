@@ -47,6 +47,7 @@ class WirelessAdbPairingService : Service() {
     @Volatile private var working = false
     @Volatile private var limitEnabled = false
     @Volatile private var recoverLegacySync = false
+    private var operation = WirelessAdbFix.Operation()
     @Volatile private var session = 0
     private val timeout = Runnable {
         Log.w(TAG, "Pairing timed out in ${current.value.javaClass.simpleName}")
@@ -92,6 +93,8 @@ class WirelessAdbPairingService : Service() {
 
     private fun begin(enableLimit: Boolean, recoverSync: Boolean) {
         if (working) return
+        operation.cancel()
+        operation = WirelessAdbFix.Operation()
         session++
         resetKeypad()
         limitEnabled = enableLimit
@@ -174,6 +177,7 @@ class WirelessAdbPairingService : Service() {
         val owner = session
         val enable = limitEnabled
         val recoverSync = recoverLegacySync
+        val currentOperation = operation
         show(Stage.Working(getString(R.string.adbpair_pairing)))
         Thread({
             val paired = runCatching { kotlinx.coroutines.runBlocking { WirelessAdbFix.pair(this@WirelessAdbPairingService, WirelessAdbFix.LOOPBACK, port, code) } }
@@ -195,7 +199,7 @@ class WirelessAdbPairingService : Service() {
                 val connectPort = WirelessAdbFix.localConnectPort(this)
                     ?: error(getString(R.string.adbpair_port_not_found))
                 main.post { if (owner == session) show(Stage.Working(getString(R.string.adbpair_applying))) }
-                WirelessAdbFix.setChildProcessLimit(this, WirelessAdbFix.LOOPBACK, connectPort, enable, recoverSync) { owner == session }
+                WirelessAdbFix.setChildProcessLimit(this, WirelessAdbFix.LOOPBACK, connectPort, enable, recoverSync, currentOperation)
             }
             main.post {
                 working = false
@@ -231,6 +235,7 @@ class WirelessAdbPairingService : Service() {
     }
 
     private fun finish(stage: Stage) {
+        operation.cancel()
         session++
         resetKeypad()
         main.removeCallbacks(timeout)
@@ -255,6 +260,7 @@ class WirelessAdbPairingService : Service() {
     }
 
     override fun onDestroy() {
+        operation.cancel()
         session++
         getSystemService(NotificationManager::class.java)?.cancel(KEYPAD_NOTIFICATION_ID)
         main.removeCallbacks(timeout)

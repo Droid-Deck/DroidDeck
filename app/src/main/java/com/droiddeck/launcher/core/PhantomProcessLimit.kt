@@ -42,7 +42,8 @@ object PhantomProcessLimit {
         override: String? = null,
         overrideReadable: Boolean = true,
     ): Boolean = if (enabled) {
-        (sdk == Build.VERSION_CODES.S || (globalReadable && normalized(global) == "true")) &&
+        (sdk == Build.VERSION_CODES.S || (globalReadable &&
+            (normalized(global) ?: normalized(override).takeIf { overrideReadable }) == "true")) &&
             (!usesDeviceConfig(sdk) || (deviceConfigReadable && validMaximum(maxPhantom) && normalized(maxPhantom) != MAX_PHANTOM))
     } else {
         status(global, override, maxPhantom, globalReadable, deviceConfigReadable, overrideReadable, sdk) == PhantomProcessStatus.DISABLED

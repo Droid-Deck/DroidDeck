@@ -7,6 +7,15 @@ import org.junit.Test
 
 class PhantomProcessLimitTest {
     @Test
+    fun restoringCanUseAVerifiedEffectivePropertyWhenGlobalIsUnset() {
+        assertTrue(PhantomProcessLimit.verificationMatches("null", "32", true, true, true, 33, "true"))
+        assertFalse(PhantomProcessLimit.verificationMatches("null", "32", false, true, true, 33, "true"))
+        assertFalse(PhantomProcessLimit.verificationMatches("null", "32", true, true, true, 33, "true", false))
+        assertFalse(PhantomProcessLimit.verificationMatches("false", "32", true, true, true, 33, "true"))
+        assertFalse(PhantomProcessLimit.verificationMatches("null", "32", true, true, true, 33, "1"))
+    }
+
+    @Test
     fun developerOptionsToggleAloneCountsAsOff() {
         assertEquals(PhantomProcessStatus.DISABLED, PhantomProcessLimit.status(null, "false"))
     }
