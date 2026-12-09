@@ -3602,7 +3602,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         backgroundAppLimit = SessionPrefs.backgroundAppLimit(this)
         sessionSnapshots = SessionPrefs.sessionSnapshots(this)
         frozenSessions = com.droiddeck.launcher.session.SessionSnapshots.all(this)
-        val pictured = frozenSessions.filter { it.frame != null }.associate { "${it.id}@${it.savedAt}" to it.frame!! }
+        // decoded pictures are kept for the newest slots only: an older one shows the snowflake, so the memory
+        // they hold has a limit however many sessions are frozen
+        val pictured = frozenSessions.filter { it.frame != null }.take(MAX_FROZEN_PICTURES).associate { "${it.id}@${it.savedAt}" to it.frame!! }
         if (pictured.keys != frozenPictures.keys) {
             val kept = frozenPictures.filterKeys { it in pictured }
             Thread({
@@ -3611,7 +3613,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     (kept[key] ?: decodeFrozenPicture(file.path))?.let { key to it }
                 }.toMap()
                 ui.post {
-                    val now = frozenSessions.filter { it.frame != null }.mapTo(HashSet()) { "${it.id}@${it.savedAt}" }
+                    val now = frozenSessions.filter { it.frame != null }.take(MAX_FROZEN_PICTURES).mapTo(HashSet()) { "${it.id}@${it.savedAt}" }
                     if (now == pictured.keys) frozenPictures = images
                 }
             }, "snapshot-pictures").start()
@@ -3992,6 +3994,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     companion object {
+        /** Frozen sessions whose picture is kept decoded (about 2 MiB each); older ones show the snowflake. */
+        private const val MAX_FROZEN_PICTURES = 8
+
         private val PROCESS = java.util.UUID.randomUUID().toString()
         private const val STATE_PROCESS = "process"
         private const val REQUEST_NOTIFICATIONS = 7103
