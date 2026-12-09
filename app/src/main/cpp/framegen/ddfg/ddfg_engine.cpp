@@ -183,10 +183,13 @@ bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
         unavailable_ = true;
         return false;
     }
+    builtW_ = builtH_ = 0;
+    builtFmt_ = VK_FORMAT_UNDEFINED;
+    buildTerminalFailure_ = false;
     for (Slot& s : ring_) {
         if (!makeSlot(s, w, h, fmt)) {
             destroyRing(true);
-            unavailable_ = true;
+            unavailable_ = buildTerminalFailure_;
             return false;
         }
     }
@@ -429,13 +432,18 @@ uint32_t Engine::memType(uint32_t bits, VkMemoryPropertyFlags props) const {
 }
 
 bool Engine::makeSlot(Slot& s, uint32_t w, uint32_t h, VkFormat fmt) {
+    auto terminalResult = [&](VkResult result) {
+        if (result == VK_ERROR_DEVICE_LOST) buildTerminalFailure_ = true;
+        return result == VK_SUCCESS;
+    };
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ii.imageType = VK_IMAGE_TYPE_2D; ii.extent = {w, h, 1};
     ii.mipLevels = 1; ii.arrayLayers = 1; ii.format = fmt;
     ii.tiling = VK_IMAGE_TILING_OPTIMAL; ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     ii.samples = VK_SAMPLE_COUNT_1_BIT; ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (dd_.CreateImage(dev_, &ii, nullptr, &s.img) != VK_SUCCESS) return false;
+    const VkResult createResult = dd_.CreateImage(dev_, &ii, nullptr, &s.img);
+    if (!terminalResult(createResult)) return false;
 
     VkMemoryRequirements req{};
     dd_.GetImageMemoryRequirements(dev_, s.img, &req);
@@ -449,12 +457,13 @@ bool Engine::makeSlot(Slot& s, uint32_t w, uint32_t h, VkFormat fmt) {
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = req.size;
     ai.memoryTypeIndex = type;
-    if (dd_.AllocateMemory(dev_, &ai, nullptr, &s.mem) != VK_SUCCESS) {
+    const VkResult allocateResult = dd_.AllocateMemory(dev_, &ai, nullptr, &s.mem);
+    if (!terminalResult(allocateResult)) {
         destroySlot(s);
         return false;
     }
     const VkResult bindResult = dd_.BindImageMemory(dev_, s.img, s.mem, 0);
-    if (bindResult != VK_SUCCESS) {
+    if (!terminalResult(bindResult)) {
         DDFG_LOGE("native: BindImageMemory for input image failed (%d)", (int)bindResult);
         destroySlot(s);
         return false;
@@ -463,7 +472,8 @@ bool Engine::makeSlot(Slot& s, uint32_t w, uint32_t h, VkFormat fmt) {
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = s.img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
     vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    if (dd_.CreateImageView(dev_, &vi, nullptr, &s.view) != VK_SUCCESS) {
+    const VkResult viewResult = dd_.CreateImageView(dev_, &vi, nullptr, &s.view);
+    if (!terminalResult(viewResult)) {
         destroySlot(s);
         return false;
     }
