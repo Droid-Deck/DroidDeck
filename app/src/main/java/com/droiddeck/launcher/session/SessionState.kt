@@ -72,7 +72,7 @@ object SessionState {
     /** The session's screen, while it is up: asked to save, it takes the session's picture and then saves. */
     @Volatile var freezeScreen: (() -> Unit)? = null
     /** Saves to storage that have finished, and why the last one failed (null when it worked). */
-    @Volatile var snapshotSaves = 0
+    var snapshotSaves by mutableIntStateOf(0)
     @Volatile var snapshotFailure: String? = null
     /** The running session can be saved to storage: it started with snapshots on, or from a snapshot. */
     var snapshotsOn by mutableStateOf(false)

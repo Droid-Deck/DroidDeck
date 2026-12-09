@@ -1329,7 +1329,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     pausedFrame, if (SessionState.savingSnapshot) SessionState.snapshotProgress else 0f, SessionState.snapshotSealed || leavingFrozen, "",
                     onCovered = { releaseFreezeHold() },
                 )
-                LaunchedEffect(SessionState.savingSnapshot) { if (!SessionState.savingSnapshot) freezing = false }
+                // also keyed on the count of finished saves: a save refused at once (storage short) is over before
+                // the screen composes the flag it raised
+                LaunchedEffect(SessionState.savingSnapshot, SessionState.snapshotSaves) { if (!SessionState.savingSnapshot) freezing = false }
                 // the session ends a moment before this window does: its frozen card stays up until the launcher takes it over
                 LaunchedEffect(SessionState.snapshotSealed) { if (SessionState.snapshotSealed) leavingFrozen = true }
                 LaunchedEffect(SessionState.running) { if (SessionState.running && !SessionState.snapshotSealed) leavingFrozen = false }
