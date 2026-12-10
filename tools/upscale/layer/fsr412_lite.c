@@ -1710,7 +1710,8 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     memcpy(ub + 10u * c->ubo_stride, &k, sizeof k);
 
     int wrote_out = 0;
-    int npu_frame = 0;   // this frame used the NPU: Sync, or Async that consumed a result or queued a job
+    int npu_out = 0;     // this frame's output came from the NPU: its K1 reads an NPU job's output
+    int npu_job = 0;     // this frame queued an NPU job
     int cur_busy = 0;    // Async CPU wait: the slot's last job has not returned, so this frame skipped its prepass
     if (use_sync) {
         // ---- FSR 4.1.2 Lite INT8 NPU (SYNC / ZERO-COPY AHB SCRATCH — ONLY 3 GPU SHADERS!) ----
@@ -1764,8 +1765,9 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             l4_run_pass(c, cb, c->pipe[10], 10u, slot, rw, rh, 0);
             l4_run_pass(c, cb, c->pipe_k2,  10u, slot, rw, rh, 1);
             wrote_out = 1;
+            npu_out = 1;
         }
-        npu_frame = 1;
+        npu_job = 1;
     } else if (active_npu) {
         // ---- FSR 4.1.2 Lite INT8 NPU (ASYNC PIPELINED / ZERO-COPY AHB SCRATCH — 0 PACK/UNPACK!) ----
         int cur = (int)(c->npu_frame_idx & 1u);
@@ -1824,7 +1826,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             l4_run_pass(c, cb, c->pipe[10], 10u, pslot, c->npu_slot_rw[prev], c->npu_slot_rh[prev], 0);
             l4_run_pass(c, cb, c->pipe_k2,  10u, pslot, c->npu_slot_rw[prev], c->npu_slot_rh[prev], 1);
             wrote_out = 1;
-            npu_frame = 1;
+            npu_out = 1;
         }
 
         // CPU wait: a job that outlived the wait above may still run on the NPU with this slot (its execute has no
@@ -1899,7 +1901,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             } else {
                 c->npu_slot_submitted[cur] = 1;
                 c->npu_slot_done[cur] = 0;
-                npu_frame = 1;
+                npu_job = 1;
                 uint32_t qi = c->npu_q_tail & 7u;
                 c->npu_q_slot[qi] = cur;
                 c->npu_q_sync[qi] = 0;
@@ -2002,9 +2004,10 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
 
     c->dispatches++;
     if (out_gpu_us) *out_gpu_us = c->timer.last_us;
-    // Engine and timing of this frame's output; a busy NPU (no result to use, no room for a job) left it to the GPU.
-    if (out_used_npu) *out_used_npu = npu_frame;
-    if (out_htp_us) *out_htp_us = npu_frame ? c->last_htp_us : 0u;
+    // Engine and timing of this frame's output: the NPU only when the postpass reads an NPU job's output. Warmup frames
+    // (no result yet or after a reset) and a busy NPU (no room for a job) leave it to the GPU, even with a job queued.
+    if (out_used_npu) *out_used_npu = npu_out;
+    if (out_htp_us) *out_htp_us = npu_out ? c->last_htp_us : 0u;
     if (out_dispatches) *out_dispatches = c->dispatches;
     // A failed NPU job shows in the reason of the frames after it: its output was an earlier result, or the GPU's.
     const uint32_t nfail = __atomic_load_n(&c->npu_jobs_failed, __ATOMIC_RELAXED);
@@ -2015,8 +2018,10 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         c->npu_fail_frames--;
     }
     if (out_reason) {
-        if (npu_frame && c->npu_fail_frames) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync_job_failed" : "ok_fsr412_lite_npu_async_job_failed";
-        else if (npu_frame) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync" : "ok_fsr412_lite_npu_async";
+        if (npu_out && c->npu_fail_frames) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync_job_failed" : "ok_fsr412_lite_npu_async_job_failed";
+        else if (npu_out) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync" : "ok_fsr412_lite_npu_async";
+        else if ((npu_job || active_npu || npu_q_full) && c->npu_fail_frames) *out_reason = "ok_fsr412_lite_gpu_npu_job_failed";
+        else if (npu_job) *out_reason = "ok_fsr412_lite_gpu_npu_warmup";
         else if (active_npu || npu_q_full) *out_reason = "ok_fsr412_lite_gpu_npu_busy";
         else if (use_npu && __atomic_load_n(&c->npu_init_state, __ATOMIC_ACQUIRE) < 0) *out_reason = "ok_fsr412_lite_gpu_npu_failed";
         else if (use_npu) *out_reason = "ok_fsr412_lite_gpu_while_npu_init";
