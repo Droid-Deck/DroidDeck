@@ -759,8 +759,16 @@ __declspec(dllexport) FfxErrorCode ffxFsr2ContextDispatch(void *pContext, const 
     const WlFfxFsr21DispatchDesc *d21 = (const WlFfxFsr21DispatchDesc *)pDispatchDescription;
     const WlFfxFsr20DispatchDesc *d20 = (const WlFfxFsr20DispatchDesc *)pDispatchDescription;
 
-    // Auto-detect FSR 2.1/2.2 (184-byte FfxResource with wchar_t name[64]) vs FSR 2.0 (56-byte FfxResource)
-    int use_21 = (d21->renderSize.width >= 64 && d21->renderSize.width <= 16384 &&
+    // FSR 2.1/2.2 (184-byte FfxResource with wchar_t name[64]) vs FSR 2.0 release (56-byte FfxResource, name[] only
+    // under _DEBUG). Both export the same entry points, so the layout is probed. The 456-byte 2.0 descriptor lies
+    // inside a 2.1/2.2 one, so its fields are read first; the 2.1 fields (renderSize at byte 1312) are read only when
+    // the 2.0 view holds no plausible frame. In a 2.1/2.2 descriptor the 2.0 renderSize bytes fall in
+    // motionVectors.name[] (zero in release builds, wide characters otherwise) and fail the size check.
+    int ok_20 = (d20->renderSize.width >= 64 && d20->renderSize.width <= 16384 &&
+                 d20->renderSize.height >= 64 && d20->renderSize.height <= 16384 &&
+                 d20->output.resource != NULL);
+    int use_21 = !ok_20 &&
+                 (d21->renderSize.width >= 64 && d21->renderSize.width <= 16384 &&
                   d21->renderSize.height >= 64 && d21->renderSize.height <= 16384 &&
                   d21->output.resource != NULL);
 
