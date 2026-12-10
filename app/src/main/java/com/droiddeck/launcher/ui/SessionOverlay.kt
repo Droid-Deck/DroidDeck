@@ -2032,6 +2032,7 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
     /** Saved for the game; when it is the game running, its layer follows engine and sharpness at once, and stays on in Auto. */
     fun applyChoice(next: com.droiddeck.launcher.core.GameUpscaler.Choice?) {
         choice = next
+        saveFailed = null
         val request = saveRequests.incrementAndGet()
         val live = next ?: current ?: com.droiddeck.launcher.core.GameUpscaler.Choice(com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO)
         com.droiddeck.launcher.session.UpscaleComponent.inOrder {
@@ -2052,8 +2053,11 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
             // The live change stays; the rows go back to what the profile still holds, unless a newer pick followed.
             val saved = failure?.let { runCatching { com.droiddeck.launcher.core.GameUpscaler.choice(com.droiddeck.launcher.session.GameEnvironmentStore.read(context), scope) } }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                saveFailed = failure?.let { it.message ?: it.javaClass.simpleName }
-                if (saveRequests.get() == request) saved?.onSuccess { choice = it }
+                // Only the latest pick shows its result: an older save's error or rollback would sit beside a newer choice.
+                if (saveRequests.get() == request) {
+                    saveFailed = failure?.let { it.message ?: it.javaClass.simpleName }
+                    saved?.onSuccess { choice = it }
+                }
             }
         }
     }
