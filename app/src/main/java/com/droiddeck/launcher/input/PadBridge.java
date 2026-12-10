@@ -528,9 +528,17 @@ public final class PadBridge {
     }
 
     // Reinjected motion names no pad, so the pad it leaves never sees a neutral event.
-    private void releaseMotion(int slot) {
-        InputDevice device = InputDevice.getDevice(owners[slot]);
-        if (device == null) return;
+    private void releaseMotion(int id) {
+        int slot = ownedSlot(id);
+        InputDevice device = InputDevice.getDevice(id);
+        if (slot < 0 || device == null) return;
+        int side = JoyCon.side(device);
+        if (side >= 0) {
+            retainStick(slot, side, 0f, 0f);
+            projectSticks(slot);
+            publish(slot);
+            return;
+        }
         PadState pad = stateFor(slot);
         retainStick(slot, JoyCon.LEFT, 0f, 0f);
         retainStick(slot, JoyCon.RIGHT, 0f, 0f);
@@ -556,8 +564,7 @@ public final class PadBridge {
         int slot = slotFor(device);
         if (slot < 0) return false;
         if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) {
-            int previous = reinjectedDevice == NO_CONTROLLER ? -1 : ownedSlot(reinjectedDevice);
-            if (previous >= 0 && previous != slot) releaseMotion(previous);
+            if (reinjectedDevice != NO_CONTROLLER && reinjectedDevice != device.getId()) releaseMotion(reinjectedDevice);
             reinjectedDevice = device.getId();
         } else if (reinjectedDevice == device.getId()) {
             reinjectedDevice = NO_CONTROLLER;

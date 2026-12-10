@@ -231,6 +231,30 @@ class JoyConPadTest {
         assertEquals(right.id, PadBridge.joyConForSlot(0, JoyCon.RIGHT))
     }
 
+    @Test fun reinjectedMotionMovingToTheOtherJoyConReleasesOnlyTheFirstStick() {
+        pair()
+        tap(left, KeyEvent.KEYCODE_UNKNOWN, 0x220)
+        assertTrue(bridge.onMotionEvent(reinjected(MotionEvent.AXIS_X to 0.75f)))
+        assertEquals(0.75f, pad(0).leftX)
+        tap(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH)
+        assertTrue(bridge.onMotionEvent(reinjected(MotionEvent.AXIS_RX to -0.6f)))
+        assertEquals(0f, pad(0).leftX)
+        assertEquals(-0.6f, pad(0).rightX)
+    }
+
+    @Test fun releasingAReinjectedJoyConKeepsItsPartnersOwnMotion() {
+        pair()
+        assertTrue(bridge.onMotionEvent(motion(left, MotionEvent.AXIS_X to 0.6f)))
+        tap(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH)
+        assertTrue(bridge.onMotionEvent(reinjected(MotionEvent.AXIS_RX to -0.5f)))
+        assertEquals(-0.5f, pad(0).rightX)
+        val other = controller(0x045e, 0x0b13, MotionEvent.AXIS_X, MotionEvent.AXIS_Y)
+        tap(other, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH)
+        assertTrue(bridge.onMotionEvent(reinjected(MotionEvent.AXIS_X to 0f)))
+        assertEquals(0.6f, pad(0).leftX)
+        assertEquals(0f, pad(0).rightX)
+    }
+
     private fun pair() {
         tap(left, KeyEvent.KEYCODE_BUTTON_L1, BTN_TL)
         tap(right, KeyEvent.KEYCODE_BUTTON_R1, BTN_TR)
@@ -267,6 +291,12 @@ class JoyConPadTest {
         val coords = MotionEvent.PointerCoords().apply { for ((axis, value) in values) setAxisValue(axis, value) }
         return MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, 1, arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
             arrayOf(coords), 0, 0, 1f, 1f, device.id, 0, InputDevice.SOURCE_JOYSTICK, 0)
+    }
+
+    private fun reinjected(vararg values: Pair<Int, Float>): MotionEvent {
+        val coords = MotionEvent.PointerCoords().apply { for ((axis, value) in values) setAxisValue(axis, value) }
+        return MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, 1, arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
+            arrayOf(coords), 0, 0, 1f, 1f, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, InputDevice.SOURCE_JOYSTICK, 0)
     }
 
     private var nextId = 60
