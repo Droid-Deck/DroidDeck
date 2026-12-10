@@ -203,6 +203,19 @@ class UpscalerSettingsTest(unittest.TestCase):
         self.assertEqual(b"someone else's nvngx", (system32 / "nvngx.dll").read_bytes())
 
 
+    def test_off_takes_our_nvapi_and_ngx_copies_out_too(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        system32 = Path(prefix, "pfx/drive_c/windows/system32")
+        system32.mkdir(parents=True)
+        for name in ("nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll"):
+            Path(self.root, "bridges/x86_64-windows", name).write_bytes(b"MZ-" + name.encode())
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        self.assertTrue((system32 / "nvapi64.dll").exists())
+        env = {"DROIDDECK_UPSCALE_MODE": "off"}
+        self.assertEqual((env, []), MODULE["upscale_settings"](env, prefix))
+        self.assertEqual([], sorted(p.name for p in system32.iterdir()))
+
     def test_a_game_started_on_xess_without_the_runtime_says_so(self):
         prefix = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, prefix, True)

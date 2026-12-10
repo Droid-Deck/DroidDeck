@@ -1425,6 +1425,11 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
                      if files else "in-game upscaler auto: off (no DLSS / XeSS / FSR files in the game folder)")
     if mode is None or not installed:
         upscale_scan_record(app_id, files, False)
+        if prefix:
+            try:
+                upscale_ngx_files(prefix, bridges, False)
+            except OSError:
+                pass
         if mode is None:
             return env, [auto_note] if auto_note else []
         if auto:
