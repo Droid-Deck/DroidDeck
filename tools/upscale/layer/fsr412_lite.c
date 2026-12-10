@@ -266,6 +266,9 @@ static uint32_t l4_find_mem(const WlVkDispatch *vk, uint32_t bits, VkMemoryPrope
     return UINT32_MAX;
 }
 
+static void l4_free_buf(const WlVkDispatch *vk, L4Buf *b);
+
+// On failure nothing stays allocated and *b is zeroed, so a retry can call it again.
 static int l4_make_buf(const WlVkDispatch *vk, L4Buf *b, VkDeviceSize sz,
                        VkBufferUsageFlags usage, int host) {
     memset(b, 0, sizeof *b);
@@ -274,22 +277,22 @@ static int l4_make_buf(const WlVkDispatch *vk, L4Buf *b, VkDeviceSize sz,
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = sz, .usage = usage, .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
-    if (vk->CreateBuffer(vk->device, &ci, NULL, &b->buf) != VK_SUCCESS) return 0;
+    if (vk->CreateBuffer(vk->device, &ci, NULL, &b->buf) != VK_SUCCESS) { b->buf = VK_NULL_HANDLE; return 0; }
     VkMemoryRequirements mr;
     vk->GetBufferMemoryRequirements(vk->device, b->buf, &mr);
     VkMemoryPropertyFlags want = host ? (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
                                       : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     uint32_t mt = l4_find_mem(vk, mr.memoryTypeBits, want);
-    if (mt == UINT32_MAX) return 0;
+    if (mt == UINT32_MAX) { l4_free_buf(vk, b); return 0; }
     VkMemoryAllocateInfo ai = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
         .allocationSize = mr.size, .memoryTypeIndex = mt,
     };
-    if (vk->AllocateMemory(vk->device, &ai, NULL, &b->mem) != VK_SUCCESS) return 0;
-    if (vk->BindBufferMemory(vk->device, b->buf, b->mem, 0) != VK_SUCCESS) return 0;
+    if (vk->AllocateMemory(vk->device, &ai, NULL, &b->mem) != VK_SUCCESS) { b->mem = VK_NULL_HANDLE; l4_free_buf(vk, b); return 0; }
+    if (vk->BindBufferMemory(vk->device, b->buf, b->mem, 0) != VK_SUCCESS) { l4_free_buf(vk, b); return 0; }
     if (host) {
         void *p = NULL;
-        if (vk->MapMemory(vk->device, b->mem, 0, sz, 0, &p) != VK_SUCCESS || !p) return 0;
+        if (vk->MapMemory(vk->device, b->mem, 0, sz, 0, &p) != VK_SUCCESS || !p) { l4_free_buf(vk, b); return 0; }
         b->mapped = (uint8_t *)p;
     }
     return 1;
