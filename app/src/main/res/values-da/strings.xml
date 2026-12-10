@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptiv %1$d</string>
     <string name="lsfg_needs_steam">Kræver Lossless Scaling på Steam</string>
     <string name="lsfg_problem_failed">LSFG kunne ikke forberede sine shadere fra Lossless.dll</string>
+    <string name="lsfg_npu_title">Brug NPU\'en</string>
+    <string name="lsfg_npu_hint">Flytter LSFG\'s bevægelsesberegning fra GPU\'en til NPU\'en. Giver ét billedes ekstra forsinkelse.</string>
+    <string name="lsfg_npu_checking">Kontrollerer NPU\'en</string>
+    <string name="lsfg_npu_unavailable">Apps kan ikke bruge denne enheds NPU</string>
+    <string name="lsfg_npu_dll">Denne version af Lossless Scaling virker ikke med NPU\'en</string>
+    <string name="lsfg_npu_failed">NPU-motoren startede ikke</string>
     <string name="hud_fg_unsupported">%1$s: ikke understøttet</string>
     <string name="hud_fg_failed">%1$s: motoren fejlede</string>
     <string name="hud_fg_needs_lossless">%1$s: kræver Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Berøring</string>
     <string name="mode_pen_button">Sideknap</string>
     <string name="mode_osc">Kontroller på skærmen</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto viser kontrollerne, når ingen controller er tilsluttet.</string>
     <string name="osc_steam_touch">Steam-berøring (beta)</string>
     <string name="osc_style_next_session">Steams berøringskontroller starter med næste Steam-session</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">Auto sætter på pause og genoptager, når den vises. Native forbereder Steam til dvale først. Manuel venter på Genoptag. Aldrig fortsætter med at køre.</string>
     <string name="mode_background_downloads">Fortsæt downloads</string>
     <string name="mode_background_downloads_hint">Udskyder baggrundspause, mens Steam aktivt downloader.</string>
+    <string name="session_snapshots">Gemte tilstande</string>
+    <string name="session_snapshots_hint">Tilføjer Gem tilstand og afslut til sessionsmenuen. Hele sessionen, inklusive spillet, venter i Gemte tilstande, indtil du indlæser den, også efter en genstart. Træder i kraft ved næste start.</string>
+    <string name="drawer_save_quit">Gem tilstand og afslut</string>
+    <string name="snapshot_saving">Gemmer tilstand…</string>
+    <string name="snapshot_freezing">Gemmer tilstand…</string>
+    <string name="snapshot_frozen">Tilstand gemt</string>
+    <string name="snapshot_thawing">Indlæser tilstand…</string>
+    <string name="frozen_session">Gemte tilstande</string>
+    <string name="frozen_thaw">Indlæs tilstand</string>
+    <string name="frozen_thaw_game">Indlæs tilstand for %1$s</string>
+    <string name="frozen_discard">Kassér</string>
+    <string name="frozen_detail">Gemt %1$s · %2$s</string>
+    <string name="frozen_empty">Ingen gemte tilstande endnu. Gem tilstanden fra en sessions menu, så venter den her, indtil du indlæser eller kasserer den. En opdatering af appen kasserer gemte tilstande.</string>
+    <string name="frozen_busy">Stop den kørende session for at indlæse denne tilstand.</string>
+    <string name="snapshot_save_failed">Sessionen kunne ikke gemmes: %1$s</string>
     <string name="mode_suspend_note">Auto sætter på pause i baggrunden og genoptager, når den vises. Manuel venter på Genoptag. Aldrig fortsætter med at køre.</string>
     <string name="mode_startup">Opstart</string>
     <string name="mode_startup_session">Åbn ved start</string>
@@ -599,6 +619,11 @@
     <string name="perf_pace_cores">Spar strøm i stabile spil</string>
     <string name="perf_pace_cores_hint">Kører et spil på de langsommere kerner, mens det holder en stabil billedfrekvens, og flytter det tilbage til sine vante kerner, når det halter bagefter.</string>
     <string name="perf_client_ui">Klientgrænseflade</string>
+    <string name="perf_steam_ui">Steam-grænseflade</string>
+    <string name="perf_steam_ui_lite">Lettere Steam-grænseflade</string>
+    <string name="perf_steam_ui_lite_hint">Slår Steams sløring og lange dekorative animationer fra, som gør Big Picture langsom, når Steam tegner uden GPU’en (de fleste Mali-enheder). Auto slår dem fra der. Træder i kraft, når Steam starter.</string>
+    <string name="perf_steam_download_pause">Sæt downloads på pause, mens du bruger knapperne</string>
+    <string name="perf_steam_download_pause_hint">Steam-downloads sættes på pause, når du trykker på en knap, og fortsætter 30 sekunder efter dit sidste tryk, så Big Picture kan følge med. Ikke mens siden Downloads er åben. Auto gør dette, når Steam tegner uden GPU’en. Træder i kraft, når Steam starter.</string>
     <string name="perf_glthread">Threaded GL</string>
     <string name="perf_glthread_hint">Kan gøre Steam-menuer mere lydhøre.</string>
     <string name="perf_zink">Zink: dovne deskriptorer</string>
@@ -1852,7 +1877,6 @@
     <string name="game_sync_err_steam_library">Steam-biblioteket er ikke tilgængeligt</string>
     <string name="game_sync_err_previous_sd">Det tidligere SD-bibliotek er ikke tilgængeligt</string>
     <string name="game_sync_err_game_storage">Spillagring er ikke tilgængelig</string>
-    <string name="game_sync_err_added_games">Mappen med tilføjede spil er ikke tilgængelig</string>
     <string name="game_sync_err_manifests">Steam-manifester er ikke tilgængelige</string>
     <string name="content_system_many">Mange systemer</string>
     <string name="fm_drive_internal">Intern</string>
@@ -4201,4 +4225,13 @@
     <string name="theme_custom_rgb">RGB-tilstand</string>
     <string name="theme_custom_rgb_hint">Skifter primærfarven og fremhævningsfarven gennem regnbuen.</string>
     <string name="theme_custom_rgb_locked">Styres af RGB-tilstand, når den er aktiveret.</string>
+    <string name="shader_prep_title">Forbered shadere</string>
+    <string name="shader_prep_complete">Fuldført</string>
+    <string name="shader_prep_waiting">Venter</string>
+    <string name="shader_prep_failed">Mislykkedes: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Forbered manuelt</string>
+    <string name="shader_prep_start">Forbered</string>
+    <string name="shader_prep_preparing">Forbereder shadere</string>
+    <string name="shader_prep_clear">Ryd shader-cache</string>
 </resources>

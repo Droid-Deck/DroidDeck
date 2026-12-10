@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Sunting pada skrin</string>
     <string name="input_saved_layouts">Susun atur tersimpan…</string>
     <string name="input_saved_layouts_hint">Pilih susun atur atau cipta sendiri</string>
-    <string name="input_second_screen_enable">Pilih Kawalan profil dalam menu sesi skrin kedua. Pemilih Profil dan Skrin kedua dalam menu pengawal menentukan kawalan yang dipaparkan.</string>
     <string name="input_assign_actions">Tindakan butang</string>
     <string name="input_shared_with">Dikongsi dengan %1$s. Suntingan juga terpakai pada profil tersebut.</string>
     <string name="input_reuse">Guna semula tetapan</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profil</string>
     <string name="input_mouse_gestures">Gerak isyarat pad sentuh tetikus</string>
     <string name="input_mouse_gestures_hint">Apabila ditetapkan pada penuding tetikus: ketik untuk klik, tahan untuk seret, dan tatal dengan dua jari.</string>
-    <string name="input_quick_override_hint">%1$s mempunyai penggantian menu pantas. Pilih Auto di sana untuk menggunakan profil lalainya dan ketiga-tiga bahagian tersimpan.</string>
     <string name="input_route_local">Input DroidDeck</string>
     <string name="input_axis_action_hint" formatted="false">Ditetapkan semasa kayu digerakkan ke mana-mana arah: tekan melebihi 55%, lepas di bawah 35%. Gunakan Kekunci arah untuk menetapkan setiap arah secara berasingan. Perintah DroidDeck berjalan sekali setiap pesongan. Klik kayu ditetapkan secara berasingan.</string>
     <string name="input_contact_action_hint">Ditetapkan semasa menyentuh pad sentuh; dilepaskan apabila jari diangkat. Perintah DroidDeck berjalan sekali setiap sentuhan. Klik pad sentuh ditetapkan secara berasingan.</string>

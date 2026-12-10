@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG 自適應 %1$d</string>
     <string name="lsfg_needs_steam">需要 Steam 上的 Lossless Scaling</string>
     <string name="lsfg_problem_failed">LSFG 無法從 Lossless.dll 準備著色器</string>
+    <string name="lsfg_npu_title">使用 NPU</string>
+    <string name="lsfg_npu_hint">將 LSFG 的動態計算由 GPU 轉移至 NPU。會增加一格畫面的延遲。</string>
+    <string name="lsfg_npu_checking">正在檢查 NPU</string>
+    <string name="lsfg_npu_unavailable">應用程式無法使用此裝置的 NPU</string>
+    <string name="lsfg_npu_dll">此版本的 Lossless Scaling 不支援 NPU</string>
+    <string name="lsfg_npu_failed">NPU 引擎未能啟動</string>
     <string name="hud_fg_unsupported">%1$s：不支援</string>
     <string name="hud_fg_failed">%1$s：引擎故障</string>
     <string name="hud_fg_needs_lossless">%1$s：需要 Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">觸控</string>
     <string name="mode_pen_button">側鍵</string>
     <string name="mode_osc">螢幕控制</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">「自動」會在未連接控制器時顯示螢幕控制。</string>
     <string name="osc_steam_touch">Steam 觸控（測試版）</string>
     <string name="osc_style_next_session">Steam 的觸控控制會在下次 Steam 會話啟用</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">「自動」會暫停，並在重新顯示時繼續；「原生」會先讓 Steam 準備好休眠；「手動」會等你按「繼續」；「從不」會保持執行。</string>
     <string name="mode_background_downloads">保持下載進行</string>
     <string name="mode_background_downloads_hint">Steam 正在下載時，延遲在背景暫停。</string>
+    <string name="session_snapshots">即時存檔</string>
+    <string name="session_snapshots_hint">在工作階段選單加入「即時存檔並退出」。整個工作階段（包括遊戲）會在「即時存檔」中等候，直至你讀取它，即使重新啟動後亦然。下次啟動時生效。</string>
+    <string name="drawer_save_quit">即時存檔並退出</string>
+    <string name="snapshot_saving">正在即時存檔…</string>
+    <string name="snapshot_freezing">正在即時存檔…</string>
+    <string name="snapshot_frozen">已即時存檔</string>
+    <string name="snapshot_thawing">正在讀取即時存檔…</string>
+    <string name="frozen_session">即時存檔</string>
+    <string name="frozen_thaw">讀取即時存檔</string>
+    <string name="frozen_thaw_game">讀取 %1$s 的即時存檔</string>
+    <string name="frozen_discard">捨棄</string>
+    <string name="frozen_detail">%1$s存檔 · %2$s</string>
+    <string name="frozen_empty">尚未有即時存檔。從工作階段選單即時存檔後，它會在此等候，直至你讀取或捨棄它。更新應用程式會捨棄即時存檔。</string>
+    <string name="frozen_busy">請先停止正在執行的工作階段，才能讀取此即時存檔。</string>
+    <string name="snapshot_save_failed">無法儲存工作階段：%1$s</string>
     <string name="mode_suspend_note">「自動」會在背景時暫停，並在重新顯示時繼續；「手動」會等你按「繼續」；「從不」會保持執行。</string>
     <string name="mode_startup">啟動</string>
     <string name="mode_startup_session">啟動時開啟</string>
@@ -597,6 +617,11 @@
     <string name="perf_pace_cores">穩定的遊戲省電運行</string>
     <string name="perf_pace_cores_hint">遊戲幀率穩定時在較慢的核心上運行，一旦跟不上就回到原來的核心。</string>
     <string name="perf_client_ui">用戶端介面</string>
+    <string name="perf_steam_ui">Steam 介面</string>
+    <string name="perf_steam_ui_lite">更輕巧的 Steam 介面</string>
+    <string name="perf_steam_ui_lite_hint">關閉 Steam 的模糊效果和較長的裝飾動畫。當 Steam 不使用 GPU 繪製時（大部分 Mali 裝置），它們會令 Big Picture 變慢。自動會在這情況下關閉它們。在 Steam 啟動時生效。</string>
+    <string name="perf_steam_download_pause">使用按鍵時暫停下載</string>
+    <string name="perf_steam_download_pause_hint">按下按鍵時 Steam 下載會暫停，並在最後一次按下 30 秒後繼續，令 Big Picture 保持流暢。下載頁面開啟時除外。自動會在 Steam 不使用 GPU 繪製時這樣做。在 Steam 啟動時生效。</string>
     <string name="perf_glthread">GL 多線程</string>
     <string name="perf_glthread_hint">可能讓 Steam 選單反應更快。</string>
     <string name="perf_zink">Zink：延遲描述符</string>
@@ -1833,7 +1858,6 @@
     <string name="game_sync_err_steam_library">無法使用 Steam 收藏庫</string>
     <string name="game_sync_err_previous_sd">無法使用先前的 SD 卡收藏庫</string>
     <string name="game_sync_err_game_storage">無法使用遊戲儲存位置</string>
-    <string name="game_sync_err_added_games">無法使用已新增遊戲的資料夾</string>
     <string name="game_sync_err_manifests">無法使用 Steam 清單檔案</string>
     <string name="content_system_many">多個系統</string>
     <string name="fm_drive_internal">內部</string>
@@ -4169,4 +4193,13 @@
     <string name="theme_custom_rgb">RGB 模式</string>
     <string name="theme_custom_rgb_hint">讓主要顏色和強調色循環顯示彩虹色譜。</string>
     <string name="theme_custom_rgb_locked">啟用時由 RGB 模式控制。</string>
+    <string name="shader_prep_title">準備著色器</string>
+    <string name="shader_prep_complete">已完成</string>
+    <string name="shader_prep_waiting">等待中</string>
+    <string name="shader_prep_failed">失敗：%1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">手動準備</string>
+    <string name="shader_prep_start">準備</string>
+    <string name="shader_prep_preparing">正在準備著色器</string>
+    <string name="shader_prep_clear">清除著色器快取</string>
 </resources>

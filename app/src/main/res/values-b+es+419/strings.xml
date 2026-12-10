@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG adaptativo %1$d</string>
     <string name="lsfg_needs_steam">Requiere Lossless Scaling en Steam</string>
     <string name="lsfg_problem_failed">LSFG no pudo preparar sus shaders desde Lossless.dll</string>
+    <string name="lsfg_npu_title">Usar la NPU</string>
+    <string name="lsfg_npu_hint">Pasa el cálculo de movimiento de LSFG de la GPU a la NPU. Agrega un cuadro de retraso.</string>
+    <string name="lsfg_npu_checking">Comprobando la NPU</string>
+    <string name="lsfg_npu_unavailable">Las apps no pueden usar la NPU de este dispositivo</string>
+    <string name="lsfg_npu_dll">Esta versión de Lossless Scaling no funciona con la NPU</string>
+    <string name="lsfg_npu_failed">El motor de la NPU no se inició</string>
     <string name="hud_fg_unsupported">%1$s: no compatible</string>
     <string name="hud_fg_failed">%1$s: falló el motor</string>
     <string name="hud_fg_needs_lossless">%1$s: requiere Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Táctil</string>
     <string name="mode_pen_button">Botón lateral</string>
     <string name="mode_osc">Controles en pantalla</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto muestra los controles en pantalla cuando no hay ningún control conectado.</string>
     <string name="osc_steam_touch">Táctil de Steam (beta)</string>
     <string name="osc_style_next_session">Los controles táctiles de Steam se activan en la próxima sesión de Steam</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">Auto pausa y reanuda al mostrarse. Nativo prepara Steam para la suspensión primero. Manual espera a Reanudar. Nunca sigue ejecutándose.</string>
     <string name="mode_background_downloads">Mantener las descargas activas</string>
     <string name="mode_background_downloads_hint">Retrasa la suspensión en segundo plano mientras Steam esté descargando.</string>
+    <string name="session_snapshots">Estados guardados</string>
+    <string name="session_snapshots_hint">Agrega Guardar estado y salir al menú de la sesión. Toda la sesión, juego incluido, espera en Estados guardados hasta que la cargues, incluso después de reiniciar. Se aplica en el próximo inicio.</string>
+    <string name="drawer_save_quit">Guardar estado y salir</string>
+    <string name="snapshot_saving">Guardando estado…</string>
+    <string name="snapshot_freezing">Guardando estado…</string>
+    <string name="snapshot_frozen">Estado guardado</string>
+    <string name="snapshot_thawing">Cargando estado…</string>
+    <string name="frozen_session">Estados guardados</string>
+    <string name="frozen_thaw">Cargar estado</string>
+    <string name="frozen_thaw_game">Cargar estado de %1$s</string>
+    <string name="frozen_discard">Descartar</string>
+    <string name="frozen_detail">Guardado %1$s · %2$s</string>
+    <string name="frozen_empty">Todavía no hay estados guardados. Guarda el estado desde el menú de una sesión y esperará aquí hasta que lo cargues o lo descartes. Una actualización de la app descarta los estados guardados.</string>
+    <string name="frozen_busy">Detén la sesión en curso para cargar este estado.</string>
+    <string name="snapshot_save_failed">No se pudo guardar la sesión: %1$s</string>
     <string name="mode_suspend_note">Auto pausa en segundo plano y reanuda al mostrarse. Manual espera a Reanudar. Nunca sigue ejecutándose.</string>
     <string name="mode_startup">Inicio</string>
     <string name="mode_startup_session">Abrir al iniciar</string>
@@ -601,6 +621,11 @@
     <string name="perf_pace_cores">Ahorrar energía en juegos estables</string>
     <string name="perf_pace_cores_hint">Ejecuta un juego en los núcleos más lentos mientras mantiene una tasa de fotogramas estable, y lo devuelve a sus núcleos habituales cuando se queda atrás.</string>
     <string name="perf_client_ui">Interfaz del cliente</string>
+    <string name="perf_steam_ui">Interfaz de Steam</string>
+    <string name="perf_steam_ui_lite">Interfaz de Steam más ligera</string>
+    <string name="perf_steam_ui_lite_hint">Desactiva el desenfoque y las animaciones decorativas largas de Steam, que hacen lento Big Picture cuando Steam dibuja sin la GPU (la mayoría de los dispositivos Mali). Auto las desactiva en ese caso. Se aplica al iniciar Steam.</string>
+    <string name="perf_steam_download_pause">Pausar descargas mientras usas los controles</string>
+    <string name="perf_steam_download_pause_hint">Las descargas de Steam se pausan al presionar un botón y continúan 30 segundos después de la última pulsación, para que Big Picture responda bien. No mientras la página de Descargas esté abierta. Auto lo hace cuando Steam dibuja sin la GPU. Se aplica al iniciar Steam.</string>
     <string name="perf_glthread">GL con subprocesos</string>
     <string name="perf_glthread_hint">Puede hacer los menús de Steam más ágiles.</string>
     <string name="perf_zink">Zink: descriptores diferidos</string>
@@ -1941,7 +1966,6 @@
     <string name="game_sync_err_steam_library">La biblioteca de Steam no está disponible</string>
     <string name="game_sync_err_previous_sd">La biblioteca anterior de la SD no está disponible</string>
     <string name="game_sync_err_game_storage">El almacenamiento de juegos no está disponible</string>
-    <string name="game_sync_err_added_games">La carpeta de juegos agregados no está disponible</string>
     <string name="game_sync_err_manifests">Los manifiestos de Steam no están disponibles</string>
     <string name="content_system_many">Varios sistemas</string>
     <string name="fm_drive_internal">Interno</string>
@@ -4239,4 +4263,13 @@
     <string name="theme_custom_rgb">Modo RGB</string>
     <string name="theme_custom_rgb_hint">Alterna los colores principal y de resaltado por todo el arcoíris.</string>
     <string name="theme_custom_rgb_locked">Controlado por el modo RGB mientras esté activado.</string>
+    <string name="shader_prep_title">Preparar sombreadores</string>
+    <string name="shader_prep_complete">Completo</string>
+    <string name="shader_prep_waiting">En espera</string>
+    <string name="shader_prep_failed">Falló: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Preparar manualmente</string>
+    <string name="shader_prep_start">Preparar</string>
+    <string name="shader_prep_preparing">Preparando shaders</string>
+    <string name="shader_prep_clear">Borrar caché de sombreadores</string>
 </resources>

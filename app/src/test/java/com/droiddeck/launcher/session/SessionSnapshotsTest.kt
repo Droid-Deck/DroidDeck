@@ -1,0 +1,260 @@
+package com.droiddeck.launcher.session
+
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class SessionSnapshotsTest {
+    private val app get() = RuntimeEnvironment.getApplication()
+    private lateinit var base: File
+
+    @Before fun setUp() {
+        base = SessionSnapshots.hostDir(app).apply { deleteRecursively(); mkdirs() }
+    }
+
+    @After fun tearDown() {
+        SessionSnapshots.renameStage = { from, to -> from.renameTo(to) }
+        SessionSnapshots.endSave(base, "fA")
+        base.deleteRecursively()
+    }
+
+    private fun slot(id: String, savedAt: Long, marker: String = "old", gameId: String? = null) = File(base, id).apply {
+        mkdirs()
+        File(this, "set").writeText(marker)
+        File(this, "meta.json").writeText(
+            JSONObject().put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT).put("savedAt", savedAt)
+                .apply { if (gameId != null) put("gameId", gameId) }.toString(),
+        )
+    }
+
+    private fun dumped(id: String) = File(base, "$id.new").apply { mkdirs(); File(this, "set").writeText("new") }
+
+    @Test fun aStageDeletedByANewStartFailsTheSaveAndKeepsTheSlot() {
+        slot("fA", 1L)
+        File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+        val staged = SessionSnapshots.beginSave(base, "fA")
+        SessionSnapshots.renameStage = { _, _ -> false }
+        SessionSnapshots.clearStage(app)
+        dumped("fA")
+
+        val failure = SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input"))
+
+        assertNotNull(failure)
+        assertFalse(failure!!.untouched)
+        assertFalse(File(base, "fA.new").exists())
+        assertEquals("old", File(base, "fA/set").readText())
+        SessionSnapshots.endSave(base, "fA")
+        assertEquals(1L, SessionSnapshots.saved(app, "fA")?.savedAt)
+    }
+
+    @Test fun aStageMovedAsideByANewStartGoesIntoTheSlot() {
+        slot("fA", 1L)
+        File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+        val staged = SessionSnapshots.beginSave(base, "fA")
+        SessionSnapshots.clearStage(app)
+        dumped("fA")
+
+        assertNull(SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input")))
+        assertEquals("new", File(base, "fA/set").readText())
+        assertEquals("gpu", File(base, "fA/vk/buffer").readText())
+    }
+
+    @Test fun theSlotASaveIsReplacingIsNotTheNewestToThaw() {
+        slot("fA", 2L)
+        slot("fB", 1L)
+        assertEquals("fA", SessionSnapshots.saved(app)?.id)
+        SessionSnapshots.beginSave(base, "fA")
+        assertEquals("fB", SessionSnapshots.saved(app)?.id)
+        assertNull(SessionSnapshots.saved(app, "fA"))
+    }
+
+    @Test fun aDumpGivenUpBeforeItTouchedTheSessionLeavesItRunning() {
+        val output = "ddsnap: pid 812 thread 815 could not be stepped to a safe point\nddsnap: nothing was saved\n"
+        val untouched = SessionSnapshots.dumpFailure(75, output)
+        assertTrue(untouched.untouched)
+        assertEquals("ddsnap: nothing was saved", untouched.why)
+        assertFalse(SessionSnapshots.dumpFailure(1, output).untouched)
+        assertFalse(SessionSnapshots.dumpFailure(null, "").untouched)
+        assertEquals("exit timeout", SessionSnapshots.dumpFailure(null, "").why)
+    }
+
+    @Test fun aSlotAThawedGameHasRunInIsGoneAtTheNextStart() {
+        slot("fA", 1L)
+        slot("fB", 2L)
+        SessionSnapshots.held = "fA"
+        SessionSnapshots.markUsed(app)
+        // while that session lives the slot is still its own
+        assertEquals(setOf("fA", "fB"), SessionSnapshots.all(app).map { it.id }.toSet())
+
+        // the app was killed: nothing holds the slot at the next start
+        SessionSnapshots.held = null
+        assertEquals(setOf("fB"), SessionSnapshots.all(app).map { it.id }.toSet())
+        assertNull(SessionSnapshots.saved(app, "fA"))
+        SessionSnapshots.sweep(app)
+        assertFalse(File(base, "fA").exists())
+        assertFalse(File(base, "fA.used").exists())
+        assertEquals(2L, SessionSnapshots.saved(app, "fB")?.savedAt)
+    }
+
+    @Test fun freezingAThawedSessionAgainMakesItsSlotNewAndUnused() {
+        slot("fA", 1L)
+        SessionSnapshots.held = "fA"
+        SessionSnapshots.markUsed(app)
+        assertTrue(File(base, "fA.used").exists())
+        val staged = SessionSnapshots.beginSave(base, "fA")
+        dumped("fA")
+        assertNull(SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input")))
+        SessionSnapshots.endSave(base, "fA")
+        SessionSnapshots.held = null
+        assertFalse(File(base, "fA.used").exists())
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
+    }
+
+    @Test fun aCancelledThawIsNotConsumedByAFrameThatComesAfterIt() {
+        slot("fA", 1L)
+        SessionSnapshots.held = "fA"
+        SessionSnapshots.markUsed(app)
+        SessionSnapshots.thawCancelled(app)
+        assertFalse(File(base, "fA.used").exists())
+        SessionSnapshots.markUsed(app)
+        assertFalse(File(base, "fA.used").exists())
+        SessionSnapshots.held = null
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
+    }
+
+    @Test fun aMarkMadeForAnEarlierThawDoesNotMarkTheSlotThatReplacedIt() {
+        slot("fA", 1L)
+        SessionSnapshots.held = "fA"
+        val generation = SessionSnapshots.thawGeneration()
+        val staged = SessionSnapshots.beginSave(base, "fA")
+        dumped("fA")
+        assertNull(SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input")))
+        SessionSnapshots.endSave(base, "fA")
+        // a first frame seen before the freeze, its mark made after the new snapshot is in place
+        SessionSnapshots.markUsed(app, generation)
+        assertFalse(File(base, "fA.used").exists())
+        SessionSnapshots.held = null
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
+    }
+
+    @Test fun aMarkThatCannotBeWrittenPutsTheSlotAsideAndACancelBringsItBack() {
+        slot("fA", 1L)
+        SessionSnapshots.createMark = { false }
+        try {
+            SessionSnapshots.held = "fA"
+            SessionSnapshots.markUsed(app)
+            assertFalse(File(base, "fA.used").exists())
+            // not offered while it is put aside, as after a kill
+            assertNull(SessionSnapshots.saved(app, "fA"))
+            assertFalse(File(base, "fA/meta.json").exists())
+
+            SessionSnapshots.thawCancelled(app)
+            assertTrue(File(base, "fA/meta.json").exists())
+            SessionSnapshots.markUsed(app)
+            assertTrue(File(base, "fA/meta.json").exists())
+            SessionSnapshots.held = null
+            assertNotNull(SessionSnapshots.saved(app, "fA"))
+        } finally {
+            SessionSnapshots.createMark = { it.createNewFile() }
+            SessionSnapshots.held = null
+        }
+    }
+
+    @Test fun aGameStartedAgainTakesItsFrozenSessionsAndOnlyThose() {
+        slot("fSonic1", 1L, gameId = "584400")
+        slot("fSonic2", 2L, gameId = "584400")
+        slot("fGris", 3L, gameId = "683320")
+        slot("fUi", 4L)
+        assertEquals(listOf("fSonic2", "fSonic1"), SessionSnapshots.discardForGame(app, "584400"))
+        assertEquals(setOf("fGris", "fUi"), SessionSnapshots.all(app).map { it.id }.toSet())
+        assertFalse(File(base, "fSonic1").exists())
+    }
+
+    @Test fun theSlotARunningSessionWasThawedFromSurvivesItsOwnGame() {
+        slot("fSonic", 1L, gameId = "584400")
+        SessionSnapshots.held = "fSonic"
+        assertEquals(emptyList<String>(), SessionSnapshots.discardForGame(app, "584400"))
+        assertNotNull(SessionSnapshots.saved(app, "fSonic"))
+        SessionSnapshots.held = null
+    }
+
+    @Test fun aMarkReadFromAFirstFrameThatStalledPastARefreezeDoesNotMarkTheNewSnapshot() {
+        slot("fA", 1L)
+        SessionSnapshots.held = "fA"
+        val staged = SessionSnapshots.beginSave(base, "fA")
+        dumped("fA")
+        assertNull(SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input")))
+        SessionSnapshots.endSave(base, "fA")
+        // the callback only now reads the generation, which the replacement advanced, while the slot is still held
+        val late = SessionSnapshots.thawGeneration()
+        SessionSnapshots.markUsed(app, late)
+        assertFalse(File(base, "fA.used").exists())
+        SessionSnapshots.held = null
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
+    }
+
+    @Test fun aSlotIsChosenAndHeldInOneStepSoADiscardCannotTakeItBetween() {
+        slot("fA", 1L)
+        val reserved = SessionSnapshots.reserve(app, "fA")
+        assertEquals("fA", reserved?.id)
+        assertFalse(SessionSnapshots.purge(app, "fA"))
+        assertTrue(File(base, "fA").exists())
+        SessionSnapshots.held = null
+        assertTrue(SessionSnapshots.purge(app, "fA"))
+        // a discard that came first leaves nothing to hold
+        assertNull(SessionSnapshots.reserve(app, "fA"))
+        assertNull(SessionSnapshots.held)
+    }
+
+    @Test fun aDeletionForASessionThatHasEndedTakesNothing() {
+        slot("fSonic", 1L, gameId = "584400")
+        SessionSnapshots.held = null
+        val generation = SessionSnapshots.thawGeneration()
+        // the session ends (held cleared again) and another begins before the deletion thread gets to run
+        SessionSnapshots.held = null
+        assertEquals(emptyList<String>(), SessionSnapshots.discardForGame(app, "584400", generation))
+        assertNotNull(SessionSnapshots.saved(app, "fSonic"))
+        assertEquals(listOf("fSonic"), SessionSnapshots.discardForGame(app, "584400"))
+    }
+
+    @Test fun aRefusalOfTheSessionIsFinalAndAGiveUpIsOnlyUntouched() {
+        val gaveUp = SessionSnapshots.dumpFailure(75, "ddsnap: thread 5 took signal 11; try again\n")
+        assertTrue(gaveUp.untouched)
+        assertFalse(gaveUp.final)
+        val refused = SessionSnapshots.dumpFailure(76, "ddsnap: process 9 (x) has /dmabuf: mapped\n")
+        assertTrue(refused.untouched)
+        assertTrue(refused.final)
+        val crashed = SessionSnapshots.dumpFailure(1, "ddsnap: write: -28\n")
+        assertFalse(crashed.untouched)
+        assertFalse(crashed.final)
+    }
+
+    @Test fun aSaveWithTooLittleStorageIsRefusedBeforeAnythingIsStopped() {
+        assertFalse(SessionSnapshots.roomToSave(2L shl 30))
+        assertTrue(SessionSnapshots.roomToSave(3L shl 30))
+        val failure = SessionSnapshots.noRoomFailure(30L shl 20)
+        assertTrue(failure.untouched)
+        assertTrue(failure.why.contains("30 MB free"))
+    }
+
+    @Test fun aRetryAfterADumpThatEndedProcessesStaysDestructive() {
+        val dumpFailed = SessionSnapshots.Failure("ddsnap: dump failed", untouched = false)
+        val preflight = SessionSnapshots.Failure("the native userland is not available", untouched = true)
+        assertFalse(SessionSnapshots.retried(dumpFailed, preflight)!!.untouched)
+        assertTrue(SessionSnapshots.retried(preflight, preflight)!!.untouched)
+        assertNull(SessionSnapshots.retried(dumpFailed, null))
+    }
+}

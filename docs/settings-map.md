@@ -19,6 +19,9 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Skip GL error checks | Settings › Performance (`droiddeck://settings/performance`) |  |
 | gamescope: realtime GPU queue | Settings › Performance (`droiddeck://settings/performance`) | gamescope |
 | Hold the GPU at its top clock | Settings › Performance (`droiddeck://settings/performance`) | gpu, clock, max |
+| Lighter Steam interface | Settings › Performance (`droiddeck://settings/performance`) | blur, animations, big picture, slow, mali |
+| Pause downloads while you use the controls | Settings › Performance (`droiddeck://settings/performance`) | downloads, big picture, slow, lag |
+| Prepare shaders | Settings › Performance (`droiddeck://settings/performance`) | shader, precompile, pre-compile, fossilize, cache, stutter |
 | Clear cached apps before a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, crash, sleep, killed |
 | Background apps during a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, background apps |
 | Memory readout | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, overlay |
@@ -84,8 +87,9 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Performance HUD | In-game menu › Performance HUD | fps, counter, overlay, performance |
 | Hold the GPU at its top clock | In-game menu › Performance HUD | gpu, clock, max |
 | Touchscreen | In-game menu › Controller | touch, mouse, direct, touchpad, click |
-| On-screen controls | In-game menu › Controller | on-screen, controls, touch controls, buttons |
-| Steam touch layout | In-game menu › Controller | touch layout, edit layout, on-screen |
+| Touch controls | In-game menu › Controller | on-screen, controls, steam touch, visibility, opacity, size |
+| On-screen layout | In-game menu › Controller | touch layout, edit layout, on-screen, osc |
+| Controller mappings | In-game menu › Controller | remap, mapping, bindings, buttons, per game, profile |
 | PC keyboard | In-game menu › Controller | keyboard, typing |
 | Report a problem | In-game menu › Session | logs, log, bug, crash, share, zip |
 | Background behavior | In-game menu › Session | sleep, background, native, resume |

@@ -399,8 +399,44 @@ object GuestWorkers {
     @Volatile private var session = 0
     // The latest session whose teardown has begun
     @Volatile private var stopped = 0
-    // Held for a launch's last word and for marking a session stopped
+    // A session restored from a snapshot: its programs still name the number of the session they were
+    // saved from, which may be stopped, or not yet reached, in this run of the app. Kept once that
+    // session stops, so that its late requests resolve to a stopped owner; serve() never hands out a key.
+    private val aliases = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    // An alias whose number an older session of this run still owns: taken up once that one's teardown ends
+    private val pendingAliases = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    // The numbers serve() handed out in this run (it skips alias keys)
+    private val issued = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    // The sessions of this run whose teardown (stopGuests) has ended
+    private val retired = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    // Held for a launch's last word, for marking a session stopped, and for registering an alias
     private val authorizing = Any()
+
+    /** Treats requests naming [old] (a restored session's number when it was saved) as [current]'s. */
+    fun alias(old: Int, current: Int) {
+        if (old <= 0 || old == current) return
+        synchronized(authorizing) {
+            // a startup that was stopped before it got here must not take the alias from the next one
+            if (current <= stopped) return
+            synchronized(slots) {
+                if (old in issued && old !in retired) {
+                    // That older session has stopped running but may still be sending requests: they are refused
+                    // from now on, and the alias waits until its teardown has ended its programs.
+                    stopped = maxOf(stopped, old)
+                    pendingAliases[old] = current
+                } else aliases[old] = current
+            }
+        }
+    }
+
+    internal fun ownerOf(named: Int): Int = aliases[named] ?: named
+
+    /** The next session's number: never one a restored session's requests name. */
+    internal fun nextSession(): Int = synchronized(slots) {
+        do ++session while (aliases.containsKey(session))
+        issued += session
+        session
+    }
     private val warming = java.util.concurrent.atomic.AtomicBoolean(false)
     private const val WARM_WORKERS = 2
     // A game's start hands off a burst of programs (Wine's services, the agent's checks) within a few
@@ -730,6 +766,14 @@ object GuestWorkers {
     fun guestPids(of: Int = session): List<Int> =
         synchronized(slots) { slots.mapNotNull { s -> s?.takeIf { it.guest && it.session == of }?.pid?.takeIf { it > 0 } } }
 
+    /** Ends session [of]'s guest programs at once: asked to end, a Python bundle deletes the files a frozen session still maps. */
+    fun killGuests(of: Int = session) {
+        // Stopped first: no launch of the session is authorized after this, and one authorized before
+        // already has its pid recorded, so the list below has it.
+        synchronized(authorizing) { synchronized(slots) { stopped = maxOf(stopped, of) } }
+        guestPids(of).forEach { Process.killProcess(it) }
+    }
+
     /** Ends session [of]'s guest programs that are still running, and, for the latest session, the warm workers. */
     fun stopGuests(of: Int = session) {
         // the check and the reset together: a new session's serve() may be under way
@@ -742,10 +786,15 @@ object GuestWorkers {
         context?.let { app -> drained.forEach { release(app, it) } }
         FrameAcquireWorkerProbe.revoke(of)
         val pids = guestPids(of)
-        if (pids.isEmpty()) return
-        pids.forEach { Process.sendSignal(it, OsConstants.SIGTERM) }
-        Thread.sleep(500)
-        pids.forEach { Process.killProcess(it) }
+        if (pids.isNotEmpty()) {
+            pids.forEach { Process.sendSignal(it, OsConstants.SIGTERM) }
+            Thread.sleep(500)
+            pids.forEach { Process.killProcess(it) }
+        }
+        synchronized(authorizing) {
+            retired += of
+            pendingAliases.remove(of)?.let { current -> if (current > stopped) aliases[of] = current }
+        }
     }
 
     /** Listens for `droiddeck-spawn` requests from the session's guests. */
@@ -779,7 +828,10 @@ object GuestWorkers {
     fun serve(context: Context): Int {
         val app = context.applicationContext
         this.context = app
-        val number = synchronized(slots) { warmTarget = WARM_WORKERS; ++session }
+        val number = synchronized(slots) {
+            warmTarget = WARM_WORKERS
+            nextSession()
+        }
         refill(app)
         keepPriorities()
         synchronized(this) {
@@ -955,7 +1007,7 @@ object GuestWorkers {
             // older one's guests are still sending, and that older one's teardown must find its programs.
             // A request that names none is refused (start() runs nothing for session 0): the hook and
             // droiddeck-spawn always name it, and which session's it is cannot be told otherwise.
-            val owner = request.optInt("session", 0).coerceAtLeast(0)
+            val owner = ownerOf(request.optInt("session", 0).coerceAtLeast(0))
             // The sender is the forked child (or droiddeck-spawn): its priority is the one the program would inherit
             val nice = runCatching { Process.getThreadPriority(client.peerCredentials.pid) }.getOrDefault(Process.THREAD_PRIORITY_DEFAULT)
             val testWorker = FrameAcquireWorkerProbe.match(owner, root, file, argv, ack)
