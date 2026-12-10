@@ -289,10 +289,18 @@ static int run_fsr3_gpu_safe(WlFsr4Pipeline *p, VkCommandBuffer cb,
                              uint32_t rw, uint32_t rh, uint32_t cw, uint32_t ch,
                              VkImage dep_img, VkFormat dep_fmt,
                              VkImage mv_img, VkFormat mv_fmt,
-                             VkImage dst_img, VkImageLayout dst_lay, uint32_t ow, uint32_t oh,
+                             VkImage dst_img, VkImageLayout dst_lay, uint32_t ow, uint32_t oh, int dst_no_xfer,
                              float sharpness,
                              int is_fallback, const char *fallback_tag, const char *fallback_reason,
                              WlFsrDispatchResult *res) {
+    // FSR 3.1 and the blit both end in a copy into the output.
+    if (dst_no_xfer) {
+        res->rc = WL_FSR4_DISPATCH_UNSUPPORTED;
+        res->npu_used = 0;
+        res->backend_tag = "Blit (no transfer usage)";
+        res->reason = "output_no_transfer_usage";
+        return WL_FSR4_DISPATCH_UNSUPPORTED;
+    }
     if (!p->fsr3_gpu_tried) {
         p->fsr3_gpu_tried = 1;
         p->fsr3_gpu = wl_fsr3_gpu_create(&p->vk, resolve_fsr4_dir());
@@ -320,6 +328,12 @@ static int run_fsr3_gpu_safe(WlFsr4Pipeline *p, VkCommandBuffer cb,
             return 2;
         }
         res->reason = f3_reason ? f3_reason : "fsr3_gpu_fallback";
+        if (f3_rc == WL_FSR4_DISPATCH_UNSUPPORTED) {
+            res->rc = WL_FSR4_DISPATCH_UNSUPPORTED;
+            res->npu_used = 0;
+            res->backend_tag = "Blit (no transfer usage)";
+            return WL_FSR4_DISPATCH_UNSUPPORTED;
+        }
     } else {
         res->reason = "missing_fsr3_shaders";
     }
@@ -491,6 +505,7 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
     VkFormat exp_fmt = (VkFormat)frame->exposure.vk_format;
     VkFormat dst_fmt = (VkFormat)frame->output.vk_format;
     VkImageUsageFlags dst_usage = 0u;
+    int dst_no_xfer = 0;     /* tracked output without TRANSFER_DST: no copy into it may be recorded */
     if (!rw || !rh || src_fmt == VK_FORMAT_UNDEFINED) {
         uint32_t w = 0, h = 0; VkFormat f = VK_FORMAT_UNDEFINED;
         if (wl_fsr4_lookup_image_info(p->vk.device, src_img, &f, &w, &h, NULL)) {
@@ -506,14 +521,11 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
             if (!oh) oh = h;
             if (dst_fmt == VK_FORMAT_UNDEFINED) dst_fmt = f;
             dst_usage = u;
+            dst_no_xfer = !(u & VK_IMAGE_USAGE_TRANSFER_DST_BIT);
         }
     }
     if (dep_img && dep_fmt == VK_FORMAT_UNDEFINED) {
         wl_fsr4_lookup_image_info(p->vk.device, dep_img, &dep_fmt, NULL, NULL, NULL);
-    }
-    if (!dep_img && rw && rh) {
-        dep_img = blank_depth_get(p, cb, rw, rh, (frame->flags & WLFSR4_FLAG_DEPTH_INVERTED) != 0);
-        if (dep_img) dep_fmt = VK_FORMAT_D32_SFLOAT;
     }
     if (mv_img && mv_fmt == VK_FORMAT_UNDEFINED) {
         wl_fsr4_lookup_image_info(p->vk.device, mv_img, &mv_fmt, NULL, NULL, NULL);
@@ -537,10 +549,16 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
 
     // Live OFF switch from Winlator's in-game left sidebar
     if (force_bypass) {
+        if (dst_no_xfer) {
+            res->rc = WL_FSR4_DISPATCH_UNSUPPORTED;
+            res->backend_tag = "Off";
+            res->reason = "bypass_no_transfer_usage";
+            return WL_FSR4_DISPATCH_UNSUPPORTED;
+        }
         if (!record_blit_fallback(p, cb, src_img, src_lay, rw, rh, dst_img, dst_lay, ow, oh)) {
             res->rc = 0;
             res->backend_tag = "Off";
-            res->reason = "bypass_no_transfer_usage";
+            res->reason = "bypass_no_transfer_src";
             return 0;
         }
         res->rc = 1;
@@ -585,6 +603,20 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
     }
     p->last_engine = backend;
 
+    // FSR 3.1 and SGSR 2 end in a copy into the output, and so does every fallback after them: decide before anything
+    // is recorded. FSR 4.1 can write the output as a storage image, so it still gets its chance.
+    if (dst_no_xfer && (backend == WL_FSR_BACKEND_FSR3_GPU || backend == WL_FSR_BACKEND_SGSR2_GPU)) {
+        res->rc = WL_FSR4_DISPATCH_UNSUPPORTED;
+        res->backend_tag = backend_display_name(backend);
+        res->reason = "output_no_transfer_usage";
+        return WL_FSR4_DISPATCH_UNSUPPORTED;
+    }
+
+    if (!dep_img) {
+        dep_img = blank_depth_get(p, cb, rw, rh, (frame->flags & WLFSR4_FLAG_DEPTH_INVERTED) != 0);
+        if (dep_img) dep_fmt = VK_FORMAT_D32_SFLOAT;
+    }
+
     // Resolve color backing texture dimensions once for all backends
     uint32_t cw = frame->color.width ? frame->color.width : rw;
     uint32_t ch = frame->color.height ? frame->color.height : rh;
@@ -599,7 +631,7 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
     int rc = 0;
     if (backend == WL_FSR_BACKEND_FSR3_GPU) {
         rc = run_fsr3_gpu_safe(p, cb, frame, src_img, src_fmt, src_lay, rw, rh, cw, ch,
-                               dep_img, dep_fmt, mv_img, mv_fmt, dst_img, dst_lay, ow, oh,
+                               dep_img, dep_fmt, mv_img, mv_fmt, dst_img, dst_lay, ow, oh, dst_no_xfer,
                                sharpness, 0, "FSR3.1-GPU", NULL, res);
     } else if (backend == WL_FSR_BACKEND_SGSR2_GPU) {
         if (!p->sgsr2_gpu_tried) {
@@ -628,7 +660,7 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
         }
         if (rc != 2) {
             rc = run_fsr3_gpu_safe(p, cb, frame, src_img, src_fmt, src_lay, rw, rh, cw, ch,
-                                   dep_img, dep_fmt, mv_img, mv_fmt, dst_img, dst_lay, ow, oh,
+                                   dep_img, dep_fmt, mv_img, mv_fmt, dst_img, dst_lay, ow, oh, dst_no_xfer,
                                    sharpness, 1, "FSR3.1-GPU (SGSR2 fallback)", "sgsr2_unavailable", res);
         }
     } else if (backend == WL_FSR_BACKEND_FSR4_1_FULL_NPU) {
@@ -645,7 +677,7 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
             rc = 2;
         } else {
             rc = run_fsr3_gpu_safe(p, cb, frame, src_img, src_fmt, src_lay, rw, rh, cw, ch,
-                                   dep_img, dep_fmt, mv_img, mv_fmt, dst_img, dst_lay, ow, oh,
+                                   dep_img, dep_fmt, mv_img, mv_fmt, dst_img, dst_lay, ow, oh, dst_no_xfer,
                                    sharpness, 1, "FSR3.1-GPU (fallback)", res->reason, res);
         }
     } else if (backend == WL_FSR_BACKEND_FSR4_1_FULL_GPU) {
@@ -662,7 +694,7 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
             rc = 2;
         } else {
             rc = run_fsr3_gpu_safe(p, cb, frame, src_img, src_fmt, src_lay, rw, rh, cw, ch,
-                                   dep_img, dep_fmt, mv_img, mv_fmt, dst_img, dst_lay, ow, oh,
+                                   dep_img, dep_fmt, mv_img, mv_fmt, dst_img, dst_lay, ow, oh, dst_no_xfer,
                                    sharpness, 1, "FSR3.1-GPU (fallback)", res->reason, res);
         }
     } else if (backend == WL_FSR_BACKEND_FSR4_1_LITE_NPU) {
@@ -673,7 +705,7 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
             rc = 2;
         } else {
             rc = run_fsr3_gpu_safe(p, cb, frame, src_img, src_fmt, src_lay, rw, rh, cw, ch,
-                                   dep_img, dep_fmt, mv_img, mv_fmt, dst_img, dst_lay, ow, oh,
+                                   dep_img, dep_fmt, mv_img, mv_fmt, dst_img, dst_lay, ow, oh, dst_no_xfer,
                                    sharpness, 1, "FSR3.1-GPU (fallback)", res->reason, res);
         }
     } else {
@@ -685,7 +717,7 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
             rc = 2;
         } else {
             rc = run_fsr3_gpu_safe(p, cb, frame, src_img, src_fmt, src_lay, rw, rh, cw, ch,
-                                   dep_img, dep_fmt, mv_img, mv_fmt, dst_img, dst_lay, ow, oh,
+                                   dep_img, dep_fmt, mv_img, mv_fmt, dst_img, dst_lay, ow, oh, dst_no_xfer,
                                    sharpness, 1, "FSR3.1-GPU (fallback)", res->reason, res);
         }
     }

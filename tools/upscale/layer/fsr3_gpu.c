@@ -578,7 +578,13 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
     // and another origin never replaces them.
     uint32_t copy_w = ow, copy_h = oh;
     uint32_t bw = 0, bh = 0;
-    if (wl_fsr4_lookup_image_info(g->vk.device, out_img, NULL, &bw, &bh, NULL) && bw && bh) {
+    VkImageUsageFlags out_usage = 0u;
+    int out_known = wl_fsr4_lookup_image_info(g->vk.device, out_img, NULL, &bw, &bh, &out_usage);
+    if (out_known && !(out_usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+        if (out_reason) *out_reason = "fsr3_output_no_transfer";
+        return WL_FSR4_DISPATCH_UNSUPPORTED;
+    }
+    if (out_known && bw && bh) {
         uint32_t ox = frame->output.subrect_x, oy = frame->output.subrect_y;
         if (ox >= bw || oy >= bh) {
             if (out_reason) *out_reason = "fsr3_output_rect";
