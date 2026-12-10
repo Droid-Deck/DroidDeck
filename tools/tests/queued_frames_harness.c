@@ -24,6 +24,7 @@ int layer_t2_live_ahbs(void);
 int layer_t2_in_refs(int idx);
 int layer_t2_in_sf_busy(int idx);
 int layer_t2_out_busy_count(void);
+int layer_waiting(void);
 struct vkp_draw;
 int present_render(int w, int h, const struct vkp_draw *draw);
 int present_quarantined(void);
@@ -241,6 +242,7 @@ int layer_t2_out_busy_count(void) {
     for (int i = 0; i < l->pool_n; i++) if (l->slots[i].busy) n++;
     return n;
 }
+int layer_waiting(void) { return layer_of(SC_LAYER_GAME)->pending_callbacks; }
 
 #else
 #include "vk_loader.h"
@@ -417,14 +419,22 @@ static uintptr_t pending_img;
 static int t2_fd_tags[1024];
 enum { PERIOD = 8333333 };
 static int64_t now = 1000000000LL, pending_ns, last_ns, close_presents;
+/* For each picture: the refresh it was asked for, when it was handed over, and how many presents were not reported back. */
+static int64_t shown_at[4096], shown_asked[4096];
+static int shown_waiting[4096];
+/* At or above 0 the display reports a picture this many refreshes after the refresh it was asked for, as a panel does;
+ * below 0 it reports one picture a refresh, whenever it was asked for. For the next `deaf` refreshes it reports nothing. */
+static int timed = -1, deaf;
 int test_clock(clockid_t id, struct timespec *t) {
     *t = (struct timespec){now / 1000000000LL, now % 1000000000LL};
     return 0;
 }
-static struct { void *ctx; void (*fn)(void *, void *); } completions[64];
+static struct { void *ctx; void (*fn)(void *, void *); int64_t due; } completions[64];
 static int ncompletions;
 void display_buffer(uintptr_t img, int t2_fd) { pending_img = img; pending_t2_fd = t2_fd; }
-void display_complete(void *ctx, void (*fn)(void *, void *)) { completions[ncompletions].ctx = ctx; completions[ncompletions++].fn = fn; }
+void display_complete(void *ctx, void (*fn)(void *, void *)) {
+    completions[ncompletions].ctx = ctx; completions[ncompletions].due = -1; completions[ncompletions++].fn = fn;
+}
 void display_time(int64_t ns) { pending_ns = ns; }
 static void drain_completions_now(void) {
     while (ncompletions) {
@@ -434,16 +444,22 @@ static void drain_completions_now(void) {
         fn(ctx, NULL);
     }
 }
+static void note_shown(int tag) {
+    shown_at[nshown] = pending_ns + PERIOD / 2;
+    shown_asked[nshown] = now;
+    shown_waiting[nshown] = layer_waiting() - 1;
+    shown[nshown++] = tag;
+    close_presents += pending_ns - last_ns < PERIOD * 3 / 4;
+    last_ns = pending_ns;
+}
 void display_apply(void) {
+    if (ncompletions && completions[ncompletions - 1].due < 0)
+        completions[ncompletions - 1].due = pending_ns + PERIOD / 2 + (timed > 0 ? timed : 0) * (int64_t)PERIOD;
     if (pending_img >= T2_IMG && pending_img < IMAGES) {
         assert(last_use[pending_img] <= completed);   /* a finished picture */
-        shown[nshown++] = tags[pending_img];
-        close_presents += pending_ns - last_ns < PERIOD * 3 / 4;
-        last_ns = pending_ns;
+        note_shown(tags[pending_img]);
     } else if (pending_t2_fd >= 0 && pending_t2_fd < 1024) {
-        shown[nshown++] = t2_fd_tags[pending_t2_fd];
-        close_presents += pending_ns - last_ns < PERIOD * 3 / 4;
-        last_ns = pending_ns;
+        note_shown(t2_fd_tags[pending_t2_fd]);
     }
     pending_img = 0;
     pending_t2_fd = -1;
@@ -453,11 +469,14 @@ void display_apply(void) {
 static void refresh(void) {
     now += PERIOD;
     sc_layer_frame_timeline(now + 2 * PERIOD, now + PERIOD, PERIOD);
-    if (!ncompletions) return;
-    void *ctx = completions[0].ctx;
-    void (*fn)(void *, void *) = completions[0].fn;
-    memmove(completions, completions + 1, sizeof(completions[0]) * (size_t)--ncompletions);
-    fn(ctx, NULL);
+    if (deaf > 0) { deaf--; return; }
+    while (ncompletions && (timed < 0 || completions[0].due <= now)) {
+        void *ctx = completions[0].ctx;
+        void (*fn)(void *, void *) = completions[0].fn;
+        memmove(completions, completions + 1, sizeof(completions[0]) * (size_t)--ncompletions);
+        fn(ctx, NULL);
+        if (timed < 0) break;
+    }
 }
 
 /* ---------- the engine: the order and the limit of lsfg_npu_host.cpp ---------- */
@@ -1129,6 +1148,114 @@ static void framegen_resize_quarantine(void) {
     assert(present_render(64, 64, &draw) == -1 && submitted == before);
 }
 
+/* ---------- the queue rule: a game frame that leaves a generated image out ---------- */
+/* A game frame every `gap` refreshes with `gens` generated images. Frame `late_at` comes `late` refreshes late and the
+   one after it on time; after frame `extra_at` the game sends one more a refresh later, and the next one on time. */
+static void play(int t2, int gens, int gap, int frames, int late_at, int late, int extra_at) {
+    if (t2) { layer_enable_t2_alloc(1); t2_on = 1; }
+    generations = gens;
+    for (int i = 0; i < frames; i++) {
+        const int k = i == late_at ? late : 0;
+        for (int e = 0; e < k; e++) refresh();
+        frame();
+        int left = gap - k;
+        if (i == extra_at) { finish(2); sc_layer_queue_pump(0); refresh(); frame(); left--; }
+        for (int e = 0; e < left; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+}
+static int64_t refresh_of(int i) { return (shown_at[i] - 1000000000LL) / PERIOD; }
+/* The pictures of one game frame are shown[i] up to shown[frame_end(i) - 1]. */
+static int frame_end(int i) {
+    int j = i;
+    while (j < nshown && shown[j] / 10 == shown[i] / 10) j++;
+    return j;
+}
+
+/* x4 at 30 fps on a display that reports a picture `delay` refreshes after its refresh. One frame `late` refreshes late,
+   or with `extra` one game frame more a refresh after another (frames one and three refreshes apart, as seen on the
+   device when a stretch began), leaves the queue deeper than the rule allows. A frame that leaves an image out shows
+   the other three back to back and the next frame starts one refresh sooner, so a take one frame later finds one
+   present fewer waiting; after one or two such frames the rule stops and every refresh has a picture again. */
+static void cut(int t2, int delay, int late, int extra) {
+    timed = delay;
+    play(t2, 3, 4, 40, 5, late, extra ? 10 : -1);
+    in_order();
+    assert(close_presents == 0);
+    int cuts = 0, last = 0;
+    for (int i = 0, j; i < nshown; i = j) {
+        j = frame_end(i);
+        if (j - i == 4) continue;
+        assert(j - i == 3 && shown[i] % 10 == 1 && shown[i + 1] % 10 == 2 && shown[i + 2] % 10 == 9);
+        assert(refresh_of(i + 1) == refresh_of(i) + 1 && refresh_of(i + 2) == refresh_of(i) + 2);
+        assert(j < nshown && refresh_of(j) == refresh_of(i) + 3);
+        if (shown_asked[j] - shown_asked[i] == 4 * PERIOD) assert(shown_waiting[j] == shown_waiting[i] - 1);
+        cuts++;
+        last = j;
+    }
+    assert(cuts >= 1 && cuts <= 2);
+    for (int i = last + 1; i < nshown; i++) assert(refresh_of(i) == refresh_of(i - 1) + 1);
+}
+
+/* The rule counts presents the display has not reported, not how far ahead they were asked for: while the display
+   reports nothing, frames leave an image out although their refreshes are near. Then x4 at 40 fps, more pictures than
+   refreshes, where the rule acts at every frame and the next frame cannot start a refresh sooner. No picture is asked
+   for a refresh before the next one it can make, or for one that another picture already has. */
+static void cut_floor(int t2) {
+    timed = 1;
+    if (t2) { layer_enable_t2_alloc(1); t2_on = 1; }
+    generations = 3;
+    for (int i = 0; i < 30; i++) {
+        if (i == 10) deaf = 8;
+        frame();
+        for (int e = 0; e < 4; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    const int near = nshown;
+    for (int i = 0; i < 30; i++) {
+        frame();
+        for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+    in_order();
+    assert(close_presents == 0);
+    int cuts[2] = {0, 0};
+    for (int i = 0, j; i < nshown; i = j) {
+        j = frame_end(i);
+        if (j - i < 4) cuts[i >= near]++;
+    }
+    assert(cuts[0] >= 1 && cuts[1] >= 10);
+    for (int i = 0; i < nshown; i++) {
+        assert(shown_at[i] >= shown_asked[i] + 2 * PERIOD);
+        assert(i == 0 || shown_at[i] >= shown_at[i - 1] + PERIOD);
+    }
+}
+
+/* Where the rule does not act the schedule is what it was before frames that leave an image out started the next one
+   sooner: a frame's pictures at these refreshes from its first, and the next frame `gap` refreshes after the first. */
+static void unchanged(int t2, int gens, int gap) {
+    static const struct { int gens, gap, at[4]; } schedules[] = {
+        {1, 4, {0, 2}}, {2, 4, {0, 1, 3}}, {3, 4, {0, 1, 2, 3}}, {1, 2, {0, 1}}, {2, 3, {0, 1, 2}},
+    };
+    const int *at = NULL;
+    for (size_t s = 0; s < sizeof(schedules) / sizeof(schedules[0]); s++)
+        if (schedules[s].gens == gens && schedules[s].gap == gap) at = schedules[s].at;
+    assert(at);
+    timed = 1;
+    play(t2, gens, gap, 40, 5, 2, -1);
+    in_order();
+    assert(close_presents == 0);
+    int checked = 0;
+    for (int i = 0, j; i < nshown; i = j) {
+        j = frame_end(i);
+        assert(j - i == gens + 1);
+        if (shown[i] / 10 < 13 || j == nshown) continue;
+        for (int k = 0; k <= gens; k++) assert(refresh_of(i + k) == refresh_of(i) + at[k]);
+        assert(refresh_of(j) == refresh_of(i) + gap);
+        checked++;
+    }
+    assert(checked >= 25);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     const char *name = argv[1];
@@ -1163,7 +1290,18 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "framegen-resize-quarantine")) framegen_resize_quarantine();
     else if (!strcmp(name, "recording-refused")) recording_refused();
     else if (!strcmp(name, "undrawable")) undrawable();
-    else return 2;
+    else if (!strcmp(name, "cut-floor-1") || !strcmp(name, "cut-floor-2")) cut_floor(name[10] == '2');
+    else if (!strncmp(name, "cut-", 4)) {
+        int tier, delay, late, extra;
+        const int got = sscanf(name, "cut-%d-%d-%d-%d", &tier, &delay, &late, &extra);
+        assert(got == 4);
+        cut(tier == 2, delay, late, extra);
+    } else if (!strncmp(name, "unchanged-", 10)) {
+        int tier, gens, gap;
+        const int got = sscanf(name, "unchanged-%d-%d-%d", &tier, &gens, &gap);
+        assert(got == 3);
+        unchanged(tier == 2, gens, gap);
+    } else return 2;
     return 0;
 }
 #endif

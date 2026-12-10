@@ -141,6 +141,27 @@ class QueuedFramesTest(unittest.TestCase):
     def test_a_frame_not_shown_still_updates_the_engines_pictures(self):
         self.check('undrawable')
 
+    def test_a_frame_that_leaves_an_image_out_shows_the_rest_back_to_back_and_the_queue_gets_shorter(self):
+        # The display reports a picture 1 or 2 refreshes after its refresh. One frame 3 or 4 refreshes late, or one game
+        # frame more, leaves the queue at the rule's edge; before the change the rule then acts every third frame, or at
+        # two frames in three, as counted on the device; after it, once or twice. After a late frame the next frame's
+        # start comes from the even cadence; after the extra frame, from the picture before it.
+        for tier in (1, 2):
+            for delay, late, extra in ((1, 4, 0), (2, 3, 0), (2, 4, 0), (1, 0, 1), (2, 0, 1)):
+                with self.subTest(tier=tier, delay=delay, late=late, extra=extra):
+                    self.check(f'cut-{tier}-{delay}-{late}-{extra}')
+
+    def test_a_frame_that_leaves_an_image_out_never_asks_for_a_refresh_passed_or_taken(self):
+        for tier in (1, 2):
+            with self.subTest(tier=tier):
+                self.check(f'cut-floor-{tier}')
+
+    def test_where_no_image_is_left_out_the_schedule_is_unchanged(self):
+        for tier in (1, 2):
+            for gens, gap in ((1, 4), (2, 4), (3, 4), (1, 2), (2, 3)):
+                with self.subTest(tier=tier, gens=gens, gap=gap):
+                    self.check(f'unchanged-{tier}-{gens}-{gap}')
+
 
 if __name__ == '__main__':
     unittest.main()
