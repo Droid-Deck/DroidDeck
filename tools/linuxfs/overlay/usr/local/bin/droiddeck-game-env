@@ -1306,6 +1306,9 @@ def upscale_ngx_files(prefix, bridges, dlss):
             continue
         recorded = owned.pop(name, None)
         if not os.path.isfile(target):
+            # Our copy never landed (e.g. the disk filled up after the original was set aside): put the original back.
+            if os.path.isfile(saved) and not os.path.lexists(target):
+                os.replace(saved, target)
             continue
         if (recorded and upscale_file_digest(target) == recorded) or upscale_same_file(source, target):
             os.unlink(target)

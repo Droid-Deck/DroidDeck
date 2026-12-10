@@ -253,6 +253,17 @@ class UpscalerSettingsTest(unittest.TestCase):
         self.assertFalse((system32 / ("nvapi64.dll" + MODULE["UPSCALE_NGX_SAVED"])).exists())
         self.assertFalse((system32 / "_nvngx.dll").exists())
 
+    def test_a_set_aside_nvapi_comes_back_when_our_copy_never_landed(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        system32 = Path(prefix, "pfx/drive_c/windows/system32")
+        system32.mkdir(parents=True)
+        (system32 / ("nvapi64.dll" + MODULE["UPSCALE_NGX_SAVED"])).write_bytes(b"MZ-dxvk-nvapi")
+        Path(self.root, "bridges/x86_64-windows", "nvapi64.dll").write_bytes(b"MZ-v1-nvapi64.dll")
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr"}, prefix)
+        self.assertEqual(b"MZ-dxvk-nvapi", (system32 / "nvapi64.dll").read_bytes())
+        self.assertFalse((system32 / ("nvapi64.dll" + MODULE["UPSCALE_NGX_SAVED"])).exists())
+
     def test_our_ngx_copies_go_after_a_newer_bridge_pack_but_replaced_ones_stay(self):
         prefix = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, prefix, True)
