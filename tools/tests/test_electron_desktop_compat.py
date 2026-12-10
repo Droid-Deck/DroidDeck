@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 
@@ -261,6 +262,42 @@ class ElectronCompatibility(unittest.TestCase):
                                 env=self.env, capture_output=True, timeout=6)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, b"01234567" * (2048 * 64))
+
+    def test_signal_immediately_after_a_log_write_preserves_child_status(self):
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport signal, sys\n"
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(42))\n"
+            "print('ready', file=sys.stderr, flush=True)\n"
+            "while True:\n    signal.pause()\n"
+        )
+        probe = textwrap.dedent("""\
+            import runpy, signal, sys
+            start = runpy.run_path(sys.argv[1])["start"]
+            scope = start.__globals__
+            attempt = scope["first_attempt"].__code__
+            write = scope["write_stderr"]
+            armed = False
+
+            def arm_after_write(chunk):
+                global armed
+                write(chunk)
+                armed = True
+
+            def inject_at_boundary(frame, event, arg):
+                global armed
+                if armed and event == "line" and frame.f_code is attempt:
+                    armed = False
+                    signal.raise_signal(signal.SIGTERM)
+                return inject_at_boundary
+
+            scope["write_stderr"] = arm_after_write
+            sys.settrace(inject_at_boundary)
+            sys.exit(start(sys.argv[2:]))
+        """)
+        result = subprocess.run([sys.executable, "-c", probe, str(SCRIPT), str(self.app)],
+                                env=self.env, capture_output=True, timeout=4)
+        self.assertEqual(result.returncode, 42, result.stderr)
+        self.assertEqual(result.stderr, b"ready\n")
 
     def test_closing_the_launcher_forwards_the_signal_and_suppresses_a_retry(self):
         self.app.write_text(

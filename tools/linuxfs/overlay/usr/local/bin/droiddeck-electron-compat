@@ -151,12 +151,14 @@ def first_attempt(argv):
                 found = bool(FATAL.search(tail))
                 tail = tail[-512:]
             try:
-                writing_log = True
-                if not cancelled:
-                    write_stderr(chunk)
+                try:
+                    writing_log = True
+                    if not cancelled:
+                        write_stderr(chunk)
+                finally:
+                    writing_log = False
             except CancelledLogWrite:
-                pass
-            finally:
+                # The first signal can interrupt the reset itself. Later signals only forward.
                 writing_log = False
         waiter.join()
     return proc.returncode, failed_in_time and found and not cancelled
