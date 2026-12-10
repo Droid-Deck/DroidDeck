@@ -157,7 +157,10 @@ void            wl_fsr4_pipe_record_present(WlFsr4Pipeline *p, int64_t dt_ns);
 // From vkDestroyImage, before the image is destroyed and without the layer's lock held (dispatch takes it).
 void            wl_fsr4_pipe_forget_image(WlFsr4Pipeline *p, VkImage img);
 
-// Execute one upscaling dispatch inside the game's command buffer.
+// Execute one upscaling dispatch inside the game's command buffer. Returns 2 = upscaled, 1 = the layer did a plain
+// copy, 0 = no work (the bridge does its own copy), WL_FSR4_DISPATCH_UNSUPPORTED = the output image cannot take a
+// copy (no TRANSFER_DST): no work, and the bridge must not copy either (WLFSR4_ACK_UNSUPPORTED_BIT).
+#define WL_FSR4_DISPATCH_UNSUPPORTED (-1)
 int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
                           const WlFsr4FrameDesc *frame,
                           const WlFsrDispatchConfig *cfg,

@@ -46,6 +46,7 @@ enum {
 // Ack flags written by the Vulkan layer into mailbox->ack
 #define WLFSR4_ACK_WORK_BIT         0x8000000000000000ULL /* real GPU/NPU work recorded */
 #define WLFSR4_ACK_NPU_ACTIVE_BIT   0x4000000000000000ULL /* Hexagon HTP NPU path active */
+#define WLFSR4_ACK_UNSUPPORTED_BIT  0x2000000000000000ULL /* output cannot take the layer's copy (no TRANSFER_DST): the bridge must not copy either */
 #define WLFSR4_ACK_SEQ_MASK         0x0000FFFFFFFFFFFFULL
 
 // Frame flags
@@ -143,7 +144,7 @@ typedef struct WlFsr4Mailbox {
     volatile uint64_t layer_caps;     /* bit 0: layer alive, bit 1: HTP NPU ready, bit 2: 1080p shaders ready */
     volatile uint64_t npu_dispatches;
     volatile uint32_t last_htp_us;    /* last Hexagon HTP execution time in microseconds */
-    volatile uint32_t last_status;    /* 0=ok, 1=fallback-blit, 2=error */
+    volatile uint32_t last_status;    /* 0=ok, 1=fallback-blit, 2=error, 3=unsupported output */
     volatile uint64_t live_ctrl;      /* WLFSR4_CTRL_* packed live control synced from Android UI */
     volatile uint32_t last_gpu_us;    /* last GPU upscaler execution time in microseconds */
     volatile uint32_t tele_gpu_us;    /* bridge-reported XeSS 3.0 GPU/CPU time (us) on TELEMETRY ping */
