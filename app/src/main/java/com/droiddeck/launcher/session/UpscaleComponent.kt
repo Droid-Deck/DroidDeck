@@ -537,10 +537,14 @@ object UpscaleComponent {
         }
     }
 
-    /** What the layer reports, if it wrote in the last few seconds. */
-    fun status(context: Context, nowMs: Long = System.currentTimeMillis()): GameUpscaler.Status? {
-        val file = File(runDir(context), "status")
-        if (!file.isFile || nowMs - file.lastModified() > 5000) return null
+    /** What the layer reports, if it wrote in the last few seconds and since the last launch scan. */
+    fun status(context: Context, nowMs: Long = System.currentTimeMillis()): GameUpscaler.Status? =
+        freshStatus(File(runDir(context), "status"), launchScan(context)?.timestampMs, nowMs)
+
+    /** A status written before [launchedMs] is the previous game's: droiddeck-game-env leaves it at the next launch. */
+    internal fun freshStatus(file: File, launchedMs: Long?, nowMs: Long): GameUpscaler.Status? {
+        val modified = file.lastModified()
+        if (!file.isFile || nowMs - modified > 5000 || (launchedMs != null && modified < launchedMs)) return null
         return runCatching { GameUpscaler.parseStatus(file.readText()) }.getOrNull()
     }
 
