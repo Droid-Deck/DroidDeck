@@ -3,9 +3,10 @@
 and zero-copy halo-aware QNN HTP v81 .wpack graphs.
 
 Every generated SPIR-V shader is assembled with spirv-as and validated with
-spirv-val --target-env vulkan1.1. Only exact audited geometry/scratch OpConstant
-definitions are rewritten; all neural network weights, biases, and math stay
-100% bit-for-bit identical to AMD FidelityFX SDK v2.4.0.
+spirv-val, both for SPIRV_TARGET_ENV (vulkan1.3: the AMD passes use integer dot
+products, and the layer enables Vulkan 1.3 features). Only exact audited
+geometry/scratch OpConstant definitions are rewritten; all neural network weights,
+biases, and math stay 100% bit-for-bit identical to AMD FidelityFX SDK v2.4.0.
 
 Zero-copy HTP graph layout (per tier):
   - All 4 tensor offsets (slot 0 in/out, slot 1 in/out) are 4096-byte page-aligned
@@ -33,6 +34,7 @@ from pack_fsr412_lite_weights import load_all_weights, WPK_MAGIC, WPK_VERSION, P
 SPIRV_DIS = Path(r"C:\msys64\ucrt64\bin\spirv-dis.exe")
 SPIRV_AS  = Path(r"C:\msys64\ucrt64\bin\spirv-as.exe")
 SPIRV_VAL = Path(r"C:\msys64\ucrt64\bin\spirv-val.exe")
+SPIRV_TARGET_ENV = "vulkan1.3"
 
 ASSETS_LITE = Path(r"c:\Users\omeru\OneDrive\Desktop\print\Winlator-Ludashi-5.0\app\src\main\assets\fsr4\fsr412_lite")
 
@@ -216,8 +218,8 @@ def patch_spirv(src_spv: Path, dst_spv: Path, shader_id: str, g: dict):
     asm_path = dst_spv.with_suffix(".spvasm")
     asm_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
     try:
-        subprocess.check_call([str(SPIRV_AS), "--target-env", "vulkan1.3", str(asm_path), "-o", str(dst_spv)])
-        subprocess.check_call([str(SPIRV_VAL), "--target-env", "vulkan1.3", str(dst_spv)])
+        subprocess.check_call([str(SPIRV_AS), "--target-env", SPIRV_TARGET_ENV, str(asm_path), "-o", str(dst_spv)])
+        subprocess.check_call([str(SPIRV_VAL), "--target-env", SPIRV_TARGET_ENV, str(dst_spv)])
     finally:
         if asm_path.exists():
             asm_path.unlink()
@@ -494,7 +496,8 @@ def main():
             src = ASSETS_LITE / f"{sid}.spv"
             dst = tdir / f"{sid}.spv"
             patch_spirv(src, dst, sid, g)
-        print(f"  SPIR-V [{g['name']:5s}]: all {len(shader_ids)} shaders assembled & spirv-val PASSED!")
+        print(f"  SPIR-V [{g['name']:5s}]: all {len(shader_ids)} shaders assembled & spirv-val PASSED "
+              f"(--target-env {SPIRV_TARGET_ENV})")
         build_zc_wpack(W_dict, g, tdir / "fsr412_lite_zc_i8.wpack")
 
     # Sanity check: verify S8<->U8 halo math matches numpy reference bit-for-bit
