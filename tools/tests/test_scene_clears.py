@@ -11,7 +11,6 @@ REPO = Path(__file__).resolve().parents[2]
 SOURCE = REPO / "app/src/main/cpp/waylandcomp/src/vk_present.c"
 NATIVE = SOURCE.parent
 
-# Main de9c8eded with run_case defaults: non-clear trace and modeled content/layout/write-mask hashes.
 BASELINE = {
     (0, 0): ("8b0e3d08a30058ec", "c744140970070a9a"),
     (0, 1): ("1bf0aef7ef297eea", "47798eae109d3a79"),
@@ -230,8 +229,6 @@ class SceneClearTest(unittest.TestCase):
         for path in range(3):
             for case in (1, 2, 3, 4, 5, 8, 9, 10, 11, 16, 17, 18):
                 with self.subTest(path=path, case=case):
-                    # SDR pass_begin_impl skips clears whenever any opaque draw covers the input
-                    # (including covered multi-layer scenes 8 and 18); HDR keeps clears for n > 1.
                     expected = 0 if path == 0 and case in (8, 18) else 1
                     self.assertEqual(self.run_case(path, case)["clears"], expected)
 
