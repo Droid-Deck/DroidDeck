@@ -53,9 +53,12 @@ internal fun tabsAsMenu(width: Dp, count: Int): Boolean =
     count > 2 && width < TAB_MENU_BELOW && width / count < TAB_MIN_WIDTH
 
 @Composable
-internal fun sourceTabsAsMenu(width: Dp, count: Int): Boolean =
-    count > 1 && (LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT ||
+internal fun sourceTabsAsMenu(width: Dp, count: Int): Boolean {
+    val orientation = LocalConfiguration.current.orientation
+    val automatic = count > 1 && (orientation == Configuration.ORIENTATION_PORTRAIT ||
         (width < TAB_MENU_BELOW && width / count < TAB_MIN_WIDTH))
+    return rememberLauncherTabLayout().usesDropdown(count, orientation, automatic)
+}
 
 private class TabSwap(var menu: Boolean) {
     var held = false

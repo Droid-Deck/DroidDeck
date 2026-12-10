@@ -96,6 +96,7 @@ import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.stringResource
@@ -200,6 +201,8 @@ internal fun LiftHero(
     val pal = LocalPalette.current
     val ff = LocalFrontFocus.current
     val narrow = LocalNarrowPane.current
+    val orientation = LocalConfiguration.current.orientation
+    val tabLayout = rememberLauncherTabLayout()
     val openState = remember { mutableStateOf(false) }
     var open by openState
     var shown by remember { mutableStateOf(false) }
@@ -528,7 +531,11 @@ internal fun LiftHero(
                             if (k.keyCode == KeyEvent.KEYCODE_DPAD_UP) { if (k.action == KeyEvent.ACTION_DOWN) close(); true } else false
                         },
                 ) {
-                    SheetChips(tabs.map { it.second }, tab, chipFocus) { i -> travel = if (i > tab) 1 else -1; tab = i }
+                    SheetChips(tabs.map { it.second }, tab, chipFocus, useDropdown = { width ->
+                        tabLayout.usesLiftSheetDropdown(width, tabs.size, orientation)
+                    }) { i ->
+                        travel = if (i > tab) 1 else -1; tab = i
+                    }
                 }
                 Box(
                     Modifier
@@ -700,6 +707,7 @@ internal fun SheetChips(
     focus: List<FocusRequester>? = null,
     width: Dp = Dp.Unspecified,
     asMenu: Boolean? = null,
+    useDropdown: ((Dp) -> Boolean)? = null,
     onPick: (Int) -> Unit,
 ) {
     val pal = LocalPalette.current
@@ -712,7 +720,7 @@ internal fun SheetChips(
         (if (asMenu == true) Modifier else Modifier.fillMaxWidth()).onFocusChanged { within = it.hasFocus },
         contentAlignment = Alignment.CenterStart,
     ) {
-        val menu = asMenu ?: tabsAsMenu(maxWidth, labels.size)
+        val menu = asMenu ?: useDropdown?.invoke(maxWidth) ?: tabsAsMenu(maxWidth, labels.size)
         KeepTabFocus(menu, { within }) { chips.getOrNull(selected) }
         if (menu) {
             TabMenu(labels, selected, onPick, focus = chips)

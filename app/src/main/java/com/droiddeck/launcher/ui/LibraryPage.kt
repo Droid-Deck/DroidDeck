@@ -281,7 +281,7 @@ private fun NotInstalledRow(count: Int, expanded: Boolean, keys: Modifier, onFoc
 internal fun libraryColumns(width: Int, base: Int, gap: Int, level: Int): Int =
     (((width + gap) / (base + gap)).coerceAtLeast(1) + LibraryDisplay.DEFAULT_LEVEL - level).coerceAtLeast(1)
 
-private class LevelCells(private val base: androidx.compose.ui.unit.Dp, private val level: Int) : GridCells {
+internal class LevelCells(private val base: androidx.compose.ui.unit.Dp, private val level: Int) : GridCells {
     override fun androidx.compose.ui.unit.Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): List<Int> {
         val count = libraryColumns(availableSize, base.roundToPx(), spacing, level)
         val usable = (availableSize - spacing * (count - 1)).coerceAtLeast(0)

@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptiv %1$d</string>
     <string name="lsfg_needs_steam">Krever Lossless Scaling på Steam</string>
     <string name="lsfg_problem_failed">LSFG kunne ikke forberede shaderne sine fra Lossless.dll</string>
+    <string name="lsfg_npu_title">Bruk NPU-en</string>
+    <string name="lsfg_npu_hint">Flytter LSFGs bevegelsesberegning fra GPU-en til NPU-en. Gir ett bildes ekstra forsinkelse.</string>
+    <string name="lsfg_npu_checking">Sjekker NPU-en</string>
+    <string name="lsfg_npu_unavailable">Apper kan ikke bruke NPU-en på denne enheten</string>
+    <string name="lsfg_npu_dll">Denne versjonen av Lossless Scaling fungerer ikke med NPU-en</string>
+    <string name="lsfg_npu_failed">NPU-motoren startet ikke</string>
     <string name="hud_fg_unsupported">%1$s: ikke støttet</string>
     <string name="hud_fg_failed">%1$s: motoren feilet</string>
     <string name="hud_fg_needs_lossless">%1$s: krever Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Berøring</string>
     <string name="mode_pen_button">Sideknapp</string>
     <string name="mode_osc">Skjermkontroller</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto viser kontrollene når ingen kontroller er tilkoblet.</string>
     <string name="osc_steam_touch">Steam-berøring (beta)</string>
     <string name="osc_style_next_session">Steams berøringskontroller starter med neste Steam-sesjon</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">Auto setter på pause og gjenopptar når den vises. Nativ forbereder Steam på hvilemodus først. Manuell venter på Gjenoppta. Aldri lar den fortsette å kjøre.</string>
     <string name="mode_background_downloads">La nedlastinger fortsette</string>
     <string name="mode_background_downloads_hint">Utsetter bakgrunnspause mens Steam laster aktivt ned.</string>
+    <string name="session_snapshots">Lagre til lagring</string>
+    <string name="session_snapshots_hint">Legger til Frys og avslutt i øktmenyen. Hele økten, med spillet, venter i Fryst til du tiner den, også etter en omstart. Gjelder fra neste start.</string>
+    <string name="drawer_save_quit">Frys og avslutt</string>
+    <string name="snapshot_saving">Fryser…</string>
+    <string name="snapshot_freezing">Fryser…</string>
+    <string name="snapshot_frozen">Fryst</string>
+    <string name="snapshot_thawing">Tiner…</string>
+    <string name="frozen_session">Fryst</string>
+    <string name="frozen_thaw">Tin</string>
+    <string name="frozen_thaw_game">Tin %1$s</string>
+    <string name="frozen_discard">Forkast</string>
+    <string name="frozen_detail">Fryst %1$s · %2$s</string>
+    <string name="frozen_empty">Ingenting er fryst. Frys en økt fra menyen, så venter den her til du tiner eller forkaster den. En appoppdatering sletter frosne økter.</string>
+    <string name="frozen_busy">Stopp den pågående økten for å tine denne.</string>
+    <string name="snapshot_save_failed">Økten kunne ikke lagres: %1$s</string>
     <string name="mode_suspend_note">Auto setter på pause i bakgrunnen og gjenopptar når den vises. Manuell venter på Gjenoppta. Aldri lar den fortsette å kjøre.</string>
     <string name="mode_startup">Oppstart</string>
     <string name="mode_startup_session">Åpne ved oppstart</string>
@@ -599,6 +619,11 @@
     <string name="perf_pace_cores">Spar strøm i stabile spill</string>
     <string name="perf_pace_cores_hint">Kjører et spill på de tregere kjernene mens det holder en stabil bildefrekvens, og flytter det tilbake til de vanlige kjernene når det henger etter.</string>
     <string name="perf_client_ui">Klientgrensesnitt</string>
+    <string name="perf_steam_ui">Steam-grensesnitt</string>
+    <string name="perf_steam_ui_lite">Lettere Steam-grensesnitt</string>
+    <string name="perf_steam_ui_lite_hint">Slår av Steams uskarphet og lange dekorative animasjoner, som gjør Big Picture treg når Steam tegner uten GPU-en (de fleste Mali-enheter). Auto slår dem av der. Gjelder når Steam starter.</string>
+    <string name="perf_steam_download_pause">Sett nedlastinger på pause mens du bruker kontrollene</string>
+    <string name="perf_steam_download_pause_hint">Steam-nedlastinger settes på pause når du trykker på en knapp, og fortsetter 30 sekunder etter siste trykk, slik at Big Picture henger med. Ikke mens Nedlastinger-siden er åpen. Auto gjør dette når Steam tegner uten GPU-en. Gjelder når Steam starter.</string>
     <string name="perf_glthread">Trådet GL</string>
     <string name="perf_glthread_hint">Kan gjøre Steam-menyer mer responsive.</string>
     <string name="perf_zink">Zink: late deskriptorer</string>
@@ -1308,6 +1333,7 @@
     <string name="ctrl_size">Knappestørrelse</string>
     <string name="ctrl_adaptive">Adaptive stikker</string>
     <string name="ctrl_rumble">Spillvibrasjon</string>
+    <string name="ctrl_direct_controller">Direkte kontroller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Åpne</string>
     <string name="air_triggers_use">Bruk Air Triggers</string>
@@ -1851,7 +1877,6 @@
     <string name="game_sync_err_steam_library">Steam-biblioteket er ikke tilgjengelig</string>
     <string name="game_sync_err_previous_sd">Det forrige SD-biblioteket er ikke tilgjengelig</string>
     <string name="game_sync_err_game_storage">Spillagringen er ikke tilgjengelig</string>
-    <string name="game_sync_err_added_games">Mappen for tillagte spill er ikke tilgjengelig</string>
     <string name="game_sync_err_manifests">Steam-manifestene er ikke tilgjengelige</string>
     <string name="content_system_many">Mange systemer</string>
     <string name="fm_drive_internal">Intern</string>
@@ -2438,7 +2463,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK leveres av systemets PowerVR-kjøretidsmiljø. Andre DXVK-pakker kan lagres, men blir ikke tatt i bruk med denne driveren.</string>
     <string name="gpuinfo_supported">Støttet</string>
     <string name="gpuinfo_experimental">Eksperimentell: driverne er testbuilder</string>
-    <string name="gpuinfo_a850_experimental">Eksperimentell støtte for Adreno 850: krever kompatible eksperimentelle skjerm- og spilldrivere; ikke bekreftet på denne enheten</string>
     <string name="gpuinfo_below_tested">Under testet maskinvare (Adreno 725 og nyere): den kan ikke kjøre</string>
     <string name="gpuinfo_unsupported">Støttes ikke: ingen kompatibel grafikkbackend er tilgjengelig for denne GPU-en</string>
     <string name="gpuinfo_bridge">Kjører via Mali-broen, på telefonens egen Vulkan-driver</string>
@@ -4198,4 +4222,16 @@
     <string name="display_filter_default_profile">Bruker standardprofilen: %1$s</string>
     <string name="settings_search_history">Søkelogg</string>
     <string name="settings_search_history_clear">Tøm søkeloggen</string>
+    <string name="theme_custom_rgb">RGB-modus</string>
+    <string name="theme_custom_rgb_hint">Veksler hovedfargen og fremhevingsfargen gjennom regnbuens farger.</string>
+    <string name="theme_custom_rgb_locked">Styres av RGB-modus når den er aktivert.</string>
+    <string name="shader_prep_title">Forbered shadere</string>
+    <string name="shader_prep_complete">Fullført</string>
+    <string name="shader_prep_waiting">Venter</string>
+    <string name="shader_prep_failed">Mislyktes: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Forbered manuelt</string>
+    <string name="shader_prep_start">Forbered</string>
+    <string name="shader_prep_preparing">Forbereder shadere</string>
+    <string name="shader_prep_clear">Tøm shader-hurtigbuffer</string>
 </resources>
