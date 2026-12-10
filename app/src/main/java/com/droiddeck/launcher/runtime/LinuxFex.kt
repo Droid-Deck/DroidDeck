@@ -23,6 +23,10 @@ object LinuxFex {
         FileUtils.readString(File(LinuxRuntime.rootDir(context), STATUS))
             ?.let { runCatching { JSONObject(it).optBoolean("ready") }.getOrNull() } == true
 
+    fun installed(context: Context): Boolean =
+        FileUtils.readString(File(LinuxRuntime.rootDir(context), STATUS))
+            ?.let { runCatching { JSONObject(it).optString("fex").takeIf(String::isNotEmpty)?.let(::File)?.isFile == true }.getOrNull() } == true
+
     fun mode(dir: File): String = FileUtils.readString(File(dir, MODE_FILE))?.trim()?.takeIf { it in MODES } ?: AUTO
 
     fun setMode(dir: File, mode: String): Boolean {
