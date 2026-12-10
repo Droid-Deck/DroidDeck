@@ -127,7 +127,7 @@ typedef struct {
     uint64_t size;
     uint32_t usage;
     int kind; // 1 = mailbox candidate, 2 = marker candidate
-    VkBuffer pair; // marker: the mailbox created just before it (each bridge creates its mailbox, then its marker)
+    VkBuffer pair; // marker: the mailbox its thread created just before it (each bridge creates its mailbox, then its marker)
 } SeamBufEnt;
 
 // A mailbox-sized mapping made while a mailbox candidate had no memory bound yet: without a VkPhysicalDevice the
@@ -201,7 +201,6 @@ typedef struct {
 
     SeamBufEnt bufs[MAX_TRACK_BUF];
     int nbufs;
-    VkBuffer last_mailbox; // most recently created mailbox candidate, paired with the next marker
     EarlyMap early_maps[MAX_EARLY_MAPS];
     uint32_t early_map_next;
 
@@ -1687,11 +1686,15 @@ static VkResult VKAPI_CALL hook_vkCreateBuffer(VkDevice device, const VkBufferCr
             kind = 2;
         if (kind) {
             static int full_logged = 0;
+            // wl_seam_init creates a client's mailbox and then its marker on one thread; NGX and XeSS can set up
+            // their clients on one device from different threads at the same time.
+            static __thread VkDevice t_mailbox_dev;
+            static __thread VkBuffer t_mailbox_buf;
+            VkBuffer pair = (kind == 2 && t_mailbox_dev == device) ? t_mailbox_buf : VK_NULL_HANDLE;
+            if (kind == 1) { t_mailbox_dev = device; t_mailbox_buf = *pBuffer; }
             pthread_mutex_lock(&g_mu);
             if (d->nbufs < MAX_TRACK_BUF) {
-                d->bufs[d->nbufs++] = (SeamBufEnt){*pBuffer, VK_NULL_HANDLE, NULL, pCreateInfo->size, pCreateInfo->usage, kind,
-                                                   kind == 2 ? d->last_mailbox : VK_NULL_HANDLE};
-                if (kind == 1) d->last_mailbox = *pBuffer;
+                d->bufs[d->nbufs++] = (SeamBufEnt){*pBuffer, VK_NULL_HANDLE, NULL, pCreateInfo->size, pCreateInfo->usage, kind, pair};
             } else if (!full_logged) {
                 full_logged = 1;
                 F4_LOGW("seam buffer table full (%d): a bridge buffer is not tracked", MAX_TRACK_BUF);
