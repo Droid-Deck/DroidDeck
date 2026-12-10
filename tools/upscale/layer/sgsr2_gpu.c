@@ -621,9 +621,13 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
         g->luma_hist[prev].inited = 1;
     }
-    if (!g->hist[prev].inited) {
+    if (!g->hist[prev].inited || do_reset) {
+        // A reset also clears used history, so its stored weights cannot feed this frame's kernel (the same state as
+        // the first frame). Used history was last written by the upscale pass, so wait for that write first.
+        int used = g->hist[prev].inited;
         s2_img_bar(vk, cb, g->hist[prev].img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                   VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+                   used ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                   used ? VK_ACCESS_SHADER_WRITE_BIT : 0, VK_ACCESS_TRANSFER_WRITE_BIT);
         vk->CmdClearColorImage(cb, g->hist[prev].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zclr, 1, &rng);
         s2_img_bar(vk, cb, g->hist[prev].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
