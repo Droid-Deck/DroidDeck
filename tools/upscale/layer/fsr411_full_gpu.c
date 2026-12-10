@@ -42,6 +42,7 @@ enum {
     F411_PASS_COUNT    = 28u,
     F411_VIEW_CACHE    = 64u,
     F411_NPU_FAIL_MAX  = 8u,   /* NPU jobs failed or timed out in a row before the GPU path takes over (as Lite) */
+    F411_NPU_FAIL_SHOW = 120u, /* frames whose reason names a failed NPU job after one (status written every 250 ms) */
 };
 
 typedef struct {
@@ -175,6 +176,8 @@ struct WlFsr411FullGpu {
     // Set once both slots held a result: a failed job then always has one to stand in for its output.
     volatile int npu_out_ready;
     uint32_t npu_jobs_failed;   // NPU jobs that failed or timed out (worker adds, recording thread reads)
+    uint32_t npu_fail_seen;     // recording thread: npu_jobs_failed at the last frame
+    uint32_t npu_fail_frames;   // recording thread: frames left whose reason names a failed NPU job
     uint64_t npu_frame_idx;
 
     VkEvent ev_e1[2];
@@ -2115,9 +2118,19 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     if (out_used_npu) *out_used_npu = npu_frame;
     if (out_htp_us) *out_htp_us = npu_frame ? p->last_htp_us : 0u;
     if (out_dispatches) *out_dispatches = p->dispatches;
+    // A failed NPU job shows in the reason of the frames after it: its output was an earlier result, or the GPU's.
+    const uint32_t nfail = __atomic_load_n(&p->npu_jobs_failed, __ATOMIC_RELAXED);
+    if (nfail != p->npu_fail_seen) {
+        p->npu_fail_seen = nfail;
+        p->npu_fail_frames = F411_NPU_FAIL_SHOW;
+    } else if (p->npu_fail_frames) {
+        p->npu_fail_frames--;
+    }
     if (out_reason) {
-        if (npu_frame) *out_reason = use_sync ? "ok_fsr411_full_npu_sync" : "ok_fsr411_full_npu_async";
+        if (npu_frame && p->npu_fail_frames) *out_reason = use_sync ? "ok_fsr411_full_npu_sync_job_failed" : "ok_fsr411_full_npu_async_job_failed";
+        else if (npu_frame) *out_reason = use_sync ? "ok_fsr411_full_npu_sync" : "ok_fsr411_full_npu_async";
         else if (active_npu) *out_reason = "ok_fsr411_full_gpu_npu_busy";
+        else if (use_npu && __atomic_load_n(&p->npu_init_state, __ATOMIC_ACQUIRE) < 0) *out_reason = "ok_fsr411_full_gpu_npu_failed";
         else *out_reason = (preset == 0) ? "ok_fsr411_full_gpu_qual" : "ok_fsr411_full_gpu_perf";
     }
     return 2;

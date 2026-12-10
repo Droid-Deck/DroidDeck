@@ -38,6 +38,7 @@ enum {
     L4_WEIGHTS_BYTES = 27392u,
     L4_VIEW_CACHE    = 64u,
     L4_NPU_FAIL_MAX  = 8u,
+    L4_NPU_FAIL_SHOW = 120u, // frames whose reason names a failed NPU job after one (the status file is written every 250 ms)
     L4_IMG_HISTORY   = 0,
     L4_IMG_REPROJ    = 1,
     L4_IMG_RECURRENT = 2,
@@ -253,6 +254,8 @@ struct WlFsr412Lite {
     // Set once both slots held a result: a failed job then always has one to stand in for its output.
     volatile int npu_out_ready;
     uint32_t npu_jobs_failed;   // NPU jobs that failed or timed out (worker adds, recording thread reads)
+    uint32_t npu_fail_seen;     // recording thread: npu_jobs_failed at the last frame
+    uint32_t npu_fail_frames;   // recording thread: frames left whose reason names a failed NPU job
     uint32_t npu_frame_idx;
     uint32_t last_htp_us;
 
@@ -1937,9 +1940,19 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     if (out_used_npu) *out_used_npu = npu_frame;
     if (out_htp_us) *out_htp_us = npu_frame ? c->last_htp_us : 0u;
     if (out_dispatches) *out_dispatches = c->dispatches;
+    // A failed NPU job shows in the reason of the frames after it: its output was an earlier result, or the GPU's.
+    const uint32_t nfail = __atomic_load_n(&c->npu_jobs_failed, __ATOMIC_RELAXED);
+    if (nfail != c->npu_fail_seen) {
+        c->npu_fail_seen = nfail;
+        c->npu_fail_frames = L4_NPU_FAIL_SHOW;
+    } else if (c->npu_fail_frames) {
+        c->npu_fail_frames--;
+    }
     if (out_reason) {
-        if (npu_frame) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync" : "ok_fsr412_lite_npu_async";
+        if (npu_frame && c->npu_fail_frames) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync_job_failed" : "ok_fsr412_lite_npu_async_job_failed";
+        else if (npu_frame) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync" : "ok_fsr412_lite_npu_async";
         else if (active_npu) *out_reason = "ok_fsr412_lite_gpu_npu_busy";
+        else if (use_npu && __atomic_load_n(&c->npu_init_state, __ATOMIC_ACQUIRE) < 0) *out_reason = "ok_fsr412_lite_gpu_npu_failed";
         else if (use_npu) *out_reason = "ok_fsr412_lite_gpu_while_npu_init";
         else *out_reason = "ok_fsr412_lite_gpu";
     }
