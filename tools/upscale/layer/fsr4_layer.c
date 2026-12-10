@@ -2203,6 +2203,17 @@ static void VKAPI_CALL hook_vkDestroyImage(VkDevice device, VkImage image, const
     if (down) down(device, image, pAllocator);
 }
 
+// A copy from the input or into the output would be invalid (a tracked image without TRANSFER_SRC / TRANSFER_DST).
+static int frame_copy_forbidden(VkDevice dev, const WlFsr4FrameDesc *f) {
+    VkImageUsageFlags u = 0u;
+    if (f->color.vk_image && wl_fsr4_lookup_image_info(dev, (VkImage)(uintptr_t)f->color.vk_image, NULL, NULL, NULL, &u) &&
+        !(u & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+        return 1;
+    u = 0u;
+    return f->output.vk_image && wl_fsr4_lookup_image_info(dev, (VkImage)(uintptr_t)f->output.vk_image, NULL, NULL, NULL, &u) &&
+           !(u & VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+}
+
 static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBuffer,
                                               VkDeviceSize dstOffset, VkDeviceSize dataSize, const void *pData) {
     pthread_mutex_lock(&g_mu);
@@ -2236,6 +2247,18 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
         }
     }
     pthread_mutex_unlock(&g_mu);
+
+    // Without a pipeline nothing is recorded and the bridge copies the frame itself; it is told not to when that copy
+    // would be invalid.
+    if (is_marker && mbox && d && !d->pipe && ((const WlFsr4DoorbellPayload *)pData)->magic == WLFSR4_DOORBELL_MAGIC) {
+        uint64_t seq = ((const WlFsr4DoorbellPayload *)pData)->seq;
+        WlFsr4FrameDesc frame = mbox->slots[seq % WLFSR4_SLOTS];
+        if (frame_copy_forbidden(d->device, &frame)) {
+            __atomic_store_n(&mbox->last_status, 3u, __ATOMIC_RELAXED);
+            __atomic_store_n(&mbox->ack, (seq & WLFSR4_ACK_SEQ_MASK) | WLFSR4_ACK_UNSUPPORTED_BIT, __ATOMIC_RELEASE);
+            __atomic_add_fetch(&mbox->ack_count, 1u, __ATOMIC_RELAXED);
+        }
+    }
 
     if (is_marker && mbox && d && d->pipe) {
         const WlFsr4DoorbellPayload *pay = (const WlFsr4DoorbellPayload *)pData;
