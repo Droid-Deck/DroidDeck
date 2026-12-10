@@ -1849,7 +1849,10 @@ int wl_fsr4_qnn_precompile(const char *fsr4_dir, const char *wpack_rel, const ch
     cache_rel_path(fsr4_dir, cache_file, arch_rel, sizeof arch_rel);
     char cache_path[700];
     snprintf(cache_path, sizeof cache_path, "%s/%s", fsr4_dir, arch_rel);
-    if (access(cache_path, R_OK) == 0) return 2;
+    // Same test as UpscaleNpuCache.cached: an empty file or a directory there is rebuilt, not reported as ready.
+    struct stat cst;
+    if (stat(cache_path, &cst) == 0 && S_ISREG(cst.st_mode) && cst.st_size > 0 && access(cache_path, R_OK) == 0)
+        return 2;
     char wpk_path[640];
     snprintf(wpk_path, sizeof wpk_path, "%s/%s", fsr4_dir, wpack_rel);
     size_t wpk_sz = 0;
