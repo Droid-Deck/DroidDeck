@@ -463,4 +463,47 @@ class ProtonExtrasTest {
         assertTrue(result!!.complete)
         assertEquals(listOf(1), asked)
     }
+
+    @Test
+    fun interruptedDeleteStillHidesTheRemovedBuildAndTidyReclaimsIt() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        tools.deleteRecursively()
+        installTool(tools, "DroidDeck-Proton 11-14.2")
+        installTool(tools, "DroidDeck-Proton 11-14.5")
+        val original = File(context.filesDir, "components/originals/DroidDeck-Proton_11-14.2/dxvk.wcp").apply {
+            parentFile?.mkdirs(); writeText("x")
+        }
+        var seenDoomed: File? = null
+        assertTrue(ProtonExtras.deleteTool(context, "DroidDeck-Proton 11-14.2") { doomed -> seenDoomed = doomed })
+        val trash = File(tools, ProtonExtras.REMOVED)
+        assertEquals(File(trash, "DroidDeck-Proton 11-14.2"), seenDoomed)
+        assertTrue(seenDoomed!!.isDirectory)
+        assertFalse(File(tools, "DroidDeck-Proton 11-14.2").exists())
+        assertFalse(original.exists())
+        assertEquals(listOf("DroidDeck-Proton 11-14.5"), ProtonExtras.installedAll(context, tool("droiddeck")))
+
+        ProtonExtras.tidy(context)
+        assertFalse(trash.exists())
+    }
+
+    @Test
+    fun deleteToolAndTidyDoNothingWhileASessionIsRunning() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        tools.deleteRecursively()
+        val build = installTool(tools, "DroidDeck-Proton 11-14.2")
+        val trash = File(tools, "${ProtonExtras.REMOVED}/stale").apply { mkdirs() }
+        SessionState.running = true
+        try {
+            assertFalse(ProtonExtras.deleteTool(context, build.name))
+            assertTrue(build.isDirectory)
+            ProtonExtras.tidy(context)
+            assertTrue(trash.isDirectory)
+        } finally {
+            SessionState.running = false
+        }
+        ProtonExtras.tidy(context)
+        assertFalse(File(tools, ProtonExtras.REMOVED).exists())
+    }
 }
