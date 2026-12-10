@@ -647,13 +647,19 @@ __declspec(dllexport) xess_result_t xessD3D12Execute(xess_context_handle_t hCont
     xess_set_base(&f.depth,  pExecParams->inputDepthBase,        in_w, in_h);
     xess_set_base(&f.motion, pExecParams->inputMotionVectorBase, high_res_mv ? out_w : in_w, high_res_mv ? out_h : in_h);
     xess_set_base(&f.output, pExecParams->outputColorBase,       out_w, out_h);
+    // The responsive pixel mask is used only when the game enabled it: the layer takes it as its reactive mask.
+    void *res_mask = (c->init_flags & XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK) ? pExecParams->pResponsivePixelMaskTexture : NULL;
+    if (res_mask) {
+        xess_fill_dx12_ref(c->dx12_interop, &f.reactive, res_mask, 0x40u, in_w, in_h, 0);
+        xess_set_base(&f.reactive, pExecParams->inputResponsiveMaskBase, in_w, in_h);
+    }
 
     int live_en = 1;
     int live_backend = wl_seam_live_backend(&c->seam, &live_en);
     if (live_en && live_backend == WL_FSR_BACKEND_XESS3_GPU && c->d3d12_dev) {
         if (wl_xess3_eval_d3d12(&c->xess3, &c->seam, c->dx12_interop, c->d3d12_dev, pCommandList,
                                 &f, pExecParams->pColorTexture, pExecParams->pDepthTexture,
-                                pExecParams->pVelocityTexture, pExecParams->pOutputTexture)) {
+                                pExecParams->pVelocityTexture, pExecParams->pOutputTexture, res_mask)) {
             return XESS_RESULT_SUCCESS;
         }
         wl_xess3_tag_fallback(&c->xess3, &f);
@@ -816,16 +822,24 @@ __declspec(dllexport) xess_result_t xessVKExecute(xess_context_handle_t hContext
     xess_set_base(&f.depth,  pExecParams->inputDepthBase,        in_w, in_h);
     xess_set_base(&f.motion, pExecParams->inputMotionVectorBase, high_res_mv ? out_w : in_w, high_res_mv ? out_h : in_h);
     xess_set_base(&f.output, pExecParams->outputColorBase,       out_w, out_h);
+    // The responsive pixel mask is used only when the game enabled it: the layer takes it as its reactive mask.
+    int use_mask = (c->init_flags & XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK) && pExecParams->responsivePixelMaskTexture.image;
+    if (use_mask) {
+        xess_fill_vk_ref(&f.reactive, &pExecParams->responsivePixelMaskTexture, 5u, in_w, in_h, 0);
+        xess_set_base(&f.reactive, pExecParams->inputResponsiveMaskBase, in_w, in_h);
+    }
 
     int live_en = 1;
     int live_backend = wl_seam_live_backend(&c->seam, &live_en);
     if (live_en && live_backend == WL_FSR_BACKEND_XESS3_GPU) {
-        wl_xess_vk_img_t x_col, x_dep, x_mv, x_out;
+        wl_xess_vk_img_t x_col, x_dep, x_mv, x_out, x_mask;
         memcpy(&x_col, &pExecParams->colorTexture, sizeof x_col);
         memcpy(&x_dep, &pExecParams->depthTexture, sizeof x_dep);
         memcpy(&x_mv,  &pExecParams->velocityTexture, sizeof x_mv);
         memcpy(&x_out, &pExecParams->outputTexture, sizeof x_out);
-        if (wl_xess3_eval_vk(&c->xess3, &c->seam, commandBuffer, &f, &x_col, &x_dep, &x_mv, &x_out)) {
+        memcpy(&x_mask, &pExecParams->responsivePixelMaskTexture, sizeof x_mask);
+        if (wl_xess3_eval_vk(&c->xess3, &c->seam, commandBuffer, &f, &x_col, &x_dep, &x_mv, &x_out,
+                             use_mask ? &x_mask : NULL)) {
             return XESS_RESULT_SUCCESS;
         }
         wl_xess3_tag_fallback(&c->xess3, &f);

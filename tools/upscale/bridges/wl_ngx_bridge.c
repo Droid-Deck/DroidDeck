@@ -759,7 +759,7 @@ __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkComman
     int live_en = 1;
     int live_backend = wl_seam_live_backend(&g_vk_seam, &live_en);
     if (live_en && live_backend == WL_FSR_BACKEND_XESS3_GPU) {
-        if (wl_xess3_eval_vk(&g_vk_xess3, &g_vk_seam, cb, &f, &x_col, &x_dep, &x_mv, &x_out)) {
+        if (wl_xess3_eval_vk(&g_vk_xess3, &g_vk_seam, cb, &f, &x_col, &x_dep, &x_mv, &x_out, NULL)) {
             return NVSDK_NGX_Result_Success;
         }
         wl_xess3_tag_fallback(&g_vk_xess3, &f);
@@ -970,7 +970,7 @@ __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(void *cmd
     int live_backend = wl_seam_live_backend(&g_dx12_seam, &live_en);
     if (live_en && live_backend == WL_FSR_BACKEND_XESS3_GPU && d3d12_dev) {
         if (wl_xess3_eval_d3d12(&g_dx12_xess3, &g_dx12_seam, interop, d3d12_dev, cmdList,
-                                &f, res_col, res_dep, res_mv, res_out)) {
+                                &f, res_col, res_dep, res_mv, res_out, NULL)) {
             return NVSDK_NGX_Result_Success;
         }
         wl_xess3_tag_fallback(&g_dx12_xess3, &f);

@@ -279,7 +279,8 @@ static int wl_xess3_eval_vk(WlXess3State *st, WlSeamClient *seam,
                             const wl_xess_vk_img_t *col,
                             const wl_xess_vk_img_t *dep,
                             const wl_xess_vk_img_t *mv,
-                            const wl_xess_vk_img_t *out) {
+                            const wl_xess_vk_img_t *out,
+                            const wl_xess_vk_img_t *mask) {
     if (!st || st->failed || !seam || !seam->ready || !cb || !f || !col || !mv || !out) {
         if (st && !st->failed) wl_xess3_mark_fail(st, 6u, 1);
         return 0;
@@ -300,6 +301,8 @@ static int wl_xess3_eval_vk(WlXess3State *st, WlSeamClient *seam,
     uint32_t quality = wl_xess3_map_quality(f->quality_mode);
     uint32_t init_flags = wl_xess3_map_init_flags(f->flags);
     if (!dep || !dep->image || !dep->imageView) init_flags |= (1u << 0); /* HIGH_RES_MV if no depth */
+    int has_mask = mask && mask->image && mask->imageView; /* only an XeSS game that enabled its responsive mask */
+    if (has_mask) init_flags |= (1u << 3); /* RESPONSIVE_PIXEL_MASK */
 
     if (!st->ctx) {
         if (!seam->inst || !seam->phys || !seam->dev) {
@@ -350,11 +353,13 @@ static int wl_xess3_eval_vk(WlXess3State *st, WlSeamClient *seam,
     uint32_t dep_lay = f->depth.vk_layout  ? f->depth.vk_layout  : 5u;
     uint32_t mv_lay  = f->motion.vk_layout ? f->motion.vk_layout : 5u;
     uint32_t out_lay = f->output.vk_layout ? f->output.vk_layout : 1u;
+    uint32_t msk_lay = f->reactive.vk_layout ? f->reactive.vk_layout : 5u;
 
     wl_xess3_vk_barrier(seam, cb, col->image, 1u, col_lay, 5u);
     if (dep && dep->image) wl_xess3_vk_barrier(seam, cb, dep->image, dep->subresourceRange.aspectMask ? dep->subresourceRange.aspectMask : 2u, dep_lay, 5u);
     wl_xess3_vk_barrier(seam, cb, mv->image, 1u, mv_lay, 5u);
     wl_xess3_vk_barrier(seam, cb, out->image, 1u, out_lay, 1u);
+    if (has_mask) wl_xess3_vk_barrier(seam, cb, mask->image, 1u, msk_lay, 5u);
 
     wl_xess_vk_exec_t ep;
     memset(&ep, 0, sizeof ep);
@@ -362,6 +367,10 @@ static int wl_xess3_eval_vk(WlXess3State *st, WlSeamClient *seam,
     ep.velocityTexture = *mv;
     if (dep && dep->image && dep->imageView) ep.depthTexture = *dep;
     ep.outputTexture   = *out;
+    if (has_mask) {
+        ep.responsivePixelMaskTexture = *mask;
+        ep.inputResponsiveMaskBase    = wl_xess3_base(&f->reactive, f->render_w, f->render_h);
+    }
     ep.jitterOffsetX   = f->jitter_x;
     ep.jitterOffsetY   = f->jitter_y;
     ep.exposureScale   = (f->pre_exposure > 0.0f) ? f->pre_exposure : 1.0f;
@@ -382,6 +391,7 @@ static int wl_xess3_eval_vk(WlXess3State *st, WlSeamClient *seam,
     if (dep && dep->image) wl_xess3_vk_barrier(seam, cb, dep->image, dep->subresourceRange.aspectMask ? dep->subresourceRange.aspectMask : 2u, 5u, dep_lay);
     wl_xess3_vk_barrier(seam, cb, mv->image, 1u, 5u, mv_lay);
     wl_xess3_vk_barrier(seam, cb, out->image, 1u, 1u, out_lay);
+    if (has_mask) wl_xess3_vk_barrier(seam, cb, mask->image, 1u, 5u, msk_lay);
 
     QueryPerformanceCounter(&t1);
     uint32_t cpu_us = (freq.QuadPart > 0) ? (uint32_t)(((t1.QuadPart - t0.QuadPart) * 1000000ULL) / (uint64_t)freq.QuadPart) : 0u;
@@ -402,7 +412,7 @@ static int wl_xess3_eval_d3d12(WlXess3State *st, WlSeamClient *seam,
                                void *d3d12_dev, void *d3d12_cmdlist,
                                const WlFsr4FrameDesc *f,
                                void *res_col, void *res_dep,
-                               void *res_mv, void *res_out) {
+                               void *res_mv, void *res_out, void *res_mask) {
     if (!st || st->failed || !d3d12_dev || !d3d12_cmdlist || !f || !res_col || !res_mv || !res_out) {
         if (st && !st->failed) wl_xess3_mark_fail(st, 6u, 4);
         return 0;
@@ -419,6 +429,7 @@ static int wl_xess3_eval_d3d12(WlXess3State *st, WlSeamClient *seam,
     uint32_t quality = wl_xess3_map_quality(f->quality_mode);
     uint32_t init_flags = wl_xess3_map_init_flags(f->flags);
     if (!res_dep) init_flags |= (1u << 0); /* HIGH_RES_MV if no depth */
+    if (res_mask) init_flags |= (1u << 3); /* RESPONSIVE_PIXEL_MASK: only an XeSS game that enabled it passes one */
 
     if (!st->ctx) {
         int32_t rc = g_wl_xess3_api.D3D12CreateContext(d3d12_dev, &st->ctx);
@@ -466,6 +477,7 @@ static int wl_xess3_eval_d3d12(WlXess3State *st, WlSeamClient *seam,
     ep.pVelocityTexture = res_mv;
     ep.pDepthTexture    = res_dep;
     ep.pOutputTexture   = res_out;
+    ep.pResponsivePixelMaskTexture = res_mask;
     ep.jitterOffsetX    = f->jitter_x;
     ep.jitterOffsetY    = f->jitter_y;
     ep.exposureScale    = (f->pre_exposure > 0.0f) ? f->pre_exposure : 1.0f;
@@ -473,6 +485,7 @@ static int wl_xess3_eval_d3d12(WlXess3State *st, WlSeamClient *seam,
     ep.inputWidth       = f->render_w;
     ep.inputHeight      = f->render_h;
     wl_xess3_set_bases(f, &ep.inputColorBase, &ep.inputMotionVectorBase, &ep.inputDepthBase, &ep.outputColorBase);
+    if (res_mask) ep.inputResponsiveMaskBase = wl_xess3_base(&f->reactive, f->render_w, f->render_h);
 
     // Bracket with Vulkan timestamp telemetry if interop is available
     if (seam && seam->ready && interop) {

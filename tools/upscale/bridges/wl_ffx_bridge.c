@@ -535,7 +535,7 @@ __declspec(dllexport) ffxReturnCode_t ffxDispatch(ffxContext *context, const ffx
                 if (wl_xess3_eval_d3d12(&ctx->xess3, &ctx->seam, ctx->dx12_interop,
                                         ctx->d3d12_dev, d->commandList, &f,
                                         d->color.resource, d->depth.resource,
-                                        d->motionVectors.resource, d->output.resource)) {
+                                        d->motionVectors.resource, d->output.resource, NULL)) {
                     continue;
                 }
                 wl_xess3_tag_fallback(&ctx->xess3, &f);

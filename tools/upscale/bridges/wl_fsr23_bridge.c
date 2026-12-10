@@ -453,7 +453,7 @@ static int fsr_submit_frame_ex(WlFsr23Ctx *ctx, void *cmd_list, WlFsr4FrameDesc 
         if (live_en && live_backend == WL_FSR_BACKEND_XESS3_GPU && ctx->d3d12_dev) {
             if (wl_xess3_eval_d3d12(&ctx->xess3, &ctx->seam, ctx->dx12_interop,
                                     ctx->d3d12_dev, cmd_list, f,
-                                    res_col, res_dep, res_mv, res_out)) {
+                                    res_col, res_dep, res_mv, res_out, NULL)) {
                 *temporal = 1;
                 return 1;
             }
