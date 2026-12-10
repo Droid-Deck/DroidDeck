@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG تكيّفي %1$d</string>
     <string name="lsfg_needs_steam">يتطلب Lossless Scaling على Steam</string>
     <string name="lsfg_problem_failed">تعذّر على LSFG تجهيز أدوات التظليل من Lossless.dll</string>
+    <string name="lsfg_npu_title">استخدام وحدة NPU</string>
+    <string name="lsfg_npu_hint">ينقل حساب الحركة في LSFG من وحدة GPU إلى وحدة NPU. يضيف تأخيرًا بمقدار إطار واحد.</string>
+    <string name="lsfg_npu_checking">جارٍ فحص وحدة NPU</string>
+    <string name="lsfg_npu_unavailable">لا يمكن للتطبيقات استخدام وحدة NPU في هذا الجهاز</string>
+    <string name="lsfg_npu_dll">هذا الإصدار من Lossless Scaling لا يعمل مع وحدة NPU</string>
+    <string name="lsfg_npu_failed">لم يبدأ محرك وحدة NPU</string>
     <string name="hud_fg_unsupported">%1$s: غير مدعوم</string>
     <string name="hud_fg_failed">%1$s: فشل المحرك</string>
     <string name="hud_fg_needs_lossless">%1$s: يتطلب Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">اللمس</string>
     <string name="mode_pen_button">الزر الجانبي</string>
     <string name="mode_osc">عناصر التحكم على الشاشة</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">يعرض الخيار «تلقائي» عناصر التحكم عند عدم توصيل وحدة تحكم.</string>
     <string name="osc_steam_touch">لمس Steam (تجريبي)</string>
     <string name="osc_style_next_session">تبدأ عناصر التحكم باللمس من Steam مع جلسة Steam التالية</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">«تلقائي» يوقف مؤقتًا ويستأنف عند الظهور. «أصلي» يجهّز Steam للسكون أولًا. «يدوي» ينتظر الضغط على «استئناف». «أبدًا» يُبقيه قيد التشغيل.</string>
     <string name="mode_background_downloads">مواصلة التنزيلات</string>
     <string name="mode_background_downloads_hint">تأخير التعليق في الخلفية أثناء قيام Steam بالتنزيل.</string>
+    <string name="session_snapshots">الحفظ في التخزين</string>
+    <string name="session_snapshots_hint">يضيف «تجميد وخروج» إلى قائمة الجلسة. تنتظر الجلسة كاملة، مع اللعبة، في «مُجمَّدة» إلى أن تُذيبها، حتى بعد إعادة التشغيل. يسري عند البدء التالي.</string>
+    <string name="drawer_save_quit">تجميد وخروج</string>
+    <string name="snapshot_saving">جارٍ التجميد…</string>
+    <string name="snapshot_freezing">جارٍ التجميد…</string>
+    <string name="snapshot_frozen">مُجمَّدة</string>
+    <string name="snapshot_thawing">جارٍ إذابة التجميد…</string>
+    <string name="frozen_session">مُجمَّدة</string>
+    <string name="frozen_thaw">إذابة</string>
+    <string name="frozen_thaw_game">إذابة %1$s</string>
+    <string name="frozen_discard">تجاهل</string>
+    <string name="frozen_detail">جُمّدت %1$s · %2$s</string>
+    <string name="frozen_empty">لا شيء مُجمَّد. جمّد جلسة من قائمتها وستنتظر هنا إلى أن تُذيبها أو تتجاهلها. يحذف تحديث التطبيق الجلسات المُجمَّدة.</string>
+    <string name="frozen_busy">أوقف الجلسة الجارية لإذابة هذه الجلسة.</string>
+    <string name="snapshot_save_failed">تعذّر حفظ الجلسة: %1$s</string>
     <string name="mode_suspend_note">«تلقائي» يوقف مؤقتًا في الخلفية ويستأنف عند الظهور. «يدوي» ينتظر الضغط على «استئناف». «أبدًا» يُبقيه قيد التشغيل.</string>
     <string name="mode_startup">بدء التشغيل</string>
     <string name="mode_startup_session">الفتح عند التشغيل</string>
@@ -607,6 +627,11 @@
     <string name="perf_pace_cores">توفير الطاقة في الألعاب الثابتة</string>
     <string name="perf_pace_cores_hint">يشغّل اللعبة على الأنوية الأبطأ ما دامت تحافظ على معدل إطارات ثابت، ويعيدها إلى أنويتها المعتادة عندما تتأخر.</string>
     <string name="perf_client_ui">واجهة العميل</string>
+    <string name="perf_steam_ui">واجهة Steam</string>
+    <string name="perf_steam_ui_lite">واجهة Steam أخف</string>
+    <string name="perf_steam_ui_lite_hint">يوقف تمويه Steam ورسومه المتحركة الزخرفية الطويلة، التي تبطئ Big Picture حين يرسم Steam دون وحدة الرسوميات (معظم أجهزة Mali). الخيار تلقائي يوقفها هناك. يُطبَّق عند تشغيل Steam.</string>
+    <string name="perf_steam_download_pause">إيقاف التنزيلات مؤقتًا أثناء استخدام أزرار التحكم</string>
+    <string name="perf_steam_download_pause_hint">تتوقف تنزيلات Steam مؤقتًا عند الضغط على زر وتستأنف بعد 30 ثانية من آخر ضغطة، كي يبقى Big Picture سريع الاستجابة. لا يحدث ذلك وصفحة التنزيلات مفتوحة. الخيار تلقائي يفعل ذلك حين يرسم Steam دون وحدة الرسوميات. يُطبَّق عند تشغيل Steam.</string>
     <string name="perf_glthread">GL متعدد مؤشرات الترابط</string>
     <string name="perf_glthread_hint">قد يجعل قوائم Steam أسرع استجابة.</string>
     <string name="perf_zink">Zink: الواصفات المؤجلة</string>
@@ -1928,7 +1953,6 @@
     <string name="game_sync_err_steam_library">مكتبة Steam غير متاحة</string>
     <string name="game_sync_err_previous_sd">مكتبة SD السابقة غير متاحة</string>
     <string name="game_sync_err_game_storage">مساحة تخزين الألعاب غير متاحة</string>
-    <string name="game_sync_err_added_games">مجلد الألعاب المضافة غير متاح</string>
     <string name="game_sync_err_manifests">ملفات البيان في Steam غير متاحة</string>
     <string name="content_system_many">أنظمة متعددة</string>
     <string name="fm_drive_internal">التخزين الداخلي</string>
@@ -2543,7 +2567,6 @@
     <string name="cmgr_powervr_dxvk_managed">توفّر بيئة تشغيل PowerVR الخاصة بالنظام حزمة DXVK. يمكن تخزين حزم DXVK الأخرى، لكنها لا تُطبَّق مع برنامج التشغيل هذا.</string>
     <string name="gpuinfo_supported">مدعوم</string>
     <string name="gpuinfo_experimental">تجريبي: برامج تشغيله إصدارات اختبارية</string>
-    <string name="gpuinfo_a850_experimental">دعم تجريبي لـ Adreno 850: يتطلب برامج تشغيل تجريبية متوافقة للعرض والألعاب، ولم يُتحقَّق منه على هذا الجهاز</string>
     <string name="gpuinfo_below_tested">أقل من العتاد المُختبَر (Adreno 725 وأحدث): قد لا يعمل</string>
     <string name="gpuinfo_unsupported">غير مدعوم: لا تتوفر واجهة رسومات متوافقة مع وحدة معالجة الرسومات هذه</string>
     <string name="gpuinfo_bridge">يعمل عبر جسر Mali، على برنامج تشغيل Vulkan الخاص بالهاتف</string>
@@ -4362,4 +4385,13 @@
     <string name="theme_custom_rgb">وضع RGB</string>
     <string name="theme_custom_rgb_hint">تدوير اللونين الأساسي والإبراز عبر ألوان قوس قزح.</string>
     <string name="theme_custom_rgb_locked">يتم التحكم فيه بواسطة وضع RGB عند تفعيله.</string>
+    <string name="shader_prep_title">تحضير المظللات</string>
+    <string name="shader_prep_complete">مكتمل</string>
+    <string name="shader_prep_waiting">في الانتظار</string>
+    <string name="shader_prep_failed">فشل: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">التحضير يدويًا</string>
+    <string name="shader_prep_start">تحضير</string>
+    <string name="shader_prep_preparing">جارٍ تحضير المظللات</string>
+    <string name="shader_prep_clear">مسح ذاكرة المظللات المؤقتة</string>
 </resources>

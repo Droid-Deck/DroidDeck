@@ -67,7 +67,16 @@ internal object DrawerSectionState {
         chosen.putAll(SessionPrefs.drawerSections(context))
     }
 
-    fun isOpen(key: String) = chosen[key] ?: false
+    /** Sections that start open until the user folds them: the Power page's master switch should be seen first. */
+    private val OPEN_AT_FIRST = setOf("power-manage")
+
+    fun isOpen(key: String) = chosen[key] ?: (key in OPEN_AT_FIRST)
+
+    /** Previews open the sections they mean to show. */
+    fun openForPreview(context: Context, keys: List<String>) {
+        keys.forEach { chosen[it] = true }
+        SessionPrefs.setDrawerSections(context, chosen.toMap())
+    }
 
     fun toggle(context: Context, key: String) {
         chosen[key] = !isOpen(key)
