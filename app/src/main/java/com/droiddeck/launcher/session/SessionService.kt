@@ -1329,8 +1329,10 @@ class SessionService : Service() {
             ""
         } else if (clientOverride) {
             CpuCores.listOrAll(SessionPrefs.clientCpus(this))
-        } else {
+        } else if (SessionState.mode == MODE_STEAM) {
             CpuCores.nonPrimeList()
+        } else {
+            ""
         }
         val clientPinned = steamHere && clientCpus.isNotEmpty()
         if (clientPinned) {

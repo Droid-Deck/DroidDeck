@@ -25,7 +25,7 @@ object CpuCores {
         val min = freqs.values.minOrNull() ?: return emptySet()
         if (max == min) return emptySet()
         val nonPrime = freqs.filterValues { it < max }.keys
-        return if (nonPrime.size < 2) emptySet() else nonPrime
+        return if (nonPrime.size < 2 || nonPrime.size <= freqs.size - nonPrime.size) emptySet() else nonPrime
     }
 
     fun nonPrimeList(freqs: Map<Int, Double> = readFreqs()): String = format(nonPrimeCores(freqs))

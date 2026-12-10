@@ -32,6 +32,13 @@ class CpuCoresTest {
     }
 
     @Test
+    fun evenBigLittleSplitReturnsEmpty() {
+        val freqs = (0..3).associateWith { 1.80 } + (4..7).associateWith { 2.40 }
+        assertEquals(emptySet<Int>(), CpuCores.nonPrimeCores(freqs))
+        assertEquals("", CpuCores.nonPrimeList(freqs))
+    }
+
+    @Test
     fun twoOrFewerCoresReturnEmpty() {
         assertEquals(emptySet<Int>(), CpuCores.nonPrimeCores(emptyMap()))
         assertEquals(emptySet<Int>(), CpuCores.nonPrimeCores(mapOf(0 to 2.4)))
