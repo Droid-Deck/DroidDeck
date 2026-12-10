@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import subprocess
@@ -247,7 +248,18 @@ class PipeWireHelperTest(unittest.TestCase):
                   '[ "$*" = "-m 0 default.configured.audio.sink" ] || exit 2\nexec cat "%s"' % self.feed)
         result = self.run_helper('start')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.writer = open(self.feed, 'w')
+        for _ in range(100):
+            try:
+                fd = os.open(self.feed, os.O_WRONLY | os.O_NONBLOCK)
+                break
+            except OSError as error:
+                if error.errno != errno.ENXIO:
+                    raise
+                time.sleep(0.05)
+        else:
+            self.fail('pw-metadata never opened the change feed')
+        os.set_blocking(fd, True)
+        self.writer = os.fdopen(fd, 'w')
         self.addCleanup(lambda: self.writer.closed or self.writer.close())
 
     def send(self, line):
