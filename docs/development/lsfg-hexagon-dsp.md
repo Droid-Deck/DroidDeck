@@ -10,6 +10,15 @@ instead. It is off by default.
 In the frame generation menu, pick LSFG and turn on **Use the NPU**. The choice
 is saved with the frame generation mode, so each game can have its own.
 
+While **Use the NPU** is on, a second contextual toggle appears underneath it:
+**HUD hold (BacterIA)**. It is off by default, is saved globally and per game,
+and can be toggled live in-game without tearing down the NPU session. It runs
+the BacterIA neural HUD-hold model
+([docs/third-party/bacteria](docs/third-party/bacteria/README.md), MIT) on the
+Hexagon DSP to keep static HUD elements from warping during camera movement.
+When it is off, no BacterIA shaders, buffers, or DSP passes are allocated or
+run.
+
 The switch is greyed out when the NPU can't be used:
 
 | Message | Cause |
@@ -79,20 +88,22 @@ at 1920x1080 with flow at 100 %:
 | Each generated frame after the first | 6.2 ms more |
 | Portrait pre-rotation (90°/270° panel) | 0.75 ms per output frame (`ngen + 1` frames) |
 | Cache work | 0.36 ms a frame, 0.18 ms more for each generated frame after the first |
+| HUD hold (BacterIA), when enabled | 5.3 ms plus 1.2 ms for each generated frame after the first (scaled by game pixels and 4 / HVX threads) |
 
-The mipmaps, generated frames, and portrait pre-rotation scale with the game's
-pixels, and all but the cache work with 4 / the HVX threads. At DroidDeck's flow
-scale of 80 % on a Thor (4 HVX threads) at 120 Hz (or 60 Hz where noted):
+The mipmaps, generated frames, portrait pre-rotation, and BacterIA scale with
+the game's pixels, and all but the cache work with 4 / the HVX threads. At
+DroidDeck's flow scale of 80 % on a Thor (4 HVX threads) at 120 Hz (or 60 Hz
+where noted), showing landscape / portrait estimates:
 
-| Game size | Multiplier | Refresh | Estimate (landscape / portrait) | Budget | Tier |
-|---|---|---|---|---|---|
-| 1920x1080 | x2 | 120 Hz | 20.8 / 22.3 ms | 13.3 ms | 1 |
-| 1920x1080 | x2 | 60 Hz | 20.8 / 22.3 ms | 26.7 ms | 2 |
-| 1280x720 | x2 | 120 Hz | 9.9 / 10.6 ms | 13.3 ms | 2 |
-| 1280x720 | x3 | 120 Hz | 18.6 / 19.6 ms | 20.0 ms | 2 |
-| 1280x720 | x4 | 120 Hz | 27.3 / 28.6 ms | 26.7 ms | 1 |
-| 960x540 | x3 | 120 Hz | 10.9 / 11.4 ms | 20.0 ms | 2 |
-| 960x540 | x4 | 120 Hz | 15.9 / 16.6 ms | 26.7 ms | 2 |
+| Game size | Multiplier | Refresh | HUD off (land / port) | HUD on (land / port) | Budget | Tier (off / on) |
+|---|---|---|---|---|---|---|
+| 1920x1080 | x2 | 120 Hz | 20.8 / 22.3 ms | 26.1 / 27.6 ms | 13.3 ms | 1 / 1 |
+| 1920x1080 | x2 | 60 Hz | 20.8 / 22.3 ms | 26.1 / 27.6 ms | 26.7 ms | 2 / 2 (1 port) |
+| 1280x720 | x2 | 120 Hz | 9.9 / 10.6 ms | 12.3 / 12.9 ms | 13.3 ms | 2 / 2 |
+| 1280x720 | x3 | 120 Hz | 18.6 / 19.6 ms | 21.5 / 22.5 ms | 20.0 ms | 2 / 1 |
+| 1280x720 | x4 | 120 Hz | 27.3 / 28.6 ms | 30.8 / 32.1 ms | 26.7 ms | 1 / 1 |
+| 960x540 | x3 | 120 Hz | 10.9 / 11.4 ms | 12.5 / 13.0 ms | 20.0 ms | 2 / 2 |
+| 960x540 | x4 | 120 Hz | 15.9 / 16.6 ms | 17.8 / 18.5 ms | 26.7 ms | 2 / 2 |
 
 If the system refuses to map one of Tier 2's buffers for the NPU, Tier 1 runs for
 30 seconds, then 60, then 90. After four refusals in one NPU session, Tier 1 runs
@@ -128,9 +139,35 @@ switch is on, LSFG generates nothing until you turn it off.
 With Snapdragon GSR, images are generated at the game's own size and each is
 upscaled when it is shown. The other filters run before frame generation.
 
+### HUD hold (BacterIA)
+
+When **HUD hold (BacterIA)** is turned on under either tier:
+
+- **Tier 1**: two lightweight Vulkan compute shaders (`bac_pack.comp` and
+  `bac_blend.comp`, precompiled to `lsfg_bacteria_spv.hpp`) pack the previous
+  and current RGBA frames into linear `rpcmem` staging buffers, submit a single
+  DSP RPC (`lsfg_npu_bac_t1`) that computes the recurrent 16-level HUD hold
+  mask (`w4`), and blend protected HUD pixels into the GPU-generated output.
+  Both pipelines and staging buffers are allocated lazily on first enable.
+- **Tier 2**: the DSP runs BacterIA directly inside its fused Stage 3
+  warp/blend pass (`TFG_DO_BACTERIA`), reusing the linear input pair already
+  resident on the NPU and blending static HUD pixels in HVX before writing the
+  display buffer.
+
+Measured live in Skyrim outdoors at 1280x720 on the AYN Thor (4 HVX threads):
+
+- **Tier 1 + BacterIA**: `x2` 120.0 fps (3.9 ms DSP), `x3` 120.0 fps (5.3 ms
+  DSP), `x4` 120.0 fps (6.8 ms DSP); HUD hold reduces HUD warp MAE by ~37–41 %
+  during camera pans and brisk turns.
+- **Tier 2 + BacterIA**: `x2` (30->60 Hz) 60.1 fps (13.4 ms total NPU, GPU
+  42 %); enabling HUD hold on `720p x3` (4-HVX) drops cleanly to Tier 1 via the
+  budget gate above.
+
 | Code | Purpose |
 |---|---|
 | `app/src/main/cpp/framegen/lsfg/lsfg_npu_host.*` | Connects LSFG to the engine |
+| `app/src/main/cpp/framegen/lsfg/lsfg_bacteria_vk.hpp` | Lazy Vulkan compute pack/blend helper for Tier 1 BacterIA HUD hold |
+| `app/src/main/cpp/framegen/lsfg/shaders/bac_*.comp` | GLSL sources for `lsfg_bacteria_spv.hpp` (built via `tools/lsfg-npu/gen_bacteria_spv.py`) |
 | `app/src/main/cpp/framegen/lsfg/npu/` | The engine's app side: `host/` of [lsfg-hexagon](https://github.com/daniel-h-0/lsfg-hexagon) at the pinned commit |
 | `tools/lsfg-npu/` | Builds the engine's NPU library from a pinned commit of that repository |
 
