@@ -16,6 +16,7 @@ WlFsr3Gpu *wl_fsr3_gpu_create(const WlVkDispatch *vk, const char *fsr4_dir);
 void       wl_fsr3_gpu_destroy(WlFsr3Gpu *g);
 void       wl_fsr3_gpu_reset(WlFsr3Gpu *g);
 int        wl_fsr3_gpu_is_ready(const WlFsr3Gpu *g);
+void       wl_fsr3_gpu_forget_image(WlFsr3Gpu *g, VkImage img);
 
 // Record one synchronous GPU FSR 3.1 temporal upscaling frame into cb.
 // Returns:

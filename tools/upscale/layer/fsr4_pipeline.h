@@ -154,6 +154,8 @@ uint64_t        wl_fsr4_pipe_caps(const WlFsr4Pipeline *p);
 void            wl_fsr4_pipe_diag(const WlFsr4Pipeline *p, const char **out_ahb, const char **out_npu_state);
 void            wl_fsr4_pipe_release_sync_events(WlFsr4Pipeline *p);
 void            wl_fsr4_pipe_record_present(WlFsr4Pipeline *p, int64_t dt_ns);
+// From vkDestroyImage, before the image is destroyed and without the layer's lock held (dispatch takes it).
+void            wl_fsr4_pipe_forget_image(WlFsr4Pipeline *p, VkImage img);
 
 // Execute one upscaling dispatch inside the game's command buffer.
 int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,

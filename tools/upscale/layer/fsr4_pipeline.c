@@ -230,6 +230,13 @@ void wl_fsr4_pipe_record_present(WlFsr4Pipeline *p, int64_t dt_ns) {
     (void)dt_ns;
 }
 
+void wl_fsr4_pipe_forget_image(WlFsr4Pipeline *p, VkImage img) {
+    if (!p || img == VK_NULL_HANDLE) return;
+    pthread_mutex_lock(&p->mu);
+    wl_fsr3_gpu_forget_image(p->fsr3_gpu, img);
+    pthread_mutex_unlock(&p->mu);
+}
+
 uint64_t wl_fsr4_pipe_caps(const WlFsr4Pipeline *p) {
     uint64_t c = 1u; // bit 0: layer alive
     if (p && (wl_fsr411_full_gpu_is_ready(p->fsr411_full) ||

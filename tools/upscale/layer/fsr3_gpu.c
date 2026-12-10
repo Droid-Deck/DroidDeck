@@ -467,6 +467,19 @@ int wl_fsr3_gpu_is_ready(const WlFsr3Gpu *g) {
     return g && g->ready;
 }
 
+// The game is destroying img, so no pending work uses it: drop its views before a new image can reuse the handle.
+void wl_fsr3_gpu_forget_image(WlFsr3Gpu *g, VkImage img) {
+    if (!g || img == VK_NULL_HANDLE) return;
+    for (int i = 0; i < g->vcache_n;) {
+        if (g->vcache[i].img == img) {
+            g->vk.DestroyImageView(g->vk.device, g->vcache[i].view, NULL);
+            g->vcache[i] = g->vcache[--g->vcache_n];
+        } else {
+            i++;
+        }
+    }
+}
+
 int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
                          const WlFsr4FrameDesc *frame,
                          VkImage color_img, VkFormat color_fmt, uint32_t cw, uint32_t ch,
