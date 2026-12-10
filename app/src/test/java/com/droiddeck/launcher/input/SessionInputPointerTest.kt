@@ -153,7 +153,8 @@ class SessionInputPointerTest {
             ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 97),
             ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, down),
             ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 8),
-            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false))
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            ReflectionHelpers.ClassParameter.from(GuestKeys.Locks::class.java, null))
         output.key(29, true)
         hardwareCtrl(true)
         hardwareCtrl(false)
