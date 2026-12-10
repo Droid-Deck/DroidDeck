@@ -1331,9 +1331,11 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     if (use_npu) {
         int st = __atomic_load_n(&c->npu_init_state, __ATOMIC_ACQUIRE);
         if (st == 0 && !c->npu_init_started) {
-            c->npu_init_started = 1;
             __atomic_store_n(&c->npu_init_state, 1, __ATOMIC_RELEASE);
-            if (pthread_create(&c->npu_init_thr, NULL, l4_npu_init_worker, c) != 0) {
+            // Only a created thread is joined at teardown; the failed state keeps it from being tried again.
+            if (pthread_create(&c->npu_init_thr, NULL, l4_npu_init_worker, c) == 0) {
+                c->npu_init_started = 1;
+            } else {
                 __atomic_store_n(&c->npu_init_state, -1, __ATOMIC_RELEASE);
             }
         } else if (st == 2) {
