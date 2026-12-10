@@ -113,6 +113,9 @@ class FramegenQueueTest(unittest.TestCase):
     def test_a_frame_recorded_with_another_engine_is_waited_for(self):
         self.check('zerofg')
 
+    def test_a_pass_sent_the_direct_way_is_waited_for(self):
+        self.check('direct')
+
     def test_a_client_picture_is_marked_until_the_gpu_has_read_it(self):
         self.check('marks')
 

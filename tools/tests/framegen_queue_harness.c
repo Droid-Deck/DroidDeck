@@ -480,6 +480,18 @@ static void off_queued(void) {
     assert(sc_layer_queue_fd() < 0);
 }
 
+/* A pass the compositor sent the direct way is waited for, even when LSFG's queue came on after it chose that route: a direct
+ * pass has no real slot to queue. */
+static void direct(void) {
+    for (int i = 0; i < 50; i++) {
+        frame_number++;
+        assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 0, NULL) >= 0);
+        between(0);
+        vkp_queue_settle();
+    }
+    assert(submitted == 50 && blocked == 50 && exports == 0 && vkp_queue_mark() == 0 && sc_layer_queue_fd() < 0);
+}
+
 /* A client's picture is marked until the GPU has read it. */
 static void marks(void) {
     frame();
@@ -540,6 +552,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "no-room")) no_room();
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "zerofg")) { zerofg_pass = 1; off_queued(); }
+    else if (!strcmp(name, "direct")) direct();
     else if (!strcmp(name, "marks")) marks();
     else if (!strcmp(name, "uneven")) uneven();
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);

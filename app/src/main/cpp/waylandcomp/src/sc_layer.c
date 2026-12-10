@@ -2000,7 +2000,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         t2_in_clear_npu_refs();
     }
 
-    int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, &rw, &rh);
+    int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, composed, &rw, &rh);
     if (n < 0) return -1;
     if (n == VKP_PASS_QUEUED) {
         pthread_mutex_lock(&g_lock);
