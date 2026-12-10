@@ -184,18 +184,39 @@ static const char *backend_display_name(int b) {
     }
 }
 
-// 0 = not recorded: a native Vulkan caller (XeSS) need not create its input with TRANSFER_SRC or its output with
-// TRANSFER_DST, and a blit on such an image is invalid. Images the layer does not track are assumed to allow it.
-static int record_blit_fallback(WlFsr4Pipeline *p, VkCommandBuffer cb,
+// 0 = not recorded, *why says why: a native Vulkan caller (XeSS) need not create its input with TRANSFER_SRC or its
+// output with TRANSFER_DST, and a blit on such an image is invalid; or a rectangle starts outside its image. Images the
+// layer does not track are assumed to allow the copy. The rectangles start at the frame's subrect origins and are
+// bounded like the bridge's own copy (wl_seam_fallback_blit): one that runs past its image is cut, and the other side
+// by the same share so the scale stays. A size of 0 is unknown.
+static int record_blit_fallback(WlFsr4Pipeline *p, VkCommandBuffer cb, const WlFsr4FrameDesc *f,
                                 VkImage src, VkImageLayout src_lay, uint32_t rw, uint32_t rh,
-                                VkImage dst, VkImageLayout dst_lay, uint32_t ow, uint32_t oh) {
+                                VkImage dst, VkImageLayout dst_lay, uint32_t ow, uint32_t oh, const char **why) {
     VkImageUsageFlags src_usage = 0u, dst_usage = 0u;
-    if (wl_fsr4_lookup_image_info(p->vk.device, src, NULL, NULL, NULL, &src_usage) &&
-        !(src_usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+    uint32_t sw = f->color.width, sh = f->color.height, dw = f->output.width, dh = f->output.height;
+    if (wl_fsr4_lookup_image_info(p->vk.device, src, NULL, &sw, &sh, &src_usage) &&
+        !(src_usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
+        *why = "no_transfer_src";
         return 0;
-    if (wl_fsr4_lookup_image_info(p->vk.device, dst, NULL, NULL, NULL, &dst_usage) &&
-        !(dst_usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+    }
+    if (wl_fsr4_lookup_image_info(p->vk.device, dst, NULL, &dw, &dh, &dst_usage) &&
+        !(dst_usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+        *why = "no_transfer_dst";
         return 0;
+    }
+    uint32_t sx = f->color.subrect_x, sy = f->color.subrect_y, dx = f->output.subrect_x, dy = f->output.subrect_y;
+    if ((sw && sx >= sw) || (sh && sy >= sh) || (dw && dx >= dw) || (dh && dy >= dh)) {
+        *why = "rect_outside_image";
+        return 0;
+    }
+    if (sw && rw > sw - sx) { uint32_t cut = sw - sx; ow = (uint32_t)((uint64_t)ow * cut / rw); rw = cut; }
+    if (sh && rh > sh - sy) { uint32_t cut = sh - sy; oh = (uint32_t)((uint64_t)oh * cut / rh); rh = cut; }
+    if (dw && ow > dw - dx) { uint32_t cut = dw - dx; rw = (uint32_t)((uint64_t)rw * cut / ow); ow = cut; }
+    if (dh && oh > dh - dy) { uint32_t cut = dh - dy; rh = (uint32_t)((uint64_t)rh * cut / oh); oh = cut; }
+    if (!rw || !rh || !ow || !oh) {
+        *why = "rect_outside_image";
+        return 0;
+    }
     VkImageMemoryBarrier pre[2] = {
         {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
          .oldLayout = src_lay, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -210,9 +231,9 @@ static int record_blit_fallback(WlFsr4Pipeline *p, VkCommandBuffer cb,
 
     VkImageBlit region = {
         .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-        .srcOffsets = {{0, 0, 0}, {(int32_t)rw, (int32_t)rh, 1}},
+        .srcOffsets = {{(int32_t)sx, (int32_t)sy, 0}, {(int32_t)(sx + rw), (int32_t)(sy + rh), 1}},
         .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-        .dstOffsets = {{0, 0, 0}, {(int32_t)ow, (int32_t)oh, 1}},
+        .dstOffsets = {{(int32_t)dx, (int32_t)dy, 0}, {(int32_t)(dx + ow), (int32_t)(dy + oh), 1}},
     };
     p->vk.CmdBlitImage(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR);
 
@@ -377,10 +398,12 @@ static int run_fsr3_gpu_safe(WlFsr4Pipeline *p, VkCommandBuffer cb,
     } else {
         res->reason = "missing_fsr3_shaders";
     }
-    if (!record_blit_fallback(p, cb, src_img, src_lay, rw, rh, dst_img, dst_lay, ow, oh)) {
+    const char *why = NULL;
+    if (!record_blit_fallback(p, cb, frame, src_img, src_lay, rw, rh, dst_img, dst_lay, ow, oh, &why)) {
         res->rc = WL_FSR4_DISPATCH_UNSUPPORTED;
         res->npu_used = 0;
-        res->backend_tag = "Blit (no transfer usage)";
+        res->backend_tag = strcmp(why, "rect_outside_image") ? "Blit (no transfer usage)" : "Blit (rect outside image)";
+        if (!strcmp(why, "rect_outside_image")) res->reason = "fallback_rect_outside_image";
         return WL_FSR4_DISPATCH_UNSUPPORTED;
     }
     res->rc = 1;
@@ -596,10 +619,11 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
             res->reason = "bypass_no_transfer_usage";
             return WL_FSR4_DISPATCH_UNSUPPORTED;
         }
-        if (!record_blit_fallback(p, cb, src_img, src_lay, rw, rh, dst_img, dst_lay, ow, oh)) {
+        const char *why = NULL;
+        if (!record_blit_fallback(p, cb, frame, src_img, src_lay, rw, rh, dst_img, dst_lay, ow, oh, &why)) {
             res->rc = WL_FSR4_DISPATCH_UNSUPPORTED;
             res->backend_tag = "Off";
-            res->reason = "bypass_no_transfer_src";
+            res->reason = strcmp(why, "rect_outside_image") ? "bypass_no_transfer_src" : "bypass_rect_outside_image";
             return WL_FSR4_DISPATCH_UNSUPPORTED;
         }
         res->rc = 1;
