@@ -406,7 +406,10 @@ if [ "${DD_VKBRIDGE:-0}" = 1 ]; then
     unset TU_DEBUG
     if [ -z "${DD_INSIDE:-}" ]; then
       step "vkbridge self-test"
-      dd_vkb_smoke=$(timeout 60 /usr/local/bin/droiddeck-vkbridge-smoke 2>&1)
+      [ -z "${DD_DEBUG_DIR:-}" ] || rm -f -- "$DD_DEBUG_DIR/vkbridge-smoke-passed"
+      if dd_vkb_smoke=$(timeout 60 /usr/local/bin/droiddeck-vkbridge-smoke 2>&1) && [ -n "${DD_DEBUG_DIR:-}" ]; then
+        : > "$DD_DEBUG_DIR/vkbridge-smoke-passed"
+      fi
       printf '%s\n' "$dd_vkb_smoke" | sed 's/^/== vkbridge: /'
       dd_vkb_why=
       if printf '%s\n' "$dd_vkb_smoke" | grep -qE '^FAIL memory sharing'; then
@@ -1690,6 +1693,12 @@ case $mode in
     export LD_LIBRARY_PATH=$steam_root/steamrtarm64:$steam_root/steamrtarm64/panorama${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
     export SDL_VIDEO_X11_DGAMOUSE=0
     dd_steam_path="/usr/local/libexec/droiddeck-steam:$PATH"
+    # CEF appends a private directory and SingletonSocket to TMPDIR. The Android
+    # path to the guest's /tmp can fill sockaddr_un.sun_path before the first frame.
+    dd_steam_tmpdir=${TMPDIR:-/tmp}
+    if [[ "$dd_steam_tmpdir" -ef /tmp ]]; then
+      dd_steam_tmpdir=/tmp
+    fi
     dd_steam_angle=vulkan
     dd_steam_presentation=()
     if [ "${DD_STEAM_GL_PRESENT:-}" = 1 ]; then
@@ -2210,6 +2219,7 @@ case $mode in
       fi
       steam_started=$SECONDS
       PATH="$dd_steam_path" \
+      TMPDIR="$dd_steam_tmpdir" \
       DD_STEAM_WEBHELPER="$steam_root/steamrtarm64/steamwebhelper" \
       "${steam_client[@]}" "${_dd_ui[@]}" "${_dd_cdp[@]}" "${_dd_lang[@]}" -clientbeta "$steam_channel" \
         -no-cef-sandbox -cef-ozone-platform=x11 "${_dd_cef[@]}" "$@"

@@ -314,7 +314,7 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
     else:
         vr_files, vr_manifest = vr_build.validate(rebuilt_vr, vk_include, root=ROOT)
     ime_files, ime_manifest = prepare_ime(vr_image)
-    helpers = source_assets()
+    helpers = source_assets(materialize=True)
     helper_assets = set(helpers.values())
     plan = {}
     origins = {}
@@ -373,6 +373,8 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
                     raise ValueError('Unexpected existing generated asset: ' + str(path))
     for source in helpers:
         data = source.read_bytes()
+        if b'\0' in data:
+            continue
         normalized = data.replace(b'\r\n', b'\n')
         if data != normalized:
             source.write_bytes(normalized)

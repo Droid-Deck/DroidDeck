@@ -1,0 +1,51 @@
+#!/bin/sh
+[ "${DD_XWAYLAND_PANVK_ROUTE:-}" = 1 ] && [ -z "${XWAYLAND_NO_GLAMOR+x}" ] ||
+    exec /usr/bin/Xwayland "$@"
+rootless=false
+previous=
+wm_fd=
+for arg do
+    if [ "$previous" = -wm ]; then wm_fd=$arg; fi
+    case "$arg" in
+        -glamor|-shm) exec /usr/bin/Xwayland "$@" ;;
+        -rootless) rootless=true ;;
+    esac
+    previous=$arg
+done
+if [ "$rootless" = true ] && [ -x /usr/local/libexec/droiddeck-panvk-x11/Xwayland ] &&
+   [ "$(dpkg-query -W -f='${Version}' xwayland 2>/dev/null)" = '2:24.1.10-1' ]; then
+    case "$(readlink "/proc/$PPID/exe" 2>/dev/null)" in
+        */usr/bin/kwin_wayland) ;;
+        *)
+            # A worker inherits KWin's XWM socket. Its peer still identifies the compositor.
+            [ -n "${DD_SPAWN:-}" ] && [ -n "$wm_fd" ] || exec /usr/bin/Xwayland "$@"
+            if ! python3 -c '
+from pathlib import Path
+import socket, struct, sys
+try:
+    with socket.socket(fileno=int(sys.argv[1])) as wm:
+        creds = wm.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        pid, _, _ = struct.unpack("3i", creds)
+        valid = wm.family == socket.AF_UNIX and wm.type == socket.SOCK_STREAM and pid > 0
+    if valid and sys.argv[2] == "self":
+        # A KWin binary with file capabilities can start without the preload constructor.
+        proc = Path("/proc") / str(pid)
+        argv = (proc / "cmdline").read_bytes().split(b"\0")
+        valid = (proc / "comm").read_bytes().rstrip(b"\n") == b"kwin_wayland" and (
+            argv[0] == b"kwin_wayland" or any(a.endswith(b"/usr/bin/kwin_wayland") for a in argv))
+    else:
+        valid = valid and sys.argv[2] == str(pid)
+except (ValueError, OSError, OverflowError):
+    valid = False
+sys.exit(0 if valid else 1)
+' "$wm_fd" "${DD_XWAYLAND_KWIN_PID:-}"; then
+                echo "== Xwayland redraw fix: worker could not confirm the KWin XWM socket; using stock Xwayland." >&2
+                exec /usr/bin/Xwayland "$@"
+            fi
+            ;;
+    esac
+    export DD_XWAYLAND_PANVK_PRESENT=1
+    echo "== Xwayland redraw fix: starting the PanVK server with DRI3." >&2
+    exec /usr/local/bin/droiddeck-kwin-mesa /usr/local/libexec/droiddeck-panvk-x11/Xwayland "$@"
+fi
+exec /usr/bin/Xwayland "$@"

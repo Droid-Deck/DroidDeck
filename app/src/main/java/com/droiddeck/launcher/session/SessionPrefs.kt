@@ -52,6 +52,30 @@ object SessionPrefs {
 
     private fun prefs(context: Context) = context.getSharedPreferences("session", Context.MODE_PRIVATE)
 
+    enum class XwaylandRedraw(val value: String, @StringRes val label: Int) {
+        AUTO("auto", R.string.setup_dual_screen_auto),
+        ON("on", R.string.setup_dual_screen_on),
+        OFF("off", R.string.setup_dual_screen_off);
+
+        fun addToGuestEnvironment(guest: MutableList<String>, mali: Boolean, device: String, topSessionDir: File? = null) {
+            if (!mali) return
+            if (guest.none { it.startsWith("DD_XWAYLAND_REDRAW=") }) guest.add("DD_XWAYLAND_REDRAW=$value")
+            if (device.equals("turner", ignoreCase = true) && guest.none { it.startsWith("DD_XWAYLAND_KPAD=") }) {
+                guest.add("DD_XWAYLAND_KPAD=1")
+            }
+            if (topSessionDir != null) guest.add("DD_XWAYLAND_TOP_SESSION_DIR=" + topSessionDir.path)
+        }
+    }
+
+    fun xwaylandRedraw(context: Context): XwaylandRedraw {
+        val value = prefs(context).getString("xwaylandRedraw", null)
+        return XwaylandRedraw.entries.firstOrNull { it.value == value } ?: XwaylandRedraw.AUTO
+    }
+
+    fun setXwaylandRedraw(context: Context, mode: XwaylandRedraw) {
+        prefs(context).edit().putString("xwaylandRedraw", mode.value).apply()
+    }
+
     val orientationOptions = listOf(
         ActivityInfo.SCREEN_ORIENTATION_USER to R.string.setup_launcher_orientation_auto,
         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT to R.string.setup_orientation_portrait,

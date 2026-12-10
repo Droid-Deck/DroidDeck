@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ class SteamPresentationTest(unittest.TestCase):
         env = dict(os.environ)
         for key in ("DD_STEAM_GL_PRESENT", "DD_STEAM_SOFT_COMPOSITING", "DISABLE_GAMESCOPE_WSI", "LIBGL_KOPPER_DISABLE"):
             env.pop(key, None)
+        env.pop("TMPDIR", None)
         if enabled is not None:
             env["DD_STEAM_GL_PRESENT"] = enabled
         env.update(inherited or {})
@@ -34,6 +36,7 @@ class SteamPresentationTest(unittest.TestCase):
                                '"disable":os.getenv("DISABLE_GAMESCOPE_WSI"),'
                                '"kopper":os.getenv("LIBGL_KOPPER_DISABLE"),'
                                '"path":os.getenv("PATH"),'
+                               '"tmpdir":os.getenv("TMPDIR"),'
                                '"helper":os.getenv("DD_STEAM_WEBHELPER")}))\n')
             program.chmod(0o755)
             env.update(steam_root=tmp, steam_channel="steamdeck_publicbeta")
@@ -44,6 +47,25 @@ class SteamPresentationTest(unittest.TestCase):
             self.assertEqual(launch["path"], "/usr/local/libexec/droiddeck-steam:" + env["PATH"])
             self.assertEqual(launch["helper"], str(Path(tmp) / "steamrtarm64/steamwebhelper"))
             return launch
+
+    def test_webhelper_socket_fits_with_the_native_guest_tmp_alias(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as root:
+            native_tmp = Path(root) / ("android-private-" * 6)
+            native_tmp.symlink_to("/tmp", target_is_directory=True)
+            tmpdir = self.launch(inherited={"TMPDIR": str(native_tmp)})["tmpdir"]
+            with tempfile.TemporaryDirectory(prefix=".com.valvesoftware.Steam.", dir=tmpdir) as profile:
+                with socket.socket(socket.AF_UNIX) as sock:
+                    sock.bind(os.path.join(profile, "SingletonSocket"))
+            self.assertEqual(tmpdir, "/tmp")
+
+    def test_steam_defaults_to_guest_tmp(self):
+        for inherited in ({}, {"TMPDIR": ""}):
+            with self.subTest(inherited=inherited):
+                self.assertEqual(self.launch(inherited=inherited)["tmpdir"], "/tmp")
+
+    def test_steam_preserves_a_custom_tmpdir(self):
+        with tempfile.TemporaryDirectory(prefix="steam tmp ", dir="/tmp") as custom:
+            self.assertEqual(self.launch(inherited={"TMPDIR": custom})["tmpdir"], custom)
 
     def test_default_keeps_vulkan(self):
         result = self.launch()

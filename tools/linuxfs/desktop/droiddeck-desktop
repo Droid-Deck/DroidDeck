@@ -229,7 +229,23 @@ if [ "$(cat /usr/share/droiddeck/kwin-compositor 2>/dev/null)" = opengl ]; then
     done
   fi
   mkdir -p /run/droiddeck/kwin
-  printf '#!/bin/sh\nGALLIUM_THREAD=0 exec /usr/bin/kwin_wayland "$@"\n' > /run/droiddeck/kwin/kwin_wayland
+  if /usr/local/bin/droiddeck-xwayland-redraw; then
+    export VK_DRIVER_FILES="$DD_VKBRIDGE_FALLBACK_ICD" VK_ICD_FILENAMES="$DD_VKBRIDGE_FALLBACK_ICD"
+    export DD_VKBRIDGE=0 DD_OPEN_DRIVER=1
+    unset VKBRIDGE_SOCKET
+    cat > /run/droiddeck/kwin/kwin_wayland <<'KWIN'
+#!/bin/sh
+export XDG_CONFIG_DIRS="$XDG_RUNTIME_DIR/droiddeck-xwayland-redraw:${XDG_CONFIG_DIRS:-/etc/xdg}"
+export PATH="/usr/local/libexec/droiddeck-kwin:$PATH" DD_XWAYLAND_PANVK_ROUTE=1
+GALLIUM_THREAD=0 exec /usr/local/bin/droiddeck-kwin-mesa /usr/bin/kwin_wayland "$@"
+KWIN
+    echo "== droiddeck-desktop: KWin uses MaliBridge; Xwayland and desktop applications use PanVK."
+  else
+    if [ "${DD_XWAYLAND_REDRAW:-}" = on ]; then
+      echo "== droiddeck-desktop: Xwayland redraw fix unavailable for this driver, render node or Ubuntu package version."
+    fi
+    printf '#!/bin/sh\nGALLIUM_THREAD=0 exec /usr/bin/kwin_wayland "$@"\n' > /run/droiddeck/kwin/kwin_wayland
+  fi
   chmod 755 /run/droiddeck/kwin/kwin_wayland
   export PATH=/run/droiddeck/kwin:$PATH
 fi
