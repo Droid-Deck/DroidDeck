@@ -341,18 +341,21 @@ x64_fetch() {
 }
 
 x64_prepare_rootfs() {
-  local archive=$X64_HOME/rootfs.sqsh rc
+  local archive=$X64_HOME/rootfs.sqsh checksum rc
   if [ -f "$ROOTFS/.droiddeck-complete" ] && [ -x "$ROOTFS/usr/bin/bash" ] &&
      [ -s "$ROOTFS/usr/lib/x86_64-linux-gnu/libc.so.6" ]; then
     return 0
   fi
   rm -rf "$ROOTFS"
-  x64_fetch "$ROOTFS_URL" "$archive" "downloading FEX's Ubuntu 24.04 x86 rootfs" || {
-    rc=$?
-    [ "$rc" = 22 ] && [ -s "$archive" ] || { step "rootfs download failed (curl $rc)"; return 1; }
-  }
-  if ! echo "$ROOTFS_SHA256  $archive" | sha256sum -c --quiet >/dev/null 2>&1; then
-    rm -f "$archive"; step "rootfs download did not match its checksum; try again"; return 1
+  checksum="$ROOTFS_SHA256  $archive"
+  if [ ! -f "$archive" ] || ! sha256sum -c --status <<< "$checksum"; then
+    x64_fetch "$ROOTFS_URL" "$archive" "downloading FEX's Ubuntu 24.04 x86 rootfs" || {
+      rc=$?
+      [ "$rc" = 22 ] && [ -s "$archive" ] || { step "rootfs download failed (curl $rc)"; return 1; }
+    }
+    if ! sha256sum -c --status <<< "$checksum"; then
+      rm -f "$archive"; step "rootfs download did not match its checksum; try again"; return 1
+    fi
   fi
   step "unpacking the rootfs"
   if ! /usr/local/bin/unsquashfs -no-xattrs -no-progress -d "$ROOTFS" "$archive" >>"$LOG" 2>&1 ||

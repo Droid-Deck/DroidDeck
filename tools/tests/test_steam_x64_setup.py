@@ -13,19 +13,24 @@ ROOTFS_SETUP = re.search(r"^x64_prepare_rootfs\(\) \{\n.*?^\}", SOURCE, re.M | r
 
 
 class SteamX64SetupTest(unittest.TestCase):
+    image = b"test rootfs image"
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
         self.rootfs = self.home / "rootfs"
         self.archive = self.home / "rootfs.sqsh"
-        self.archive.write_bytes(b"test rootfs image")
+        self.archive.write_bytes(self.image)
         self.log = self.home / "setup.log"
 
-    def prepare(self, unpack_status):
+    def prepare(self, unpack_status, download=False):
         helpers = """
 step() { echo "$*"; }
-x64_fetch() { test -s "$2"; }
+x64_fetch() {
+    test "$DOWNLOAD" = 1 || return 1
+    printf '%s' "$IMAGE" > "$2"
+}
 unsquashfs() {
     mkdir -p "$ROOTFS/usr/bin" "$ROOTFS/usr/lib/x86_64-linux-gnu"
     touch "$ROOTFS/usr/bin/bash"
@@ -35,8 +40,8 @@ unsquashfs() {
 }
 """
         env = dict(os.environ, X64_HOME=str(self.home), ROOTFS=str(self.rootfs), LOG=str(self.log),
-                   ROOTFS_URL="unused", ROOTFS_SHA256=hashlib.sha256(self.archive.read_bytes()).hexdigest(),
-                   UNPACK_STATUS=str(unpack_status))
+                   ROOTFS_URL="unused", ROOTFS_SHA256=hashlib.sha256(self.image).hexdigest(),
+                   UNPACK_STATUS=str(unpack_status), DOWNLOAD=str(int(download)), IMAGE=self.image.decode())
         script = helpers + ROOTFS_SETUP.replace("/usr/local/bin/unsquashfs", "unsquashfs")
         return subprocess.run(["bash", "-eu", "-c", script + "\nx64_prepare_rootfs"], env=env,
                               capture_output=True, text=True, timeout=10)
@@ -63,6 +68,13 @@ unsquashfs() {
         result = self.prepare(0)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertTrue((self.rootfs / "usr/lib/x86_64-linux-gnu/libc.so.6").is_file())
+        self.assertFalse(self.archive.exists())
+
+    def test_first_install_downloads_the_archive_before_unpacking(self):
+        self.archive.unlink()
+        result = self.prepare(0, download=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue((self.rootfs / ".droiddeck-complete").is_file())
         self.assertFalse(self.archive.exists())
 
 
