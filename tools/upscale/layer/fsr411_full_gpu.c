@@ -1231,6 +1231,12 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             active_npu = 1;
         }
     }
+    // Sync alternates both ping-pong slots and needs every event. Without them run on the GPU, not Async: a failed Async
+    // job still sets its done event, and nothing stops the next postpass from sampling output the NPU never wrote.
+    int use_sync = active_npu && npu_sync && p->vk.CmdSetEvent && p->vk.CmdWaitEvents &&
+                   p->vk.SetEvent && p->vk.ResetEvent && p->vk.GetEventStatus &&
+                   p->ev_e1[0] && p->ev_e1[1] && p->ev_e2[0] && p->ev_e2[1];
+    if (active_npu && npu_sync && !use_sync) active_npu = 0;
 
     // NPU graph uses performance (1080p) weights; GPU mode selects quality or performance by ratio
     int preset = active_npu ? 1 : ((ow * 10u >= rw * 18u) ? 1 : 0);
@@ -1471,10 +1477,6 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     memcpy(cm + 1024, tensors, sizeof tensors);
 
     int wrote_out = 0;
-    // Sync alternates both ping-pong slots; without every event it runs Async instead.
-    int use_sync = active_npu && npu_sync && p->vk.CmdSetEvent && p->vk.CmdWaitEvents &&
-                   p->vk.SetEvent && p->vk.ResetEvent && p->vk.GetEventStatus &&
-                   p->ev_e1[0] && p->ev_e1[1] && p->ev_e2[0] && p->ev_e2[1];
     if (use_sync) {
         // ---- FSR 4.1.1 Full INT8 NPU (SYNC / ZERO-COPY AHB — ONLY 2-3 GPU SHADERS!) ----
         int ns = (int)(p->npu_frame_idx & 1u);
