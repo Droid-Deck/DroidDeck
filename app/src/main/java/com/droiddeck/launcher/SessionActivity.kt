@@ -1785,6 +1785,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val menuOnBlackFrameInsertion: (Boolean) -> Unit = { on ->
         SessionPrefs.setBlackFrameInsertion(this@SessionActivity, on)
         blackFrameInsertion = on
+        applyOutputPacing()
         CompositorHost.setBlackFrameInsertion(on, refreshHz(), compositorFpsLimit(), outputFpsLimit())
     }
     private val menuOnFrameGenPick: (FrameGen.Mode) -> Unit = { mode ->
@@ -3016,7 +3017,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         applyNotchInset()
         hudOn = SessionPrefs.hudEnabled(this)
         gpuClockPin = gpuClockHeld()
+        val prevBfi = blackFrameInsertion
         blackFrameInsertion = SessionPrefs.blackFrameInsertion(this)
+        if (blackFrameInsertion != prevBfi && CompositorHost.isStarted) applyOutputPacing()
         hdrWanted = SessionPrefs.hdr(this, hdrPrefMode())
         hdrAvailable = HdrSupport.probe(this, glassesScreen?.display).reason == null
         hudConfig = DroidDeckHudConfig.load(this)
@@ -3608,11 +3611,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun mirrorRefreshLimit(): Int =
         GlassesRendering.mirrorRefreshLimit(glassesSettings, glasses, glassesScreen != null)
 
-    private fun effectiveRefreshLimit(): Int =
-        com.droiddeck.launcher.session.ThermalGovernor.minNonZero(
-            mirrorRefreshLimit(),
-            com.droiddeck.launcher.session.ThermalGovernor.refreshCapHz(),
-        )
+    private fun effectiveRefreshLimit(): Int {
+        val thermalCap = if (blackFrameInsertion) 0 else com.droiddeck.launcher.session.ThermalGovernor.refreshCapHz()
+        return com.droiddeck.launcher.session.ThermalGovernor.minNonZero(mirrorRefreshLimit(), thermalCap)
+    }
 
     private val thermalListener: () -> Unit = {
         uiHandler.post { if (!isDestroyed) applyOutputPacing() }
@@ -7078,7 +7080,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         super.onTrimMemory(level)
         com.droiddeck.launcher.session.ThermalGovernor.onTrimMemory(level)
         @Suppress("DEPRECATION")
-        if (level >= TRIM_MEMORY_RUNNING_LOW && !SessionState.suspended) {
+        if (level >= TRIM_MEMORY_RUNNING_LOW &&
+            !SessionState.suspended &&
+            !freezing &&
+            !SessionState.savingSnapshot &&
+            !SessionState.snapshotSealed &&
+            !leavingFrozen
+        ) {
             pausedFrame = null
         }
     }

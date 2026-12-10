@@ -142,6 +142,19 @@ class GameEnvironmentTest {
         assertEquals("COMPATIBILITY", GameEnvironment.gameFexPreset(compatibility, "42"))
     }
 
+    @Test fun gameFexPresetRecognizesLegacyRecordsWithoutDiskCacheOnlyWhenExact() {
+        val current = GameEnvironment.withGameFexPreset(GameEnvironment.Config(), "42", "PERFORMANCE")
+        val legacyEntries = current.games.getValue("42") - "FEX_DISKCACHE"
+        val legacy = GameEnvironment.Config(games = mapOf("42" to legacyEntries))
+        assertEquals("PERFORMANCE", GameEnvironment.gameFexPreset(legacy, "42"))
+
+        val explicitOff = GameEnvironment.Config(games = mapOf("42" to (legacyEntries + ("FEX_DISKCACHE" to "0"))))
+        assertEquals(GameEnvironment.CUSTOM_FEX_PRESET, GameEnvironment.gameFexPreset(explicitOff, "42"))
+
+        val missingOtherKey = GameEnvironment.Config(games = mapOf("42" to (legacyEntries - "FEX_MULTIBLOCK")))
+        assertEquals(GameEnvironment.CUSTOM_FEX_PRESET, GameEnvironment.gameFexPreset(missingOtherKey, "42"))
+    }
+
     @Test fun gameSyncChoiceMatchesTheAppWideChoiceAndCanInheritAgain() {
         val base = GameEnvironment.Config(games = mapOf("42" to mapOf("FEX_TSOENABLED" to "1", "PROTON_NO_ESYNC" to "1")))
         assertEquals(GameEnvironment.CUSTOM_SYNC, GameEnvironment.gameSync(base, "42"))

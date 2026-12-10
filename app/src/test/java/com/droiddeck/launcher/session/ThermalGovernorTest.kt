@@ -35,4 +35,11 @@ class ThermalGovernorTest {
         assertEquals(60, ThermalGovernor.minNonZero(60, 0))
         assertEquals(48, ThermalGovernor.minNonZero(60, 48))
     }
+
+    @Test fun staleSessionGenerationCannotStopNewerGovernor() {
+        assertEquals(false, ThermalGovernor.ownsStop(gen = 1, owner = 2))
+        assertEquals(true, ThermalGovernor.ownsStop(gen = 2, owner = 2))
+        assertEquals(true, ThermalGovernor.ownsStop(gen = null, owner = 2))
+        assertEquals(true, ThermalGovernor.ownsStop(gen = 1, owner = null))
+    }
 }

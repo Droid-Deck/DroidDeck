@@ -685,7 +685,7 @@ class SessionService : Service() {
 
         Log.i(TAG, SessionEvents.step("gpu-clock-pin") { GpuClockPin.start(this) })
         Log.i(TAG, SessionEvents.step("thread-hints") { GameThreadHints.start(this) })
-        Log.i(TAG, SessionEvents.step("thermal-governor") { ThermalGovernor.start(this) })
+        Log.i(TAG, SessionEvents.step("thermal-governor") { ThermalGovernor.start(this, gen) })
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStart(this) }.onFailure { Log.w(TAG, "power", it) }
 
         val size = SessionState.outputSize
@@ -1159,7 +1159,7 @@ class SessionService : Service() {
             components.clear()
             GpuClockPin.stop(this)
             GameThreadHints.stop()
-            ThermalGovernor.stop()
+            ThermalGovernor.stop(gen)
             runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
             com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
             MemoryLog.stop()
@@ -2686,6 +2686,7 @@ class SessionService : Service() {
             Thread({ SessionSnapshots.purge(app, thawed.id) }, "snapshot-purge").start()
         }
         var workers = 0
+        var stoppedGen = 0
         val (ended, endedArch) = synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return
             // as it is when running is cleared: startup registers its workers under this lock too
@@ -2702,6 +2703,7 @@ class SessionService : Service() {
             SessionEvents.record("guest.exited", mapOf("status" to status))
             SessionEvents.transition(SessionPhase.STOPPING, "session.stopping", mapOf("status" to status))
             SessionState.running = false
+            stoppedGen = sessionGen
             val ended = SessionPaths.take()
             if (ended != null) SessionArtifacts.collectionStarted(ended)
             ended to SessionState.steamClientArch
@@ -2710,14 +2712,13 @@ class SessionService : Service() {
         SessionState.micEnabled = false
         xrActivityVisible = false
         updateDownloadMonitoring()
-        val stoppedGen = sessionGen
         val stoppedSession = SessionState.sessionId
         val launcherEnded = SessionState.mode == MODE_STEAM || SessionState.mode == MODE_DESKTOP || SessionState.program == NoSteamLaunch.EPIC ||
             SessionState.program == NoSteamLaunch.BATTLENET
         SessionState.stopRequested = false
         GpuClockPin.stop(this)
         GameThreadHints.stop()
-        ThermalGovernor.stop()
+        ThermalGovernor.stop(stoppedGen)
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
         suspendOperationPending = false
         freezePending = false
