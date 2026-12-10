@@ -344,10 +344,10 @@ static int run_fsr3_gpu_safe(WlFsr4Pipeline *p, VkCommandBuffer cb,
         res->reason = "missing_fsr3_shaders";
     }
     if (!record_blit_fallback(p, cb, src_img, src_lay, rw, rh, dst_img, dst_lay, ow, oh)) {
-        res->rc = 0;
+        res->rc = WL_FSR4_DISPATCH_UNSUPPORTED;
         res->npu_used = 0;
         res->backend_tag = "Blit (no transfer usage)";
-        return 0;
+        return WL_FSR4_DISPATCH_UNSUPPORTED;
     }
     res->rc = 1;
     res->npu_used = 0;
@@ -563,10 +563,10 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
             return WL_FSR4_DISPATCH_UNSUPPORTED;
         }
         if (!record_blit_fallback(p, cb, src_img, src_lay, rw, rh, dst_img, dst_lay, ow, oh)) {
-            res->rc = 0;
+            res->rc = WL_FSR4_DISPATCH_UNSUPPORTED;
             res->backend_tag = "Off";
             res->reason = "bypass_no_transfer_src";
-            return 0;
+            return WL_FSR4_DISPATCH_UNSUPPORTED;
         }
         res->rc = 1;
         res->backend_tag = "Off";
