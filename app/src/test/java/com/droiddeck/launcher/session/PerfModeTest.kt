@@ -106,6 +106,28 @@ class PerfModeTest {
         assertEquals(listOf(60, 120, 185), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, false).toList())
     }
 
+    @Test fun aSlowerRateTheSystemGrantsBecomesTheNextRequest() {
+        val modes = arrayOf(mode(1, 60f), mode(2, 90f), mode(3, 120f), mode(4, 144f), mode(5, 165f))
+        assertEquals(120, PerfMode.grantedRate(165f, 120f))
+        assertEquals(120, PerfMode.grantedRate(165f, 119.88f))
+        assertEquals(0, PerfMode.grantedRate(120f, 119.88f))
+        assertEquals(0, PerfMode.grantedRate(60f, 120f))
+        assertEquals(0, PerfMode.grantedRate(165f, 0f))
+        val cap = PerfMode.refreshLimit(0, PerfMode.grantedRate(165f, 120f)).toFloat()
+        assertEquals(modes[2], PerfMode.selectMode(modes, modes[2], 0, cap))
+        assertEquals(modes[2], PerfMode.selectMode(modes, modes[2], 60, cap))
+        assertEquals(listOf(60, 90, 120), PerfMode.panelRates(modes, modes[2], cap).toList())
+        assertFalse(PerfMode.panelHeld(modes[2].refreshRate, 120f))
+    }
+
+    @Test fun theGrantedRateNeverRaisesAGlassesRefreshLimit() {
+        assertEquals(0, PerfMode.refreshLimit(0, 0))
+        assertEquals(120, PerfMode.refreshLimit(0, 120))
+        assertEquals(60, PerfMode.refreshLimit(60, 0))
+        assertEquals(60, PerfMode.refreshLimit(60, 120))
+        assertEquals(90, PerfMode.refreshLimit(120, 90))
+    }
+
     @Test
     fun aSteadyRateBelowAnUnconstrainingLimiterSetsThePace() {
         assertEquals(30, PerfMode.pacedRate(30, 120, 120, 45))
