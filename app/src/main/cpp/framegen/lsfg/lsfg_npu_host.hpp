@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "lsfg_bacteria_vk.hpp"
 #include "lsfg_common.hpp"
 
 extern "C" {
@@ -50,6 +51,8 @@ public:
 
     void init(const Device& device) { device_ = &device; }
     void configure(bool on, const char* dspDir, const char* paramsDir);
+    void setHudHold(bool on);
+    bool hudHold() const { return hudHold_; }
     void configureBudget(uint32_t multiplier, uint32_t targetRate, float refreshHz);
     bool enabled() const;
 
@@ -57,10 +60,11 @@ public:
     VkExtent2D fit(VkExtent2D extent, VkExtent2D asked) const;
     void ensure(LsfgChain* chain, VkExtent2D extent, const LsfgShaders& shaders, VkFormat format) {
         if (chain_ == chain || refused_ == chain) return;
-        if (!attach(chain, extent)) refused_ = chain;
         shaders_ = &shaders;
         format_ = format;
+        if (!attach(chain, extent)) refused_ = chain;
     }
+    void forgetTargets() { bacVk_.forgetTargets(); }
     // False when the GPU may still use the chain: then its owner must not destroy it.
     bool detach();
     void release();
@@ -140,6 +144,8 @@ private:
     void freeRpcmem();
     bool hasInputs() const;
     bool attach(LsfgChain* chain, VkExtent2D extent);
+    bool ensureBacNonQueued();
+    bool ensureBacQueued();
     bool engineReady();
     bool makeQueue();
     bool queueFull() const { return queueIn_ - queueOut_ >= kFlights - 1; }
@@ -164,8 +170,12 @@ private:
     LsfgChain* chain_{};
     LsfgChain* refused_{};
     VkExtent2D extent_{};
-    Mem in_{}, out_{};
+    Mem in_{}, out_{}, bacIn_{}, bacOut_{};
     RpcmemImport rpcMem_{};
+    LsfgBacteriaVk bacVk_{};
+    bool hudHold_{};
+    bool bacTried_{};
+    bool bacWasOn_{};
     VkDeviceSize inSize_{};
     uint32_t mipStride_[LSFG_NPU_LEVELS]{};
     VkDeviceSize mipOff_[LSFG_NPU_LEVELS]{}, motOff_[LSFG_NPU_GENS][LSFG_NPU_IMAGES]{};
@@ -192,7 +202,7 @@ private:
         bool asked{};
         bool bare{};         // the engine has no part in it
         double sentMs{};
-        Mem in{}, out{};
+        Mem in{}, out{}, bacIn{}, bacOut{};
         lsfg_npu_xfer x{};
     };
     Flight flight_[kFlights]{};
@@ -244,6 +254,7 @@ private:
     int t2BudgetLoggedThreads_{};
     int t2OutRot_{};
     int t2BudgetLoggedRot_{-1};
+    int t2BudgetLoggedHudHold_{-1};
 };
 
 }

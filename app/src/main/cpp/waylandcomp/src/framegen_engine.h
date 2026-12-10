@@ -88,6 +88,7 @@ typedef struct fge_t2_done {
 #endif
 
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb);
+void fge_lsfg_npu_set_hud_hold(int on);
 void fge_lsfg_npu_t2_set_rot(int rot);
 int  fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h);
 int  fge_lsfg_npu_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, uint32_t w, uint32_t h,
