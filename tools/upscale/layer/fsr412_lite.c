@@ -1437,7 +1437,11 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     memcpy(ub + 10u * c->ubo_stride, &k, sizeof k);
 
     int wrote_out = 0;
-    if (active_npu && npu_sync && vk->CmdSetEvent && vk->CmdWaitEvents && c->ev_e1[0] && c->ev_e2[0]) {
+    // Sync alternates both ping-pong slots; without every event it runs Async instead.
+    int use_sync = active_npu && npu_sync && vk->CmdSetEvent && vk->CmdWaitEvents &&
+                   vk->SetEvent && vk->ResetEvent && vk->GetEventStatus &&
+                   c->ev_e1[0] && c->ev_e1[1] && c->ev_e2[0] && c->ev_e2[1];
+    if (use_sync) {
         // ---- FSR 4.1.2 Lite INT8 NPU (SYNC / ZERO-COPY AHB SCRATCH — ONLY 3 GPU SHADERS!) ----
         int ns = (int)(c->npu_frame_idx & 1u);
         uint32_t seq = ++c->npu_frame_idx;
@@ -1697,7 +1701,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     if (out_htp_us) *out_htp_us = active_npu ? c->last_htp_us : 0u;
     if (out_dispatches) *out_dispatches = c->dispatches;
     if (out_reason) {
-        if (active_npu) *out_reason = npu_sync ? "ok_fsr412_lite_npu_sync" : "ok_fsr412_lite_npu_async";
+        if (active_npu) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync" : "ok_fsr412_lite_npu_async";
         else if (use_npu) *out_reason = "ok_fsr412_lite_gpu_while_npu_init";
         else *out_reason = "ok_fsr412_lite_gpu";
     }

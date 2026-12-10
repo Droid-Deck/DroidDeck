@@ -1446,7 +1446,11 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     memcpy(cm + 1024, tensors, sizeof tensors);
 
     int wrote_out = 0;
-    if (active_npu && npu_sync && p->vk.CmdSetEvent && p->vk.CmdWaitEvents && p->ev_e1[0] && p->ev_e2[0]) {
+    // Sync alternates both ping-pong slots; without every event it runs Async instead.
+    int use_sync = active_npu && npu_sync && p->vk.CmdSetEvent && p->vk.CmdWaitEvents &&
+                   p->vk.SetEvent && p->vk.ResetEvent && p->vk.GetEventStatus &&
+                   p->ev_e1[0] && p->ev_e1[1] && p->ev_e2[0] && p->ev_e2[1];
+    if (use_sync) {
         // ---- FSR 4.1.1 Full INT8 NPU (SYNC / ZERO-COPY AHB — ONLY 2-3 GPU SHADERS!) ----
         int ns = (int)(p->npu_frame_idx & 1u);
         uint32_t seq = (uint32_t)(++p->npu_frame_idx);
@@ -1863,7 +1867,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     if (out_htp_us) *out_htp_us = active_npu ? p->last_htp_us : 0u;
     if (out_dispatches) *out_dispatches = p->dispatches;
     if (out_reason) {
-        if (active_npu) *out_reason = npu_sync ? "ok_fsr411_full_npu_sync" : "ok_fsr411_full_npu_async";
+        if (active_npu) *out_reason = use_sync ? "ok_fsr411_full_npu_sync" : "ok_fsr411_full_npu_async";
         else *out_reason = (preset == 0) ? "ok_fsr411_full_gpu_qual" : "ok_fsr411_full_gpu_perf";
     }
     return 2;
