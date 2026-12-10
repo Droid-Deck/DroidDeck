@@ -142,6 +142,8 @@ struct WlFsr4Builtin {
     uint32_t q_tail;
     int slot_submitted[2];
     int slot_done[2];
+    uint32_t slot_job_seq[2];   // seq of the job a slot was last given, until that job returns (0 = none); resets keep it
+    int slot_job_sync[2];
     int has_prev_hist;
     int last_was_sync;
     uint32_t last_htp_us;
@@ -457,11 +459,14 @@ static void *bi_htp_worker(void *arg) {
         }
         pthread_mutex_lock(&b->mu);
         if (ok) {
-            b->slot_done[slot] = 1;
             b->last_htp_us = (uint32_t)(ms * 1000.0);
             b->npu_dispatches++;
-        } else {
-            b->slot_submitted[slot] = 0;
+        }
+        // Only the job a slot was last given marks it, so a late completion never marks a newer frame's slot done.
+        if (b->slot_job_seq[slot] == seq) {
+            b->slot_job_seq[slot] = 0;
+            if (ok) b->slot_done[slot] = 1;
+            else b->slot_submitted[slot] = 0;
         }
         pthread_cond_broadcast(&b->done_cv);
         pthread_mutex_unlock(&b->mu);
@@ -917,9 +922,18 @@ int wl_fsr4_builtin_dispatch(WlFsr4Builtin *b, VkCommandBuffer cb,
         }
     }
     int prev_ready = (!do_sync) && b->slot_done[prev] && b->slot_meta[prev].valid && b->color_copy[prev].img != VK_NULL_HANDLE;
+    // A job that outlived the wait still owns slot[cur] (its execute has no deadline). Only a Sync frame after a Sync
+    // job may reuse it, because the GPU runs this prepass after that job's E2 wait.
+    int cur_busy = b->slot_job_seq[cur] != 0 && !(do_sync && b->slot_job_sync[cur]);
     uint32_t htp_us = b->last_htp_us;
     uint64_t disps = b->npu_dispatches;
     pthread_mutex_unlock(&b->mu);
+    if (cur_busy) {
+        if (do_reset) b->need_reset = 1;
+        wl_gpu_timer_end(&b->timer, vk, cb, tslot);
+        if (out_reason) *out_reason = "npu_slot_busy";
+        return 1;
+    }
 
     // =========================================================================
     // STEP A: Finish Frame N-1 FIRST (post_a[prev] -> post_b[prev] -> dst_img)
@@ -1136,6 +1150,8 @@ int wl_fsr4_builtin_dispatch(WlFsr4Builtin *b, VkCommandBuffer cb,
     pthread_mutex_lock(&b->mu);
     b->slot_submitted[cur] = 1;
     b->slot_done[cur] = 0;
+    b->slot_job_seq[cur] = seq;
+    b->slot_job_sync[cur] = do_sync;
     {
         uint32_t qi = b->q_tail & 3u;
         b->q_slot[qi] = cur;
