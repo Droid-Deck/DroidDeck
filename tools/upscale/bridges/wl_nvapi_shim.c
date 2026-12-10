@@ -91,8 +91,8 @@ static const GUID k_IID_IDXGIFactory1 = {
 
 static CRITICAL_SECTION g_cs;
 static int g_cs_ready = 0;
-static int g_dxgi_probed = 0;
-static LUID g_luid = { 0x10DE1F08u, 0 };
+static int g_dxgi_probed = 0; /* 1 once GetDesc1 answered: g_luid is DXGI adapter 0's LUID */
+static LUID g_luid;
 static uint32_t g_vendor_id = 0x10DEu;
 static uint32_t g_device_id = 0x1F08u;
 static uint32_t g_subsys_id = 0x10DE1F08u;
@@ -103,11 +103,11 @@ static void ensure_cs(void) {
     if (!g_cs_ready) { InitializeCriticalSection(&g_cs); g_cs_ready = 1; }
 }
 
+// Tried again on each call until GetDesc1 succeeds; only then are the LUID, VRAM and IDs published.
 static void probe_dxgi_adapter_once(void) {
     ensure_cs();
     EnterCriticalSection(&g_cs);
     if (!g_dxgi_probed) {
-        g_dxgi_probed = 1;
         HMODULE hDxgi = GetModuleHandleA("dxgi.dll");
         if (!hDxgi) hDxgi = LoadLibraryA("dxgi.dll");
         if (hDxgi) {
@@ -120,6 +120,7 @@ static void probe_dxgi_adapter_once(void) {
                         WlDxgiAdapterDesc1 desc;
                         memset(&desc, 0, sizeof desc);
                         if (SUCCEEDED(adapter->lpVtbl->GetDesc1(adapter, &desc))) {
+                            g_dxgi_probed = 1;
                             g_luid = desc.AdapterLuid;
                             if (desc.DedicatedVideoMemory > 0) {
                                 g_dxgi_vram_bytes = (uint64_t)desc.DedicatedVideoMemory;
@@ -139,6 +140,16 @@ static void probe_dxgi_adapter_once(void) {
         }
     }
     LeaveCriticalSection(&g_cs);
+}
+
+// DXGI adapter 0's LUID; 0 while DXGI has not given one (no made-up LUID is reported as an adapter's identity).
+static int get_adapter_luid(LUID *out) {
+    probe_dxgi_adapter_once();
+    EnterCriticalSection(&g_cs);
+    int ok = g_dxgi_probed;
+    if (ok) *out = g_luid;
+    LeaveCriticalSection(&g_cs);
+    return ok;
 }
 
 static uint64_t wl_nv_vram_bytes(void) {
@@ -300,18 +311,20 @@ static NvAPI_Status __cdecl impl_GetPhysicalGPUFromGPUID(uint32_t gpuId, void **
 static NvAPI_Status __cdecl impl_GPU_GetAdapterIdFromPhysicalGpu(void *gpu, void *pOSAdapterId) {
     (void)gpu;
     if (!pOSAdapterId) return NVAPI_INVALID_ARGUMENT;
-    probe_dxgi_adapter_once();
-    memcpy(pOSAdapterId, &g_luid, sizeof(g_luid));
+    LUID luid;
+    if (!get_adapter_luid(&luid)) return NVAPI_ERROR; /* as dxvk-nvapi does without a LUID */
+    memcpy(pOSAdapterId, &luid, sizeof(luid));
     return NVAPI_OK;
 }
 static NvAPI_Status __cdecl impl_GPU_GetLogicalGpuInfo(void *logical, WlNvLogicalGpuDataV1 *data) {
     (void)logical;
     if (!data) return NVAPI_INVALID_ARGUMENT;
-    probe_dxgi_adapter_once();
-    if (data->pOSAdapterId) memcpy(data->pOSAdapterId, &g_luid, sizeof(g_luid));
+    LUID luid;
+    int have_luid = get_adapter_luid(&luid);
+    if (data->pOSAdapterId && have_luid) memcpy(data->pOSAdapterId, &luid, sizeof(luid));
     data->physicalGpuCount = 1u;
     data->physicalGpuHandles[0] = k_fake_gpu;
-    return NVAPI_OK;
+    return (data->pOSAdapterId && !have_luid) ? NVAPI_ERROR : NVAPI_OK;
 }
 static NvAPI_Status __cdecl impl_GPU_GetFullName(void *gpu, char *name) {
     (void)gpu;
