@@ -588,4 +588,15 @@ class PortsTest {
         val popular = visiblePorts(rows, "", PortFilter.ALL, com.droiddeck.launcher.ui.PortSort.POPULAR).map { it.port.downloads }
         assertEquals(popular.sortedDescending(), popular)
     }
+
+    @Test fun yourGamesAreTheOnesStillToSetUp() {
+        val all = ports()
+        val owned = listOf(PortMatch.Found(PortMatch.Copy(Store.STEAM, "1", "Balatro", null, null), PortMatch.How.TITLE))
+        val rows = listOf(
+            PortRow(all[1], owned, PortApk.Installed("com.example.balatro", "1.0", null, null)),
+            PortRow(all[2], owned, null),
+        )
+        assertEquals(listOf(all[2].id), visiblePorts(rows, "", PortFilter.YOURS).map { it.port.id })
+        assertEquals(listOf(all[1].id), visiblePorts(rows, "", PortFilter.INSTALLED).map { it.port.id })
+    }
 }
