@@ -1984,6 +1984,7 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
     val scope = appId.toString()
     val stored = remember(scope) { runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(context) }.getOrNull() } ?: return
     var choice by remember(scope) { mutableStateOf(com.droiddeck.launcher.core.GameUpscaler.choice(stored, scope)) }
+    var saveFailed by remember(scope) { mutableStateOf<String?>(null) }
     val npuHere = remember { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
     var status by remember { mutableStateOf<com.droiddeck.launcher.core.GameUpscaler.Status?>(null) }
     var waiting by remember { mutableStateOf(false) }
@@ -2042,11 +2043,18 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
                     com.droiddeck.launcher.session.UpscaleComponent.groups(com.droiddeck.launcher.core.GameUpscaler.Engine.XESS, npuHere))
             }
             engine?.let { com.droiddeck.launcher.session.UpscaleComponent.writeControl(context, it, live.sharpness, live.npuSync, enabled = next != null) }
-            runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.setGameUpscaler(context, scope, next) }
+            val failure = runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.setGameUpscaler(context, scope, next) }.exceptionOrNull()
+            // The live change stays; the rows go back to what the profile still holds.
+            val saved = failure?.let { runCatching { com.droiddeck.launcher.core.GameUpscaler.choice(com.droiddeck.launcher.session.GameEnvironmentStore.read(context), scope) } }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                saveFailed = failure?.let { it.message ?: it.javaClass.simpleName }
+                if (choice == next) saved?.onSuccess { choice = it }
+            }
         }
     }
     SettingsGroup(stringResource(R.string.game_upscaler_title)) {
-        ChoiceRow(host, "upscale-mode", stringResource(R.string.game_upscaler_mode), null,
+        ChoiceRow(host, "upscale-mode", stringResource(R.string.game_upscaler_mode),
+            saveFailed?.let { stringResource(R.string.comp_game_save_failed, it) },
             modes, current?.mode, chipModifier = track("upscale-mode")) { mode ->
             applyChoice(mode?.let { (current ?: com.droiddeck.launcher.core.GameUpscaler.Choice(it)).copy(mode = it) })
         }
