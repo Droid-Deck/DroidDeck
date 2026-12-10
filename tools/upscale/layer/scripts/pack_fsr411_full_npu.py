@@ -52,11 +52,30 @@ def _put(W: np.ndarray, o: int, words):
             W[o, ib + i, dy, dx] = b
 
 
+# params_n1.pkl comes from an outside checkout, so it is read as plain data only: Python containers and
+# numbers plus numpy arrays/scalars. Any other class or function named in the file is refused, not called.
+PKL_DATA_GLOBALS = {
+    ("builtins", "set"), ("builtins", "frozenset"), ("__builtin__", "set"), ("__builtin__", "frozenset"),
+    ("collections", "OrderedDict"), ("_codecs", "encode"),
+    ("numpy", "dtype"), ("numpy", "ndarray"),
+    ("numpy.core.multiarray", "_reconstruct"), ("numpy._core.multiarray", "_reconstruct"),
+    ("numpy.core.multiarray", "scalar"), ("numpy._core.multiarray", "scalar"),
+    ("numpy.core.numeric", "_frombuffer"), ("numpy._core.numeric", "_frombuffer"),
+}
+
+
+class DataOnlyUnpickler(pickle.Unpickler):
+    def find_class(self, module, name):
+        if (module, name) not in PKL_DATA_GLOBALS:
+            raise pickle.UnpicklingError(f"refusing {module}.{name}: only plain data is loaded from a weights pickle")
+        return super().find_class(module, name)
+
+
 def load_fsr411_full_weights(vela_params: Path, initializers: Path):
     with open(vela_params / "params_n1.pkl", "rb") as f:
-        P = pickle.load(f)
+        P = DataOnlyUnpickler(f).load()
     INIT = initializers.read_bytes()
-    p13_npz = np.load(vela_params / "p13_w.npz")
+    p13_npz = np.load(vela_params / "p13_w.npz", allow_pickle=False)
 
     def i32(uidx, n):
         return np.array(struct.unpack_from(f"<{n}i", INIT, 4 * uidx), dtype=np.int64)
