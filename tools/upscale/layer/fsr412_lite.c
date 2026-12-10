@@ -1781,12 +1781,20 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         if (!wrote_out) {
             // Warmup frame 0: finish pass0_post + passes 3..9 + K1 + K2 on GPU into a separate scratch
             // (use c->scratch.buf so we never race with HTP reading npu_scratch_buf[cur]!)
+            // A busy slot skipped the prepass and its SPD: run SPD here so auto-exposure stays current.
+            const int fb_spd = run_spd && cur_busy;
             uint32_t wslot = (uint32_t)slot_b;
             uint8_t *wub = c->ubo.mapped + (VkDeviceSize)(wslot * L4_PASSES) * c->ubo_stride;
+            if (fb_spd) memcpy(wub + 0u * c->ubo_stride, &spd, sizeof spd);
             memcpy(wub + 1u * c->ubo_stride, &k, sizeof k);
             memcpy(wub + 10u * c->ubo_stride, &k, sizeof k);
             l4_write_sets(c, wslot, c->scratch.buf, vcol, vdep, vmv, vout_target,
-                          vcol, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, ~0u & ~1u);
+                          vcol, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, fb_spd ? ~0u : (~0u & ~1u));
+            if (fb_spd) {
+                l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+                l4_run_pass(c, cb, c->pipe[0], 0u, wslot, rw, rh, 0);
+            }
             for (uint32_t p = 1u; p <= 10u; p++) l4_run_pass(c, cb, c->pipe[p], p, wslot, rw, rh, 1);
             l4_run_pass(c, cb, c->pipe_k2, 10u, wslot, rw, rh, 1);
             wrote_out = 1;
