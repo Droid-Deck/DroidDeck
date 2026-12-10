@@ -3308,8 +3308,9 @@ static void render_scene(void) {
     if (bfi && (hdr_route == 1 || (hdr_route == 0 && hs.n_hdr > 0))) hdr_route = 2;
     /* SDR only: route 2 composes HDR through an eight-bit scene. */
     const int frc_ok = !g_scene_layer_only && !vkp_quest_layer_presentation() && hdr_route == 0 && hs.n_hdr == 0;
-    const int sys_frc = frc_ok && system_frc_active(now_ns());
-    vkp_framegen_block_lsfg_npu(system_frc_active(now_ns()));
+    const int sys_frc_on = system_frc_active(now_ns());
+    const int sys_frc = frc_ok && sys_frc_on;
+    vkp_framegen_block_lsfg_npu(sys_frc_on);
     const int cursor_on = hdr_route == 3 || layer_only ? 0 : add_cursor(&dl, w);
     static int cursor_layer_said;
     if (layer_only && atomic_load(&g_cursor_composite) && !cursor_layer_said) {

@@ -27,6 +27,7 @@ static void read_rate(void *cookie, const char *name, const char *value, uint32_
 }
 
 int system_frc_active(int64_t now_ns) {
+    if (!system_frc_supported()) return 0;
     if (g_checked_ns && now_ns - g_checked_ns < SYSTEM_FRC_CHECK_NS) return g_active;
     g_checked_ns = now_ns;
     if (!g_prop) {

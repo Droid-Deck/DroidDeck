@@ -42,6 +42,7 @@ int main(void) {
     const long long s = 1000000000LL, half = 500000000LL;
     assert(system_frc_active(1 * s) == 0);
     assert(g_finds == 1);
+    assert(g_gpp_gets == 1);
 
     g_exists = 1;
     set_value("1");

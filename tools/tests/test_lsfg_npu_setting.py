@@ -189,7 +189,7 @@ class LsfgNpuSettingTest(unittest.TestCase):
             self.assertEqual(0, build.returncode, build.stderr)
             subprocess.run([str(folder / 'block')], check=True, capture_output=True, timeout=10)
         compositor = (SOURCE.parent / 'compositor.c').read_text()
-        self.assertIn('vkp_framegen_block_lsfg_npu(system_frc_active(', function(compositor, 'render_scene'))
+        self.assertIn('vkp_framegen_block_lsfg_npu(sys_frc_on);', function(compositor, 'render_scene'))
 
     def test_the_option_marks_the_configuration_only_on_a_change(self):
         compiler = shutil.which(os.environ.get('CC', 'cc'))

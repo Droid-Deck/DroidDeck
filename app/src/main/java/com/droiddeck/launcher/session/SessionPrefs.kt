@@ -1969,24 +1969,15 @@ object SessionPrefs {
      * Whether the system's frame interpolation is running now: null until it has run once since boot, when its
      * rate property first appears.
      */
-    fun systemFrcInterpolating(): Boolean? = try {
-        val v = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
-            .invoke(null, "vendor.gpp.gfrc.interp.rate") as String
-        if (v.isEmpty()) null else (v.toIntOrNull() ?: 0) > 0
-    } catch (_: Exception) {
-        null
+    fun systemFrcInterpolating(): Boolean? {
+        val v = systemProperty("vendor.gpp.gfrc.interp.rate") ?: return null
+        return if (v.isEmpty()) null else (v.toIntOrNull() ?: 0) > 0
     }
 
     /** Qualcomm's Hexagon (HEXLP) interpolation skips surfaces larger than 1728x3840, either way round ("fallback to
      *  FRC 1x"); the app's surface fills its window. Other GPP paths have no known limit, so only HEXLP phones warn. */
     fun systemFrcScreenTooLarge(context: Context): Boolean {
-        val hexlp = try {
-            (Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
-                .invoke(null, "vendor.gpp.hexlp.usecase") as String).isNotEmpty()
-        } catch (_: Exception) {
-            false
-        }
-        if (!hexlp) return false
+        if (systemProperty("vendor.gpp.hexlp.usecase").isNullOrEmpty()) return false
         val wm = context.getSystemService(android.view.WindowManager::class.java) ?: return false
         val (w, h) = if (android.os.Build.VERSION.SDK_INT >= 30) {
             wm.currentWindowMetrics.bounds.let { it.width() to it.height() }
@@ -2000,14 +1991,14 @@ object SessionPrefs {
 
     /** Qualcomm's GPP frame interpolation, which makers' game assistants (Honor's Game Space, others using GPP) switch
      *  on per app. DroidDeck starts it by leaving the game's layer while the assistant's panel has the window's focus. */
-    val systemFrcSupported: Boolean by lazy {
-        try {
-            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
-                .invoke(null, "vendor.gpp.create_frc_extension") == "1"
-        } catch (_: Exception) {
-            false
-        }
+    val systemFrcSupported: Boolean by lazy { systemProperty("vendor.gpp.create_frc_extension") == "1" }
+
+    private val systemPropertyGet by lazy {
+        runCatching { Class.forName("android.os.SystemProperties").getMethod("get", String::class.java) }.getOrNull()
     }
+
+    private fun systemProperty(name: String): String? =
+        runCatching { systemPropertyGet?.invoke(null, name) as String? }.getOrNull()
 
     const val FPS_UNPACED = -1
 
