@@ -127,12 +127,15 @@ the HUD hold and 17.6 to 18.2 ms with it (the table's 11.4 and 13.0 ms), and
 and TURBO corners.
 
 Where the game kept its frame limit (60 fps at `x2`, 40 at `x3`, 30 at `x4`)
-the panel showed 120 images a second in those runs, but for one stretch of
-about 40 seconds at `x4` with the HUD hold that showed 110 and ended by
-itself. Outdoors at 1280x720 Skyrim does not keep 60 fps on the Thor with or
-without the HUD hold, on either tier (104 to 106 images a second on Tier 2
-with the HUD hold, 96 without it, 91 on Tier 1 with it, the GPU full in all
-three).
+the panel showed 120 images a second in those runs, with one exception. At
+`x4` with the HUD hold, the first two minutes after the game was entered
+showed about 90 and then 104 to 110 images a second, with the game at its
+30 fps and the NPU's times unchanged; after that 120, with the HUD hold and
+without it. Whether that is the HUD hold's, `x4`'s or the game's own loading
+was not separated. Outdoors at 1280x720 with frame generation on, Skyrim does
+not keep 60 fps on the Thor with or without the HUD hold, on either tier (104
+to 106 images a second on Tier 2 with the HUD hold, 96 without it, 91 on
+Tier 1 with it, the GPU full in all three).
 
 If the system refuses to map one of Tier 2's buffers for the NPU, Tier 1 runs for
 30 seconds, then 60, then 90. After four refusals in one NPU session, Tier 1 runs
@@ -184,7 +187,7 @@ When **HUD hold (BacterIA)** is turned on under either tier:
   display buffer.
 
 The HUD hold needs a game width and height that are multiples of 4. At any
-other size frame generation runs without it. Tier 1 logs that once
+other size frame generation runs without it. Tier 1's code logs that once
 (`BacterIA HUD hold skipped for ...`); Tier 2 logs nothing: at 854x480 with the
 hold asked for, Tier 2 ran with no hold on the DSP. A preset's width follows
 the panel's shape, so 720p, 900p and 1080p are multiples of 4 on a 16:9 panel
