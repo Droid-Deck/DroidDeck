@@ -852,6 +852,31 @@ static int f411_bind_npu_vk_resources(WlFsr411FullGpu *p) {
             p->npu_thr_started = 1;
         }
     }
+    if (!p->npu_thr_started) {
+        // Without the worker nothing runs NPU jobs or sets their events: undo the bind and stay on the GPU.
+        for (int s = 0; s < 2; s++) {
+            if (vk->DestroyEvent) {
+                if (p->ev_e1[s]) vk->DestroyEvent(vk->device, p->ev_e1[s], NULL);
+                if (p->ev_e2[s]) vk->DestroyEvent(vk->device, p->ev_e2[s], NULL);
+                if (p->ev_done[s]) vk->DestroyEvent(vk->device, p->ev_done[s], NULL);
+            }
+            p->ev_e1[s] = p->ev_e2[s] = p->ev_done[s] = VK_NULL_HANDLE;
+        }
+        p->gpu_wait = 0;
+        f411_free_buf(p, &p->npu_retire_buf);
+        if (p->npu_ahb_staging && p->npu_ahb_mapped && p->npu_ahb_mem) vk->UnmapMemory(vk->device, p->npu_ahb_mem);
+        if (p->npu_ahb_buf) vk->DestroyBuffer(vk->device, p->npu_ahb_buf, NULL);
+        if (p->npu_ahb_mem) vk->FreeMemory(vk->device, p->npu_ahb_mem, NULL);
+        p->npu_ahb_buf = VK_NULL_HANDLE;
+        p->npu_ahb_mem = VK_NULL_HANDLE;
+        p->npu_ahb_addr = 0;
+        p->npu_ahb_mapped = NULL;
+        p->npu_ahb_staging = 0;
+        snprintf(p->npu_fail_reason, sizeof p->npu_fail_reason, "npu_worker_thread_failed");
+        F411_LOGW("FSR 4.1.1 Full NPU worker thread failed to start — GPU DP4a path remains active");
+        __atomic_store_n(&p->npu_init_state, -1, __ATOMIC_RELEASE);
+        return 0;
+    }
 
     p->npu_vk_bound = 1;
     return 1;

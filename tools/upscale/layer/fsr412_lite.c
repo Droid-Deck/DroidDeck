@@ -854,6 +854,24 @@ static int l4_bind_npu_vk(WlFsr412Lite *c) {
             c->npu_thr_started = 1;
         }
     }
+    if (!c->npu_thr_started) {
+        // Without the worker nothing runs NPU jobs or sets their events: undo the bind and stay on the GPU.
+        for (int s = 0; s < 2; s++) {
+            if (vk->DestroyEvent) {
+                if (c->ev_e1[s]) vk->DestroyEvent(vk->device, c->ev_e1[s], NULL);
+                if (c->ev_e2[s]) vk->DestroyEvent(vk->device, c->ev_e2[s], NULL);
+                if (c->ev_done[s]) vk->DestroyEvent(vk->device, c->ev_done[s], NULL);
+            }
+            c->ev_e1[s] = c->ev_e2[s] = c->ev_done[s] = VK_NULL_HANDLE;
+        }
+        c->gpu_wait = 0;
+        l4_free_buf(vk, &c->npu_retire_buf);
+        l4_free_npu_scratch(c);
+        snprintf(c->npu_fail_reason, sizeof c->npu_fail_reason, "npu_worker_thread_failed");
+        L4_LOGW("FSR 4.1.2 Lite NPU worker thread failed to start — GPU DP4a path remains active");
+        __atomic_store_n(&c->npu_init_state, -1, __ATOMIC_RELEASE);
+        return 0;
+    }
 
     c->npu_vk_bound = 1;
     return 1;
