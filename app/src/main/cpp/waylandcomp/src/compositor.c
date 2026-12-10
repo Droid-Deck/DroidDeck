@@ -4820,6 +4820,14 @@ static int update_modifiers(uint32_t evdev, int pressed) {
     return 1;
 }
 
+static void send_lock_toggle(struct seat_keyboard *keyboard, uint32_t evdev) {
+    const uint32_t time = now_ms();
+    wl_keyboard_send_key(keyboard->kb, wl_display_next_serial(g_display), time,
+                         evdev, WL_KEYBOARD_KEY_STATE_PRESSED);
+    wl_keyboard_send_key(keyboard->kb, wl_display_next_serial(g_display), time,
+                         evdev, WL_KEYBOARD_KEY_STATE_RELEASED);
+}
+
 static void key_event_with_locks(uint32_t evdev, int pressed, int locks) {
     if (evdev < 0x300) {
         uint8_t bit = (uint8_t)(1u << (evdev & 7));
@@ -4848,7 +4856,21 @@ static void key_event_with_locks(uint32_t evdev, int pressed, int locks) {
     struct seat_keyboard *sk;
     if (!keyboard_for(client)) return;
     keyboard_focus(target->resource);
+    struct client_info *ci = client_info_of(client);
+    const int nested_kwin = ci && !strcmp(ci->name, "kwin_wayland");
+    uint32_t desktop_lock_changes = 0;
+    if (nested_kwin) {
+        if (locks != KEY_LOCKS_UNSPECIFIED) {
+            desktop_lock_changes = ci->desktop_keyboard_locks ^ locked_before_key;
+            ci->desktop_keyboard_locks = locked_before_key;
+        } else if (pressed && (evdev == 58 || evdev == 69)) {
+            ci->desktop_keyboard_locks ^= evdev == 58 ? CAPS_LOCK_MASK : NUM_LOCK_MASK;
+        }
+    }
     for_each_keyboard_of(client, sk) {
+        /* Nested KWin derives lock state from key events, ignoring the parent's modifiers. */
+        if (desktop_lock_changes & CAPS_LOCK_MASK) send_lock_toggle(sk, 58);
+        if (desktop_lock_changes & NUM_LOCK_MASK) send_lock_toggle(sk, 69);
         /* Clients need the host's lock state to interpret this key. */
         if (locked_before_sync != locked_before_key)
             wl_keyboard_send_modifiers(sk->kb, wl_display_next_serial(g_display),
