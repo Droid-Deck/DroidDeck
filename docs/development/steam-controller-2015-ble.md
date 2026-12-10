@@ -24,7 +24,7 @@ The 2015 Steam Controller stores separate wireless pairings for its 2.4 GHz USB 
 | :--- | :--- | :--- |
 | **Buttons, Stick, Analog Triggers, Rear Grips (`LG`/`RG`)** | Full support | Full support |
 | **Dual Trackpads (Touch + Coordinates + Click)** | Full 16-bit absolute coordinates | Full 16-bit absolute coordinates |
-| **IMU (Gyroscope + Accelerometer + Orientation)** | Supported (enabled on demand by Steam Input) | Supported |
+| **IMU (Gyroscope + Accelerometer + Orientation)** | Gyroscope and accelerometer supported (enabled on demand by Steam Input); orientation unsupported | Supported |
 | **Haptics / Trackpad Pulse** | Suppressed over BLE (output reports dropped to protect actuators) | Full high-frequency audio haptics |
 | **Battery Telemetry** | Voltage (mV) and percentage reported via Status Report `0x05` | Voltage and percentage reported |
 
