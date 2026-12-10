@@ -787,6 +787,25 @@ static void *find_pnext(void *pnext, VkStructureType stype) {
     return NULL;
 }
 
+// A feature bit the layer turned on in a node of the game's own pNext chain, kept so the retry after a failed
+// augmented vkCreateDevice sends the game's request unchanged.
+typedef struct {
+    VkBool32 *field;
+    VkBool32 old;
+} FeatPatch;
+
+#define MAX_FEAT_PATCHES 32
+
+static void feat_enable(FeatPatch *log, uint32_t *n, VkBool32 *field) {
+    if (*field == VK_TRUE) return;
+    if (*n < MAX_FEAT_PATCHES) {
+        log[*n].field = field;
+        log[*n].old = *field;
+        (*n)++;
+    }
+    *field = VK_TRUE;
+}
+
 // ---- NVX stub procs for Vulkan DLSS games (RDR2) ----
 static VkResult VKAPI_CALL stub_vkCreateCuModuleNVX(VkDevice dev, const void *info, const VkAllocationCallbacks *alloc, uint64_t *mod) {
     (void)dev; (void)info; (void)alloc;
@@ -1226,92 +1245,97 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
         .runtimeDescriptorArray = q_v12.runtimeDescriptorArray
     };
 
+    FeatPatch feat_patches[MAX_FEAT_PATCHES];
+    uint32_t n_feat_patches = 0;
+    #define FEAT_ON(f) feat_enable(feat_patches, &n_feat_patches, &(f))
     void *pnext_head = (void *)mod_ci.pNext;
     if (want_db) {
         VkPhysicalDeviceDescriptorBufferFeaturesEXT *ex = (VkPhysicalDeviceDescriptorBufferFeaturesEXT *)find_pnext(pnext_head, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT);
-        if (ex) ex->descriptorBuffer = VK_TRUE;
+        if (ex) FEAT_ON(ex->descriptorBuffer);
         else { add_db.pNext = pnext_head; pnext_head = &add_db; }
     }
     if (want_mut) {
         VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT *ex = (VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT *)find_pnext(pnext_head, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT);
-        if (ex) ex->mutableDescriptorType = VK_TRUE;
+        if (ex) FEAT_ON(ex->mutableDescriptorType);
         else { add_mut.pNext = pnext_head; pnext_head = &add_mut; }
     }
     if (want_deriv) {
         VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR *ex = (VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR *)find_pnext(pnext_head, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR);
-        if (ex) ex->computeDerivativeGroupQuads = VK_TRUE;
+        if (ex) FEAT_ON(ex->computeDerivativeGroupQuads);
         else { add_deriv.pNext = pnext_head; pnext_head = &add_deriv; }
     }
     VkPhysicalDeviceVulkan12Features *ex12 = (VkPhysicalDeviceVulkan12Features *)find_pnext(pnext_head, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
     if (ex12) {
-        if (want_bda) ex12->bufferDeviceAddress = VK_TRUE;
-        if (want_f16) ex12->shaderFloat16 = VK_TRUE;
-        if (want_i8) ex12->shaderInt8 = VK_TRUE;
-        if (q_v12.storageBuffer8BitAccess) ex12->storageBuffer8BitAccess = VK_TRUE;
-        if (q_v12.uniformAndStorageBuffer8BitAccess) ex12->uniformAndStorageBuffer8BitAccess = VK_TRUE;
-        if (q_v12.descriptorBindingVariableDescriptorCount) ex12->descriptorBindingVariableDescriptorCount = VK_TRUE;
-        if (q_v12.runtimeDescriptorArray) ex12->runtimeDescriptorArray = VK_TRUE;
+        if (want_bda) FEAT_ON(ex12->bufferDeviceAddress);
+        if (want_f16) FEAT_ON(ex12->shaderFloat16);
+        if (want_i8) FEAT_ON(ex12->shaderInt8);
+        if (q_v12.storageBuffer8BitAccess) FEAT_ON(ex12->storageBuffer8BitAccess);
+        if (q_v12.uniformAndStorageBuffer8BitAccess) FEAT_ON(ex12->uniformAndStorageBuffer8BitAccess);
+        if (q_v12.descriptorBindingVariableDescriptorCount) FEAT_ON(ex12->descriptorBindingVariableDescriptorCount);
+        if (q_v12.runtimeDescriptorArray) FEAT_ON(ex12->runtimeDescriptorArray);
     } else {
         if (want_bda) {
             VkPhysicalDeviceBufferDeviceAddressFeatures *ex = (VkPhysicalDeviceBufferDeviceAddressFeatures *)find_pnext(pnext_head, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES);
-            if (ex) ex->bufferDeviceAddress = VK_TRUE;
+            if (ex) FEAT_ON(ex->bufferDeviceAddress);
             else { add_bda.pNext = pnext_head; pnext_head = &add_bda; }
         }
         if (want_f16 || want_i8) {
             VkPhysicalDeviceShaderFloat16Int8Features *ex = (VkPhysicalDeviceShaderFloat16Int8Features *)find_pnext(pnext_head, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES);
             if (ex) {
-                if (want_f16) ex->shaderFloat16 = VK_TRUE;
-                if (want_i8) ex->shaderInt8 = VK_TRUE;
+                if (want_f16) FEAT_ON(ex->shaderFloat16);
+                if (want_i8) FEAT_ON(ex->shaderInt8);
             } else { add_f16.pNext = pnext_head; pnext_head = &add_f16; }
         }
         if (want_8bit) {
             VkPhysicalDevice8BitStorageFeatures *ex = (VkPhysicalDevice8BitStorageFeatures *)find_pnext(pnext_head, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES);
             if (ex) {
-                if (q_v12.storageBuffer8BitAccess) ex->storageBuffer8BitAccess = VK_TRUE;
-                if (q_v12.uniformAndStorageBuffer8BitAccess) ex->uniformAndStorageBuffer8BitAccess = VK_TRUE;
+                if (q_v12.storageBuffer8BitAccess) FEAT_ON(ex->storageBuffer8BitAccess);
+                if (q_v12.uniformAndStorageBuffer8BitAccess) FEAT_ON(ex->uniformAndStorageBuffer8BitAccess);
             } else { add_8bit.pNext = pnext_head; pnext_head = &add_8bit; }
         }
         if (q_v12.descriptorBindingVariableDescriptorCount || q_v12.runtimeDescriptorArray) {
             VkPhysicalDeviceDescriptorIndexingFeatures *ex = (VkPhysicalDeviceDescriptorIndexingFeatures *)find_pnext(pnext_head, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES);
             if (ex) {
-                if (q_v12.descriptorBindingVariableDescriptorCount) ex->descriptorBindingVariableDescriptorCount = VK_TRUE;
-                if (q_v12.runtimeDescriptorArray) ex->runtimeDescriptorArray = VK_TRUE;
+                if (q_v12.descriptorBindingVariableDescriptorCount) FEAT_ON(ex->descriptorBindingVariableDescriptorCount);
+                if (q_v12.runtimeDescriptorArray) FEAT_ON(ex->runtimeDescriptorArray);
             } else { add_di.pNext = pnext_head; pnext_head = &add_di; }
         }
     }
     VkPhysicalDeviceVulkan11Features *ex11 = (VkPhysicalDeviceVulkan11Features *)find_pnext(pnext_head, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES);
     if (ex11) {
-        if (q_v11.storageBuffer16BitAccess) ex11->storageBuffer16BitAccess = VK_TRUE;
-        if (q_v11.uniformAndStorageBuffer16BitAccess) ex11->uniformAndStorageBuffer16BitAccess = VK_TRUE;
+        if (q_v11.storageBuffer16BitAccess) FEAT_ON(ex11->storageBuffer16BitAccess);
+        if (q_v11.uniformAndStorageBuffer16BitAccess) FEAT_ON(ex11->uniformAndStorageBuffer16BitAccess);
     } else if (want_16bit) {
         VkPhysicalDevice16BitStorageFeatures *ex = (VkPhysicalDevice16BitStorageFeatures *)find_pnext(pnext_head, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES);
         if (ex) {
-            if (q_v11.storageBuffer16BitAccess) ex->storageBuffer16BitAccess = VK_TRUE;
-            if (q_v11.uniformAndStorageBuffer16BitAccess) ex->uniformAndStorageBuffer16BitAccess = VK_TRUE;
+            if (q_v11.storageBuffer16BitAccess) FEAT_ON(ex->storageBuffer16BitAccess);
+            if (q_v11.uniformAndStorageBuffer16BitAccess) FEAT_ON(ex->uniformAndStorageBuffer16BitAccess);
         } else { add_16bit.pNext = pnext_head; pnext_head = &add_16bit; }
     }
     VkPhysicalDeviceVulkan13Features *ex13 = (VkPhysicalDeviceVulkan13Features *)find_pnext(pnext_head, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
     if (ex13) {
-        if (want_sync2) ex13->synchronization2 = VK_TRUE;
-        if (want_dot) ex13->shaderIntegerDotProduct = VK_TRUE;
+        if (want_sync2) FEAT_ON(ex13->synchronization2);
+        if (want_dot) FEAT_ON(ex13->shaderIntegerDotProduct);
     } else {
         if (want_sync2) {
             VkPhysicalDeviceSynchronization2Features *ex = (VkPhysicalDeviceSynchronization2Features *)find_pnext(pnext_head, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES);
-            if (ex) ex->synchronization2 = VK_TRUE;
+            if (ex) FEAT_ON(ex->synchronization2);
             else { add_sync2.pNext = pnext_head; pnext_head = &add_sync2; }
         }
         if (want_dot) {
             VkPhysicalDeviceShaderIntegerDotProductFeatures *ex = (VkPhysicalDeviceShaderIntegerDotProductFeatures *)find_pnext(pnext_head, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES);
-            if (ex) ex->shaderIntegerDotProduct = VK_TRUE;
+            if (ex) FEAT_ON(ex->shaderIntegerDotProduct);
             else { add_dot.pNext = pnext_head; pnext_head = &add_dot; }
         }
     }
+    #undef FEAT_ON
     mod_ci.pNext = pnext_head;
 
     VkResult r = next_cd(pd, &mod_ci, pAllocator, pDevice);
     if (r != VK_SUCCESS) {
         // Retry with unmodified pCreateInfo (except stripped fake NVX exts) so games never fail to boot
         F4_LOGW("augmented vkCreateDevice failed (%d); retrying with game's original features", r);
+        for (uint32_t i = 0; i < n_feat_patches; i++) *feat_patches[i].field = feat_patches[i].old;
         VkDeviceCreateInfo fallback_ci = *pCreateInfo;
         fallback_ci.enabledExtensionCount = 0;
         const char **clean_exts = (const char **)calloc(pCreateInfo->enabledExtensionCount ? pCreateInfo->enabledExtensionCount : 1, sizeof(char *));
