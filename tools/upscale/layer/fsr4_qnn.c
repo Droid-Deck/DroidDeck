@@ -1103,6 +1103,7 @@ static int graph_load_locked(qnn_graph *g, const char *dir, const char *file, co
     size_t bin_sz = 0;
     uint8_t *bin = read_bin_file(path, &bin_sz);
     if (!bin) {
+        set_qnn_err("qnn_cache_read");
         F4_LOGE("cannot read graph binary %s", path);
         return 0;
     }
@@ -1888,31 +1889,35 @@ int wl_fsr4_qnn_precompile(const char *fsr4_dir, const char *wpack_rel, const ch
     return ok ? 1 : 0;
 }
 
-wl_fsr4_qnn *wl_fsr4_qnn_init_wpack_layout(const char *fsr4_dir, const char *wpack_rel,
-                                           const char *cache_rel, const char *graph_name,
-                                           const char *power_mode,
-                                           size_t total_ahb_bytes,
-                                           const uint64_t in_offs[2], const uint64_t out_offs[2]) {
+// wpack_rel NULL: load the prepared cache only; a missing or rejected cache fails instead of being compiled.
+static wl_fsr4_qnn *qnn_init_layout(const char *fsr4_dir, const char *wpack_rel,
+                                    const char *cache_rel, const char *graph_name,
+                                    const char *power_mode,
+                                    size_t total_ahb_bytes,
+                                    const uint64_t in_offs[2], const uint64_t out_offs[2]) {
     set_qnn_err("none");
-    if (!fsr4_dir || !*fsr4_dir || !wpack_rel || !cache_rel || !in_offs || !out_offs || total_ahb_bytes == 0u) {
+    if (!fsr4_dir || !*fsr4_dir || !cache_rel || !in_offs || !out_offs || total_ahb_bytes == 0u) {
         set_qnn_err("qnn_nodir");
         return NULL;
     }
-    char wpk_path[640];
-    snprintf(wpk_path, sizeof wpk_path, "%s/%s", fsr4_dir, wpack_rel);
+    uint8_t *wpk = NULL;
     size_t wpk_sz = 0;
-    uint8_t *wpk = read_bin_file(wpk_path, &wpk_sz);
-    if (!wpk || wpk_sz < sizeof(WlWpkHeader) + WL_FSR4_PASS0_WB_BYTES) {
-        set_qnn_err("qnn_wpack_open");
-        free(wpk);
-        return NULL;
-    }
-    WlWpkHeader hdr;
-    memcpy(&hdr, wpk, sizeof hdr);
-    if (hdr.magic != WPK_MAGIC || hdr.version != 1u) {
-        set_qnn_err("qnn_wpack_hdr");
-        free(wpk);
-        return NULL;
+    if (wpack_rel) {
+        char wpk_path[640];
+        snprintf(wpk_path, sizeof wpk_path, "%s/%s", fsr4_dir, wpack_rel);
+        wpk = read_bin_file(wpk_path, &wpk_sz);
+        if (!wpk || wpk_sz < sizeof(WlWpkHeader) + WL_FSR4_PASS0_WB_BYTES) {
+            set_qnn_err("qnn_wpack_open");
+            free(wpk);
+            return NULL;
+        }
+        WlWpkHeader hdr;
+        memcpy(&hdr, wpk, sizeof hdr);
+        if (hdr.magic != WPK_MAGIC || hdr.version != 1u) {
+            set_qnn_err("qnn_wpack_hdr");
+            free(wpk);
+            return NULL;
+        }
     }
 
     wl_fsr4_qnn *q = (wl_fsr4_qnn *)calloc(1, sizeof *q);
@@ -1947,7 +1952,7 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_wpack_layout(const char *fsr4_dir, const char *wpa
     char arch_rel[96];
     cache_rel_path(q->dir, cache_file, arch_rel, sizeof arch_rel);
     int ok = graph_load_locked(&q->presets[0], q->dir, arch_rel, &q->buf, 2, in_offs, out_offs);
-    if (!ok) {
+    if (!ok && wpk) {
         if (compile_wpack_to_cache_locked(q->dir, wpk, wpk_sz, arch_rel, graph_name)) {
             ok = graph_load_locked(&q->presets[0], q->dir, arch_rel, &q->buf, 2, in_offs, out_offs);
         }
@@ -1964,6 +1969,25 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_wpack_layout(const char *fsr4_dir, const char *wpa
             (unsigned long long)in_offs[0], (unsigned long long)in_offs[1],
             (unsigned long long)out_offs[0], (unsigned long long)out_offs[1]);
     return q;
+}
+
+wl_fsr4_qnn *wl_fsr4_qnn_init_wpack_layout(const char *fsr4_dir, const char *wpack_rel,
+                                           const char *cache_rel, const char *graph_name,
+                                           const char *power_mode,
+                                           size_t total_ahb_bytes,
+                                           const uint64_t in_offs[2], const uint64_t out_offs[2]) {
+    if (!wpack_rel) {
+        set_qnn_err("qnn_nodir");
+        return NULL;
+    }
+    return qnn_init_layout(fsr4_dir, wpack_rel, cache_rel, graph_name, power_mode, total_ahb_bytes, in_offs, out_offs);
+}
+
+wl_fsr4_qnn *wl_fsr4_qnn_load_cache_layout(const char *fsr4_dir, const char *cache_rel, const char *graph_name,
+                                           const char *power_mode,
+                                           size_t total_ahb_bytes,
+                                           const uint64_t in_offs[2], const uint64_t out_offs[2]) {
+    return qnn_init_layout(fsr4_dir, NULL, cache_rel, graph_name, power_mode, total_ahb_bytes, in_offs, out_offs);
 }
 
 wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
@@ -2195,6 +2219,15 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_wpack_layout(const char *fsr4_dir, const char *wpa
                                            size_t total_ahb_bytes,
                                            const uint64_t in_offs[2], const uint64_t out_offs[2]) {
     (void)fsr4_dir; (void)wpack_rel; (void)cache_rel; (void)graph_name;
+    (void)power_mode; (void)total_ahb_bytes; (void)in_offs; (void)out_offs;
+    return NULL;
+}
+
+wl_fsr4_qnn *wl_fsr4_qnn_load_cache_layout(const char *fsr4_dir, const char *cache_rel, const char *graph_name,
+                                           const char *power_mode,
+                                           size_t total_ahb_bytes,
+                                           const uint64_t in_offs[2], const uint64_t out_offs[2]) {
+    (void)fsr4_dir; (void)cache_rel; (void)graph_name;
     (void)power_mode; (void)total_ahb_bytes; (void)in_offs; (void)out_offs;
     return NULL;
 }

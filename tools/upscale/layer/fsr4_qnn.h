@@ -63,6 +63,11 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_wpack_layout(const char *fsr4_dir, const char *wpa
                                            const char *power_mode,
                                            size_t total_ahb_bytes,
                                            const uint64_t in_offs[2], const uint64_t out_offs[2]);
+// As wl_fsr4_qnn_init_wpack_layout, but only loads the prepared cache: a missing or rejected one fails, nothing compiles.
+wl_fsr4_qnn *wl_fsr4_qnn_load_cache_layout(const char *fsr4_dir, const char *cache_rel, const char *graph_name,
+                                           const char *power_mode,
+                                           size_t total_ahb_bytes,
+                                           const uint64_t in_offs[2], const uint64_t out_offs[2]);
 int          wl_fsr4_qnn_load_preset(wl_fsr4_qnn *q, int preset);
 void        *wl_fsr4_qnn_ahb(const wl_fsr4_qnn *q);
 void        *wl_fsr4_qnn_mapped(const wl_fsr4_qnn *q);

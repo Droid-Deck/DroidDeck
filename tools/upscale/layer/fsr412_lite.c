@@ -506,19 +506,26 @@ static void *l4_npu_init_worker(void *arg) {
     };
     // Prefer pure native SFIXED_POINT_8 graph (0 Convert ops, saves ~33 MB/frame NPU DRAM traffic);
     // automatically fall back to U8-core zero-copy graph if HTP rejects any S8 op. When only the U8 graph was
-    // prepared (S8 failed on this device), load it first instead of compiling S8 again under the runtime lock.
+    // prepared (S8 failed on this device), load that cache instead of compiling S8 again under the runtime lock;
+    // a U8 cache QNN rejects is not compiled here: S8 then U8 as usual.
     static const char *const s8[3] = {"fsr412_lite/fsr412_lite_zc_s8.wpack", "v81/fsr412_lite_zc_s8_cache.bin", "fsr412_lite_zc_s8"};
     static const char *const u8[3] = {"fsr412_lite/fsr412_lite_zc_i8.wpack", "v81/fsr412_lite_zc_i8_cache.bin", "fsr412_lite_zc_i8"};
-    const int u8_first = !wl_fsr4_qnn_cache_ready(c->dir, s8[1]) && wl_fsr4_qnn_cache_ready(c->dir, u8[1]);
-    const char *const *first = u8_first ? u8 : s8, *const *second = u8_first ? s8 : u8;
-    const char *used_graph = u8_first ? "U8 fallback (prepared)" : "S8 (0 Convert ops)";
-    wl_fsr4_qnn *q = wl_fsr4_qnn_init_wpack_layout(c->dir, first[0], first[1], first[2],
-                                                   c->power_mode, WL_FSR4_LITE_AHB_BYTES, in_offs, out_offs);
+    const char *used_graph = "S8 (0 Convert ops)";
+    wl_fsr4_qnn *q = NULL;
+    if (!wl_fsr4_qnn_cache_ready(c->dir, s8[1]) && wl_fsr4_qnn_cache_ready(c->dir, u8[1])) {
+        q = wl_fsr4_qnn_load_cache_layout(c->dir, u8[1], u8[2], c->power_mode, WL_FSR4_LITE_AHB_BYTES, in_offs, out_offs);
+        if (q) used_graph = "U8 fallback (prepared)";
+        else L4_LOGW("FSR 4.1.2 Lite prepared %s NPU graph did not load (%s); trying %s", u8[2], wl_fsr4_qnn_last_error(), s8[2]);
+    }
     if (!q) {
-        L4_LOGW("FSR 4.1.2 Lite %s NPU graph failed (%s); trying %s", first[2], wl_fsr4_qnn_last_error(), second[2]);
-        used_graph = u8_first ? "S8 (0 Convert ops)" : "U8 fallback";
-        q = wl_fsr4_qnn_init_wpack_layout(c->dir, second[0], second[1], second[2],
+        q = wl_fsr4_qnn_init_wpack_layout(c->dir, s8[0], s8[1], s8[2],
                                           c->power_mode, WL_FSR4_LITE_AHB_BYTES, in_offs, out_offs);
+        if (!q) {
+            L4_LOGW("FSR 4.1.2 Lite %s NPU graph failed (%s); trying %s", s8[2], wl_fsr4_qnn_last_error(), u8[2]);
+            used_graph = "U8 fallback";
+            q = wl_fsr4_qnn_init_wpack_layout(c->dir, u8[0], u8[1], u8[2],
+                                              c->power_mode, WL_FSR4_LITE_AHB_BYTES, in_offs, out_offs);
+        }
     }
     if (!q) {
         snprintf(c->npu_fail_reason, sizeof c->npu_fail_reason, "%s", wl_fsr4_qnn_last_error());
