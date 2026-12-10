@@ -60,7 +60,7 @@ public final class PadBridge {
     private final PadState[] playerStates = new PadState[SLOTS];
     private final float[][] rawSticks = new float[SLOTS][4];
     private final Map<Integer, Boolean> rightStickLayouts = new HashMap<>();
-    private int reinjectedSlot = -1;
+    private int reinjectedDevice = NO_CONTROLLER;
     private final TriggerKey[][] keyTriggers = TriggerKey.slots(SLOTS);
     private final int[] retainedSticks = new int[SLOTS];
     private final PadState effectiveState = new PadState();
@@ -246,7 +246,7 @@ public final class PadBridge {
         releaseBackPaddles();
         activeControllerId = NO_CONTROLLER;
         rightStickLayouts.clear();
-        reinjectedSlot = -1;
+        reinjectedDevice = NO_CONTROLLER;
         for (int slot = 0; slot < SLOTS; slot++) {
             owners[slot] = NO_CONTROLLER;
             partners[slot] = NO_CONTROLLER;
@@ -535,16 +535,18 @@ public final class PadBridge {
         retainStick(slot, JoyCon.LEFT, 0f, 0f);
         retainStick(slot, JoyCon.RIGHT, 0f, 0f);
         projectSticks(slot);
-        if (analogTrigger(device, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE)) {
-            pad.leftTrigger = axisTrigger(0f, keyTriggers[slot], 0);
-        }
-        if (analogTrigger(device, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS)) {
-            pad.rightTrigger = axisTrigger(0f, keyTriggers[slot], 1);
-        }
-        if (hasAxis(device, InputDevice.SOURCE_JOYSTICK, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y)) {
-            pad.up = pad.down = pad.left = pad.right = false;
-        }
+        pad.leftTrigger = axisTrigger(0f, keyTriggers[slot], 0);
+        pad.rightTrigger = axisTrigger(0f, keyTriggers[slot], 1);
+        if (hasAxis(device, InputDevice.SOURCE_JOYSTICK, MotionEvent.AXIS_HAT_X)) pad.left = pad.right = false;
+        if (hasAxis(device, InputDevice.SOURCE_JOYSTICK, MotionEvent.AXIS_HAT_Y)) pad.up = pad.down = false;
         publish(slot);
+    }
+
+    private int ownedSlot(int id) {
+        for (int slot = 0; slot < SLOTS; slot++) {
+            if (owners[slot] == id || partners[slot] == id) return slot;
+        }
+        return -1;
     }
 
     public synchronized boolean onMotionEvent(MotionEvent event) {
@@ -554,8 +556,11 @@ public final class PadBridge {
         int slot = slotFor(device);
         if (slot < 0) return false;
         if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) {
-            if (reinjectedSlot >= 0 && reinjectedSlot != slot) releaseMotion(reinjectedSlot);
-            reinjectedSlot = slot;
+            int previous = reinjectedDevice == NO_CONTROLLER ? -1 : ownedSlot(reinjectedDevice);
+            if (previous >= 0 && previous != slot) releaseMotion(previous);
+            reinjectedDevice = device.getId();
+        } else if (reinjectedDevice == device.getId()) {
+            reinjectedDevice = NO_CONTROLLER;
         }
         long timing = InputTiming.begin();
         PadState pad = stateFor(slot);
