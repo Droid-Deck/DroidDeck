@@ -1,3 +1,4 @@
+// DroidDeck: modified from michaelisomer-cyber/Winlator-NeuralScale 71c140d9 (see README.md).
 // Exact DXVK IDXGIVkInteropDevice / IDXGIVkInteropSurface C COM vtable
 // Verified against doitsujin/dxvk src/dxgi/dxgi_interfaces.h.
 // Enables D3D11 DLSS / Luma Framework mods (DX11 -> DXVK -> Vulkan) to route

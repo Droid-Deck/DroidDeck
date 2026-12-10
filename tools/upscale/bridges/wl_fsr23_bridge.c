@@ -1,3 +1,4 @@
+// DroidDeck: modified from michaelisomer-cyber/Winlator-NeuralScale 71c140d9 (see README.md).
 // Winlator Ludashi AMD FSR 3 (ffx_fsr3upscaler_x64.dll) & External FSR 2 (ffx_fsr2_api_x64.dll)
 // -> AMD FSR 4 INT8 Hexagon HTP NPU Bridge
 //

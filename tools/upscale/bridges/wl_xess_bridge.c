@@ -1,3 +1,4 @@
+// DroidDeck: modified from michaelisomer-cyber/Winlator-NeuralScale 71c140d9 (see README.md).
 // Winlator Ludashi Intel XeSS (libxess.dll) -> AMD FSR 4 INT8 Hexagon HTP NPU Bridge
 //
 // Implements the full Intel XeSS 1.3 / 2.0 C ABI for BOTH:

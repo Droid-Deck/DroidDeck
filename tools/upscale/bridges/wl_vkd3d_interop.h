@@ -1,3 +1,4 @@
+// DroidDeck: modified from michaelisomer-cyber/Winlator-NeuralScale 71c140d9 (see README.md).
 // Exact vkd3d-proton ID3D12DXVKInteropDevice / ID3D12DXVKInteropDevice1 C COM vtable
 // Verified against HansKristian-Work/vkd3d-proton include/vkd3d_device_vkd3d_ext.idl.
 #pragma once
