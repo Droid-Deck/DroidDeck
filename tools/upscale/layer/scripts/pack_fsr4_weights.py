@@ -21,6 +21,8 @@ import fsr4_sim as S
 
 WPK_MAGIC = 0x314B505734525346  # "FSR4WPK1"
 WPK_VERSION = 1
+PASS0_WB_BYTES = 1056  # WL_FSR4_PASS0_WB_BYTES in fsr4_qnn.h; the tensor table starts right after it
+PASS0_WB_MD5 = "0915f25de428aaeee396701e3abfd341"
 
 TK_APP_WRITE  = 0
 TK_APP_READ   = 1
@@ -173,7 +175,8 @@ def verify_ct2d_equivalence(L):
     # DCR DepthToSpace: [H, W, 2, 2, Co] -> [H, 2, W, 2, Co] -> [2H, 2W, Co]
     Co = w.shape[1]
     got = tmp.reshape(4, 6, 2, 2, Co).transpose(0, 2, 1, 3, 4).reshape(8, 12, Co)
-    assert np.array_equal(ref, got), "CT2D <-> 1x1+D2S mismatch!"
+    if not np.array_equal(ref, got):
+        sys.exit("CT2D <-> 1x1+D2S mismatch!")
     print("[PASS] 1x1 Conv2d + DepthToSpace(DCR) bit-exact match with fsr4_sim.convtranspose2x2_i8")
 
 
@@ -202,8 +205,10 @@ def build_pack(out_path: Path, pass0_raw_path: Path):
     verify_ct2d_equivalence(L)
 
     pass0_wb = pass0_raw_path.read_bytes()
-    assert len(pass0_wb) == 1056
-    assert hashlib.md5(pass0_wb).hexdigest() == "0915f25de428aaeee396701e3abfd341"
+    if len(pass0_wb) != PASS0_WB_BYTES:
+        sys.exit(f"{pass0_raw_path}: {len(pass0_wb)} bytes, the Pass 0 block must be {PASS0_WB_BYTES}")
+    if hashlib.md5(pass0_wb).hexdigest() != PASS0_WB_MD5:
+        sys.exit(f"{pass0_raw_path}: md5 {hashlib.md5(pass0_wb).hexdigest()}, expected {PASS0_WB_MD5}")
 
     p = GraphPacker()
     calls = L["_calls"]
