@@ -148,9 +148,18 @@ static const char *backend_display_name(int b) {
     }
 }
 
-static void record_blit_fallback(WlFsr4Pipeline *p, VkCommandBuffer cb,
-                                 VkImage src, VkImageLayout src_lay, uint32_t rw, uint32_t rh,
-                                 VkImage dst, VkImageLayout dst_lay, uint32_t ow, uint32_t oh) {
+// 0 = not recorded: a native Vulkan caller (XeSS) need not create its input with TRANSFER_SRC or its output with
+// TRANSFER_DST, and a blit on such an image is invalid. Images the layer does not track are assumed to allow it.
+static int record_blit_fallback(WlFsr4Pipeline *p, VkCommandBuffer cb,
+                                VkImage src, VkImageLayout src_lay, uint32_t rw, uint32_t rh,
+                                VkImage dst, VkImageLayout dst_lay, uint32_t ow, uint32_t oh) {
+    VkImageUsageFlags src_usage = 0u, dst_usage = 0u;
+    if (wl_fsr4_lookup_image_info(p->vk.device, src, NULL, NULL, NULL, &src_usage) &&
+        !(src_usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+        return 0;
+    if (wl_fsr4_lookup_image_info(p->vk.device, dst, NULL, NULL, NULL, &dst_usage) &&
+        !(dst_usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+        return 0;
     VkImageMemoryBarrier pre[2] = {
         {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
          .oldLayout = src_lay, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -182,6 +191,7 @@ static void record_blit_fallback(WlFsr4Pipeline *p, VkCommandBuffer cb,
          .image = dst, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}},
     };
     p->vk.CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 2, post);
+    return 1;
 }
 
 WlFsr4Pipeline *wl_fsr4_pipe_create(const WlVkDispatch *vk) {
@@ -306,7 +316,12 @@ static int run_fsr3_gpu_safe(WlFsr4Pipeline *p, VkCommandBuffer cb,
     } else {
         res->reason = "missing_fsr3_shaders";
     }
-    record_blit_fallback(p, cb, src_img, src_lay, rw, rh, dst_img, dst_lay, ow, oh);
+    if (!record_blit_fallback(p, cb, src_img, src_lay, rw, rh, dst_img, dst_lay, ow, oh)) {
+        res->rc = 0;
+        res->npu_used = 0;
+        res->backend_tag = "Blit (no transfer usage)";
+        return 0;
+    }
     res->rc = 1;
     res->npu_used = 0;
     res->fallback_used = 1;
@@ -515,7 +530,12 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
 
     // Live OFF switch from Winlator's in-game left sidebar
     if (force_bypass) {
-        record_blit_fallback(p, cb, src_img, src_lay, rw, rh, dst_img, dst_lay, ow, oh);
+        if (!record_blit_fallback(p, cb, src_img, src_lay, rw, rh, dst_img, dst_lay, ow, oh)) {
+            res->rc = 0;
+            res->backend_tag = "Off";
+            res->reason = "bypass_no_transfer_usage";
+            return 0;
+        }
         res->rc = 1;
         res->backend_tag = "Off";
         res->reason = "bypass_off";
