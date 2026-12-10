@@ -128,11 +128,14 @@ and TURBO corners.
 
 Where the game kept its frame limit (60 fps at `x2`, 40 at `x3`, 30 at `x4`)
 the panel showed 120 images a second in those runs, with one exception. At
-`x4` with the HUD hold, the first two minutes after the game was entered
-showed about 90 and then 104 to 110 images a second, with the game at its
-30 fps and the NPU's times unchanged; after that 120, with the HUD hold and
-without it. Whether that is the HUD hold's, `x4`'s or the game's own loading
-was not separated. Outdoors at 1280x720 with frame generation on, Skyrim does
+960x540 `x4` with the HUD hold, entering the game was followed by a stretch
+short of 120, with the game at its 30 fps and the NPU's times unchanged:
+about 90 and then 104 to 110 images a second for two minutes in one session,
+about 91 for 45 seconds in another, and 120 after. Entered the same way
+without the HUD hold (one session), the panel showed 120 from the second ten
+seconds on. The HUD hold adds about 1.3 ms a game frame there (25.4 to
+26.0 ms against 24.0 to 24.6 ms, of a 33.3 ms frame). Outdoors at 1280x720
+with frame generation on, Skyrim does
 not keep 60 fps on the Thor with or without the HUD hold, on either tier (104
 to 106 images a second on Tier 2 with the HUD hold, 96 without it, 91 on
 Tier 1 with it, the GPU full in all three).
