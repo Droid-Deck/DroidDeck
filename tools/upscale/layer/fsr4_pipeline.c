@@ -48,7 +48,7 @@ struct WlFsr4Pipeline {
 
     /* Stand-in depth for callers that send none (XeSS makes depth optional): D32, cleared to "far". */
     VkImage blank_depth; VkDeviceMemory blank_depth_mem; uint32_t blank_depth_w, blank_depth_h; int blank_depth_far_zero;
-    VkImage blank_depth_old; VkDeviceMemory blank_depth_old_mem;
+    WlRetireToken blank_depth_tok;   /* newest recording that used it */
 };
 
 // "" when no data dir is set: every backend then fails to load its files and frames take the blit fallback.
@@ -69,22 +69,21 @@ static void blank_depth_free(WlFsr4Pipeline *p) {
     p->blank_depth_w = p->blank_depth_h = 0;
 }
 
-static void blank_depth_free_old(WlFsr4Pipeline *p) {
-    if (p->blank_depth_old) p->vk.DestroyImage(p->vk.device, p->blank_depth_old, NULL);
-    if (p->blank_depth_old_mem) p->vk.FreeMemory(p->vk.device, p->blank_depth_old_mem, NULL);
-    p->blank_depth_old = VK_NULL_HANDLE; p->blank_depth_old_mem = VK_NULL_HANDLE;
-}
-
 /* The work is recorded into the game's command buffers, which may not have run (or been submitted) yet: a replaced
- * image is kept until the next replacement and freed only after the device is idle. */
+ * image goes once every recording that used it is done. The engines drop their views of it first. */
 static void blank_depth_retire(WlFsr4Pipeline *p) {
-    if (p->blank_depth_old || p->blank_depth_old_mem) {
-        if (p->vk.DeviceWaitIdle) p->vk.DeviceWaitIdle(p->vk.device);
-        blank_depth_free_old(p);
-    }
-    p->blank_depth_old = p->blank_depth; p->blank_depth_old_mem = p->blank_depth_mem;
+    wl_fsr3_gpu_forget_image(p->fsr3_gpu, p->blank_depth);
+    wl_retire_defer_destroy(p->vk.retire, p->blank_depth_tok, WL_RETIRE_IMAGE, (uint64_t)(uintptr_t)p->blank_depth);
+    wl_retire_defer_destroy(p->vk.retire, p->blank_depth_tok, WL_RETIRE_MEMORY, (uint64_t)(uintptr_t)p->blank_depth_mem);
     p->blank_depth = VK_NULL_HANDLE; p->blank_depth_mem = VK_NULL_HANDLE;
     p->blank_depth_w = p->blank_depth_h = 0;
+    p->blank_depth_tok = 0;
+}
+
+static VkImage blank_depth_use(WlFsr4Pipeline *p, VkCommandBuffer cb) {
+    WlRetireToken tok = wl_retire_mark(p->vk.retire, cb);
+    if (tok > p->blank_depth_tok) p->blank_depth_tok = tok;
+    return p->blank_depth;
 }
 
 /* A render-sized D32 depth image cleared to the far plane (0 with inverted depth, 1 otherwise), left in
@@ -92,7 +91,7 @@ static void blank_depth_retire(WlFsr4Pipeline *p) {
  * then reconstructs from colour and motion alone instead of being skipped. */
 static VkImage blank_depth_get(WlFsr4Pipeline *p, VkCommandBuffer cb, uint32_t w, uint32_t h, int inverted) {
     if (p->blank_depth && p->blank_depth_w == w && p->blank_depth_h == h && p->blank_depth_far_zero == inverted)
-        return p->blank_depth;
+        return blank_depth_use(p, cb);
     if (p->blank_depth) blank_depth_retire(p);
     if (!p->vk.CmdClearDepthStencilImage || !p->vk.GetPhysicalDeviceMemoryProperties) return VK_NULL_HANDLE;
     VkImageCreateInfo ici = {
@@ -132,7 +131,7 @@ static VkImage blank_depth_get(WlFsr4Pipeline *p, VkCommandBuffer cb, uint32_t w
     p->vk.CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &to_read);
     p->blank_depth_w = w; p->blank_depth_h = h; p->blank_depth_far_zero = inverted;
     F4_LOGI("the game sends no depth; a %ux%u stand-in (far = %d) is used", w, h, inverted ? 0 : 1);
-    return p->blank_depth;
+    return blank_depth_use(p, cb);
 }
 
 static const char *backend_display_name(int b) {
@@ -219,7 +218,6 @@ void wl_fsr4_pipe_destroy(WlFsr4Pipeline *p) {
     if (p->fsr3_gpu) { wl_fsr3_gpu_destroy(p->fsr3_gpu); p->fsr3_gpu = NULL; }
     if (p->sgsr2_gpu) { wl_sgsr2_gpu_destroy(p->sgsr2_gpu); p->sgsr2_gpu = NULL; }
     blank_depth_free(p);
-    blank_depth_free_old(p);
     pthread_mutex_destroy(&p->mu);
     free(p);
 }
