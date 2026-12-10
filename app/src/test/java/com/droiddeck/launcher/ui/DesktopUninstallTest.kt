@@ -80,13 +80,13 @@ class DesktopUninstallTest {
                             DesktopPage(FrontEndState(
                                 installed = "r9", ready = true, available = null, busy = false, stage = "", percent = -1,
                                 desktopInstalled = installed, desktopPresent = present, runtimeActionsBlocked = runtimeBlocked,
-                                offlineAccount = null, offline = false, frameGenLabel = "", romsDir = null, logsEnabled = false,
+                                offlineAccount = null, frameGenLabel = "", romsDir = null, logsEnabled = false,
                                 steamGames = emptyList(), emulators = emptyList(), running = null,
                             ), FrontEndActions(
                                 onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {}, onRom = {}, onResume = {},
                                 onSteamSettings = {}, onDesktopSettings = {}, onInstallPackage = {}, onRemovePackage = {},
-                                onRuntime = {}, onFrameGenPick = {}, onImportLossless = {}, onProtons = {}, onComponents = {},
-                                onPerformance = {}, onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
+                                onRuntime = {}, onFrameGenPick = {}, onProtons = {}, onComponents = {},
+                                onPerformance = {}, onRoms = {}, onFiles = {}, onLogs = {},
                                 
                                 onSetPhantomProcessLimit = { _, _ -> }, onRemoveDesktop = { removals++ },
                             ), Modifier.fillMaxSize(), onSelect = {})
