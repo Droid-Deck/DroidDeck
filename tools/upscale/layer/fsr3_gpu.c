@@ -74,6 +74,7 @@ struct WlFsr3Gpu {
     F3Img hist_img[2];
     F3Img out_img;
     F3Img dummy_img;
+    int targets_ok;          /* every target above exists and both descriptor slots point at it */
 
     uint32_t frame_idx;
     uint64_t dispatches;
@@ -274,9 +275,10 @@ static VkImageView f3_get_view(WlFsr3Gpu *g, VkImage img, VkFormat fmt, VkImageA
 }
 
 static int f3_ensure_targets(WlFsr3Gpu *g, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
-    int lr_changed = (!g->dilated_mv.img || g->dilated_mv.w != rw || g->dilated_mv.h != rh);
-    int hr_changed = (!g->out_img.img || g->out_img.w != ow || g->out_img.h != oh);
+    int lr_changed = (!g->targets_ok || !g->dilated_mv.img || g->dilated_mv.w != rw || g->dilated_mv.h != rh);
+    int hr_changed = (!g->targets_ok || !g->out_img.img || g->out_img.w != ow || g->out_img.h != oh);
     if (!lr_changed && !hr_changed) return 1;
+    g->targets_ok = 0;
 
     if (g->vk.DeviceWaitIdle) g->vk.DeviceWaitIdle(g->vk.device);
 
@@ -334,6 +336,7 @@ static int f3_ensure_targets(WlFsr3Gpu *g, uint32_t rw, uint32_t rh, uint32_t ow
         };
         g->vk.UpdateDescriptorSets(g->vk.device, 2, w_rcas, 0, NULL);
     }
+    g->targets_ok = 1;
 
     F3_LOGI("GPU FSR 3.1 targets ready (render=%ux%u -> output=%ux%u)", rw, rh, ow, oh);
     return 1;
