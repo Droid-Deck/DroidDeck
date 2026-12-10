@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_iso_button">Bureau depuis un .iso ou une archive</string>
+    <string name="desktop_iso_remove">Supprimer le bureau .iso</string>
+    <string name="desktop_iso_removing">Suppression du bureau .iso</string>
+    <string name="desktop_iso_removed">Le bureau .iso a été supprimé, le bureau par défaut est de retour</string>
+    <string name="desktop_iso_installing">Installation d\'un bureau depuis un .iso</string>
+    <string name="desktop_iso_copying">Copie du .iso</string>
+    <string name="desktop_iso_reading">Lecture du .iso</string>
+    <string name="desktop_iso_extracting">Extraction du système, cela peut être long</string>
+    <string name="desktop_iso_checking">Vérification du système</string>
+    <string name="desktop_iso_done">Bureau installé : %1$s</string>
+    <string name="desktop_iso_failed">Bureau depuis un .iso : %1$s</string>
+    <string name="desktop_iso_no_space">Pas assez d\'espace libre, environ %1$d Go sont nécessaires</string>
+    <string name="desktop_iso_unreadable">Le fichier n\'a pas pu être lu</string>
+    <string name="desktop_iso_not_iso">Ce fichier n\'est pas un .iso lisible</string>
+    <string name="desktop_iso_no_system">Aucun système Linux trouvé dans ce .iso</string>
+    <string name="desktop_iso_unsupported">Ce type de .iso n\'est pas encore pris en charge</string>
+    <string name="desktop_iso_not_arm64">Ce .iso n\'est pas fait pour l\'ARM64 (aarch64)</string>
+    <string name="desktop_iso_no_wayland">Ce .iso n\'a pas de session de bureau Wayland</string>
+    <string name="desktop_iso_bootstrapping">Installation du système de base, téléchargement possible</string>
+    <string name="desktop_iso_desktop_installing">Installation du bureau, le téléchargement peut être long</string>
+    <string name="desktop_iso_bootstrap_failed">L\'installation du système de base a échoué (Internet nécessaire ?)</string>
+    <string name="desktop_iso_desktop_failed">L\'installation du bureau a échoué (Internet nécessaire ?)</string>
+    <string name="desktop_iso_fex_installing">Système x86_64 : installation de l\'émulateur FEX</string>
+    <string name="desktop_iso_fex_failed">L\'émulateur x86 FEX n\'a pas pu être installé (Internet nécessaire ?)</string>
+    <string name="desktop_iso_x86_installer">Les .iso d\'installation x86_64 ne sont pas pris en charge, choisis un .iso live</string>
+</resources>

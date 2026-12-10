@@ -631,6 +631,7 @@ if [ -z "${DD_INSIDE:-}" ]; then
   if [ "$mode" = lxqt ]; then
     step "starting the desktop"
     start_agent --no-focus
+    [ -f /opt/droiddeck-iso/session ] && exec /bin/bash /usr/local/bin/droiddeck-desktop-iso run
     [ -x /usr/local/bin/droiddeck-desktop ] || { echo "== the desktop package is not installed"; exit 66; }
     if command -v dbus-daemon >/dev/null 2>&1 && command -v droiddeck-netmanager >/dev/null 2>&1; then
       write_system_bus_config

@@ -2868,7 +2868,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun refreshPackages() {
         packageRows = catalog?.map { PackageRow(it.id, it.kind, it.notes) }
-        desktopInstalled = DesktopCatalog.desktopInstalled(this)
+        desktopInstalled = DesktopCatalog.desktopInstalled(this) || com.droiddeck.launcher.runtime.DesktopIso.installed(this)
         desktopPresent = DesktopCatalog.desktopPresent(this)
     }
 
@@ -3572,7 +3572,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (!busy && LinuxRuntimeInstaller.isBusy()) followRuntimeOperation { LinuxRuntimeInstaller.attach(it) }
         if (showComponents) drivers.refreshDrivers()
         addedGamesArt = SessionPrefs.addedGamesArt(this)
-        desktopInstalled = DesktopCatalog.desktopInstalled(this)
+        desktopInstalled = DesktopCatalog.desktopInstalled(this) || com.droiddeck.launcher.runtime.DesktopIso.installed(this)
         desktopPresent = DesktopCatalog.desktopPresent(this)
         battleNetInstalled = com.droiddeck.launcher.runtime.BattleNet.installed(this)
         offlineAccount = OfflineMode.account(this)
