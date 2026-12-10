@@ -1715,6 +1715,25 @@ static void t2_ensure_callbacks(struct layer *l) {
     g_t2_callbacks_set = 1;
 }
 
+static void rotate_t2_crop(int out_rot, int t2_w, int t2_h, const int r[8], int rr[8]) {
+    if (out_rot == 1) {
+        /* 90 CW portrait buffer (t2_h x t2_w): px = t2_h - 1 - y, py = x */
+        rr[0] = t2_h - r[3];
+        rr[1] = r[0];
+        rr[2] = t2_h - r[1];
+        rr[3] = r[2];
+    } else if (out_rot == 3) {
+        /* 270 CW portrait buffer (t2_h x t2_w): px = y, py = t2_w - 1 - x */
+        rr[0] = r[1];
+        rr[1] = t2_w - r[2];
+        rr[2] = r[3];
+        rr[3] = t2_w - r[0];
+    } else {
+        rr[0] = r[0]; rr[1] = r[1]; rr[2] = r[2]; rr[3] = r[3];
+    }
+    rr[4] = r[4]; rr[5] = r[5]; rr[6] = r[6]; rr[7] = r[7];
+}
+
 static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int real_idx,
                              int real_rot_idx, int out_rot, const int r[8], int t2_w, int t2_h) {
     const int use_rot = (out_rot == 1 || out_rot == 3) && real_rot_idx >= 0 && real_rot_idx < POOL_MAX;
@@ -1723,12 +1742,8 @@ static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int rea
      * giving HWC a 0 deg net layer transform so SDM bypasses its inline rotator (IWE). */
     const int xform = use_rot ? (out_rot == 1 ? 7 : 4) : 0;
     int rr[8];
-    if (use_rot) {
-        rr[0] = 0; rr[1] = 0; rr[2] = t2_h; rr[3] = t2_w;
-        rr[4] = r[4]; rr[5] = r[5]; rr[6] = r[6]; rr[7] = r[7];
-    } else {
-        memcpy(rr, r, sizeof(rr));
-    }
+    if (use_rot) rotate_t2_crop(out_rot, t2_w, t2_h, r, rr);
+    else memcpy(rr, r, sizeof(rr));
     g_group_index = 0;
     g_group_frames = m + 1;
     for (int k = 0; k < m; k++) {
