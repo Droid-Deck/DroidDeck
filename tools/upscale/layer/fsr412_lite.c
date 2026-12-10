@@ -1377,7 +1377,9 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         return 0;
     }
     // The output is written as ow x oh at the output origin. The D3D11 NGX bridge passes the backing width as the output
-    // size even with a non-zero origin, so keep the rectangle inside the image.
+    // size even with a non-zero origin, so keep the rectangle inside the image. Display-resolution motion vectors stay
+    // in the size the frame gave: the cut does not change their coordinates.
+    const uint32_t mv_ow = ow, mv_oh = oh;
     uint32_t bw = 0, bh = 0;
     uint32_t ox = frame->output.subrect_x, oy = frame->output.subrect_y;
     if (wl_fsr4_lookup_image_info(vk->device, out_img, NULL, &bw, &bh, NULL) && bw && bh) {
@@ -1550,8 +1552,8 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     c->need_reset = 0;
 
     int disp_res_mv = (frame->flags & WLFSR4_FLAG_DISPLAY_RES_MV) != 0;
-    float mv_w = (float)(disp_res_mv ? ow : rw);
-    float mv_h = (float)(disp_res_mv ? oh : rh);
+    float mv_w = (float)(disp_res_mv ? mv_ow : rw);
+    float mv_h = (float)(disp_res_mv ? mv_oh : rh);
     float mvsx = (frame->mv_scale_x != 0.0f ? frame->mv_scale_x : 1.0f) / mv_w;
     float mvsy = (frame->mv_scale_y != 0.0f ? frame->mv_scale_y : 1.0f) / mv_h;
 
