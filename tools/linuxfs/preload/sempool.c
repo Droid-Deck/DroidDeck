@@ -10,17 +10,6 @@
 #include <sys/uio.h>
 #include <unistd.h>
 
-/* Some Unity games create and close an unused unnamed semaphore thousands of times a second, each
- * a wineserver round trip. A semaphore no request named between its create and its close stays
- * open and answers the next identical create. DD_SEMPOOL holds "<create_semaphore>,<close_handle>".
- *
- * A pooled handle is open on the server but closed for the program, so a request naming one may be
- * a use after close: the handle then waits in sp_zombie until a thread whose request and reply fds
- * are known closes it for real, before its own request reaches the server. Replies are only forged
- * on those fds, learnt from a request whose well-formed reply came back on another fd; both must be
- * pipes or sockets. A thread's first request goes out before its fds are known, so a use after close
- * in it still reaches the server with the handle open. */
-
 int dd_from_ntdll(const void *caller) __attribute__((visibility("hidden")));
 int dd_nl_write(int fd, const void *buf, size_t count, ssize_t *rc) __attribute__((visibility("hidden")));
 int dd_nl_writev(int fd, const struct iovec *iov, int iovcnt, ssize_t *rc) __attribute__((visibility("hidden")));
@@ -172,9 +161,6 @@ static int sp_io(ssize_t done) {
   return 0;
 }
 
-/* Runs inside ntdll's server call before this thread's request is written, so the extra round
- * trips cannot interleave with another request on these fds. The lock stays held until every
- * zombie is closed: a close or create racing on another thread cannot reuse a number first. */
 static int sp_bury(int wfd, int rfd) {
   if (!__atomic_load_n(&sp_nzombie, __ATOMIC_ACQUIRE)) return 1;
   int ok = 1;
@@ -208,7 +194,6 @@ static void sp_forget(uint32_t handle) {
   }
 }
 
-/* The server just handed out this number, so anything still recorded under it is already gone. */
 static void sp_track(uint32_t handle, const struct sp_key *key) {
   pthread_mutex_lock(&sp_lock);
   sp_forget(handle);
@@ -322,8 +307,6 @@ static ssize_t sp_send(int fd, const struct iovec *iov, int n) {
   return -2;
 }
 
-/* ntdll blocks signals around its server calls but not around other writes, and a handler's own
- * server call would wait on sp_lock held by the interrupted thread. */
 static ssize_t sp_send_masked(int fd, const struct iovec *iov, int n) {
   sigset_t all, old;
   sigfillset(&all);

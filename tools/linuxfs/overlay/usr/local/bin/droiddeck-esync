@@ -169,7 +169,6 @@ def exports_hash(path):
 
 
 def semaphore_requests(path):
-    """create_semaphore and close_handle request numbers, read from the wineserver's request name table."""
     try:
         with open(path, "rb") as source:
             data = source.read()
