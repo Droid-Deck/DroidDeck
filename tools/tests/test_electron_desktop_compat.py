@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -211,6 +212,55 @@ class ElectronCompatibility(unittest.TestCase):
                         fcntl.flock(release, fcntl.LOCK_UN)
                         if launcher.poll() is None:
                             launcher.terminate()
+
+    def test_cancellation_interrupts_a_full_log_pipe_with_its_reader_still_open(self):
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport os, signal, sys, time\n"
+            "if os.environ['PHASE'] == 'detached':\n"
+            "    leader = os.getpid()\n    if os.fork():\n        os._exit(0)\n"
+            "    while os.getppid() == leader:\n        time.sleep(0.01)\n"
+            "def finish(*unused):\n"
+            "    for _ in range(16):\n        os.write(2, b'!' * 32768)\n"
+            "    sys.exit(0)\n"
+            "signal.signal(signal.SIGTERM, finish)\n"
+            "print('ready', flush=True)\n"
+            "try:\n"
+            "    for _ in range(int(os.environ['CHUNKS'])):\n        os.write(2, b'x' * 32768)\n"
+            "except BrokenPipeError:\n    pass\n"
+            "if os.environ['PHASE'] == 'live':\n"
+            "    while True:\n        signal.pause()\n"
+        )
+        for phase in ("live", "detached"):
+            with self.subTest(phase=phase):
+                reader, writer = os.pipe()
+                with os.fdopen(reader, "rb", buffering=0) as sink, os.fdopen(writer, "wb", buffering=0) as log:
+                    capacity = fcntl.fcntl(writer, fcntl.F_GETPIPE_SZ)
+                    env = dict(self.env, PHASE=phase, CHUNKS=str(capacity // 32768 + 3))
+                    with subprocess.Popen([sys.executable, str(SCRIPT), "run", str(self.app)],
+                                          env=env, stdout=subprocess.PIPE, stderr=log) as launcher:
+                        try:
+                            self.assertTrue(select.select([launcher.stdout], [], [], 4)[0])
+                            self.assertEqual(launcher.stdout.readline(), b"ready\n")
+                            deadline = time.monotonic() + 4
+                            while select.select([], [log], [], 0)[1] and time.monotonic() < deadline:
+                                time.sleep(0.01)
+                            self.assertFalse(select.select([], [log], [], 0)[1])
+                            launcher.terminate()
+                            self.assertEqual(launcher.wait(timeout=3), 0)
+                        finally:
+                            sink.close()
+                            if launcher.poll() is None:
+                                launcher.terminate()
+
+    def test_draining_log_reader_receives_all_output(self):
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport sys\n"
+            "for _ in range(64):\n    sys.stderr.buffer.write(b'01234567' * 2048)\n"
+        )
+        result = subprocess.run([sys.executable, str(SCRIPT), "run", str(self.app)],
+                                env=self.env, capture_output=True, timeout=6)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, b"01234567" * (2048 * 64))
 
     def test_closing_the_launcher_forwards_the_signal_and_suppresses_a_retry(self):
         self.app.write_text(

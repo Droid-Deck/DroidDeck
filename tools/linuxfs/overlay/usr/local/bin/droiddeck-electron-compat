@@ -100,6 +100,10 @@ def write_stderr(data):
         pass
 
 
+class CancelledLogWrite(Exception):
+    """Interrupt a blocking write when the launcher receives a cancellation signal."""
+
+
 def first_attempt(argv):
     receiver, sender = socket.socketpair()
     with receiver, sender, ExitStack() as cleanup:
@@ -107,14 +111,19 @@ def first_attempt(argv):
         proc = subprocess.Popen(argv, stderr=sender)
         failed_in_time = False
         cancelled = False
+        writing_log = False
 
         def forward_signal(signum, frame):
             nonlocal cancelled
+            first_signal = not cancelled
             cancelled = True
             if proc.poll() is None:
                 proc.send_signal(signum)
             else:
                 receiver.shutdown(socket.SHUT_RD)
+            if writing_log and first_signal:
+                # Python restarts an interrupted os.write if the signal handler returns normally.
+                raise CancelledLogWrite
 
         def wait_for_exit():
             nonlocal failed_in_time
@@ -141,7 +150,14 @@ def first_attempt(argv):
                 tail += chunk
                 found = bool(FATAL.search(tail))
                 tail = tail[-512:]
-            write_stderr(chunk)
+            try:
+                writing_log = True
+                if not cancelled:
+                    write_stderr(chunk)
+            except CancelledLogWrite:
+                pass
+            finally:
+                writing_log = False
         waiter.join()
     return proc.returncode, failed_in_time and found and not cancelled
 
