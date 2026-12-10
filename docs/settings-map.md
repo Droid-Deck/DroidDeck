@@ -52,6 +52,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Swipe between pages | Settings › Launcher (`droiddeck://settings/launcher`) | gesture |
 | Controller haptics | Settings › Launcher (`droiddeck://settings/launcher`) | vibration, rumble |
 | Dual screen launcher | Settings › Launcher (`droiddeck://settings/launcher`) | thor, second screen, bottom screen |
+| Android app screen | Settings › Launcher (`droiddeck://settings/launcher`) | android apps, primary screen, secondary screen, ask, launch |
 | Warn when storage is low | Settings › Launcher (`droiddeck://settings/launcher`) |  |
 | SteamGridDB API key | Settings › Launcher (`droiddeck://settings/launcher`) | artwork, steamgriddb |
 | Source | Settings › Launcher (`droiddeck://settings/launcher`) | mirror, china |

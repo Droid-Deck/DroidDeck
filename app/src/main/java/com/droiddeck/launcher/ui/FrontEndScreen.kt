@@ -918,8 +918,10 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                     },
                     { selected = it },
                     onAndroidAppClick = { app ->
-                        if (s.secondScreenDisplays.isEmpty() && s.ownScreen == null) a.onAndroidApp(app, null)
-                        else appToChooseDisplay = app
+                        launchAndroidAppOnDisplay(
+                            androidContext, s.secondScreenDisplays.firstOrNull() ?: s.ownScreen,
+                            onLaunch = { a.onAndroidApp(app, it) }, onAsk = { appToChooseDisplay = app },
+                        )
                     },
                     onOpenDeveloperOptions = requestChildProcessToggle,
                     onPairWirelessDebugging = { startGuidedPairing(false) },

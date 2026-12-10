@@ -609,6 +609,7 @@ internal fun SetupPanel(
                                         dualModes, s.dualScreenMode, onPick = a.onDualScreenMode,
                                     )
                                 }
+                                AndroidAppDisplayRow(host)
                                 ActionRow(
                                     stringResource(R.string.setup_session_display), stringResource(R.string.setup_session_display_hint),
                                     stringResource(if (sessionDisplay) R.string.common_close else R.string.setup_expand_open),
