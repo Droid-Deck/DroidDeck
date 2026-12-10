@@ -130,6 +130,16 @@ typedef struct {
     VkBuffer pair; // marker: the mailbox created just before it (each bridge creates its mailbox, then its marker)
 } SeamBufEnt;
 
+// A mailbox-sized mapping made while a mailbox candidate had no memory bound yet: without a VkPhysicalDevice the
+// bridge probes memory types by mapping first and binding second (wl_seam_client.h).
+#define MAX_EARLY_MAPS 8
+typedef struct {
+    VkDeviceMemory mem;
+    VkDeviceSize offset;
+    VkDeviceSize size;
+    void *ptr;
+} EarlyMap;
+
 typedef struct {
     VkImage img;
     VkFormat fmt;
@@ -192,6 +202,8 @@ typedef struct {
     SeamBufEnt bufs[MAX_TRACK_BUF];
     int nbufs;
     VkBuffer last_mailbox; // most recently created mailbox candidate, paired with the next marker
+    EarlyMap early_maps[MAX_EARLY_MAPS];
+    uint32_t early_map_next;
 
     ImgEnt imgs[MAX_TRACK_IMG];
     uint32_t img_count;
@@ -1706,6 +1718,27 @@ static void VKAPI_CALL hook_vkDestroyBuffer(VkDevice device, VkBuffer buffer, co
     if (down) down(device, buffer, pAllocator);
 }
 
+static void remember_early_map_locked(DevCtx *d, VkDeviceMemory mem, VkDeviceSize offset, VkDeviceSize size, void *ptr) {
+    EarlyMap *slot = NULL;
+    for (int i = 0; i < MAX_EARLY_MAPS && !slot; i++) {
+        if (d->early_maps[i].mem == mem) slot = &d->early_maps[i];
+    }
+    if (!slot) slot = &d->early_maps[d->early_map_next++ % MAX_EARLY_MAPS];
+    *slot = (EarlyMap){mem, offset, size, ptr};
+}
+
+static void *take_early_map_locked(DevCtx *d, VkDeviceMemory mem, VkDeviceSize bind_offset, VkDeviceSize bytes) {
+    for (int i = 0; i < MAX_EARLY_MAPS; i++) {
+        EarlyMap *m = &d->early_maps[i];
+        if (m->mem != mem || bind_offset < m->offset) continue;
+        if (m->size != VK_WHOLE_SIZE && bind_offset - m->offset + bytes > m->size) continue;
+        void *ptr = (char *)m->ptr + (bind_offset - m->offset);
+        memset(m, 0, sizeof *m);
+        return ptr;
+    }
+    return NULL;
+}
+
 static VkResult VKAPI_CALL hook_vkBindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize offset) {
     pthread_mutex_lock(&g_mu);
     DevCtx *d = find_dev_locked(device);
@@ -1716,7 +1749,12 @@ static VkResult VKAPI_CALL hook_vkBindBufferMemory(VkDevice device, VkBuffer buf
     if (r == VK_SUCCESS && d) {
         pthread_mutex_lock(&g_mu);
         for (int i = 0; i < d->nbufs; i++) {
-            if (d->bufs[i].buf == buffer) { d->bufs[i].mem = memory; break; }
+            if (d->bufs[i].buf == buffer) {
+                d->bufs[i].mem = memory;
+                if (d->bufs[i].kind == 1 && !d->bufs[i].mapped)
+                    d->bufs[i].mapped = take_early_map_locked(d, memory, offset, d->bufs[i].size);
+                break;
+            }
         }
         pthread_mutex_unlock(&g_mu);
     }
@@ -1733,11 +1771,17 @@ static VkResult VKAPI_CALL hook_vkMapMemory(VkDevice device, VkDeviceMemory memo
     VkResult r = down(device, memory, offset, size, flags, ppData);
     if (r == VK_SUCCESS && d && ppData && *ppData) {
         pthread_mutex_lock(&g_mu);
+        int bound = 0, unbound_mailbox = 0;
         for (int i = 0; i < d->nbufs; i++) {
-            if (d->bufs[i].mem == memory && d->bufs[i].kind == 1) {
+            if (d->bufs[i].kind != 1) continue;
+            if (d->bufs[i].mem == memory) {
                 d->bufs[i].mapped = *ppData;
+                bound = 1;
+            } else if (d->bufs[i].mem == VK_NULL_HANDLE) {
+                unbound_mailbox = 1;
             }
         }
+        if (!bound && unbound_mailbox && size == WLFSR4_MAILBOX_BYTES) remember_early_map_locked(d, memory, offset, size, *ppData);
         pthread_mutex_unlock(&g_mu);
     }
     return r;
@@ -1750,6 +1794,9 @@ static void VKAPI_CALL hook_vkUnmapMemory(VkDevice device, VkDeviceMemory memory
     if (d) {
         for (int i = 0; i < d->nbufs; i++) {
             if (d->bufs[i].mem == memory) d->bufs[i].mapped = NULL;
+        }
+        for (int i = 0; i < MAX_EARLY_MAPS; i++) {
+            if (d->early_maps[i].mem == memory) memset(&d->early_maps[i], 0, sizeof d->early_maps[i]);
         }
     }
     pthread_mutex_unlock(&g_mu);
