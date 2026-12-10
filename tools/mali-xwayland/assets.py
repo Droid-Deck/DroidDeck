@@ -47,8 +47,11 @@ def read_release(root):
     return pin
 
 
-def assets(root, pin, local=None):
+def assets(root, pin, local=None, *, materialize=True):
     cache = root / 'build/mali-xwayland' / pin['sha256']
+    paths = {cache / 'unpacked' / name: 'assets/' + name for name in sorted(MEMBERS)}
+    if not materialize:
+        return paths
     archive = cache / BUNDLE
     cached = archive.read_bytes() if archive.is_file() and archive.stat().st_size == pin['size'] else b''
     valid_cache = checked(cached, pin)
@@ -76,10 +79,8 @@ def assets(root, pin, local=None):
 
     if not valid_cache:
         write_atomic(archive, data)
-    result = {}
-    for name, content in files.items():
-        path = cache / 'unpacked' / name
+    for path, asset in paths.items():
+        content = files[asset.removeprefix('assets/')]
         if not path.is_file() or path.read_bytes() != content:
             write_atomic(path, content)
-        result[path] = 'assets/' + name
-    return result
+    return paths

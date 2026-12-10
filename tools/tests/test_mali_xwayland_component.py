@@ -54,6 +54,14 @@ class MaliXwaylandComponentTest(unittest.TestCase):
             self.assertEqual(result, mali.assets(self.root, pin))
         self.assertEqual(result[path][7:].encode(), path.read_bytes())
 
+    def test_inventory_works_with_empty_cache_and_unavailable_archive(self):
+        pin = self.fixture(mali.MEMBERS)
+        self.local.unlink()
+        with patch.object(mali, 'urlopen', side_effect=AssertionError('inventory used the network')):
+            paths = mali.assets(self.root, pin, self.local, materialize=False)
+        self.assertEqual(set(paths.values()), {'assets/' + name for name in mali.MEMBERS})
+        self.assertFalse((self.root / 'build').exists())
+
     def test_download_and_override_both_require_the_pinned_digest(self):
         pin = self.fixture(mali.MEMBERS)
         self.local.write_bytes(b'x' * pin['size'])

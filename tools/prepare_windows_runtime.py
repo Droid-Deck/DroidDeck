@@ -309,7 +309,7 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
     else:
         vr_files, vr_manifest = vr_build.validate(rebuilt_vr, vk_include, root=ROOT)
     ime_files, ime_manifest = prepare_ime(vr_image)
-    helpers = source_assets()
+    helpers = source_assets(materialize=True)
     helper_assets = set(helpers.values())
     plan = {}
     origins = {}

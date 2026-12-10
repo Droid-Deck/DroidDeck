@@ -20,7 +20,7 @@ def check_extraction(overlay, source):
             if path.relative_to(overlay).as_posix() not in deployed]
 
 
-def source_assets(overlay=OVERLAY):
+def source_assets(overlay=OVERLAY, *, materialize=False):
     sources = list((overlay / 'usr/local/bin').glob('droiddeck-*'))
     sources += [path for path in [overlay / 'usr/local/bin/steam-compatibility'] if path.is_file()]
     sources += [path for path in (overlay / 'usr/bin').rglob('*') if path.is_file()]
@@ -31,7 +31,8 @@ def source_assets(overlay=OVERLAY):
         component = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(component)
         root = overlay.parents[2]
-        result.update(component.assets(root, component.read_release(root), os.getenv('DROIDDECK_MALI_XWAYLAND_ARCHIVE')))
+        result.update(component.assets(root, component.read_release(root),
+                                      os.getenv('DROIDDECK_MALI_XWAYLAND_ARCHIVE'), materialize=materialize))
         desktop = overlay.parent / 'desktop'
         for name in ['droiddeck-desktop', 'droiddeck-gpu', 'droiddeck-desktop-gpu', 'droiddeck-device-info',
                      'kwin_wayland_wrapper']:
@@ -45,7 +46,7 @@ def source_assets(overlay=OVERLAY):
 
 
 def stage(target=OVERLAY.parents[2] / 'app/src/main', overlay=OVERLAY):
-    for source, asset in source_assets(overlay).items():
+    for source, asset in source_assets(overlay, materialize=True).items():
         path = target / asset
         if not path.is_file() or path.read_bytes() != source.read_bytes():
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -55,7 +56,7 @@ def stage(target=OVERLAY.parents[2] / 'app/src/main', overlay=OVERLAY):
 def check(apk, overlay=OVERLAY):
     errors = check_extraction(overlay, SESSION_FILES.read_text()) if overlay == OVERLAY else []
     with ZipFile(apk) as package:
-        for source, asset in source_assets(overlay).items():
+        for source, asset in source_assets(overlay, materialize=True).items():
             try:
                 content = package.read(asset)
             except KeyError:
