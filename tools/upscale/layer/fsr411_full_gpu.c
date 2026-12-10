@@ -1714,7 +1714,8 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     memcpy(cm + 1024, tensors, sizeof tensors);
 
     int wrote_out = 0;
-    int npu_frame = 0;   // this frame used the NPU: Sync, or Async that consumed a result or queued a job
+    int npu_out = 0;     // this frame's output came from the NPU: its pass 27 reads an NPU job's output
+    int npu_job = 0;     // this frame queued an NPU job
     int cur_busy = 0;    // Async CPU wait: the slot's last job has not returned, so this frame skipped its prepass
     if (use_sync) {
         // ---- FSR 4.1.1 Full INT8 NPU (SYNC / ZERO-COPY AHB — ONLY 2-3 GPU SHADERS!) ----
@@ -1800,8 +1801,9 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push_post);
             p->vk.CmdDispatch(cb, f411_div_up(F411_UW, 32u), f411_div_up(F411_UH, 32u), 1u);
             wrote_out = 1;
+            npu_out = 1;
         }
-        npu_frame = 1;
+        npu_job = 1;
     } else if (active_npu) {
         // ---- FSR 4.1.1 Full INT8 NPU (ASYNC PIPELINED / ZERO-COPY AHB — ONLY 2-3 GPU SHADERS!) ----
         int cur  = (int)(p->npu_frame_idx & 1u);
@@ -1872,7 +1874,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push_post);
             p->vk.CmdDispatch(cb, f411_div_up(F411_UW, 32u), f411_div_up(F411_UH, 32u), 1u);
             wrote_out = 1;
-            npu_frame = 1;
+            npu_out = 1;
 
             // Transition hist/recurrent back to SHADER_READ_ONLY & reproj back to GENERAL for Frame N's pass-01!
             f411_img_bar2(p, cb, p->img_hist.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -1979,7 +1981,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             } else {
                 p->npu_slot_submitted[cur] = 1;
                 p->npu_slot_done[cur] = 0;
-                npu_frame = 1;
+                npu_job = 1;
                 uint32_t qi = p->npu_q_tail & 7u;
                 p->npu_q_slot[qi] = cur;
                 p->npu_q_sync[qi] = 0;
@@ -2178,9 +2180,10 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     p->last_preset = preset;
     p->dispatches++;
     if (out_gpu_us) *out_gpu_us = p->timer.last_us;
-    // Engine and timing of this frame's output; a busy NPU (no result to use, no room for a job) left it to the GPU.
-    if (out_used_npu) *out_used_npu = npu_frame;
-    if (out_htp_us) *out_htp_us = npu_frame ? p->last_htp_us : 0u;
+    // Engine and timing of this frame's output: the NPU only when the postpass reads an NPU job's output. Warmup frames
+    // (no result yet or after a reset) and a busy NPU (no room for a job) leave it to the GPU, even with a job queued.
+    if (out_used_npu) *out_used_npu = npu_out;
+    if (out_htp_us) *out_htp_us = npu_out ? p->last_htp_us : 0u;
     if (out_dispatches) *out_dispatches = p->dispatches;
     // A failed NPU job shows in the reason of the frames after it: its output was an earlier result, or the GPU's.
     const uint32_t nfail = __atomic_load_n(&p->npu_jobs_failed, __ATOMIC_RELAXED);
@@ -2191,8 +2194,10 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         p->npu_fail_frames--;
     }
     if (out_reason) {
-        if (npu_frame && p->npu_fail_frames) *out_reason = use_sync ? "ok_fsr411_full_npu_sync_job_failed" : "ok_fsr411_full_npu_async_job_failed";
-        else if (npu_frame) *out_reason = use_sync ? "ok_fsr411_full_npu_sync" : "ok_fsr411_full_npu_async";
+        if (npu_out && p->npu_fail_frames) *out_reason = use_sync ? "ok_fsr411_full_npu_sync_job_failed" : "ok_fsr411_full_npu_async_job_failed";
+        else if (npu_out) *out_reason = use_sync ? "ok_fsr411_full_npu_sync" : "ok_fsr411_full_npu_async";
+        else if ((npu_job || active_npu || npu_q_full) && p->npu_fail_frames) *out_reason = "ok_fsr411_full_gpu_npu_job_failed";
+        else if (npu_job) *out_reason = "ok_fsr411_full_gpu_npu_warmup";
         else if (active_npu || npu_q_full) *out_reason = "ok_fsr411_full_gpu_npu_busy";
         else if (use_npu && __atomic_load_n(&p->npu_init_state, __ATOMIC_ACQUIRE) < 0) *out_reason = "ok_fsr411_full_gpu_npu_failed";
         else *out_reason = (preset == 0) ? "ok_fsr411_full_gpu_qual" : "ok_fsr411_full_gpu_perf";
