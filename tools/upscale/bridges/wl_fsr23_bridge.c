@@ -353,7 +353,8 @@ static uint32_t fsr_flags_to_wl(uint32_t flags) {
     return out;
 }
 
-static int ptr_belongs_to_vk_backend(void *fn_ptr) {
+// Matches the file name of the module holding fn_ptr, not its folders: the game's install path is the user's choice.
+static int ptr_module_name_has(void *fn_ptr, const char *a, const char *b) {
     if (!fn_ptr) return 0;
     HMODULE hm = NULL;
     if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
@@ -364,29 +365,20 @@ static int ptr_belongs_to_vk_backend(void *fn_ptr) {
     char path[MAX_PATH];
     DWORD len = GetModuleFileNameA(hm, path, MAX_PATH);
     if (!len) return 0;
+    const char *name = path;
     for (DWORD i = 0; i < len; i++) {
         if (path[i] >= 'A' && path[i] <= 'Z') path[i] = (char)(path[i] - 'A' + 'a');
+        if (path[i] == '\\' || path[i] == '/') name = path + i + 1;
     }
-    if (strstr(path, "_vk") || strstr(path, "vulkan")) return 1;
-    return 0;
+    return (strstr(name, a) || strstr(name, b)) ? 1 : 0;
+}
+
+static int ptr_belongs_to_vk_backend(void *fn_ptr) {
+    return ptr_module_name_has(fn_ptr, "_vk", "vulkan");
 }
 
 static int ptr_belongs_to_dx12_backend(void *fn_ptr) {
-    if (!fn_ptr) return 0;
-    HMODULE hm = NULL;
-    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            (LPCSTR)fn_ptr, &hm) || !hm) {
-        return 0;
-    }
-    char path[MAX_PATH];
-    DWORD len = GetModuleFileNameA(hm, path, MAX_PATH);
-    if (!len) return 0;
-    for (DWORD i = 0; i < len; i++) {
-        if (path[i] >= 'A' && path[i] <= 'Z') path[i] = (char)(path[i] - 'A' + 'a');
-    }
-    if (strstr(path, "dx12") || strstr(path, "d3d12")) return 1;
-    return 0;
+    return ptr_module_name_has(fn_ptr, "dx12", "d3d12");
 }
 
 static void fsr_init_backend(WlFsr23Ctx *ctx, void *ffx_device, void *cb_probe, int is_fsr3) {
