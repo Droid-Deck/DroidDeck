@@ -57,7 +57,7 @@ class SessionClipboard(
         @Volatile internal var baseline: Baseline? = null
     }
 
-    private class GuestClaim(val source: File, val baseline: Baseline?, val compareBaseline: Boolean)
+    private class GuestClaim(val source: File, val baseline: Baseline?)
 
     private class DeferredCopy(val claimed: File, val text: String, val baseline: Baseline?)
 
@@ -87,9 +87,9 @@ class SessionClipboard(
     private fun replayDeferredCopies(): Boolean {
         val due = synchronized(guestObserverLock) { deferredGuestCopies.toList().also { deferredGuestCopies.clear() } }
         if (due.isEmpty()) return false
-        val now = androidText()
         var applied = false
         due.forEach { copy ->
+            val now = androidText()
             val fresh = copy.baseline == null || copy.baseline.text == now ||
                 (queueState.deliveredFromBaseline.containsKey(copy.baseline.text) &&
                     queueState.deliveredFromBaseline[copy.baseline.text] == now)
@@ -141,8 +141,7 @@ class SessionClipboard(
             if (!active || guestObserver !== source || !file.renameTo(claimed)) return
             val restored = queueState.restoredBaselines.containsKey(file)
             val previous = if (restored) queueState.restoredBaselines.remove(file) else initialBaseline ?: queueState.baseline
-            GuestClaim(file, previous, restored || initialBaseline != null)
-                .also { pendingGuestClaims[claimed] = it }
+            GuestClaim(file, previous).also { pendingGuestClaims[claimed] = it }
         }
         val text = try {
             readGuestText(claimed).orEmpty()
@@ -164,13 +163,8 @@ class SessionClipboard(
         handler.post {
             synchronized(guestObserverLock) {
                 if (pendingGuestClaims[claimed] !== claim) return@synchronized
-                if (!claim.compareBaseline && receiveGuestText(text, true, claim.baseline)) {
-                    pendingGuestClaims.remove(claimed)
-                    claimed.delete()
-                } else {
-                    deferredGuestCopies.add(DeferredCopy(claimed, text, claim.baseline))
-                    refresh()
-                }
+                deferredGuestCopies.add(DeferredCopy(claimed, text, claim.baseline))
+                refresh()
             }
         }
     }

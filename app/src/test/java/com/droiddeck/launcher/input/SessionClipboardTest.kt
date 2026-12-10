@@ -19,6 +19,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -261,7 +262,15 @@ class SessionClipboardTest {
     }
 
     @Test fun stoppingDuringAReadKeepsTheOriginalClipboardBaseline() {
-        val sessionId = "stop-during-read"
+        verifyNewAndroidCopyDuringARead(pause = true)
+    }
+
+    @Test fun liveQueueReadDoesNotReplaceANewerAndroidCopy() {
+        verifyNewAndroidCopyDuringARead(pause = false)
+    }
+
+    private fun verifyNewAndroidCopyDuringARead(pause: Boolean) {
+        val sessionId = if (pause) "stop-during-read" else "live-read"
         val ready = File(SessionClipboard.guestFile(context, sessionId).parentFile!!, "text.queue.1.1.ready")
         ready.parentFile!!.mkdirs()
         ready.writeText("copy from desktop")
@@ -285,14 +294,65 @@ class SessionClipboardTest {
             SessionState.sessionId = sessionId
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(firstReadStarted.await(5, TimeUnit.SECONDS))
-            clipboard.stop()
-            assertTrue(ready.exists())
+            if (pause) {
+                clipboard.stop()
+                assertTrue(ready.exists())
+            }
             manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "newer"))
-            clipboard.start()
+            if (pause) clipboard.start() else resumeFirstRead.countDown()
             awaitQueueDrained(ready.parentFile!!)
             assertEquals("newer", androidText(manager))
         } finally {
             resumeFirstRead.countDown()
+            clipboard.stop()
+            SessionState.sessionId = null
+        }
+    }
+
+    @Test fun replayUsesTheAndroidSelectionAppliedByThePrecedingCopy() {
+        val sessionId = "batch-after-direct-delivery"
+        val dir = SessionClipboard.guestFile(context, sessionId).parentFile!!
+        dir.mkdirs()
+        SessionState.sessionId = sessionId
+        SessionState.mode = SessionService.MODE_DESKTOP
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "phone"))
+        val secondStarted = CountDownLatch(1)
+        val allowSecond = CountDownLatch(1)
+        var focus = true
+        val clipboard = SessionClipboard(context, readGuestText = { file ->
+            if (file.name.startsWith("text.queue.2.")) {
+                secondStarted.countDown()
+                allowSecond.await(5, TimeUnit.SECONDS)
+            }
+            file.takeIf { it.exists() }?.let(GuestClipboardTextReader::read)
+        }) { focus }
+        val looper = shadowOf(Looper.getMainLooper())
+
+        clipboard.start()
+        clipboard.stop()
+        listOf("first", "second", "third").forEachIndexed { index, text ->
+            File(dir, "text.queue.${index + 1}.1.ready").writeText(text)
+        }
+        clipboard.start()
+        try {
+            assertTrue(secondStarted.await(5, TimeUnit.SECONDS))
+            looper.idle()
+            assertEquals("first", androidText(manager))
+            focus = false
+            allowSecond.countDown()
+            val pending = ReflectionHelpers.getField<List<*>>(clipboard, "deferredGuestCopies")
+            val deadline = System.currentTimeMillis() + 5000
+            while (pending.size < 2 && System.currentTimeMillis() < deadline) {
+                looper.idle()
+                Thread.sleep(20)
+            }
+            assertEquals(2, pending.size)
+            focus = true
+            clipboard.refresh()
+            assertEquals("third", androidText(manager))
+        } finally {
+            allowSecond.countDown()
             clipboard.stop()
             SessionState.sessionId = null
         }
