@@ -209,8 +209,9 @@ static void shift_patch_vdso(void) {
     size_t span = ((uintptr_t)entry + sizeof(code) - page + 4095) & ~(size_t)4095;
     if (shift_syscall(226, (long)page, (long)span, PROT_READ | PROT_WRITE, 0, 0, 0) != 0) return;
     memcpy(entry, code, sizeof(code));
-    if (shift_syscall(226, (long)page, (long)span, PROT_READ | PROT_EXEC | 0x10 /* PROT_BTI */, 0, 0, 0) != 0)
-        shift_syscall(226, (long)page, (long)span, PROT_READ | PROT_EXEC, 0, 0, 0);
+    // Not guarded again: some kernels' vDSO functions have no landing pads, and guarding the page would
+    // fault every indirect call into the others.
+    shift_syscall(226, (long)page, (long)span, PROT_READ | PROT_EXEC, 0, 0, 0);
     __builtin___clear_cache((char *)entry, (char *)entry + sizeof(code));
     g_shift_vdso_done = 1;
 }

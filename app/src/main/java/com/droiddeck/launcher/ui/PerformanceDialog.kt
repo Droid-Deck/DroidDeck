@@ -122,7 +122,7 @@ fun PerformancePage(
                 host, "gpuclock", stringResource(R.string.perf_gpuclock), null,
                 gpuClockPin, sideBySide = true, onChange = onGpuClockPin,
             )
-            ShaderPrecompRows(games)
+            ShaderPrecompRows(host, games)
         }
         SettingsGroup(stringResource(R.string.perf_steam_ui)) {
             val choices = listOf(

@@ -2,6 +2,8 @@ package com.droiddeck.launcher.session
 
 import android.content.Context
 import com.droiddeck.launcher.core.GameEnvironment
+import com.droiddeck.launcher.input.InputLibraries
+import com.droiddeck.launcher.input.InputProfile
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -65,6 +67,18 @@ class GameProfileManagerTest {
         assertEquals(8, SessionPrefs.gameTextureFiltering(context, other).anisotropy)
         assertEquals(emptyList<String>(), WinComponents.picks(context, game))
         assertEquals(listOf("dotnet48"), WinComponents.picks(context, other))
+    }
+
+    @Test
+    fun resetClearsSteamAndDirectRunControlsForTheSameGameOnly() {
+        InputLibraries.update(context) { library ->
+            library.withGameProfile("42", "Steam", InputProfile.GAME)
+                .withGameProfile("game:42", "Direct", InputProfile.DESKTOP)
+                .withGameProfile("game:43", "Other", InputProfile.GAME)
+                .withGameProfile("program:/tmp/game.exe", "Ad hoc", InputProfile.GAME)
+        }
+        GameProfileManager.reset(context, "42")
+        assertEquals(setOf("game:43", "program:/tmp/game.exe"), InputLibraries.read(context).games.keys)
     }
 
     @Test

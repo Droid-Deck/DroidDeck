@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG adattivo %1$d</string>
     <string name="lsfg_needs_steam">Richiede Lossless Scaling su Steam</string>
     <string name="lsfg_problem_failed">LSFG non è riuscito a preparare gli shader da Lossless.dll</string>
+    <string name="lsfg_npu_title">Usa la NPU</string>
+    <string name="lsfg_npu_hint">Sposta il calcolo del movimento di LSFG dalla GPU alla NPU. Aggiunge un fotogramma di ritardo.</string>
+    <string name="lsfg_npu_checking">Controllo della NPU</string>
+    <string name="lsfg_npu_unavailable">Le app non possono usare la NPU di questo dispositivo</string>
+    <string name="lsfg_npu_dll">Questa versione di Lossless Scaling non funziona con la NPU</string>
+    <string name="lsfg_npu_failed">Il motore della NPU non si è avviato</string>
     <string name="hud_fg_unsupported">%1$s: non supportato</string>
     <string name="hud_fg_failed">%1$s: errore del motore</string>
     <string name="hud_fg_needs_lossless">%1$s: richiede Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Tocco</string>
     <string name="mode_pen_button">Tasto laterale</string>
     <string name="mode_osc">Controlli su schermo</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto mostra i controlli quando non è collegato nessun controller.</string>
     <string name="osc_steam_touch">Touch di Steam (beta)</string>
     <string name="osc_style_next_session">I controlli touch di Steam partono dalla prossima sessione Steam</string>
@@ -4260,12 +4265,12 @@
     <string name="theme_custom_rgb_hint">Alterna i colori principale e di evidenziazione lungo tutto l’arcobaleno.</string>
     <string name="theme_custom_rgb_locked">Controllato dalla modalità RGB quando è attiva.</string>
     <string name="shader_prep_title">Prepara shader</string>
-    <string name="shader_prep_button">Prepara</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="one">%d gioco pronto</item>
-        <item quantity="many">%d di giochi pronti</item>
-        <item quantity="other">%d giochi pronti</item>
-    </plurals>
+    <string name="shader_prep_complete">Completato</string>
+    <string name="shader_prep_waiting">In attesa</string>
     <string name="shader_prep_failed">Non riuscito: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Prepara manualmente</string>
+    <string name="shader_prep_start">Prepara</string>
+    <string name="shader_prep_preparing">Preparazione shader</string>
     <string name="shader_prep_clear">Cancella cache degli shader</string>
 </resources>

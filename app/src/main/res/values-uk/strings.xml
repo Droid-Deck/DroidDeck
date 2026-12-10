@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG адаптивний %1$d</string>
     <string name="lsfg_needs_steam">Потрібен Lossless Scaling зі Steam</string>
     <string name="lsfg_problem_failed">LSFG не вдалося підготувати шейдери з Lossless.dll</string>
+    <string name="lsfg_npu_title">Використовувати NPU</string>
+    <string name="lsfg_npu_hint">Переносить обчислення руху LSFG з GPU на NPU. Додає затримку в один кадр.</string>
+    <string name="lsfg_npu_checking">Перевірка NPU</string>
+    <string name="lsfg_npu_unavailable">Застосунки не можуть використовувати NPU цього пристрою</string>
+    <string name="lsfg_npu_dll">Ця версія Lossless Scaling не працює з NPU</string>
+    <string name="lsfg_npu_failed">Рушій NPU не запустився</string>
     <string name="hud_fg_unsupported">%1$s: не підтримується</string>
     <string name="hud_fg_failed">%1$s: збій рушія</string>
     <string name="hud_fg_needs_lossless">%1$s: потрібен Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Сенсорне введення</string>
     <string name="mode_pen_button">Бічна кнопка</string>
     <string name="mode_osc">Екранне керування</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">«Авто» показує екранне керування, коли контролер не під’єднано.</string>
     <string name="osc_steam_touch">Сенсорне керування Steam (бета)</string>
     <string name="osc_style_next_session">Сенсорне керування Steam увімкнеться з наступним сеансом Steam</string>
@@ -4301,13 +4306,12 @@
     <string name="theme_custom_rgb_hint">Змінює основний колір і колір виділення в усьому спектрі веселки.</string>
     <string name="theme_custom_rgb_locked">Керується режимом RGB, коли його ввімкнено.</string>
     <string name="shader_prep_title">Підготувати шейдери</string>
-    <string name="shader_prep_button">Підготувати</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="one">%d гра готова</item>
-        <item quantity="few">%d гри готові</item>
-        <item quantity="many">%d ігор готово</item>
-        <item quantity="other">%d гри готово</item>
-    </plurals>
+    <string name="shader_prep_complete">Завершено</string>
+    <string name="shader_prep_waiting">Очікування</string>
     <string name="shader_prep_failed">Помилка: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Готувати вручну</string>
+    <string name="shader_prep_start">Підготувати</string>
+    <string name="shader_prep_preparing">Підготовка шейдерів</string>
     <string name="shader_prep_clear">Очистити кеш шейдерів</string>
 </resources>

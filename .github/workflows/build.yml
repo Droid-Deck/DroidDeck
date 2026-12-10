@@ -332,6 +332,9 @@ jobs:
       - name: Build the shader pipeline replayer
         run: python3 tools/components/prepare.py fossilize
 
+      - name: Build the LSFG engine's DSP library
+        run: python3 tools/components/prepare.py lsfg-npu
+
       - name: Cache graphics driver inputs
         uses: actions/cache@v4
         with:
