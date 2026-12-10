@@ -1441,6 +1441,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         // ---- FSR 4.1.2 Lite INT8 NPU (SYNC / ZERO-COPY AHB SCRATCH — ONLY 3 GPU SHADERS!) ----
         int ns = (int)(c->npu_frame_idx & 1u);
         uint32_t seq = ++c->npu_frame_idx;
+        c->npu_slot_meta_valid[ns] = 0;
         if (vk->ResetEvent) {
             vk->ResetEvent(vk->device, c->ev_e1[ns]);
             vk->ResetEvent(vk->device, c->ev_e2[ns]);
