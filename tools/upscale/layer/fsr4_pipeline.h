@@ -4,6 +4,7 @@
 #include <vulkan/vulkan.h>
 #include <vulkan/vulkan_android.h>
 #include "fsr4_seam_proto.h"
+#include "fsr4_retire.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -14,6 +15,9 @@ typedef struct WlVkDispatch {
     VkPhysicalDevice phys_dev;
     VkDevice         device;
     uint32_t         graphics_qf;
+    // When the GPU is done with work recorded into a game command buffer; usage rules in fsr4_retire.h. Never NULL
+    // in engines: the layer creates no pipeline without it.
+    WlRetire        *retire;
 
     // Detected optional extension/feature availability
     int has_desc_buf;

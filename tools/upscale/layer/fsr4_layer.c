@@ -187,10 +187,21 @@ typedef struct {
 
     PFN_vkQueuePresentKHR QueuePresentKHR;
     PFN_vkQueueSubmit QueueSubmit;
+    PFN_vkQueueSubmit2 QueueSubmit2;
+    PFN_vkQueueSubmit2KHR QueueSubmit2KHR;
+    PFN_vkQueueWaitIdle QueueWaitIdle;
     PFN_vkCreateFence CreateFence;
     PFN_vkDestroyFence DestroyFence;
     PFN_vkWaitForFences WaitForFences;
     PFN_vkResetFences ResetFences;
+    PFN_vkGetFenceStatus GetFenceStatus;
+    PFN_vkAllocateCommandBuffers AllocateCommandBuffers;
+    PFN_vkBeginCommandBuffer BeginCommandBuffer;
+    PFN_vkResetCommandBuffer ResetCommandBuffer;
+    PFN_vkFreeCommandBuffers FreeCommandBuffers;
+    PFN_vkResetCommandPool ResetCommandPool;
+    PFN_vkDestroyCommandPool DestroyCommandPool;
+    WlRetire *retire;
     WlReflexPacer pacer;
     WlAdpfHint adpf;
 
@@ -212,6 +223,8 @@ typedef struct {
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static InstCtx g_insts[MAX_INSTANCES];
 static DevCtx *g_devs[MAX_DEVICES];
+// g_devs[i]->key, readable without g_mu (find_dev_nolock). Set after g_devs[i] and cleared before it.
+static void *g_dev_keys[MAX_DEVICES];
 static char g_real_gpu_name[128] = "Unknown";
 static volatile int g_rdr2_patched = 0; /* 0=not rdr2, 1=partial, 2=full */
 static volatile int g_rdr2_scan_done = 0;
@@ -387,6 +400,17 @@ static DevCtx *find_dev_locked(const void *obj) {
     void *k = dispatch_key(obj);
     for (int i = 0; i < MAX_DEVICES; i++) {
         if (g_devs[i] && g_devs[i]->key == k) return g_devs[i];
+    }
+    return NULL;
+}
+
+// For the per-call hooks (begin, submit). The caller's device cannot be destroyed during the call (the application
+// synchronizes vkDestroyDevice with every use of the device's children), and other devices' entries are never read.
+static DevCtx *find_dev_nolock(const void *obj) {
+    void *k = dispatch_key(obj);
+    if (!k) return NULL;
+    for (int i = 0; i < MAX_DEVICES; i++) {
+        if (__atomic_load_n(&g_dev_keys[i], __ATOMIC_ACQUIRE) == k) return __atomic_load_n(&g_devs[i], __ATOMIC_ACQUIRE);
     }
     return NULL;
 }
@@ -1061,7 +1085,12 @@ static int register_device(DevCtx *d) {
     int registered = 0;
     pthread_mutex_lock(&g_mu);
     for (int i = 0; i < MAX_DEVICES; i++) {
-        if (!g_devs[i]) { g_devs[i] = d; registered = 1; break; }
+        if (!g_devs[i]) {
+            __atomic_store_n(&g_devs[i], d, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_dev_keys[i], d->key, __ATOMIC_RELEASE);
+            registered = 1;
+            break;
+        }
     }
     pthread_mutex_unlock(&g_mu);
     return registered;
@@ -1420,10 +1449,20 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     LOAD_DEV(CmdUpdateBuffer);
     LOAD_DEV(QueuePresentKHR);
     LOAD_DEV(QueueSubmit);
+    LOAD_DEV(QueueSubmit2);
+    LOAD_DEV(QueueSubmit2KHR);
+    LOAD_DEV(QueueWaitIdle);
     LOAD_DEV(CreateFence);
     LOAD_DEV(DestroyFence);
     LOAD_DEV(WaitForFences);
     LOAD_DEV(ResetFences);
+    LOAD_DEV(GetFenceStatus);
+    LOAD_DEV(AllocateCommandBuffers);
+    LOAD_DEV(BeginCommandBuffer);
+    LOAD_DEV(ResetCommandBuffer);
+    LOAD_DEV(FreeCommandBuffers);
+    LOAD_DEV(ResetCommandPool);
+    LOAD_DEV(DestroyCommandPool);
     #undef LOAD_DEV
     pthread_mutex_init(&d->pacer.mu, NULL);
     d->pacer.mu_init = 1;
@@ -1504,13 +1543,24 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     LOAD_V(GetAndroidHardwareBufferPropertiesANDROID);
     #undef LOAD_V
 
-    d->pipe = wl_fsr4_pipe_create(v);
+    WlRetireDispatch rd = {
+        .device = *pDevice, .QueueSubmit = d->QueueSubmit, .QueueWaitIdle = d->QueueWaitIdle,
+        .CreateFence = d->CreateFence, .DestroyFence = d->DestroyFence, .GetFenceStatus = d->GetFenceStatus,
+        .ResetFences = d->ResetFences, .DestroyImageView = v->DestroyImageView, .DestroyImage = v->DestroyImage,
+        .DestroyBuffer = v->DestroyBuffer, .FreeMemory = v->FreeMemory,
+    };
+    d->retire = wl_retire_create(&rd);
+    v->retire = d->retire;
+    // Engines record into game command buffers and rely on the tracker to know when that work is done.
+    d->pipe = d->retire ? wl_fsr4_pipe_create(v) : NULL;
+    if (!d->retire) F4_LOGW("no completion tracker: the upscaler stays off on this device");
     d->has_supported_npu = detect_supported_npu(g_real_gpu_name);
     wl_gpu_timer_init(&d->xess_timer, v);
 
     if (!register_device(d)) {
         wl_gpu_timer_destroy(&d->xess_timer, &d->disp);
         if (d->pipe) wl_fsr4_pipe_destroy(d->pipe);
+        wl_retire_destroy(d->retire);
         pthread_mutex_destroy(&d->pacer.mu);
         free(d);
         return refuse_device(next_gdpa, pDevice, pAllocator, VK_ERROR_INITIALIZATION_FAILED);
@@ -1638,15 +1688,20 @@ static void VKAPI_CALL hook_vkDestroyDevice(VkDevice device, const VkAllocationC
     for (int i = 0; i < MAX_DEVICES; i++) {
         if (g_devs[i] && g_devs[i]->device == device) {
             d = g_devs[i];
-            g_devs[i] = NULL;
+            __atomic_store_n(&g_dev_keys[i], NULL, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_devs[i], NULL, __ATOMIC_RELEASE);
             break;
         }
     }
     pthread_mutex_unlock(&g_mu);
     if (d) {
         if (!d->pacer_only) {
+            // Deferred releases may point into engine state, so they run before the engines are torn down.
+            if (d->retire && d->disp.DeviceWaitIdle) d->disp.DeviceWaitIdle(device);
+            wl_retire_flush(d->retire);
             wl_gpu_timer_destroy(&d->xess_timer, &d->disp);
             if (d->pipe) wl_fsr4_pipe_destroy(d->pipe);
+            wl_retire_destroy(d->retire);
         }
         if (d->DestroyFence) {
             for (int i = 0; i < 2; i++) {
@@ -2046,6 +2101,96 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
     if (down) down(cb, dstBuffer, dstOffset, dataSize, pData);
 }
 
+// ---- Command buffer lifecycle and submits, for the completion tracker (fsr4_retire.h) ----
+static VkResult VKAPI_CALL hook_vkAllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo *pAllocateInfo,
+                                                         VkCommandBuffer *pCommandBuffers) {
+    DevCtx *d = find_dev_nolock(device);
+    if (!d || !d->AllocateCommandBuffers) return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r = d->AllocateCommandBuffers(device, pAllocateInfo, pCommandBuffers);
+    if (r == VK_SUCCESS && pAllocateInfo)
+        wl_retire_on_allocate(d->retire, pAllocateInfo->commandPool, pAllocateInfo->level,
+                              pAllocateInfo->commandBufferCount, pCommandBuffers);
+    return r;
+}
+
+static VkResult VKAPI_CALL hook_vkBeginCommandBuffer(VkCommandBuffer cb, const VkCommandBufferBeginInfo *pBeginInfo) {
+    DevCtx *d = find_dev_nolock(cb);
+    if (!d || !d->BeginCommandBuffer) return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r = d->BeginCommandBuffer(cb, pBeginInfo);
+    if (r == VK_SUCCESS) wl_retire_on_begin(d->retire, cb, pBeginInfo ? pBeginInfo->flags : 0);
+    return r;
+}
+
+static VkResult VKAPI_CALL hook_vkResetCommandBuffer(VkCommandBuffer cb, VkCommandBufferResetFlags flags) {
+    DevCtx *d = find_dev_nolock(cb);
+    if (!d || !d->ResetCommandBuffer) return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r = d->ResetCommandBuffer(cb, flags);
+    if (r == VK_SUCCESS) wl_retire_on_reset(d->retire, cb);
+    return r;
+}
+
+// Before the next layer frees: a freed handle can come back from another thread's allocation right away.
+static void VKAPI_CALL hook_vkFreeCommandBuffers(VkDevice device, VkCommandPool pool, uint32_t count,
+                                                 const VkCommandBuffer *pCommandBuffers) {
+    DevCtx *d = find_dev_nolock(device);
+    if (!d) return;
+    wl_retire_on_free(d->retire, count, pCommandBuffers);
+    if (d->FreeCommandBuffers) d->FreeCommandBuffers(device, pool, count, pCommandBuffers);
+}
+
+static VkResult VKAPI_CALL hook_vkResetCommandPool(VkDevice device, VkCommandPool pool, VkCommandPoolResetFlags flags) {
+    DevCtx *d = find_dev_nolock(device);
+    if (!d || !d->ResetCommandPool) return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r = d->ResetCommandPool(device, pool, flags);
+    if (r == VK_SUCCESS) wl_retire_on_pool_reset(d->retire, pool);
+    return r;
+}
+
+static void VKAPI_CALL hook_vkDestroyCommandPool(VkDevice device, VkCommandPool pool, const VkAllocationCallbacks *pAllocator) {
+    DevCtx *d = find_dev_nolock(device);
+    if (!d) return;
+    wl_retire_on_pool_destroy(d->retire, pool);
+    if (d->DestroyCommandPool) d->DestroyCommandPool(device, pool, pAllocator);
+}
+
+static VkResult VKAPI_CALL hook_vkQueueSubmit(VkQueue queue, uint32_t submitCount, const VkSubmitInfo *pSubmits, VkFence fence) {
+    DevCtx *d = find_dev_nolock(queue);
+    if (!d || !d->QueueSubmit) return VK_ERROR_DEVICE_LOST;
+    VkResult r = d->QueueSubmit(queue, submitCount, pSubmits, fence);
+    if (r == VK_SUCCESS) wl_retire_on_submit(d->retire, queue, submitCount, pSubmits);
+    return r;
+}
+
+static VkResult VKAPI_CALL hook_vkQueueSubmit2(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2 *pSubmits, VkFence fence) {
+    DevCtx *d = find_dev_nolock(queue);
+    if (!d || !d->QueueSubmit2) return VK_ERROR_DEVICE_LOST;
+    VkResult r = d->QueueSubmit2(queue, submitCount, pSubmits, fence);
+    if (r == VK_SUCCESS) wl_retire_on_submit2(d->retire, queue, submitCount, pSubmits);
+    return r;
+}
+
+static VkResult VKAPI_CALL hook_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2 *pSubmits, VkFence fence) {
+    DevCtx *d = find_dev_nolock(queue);
+    if (!d || !d->QueueSubmit2KHR) return VK_ERROR_DEVICE_LOST;
+    VkResult r = d->QueueSubmit2KHR(queue, submitCount, pSubmits, fence);
+    if (r == VK_SUCCESS) wl_retire_on_submit2(d->retire, queue, submitCount, pSubmits);
+    return r;
+}
+
+// The hooks for the command buffer lifecycle and submits; NULL for other names.
+static PFN_vkVoidFunction retire_hook(const char *pName) {
+    if (!strcmp(pName, "vkAllocateCommandBuffers")) return (PFN_vkVoidFunction)hook_vkAllocateCommandBuffers;
+    if (!strcmp(pName, "vkBeginCommandBuffer")) return (PFN_vkVoidFunction)hook_vkBeginCommandBuffer;
+    if (!strcmp(pName, "vkResetCommandBuffer")) return (PFN_vkVoidFunction)hook_vkResetCommandBuffer;
+    if (!strcmp(pName, "vkFreeCommandBuffers")) return (PFN_vkVoidFunction)hook_vkFreeCommandBuffers;
+    if (!strcmp(pName, "vkResetCommandPool")) return (PFN_vkVoidFunction)hook_vkResetCommandPool;
+    if (!strcmp(pName, "vkDestroyCommandPool")) return (PFN_vkVoidFunction)hook_vkDestroyCommandPool;
+    if (!strcmp(pName, "vkQueueSubmit")) return (PFN_vkVoidFunction)hook_vkQueueSubmit;
+    if (!strcmp(pName, "vkQueueSubmit2")) return (PFN_vkVoidFunction)hook_vkQueueSubmit2;
+    if (!strcmp(pName, "vkQueueSubmit2KHR")) return (PFN_vkVoidFunction)hook_vkQueueSubmit2KHR;
+    return NULL;
+}
+
 // ---- Reflex-style Low-Latency Early FPS Pacer ----
 // Presents the completed frame immediately (zero added display delay), then:
 //  1) Caps the GPU queue to max 1 frame in flight via lightweight completion fences
@@ -2238,6 +2383,15 @@ LAYER_EXPORT PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, 
         if (!strcmp(pName, "vkCreateImage")) return (PFN_vkVoidFunction)hook_vkCreateImage;
         if (!strcmp(pName, "vkDestroyImage")) return (PFN_vkVoidFunction)hook_vkDestroyImage;
         if (!strcmp(pName, "vkCmdUpdateBuffer")) return (PFN_vkVoidFunction)hook_vkCmdUpdateBuffer;
+        PFN_vkVoidFunction rh = retire_hook(pName);
+        if (rh) {
+            // vkQueueSubmit2(KHR) is hooked only where the next layer has it, so the game sees the same availability.
+            pthread_mutex_lock(&g_mu);
+            DevCtx *d = find_dev_locked(device);
+            PFN_vkGetDeviceProcAddr down = d ? d->next_gdpa : NULL;
+            pthread_mutex_unlock(&g_mu);
+            return (down && down(device, pName)) ? rh : NULL;
+        }
 
         if (spoof_dlss_enabled()) {
             if (!strcmp(pName, "vkCreateCuModuleNVX")) return (PFN_vkVoidFunction)stub_vkCreateCuModuleNVX;
@@ -2289,6 +2443,14 @@ LAYER_EXPORT PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance inst
         if (!strcmp(pName, "vkCreateImage")) return (PFN_vkVoidFunction)hook_vkCreateImage;
         if (!strcmp(pName, "vkDestroyImage")) return (PFN_vkVoidFunction)hook_vkDestroyImage;
         if (!strcmp(pName, "vkCmdUpdateBuffer")) return (PFN_vkVoidFunction)hook_vkCmdUpdateBuffer;
+        PFN_vkVoidFunction rh = retire_hook(pName);
+        if (rh) {
+            pthread_mutex_lock(&g_mu);
+            InstCtx *ic = find_inst_locked(instance);
+            PFN_vkGetInstanceProcAddr down = ic ? ic->next_gipa : NULL;
+            pthread_mutex_unlock(&g_mu);
+            return (down && down(instance, pName)) ? rh : NULL;
+        }
 
         if (spoof_dlss_enabled()) {
             if (!strcmp(pName, "vkCreateCuModuleNVX")) return (PFN_vkVoidFunction)stub_vkCreateCuModuleNVX;
