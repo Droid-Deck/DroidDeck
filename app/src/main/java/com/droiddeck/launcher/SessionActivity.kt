@@ -600,6 +600,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
             if (!value && drawerDocked) closeDockedMenu()
         }
+    private val agentDrawerHost = object : com.droiddeck.launcher.agent.AgentDrawer.Host {
+        override fun drawer(open: Boolean?, page: String?): org.json.JSONObject {
+            val offered = com.droiddeck.launcher.ui.offeredDrawerPages(achievementsInFront != null)
+            if (page != null) drawerPage = com.droiddeck.launcher.agent.AgentDrawer.pageNamed(page, offered)
+            when (open) {
+                true -> if (!drawerOpen) { releasePads(); drawerOpen = true }
+                false -> drawerOpen = false
+                null -> {}
+            }
+            return org.json.JSONObject().put("open", drawerOpen).put("docked", drawerDocked)
+                .put("page", drawerPage.name.lowercase())
+                .put("pages", org.json.JSONArray(offered.map { it.name.lowercase() }))
+        }
+    }
     private val dockedMenuIdle: Boolean get() = com.droiddeck.launcher.input.DualScreen.menuIdleOnBottom(drawerOpen, drawerDocked, drawerPinned, dockedMenuController)
     private val dockedTouchOnly: Boolean get() = drawerOpen && drawerDocked && !dockedMenuController
     private val menuOwnsController: Boolean get() = com.droiddeck.launcher.input.DualScreen.menuOwnsController(drawerOpen, drawerDocked, dockedMenuController)
@@ -6953,6 +6967,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onResume() {
         super.onResume()
+        com.droiddeck.launcher.agent.AgentDrawer.attach(agentDrawerHost)
         SessionState.freezeScreen = { uiHandler.post { freezeSession() } }
         com.droiddeck.launcher.agent.AgentAttachments.picking = false
         drawerGameInventoryRevision++
@@ -7721,6 +7736,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     override fun onDestroy() {
+        com.droiddeck.launcher.agent.AgentDrawer.detach(agentDrawerHost)
         releaseFreezeHold()
         com.droiddeck.launcher.session.xr.XrPanels.clearMenuHost(this)
         if (drawerXr) com.droiddeck.launcher.session.xr.XrPanels.hideMenu()
