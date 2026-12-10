@@ -46,6 +46,11 @@ access.rules = [
         actions = { update-props = { default_permissions = "all" } }
     }
 ]
+wireplumber.profiles = {
+    video-only = {
+        hooks.default-nodes.state = disabled
+    }
+}
 EOF
 }
 

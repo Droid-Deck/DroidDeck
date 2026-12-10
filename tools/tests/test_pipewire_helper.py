@@ -159,6 +159,14 @@ class PipeWireHelperTest(unittest.TestCase):
             self.assertIn('matches = [ { pipewire.access = "unrestricted" } ]', manager)
             self.assertIn('default_permissions = "all"', manager)
 
+    def test_default_sink_chosen_by_a_stream_is_not_restored_in_a_later_session(self):
+        self.pack('exec sleep 30')
+        self.run_helper('start')
+        manager = (self.dir / 'share/wireplumber/wireplumber.conf.d/droiddeck-access.conf').read_text()
+        profile = manager[manager.index('wireplumber.profiles'):]
+        self.assertIn('video-only = {', profile)
+        self.assertIn('hooks.default-nodes.state = disabled', profile)
+
     def test_start_fails_cleanly_when_the_access_settings_cannot_be_written(self):
         self.pack('exec sleep 30')
         self.run_helper('start')
