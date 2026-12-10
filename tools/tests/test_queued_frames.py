@@ -141,15 +141,35 @@ class QueuedFramesTest(unittest.TestCase):
     def test_a_frame_not_shown_still_updates_the_engines_pictures(self):
         self.check('undrawable')
 
-    def test_a_frame_that_leaves_an_image_out_shows_the_rest_back_to_back_and_the_queue_gets_shorter(self):
-        # The display reports a picture 1 or 2 refreshes after its refresh. One frame 3 or 4 refreshes late, or one game
-        # frame more, leaves the queue at the rule's edge; before the change the rule then acts every third frame, or at
-        # two frames in three, as counted on the device; after it, once or twice. After a late frame the next frame's
-        # start comes from the even cadence; after the extra frame, from the picture before it.
+    def test_a_frame_that_leaves_an_image_out_shows_the_rest_back_to_back_and_the_next_starts_one_refresh_sooner(self):
+        # x4 and x3 at 30 fps, x3 at 40 and x2 at 60, on a display that reports a picture 1 to 4 refreshes after its
+        # refresh. One frame late, or one game frame more, leaves the queue at the rule's edge; before the change the
+        # rule then acts every third frame at x4, or at two frames in three, as counted on the device; after it, once
+        # or twice. After a late frame the next frame's start comes from the even cadence; after the extra frame, from
+        # the picture before it. Either way it is one refresh before the even step, at every multiplier: at x3 and
+        # 30 fps a frame that leaves an image out shows its two pictures on refreshes 0 and 1 and the next starts on 3.
+        cases = (
+            (3, 4, ((1, 4, 0), (2, 3, 0), (2, 4, 0), (1, 0, 1), (2, 0, 1))),
+            (2, 4, ((3, 4, 0), (3, 0, 1))),
+            (2, 3, ((3, 0, 1),)),
+            (1, 2, ((3, 2, 0), (3, 0, 1), (4, 0, 1))),
+        )
         for tier in (1, 2):
-            for delay, late, extra in ((1, 4, 0), (2, 3, 0), (2, 4, 0), (1, 0, 1), (2, 0, 1)):
-                with self.subTest(tier=tier, delay=delay, late=late, extra=extra):
-                    self.check(f'cut-{tier}-{delay}-{late}-{extra}')
+            for gens, gap, runs in cases:
+                for delay, late, extra in runs:
+                    with self.subTest(tier=tier, gens=gens, gap=gap, delay=delay, late=late, extra=extra):
+                        self.check(f'cut-{tier}-{gens}-{gap}-{delay}-{late}-{extra}')
+
+    def test_after_a_stall_the_next_frame_is_not_asked_for_a_refresh_it_cannot_make(self):
+        # The game's next frame comes 1 to 6, or 14, refreshes late: up to 3 it still starts a refresh sooner; from 4
+        # on that refresh has passed and it starts on the first one it can make.
+        for tier in (1, 2):
+            for stall in (1, 2, 3, 4, 5, 6, 14):
+                with self.subTest(tier=tier, stall=stall):
+                    self.check(f'cut-stall-{tier}-{stall}')
+
+    def test_the_earlier_start_is_not_used_for_a_frame_shown_without_the_queue(self):
+        self.check('cut-direct')
 
     def test_a_frame_that_leaves_an_image_out_never_asks_for_a_refresh_passed_or_taken(self):
         for tier in (1, 2):

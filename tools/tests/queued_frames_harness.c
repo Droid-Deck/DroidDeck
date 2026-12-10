@@ -1150,12 +1150,15 @@ static void framegen_resize_quarantine(void) {
 
 /* ---------- the queue rule: a game frame that leaves a generated image out ---------- */
 /* A game frame every `gap` refreshes with `gens` generated images. Frame `late_at` comes `late` refreshes late and the
-   one after it on time; after frame `extra_at` the game sends one more a refresh later, and the next one on time. */
+   one after it on time; after frame `extra_at` the game sends one more a refresh later, and the next one on time. Before
+   frame `stall_at` the game sends nothing for `stall` refreshes while the queue goes on being shown. */
+static int stall_at = -1, stall;
 static void play(int t2, int gens, int gap, int frames, int late_at, int late, int extra_at) {
     if (t2) { layer_enable_t2_alloc(1); t2_on = 1; }
     generations = gens;
     for (int i = 0; i < frames; i++) {
         const int k = i == late_at ? late : 0;
+        if (i == stall_at) for (int e = 0; e < stall; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
         for (int e = 0; e < k; e++) refresh();
         frame();
         int left = gap - k;
@@ -1172,29 +1175,98 @@ static int frame_end(int i) {
     return j;
 }
 
-/* x4 at 30 fps on a display that reports a picture `delay` refreshes after its refresh. One frame `late` refreshes late,
-   or with `extra` one game frame more a refresh after another (frames one and three refreshes apart, as seen on the
-   device when a stretch began), leaves the queue deeper than the rule allows. A frame that leaves an image out shows
-   the other three back to back and the next frame starts one refresh sooner, so a take one frame later finds one
-   present fewer waiting; after one or two such frames the rule stops and every refresh has a picture again. */
-static void cut(int t2, int delay, int late, int extra) {
+/* Where no image is left out: a frame's pictures at these refreshes from its first, the next frame `gap` after it. */
+static const int *plain_schedule(int gens, int gap) {
+    static const struct { int gens, gap, at[4]; } schedules[] = {
+        {1, 4, {0, 2}}, {2, 4, {0, 1, 3}}, {3, 4, {0, 1, 2, 3}}, {1, 2, {0, 1}}, {2, 3, {0, 1, 2}},
+    };
+    for (size_t s = 0; s < sizeof(schedules) / sizeof(schedules[0]); s++)
+        if (schedules[s].gens == gens && schedules[s].gap == gap) return schedules[s].at;
+    assert(0);
+    return NULL;
+}
+
+/* A game frame every `gap` refreshes with `gens` generated images (x4 and x3 at 30 fps, x2 at 60), on a display that
+   reports a picture `delay` refreshes after its refresh. One frame `late` refreshes late, or with `extra` one game frame
+   more a refresh after another (frames one and three refreshes apart, as seen on the device when a stretch began),
+   leaves the queue deeper than the rule allows. A frame that leaves an image out shows its other pictures back to back
+   and the next frame starts exactly one refresh before its even step, whichever sets that start: the even cadence
+   (after a late frame) or the picture before it (after the extra frame). A take one frame later finds one present
+   fewer waiting; after one or two such frames the rule stops and every frame is on its plain schedule again. */
+static void cut(int t2, int gens, int gap, int delay, int late, int extra) {
+    const int *at = plain_schedule(gens, gap);
     timed = delay;
-    play(t2, 3, 4, 40, 5, late, extra ? 10 : -1);
+    play(t2, gens, gap, 40, 5, late, extra ? 10 : -1);
     in_order();
     assert(close_presents == 0);
     int cuts = 0, last = 0;
     for (int i = 0, j; i < nshown; i = j) {
         j = frame_end(i);
-        if (j - i == 4) continue;
-        assert(j - i == 3 && shown[i] % 10 == 1 && shown[i + 1] % 10 == 2 && shown[i + 2] % 10 == 9);
-        assert(refresh_of(i + 1) == refresh_of(i) + 1 && refresh_of(i + 2) == refresh_of(i) + 2);
-        assert(j < nshown && refresh_of(j) == refresh_of(i) + 3);
-        if (shown_asked[j] - shown_asked[i] == 4 * PERIOD) assert(shown_waiting[j] == shown_waiting[i] - 1);
+        if (j - i == gens + 1) continue;
+        assert(j - i == gens && shown[j - 1] % 10 == 9);
+        for (int k = 0; k < gens - 1; k++) assert(shown[i + k] % 10 == k + 1);
+        for (int k = 1; k < gens; k++) assert(refresh_of(i + k) == refresh_of(i) + k);
+        assert(j < nshown && refresh_of(j) == refresh_of(i) + gap - 1);
+        if (shown_asked[j] - shown_asked[i] == gap * PERIOD) assert(shown_waiting[j] == shown_waiting[i] - 1);
         cuts++;
         last = j;
     }
     assert(cuts >= 1 && cuts <= 2);
-    for (int i = last + 1; i < nshown; i++) assert(refresh_of(i) == refresh_of(i - 1) + 1);
+    int plain = 0;
+    for (int i = last, j; i < nshown; i = j) {
+        j = frame_end(i);
+        assert(j - i == gens + 1);
+        for (int k = 0; k <= gens; k++) assert(refresh_of(i + k) == refresh_of(i) + at[k]);
+        if (j < nshown) assert(refresh_of(j) == refresh_of(i) + gap);
+        plain++;
+    }
+    assert(plain >= 15);
+}
+
+/* x4 at 30 fps: a frame leaves an image out, and the game's next frame comes `n` refreshes late. While the refresh one
+   before the even step can still be made the next frame starts there; from the first stall that is too long for it, it
+   starts on the first refresh it can make and is not asked for one that has passed. No picture is asked for a refresh
+   before the next one it can make, or for one that another picture already has. */
+static void cut_stall(int t2, int n) {
+    timed = 1;
+    stall_at = 8;
+    stall = n;
+    play(t2, 3, 4, 40, 5, 4, -1);
+    in_order();
+    assert(close_presents == 0);
+    int cuts = 0;
+    for (int i = 0, j; i < nshown; i = j) {
+        j = frame_end(i);
+        if (j - i == 4) continue;
+        assert(j - i == 3 && j < nshown && shown[i] / 10 == 8);
+        const int64_t sooner = refresh_of(i) + 3, can = (shown_asked[j] - 1000000000LL) / PERIOD + 2;
+        assert(refresh_of(j) == (sooner > can ? sooner : can));
+        cuts++;
+    }
+    assert(cuts == 1);
+    for (int i = 0; i < nshown; i++) {
+        assert(shown_at[i] >= shown_asked[i] + 2 * PERIOD);
+        assert(i == 0 || shown_at[i] >= shown_at[i - 1] + PERIOD);
+    }
+}
+
+/* x4 at 30 fps: frame 8 leaves an image out, and frame 9 is shown without the queue (the engine gave no generated images
+   for it). The start kept for the next queued frame is not for such a picture: it is asked for the first refresh it can
+   make, as it was before frames that leave an image out kept a start. */
+static void cut_then_direct(void) {
+    timed = 1;
+    direct_every = 9;
+    play(0, 3, 4, 40, 5, 4, -1);
+    in_order();
+    int seen = 0;
+    for (int i = 0, j; i < nshown; i = j) {
+        j = frame_end(i);
+        if (shown[i] / 10 != 8) continue;
+        assert(j - i == 3 && j < nshown && shown[j] / 10 == 9 && frame_end(j) - j == 1);
+        assert(refresh_of(j) == (shown_asked[j] - 1000000000LL) / PERIOD + 2);
+        seen = 1;
+    }
+    assert(seen);
 }
 
 /* The rule counts presents the display has not reported, not how far ahead they were asked for: while the display
@@ -1233,13 +1305,7 @@ static void cut_floor(int t2) {
 /* Where the rule does not act the schedule is what it was before frames that leave an image out started the next one
    sooner: a frame's pictures at these refreshes from its first, and the next frame `gap` refreshes after the first. */
 static void unchanged(int t2, int gens, int gap) {
-    static const struct { int gens, gap, at[4]; } schedules[] = {
-        {1, 4, {0, 2}}, {2, 4, {0, 1, 3}}, {3, 4, {0, 1, 2, 3}}, {1, 2, {0, 1}}, {2, 3, {0, 1, 2}},
-    };
-    const int *at = NULL;
-    for (size_t s = 0; s < sizeof(schedules) / sizeof(schedules[0]); s++)
-        if (schedules[s].gens == gens && schedules[s].gap == gap) at = schedules[s].at;
-    assert(at);
+    const int *at = plain_schedule(gens, gap);
     timed = 1;
     play(t2, gens, gap, 40, 5, 2, -1);
     in_order();
@@ -1291,11 +1357,18 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "recording-refused")) recording_refused();
     else if (!strcmp(name, "undrawable")) undrawable();
     else if (!strcmp(name, "cut-floor-1") || !strcmp(name, "cut-floor-2")) cut_floor(name[10] == '2');
+    else if (!strcmp(name, "cut-direct")) cut_then_direct();
+    else if (!strncmp(name, "cut-stall-", 10)) {
+        int tier, n;
+        const int got = sscanf(name, "cut-stall-%d-%d", &tier, &n);
+        assert(got == 2);
+        cut_stall(tier == 2, n);
+    }
     else if (!strncmp(name, "cut-", 4)) {
-        int tier, delay, late, extra;
-        const int got = sscanf(name, "cut-%d-%d-%d-%d", &tier, &delay, &late, &extra);
-        assert(got == 4);
-        cut(tier == 2, delay, late, extra);
+        int tier, gens, gap, delay, late, extra;
+        const int got = sscanf(name, "cut-%d-%d-%d-%d-%d-%d", &tier, &gens, &gap, &delay, &late, &extra);
+        assert(got == 6);
+        cut(tier == 2, gens, gap, delay, late, extra);
     } else if (!strncmp(name, "unchanged-", 10)) {
         int tier, gens, gap;
         const int got = sscanf(name, "unchanged-%d-%d-%d", &tier, &gens, &gap);
