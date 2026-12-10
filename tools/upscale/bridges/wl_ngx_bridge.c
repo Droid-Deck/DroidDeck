@@ -1018,17 +1018,27 @@ static void dx11_ngx_attach(void *d3d11_dev) {
                         g_dx11_BeginCommandBuffer && g_dx11_EndCommandBuffer && g_dx11_QueueSubmit &&
                         g_dx11_ResetFences && g_dx11_WaitForFences) {
                         WlVkCommandPoolCreateInfo pci = { 39u /* VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO */, NULL, 2u /* RESET_COMMAND_BUFFER_BIT */, q_fam };
-                        if (CreatePool(vk_dev, &pci, NULL, &g_dx11_pool) == VK_SUCCESS && g_dx11_pool) {
-                            WlVkCommandBufferAllocateInfo ai = { 40u /* VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO */, NULL, g_dx11_pool, 0u, 1u };
+                        WlVkCommandPool pool = 0;
+                        if (CreatePool(vk_dev, &pci, NULL, &pool) == VK_SUCCESS && pool) {
+                            WlVkCommandBufferAllocateInfo ai = { 40u /* VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO */, NULL, pool, 0u, 1u };
                             WlVkFenceCreateInfo fci = { 8u /* VK_STRUCTURE_TYPE_FENCE_CREATE_INFO */, NULL, 0u };
-                            if (AllocCb(vk_dev, &ai, &g_dx11_cmd) == VK_SUCCESS && g_dx11_cmd &&
-                                CreateFence(vk_dev, &fci, NULL, &g_dx11_fence) == VK_SUCCESS && g_dx11_fence) {
+                            VkCommandBuffer cmd = NULL;
+                            WlVkFence fence = 0;
+                            if (AllocCb(vk_dev, &ai, &cmd) == VK_SUCCESS && cmd &&
+                                CreateFence(vk_dev, &fci, NULL, &fence) == VK_SUCCESS && fence) {
+                                g_dx11_pool = pool;
+                                g_dx11_cmd = cmd;
+                                g_dx11_fence = fence;
                                 g_dx11_queue = vk_q;
                                 g_dx11_qf = q_fam;
+                            } else if (g_dx11_DestroyCommandPool) {
+                                g_dx11_DestroyCommandPool(vk_dev, pool, NULL);
                             }
                         }
                     }
                 }
+                // The seam counts as ready only with the queue resources: undo it so the next Init sets up again.
+                if (!g_dx11_queue) wl_seam_destroy(&g_dx11_seam);
             }
         }
     }
@@ -1128,7 +1138,7 @@ __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature(void *ctx
     }
     if (!ready || !interop) {
         LeaveCriticalSection(&g_cs);
-        return NVSDK_NGX_Result_Success;
+        return NVSDK_NGX_Result_Fail;
     }
 
     WlFsr4FrameDesc f;
