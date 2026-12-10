@@ -328,7 +328,7 @@ static void sp_resolve(void) {
                      __ATOMIC_RELEASE);
 }
 
-ssize_t write(int fd, const void *buf, size_t count) {
+ssize_t write(int fd, const void *buf, size_t count) __attribute__((visibility("default"))) {
   ssize_t nl;
   if (dd_nl_write(fd, buf, count, &nl)) return nl;
   if (__builtin_expect(!__atomic_load_n(&sp_real_write, __ATOMIC_ACQUIRE), 0)) sp_resolve();
@@ -346,7 +346,7 @@ ssize_t write(int fd, const void *buf, size_t count) {
   return sp_real_write(fd, buf, count);
 }
 
-ssize_t writev(int fd, const struct iovec *iov, int iovcnt) {
+ssize_t writev(int fd, const struct iovec *iov, int iovcnt) __attribute__((visibility("default"))) {
   ssize_t nl;
   if (dd_nl_writev(fd, iov, iovcnt, &nl)) return nl;
   if (__builtin_expect(!__atomic_load_n(&sp_real_writev, __ATOMIC_ACQUIRE), 0)) sp_resolve();
@@ -366,7 +366,7 @@ ssize_t writev(int fd, const struct iovec *iov, int iovcnt) {
   return sp_real_writev(fd, iov, iovcnt);
 }
 
-ssize_t read(int fd, void *buf, size_t count) {
+ssize_t read(int fd, void *buf, size_t count) __attribute__((visibility("default"))) {
   if (__builtin_expect(!__atomic_load_n(&sp_real_read, __ATOMIC_ACQUIRE), 0)) sp_resolve();
   if (__builtin_expect(sp_pending != SP_IDLE, 0) && count == SP_MSG && dd_from_ntdll(__builtin_return_address(0))) {
     if (sp_pending == SP_FAKE) {
