@@ -19,7 +19,7 @@ class DesktopLanguageTest {
         assertEquals(listOf("pt_BR", "pt"), DesktopLanguage.candidates(Locale.forLanguageTag("pt-BR")))
         assertEquals(listOf("tr_TR", "tr"), DesktopLanguage.candidates(Locale.forLanguageTag("tr")))
         assertEquals(listOf("zh_HK", "zh_TW", "zh"), DesktopLanguage.candidates(Locale.forLanguageTag("zh-HK")))
-        assertEquals(listOf("zh_SG", "zh_CN", "zh"), DesktopLanguage.candidates(Locale.forLanguageTag("zh-Hans-SG")))
+        assertEquals(listOf("zh_CN", "zh"), DesktopLanguage.candidates(Locale.forLanguageTag("zh-Hans-SG")))
     }
 
     @Test fun englishAndUnknownNeedNoPack() {

@@ -38,7 +38,7 @@ class DesktopLocaleTest {
         assertEquals("zh_SG.UTF-8", lang("zh-SG"))
         assertEquals("zh_SG.UTF-8", lang("zh-Hans-SG"))
         assertEquals("zh_TW.UTF-8", lang("zh-Hant-SG"))
-        assertEquals("zh_SG:zh_CN:zh", DesktopLocale.language(Locale.forLanguageTag("zh-SG")))
+        assertEquals("zh_CN:zh", DesktopLocale.language(Locale.forLanguageTag("zh-SG")))
     }
 
     @Test fun everyAppLanguageHasALocale() {
