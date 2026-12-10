@@ -1212,8 +1212,8 @@ __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature(void *ctx
     g_dx11_ResetCommandBuffer(g_dx11_cmd, 0u);
     WlVkCommandBufferBeginInfo bi = { 42u /* VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO */, NULL, 1u /* ONE_TIME_SUBMIT_BIT */, NULL };
     if (g_dx11_BeginCommandBuffer(g_dx11_cmd, &bi) == VK_SUCCESS) {
-        ok = wl_seam_dispatch_or_blit(&g_dx11_seam, g_dx11_cmd, &f);
-        if (g_dx11_EndCommandBuffer(g_dx11_cmd) == VK_SUCCESS && ok) {
+        int recorded = wl_seam_dispatch_or_blit(&g_dx11_seam, g_dx11_cmd, &f);
+        if (g_dx11_EndCommandBuffer(g_dx11_cmd) == VK_SUCCESS && recorded) {
             g_dx11_ResetFences(g_dx11_seam.dev, 1u, &g_dx11_fence);
             WlVkSubmitInfo si;
             memset(&si, 0, sizeof si);
@@ -1222,8 +1222,7 @@ __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature(void *ctx
             si.pCommandBuffers = &g_dx11_cmd;
             if (g_dx11_QueueSubmit(g_dx11_queue, 1u, &si, g_dx11_fence) == VK_SUCCESS) {
                 g_dx11_WaitForFences(g_dx11_seam.dev, 1u, &g_dx11_fence, 1u, 1000000000ULL);
-            } else {
-                ok = 0;
+                ok = 1;
             }
         }
     }
