@@ -6,6 +6,7 @@ import com.droiddeck.launcher.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.widthIn
@@ -75,6 +77,7 @@ import coil.request.ImageRequest
 import coil.size.Scale
 import coil.transform.RoundedCornersTransformation
 import kotlin.math.roundToInt
+import com.droiddeck.launcher.session.OfflineMode.Mode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -133,17 +136,22 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
         drivers = { summary -> DriversLink(a, summary, "steam", back) },
         account = { host ->
             SettingsGroup(stringResource(R.string.setup_account)) {
-                ToggleRow(
-                    host, "offline-auto", stringResource(R.string.setup_offline_auto),
+                ChoiceRow(
+                    host, "offline-mode", stringResource(R.string.setup_offline),
                     s.offlineAccount?.let { if (it.isEmpty()) stringResource(R.string.setup_signed_in_unnamed) else stringResource(R.string.setup_signed_in, it) } ?: stringResource(R.string.setup_sign_in_first),
-                    s.offlineAuto, enabled = s.offlineAccount != null,
-                ) { a.onOfflineAuto() }
-                if (!s.offlineAuto) ToggleRow(host, "offline", stringResource(R.string.setup_offline), null, s.offline, enabled = s.offlineAccount != null) { a.onOffline() }
+                    listOf(
+                        Mode.AUTO to stringResource(R.string.common_auto),
+                        Mode.ON to stringResource(R.string.drawer_relative_mouse_on),
+                        Mode.OFF to stringResource(R.string.drawer_relative_mouse_off),
+                    ),
+                    s.offlineMode, enabled = s.offlineAccount != null, onPick = a.onOfflineMode,
+                )
             }
         },
     )
     val (glasses, glassesSettings) = rememberGlasses()
-    val headset = glasses.present && glasses.canControl
+    val nativeXr = com.droiddeck.launcher.xr.XrPlatform.current(ctx) != com.droiddeck.xr.XrPlatform.NONE
+    val headset = nativeXr || (glasses.present && glasses.canControl)
     val drop = rememberDropSheetState()
     LaunchedEffect(headset) { if (!headset && (drop.open || drop.shown)) drop.reset() }
     LiftHero(
@@ -151,9 +159,9 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
         drop = drop.takeIf { headset },
         overlay = { lifted ->
             if (headset) DropSheet(
-                drop, glassesTabs(glasses) + (GlassesTab.CONTROLLERS to stringResource(R.string.vr_controllers_tab)), covered = lifted,
+                drop, (if (nativeXr) emptyList() else glassesTabs(glasses)) + (GlassesTab.CONTROLLERS to stringResource(R.string.vr_controllers_tab)), covered = lifted,
                 button = { enabled ->
-                    PrimaryButton(stringResource(R.string.games_play_steamvr), enabled = !s.busy && glasses.usable, large = true, icon = Icons.Filled.PlayArrow, fill = true,
+                    PrimaryButton(stringResource(R.string.games_play_steamvr), enabled = !s.busy && (nativeXr || glasses.usable), large = true, icon = Icons.Filled.PlayArrow, fill = true,
                         modifier = Modifier.fillMaxWidth().testTag("play-steamvr")) { if (enabled) { drop.open = false; a.onPlaySteamVr() } }
                 },
             ) { tab ->
@@ -227,7 +235,9 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
                 stringResource(if (limitBlocks) R.string.onboarding_button_finish else R.string.onboarding_button_getting_ready, overall),
                 enabled = limitBlocks, main = true, large = true, progress = overall / 100f,
                 modifier = Modifier.testTag("play-steam"), onClick = { a.onQueuePlaySteam(); ChildProcessSetup.request?.invoke() ?: a.onShowPhantomGate() },
-            ) else PrimaryButton(stringResource(R.string.games_play_steam), enabled = !s.busy, main = true, large = true, icon = Icons.Filled.PlayArrow, modifier = Modifier.testTag("play-steam"), onClick = click)
+            ) else CompositionLocalProvider(LocalRingBeckon provides true) {
+                PrimaryButton(stringResource(R.string.games_play_steam), enabled = !s.busy, main = true, large = true, icon = Icons.Filled.PlayArrow, modifier = Modifier.testTag("play-steam"), onClick = click)
+            }
         },
         rows = { tab -> a.modeSheet(mode, tab, extras) },
     )

@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG adattivo %1$d</string>
     <string name="lsfg_needs_steam">Richiede Lossless Scaling su Steam</string>
     <string name="lsfg_problem_failed">LSFG non è riuscito a preparare gli shader da Lossless.dll</string>
+    <string name="lsfg_npu_title">Usa la NPU</string>
+    <string name="lsfg_npu_hint">Sposta il calcolo del movimento di LSFG dalla GPU alla NPU. Aggiunge un fotogramma di ritardo.</string>
+    <string name="lsfg_npu_checking">Controllo della NPU</string>
+    <string name="lsfg_npu_unavailable">Le app non possono usare la NPU di questo dispositivo</string>
+    <string name="lsfg_npu_dll">Questa versione di Lossless Scaling non funziona con la NPU</string>
+    <string name="lsfg_npu_failed">Il motore della NPU non si è avviato</string>
     <string name="hud_fg_unsupported">%1$s: non supportato</string>
     <string name="hud_fg_failed">%1$s: errore del motore</string>
     <string name="hud_fg_needs_lossless">%1$s: richiede Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Tocco</string>
     <string name="mode_pen_button">Tasto laterale</string>
     <string name="mode_osc">Controlli su schermo</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto mostra i controlli quando non è collegato nessun controller.</string>
     <string name="osc_steam_touch">Touch di Steam (beta)</string>
     <string name="osc_style_next_session">I controlli touch di Steam partono dalla prossima sessione Steam</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">Auto mette in pausa e riprende quando l\'app torna visibile. Nativo prepara prima Steam alla sospensione. Manuale attende Riprendi. Mai lascia tutto in esecuzione.</string>
     <string name="mode_background_downloads">Continua i download</string>
     <string name="mode_background_downloads_hint">Ritarda la sospensione in background mentre Steam sta scaricando.</string>
+    <string name="session_snapshots">Salva nella memoria</string>
+    <string name="session_snapshots_hint">Aggiunge Congela ed esci al menu della sessione. L’intera sessione, gioco compreso, attende in Congelata finché non la scongeli, anche dopo un riavvio. Ha effetto al prossimo avvio.</string>
+    <string name="drawer_save_quit">Congela ed esci</string>
+    <string name="snapshot_saving">Congelamento…</string>
+    <string name="snapshot_freezing">Congelamento…</string>
+    <string name="snapshot_frozen">Congelata</string>
+    <string name="snapshot_thawing">Scongelamento…</string>
+    <string name="frozen_session">Congelata</string>
+    <string name="frozen_thaw">Scongela</string>
+    <string name="frozen_thaw_game">Scongela %1$s</string>
+    <string name="frozen_discard">Scarta</string>
+    <string name="frozen_detail">Congelata %1$s · %2$s</string>
+    <string name="frozen_empty">Niente è congelato. Congela una sessione dal suo menu e resterà qui finché non la scongeli o la scarti. Un aggiornamento dell’app elimina le sessioni congelate.</string>
+    <string name="frozen_busy">Interrompi la sessione in corso per scongelare questa.</string>
+    <string name="snapshot_save_failed">Impossibile salvare la sessione: %1$s</string>
     <string name="mode_suspend_note">Auto mette in pausa in background e riprende quando l\'app torna visibile. Manuale attende Riprendi. Mai lascia tutto in esecuzione.</string>
     <string name="mode_startup">Avvio</string>
     <string name="mode_startup_session">Apri all\'avvio</string>
@@ -601,6 +621,11 @@
     <string name="perf_pace_cores">Risparmia energia nei giochi stabili</string>
     <string name="perf_pace_cores_hint">Esegue un gioco sui core più lenti finché mantiene un frame rate stabile, e lo riporta sui suoi core abituali appena resta indietro.</string>
     <string name="perf_client_ui">Interfaccia del client</string>
+    <string name="perf_steam_ui">Interfaccia di Steam</string>
+    <string name="perf_steam_ui_lite">Interfaccia di Steam più leggera</string>
+    <string name="perf_steam_ui_lite_hint">Disattiva la sfocatura e le lunghe animazioni decorative di Steam, che rallentano Big Picture quando Steam disegna senza la GPU (la maggior parte dei dispositivi Mali). Auto le disattiva in quel caso. Si applica all’avvio di Steam.</string>
+    <string name="perf_steam_download_pause">Metti in pausa i download mentre usi i comandi</string>
+    <string name="perf_steam_download_pause_hint">I download di Steam si mettono in pausa quando premi un pulsante e riprendono 30 secondi dopo l’ultima pressione, così Big Picture resta fluido. Non con la pagina Download aperta. Auto lo fa quando Steam disegna senza la GPU. Si applica all’avvio di Steam.</string>
     <string name="perf_glthread">GL multithread</string>
     <string name="perf_glthread_hint">Può rendere più reattivi i menu di Steam.</string>
     <string name="perf_zink">Zink: descrittori differiti</string>
@@ -1306,6 +1331,7 @@
     <string name="ctrl_size">Dimensione dei tasti</string>
     <string name="ctrl_adaptive">Levette adattive</string>
     <string name="ctrl_rumble">Vibrazione di gioco</string>
+    <string name="ctrl_direct_controller">Controller diretto</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Apri</string>
     <string name="air_triggers_use">Usa gli Air Triggers</string>
@@ -1861,7 +1887,6 @@
     <string name="game_sync_err_steam_library">La libreria di Steam non è disponibile</string>
     <string name="game_sync_err_previous_sd">La libreria SD precedente non è disponibile</string>
     <string name="game_sync_err_game_storage">L\'archivio dei giochi non è disponibile</string>
-    <string name="game_sync_err_added_games">La cartella dei giochi aggiunti non è disponibile</string>
     <string name="game_sync_err_manifests">I manifest di Steam non sono disponibili</string>
     <string name="content_system_many">Molti sistemi</string>
     <string name="fm_drive_internal">Interna</string>
@@ -2455,7 +2480,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK è fornito dal runtime PowerVR di sistema. Gli altri pacchetti DXVK possono essere salvati ma non vengono applicati con questo driver.</string>
     <string name="gpuinfo_supported">Supportata</string>
     <string name="gpuinfo_experimental">Sperimentale: i suoi driver sono build di test</string>
-    <string name="gpuinfo_a850_experimental">Supporto sperimentale per Adreno 850: richiede driver di visualizzazione e di gioco sperimentali compatibili; non verificato su questo dispositivo</string>
     <string name="gpuinfo_below_tested">Inferiore all\'hardware testato (Adreno 725 e successive): potrebbe non funzionare</string>
     <string name="gpuinfo_unsupported">Non supportata: nessun backend grafico compatibile disponibile per questa GPU</string>
     <string name="gpuinfo_bridge">Funziona tramite il bridge Mali, sul driver Vulkan del telefono</string>
@@ -4239,4 +4263,16 @@
     <string name="display_filter_default_profile">Profilo predefinito in uso: %1$s</string>
     <string name="settings_search_history">Cronologia ricerche</string>
     <string name="settings_search_history_clear">Cancella cronologia ricerche</string>
+    <string name="theme_custom_rgb">Modalità RGB</string>
+    <string name="theme_custom_rgb_hint">Alterna i colori principale e di evidenziazione lungo tutto l’arcobaleno.</string>
+    <string name="theme_custom_rgb_locked">Controllato dalla modalità RGB quando è attiva.</string>
+    <string name="shader_prep_title">Prepara shader</string>
+    <string name="shader_prep_complete">Completato</string>
+    <string name="shader_prep_waiting">In attesa</string>
+    <string name="shader_prep_failed">Non riuscito: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Prepara manualmente</string>
+    <string name="shader_prep_start">Prepara</string>
+    <string name="shader_prep_preparing">Preparazione shader</string>
+    <string name="shader_prep_clear">Cancella cache degli shader</string>
 </resources>

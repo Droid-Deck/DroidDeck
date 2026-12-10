@@ -375,6 +375,25 @@ def names_module(overrides, names):
     return False
 
 
+def mono_runtime(exe):
+    exe = store_game_exe(exe)
+    folder = os.path.dirname(exe)
+    data = os.path.join(folder, os.path.splitext(os.path.basename(exe))[0] + "_Data")
+    candidates = [os.path.join(base, "MonoBleedingEdge", "EmbedRuntime", name)
+                  for base in (folder, data) for name in ("mono-2.0-bdwgc.dll", "mono-2.0-sgen.dll")]
+    candidates += [os.path.join(data, "Mono", "mono.dll"), os.path.join(data, "Mono", "EmbedRuntime", "mono.dll")]
+    return any(os.path.isfile(path) for path in candidates)
+
+
+def mono_code_tracking(exe, env):
+    # Mono rewrites a call site in its generated code after the first call. Without code tracking FEX never sees
+    # those writes, and FEX's Mono support needs it too, so calls kept going through Mono's trampolines: in
+    # ULTRAKILL that was about half of the main thread's emulated time. A preset's "none" gains Mono nothing.
+    if env.get("FEX_SMCCHECKS", "").strip().lower() == "none" and mono_runtime(exe):
+        env["FEX_SMCCHECKS"] = "mtrack"
+        return "Mono: FEX tracks code changes (FEX_SMCCHECKS=mtrack instead of none)"
+
+
 def keyboard_helper_off(env):
     if env.get("SteamDeck") == "1" or names_module(env.get("WINEDLLOVERRIDES"), {"tabtip.exe"}):
         return None
@@ -1583,6 +1602,8 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
         ubisoft_composition_off(launch[0], launch_env)
     launch, launch_env = system_graphics_launch(launch, launch_env)
+    if len(launch) > 1 and launch[1] == "waitforexitandrun":
+        record_replay_env(launch_env)
     if after or diagnostic_app_id is not None or output is not None:
         process = subprocess.Popen(launch, env=launch_env, stderr=output)
         if diagnostic_app_id is not None:
@@ -1608,6 +1629,33 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
             record_install_scripts(digest, launch_env)
         return code
     return os.execvpe(launch[0], launch, launch_env)
+
+
+REPLAY_ENV_FILE = "droiddeck-replay.env"
+REPLAY_ENV_KEYS = ("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
+REPLAY_ENV_PREFIXES = ("TU_", "FD_", "IR3_", "MESA_")
+
+
+def replay_env(env):
+    return {key: value for key, value in env.items()
+            if (key in REPLAY_ENV_KEYS or key.startswith(REPLAY_ENV_PREFIXES)) and "\n" not in value}
+
+
+def record_replay_env(env):
+    shader_dir = env.get("STEAM_COMPAT_SHADER_PATH", "")
+    if not shader_dir.startswith("/") or env.get("DROIDDECK_POWERVR_RUNTIME") or not os.path.isdir(shader_dir):
+        return
+    text = "".join("%s=%s\n" % item for item in sorted(replay_env(env).items()))
+    path = os.path.join(shader_dir, REPLAY_ENV_FILE)
+    staged = path + ".tmp"
+    try:
+        if os.path.islink(path) or os.path.islink(staged):
+            return
+        with open(staged, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.replace(staged, path)
+    except OSError as error:
+        print("droiddeck-game-env: shader replay settings not saved (%s)" % error, file=sys.stderr)
 
 
 class SystemGraphicsError(ValueError):
@@ -1658,6 +1706,16 @@ def system_graphics_launch(command, env):
     return [str(wrapper), *command], result
 
 
+AUDIO_STREAMS_PROBE = (
+    'folder=$1; launch=$2; shift 2; n=0; '
+    'for t in "$@"; do '
+    'while [ "$n" -lt "$t" ]; do kill -0 "$launch" 2>/dev/null || exit 0; sleep 1; n=$((n + 1)); done; '
+    'kill -0 "$launch" 2>/dev/null || exit 0; '
+    '{ echo "== $(date +%T)"; pactl list sink-inputs 2>&1 | head -80; } >> "$folder/audio-streams.txt"; '
+    'done'
+)
+
+
 def game_logs(command, env, app_id, now=None):
     """Detailed graphics logs for one game launch, in the session's log folder: Proton's own log,
     DXVK's and vkd3d-proton's, and the Vulkan driver's startup messages. The app turns this on
@@ -1703,8 +1761,7 @@ def game_logs(command, env, app_id, now=None):
         pass
     # Whether the game's sound reaches PulseAudio: the streams 20 s and 60 s in, without waiting.
     try:
-        subprocess.Popen(["sh", "-c", 'for t in 20 40; do sleep $t; { echo "== $(date +%T)"; '
-                          'pactl list sink-inputs 2>&1 | head -80; } >> "$1/audio-streams.txt"; done', "audio", str(folder)],
+        subprocess.Popen(["sh", "-c", AUDIO_STREAMS_PROBE, "audio", str(folder), str(os.getpid()), "20", "60"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
     except OSError:
@@ -1817,6 +1874,9 @@ def main():
                 if "vblank_mode" in config.get("shared", {}):
                     fixes.pop("vblank_mode", None)
                 env = apply_config(env, launch_config, app_id, fixes)
+            note = mono_code_tracking(command[2], env) if len(command) > 2 else None
+            if note:
+                print("droiddeck-game-env: " + note, file=sys.stderr)
             note = keyboard_helper_off(env)
             if note:
                 print("droiddeck-game-env: " + note, file=sys.stderr)

@@ -267,10 +267,8 @@ jobs:
       - name: Build the Mali bridge's Linux side
         run: python3 tools/components/prepare.py vkbridge
 
-      - name: Fetch the Debian image the preloads build in
+      - name: Pull the pinned Debian image the x86 preloads build in
         if: steps.component-preloads.outputs.x86 != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: python3 tools/components/prepare.py debian-image
 
       - name: Build the x86 preloads FEX guests load (glibc 2.31)
@@ -310,6 +308,9 @@ jobs:
       - name: Build the LSE atomics emulator for ARMv8.0 CPUs
         run: bash tools/linuxfs/lse-emu/build.sh app/src/main/assets/linuxfs
 
+      - name: Build the session snapshot tools
+        run: bash tools/snapshot/build.sh app/src/main/assets/linuxfs
+
       - name: Check the preloads
         run: |
           set -euo pipefail
@@ -327,6 +328,12 @@ jobs:
 
       - name: Build the DiRT 3 / DiRT Showdown ws2_32 stand-in
         run: python3 tools/components/prepare.py dirt-ws2
+
+      - name: Build the shader pipeline replayer
+        run: python3 tools/components/prepare.py fossilize
+
+      - name: Build the LSFG engine's DSP library
+        run: python3 tools/components/prepare.py lsfg-npu
 
       - name: Cache graphics driver inputs
         uses: actions/cache@v4

@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG adaptív %1$d</string>
     <string name="lsfg_needs_steam">A Lossless Scaling szükséges a Steamen</string>
     <string name="lsfg_problem_failed">Az LSFG nem tudta előkészíteni a shadereket a Lossless.dll fájlból</string>
+    <string name="lsfg_npu_title">NPU használata</string>
+    <string name="lsfg_npu_hint">Az LSFG mozgásszámítását a GPU-ról az NPU-ra helyezi. Egy képkockányi késleltetést ad hozzá.</string>
+    <string name="lsfg_npu_checking">NPU ellenőrzése</string>
+    <string name="lsfg_npu_unavailable">Az alkalmazások nem használhatják az eszköz NPU-ját</string>
+    <string name="lsfg_npu_dll">A Lossless Scaling ezen verziója nem működik az NPU-val</string>
+    <string name="lsfg_npu_failed">Az NPU-motor nem indult el</string>
     <string name="hud_fg_unsupported">%1$s: nem támogatott</string>
     <string name="hud_fg_failed">%1$s: a motor hibát jelzett</string>
     <string name="hud_fg_needs_lossless">%1$s: a Lossless Scaling szükséges</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Érintés</string>
     <string name="mode_pen_button">Oldalsó gomb</string>
     <string name="mode_osc">Képernyőn megjelenő vezérlők</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Az Automatikus megjeleníti a vezérlőket, ha nincs csatlakoztatott kontroller.</string>
     <string name="osc_steam_touch">Steam érintés (béta)</string>
     <string name="osc_style_next_session">A Steam érintésvezérlői a következő Steam-munkamenettől lépnek életbe</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">Az Automatikus szüneteltet, és megjelenéskor folytatja. A Natív előbb felkészíti a Steamet az altatásra. A Manuális megvárja a Folytatást. A Soha mindig futva tartja.</string>
     <string name="mode_background_downloads">Letöltések futtatásának fenntartása</string>
     <string name="mode_background_downloads_hint">Elhalasztja a háttérbeli felfüggesztést, amíg a Steam aktívan letölt.</string>
+    <string name="session_snapshots">Mentés a tárhelyre</string>
+    <string name="session_snapshots_hint">Hozzáadja a Fagyasztás és kilépés lehetőséget a munkamenet menüjéhez. A teljes munkamenet a játékkal együtt a Lefagyasztva lapon vár, amíg ki nem olvasztod, újraindítás után is. A következő indításkor lép életbe.</string>
+    <string name="drawer_save_quit">Fagyasztás és kilépés</string>
+    <string name="snapshot_saving">Fagyasztás…</string>
+    <string name="snapshot_freezing">Fagyasztás…</string>
+    <string name="snapshot_frozen">Lefagyasztva</string>
+    <string name="snapshot_thawing">Kiolvasztás…</string>
+    <string name="frozen_session">Lefagyasztva</string>
+    <string name="frozen_thaw">Kiolvasztás</string>
+    <string name="frozen_thaw_game">Kiolvasztás %1$s</string>
+    <string name="frozen_discard">Elvetés</string>
+    <string name="frozen_detail">Lefagyasztva %1$s · %2$s</string>
+    <string name="frozen_empty">Nincs semmi lefagyasztva. Fagyassz le egy munkamenetet a menüjéből, és itt vár, amíg ki nem olvasztod vagy el nem veted. Az alkalmazás frissítése törli a lefagyasztott munkameneteket.</string>
+    <string name="frozen_busy">Állítsd le a futó munkamenetet a kiolvasztáshoz.</string>
+    <string name="snapshot_save_failed">A munkamenetet nem sikerült menteni: %1$s</string>
     <string name="mode_suspend_note">Az Automatikus szüneteltet a háttérben, és megjelenéskor folytatja. A Manuális megvárja a Folytatást. A Soha mindig futva tartja.</string>
     <string name="mode_startup">Indítás</string>
     <string name="mode_startup_session">Megnyitás indításkor</string>
@@ -599,6 +619,11 @@
     <string name="perf_pace_cores">Energiatakarékosság stabil játékoknál</string>
     <string name="perf_pace_cores_hint">A játékot a lassabb magokon futtatja, amíg stabil képkockasebességet tart, és visszaadja a szokásos magjait, amint lemarad.</string>
     <string name="perf_client_ui">Kliens felhasználói felület</string>
+    <string name="perf_steam_ui">Steam felület</string>
+    <string name="perf_steam_ui_lite">Könnyebb Steam felület</string>
+    <string name="perf_steam_ui_lite_hint">Kikapcsolja a Steam elmosását és hosszú díszítő animációit, amelyek lelassítják a Big Picture-t, ha a Steam GPU nélkül rajzol (a legtöbb Mali eszköz). Az Automatikus ilyenkor kikapcsolja őket. A Steam indításakor lép életbe.</string>
+    <string name="perf_steam_download_pause">Letöltések szüneteltetése a vezérlők használata közben</string>
+    <string name="perf_steam_download_pause_hint">A Steam letöltései gombnyomásra szünetelnek, és 30 másodperccel az utolsó nyomás után folytatódnak, így a Big Picture gördülékeny marad. Nem, amíg a Letöltések oldal nyitva van. Az Automatikus ezt teszi, ha a Steam GPU nélkül rajzol. A Steam indításakor lép életbe.</string>
     <string name="perf_glthread">Szálalt GL</string>
     <string name="perf_glthread_hint">Reszponzívabbá teheti a Steam menüit.</string>
     <string name="perf_zink">Zink: lusta leírók</string>
@@ -1308,6 +1333,7 @@
     <string name="ctrl_size">Gombméret</string>
     <string name="ctrl_adaptive">Adaptív karok</string>
     <string name="ctrl_rumble">Játékvibráció</string>
+    <string name="ctrl_direct_controller">Közvetlen kontroller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Megnyitás</string>
     <string name="air_triggers_use">Air Triggers használata</string>
@@ -1851,7 +1877,6 @@
     <string name="game_sync_err_steam_library">A Steam-könyvtár nem elérhető</string>
     <string name="game_sync_err_previous_sd">A korábbi SD-könyvtár nem elérhető</string>
     <string name="game_sync_err_game_storage">A játéktárhely nem elérhető</string>
-    <string name="game_sync_err_added_games">A hozzáadott játékok mappája nem elérhető</string>
     <string name="game_sync_err_manifests">A Steam-manifesztek nem elérhetők</string>
     <string name="content_system_many">Sok rendszer</string>
     <string name="fm_drive_internal">Belső</string>
@@ -2438,7 +2463,6 @@
     <string name="cmgr_powervr_dxvk_managed">A DXVK-t a rendszer PowerVR futtatókörnyezete biztosítja. Más DXVK-csomagok tárolhatók, de ezzel az illesztőprogrammal nem kerülnek alkalmazásra.</string>
     <string name="gpuinfo_supported">Támogatott</string>
     <string name="gpuinfo_experimental">Kísérleti: az illesztőprogramjai teszt buildek</string>
-    <string name="gpuinfo_a850_experimental">Kísérleti Adreno 850-támogatás: kompatibilis kísérleti kijelző- és játék-illesztőprogramokat igényel; ezen az eszközön nincs ellenőrizve</string>
     <string name="gpuinfo_below_tested">A tesztelt hardver alatt (Adreno 725 és újabb): lehet, hogy nem fut</string>
     <string name="gpuinfo_unsupported">Nem támogatott: nincs kompatibilis grafikus háttérrendszer ehhez a GPU-hoz</string>
     <string name="gpuinfo_bridge">A Mali hídon keresztül, a telefon saját Vulkan illesztőprogramján fut</string>
@@ -4200,4 +4224,16 @@
     <string name="display_filter_default_profile">Alapértelmezett profil használata: %1$s</string>
     <string name="settings_search_history">Keresési előzmények</string>
     <string name="settings_search_history_clear">Keresési előzmények törlése</string>
+    <string name="theme_custom_rgb">RGB mód</string>
+    <string name="theme_custom_rgb_hint">A fő- és kiemelőszínt végigváltja a szivárvány színein.</string>
+    <string name="theme_custom_rgb_locked">Bekapcsolt állapotban az RGB mód vezérli.</string>
+    <string name="shader_prep_title">Shaderek előkészítése</string>
+    <string name="shader_prep_complete">Kész</string>
+    <string name="shader_prep_waiting">Várakozik</string>
+    <string name="shader_prep_failed">Sikertelen: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Kézi előkészítés</string>
+    <string name="shader_prep_start">Előkészítés</string>
+    <string name="shader_prep_preparing">Shaderek előkészítése</string>
+    <string name="shader_prep_clear">Shader-gyorsítótár törlése</string>
 </resources>

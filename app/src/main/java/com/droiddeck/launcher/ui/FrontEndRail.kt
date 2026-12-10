@@ -47,8 +47,10 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Layers
@@ -123,7 +125,7 @@ internal fun BottomBar(
                 }
             }
         }
-        if (s.running != null) ResumeRailItem(s.running, compact = true, iconOnly = true, a.onResume)
+        if (s.running != null) ResumeRailItem(s.running, compact = true, iconOnly = true, onResume = a.onResume)
     }
 }
 
@@ -188,7 +190,7 @@ internal fun SideRail(
             s.running != null,
             enter = expandVertically(Motion.sp(0.75f)) + fadeIn(Motion.tw(300)),
             exit = shrinkVertically(Motion.tw(220)) + fadeOut(Motion.tw(180)),
-        ) { ResumeRailItem(lastRunning, compact, iconOnly, a.onResume) }
+        ) { ResumeRailItem(lastRunning, compact, iconOnly, onResume = a.onResume) }
     }
 }
 
@@ -196,8 +198,10 @@ internal fun SideRail(
 internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "steam" -> R.string.rail_steam to Icons.Filled.SportsEsports
     "games" -> R.string.rail_games to Icons.Filled.GridView
+    "frozen" -> R.string.frozen_session to Icons.Outlined.AcUnit
     "soundtracks" -> R.string.rail_music to SoundtrackIcon
     "stores" -> R.string.rail_stores to Icons.Filled.LocalOffer
+    PORTS_TAB -> R.string.rail_ports to Icons.Filled.DataObject
     "downloads" -> R.string.stores_tab_downloads to Icons.Filled.Download
     "desktop" -> R.string.rail_desktop to Icons.Filled.DesktopWindows
     "components" -> R.string.rail_components to Icons.Filled.Layers
@@ -219,6 +223,7 @@ internal fun railBadge(s: FrontEndState, key: String, setupNeedsAttention: Boole
     "setup" -> setupNeedsAttention
     "sync" -> com.droiddeck.launcher.sync.Syncthing.needsAttention
     "updates" -> s.updates.hasUpdate
+    PORTS_TAB -> com.droiddeck.launcher.ports.PortsState.updates.isNotEmpty()
     NavTabs.MORE -> NavTabs.more(s).any { it != NavTabs.MORE && railBadge(s, it, setupNeedsAttention) }
     else -> false
 }
@@ -322,6 +327,7 @@ private fun RailItem(
 private fun ResumeRailItem(name: String, compact: Boolean, iconOnly: Boolean, onResume: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
+    val live = pal.good
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
     val hovered by src.collectIsHoveredAsState()
@@ -336,7 +342,7 @@ private fun ResumeRailItem(name: String, compact: Boolean, iconOnly: Boolean, on
             .padding(top = 6.dp)
             .width(if (iconOnly) 52.dp else 80.dp)
             .clip(Shape14)
-            .background(pal.good.copy(alpha = if (focused || hovered) 0.20f else 0.12f))
+            .background(live.copy(alpha = if (focused || hovered) 0.20f else 0.12f))
             .glideBorder(focused, Shape14, pal.signal)
             .hoverable(src)
             .clickable(interactionSource = src, indication = LocalIndication.current, role = Role.Button, onClick = onResume)
@@ -344,8 +350,8 @@ private fun ResumeRailItem(name: String, compact: Boolean, iconOnly: Boolean, on
             .padding(vertical = if (iconOnly) 15.dp else if (compact) 6.dp else 9.dp, horizontal = 4.dp),
     ) {
         Box(modifier = Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-            if (!still) Box(modifier = Modifier.size(14.dp).graphicsLayer { scaleX = ringScale; scaleY = ringScale; alpha = (1.6f - ringScale) / 1.2f }.border(1.5.dp, pal.good, CircleShape))
-            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(pal.good))
+            if (!still) Box(modifier = Modifier.size(14.dp).graphicsLayer { scaleX = ringScale; scaleY = ringScale; alpha = (1.6f - ringScale) / 1.2f }.border(1.5.dp, live, CircleShape))
+            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(live))
         }
         if (!iconOnly) {
             Text(stringResource(R.string.resume_session), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1, softWrap = false)

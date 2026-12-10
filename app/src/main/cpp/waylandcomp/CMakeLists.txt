@@ -82,6 +82,16 @@ if (TARGET dxbc AND EXISTS ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_governor.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_jni.cpp
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_npu_host.cpp
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_client.c
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_engine.c
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_local.c
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_params_fit.c
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_params_model.c
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_params_pack.c
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_params_spv.c
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_pipe.c
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_rpc.c
             ${DROIDDECK_FRAMEGEN_DDFG_DIR}/framegen.cpp
             ${DROIDDECK_FRAMEGEN_DDFG_DIR}/ddfg_vkd.cpp
             ${DROIDDECK_FRAMEGEN_DDFG_DIR}/ddfg_engine.cpp
@@ -96,7 +106,14 @@ if (TARGET dxbc AND EXISTS ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
             DDFG_UPSTREAM="${DDFG_UPSTREAM}"
             DDFG_CHAIN_HASH="${DDFG_CHAIN_HASH}"
     )
-    target_link_libraries(droiddeckwayland dxbc atomic zerofg::zerofg)
+    # The engine's parameters are defined bit for bit by arithmetic in source order.
+    set_source_files_properties(
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_params_fit.c
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_params_model.c
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_params_pack.c
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_params_spv.c
+            PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+    target_link_libraries(droiddeckwayland dxbc atomic zerofg::zerofg m)
 else()
     message(STATUS "droiddeckwayland: frame-generation engines NOT built in (standalone build): stub")
     target_sources(droiddeckwayland PRIVATE src/framegen_engine_stub.c)
