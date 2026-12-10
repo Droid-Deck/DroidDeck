@@ -1781,8 +1781,50 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
     return ok;
 }
 
+// The pack is our own download, but a damaged one must fail here (the caller falls back to the GPU) instead of
+// indexing past the tensor table, the 4 dimensions or the payload while the graph is built.
+static int wpack_valid(const uint8_t *wpk, size_t wpk_sz, const char *graph_name) {
+    WlWpkHeader hdr;
+    memcpy(&hdr, wpk, sizeof hdr);
+    size_t tensors_off = sizeof(WlWpkHeader) + WL_FSR4_PASS0_WB_BYTES;
+    size_t ops_off = tensors_off + (size_t)hdr.num_tensors * sizeof(WlWpkTensor);
+    size_t payload_off = ops_off + (size_t)hdr.num_ops * sizeof(WlWpkOp);
+    if (payload_off + hdr.payload_bytes > wpk_sz) {
+        set_qnn_err("qnn_wpk_trunc");
+        F4_LOGE("%s wpack truncated (%zu < %zu)", graph_name ? graph_name : "?", wpk_sz, payload_off + hdr.payload_bytes);
+        return 0;
+    }
+    for (uint32_t i = 0; i < hdr.num_tensors; i++) {
+        WlWpkTensor td;
+        memcpy(&td, wpk + tensors_off + (size_t)i * sizeof td, sizeof td);
+        int is_static = td.kind == WPK_TK_STATIC_U8 || td.kind == WPK_TK_STATIC_S32 || td.kind == WPK_TK_STATIC_S8;
+        if (td.kind > WPK_TK_STATIC_S8 || td.rank > 4 ||
+            (is_static && (uint64_t)td.data_offset + td.data_size > hdr.payload_bytes)) {
+            set_qnn_err("qnn_wpk_tensor_%u", i);
+            F4_LOGE("%s wpack tensor %u invalid (kind=%u rank=%u data=%u+%u payload=%u)", graph_name ? graph_name : "?",
+                    i, td.kind, td.rank, td.data_offset, td.data_size, hdr.payload_bytes);
+            return 0;
+        }
+    }
+    for (uint32_t i = 0; i < hdr.num_ops; i++) {
+        WlWpkOp od;
+        memcpy(&od, wpk + ops_off + (size_t)i * sizeof od, sizeof od);
+        int bad = od.op_type < WPK_OP_CONV2D || od.op_type > WPK_OP_PAD_HW ||
+                  od.num_ins == 0 || od.num_ins > 3 || od.out_id >= hdr.num_tensors;
+        for (uint32_t k = 0; !bad && k < od.num_ins; k++) bad = od.in_ids[k] >= hdr.num_tensors;
+        if (bad) {
+            set_qnn_err("qnn_wpk_op_%u", i);
+            F4_LOGE("%s wpack op %u invalid (type=%u ins=%u out=%u tensors=%u)", graph_name ? graph_name : "?",
+                    i, od.op_type, od.num_ins, od.out_id, hdr.num_tensors);
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int compile_wpack_to_cache_locked(const char *fsr4_dir, const uint8_t *wpk, size_t wpk_sz,
                                          const char *cache_rel, const char *graph_name) {
+    if (!wpack_valid(wpk, wpk_sz, graph_name)) return 0;
     if (compile_wpack_attempt_locked(fsr4_dir, wpk, wpk_sz, cache_rel, graph_name, 1)) return 1;
     F4_LOGW("HTP compile(%s) with custom O=3/VTCM=8 config failed (%s); retrying with default graph config",
             graph_name ? graph_name : "?", g_qnn_last_err);
