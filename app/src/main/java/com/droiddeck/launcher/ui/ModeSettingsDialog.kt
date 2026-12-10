@@ -321,7 +321,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 format = { "$it%" }, onChange = a.onUpscaleSharpness,
             )
             if (SessionPrefs.upscalerIsSpatial(s.upscaler) && s.frameGen.engine != FrameGen.ENGINE_OFF) {
-                // No session is behind this dialog, so the line states Auto's rule and names no order in use.
+                // This dialog reads no session's state, so the line states Auto's rule and names no order in use.
                 val orderHint = if (s.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) {
                     stringResource(SessionPrefs.autoUpscaleOrderRule(s.upscaler, s.frameGen))
                 } else null
