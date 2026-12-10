@@ -682,10 +682,18 @@ void wl_retire_flush(WlRetire *r) {
 void wl_retire_destroy(WlRetire *r) {
     if (!r) return;
     if (!r->closing) wl_retire_flush(r);
+    uint32_t queued = 0;
     for (uint32_t i = 0; i < r->nfence; i++) {
-        if (r->fences[i].fence != VK_NULL_HANDLE) r->vk.DestroyFence(r->vk.device, r->fences[i].fence, NULL);
-        free(r->fences[i].cover);
+        FenceEnt *f = &r->fences[i];
+        // Still queued when the device could not be waited for: left alone rather than destroyed while in use.
+        if (f->fence != VK_NULL_HANDLE && f->state == FENCE_BUSY &&
+            r->vk.GetFenceStatus(r->vk.device, f->fence) == VK_NOT_READY)
+            queued++;
+        else if (f->fence != VK_NULL_HANDLE)
+            r->vk.DestroyFence(r->vk.device, f->fence, NULL);
+        free(f->cover);
     }
+    if (queued) dd_upscale_log(DD_LOG_WARN, RT_TAG, "%u completion fences still queued at destruction are not destroyed", queued);
     free(r->fences);
     free(r->carry);
     free(r->recs);
