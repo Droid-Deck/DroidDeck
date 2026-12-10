@@ -20,6 +20,8 @@ VELA_LITE_DIR = None
 WEIGHTS_BIN   = None
 OUT_WPACK     = None
 
+LITE_SHADERS = ("0002.comp", "0005.comp", "0007.comp")
+
 WPK_MAGIC   = 0x314B505734525346  # "FSR4WPK1"
 WPK_VERSION = 1
 PASS0_PAD   = 1056  # Must match WL_FSR4_PASS0_WB_BYTES (1056) in fsr4_qnn.h!
@@ -82,9 +84,7 @@ def load_all_weights(vela_lite_dir=None, weights_bin=None):
     init_i32 = np.frombuffer(init_bytes, dtype="<i4")
     init_i8  = np.frombuffer(init_bytes, dtype=np.int8)
 
-    s02 = (vela_lite_dir / "0002.comp").read_text(encoding="utf-8")
-    s05 = (vela_lite_dir / "0005.comp").read_text(encoding="utf-8")
-    s07 = (vela_lite_dir / "0007.comp").read_text(encoding="utf-8")
+    s02, s05, s07 = ((vela_lite_dir / n).read_text(encoding="utf-8") for n in LITE_SHADERS)
 
     # ---- Block 1 (0002.comp) ----
     # L1_c3: _935[576] = 2304 B. Index: ((256*dx + 768*dy + ic) + 16*oc) -> shape (dy=3, dx=3, oc=16, ic=16)
@@ -251,8 +251,9 @@ class GraphPacker:
 
 
 def build_pack():
-    if OUT_WPACK.exists() and WEIGHTS_BIN.exists() and OUT_WPACK.samefile(WEIGHTS_BIN):
-        sys.exit(f"{OUT_WPACK} is the same file as {WEIGHTS_BIN}; pick another output path")
+    for src in (WEIGHTS_BIN, *(VELA_LITE_DIR / n for n in LITE_SHADERS)):
+        if OUT_WPACK.exists() and src.exists() and OUT_WPACK.samefile(src):
+            sys.exit(f"{OUT_WPACK} is the same file as {src}; pick another output path")
     W = load_all_weights()
     gp = GraphPacker()
 
