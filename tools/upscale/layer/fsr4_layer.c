@@ -2293,11 +2293,13 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
         uint64_t ack_val = seq & WLFSR4_ACK_SEQ_MASK;
         if (rc >= 1) ack_val |= WLFSR4_ACK_WORK_BIT;
         if (rc == 2 && dres.npu_used) ack_val |= WLFSR4_ACK_NPU_ACTIVE_BIT;
+        // No work and no copy either: the output cannot take a transfer (wl_fsr4_pipe_dispatch's contract).
+        if (rc == WL_FSR4_DISPATCH_UNSUPPORTED) ack_val |= WLFSR4_ACK_UNSUPPORTED_BIT;
         __atomic_store_n(&mbox->layer_caps, wl_fsr4_pipe_caps(d->pipe), __ATOMIC_RELAXED);
         __atomic_store_n(&mbox->npu_dispatches, dres.dispatches, __ATOMIC_RELAXED);
         __atomic_store_n(&mbox->last_htp_us, dres.htp_us, __ATOMIC_RELAXED);
         __atomic_store_n(&mbox->last_gpu_us, dres.gpu_us, __ATOMIC_RELAXED);
-        __atomic_store_n(&mbox->last_status, (uint32_t)(rc == 2 ? 0u : (rc == 1 ? 1u : 2u)), __ATOMIC_RELAXED);
+        __atomic_store_n(&mbox->last_status, (uint32_t)(rc == 2 ? 0u : (rc == 1 ? 1u : (rc == WL_FSR4_DISPATCH_UNSUPPORTED ? 3u : 2u))), __ATOMIC_RELAXED);
         __atomic_store_n(&mbox->ack, ack_val, __ATOMIC_RELEASE);
         __atomic_add_fetch(&mbox->ack_count, 1u, __ATOMIC_RELAXED);
         const char *tag = dres.backend_tag;
