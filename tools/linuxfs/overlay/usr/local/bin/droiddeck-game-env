@@ -2291,7 +2291,7 @@ def main():
                 env = dict(env, **installer)
                 print("droiddeck-game-env: invalid configuration; using inherited environment", file=sys.stderr)
         if waiting:
-            env, upscale_notes = upscale_settings(env, prefix_path, command[2] if len(command) > 2 else None, app_id)
+            env, upscale_notes = upscale_settings(env, prefix_path, store_game_exe(command[2]) if len(command) > 2 else None, app_id)
             for note in upscale_notes:
                 print("droiddeck-game-env: " + note, file=sys.stderr)
             before_debug = env
