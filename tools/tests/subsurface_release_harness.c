@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,9 +23,11 @@ void wl_list_remove(struct wl_list *elm) {
 int wl_list_empty(const struct wl_list *list) { return list->next == list; }
 
 struct wl_listener { struct wl_list link; void (*notify)(struct wl_listener *, void *); };
-struct wl_resource { struct wl_list listeners; int acquired, releases, errors; };
+struct wl_resource { struct wl_list listeners; int acquired, releases, errors; uint64_t mark; };
 struct dmabuf_buffer { int unused; };
 enum surface_role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_SUBSURFACE };
+/* These release fixtures exercise legacy attachments, which own no acquire FD. */
+#define dd_frame_acquire_clear(slot) ((void)0)
 struct surface {
     struct wl_list link;
     struct wl_resource *dmabuf;
@@ -32,6 +35,7 @@ struct surface {
     struct wl_listener dmabuf_destroy;
     int64_t next_release_ns;
     int releases_pending;
+    int release_pace_open;
     enum surface_role role;
     struct surface *parent;
     int sub_desync;
@@ -50,6 +54,9 @@ static struct dmabuf_buffer g_buf;
 
 static int64_t now_ns(void) { return g_now; }
 static void perf_note_release(int64_t since) { (void)since; }
+static int g_pace_logs;
+static void describe(const struct surface *s, char *out, size_t size) { (void)s; snprintf(out, size, "surface"); }
+static void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; g_pace_logs++; }
 static int buffer_release_blocked(struct wl_resource *b) { (void)b; return 0; }
 static int ahb_swapchain_defer_release(struct dmabuf_buffer *b, struct wl_resource *r, struct surface *s, int paced) {
     (void)b; (void)r; (void)s; (void)paced;
@@ -64,7 +71,13 @@ static int timerfd_settime(int fd, int flags, const struct itimerspec *its, stru
     g_armed = (int64_t)its->it_value.tv_sec * 1000000000LL + its->it_value.tv_nsec;
     return 0;
 }
+static uint64_t g_mark, g_passed;
+static int g_settles;
+static uint64_t vkp_queue_mark(void) { return g_mark > g_passed ? g_mark : 0; }
+static int vkp_queue_passed(uint64_t mark) { return mark <= g_passed; }
+static void vkp_queue_settle(void) { g_settles += g_mark > g_passed; g_passed = g_mark; }
 static void send_buffer_release(struct wl_resource *b) {
+    assert(g_mark <= g_passed || b->mark <= g_passed);
     b->releases++;
     if (b->acquired) b->acquired = 0;
     else b->errors++;
@@ -300,6 +313,109 @@ static void set_desync_frees_held_release(void) {
     check(&d, 0);
 }
 
+static void never_waits_toplevel(void) {
+    struct surface s;
+    enum { FRAMES = 40 };
+    struct wl_resource b[FRAMES];
+    surface_init(&s, ROLE_TOPLEVEL, NULL);
+    g_fps_limit = 60;
+    const int64_t interval = 1000000000LL / 60;
+    for (int i = 0; i < FRAMES; i++) {
+        buffer_init(&b[i]);
+        present(&b[i]);
+        commit(&s, &b[i]);
+        assert(s.releases_pending <= RELEASE_PACE_DEPTH);
+        assert(g_armed <= g_now + (RELEASE_PACE_DEPTH + 1) * interval);
+    }
+    int released = 0;
+    for (int i = 0; i < FRAMES; i++) released += b[i].releases;
+    assert(released == FRAMES - 1 - RELEASE_PACE_DEPTH);
+    assert(g_pace_logs == 1);
+    timer_fires(g_now + 1000000000LL);
+    for (int i = 0; i < FRAMES - 1; i++) check(&b[i], 1);
+    check(&b[FRAMES - 1], 0);
+}
+
+static void never_waits_sync_child(void) {
+    struct surface root, child;
+    enum { FRAMES = 40 };
+    struct wl_resource b[FRAMES];
+    surface_init(&root, ROLE_TOPLEVEL, NULL);
+    surface_init(&child, ROLE_SUBSURFACE, &root);
+    g_fps_limit = 60;
+    for (int i = 0; i < FRAMES; i++) {
+        buffer_init(&b[i]);
+        present(&b[i]);
+        commit(&child, &b[i]);
+        commit(&root, NULL);
+        assert(child.releases_pending <= RELEASE_PACE_DEPTH);
+    }
+    int released = 0;
+    for (int i = 0; i < FRAMES; i++) released += b[i].releases;
+    assert(released == FRAMES - 1 - RELEASE_PACE_DEPTH);
+    present(&b[0]);
+    check(&b[FRAMES - 1], 0);
+}
+
+static void deep_fixed_pool_stays_paced(void) {
+    struct surface s;
+    enum { POOL = RELEASE_PACE_DEPTH, FRAMES = 120 };
+    struct wl_resource b[POOL];
+    int used[POOL] = {0};
+    surface_init(&s, ROLE_TOPLEVEL, NULL);
+    g_fps_limit = 60;
+    const int64_t interval = 1000000000LL / 60;
+    for (int i = 0; i < POOL; i++) buffer_init(&b[i]);
+    const int64_t start = g_now;
+    for (int i = 0; i < FRAMES; i++) {
+        struct wl_resource *next = &b[i % POOL];
+        while (used[i % POOL] && next->releases < used[i % POOL]) timer_fires(g_armed);
+        present(next);
+        commit(&s, next);
+        used[i % POOL]++;
+        assert(s.releases_pending < POOL);
+    }
+    assert(g_pace_logs == 0);
+    assert(g_now - start >= (FRAMES - POOL) * interval - interval);
+}
+
+/* Each buffer is read by a frame the GPU has not come to yet: it is released when that frame is through, and not before. */
+static void read_by_a_queued_frame(void) {
+    struct surface s;
+    struct wl_resource a, b, c, d;
+    surface_init(&s, ROLE_TOPLEVEL, NULL);
+    buffer_init(&a); buffer_init(&b); buffer_init(&c); buffer_init(&d);
+    g_release_unpaced = 1;
+    present(&a); commit(&s, &a); a.mark = ++g_mark;
+    present(&b); commit(&s, &b); b.mark = ++g_mark;
+    present(&c); commit(&s, &c); c.mark = ++g_mark;
+    check(&a, 0); check(&b, 0);
+    assert(g_armed > g_now && g_armed <= g_now + 2000000);
+    timer_fires(g_armed);
+    check(&a, 0);
+    g_passed = 2;
+    timer_fires(g_armed);
+    check(&a, 1); check(&b, 1); check(&c, 0);
+    assert(g_settles == 0);
+
+    /* unpaced: the GPU is waited for */
+    drop_dmabuf(&s, 0);
+    check(&c, 1);
+    assert(g_settles == 1);
+
+    /* nothing queued: released at once, as ever */
+    present(&d); commit(&s, &d); commit(&s, NULL);
+    check(&d, 1);
+    assert(g_settles == 1);
+
+    /* no timer to look again: the GPU is waited for */
+    g_release_timer_fd = -1;
+    present(&a); commit(&s, &a); a.mark = ++g_mark;
+    commit(&s, NULL);
+    check(&a, 2);
+    assert(g_settles == 2);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     wl_list_init(&g_surfaces);
@@ -313,6 +429,10 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "destroyed")) holder_destroyed();
     else if (!strcmp(argv[1], "nested")) desync_parent_holds_sync_grandchild();
     else if (!strcmp(argv[1], "set-desync")) set_desync_frees_held_release();
+    else if (!strcmp(argv[1], "never-waits")) never_waits_toplevel();
+    else if (!strcmp(argv[1], "never-waits-sync")) never_waits_sync_child();
+    else if (!strcmp(argv[1], "deep-pool")) deep_fixed_pool_stays_paced();
+    else if (!strcmp(argv[1], "queued")) read_by_a_queued_frame();
     else return 2;
     return 0;
 }

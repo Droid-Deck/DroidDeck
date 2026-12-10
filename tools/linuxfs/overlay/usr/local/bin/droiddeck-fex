@@ -71,6 +71,7 @@ RUNTIME_LIBRARIES = (("libc.so.6", b"GLIBC_"), ("libstdc++.so.6", b"GLIBCXX_"))
 VERSION_NAME = re.compile(rb"GLIBC(?:XX)?_[0-9][0-9.]*[0-9]")
 BUNDLE_DEPTH = 3
 THUNKS = {"GL": 1, "Vulkan": 1}
+WAYLAND_THUNKS = {"WaylandClient": "libwayland-client-guest.so", "EGL": "libEGL-guest.so", "WaylandEGL": "libwayland-egl-guest.so"}
 X86 = {3: "i386", 62: "x86_64"}
 ARM = {40: "arm", 183: "arm64"}
 SCAN_DEPTH = 4
@@ -448,13 +449,20 @@ def install_preloads(root):
     write_if_changed(os.path.join(root, "etc", "asound.conf"), ASOUND_CONF)
 
 
+def enabled_thunks(fex):
+    thunks = dict(THUNKS)
+    if all(os.path.isfile(os.path.join(fex["guest_thunks"], name)) for name in WAYLAND_THUNKS.values()):
+        thunks.update(dict.fromkeys(WAYLAND_THUNKS, 1))
+    return thunks
+
+
 def write_config(fex, root):
     config = {"Config": {"RootFS": root}}
     if fex["host_thunks"] and fex["guest_thunks"] and fex["thunks_db"]:
         config["Config"]["ThunkHostLibs"] = fex["host_thunks"]
         config["Config"]["ThunkGuestLibs"] = fex["guest_thunks"]
-        config["ThunksDB"] = dict(THUNKS)
-        write_if_changed(os.path.join(CONFIG_DIR, "ThunksConfig.json"), json.dumps({"ThunksDB": dict(THUNKS)}, indent=2) + "\n")
+        config["ThunksDB"] = enabled_thunks(fex)
+        write_if_changed(os.path.join(CONFIG_DIR, "ThunksConfig.json"), json.dumps({"ThunksDB": config["ThunksDB"]}, indent=2) + "\n")
     write_if_changed(os.path.join(CONFIG_DIR, "Config.json"), json.dumps(config, indent=2) + "\n")
 
 
@@ -656,7 +664,7 @@ def data_dir(env):
     return DATA_DIR
 
 
-def guest_environment(fex, env):
+def guest_environment(fex, env, keep_compat=False):
     result = dict(env)
     data = data_dir(env)
     for directory in (CONFIG_DIR, data, CACHE_DIR):
@@ -664,7 +672,7 @@ def guest_environment(fex, env):
     result["FEX_APP_CONFIG_LOCATION"] = CONFIG_DIR + "/"
     result["FEX_APP_DATA_LOCATION"] = data + "/"
     result["FEX_APP_CACHE_LOCATION"] = CACHE_DIR + "/"
-    if result.get("STEAM_COMPAT_DATA_PATH"):
+    if result.get("STEAM_COMPAT_DATA_PATH") and not keep_compat:
         short = data if data != DATA_DIR else "/tmp/fex"
         os.makedirs(short, exist_ok=True)
         result["STEAM_COMPAT_DATA_PATH"] = short
@@ -674,6 +682,10 @@ def guest_environment(fex, env):
     if "aarch64" in result.get("GCONV_PATH", ""):
         result["GCONV_PATH"] = ""
     result.setdefault("GC_DISABLE_INCREMENTAL", "1")
+    if not result.get("COMPlus_INTERNAL_ThreadSuspendInjection"):
+        if not result.get("DOTNET_INTERNAL_ThreadSuspendInjection"):
+            result["DOTNET_INTERNAL_ThreadSuspendInjection"] = "0"
+        result["COMPlus_INTERNAL_ThreadSuspendInjection"] = result["DOTNET_INTERNAL_ThreadSuspendInjection"]
     if fex["portable"]:
         result["FEX_PORTABLE"] = "1"
     else:
@@ -738,9 +750,12 @@ def vulkan_thunk_loads(fex, folder):
 
 
 def required_runtime(program):
-    text = read_text(os.path.join(os.path.dirname(program), "toolmanifest.vdf")) or ""
-    match = re.search(r'"require_tool_appid"\s+"(\d+)"', text)
-    return match.group(1) if match and match.group(1) in RUNTIMES else SNIPER_APPID
+    folder = os.path.dirname(program)
+    for name in ("toolmanifest.vdf.droiddeck-orig", "toolmanifest.vdf"):
+        match = re.search(r'"require_tool_appid"\s+"(\d+)"', read_text(os.path.join(folder, name)) or "")
+        if match and match.group(1) in RUNTIMES:
+            return match.group(1)
+    return SNIPER_APPID
 
 
 def resolve(program, env):
@@ -749,7 +764,7 @@ def resolve(program, env):
     return shutil.which(program, path=env.get("PATH")) or program
 
 
-def launch(command, env, mode, decide=None):
+def launch(command, env, mode, decide=None, keep_compat=False):
     program = resolve(command[0], env)
     use = mode == "on" or (mode == "auto" and needs_fex(decide or program))
     if not use:
@@ -757,7 +772,7 @@ def launch(command, env, mode, decide=None):
     fex = prepare(required_runtime(program))
     if fex is None:
         return 126
-    guest = guest_environment(fex, env)
+    guest = guest_environment(fex, env, keep_compat)
     x86_64 = elf_arch(program) != "i386"
     thunks = "on" if "FEX_THUNKCONFIG" in guest else "off"
     folder = decide if decide and os.path.isdir(decide) else os.path.dirname(program)
@@ -769,7 +784,7 @@ def launch(command, env, mode, decide=None):
     return os.execve(fex["bin"], [fex["bin"], program] + command[1:], guest)
 
 
-def game_environment(env, command):
+def game_environment(env, command, proton=None):
     try:
         game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
         env = game_env["game_gpu"](env)
@@ -788,7 +803,17 @@ def game_environment(env, command):
                 config = json.load(source)
         except FileNotFoundError:
             config = {"version": 1}
-        return game_env["apply_config"](env, config, str(app), fixes)
+        env = game_env["apply_config"](env, config, str(app), fixes)
+        if proton and len(proton) > 2 and proton[1] == "waitforexitandrun":
+            note = game_env["mono_code_tracking"](game.exe, env)
+            if note:
+                say(note)
+            logged = game_env["apply_game_debug_logs"](env, config)
+            if logged is not env:
+                say("game debug logs enabled for this launch")
+            env = game_env["game_logs"](proton, logged, str(app))
+            game_env["GAME_DEBUG"]["cap_proton_log"](env)
+        return env
     except FileNotFoundError:
         return env
     except Exception as error:
@@ -951,7 +976,7 @@ def parse_run(args):
 
 def main(argv):
     if not argv:
-        say("usage: droiddeck-fex steam VERB CMD... | run [--mode auto|on|off] [--for PATH] [--] CMD... | needs PATH | extract IMAGE | prepare | status")
+        say("usage: droiddeck-fex steam VERB CMD... | proton PROTON VERB CMD... | run [--mode auto|on|off] [--for PATH] [--] CMD... | needs PATH | extract IMAGE | prepare | update | status")
         return 2
     action, args = argv[0], list(argv[1:])
     if action == "steam":
@@ -963,6 +988,10 @@ def main(argv):
         if not command:
             return 2
         return launch(command, game_environment(dict(os.environ), command), os.environ.get("DROIDDECK_FEX", "auto"))
+    if action == "proton":
+        if len(args) < 2:
+            return 2
+        return launch(args, game_environment(dict(os.environ), args[2:] or args, args), "on", keep_compat=True)
     if action == "run":
         try:
             mode, decide, command = parse_run(args)
@@ -984,6 +1013,10 @@ def main(argv):
         return extract(args[0])
     if action == "prepare":
         return 0 if prepare() else 1
+    if action == "update":
+        with locked():
+            update_own_fex()
+        return 0
     if action == "status":
         with locked():
             status = describe(fex_install(), runtime_platform(), graphics_platform())

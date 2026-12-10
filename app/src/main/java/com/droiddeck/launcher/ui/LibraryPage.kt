@@ -17,6 +17,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -139,7 +140,8 @@ internal class LibraryEntry(
     val game: Library.SteamGame?, val item: CatalogItem?, val installed: Boolean,
 ) {
     val storeKey: String? get() = item?.key ?: game?.storeId?.let { "${game.source}:$it" }
-    val favoriteKey: String get() = storeKey ?: key
+    /** A Steam game keeps the key it has once the Steam client lists it, so favoriting it before the install carries over. */
+    val favoriteKey: String get() = if (item?.store == Store.STEAM) "app:${item.id}" else storeKey ?: key
 }
 
 internal fun libraryEntries(
@@ -149,6 +151,7 @@ internal fun libraryEntries(
     val out = ArrayList<LibraryEntry>()
     for (g in games.sortedBy { it.library == Library.XBOX_CLOUD }) {
         if (g.library == Library.EPIC_LAUNCHER) continue
+        if (Library.fromSteamClient(g)) claimed.add("${Store.STEAM.id}:${g.appId}")
         val storeKey = g.storeId?.let { "${g.source}:$it" }
         val item = storeKey?.let { k -> Store.byId(g.source)?.let { st -> owned[st]?.firstOrNull { it.key == k } } }
         if (storeKey != null) {
@@ -160,7 +163,7 @@ internal fun libraryEntries(
     }
     for (store in Store.entries) for (item in owned[store].orEmpty()) {
         if (!claimed.add(item.key)) continue
-        out += LibraryEntry(GameRef.key(item), store.id, item.title, null, item, installed = item.key in installedStore)
+        out += LibraryEntry(GameRef.key(item), store.librarySource, item.title, null, item, installed = item.key in installedStore)
     }
     return out.distinctBy { it.key }
 }
@@ -193,14 +196,18 @@ internal fun librarySources(
         }
 }
 
+internal fun alwaysLibraryTabs(signedIn: Collection<Store>, stores: Boolean, soundMode: Boolean): Set<String> =
+    (if (soundMode) emptyList() else signedIn.map { it.librarySource }).toSet() +
+        listOfNotNull(Library.ADDED.takeIf { stores }, Store.BATTLENET.id.takeIf { stores })
+
 internal object LibraryDisplay {
     const val DEFAULT_LEVEL = 2
     val scales = listOf(0.75f, 0.875f, 1f, 1.2f, 1.45f)
     var level by mutableIntStateOf(DEFAULT_LEVEL)
         private set
-    var title by mutableStateOf(true)
+    var title by mutableStateOf(false)
         private set
-    var size by mutableStateOf(true)
+    var size by mutableStateOf(false)
         private set
 
     fun load(context: android.content.Context) {
@@ -276,7 +283,7 @@ private fun NotInstalledRow(count: Int, expanded: Boolean, keys: Modifier, onFoc
 internal fun libraryColumns(width: Int, base: Int, gap: Int, level: Int): Int =
     (((width + gap) / (base + gap)).coerceAtLeast(1) + LibraryDisplay.DEFAULT_LEVEL - level).coerceAtLeast(1)
 
-private class LevelCells(private val base: androidx.compose.ui.unit.Dp, private val level: Int) : GridCells {
+internal class LevelCells(private val base: androidx.compose.ui.unit.Dp, private val level: Int) : GridCells {
     override fun androidx.compose.ui.unit.Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): List<Int> {
         val count = libraryColumns(availableSize, base.roundToPx(), spacing, level)
         val usable = (availableSize - spacing * (count - 1)).coerceAtLeast(0)
@@ -297,7 +304,7 @@ internal object LibraryView {
     fun showOwned(context: android.content.Context, store: Store) {
         SessionPrefs.setLibraryShowUninstalled(context, true)
         ownedRequest++
-        source = store.id
+        source = store.librarySource
         query = ""
         focusFirst = true
     }
@@ -372,7 +379,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
         .map { it.store.id }.toSet()
     val sources = librarySources(
         all, storeTabs.map { it.store.id },
-        listOfNotNull(Store.ITCH.id.takeIf { itchSignedIn && !soundMode }, Store.GAMEJOLT.id.takeIf { gameJoltSignedIn && !soundMode }, Library.ADDED.takeIf { stores }).toSet() + signInChips,
+        alwaysLibraryTabs(owned.keys, stores, soundMode) + signInChips,
         favorites, concealed,
         offStores = if (soundMode) emptySet() else storeTabs.filterNot { it.shown }.map { it.store.id }.toSet(),
         places = if (soundMode) DEFAULT_LIBRARY_PLACES else StoreTabsState.libraryPlaces,
@@ -525,13 +532,11 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
     val grid = remember { LazyGridState() }
     val detailScroll = rememberScrollState()
     var cycled by remember { mutableIntStateOf(0) }
-    var gridFocused by remember { mutableStateOf(false) }
     LaunchedEffect(source, sort) { grid.scrollToItem(0) }
     LaunchedEffect(cycled) {
         if (cycled == 0 || ff == null || inputMode.inputMode != androidx.compose.ui.input.InputMode.Keyboard) return@LaunchedEffect
-        focusWithinFrames({ gridFocused }) {
-            if (ff.firstTileAttached > 0) ff.firstTile else ff.items["libchip:$source"] ?: FocusRequester.Default
-        }
+        val chip = "libchip:$source"
+        holdFocus({ ff.last == chip }) { ff.items[chip] }
     }
     CardDetailHost(
         open, detailScroll,
@@ -557,7 +562,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
                     else { focusManager.clearFocus(force = true); onSelect(it) }
                 },
                 searchCleared = open != null,
-                onFocus = { gridFocused = it },
+                onFocus = {},
                 soundMode = soundMode,
                 wallArt = { wallTiles(all.filterNot(concealed).mapNotNull { entryArt(it, tall = true) }) },
                 emptyText = when {
@@ -630,7 +635,8 @@ private fun LibraryGrid(
     // A search that matches nothing keeps the toolbar, so the search can still be cleared.
     val customEmpty = !soundMode && source == Library.ADDED && visible.isEmpty() && hiddenUninstalled == 0 && LibraryView.query.isBlank()
     val splash = !soundMode && (signInStore != null || customEmpty)
-    val headerItems = (if (splash) 1 else 2) + (if (sizesPending) 1 else 0) + syncing.size
+    val showHeader = !splash || source == Store.BATTLENET.id
+    val headerItems = (if (showHeader) 2 else 1) + (if (sizesPending) 1 else 0) + syncing.size
     val expanded = showUninstalled == true
     val notInstalled = if (expanded) visible.count { !it.installed } else hiddenUninstalled
     val toggleAt = when {
@@ -746,25 +752,28 @@ private fun LibraryGrid(
             }
         }
     }
+    val manage = !soundMode && !s.shortcutPicker
     LazyVerticalGrid(
         columns = if (listMode) GridCells.Fixed(1) else remember(baseWidth, level) { LevelCells(baseWidth, level) }, state = grid,
-        modifier = Modifier.fillMaxSize().onFocusChanged { onFocus(it.hasFocus) }.focusGroup().bumpers(onPrevious = { onCycle(-1) }, onNext = { onCycle(1) }).onSizeChanged {
-            val gap = with(density) { 10.dp.roundToPx() }
-            columns = if (listMode) 1 else libraryColumns(it.width, with(density) { baseWidth.roundToPx() }, gap, level)
-            gridH = it.height
-        },
+        modifier = Modifier.fillMaxSize().onFocusChanged { onFocus(it.hasFocus) }.focusGroup()
+            .then(if (sourceChipsShown(sources, manage)) Modifier.bumpers(onPrevious = { onCycle(-1) }, onNext = { onCycle(1) }) else Modifier)
+            .onSizeChanged {
+                val gap = with(density) { 10.dp.roundToPx() }
+                columns = if (listMode) 1 else libraryColumns(it.width, with(density) { baseWidth.roundToPx() }, gap, level)
+                gridH = it.height
+            },
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
     ) {
         val header: @Composable () -> Unit = {
             LibraryHeader(s, a, if (soundMode) total else visible.size + hiddenUninstalled, searchCleared, source == Store.XBOX.id, showUninstalled, onShowUninstalled, collections = Store.byId(source)?.takeIf { it == Store.ITCH || it == Store.GAMEJOLT }, soundMode = soundMode, onAddSoundtrack = onAddSoundtrack, onCollections = onCollections, source = source)
         }
-        val filters: @Composable () -> Unit = { LibraryFilters(sources, source, onSource, manage = !soundMode && !s.shortcutPicker) }
+        val filters: @Composable () -> Unit = { LibraryFilters(sources, source, onSource, manage) }
         item(key = if (soundMode) "header" else "filters", span = { GridItemSpan(maxLineSpan) }) {
             Box(Modifier.onSizeChanged { chipsH = it.height }) { Rise(0) { if (soundMode) header() else filters() } }
         }
         val splashHeight = with(density) { (gridH - chipsH).toDp() - 28.dp }.coerceAtLeast(300.dp)
-        if (!splash) item(key = if (soundMode) "filters" else "header", span = { GridItemSpan(maxLineSpan) }) { Rise(1) { if (soundMode) filters() else header() } }
+        if (showHeader) item(key = if (soundMode) "filters" else "header", span = { GridItemSpan(maxLineSpan) }) { Rise(1) { if (soundMode) filters() else header() } }
         for ((store, line) in syncing) item(key = "sync-${store.id}", span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                 Text(store.shortLabel + " · " + line, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -880,6 +889,12 @@ private fun LibraryHeader(
         clearSearchFocus = searchCleared, inlineWhenStacked = true,
         lead = soundLead,
     ) {
+        if (!soundMode && !s.shortcutPicker && source == Store.BATTLENET.id) {
+            SecondaryButton(
+                stringResource(R.string.bnet_open), enabled = !s.busy && DevPreview.library == LibraryPreview.OFF,
+                compact = true, modifier = Modifier.testTag("library-battlenet-open"), onClick = a.onBattleNet,
+            )
+        }
         if (soundMode) HeaderIconButton(stringResource(R.string.soundtracks_saved), Icons.Filled.BookmarkBorder, "collections", onClick = onCollections)
         if (!soundMode && DeveloperTools.on && DevPreview.shortcuts) LibraryPreviewButton()
         DisplayButton()
@@ -895,10 +910,13 @@ private fun LibraryHeader(
     if (s.steamGamesX64 && narrow) Box(Modifier.padding(top = 4.dp)) { ClientTag() }
 }
 
+private fun sourceChipsShown(sources: List<String>, manage: Boolean): Boolean =
+    (manage && sources.isNotEmpty()) || sources.size >= 2 || sources.singleOrNull() == LIBRARY_HIDDEN
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun LibraryFilters(sources: List<String>, source: String, onSource: (String) -> Unit, manage: Boolean) {
-    val chips = (manage && sources.isNotEmpty()) || sources.size >= 2 || sources.singleOrNull() == LIBRARY_HIDDEN
+internal fun LibraryFilters(sources: List<String>, source: String, onSource: (String) -> Unit, manage: Boolean) {
+    val chips = sourceChipsShown(sources, manage)
     if (!chips && !manage) return
     val pal = LocalPalette.current
     val keys = if (chips) listOf(LIBRARY_ALL) + sources else emptyList()
@@ -914,40 +932,52 @@ private fun LibraryFilters(sources: List<String>, source: String, onSource: (Str
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
         ) {
-            Box(Modifier.weight(1f).edgeFade(scroll).horizontalScroll(scroll)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
-                    for (id in keys) {
-                        val store = Store.byId(id)
-                        val dot = sourceDot(id)
-                        val label = when (id) {
-                            LIBRARY_ALL -> stringResource(R.string.stores_tab_all)
-                            Library.ADDED -> stringResource(R.string.library_custom_games)
-                            LIBRARY_FAVORITES -> stringResource(R.string.soundtracks_favorites)
-                            LIBRARY_HIDDEN -> stringResource(R.string.apps_filter_hidden)
-                            else -> store?.shortLabel ?: sourceLabel(id)
-                        }
-                        androidx.compose.runtime.key(id) {
-                            val reveal = remember { BringIntoViewRequester() }
-                            LaunchedEffect(source) { if (source == id) reveal.bringIntoView() }
-                            StoreChip(
-                                label = label, on = source == id, under = fillShown && highlighted == id, key = id, mark = dot ?: pal.signal,
-                                modifier = Modifier.bringIntoViewRequester(reveal).testTag("library-source-$id")
-                                    .onGloballyPositioned { bounds[id] = it.boundsInParent() },
-                                lead = {
-                                    if (dot != null) Box(Modifier.size(9.dp).background(dot, CircleShape))
-                                    else Icon(Icons.Filled.GridView, null, modifier = Modifier.size(14.dp))
-                                },
-                                onFocused = { focused = it },
-                                paneKey = "libchip:$id",
-                            ) { onSource(id) }
+            BoxWithConstraints(Modifier.weight(1f)) {
+                if (sourceTabsAsMenu(maxWidth, keys.size)) {
+                    TabMenu(
+                        keys.map { librarySourceChipLabel(it) }, keys.indexOf(source), { onSource(keys[it]) },
+                        chipModifier = Modifier.paneItem("libchip:$source"),
+                        leading = { i, _ -> LibrarySourceMark(sourceDot(keys[i])) },
+                    )
+                } else Box(Modifier.edgeFade(scroll).horizontalScroll(scroll)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
+                        for (id in keys) {
+                            val dot = sourceDot(id)
+                            androidx.compose.runtime.key(id) {
+                                val reveal = remember { BringIntoViewRequester() }
+                                LaunchedEffect(source) { if (source == id) reveal.bringIntoView() }
+                                StoreChip(
+                                    label = librarySourceChipLabel(id), on = source == id, under = fillShown && highlighted == id, key = id, mark = dot ?: pal.signal,
+                                    modifier = Modifier.bringIntoViewRequester(reveal).testTag("library-source-$id")
+                                        .onGloballyPositioned { bounds[id] = it.boundsInParent() },
+                                    lead = { LibrarySourceMark(dot) },
+                                    onFocused = { focused = it },
+                                    paneKey = "libchip:$id",
+                                ) { onSource(id) }
+                            }
                         }
                     }
+                    if (highlighted in keys) ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
                 }
-                if (highlighted in keys) ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
             }
             if (manage) ManageStoresChip()
         }
     }
+}
+
+@Composable
+private fun librarySourceChipLabel(id: String): String = when (id) {
+    LIBRARY_ALL -> stringResource(R.string.stores_tab_all)
+    Library.ADDED -> stringResource(R.string.library_custom_games)
+    LIBRARY_FAVORITES -> stringResource(R.string.soundtracks_favorites)
+    LIBRARY_HIDDEN -> stringResource(R.string.apps_filter_hidden)
+    else -> Store.byId(id)?.shortLabel ?: sourceLabel(id)
+}
+
+@Composable
+private fun LibrarySourceMark(dot: Color?) {
+    if (dot != null) Box(Modifier.size(9.dp).background(dot, CircleShape))
+    else Icon(Icons.Filled.GridView, null, modifier = Modifier.size(14.dp))
 }
 
 @Composable

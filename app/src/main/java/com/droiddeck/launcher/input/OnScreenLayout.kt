@@ -36,15 +36,25 @@ object OnScreenLayout {
     fun elements(context: Context, saved: SavedInputLayout?, width: Int, height: Int, safe: Rect,
         buttonsOnly: Boolean = false, dock: Dock? = null, rearButtons: Boolean? = null,
         trackpads: Boolean? = null): List<InputSurfaceElement> {
+        val placed = placeElements(context, saved, width, height, safe, buttonsOnly, dock, rearButtons, trackpads)
+        // Docked sticks stay visible and only pick up touches inside their own bounds.
+        return if (dock == null) placed else placed.map {
+            if (it.kind == InputElementKind.STICK) it.copy(hideWhenIdle = false, adaptiveCapture = false) else it
+        }
+    }
+
+    private fun placeElements(context: Context, saved: SavedInputLayout?, width: Int, height: Int, safe: Rect,
+        buttonsOnly: Boolean, dock: Dock?, rearButtons: Boolean?, trackpads: Boolean?): List<InputSurfaceElement> {
         if (saved == null) return emptyList()
         if (width <= 0 || height <= 0) return saved.elements
-        val layout = oriented(saved, dock?.portrait ?: (height > width))
+        val portrait = dock?.portrait ?: (height > width)
+        val layout = oriented(saved, portrait)
         val stored = layout.elements
         val generator = LegacyGamepadLayout(context, width, height, safe, layout.scale)
         val (reference, matched) = reference(context, layout, width, height)
         if (buttonsOnly && dock == null) return generator.buttonsOnly(stored) + fit(stored.filter { it.alwaysShown }, reference.first, reference.second, width, height, safe)
         if (dock?.portrait == true && !dock.grips && !matched && layout.aspect > 0f && layout.aspect < 1f && stored.any(::isGamepad))
-            return cluster(stored.filterNot { it.alwaysShown || isGamepad(it) && (it.id == KEYBOARD_ID || it.control in BAR) }, layout.aspect, width, height, safe)
+            return scaleDocked(context, cluster(stored.filterNot { it.alwaysShown || isGamepad(it) && (it.id == KEYBOARD_ID || it.control in BAR) }, layout.aspect, width, height, safe), ControllerPrefs.read(context).size / 100f, width, height, safe)
         val generated = matched || PadKit.forOverlay(context, layout) != null && stored.any(::isGamepad) &&
             (dock != null || height > width && layout.aspect >= 1f || height <= width && layout.aspect > 0f && layout.aspect < 1f)
         val gamepad = if (generated) stored.filter(::isGamepad) else emptyList()
@@ -57,20 +67,157 @@ object OnScreenLayout {
         val placed = regenerated + gamepad.filter { g -> dock == null && optional(g) && regenerated.none { it.id == g.id } }
         val byId = (placed + others).associateBy { it.id }
         val ordered = stored.mapNotNull { byId[it.id] } + placed.filter { p -> stored.none { it.id == p.id } }
-        val kit = PadKit.forOverlay(context, layout) ?: return ordered
-        if (generated &&
+        val size = ControllerPrefs.read(context).size / 100f
+        val defaultGeometry = generated &&
             ControllerPrefs.layout(context, reference.first.toInt(), reference.second.toInt()).isEmpty() &&
-            ControllerPrefs.layout(context, width, height).isEmpty()) {
+            ControllerPrefs.layout(context, width, height).isEmpty()
+        val kit = PadKit.forOverlay(context, layout)
+        if (kit == null) {
+            val sized = if (dock == null) ordered else scaleDocked(context, ordered, size, width, height, safe)
+            return if (portrait && defaultGeometry) sized.map(::shrinkDefaultPortraitStick) else sized
+        }
+        val controllerScale = layout.scale * size
+        if (defaultGeometry) {
             if (dock != null || height > width) {
-                return ControllerPortraitGeometry(width.toFloat(), height.toFloat(), safe, context.resources.displayMetrics.density)
-                    .place(ordered, kit, dock != null, layout.scale, rearButtons == true, trackpads == true)
+                val placed = ControllerPortraitGeometry(width.toFloat(), height.toFloat(), safe, context.resources.displayMetrics.density)
+                    .place(ordered, kit, dock != null, controllerScale, rearButtons == true, trackpads == true)
+                val sized = if (dock != null) {
+                    scaleDocked(context, placed, size, width, height, safe)
+                } else placed
+                return if (portrait) sized.map(::shrinkDefaultPortraitStick) else sized
             }
-            return ControllerOverlayGeometry(width, height, safe, context.resources.displayMetrics, layout.scale)
+            return ControllerOverlayGeometry(width, height, safe, context.resources.displayMetrics, controllerScale)
                 .place(ordered, kit, rearButtons == true, trackpads == true)
         }
-        if (dock != null || !kit.steam) return ordered
+        if (dock != null || !kit.steam) {
+            if (dock == null) return ordered
+            return scaleDocked(context, ordered, size, width, height, safe)
+        }
         return FloatingSteamOverlay(width, height, safe, context.resources.displayMetrics.density)
             .place(ordered, lowerShortcuts = generated, rearButtons = rearButtons, trackpads = trackpads)
+    }
+
+    private fun shrinkDefaultPortraitStick(element: InputSurfaceElement): InputSurfaceElement {
+        if (element.kind != InputElementKind.STICK || element.id != "legacy:${element.control.id}") return element
+        val width = element.width * .88f
+        val height = element.height * .88f
+        return element.copy(x = element.x + (element.width - width) / 2f, y = element.y + (element.height - height) / 2f,
+            width = width, height = height)
+    }
+
+    private fun scaleDocked(context: Context, elements: List<InputSurfaceElement>, scale: Float, width: Int, height: Int, safe: Rect): List<InputSurfaceElement> {
+        val usableWidth = (width - safe.left - safe.right).coerceAtLeast(1).toFloat() / width
+        val usableHeight = (height - safe.top - safe.bottom).coerceAtLeast(1).toFloat() / height
+        val leftBound = safe.left.toFloat() / width
+        val rightBound = (width - safe.right).toFloat() / width
+        val topBound = safe.top.toFloat() / height
+        val bottomBound = (height - safe.bottom).toFloat() / height
+        val scaled = elements.map { element ->
+            if (!isGamepad(element)) return@map element
+            val w = (element.width * scale).coerceIn(min(.001f, usableWidth), usableWidth)
+            val h = (element.height * scale).coerceIn(min(.001f, usableHeight), usableHeight)
+            val x = (element.x + element.width / 2f - w / 2f)
+                .coerceIn(leftBound, (rightBound - w).coerceAtLeast(leftBound))
+            val y = (element.y + element.height / 2f - h / 2f)
+                .coerceIn(topBound, (bottomBound - h).coerceAtLeast(topBound))
+            element.copy(x = x, y = y, width = w, height = h)
+        }.toMutableList()
+        if (scale > 1f) {
+            val gap = 4f / width
+            fun spacePair(leftControl: InputControl, rightControl: InputControl) {
+                val li = scaled.indexOfFirst { isGamepad(it) && it.control == leftControl }
+                val ri = scaled.indexOfFirst { isGamepad(it) && it.control == rightControl }
+                if (li < 0 || ri < 0) return
+                var left = scaled[li]
+                var right = scaled[ri]
+                val available = (rightBound - leftBound).coerceAtLeast(.001f)
+                var gapSize = gap.coerceAtMost(available / 4f)
+                if (left.width + right.width + gapSize > available) {
+                    val factor = ((available - gapSize).coerceAtLeast(0f) / (left.width + right.width)).coerceAtMost(1f)
+                    left = left.copy(width = left.width * factor)
+                    right = right.copy(width = right.width * factor)
+                }
+                val total = left.width + gapSize + right.width
+                val center = ((left.x + left.width / 2f) + (right.x + right.width / 2f)) / 2f
+                val start = (center - total / 2f).coerceIn(leftBound, (rightBound - total).coerceAtLeast(leftBound))
+                scaled[li] = left.copy(x = start)
+                scaled[ri] = right.copy(x = start + left.width + gapSize)
+            }
+            spacePair(InputControl.LT, InputControl.LB)
+            spacePair(InputControl.RB, InputControl.RT)
+        }
+        if (scale > 1f && ControllerPrefs.layout(context, width, height).isEmpty()) {
+            repeat(scaled.size) {
+                for (i in scaled.indices) {
+                    if (!isGamepad(scaled[i])) continue
+                    for (j in i + 1 until scaled.size) {
+                        if (!isGamepad(scaled[j])) continue
+                        val a = scaled[i]
+                        val b = scaled[j]
+                        val overlapX = min(a.x + a.width, b.x + b.width) - max(a.x, b.x)
+                        val overlapY = min(a.y + a.height, b.y + b.height) - max(a.y, b.y)
+                        if (overlapX <= 0f || overlapY <= 0f) continue
+
+                        val centerAX = a.x + a.width / 2f
+                        val centerBX = b.x + b.width / 2f
+                        val centerAY = a.y + a.height / 2f
+                        val centerBY = b.y + b.height / 2f
+                        if (overlapX / min(a.width, b.width) <= overlapY / min(a.height, b.height)) {
+                            val gapX = 2f / width
+                            val available = (rightBound - leftBound).coerceAtLeast(.001f)
+                            val leftFirst = centerAX <= centerBX
+                            val factor = ((available - gapX).coerceAtLeast(0f) / (a.width + b.width)).coerceIn(0f, 1f)
+                            val aw = a.width * factor
+                            val ah = a.height * factor
+                            val bw = b.width * factor
+                            val bh = b.height * factor
+                            val total = aw + gapX + bw
+                            val center = ((centerAX + centerBX) / 2f).coerceIn(
+                                leftBound + total / 2f,
+                                (rightBound - total / 2f).coerceAtLeast(leftBound + total / 2f))
+                            val firstX = center - total / 2f
+                            val secondX = firstX + (if (leftFirst) aw else bw) + gapX
+                            scaled[i] = if (leftFirst) {
+                                a.copy(x = firstX, y = centerAY - ah / 2f, width = aw, height = ah)
+                            } else {
+                                a.copy(x = secondX, y = centerAY - ah / 2f, width = aw, height = ah)
+                            }
+                            scaled[j] = if (leftFirst) {
+                                b.copy(x = secondX, y = centerBY - bh / 2f, width = bw, height = bh)
+                            } else {
+                                b.copy(x = firstX, y = centerBY - bh / 2f, width = bw, height = bh)
+                            }
+                        } else {
+                            val gapY = 2f / height
+                            val available = (bottomBound - topBound).coerceAtLeast(.001f)
+                            val topFirst = centerAY <= centerBY
+                            val factor = ((available - gapY).coerceAtLeast(0f) / (a.height + b.height)).coerceIn(0f, 1f)
+                            val aw = a.width * factor
+                            val ah = a.height * factor
+                            val bw = b.width * factor
+                            val bh = b.height * factor
+                            val total = ah + gapY + bh
+                            val center = ((centerAY + centerBY) / 2f).coerceIn(
+                                topBound + total / 2f,
+                                (bottomBound - total / 2f).coerceAtLeast(topBound + total / 2f))
+                            val firstY = center - total / 2f
+                            val secondY = firstY + (if (topFirst) ah else bh) + gapY
+                            scaled[i] = if (topFirst) {
+                                a.copy(x = centerAX - aw / 2f, y = firstY, width = aw, height = ah)
+                            } else {
+                                a.copy(x = centerAX - aw / 2f, y = secondY, width = aw, height = ah)
+                            }
+                            scaled[j] = if (topFirst) {
+                                b.copy(x = centerBX - bw / 2f, y = secondY, width = bw, height = bh)
+                            } else {
+                                b.copy(x = centerBX - bw / 2f, y = firstY, width = bw, height = bh)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return scaled
     }
 
     fun oriented(layout: SavedInputLayout, width: Int, height: Int): SavedInputLayout = oriented(layout, height > width)
@@ -83,13 +230,15 @@ object OnScreenLayout {
             aspect = layout.rotatedAspect, scale = layout.rotatedScale, rotated = emptyList(), rotatedAspect = 0f, rotatedScale = 1f)
     }
 
-    fun withFrame(context: Context, saved: SavedInputLayout, elements: List<InputSurfaceElement>, aspect: Float, scale: Float = saved.scale): SavedInputLayout {
+    fun withFrame(context: Context, saved: SavedInputLayout, elements: List<InputSurfaceElement>, aspect: Float,
+        scale: Float = saved.scale, frame: Pair<Int, Int>? = null): SavedInputLayout {
         val (_, metrics) = InputLibraries.primaryDisplay(context)
         val generated = generatedSize(context, saved, metrics.widthPixels, metrics.heightPixels) != null
         val portraitMain = saved.aspect > 0f && saved.aspect < 1f
         if (aspect <= 0f || aspect >= 1f || portraitMain && !generated) {
             val rotated = if (aspect >= 1f && portraitMain && !generated) Triple(saved.elements, saved.aspect, saved.scale) else Triple(saved.rotated, saved.rotatedAspect, saved.rotatedScale)
             return saved.copy(elements = elements, aspect = aspect, scale = scale, rotated = rotated.first,
+                frameWidth = frame?.first ?: saved.frameWidth, frameHeight = frame?.second ?: saved.frameHeight,
                 rotatedAspect = if (rotated.first.isEmpty()) 0f else rotated.second, rotatedScale = if (rotated.first.isEmpty()) 1f else rotated.third)
         }
         val main = if (portraitMain) 1f / saved.aspect else saved.aspect.takeIf { it > 0f } ?: (1f / aspect)
@@ -125,14 +274,48 @@ object OnScreenLayout {
     fun fit(elements: List<InputSurfaceElement>, referenceWidth: Float, referenceHeight: Float, width: Int, height: Int, safe: Rect): List<InputSurfaceElement> {
         val w = width.toFloat()
         val h = height.toFloat()
-        val scale = min(w / referenceWidth, h / referenceHeight)
-        return elements.map { e ->
-            val ew = e.width * referenceWidth * scale
-            val eh = e.height * referenceHeight * scale
-            val left = anchor(e.x, e.width, referenceWidth, w, scale).coerceIn(safe.left.toFloat(), max(safe.left.toFloat(), w - safe.right - ew))
-            val top = anchor(e.y, e.height, referenceHeight, h, scale).coerceIn(safe.top.toFloat(), max(safe.top.toFloat(), h - safe.bottom - eh))
-            e.copy(x = left / w, y = top / h, width = ew / w, height = eh / h).bounded()
+        val screenScale = min(w / referenceWidth, h / referenceHeight)
+        val safeWidth = (w - safe.left - safe.right).coerceAtLeast(0f)
+        val safeHeight = (h - safe.top - safe.bottom).coerceAtLeast(0f)
+        val placed = arrayOfNulls<InputSurfaceElement>(elements.size)
+        // Touching controls (a D-pad's arms, a face cluster) move as one so a screen of another shape can't pull them apart.
+        for (group in touchingGroups(elements, referenceWidth, referenceHeight)) {
+            val gx = group.minOf { elements[it].x }
+            val gy = group.minOf { elements[it].y }
+            val gw = group.maxOf { elements[it].x + elements[it].width } - gx
+            val gh = group.maxOf { elements[it].y + elements[it].height } - gy
+            val scale = minOf(screenScale,
+                if (gw > 0f) safeWidth / (gw * referenceWidth) else screenScale,
+                if (gh > 0f) safeHeight / (gh * referenceHeight) else screenScale)
+            val left = anchor(gx, gw, referenceWidth, w, scale)
+                .coerceIn(safe.left.toFloat(), max(safe.left.toFloat(), w - safe.right - gw * referenceWidth * scale))
+            val top = anchor(gy, gh, referenceHeight, h, scale)
+                .coerceIn(safe.top.toFloat(), max(safe.top.toFloat(), h - safe.bottom - gh * referenceHeight * scale))
+            for (i in group) {
+                val e = elements[i]
+                val ew = e.width * referenceWidth * scale
+                val eh = e.height * referenceHeight * scale
+                val fitted = e.copy(x = (left + (e.x - gx) * referenceWidth * scale) / w, y = (top + (e.y - gy) * referenceHeight * scale) / h,
+                    width = ew / w, height = eh / h)
+                // The editor's minimum size would expand a shrunken member out of the safe area.
+                placed[i] = if (scale < screenScale) fitted else fitted.bounded()
+            }
         }
+        return placed.map { it!! }
+    }
+
+    private fun touchingGroups(elements: List<InputSurfaceElement>, referenceWidth: Float, referenceHeight: Float): List<List<Int>> {
+        val parent = IntArray(elements.size) { it }
+        fun root(i: Int): Int = if (parent[i] == i) i else root(parent[i]).also { parent[i] = it }
+        for (i in elements.indices) for (j in i + 1 until elements.size) {
+            val a = elements[i]
+            val b = elements[j]
+            val gap = minOf(a.width * referenceWidth, a.height * referenceHeight, b.width * referenceWidth, b.height * referenceHeight) * .25f
+            val apartX = max(a.x, b.x) * referenceWidth - min(a.x + a.width, b.x + b.width) * referenceWidth
+            val apartY = max(a.y, b.y) * referenceHeight - min(a.y + a.height, b.y + b.height) * referenceHeight
+            if (apartX <= gap && apartY <= gap) parent[root(i)] = root(j)
+        }
+        return elements.indices.groupBy(::root).values.toList()
     }
 
     private fun cluster(elements: List<InputSurfaceElement>, aspect: Float, width: Int, height: Int, safe: Rect): List<InputSurfaceElement> {
@@ -179,9 +362,17 @@ object OnScreenLayout {
                 ?.takeIf { it.size == 2 && it.all { size -> size > 0 } }?.let { it[0] to it[1] }
             val aspectSize = layout.aspect.takeIf { layout.overlay && it > 0f }
                 ?.let { (it * height).roundToInt().coerceAtLeast(1) to height }
-            for ((w, h) in listOfNotNull(named, width to height, aspectSize, long to short, short to long).distinct()) {
+            val frame = (layout.frameWidth to layout.frameHeight).takeIf { it.first > 0 && it.second > 0 }
+            for ((w, h) in listOfNotNull(named, frame, width to height, aspectSize, long to short, short to long).distinct()) {
                 val generator = LegacyGamepadLayout(display, w, h, scale = layout.scale)
-                if (matches(gamepad, generator.elements()) || matches(gamepad, generator.elements(previousStickGeometry = true))) return (w.toFloat() to h.toFloat()) to true
+                val sizedGenerator = LegacyGamepadLayout(
+                    display, w, h, scale = layout.scale,
+                    sizeOverride = ControllerPrefs.read(context).size
+                )
+                if (matches(gamepad, generator.elements()) || matches(gamepad, generator.elements(previousStickGeometry = true)) ||
+                    matches(gamepad, sizedGenerator.elements()) || matches(gamepad, sizedGenerator.elements(previousStickGeometry = true))) {
+                    return (w.toFloat() to h.toFloat()) to true
+                }
             }
         }
         val aspect = layout.aspect.takeIf { it > 0f } ?: (long.toFloat() / short)

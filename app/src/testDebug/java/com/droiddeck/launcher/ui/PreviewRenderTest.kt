@@ -30,6 +30,10 @@ internal class PreviewRenderTest(private val case: PreviewCase) {
     @Test @Config(qualifiers = "w540dp-h960dp-port-xhdpi")
     fun portrait() = render("portrait")
 
+    /** A 21:9 phone held upright, where side panels and two-column rows run out of width first. */
+    @Test @Config(qualifiers = "w411dp-h960dp-port-xhdpi")
+    fun tall() = render("tall")
+
     private fun render(size: String) {
         compose.mainClock.autoAdvance = false
         compose.setContent { case.content() }

@@ -36,7 +36,12 @@ static void init_ddnatv_hook(void) {
             }
         }
     }
-    ddnatv_load_binds(getenv("DDNATV_BINDS"));
+    // The SIGSYS handler answers id calls with these and cannot look them up itself
+    if (app_user_mode()) load_app_ids();
+    ddnatv_load_binds(getenv("DDNATV_BINDS"), getenv("DDNATV_BINDS_KERNEL"));
+    const char *mount_table = getenv("DDNATV_MOUNTINFO");
+    if (mount_table && mount_table[0] == '/' && strlen(mount_table) < sizeof(g_mount_table))
+        ddnatv_copy_cstr(g_mount_table, sizeof(g_mount_table), mount_table);
     const char *exec_loader = getenv("DDNATV_EXEC");
     if (exec_loader && exec_loader[0] == '/' && strlen(exec_loader) < sizeof(g_exec_loader))
         ddnatv_copy_cstr(g_exec_loader, sizeof(g_exec_loader), exec_loader);
@@ -225,6 +230,7 @@ static void adopt_forwarded_fds(void) {
 
 __attribute__((constructor(103))) static void init_ddnatv_hook_early(int argc, char **argv) {
     adopt_forwarded_fds();
+    ddnatv_resolve_libc();
     init_ddnatv_hook();
     compact_loader_args(argc, argv);
     // The kernel names the process after what it executed, the rootfs ld.so: process monitors, and
@@ -301,6 +307,7 @@ static ssize_t copy_guest_exe(const char *real_exe, char *buf, size_t bufsiz) {
     size_t len = strlen(out_path);
     size_t copy_len = (len < bufsiz) ? len : bufsiz;
     memcpy(buf, out_path, copy_len);
+    if (copy_len < bufsiz) buf[copy_len] = '\0';
     return (ssize_t)copy_len;
 }
 
@@ -368,9 +375,12 @@ static int proc_env_value(pid_t pid, const char *key, char *out, size_t outsz) {
     return found;
 }
 
+// "/proc/<pid>/root..." or proc_root_at()'s "/proc/./<pid>/root..."
 static pid_t proc_root_pid(const char *path, const char **rest) {
-    if (!path || strncmp(path, "/proc/", 6) != 0 || path[6] < '1' || path[6] > '9') return 0;
+    if (!path || strncmp(path, "/proc/", 6) != 0) return 0;
     const char *p = path + 6;
+    if (p[0] == '.' && p[1] == '/') p += 2;
+    if (*p < '1' || *p > '9') return 0;
     long pid = 0;
     while (*p >= '0' && *p <= '9') {
         pid = pid * 10 + (*p++ - '0');
@@ -383,7 +393,8 @@ static pid_t proc_root_pid(const char *path, const char **rest) {
 
 static int proc_view_of(pid_t pid, char **root, char **binds) {
     char path[64];
-    snprintf(path, sizeof(path), "/proc/%d/environ", (int)pid);
+    // pid is the kernel's, which the hook's openat (read_proc_file goes through it) leaves alone in this form
+    snprintf(path, sizeof(path), "/proc/./%d/environ", (int)pid);
     size_t used;
     int whole;
     *root = NULL;
@@ -558,7 +569,8 @@ static const char *proc_root_at(int dirfd, const char *rel, char *buf, size_t si
     pthread_mutex_unlock(&g_proc_root_mutex);
     struct stat st;
     if (pid <= 0 || syscall(SYS_fstat, dirfd, &st) != 0 || (unsigned long)st.st_dev != dev || (unsigned long)st.st_ino != ino) return NULL;
-    if (snprintf(buf, size, "/proc/%d/root/%s", (int)pid, rel) >= (int)size) return NULL;
+    // pid is the kernel's: written as /proc/./<pid>, which proc_pid_path() does not translate a second time
+    if (snprintf(buf, size, "/proc/./%d/root/%s", (int)pid, rel) >= (int)size) return NULL;
     return buf;
 }
 
@@ -738,7 +750,17 @@ static ssize_t handle_proc_exe_at(int dirfd, const char *pathname, char *buf, si
     return handle_proc_other_exe(full, buf, bufsiz);
 }
 
-static const char *rewrite_path(const char *path, char *buffer, size_t bufsize) {
+// A result that points into the caller's [pid, pid + size), copied into buffer: the caller's storage
+// for the translated path ends with it, and two-path calls (rename) need each result in its own buffer.
+static const char *pid_path_result(const char *result, const char *pid, size_t size, char *buffer, size_t bufsize) {
+    if (!result || (uintptr_t)result < (uintptr_t)pid || (uintptr_t)result >= (uintptr_t)pid + size) return result;
+    ddnatv_copy_cstr(buffer, bufsize, result);
+    return buffer;
+}
+
+// rewrite_path() for a path whose /proc ids are real already (open, openat and fopen translate first):
+// translated twice, an old id that is also another process's real one would name that other process.
+static const char *rewrite_real_path(const char *path, char *buffer, size_t bufsize) {
     if (!path) return NULL;
     // Relative paths must NEVER be rewritten to rootfs root
     init_ddnatv_hook();
@@ -749,15 +771,22 @@ static const char *rewrite_path(const char *path, char *buffer, size_t bufsize) 
     return rewrite_path_in_root(path, buffer, bufsize);
 }
 
+static const char *rewrite_path(const char *path, char *buffer, size_t bufsize) {
+    char pid[PATH_MAX];
+    const char *real = proc_pid_path(path, pid, sizeof(pid));
+    if (!real) return rewrite_real_path(path, buffer, bufsize);
+    return pid_path_result(rewrite_real_path(real, buffer, bufsize), pid, sizeof(pid), buffer, bufsize);
+}
+
 // rewrite_path() for calls that follow a symbolic link in the last component. In a mount whose
 // source is elsewhere the kernel would follow the link's absolute guest target on Android's own
 // tree (a Flatpak app's /app/bin/PINBALL.DAT -> /app/extra/Pinball/PINBALL.DAT), so the link is
 // followed in the guest's view first. The rootfs's own links were made relative already.
-static const char *rewrite_path_follow(const char *path, char *buffer, size_t bufsize) {
+static const char *rewrite_real_path_follow(const char *path, char *buffer, size_t bufsize) {
     if (!path) return NULL;
-    if (path[0] != '/') return rewrite_path(path, buffer, bufsize);
+    if (path[0] != '/') return rewrite_real_path(path, buffer, bufsize);
     init_ddnatv_hook();
-    if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && path[6] >= '1' && path[6] <= '9') {
+    if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && (path[6] == '.' || (path[6] >= '1' && path[6] <= '9'))) {
         const char *other = proc_root_host(path, buffer, bufsize, 0, 1);
         if (other) return other;
     }
@@ -776,13 +805,16 @@ static const char *rewrite_path_follow(const char *path, char *buffer, size_t bu
             if (!best || b->src_len > best->src_len) best = b;
         }
         if (!best) {
+#if defined(__aarch64__)
+            t_plain_host = NULL;
+#endif
             const char *host = rewrite_path_in_root(path, buffer, bufsize);
 #if defined(__aarch64__)
             // A link in the rootfs with an absolute guest target that the hook did not write (one made
             // under proot, or copied from Proton's template prefix, as Wine's "z:" -> "/") is followed
             // by the kernel on Android's own tree: Wine found no drive for any path and gave games
             // \\?\unix\ names, which an NW.js game could not load its DLLs from.
-            if (is_android_host_path(path)) return host;
+            if (is_android_host_path(path) || known_plain(host)) return host;
             char target[PATH_MAX];
             long n = raw_readlinkat(AT_FDCWD, host, target, sizeof(target) - 1);
             if (n <= 0 || target[0] != '/') return host;
@@ -805,12 +837,21 @@ static const char *rewrite_path_follow(const char *path, char *buffer, size_t bu
         path = from_source;
     }
     char guest[PATH_MAX];
-    const char *followed = follow_guest_link(path, guest, sizeof(guest));
+    buffer[0] = '\0';
+    const char *followed = follow_guest_link_host(path, guest, sizeof(guest), buffer, bufsize);
+    if (followed == path && buffer[0]) return buffer;
     char mapped[PATH_MAX];
     const char *host = rewrite_path_in_root(followed, mapped, sizeof(mapped));
     // the result may be `followed` or `path` itself, which can live here
     ddnatv_copy_cstr(buffer, bufsize, host);
     return buffer;
+}
+
+static const char *rewrite_path_follow(const char *path, char *buffer, size_t bufsize) {
+    char pid[PATH_MAX];
+    const char *real = proc_pid_path(path, pid, sizeof(pid));
+    if (!real) return rewrite_real_path_follow(path, buffer, bufsize);
+    return pid_path_result(rewrite_real_path_follow(real, buffer, bufsize), pid, sizeof(pid), buffer, bufsize);
 }
 
 // Whether the rootfs keeps bin (pair DDNATV_USRMERGE_BIN) or sbin as a symlink into /usr, as
