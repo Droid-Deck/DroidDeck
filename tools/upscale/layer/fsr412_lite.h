@@ -27,6 +27,9 @@ int           wl_fsr412_lite_is_gpu_ready(const WlFsr412Lite *ctx);
 int           wl_fsr412_lite_is_npu_ready(const WlFsr412Lite *ctx);
 const char   *wl_fsr412_lite_npu_state(const WlFsr412Lite *ctx);
 const char   *wl_fsr412_lite_fail_reason(const WlFsr412Lite *ctx);
+// Drops the cached views of img (destroyed once no recording can use them) so a new image that gets the same handle
+// never receives them. Call before the image is destroyed, under the pipeline lock.
+void          wl_fsr412_lite_forget_image(WlFsr412Lite *ctx, VkImage img);
 
 // Record one FSR 4.1.2 Lite frame (GPU DP4a or Hexagon HTP v81 NPU).
 // Returns:

@@ -37,7 +37,6 @@ enum {
     L4_SCRATCH_BYTES = WL_FSR4_LITE_SLOT_STRIDE,
     L4_WEIGHTS_BYTES = 27392u,
     L4_VIEW_CACHE    = 64u,
-    L4_VIEW_IDLE     = 16u,
     L4_NPU_FAIL_MAX  = 8u,
     L4_IMG_HISTORY   = 0,
     L4_IMG_REPROJ    = 1,
@@ -166,7 +165,7 @@ typedef struct {
     VkFormat fmt;
     VkImageAspectFlags aspect;
     VkImageView view;
-    uint64_t last_use;
+    WlRetireToken tok; // newest recording that may use the view
 } L4ViewEnt;
 
 struct WlFsr412Lite {
@@ -252,7 +251,6 @@ struct WlFsr412Lite {
 
     L4ViewEnt vcache[L4_VIEW_CACHE];
     int vcache_n;
-    uint64_t view_clock;
 };
 
 static uint32_t l4_find_mem(const WlVkDispatch *vk, uint32_t bits, VkMemoryPropertyFlags want) {
@@ -382,21 +380,22 @@ static VkImageAspectFlags l4_depth_aspect(VkFormat fmt) {
     }
 }
 
-static VkImageView l4_get_view(WlFsr412Lite *c, VkImage img, VkFormat fmt, VkImageAspectFlags asp) {
+static VkImageView l4_get_view(WlFsr412Lite *c, VkImage img, VkFormat fmt, VkImageAspectFlags asp, WlRetireToken tok) {
     for (int i = 0; i < c->vcache_n; i++) {
         if (c->vcache[i].img == img && c->vcache[i].fmt == fmt && c->vcache[i].aspect == asp) {
-            c->vcache[i].last_use = c->view_clock;
+            if (tok > c->vcache[i].tok) c->vcache[i].tok = tok;
             return c->vcache[i].view;
         }
     }
-    // Full cache: reuse the least recently used entry, but only once frames still in flight cannot use its view.
+    // Full cache: replace the entry with the oldest token once every recording up to it is done (then no recording
+    // can use its view). Otherwise keep all views and decline: the caller falls back for this frame.
     int victim = -1;
     if (c->vcache_n >= (int)L4_VIEW_CACHE) {
         victim = 0;
         for (int i = 1; i < c->vcache_n; i++) {
-            if (c->vcache[i].last_use < c->vcache[victim].last_use) victim = i;
+            if (c->vcache[i].tok < c->vcache[victim].tok) victim = i;
         }
-        if (c->view_clock - c->vcache[victim].last_use < L4_VIEW_IDLE) return VK_NULL_HANDLE;
+        if (!wl_retire_done_through(c->vk.retire, c->vcache[victim].tok)) return VK_NULL_HANDLE;
     }
     VkImageViewCreateInfo ci = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -406,12 +405,26 @@ static VkImageView l4_get_view(WlFsr412Lite *c, VkImage img, VkFormat fmt, VkIma
     VkImageView v = VK_NULL_HANDLE;
     if (c->vk.CreateImageView(c->vk.device, &ci, NULL, &v) != VK_SUCCESS) return VK_NULL_HANDLE;
     if (victim >= 0) {
-        c->vk.DestroyImageView(c->vk.device, c->vcache[victim].view, NULL);
-        c->vcache[victim] = (L4ViewEnt){ img, fmt, asp, v, c->view_clock };
+        wl_retire_defer_destroy(c->vk.retire, c->vcache[victim].tok, WL_RETIRE_IMAGE_VIEW,
+                                (uint64_t)(uintptr_t)c->vcache[victim].view);
+        c->vcache[victim] = (L4ViewEnt){ img, fmt, asp, v, tok };
     } else {
-        c->vcache[c->vcache_n++] = (L4ViewEnt){ img, fmt, asp, v, c->view_clock };
+        c->vcache[c->vcache_n++] = (L4ViewEnt){ img, fmt, asp, v, tok };
     }
     return v;
+}
+
+void wl_fsr412_lite_forget_image(WlFsr412Lite *c, VkImage img) {
+    if (!c || img == VK_NULL_HANDLE) return;
+    for (int i = 0; i < c->vcache_n;) {
+        if (c->vcache[i].img == img) {
+            wl_retire_defer_destroy(c->vk.retire, c->vcache[i].tok, WL_RETIRE_IMAGE_VIEW,
+                                    (uint64_t)(uintptr_t)c->vcache[i].view);
+            c->vcache[i] = c->vcache[--c->vcache_n];
+        } else {
+            i++;
+        }
+    }
 }
 
 static uint8_t *l4_read_file(const char *path, size_t *out_sz) {
@@ -1296,13 +1309,12 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
 
     wl_retire_poll(vk->retire);
     WlRetireToken tok = wl_retire_mark(vk->retire, cb);
-    c->view_clock++;
     VkImageView vcol = frame->color.vk_view ? (VkImageView)(uintptr_t)frame->color.vk_view
-                                            : l4_get_view(c, color_img, color_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
+                                            : l4_get_view(c, color_img, color_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok);
     VkImageView vdep = frame->depth.vk_view ? (VkImageView)(uintptr_t)frame->depth.vk_view
-                                            : l4_get_view(c, depth_img, depth_fmt, VK_IMAGE_ASPECT_DEPTH_BIT);
+                                            : l4_get_view(c, depth_img, depth_fmt, VK_IMAGE_ASPECT_DEPTH_BIT, tok);
     VkImageView vmv  = frame->motion.vk_view ? (VkImageView)(uintptr_t)frame->motion.vk_view
-                                             : l4_get_view(c, motion_img, motion_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
+                                             : l4_get_view(c, motion_img, motion_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok);
     if (!vcol || !vdep || !vmv) {
         if (out_reason) *out_reason = "lite_view_fail";
         return 0;
@@ -1316,7 +1328,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     VkImageView vout_target = c->imgs[L4_IMG_OUT].view;
     if (direct_out) {
         VkImageView vdir = frame->output.vk_view ? (VkImageView)(uintptr_t)frame->output.vk_view
-                                                 : l4_get_view(c, out_img, out_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
+                                                 : l4_get_view(c, out_img, out_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok);
         if (vdir) {
             vout_target = vdir;
             if (!c->direct_out_logged) {
