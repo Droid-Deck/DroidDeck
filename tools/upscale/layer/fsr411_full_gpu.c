@@ -477,18 +477,20 @@ static void *f411_npu_init_worker(void *arg) {
         (uint64_t)WL_FSR411_FULL_OUT_OFFSET,
         (uint64_t)WL_FSR411_FULL_SLOT_STRIDE + (uint64_t)WL_FSR411_FULL_OUT_OFFSET
     };
-    const char *used_graph = "S8-v2 (unified HMX)";
-    wl_fsr4_qnn *q = wl_fsr4_qnn_init_wpack_layout(
-        p->dir, "fsr411_full/performance/fsr411_full_zc_s8.wpack",
-        "v81/fsr411_full_zc_s8_v2_cache.bin", "fsr411_full_zc_s8_v2",
-        p->power_mode, WL_FSR411_FULL_AHB_BYTES, in_offs, out_offs);
+    // S8 first; when only the U8 fallback was prepared (S8 failed on this device), load it first instead of
+    // compiling S8 again under the runtime lock.
+    static const char *const s8[3] = {"fsr411_full/performance/fsr411_full_zc_s8.wpack", "v81/fsr411_full_zc_s8_v2_cache.bin", "fsr411_full_zc_s8_v2"};
+    static const char *const u8[3] = {"fsr411_full/performance/fsr411_full_zc_i8.wpack", "v81/fsr411_full_zc_i8_v2_cache.bin", "fsr411_full_zc_i8_v2"};
+    const int u8_first = !wl_fsr4_qnn_cache_ready(p->dir, s8[1]) && wl_fsr4_qnn_cache_ready(p->dir, u8[1]);
+    const char *const *first = u8_first ? u8 : s8, *const *second = u8_first ? s8 : u8;
+    const char *used_graph = u8_first ? "U8-v2 fallback (prepared)" : "S8-v2 (unified HMX)";
+    wl_fsr4_qnn *q = wl_fsr4_qnn_init_wpack_layout(p->dir, first[0], first[1], first[2],
+                                                   p->power_mode, WL_FSR411_FULL_AHB_BYTES, in_offs, out_offs);
     if (!q) {
-        F411_LOGW("FSR 4.1.1 Full native S8 NPU graph failed (%s); falling back to ZC U8 graph", wl_fsr4_qnn_last_error());
-        used_graph = "U8-v2 fallback";
-        q = wl_fsr4_qnn_init_wpack_layout(
-            p->dir, "fsr411_full/performance/fsr411_full_zc_i8.wpack",
-            "v81/fsr411_full_zc_i8_v2_cache.bin", "fsr411_full_zc_i8_v2",
-            p->power_mode, WL_FSR411_FULL_AHB_BYTES, in_offs, out_offs);
+        F411_LOGW("FSR 4.1.1 Full %s NPU graph failed (%s); trying %s", first[2], wl_fsr4_qnn_last_error(), second[2]);
+        used_graph = u8_first ? "S8-v2 (unified HMX)" : "U8-v2 fallback";
+        q = wl_fsr4_qnn_init_wpack_layout(p->dir, second[0], second[1], second[2],
+                                          p->power_mode, WL_FSR411_FULL_AHB_BYTES, in_offs, out_offs);
     }
     if (!q) {
         snprintf(p->npu_fail_reason, sizeof p->npu_fail_reason, "%s", wl_fsr4_qnn_last_error());

@@ -1832,6 +1832,17 @@ static int compile_wpack_to_cache_locked(const char *fsr4_dir, const uint8_t *wp
     return compile_wpack_attempt_locked(fsr4_dir, wpk, wpk_sz, cache_rel, graph_name, 0);
 }
 
+// Same test as UpscaleNpuCache.cached: an empty file or a directory in this device's arch folder is not ready.
+int wl_fsr4_qnn_cache_ready(const char *fsr4_dir, const char *cache_rel) {
+    if (!fsr4_dir || !*fsr4_dir || !cache_rel) return 0;
+    const char *cache_file = strrchr(cache_rel, '/');
+    cache_file = cache_file ? cache_file + 1 : cache_rel;
+    char cache_path[700];
+    if (!wl_fsr4_qnn_cache_path(fsr4_dir, cache_file, cache_path, sizeof cache_path)) return 0;
+    struct stat cst;
+    return stat(cache_path, &cst) == 0 && S_ISREG(cst.st_mode) && cst.st_size > 0 && access(cache_path, R_OK) == 0;
+}
+
 // Builds one graph's cache ahead of time, outside a game (UpscaleNpuPrepService, its own process), so a session or a
 // live engine switch loads it instead of compiling under g_rt_mu while frames wait for that lock. Like
 // wl_fsr4_qnn_init_wpack_layout, the cache goes to this device's arch folder whatever folder cache_rel names.
@@ -1848,12 +1859,7 @@ int wl_fsr4_qnn_precompile(const char *fsr4_dir, const char *wpack_rel, const ch
     cache_file = cache_file ? cache_file + 1 : cache_rel;
     char arch_rel[96];
     cache_rel_path(fsr4_dir, cache_file, arch_rel, sizeof arch_rel);
-    char cache_path[700];
-    snprintf(cache_path, sizeof cache_path, "%s/%s", fsr4_dir, arch_rel);
-    // Same test as UpscaleNpuCache.cached: an empty file or a directory there is rebuilt, not reported as ready.
-    struct stat cst;
-    if (stat(cache_path, &cst) == 0 && S_ISREG(cst.st_mode) && cst.st_size > 0 && access(cache_path, R_OK) == 0)
-        return 2;
+    if (wl_fsr4_qnn_cache_ready(fsr4_dir, cache_rel)) return 2;
     char wpk_path[640];
     snprintf(wpk_path, sizeof wpk_path, "%s/%s", fsr4_dir, wpack_rel);
     size_t wpk_sz = 0;
@@ -2142,6 +2148,11 @@ int wl_fsr4_qnn_cache_path(const char *fsr4_dir, const char *name, char *out, si
     if (!fsr4_dir || !*fsr4_dir || !name || !out || !out_sz) return 0;
     int n = snprintf(out, out_sz, "%s/htp/%s", fsr4_dir, name);
     return n > 0 && (size_t)n < out_sz;
+}
+
+int wl_fsr4_qnn_cache_ready(const char *fsr4_dir, const char *cache_rel) {
+    (void)fsr4_dir; (void)cache_rel;
+    return 0;
 }
 
 int wl_fsr4_qnn_precompile(const char *fsr4_dir, const char *wpack_rel, const char *cache_rel,
