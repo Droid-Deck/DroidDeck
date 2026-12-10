@@ -2,6 +2,7 @@ package com.droiddeck.launcher.input
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.FileObserver
 import android.os.Looper
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
@@ -331,7 +332,7 @@ class SessionClipboardTest {
 
         clipboard.start()
         clipboard.stop()
-        listOf("first", "second", "third").forEachIndexed { index, text ->
+        listOf("first", "second").forEachIndexed { index, text ->
             File(dir, "text.queue.${index + 1}.1.ready").writeText(text)
         }
         clipboard.start()
@@ -340,6 +341,9 @@ class SessionClipboardTest {
             looper.idle()
             assertEquals("first", androidText(manager))
             focus = false
+            val third = File(dir, "text.queue.3.1.ready")
+            third.writeText("third")
+            ReflectionHelpers.getField<FileObserver>(clipboard, "guestObserver").onEvent(FileObserver.MOVED_TO, third.name)
             allowSecond.countDown()
             val pending = ReflectionHelpers.getField<List<*>>(clipboard, "deferredGuestCopies")
             val deadline = System.currentTimeMillis() + 5000
@@ -353,6 +357,46 @@ class SessionClipboardTest {
             assertEquals("third", androidText(manager))
         } finally {
             allowSecond.countDown()
+            clipboard.stop()
+            SessionState.sessionId = null
+        }
+    }
+
+    @Test fun anEventAlreadyWaitingForTheReaderKeepsItsEarlierGeneration() {
+        val sessionId = "queued-behind-a-read"
+        val dir = SessionClipboard.guestFile(context, sessionId).parentFile!!
+        dir.mkdirs()
+        File(dir, "text.queue.1.1.ready").writeText("first")
+        SessionState.sessionId = null
+        SessionState.mode = SessionService.MODE_DESKTOP
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "phone"))
+        val firstStarted = CountDownLatch(1)
+        val allowFirst = CountDownLatch(1)
+        val clipboard = SessionClipboard(context, readGuestText = { file ->
+            if (file.name.startsWith("text.queue.1.")) {
+                firstStarted.countDown()
+                allowFirst.await(5, TimeUnit.SECONDS)
+            }
+            file.takeIf { it.exists() }?.let(GuestClipboardTextReader::read)
+        }) { true }
+        val looper = shadowOf(Looper.getMainLooper())
+
+        clipboard.start()
+        try {
+            SessionState.sessionId = sessionId
+            looper.idle()
+            assertTrue(firstStarted.await(5, TimeUnit.SECONDS))
+            val second = File(dir, "text.queue.2.1.ready")
+            second.writeText("second")
+            ReflectionHelpers.getField<FileObserver>(clipboard, "guestObserver").onEvent(FileObserver.MOVED_TO, second.name)
+            manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "newer"))
+            clipboard.refresh()
+            allowFirst.countDown()
+            awaitQueueDrained(dir)
+            assertEquals("newer", androidText(manager))
+        } finally {
+            allowFirst.countDown()
             clipboard.stop()
             SessionState.sessionId = null
         }
