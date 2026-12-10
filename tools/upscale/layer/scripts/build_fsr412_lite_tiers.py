@@ -469,7 +469,8 @@ def find_spirv_tool(name: str, tool_dir) -> Path:
     exe = shutil.which(name, path=str(tool_dir)) if tool_dir else shutil.which(name)
     if not exe:
         sys.exit(f"{name} not found in {tool_dir or 'PATH'}")
-    return Path(exe)
+    # Absolute, so "--spirv-tools ." keeps running ./name instead of a PATH lookup by bare name.
+    return Path(os.path.abspath(exe))
 
 
 def main():
