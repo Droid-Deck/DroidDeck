@@ -196,20 +196,20 @@ static int s2_create_img(const WlVkDispatch *vk, S2Img *im, uint32_t w, uint32_t
         .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
-    if (vk->CreateImage(vk->device, &ci, NULL, &im->img) != VK_SUCCESS) return 0;
+    if (vk->CreateImage(vk->device, &ci, NULL, &im->img) != VK_SUCCESS) { im->img = VK_NULL_HANDLE; return 0; }
     VkMemoryRequirements mr;
     vk->GetImageMemoryRequirements(vk->device, im->img, &mr);
     uint32_t mt = s2_find_mem(vk, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (mt == UINT32_MAX) return 0;
     VkMemoryAllocateInfo ai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, mr.size, mt };
-    if (vk->AllocateMemory(vk->device, &ai, NULL, &im->mem) != VK_SUCCESS ||
-        vk->BindImageMemory(vk->device, im->img, im->mem, 0) != VK_SUCCESS) return 0;
+    if (vk->AllocateMemory(vk->device, &ai, NULL, &im->mem) != VK_SUCCESS) { im->mem = VK_NULL_HANDLE; return 0; }
+    if (vk->BindImageMemory(vk->device, im->img, im->mem, 0) != VK_SUCCESS) return 0;
     VkImageViewCreateInfo vci = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = im->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt,
         .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
     };
-    if (vk->CreateImageView(vk->device, &vci, NULL, &im->view) != VK_SUCCESS) return 0;
+    if (vk->CreateImageView(vk->device, &vci, NULL, &im->view) != VK_SUCCESS) { im->view = VK_NULL_HANDLE; return 0; }
     return 1;
 }
 
@@ -361,6 +361,22 @@ static VkImageView s2_get_view(WlSgsr2Gpu *g, VkImage img, VkFormat fmt, VkImage
     return v;
 }
 
+static void s2_destroy_lr(WlSgsr2Gpu *g) {
+    s2_destroy_img(&g->vk, &g->ycocg);
+    s2_destroy_img(&g->vk, &g->mda);
+    s2_destroy_img(&g->vk, &g->mdca);
+    s2_destroy_img(&g->vk, &g->luma_hist[0]);
+    s2_destroy_img(&g->vk, &g->luma_hist[1]);
+}
+
+static void s2_destroy_hr(WlSgsr2Gpu *g) {
+    s2_destroy_img(&g->vk, &g->hist[0]);
+    s2_destroy_img(&g->vk, &g->hist[1]);
+    s2_destroy_img(&g->vk, &g->scene_out);
+    s2_destroy_img(&g->vk, &g->rcas_out);
+}
+
+// A group that fails part way is destroyed whole: ycocg / scene_out stay empty, so the next frame tries again.
 static int s2_ensure_targets(WlSgsr2Gpu *g, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
     int lr_ch = (!g->ycocg.img || g->ycocg.w != rw || g->ycocg.h != rh);
     int hr_ch = (!g->scene_out.img || g->scene_out.w != ow || g->scene_out.h != oh);
@@ -372,29 +388,24 @@ static int s2_ensure_targets(WlSgsr2Gpu *g, uint32_t rw, uint32_t rh, uint32_t o
     const VkImageUsageFlags out_use = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
     if (lr_ch) {
-        s2_destroy_img(&g->vk, &g->ycocg);
-        s2_destroy_img(&g->vk, &g->mda);
-        s2_destroy_img(&g->vk, &g->mdca);
-        s2_destroy_img(&g->vk, &g->luma_hist[0]);
-        s2_destroy_img(&g->vk, &g->luma_hist[1]);
+        s2_destroy_lr(g);
         if (!s2_create_img(&g->vk, &g->ycocg,        rw, rh, VK_FORMAT_R32_UINT,            rw_use) ||
             !s2_create_img(&g->vk, &g->mda,          rw, rh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use) ||
             !s2_create_img(&g->vk, &g->mdca,         rw, rh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use) ||
             !s2_create_img(&g->vk, &g->luma_hist[0], rw, rh, VK_FORMAT_R32_UINT,            rw_use) ||
             !s2_create_img(&g->vk, &g->luma_hist[1], rw, rh, VK_FORMAT_R32_UINT,            rw_use)) {
+            s2_destroy_lr(g);
             return 0;
         }
         g->need_reset = 1;
     }
     if (hr_ch) {
-        s2_destroy_img(&g->vk, &g->hist[0]);
-        s2_destroy_img(&g->vk, &g->hist[1]);
-        s2_destroy_img(&g->vk, &g->scene_out);
-        s2_destroy_img(&g->vk, &g->rcas_out);
+        s2_destroy_hr(g);
         if (!s2_create_img(&g->vk, &g->hist[0],   ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use) ||
             !s2_create_img(&g->vk, &g->hist[1],   ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use) ||
             !s2_create_img(&g->vk, &g->scene_out, ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, out_use) ||
             !s2_create_img(&g->vk, &g->rcas_out,  ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
+            s2_destroy_hr(g);
             return 0;
         }
         g->need_reset = 1;
