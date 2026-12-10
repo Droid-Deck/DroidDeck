@@ -348,7 +348,7 @@ object PowerManager {
         ui.onMenus = scene == PowerScene.MENUS
         ui.asleep = scene == PowerScene.SLEEP
         val config = when (scene) {
-            PowerScene.SLEEP -> PowerProfiles.sleep(fanInfo != null)
+            PowerScene.SLEEP -> PowerProfiles.SLEEP
             PowerScene.MENUS -> PowerProfiles.MENUS
             else -> ui.config
         }
@@ -393,7 +393,9 @@ object PowerManager {
         applyLimits(hw, w, wanted)
         applyGovernor(context, hw, w, if (config.mode == PowerMode.CUSTOM) config.governor else null)
         applyDeviceMode(context, w, config.performanceMode)
-        applyFan(context, w, config)
+        // The vendor stops the fan shortly after the screen goes off, and any fan write starts it again, so sleep leaves
+        // the fan alone; waking changes the scene and the game's fan setting is applied afresh.
+        if (scene != PowerScene.SLEEP) applyFan(context, w, config)
         ui.active = true
     }
 
@@ -672,7 +674,7 @@ object PowerManager {
     private fun watch(hw: Hardware, w: PowerWriter, snapshot: Saved, launch: Boolean = true) {
         val fanLines = snapshot.fan?.let {
             listOf(
-                "settings put system fan_mode ${it.mode}",
+                "settings put system fan_mode ${PowerFan.handBackMode(it)}",
                 if (it.speed == null) "settings delete system fan_speed" else "settings put system fan_speed ${it.speed}",
             )
         }.orEmpty()

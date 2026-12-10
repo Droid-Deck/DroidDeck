@@ -141,4 +141,10 @@ class PowerScriptsTest {
         assertEquals(mapOf(gov0 to "walt"), governorsOnly.first)
         assertEquals(mapOf(gov0 to "644"), governorsOnly.second)
     }
+
+    @Test fun aManualFanIsHandedBackAsTheDevicesSmartProfile() {
+        assertEquals("4", PowerFan.handBackMode(FanSaved("6", "25000")))
+        assertEquals("1", PowerFan.handBackMode(FanSaved("1", null)))
+        assertEquals("5", PowerFan.handBackMode(FanSaved("5", null)))
+    }
 }

@@ -4897,7 +4897,7 @@
     <string name="power_foreign_change">Ask again</string>
     <string name="power_tuners">Other power apps</string>
     <string name="power_tuners_hint">Let one app manage power for a game at a time. If both change the same limit, DroidDeck stops writing and says so.</string>
-    <string name="power_tuners_pulse_hint">PULSE re-applies its limits every few seconds while its own switch is on, so turn one of them off for this game.</string>
+    <string name="power_tuners_pulse_hint">PULSE sees all of DroidDeck as one app. Set DroidDeck to \"Stock - don\'t tune\" in PULSE and let Power handle DroidDeck sessions; keep PULSE for games outside DroidDeck, since Power only runs inside a session. Don\'t run both on the same game.</string>
     <string name="power_foreign_intro_named">Something set these before this session, most likely %1$s. DroidDeck is leaving them alone until you choose.</string>
     <string name="power_preset">Underclock</string>
     <string name="power_preset_hint">A starting point. Sliders below fine-tune it.</string>
@@ -4939,6 +4939,6 @@
     <string name="power_thermal_3">Severe: slowing hard</string>
     <string name="power_thermal_4">Critical</string>
     <string name="power_sleep">Save power while the screen is off</string>
-    <string name="power_sleep_hint">With the screen off during a session, clocks drop to their lowest and the fan goes quiet. Everything comes back when you wake the device.</string>
+    <string name="power_sleep_hint">With the screen off during a session, clocks drop to their lowest. The fan is left to the device, which stops it on its own. Everything comes back when you wake the device.</string>
     <string name="power_sleep_active">Screen off</string>
 </resources>
