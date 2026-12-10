@@ -212,6 +212,26 @@ static void wl_xess3_on_inactive(WlXess3State *st) {
     st->history_stale = 1;
 }
 
+// The frame's subrect origin is where the region starts in its texture ((0,0) = the whole texture from its origin).
+// An origin whose region would run past a known texture size is not used (the frame's sizes are then not the region's).
+static wl_xess_coord_t wl_xess3_base(const WlFsr4ImageRef *r, uint32_t region_w, uint32_t region_h) {
+    wl_xess_coord_t c = { 0u, 0u };
+    if (r->width && (uint64_t)r->subrect_x + region_w > r->width) return c;
+    if (r->height && (uint64_t)r->subrect_y + region_h > r->height) return c;
+    c.x = r->subrect_x;
+    c.y = r->subrect_y;
+    return c;
+}
+
+static void wl_xess3_set_bases(const WlFsr4FrameDesc *f, wl_xess_coord_t *col, wl_xess_coord_t *mv,
+                               wl_xess_coord_t *dep, wl_xess_coord_t *out) {
+    int hi_mv = (f->flags & WLFSR4_FLAG_DISPLAY_RES_MV) != 0;
+    *col = wl_xess3_base(&f->color, f->render_w, f->render_h);
+    *mv  = wl_xess3_base(&f->motion, hi_mv ? f->output_w : f->render_w, hi_mv ? f->output_h : f->render_h);
+    *dep = wl_xess3_base(&f->depth, f->render_w, f->render_h);
+    *out = wl_xess3_base(&f->output, f->output_w, f->output_h);
+}
+
 static uint32_t wl_xess3_map_quality(uint32_t wl_q) {
     switch (wl_q) {
         case WLFSR4_QUALITY_ULTRA_PERF: return 100u; /* XESS_QUALITY_SETTING_ULTRA_PERFORMANCE */
@@ -348,6 +368,7 @@ static int wl_xess3_eval_vk(WlXess3State *st, WlSeamClient *seam,
     ep.resetHistory    = ((f->flags & WLFSR4_FLAG_RESET) || st->history_stale) ? 1u : 0u;
     ep.inputWidth      = f->render_w;
     ep.inputHeight     = f->render_h;
+    wl_xess3_set_bases(f, &ep.inputColorBase, &ep.inputMotionVectorBase, &ep.inputDepthBase, &ep.outputColorBase);
 
     LARGE_INTEGER t0, t1, freq;
     QueryPerformanceFrequency(&freq);
@@ -451,6 +472,7 @@ static int wl_xess3_eval_d3d12(WlXess3State *st, WlSeamClient *seam,
     ep.resetHistory     = ((f->flags & WLFSR4_FLAG_RESET) || st->history_stale) ? 1u : 0u;
     ep.inputWidth       = f->render_w;
     ep.inputHeight      = f->render_h;
+    wl_xess3_set_bases(f, &ep.inputColorBase, &ep.inputMotionVectorBase, &ep.inputDepthBase, &ep.outputColorBase);
 
     // Bracket with Vulkan timestamp telemetry if interop is available
     if (seam && seam->ready && interop) {

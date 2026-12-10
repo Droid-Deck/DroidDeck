@@ -297,6 +297,16 @@ static void xess_fill_vk_ref(WlFsr4ImageRef *dst, const xess_vk_image_view_info 
     dst->aspect    = src->subresourceRange.aspectMask ? src->subresourceRange.aspectMask : (is_depth ? 2u : 1u);
 }
 
+// The game's region starts at base in its texture: the frame carries that as the subrect origin, and a size that only
+// covered the region (the D3D12 refs, or a VK view without a size) grows to cover base + region.
+static void xess_set_base(WlFsr4ImageRef *dst, xess_coord_t base, uint32_t region_w, uint32_t region_h) {
+    if (!dst->vk_image || (!base.x && !base.y)) return;
+    dst->subrect_x = (uint16_t)base.x;
+    dst->subrect_y = (uint16_t)base.y;
+    if (dst->width  < base.x + region_w) dst->width  = base.x + region_w;
+    if (dst->height < base.y + region_h) dst->height = base.y + region_h;
+}
+
 // ---- Core XeSS Exports ----
 
 __declspec(dllexport) xess_result_t xessGetVersion(xess_version_t *pVersion) {
@@ -633,6 +643,10 @@ __declspec(dllexport) xess_result_t xessD3D12Execute(xess_context_handle_t hCont
     xess_fill_dx12_ref(c->dx12_interop, &f.motion, pExecParams->pVelocityTexture, 0x40u,
                        high_res_mv ? out_w : in_w, high_res_mv ? out_h : in_h, 0);
     xess_fill_dx12_ref(c->dx12_interop, &f.output, pExecParams->pOutputTexture,   0x8u,  out_w, out_h, 0);
+    xess_set_base(&f.color,  pExecParams->inputColorBase,        in_w, in_h);
+    xess_set_base(&f.depth,  pExecParams->inputDepthBase,        in_w, in_h);
+    xess_set_base(&f.motion, pExecParams->inputMotionVectorBase, high_res_mv ? out_w : in_w, high_res_mv ? out_h : in_h);
+    xess_set_base(&f.output, pExecParams->outputColorBase,       out_w, out_h);
 
     int live_en = 1;
     int live_backend = wl_seam_live_backend(&c->seam, &live_en);
@@ -798,6 +812,10 @@ __declspec(dllexport) xess_result_t xessVKExecute(xess_context_handle_t hContext
     xess_fill_vk_ref(&f.motion, &pExecParams->velocityTexture, 5u,
                      high_res_mv ? out_w : in_w, high_res_mv ? out_h : in_h, 0);
     xess_fill_vk_ref(&f.output, &pExecParams->outputTexture,   1u, out_w, out_h, 0);
+    xess_set_base(&f.color,  pExecParams->inputColorBase,        in_w, in_h);
+    xess_set_base(&f.depth,  pExecParams->inputDepthBase,        in_w, in_h);
+    xess_set_base(&f.motion, pExecParams->inputMotionVectorBase, high_res_mv ? out_w : in_w, high_res_mv ? out_h : in_h);
+    xess_set_base(&f.output, pExecParams->outputColorBase,       out_w, out_h);
 
     int live_en = 1;
     int live_backend = wl_seam_live_backend(&c->seam, &live_en);
