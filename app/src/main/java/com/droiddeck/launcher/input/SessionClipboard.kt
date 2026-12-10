@@ -16,7 +16,11 @@ import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-class SessionClipboard(private val context: Context, private val hasFocus: () -> Boolean) {
+class SessionClipboard(
+    private val context: Context,
+    private val readGuestText: (File) -> String? = GuestClipboardTextReader::read,
+    private val hasFocus: () -> Boolean,
+) {
     private val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     private val handler = Handler(Looper.getMainLooper())
     private val hostFile = File(context.filesDir, "session/android-clipboard")
@@ -24,12 +28,12 @@ class SessionClipboard(private val context: Context, private val hasFocus: () ->
     private var guestObserver: FileObserver? = null
     private var guestQueueExecutor: ExecutorService? = null
     private var watchedGuestFile: File? = null
-    private val pendingGuestClaims = mutableMapOf<File, File>()
+    private val pendingGuestClaims = mutableMapOf<File, GuestClaim>()
     private val deferredGuestCopies = mutableListOf<DeferredCopy>()
     private val restoredBaselines = mutableMapOf<File, Baseline?>()
     private var restoredBaselinesDir: File? = null
     private val replayedFromBaseline = mutableMapOf<String?, String>()
-    private var baseline: Baseline? = null
+    @Volatile private var baseline: Baseline? = null
     private var active = false
     private var published = false
     private var shared: String? = null
@@ -47,7 +51,9 @@ class SessionClipboard(private val context: Context, private val hasFocus: () ->
 
     private class Baseline(val text: String?)
 
-    private class DeferredCopy(val claimed: File, val source: File, val text: String, val baseline: Baseline?)
+    private class GuestClaim(val source: File, val baseline: Baseline?, val compareBaseline: Boolean)
+
+    private class DeferredCopy(val claimed: File, val text: String, val baseline: Baseline?)
 
     private fun androidText() = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
 
@@ -124,51 +130,39 @@ class SessionClipboard(private val context: Context, private val hasFocus: () ->
 
     private fun consumeGuestFile(source: FileObserver, file: File, initialBaseline: Baseline? = null) {
         val claimed = File(file.parentFile, "${file.name}.${System.nanoTime()}.claimed")
-        val current = synchronized(guestObserverLock) {
-            active && guestObserver === source && file.renameTo(claimed)
+        val claim = synchronized(guestObserverLock) {
+            if (!active || guestObserver !== source || !file.renameTo(claimed)) return
+            val restored = restoredBaselines.containsKey(file)
+            val previous = if (restored) restoredBaselines.remove(file) else initialBaseline ?: baseline
+            GuestClaim(file, previous, restored || initialBaseline != null)
+                .also { pendingGuestClaims[claimed] = it }
         }
-        if (!current) return
         val text = try {
-            GuestClipboardTextReader.read(claimed)
+            readGuestText(claimed).orEmpty()
         } catch (e: IOException) {
             Log.w("SessionClipboard", "Could not read text copied in the desktop", e)
-            null
+            ""
         }
-        if (text.isNullOrEmpty()) {
-            claimed.delete()
-            return
-        }
-        val deliver = synchronized(guestObserverLock) {
-            if (active && guestObserver === source) {
-                pendingGuestClaims[claimed] = file
-                true
-            } else {
-                claimed.renameTo(file)
-                false
+        synchronized(guestObserverLock) {
+            if (pendingGuestClaims[claimed] !== claim) {
+                if (restoredBaselines.containsKey(file)) claimed.renameTo(file)
+                return
+            }
+            if (text.isEmpty()) {
+                pendingGuestClaims.remove(claimed)
+                claimed.delete()
+                return
             }
         }
-        if (!deliver) return
         handler.post {
             synchronized(guestObserverLock) {
-                pendingGuestClaims.remove(claimed)
-                if (active && guestObserver === source) {
-                    if (restoredBaselines.containsKey(file) || initialBaseline != null) {
-                        val copyBaseline = if (restoredBaselines.containsKey(file)) {
-                            restoredBaselines.remove(file)
-                        } else {
-                            initialBaseline
-                        }
-                        pendingGuestClaims[claimed] = file
-                        deferredGuestCopies.add(DeferredCopy(claimed, file, text, copyBaseline))
-                        refresh()
-                    } else if (receiveGuestText(text, true)) {
-                        claimed.delete()
-                    } else {
-                        pendingGuestClaims[claimed] = file
-                        deferredGuestCopies.add(DeferredCopy(claimed, file, text, baseline))
-                    }
+                if (pendingGuestClaims[claimed] !== claim) return@synchronized
+                if (!claim.compareBaseline && receiveGuestText(text, true)) {
+                    pendingGuestClaims.remove(claimed)
+                    claimed.delete()
                 } else {
-                    claimed.renameTo(file)
+                    deferredGuestCopies.add(DeferredCopy(claimed, text, claim.baseline))
+                    refresh()
                 }
             }
         }
@@ -207,12 +201,11 @@ class SessionClipboard(private val context: Context, private val hasFocus: () ->
         guestQueueExecutor?.shutdown()
         guestQueueExecutor = null
         watchedGuestFile = null
-        pendingGuestClaims.toMap().forEach { (claimed, file) ->
-            claimed.renameTo(file)
-            restoredBaselines[file] = baseline
+        pendingGuestClaims.forEach { (claimed, claim) ->
+            restoredBaselines[claim.source] = claim.baseline
+            claimed.renameTo(claim.source)
         }
         pendingGuestClaims.clear()
-        deferredGuestCopies.forEach { restoredBaselines[it.source] = it.baseline }
         deferredGuestCopies.clear()
     }
 
@@ -247,16 +240,17 @@ class SessionClipboard(private val context: Context, private val hasFocus: () ->
     fun refresh(changed: Boolean = false) {
         if (!active || !hasFocus()) return
         if (replayDeferredCopies()) return
-        baseline = Baseline(androidText())
+        val previous = baseline?.text
         val clip = clipboard.primaryClip
         if (clip != null && clip.itemCount == 0) return
         val text = clip?.getItemAt(0)?.text?.toString()
+        baseline = Baseline(text)
         if (echo != null && text == echo) {
             echo = null
             return
         }
         echo = null
-        replayedFromBaseline.clear()
+        if (text != previous) replayedFromBaseline.clear()
         if (!changed && published && text == shared) return
         publish(text)
     }

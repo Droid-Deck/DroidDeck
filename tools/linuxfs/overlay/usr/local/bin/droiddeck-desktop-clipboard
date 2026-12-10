@@ -24,35 +24,42 @@ if [ -n "${DD_GUEST_CLIPBOARD:-}" ]; then
     fi
   done
   history_item() {
-    item=$(qdbus6 org.kde.klipper /klipper org.kde.klipper.klipper.getClipboardHistoryItem "$1"; printf x)
+    item=$(qdbus6 org.kde.klipper /klipper org.kde.klipper.klipper.getClipboardHistoryItem "$1" && printf x) || return
     item=${item%x}
     item=${item%$'\n'}
   }
-  history_item 0
+  until history_item 0; do sleep 1; done
   last=$item
   collect() {
     while :; do
       fresh=()
       index=0
-      while history_item "$index"; [ -n "$item" ] && [ "$item" != "$last" ]; do
+      while :; do
+        history_item "$index" || return
+        [ -n "$item" ] && [ "$item" != "$last" ] || break
         fresh+=("$item")
         index=$((index + 1))
       done
       [ "${#fresh[@]}" -gt 0 ] || return 0
-      history_item 0
+      history_item 0 || return
       [ "$item" = "${fresh[0]}" ] && return 0
     done
   }
   flush() {
-    collect
+    collect || return
     [ "${#fresh[@]}" -gt 0 ] || return 0
-    last=${fresh[0]}
     for ((index = ${#fresh[@]} - 1; index >= 0; index--)); do
       text=${fresh[index]}
-      [ "${#text}" -le 262144 ] || continue
-      sequence=$((sequence + 1))
-      stem="$DD_GUEST_CLIPBOARD.queue.$(printf '%020d' "$sequence").$BASHPID"
-      printf %s "$text" > "$stem.pending" && mv -f "$stem.pending" "$stem.ready"
+      if [ "${#text}" -le 262144 ]; then
+        next=$((sequence + 1))
+        stem="$DD_GUEST_CLIPBOARD.queue.$(printf '%020d' "$next").$BASHPID"
+        if ! { printf %s "$text" > "$stem.pending" && mv -f "$stem.pending" "$stem.ready"; }; then
+          rm -f -- "$stem.pending"
+          return 1
+        fi
+        sequence=$next
+      fi
+      last=$text
     done
   }
   exec {signals}< <(exec dbus-monitor --session "type=signal,interface=org.kde.klipper.klipper,member=clipboardHistoryUpdated")

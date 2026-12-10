@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -10,17 +11,17 @@ SIGNAL = 'signal sender=:1.35 -> destination=(null destination) path=/klipper; i
 
 class DesktopClipboardTest(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = tempfile.TemporaryDirectory(prefix='droiddeck clip ')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.bin = self.root / 'bin'
         self.bin.mkdir()
         self.helper_args = self.root / 'helper-args'
         helper = self.bin / 'helper'
-        helper.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {self.helper_args}\n')
+        helper.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {shlex.quote(str(self.helper_args))}\n')
         helper.chmod(0o755)
         script = self.bin / 'droiddeck-desktop-clipboard'
-        script.write_text(SCRIPT.read_text().replace('/usr/local/bin/droiddeck-clipboard', str(helper)))
+        script.write_text(SCRIPT.read_text().replace('/usr/local/bin/droiddeck-clipboard', shlex.quote(str(helper))))
         script.chmod(0o755)
         self.script = script
         self.android = self.root / 'android-clipboard'
@@ -31,7 +32,7 @@ class DesktopClipboardTest(unittest.TestCase):
         path.write_text('#!/bin/bash\n' + body)
         path.chmod(0o755)
 
-    def run_script(self, history, guest=True, signals=None, before=()):
+    def run_script(self, history, guest=True, signals=None, before=(), startup_failure=False):
         if isinstance(history, str):
             history = [history]
         for index, text in enumerate(before):
@@ -43,7 +44,12 @@ class DesktopClipboardTest(unittest.TestCase):
         self.tool('dbus-monitor', f'''{emit}
 echo "signal other member=NameAcquired"
 ''')
-        self.tool('qdbus6', f'''prefix=after
+        fail_once = ''
+        if startup_failure:
+            failure = shlex.quote(str(self.root / 'failed-once'))
+            fail_once = f'[ -f {failure} ] || {{ touch {failure}; exit 1; }}\n'
+            self.tool('sleep', 'exit 0\n')
+        self.tool('qdbus6', fail_once + f'''prefix=after
 [ -f "{self.root}/baseline-read" ] || {{ touch "{self.root}/baseline-read"; prefix=before; }}
 file="{self.root}/$prefix-$4"
 [ ! -f "$file" ] || cat "$file"
@@ -118,18 +124,34 @@ printf '%s\\n' "${{history[$4]}}"
         self.run_script(['old'], before=['old'])
         self.assertFalse(self.guest_updates())
 
+    def test_failed_startup_read_does_not_publish_old_history(self):
+        self.run_script(['old'], before=['old'], startup_failure=True)
+        self.assertFalse(self.guest_updates())
+
+    def test_failed_publication_is_retried_in_order(self):
+        counter = shlex.quote(str(self.root / 'move-attempts'))
+        self.tool('mv', f'''attempt=$(cat {counter} 2>/dev/null || echo 0)
+attempt=$((attempt + 1))
+echo "$attempt" > {counter}
+[ "$attempt" -ne 2 ] || exit 1
+command -p mv "$@"
+''')
+        self.run_script(['third', 'second', 'first', 'old'], signals=2, before=['old'])
+        self.assertEqual([path.read_text() for path in self.guest_updates()], ['first', 'second', 'third'])
+        self.assertFalse(list(self.root.glob('guest-clipboard.queue.*.pending')))
+
     def test_only_entries_newer_than_the_last_delivered_are_forwarded(self):
         self.run_script(['new', 'old'], before=['old'])
         self.assertEqual([path.read_text() for path in self.guest_updates()], ['new'])
 
     def test_android_helper_runs_with_android_file_only(self):
         self.run_script('x')
-        self.assertEqual(self.helper_args.read_text().split(), [str(self.android)])
+        self.assertEqual(self.helper_args.read_text().splitlines(), [str(self.android)])
 
     def test_without_guest_path_nothing_is_forwarded(self):
         self.run_script('x', guest=False)
         self.assertFalse(self.guest_updates())
-        self.assertEqual(self.helper_args.read_text().split(), [str(self.android)])
+        self.assertEqual(self.helper_args.read_text().splitlines(), [str(self.android)])
 
 
 if __name__ == '__main__':

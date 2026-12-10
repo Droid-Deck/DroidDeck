@@ -20,6 +20,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, shadows = [SessionClipboardTest.CompositorShadow::class])
@@ -205,6 +208,44 @@ class SessionClipboardTest {
             awaitQueueDrained(file.parentFile!!)
             assertEquals("newer", androidText(manager))
         } finally {
+            clipboard.stop()
+            SessionState.sessionId = null
+        }
+    }
+
+    @Test fun stoppingDuringAReadKeepsTheOriginalClipboardBaseline() {
+        val sessionId = "stop-during-read"
+        val ready = File(SessionClipboard.guestFile(context, sessionId).parentFile!!, "text.queue.1.1.ready")
+        ready.parentFile!!.mkdirs()
+        ready.writeText("copy from desktop")
+        SessionState.sessionId = null
+        SessionState.mode = SessionService.MODE_DESKTOP
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "phone"))
+        val firstReadStarted = CountDownLatch(1)
+        val resumeFirstRead = CountDownLatch(1)
+        val reads = AtomicInteger()
+        val clipboard = SessionClipboard(context, readGuestText = { file ->
+            if (reads.incrementAndGet() == 1) {
+                firstReadStarted.countDown()
+                resumeFirstRead.await(5, TimeUnit.SECONDS)
+            }
+            file.takeIf { it.exists() }?.let(GuestClipboardTextReader::read)
+        }) { true }
+
+        clipboard.start()
+        try {
+            SessionState.sessionId = sessionId
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(firstReadStarted.await(5, TimeUnit.SECONDS))
+            clipboard.stop()
+            assertTrue(ready.exists())
+            manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "newer"))
+            clipboard.start()
+            awaitQueueDrained(ready.parentFile!!)
+            assertEquals("newer", androidText(manager))
+        } finally {
+            resumeFirstRead.countDown()
             clipboard.stop()
             SessionState.sessionId = null
         }
