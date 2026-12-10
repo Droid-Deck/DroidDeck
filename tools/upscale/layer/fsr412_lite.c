@@ -243,14 +243,21 @@ struct WlFsr412Lite {
     int npu_q_slot[8];
     int npu_q_sync[8];
     uint32_t npu_q_seq[8];
+    uint32_t npu_q_epoch[8];
     uint32_t npu_q_head;
     uint32_t npu_q_tail;
     int npu_slot_submitted[2];
     int npu_slot_done[2];
     int npu_slot_ok[2];
-    // Worker only: the slot's output region holds a network result, and the job it came from.
+    // Worker only: the slot's output region holds a network result, and the job and history epoch it came from.
     int npu_out_ok[2];
     uint32_t npu_out_seq[2];
+    uint32_t npu_out_epoch[2];
+    // Worker writes, recording thread reads: (epoch << 1) | 1 while the slot's output region holds a result, else 0.
+    uint64_t npu_out_pub[2];
+    // Recording thread: history epoch (every reset frame starts a new one), and the epoch of each slot's Async job.
+    uint32_t npu_epoch;
+    uint32_t npu_slot_epoch[2];
     // Set once both slots held a result: a failed job then always has one to stand in for its output.
     volatile int npu_out_ready;
     uint32_t npu_jobs_failed;   // NPU jobs that failed or timed out (worker adds, recording thread reads)
@@ -574,27 +581,37 @@ static int l4_copy_npu_out(WlFsr412Lite *c, int dst, int src) {
 
 // The worker, after job seq on slot s and before it sets the slot's events: K1 recorded in Sync and GPU-wait mode reads
 // the slot's output whatever the job did. A job that ran and failed left the region as it was (staging) or perhaps
-// partly written (zero-copy): the newer result of either slot goes there, one frame older than the job's would be. A
-// job whose prepass never arrived did not run, and the GPU may still read the region: it stays as it is.
-// Returns 1 when the region holds a result.
-static int l4_npu_settle_out(WlFsr412Lite *c, int s, uint32_t seq, int ran, int exec_ok) {
+// partly written (zero-copy): the newer result of either slot from the job's history epoch goes there, one frame older
+// than the job's would be (a result from before a reset never stands in). A job whose prepass never arrived did not
+// run, and the GPU may still read the region: it stays as it is. Returns 1 when the region holds a result.
+static int l4_npu_settle_out(WlFsr412Lite *c, int s, uint32_t seq, uint32_t epoch, int ran, int exec_ok) {
     const int o = s ^ 1;
     if (exec_ok) {
         c->npu_out_ok[s] = 1;
         c->npu_out_seq[s] = seq;
+        c->npu_out_epoch[s] = epoch;
     } else if (ran) {
-        const int own = c->npu_ahb_staging && c->npu_out_ok[s];
-        const int other = c->npu_out_ok[o] && (!own || (int32_t)(c->npu_out_seq[o] - c->npu_out_seq[s]) > 0);
+        const int own = c->npu_ahb_staging && c->npu_out_ok[s] && c->npu_out_epoch[s] == epoch;
+        const int other = c->npu_out_ok[o] && c->npu_out_epoch[o] == epoch &&
+                          (!own || (int32_t)(c->npu_out_seq[o] - c->npu_out_seq[s]) > 0);
         if (other && l4_copy_npu_out(c, s, o)) {
             c->npu_out_seq[s] = c->npu_out_seq[o];
+            c->npu_out_epoch[s] = epoch;
             c->npu_out_ok[s] = 1;
         } else if (!own) {
-            if (c->npu_out_ready) L4_LOGW("FSR 4.1.2 Lite NPU job %u failed with no result to stand in", seq);
+            if (c->npu_out_ready) L4_LOGW("FSR 4.1.2 Lite NPU job %u failed with no result of its history to stand in", seq);
             c->npu_out_ok[s] = 0;
         }
     }
+    __atomic_store_n(&c->npu_out_pub[s], c->npu_out_ok[s] ? (((uint64_t)c->npu_out_epoch[s] << 1) | 1u) : 0u, __ATOMIC_RELEASE);
     if (c->npu_out_ok[0] && c->npu_out_ok[1] && !c->npu_out_ready) __atomic_store_n(&c->npu_out_ready, 1, __ATOMIC_RELEASE);
     return c->npu_out_ok[s];
+}
+
+// Recording thread: slot s's output region holds a finished result of history epoch e, so a job of epoch e on the
+// other slot that fails has a stand-in.
+static int l4_npu_out_has(WlFsr412Lite *c, int s, uint32_t e) {
+    return __atomic_load_n(&c->npu_out_pub[s], __ATOMIC_ACQUIRE) == (((uint64_t)e << 1) | 1u);
 }
 
 static void *l4_npu_exec_worker(void *arg) {
@@ -651,6 +668,7 @@ static void *l4_npu_exec_worker(void *arg) {
         int slot = c->npu_q_slot[qi];
         int is_sync = c->npu_q_sync[qi];
         uint32_t seq = c->npu_q_seq[qi];
+        uint32_t epoch = c->npu_q_epoch[qi];
         c->npu_q_head++;
         pthread_mutex_unlock(&c->npu_mu);
 
@@ -807,7 +825,7 @@ static void *l4_npu_exec_worker(void *arg) {
         // prepass never arrived in time failed too; a wait cut short by shutdown is not counted.
         if (gpu_ready || !c->npu_stop) {
             exec_fail_run = exec_ok ? 0u : exec_fail_run + 1u;
-            const int has_out = c->npu_stop ? 0 : l4_npu_settle_out(c, slot, seq, gpu_ready && c->npu_qnn, exec_ok);
+            const int has_out = c->npu_stop ? 0 : l4_npu_settle_out(c, slot, seq, epoch, gpu_ready && c->npu_qnn, exec_ok);
             if (!exec_ok) {
                 const uint32_t n = __atomic_add_fetch(&c->npu_jobs_failed, 1u, __ATOMIC_RELAXED);
                 if ((n & (n - 1u)) == 0u) {
@@ -1477,7 +1495,12 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         pthread_mutex_unlock(&c->npu_mu);
         if (npu_q_full) use_sync = active_npu = 0;
     }
-    const int npu_post = active_npu && __atomic_load_n(&c->npu_out_ready, __ATOMIC_ACQUIRE);
+    // A reset frame starts a new history epoch, and a result from before it never stands in for a failed job: Sync K1
+    // also waits until the other slot holds a finished result of this frame's epoch (after a reset the GPU passes write
+    // the frames until then).
+    const uint32_t epoch = c->npu_epoch + ((c->need_reset || !c->initialized || (frame->flags & WLFSR4_FLAG_RESET)) ? 1u : 0u);
+    const int npu_post = active_npu && __atomic_load_n(&c->npu_out_ready, __ATOMIC_ACQUIRE) &&
+                         (!use_sync || l4_npu_out_has(c, (int)(c->npu_frame_idx & 1u) ^ 1, epoch));
     // Async records two slots (its prepass, then the previous frame's postpass or the GPU passes), and so does Sync
     // while the GPU passes write the output. Nothing is recorded yet, so without enough free slots this frame falls
     // back and no slot a pending recording uses changes.
@@ -1556,6 +1579,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     // Build OptimizedConstants (104 B) & SPD constants (32 B)
     int do_reset = c->need_reset || ((frame->flags & WLFSR4_FLAG_RESET) != 0);
     c->need_reset = 0;
+    c->npu_epoch = epoch;
 
     int disp_res_mv = (frame->flags & WLFSR4_FLAG_DISPLAY_RES_MV) != 0;
     float mv_w = (float)(disp_res_mv ? mv_ow : rw);
@@ -1720,6 +1744,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             c->npu_q_slot[qi] = ns;
             c->npu_q_sync[qi] = 1;
             c->npu_q_seq[qi] = seq;
+            c->npu_q_epoch[qi] = epoch;
             c->npu_q_tail++;
         }
         pthread_cond_signal(&c->npu_cv);
@@ -1776,7 +1801,14 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             vk->CmdWaitEvents(cb, 1u, &c->ev_done[prev], VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                               1u, &mb_done, 0u, NULL, 0u, NULL);
             wl_gpu_timer_resume(&c->timer, vk, cb, tslot);
-            prev_ready = npu_post;
+            // K1 reads the job's output whatever it does: only once the job succeeded, or with a stand-in of the job's
+            // epoch in the other slot.
+            prev_ready = npu_post && l4_npu_out_has(c, cur, c->npu_slot_epoch[prev]);
+            if (npu_post && !prev_ready) {
+                pthread_mutex_lock(&c->npu_mu);
+                prev_ready = c->npu_slot_done[prev] && c->npu_slot_ok[prev];
+                pthread_mutex_unlock(&c->npu_mu);
+            }
         }
         if (prev_ready) {
             uint32_t pslot = (uint32_t)slot_b;
@@ -1846,6 +1878,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             c->npu_prev_c[cur] = k;
             c->npu_slot_rw[cur] = rw;
             c->npu_slot_rh[cur] = rh;
+            c->npu_slot_epoch[cur] = epoch;
             c->npu_slot_meta_valid[cur] = 1;
 
             pthread_mutex_lock(&c->npu_mu);
@@ -1871,6 +1904,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
                 c->npu_q_slot[qi] = cur;
                 c->npu_q_sync[qi] = 0;
                 c->npu_q_seq[qi] = seq;
+                c->npu_q_epoch[qi] = epoch;
                 c->npu_q_tail++;
             }
             pthread_cond_signal(&c->npu_cv);
