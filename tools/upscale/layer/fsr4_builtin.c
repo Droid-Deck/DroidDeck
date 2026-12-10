@@ -776,6 +776,13 @@ static int bi_finish_qnn_bind(WlFsr4Builtin *b) {
     if (pthread_create(&b->htp_thr, NULL, bi_htp_worker, b) == 0) {
         b->htp_thr_started = 1;
     }
+    if (!b->htp_thr_started) {
+        // Without the worker no queued job runs and no Sync wait is released: stay unbound so the caller falls back.
+        snprintf(b->fail_reason, sizeof b->fail_reason, "npu_worker_thread_failed");
+        F4_LOGE("Built-in FSR 4.0.2 NPU worker thread failed to start");
+        b->init_state = -1;
+        return 0;
+    }
     b->vk_qnn_bound = 1;
     F4_LOGI("Built-in AMD FSR 4.0.2 INT8 Hexagon HTP NPU path ACTIVE (aligned 1-frame ring, native-res post_a)!");
     return 1;
@@ -817,7 +824,7 @@ int wl_fsr4_builtin_dispatch(WlFsr4Builtin *b, VkCommandBuffer cb,
         return 0;
     }
     if (!bi_finish_qnn_bind(b)) {
-        if (out_reason) *out_reason = "ahb_import_failed";
+        if (out_reason) *out_reason = b->fail_reason[0] ? b->fail_reason : "ahb_import_failed";
         return 0;
     }
 
