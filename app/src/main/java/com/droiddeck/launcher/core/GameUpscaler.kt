@@ -130,13 +130,17 @@ object GameUpscaler {
         val backendTag: String,
         val render: String,
         val output: String,
-        val gpuMs: Float,
-        val npuMs: Float,
+        /** Null until the layer has a measurement: it writes 0 before its first GPU timestamp result. */
+        val gpuMs: Float?,
+        val npuMs: Float?,
         val reason: String,
         val timestampMs: Long,
         /** The layer's switch is on (its control file or the launch settings). */
         val enabled: Boolean = true,
-    )
+    ) {
+        /** The time of the engine in use: NPU time on the NPU, else GPU time. */
+        val ms: Float? get() = if (npu) npuMs else gpuMs
+    }
 
     fun parseStatus(text: String): Status? {
         val values = text.lineSequence().mapNotNull { line ->
@@ -150,8 +154,8 @@ object GameUpscaler {
             backendTag = values["backend_tag"].orEmpty().ifEmpty { values["backend"].orEmpty() },
             render = values["render"].orEmpty(),
             output = values["output"].orEmpty(),
-            gpuMs = (values["gpu_us"]?.toLongOrNull() ?: 0L) / 1000f,
-            npuMs = (values["htp_us"]?.toLongOrNull() ?: 0L) / 1000f,
+            gpuMs = values["gpu_us"]?.toLongOrNull()?.takeIf { it > 0 }?.let { it / 1000f },
+            npuMs = values["htp_us"]?.toLongOrNull()?.takeIf { it > 0 }?.let { it / 1000f },
             reason = values["reason"].orEmpty(),
             timestampMs = values["ts_ms"]?.toLongOrNull() ?: 0L,
             enabled = values["enabled"] != "0",

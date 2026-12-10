@@ -101,7 +101,9 @@ class GameUpscalerTest {
                 "render=960x540\noutput=1920x1080\ngpu_us=3250\nhtp_us=0\nreason=ok\nts_ms=99\n")!!
         assertTrue(status.active)
         assertEquals("FSR4.1-Lite-GPU", status.backendTag)
-        assertEquals(3.25f, status.gpuMs, 0.001f)
+        assertEquals(3.25f, status.gpuMs!!, 0.001f)
+        assertNull(status.npuMs)
+        assertNull(GameUpscaler.parseStatus("layer=1\nactive=1\nnpu=0\ngpu_us=0\n")!!.ms)
         assertEquals("1920x1080", status.output)
         assertTrue(status.enabled)
         assertFalse(GameUpscaler.parseStatus("layer=1\nenabled=0\nactive=0\n")!!.enabled)

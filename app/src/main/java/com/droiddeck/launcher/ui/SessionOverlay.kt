@@ -2052,7 +2052,7 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
         }
         if (current == null) return@SettingsGroup
         ChoiceRow(host, "upscale-engine", stringResource(R.string.game_upscaler_engine),
-            status?.takeIf { it.active }?.let { "${it.backendTag} · ${it.render} → ${it.output} · " + String.format(java.util.Locale.ROOT, "%.1f ms", if (it.npu) it.npuMs else it.gpuMs) }
+            status?.takeIf { it.active }?.let { "${it.backendTag} · ${it.render} → ${it.output} · " + (it.ms?.let { ms -> String.format(java.util.Locale.ROOT, "%.1f", ms) } ?: "—") + " ms" }
                 ?: waitingText.takeIf { waiting },
             engines, current.engine, chipModifier = track("upscale-engine")) { engine -> applyChoice(current.copy(engine = engine)) }
         ChoiceRow(host, "upscale-sharpness", stringResource(R.string.game_upscaler_sharpness), null,
