@@ -18,7 +18,7 @@ The switch is greyed out when the NPU can't be used:
 | Apps can't use this device's NPU | There is none, it is switched off, it has too little memory, or the system blocks apps from it. |
 | This version of Lossless Scaling doesn't work with the NPU | The engine can't read this `Lossless.dll`. |
 | The NPU engine didn't start | Anything else. The reason is in the log under `LsfgNpu`. |
-| Disabled while the phone's frame interpolation is on | The system's GPP interpolation is running; see Known limits. |
+| Off while the phone interpolates | The system's GPP interpolation is running; see Known limits. |
 
 DroidDeck checks by opening a session on the NPU while the switch is on screen.
 There is no list of chips to keep up to date.
