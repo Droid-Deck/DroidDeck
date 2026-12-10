@@ -80,6 +80,53 @@ object AgentSetup {
         }, "agent-sign-in").start()
     }
 
+    var signingOut by mutableStateOf(false)
+        private set
+    private var signInGeneration = 0
+
+    fun canSignOut(harness: AgentHarness) =
+        AgentHost.harness == harness && harness.signOut != null && status[Step.SIGN_IN] == Status.DONE &&
+            !busy && AgentHost.state != AgentHost.State.WORKING && AgentHost.lab?.running != true
+
+    fun signOut(context: Context, harness: AgentHarness) {
+        if (!canSignOut(harness)) return
+        val command = harness.signOut ?: return
+        val app = context.applicationContext
+        signInGeneration++
+        signingOut = true
+        status[Step.SIGN_IN] = Status.WORKING
+        detail.remove(Step.SIGN_IN)
+        AgentHost.stop(app)
+        AgentHostService.setupStarted(app)
+        Thread({
+            val ok = runCatching {
+                val child = AgentHost.guest(app, command, connectAdb = false)
+                    .redirectErrorStream(true).redirectOutput(File("/dev/null")).start()
+                try {
+                    child.outputStream.close()
+                    child.waitFor(PROBE_TIMEOUT_S, TimeUnit.SECONDS) && child.exitValue() == 0
+                } finally {
+                    if (child.isAlive) {
+                        AgentProcesses.killTree(AgentProcesses.pidOf(child))
+                        child.destroyForcibly()
+                    }
+                }
+            }.getOrDefault(false)
+            main.post {
+                signingOut = false
+                AgentHostService.setupEnded(app)
+                if (ok) {
+                    AgentHost.prefs(app).edit().remove(completedKey(harness)).apply()
+                    status[Step.SIGN_IN] = Status.TODO
+                    check(app)
+                } else {
+                    status[Step.SIGN_IN] = Status.DONE
+                    detail[Step.SIGN_IN] = app.getString(R.string.agent_sign_out_failed)
+                }
+            }
+        }, "agent-sign-out").start()
+    }
+
     val ready: Boolean get() = Step.entries.filter { it.required }.all { status[it] == Status.DONE }
 
     /** A step's action is running; its result belongs to the harness it started for. */
@@ -110,6 +157,7 @@ object AgentSetup {
         keys = harness.keys(LinuxRuntime.rootDir(app))
         val probes = mutableListOf<Pair<Step, List<String>>>()
         val generation = connectionGeneration
+        val authGeneration = signInGeneration
         for (step in Step.entries) if (status[step] != Status.WORKING) {
             when (step) {
                 Step.INSTALL -> set(step, if (harness.files.all { AgentHost.guestFileExists(app, it) }) Status.DONE else Status.TODO)
@@ -131,7 +179,7 @@ object AgentSetup {
                 Step.GITHUB -> probes += step to listOf("gh", "auth", "status")
             }
         }
-        Thread({ for ((step, command) in probes) probe(app, harness, step, command, generation) }, "agent-checks").start()
+        Thread({ for ((step, command) in probes) probe(app, harness, step, command, generation, authGeneration) }, "agent-checks").start()
     }
 
     /** The last failed refresh ends the script: the installs after it would run from stale indexes and could report success. */
@@ -226,7 +274,18 @@ object AgentSetup {
     /** The whole output of a step's last run; the card shows only its last line. */
     fun logFile(app: Context, step: Step) = File(app.filesDir, "agent/setup-${step.name.lowercase()}.log")
 
-    fun buildToolsInstalled(app: Context) = AgentHost.guestFileExists(app, "/root/aapt2/aapt2") && AgentHost.guestFileExists(app, "$CHECKOUT/.git")
+    /**
+     * An install set up before setup wrote the Gradle init script gets the step again, but only
+     * once the checkout's setup writes it: the step runs that script, and an older one never would.
+     */
+    fun buildToolsInstalled(app: Context) = AgentHost.guestFileExists(app, "/root/aapt2/aapt2") && AgentHost.guestFileExists(app, "$CHECKOUT/.git") &&
+        (AgentHost.guestFileExists(app, GRADLE_INIT) || !setupWritesGradleInit(app))
+
+    private const val GRADLE_INIT = "/root/.gradle/init.d/droiddeck-device.gradle"
+
+    private fun setupWritesGradleInit(app: Context) = runCatching {
+        File(LinuxRuntime.rootDir(app), "$CHECKOUT/tools/agent/setup".removePrefix("/")).readText().contains(GRADLE_INIT.substringAfterLast('/'))
+    }.getOrDefault(false)
 
     /** dd-lab-build compiled this install's commit, so a Lab build compiles only what changed. */
     private fun prepared(app: Context) = runCatching {
@@ -240,7 +299,7 @@ object AgentSetup {
         detail.clear()
     }
 
-    private fun probe(app: Context, harness: AgentHarness, step: Step, command: List<String>, generation: Int) {
+    private fun probe(app: Context, harness: AgentHarness, step: Step, command: List<String>, generation: Int, authGeneration: Int) {
         var output = ""
         val ok = runCatching {
             val child = AgentHost.guest(app, command, connectAdb = step == Step.CONNECTION).start()
@@ -256,6 +315,7 @@ object AgentSetup {
         }.onFailure { output = it.message.orEmpty() }.getOrDefault(false)
         main.post {
             if (AgentHost.harness != harness) return@post
+            if (step == Step.SIGN_IN && (authGeneration != signInGeneration || signingOut)) return@post
             // A running or newer Allow owns the row, including the instructions it shows while it waits.
             if (step == Step.CONNECTION && (generation != connectionGeneration || status[step] == Status.WORKING)) return@post
             if (status[step] != Status.WORKING) status[step] = if (ok) Status.DONE else Status.TODO
