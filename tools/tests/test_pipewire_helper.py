@@ -264,10 +264,12 @@ class PipeWireHelperTest(unittest.TestCase):
 
     def follower_done(self):
         pids = (Path(self.environment['XDG_RUNTIME_DIR']) / 'droiddeck-pipewire/pids').read_text().split()
+        stat = Path('/proc/%s/stat' % pids[-1])
         for _ in range(100):
             try:
-                os.kill(int(pids[-1]), 0)
-            except ProcessLookupError:
+                if stat.read_text().rsplit(')', 1)[1].split()[0] in 'ZX':
+                    return
+            except FileNotFoundError:
                 return
             time.sleep(0.05)
         self.fail('the default sink follower never finished')
