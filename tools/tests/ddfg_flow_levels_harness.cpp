@@ -40,6 +40,8 @@ uintptr_t serial = 100;
 unsigned buffer_creates, set_creates, pipeline_creates, idle_calls, image_creates, fail_image_at, copy_image_calls;
 unsigned descriptor_writes, undef_to_general_barriers;
 bool gpu_pending;
+bool simulate_gm;
+unsigned prewarp_dispatches;
 VkResult idle_result = VK_SUCCESS, reset_result = VK_SUCCESS;
 const ddfg::DeviceDispatch *engine_dispatch;
 const ddfg::InstanceDispatch *engine_instance;
@@ -288,6 +290,14 @@ void VKAPI_CALL bind_sets(VkCommandBuffer, VkPipelineBindPoint, VkPipelineLayout
 void VKAPI_CALL dispatch(VkCommandBuffer, uint32_t x, uint32_t y, uint32_t z) {
     const unsigned pipeline = pipelines.at(bound_pipeline);
     dispatches.push_back({pipeline, x, y, z});
+    if (pipeline == PREWARP) prewarp_dispatches++;
+    if (pipeline == GLOBAL_MOTION && simulate_gm) {
+        const auto &stats = descriptors.at(bound_set).at(16);
+        auto &allocation = allocations.at(buffer_memory.at(stats.buffer));
+        auto *row = reinterpret_cast<float *>(allocation.data.get());
+        for (int diagonal : {0, 6, 11, 15, 18, 20}) row[diagonal] = 1000.0f;
+        row[27] = 1.0e6f;
+    }
     if (record_ops) recorded_ops.push_back({RecordedOp::DISPATCH, VK_NULL_HANDLE, VK_NULL_HANDLE,
                                             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_UNDEFINED,
                                             pipeline, descriptors.at(bound_set)});
@@ -429,6 +439,9 @@ void execute_recorded_ops(int finest, uint64_t expected_prev_content, uint64_t e
                 const VkImage curr_pyr = views.at(op.bindings.at(32).view);
                 assert(gpu_layout.at(curr_pyr) == VK_IMAGE_LAYOUT_GENERAL);
                 assert(gpu_content.at(curr_pyr) == expected_pyr_content(prewarp_level, expected_curr_content));
+                const VkImage warped = views.at(op.bindings.at(48).view);
+                assert(gpu_layout.at(warped) == VK_IMAGE_LAYOUT_GENERAL);
+                gpu_content[warped] = mix64(0x50525750ull, gpu_content.at(curr_pyr));
                 prewarp_level++;
                 saw_prewarp = true;
             } else if (op.pipeline == FLOW3 || op.pipeline == FLOW4) {
@@ -436,11 +449,10 @@ void execute_recorded_ops(int finest, uint64_t expected_prev_content, uint64_t e
                 const VkImage prev_pyr = views.at(op.bindings.at(32).view);
                 assert(gpu_layout.at(prev_pyr) == VK_IMAGE_LAYOUT_GENERAL);
                 assert(gpu_content.at(prev_pyr) == expected_pyr_content(flow_level, expected_prev_content));
-                if (!saw_prewarp) {
-                    const VkImage curr_pyr = views.at(op.bindings.at(33).view);
-                    assert(gpu_layout.at(curr_pyr) == VK_IMAGE_LAYOUT_GENERAL);
-                    assert(gpu_content.at(curr_pyr) == expected_pyr_content(flow_level, expected_curr_content));
-                }
+                const VkImage curr_pyr = views.at(op.bindings.at(33).view);
+                assert(gpu_layout.at(curr_pyr) == VK_IMAGE_LAYOUT_GENERAL);
+                const uint64_t source = expected_pyr_content(flow_level, expected_curr_content);
+                assert(gpu_content.at(curr_pyr) == (saw_prewarp ? mix64(0x50525750ull, source) : source));
                 flow_level--;
             } else if (op.pipeline == FLOW_REG) {
                 assert(expected_prev_content != 0);
@@ -641,8 +653,9 @@ int main(int argc, char **argv) {
         std::puts("PASS lifecycle=engine-ownership");
         return 0;
     }
-    if (mode == "reuse" || mode == "reuse-edge-cases") {
+    if (mode == "reuse" || mode == "reuse-edge-cases" || mode == "reuse-prewarp") {
         record_ops = true;
+        simulate_gm = mode == "reuse-prewarp";
         uint64_t next_content = 1000;
         unsigned cold_dispatches = 0, steady_dispatches = 0;
         unsigned cold_undef_barriers = 0, steady_undef_barriers = 0;
@@ -698,6 +711,27 @@ int main(int argc, char **argv) {
             assert(step(width, height, true, true) == 0);
             assert(step(width, height, true, true) == 0);
 
+            if (mode == "reuse-prewarp") {
+                const int finest = ddfg::FrameGen::flowFinestForPreset(active_preset);
+                const unsigned warps = static_cast<unsigned>(levels - finest);
+                unsigned warmup = 0;
+                while (prewarp_dispatches == 0) {
+                    assert(++warmup < 16);
+                    step(width, height, true, true);
+                }
+                assert(prewarp_dispatches == warps);
+                unsigned engaged_steps = 0;
+                for (unsigned i = 0; i < std::max(repeats, 4u); i++) {
+                    const auto warps_before = prewarp_dispatches;
+                    const auto ran = step(width, height, true, true);
+                    assert(prewarp_dispatches - warps_before == warps);
+                    assert(ran == expected_reused(active_preset, generations) + warps);
+                    engaged_steps++;
+                }
+                assert(engaged_steps >= 4);
+                gpu_pending = false;
+            }
+            if (mode != "reuse-prewarp") {
             const auto b0 = undef_to_general_barriers;
             cold_dispatches = step(width, height, true, true);
             cold_undef_barriers = undef_to_general_barriers - b0;
@@ -801,6 +835,7 @@ int main(int argc, char **argv) {
                 assert(step(width, height, true, true) == 0);
                 assert(step(width, height, true, true) == expected_full(active_preset, generations));
                 assert(step(width, height, true, true) == expected_reused(active_preset, generations));
+            }
             }
             gpu_pending = false;
         }

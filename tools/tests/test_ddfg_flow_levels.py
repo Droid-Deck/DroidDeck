@@ -143,6 +143,14 @@ class DdfgFlowLevelsTest(unittest.TestCase):
                         self.assertEqual(int(values["steady_barriers"]),
                                          int(values["cold_barriers"]) - 7)
 
+    def test_reused_pyramid_feeds_global_motion_prewarp_on_both_banks(self):
+        for model in (3, 4):
+            for preset in range(3):
+                for generations in (1, 3):
+                    with self.subTest(model=model, preset=preset, generations=generations):
+                        self.run_case("reuse-prewarp", model=model, preset=preset,
+                                      generations=generations, repeats=5)
+
     def test_pyramid_reuse_recovers_from_aborts_skips_resets_preset_and_resize(self):
         for model in (3, 4):
             for preset in range(3):
