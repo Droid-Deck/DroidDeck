@@ -17,6 +17,7 @@ against gen_n1.py's exact integer shader math reference (forward_ref).
 """
 import argparse
 import hashlib
+import os
 import pickle
 import struct
 import sys
@@ -345,7 +346,7 @@ def emit_tail(gp: ZcGraphPacker, v: dict, y_pair, res_pair, use_s8: bool):
     return (outs[0], outs[1])
 
 
-def build_fsr411_full_wpack(L: dict, out_path: Path, native_s8: bool):
+def build_fsr411_full_wpack(L: dict, name: str, native_s8: bool):
     gp = ZcGraphPacker()
     s8 = bool(native_s8)
     nh, nw = 540, 960
@@ -413,11 +414,16 @@ def build_fsr411_full_wpack(L: dict, out_path: Path, native_s8: bool):
         ))
     buf.extend(gp.payload)
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(bytes(buf))
-    print(f"  packed {out_path.name}: {len(buf)} B ({len(gp.tensors)} tensors, {len(gp.ops)} ops, "
+    print(f"  packed {name}: {len(buf)} B ({len(gp.tensors)} tensors, {len(gp.ops)} ops, "
           f"s_out={s_out_final}, sha256={hashlib.sha256(buf).hexdigest()[:12]})")
-    return gp
+    return gp, bytes(buf)
+
+
+def publish(path: Path, data: bytes):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
 
 
 def verify_against_shader_ref(L: dict, gp: ZcGraphPacker):
@@ -538,10 +544,12 @@ def main():
 
     L = load_fsr411_full_weights(args.vela_params, args.initializers)
     print("=== Packing Genuine AMD FSR 4.1.1 Full INT8 (12 blocks, 540x960) ===")
-    gp_s8 = build_fsr411_full_wpack(L, args.out_dir / "fsr411_full_zc_s8.wpack", native_s8=True)
-    build_fsr411_full_wpack(L, args.out_dir / "fsr411_full_zc_i8.wpack", native_s8=False)
+    gp_s8, s8_pack = build_fsr411_full_wpack(L, "fsr411_full_zc_s8.wpack", native_s8=True)
+    _, i8_pack = build_fsr411_full_wpack(L, "fsr411_full_zc_i8.wpack", native_s8=False)
     verify_against_shader_ref(L, gp_s8)
-    print("FSR 4.1.1 Full INT8 NPU wpack verification PASSED!")
+    publish(args.out_dir / "fsr411_full_zc_s8.wpack", s8_pack)
+    publish(args.out_dir / "fsr411_full_zc_i8.wpack", i8_pack)
+    print(f"FSR 4.1.1 Full INT8 NPU wpack verification PASSED, wrote both packs to {args.out_dir}")
 
 
 if __name__ == "__main__":
