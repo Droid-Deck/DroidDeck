@@ -77,7 +77,7 @@ typedef struct {
 #define S2_VIEW_CACHE 64
 #define S2_VIEW_MAX 256
 typedef struct {
-    VkImage img;
+    VkImage img;             /* VK_NULL_HANDLE: the image is gone, the view waits for its recordings */
     VkFormat fmt;
     VkImageAspectFlags aspect;
     VkImageView view;
@@ -375,6 +375,7 @@ static WlRetireToken s2_tok_max(WlRetireToken a, WlRetireToken b) {
 
 // NULL when the image cannot get a view, or (g->vcache_full) when every cached view is still in use.
 static VkImageView s2_get_view(WlSgsr2Gpu *g, VkImage img, VkFormat fmt, VkImageAspectFlags aspect, WlRetireToken tok) {
+    if (img == VK_NULL_HANDLE) return VK_NULL_HANDLE;
     for (int i = 0; i < g->vcache_n; i++) {
         S2ViewEnt *e = &g->vcache[i];
         if (e->img == img && e->fmt == fmt && e->aspect == aspect) {
@@ -411,6 +412,24 @@ static VkImageView s2_get_view(WlSgsr2Gpu *g, VkImage img, VkFormat fmt, VkImage
     else g->vcache_n++;
     g->vcache[at] = (S2ViewEnt){ img, fmt, aspect, v, g->evals, tok };
     return v;
+}
+
+// The image is going away: its views leave the lookup now, so a new image with the same handle gets its own, and are
+// destroyed once the recordings that bound them are done.
+void wl_sgsr2_gpu_forget_image(WlSgsr2Gpu *g, VkImage img) {
+    if (!g || img == VK_NULL_HANDLE) return;
+    for (int i = 0; i < g->vcache_n;) {
+        S2ViewEnt *e = &g->vcache[i];
+        if (e->img != img) {
+            i++;
+        } else if (wl_retire_defer_destroy(g->vk.retire, e->tok, WL_RETIRE_IMAGE_VIEW, (uint64_t)(uintptr_t)e->view)) {
+            g->vcache[i] = g->vcache[--g->vcache_n];
+        } else {
+            // The tracker is out of memory: the entry stays, matching no image, until the cache evicts it.
+            e->img = VK_NULL_HANDLE;
+            i++;
+        }
+    }
 }
 
 #define S2_LR_GROUP(g) { &(g)->ycocg, &(g)->mda, &(g)->mdca, &(g)->luma_hist[0], &(g)->luma_hist[1] }
