@@ -10,7 +10,7 @@
 
 // Returned when the tracker cannot store a recording (allocation failure): reported not done until the device is
 // idle at destruction, so nothing it guards is reused early.
-#define TOK_UNTRACKED UINT64_MAX
+#define TOK_UNTRACKED WL_RETIRE_UNTRACKED
 
 enum { CB_PRIMARY = 0, CB_SECONDARY = 1, CB_UNKNOWN = 2 };
 

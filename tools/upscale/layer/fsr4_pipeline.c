@@ -50,6 +50,12 @@ struct WlFsr4Pipeline {
     /* Stand-in depth for callers that send none (XeSS makes depth optional): D32, cleared to "far". */
     VkImage blank_depth; VkDeviceMemory blank_depth_mem; uint32_t blank_depth_w, blank_depth_h; int blank_depth_far_zero;
     WlRetireToken blank_depth_tok;   /* newest recording that used it */
+    /* Until a recording that clears it has run, every recording that uses it clears it again: a recording can be
+     * thrown away unsubmitted, or run before the one that cleared it first. */
+    int blank_depth_ready;
+    uint32_t blank_depth_gen, blank_depth_watch_gen;
+    WlRetireToken blank_depth_clear_tok;   /* newest recording that recorded the clear */
+    WlRetireWatch blank_depth_watch;       /* one recording that recorded the clear, for image blank_depth_watch_gen */
 };
 
 // "" when no data dir is set: every backend then fails to load its files and frames take the blit fallback.
@@ -87,9 +93,42 @@ static int blank_depth_retire(WlFsr4Pipeline *p) {
     return 1;
 }
 
+/* Clears to the far plane (0 with inverted depth, 1 otherwise) and leaves it in SHADER_READ_ONLY_OPTIMAL, after any
+ * earlier recording's reads or clear of it on the queue. */
+static void blank_depth_clear(WlFsr4Pipeline *p, VkCommandBuffer cb) {
+    VkImageSubresourceRange range = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+    VkImageMemoryBarrier to_dst = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = p->blank_depth, .subresourceRange = range};
+    p->vk.CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &to_dst);
+    VkClearDepthStencilValue far = {p->blank_depth_far_zero ? 0.0f : 1.0f, 0};
+    p->vk.CmdClearDepthStencilImage(cb, p->blank_depth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &far, 1, &range);
+    VkImageMemoryBarrier to_read = to_dst;
+    to_read.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; to_read.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    to_read.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; to_read.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    p->vk.CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &to_read);
+}
+
 static VkImage blank_depth_use(WlFsr4Pipeline *p, VkCommandBuffer cb) {
-    WlRetireToken tok = wl_retire_mark(p->vk.retire, cb);
+    WlRetire *r = p->vk.retire;
+    WlRetireToken tok = wl_retire_mark(r, cb);
     if (tok > p->blank_depth_tok) p->blank_depth_tok = tok;
+    if (!p->blank_depth_ready) {
+        WlRetireWatch *w = &p->blank_depth_watch;
+        int watching = w->tok && !wl_retire_done(r, w->tok);
+        if (!watching && w->tok && w->ran && p->blank_depth_watch_gen == p->blank_depth_gen) {
+            p->blank_depth_ready = 1;
+        } else if (!tok || tok == WL_RETIRE_UNTRACKED || tok != p->blank_depth_clear_tok) {
+            blank_depth_clear(p, cb);
+            p->blank_depth_clear_tok = tok;
+            if (!watching) {
+                wl_retire_watch(r, tok, w);
+                p->blank_depth_watch_gen = p->blank_depth_gen;
+            }
+        }
+    }
     return p->blank_depth;
 }
 
@@ -124,19 +163,10 @@ static VkImage blank_depth_get(WlFsr4Pipeline *p, VkCommandBuffer cb, uint32_t w
         blank_depth_free(p);
         return VK_NULL_HANDLE;
     }
-    VkImageSubresourceRange range = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
-    VkImageMemoryBarrier to_dst = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = 0,
-        .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = p->blank_depth, .subresourceRange = range};
-    p->vk.CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &to_dst);
-    VkClearDepthStencilValue far = {inverted ? 0.0f : 1.0f, 0};
-    p->vk.CmdClearDepthStencilImage(cb, p->blank_depth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &far, 1, &range);
-    VkImageMemoryBarrier to_read = to_dst;
-    to_read.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; to_read.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    to_read.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; to_read.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    p->vk.CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &to_read);
     p->blank_depth_w = w; p->blank_depth_h = h; p->blank_depth_far_zero = inverted;
+    p->blank_depth_gen++;
+    p->blank_depth_ready = 0;
+    p->blank_depth_clear_tok = 0;
     F4_LOGI("the game sends no depth; a %ux%u stand-in (far = %d) is used", w, h, inverted ? 0 : 1);
     return blank_depth_use(p, cb);
 }

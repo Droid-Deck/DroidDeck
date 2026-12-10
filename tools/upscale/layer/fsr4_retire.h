@@ -53,6 +53,9 @@ extern "C" {
 
 typedef struct WlRetire WlRetire;
 typedef uint64_t WlRetireToken;
+// What mark returns when the tracker cannot store the recording (out of memory): never done before device teardown,
+// and shared by every such recording, so it does not name one.
+#define WL_RETIRE_UNTRACKED UINT64_MAX
 typedef void (*WlRetireFn)(void *ctx, uint64_t arg);
 
 typedef enum {
