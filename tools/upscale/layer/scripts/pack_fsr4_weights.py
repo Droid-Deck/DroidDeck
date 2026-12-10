@@ -200,6 +200,8 @@ def expand_group2_to_group1(w_oihw: np.ndarray) -> np.ndarray:
 
 
 def build_pack(out_path: Path, pass0_raw_path: Path):
+    if out_path.exists() and pass0_raw_path.exists() and out_path.samefile(pass0_raw_path):
+        sys.exit(f"{out_path} is the same file as {pass0_raw_path}; pick another output path")
     L = S.load_layers()
     L = S.load_with_pass0_scale(L)
     verify_ct2d_equivalence(L)
