@@ -37,6 +37,7 @@ enum {
     L4_WEIGHTS_BYTES = 27392u,
     L4_VIEW_CACHE    = 64u,
     L4_VIEW_IDLE     = 16u,
+    L4_NPU_FAIL_MAX  = 8u,
     L4_IMG_HISTORY   = 0,
     L4_IMG_REPROJ    = 1,
     L4_IMG_RECURRENT = 2,
@@ -242,6 +243,7 @@ struct WlFsr412Lite {
     uint32_t npu_q_tail;
     int npu_slot_submitted[2];
     int npu_slot_done[2];
+    int npu_slot_ok[2];
     uint32_t npu_frame_idx;
     uint32_t last_htp_us;
 
@@ -529,6 +531,7 @@ static void *l4_npu_exec_worker(void *arg) {
     int high_pressure_frames = 0;
     int low_pressure_frames = 0;
     int64_t last_dispatch_ns = 0;
+    uint32_t exec_fail_run = 0;
 
     for (;;) {
         pthread_mutex_lock(&c->npu_mu);
@@ -657,6 +660,7 @@ static void *l4_npu_exec_worker(void *arg) {
             }
         }
 
+        int exec_ok = 0;
         if (gpu_ready && c->npu_qnn) {
             const uint64_t off_in  = (uint64_t)slot * (uint64_t)WL_FSR4_LITE_SLOT_STRIDE;
             const uint64_t off_out = off_in + (uint64_t)WL_FSR4_LITE_OUT_OFFSET;
@@ -669,6 +673,7 @@ static void *l4_npu_exec_worker(void *arg) {
                                             off_in, WL_FSR4_LITE_IN_BYTES,
                                             off_out, WL_FSR4_LITE_OUT_BYTES,
                                             !c->npu_ahb_staging, &ms)) {
+                exec_ok = 1;
                 c->last_htp_us = (uint32_t)(ms * 1000.0 + 0.5);
                 if (c->npu_ahb_staging && c->npu_ahb_mapped) {
                     uint8_t *qptr = (uint8_t *)wl_fsr4_qnn_mapped(c->npu_qnn);
@@ -717,6 +722,13 @@ static void *l4_npu_exec_worker(void *arg) {
                     }
                 }
             }
+            // Sync and GPU-wait K1/K2 are recorded before the job runs, so a dead HTP is only caught here.
+            exec_fail_run = exec_ok ? 0u : exec_fail_run + 1u;
+            if (exec_fail_run == L4_NPU_FAIL_MAX) {
+                snprintf(c->npu_fail_reason, sizeof c->npu_fail_reason, "npu_exec_failed");
+                L4_LOGW("FSR 4.1.2 Lite NPU execute failed %u times in a row — GPU DP4a path takes over", exec_fail_run);
+                __atomic_store_n(&c->npu_init_state, -1, __ATOMIC_RELEASE);
+            }
         }
 
         // ALWAYS signal E2 in sync mode (even on timeout) so GPU can NEVER deadlock!
@@ -729,6 +741,7 @@ static void *l4_npu_exec_worker(void *arg) {
         }
 
         pthread_mutex_lock(&c->npu_mu);
+        c->npu_slot_ok[slot] = exec_ok;
         c->npu_slot_done[slot] = 1;
         pthread_cond_broadcast(&c->npu_done_cv);
         pthread_mutex_unlock(&c->npu_mu);
@@ -1549,7 +1562,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
                 while (!c->npu_slot_done[prev] && !c->npu_stop) {
                     if (pthread_cond_timedwait(&c->npu_done_cv, &c->npu_mu, &dl) == ETIMEDOUT) break;
                 }
-                prev_ready = c->npu_slot_done[prev];
+                prev_ready = c->npu_slot_done[prev] && c->npu_slot_ok[prev];
                 pthread_mutex_unlock(&c->npu_mu);
             }
         }
