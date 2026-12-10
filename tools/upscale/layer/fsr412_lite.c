@@ -33,6 +33,7 @@ enum {
     L4_MIN_RENDER_H  = 240u,
     L4_PASSES        = 11u,
     L4_SLOTS         = 8u,  // 4 frames x 2 (an Async frame uses two descriptor/UBO slots)
+    L4_SLOTS_MAX     = 32u, // the ring grows to this while recordings still use every slot
     L4_SCRATCH_BYTES = WL_FSR4_LITE_SLOT_STRIDE,
     L4_WEIGHTS_BYTES = 27392u,
     L4_VIEW_CACHE    = 64u,
@@ -196,7 +197,9 @@ struct WlFsr412Lite {
     L4Buf ubo;
 
     VkDescriptorPool dpool;
-    VkDescriptorSet sets[L4_SLOTS][L4_PASSES];
+    VkDescriptorSet sets[L4_SLOTS_MAX][L4_PASSES];
+    WlRetireToken slot_tok[L4_SLOTS_MAX]; // recording that last used the slot's descriptor sets and UBO range
+    uint32_t nslots;
     uint32_t slot_idx;
 
     float prev_exposure;
@@ -1024,14 +1027,14 @@ WlFsr412Lite *wl_fsr412_lite_create(const WlVkDispatch *vk, const char *fsr4_dir
     if (!l4_make_buf(vk, &c->scratch, L4_SCRATCH_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0) ||
         !l4_make_buf(vk, &c->weights, L4_WEIGHTS_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0) ||
         !l4_make_buf(vk, &c->staging, L4_WEIGHTS_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 1) ||
-        !l4_make_buf(vk, &c->ubo, c->ubo_stride * L4_PASSES * L4_SLOTS, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, 1)) {
+        !l4_make_buf(vk, &c->ubo, c->ubo_stride * L4_PASSES * L4_SLOTS_MAX, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, 1)) {
         free(wdata); snprintf(c->fail_reason, sizeof c->fail_reason, "lite_buf_alloc"); return c;
     }
     memcpy(c->staging.mapped, wdata, L4_WEIGHTS_BYTES);
     free(wdata);
 
-    memset(c->ubo.mapped, 0, (size_t)(c->ubo_stride * L4_PASSES * L4_SLOTS));
-    for (uint32_t s = 0; s < L4_SLOTS; s++) {
+    memset(c->ubo.mapped, 0, (size_t)(c->ubo_stride * L4_PASSES * L4_SLOTS_MAX));
+    for (uint32_t s = 0; s < L4_SLOTS_MAX; s++) {
         for (uint32_t i = 2; i < 10; i++) {
             if (kL4Passes[i].ubo_size == 144u) {
                 memcpy(c->ubo.mapped + (VkDeviceSize)(s * L4_PASSES + i) * c->ubo_stride,
@@ -1041,15 +1044,15 @@ WlFsr412Lite *wl_fsr412_lite_create(const WlVkDispatch *vk, const char *fsr4_dir
     }
 
     VkDescriptorPoolSize ps[5] = {
-        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  16u * L4_SLOTS },
-        { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  16u * L4_SLOTS },
-        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16u * L4_SLOTS },
-        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32u * L4_SLOTS },
-        { VK_DESCRIPTOR_TYPE_SAMPLER,        16u * L4_SLOTS },
+        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  16u * L4_SLOTS_MAX },
+        { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  16u * L4_SLOTS_MAX },
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16u * L4_SLOTS_MAX },
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32u * L4_SLOTS_MAX },
+        { VK_DESCRIPTOR_TYPE_SAMPLER,        16u * L4_SLOTS_MAX },
     };
     VkDescriptorPoolCreateInfo dpci = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = L4_PASSES * L4_SLOTS, .poolSizeCount = 5u, .pPoolSizes = ps,
+        .maxSets = L4_PASSES * L4_SLOTS_MAX, .poolSizeCount = 5u, .pPoolSizes = ps,
     };
     if (vk->CreateDescriptorPool(vk->device, &dpci, NULL, &c->dpool) != VK_SUCCESS) {
         snprintf(c->fail_reason, sizeof c->fail_reason, "lite_dpool"); return c;
@@ -1063,6 +1066,7 @@ WlFsr412Lite *wl_fsr412_lite_create(const WlVkDispatch *vk, const char *fsr4_dir
             snprintf(c->fail_reason, sizeof c->fail_reason, "lite_dsets"); return c;
         }
     }
+    c->nslots = L4_SLOTS;
 
     c->gpu_ready = 1;
     c->need_reset = 1;
@@ -1119,6 +1123,34 @@ static int l4_fmt_storage_ok(VkFormat fmt) {
         default:
             return 0;
     }
+}
+
+// Takes a descriptor/UBO slot whose last recording is done (never one the game can still run), growing the ring up
+// to L4_SLOTS_MAX when every slot is in use. -1 = none free: the caller falls back for this frame. skip excludes the
+// slot this dispatch already took, since a token of 0 (tracker closing) always reads as done.
+static int l4_acquire_slot(WlFsr412Lite *c, WlRetireToken tok, int skip) {
+    for (uint32_t n = 0; n < c->nslots; n++) {
+        uint32_t s = (c->slot_idx + n) % c->nslots;
+        if ((int)s != skip && wl_retire_done(c->vk.retire, c->slot_tok[s])) {
+            c->slot_idx = (s + 1u) % c->nslots;
+            c->slot_tok[s] = tok;
+            return (int)s;
+        }
+    }
+    if (c->nslots < L4_SLOTS_MAX) {
+        uint32_t s = c->nslots;
+        VkDescriptorSetAllocateInfo dsai = {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool = c->dpool, .descriptorSetCount = L4_PASSES, .pSetLayouts = c->dsl,
+        };
+        if (c->vk.AllocateDescriptorSets(c->vk.device, &dsai, c->sets[s]) == VK_SUCCESS) {
+            c->nslots++;
+            c->slot_idx = 0u;
+            c->slot_tok[s] = tok;
+            return (int)s;
+        }
+    }
+    return -1;
 }
 
 static void l4_write_sets(WlFsr412Lite *c, uint32_t slot, VkBuffer scratch_buf,
@@ -1262,6 +1294,8 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         }
     }
 
+    wl_retire_poll(vk->retire);
+    WlRetireToken tok = wl_retire_mark(vk->retire, cb);
     c->view_clock++;
     VkImageView vcol = frame->color.vk_view ? (VkImageView)(uintptr_t)frame->color.vk_view
                                             : l4_get_view(c, color_img, color_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -1292,6 +1326,20 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         } else {
             direct_out = 0;
         }
+    }
+
+    // Sync alternates both ping-pong slots; without every event it runs Async instead.
+    int use_sync = active_npu && npu_sync && vk->CmdSetEvent && vk->CmdWaitEvents &&
+                   vk->SetEvent && vk->ResetEvent && vk->GetEventStatus &&
+                   c->ev_e1[0] && c->ev_e1[1] && c->ev_e2[0] && c->ev_e2[1];
+    // Async records two slots (its prepass, then the previous frame's postpass or the warmup passes). Nothing is
+    // recorded yet, so without enough free slots this frame falls back and no slot a pending recording uses changes.
+    int slot_a = l4_acquire_slot(c, tok, -1);
+    int slot_b = (slot_a >= 0 && active_npu && !use_sync) ? l4_acquire_slot(c, tok, slot_a) : slot_a;
+    if (slot_a < 0 || slot_b < 0) {
+        if (slot_a >= 0) c->slot_tok[slot_a] = 0; // it was free before this call
+        if (out_reason) *out_reason = "lite_slots_busy";
+        return 0;
     }
 
     VkImageLayout c_old = frame->color.vk_layout  ? (VkImageLayout)frame->color.vk_layout  : VK_IMAGE_LAYOUT_GENERAL;
@@ -1478,18 +1526,13 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     if (mips > 12u) mips = 12u;
     L4SpdConsts spd = { mips, gx * gy, {0u, 0u}, {1.0f / (float)rw, 1.0f / (float)rh}, pe, 0.0f };
 
-    uint32_t slot = c->slot_idx;
-    c->slot_idx = (c->slot_idx + 1u) % L4_SLOTS;
+    uint32_t slot = (uint32_t)slot_a;
     uint8_t *ub = c->ubo.mapped + (VkDeviceSize)(slot * L4_PASSES) * c->ubo_stride;
     memcpy(ub + 0u * c->ubo_stride, &spd, sizeof spd);
     memcpy(ub + 1u * c->ubo_stride, &k, sizeof k);
     memcpy(ub + 10u * c->ubo_stride, &k, sizeof k);
 
     int wrote_out = 0;
-    // Sync alternates both ping-pong slots; without every event it runs Async instead.
-    int use_sync = active_npu && npu_sync && vk->CmdSetEvent && vk->CmdWaitEvents &&
-                   vk->SetEvent && vk->ResetEvent && vk->GetEventStatus &&
-                   c->ev_e1[0] && c->ev_e1[1] && c->ev_e2[0] && c->ev_e2[1];
     if (use_sync) {
         // ---- FSR 4.1.2 Lite INT8 NPU (SYNC / ZERO-COPY AHB SCRATCH — ONLY 3 GPU SHADERS!) ----
         int ns = (int)(c->npu_frame_idx & 1u);
@@ -1576,8 +1619,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
                                   1u, &mb_done, 0u, NULL, 0u, NULL);
                 wl_gpu_timer_resume(&c->timer, vk, cb, tslot);
             }
-            uint32_t pslot = c->slot_idx;
-            c->slot_idx = (c->slot_idx + 1u) % L4_SLOTS;
+            uint32_t pslot = (uint32_t)slot_b;
             uint8_t *pub = c->ubo.mapped + (VkDeviceSize)(pslot * L4_PASSES) * c->ubo_stride;
             memcpy(pub + 10u * c->ubo_stride, &c->npu_prev_c[prev], sizeof(L4OptConsts));
             l4_write_sets(c, pslot, c->npu_scratch_buf[prev], vcol, vdep, vmv, vout_target,
@@ -1663,8 +1705,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         if (!wrote_out) {
             // Warmup frame 0: finish pass0_post + passes 3..9 + K1 + K2 on GPU into a separate scratch
             // (use c->scratch.buf so we never race with HTP reading npu_scratch_buf[cur]!)
-            uint32_t wslot = c->slot_idx;
-            c->slot_idx = (c->slot_idx + 1u) % L4_SLOTS;
+            uint32_t wslot = (uint32_t)slot_b;
             uint8_t *wub = c->ubo.mapped + (VkDeviceSize)(wslot * L4_PASSES) * c->ubo_stride;
             memcpy(wub + 1u * c->ubo_stride, &k, sizeof k);
             memcpy(wub + 10u * c->ubo_stride, &k, sizeof k);
