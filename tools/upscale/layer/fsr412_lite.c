@@ -1455,11 +1455,21 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     // K1 recorded before its job runs (Sync, GPU-wait Async) reads the job's output region whatever the job does. Only
     // once both slots held a result, so a failed job always has one to stand in; until then these frames queue their
     // jobs and wait as usual, and the GPU passes write the output.
-    const int npu_post = active_npu && __atomic_load_n(&c->npu_out_ready, __ATOMIC_ACQUIRE);
     // Sync alternates both ping-pong slots; without every event it runs Async instead.
     int use_sync = active_npu && npu_sync && vk->CmdSetEvent && vk->CmdWaitEvents &&
                    vk->SetEvent && vk->ResetEvent && vk->GetEventStatus &&
                    c->ev_e1[0] && c->ev_e1[1] && c->ev_e2[0] && c->ev_e2[1];
+    // A Sync frame records a GPU wait that only its own job releases, so the job's queue entry is taken before anything
+    // is recorded (only this thread queues jobs, so the room stays). Recordings that ran 8 jobs ahead of the NPU leave
+    // this frame to the GPU, with no wait recorded.
+    int npu_q_full = 0;
+    if (use_sync) {
+        pthread_mutex_lock(&c->npu_mu);
+        npu_q_full = c->npu_q_tail - c->npu_q_head >= 8u;
+        pthread_mutex_unlock(&c->npu_mu);
+        if (npu_q_full) use_sync = active_npu = 0;
+    }
+    const int npu_post = active_npu && __atomic_load_n(&c->npu_out_ready, __ATOMIC_ACQUIRE);
     // Async records two slots (its prepass, then the previous frame's postpass or the GPU passes), and so does Sync
     // while the GPU passes write the output. Nothing is recorded yet, so without enough free slots this frame falls
     // back and no slot a pending recording uses changes.
@@ -1965,7 +1975,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     if (out_reason) {
         if (npu_frame && c->npu_fail_frames) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync_job_failed" : "ok_fsr412_lite_npu_async_job_failed";
         else if (npu_frame) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync" : "ok_fsr412_lite_npu_async";
-        else if (active_npu) *out_reason = "ok_fsr412_lite_gpu_npu_busy";
+        else if (active_npu || npu_q_full) *out_reason = "ok_fsr412_lite_gpu_npu_busy";
         else if (use_npu && __atomic_load_n(&c->npu_init_state, __ATOMIC_ACQUIRE) < 0) *out_reason = "ok_fsr412_lite_gpu_npu_failed";
         else if (use_npu) *out_reason = "ok_fsr412_lite_gpu_while_npu_init";
         else *out_reason = "ok_fsr412_lite_gpu";
