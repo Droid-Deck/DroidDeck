@@ -292,7 +292,7 @@ object BootMovieLibrary {
                 }
             }
         }
-        if (removed && SessionPrefs.bootMovie(context) == id) BootMovie.select(context, BootMovie.DROIDDECK_30)
+        if (removed && SessionPrefs.bootMovie(context) == id) BootMovie.select(context, BootMovie.DEFAULT)
         return removed
     }
 
