@@ -18,8 +18,7 @@ typedef struct {
     VkCommandBuffer cb;       // VK_NULL_HANDLE = empty slot
     VkCommandPool pool;
     uint8_t level;
-    uint8_t one_time;         // flags of the last begin seen; valid only while begin_epoch == WlRetire.epoch
-    uint32_t begin_epoch;
+    uint8_t one_time;         // ONE_TIME_SUBMIT of the last begin seen; 0 when that begin was not seen
     WlRetireToken cur;        // recording marked since the last begin (validated against recs before use)
 } CbEnt;
 
@@ -57,9 +56,9 @@ struct WlRetire {
     pthread_mutex_t mu;
     int live;                 // recordings not done; read without the lock by the fast paths
     int closing;
-    // Bumped whenever live leaves 0. A begin that took the lock-free path (live == 0) recorded no flags, and the
-    // first mark after it always finds a newer epoch than the stale begin_epoch of that command buffer.
-    uint32_t epoch;
+    // Set by the first mark. Until then begins take the lock-free path and record no flags (one_time stays 0, so a
+    // recording on such a begin is held until discarded); from then on every begin records its flags.
+    int marked;
     WlRetireToken next_tok;
     WlRetireDispatch vk;
     CbEnt *cbs;
@@ -308,13 +307,13 @@ WlRetireToken wl_retire_mark(WlRetire *r, VkCommandBuffer cb) {
         r->recs = n;
         r->rec_cap = cap;
     }
-    if (__atomic_load_n(&r->live, __ATOMIC_RELAXED) == 0) r->epoch++;
+    if (!r->marked) __atomic_store_n(&r->marked, 1, __ATOMIC_RELEASE);
     Rec *x = &r->recs[r->nrec++];
     memset(x, 0, sizeof *x);
     x->tok = ++r->next_tok;
     if (e) {
         x->pool = e->pool;
-        x->one_time = e->level == CB_PRIMARY && e->one_time && e->begin_epoch == r->epoch;
+        x->one_time = e->level == CB_PRIMARY && e->one_time;
         e->cur = x->tok;
     }
     __atomic_add_fetch(&r->live, 1, __ATOMIC_RELEASE);
@@ -417,7 +416,6 @@ WlRetire *wl_retire_create(const WlRetireDispatch *vk) {
         return NULL;
     }
     r->vk = *vk;
-    r->epoch = 1u;
     return r;
 }
 
@@ -435,7 +433,6 @@ void wl_retire_on_allocate(WlRetire *r, VkCommandPool pool, VkCommandBufferLevel
         e->pool = pool;
         e->level = level == VK_COMMAND_BUFFER_LEVEL_SECONDARY ? CB_SECONDARY : CB_PRIMARY;
         e->one_time = 0;
-        e->begin_epoch = 0;
         e->cur = 0;
     }
     pthread_mutex_unlock(&r->mu);
@@ -443,7 +440,7 @@ void wl_retire_on_allocate(WlRetire *r, VkCommandPool pool, VkCommandBufferLevel
 }
 
 void wl_retire_on_begin(WlRetire *r, VkCommandBuffer cb, VkCommandBufferUsageFlags flags) {
-    if (!r || live_now(r) == 0) return;
+    if (!r || (live_now(r) == 0 && !__atomic_load_n(&r->marked, __ATOMIC_ACQUIRE))) return;
     DList ready;
     dlist_init(&ready);
     pthread_mutex_lock(&r->mu);
@@ -452,7 +449,6 @@ void wl_retire_on_begin(WlRetire *r, VkCommandBuffer cb, VkCommandBufferUsageFla
         rec_close(r, rec_current(r, e), &ready);
         e->cur = 0;
         e->one_time = (flags & VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT) ? 1 : 0;
-        e->begin_epoch = r->epoch;
     }
     pthread_mutex_unlock(&r->mu);
     dlist_run(&ready);
@@ -467,7 +463,7 @@ void wl_retire_on_reset(WlRetire *r, VkCommandBuffer cb) {
     if (e) {
         rec_close(r, rec_current(r, e), &ready);
         e->cur = 0;
-        e->begin_epoch = 0;
+        e->one_time = 0;
     }
     pthread_mutex_unlock(&r->mu);
     dlist_run(&ready);
