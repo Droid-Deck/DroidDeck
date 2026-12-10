@@ -2259,26 +2259,4 @@ __attribute__((visibility("hidden"))) int dd_nl_writev(int fd, const struct iove
     return 1;
 }
 
-ssize_t write(int fd, const void *buffer, size_t length) {
-    static ssize_t (*real)(int, const void *, size_t);
-    ssize_t rc;
-    if (dd_nl_write(fd, buffer, length, &rc)) return rc;
-    if (real == NULL) real = (ssize_t (*)(int, const void *, size_t)) dlsym(RTLD_NEXT, "write");
-    if (real == NULL) {
-        errno = ENOSYS;
-        return -1;
-    }
-    return real(fd, buffer, length);
-}
 
-ssize_t writev(int fd, const struct iovec *iov, int iovcnt) {
-    static ssize_t (*real)(int, const struct iovec *, int);
-    ssize_t rc;
-    if (dd_nl_writev(fd, iov, iovcnt, &rc)) return rc;
-    if (real == NULL) real = (ssize_t (*)(int, const struct iovec *, int)) dlsym(RTLD_NEXT, "writev");
-    if (real == NULL) {
-        errno = ENOSYS;
-        return -1;
-    }
-    return real(fd, iov, iovcnt);
-}
