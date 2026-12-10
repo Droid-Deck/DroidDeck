@@ -378,6 +378,17 @@ static PFN_wlVkDestroyFence       g_dx11_DestroyFence = NULL;
 static PFN_wlVkResetFences        g_dx11_ResetFences = NULL;
 static PFN_wlVkWaitForFences      g_dx11_WaitForFences = NULL;
 static PFN_wlVkQueueSubmit        g_dx11_QueueSubmit = NULL;
+// 1 while the last submit's fence has not signalled: g_dx11_cmd and the seam buffers are still in use by the GPU.
+static int g_dx11_pending = 0;
+
+// Caller holds g_cs. Returns 1 once nothing is pending; a timed-out wait keeps the submit pending.
+static int dx11_wait_pending(uint64_t timeout_ns) {
+    if (!g_dx11_pending) return 1;
+    if (!g_dx11_WaitForFences || g_dx11_WaitForFences(g_dx11_seam.dev, 1u, &g_dx11_fence, 1u, timeout_ns) != VK_SUCCESS)
+        return 0;
+    g_dx11_pending = 0;
+    return 1;
+}
 
 static WlXess3State g_vk_xess3;
 static WlXess3State g_dx12_xess3;
@@ -1091,6 +1102,14 @@ __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Init_with_ProjectID(const
 __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Shutdown(void) {
     ensure_cs(); EnterCriticalSection(&g_cs);
     if (g_dx11_seam.ready && g_dx11_seam.dev) {
+        if (!dx11_wait_pending(5000000000ULL)) {
+            // The GPU never finished the last submit: leak the pool, fence and seam buffers instead of freeing them in use.
+            ngx_log("D3D11 shutdown: last submit still pending, its command pool, fence and seam buffers are left allocated");
+            memset(&g_dx11_seam, 0, sizeof g_dx11_seam);
+            g_dx11_fence = 0;
+            g_dx11_pool = 0;
+            g_dx11_pending = 0;
+        }
         if (g_dx11_fence && g_dx11_DestroyFence) { g_dx11_DestroyFence(g_dx11_seam.dev, g_dx11_fence, NULL); g_dx11_fence = 0; }
         if (g_dx11_pool && g_dx11_DestroyCommandPool) { g_dx11_DestroyCommandPool(g_dx11_seam.dev, g_dx11_pool, NULL); g_dx11_pool = 0; }
         g_dx11_cmd = NULL;
@@ -1137,6 +1156,12 @@ __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature(void *ctx
         feat_rw = feat->rw; feat_rh = feat->rh; feat_ow = feat->ow; feat_oh = feat->oh;
     }
     if (!ready || !interop) {
+        LeaveCriticalSection(&g_cs);
+        return NVSDK_NGX_Result_Fail;
+    }
+    // A previous submit that outlived its wait still owns g_dx11_cmd: it cannot be reset until its fence signals.
+    if (!dx11_wait_pending(1000000000ULL)) {
+        if (feat && do_reset) feat->needs_reset = 1;
         LeaveCriticalSection(&g_cs);
         return NVSDK_NGX_Result_Fail;
     }
@@ -1221,8 +1246,8 @@ __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature(void *ctx
             si.commandBufferCount = 1u;
             si.pCommandBuffers = &g_dx11_cmd;
             if (g_dx11_QueueSubmit(g_dx11_queue, 1u, &si, g_dx11_fence) == VK_SUCCESS) {
-                g_dx11_WaitForFences(g_dx11_seam.dev, 1u, &g_dx11_fence, 1u, 1000000000ULL);
-                ok = 1;
+                g_dx11_pending = 1;
+                ok = dx11_wait_pending(1000000000ULL);
             }
         }
     }
