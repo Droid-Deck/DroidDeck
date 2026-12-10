@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -26,11 +27,12 @@ class ElectronCompatibility(unittest.TestCase):
         self.app = self.base/"Bundle with spaces/main"
         self.app.parent.mkdir()
         self.app.write_text(
-            "#!/usr/bin/env python3\nimport os,sys,json\n"
+            "#!/usr/bin/env python3\nimport os,sys,json,time\n"
             "with open(os.environ['CAPTURE'], 'a') as f:\n"
             " print(json.dumps([sys.argv[1:],os.getenv('HOME'),os.getenv('CHANNEL')]), file=f)\n"
             "if '--no-sandbox' not in sys.argv:\n"
             " print(os.environ['DIAG'], file=sys.stderr, flush=True)\n"
+            " time.sleep(float(os.getenv('TEST_EXIT_DELAY', '0')))\n"
             " sys.exit(int(os.getenv('STATUS','1')))\n"
         )
         self.app.chmod(0o755)
@@ -110,6 +112,71 @@ class ElectronCompatibility(unittest.TestCase):
         code, rows = self.launches(wrapper=["env", "ELECTRON_RUN_AS_NODE=1"])
         self.assertEqual((code, len(rows)), (1, 1))
 
+    def test_env_wrapper_can_clear_inherited_node_mode(self):
+        code, rows = self.launches(wrapper=["env", "-u", "ELECTRON_RUN_AS_NODE"],
+                                   ELECTRON_RUN_AS_NODE="1")
+        self.assertEqual(code, 0)
+        self.assertEqual([row[0] for row in rows], [[], ["--no-sandbox"]])
+
+    def test_failed_launcher_retries_while_a_reporter_still_holds_stderr(self):
+        gate = self.base / "release-reporter"
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport os, subprocess, sys\n"
+            "if '--no-sandbox' in sys.argv:\n"
+            "    open(os.environ['CAPTURE'], 'a').write('retried\\n')\n"
+            "    sys.exit(0)\n"
+            "subprocess.Popen([sys.executable, '-c', "
+            "\"import fcntl, os; fcntl.flock(open(os.environ['GATE']), fcntl.LOCK_SH)\"], "
+            "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)\n"
+            "print(os.environ['DIAG'], file=sys.stderr, flush=True)\n"
+            "sys.exit(23)\n"
+        )
+        with gate.open("w") as release, tempfile.TemporaryFile() as output:
+            fcntl.flock(release, fcntl.LOCK_EX)
+            with subprocess.Popen([sys.executable, str(SCRIPT), "run", str(self.app)],
+                                  env=dict(self.env, GATE=str(gate)), stderr=output) as launcher:
+                try:
+                    self.assertEqual(launcher.wait(timeout=4), 0)
+                    self.assertEqual(self.log.read_text(), "retried\n")
+                    output.seek(0)
+                    self.assertIn(EXACT.encode(), output.read())
+                finally:
+                    fcntl.flock(release, fcntl.LOCK_UN)
+
+    def test_closed_stderr_sink_does_not_prevent_retry(self):
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as closed_sink:
+            result = subprocess.run([sys.executable, str(SCRIPT), "run", str(self.app)],
+                                    env=self.env, stderr=closed_sink, timeout=4)
+        self.assertEqual(result.returncode, 0)
+        calls = [json.loads(line)[0] for line in self.log.read_text().splitlines()]
+        self.assertEqual(calls, [[], ["--no-sandbox"]])
+
+    def test_late_application_exit_does_not_retry_an_early_diagnostic(self):
+        run = ("import runpy, sys\n"
+               "start = runpy.run_path(sys.argv[1])['start']\n"
+               "start.__globals__['STARTUP_WINDOW'] = 0.15\n"
+               "sys.exit(start(sys.argv[2:]))\n")
+        result = subprocess.run([sys.executable, "-c", run, str(SCRIPT), str(self.app)],
+                                env=dict(self.env, TEST_EXIT_DELAY="0.4"), capture_output=True, timeout=4)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(EXACT.encode(), result.stderr)
+        self.assertEqual(len(self.log.read_text().splitlines()), 1)
+
+    def test_successful_launcher_can_pass_stderr_to_its_background_app(self):
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport os\n"
+            "read_end, write_end = os.pipe()\n"
+            "if os.fork():\n    os._exit(0)\n"
+            "os.close(write_end)\nos.read(read_end, 1)\n"
+            "os.write(2, b'background application started\\n')\n"
+        )
+        result = subprocess.run([sys.executable, str(SCRIPT), "run", str(self.app)],
+                                env=self.env, capture_output=True, timeout=4)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, b"background application started\n")
+
     def test_closing_the_launcher_forwards_the_signal_and_suppresses_a_retry(self):
         self.app.write_text(
             "#!/usr/bin/env python3\nimport os, signal, sys, time\n"
@@ -185,6 +252,44 @@ class ElectronCompatibility(unittest.TestCase):
         generated.write_text(generated.read_text().replace("Name=A","Name=My editor"))
         reconcile(self.user, [self.sys], set(), False)
         self.assertEqual(generated.read_text(), self.entry.replace("Name=A","Name=My editor"))
+
+    def test_padded_desktop_headers_preserve_ownership_through_updates_and_disable(self):
+        self.user.mkdir(parents=True)
+        vendor = self.sys / "vendor.desktop"
+        generated = self.user / vendor.name
+        custom = self.user / "custom.desktop"
+        reconcile = COMPAT["reconcile"]
+        for padding in (" ", "\t", " \t "):
+            with self.subTest(padding=padding):
+                header = "[Desktop Entry]" + padding + "\n"
+                original = "# Example: [Desktop Entry]\n" + self.entry.replace("[Desktop Entry]\n", header)
+                vendor.write_text(original)
+                custom.write_text(original)
+                self.assertEqual(reconcile(self.user, [self.sys], set(), True), 2)
+                self.assertIn(header + COMPAT["MARK"], generated.read_text())
+                self.assertIn(header + COMPAT["MARK"] + "user\n", custom.read_text())
+                self.assertEqual(reconcile(self.user, [self.sys], set(), True), 0)
+                vendor.write_text(original.replace("Name=A", "Name=Updated"))
+                self.assertEqual(reconcile(self.user, [self.sys], set(), True), 1)
+                self.assertIn("Name=Updated", generated.read_text())
+                self.assertEqual(reconcile(self.user, [self.sys], set(), False), 2)
+                self.assertFalse(generated.exists())
+                self.assertEqual(custom.read_text(), original)
+
+    def test_disabling_recovers_an_unmarked_vendor_copy_from_the_old_helper(self):
+        original = self.entry.replace("[Desktop Entry]\n", "[Desktop Entry] \t\n")
+        original += '\n[Desktop Action new]\nExec="' + str(self.app) + '" --new\n'
+        (self.sys / "legacy.desktop").write_text(original)
+        (self.sys / "custom.desktop").write_text(original)
+        self.user.mkdir(parents=True)
+        legacy = self.user / "legacy.desktop"
+        legacy.write_text(original.replace("\nExec=", "\nExec=" + COMPAT["PREFIX"]))
+        custom = self.user / "custom.desktop"
+        own = original.replace("\nExec=", "\nExec=" + COMPAT["PREFIX"], 1)
+        custom.write_text(own)
+        self.assertEqual(COMPAT["reconcile"](self.user, [self.sys], set(), False), 1)
+        self.assertFalse(legacy.exists())
+        self.assertEqual(custom.read_text(), own)
 
     def test_distro_wrapper_and_user_sandboxed_launcher(self):
         p = self.sys/"vendor.desktop"
