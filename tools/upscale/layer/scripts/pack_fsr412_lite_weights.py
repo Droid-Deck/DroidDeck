@@ -250,6 +250,8 @@ class GraphPacker:
 
 
 def build_pack():
+    if OUT_WPACK.exists() and WEIGHTS_BIN.exists() and OUT_WPACK.samefile(WEIGHTS_BIN):
+        sys.exit(f"{OUT_WPACK} is the same file as {WEIGHTS_BIN}; pick another output path")
     W = load_all_weights()
     gp = GraphPacker()
 
