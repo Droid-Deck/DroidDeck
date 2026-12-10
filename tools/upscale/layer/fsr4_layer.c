@@ -775,12 +775,13 @@ static void read_live_ctrl(LiveCtrlState *out) {
     pthread_mutex_unlock(&ctrl_mu);
 }
 
-static void write_live_status(const WlFsr4Pipeline *pipe, const LiveCtrlState *ctrl,
-                              int active, int npu, const char *backend_tag,
-                              uint32_t api, uint32_t qm,
-                              uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh,
-                              int preset, uint32_t gpu_us, uint32_t htp_us,
-                              uint64_t dispatches, const char *reason, int force) {
+// Caller holds g_status_mu.
+static void write_live_status_locked(const WlFsr4Pipeline *pipe, const LiveCtrlState *ctrl,
+                                     int active, int npu, const char *backend_tag,
+                                     uint32_t api, uint32_t qm,
+                                     uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh,
+                                     int preset, uint32_t gpu_us, uint32_t htp_us,
+                                     uint64_t dispatches, const char *reason, int force) {
     static uint64_t last_write_ms = 0;
     static int last_enabled = -1, last_backend = -1, last_npu = -1, last_sync = -1;
     static uint32_t last_qm = 0xFFFFFFFFu, last_rw = 0;
@@ -831,6 +832,22 @@ static void write_live_status(const WlFsr4Pipeline *pipe, const LiveCtrlState *c
     last_failed = 0;
     last_enabled = ctrl->enabled; last_backend = ctrl->backend;
     last_sync = ctrl->npu_sync; last_npu = npu; last_qm = qm; last_rw = rw;
+}
+
+// Threads that record at once would share the one temp file (a mixed record renamed into place) and the throttle
+// state: one publisher at a time, from the throttle decision to the rename or the cleanup.
+static pthread_mutex_t g_status_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static void write_live_status(const WlFsr4Pipeline *pipe, const LiveCtrlState *ctrl,
+                              int active, int npu, const char *backend_tag,
+                              uint32_t api, uint32_t qm,
+                              uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh,
+                              int preset, uint32_t gpu_us, uint32_t htp_us,
+                              uint64_t dispatches, const char *reason, int force) {
+    pthread_mutex_lock(&g_status_mu);
+    write_live_status_locked(pipe, ctrl, active, npu, backend_tag, api, qm, rw, rh, ow, oh,
+                             preset, gpu_us, htp_us, dispatches, reason, force);
+    pthread_mutex_unlock(&g_status_mu);
 }
 
 // ---- GPU & DLSS spoof helpers ----
