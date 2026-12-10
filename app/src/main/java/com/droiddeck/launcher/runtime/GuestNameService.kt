@@ -1,0 +1,170 @@
+package com.droiddeck.launcher.runtime
+
+import android.net.LocalServerSocket
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
+import android.os.Process
+import android.system.Os
+import android.system.OsConstants
+import android.util.Log
+import java.io.DataInputStream
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.net.InetAddress
+import java.net.UnknownHostException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileLock
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+/**
+ * Answers glibc's local host lookup requests using Android's resolver, without a listener on
+ * port 53 (unavailable to an ordinary Android app). Android chooses the network, VPN and
+ * Private DNS policy. We keep no query log or cache of our own.
+ */
+internal object GuestNameService {
+    private const val TAG = "GuestNameService"
+    private const val DIR = "run/nscd"
+    private const val TIMEOUT_MS = 1500
+    private val servers = mutableMapOf<String, Listener>()
+    private val workers = ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(16),
+        { task -> Thread(task, "guest-name-lookup").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
+
+    private class Listener(val bound: LocalSocket, val server: LocalServerSocket, val owner: RandomAccessFile, val lock: FileLock)
+
+    @Synchronized
+    fun ensureStarted(root: File) {
+        val dir = root.resolve(DIR)
+        val socketPath = dir.resolve("socket")
+        val path = socketPath.absolutePath
+        if (path in servers) return
+        var owner: RandomAccessFile? = null
+        var bound: LocalSocket? = null
+        var lock: FileLock? = null
+        try {
+            // Linux AF_UNIX allows at most 107 path bytes before its terminating NUL.
+            if (path.toByteArray().size > 107) throw IOException("Guest resolver path is too long")
+            if (!dir.mkdirs() && !dir.isDirectory) throw IOException("Guest resolver directory is unavailable")
+            owner = RandomAccessFile(dir.resolve(".droiddeck-name-service"), "rw")
+            lock = owner.channel.tryLock() ?: return // Another process in this app already serves it.
+            if (socketPath.exists() && !socketPath.delete()) throw IOException("Could not clear the old guest resolver socket")
+            val socket = LocalSocket(LocalSocket.SOCKET_STREAM)
+            bound = socket
+            socket.bind(LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM))
+            val listener = Listener(socket, LocalServerSocket(socket.fileDescriptor), owner, lock)
+            servers[path] = listener
+            Thread({ accept(root, path, listener) }, "guest-name-service").apply { isDaemon = true; start() }
+            owner = null
+            bound = null
+            lock = null
+        } catch (e: Exception) {
+            Log.w(TAG, "Android name service is unavailable for the Linux guest", e)
+        } finally {
+            runCatching { bound?.close() }
+            runCatching { lock?.release() }
+            runCatching { owner?.close() }
+        }
+    }
+
+    private fun accept(root: File, path: String, listener: Listener) {
+        try {
+            while (true) {
+                val client = listener.server.accept()
+                try {
+                    workers.execute { client.use { serve(root, it) } }
+                } catch (_: java.util.concurrent.RejectedExecutionException) {
+                    client.close()
+                }
+            }
+        } catch (e: IOException) {
+            Log.w(TAG, "Linux guest name service stopped", e)
+        } finally {
+            synchronized(this) {
+                servers.remove(path)
+                runCatching { listener.server.close() }
+                runCatching { listener.bound.close() }
+                runCatching { listener.lock.release() }
+                runCatching { listener.owner.close() }
+            }
+        }
+    }
+
+    private fun serve(root: File, socket: LocalSocket) {
+        try {
+            if (socket.peerCredentials.uid != Process.myUid()) return
+            socket.soTimeout = TIMEOUT_MS
+            val response = GuestNameProtocol.respond(DataInputStream(socket.inputStream)) { name ->
+                localAddresses(root.resolve("etc/hosts"), name) ?: try {
+                    InetAddress.getAllByName(name).map { it.address }
+                } catch (_: UnknownHostException) {
+                    emptyList()
+                }
+            } ?: return
+            socket.outputStream.write(response)
+        } catch (_: IOException) {
+            // Clients may close early. Do not log names or addresses.
+        }
+    }
+
+    private fun localAddresses(file: File, name: String): List<ByteArray>? {
+        try {
+            val result = file.useLines { lines ->
+                lines.mapNotNull { line ->
+                    val words = line.substringBefore('#').trim().split(Regex("\\s+"))
+                    if (words.size < 2 || words.drop(1).none { it.equals(name.trimEnd('.'), ignoreCase = true) }) null
+                    else (Os.inet_pton(OsConstants.AF_INET, words[0]) ?: Os.inet_pton(OsConstants.AF_INET6, words[0]))?.address
+                }.take(32).toList()
+            }
+            if (result.isNotEmpty()) return result
+        } catch (_: IOException) { }
+        return null
+    }
+}
+
+/** glibc nscd protocol v2, as used by getaddrinfo/gethostbyname on all three guest ABIs. */
+internal object GuestNameProtocol {
+    private const val VERSION = 2
+    private const val HOST4 = 4
+    private const val HOST6 = 5
+    private const val ADDRINFO = 14
+    private const val AF_INET = 2
+    private const val AF_INET6 = 10
+    private const val HOST_NOT_FOUND = 1
+
+    fun respond(input: DataInputStream, lookup: (String) -> List<ByteArray>): ByteArray? {
+        val header = ByteBuffer.wrap(ByteArray(12).also(input::readFully)).order(ByteOrder.LITTLE_ENDIAN)
+        val version = header.int
+        val type = header.int
+        val size = header.int
+        if (version != VERSION || type !in listOf(HOST4, HOST6, ADDRINFO) || size !in 2..1024) return null
+        val key = ByteArray(size).also(input::readFully)
+        if (key.last() != 0.toByte() || (0 until key.lastIndex).any { key[it].toInt() in 0..32 || key[it].toInt() == 127 }) return null
+        val name = key.decodeToString(0, size - 1)
+        val expectedSize = when (type) {
+            HOST4 -> 4
+            HOST6 -> 16
+            else -> 0
+        }
+        val addresses = lookup(name).filter { it.size in listOf(4, 16) && (expectedSize == 0 || it.size == expectedSize) }.take(32)
+        val found = if (addresses.isEmpty()) 0 else 1
+        val bytes = addresses.sumOf { it.size }
+        val error = if (found == 0) HOST_NOT_FOUND else 0
+        if (type == ADDRINFO) {
+            return ByteBuffer.allocate(24 + bytes + addresses.size).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putInt(VERSION); putInt(found); putInt(addresses.size); putInt(bytes); putInt(0); putInt(error)
+                for (address in addresses) put(address)
+                for (address in addresses) put((if (address.size == 4) AF_INET else AF_INET6).toByte())
+            }.array()
+        }
+        return ByteBuffer.allocate(32 + found * key.size + bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putInt(VERSION); putInt(found); putInt(found * key.size); putInt(0)
+            putInt(if (type == HOST4) AF_INET else AF_INET6); putInt(expectedSize); putInt(addresses.size); putInt(error)
+            if (found == 1) put(key)
+            for (address in addresses) put(address)
+        }.array()
+    }
+}

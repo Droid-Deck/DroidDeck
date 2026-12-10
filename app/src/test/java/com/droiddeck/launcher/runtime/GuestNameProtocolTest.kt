@@ -1,0 +1,58 @@
+package com.droiddeck.launcher.runtime
+
+import java.io.ByteArrayInputStream
+import java.io.DataInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class GuestNameProtocolTest {
+    private fun packet(type: Int, key: String, version: Int = 2): DataInputStream {
+        val name = key.encodeToByteArray()
+        val request = ByteBuffer.allocate(12 + name.size).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(version).putInt(type).putInt(name.size).put(name).array()
+        return DataInputStream(ByteArrayInputStream(request))
+    }
+
+    private val v4 = byteArrayOf(192.toByte(), 0, 2, 1)
+    private val v6 = byteArrayOf(0x20, 1, 0x0d, 0xb8.toByte()) + ByteArray(12)
+
+    @Test fun getaddrinfoSendsBothFamiliesWithNoAdditionalLookup() {
+        var calls = 0
+        val response = GuestNameProtocol.respond(packet(14, "test.invalid\u0000")) {
+            assertEquals("test.invalid", it)
+            calls++
+            listOf(v6, v4)
+        }!!
+        assertEquals(1, calls)
+        val fields = ByteBuffer.wrap(response).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(listOf(2, 1, 2, 20, 0, 0), List(6) { fields.int })
+        assertArrayEquals(v6 + v4 + byteArrayOf(10, 2), response.copyOfRange(24, response.size))
+    }
+
+    @Test fun legacyHostLookupSendsOnlyTheRequestedFamily() {
+        val name = "test.invalid\u0000"
+        val response = GuestNameProtocol.respond(packet(4, name)) { listOf(v6, v4) }!!
+        val fields = ByteBuffer.wrap(response).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(listOf(2, 1, name.length, 0, 2, 4, 1, 0), List(8) { fields.int })
+        assertArrayEquals(name.encodeToByteArray() + v4, response.copyOfRange(32, response.size))
+    }
+
+    @Test fun notFoundCannotBecomeAPublicFallback() {
+        val response = GuestNameProtocol.respond(packet(14, "not-found.invalid\u0000")) { emptyList() }!!
+        val fields = ByteBuffer.wrap(response).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(listOf(2, 0, 0, 0, 0, 1), List(6) { fields.int })
+        assertEquals(0, fields.remaining())
+    }
+
+    @Test fun ignoresOtherNscdOperationsAndMalformedNames() {
+        val rejected = listOf(packet(8, "shutdown\u0000"), packet(13, "hosts\u0000"),
+            packet(14, "test.invalid"), packet(14, "one\u0000two\u0000"), packet(14, "test.invalid\u0000", 1))
+        for (request in rejected) {
+            assertNull(GuestNameProtocol.respond(request) { error("must not resolve") })
+        }
+    }
+}

@@ -147,6 +147,7 @@ class LinuxNetworkLinkComponentTest {
         ReflectionHelpers.callInstanceMethod<Unit>(component, "write",
             from(LinkProperties::class.java, link), from(NetworkCapabilities::class.java, capabilities()))
         assertEquals(description, temporary.root.resolve("etc/droiddeck-net").readText())
+        assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, temporary.root.resolve("etc/resolv.conf").readText())
         val state = org.json.JSONObject(temporary.root.resolve("etc/droiddeck-network.json").readText())
         assertEquals("tun0", state.getString("interface"))
         assertEquals("vpn", state.getString("transport"))

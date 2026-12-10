@@ -1,8 +1,8 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c (one translation unit, so the
 // parts share their static functions and are built with the same command as before).
 //
-// Name resolution: DNS packets, the network's DNS servers, the fallback resolver, getaddrinfo()
-// and the resolver state, and DNS queries to loopback redirected to a real server.
+// Name resolution: read the guest configuration, and hand ordinary host lookups to Android
+// over the guest’s private name-service socket.
 
 // ---- DNS packets and servers -------------------------------------------------------------
 // Pure functions (no syscalls apart from if_nametoindex), so tests/native can check them directly.
@@ -83,94 +83,6 @@ static int parse_nameservers(const char *text, ddnatv_dns_server_t *out, int max
         line = next ? next + 1 : NULL;
     }
     return count;
-}
-
-static int dns_server_equal(const ddnatv_dns_server_t *a, const ddnatv_dns_server_t *b) {
-    return a->len == b->len && memcmp(&a->addr, &b->addr, a->len) == 0;
-}
-
-// Builds a recursive query for one name and record type; returns its length, or -1 when the name
-// is not a valid DNS name (an empty label, a label over 63 bytes, over 253 bytes in all).
-static int dns_build_query(const char *name, int qtype, uint16_t txid, unsigned char *packet, size_t size) {
-    if (!name || !packet || size < 12) return -1;
-    size_t name_len = strlen(name);
-    if (name_len > 0 && name[name_len - 1] == '.') name_len--; // "example.com." is absolute
-    if (name_len == 0 || name_len > 253) return -1;
-    memset(packet, 0, 12);
-    packet[0] = (unsigned char)(txid >> 8);
-    packet[1] = (unsigned char)(txid & 0xff);
-    packet[2] = 0x01; // recursion desired
-    packet[5] = 0x01; // one question
-    size_t pos = 12;
-    size_t start = 0;
-    for (;;) {
-        size_t end = start;
-        while (end < name_len && name[end] != '.') end++;
-        size_t len = end - start;
-        if (len == 0 || len > 63 || pos + 1 + len + 1 + 4 > size) return -1;
-        packet[pos++] = (unsigned char)len;
-        memcpy(packet + pos, name + start, len);
-        pos += len;
-        if (end == name_len) break;
-        start = end + 1;
-    }
-    packet[pos++] = 0;
-    packet[pos++] = (unsigned char)(qtype >> 8);
-    packet[pos++] = (unsigned char)(qtype & 0xff);
-    packet[pos++] = 0x00;
-    packet[pos++] = 0x01; // class IN
-    return (int)pos;
-}
-
-// Offset after the (possibly compressed) name at `off`, or -1 when it is malformed.
-static int dns_skip_name(const unsigned char *msg, int n, int off) {
-    for (int labels = 0; labels < 128; labels++) {
-        if (off >= n) return -1;
-        unsigned char len = msg[off];
-        if (len == 0) return off + 1;
-        if ((len & 0xc0) == 0xc0) return off + 2 <= n ? off + 2 : -1;
-        if (len & 0xc0) return -1;
-        off += 1 + len;
-    }
-    return -1;
-}
-
-// Copies the first address of type `qtype` (4 bytes for A, 16 for AAAA) from the reply `msg` to the
-// query `txid` and returns 0. Returns 1 when the reply says there is no such address (the name does
-// not exist, or has no record of that type): asking other servers would only send the name to more
-// of them. Returns -1 for anything that is worth asking another server about: a failure (SERVFAIL,
-// REFUSED), a truncated, malformed or foreign reply.
-static int dns_parse_answer(const unsigned char *msg, int n, uint16_t txid, int qtype, unsigned char *out) {
-    if (!msg || n < 12) return -1;
-    if (((msg[0] << 8) | msg[1]) != txid) return -1;
-    if (!(msg[2] & 0x80)) return -1; // not a reply
-    int rcode = msg[3] & 0x0f;
-    if (rcode == 3) return 1;        // NXDOMAIN
-    if (rcode != 0) return -1;
-    int qdcount = (msg[4] << 8) | msg[5];
-    int ancount = (msg[6] << 8) | msg[7];
-    int off = 12;
-    for (int q = 0; q < qdcount; q++) {
-        off = dns_skip_name(msg, n, off);
-        if (off < 0 || off + 4 > n) return -1;
-        off += 4;
-    }
-    int want = qtype == DDNATV_DNS_TYPE_AAAA ? 16 : 4;
-    for (int a = 0; a < ancount; a++) {
-        off = dns_skip_name(msg, n, off);
-        if (off < 0 || off + 10 > n) return -1;
-        int rtype = (msg[off] << 8) | msg[off + 1];
-        int rclass = (msg[off + 2] << 8) | msg[off + 3];
-        int rdlen = (msg[off + 8] << 8) | msg[off + 9];
-        off += 10;
-        if (off + rdlen > n) return -1;
-        if (rtype == qtype && rclass == 1 && rdlen == want) {
-            memcpy(out, msg + off, (size_t)want);
-            return 0;
-        }
-        off += rdlen;
-    }
-    return (msg[2] & 0x02) ? -1 : 1; // no such record, unless the reply was truncated
 }
 
 // ---- Sockets bound to a port the program chose ----------------------------------------------
@@ -326,98 +238,6 @@ static inline int is_loopback_dns(const struct sockaddr *addr, socklen_t addrlen
     return 0;
 }
 
-static in_addr_t get_primary_dns(void) {
-    static in_addr_t cached_dns = 0;
-    static time_t last_check = 0;
-    static pthread_mutex_t dns_mutex = PTHREAD_MUTEX_INITIALIZER;
-
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    time_t now = ts.tv_sec;
-
-    // Fast path: cached value valid within 5s TTL
-    if (cached_dns != 0 && (now - last_check < 5)) {
-        return cached_dns;
-    }
-
-    pthread_mutex_lock(&dns_mutex);
-    if (cached_dns != 0 && (now - last_check < 5)) {
-        in_addr_t val = cached_dns;
-        pthread_mutex_unlock(&dns_mutex);
-        return val;
-    }
-    last_check = now;
-
-    in_addr_t new_dns = 0;
-    init_ddnatv_hook();
-
-    // 1. Check Android system property net.dns1 via Bionic libc
-    static int (*orig_sys_prop_get)(const char *, char *) = NULL;
-    static int prop_lookup_done = 0;
-    if (!prop_lookup_done) {
-        orig_sys_prop_get = (int (*)(const char *, char *))dlsym(RTLD_DEFAULT, "__system_property_get");
-        prop_lookup_done = 1;
-    }
-    if (orig_sys_prop_get) {
-        char prop_val[256];
-        if (orig_sys_prop_get("net.dns1", prop_val) > 0 && prop_val[0] != '\0') {
-            struct in_addr a;
-            if (inet_aton(prop_val, &a)) {
-                if ((ntohl(a.s_addr) >> 24) != 127 && a.s_addr != 0) {
-                    new_dns = a.s_addr;
-                }
-            }
-        }
-    }
-
-    // 2. Parse /etc/resolv.conf in The native userland rootfs
-    char resolv_path[PATH_MAX];
-    if (g_ddnatv_root[0] != '\0') {
-        snprintf(resolv_path, sizeof(resolv_path), "%s/etc/resolv.conf", g_ddnatv_root);
-    } else {
-        snprintf(resolv_path, sizeof(resolv_path), "/etc/resolv.conf");
-    }
-
-    struct stat st;
-    if (stat(resolv_path, &st) == 0) {
-        if (new_dns == 0) {
-            FILE *f = fopen(resolv_path, "r");
-            if (f) {
-                char line[256];
-                while (fgets(line, sizeof(line), f)) {
-                    char *p = line;
-                    while (*p == ' ' || *p == '\t') p++;
-                    if (strncmp(p, "nameserver", 10) == 0) {
-                        p += 10;
-                        while (*p == ' ' || *p == '\t') p++;
-                        char *end = p;
-                        while (*end && *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n') end++;
-                        *end = '\0';
-                        struct in_addr a;
-                        if (inet_aton(p, &a)) {
-                            // Only accept valid, non-loopback DNS servers
-                            if ((ntohl(a.s_addr) >> 24) != 127 && a.s_addr != 0) {
-                                new_dns = a.s_addr;
-                                break;
-                            }
-                        }
-                    }
-                }
-                fclose(f);
-            }
-        }
-    }
-
-    if (new_dns == 0) {
-        new_dns = inet_addr("8.8.8.8");
-    }
-
-    cached_dns = new_dns;
-    pthread_mutex_unlock(&dns_mutex);
-    return cached_dns;
-}
-
-
 // The DNS servers in the rootfs resolv.conf (which the app writes from Android's network settings),
 // read again at most every 5 seconds.
 static int get_dns_servers(ddnatv_dns_server_t *out, int max) {
@@ -452,35 +272,21 @@ static int get_dns_servers(ddnatv_dns_server_t *out, int max) {
     return count;
 }
 
-// Where a DNS query to a loopback address goes instead: the network's DNS server, in the family of
-// the socket (an IPv6 socket gets the first IPv6 server, else the IPv4 one as ::ffff:a.b.c.d).
-// Returns the length of the address written to `out`.
+// Keep queries local when there is no address from the guest's configuration. Never
+// forward to an external resolver by guessing an IP.
 static socklen_t dns_redirect_target(const struct sockaddr *orig, struct sockaddr_storage *out) {
     memset(out, 0, sizeof(*out));
-    if (orig->sa_family == AF_INET) {
-        memcpy(out, orig, sizeof(struct sockaddr_in));
-        ((struct sockaddr_in *)out)->sin_addr.s_addr = get_primary_dns();
-        return sizeof(struct sockaddr_in);
-    }
-    struct sockaddr_in6 *dst = (struct sockaddr_in6 *)out;
-    memcpy(dst, orig, sizeof(*dst));
     ddnatv_dns_server_t servers[DDNATV_DNS_MAX_SERVERS];
     int n = get_dns_servers(servers, DDNATV_DNS_MAX_SERVERS);
+    socklen_t len = orig->sa_family == AF_INET ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
+    memcpy(out, orig, len);
     for (int i = 0; i < n; i++) {
-        if (servers[i].addr.ss_family == AF_INET6) {
-            const struct sockaddr_in6 *s6 = (const struct sockaddr_in6 *)&servers[i].addr;
-            dst->sin6_addr = s6->sin6_addr;
-            dst->sin6_scope_id = s6->sin6_scope_id;
-            return sizeof(*dst);
+        if (servers[i].addr.ss_family == orig->sa_family) {
+            memcpy(out, &servers[i].addr, servers[i].len);
+            return servers[i].len;
         }
     }
-    in_addr_t v4 = get_primary_dns();
-    memset(&dst->sin6_addr, 0, sizeof(dst->sin6_addr));
-    dst->sin6_addr.s6_addr[10] = 0xff;
-    dst->sin6_addr.s6_addr[11] = 0xff;
-    memcpy(&dst->sin6_addr.s6_addr[12], &v4, 4);
-    dst->sin6_scope_id = 0;
-    return sizeof(*dst);
+    return len;
 }
 
 // Puts the loopback address that a DNS socket was redirected from back into the source address of a
@@ -538,107 +344,55 @@ static struct addrinfo *alloc_addrinfo(const char *node, int family, const void 
     return ai;
 }
 
-static uint16_t generate_dns_txid(void) {
-    uint16_t txid = 0;
-    static ssize_t (*libc_getrandom)(void *, size_t, unsigned int) = NULL;
-    static int getrandom_checked = 0;
-    if (!getrandom_checked) {
-        libc_getrandom = (ssize_t (*)(void *, size_t, unsigned int))dlsym(RTLD_DEFAULT, "getrandom");
-        getrandom_checked = 1;
-    }
-    if (libc_getrandom) {
-        if (libc_getrandom(&txid, sizeof(txid), 1 /* GRND_NONBLOCK */) == sizeof(txid) && txid != 0) {
-            return txid;
-        }
-    }
-#if defined(SYS_getrandom) || defined(__NR_getrandom)
-#ifndef __NR_getrandom
-#define __NR_getrandom SYS_getrandom
-#endif
-    long r = syscall(__NR_getrandom, &txid, sizeof(txid), 1 /* GRND_NONBLOCK */);
-    if (r == (long)sizeof(txid) && txid != 0) {
-        return txid;
-    }
-#endif
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    uint32_t val = (uint32_t)(ts.tv_nsec ^ (ts.tv_sec << 16) ^ (uintptr_t)&txid);
-    txid = (uint16_t)((val & 0xffff) ^ (val >> 16));
-    if (txid == 0) txid = 0x5a6b;
-    return txid;
-}
-
-static void add_dns_server(ddnatv_dns_server_t *list, int *count, int max, const ddnatv_dns_server_t *server) {
-    if (*count >= max) return;
-    for (int i = 0; i < *count; i++) {
-        if (dns_server_equal(&list[i], server)) return;
-    }
-    list[(*count)++] = *server;
-}
-
-// Looks one address of `name` up itself, for when glibc found none: asks the network's DNS servers,
-// then public ones (IPv4 first, then IPv6, for IPv6-only networks without IPv4 translation), and
-// stops at the first that answers. `qtype` is DDNATV_DNS_TYPE_A (4 bytes into `out`) or
-// DDNATV_DNS_TYPE_AAAA (16 bytes). `*server` is -1 to ask them in turn, or the index of the only
-// server to ask; on return it holds the server that answered (-1 when none did).
+// The direct native runtime has no chroot: glibc's internal open/connect calls do not
+// use the guest path wrappers. Send the same host request as glibc, with the actual
+// socket path inside the selected rootfs. No DNS name leaves the device here.
 static int dns_lookup(const char *name, int qtype, unsigned char *out, int *server) {
     if (!name || !out) return -1;
     int family = qtype == DDNATV_DNS_TYPE_AAAA ? AF_INET6 : AF_INET;
+    size_t address_size = family == AF_INET6 ? 16 : 4;
     if (inet_pton(family, name, out) == 1) return 0;
+    size_t key_size = strlen(name) + 1;
+    if (key_size < 2 || key_size > 1024) return -1;
 
-    static const char *const k_public_dns[] = {
-        "8.8.8.8", "1.1.1.1", "9.9.9.9", "2001:4860:4860::8888", "2606:4700:4700::1111",
-    };
-    ddnatv_dns_server_t servers[DDNATV_DNS_MAX_SERVERS + 6];
-    int max = (int)(sizeof(servers) / sizeof(servers[0]));
-    int count = 0;
-    ddnatv_dns_server_t s;
-    // the network's own servers in resolv.conf's order first, its IPv6 ones too: the first IPv4 one
-    // (get_primary_dns) can be the app's public fallback, which must not see private names first
-    ddnatv_dns_server_t network[DDNATV_DNS_MAX_SERVERS];
-    int network_count = get_dns_servers(network, DDNATV_DNS_MAX_SERVERS);
-    for (int i = 0; i < network_count; i++) add_dns_server(servers, &count, max, &network[i]);
-    char primary[INET_ADDRSTRLEN];
-    in_addr_t p_dns = get_primary_dns(); // also covers net.dns1 of older Android versions
-    if (inet_ntop(AF_INET, &p_dns, primary, sizeof(primary)) && dns_server_from_string(primary, &s)) {
-        add_dns_server(servers, &count, max, &s);
+    init_ddnatv_hook();
+    struct sockaddr_un addr = {.sun_family = AF_UNIX};
+    int len = snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/run/nscd/socket", g_ddnatv_root);
+    if (!g_ddnatv_root[0] || len >= (int)sizeof(addr.sun_path)) return -1;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    struct timeval timeout = {.tv_sec = 2};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    // Use the real connect so the absolute, already translated path is not rewritten.
+    int (*real_connect)(int, const struct sockaddr *, socklen_t) = dlsym(RTLD_NEXT, "connect");
+    int result = -1;
+    if (!real_connect || real_connect(fd, (const struct sockaddr *)&addr, sizeof(addr)) != 0) goto done;
+
+    // nscd request header: protocol v2, GETHOSTBYNAME/GETHOSTBYNAMEv6, NUL-terminated key.
+    unsigned char request[12 + 1024];
+    const int32_t header[] = {2, family == AF_INET6 ? 5 : 4, (int32_t)key_size};
+    memcpy(request, header, sizeof(header));
+    memcpy(request + sizeof(header), name, key_size);
+    size_t sent = 0, request_len = sizeof(header) + key_size;
+    while (sent < request_len) {
+        ssize_t n = send(fd, request + sent, request_len - sent, MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) goto done;
+        sent += (size_t)n;
     }
-    for (size_t i = 0; i < sizeof(k_public_dns) / sizeof(k_public_dns[0]); i++) {
-        if (dns_server_from_string(k_public_dns[i], &s)) add_dns_server(servers, &count, max, &s);
-    }
-
-    unsigned char packet[512];
-    uint16_t txid = generate_dns_txid();
-    int packet_len = dns_build_query(name, qtype, txid, packet, sizeof(packet));
-    if (packet_len < 0) return -1;
-
-    int only = *server;
-    *server = -1;
-    for (int i = (only >= 0 ? only : 0); i < count && (only < 0 || i == only); i++) {
-        int sock = socket(servers[i].addr.ss_family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-        if (sock < 0) continue;
-
-        struct timeval tv;
-        tv.tv_sec = 0;
-        tv.tv_usec = 600000; // 600ms fast failover
-        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-
-        // A connected socket only receives datagrams from that server.
-        if (connect(sock, (const struct sockaddr *)&servers[i].addr, servers[i].len) != 0 ||
-            send(sock, packet, (size_t)packet_len, 0) != packet_len) {
-            close(sock);
-            continue;
-        }
-        unsigned char resp[1500];
-        ssize_t n = recv(sock, resp, sizeof(resp), 0);
-        close(sock);
-        int result = n > 0 ? dns_parse_answer(resp, (int)n, txid, qtype, out) : -1;
-        if (result >= 0) {
-            *server = i;
-            return result == 0 ? 0 : -1;
-        }
-    }
-    return -1;
+    int32_t reply[8];
+    if (recv(fd, reply, sizeof(reply), MSG_WAITALL) != sizeof(reply) || reply[0] != 2) goto done;
+    *server = 0;
+    if (reply[1] != 1 || reply[2] < 1 || reply[2] > 1024 || reply[3] != 0 ||
+        reply[4] != family || reply[5] != (int32_t)address_size || reply[6] < 1) goto done;
+    char canonical[1024];
+    if (recv(fd, canonical, (size_t)reply[2], MSG_WAITALL) != reply[2]) goto done;
+    if (recv(fd, out, address_size, MSG_WAITALL) != (ssize_t)address_size) goto done;
+    result = 0;
+done:
+    close(fd);
+    return result;
 }
 
 // Whether the network's DNS servers are all IPv6 ones, as on an IPv6-only mobile network.
@@ -815,6 +569,10 @@ int getaddrinfo(const char *node, const char *service,
         mod_hints.ai_flags = 0;
     }
 
+    // For names in DroidDeck's guest, only the Android service should resolve them. Let
+    // glibc retain its handling of literals and null nodes before trying the service.
+    init_ddnatv_hook();
+    if (node && g_ddnatv_root[0]) mod_hints.ai_flags |= AI_NUMERICHOST;
     int ret = orig_getaddrinfo ? orig_getaddrinfo(node, service, &mod_hints, res) : EAI_FAIL;
     // A numeric-only lookup must never turn into a DNS query.
     if ((ret != 0 || !res || !*res) && node && !(hints && (hints->ai_flags & AI_NUMERICHOST))) {
@@ -914,7 +672,8 @@ int gethostbyname2_r(const char *name, int af, struct hostent *ret, char *buf, s
     static int (*orig)(const char *, int, struct hostent *, char *, size_t, struct hostent **, int *) = NULL;
     if (!orig) orig = (int (*)(const char *, int, struct hostent *, char *, size_t, struct hostent **, int *))dlsym(RTLD_NEXT, "gethostbyname2_r");
     int herr = 0;
-    int rc = orig ? orig(name, af, ret, buf, buflen, result, &herr) : ENOSYS;
+    init_ddnatv_hook();
+    int rc = orig && !g_ddnatv_root[0] ? orig(name, af, ret, buf, buflen, result, &herr) : ENOSYS;
     if (rc == 0 && result && *result) { if (h_errnop) *h_errnop = 0; return 0; }
     if (rc == ERANGE) { if (h_errnop) *h_errnop = herr; return rc; }
     int fallback_herr = 0;
@@ -972,15 +731,6 @@ static void fill_fallback_servers(res_state statp) {
             statp->_u._ext.nsaddrs[count] = six;
             count++;
         }
-    }
-    if (count == 0) {
-        statp->nsaddr_list[0].sin_family = AF_INET;
-        statp->nsaddr_list[0].sin_port = htons(53);
-        statp->nsaddr_list[0].sin_addr.s_addr = get_primary_dns();
-        statp->nsaddr_list[1].sin_family = AF_INET;
-        statp->nsaddr_list[1].sin_port = htons(53);
-        inet_pton(AF_INET, "8.8.8.8", &statp->nsaddr_list[1].sin_addr);
-        count = 2;
     }
     statp->nscount = count;
 }

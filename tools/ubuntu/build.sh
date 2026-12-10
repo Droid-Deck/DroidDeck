@@ -39,7 +39,7 @@ stage() {
 seal() {
   for m in dev/pts dev proc sys; do sudo umount "$root/$m"; done
   sudo rm -f "$root/etc/resolv.conf"
-  printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' | sudo tee "$root/etc/resolv.conf" >/dev/null
+  printf '# DroidDeck configures DNS at launch.\nnameserver 127.0.0.1\n' | sudo tee "$root/etc/resolv.conf" >/dev/null
 }
 unseal() {
   sudo cp /etc/resolv.conf "$root/etc/resolv.conf"
