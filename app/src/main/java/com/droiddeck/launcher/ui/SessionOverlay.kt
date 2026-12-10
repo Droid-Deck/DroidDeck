@@ -2032,16 +2032,16 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
         choice = next
         val live = next ?: current ?: com.droiddeck.launcher.core.GameUpscaler.Choice(com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO)
         Thread({
-            var engine = live.engine
+            var engine: com.droiddeck.launcher.core.GameUpscaler.Engine? = live.engine
             if (engine == com.droiddeck.launcher.core.GameUpscaler.Engine.XESS) {
                 // Without Intel's runtime in its prefix the game would fall back to FSR 3: it keeps its engine until
-                // the next launch, which gets the runtime fetched here.
+                // the next launch, which gets the runtime fetched here. Nothing is written when that engine is unknown.
                 if (!com.droiddeck.launcher.session.UpscaleComponent.xessPlaced(context))
-                    engine = com.droiddeck.launcher.session.UpscaleComponent.liveEngine(context) ?: engine
+                    engine = com.droiddeck.launcher.session.UpscaleComponent.liveEngine(context)
                 com.droiddeck.launcher.session.UpscaleComponent.ensure(context,
                     com.droiddeck.launcher.session.UpscaleComponent.groups(com.droiddeck.launcher.core.GameUpscaler.Engine.XESS, npuHere))
             }
-            com.droiddeck.launcher.session.UpscaleComponent.writeControl(context, engine, live.sharpness, live.npuSync, enabled = next != null)
+            engine?.let { com.droiddeck.launcher.session.UpscaleComponent.writeControl(context, it, live.sharpness, live.npuSync, enabled = next != null) }
             runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.setGameUpscaler(context, scope, next) }
         }, "upscale-live").start()
     }

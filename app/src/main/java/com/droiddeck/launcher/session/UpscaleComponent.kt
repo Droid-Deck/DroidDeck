@@ -7,6 +7,7 @@ import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.GameUpscaler
+import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -525,13 +526,15 @@ object UpscaleComponent {
     }.getOrNull()
 
     /**
-     * Intel's XeSS runtime was there before the last launch, so droiddeck-game-env put it in that game's prefix. A
-     * running game only loads it from there: one fetched later reaches the game at its next launch.
+     * Intel's XeSS runtime is in the system32 of the game started last, where droiddeck-game-env (upscale_xess) puts it
+     * at launch. A running game only loads it from there: one fetched later reaches the game at its next launch.
      */
     fun xessPlaced(context: Context): Boolean {
-        if (!filesReady(context, setOf(Group.XESS))) return false
-        val launched = launchScan(context)?.timestampMs ?: return true
-        return FILES.filter { it.group == Group.XESS }.all { File(dataDir(context), it.relative).lastModified() <= launched }
+        val appId = launchScan(context)?.appId?.toLongOrNull() ?: return false
+        val prefix = runCatching { Library.protonPrefix(context, appId) }.getOrNull() ?: return false
+        return FILES.filter { it.group == Group.XESS }.all { f ->
+            File(prefix, "drive_c/windows/system32/" + File(f.relative).name).let { it.isFile && it.length() == f.size }
+        }
     }
 
     /** What the layer reports, if it wrote in the last few seconds. */
