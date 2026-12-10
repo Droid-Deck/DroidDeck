@@ -1,11 +1,55 @@
+import json
 import os
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1] / 'linuxfs/overlay/usr/local/bin/droiddeck-pipewire'
+
+PACTL = r"""#!/usr/bin/env python3
+import json, os, sys
+path = os.environ['PACTL_STATE']
+state = json.load(open(path))
+args = sys.argv[1:]
+state['calls'].append(args)
+out = ''
+status = 0
+if args == ['info']:
+    out = 'Server Name: pulseaudio\nDefault Sink: %s\n' % state['default']
+elif args[:2] == ['list', 'short']:
+    if args[2] == 'sinks':
+        out = ''.join('%d\t%s\tmodule\t%s\tRUNNING\n' % (s['id'], s['name'], s['spec']) for s in state['sinks'])
+    elif args[2] == 'sink-inputs':
+        out = ''.join('%d\t%d\t-\tprotocol-native.c\tfloat32le 2ch 48000Hz\n' % (i, s) for i, s in state['inputs'])
+    elif args[2] == 'modules':
+        out = ''.join('%d\t%s\t%s\t\n' % (m['id'], m['name'], m['args']) for m in state['modules'])
+elif args[0] == 'load-module':
+    options = dict(a.split('=', 1) for a in args[2:])
+    module = max([m['id'] for m in state['modules']] + [0]) + 1
+    state['modules'].append({'id': module, 'name': args[1], 'args': ' '.join(args[2:])})
+    spec = '%s %sch %sHz' % (options.get('format', 's16le'), options.get('channels', '2'), options.get('rate', '44100'))
+    state['sinks'].append({'id': 100 + module, 'name': options['sink_name'], 'spec': spec, 'module': module})
+    out = '%d\n' % module
+elif args[0] == 'set-default-sink':
+    if any(s['name'] == args[1] for s in state['sinks']):
+        state['default'] = args[1]
+    else:
+        status = 1
+elif args[0] == 'move-sink-input':
+    target = [s['id'] for s in state['sinks'] if s['name'] == args[2]]
+    state['inputs'] = [[i, target[0] if i == int(args[1]) and target else s] for i, s in state['inputs']]
+elif args[0] == 'unload-module':
+    module = int(args[1])
+    state['modules'] = [m for m in state['modules'] if m['id'] != module]
+    state['sinks'] = [s for s in state['sinks'] if s.get('module') != module]
+json.dump(state, open(path + '.tmp', 'w'))
+os.replace(path + '.tmp', path)
+sys.stdout.write(out)
+sys.exit(status)
+"""
 
 
 @unittest.skipIf(os.name == "nt", "the helper needs a POSIX shell, flock and Unix sockets")
@@ -26,9 +70,12 @@ class PipeWireHelperTest(unittest.TestCase):
         self.environment = dict(os.environ, XDG_RUNTIME_DIR=str(self.runtime))
         self.started = []
 
-    def pack(self, daemon_body):
+    def pack(self, daemon_body, metadata_body=None):
         tree = self.root / 'tree'
-        for name, body in (('pipewire', daemon_body), ('wireplumber', 'exec sleep 30')):
+        tools = [('pipewire', daemon_body), ('wireplumber', 'exec sleep 30')]
+        if metadata_body is not None:
+            tools.append(('pw-metadata', metadata_body))
+        for name, body in tools:
             path = tree / 'bin' / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('#!/bin/sh\n' + body + '\n')
@@ -169,6 +216,81 @@ class PipeWireHelperTest(unittest.TestCase):
         self.pack('exec sleep 31')
         self.run_helper('start')
         self.assertFalse(marker.exists())
+
+    def start_following(self):
+        stubs = self.root / 'stubs'
+        stubs.mkdir()
+        pactl = stubs / 'pactl'
+        pactl.write_text(PACTL)
+        pactl.chmod(0o755)
+        self.pulse = self.root / 'pulse.json'
+        self.pulse.write_text(json.dumps({
+            'default': 'DirectAudio', 'calls': [], 'inputs': [[7, 0], [8, 0]],
+            'sinks': [{'id': 0, 'name': 'DirectAudio', 'spec': 'float32le 2ch 48000Hz'}],
+            'modules': [{'id': 0, 'name': 'module-native-protocol-unix', 'args': ''},
+                        {'id': 1, 'name': 'module-directaudio-native-sink', 'args': 'sink_name=DirectAudio'}]}))
+        self.feed = self.root / 'feed'
+        os.mkfifo(self.feed)
+        self.environment['PATH'] = '%s:%s' % (stubs, os.environ['PATH'])
+        self.environment['PACTL_STATE'] = str(self.pulse)
+        self.environment['LANG'] = 'fr_FR.UTF-8'
+        self.pack('python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); '
+                  'import time; time.sleep(30)" "$XDG_RUNTIME_DIR/pipewire-0"',
+                  '[ "$*" = "-m 0 default.configured.audio.sink" ] || exit 2\nexec cat "%s"' % self.feed)
+        result = self.run_helper('start')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.writer = open(self.feed, 'w')
+        self.addCleanup(lambda: self.writer.closed or self.writer.close())
+
+    def send(self, line):
+        self.writer.write(line + '\n')
+        self.writer.flush()
+
+    def pulse_when(self, check):
+        for _ in range(100):
+            state = json.loads(self.pulse.read_text())
+            if check(state):
+                return state
+            time.sleep(0.05)
+        self.fail('PulseAudio never reached the expected state: %s' % self.pulse.read_text())
+
+    def test_pipewire_default_sink_takes_over_pulseaudio_output_and_gives_it_back(self):
+        self.start_following()
+        self.send("update: id:0 key:'default.configured.audio.sink' "
+                  "value:'{\"name\":\"steam-streaming-playback\"}' type:'Spa:String:JSON'")
+        state = self.pulse_when(lambda s: s['default'] == 'steam-streaming-playback'
+                                and all(sink != 0 for _, sink in s['inputs']))
+        held = [s for s in state['sinks'] if s['name'] == 'steam-streaming-playback']
+        self.assertEqual(held[0]['spec'], 'float32le 2ch 48000Hz')
+        self.assertEqual({sink for _, sink in state['inputs']}, {held[0]['id']})
+        self.send("remove: id:0 key:'default.configured.audio.sink'")
+        state = self.pulse_when(lambda s: s['default'] == 'DirectAudio'
+                                and not any(m['name'] == 'module-null-sink' for m in s['modules']))
+        self.assertEqual({sink for _, sink in state['inputs']}, {0})
+        self.assertEqual([s['name'] for s in state['sinks']], ['DirectAudio'])
+
+    def test_pulseaudio_output_comes_back_when_pipewire_stops(self):
+        self.start_following()
+        self.send("update: id:0 key:'default.configured.audio.sink' value:'{\"name\": \"remote\"}' type:'Spa:String:JSON'")
+        self.pulse_when(lambda s: s['default'] == 'remote' and all(sink != 0 for _, sink in s['inputs']))
+        self.run_helper('stop')
+        state = self.pulse_when(lambda s: s['default'] == 'DirectAudio' and len(s['sinks']) == 1)
+        self.assertEqual({sink for _, sink in state['inputs']}, {0})
+
+    def test_existing_pulseaudio_sinks_are_never_unloaded(self):
+        self.start_following()
+        self.send("update: id:0 key:'default.configured.audio.sink' value:'{\"name\":\"DirectAudio\"}' type:'Spa:String:JSON'")
+        self.send("update: id:0 key:'default.configured.audio.sink' value:'{\"name\":\"remote\"}' type:'Spa:String:JSON'")
+        self.pulse_when(lambda s: s['default'] == 'remote')
+        state = json.loads(self.pulse.read_text())
+        state['modules'] = [m for m in state['modules'] if m['name'] != 'module-null-sink']
+        state['modules'].append({'id': 2, 'name': 'module-pipe-source', 'args': 'source_name=DirectAudioMic'})
+        self.pulse.write_text(json.dumps(state))
+        self.writer.close()
+        state = self.pulse_when(lambda s: s['default'] == 'DirectAudio')
+        self.assertIn('module-directaudio-native-sink', [m['name'] for m in state['modules']])
+        self.assertIn('module-pipe-source', [m['name'] for m in state['modules']])
+        self.assertNotIn(['unload-module', '2'], state['calls'])
 
 
 if __name__ == '__main__':
