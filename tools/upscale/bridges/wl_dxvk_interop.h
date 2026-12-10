@@ -48,7 +48,7 @@ typedef struct WlIDXGIVkInteropDeviceVtbl {
     ULONG   (__stdcall *Release)(WlIDXGIVkInteropDevice *This);
     // IDXGIVkInteropDevice
     void    (__stdcall *GetVulkanHandles)(WlIDXGIVkInteropDevice *This, void **pInstance, void **pPhysDev, void **pDevice);
-    void    (__stdcall *GetSubmissionQueue)(WlIDXGIVkInteropDevice *This, void **pQueue, uint32_t *pQueueIndex, uint32_t *pQueueFamilyIndex);
+    void    (__stdcall *GetSubmissionQueue)(WlIDXGIVkInteropDevice *This, void **pQueue, uint32_t *pQueueFamilyIndex);
     void    (__stdcall *TransitionSurfaceLayout)(WlIDXGIVkInteropDevice *This, WlIDXGIVkInteropSurface *pSurface, const void *pSubresources, uint32_t OldLayout, uint32_t NewLayout);
     void    (__stdcall *FlushRenderingCommands)(WlIDXGIVkInteropDevice *This);
     void    (__stdcall *LockSubmissionQueue)(WlIDXGIVkInteropDevice *This);

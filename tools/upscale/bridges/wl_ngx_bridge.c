@@ -1004,9 +1004,9 @@ static void dx11_ngx_attach(void *d3d11_dev) {
         if (g_dx11_interop) {
             void *vk_inst = NULL, *vk_phys = NULL, *vk_dev = NULL;
             g_dx11_interop->lpVtbl->GetVulkanHandles(g_dx11_interop, &vk_inst, &vk_phys, &vk_dev);
-            uint32_t q_idx = 0, q_fam = 0;
+            uint32_t q_fam = 0;
             void *vk_q = NULL;
-            g_dx11_interop->lpVtbl->GetSubmissionQueue(g_dx11_interop, &vk_q, &q_idx, &q_fam);
+            g_dx11_interop->lpVtbl->GetSubmissionQueue(g_dx11_interop, &vk_q, &q_fam);
             if (vk_dev && vk_q && wl_seam_init(&g_dx11_seam, vk_inst, vk_phys, vk_dev, NULL)) {
                 HMODULE vkmod = GetModuleHandleA("vulkan-1.dll");
                 if (!vkmod) vkmod = LoadLibraryA("vulkan-1.dll");
