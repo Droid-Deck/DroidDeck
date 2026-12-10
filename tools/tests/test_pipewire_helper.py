@@ -262,6 +262,16 @@ class PipeWireHelperTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail('PulseAudio never reached the expected state: %s' % self.pulse.read_text())
 
+    def follower_done(self):
+        pids = (Path(self.environment['XDG_RUNTIME_DIR']) / 'droiddeck-pipewire/pids').read_text().split()
+        for _ in range(100):
+            try:
+                os.kill(int(pids[-1]), 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        self.fail('the default sink follower never finished')
+
     def test_pipewire_default_sink_takes_over_pulseaudio_output_and_gives_it_back(self):
         self.start_following()
         self.send("update: id:0 key:'default.configured.audio.sink' "
@@ -289,13 +299,15 @@ class PipeWireHelperTest(unittest.TestCase):
         self.start_following()
         self.send("update: id:0 key:'default.configured.audio.sink' value:'{\"name\":\"DirectAudio\"}' type:'Spa:String:JSON'")
         self.send("update: id:0 key:'default.configured.audio.sink' value:'{\"name\":\"remote\"}' type:'Spa:String:JSON'")
-        self.pulse_when(lambda s: s['default'] == 'remote')
+        self.pulse_when(lambda s: s['default'] == 'remote' and all(sink != 0 for _, sink in s['inputs']))
         state = json.loads(self.pulse.read_text())
         state['modules'] = [m for m in state['modules'] if m['name'] != 'module-null-sink']
         state['modules'].append({'id': 2, 'name': 'module-pipe-source', 'args': 'source_name=DirectAudioMic'})
         self.pulse.write_text(json.dumps(state))
         self.writer.close()
-        state = self.pulse_when(lambda s: s['default'] == 'DirectAudio')
+        self.follower_done()
+        state = json.loads(self.pulse.read_text())
+        self.assertEqual('DirectAudio', state['default'])
         self.assertIn('module-directaudio-native-sink', [m['name'] for m in state['modules']])
         self.assertIn('module-pipe-source', [m['name'] for m in state['modules']])
         self.assertNotIn(['unload-module', '2'], state['calls'])

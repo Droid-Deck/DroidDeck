@@ -72,17 +72,17 @@ move_inputs() {
 hold_sink() {
     previous=$(pactl info 2>/dev/null | sed -n 's/^Default Sink: //p')
     [ -n "$previous" ] && [ "$previous" != "$1" ] || { previous=; return 0; }
+    mirrored=$1
     if [ -z "$(sink_spec "$1")" ]; then
         set -- "$1" $(sink_spec "$previous")
         module=$(pactl load-module module-null-sink sink_name="$1" \
-            ${4:+format=$2 channels=${3%ch} rate=${4%Hz}} 2>/dev/null) || { previous= module=; return 0; }
+            ${4:+format=$2 channels=${3%ch} rate=${4%Hz}} 2>/dev/null) || { mirrored= previous= module=; return 0; }
     fi
     if ! pactl set-default-sink "$1" 2>/dev/null; then
         release_module "$1"
-        previous=
+        mirrored= previous=
         return 0
     fi
-    mirrored=$1
     move_inputs "$1"
     echo "droiddeck-pipewire: audio goes to $1 instead of $previous"
 }
