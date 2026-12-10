@@ -94,11 +94,14 @@ public:
     struct T2Done {
         VkExtent2D extent{};
         int ngen{};
+        int outRot{};
         bool realReady{true};
         lsfg_npu_t2_buf gen[LSFG_NPU_GENS]{};
         lsfg_npu_t2_buf real{};
+        lsfg_npu_t2_buf realRot{-1, 0, 0, -1, nullptr};
     };
     void setT2Callbacks(const lsfg_npu_t2_cb* cb);
+    void setT2Rot(int rot);
     bool t2Supported(VkExtent2D extent);
     bool t2Submit(const lsfg_npu_t2_buf* in, VkFence gpuFence, VkExtent2D extent, uint32_t planned, uint32_t serial);
     bool t2Take(bool makeRoom, T2Done* out);

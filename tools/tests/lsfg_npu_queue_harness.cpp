@@ -156,13 +156,17 @@ int lsfg_npu_t2_unmap(lsfg_npu*, int slot, int) {
     t2Unmaps++;
     return 1;
 }
+static std::atomic<int> t2LastOutRot{0}, t2LastRealRotSlot{-1}, t2AgainRealRotSlot{0};
 int lsfg_npu_t2_send(lsfg_npu* n, uint32_t plan, uint32_t frame, uint32_t ts, const int32_t t2[16], uint32_t, uint32_t) {
     n->ts = ts;
     t2Runs++;
+    t2LastOutRot = t2[13];
     if (plan == LSFG_NPU_PLAN_AGAIN) {
+        t2AgainRealRotSlot = t2[14];
         n->t2_last_gen = 1;
         return 1;
     }
+    t2LastRealRotSlot = t2[14];
     assert(numbers.empty() || frame > numbers.back());
     history = !numbers.empty() && frame == numbers.back() + 1 ? history + 1 : 1;
     numbers.push_back(frame);
@@ -507,9 +511,14 @@ struct T2Pool {
     int outFds[4];
     int nextOut;
     int acquired, aborted;
+    uint32_t lastW, lastH;
+    int lastWant;
 };
 static int mockAcquire(void* ctx, uint32_t w, uint32_t h, int want, lsfg_npu_t2_buf* out) {
     auto* pool = static_cast<T2Pool*>(ctx);
+    pool->lastW = w;
+    pool->lastH = h;
+    pool->lastWant = want;
     for (int i = 0; i < want; i++) {
         out[i] = {};
         out[i].fd = pool->outFds[(pool->nextOut++) % 4];
@@ -559,6 +568,50 @@ static void tier2() {
     for (int i = 0; i < 4; i++) host.t2ForgetFd(pool.outFds[i]);
     for (int w = 0; w < 200 && t2Unmaps < t2Maps; w++) usleep(1000);
     assert(t2Unmaps == t2Maps);
+    for (int i = 0; i < 6; i++) close(inFds[i]);
+    for (int i = 0; i < 4; i++) close(pool.outFds[i]);
+}
+
+/* Tier 2 pre-rotation: portrait (h x w) outputs, real_rot slot on warm-up and steady-state, cleared on AGAIN, aborted on drop. */
+static void tier2_rot() {
+    advertiseF16 = 1;
+    advertiseTier2 = 1;
+    T2Pool pool{};
+    for (int i = 0; i < 4; i++) { pool.outFds[i] = open("/dev/null", O_RDONLY | O_CLOEXEC); assert(pool.outFds[i] >= 0); }
+    lsfg_npu_t2_cb cb{&pool, mockAcquire, mockAbort};
+    host.setT2Callbacks(&cb);
+    host.setT2Rot(1);
+    assert(host.t2Supported(extent));
+
+    int inFds[6];
+    for (int i = 0; i < 6; i++) { inFds[i] = open("/dev/null", O_RDONLY | O_CLOEXEC); assert(inFds[i] >= 0); }
+    for (int i = 0; i < 6; i++) {
+        lsfg_npu_t2_buf inBuf{inFds[i % 6], extent.width * 4, extent.width * extent.height * 4, i % 6, (void*)(uintptr_t)(0x4000 + i)};
+        const VkFence f = vkp_pass_queue();
+        clockMs += 16;
+        assert(host.t2Submit(&inBuf, f, extent, 2, ++serial));
+        gpu(1);
+        NpuHost::T2Done done{};
+        for (int w = 0; w < 400 && !host.t2Take(false, &done); w++) usleep(500);
+        assert(done.realReady && done.outRot == 1 && done.realRot.slot_id >= 0);
+        assert(pool.lastW == extent.height && pool.lastH == extent.width);
+        assert(t2LastOutRot == 1 && t2LastRealRotSlot >= 1);
+        if (i < 2) {
+            assert(done.ngen == 0 && pool.lastWant == 1 && done.realRot.slot_id == 0);
+        } else {
+            assert(done.ngen == 2 && pool.lastWant == 3 && done.realRot.slot_id == 2);
+            assert(t2AgainRealRotSlot == -1);
+        }
+    }
+    // Verify t2Drop aborts both generated slots and realRot.
+    lsfg_npu_t2_buf inBuf{inFds[0], extent.width * 4, extent.width * extent.height * 4, 0, (void*)(uintptr_t)0x4099};
+    const int beforeAbort = pool.aborted;
+    clockMs += 16;
+    assert(host.t2Submit(&inBuf, vkp_pass_queue(), extent, 2, ++serial));
+    gpu(1);
+    host.t2Drop();
+    assert(pool.aborted == beforeAbort + 3);
+    host.setT2Rot(0);
     for (int i = 0; i < 6; i++) close(inFds[i]);
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
@@ -895,6 +948,7 @@ int main(int argc, char** argv) {
     else if (name == "t1_direct") t1_direct();
     else if (name == "linear_mips") linear_mips();
     else if (name == "tier2") tier2();
+    else if (name == "tier2_rot") tier2_rot();
     else if (name == "tier2_fallback") tier2_fallback();
     else if (name == "tier2_history") tier2_history();
     else if (name == "tier2_refusals") tier2_refusals();

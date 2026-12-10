@@ -43,14 +43,26 @@ mapping are available, and post-upscaling is not active:
 2. On the NPU worker thread, the Hexagon DSP builds all seven luma mipmap
    levels, runs optical-flow motion estimation across up to 6 HVX threads, and
    warps/blends the generated frames directly into linear RGBA8 display
-   `AHardwareBuffer` slots acquired from the display layer pool.
-3. Finished generated buffers and the linear real buffer go straight to
-   SurfaceFlinger with no second Vulkan command buffer, submission, or fence.
+   `AHardwareBuffer` slots acquired from the display layer pool. On native
+   portrait panels rotated to landscape (`90` or `270` degrees), the DSP
+   pre-rotates both generated outputs and the current real frame directly into
+   portrait display slots (`32x32` HVX butterfly + VTCM strip staging,
+   ~0.3 ms/frame), and DroidDeck presents them with the inverse
+   `ASurfaceTransaction_setGeometry` buffer transform (`ROT_270` / `ROT_90`) so
+   the net HWC layer transform is `0` degrees.
+3. Finished generated buffers and the real buffer go straight to
+   SurfaceFlinger (`SDE | Pipe-1`) with no second Vulkan command buffer,
+   submission, fence, or SDM inline rotator (`IWE`) pass.
 
-It is off because it is not ready. In Skyrim on a Thor, at 960x540 x3 with a
-40 fps limit, Tier 2 handed over 120 images a second, but the screen showed 62
-of them outdoors and 107 in the menu, where Tier 1 showed 119 and 120. The cause
-is not known yet.
+Tier 2 remains off by default (`debug.droiddeck.lsfg.tier2=1` enables it) while
+it collects broader soak testing. Previously, presenting landscape linear RGBA8
+Tier 2 buffers on the Thor's native-portrait 120 Hz display forced Qualcomm's
+SDM HWC through its inline rotator (`IWE`), which serialized linear rotation
+and capped display scanout at ~62 fps outdoors (107 fps in menus). With HVX
+portrait pre-rotation bypassing `IWE`, live Skyrim 720p tests on the Thor lock
+smoothly at 60.1 fps (`x2`, 30->60, 10.8 ms NPU), 120.0 fps (`x3`, 40->120,
+19.4 ms NPU), and 120.1 fps (`x4`, 30->120, 28.1 ms NPU, 0.00% off-cadence,
+GPU 55%, `0/64` Display HAL frames).
 
 When it is on, Tier 2 runs only if the NPU can do a game frame's work in 80 % of
 the time that frame and its generated ones are on screen at the refresh rate, or

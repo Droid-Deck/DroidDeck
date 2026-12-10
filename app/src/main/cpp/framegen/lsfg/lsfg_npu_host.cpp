@@ -1012,6 +1012,10 @@ void NpuHost::setT2Callbacks(const lsfg_npu_t2_cb* cb) {
     if (lsfg_npu_pipe* p = pipe()) lsfg_npu_pipe_t2_set_cb(p, cb);
 }
 
+void NpuHost::setT2Rot(int rot) {
+    if (lsfg_npu_pipe* p = pipe()) lsfg_npu_pipe_t2_set_rot(p, rot);
+}
+
 bool NpuHost::t2Supported(VkExtent2D extent) {
     if (!enabled() || !chain_ || !device_ || !vkd.WaitForFences) return false;
     if (extent_.width != extent.width || extent_.height != extent.height) return false;
@@ -1196,16 +1200,22 @@ bool NpuHost::t2Take(bool makeRoom, T2Done* out) {
             t2CooldownUntilMs_ = 0.0;
         }
         const bool handGen = out != nullptr && ok && !a.map_failed && a.ngen > 0;
+        const bool handRealRot = out != nullptr && ok && !a.map_failed && a.out_rot != 0 && a.real_rot.slot_id >= 0;
         if (out) {
             *out = T2Done{};
             out->extent = f.extent;
             out->real = f.in;
             out->realReady = a.input_ok != 0;
+            out->outRot = handRealRot ? a.out_rot : 0;
+            out->realRot = handRealRot ? a.real_rot : lsfg_npu_t2_buf{-1, 0, 0, -1, nullptr};
             out->ngen = handGen ? std::min(a.ngen, (int)LSFG_NPU_GENS) : 0;
             for (int g = 0; g < out->ngen; g++) out->gen[g] = a.gen[g];
         }
         if (!handGen && a.ngen > 0 && t2Cb_.abort_out) {
             t2Cb_.abort_out(t2Cb_.ctx, a.gen, a.ngen);
+        }
+        if (!handRealRot && a.real_rot.slot_id >= 0 && t2Cb_.abort_out) {
+            t2Cb_.abort_out(t2Cb_.ctx, &a.real_rot, 1);
         }
     } else {
         bool ready = true;
@@ -1251,6 +1261,7 @@ void NpuHost::t2Drop() {
         lsfg_npu_pipe_t2_join(g_pipe, &a);
         if (a.map_failed && !t2Refused_) t2NoteRefusal();
         if (a.ngen > 0 && t2Cb_.abort_out) t2Cb_.abort_out(t2Cb_.ctx, a.gen, a.ngen);
+        if (a.real_rot.slot_id >= 0 && t2Cb_.abort_out) t2Cb_.abort_out(t2Cb_.ctx, &a.real_rot, 1);
     }
     if (t2Failed_) {
         t2Failed_ = false;

@@ -185,6 +185,9 @@ class LsfgNpuQueueTest(unittest.TestCase):
     def test_tier2_submit_take_and_forget_fd(self):
         self.check('tier2')
 
+    def test_tier2_portrait_prerotation_and_drop_cleanup(self):
+        self.check('tier2_rot')
+
     def test_tier2_refused_map_falls_back_cleanly_to_tier1(self):
         self.check('tier2_fallback')
 

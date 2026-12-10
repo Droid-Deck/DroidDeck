@@ -759,6 +759,10 @@ void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb) {
     fge_lsfg_npu_set_t2_callbacks(cb);
 }
 
+void vkp_framegen_t2_set_rot(int rot) {
+    fge_lsfg_npu_t2_set_rot(rot);
+}
+
 int vkp_framegen_t2_supported(int w, int h) {
     g_direct_lent_img = VK_NULL_HANDLE;
     if (!vkp_queue_supported()) return 0;

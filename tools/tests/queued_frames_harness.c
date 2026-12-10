@@ -518,6 +518,7 @@ void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb) {
     if (cb) t2_cb = *cb;
     else memset(&t2_cb, 0, sizeof(t2_cb));
 }
+void vkp_framegen_t2_set_rot(int rot) { (void)rot; }
 int vkp_framegen_t2_supported(int w, int h) { return t2_on && engine_on && w > 0 && h > 0; }
 int vkp_framegen_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, int w, int h) {
     if (!t2_on || t2_decline_submit || t2_qn >= VKP_QUEUE_FRAMES - 1) return 0;
@@ -544,6 +545,8 @@ int vkp_framegen_t2_take(int make_room, fge_t2_done *out) {
     out->w = (uint32_t)w; out->h = (uint32_t)h;
     out->real_ready = 1;
     out->real = in;
+    out->real_rot.fd = -1;
+    out->real_rot.slot_id = -1;
     if (in.fd >= 0 && in.fd < 1024) t2_fd_tags[in.fd] = n * 10 + 9;
     if (t2_not_ready_next) {
         t2_not_ready_next = 0;
