@@ -71,12 +71,18 @@ typedef struct {
     int inited;
 } S2Img;
 
+/* Views of game images. A view is destroyed only once every recording up to the newest one that bound it is done, and
+ * never by the evaluation that took it; while no cached view is free, the cache grows past S2_VIEW_CACHE up to
+ * S2_VIEW_MAX. */
 #define S2_VIEW_CACHE 64
+#define S2_VIEW_MAX 256
 typedef struct {
     VkImage img;
     VkFormat fmt;
     VkImageAspectFlags aspect;
     VkImageView view;
+    uint64_t last_eval;      /* g->evals when last returned */
+    WlRetireToken tok;       /* newest recording that bound it */
 } S2ViewEnt;
 /* The passes are recorded into the game's command buffers, so each recording binds its own descriptor sets and uniform
  * slot, and a slot is written again only once that recording is done. Slots come S2_DS_RING (an even count) per pool,
@@ -127,12 +133,14 @@ struct WlSgsr2Gpu {
 
     uint32_t frame_idx;
     uint64_t dispatches;
+    uint64_t evals;
     int need_reset;
     float prev_jitter_x, prev_jitter_y;
     int have_prev_jitter;
 
-    S2ViewEnt vcache[S2_VIEW_CACHE];
+    S2ViewEnt vcache[S2_VIEW_MAX];
     int vcache_n;
+    int vcache_full;         /* a view was refused this evaluation: every cached one is still in use */
     WlGpuTimer timer;
 };
 
@@ -361,10 +369,36 @@ static void s2_img_bar(const WlVkDispatch *vk, VkCommandBuffer cb, VkImage img,
     s2_img_bar_asp(vk, cb, img, VK_IMAGE_ASPECT_COLOR_BIT, oldL, newL, srcS, dstS, srcA, dstA);
 }
 
-static VkImageView s2_get_view(WlSgsr2Gpu *g, VkImage img, VkFormat fmt, VkImageAspectFlags aspect) {
+static WlRetireToken s2_tok_max(WlRetireToken a, WlRetireToken b) {
+    return a > b ? a : b;
+}
+
+// NULL when the image cannot get a view, or (g->vcache_full) when every cached view is still in use.
+static VkImageView s2_get_view(WlSgsr2Gpu *g, VkImage img, VkFormat fmt, VkImageAspectFlags aspect, WlRetireToken tok) {
     for (int i = 0; i < g->vcache_n; i++) {
-        if (g->vcache[i].img == img && g->vcache[i].fmt == fmt && g->vcache[i].aspect == aspect)
-            return g->vcache[i].view;
+        S2ViewEnt *e = &g->vcache[i];
+        if (e->img == img && e->fmt == fmt && e->aspect == aspect) {
+            e->last_eval = g->evals;
+            e->tok = s2_tok_max(e->tok, tok);
+            return e->view;
+        }
+    }
+    int at = g->vcache_n;
+    if (g->vcache_n >= S2_VIEW_CACHE) {
+        at = -1;
+        for (int i = 0; i < g->vcache_n; i++) {
+            const S2ViewEnt *e = &g->vcache[i];
+            if (e->last_eval == g->evals) continue;
+            if ((at < 0 || e->last_eval < g->vcache[at].last_eval) && wl_retire_done_through(g->vk.retire, e->tok))
+                at = i;
+        }
+        if (at < 0) {
+            if (g->vcache_n >= S2_VIEW_MAX) {
+                g->vcache_full = 1;
+                return VK_NULL_HANDLE;
+            }
+            at = g->vcache_n;
+        }
     }
     VkImageViewCreateInfo ci = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -373,12 +407,9 @@ static VkImageView s2_get_view(WlSgsr2Gpu *g, VkImage img, VkFormat fmt, VkImage
     };
     VkImageView v = VK_NULL_HANDLE;
     if (g->vk.CreateImageView(g->vk.device, &ci, NULL, &v) != VK_SUCCESS) return VK_NULL_HANDLE;
-    if (g->vcache_n >= S2_VIEW_CACHE) {
-        g->vk.DestroyImageView(g->vk.device, g->vcache[0].view, NULL);
-        memmove(&g->vcache[0], &g->vcache[1], (S2_VIEW_CACHE - 1) * sizeof(S2ViewEnt));
-        g->vcache_n--;
-    }
-    g->vcache[g->vcache_n++] = (S2ViewEnt){ img, fmt, aspect, v };
+    if (at < g->vcache_n) g->vk.DestroyImageView(g->vk.device, g->vcache[at].view, NULL);
+    else g->vcache_n++;
+    g->vcache[at] = (S2ViewEnt){ img, fmt, aspect, v, g->evals, tok };
     return v;
 }
 
@@ -748,14 +779,16 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
     }
 
     WlRetireToken tok = wl_retire_mark(g->vk.retire, cb);
+    g->evals++;
+    g->vcache_full = 0;
 
-    VkImageView color_v = s2_get_view(g, color_img, color_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
+    VkImageView color_v = s2_get_view(g, color_img, color_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok);
     if (!color_v) {
-        if (out_reason) *out_reason = "sgsr2_view_failed";
+        if (out_reason) *out_reason = g->vcache_full ? "sgsr2_views_busy" : "sgsr2_view_failed";
         return 0;
     }
     VkImageView mv_v = (motion_img != VK_NULL_HANDLE && motion_fmt != VK_FORMAT_UNDEFINED)
-        ? s2_get_view(g, motion_img, motion_fmt, VK_IMAGE_ASPECT_COLOR_BIT)
+        ? s2_get_view(g, motion_img, motion_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok)
         : g->dummy_img.view;
     if (!mv_v) mv_v = g->dummy_img.view;
 
@@ -764,7 +797,7 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
     VkImageAspectFlags dep_bar_asp = VK_IMAGE_ASPECT_COLOR_BIT;
     if (depth_img != VK_NULL_HANDLE && depth_fmt != VK_FORMAT_UNDEFINED) {
         VkImageAspectFlags v_asp = s2_is_depth_fmt(depth_fmt) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-        VkImageView dv = s2_get_view(g, depth_img, depth_fmt, v_asp);
+        VkImageView dv = s2_get_view(g, depth_img, depth_fmt, v_asp, tok);
         if (dv) { dep_v = dv; dep_bar_asp = s2_depth_bar_aspect(depth_fmt); has_depth = 1; }
     }
 
@@ -775,7 +808,7 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
     if (react_img != VK_NULL_HANDLE) {
         if (react_fmt == VK_FORMAT_UNDEFINED) wl_fsr4_lookup_image_info(g->vk.device, react_img, &react_fmt, NULL, NULL, NULL);
         VkImageView rv = frame->reactive.vk_view ? (VkImageView)(uintptr_t)frame->reactive.vk_view
-                         : (react_fmt != VK_FORMAT_UNDEFINED ? s2_get_view(g, react_img, react_fmt, VK_IMAGE_ASPECT_COLOR_BIT) : VK_NULL_HANDLE);
+                         : (react_fmt != VK_FORMAT_UNDEFINED ? s2_get_view(g, react_img, react_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok) : VK_NULL_HANDLE);
         if (rv) { react_v = rv; has_reactive = 1; }
     }
 
@@ -786,8 +819,13 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
     if (expo_img != VK_NULL_HANDLE) {
         if (expo_fmt == VK_FORMAT_UNDEFINED) wl_fsr4_lookup_image_info(g->vk.device, expo_img, &expo_fmt, NULL, NULL, NULL);
         VkImageView ev = frame->exposure.vk_view ? (VkImageView)(uintptr_t)frame->exposure.vk_view
-                         : (expo_fmt != VK_FORMAT_UNDEFINED ? s2_get_view(g, expo_img, expo_fmt, VK_IMAGE_ASPECT_COLOR_BIT) : VK_NULL_HANDLE);
+                         : (expo_fmt != VK_FORMAT_UNDEFINED ? s2_get_view(g, expo_img, expo_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok) : VK_NULL_HANDLE);
         if (ev) { expo_v = ev; has_expo_tex = 1; }
+    }
+    // An input left on the dummy only because the cache is full would give a wrong frame: leave this one to FSR 3.1.
+    if (g->vcache_full) {
+        if (out_reason) *out_reason = "sgsr2_views_busy";
+        return 0;
     }
     int slot = s2_pick_slot(g, (int)(g->frame_idx & 1u));
     if (slot < 0) {
