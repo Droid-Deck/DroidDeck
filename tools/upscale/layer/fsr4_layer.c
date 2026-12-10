@@ -776,15 +776,14 @@ static void write_live_status(const WlFsr4Pipeline *pipe, const LiveCtrlState *c
     static uint64_t last_write_ms = 0;
     static int last_enabled = -1, last_backend = -1, last_npu = -1, last_sync = -1;
     static uint32_t last_qm = 0xFFFFFFFFu, last_rw = 0;
+    static int last_failed = 0;
     uint64_t now = layer_now_ms();
     if (!force && (now - last_write_ms < 250ULL) &&
-        ctrl->enabled == last_enabled && ctrl->backend == last_backend &&
-        ctrl->npu_sync == last_sync && npu == last_npu && qm == last_qm && rw == last_rw) {
+        (last_failed || (ctrl->enabled == last_enabled && ctrl->backend == last_backend &&
+                         ctrl->npu_sync == last_sync && npu == last_npu && qm == last_qm && rw == last_rw))) {
         return;
     }
     last_write_ms = now;
-    last_enabled = ctrl->enabled; last_backend = ctrl->backend;
-    last_sync = ctrl->npu_sync; last_npu = npu; last_qm = qm; last_rw = rw;
 
     const char *p = dd_upscale_env("STATUS_FILE");
     if (!p) return;
@@ -799,8 +798,11 @@ static void write_live_status(const WlFsr4Pipeline *pipe, const LiveCtrlState *c
     char tmp[600];
     snprintf(tmp, sizeof tmp, "%s.tmp", p);
     FILE *f = fopen(tmp, "w");
-    if (!f) return;
-    fprintf(f,
+    if (!f) {
+        last_failed = 1;
+        return;
+    }
+    int ok = fprintf(f,
             "layer=1\ndriver=%s\nahb=%s\nnpu_state=%s\nrdr2_patch=%s\n"
             "engine=%s\nbackend=%s\nbackend_tag=%s\nnpu_sync=%s\nsharpness=%.2f\n"
             "enabled=%d\nactive=%d\nnpu=%d\napi=%s\nquality=%s\n"
@@ -810,9 +812,17 @@ static void write_live_status(const WlFsr4Pipeline *pipe, const LiveCtrlState *c
             ctrl->enabled, active, npu, api_source_name(api), quality_mode_name(qm, rw, ow),
             rw, rh, ow, oh, preset == 1 ? "ultraperf" : "perf",
             gpu_us, htp_us, (unsigned long long)dispatches, reason ? reason : "ok",
-            (unsigned long long)now);
-    fclose(f);
-    rename(tmp, p);
+            (unsigned long long)now) > 0;
+    // A short write shows up only at fclose; the reader takes any prefix as a fresh status, so keep the old file then.
+    if (fclose(f) != 0) ok = 0;
+    if (!ok || rename(tmp, p) != 0) {
+        unlink(tmp);
+        last_failed = 1;
+        return;
+    }
+    last_failed = 0;
+    last_enabled = ctrl->enabled; last_backend = ctrl->backend;
+    last_sync = ctrl->npu_sync; last_npu = npu; last_qm = qm; last_rw = rw;
 }
 
 // ---- GPU & DLSS spoof helpers ----
