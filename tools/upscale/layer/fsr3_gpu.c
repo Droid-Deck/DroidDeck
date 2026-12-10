@@ -498,6 +498,19 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
     if (ch && rh > ch) rh = ch;
     if (!rw || !rh || !ow || !oh) return 0;
 
+    // The final blit writes ow x oh at the output origin. The D3D11 NGX bridge passes the backing width as the output
+    // size even with a non-zero origin, so keep the rectangle inside the image.
+    uint32_t bw = 0, bh = 0;
+    if (wl_fsr4_lookup_image_info(g->vk.device, out_img, NULL, &bw, &bh, NULL) && bw && bh) {
+        uint32_t ox = frame->output.subrect_x, oy = frame->output.subrect_y;
+        if (ox >= bw || oy >= bh) {
+            if (out_reason) *out_reason = "fsr3_output_rect";
+            return 0;
+        }
+        if (ow > bw - ox) ow = bw - ox;
+        if (oh > bh - oy) oh = bh - oy;
+    }
+
     if (!f3_ensure_targets(g, rw, rh, ow, oh)) {
         if (out_reason) *out_reason = "fsr3_alloc_failed";
         return 0;
