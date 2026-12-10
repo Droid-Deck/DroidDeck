@@ -1,0 +1,633 @@
+// Completion tracking for upscaler work recorded into the game's command buffers (see fsr4_retire.h).
+#include "fsr4_retire.h"
+
+#include "dd_upscale_compat.h"
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define RT_TAG "DroidDeckUpscaleRetire"
+
+// Returned when the tracker cannot store a recording (allocation failure): reported not done until the device is
+// idle at destruction, so nothing it guards is reused early.
+#define TOK_UNTRACKED UINT64_MAX
+
+enum { CB_PRIMARY = 0, CB_SECONDARY = 1, CB_UNKNOWN = 2 };
+
+typedef struct {
+    VkCommandBuffer cb;       // VK_NULL_HANDLE = empty slot
+    VkCommandPool pool;
+    uint8_t level;
+    uint8_t one_time;         // flags of the last begin seen; valid only while begin_epoch == WlRetire.epoch
+    uint32_t begin_epoch;
+    WlRetireToken cur;        // recording marked since the last begin (validated against recs before use)
+} CbEnt;
+
+typedef struct Deferred {
+    struct Deferred *next;
+    WlRetireFn fn;
+    void *ctx;
+    uint64_t arg;
+} Deferred;
+
+typedef struct {
+    Deferred *head;
+    Deferred **tail;
+} DList;
+
+typedef struct {
+    WlRetireToken tok;
+    VkCommandPool pool;
+    uint32_t pending;         // submissions whose completion has not been seen
+    uint8_t closed;           // cannot be submitted again
+    uint8_t one_time;
+    Deferred *deferred;       // newest first
+} Rec;
+
+enum { FENCE_FREE = 0, FENCE_RESERVED, FENCE_BUSY };
+
+typedef struct {
+    VkFence fence;
+    int state;
+    WlRetireToken *cover;     // recordings whose submission this fence completes
+    uint32_t ncover, cap;
+} FenceEnt;
+
+struct WlRetire {
+    pthread_mutex_t mu;
+    int live;                 // recordings not done; read without the lock by the fast paths
+    int closing;
+    // Bumped whenever live leaves 0. A begin that took the lock-free path (live == 0) recorded no flags, and the
+    // first mark after it always finds a newer epoch than the stale begin_epoch of that command buffer.
+    uint32_t epoch;
+    WlRetireToken next_tok;
+    WlRetireDispatch vk;
+    CbEnt *cbs;
+    uint32_t cb_cap, cb_count;
+    Rec *recs;                // ascending tok
+    uint32_t nrec, rec_cap;
+    FenceEnt *fences;
+    uint32_t nfence;
+    Deferred *orphans;        // deferred on TOK_UNTRACKED
+};
+
+static int live_now(WlRetire *r) {
+    return __atomic_load_n(&r->live, __ATOMIC_ACQUIRE);
+}
+
+static void dlist_init(DList *l) {
+    l->head = NULL;
+    l->tail = &l->head;
+}
+
+// Moves a newest-first list onto the end of l in deferral order.
+static void dlist_take(DList *l, Deferred *newest_first) {
+    Deferred *fifo = NULL;
+    while (newest_first) {
+        Deferred *n = newest_first->next;
+        newest_first->next = fifo;
+        fifo = newest_first;
+        newest_first = n;
+    }
+    *l->tail = fifo;
+    while (*l->tail) l->tail = &(*l->tail)->next;
+}
+
+static void dlist_run(DList *l) {
+    Deferred *d = l->head;
+    while (d) {
+        Deferred *n = d->next;
+        d->fn(d->ctx, d->arg);
+        free(d);
+        d = n;
+    }
+    dlist_init(l);
+}
+
+// ---- command buffer table: open addressing, linear probing, load <= 1/2 ----
+static uint32_t cb_slot(VkCommandBuffer cb, uint32_t cap) {
+    uint64_t h = (uint64_t)(uintptr_t)cb * 0x9E3779B97F4A7C15ull;
+    return (uint32_t)(h >> 32) & (cap - 1u);
+}
+
+static CbEnt *cb_find(WlRetire *r, VkCommandBuffer cb) {
+    if (!r->cb_cap || cb == VK_NULL_HANDLE) return NULL;
+    for (uint32_t i = cb_slot(cb, r->cb_cap);; i = (i + 1u) & (r->cb_cap - 1u)) {
+        if (r->cbs[i].cb == cb) return &r->cbs[i];
+        if (r->cbs[i].cb == VK_NULL_HANDLE) return NULL;
+    }
+}
+
+static int cb_grow(WlRetire *r) {
+    uint32_t cap = r->cb_cap ? r->cb_cap * 2u : 256u;
+    CbEnt *n = (CbEnt *)calloc(cap, sizeof *n);
+    if (!n) return 0;
+    for (uint32_t i = 0; i < r->cb_cap; i++) {
+        if (r->cbs[i].cb == VK_NULL_HANDLE) continue;
+        uint32_t j = cb_slot(r->cbs[i].cb, cap);
+        while (n[j].cb != VK_NULL_HANDLE) j = (j + 1u) & (cap - 1u);
+        n[j] = r->cbs[i];
+    }
+    free(r->cbs);
+    r->cbs = n;
+    r->cb_cap = cap;
+    return 1;
+}
+
+static CbEnt *cb_insert(WlRetire *r, VkCommandBuffer cb) {
+    CbEnt *e = cb_find(r, cb);
+    if (e) return e;
+    if ((r->cb_count + 1u) * 2u > r->cb_cap && !cb_grow(r)) return NULL;
+    uint32_t i = cb_slot(cb, r->cb_cap);
+    while (r->cbs[i].cb != VK_NULL_HANDLE) i = (i + 1u) & (r->cb_cap - 1u);
+    memset(&r->cbs[i], 0, sizeof r->cbs[i]);
+    r->cbs[i].cb = cb;
+    r->cb_count++;
+    return &r->cbs[i];
+}
+
+static void cb_remove(WlRetire *r, CbEnt *e) {
+    uint32_t mask = r->cb_cap - 1u;
+    uint32_t i = (uint32_t)(e - r->cbs);
+    memset(&r->cbs[i], 0, sizeof r->cbs[i]);
+    r->cb_count--;
+    for (uint32_t j = (i + 1u) & mask; r->cbs[j].cb != VK_NULL_HANDLE; j = (j + 1u) & mask) {
+        uint32_t home = cb_slot(r->cbs[j].cb, r->cb_cap);
+        if (((j - home) & mask) >= ((j - i) & mask)) {
+            r->cbs[i] = r->cbs[j];
+            memset(&r->cbs[j], 0, sizeof r->cbs[j]);
+            i = j;
+        }
+    }
+}
+
+// ---- recordings ----
+static Rec *rec_find(WlRetire *r, WlRetireToken tok) {
+    uint32_t lo = 0, hi = r->nrec;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2u;
+        if (r->recs[mid].tok < tok) lo = mid + 1u;
+        else hi = mid;
+    }
+    return (lo < r->nrec && r->recs[lo].tok == tok) ? &r->recs[lo] : NULL;
+}
+
+// The recording marked for this command buffer if it is still being recorded or executable.
+static Rec *rec_current(WlRetire *r, const CbEnt *e) {
+    if (!e || !e->cur) return NULL;
+    Rec *x = rec_find(r, e->cur);
+    return (x && !x->closed) ? x : NULL;
+}
+
+static void rec_retire(WlRetire *r, Rec *x, DList *ready) {
+    dlist_take(ready, x->deferred);
+    uint32_t i = (uint32_t)(x - r->recs);
+    memmove(&r->recs[i], &r->recs[i + 1u], (size_t)(r->nrec - i - 1u) * sizeof *r->recs);
+    r->nrec--;
+    __atomic_sub_fetch(&r->live, 1, __ATOMIC_RELEASE);
+}
+
+// Returns 1 when x was retired (x is then invalid).
+static int rec_check(WlRetire *r, Rec *x, DList *ready) {
+    if (!x->closed || x->pending) return 0;
+    rec_retire(r, x, ready);
+    return 1;
+}
+
+static void rec_close(WlRetire *r, Rec *x, DList *ready) {
+    if (!x) return;
+    x->closed = 1;
+    rec_check(r, x, ready);
+}
+
+static void close_pool_recs(WlRetire *r, VkCommandPool pool, DList *ready) {
+    if (pool == VK_NULL_HANDLE) return;
+    for (uint32_t i = 0; i < r->nrec;) {
+        Rec *x = &r->recs[i];
+        if (x->pool == pool && !x->closed) {
+            x->closed = 1;
+            if (rec_check(r, x, ready)) continue;
+        }
+        i++;
+    }
+}
+
+// ---- fences ----
+static void fence_complete(WlRetire *r, FenceEnt *f, DList *ready) {
+    for (uint32_t k = 0; k < f->ncover; k++) {
+        Rec *x = rec_find(r, f->cover[k]);
+        if (x && x->pending) {
+            x->pending--;
+            rec_check(r, x, ready);
+        }
+    }
+    f->ncover = 0;
+}
+
+static void poll_fences_locked(WlRetire *r, DList *ready) {
+    for (uint32_t i = 0; i < r->nfence; i++) {
+        FenceEnt *f = &r->fences[i];
+        if (f->state != FENCE_BUSY) continue;
+        VkResult s = r->vk.GetFenceStatus(r->vk.device, f->fence);
+        // A lost device runs nothing more, so its work counts as complete.
+        if (s != VK_SUCCESS && s != VK_ERROR_DEVICE_LOST) continue;
+        fence_complete(r, f, ready);
+        if (s != VK_SUCCESS || r->vk.ResetFences(r->vk.device, 1, &f->fence) != VK_SUCCESS) {
+            r->vk.DestroyFence(r->vk.device, f->fence, NULL);
+            f->fence = VK_NULL_HANDLE;
+        }
+        f->state = FENCE_FREE;
+    }
+}
+
+// A free slot with an unsignaled fence, or -1.
+static int fence_acquire_locked(WlRetire *r) {
+    int idx = -1;
+    for (uint32_t i = 0; i < r->nfence && idx < 0; i++) {
+        if (r->fences[i].state == FENCE_FREE && r->fences[i].fence != VK_NULL_HANDLE) idx = (int)i;
+    }
+    for (uint32_t i = 0; i < r->nfence && idx < 0; i++) {
+        if (r->fences[i].state == FENCE_FREE) idx = (int)i;
+    }
+    if (idx < 0) {
+        FenceEnt *n = (FenceEnt *)realloc(r->fences, (r->nfence + 1u) * sizeof *n);
+        if (!n) return -1;
+        r->fences = n;
+        memset(&n[r->nfence], 0, sizeof n[r->nfence]);
+        idx = (int)r->nfence++;
+    }
+    FenceEnt *f = &r->fences[idx];
+    if (f->fence == VK_NULL_HANDLE) {
+        VkFenceCreateInfo fci = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+        if (r->vk.CreateFence(r->vk.device, &fci, NULL, &f->fence) != VK_SUCCESS) {
+            f->fence = VK_NULL_HANDLE;
+            return -1;
+        }
+    }
+    return idx;
+}
+
+static int fence_set_cover(FenceEnt *f, const WlRetireToken *tok, uint32_t n) {
+    if (n > f->cap) {
+        WlRetireToken *c = (WlRetireToken *)realloc(f->cover, n * sizeof *c);
+        if (!c) return 0;
+        f->cover = c;
+        f->cap = n;
+    }
+    memcpy(f->cover, tok, n * sizeof *tok);
+    f->ncover = n;
+    return 1;
+}
+
+// ---- engine API ----
+WlRetireToken wl_retire_mark(WlRetire *r, VkCommandBuffer cb) {
+    if (!r || cb == VK_NULL_HANDLE) return 0;
+    WlRetireToken tok = 0;
+    pthread_mutex_lock(&r->mu);
+    if (r->closing) goto out;
+    CbEnt *e = cb_find(r, cb);
+    if (!e && (e = cb_insert(r, cb)) != NULL) e->level = CB_UNKNOWN;
+    if (rec_current(r, e)) {
+        tok = e->cur;
+        goto out;
+    }
+    if (r->nrec == r->rec_cap) {
+        uint32_t cap = r->rec_cap ? r->rec_cap * 2u : 64u;
+        Rec *n = (Rec *)realloc(r->recs, cap * sizeof *n);
+        if (!n) {
+            tok = TOK_UNTRACKED;
+            goto out;
+        }
+        r->recs = n;
+        r->rec_cap = cap;
+    }
+    if (__atomic_load_n(&r->live, __ATOMIC_RELAXED) == 0) r->epoch++;
+    Rec *x = &r->recs[r->nrec++];
+    memset(x, 0, sizeof *x);
+    x->tok = ++r->next_tok;
+    if (e) {
+        x->pool = e->pool;
+        x->one_time = e->level == CB_PRIMARY && e->one_time && e->begin_epoch == r->epoch;
+        e->cur = x->tok;
+    }
+    __atomic_add_fetch(&r->live, 1, __ATOMIC_RELEASE);
+    tok = x->tok;
+out:
+    pthread_mutex_unlock(&r->mu);
+    return tok;
+}
+
+int wl_retire_done(WlRetire *r, WlRetireToken tok) {
+    if (!r || !tok) return 1;
+    if (tok != TOK_UNTRACKED && live_now(r) == 0) return 1;
+    pthread_mutex_lock(&r->mu);
+    int done = r->closing || (tok != TOK_UNTRACKED && !rec_find(r, tok));
+    pthread_mutex_unlock(&r->mu);
+    return done;
+}
+
+void wl_retire_defer(WlRetire *r, WlRetireToken tok, WlRetireFn fn, void *ctx, uint64_t arg) {
+    if (!fn) return;
+    if (r && tok) {
+        pthread_mutex_lock(&r->mu);
+        Deferred **list = NULL;
+        if (!r->closing) {
+            if (tok == TOK_UNTRACKED) {
+                list = &r->orphans;
+            } else {
+                Rec *x = rec_find(r, tok);
+                if (x) list = &x->deferred;
+            }
+        }
+        if (list) {
+            Deferred *d = (Deferred *)malloc(sizeof *d);
+            if (d) {
+                *d = (Deferred){*list, fn, ctx, arg};
+                *list = d;
+            } else {
+                // Leaked rather than released while the GPU may still use it.
+                dd_upscale_log(DD_LOG_WARN, RT_TAG, "out of memory: a release waiting for the GPU is dropped");
+            }
+            pthread_mutex_unlock(&r->mu);
+            return;
+        }
+        pthread_mutex_unlock(&r->mu);
+    }
+    fn(ctx, arg);
+}
+
+static void destroy_image_view(void *ctx, uint64_t h) {
+    WlRetire *r = (WlRetire *)ctx;
+    r->vk.DestroyImageView(r->vk.device, (VkImageView)(uintptr_t)h, NULL);
+}
+static void destroy_image(void *ctx, uint64_t h) {
+    WlRetire *r = (WlRetire *)ctx;
+    r->vk.DestroyImage(r->vk.device, (VkImage)(uintptr_t)h, NULL);
+}
+static void destroy_buffer(void *ctx, uint64_t h) {
+    WlRetire *r = (WlRetire *)ctx;
+    r->vk.DestroyBuffer(r->vk.device, (VkBuffer)(uintptr_t)h, NULL);
+}
+static void free_memory(void *ctx, uint64_t h) {
+    WlRetire *r = (WlRetire *)ctx;
+    r->vk.FreeMemory(r->vk.device, (VkDeviceMemory)(uintptr_t)h, NULL);
+}
+
+void wl_retire_defer_destroy(WlRetire *r, WlRetireToken tok, WlRetireObject kind, uint64_t handle) {
+    if (!r || !handle) return;
+    WlRetireFn fn = NULL;
+    switch (kind) {
+        case WL_RETIRE_IMAGE_VIEW: fn = r->vk.DestroyImageView ? destroy_image_view : NULL; break;
+        case WL_RETIRE_IMAGE:      fn = r->vk.DestroyImage ? destroy_image : NULL; break;
+        case WL_RETIRE_BUFFER:     fn = r->vk.DestroyBuffer ? destroy_buffer : NULL; break;
+        case WL_RETIRE_MEMORY:     fn = r->vk.FreeMemory ? free_memory : NULL; break;
+    }
+    wl_retire_defer(r, tok, fn, r, handle);
+}
+
+void wl_retire_poll(WlRetire *r) {
+    if (!r || live_now(r) == 0) return;
+    DList ready;
+    dlist_init(&ready);
+    pthread_mutex_lock(&r->mu);
+    poll_fences_locked(r, &ready);
+    pthread_mutex_unlock(&r->mu);
+    dlist_run(&ready);
+}
+
+// ---- layer API ----
+WlRetire *wl_retire_create(const WlRetireDispatch *vk) {
+    if (!vk || !vk->device || !vk->QueueSubmit || !vk->CreateFence || !vk->DestroyFence || !vk->GetFenceStatus ||
+        !vk->ResetFences)
+        return NULL;
+    WlRetire *r = (WlRetire *)calloc(1, sizeof *r);
+    if (!r) return NULL;
+    if (pthread_mutex_init(&r->mu, NULL) != 0) {
+        free(r);
+        return NULL;
+    }
+    r->vk = *vk;
+    r->epoch = 1u;
+    return r;
+}
+
+void wl_retire_on_allocate(WlRetire *r, VkCommandPool pool, VkCommandBufferLevel level, uint32_t n,
+                           const VkCommandBuffer *cbs) {
+    if (!r || !cbs) return;
+    DList ready;
+    dlist_init(&ready);
+    pthread_mutex_lock(&r->mu);
+    for (uint32_t i = 0; i < n; i++) {
+        CbEnt *e = cb_insert(r, cbs[i]);
+        if (!e) continue;  // unknown at mark time: tracked without a pool, never treated as ONE_TIME
+        // A reused handle: the old command buffer was freed, so its recording is over.
+        rec_close(r, rec_current(r, e), &ready);
+        e->pool = pool;
+        e->level = level == VK_COMMAND_BUFFER_LEVEL_SECONDARY ? CB_SECONDARY : CB_PRIMARY;
+        e->one_time = 0;
+        e->begin_epoch = 0;
+        e->cur = 0;
+    }
+    pthread_mutex_unlock(&r->mu);
+    dlist_run(&ready);
+}
+
+void wl_retire_on_begin(WlRetire *r, VkCommandBuffer cb, VkCommandBufferUsageFlags flags) {
+    if (!r || live_now(r) == 0) return;
+    DList ready;
+    dlist_init(&ready);
+    pthread_mutex_lock(&r->mu);
+    CbEnt *e = cb_find(r, cb);
+    if (e) {
+        rec_close(r, rec_current(r, e), &ready);
+        e->cur = 0;
+        e->one_time = (flags & VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT) ? 1 : 0;
+        e->begin_epoch = r->epoch;
+    }
+    pthread_mutex_unlock(&r->mu);
+    dlist_run(&ready);
+}
+
+void wl_retire_on_reset(WlRetire *r, VkCommandBuffer cb) {
+    if (!r || live_now(r) == 0) return;
+    DList ready;
+    dlist_init(&ready);
+    pthread_mutex_lock(&r->mu);
+    CbEnt *e = cb_find(r, cb);
+    if (e) {
+        rec_close(r, rec_current(r, e), &ready);
+        e->cur = 0;
+        e->begin_epoch = 0;
+    }
+    pthread_mutex_unlock(&r->mu);
+    dlist_run(&ready);
+}
+
+void wl_retire_on_free(WlRetire *r, uint32_t n, const VkCommandBuffer *cbs) {
+    if (!r || !cbs) return;
+    DList ready;
+    dlist_init(&ready);
+    pthread_mutex_lock(&r->mu);
+    for (uint32_t i = 0; i < n; i++) {
+        CbEnt *e = cb_find(r, cbs[i]);
+        if (!e) continue;
+        rec_close(r, rec_current(r, e), &ready);
+        cb_remove(r, e);
+    }
+    pthread_mutex_unlock(&r->mu);
+    dlist_run(&ready);
+}
+
+void wl_retire_on_pool_reset(WlRetire *r, VkCommandPool pool) {
+    if (!r || live_now(r) == 0) return;
+    DList ready;
+    dlist_init(&ready);
+    pthread_mutex_lock(&r->mu);
+    close_pool_recs(r, pool, &ready);
+    pthread_mutex_unlock(&r->mu);
+    dlist_run(&ready);
+}
+
+void wl_retire_on_pool_destroy(WlRetire *r, VkCommandPool pool) {
+    if (!r || pool == VK_NULL_HANDLE) return;
+    DList ready;
+    dlist_init(&ready);
+    pthread_mutex_lock(&r->mu);
+    close_pool_recs(r, pool, &ready);
+    // A removal can shift a later entry into slot i, so slot i is looked at again.
+    for (uint32_t i = 0; i < r->cb_cap;) {
+        if (r->cbs[i].cb != VK_NULL_HANDLE && r->cbs[i].pool == pool) cb_remove(r, &r->cbs[i]);
+        else i++;
+    }
+    pthread_mutex_unlock(&r->mu);
+    dlist_run(&ready);
+}
+
+#define SUBMIT_LOCAL_TOKENS 16u
+
+typedef struct {
+    WlRetireToken local[SUBMIT_LOCAL_TOKENS];
+    WlRetireToken *tok;
+    uint32_t n, cap;
+} TokList;
+
+static void submit_cb_locked(WlRetire *r, VkCommandBuffer cb, TokList *l) {
+    Rec *x = rec_current(r, cb_find(r, cb));
+    if (!x) return;
+    if (l->n == l->cap) {
+        uint32_t cap = l->cap * 2u;
+        WlRetireToken *t = (WlRetireToken *)malloc(cap * sizeof *t);
+        // Without room the recording is not counted: it then waits for the game to discard the command buffer,
+        // which the game may only do once this submission has completed.
+        if (!t) return;
+        memcpy(t, l->tok, l->n * sizeof *t);
+        if (l->tok != l->local) free(l->tok);
+        l->tok = t;
+        l->cap = cap;
+    }
+    x->pending++;
+    if (x->one_time) x->closed = 1;
+    l->tok[l->n++] = x->tok;
+}
+
+// Queues a fence behind the submission that put the recordings in l on the queue; unlocks r->mu.
+static void submit_finish(WlRetire *r, VkQueue queue, TokList *l) {
+    DList ready;
+    dlist_init(&ready);
+    if (l->n == 0) {
+        pthread_mutex_unlock(&r->mu);
+        return;
+    }
+    int fi = fence_acquire_locked(r);
+    if (fi >= 0 && !fence_set_cover(&r->fences[fi], l->tok, l->n)) fi = -1;
+    VkFence fence = VK_NULL_HANDLE;
+    if (fi >= 0) {
+        r->fences[fi].state = FENCE_RESERVED;
+        fence = r->fences[fi].fence;
+    }
+    pthread_mutex_unlock(&r->mu);
+
+    // The empty batch signals once everything submitted to this queue before it has completed.
+    VkResult sr = fence != VK_NULL_HANDLE ? r->vk.QueueSubmit(queue, 0, NULL, fence) : VK_ERROR_OUT_OF_HOST_MEMORY;
+    VkResult wr = VK_SUCCESS;
+    if (sr != VK_SUCCESS) {
+        wr = r->vk.QueueWaitIdle ? r->vk.QueueWaitIdle(queue) : VK_ERROR_OUT_OF_HOST_MEMORY;
+        dd_upscale_log(DD_LOG_WARN, RT_TAG, "completion fence not queued (%d); waited for the queue (%d)", sr, wr);
+    }
+
+    pthread_mutex_lock(&r->mu);
+    if (sr == VK_SUCCESS) {
+        r->fences[fi].state = FENCE_BUSY;
+    } else {
+        if (fi >= 0) {
+            r->fences[fi].ncover = 0;
+            r->fences[fi].state = FENCE_FREE;
+        }
+        // Without a completed wait the recordings stay pending until the device is idle at destruction.
+        if (wr == VK_SUCCESS || wr == VK_ERROR_DEVICE_LOST) {
+            FenceEnt tmp = { .cover = l->tok, .ncover = l->n };
+            fence_complete(r, &tmp, &ready);
+        }
+    }
+    poll_fences_locked(r, &ready);
+    pthread_mutex_unlock(&r->mu);
+    dlist_run(&ready);
+}
+
+void wl_retire_on_submit(WlRetire *r, VkQueue queue, uint32_t n, const VkSubmitInfo *submits) {
+    if (!r || !submits || live_now(r) == 0) return;
+    TokList l;
+    l.tok = l.local;
+    l.n = 0;
+    l.cap = SUBMIT_LOCAL_TOKENS;
+    pthread_mutex_lock(&r->mu);
+    for (uint32_t i = 0; i < n; i++) {
+        for (uint32_t j = 0; j < submits[i].commandBufferCount; j++)
+            submit_cb_locked(r, submits[i].pCommandBuffers[j], &l);
+    }
+    submit_finish(r, queue, &l);
+    if (l.tok != l.local) free(l.tok);
+}
+
+void wl_retire_on_submit2(WlRetire *r, VkQueue queue, uint32_t n, const VkSubmitInfo2 *submits) {
+    if (!r || !submits || live_now(r) == 0) return;
+    TokList l;
+    l.tok = l.local;
+    l.n = 0;
+    l.cap = SUBMIT_LOCAL_TOKENS;
+    pthread_mutex_lock(&r->mu);
+    for (uint32_t i = 0; i < n; i++) {
+        for (uint32_t j = 0; j < submits[i].commandBufferInfoCount; j++)
+            submit_cb_locked(r, submits[i].pCommandBufferInfos[j].commandBuffer, &l);
+    }
+    submit_finish(r, queue, &l);
+    if (l.tok != l.local) free(l.tok);
+}
+
+void wl_retire_flush(WlRetire *r) {
+    if (!r) return;
+    DList ready;
+    dlist_init(&ready);
+    pthread_mutex_lock(&r->mu);
+    r->closing = 1;
+    while (r->nrec) rec_retire(r, &r->recs[r->nrec - 1u], &ready);
+    dlist_take(&ready, r->orphans);
+    r->orphans = NULL;
+    for (uint32_t i = 0; i < r->nfence; i++) r->fences[i].ncover = 0;
+    pthread_mutex_unlock(&r->mu);
+    dlist_run(&ready);
+}
+
+void wl_retire_destroy(WlRetire *r) {
+    if (!r) return;
+    if (!r->closing) wl_retire_flush(r);
+    for (uint32_t i = 0; i < r->nfence; i++) {
+        if (r->fences[i].fence != VK_NULL_HANDLE) r->vk.DestroyFence(r->vk.device, r->fences[i].fence, NULL);
+        free(r->fences[i].cover);
+    }
+    free(r->fences);
+    free(r->recs);
+    free(r->cbs);
+    pthread_mutex_destroy(&r->mu);
+    free(r);
+}

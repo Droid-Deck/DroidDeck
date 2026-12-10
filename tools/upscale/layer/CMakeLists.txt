@@ -5,6 +5,7 @@ cmake_minimum_required(VERSION 3.22.1)
 add_library(VkLayer_droiddeck_upscale SHARED
     fsr4_layer.c
     fsr4_pipeline.c
+    fsr4_retire.c
     fsr4_builtin.c
     fsr412_lite.c
     fsr411_full_gpu.c
