@@ -29,9 +29,9 @@ enum class AirTrigger(val keyCode: Int, val control: InputControl, val pressLigh
         internal fun isTriggerDevice(device: InputDevice?): Boolean {
             if (device == null) return false
             if (device.name.startsWith(DEVICE_PREFIX)) return true
-            // Some RedMagic firmware merges the trigger sensors with an unnamed built-in keyboard.
+            // Some RedMagic firmware merges the trigger sensors into another built-in input device (unnamed or named, e.g. goodix_fp).
             return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                device.name.isEmpty() && !device.isVirtual && !device.isExternal &&
+                !device.isVirtual && !device.isExternal &&
                 device.supportsSource(InputDevice.SOURCE_KEYBOARD) &&
                 device.hasKeys(LEFT.keyCode, RIGHT.keyCode).all { it }
         }
