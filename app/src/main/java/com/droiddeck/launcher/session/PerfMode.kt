@@ -69,7 +69,7 @@ object PerfMode {
     } catch (t: Throwable) { Log.w(TAG, "panel rates", t); IntArray(0) }
 
     internal fun panelRates(modes: Array<Display.Mode>, current: Display.Mode, cap: Float, heldHz: Float = 0f): IntArray =
-        if (heldHz > 1f) intArrayOf(Math.round(heldRate(heldHz, current.refreshRate)))
+        if (heldHz > 1f) intArrayOf(Math.round(heldHz))
         else allowedModes(modes, current, cap).map { Math.round(it.refreshRate) }.distinct().sorted().toIntArray()
 
     fun panelHeldRate(a: Activity): Float = try {

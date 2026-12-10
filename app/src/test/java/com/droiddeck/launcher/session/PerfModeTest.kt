@@ -116,8 +116,15 @@ class PerfModeTest {
 
     @Test fun aHeldPanelFollowsTheSystemWhenItRaisesTheRate() {
         val modes = arrayOf(mode(1, 50f), mode(2, 60f), mode(3, 120f))
-        assertEquals(120f, PerfMode.heldRate(60f, 120f), 0f)
-        assertEquals(listOf(120), PerfMode.panelRates(modes, modes[2], Float.POSITIVE_INFINITY, 60f).toList())
+        val held = PerfMode.heldRate(60f, 120f)
+        assertEquals(120f, held, 0f)
+        assertEquals(listOf(120), PerfMode.panelRates(modes, modes[2], Float.POSITIVE_INFINITY, held).toList())
+        assertEquals(listOf(120), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, PerfMode.heldRate(held, 60f)).toList())
+    }
+
+    @Test fun aHeldPanelOffersTheStoredRateEvenIfTheModeMovedSinceItWasRead() {
+        val modes = arrayOf(mode(1, 60f), mode(2, 120f))
+        assertEquals(listOf(60), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, 60f).toList())
     }
 
     @Test fun aPanelTheSystemDoesNotHoldReportsItsRunningRate() {
