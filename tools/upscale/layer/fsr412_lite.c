@@ -738,11 +738,15 @@ static void *l4_npu_exec_worker(void *arg) {
                     }
                 }
             }
-            // Sync and GPU-wait K1/K2 are recorded before the job runs, so a dead HTP is only caught here.
+        }
+        // Sync and GPU-wait K1/K2 are recorded before the job runs, so a dead HTP is only caught here. A job whose
+        // prepass never arrived in time failed too; a wait cut short by shutdown is not counted.
+        if (gpu_ready || !c->npu_stop) {
             exec_fail_run = exec_ok ? 0u : exec_fail_run + 1u;
             if (exec_fail_run == L4_NPU_FAIL_MAX) {
                 snprintf(c->npu_fail_reason, sizeof c->npu_fail_reason, "npu_exec_failed");
-                L4_LOGW("FSR 4.1.2 Lite NPU execute failed %u times in a row — GPU DP4a path takes over", exec_fail_run);
+                L4_LOGW("FSR 4.1.2 Lite NPU job failed or timed out %u times in a row — GPU DP4a path takes over",
+                        exec_fail_run);
                 __atomic_store_n(&c->npu_init_state, -1, __ATOMIC_RELEASE);
             }
         }
