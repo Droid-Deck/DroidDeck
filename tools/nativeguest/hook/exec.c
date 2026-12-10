@@ -375,8 +375,10 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
         return -1;
     }
     if (is_proc_self_exe(filename) && g_real_exe[0] != '\0') filename = g_real_exe;
-    if (depth == 0 && !in_exec_rehearsal()) ddh_try(filename, argv, envp);
-    if (depth == 0 && !in_exec_rehearsal()) ddnatv_repatch_loader();
+    if (depth == 0 && !in_exec_rehearsal()) {
+        ddnatv_repatch_loader();
+        ddh_try(filename, argv, envp);
+    }
 
     // Scripts get the path exactly as the caller wrote it ("./x.sh" stays "./x.sh" in $0),
     // like the kernel would pass it; routing below uses the absolute form.

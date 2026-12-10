@@ -21,6 +21,7 @@ HARNESS = r"""
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#define RENAME_EXCHANGE (1 << 1)
 static char g_ddnatv_root[PATH_MAX];
 static size_t g_ddnatv_root_len;
 static void init_ddnatv_hook(void) {}
@@ -109,7 +110,8 @@ class NativeHookLoaderPatchTest(unittest.TestCase):
         self.assertEqual(PATCHED, words_of(self.lib / "libc.so.6"))
         self.assertTrue((self.root / "usr/lib/ld-linux-aarch64.so.1").is_symlink())
         self.assertEqual(oct(mode), oct((self.lib / "libc.so.6").stat().st_mode))
-        self.assertEqual([], [p.name for p in self.lib.iterdir() if p.name.endswith(".ddpatch")])
+        self.assertEqual([], [p.name for p in self.lib.iterdir() if ".ddpatch" in p.name])
+        self.assertEqual(["loader-patched"], sorted(p.name for p in (self.root / "etc/droiddeck").iterdir()))
 
         inode = (self.lib / "libc.so.6").stat().st_ino
         stamp = (self.root / "etc/droiddeck/loader-patched").read_bytes()
@@ -130,6 +132,14 @@ class NativeHookLoaderPatchTest(unittest.TestCase):
         after = (self.lib / "libc.so.6").stat()
         self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
         self.assertEqual(CODE, words_of(self.lib / "libm.so.6"))
+
+    def test_a_program_header_table_past_the_end_is_ignored(self):
+        broken = bytearray(elf(CODE))
+        struct.pack_into("<Q", broken, 32, 2**64 - 31)
+        (self.lib / "libc.so.6").write_bytes(bytes(broken))
+        self.assertEqual(2, self.run_hook())
+        self.assertEqual(bytes(broken), (self.lib / "libc.so.6").read_bytes())
+        self.assertEqual(PATCHED, words_of(self.lib / "ld-linux-aarch64.so.1"))
 
     def test_a_root_without_a_loader_changes_nothing(self):
         for name in ("ld-linux-aarch64.so.1", "libc.so.6"):

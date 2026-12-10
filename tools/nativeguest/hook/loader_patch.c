@@ -69,11 +69,11 @@ static int loader_patch_image(unsigned char *d, size_t size) {
     memcpy(&phoff, d + 32, 8);
     memcpy(&phentsize, d + 54, 2);
     memcpy(&phnum, d + 56, 2);
-    if (machine != 183) return 0;
+    if (machine != 183 || phentsize < 56 || phoff > size) return 0;
     int patched = 0;
     for (uint32_t i = 0; i < phnum; i++) {
         uint64_t at = phoff + (uint64_t)i * phentsize;
-        if (at + 56 > size) break;
+        if (size < 56 || at > size - 56) break;
         if (loader_get32(d, at) != 1 || (loader_get32(d, at + 4) & 1) == 0) continue;
         uint64_t offset, filesz;
         memcpy(&offset, d + at + 8, 8);
@@ -116,6 +116,25 @@ static size_t loader_join(char *out, size_t size, const char *a, size_t a_len, c
     memcpy(out, a, a_len);
     memcpy(out + a_len, b, b_len + 1);
     return a_len + b_len;
+}
+
+static int loader_temp_open(char *out, size_t size, const char *path, size_t len, const char *suffix, mode_t mode) {
+    char tag[40];
+    size_t n = loader_join(tag, sizeof(tag), suffix, strlen(suffix), ".");
+    if (!n) return -1;
+    char digits[24];
+    int d = 0;
+    for (long v = syscall(SYS_gettid); d == 0 || v > 0; v /= 10) digits[d++] = (char)('0' + v % 10);
+    if (n + (size_t)d + 1 > sizeof(tag)) return -1;
+    for (int i = 0; i < d; i++) tag[n + (size_t)i] = digits[d - 1 - i];
+    tag[n + (size_t)d] = 0;
+    if (!loader_join(out, size, path, len, tag)) return -1;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        int fd = (int)syscall(SYS_openat, AT_FDCWD, out, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
+        if (fd >= 0 || errno != EEXIST) return fd;
+        syscall(SYS_unlinkat, AT_FDCWD, out, 0);
+    }
+    return -1;
 }
 
 static void loader_sig_of(const struct stat *st, struct loader_sig *sig) {
@@ -162,19 +181,6 @@ static int loader_read_stamp(struct loader_sig *list) {
     return got > 0 ? (int)(got / (long)sizeof(struct loader_sig)) : 0;
 }
 
-static void loader_write_stamp(const struct loader_sig *list, int count) {
-    char path[PATH_MAX], temp[PATH_MAX];
-    size_t len = loader_join(path, sizeof(path), g_ddnatv_root, g_ddnatv_root_len, g_loader_stamp);
-    if (!len || !loader_join(temp, sizeof(temp), path, len, ".new")) return;
-    int fd = (int)syscall(SYS_openat, AT_FDCWD, temp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) return;
-    size_t want = sizeof(struct loader_sig) * (size_t)count;
-    long wrote = syscall(SYS_write, fd, list, want);
-    syscall(SYS_close, fd);
-    if (wrote == (long)want) syscall(SYS_renameat, AT_FDCWD, temp, AT_FDCWD, path);
-    else syscall(SYS_unlinkat, AT_FDCWD, temp, 0);
-}
-
 static int loader_write_all(int fd, const unsigned char *data, size_t size) {
     while (size > 0) {
         long n = syscall(SYS_write, fd, data, size);
@@ -185,7 +191,40 @@ static int loader_write_all(int fd, const unsigned char *data, size_t size) {
     return 1;
 }
 
-static int loader_repatch_file(const char *path, const struct loader_sig *expected) {
+static void loader_write_stamp(const struct loader_sig *list, int count) {
+    char path[PATH_MAX], temp[PATH_MAX];
+    size_t len = loader_join(path, sizeof(path), g_ddnatv_root, g_ddnatv_root_len, g_loader_stamp);
+    if (!len) return;
+    int fd = loader_temp_open(temp, sizeof(temp), path, len, ".new", 0644);
+    if (fd < 0) return;
+    int written = loader_write_all(fd, (const unsigned char *)list, sizeof(struct loader_sig) * (size_t)count);
+    syscall(SYS_close, fd);
+    if (!written || syscall(SYS_renameat, AT_FDCWD, temp, AT_FDCWD, path) != 0) syscall(SYS_unlinkat, AT_FDCWD, temp, 0);
+}
+
+static int loader_install(const char *temp, const char *target, const struct loader_sig *expected) {
+    if (syscall(SYS_renameat2, AT_FDCWD, temp, AT_FDCWD, target, RENAME_EXCHANGE) == 0) {
+        struct stat old;
+        struct loader_sig old_sig;
+        int same = syscall(SYS_newfstatat, AT_FDCWD, temp, &old, AT_SYMLINK_NOFOLLOW) == 0;
+        if (same) {
+            loader_sig_of(&old, &old_sig);
+            same = memcmp(&old_sig, expected, sizeof(old_sig)) == 0;
+        }
+        if (!same) syscall(SYS_renameat2, AT_FDCWD, temp, AT_FDCWD, target, RENAME_EXCHANGE);
+        syscall(SYS_unlinkat, AT_FDCWD, temp, 0);
+        return same;
+    }
+    if (errno != EINVAL && errno != ENOSYS) return 0;
+    struct stat now;
+    struct loader_sig now_sig;
+    if (syscall(SYS_newfstatat, AT_FDCWD, target, &now, 0) != 0) return 0;
+    loader_sig_of(&now, &now_sig);
+    if (memcmp(&now_sig, expected, sizeof(now_sig)) != 0) return 0;
+    return syscall(SYS_renameat, AT_FDCWD, temp, AT_FDCWD, target) == 0;
+}
+
+static int loader_repatch_file(const char *path, const struct loader_sig *expected, struct loader_sig *result) {
     int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
     char link[64], target[PATH_MAX];
@@ -196,36 +235,41 @@ static int loader_repatch_file(const char *path, const struct loader_sig *expect
     for (int v = fd; n == 0 || v > 0; v /= 10) digits[n++] = (char)('0' + v % 10);
     for (int i = 0; i < n; i++) link[sizeof(fd_dir) - 1 + i] = digits[n - 1 - i];
     link[sizeof(fd_dir) - 1 + n] = 0;
-    long target_len = syscall(SYS_readlinkat, AT_FDCWD, link, target, sizeof(target) - 16);
+    long target_len = syscall(SYS_readlinkat, AT_FDCWD, link, target, sizeof(target) - 32);
     struct stat st;
     if (target_len <= 0 || syscall(SYS_fstat, fd, &st) != 0) {
         syscall(SYS_close, fd);
         return 0;
     }
     target[target_len] = 0;
+    struct loader_sig opened;
+    loader_sig_of(&st, &opened);
+    if (memcmp(&opened, expected, sizeof(opened)) != 0) {
+        syscall(SYS_close, fd);
+        return 0;
+    }
     size_t size = (size_t)st.st_size;
     void *map = (void *)syscall(SYS_mmap, NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
     syscall(SYS_close, fd);
     if (map == MAP_FAILED) return 0;
     int patched = loader_patch_image((unsigned char *)map, size);
-    int ok = patched == 0;
-    if (patched > 0) {
+    int ok = 0;
+    if (patched == 0) {
+        *result = *expected;
+        ok = 1;
+    } else {
         char temp[PATH_MAX];
-        if (loader_join(temp, sizeof(temp), target, (size_t)target_len, ".ddpatch")) {
-            int out = (int)syscall(SYS_openat, AT_FDCWD, temp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, st.st_mode & 07777);
-            if (out >= 0) {
-                int written = loader_write_all(out, (const unsigned char *)map, size);
-                syscall(SYS_fchmod, out, st.st_mode & 07777);
-                syscall(SYS_close, out);
-                struct stat now;
-                struct loader_sig now_sig;
-                int same = syscall(SYS_newfstatat, AT_FDCWD, target, &now, 0) == 0;
-                if (same) {
-                    loader_sig_of(&now, &now_sig);
-                    same = memcmp(&now_sig, expected, sizeof(now_sig)) == 0;
-                }
-                if (written && same && syscall(SYS_renameat, AT_FDCWD, temp, AT_FDCWD, target) == 0) ok = 1;
-                else syscall(SYS_unlinkat, AT_FDCWD, temp, 0);
+        int out = loader_temp_open(temp, sizeof(temp), target, (size_t)target_len, ".ddpatch", st.st_mode & 07777);
+        if (out >= 0) {
+            int written = loader_write_all(out, (const unsigned char *)map, size);
+            struct stat made;
+            written = written && syscall(SYS_fchmod, out, st.st_mode & 07777) == 0 && syscall(SYS_fstat, out, &made) == 0;
+            syscall(SYS_close, out);
+            if (written && loader_install(temp, target, expected)) {
+                loader_sig_of(&made, result);
+                ok = 1;
+            } else {
+                syscall(SYS_unlinkat, AT_FDCWD, temp, 0);
             }
         }
     }
@@ -241,26 +285,27 @@ static void ddnatv_repatch_loader(void) {
         return;
     }
     struct loader_sig current[LOADER_PATCH_FILES];
-    int count = loader_current(current, NULL);
+    char paths[LOADER_PATCH_FILES][PATH_MAX];
+    int count = loader_current(current, paths);
     if (count == g_loader_known_count && memcmp(current, g_loader_known, sizeof(struct loader_sig) * (size_t)count) == 0) {
         errno = saved_errno;
         return;
     }
     struct loader_sig stamp[LOADER_PATCH_FILES];
     int stamped = loader_read_stamp(stamp);
-    int fresh = 1;
-    for (int i = 0; i < count; i++)
-        if (!loader_sig_listed(&current[i], stamp, stamped)) fresh = 0;
-    if (!fresh) {
-        char paths[LOADER_PATCH_FILES][PATH_MAX];
-        struct loader_sig before[LOADER_PATCH_FILES];
-        int before_count = loader_current(before, paths);
-        int ok = 1;
-        for (int i = 0; i < before_count; i++)
-            if (!loader_sig_listed(&before[i], stamp, stamped) && !loader_repatch_file(paths[i], &before[i])) ok = 0;
-        count = loader_current(current, NULL);
-        if (ok && count > 0) loader_write_stamp(current, count);
+    int ok = 1, changed = 0;
+    for (int i = 0; i < count; i++) {
+        if (loader_sig_listed(&current[i], stamp, stamped)) continue;
+        changed = 1;
+        struct loader_sig made;
+        if (loader_repatch_file(paths[i], &current[i], &made)) current[i] = made;
+        else ok = 0;
     }
+    if (!ok) {
+        errno = saved_errno;
+        return;
+    }
+    if (changed && count > 0) loader_write_stamp(current, count);
     g_loader_known_count = count;
     if (count > 0) memcpy(g_loader_known, current, sizeof(struct loader_sig) * (size_t)count);
     errno = saved_errno;
