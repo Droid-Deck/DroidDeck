@@ -23,7 +23,7 @@ static _Atomic int   g_armed;
 static _Atomic int   g_mult = 2;
 static _Atomic int   g_target;
 static _Atomic int   g_model = 3;
-static _Atomic int   g_preset = 2;
+static _Atomic int   g_preset = 3;
 static _Atomic int   g_cfg_dirty = 1;
 static _Atomic int   g_lsfg_npu;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
@@ -145,6 +145,10 @@ void vkp_framegen_completed(void) {
     g_completion_issue = 0;
 }
 
+void vkp_framegen_timing_submitted(void) { fge_timing_submitted(); }
+void vkp_framegen_timing_completed(void) { fge_timing_completed(); }
+void vkp_framegen_timing_aborted(void) { fge_timing_aborted(); }
+
 void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns) { fge_pacer_shown(planned_ns, shown_ns); }
 
 
@@ -227,7 +231,7 @@ void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
 
 void vkp_framegen_set_ddfg_tuning(int model, int perf_preset) {
     atomic_store(&g_model, model == 3 ? 3 : 4);
-    atomic_store(&g_preset, perf_preset < 0 ? 0 : perf_preset > 2 ? 2 : perf_preset);
+    atomic_store(&g_preset, perf_preset < 0 ? 0 : perf_preset > 3 ? 3 : perf_preset);
     atomic_store(&g_cfg_dirty, 1);
 }
 
@@ -507,7 +511,7 @@ static void log_generating(int w, int h, VkFormat fmt) {
           fmt == VK_FORMAT_R16G16B16A16_SFLOAT ? ", FP16: the HDR picture" : "");
 }
 
-static void sync_engine_config(int mult) {
+static int sync_engine_config(int mult) {
     float flow, hz;
     char *dsp_dir, *params_dir;
     pthread_mutex_lock(&g_lock);
@@ -515,11 +519,12 @@ static void sync_engine_config(int mult) {
     dsp_dir = g_npu_dsp_dir ? strdup(g_npu_dsp_dir) : NULL;
     params_dir = g_npu_params_dir ? strdup(g_npu_params_dir) : NULL;
     pthread_mutex_unlock(&g_lock);
-    fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
-                  atomic_load(&g_model), atomic_load(&g_preset));
+    const int configured = fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
+                                         atomic_load(&g_model), atomic_load(&g_preset));
     fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu), dsp_dir, params_dir);
     free(dsp_dir);
     free(params_dir);
+    return configured;
 }
 
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
@@ -755,7 +760,8 @@ int vkp_framegen_t2_supported(int w, int h) {
         !atomic_load(&g_lsfg_npu) || w <= 0 || h <= 0)
         return 0;
     if (!ensure_engine(kind)) return 0;
-    if (atomic_exchange(&g_cfg_dirty, 0)) sync_engine_config(atomic_load(&g_mult));
+    if (atomic_exchange(&g_cfg_dirty, 0) && !sync_engine_config(atomic_load(&g_mult)))
+        atomic_store(&g_cfg_dirty, 1);
     if (g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != VK_FORMAT_R8G8B8A8_UNORM) {
         if (!fge_prepare((uint32_t)w, (uint32_t)h, VK_FORMAT_R8G8B8A8_UNORM)) {
             if (vkp_completion_unknown()) return 0;

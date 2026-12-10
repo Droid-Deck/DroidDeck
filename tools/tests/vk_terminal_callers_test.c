@@ -6,6 +6,12 @@
 struct vk_api g_vk;
 static unsigned operations, acquires, submits, markers, waits, idle_calls, resets;
 static unsigned destroys, releases, lost_notifications, presented_notifications;
+enum { TIMING_SUBMITTED = 1, TIMING_COMPLETED, TIMING_ABORTED };
+static unsigned timing_events[8], timing_event_count;
+static void record_timing(unsigned event) {
+    assert(timing_event_count < sizeof(timing_events) / sizeof(timing_events[0]));
+    timing_events[timing_event_count++] = event;
+}
 static VkResult idle_answer, fence_answer, acquire_answer, present_answer;
 static unsigned fail_acquire_at, fence_timeouts;
 static int generated;
@@ -111,6 +117,9 @@ int vkp_framegen_run(VkCommandBuffer c, VkImage s, VkImageView v, int w, int h,
 void vkp_framegen_presented(int n) { ++presented_notifications; }
 void vkp_framegen_set_layer_timing(int layer) {}
 void vkp_framegen_completed(void) {}
+void vkp_framegen_timing_submitted(void) { record_timing(TIMING_SUBMITTED); }
+void vkp_framegen_timing_completed(void) { record_timing(TIMING_COMPLETED); }
+void vkp_framegen_timing_aborted(void) { record_timing(TIMING_ABORTED); }
 void zfg_discard_history_update(void) {}
 void zfg_commit_history_update(void) {}
 int vkp_framegen_lsfg_npu(void) { return 0; }
@@ -191,6 +200,7 @@ static void setup(int extra) {
         .DestroyImage = destroy_image, .FreeMemory = free_memory, .UnmapMemory = unmap};
     idle_answer = fence_answer = acquire_answer = present_answer = VK_SUCCESS;
     generated = g_swap_extra = extra;
+    timing_event_count = 0;
     g_dev_state = 1;
     g_dev = (VkDevice)(uintptr_t)1; g_inst = (VkInstance)(uintptr_t)1;
     g_window = (ANativeWindow *)(uintptr_t)1; g_queue = (VkQueue)(uintptr_t)1;
@@ -352,7 +362,13 @@ int main(int argc, char **argv) {
         assert(vkp_render(64, 64, NULL, 0) == 0 && g_dev_state == 1);
         assert(acquires == (unsigned)(1 + extra) && submits == (unsigned)(1 + extra));
         assert(waits == 1 && markers == 0 && idle_calls == 0 && destroys == 0);
-        assert(presented_notifications == (unsigned)extra); free(g_images);
+        assert(presented_notifications == (unsigned)extra);
+        if (extra) {
+            assert(timing_event_count == 2);
+            assert(timing_events[0] == TIMING_SUBMITTED);
+            assert(timing_events[1] == TIMING_COMPLETED);
+        } else assert(timing_event_count == 0);
+        free(g_images);
     } else if (!strcmp(name, "later-timeout")) {
         setup(1); fail_acquire_at = 2; acquire_answer = VK_TIMEOUT;
         assert(vkp_render(64, 64, NULL, 0) == -1 && g_dev_state == 1);
@@ -377,6 +393,15 @@ int main(int argc, char **argv) {
         assert(!vkp_completion_unknown());
         assert(g_dev_state == -2 && lost_notifications == 1 && markers == 0 && waits == 0);
         assert(!g_images && !g_swapchain && !g_surface && destroys == 2);
+        if (!strcmp(name, "present-device-lost")) {
+            assert(timing_event_count == 2);
+            assert(timing_events[0] == TIMING_SUBMITTED);
+            assert(timing_events[1] == TIMING_ABORTED);
+        } else {
+            assert(timing_event_count == 2);
+            assert(timing_events[0] == TIMING_SUBMITTED);
+            assert(timing_events[1] == TIMING_ABORTED);
+        }
         assert(vkp_ready() == -1);
         assert(g_dev_state == -2 && g_recovery_attempted);
         assert_stopped();
