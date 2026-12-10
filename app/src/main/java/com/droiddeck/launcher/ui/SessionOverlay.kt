@@ -990,9 +990,6 @@ private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (Stri
             stringResource(R.string.drawer_low_latency_hint), a.lowLatency,
             chipModifier = track("low-latency"), onChange = a.onLowLatency)
     }
-    a.systemFrc?.let { on ->
-        SystemFrcSettings(host, on, a.frameGen.engine != FrameGen.ENGINE_OFF, track, a.onSystemFrc)
-    }
     DroidDeckHudSettings(host, a, track)
 }
 
@@ -1024,7 +1021,7 @@ private fun SystemFrcSettings(
         false -> R.string.system_frc_status_off
         null -> R.string.system_frc_status_unused
     })
-    SettingsGroup(stringResource(R.string.system_frc_title), key = "performance-system-frc", detail = summary(status)) {
+    SettingsGroup(stringResource(R.string.system_frc_title), key = "frame-generation-system-frc", detail = summary(status)) {
         ToggleRow(host, "system-frame-interpolation", stringResource(R.string.display_system_frc),
             stringResource(R.string.display_system_frc_summary), on,
             chipModifier = track("system-frame-interpolation"), onChange = onChange)
@@ -1058,16 +1055,15 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
             focusModifier = track("frame-generation"),
             sessionHost = host,
         )
-        // Shown here too: frame generation is usually switched on from this page, not the system interpolation's.
-        val systemInterpolating = a.systemFrc != null && rememberSystemFrcInterpolating() == true
-        if (systemInterpolating && a.frameGen.engine != FrameGen.ENGINE_OFF)
-            SettingsRow(stringResource(R.string.system_frc_warning_title), stringResource(R.string.system_frc_framegen_warning)) {}
     }
 }
 
 @Composable
 private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     DrawerFrameGenSettings(host, a, track)
+    a.systemFrc?.let { on ->
+        SystemFrcSettings(host, on, a.frameGen.engine != FrameGen.ENGINE_OFF, track, a.onSystemFrc)
+    }
 }
 
 
