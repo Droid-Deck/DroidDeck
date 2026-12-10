@@ -117,9 +117,11 @@ void main() {
     Colorycocg.y = clamp(0.5 * Colorrgb.x + 0.5 - 0.5 * Colorrgb.z, 0.0, 1.0);
     Colorycocg.z = clamp(Colorycocg.x + Colorycocg.y - Colorrgb.x, 0.0, 1.0);
 
+    // Co and Cg round to an odd number of steps so neutral chroma (0.5) has an exact code and decodes to 0
+    // (DecodeColor in sgsr2_upscale.comp uses the same steps); 2047.5 / 1023.5 left black slightly blue.
     uint x11 = uint(clamp(Colorycocg.x, 0.0, 1.0) * 2047.5);
-    uint y11 = uint(clamp(Colorycocg.y, 0.0, 1.0) * 2047.5);
-    uint z10 = uint(clamp(Colorycocg.z, 0.0, 1.0) * 1023.5);
+    uint y11 = uint(clamp(Colorycocg.y, 0.0, 1.0) * 2046.0 + 0.5);
+    uint z10 = uint(clamp(Colorycocg.z, 0.0, 1.0) * 1022.0 + 0.5);
     imageStore(YCoCgColor, p, uvec4((x11 << 21u) | (y11 << 10u) | z10));
 
     // Reactive / translucency alpha_mask in Qualcomm's [0..1000] encoding (unpacked by * 0.001 in upscale)

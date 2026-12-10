@@ -15,8 +15,8 @@ vec3 DecodeColor(uint sample32) {
     uint z10 = sample32 & 1023u;
     vec3 samplecolor;
     samplecolor.x = (float(x11) * (1.0 / 2047.5));
-    samplecolor.y = (float(y11) * (4.76953602e-7)) - 0.5;
-    samplecolor.z = (float(z10) * (1.0 / 1023.5)) - 0.5;
+    samplecolor.y = (float(y11) * (1.0 / (2046.0 * 1024.0))) - 0.5;   // same steps as sgsr2_convert.comp
+    samplecolor.z = (float(z10) * (1.0 / 1022.0)) - 0.5;
     return samplecolor;
 }
 
