@@ -41,6 +41,7 @@ enum {
     F411_CONST_BYTES   = 2048u,
     F411_PASS_COUNT    = 28u,
     F411_VIEW_CACHE    = 64u,
+    F411_NPU_FAIL_MAX  = 8u,   /* NPU jobs failed or timed out in a row before the GPU path takes over (as Lite) */
 };
 
 typedef struct {
@@ -574,6 +575,7 @@ static void *f411_npu_exec_worker(void *arg) {
     int high_pressure_frames = 0;
     int low_pressure_frames = 0;
     int64_t last_dispatch_ns = 0;
+    uint32_t exec_fail_run = 0;
 
     for (;;) {
         pthread_mutex_lock(&p->npu_mu);
@@ -769,6 +771,7 @@ static void *f411_npu_exec_worker(void *arg) {
         // Sync and GPU-wait pass 27 is recorded before the job runs: its output region gets a result first. A job whose
         // prepass never arrived in time failed too; a wait cut short by shutdown is not counted.
         if (gpu_ready || !p->npu_stop) {
+            exec_fail_run = exec_ok ? 0u : exec_fail_run + 1u;
             const int has_out = p->npu_stop ? 0 : f411_npu_settle_out(p, slot, seq, gpu_ready && p->npu_qnn, exec_ok);
             if (!exec_ok) {
                 const uint32_t n = __atomic_add_fetch(&p->npu_jobs_failed, 1u, __ATOMIC_RELAXED);
@@ -776,6 +779,12 @@ static void *f411_npu_exec_worker(void *arg) {
                     F411_LOGW("FSR 4.1.1 Full NPU job %u %s (%u failed so far); its slot holds %s", seq,
                               gpu_ready ? "failed" : "timed out", n, has_out ? "an earlier result" : "no finished result");
                 }
+            }
+            if (exec_fail_run == F411_NPU_FAIL_MAX) {
+                snprintf(p->npu_fail_reason, sizeof p->npu_fail_reason, "npu_exec_failed");
+                F411_LOGW("FSR 4.1.1 Full NPU job failed or timed out %u times in a row — GPU DP4a path takes over",
+                          exec_fail_run);
+                __atomic_store_n(&p->npu_init_state, -1, __ATOMIC_RELEASE);
             }
         }
 
