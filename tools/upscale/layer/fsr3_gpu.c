@@ -45,7 +45,10 @@ typedef struct {
     uint32_t pad0;
 } F3PC;
 
+/* Views of game images. One is destroyed only once every recording up to the newest that bound it is done; while
+ * none of them is, the cache grows past F3_VIEW_CACHE up to F3_VIEW_MAX. */
 #define F3_VIEW_CACHE 64
+#define F3_VIEW_MAX 256
 /* The passes are recorded into the game's command buffers, so a descriptor set can still be in use by a frame that has
  * not run yet when it comes round again. Even count: slot parity selects the history image pair. */
 #define F3_DS_RING 8
@@ -55,6 +58,7 @@ typedef struct {
     VkImageAspectFlags aspect;
     VkImageView view;
     uint64_t last_use;       /* g->dispatches when last returned */
+    WlRetireToken tok;       /* newest recording that bound it */
 } F3ViewEnt;
 
 struct WlFsr3Gpu {
@@ -86,8 +90,9 @@ struct WlFsr3Gpu {
     float prev_jitter_x, prev_jitter_y;
     int have_prev_jitter;
 
-    F3ViewEnt vcache[F3_VIEW_CACHE];
+    F3ViewEnt vcache[F3_VIEW_MAX];
     int vcache_n;
+    int vcache_full;         /* a view was refused this dispatch: every cached one is still in use */
     WlGpuTimer timer;
 };
 
@@ -257,11 +262,33 @@ static void f3_img_bar(const WlVkDispatch *vk, VkCommandBuffer cb, VkImage img,
     f3_img_bar_asp(vk, cb, img, VK_IMAGE_ASPECT_COLOR_BIT, oldL, newL, srcS, dstS, srcA, dstA);
 }
 
-static VkImageView f3_get_view(WlFsr3Gpu *g, VkImage img, VkFormat fmt, VkImageAspectFlags aspect) {
+static WlRetireToken f3_tok_max(WlRetireToken a, WlRetireToken b) {
+    return a > b ? a : b;
+}
+
+static VkImageView f3_get_view(WlFsr3Gpu *g, VkImage img, VkFormat fmt, VkImageAspectFlags aspect, WlRetireToken tok) {
     for (int i = 0; i < g->vcache_n; i++) {
-        if (g->vcache[i].img == img && g->vcache[i].fmt == fmt && g->vcache[i].aspect == aspect) {
-            g->vcache[i].last_use = g->dispatches;
-            return g->vcache[i].view;
+        F3ViewEnt *e = &g->vcache[i];
+        if (e->img == img && e->fmt == fmt && e->aspect == aspect) {
+            e->last_use = g->dispatches;
+            e->tok = f3_tok_max(e->tok, tok);
+            return e->view;
+        }
+    }
+    int at = g->vcache_n;
+    if (g->vcache_n >= F3_VIEW_CACHE) {
+        at = -1;
+        for (int i = 0; i < g->vcache_n; i++) {
+            if ((at < 0 || g->vcache[i].last_use < g->vcache[at].last_use) &&
+                wl_retire_done_through(g->vk.retire, g->vcache[i].tok))
+                at = i;
+        }
+        if (at < 0) {
+            if (g->vcache_n >= F3_VIEW_MAX) {
+                g->vcache_full = 1;
+                return VK_NULL_HANDLE;
+            }
+            at = g->vcache_n;
         }
     }
     VkImageViewCreateInfo ci = {
@@ -271,18 +298,13 @@ static VkImageView f3_get_view(WlFsr3Gpu *g, VkImage img, VkFormat fmt, VkImageA
     };
     VkImageView v = VK_NULL_HANDLE;
     if (g->vk.CreateImageView(g->vk.device, &ci, NULL, &v) != VK_SUCCESS) return VK_NULL_HANDLE;
-    int at = g->vcache_n;
-    if (g->vcache_n >= F3_VIEW_CACHE) {
-        // Evict the least recently used view rather than the oldest one: recent frames may not have run yet.
-        at = 0;
-        for (int i = 1; i < F3_VIEW_CACHE; i++) {
-            if (g->vcache[i].last_use < g->vcache[at].last_use) at = i;
-        }
-        g->vk.DestroyImageView(g->vk.device, g->vcache[at].view, NULL);
+    if (at < g->vcache_n) {
+        wl_retire_defer_destroy(g->vk.retire, g->vcache[at].tok, WL_RETIRE_IMAGE_VIEW,
+                                (uint64_t)(uintptr_t)g->vcache[at].view);
     } else {
         g->vcache_n++;
     }
-    g->vcache[at] = (F3ViewEnt){ img, fmt, aspect, v, g->dispatches };
+    g->vcache[at] = (F3ViewEnt){ img, fmt, aspect, v, g->dispatches, tok };
     return v;
 }
 
@@ -467,12 +489,14 @@ int wl_fsr3_gpu_is_ready(const WlFsr3Gpu *g) {
     return g && g->ready;
 }
 
-// The game is destroying img, so no pending work uses it: drop its views before a new image can reuse the handle.
+// The image is going away: its views leave the cache now, so a new image with the same handle gets its own, and are
+// destroyed once the recordings that bound them are done.
 void wl_fsr3_gpu_forget_image(WlFsr3Gpu *g, VkImage img) {
     if (!g || img == VK_NULL_HANDLE) return;
     for (int i = 0; i < g->vcache_n;) {
         if (g->vcache[i].img == img) {
-            g->vk.DestroyImageView(g->vk.device, g->vcache[i].view, NULL);
+            wl_retire_defer_destroy(g->vk.retire, g->vcache[i].tok, WL_RETIRE_IMAGE_VIEW,
+                                    (uint64_t)(uintptr_t)g->vcache[i].view);
             g->vcache[i] = g->vcache[--g->vcache_n];
         } else {
             i++;
@@ -516,13 +540,17 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
         return 0;
     }
 
-    VkImageView color_v = f3_get_view(g, color_img, color_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
+    wl_retire_poll(g->vk.retire);
+    WlRetireToken tok = wl_retire_mark(g->vk.retire, cb);
+    g->vcache_full = 0;
+
+    VkImageView color_v = f3_get_view(g, color_img, color_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok);
     if (!color_v) {
-        if (out_reason) *out_reason = "fsr3_view_failed";
+        if (out_reason) *out_reason = g->vcache_full ? "fsr3_views_busy" : "fsr3_view_failed";
         return 0;
     }
     VkImageView mv_v = (motion_img != VK_NULL_HANDLE && motion_fmt != VK_FORMAT_UNDEFINED)
-        ? f3_get_view(g, motion_img, motion_fmt, VK_IMAGE_ASPECT_COLOR_BIT)
+        ? f3_get_view(g, motion_img, motion_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok)
         : g->dummy_img.view;
     if (!mv_v) mv_v = g->dummy_img.view;
 
@@ -531,7 +559,7 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
     VkImageAspectFlags dep_bar_asp = VK_IMAGE_ASPECT_COLOR_BIT;
     if (depth_img != VK_NULL_HANDLE && depth_fmt != VK_FORMAT_UNDEFINED) {
         VkImageAspectFlags v_asp = f3_is_depth_fmt(depth_fmt) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-        VkImageView dv = f3_get_view(g, depth_img, depth_fmt, v_asp);
+        VkImageView dv = f3_get_view(g, depth_img, depth_fmt, v_asp, tok);
         if (dv) {
             dep_v = dv;
             dep_bar_asp = f3_depth_bar_aspect(depth_fmt);
@@ -549,7 +577,7 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
             wl_fsr4_lookup_image_info(g->vk.device, react_img, &react_fmt, NULL, NULL, NULL);
         }
         VkImageView rv = frame->reactive.vk_view ? (VkImageView)(uintptr_t)frame->reactive.vk_view
-                         : (react_fmt != VK_FORMAT_UNDEFINED ? f3_get_view(g, react_img, react_fmt, VK_IMAGE_ASPECT_COLOR_BIT) : VK_NULL_HANDLE);
+                         : (react_fmt != VK_FORMAT_UNDEFINED ? f3_get_view(g, react_img, react_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok) : VK_NULL_HANDLE);
         if (rv) { react_v = rv; has_reactive = 1; }
     }
 
@@ -562,8 +590,13 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
             wl_fsr4_lookup_image_info(g->vk.device, expo_img, &expo_fmt, NULL, NULL, NULL);
         }
         VkImageView ev = frame->exposure.vk_view ? (VkImageView)(uintptr_t)frame->exposure.vk_view
-                         : (expo_fmt != VK_FORMAT_UNDEFINED ? f3_get_view(g, expo_img, expo_fmt, VK_IMAGE_ASPECT_COLOR_BIT) : VK_NULL_HANDLE);
+                         : (expo_fmt != VK_FORMAT_UNDEFINED ? f3_get_view(g, expo_img, expo_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok) : VK_NULL_HANDLE);
         if (ev) { expo_v = ev; has_expo_tex = 1; }
+    }
+    // An input left on the dummy only because the cache is full would give a wrong frame: leave this one to the copy.
+    if (g->vcache_full) {
+        if (out_reason) *out_reason = "fsr3_views_busy";
+        return 0;
     }
 
     const WlVkDispatch *vk = &g->vk;
