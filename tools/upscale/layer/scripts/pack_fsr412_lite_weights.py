@@ -73,15 +73,17 @@ def parse_sdot_1x1(src: str, line_prefix: str, in_vars: list, num_groups: int, C
     return W
 
 
-def load_all_weights():
-    init_bytes = WEIGHTS_BIN.read_bytes()
+def load_all_weights(vela_lite_dir=None, weights_bin=None):
+    vela_lite_dir = Path(vela_lite_dir or VELA_LITE_DIR)
+    weights_bin = Path(weights_bin or WEIGHTS_BIN)
+    init_bytes = weights_bin.read_bytes()
     assert len(init_bytes) == 27392
     init_i32 = np.frombuffer(init_bytes, dtype="<i4")
     init_i8  = np.frombuffer(init_bytes, dtype=np.int8)
 
-    s02 = (VELA_LITE_DIR / "0002.comp").read_text(encoding="utf-8")
-    s05 = (VELA_LITE_DIR / "0005.comp").read_text(encoding="utf-8")
-    s07 = (VELA_LITE_DIR / "0007.comp").read_text(encoding="utf-8")
+    s02 = (vela_lite_dir / "0002.comp").read_text(encoding="utf-8")
+    s05 = (vela_lite_dir / "0005.comp").read_text(encoding="utf-8")
+    s07 = (vela_lite_dir / "0007.comp").read_text(encoding="utf-8")
 
     # ---- Block 1 (0002.comp) ----
     # L1_c3: _935[576] = 2304 B. Index: ((256*dx + 768*dy + ic) + 16*oc) -> shape (dy=3, dx=3, oc=16, ic=16)

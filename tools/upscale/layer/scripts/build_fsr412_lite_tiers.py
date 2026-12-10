@@ -18,9 +18,11 @@ Zero-copy HTP graph layout (per tier):
   - Output tensor: SFIXED_POINT_8 [1, Nh+2, Nw+2, 16] (scale=2.0, offset=0) at +out_b_hi
   -> Eliminates 0001.spv, lite_npu_pack.spv, and lite_npu_unpack.spv completely!
 """
+import argparse
 import hashlib
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -32,12 +34,13 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 from pack_fsr412_lite_weights import load_all_weights, WPK_MAGIC, WPK_VERSION, PASS0_PAD
 
-SPIRV_DIS = Path(r"C:\msys64\ucrt64\bin\spirv-dis.exe")
-SPIRV_AS  = Path(r"C:\msys64\ucrt64\bin\spirv-as.exe")
-SPIRV_VAL = Path(r"C:\msys64\ucrt64\bin\spirv-val.exe")
+# Set from the command line: spirv-dis/-as/-val from --spirv-tools or PATH, fsr412_lite asset dir.
+SPIRV_DIS = None
+SPIRV_AS  = None
+SPIRV_VAL = None
 SPIRV_TARGET_ENV = "vulkan1.3"
 
-ASSETS_LITE = Path(r"c:\Users\omeru\OneDrive\Desktop\print\Winlator-Ludashi-5.0\app\src\main\assets\fsr4\fsr412_lite")
+ASSETS_LITE = None
 
 # Extended WPK1 tensor kinds & op types (backwards-compatible with fsr4_v07_i8.wpack!)
 TK_APP_WRITE    = 0
@@ -462,9 +465,25 @@ def build_zc_wpack(W_dict: dict, g: dict, out_path: Path, native_s8: bool = Fals
           f"{len(gp.tensors)} tensors, {len(gp.ops)} ops, sha256={hashlib.sha256(buf).hexdigest()[:12]})")
 
 
+def find_spirv_tool(name: str, tool_dir) -> Path:
+    exe = shutil.which(name, path=str(tool_dir)) if tool_dir else shutil.which(name)
+    if not exe:
+        sys.exit(f"{name} not found in {tool_dir or 'PATH'}")
+    return Path(exe)
+
+
 def main():
-    W_dict = load_all_weights()
-    if "--wpack-s8-only" in sys.argv:
+    global SPIRV_DIS, SPIRV_AS, SPIRV_VAL, ASSETS_LITE
+    ap = argparse.ArgumentParser(description="Build the FSR 4.1.2 Lite tier shaders and zero-copy NPU graphs.")
+    ap.add_argument("vela_lite_dir", type=Path, help="vela provider/spirv-sources/lite/converted (0002/0005/0007.comp)")
+    ap.add_argument("assets_lite", type=Path, help="fsr412_lite asset dir: 0000.spv..0013.spv and weights.bin in, tier dirs out")
+    ap.add_argument("--spirv-tools", type=Path, help="dir with spirv-dis, spirv-as, spirv-val (default: PATH)")
+    ap.add_argument("--wpack-s8-only", action="store_true", help="only write fsr412_lite_zc_s8.wpack (1080p) to assets_lite")
+    args = ap.parse_args()
+    ASSETS_LITE = args.assets_lite
+
+    W_dict = load_all_weights(args.vela_lite_dir, ASSETS_LITE / "weights.bin")
+    if args.wpack_s8_only:
         g = tier_geometry("1080p", 1920, 1080)
         build_zc_wpack(W_dict, g, ASSETS_LITE / "fsr412_lite_zc_s8.wpack", native_s8=True)
         # Bit-exact verification of symmetric S8 conv + relu + add + pad vs U8(offset=-128)
@@ -485,6 +504,9 @@ def main():
         print("Bit-exact symmetric SFIXED_POINT_8 vs UFIXED_POINT_8 verification PASSED!")
         return
 
+    SPIRV_DIS = find_spirv_tool("spirv-dis", args.spirv_tools)
+    SPIRV_AS = find_spirv_tool("spirv-as", args.spirv_tools)
+    SPIRV_VAL = find_spirv_tool("spirv-val", args.spirv_tools)
     shader_ids = [f"{i:04d}" for i in range(10)] + ["0013"]
     tiers = [
         tier_geometry("1080p", 1920, 1080),
