@@ -28,6 +28,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -2045,17 +2047,33 @@ int wl_fsr4_qnn_exec_offsets(wl_fsr4_qnn *q, int slot,
     return wl_fsr4_qnn_exec_offsets_zc(q, slot, in_off, in_bytes, out_off, out_bytes, 0, out_ms);
 }
 
+// Begin (DMA_BUF_SYNC_START) or end (DMA_BUF_SYNC_END) a CPU access to the buffer through its mapping: the dma-buf
+// contract asks for it around every such access, and the exporter does its own cache steps there. No fd (heap buffer):
+// nothing to do.
+static int dmabuf_cpu_sync(int fd, uint64_t flags) {
+    if (fd < 0) return 1;
+    struct dma_buf_sync s = { .flags = flags };
+    for (int tries = 0; tries < 100; tries++) {
+        if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &s) == 0) return 1;
+        if (errno != EINTR && errno != EAGAIN) break;
+    }
+    F4_LOGW("DMA_BUF_IOCTL_SYNC(0x%llx) failed errno=%d", (unsigned long long)flags, errno);
+    return 0;
+}
+
 int wl_fsr4_qnn_copy_zc(wl_fsr4_qnn *q, uint64_t dst_off, uint64_t src_off, uint32_t bytes) {
     if (!q || !q->buf.mapped || !bytes) return 0;
     const uint64_t size = (uint64_t)q->buf.bytes;
     if (dst_off > size || src_off > size || bytes > size - dst_off || bytes > size - src_off) return 0;
     if (dst_off < src_off + bytes && src_off < dst_off + bytes) return 0;
+    const int fd = q->buf.dmabuf_fd;
+    if (!dmabuf_cpu_sync(fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_RW)) return 0;
     // As the buffer's setup: the CPU sees what the device wrote, and the device sees the copy.
     civac_range(q->buf.mapped + src_off, bytes, q->dline);
     civac_range(q->buf.mapped + dst_off, bytes, q->dline);
     memcpy(q->buf.mapped + dst_off, q->buf.mapped + src_off, bytes);
     civac_range(q->buf.mapped + dst_off, bytes, q->dline);
-    return 1;
+    return dmabuf_cpu_sync(fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW);
 }
 
 int wl_fsr4_qnn_exec_custom(wl_fsr4_qnn *q, int slot, uint32_t in_bytes, uint32_t out_bytes, double *out_ms) {
