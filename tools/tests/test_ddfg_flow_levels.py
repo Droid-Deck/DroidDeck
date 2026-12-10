@@ -313,12 +313,10 @@ int main(void) {
     vkp_framegen_set_armed(1, 2, 0);
     vkp_framegen_set_layer_timing(1);
 
-    // Initial catch-up frame (size_changed -> returns 0) leaves no pending run.
     plan_count = 1;
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
     assert(timing_aborts == 0);
 
-    // Explicitly aborted recording followed by multiplier 2x -> 3x ring rebuild (returns 0) does not double-abort.
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 1);
     vkp_framegen_timing_aborted();
     assert(timing_aborts == 1);
@@ -327,15 +325,12 @@ int main(void) {
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
     assert(timing_aborts == 1);
 
-    // Even if a caller misses vkp_framegen_timing_aborted(), the next vkp_framegen_run() defensively
-    // aborts stale pending state before an early return (ring rebuild).
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 2);
     vkp_framegen_set_armed(1, 4, 0);
     plan_count = 3;
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
     assert(timing_aborts == 2);
 
-    // Completed recording clears g_run_pending so the next run does not abort it.
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 3);
     vkp_framegen_timing_submitted();
     vkp_framegen_timing_completed();
@@ -387,7 +382,7 @@ int main(void) {
                 "-I", str(folder), "-I", str(Path(self.temp.name) / "include"),
                 str(folder / "framegen_bridge.c"), str(folder / "harness.c"),
                 "-o", str(binary), "-lpthread",
-            ], capture_output=True, text=True)
+            ], capture_output=True, text=True, timeout=120)
             self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
             run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

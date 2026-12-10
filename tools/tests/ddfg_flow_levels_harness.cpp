@@ -715,25 +715,18 @@ int main(int argc, char **argv) {
             }
 
             if (mode == "reuse-edge-cases") {
-                // 1a. Aborted warm recording + discard rolls back input slot and rebuilds both pyramids
-                // from the last completed input on the next frame, then resumes reuse.
                 assert(step(width, height, true, false) == expected_reused(active_preset, generations));
                 const auto wa = descriptor_writes;
                 assert(step(width, height, true, true) == expected_full(active_preset, generations));
                 assert(descriptor_writes - wa == 2 + 3 * generations);
                 assert(step(width, height, true, true) == expected_reused(active_preset, generations));
 
-                // 1b. Warm engine abort followed by stray submit/complete must not promote the
-                // aborted recording; the next frame rebuilds both pyramids from the last completed input.
                 assert(step(width, height, true, false) == expected_reused(active_preset, generations));
                 engine.timingSubmitted();
                 engine.timingCompleted();
                 assert(step(width, height, true, true) == expected_full(active_preset, generations));
                 assert(step(width, height, true, true) == expected_reused(active_preset, generations));
 
-                // 1c. Fresh engine (UNDEFINED pyramid banks and ring): aborting a warm-up copy keeps
-                // plan()==0, and aborting the very first generated recording + stray submit/complete
-                // leaves both banks UNDEFINED so the next eligible pair rebuilds both before reusing.
                 {
                     gpu_pending = false;
                     ddfg::Engine fresh;
@@ -760,12 +753,33 @@ int main(int argc, char **argv) {
                     gpu_pending = false;
                 }
 
-                // 2. Skipped generation frame (plan == 0) invalidates direct reuse cleanly.
+                {
+                    gpu_pending = false;
+                    recorded_ops.clear();
+                    const uint64_t curr_content = ++next_content;
+                    const auto source = external_image(width, height, curr_content);
+                    const auto count = engine.plan(generations);
+                    engine.process(reinterpret_cast<VkCommandBuffer>(1), views.at(source), width, height, count);
+                    for (unsigned g = 0; g < count; g++) {
+                        const auto out = external_image(width, height, 0);
+                        engine.generateInto(reinterpret_cast<VkCommandBuffer>(1), g, count,
+                                            views.at(out), out, width, height);
+                    }
+                    engine.timingSubmitted();
+                    execute_recorded_ops(ddfg::FrameGen::flowFinestForPreset(active_preset), last_completed,
+                                         curr_content);
+                    engine.timingAborted();
+                    last_completed = curr_content;
+                    clear_external_images();
+                    gpu_pending = true;
+                }
+                assert(step(width, height, true, true) == expected_full(active_preset, generations));
+                assert(step(width, height, true, true) == expected_reused(active_preset, generations));
+
                 assert(step(width, height, false, true) == 0);
                 assert(step(width, height, true, true) == expected_full(active_preset, generations));
                 assert(step(width, height, true, true) == expected_reused(active_preset, generations));
 
-                // 3. Engine::reset() drops history and rebuilds both pyramids on the next pair.
                 engine.reset();
                 last_completed = 0;
                 assert(step(width, height, true, true) == 0);
@@ -773,14 +787,12 @@ int main(int argc, char **argv) {
                 assert(step(width, height, true, true) == expected_full(active_preset, generations));
                 assert(step(width, height, true, true) == expected_reused(active_preset, generations));
 
-                // 4. Live preset switch rebuilds scratch/images and resumes reuse.
                 gpu_pending = false;
                 active_preset = (active_preset + 1) % 3;
                 assert(engine.configure(generations + 1, 60, 60.0f, model, active_preset, 0.6f));
                 assert(step(width, height, true, true) == expected_full(active_preset, generations));
                 assert(step(width, height, true, true) == expected_reused(active_preset, generations));
 
-                // 5. Resize rebuilds ring and pyramids, then resumes reuse.
                 gpu_pending = false;
                 width += 16; height += 8;
                 assert(engine.prepare(width, height, VK_FORMAT_R8G8B8A8_UNORM));

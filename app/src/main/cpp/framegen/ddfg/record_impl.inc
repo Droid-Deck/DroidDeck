@@ -412,7 +412,6 @@ bool FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
     bool reusePrev = false;
     if (!reuseFlow) {
         if (pyrPending_) {
-            // Uncommitted prior recording (e.g. aborted command buffer): rebuild both pyramids.
             invalidatePyramids();
         }
         if (prevFrameId != 0 && prevFrameId != currFrameId) {

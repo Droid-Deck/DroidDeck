@@ -378,6 +378,7 @@ void Engine::timingSubmitted() {
     if (recordPendingSubmit_) {
         recordPendingSubmit_ = false;
         recordAwaitingCompletion_ = true;
+        processPending_ = false;
     }
 }
 
