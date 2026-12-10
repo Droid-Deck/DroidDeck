@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG adaptativo %1$d</string>
     <string name="lsfg_needs_steam">Requiere Lossless Scaling en Steam</string>
     <string name="lsfg_problem_failed">LSFG no pudo preparar sus shaders desde Lossless.dll</string>
+    <string name="lsfg_npu_title">Usar la NPU</string>
+    <string name="lsfg_npu_hint">Pasa el cálculo de movimiento de LSFG de la GPU a la NPU. Añade un fotograma de retardo.</string>
+    <string name="lsfg_npu_checking">Comprobando la NPU</string>
+    <string name="lsfg_npu_unavailable">Las aplicaciones no pueden usar la NPU de este dispositivo</string>
+    <string name="lsfg_npu_dll">Esta versión de Lossless Scaling no funciona con la NPU</string>
+    <string name="lsfg_npu_failed">El motor de la NPU no se ha iniciado</string>
     <string name="hud_fg_unsupported">%1$s: no compatible</string>
     <string name="hud_fg_failed">%1$s: falló el motor</string>
     <string name="hud_fg_needs_lossless">%1$s: requiere Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Táctil</string>
     <string name="mode_pen_button">Botón lateral</string>
     <string name="mode_osc">Controles en pantalla</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto muestra los controles cuando no hay ningún mando conectado.</string>
     <string name="osc_steam_touch">Táctil de Steam (beta)</string>
     <string name="osc_style_next_session">Los controles táctiles de Steam se activan en la próxima sesión de Steam</string>
@@ -4264,5 +4269,9 @@
     <string name="shader_prep_complete">Completado</string>
     <string name="shader_prep_waiting">En espera</string>
     <string name="shader_prep_failed">Error: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Preparar manualmente</string>
+    <string name="shader_prep_start">Preparar</string>
+    <string name="shader_prep_preparing">Preparando shaders</string>
     <string name="shader_prep_clear">Borrar caché de sombreadores</string>
 </resources>

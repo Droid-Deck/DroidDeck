@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG adaptief %1$d</string>
     <string name="lsfg_needs_steam">Vereist Lossless Scaling op Steam</string>
     <string name="lsfg_problem_failed">LSFG kan zijn shaders niet voorbereiden uit Lossless.dll</string>
+    <string name="lsfg_npu_title">NPU gebruiken</string>
+    <string name="lsfg_npu_hint">Verplaatst de bewegingsberekening van LSFG van de GPU naar de NPU. Voegt één frame vertraging toe.</string>
+    <string name="lsfg_npu_checking">NPU controleren</string>
+    <string name="lsfg_npu_unavailable">Apps kunnen de NPU van dit apparaat niet gebruiken</string>
+    <string name="lsfg_npu_dll">Deze versie van Lossless Scaling werkt niet met de NPU</string>
+    <string name="lsfg_npu_failed">De NPU-engine is niet gestart</string>
     <string name="hud_fg_unsupported">%1$s: niet ondersteund</string>
     <string name="hud_fg_failed">%1$s: engine mislukt</string>
     <string name="hud_fg_needs_lossless">%1$s: vereist Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Aanraken</string>
     <string name="mode_pen_button">Zijknop</string>
     <string name="mode_osc">Schermbediening</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Automatisch toont de bediening als er geen controller is verbonden.</string>
     <string name="osc_steam_touch">Steam-aanraakbediening (bèta)</string>
     <string name="osc_style_next_session">De aanraakbediening van Steam start bij de volgende Steam-sessie</string>
@@ -4224,5 +4229,9 @@
     <string name="shader_prep_complete">Voltooid</string>
     <string name="shader_prep_waiting">Wachten</string>
     <string name="shader_prep_failed">Mislukt: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Handmatig voorbereiden</string>
+    <string name="shader_prep_start">Voorbereiden</string>
+    <string name="shader_prep_preparing">Shaders voorbereiden</string>
     <string name="shader_prep_clear">Shadercache wissen</string>
 </resources>

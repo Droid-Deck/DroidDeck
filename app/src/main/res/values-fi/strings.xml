@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Mukautuva %1$d</string>
     <string name="lsfg_needs_steam">Vaatii Lossless Scalingin Steamista</string>
     <string name="lsfg_problem_failed">LSFG ei pystynyt valmistelemaan sävyttimiään Lossless.dll-tiedostosta</string>
+    <string name="lsfg_npu_title">Käytä NPU:ta</string>
+    <string name="lsfg_npu_hint">Siirtää LSFG:n liikelaskennan GPU:lta NPU:lle. Lisää yhden kuvan viiveen.</string>
+    <string name="lsfg_npu_checking">Tarkistetaan NPU:ta</string>
+    <string name="lsfg_npu_unavailable">Sovellukset eivät voi käyttää tämän laitteen NPU:ta</string>
+    <string name="lsfg_npu_dll">Tämä Lossless Scaling -versio ei toimi NPU:n kanssa</string>
+    <string name="lsfg_npu_failed">NPU-moottori ei käynnistynyt</string>
     <string name="hud_fg_unsupported">%1$s: ei tuettu</string>
     <string name="hud_fg_failed">%1$s: moottori epäonnistui</string>
     <string name="hud_fg_needs_lossless">%1$s: vaatii Lossless Scalingin</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Kosketus</string>
     <string name="mode_pen_button">Sivupainike</string>
     <string name="mode_osc">Näytön ohjaimet</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Automaattinen näyttää ohjaimet, kun yhtään ohjainta ei ole kytketty.</string>
     <string name="osc_steam_touch">Steam-kosketus (beta)</string>
     <string name="osc_style_next_session">Steamin kosketusohjaimet otetaan käyttöön seuraavassa Steam-istunnossa</string>
@@ -4224,5 +4229,9 @@
     <string name="shader_prep_complete">Valmis</string>
     <string name="shader_prep_waiting">Odottaa</string>
     <string name="shader_prep_failed">Epäonnistui: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Valmistele manuaalisesti</string>
+    <string name="shader_prep_start">Valmistele</string>
+    <string name="shader_prep_preparing">Valmistellaan varjostimia</string>
     <string name="shader_prep_clear">Tyhjennä varjostinvälimuisti</string>
 </resources>

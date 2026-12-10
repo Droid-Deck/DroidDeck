@@ -301,8 +301,11 @@ internal fun GameDetail(
                         )
                     }
                     Column {
-                        CompositionLocalProvider(LocalPillButtons provides true, LocalGradientOutline provides true) {
-                            GameActions(store, id, game, item, installed, s, a, Modifier.focusRequester(lead), compactMenu = stacked, inStore = inStore, part = ActionPart.LEAD)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            CompositionLocalProvider(LocalPillButtons provides true, LocalGradientOutline provides true) {
+                                GameActions(store, id, game, item, installed, s, a, Modifier.focusRequester(lead), compactMenu = stacked, inStore = inStore, part = ActionPart.LEAD)
+                            }
+                            ShaderPrepProgress(game, Modifier.weight(1f))
                         }
                         Spacer(Modifier.height(LeadGap - ActionGap))
                         GameCapsule(scores) { GameActions(store, id, game, item, installed, s, a, Modifier, compactMenu = stacked, inStore = inStore, part = ActionPart.REST) }
@@ -696,6 +699,8 @@ internal fun GameActions(
                 XboxStreamButton(game.storeId.orEmpty(), game.name)
                 XboxLibraryButton(game.storeId.orEmpty(), item)
             }
+            if (!s.shortcutPicker && !cloud) AndroidPortButton(store, id, game?.name ?: item?.title ?: installed?.sidecar?.title,
+                game?.takeIf { it.source == Library.SOURCE_STEAM }?.appId)
             BusyChip(s)
         }
     }

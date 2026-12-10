@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG एडैप्टिव %1$d</string>
     <string name="lsfg_needs_steam">Steam पर Lossless Scaling की ज़रूरत है</string>
     <string name="lsfg_problem_failed">LSFG अपने शेडर Lossless.dll से तैयार नहीं कर सका</string>
+    <string name="lsfg_npu_title">NPU का उपयोग करें</string>
+    <string name="lsfg_npu_hint">LSFG की गति की गणना GPU से NPU पर ले जाता है। एक फ़्रेम की देरी जोड़ता है।</string>
+    <string name="lsfg_npu_checking">NPU की जाँच हो रही है</string>
+    <string name="lsfg_npu_unavailable">ऐप्स इस डिवाइस के NPU का उपयोग नहीं कर सकते</string>
+    <string name="lsfg_npu_dll">Lossless Scaling का यह संस्करण NPU के साथ काम नहीं करता</string>
+    <string name="lsfg_npu_failed">NPU इंजन शुरू नहीं हुआ</string>
     <string name="hud_fg_unsupported">%1$s: असमर्थित</string>
     <string name="hud_fg_failed">%1$s: इंजन विफल</string>
     <string name="hud_fg_needs_lossless">%1$s: को Lossless Scaling चाहिए</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">टच</string>
     <string name="mode_pen_button">साइड बटन</string>
     <string name="mode_osc">ऑन-स्क्रीन कंट्रोल</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">कोई कंट्रोलर कनेक्ट न होने पर ऑटो कंट्रोल दिखाता है।</string>
     <string name="osc_steam_touch">Steam टच (बीटा)</string>
     <string name="osc_style_next_session">Steam के टच कंट्रोल अगले Steam सेशन से शुरू होंगे</string>
@@ -4224,5 +4229,9 @@
     <string name="shader_prep_complete">पूर्ण</string>
     <string name="shader_prep_waiting">प्रतीक्षा में</string>
     <string name="shader_prep_failed">विफल: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">मैन्युअल रूप से तैयार करें</string>
+    <string name="shader_prep_start">तैयार करें</string>
+    <string name="shader_prep_preparing">शेडर तैयार हो रहे हैं</string>
     <string name="shader_prep_clear">शेडर कैश हटाएँ</string>
 </resources>
