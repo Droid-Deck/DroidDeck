@@ -62,7 +62,7 @@ class DdfgFlowLevelsTest(unittest.TestCase):
                     values = self.run_case(model=model, preset=preset)
                     self.assertEqual(int(values["images"]), 32 - 2 * finest)
                     self.assertEqual(int(values["buffers"]), 18 - finest)
-                    self.assertEqual(int(values["sets"]), 88 - 8 * finest)
+                    self.assertEqual(int(values["sets"]), 108 - 10 * finest)
 
     def test_default_preset_saves_the_exact_high_resolution_flow_payload(self):
         for width, height in ((1280, 720), (1920, 1080), (2560, 1440)):
@@ -137,7 +137,7 @@ class DdfgFlowLevelsTest(unittest.TestCase):
                     with self.subTest(model=model, preset=preset, generations=generations):
                         values = self.run_case("reuse", model=model, preset=preset,
                                                generations=generations, repeats=4)
-                        expected_cold = 34 - 2 * finest + generations
+                        expected_cold = 27 - finest + generations
                         self.assertEqual(int(values["cold"]), expected_cold)
                         self.assertEqual(int(values["steady"]), expected_cold - 7)
                         self.assertEqual(int(values["steady_barriers"]),
@@ -164,13 +164,17 @@ class DdfgFlowLevelsTest(unittest.TestCase):
 #include "framegen_bridge.h"
 #include "framegen_engine.h"
 #include "vk_loader.h"
+#include "vk_present.h"
 
 static uintptr_t next_handle = 1;
-static int commits, discards, pacer_completions, generated_calls;
+static int timing_submits, timing_completes, timing_aborts, generated_calls;
 static uint32_t plan_count;
 
 void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
 uint64_t droiddeck_game_frames(void) { return 0; }
+int vkp_completion_unknown(void) { return 0; }
+int vkp_framegen_wait_idle(void) { return 1; }
+int vkp_queue_supported(void) { return 0; }
 void vkp_effects_forget_image(VkImage img) { (void)img; }
 VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt) {
     (void)img; (void)w; (void)h; (void)fmt; return VK_NULL_HANDLE;
@@ -192,8 +196,8 @@ int fge_engine_available(int kind) { (void)kind; return 1; }
 int fge_start(int kind, const char *cache) { (void)kind; (void)cache; return 0; }
 void fge_stop(void) {}
 int fge_unavailable(void) { return 0; }
-void fge_configure(uint32_t m, uint32_t t, float f, float hz, int model, int preset) {
-    (void)m; (void)t; (void)f; (void)hz; (void)model; (void)preset;
+int fge_configure(uint32_t m, uint32_t t, float f, float hz, int model, int preset) {
+    (void)m; (void)t; (void)f; (void)hz; (void)model; (void)preset; return 1;
 }
 int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) { (void)w; (void)h; (void)fmt; return 1; }
 uint32_t fge_plan(uint32_t cap, uint64_t seq, float rate) {
@@ -208,8 +212,9 @@ void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, 
     (void)cmd; (void)g; (void)count; (void)img; (void)view; (void)w; (void)h;
     generated_calls++;
 }
-void fge_commit_recorded(void) { commits++; }
-void fge_discard_recorded(void) { discards++; }
+void fge_timing_submitted(void) { timing_submits++; }
+void fge_timing_completed(void) { timing_completes++; }
+void fge_timing_aborted(void) { timing_aborts++; }
 void fge_forget_targets(void) {}
 void fge_set_layer_timing(int layer) { (void)layer; }
 void fge_set_phases(const float *phases, uint32_t count) { (void)phases; (void)count; }
@@ -218,10 +223,40 @@ uint32_t fge_pacer_plan(uint32_t m, int64_t p, int64_t v, int64_t i, uint32_t ma
                         int64_t *pn, float *ph) {
     (void)m; (void)p; (void)v; (void)i; (void)max_g; (void)pn; (void)ph; return 0;
 }
-void fge_pacer_completed(int64_t issue, int64_t done) { (void)issue; (void)done; pacer_completions++; }
+void fge_pacer_completed(int64_t issue, int64_t done) { (void)issue; (void)done; }
 void fge_pacer_shown(int64_t planned, int64_t shown) { (void)planned; (void)shown; }
 void fge_pacer_reset(void) {}
 void fge_telemetry(float *a, float *s, float *t) { *a = 0; *s = 0; *t = -1; }
+void fge_configure_lsfg_npu(int on, const char *dsp, const char *params) { (void)on; (void)dsp; (void)params; }
+int fge_lsfg_npu_active(void) { return 0; }
+uint32_t fge_lsfg_npu_frame(VkCommandBuffer c, VkImage s, uint32_t p, const VkImage *i,
+                            const VkImageView *v, uint32_t cap, uint32_t ser) {
+    (void)c; (void)s; (void)p; (void)i; (void)v; (void)cap; (void)ser; return 0;
+}
+int fge_lsfg_npu_queues(void) { return 0; }
+VkImage fge_lsfg_npu_queued_image(uint32_t w, uint32_t h, VkFormat fmt) {
+    (void)w; (void)h; (void)fmt; return VK_NULL_HANDLE;
+}
+int fge_lsfg_npu_queue_ready(int make_room) { (void)make_room; return 0; }
+int fge_lsfg_npu_queue_peek(int make_room, uint32_t *w, uint32_t *h, uint32_t *ngen) {
+    (void)make_room; (void)w; (void)h; (void)ngen; return 0;
+}
+uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer c, const VkImage *i, const VkImageView *v,
+                                uint32_t cap, VkImage *r, uint32_t *w, uint32_t *h) {
+    (void)c; (void)i; (void)v; (void)cap; (void)r; (void)w; (void)h; return 0;
+}
+void fge_lsfg_npu_queue_drop(void) {}
+int fge_lsfg_npu_answer_fd(void) { return -1; }
+void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) { (void)cb; }
+int fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h) { (void)w; (void)h; return 0; }
+int fge_lsfg_npu_t2_submit(const fge_t2_buf *in, VkFence f, uint32_t w, uint32_t h,
+                           uint32_t planned, uint32_t serial) {
+    (void)in; (void)f; (void)w; (void)h; (void)planned; (void)serial; return -1;
+}
+int fge_lsfg_npu_t2_take(int make_room, fge_t2_done *out) { (void)make_room; (void)out; return 0; }
+void fge_lsfg_npu_t2_forget_fd(int fd) { (void)fd; }
+void fge_frame_done(void) {}
+void fge_idle(void) {}
 const char *fge_engine_name(int kind) { (void)kind; return "DD-FG Native"; }
 const char *fge_build_info(void) { return "test"; }
 
@@ -248,7 +283,6 @@ static void barrier(VkCommandBuffer c, VkPipelineStageFlags s, VkPipelineStageFl
                     uint32_t ic, const VkImageMemoryBarrier *i) {
     (void)c; (void)s; (void)d; (void)f; (void)mc; (void)m; (void)bc; (void)b; (void)ic; (void)i;
 }
-static VkResult wait_idle(VkDevice d) { (void)d; return VK_SUCCESS; }
 
 static PFN_vkVoidFunction device_proc(VkDevice d, const char *name) {
     (void)d;
@@ -261,7 +295,6 @@ static PFN_vkVoidFunction device_proc(VkDevice d, const char *name) {
     if (!strcmp(name, "vkFreeMemory")) return (PFN_vkVoidFunction)free_mem;
     if (!strcmp(name, "vkBindImageMemory")) return (PFN_vkVoidFunction)bind_img;
     if (!strcmp(name, "vkCmdPipelineBarrier")) return (PFN_vkVoidFunction)barrier;
-    if (!strcmp(name, "vkDeviceWaitIdle")) return (PFN_vkVoidFunction)wait_idle;
     return NULL;
 }
 static void mem_props(VkPhysicalDevice pd, VkPhysicalDeviceMemoryProperties *p) {
@@ -280,58 +313,35 @@ int main(void) {
     vkp_framegen_set_armed(1, 2, 0);
     vkp_framegen_set_layer_timing(1);
 
-    // Initial catch-up frame (size_changed -> returns 0) must not commit anything.
+    // Initial catch-up frame (size_changed -> returns 0) leaves no pending run.
     plan_count = 1;
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
-    vkp_framegen_completed();
-    vkp_framegen_presented(0);
-    assert(commits == 0 && discards == 0 && pacer_completions == 0);
+    assert(timing_aborts == 0);
 
-    // Warm-up frame (plan == 0) still records fge_process(): abort discards it, completion commits it
-    // without feeding the pacer.
-    plan_count = 0;
-    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
-    vkp_framegen_discard();
-    assert(discards == 1 && commits == 0);
-    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
-    vkp_framegen_completed();
-    assert(commits == 1 && discards == 1 && pacer_completions == 0);
-
-    // Aborted recording followed by multiplier 2x -> 3x ring rebuild (returns 0) and presentation
-    // must discard the aborted recording and never commit it.
-    plan_count = 1;
+    // Explicitly aborted recording followed by multiplier 2x -> 3x ring rebuild (returns 0) does not double-abort.
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 1);
-    vkp_framegen_discard();
-    assert(discards == 2 && commits == 1);
+    vkp_framegen_timing_aborted();
+    assert(timing_aborts == 1);
     vkp_framegen_set_armed(1, 3, 0);
     plan_count = 2;
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
-    vkp_framegen_completed();
-    vkp_framegen_presented(0);
-    assert(commits == 1 && discards == 2);
+    assert(timing_aborts == 1);
 
-    // Even if a caller misses vkp_framegen_discard(), the next vkp_framegen_run() discards stale
-    // pending state before an early return (ring rebuild).
+    // Even if a caller misses vkp_framegen_timing_aborted(), the next vkp_framegen_run() defensively
+    // aborts stale pending state before an early return (ring rebuild).
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 2);
     vkp_framegen_set_armed(1, 4, 0);
     plan_count = 3;
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
-    vkp_framegen_completed();
-    vkp_framegen_presented(0);
-    assert(commits == 1 && discards == 3);
+    assert(timing_aborts == 2);
 
-    // A completed recording commits on GPU fence completion even if outputs are never presented.
+    // Completed recording clears g_run_pending so the next run does not abort it.
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 3);
-    vkp_framegen_completed();
-    assert(commits == 2 && discards == 3 && pacer_completions == 1);
-
-    // Swapchain-path completion commits DD-FG without feeding the display-layer pacer.
-    vkp_framegen_set_layer_timing(0);
+    vkp_framegen_timing_submitted();
+    vkp_framegen_timing_completed();
+    assert(timing_submits == 1 && timing_completes == 1 && timing_aborts == 2);
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 3);
-    vkp_framegen_completed();
-    assert(commits == 3 && discards == 3 && pacer_completions == 1);
-    vkp_framegen_presented(3);
-    assert(commits == 3);
+    assert(timing_aborts == 2);
 
     vkp_framegen_device_lost();
     return 0;
@@ -348,6 +358,11 @@ int main(void) {
                 "    PFN_vkGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties;\n"
                 "};\n"
                 "extern struct vk_api g_vk;\n"
+            )
+            (folder / "vk_present.h").write_text(
+                "int vkp_completion_unknown(void);\n"
+                "int vkp_framegen_wait_idle(void);\n"
+                "int vkp_queue_supported(void);\n"
             )
             (folder / "effects_chain.h").write_text(
                 "#include <vulkan/vulkan.h>\n"

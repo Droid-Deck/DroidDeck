@@ -1,6 +1,10 @@
 package com.droiddeck.launcher.ui
 
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -104,15 +108,70 @@ private fun BottomPanelBar() = PreviewHost {
     }
 }
 
+/** Settings › Performance as the launcher embeds it, with the Steam interface choices on Auto. */
+@Composable
+private fun Performance() = PreviewHost {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState())) {
+        PerformancePage(
+            cores = (0..7).map { CoreRow(it, "cpu$it") }, clientOverride = false, clientCores = emptySet(), gameCores = setOf(4, 5, 6, 7),
+            paceCores = true, tuSysmem = false, zinkLazy = false, glThread = false, noGlError = false, noXalia = false, fastSync = true,
+            syncFallback = false, fsyncFirst = false, gamescopeRealtime = false, gpuClockPin = false,
+            steamUiLite = com.droiddeck.launcher.session.SessionPrefs.STEAM_UI_AUTO,
+            steamDownloadPause = com.droiddeck.launcher.session.SessionPrefs.STEAM_UI_AUTO,
+            nativeDesktopAvailable = false, desktopAsUser = false, cursorComposite = false, guestHostname = "droiddeck", phantomWarning = null,
+            onClientOverride = {}, onPaceCores = {}, onTuSysmem = {}, onZinkLazy = {}, onGlThread = {}, onNoGlError = {}, onNoXalia = {},
+            onFastSync = {}, onSyncFallback = {}, onFsyncFirst = {}, onGamescopeRealtime = {}, onGpuClockPin = {}, onSteamUiLite = {},
+            onSteamDownloadPause = {}, onDesktopAsUser = {}, onCursorComposite = {}, onGuestHostname = {}, onClientCore = { _, _ -> },
+            onGameCore = { _, _ -> }, onDismiss = {}, embedded = true,
+        )
+    }
+}
+
+@DroidDeckPreviews @Composable private fun PerformancePreview() = Performance()
 @DroidDeckPreviews @Composable private fun SessionMenuDockedPreview() = DockedMenu(SessionDrawerPage.CONTROLLER)
 @DroidDeckPreviews @Composable private fun SessionMenuDockedDisplayPreview() = DockedMenu(SessionDrawerPage.DISPLAY)
 @DroidDeckPreviews @Composable private fun BottomPanelBarPreview() = BottomPanelBar()
+
+/** Controller settings as the launcher opens them: profiles, what they are used for, and touch control size. */
+@Composable
+private fun ControllerSettings() = PreviewHost { InputSettingsPage(onBack = {}) }
+
+/** Buttons and sticks: the controller drawing with A picked, and what it does. */
+@Composable
+private fun ControllerButtons() = PreviewHost {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val library = androidx.compose.runtime.remember { com.droiddeck.launcher.input.InputLibraries.read(context) }
+    InputButtonsPane(library.profile(com.droiddeck.launcher.input.InputProfile.GAME).binding(com.droiddeck.launcher.input.InputRole.PHYSICAL),
+        profileLabel(context, library.profile(com.droiddeck.launcher.input.InputProfile.GAME)), null, {}, {})
+}
+
+/** The on-screen layout editor with the D-pad's down arm picked, its panel docked away from it. */
+@Composable
+private fun LayoutEditorSelected() = PreviewHost {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val library = androidx.compose.runtime.remember { com.droiddeck.launcher.input.InputLibraries.read(context) }
+    val game = library.profile(com.droiddeck.launcher.input.InputProfile.GAME)
+    InputSurfaceDialog(game.id, {}, {}, role = com.droiddeck.launcher.input.InputRole.PRIMARY,
+        layoutId = game.parts.getValue(com.droiddeck.launcher.input.InputRole.PRIMARY).layout,
+        bindingsId = game.binding(com.droiddeck.launcher.input.InputRole.PRIMARY), initialSelection = "legacy:down")
+}
+
+@DroidDeckPreviews @Composable private fun LayoutEditorSelectedPreview() = LayoutEditorSelected()
+@DroidDeckPreviews @Composable private fun ControllerSettingsPreview() = ControllerSettings()
+@DroidDeckPreviews @Composable private fun ControllerButtonsPreview() = ControllerButtons()
+@Composable private fun FrozenTab() = PreviewHost { FrontEndScreen(sampleState(navigate = "frozen", frozen = samplePicture()), sampleActions) }
+@Composable private fun FrostMoment(lift: Float, frost: Float, shatter: Float = 0f) = PreviewHost { FrostStill(samplePicture(), lift = lift, frost = frost, shatter = shatter) }
+
+@DroidDeckPreviews @Composable private fun FrozenTabPreview() = FrozenTab()
+@DroidDeckPreviews @Composable private fun FrostGrowingPreview() = FrostMoment(1f, 0.5f)
+@DroidDeckPreviews @Composable private fun FrostFrozenPreview() = FrostMoment(1f, 1f)
+@DroidDeckPreviews @Composable private fun FrostBreakingPreview() = FrostMoment(0.5f, 0.62f, 0.45f)
 
 /** The Library and Stores tabs read store accounts, which load on a background thread. */
 private val storesLoaded = { com.droiddeck.launcher.stores.StoresState.accountsLoaded }
 
 /** Every preview above, for the render test. Add a case when adding a preview. */
-internal val previewCases: List<PreviewCase> = listOf(
+internal val previewCases: List<PreviewCase> = portsPreviewCases + listOf(
     PreviewCase("steam-tab") { Launcher("steam") },
     PreviewCase("library", storesLoaded) { Launcher("games") },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },
@@ -133,4 +192,31 @@ internal val previewCases: List<PreviewCase> = listOf(
     PreviewCase("session-menu-docked") { DockedMenu(SessionDrawerPage.CONTROLLER) },
     PreviewCase("session-menu-docked-display") { DockedMenu(SessionDrawerPage.DISPLAY) },
     PreviewCase("bottom-panel-bar") { BottomPanelBar() },
-)
+    PreviewCase("controller-settings") { ControllerSettings() },
+    PreviewCase("controller-buttons") { ControllerButtons() },
+    PreviewCase("layout-editor-selected") { LayoutEditorSelected() },
+    PreviewCase("frozen-tab") { FrozenTab() },
+    PreviewCase("frost-growing") { FrostMoment(1f, 0.5f) },
+    PreviewCase("frost-frozen") { FrostMoment(1f, 1f) },
+    PreviewCase("frost-breaking") { FrostMoment(0.5f, 0.62f, 0.45f) },
+    PreviewCase("performance") { Performance() },
+) + powerPreviewCases
+
+/** A stand-in for a game's picture: sky, hills and a sun. */
+private fun samplePicture(): androidx.compose.ui.graphics.ImageBitmap {
+    val bitmap = android.graphics.Bitmap.createBitmap(960, 540, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    paint.shader = android.graphics.LinearGradient(0f, 0f, 0f, 540f, 0xFF2E6BD6.toInt(), 0xFFF2A65A.toInt(), android.graphics.Shader.TileMode.CLAMP)
+    canvas.drawRect(0f, 0f, 960f, 540f, paint)
+    paint.shader = null
+    paint.color = 0xFFFFE08A.toInt()
+    canvas.drawCircle(700f, 190f, 70f, paint)
+    paint.color = 0xFF2F8F4E.toInt()
+    canvas.drawOval(-200f, 360f, 620f, 760f, paint)
+    paint.color = 0xFF1F6B3A.toInt()
+    canvas.drawOval(380f, 400f, 1200f, 800f, paint)
+    paint.color = 0xFFE03A3A.toInt()
+    canvas.drawRect(430f, 300f, 500f, 400f, paint)
+    return bitmap.asImageBitmap()
+}

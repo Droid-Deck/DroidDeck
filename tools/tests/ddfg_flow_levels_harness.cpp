@@ -37,7 +37,7 @@ std::map<VkBuffer, unsigned> buffer_ids;
 std::vector<Dispatch> dispatches;
 std::vector<VkImageView> external_views;
 uintptr_t serial = 100;
-unsigned buffer_creates, set_creates, pipeline_creates, idle_calls, image_creates, fail_image_at;
+unsigned buffer_creates, set_creates, pipeline_creates, idle_calls, image_creates, fail_image_at, copy_image_calls;
 unsigned descriptor_writes, undef_to_general_barriers;
 bool gpu_pending;
 VkResult idle_result = VK_SUCCESS, reset_result = VK_SUCCESS;
@@ -338,6 +338,7 @@ void VKAPI_CALL clear_image(VkCommandBuffer, VkImage image, VkImageLayout layout
 void VKAPI_CALL copy_image(VkCommandBuffer, VkImage src, VkImageLayout sl, VkImage dst,
                            VkImageLayout dl, uint32_t count, const VkImageCopy *region) {
     assert(count == 1);
+    copy_image_calls++;
     if (record_ops) {
         recorded_ops.push_back({RecordedOp::COPY, src, dst, sl, dl, 0, {}});
     }
@@ -363,7 +364,8 @@ VkImageView external_image(uint32_t width, uint32_t height, uint64_t content = 0
     VkImage image = handle<VkImage>();
     VkImageView view = handle<VkImageView>();
     images[image] = {{width, height, 1}, VK_FORMAT_R8G8B8A8_UNORM,
-                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT};
+                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
     views[view] = image;
     gpu_layout[image] = VK_IMAGE_LAYOUT_GENERAL;
     gpu_content[image] = content;
@@ -386,6 +388,7 @@ void execute_recorded_ops(int finest, uint64_t expected_prev_content, uint64_t e
     int prewarp_level = finest;
     int flow_level = levels - 1;
     bool saw_synth = false;
+    bool saw_prewarp = false;
     for (const auto &op : recorded_ops) {
         if (op.kind == RecordedOp::BARRIER) {
             if (op.oldLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
@@ -427,11 +430,17 @@ void execute_recorded_ops(int finest, uint64_t expected_prev_content, uint64_t e
                 assert(gpu_layout.at(curr_pyr) == VK_IMAGE_LAYOUT_GENERAL);
                 assert(gpu_content.at(curr_pyr) == expected_pyr_content(prewarp_level, expected_curr_content));
                 prewarp_level++;
+                saw_prewarp = true;
             } else if (op.pipeline == FLOW3 || op.pipeline == FLOW4) {
                 assert(expected_prev_content != 0);
                 const VkImage prev_pyr = views.at(op.bindings.at(32).view);
                 assert(gpu_layout.at(prev_pyr) == VK_IMAGE_LAYOUT_GENERAL);
                 assert(gpu_content.at(prev_pyr) == expected_pyr_content(flow_level, expected_prev_content));
+                if (!saw_prewarp) {
+                    const VkImage curr_pyr = views.at(op.bindings.at(33).view);
+                    assert(gpu_layout.at(curr_pyr) == VK_IMAGE_LAYOUT_GENERAL);
+                    assert(gpu_content.at(curr_pyr) == expected_pyr_content(flow_level, expected_curr_content));
+                }
                 flow_level--;
             } else if (op.pipeline == FLOW_REG) {
                 assert(expected_prev_content != 0);
@@ -451,7 +460,7 @@ void execute_recorded_ops(int finest, uint64_t expected_prev_content, uint64_t e
         }
     }
     if (saw_synth) {
-        assert(prewarp_level == levels);
+        if (saw_prewarp) assert(prewarp_level == levels);
         assert(flow_level == finest - 1);
     }
     recorded_ops.clear();
@@ -472,7 +481,7 @@ void record(ddfg::FrameGen &fg, int model, uint32_t width, uint32_t height, unsi
     add(LUMA, 0); add(LUMA, 0);
     for (int level = 1; level < levels; level++) { add(DOWNSAMPLE, level); add(DOWNSAMPLE, level); }
     expected.push_back({GLOBAL_MOTION, 8, 1, 1});
-    for (int level = fg.flowFinest(); level < levels; level++) add(PREWARP, level);
+    // The mock does not execute GM reduction, so gmEngaged_ remains false and prewarp is skipped.
     for (int level = levels - 1; level >= fg.flowFinest(); level--) add(model == 4 ? FLOW4 : FLOW3, level);
     for (int i = 0; i < 4; i++) add(FLOW_REG, fg.flowFinest());
     add(model == 4 ? EXPAND4 : EXPAND3, 0);
@@ -495,7 +504,7 @@ void check_empty() {
 void check_working_set(const ddfg::FrameGen &fg) {
     assert(images.size() == static_cast<size_t>(32 - 2 * fg.flowFinest()));
     assert(buffers.size() == static_cast<size_t>(18 - fg.flowFinest()));
-    assert(descriptors.size() == static_cast<size_t>(88 - 8 * fg.flowFinest()));
+    assert(descriptors.size() == static_cast<size_t>(108 - 10 * fg.flowFinest()));
     assert(allocations.size() == images.size() + buffers.size());
 }
 
@@ -599,7 +608,7 @@ int main(int argc, char **argv) {
             ddfg::Engine engine;
             assert(engine.init(VkTable{}, reinterpret_cast<VkPhysicalDevice>(1),
                                reinterpret_cast<VkDevice>(2), 0, reinterpret_cast<VkQueue>(3)));
-            engine.configure(generations + 1, model, preset, 0.6f);
+            engine.configure(generations + 1, 60, 60.0f, model, preset, 0.6f);
             assert(engine.prepare(width, height, VK_FORMAT_R8G8B8A8_UNORM));
             for (unsigned frame = 0; frame < 3; frame++) {
                 gpu_pending = false;
@@ -617,6 +626,14 @@ int main(int argc, char **argv) {
                 idle_result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
                 assert(!engine.prepare(width + 17, height + 9, VK_FORMAT_R8G8B8A8_UNORM));
                 assert(engine.unavailable() && !engine.valid());
+                const auto prior_copies = copy_image_calls;
+                for (unsigned generation = 0; generation < 2; generation++) {
+                    const auto output = external_image(width, height);
+                    engine.generateInto(reinterpret_cast<VkCommandBuffer>(1), generation, 2,
+                                        views.at(output), output, width, height);
+                }
+                assert(copy_image_calls == prior_copies + 2);
+                clear_external_images();
             }
         }
         if (mode == "engine") check_empty();
@@ -636,7 +653,7 @@ int main(int argc, char **argv) {
             int active_preset = preset;
             auto expected_full = [&](int p, unsigned gens) {
                 const int f = ddfg::FrameGen::flowFinestForPreset(p);
-                return static_cast<unsigned>(34 - 2 * f + gens);
+                return static_cast<unsigned>(27 - f + gens);
             };
             auto expected_reused = [&](int p, unsigned gens) {
                 return expected_full(p, gens) - 7u;
@@ -659,12 +676,13 @@ int main(int argc, char **argv) {
                 }
                 const auto ran = static_cast<unsigned>(dispatches.size() - first_disp);
                 if (commit) {
+                    eng.timingSubmitted();
                     execute_recorded_ops(ddfg::FrameGen::flowFinestForPreset(p), last_completed, curr_content);
-                    eng.commitRecorded();
+                    eng.timingCompleted();
                     last_completed = curr_content;
                 } else {
                     recorded_ops.clear();
-                    eng.discardRecorded();
+                    eng.timingAborted();
                 }
                 clear_external_images();
                 gpu_pending = true;
@@ -675,7 +693,7 @@ int main(int argc, char **argv) {
                 return step_engine(engine, last_completed, active_preset, w, h, generate, commit);
             };
 
-            engine.configure(generations + 1, model, active_preset, 0.6f);
+            assert(engine.configure(generations + 1, 60, 60.0f, model, active_preset, 0.6f));
             assert(engine.prepare(width, height, VK_FORMAT_R8G8B8A8_UNORM));
             assert(step(width, height, true, true) == 0);
             assert(step(width, height, true, true) == 0);
@@ -705,15 +723,16 @@ int main(int argc, char **argv) {
                 assert(descriptor_writes - wa == 2 + 3 * generations);
                 assert(step(width, height, true, true) == expected_reused(active_preset, generations));
 
-                // 1b. Warm engine discard followed by a stray commitRecorded() must not promote the
+                // 1b. Warm engine abort followed by stray submit/complete must not promote the
                 // aborted recording; the next frame rebuilds both pyramids from the last completed input.
                 assert(step(width, height, true, false) == expected_reused(active_preset, generations));
-                engine.commitRecorded();
+                engine.timingSubmitted();
+                engine.timingCompleted();
                 assert(step(width, height, true, true) == expected_full(active_preset, generations));
                 assert(step(width, height, true, true) == expected_reused(active_preset, generations));
 
                 // 1c. Fresh engine (UNDEFINED pyramid banks and ring): aborting a warm-up copy keeps
-                // plan()==0, and aborting the very first generated recording + discard + stray commit
+                // plan()==0, and aborting the very first generated recording + stray submit/complete
                 // leaves both banks UNDEFINED so the next eligible pair rebuilds both before reusing.
                 {
                     gpu_pending = false;
@@ -721,17 +740,19 @@ int main(int argc, char **argv) {
                     uint64_t fresh_last = 0;
                     assert(fresh.init(VkTable{}, reinterpret_cast<VkPhysicalDevice>(1),
                                       reinterpret_cast<VkDevice>(2), 0, reinterpret_cast<VkQueue>(3)));
-                    fresh.configure(generations + 1, model, active_preset, 0.6f);
+                    assert(fresh.configure(generations + 1, 60, 60.0f, model, active_preset, 0.6f));
                     assert(fresh.prepare(width, height, VK_FORMAT_R8G8B8A8_UNORM));
                     assert(step_engine(fresh, fresh_last, active_preset, width, height, true, true) == 0);
                     assert(step_engine(fresh, fresh_last, active_preset, width, height, true, false) == 0);
-                    fresh.commitRecorded();
+                    fresh.timingSubmitted();
+                    fresh.timingCompleted();
                     assert(fresh.plan(generations) == 0);
                     assert(step_engine(fresh, fresh_last, active_preset, width, height, true, true) == 0);
                     assert(fresh.plan(generations) == generations);
                     assert(step_engine(fresh, fresh_last, active_preset, width, height, true, false) ==
                            expected_full(active_preset, generations));
-                    fresh.commitRecorded();
+                    fresh.timingSubmitted();
+                    fresh.timingCompleted();
                     assert(step_engine(fresh, fresh_last, active_preset, width, height, true, true) ==
                            expected_full(active_preset, generations));
                     assert(step_engine(fresh, fresh_last, active_preset, width, height, true, true) ==
@@ -755,7 +776,7 @@ int main(int argc, char **argv) {
                 // 4. Live preset switch rebuilds scratch/images and resumes reuse.
                 gpu_pending = false;
                 active_preset = (active_preset + 1) % 3;
-                engine.configure(generations + 1, model, active_preset, 0.6f);
+                assert(engine.configure(generations + 1, 60, 60.0f, model, active_preset, 0.6f));
                 assert(step(width, height, true, true) == expected_full(active_preset, generations));
                 assert(step(width, height, true, true) == expected_reused(active_preset, generations));
 
@@ -828,7 +849,7 @@ int main(int argc, char **argv) {
         if (mode != "record") {
             check_working_set(fg);
             assert(buffer_creates - old_buffers == static_cast<unsigned>(15 - fg.flowFinest()));
-            assert(set_creates - old_sets == static_cast<unsigned>(88 - 8 * fg.flowFinest()));
+            assert(set_creates - old_sets == static_cast<unsigned>(108 - 10 * fg.flowFinest()));
         }
         if (repeat + 1 == repeats) break;
         if (mode == "resize") {

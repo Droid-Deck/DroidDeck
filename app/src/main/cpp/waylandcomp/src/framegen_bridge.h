@@ -12,6 +12,9 @@ enum { VKP_FG_ENGINE_LSFG = 0, VKP_FG_ENGINE_DDFG = 1, VKP_FG_ENGINE_ZEROFG = 2 
 void vkp_framegen_set_engine(int kind);
 void vkp_framegen_set_armed(int armed, int multiplier, int target_fps);
 void vkp_framegen_set_lsfg_cache_path(const char *path);
+void vkp_framegen_set_lsfg_npu(int on, const char *dsp_dir, const char *params_dir);
+/* 1 with LSFG's motion estimation on the NPU. */
+int vkp_framegen_lsfg_npu(void);
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz);
 void vkp_framegen_set_ddfg_tuning(int model, int perf_preset);
 int vkp_framegen_problem(void);
@@ -39,13 +42,80 @@ void vkp_framegen_pacer_abort(void);
 void vkp_framegen_output_planned(int k, int gens, int64_t *planned);
 /* The last run's GPU work finished (the compositor's fence signalled). */
 void vkp_framegen_completed(void);
-/* The last run's recorded command buffer was aborted or failed before GPU completion. */
-void vkp_framegen_discard(void);
+/* Resolve DDFG GPU timestamp samples against compositor command-buffer submission. */
+void vkp_framegen_timing_submitted(void);
+void vkp_framegen_timing_completed(void);
+void vkp_framegen_timing_aborted(void);
 /* A real frame the pacer timed for planned_ns was shown at shown_ns. */
 void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns);
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
                      VkFormat fmt, VkImage gens[VKP_FG_MAX_GENERATIONS]);
 void vkp_framegen_presented(int generated);
+int vkp_framegen_late_real(void);
+void vkp_framegen_idle(void);
 int vkp_framegen_format_ok(VkFormat fmt);
+
+/* Frames queued on the GPU. ready: the oldest one on its way can be shown; with make_room a full queue counts as well, and
+ * queue_out then waits for the engine. queue_out records what is shown for it: the images generated before it, then its own
+ * picture. answer_fd is readable when the engine has answered (-1: there is no engine that does). */
+int vkp_framegen_queues(void);
+int vkp_framegen_queue_ready(int make_room);
+int vkp_framegen_queue_out(VkCommandBuffer cmd, VkImage gens[VKP_FG_MAX_GENERATIONS], VkImage *real, int *w, int *h);
+void vkp_framegen_queue_shown(int generated);
+void vkp_framegen_queue_drop(void);
+int vkp_framegen_answer_fd(void);
+
+/* Immediate PR #3674 / Tier 1 Direct-Compose & Direct-Generate hooks. */
+VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt);
+int vkp_framegen_queue_peek(int make_room, int *w, int *h, int *ngen);
+int vkp_framegen_queue_out_direct(VkCommandBuffer cmd, const VkImage *dst_images,
+                                  const VkImageView *dst_views, int dst_count,
+                                  VkImage gens[VKP_FG_MAX_GENERATIONS], VkImage *real, int *w, int *h);
+
+/* Tier 2: Full NPU Mipmaps + Flow + Generate -> Direct Linear AHB Scanout. */
+#ifndef FRAMEGEN_ENGINE_H
+#ifndef FGE_T2_TYPES_DEFINED
+#define FGE_T2_TYPES_DEFINED
+typedef struct fge_t2_buf {
+    int fd;               /* DMA-BUF fd of linear RGBA8 AHardwareBuffer (borrowed; engine dups on register) */
+    uint32_t stride;      /* row stride in bytes */
+    uint32_t size;        /* total buffer bytes (>= stride * h) */
+    int32_t slot_id;      /* caller-owned pool/ring index */
+    void *handle;         /* caller-owned opaque handle (e.g. AHardwareBuffer *) */
+} fge_t2_buf;
+
+typedef struct fge_t2_callbacks {
+    void *ctx;
+    /* Called on NPU worker thread: acquire up to `want` free linear RGBA8 display AHB slots of size w x h
+     * (waiting on SF release_fd). Returns count acquired (0..want) and populates out[0..count-1]. */
+    int (*acquire_out)(void *ctx, uint32_t w, uint32_t h, int want, fge_t2_buf *out);
+    /* Called on NPU worker thread if a frame fails after acquire_out so display slots are returned idle. */
+    void (*abort_out)(void *ctx, const fge_t2_buf *out, int n);
+} fge_t2_callbacks;
+
+typedef struct fge_t2_done {
+    uint32_t w, h;
+    int ngen;                         /* 0..VKP_FG_MAX_GENERATIONS generated linear AHBs finished by DSP */
+    int real_ready;                   /* 1 when the real input GPU fence completed; 0 if input wait failed */
+    fge_t2_buf gen[3];                /* finished generated display AHBs (cache-flushed by DSP) */
+    fge_t2_buf real;                  /* the real linear input AHB (finished by GPU detile blit) */
+} fge_t2_done;
+#endif
+#endif
+
+void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb);
+int  vkp_framegen_t2_supported(int w, int h);
+int  vkp_framegen_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, int w, int h);
+int  vkp_framegen_t2_take(int make_room, fge_t2_done *out);
+void vkp_framegen_t2_forget_fd(int fd);
+
+/* vk_present.c, for an engine while vkp_framegen_run records a frame. A frame for the display layer can leave on its own:
+ * all that is recorded of it goes to the GPU, nothing of it is shown yet and nothing waits for it. The fence returned is
+ * signalled when the GPU is through with it (VK_NULL_HANDLE: the GPU did not take it). It belongs to the presenter and
+ * serves another frame after VKP_QUEUE_FRAMES more, so fewer than that may be on their way. */
+#define VKP_QUEUE_FRAMES 6
+int vkp_queue_supported(void);
+int vkp_pass_can_queue(void);
+VkFence vkp_pass_queue(void);
 
 #endif
