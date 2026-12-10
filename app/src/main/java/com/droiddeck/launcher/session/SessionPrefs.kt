@@ -857,6 +857,7 @@ object SessionPrefs {
         prefs(context).edit().putString("osc", mode).apply()
     }
 
+
     fun oscRearButtons(context: Context): Boolean = prefs(context).getBoolean("oscRearButtons", false)
     fun setOscRearButtons(context: Context, shown: Boolean) { prefs(context).edit().putBoolean("oscRearButtons", shown).apply() }
 
@@ -999,7 +1000,7 @@ object SessionPrefs {
      * Steam sessions can be saved to storage and resumed later (SessionSnapshots). It routes the session's
      * Vulkan through the snapshot shim and its Wayland through a relay, so it takes effect at the next start.
      */
-    fun sessionSnapshots(context: Context): Boolean = prefs(context).getBoolean("sessionSnapshots", false)
+    fun sessionSnapshots(context: Context): Boolean = prefs(context).getBoolean("sessionSnapshots", true)
 
     fun setSessionSnapshots(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("sessionSnapshots", on).apply()
@@ -1191,6 +1192,12 @@ object SessionPrefs {
 
     fun setGpuClockPin(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("gpuClockPin", on).apply()
+    }
+
+    fun shaderPrepManual(context: Context): Boolean = prefs(context).getBoolean("shaderPrepManual", false)
+
+    fun setShaderPrepManual(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("shaderPrepManual", on).apply()
     }
 
     fun gameThreadHints(context: Context): Boolean = prefs(context).getBoolean("gameThreadHints", true)

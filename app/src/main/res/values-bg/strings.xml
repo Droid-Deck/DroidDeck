@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Адаптивно %1$d</string>
     <string name="lsfg_needs_steam">Изисква Lossless Scaling в Steam</string>
     <string name="lsfg_problem_failed">LSFG не можа да подготви шейдърите си от Lossless.dll</string>
+    <string name="lsfg_npu_title">Използване на NPU</string>
+    <string name="lsfg_npu_hint">Прехвърля изчисляването на движението на LSFG от GPU към NPU. Добавя един кадър закъснение.</string>
+    <string name="lsfg_npu_checking">Проверка на NPU</string>
+    <string name="lsfg_npu_unavailable">Приложенията не могат да използват NPU на това устройство</string>
+    <string name="lsfg_npu_dll">Тази версия на Lossless Scaling не работи с NPU</string>
+    <string name="lsfg_npu_failed">Двигателят за NPU не стартира</string>
     <string name="hud_fg_unsupported">%1$s: не се поддържа</string>
     <string name="hud_fg_failed">%1$s: грешка в двигателя</string>
     <string name="hud_fg_needs_lossless">%1$s: изисква Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Докосване</string>
     <string name="mode_pen_button">Страничен бутон</string>
     <string name="mode_osc">Екранни контроли</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Автоматично показва контролите, когато няма свързан контролер.</string>
     <string name="osc_steam_touch">Докосване в Steam (бета)</string>
     <string name="osc_style_next_session">Сензорните контроли на Steam ще стартират от следващата сесия на Steam</string>
@@ -4221,11 +4226,12 @@
     <string name="theme_custom_rgb_hint">Превключва основния цвят и цвета за акценти през дъгата.</string>
     <string name="theme_custom_rgb_locked">Управлява се от RGB режима, докато е включен.</string>
     <string name="shader_prep_title">Подготовка на шейдъри</string>
-    <string name="shader_prep_button">Подготви</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="one">%d игра готова</item>
-        <item quantity="other">%d игри готови</item>
-    </plurals>
+    <string name="shader_prep_complete">Завършено</string>
+    <string name="shader_prep_waiting">Изчакване</string>
     <string name="shader_prep_failed">Неуспех: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Ръчна подготовка</string>
+    <string name="shader_prep_start">Подготви</string>
+    <string name="shader_prep_preparing">Подготвяне на шейдъри</string>
     <string name="shader_prep_clear">Изчистване на кеша на шейдърите</string>
 </resources>

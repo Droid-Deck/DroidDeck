@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptif %1$d</string>
     <string name="lsfg_needs_steam">Memerlukan Lossless Scaling pada Steam</string>
     <string name="lsfg_problem_failed">LSFG tidak dapat menyediakan shadernya daripada Lossless.dll</string>
+    <string name="lsfg_npu_title">Gunakan NPU</string>
+    <string name="lsfg_npu_hint">Memindahkan pengiraan gerakan LSFG daripada GPU ke NPU. Menambah kelewatan satu bingkai.</string>
+    <string name="lsfg_npu_checking">Memeriksa NPU</string>
+    <string name="lsfg_npu_unavailable">Aplikasi tidak boleh menggunakan NPU peranti ini</string>
+    <string name="lsfg_npu_dll">Versi Lossless Scaling ini tidak berfungsi dengan NPU</string>
+    <string name="lsfg_npu_failed">Enjin NPU tidak bermula</string>
     <string name="hud_fg_unsupported">%1$s: tidak disokong</string>
     <string name="hud_fg_failed">%1$s: enjin gagal</string>
     <string name="hud_fg_needs_lossless">%1$s: memerlukan Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Sentuhan</string>
     <string name="mode_pen_button">Butang sisi</string>
     <string name="mode_osc">Kawalan pada skrin</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto memaparkan kawalan apabila tiada pengawal disambungkan.</string>
     <string name="osc_steam_touch">Sentuhan Steam (beta)</string>
     <string name="osc_style_next_session">Kawalan sentuh Steam bermula pada sesi Steam seterusnya</string>
@@ -4191,10 +4196,12 @@
     <string name="theme_custom_rgb_hint">Mengitar warna utama dan sorotan melalui seluruh spektrum pelangi.</string>
     <string name="theme_custom_rgb_locked">Dikawal oleh mod RGB apabila diaktifkan.</string>
     <string name="shader_prep_title">Sediakan shader</string>
-    <string name="shader_prep_button">Sediakan</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="other">%d permainan sedia</item>
-    </plurals>
+    <string name="shader_prep_complete">Selesai</string>
+    <string name="shader_prep_waiting">Menunggu</string>
     <string name="shader_prep_failed">Gagal: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Sediakan secara manual</string>
+    <string name="shader_prep_start">Sediakan</string>
+    <string name="shader_prep_preparing">Menyediakan shader</string>
     <string name="shader_prep_clear">Kosongkan cache shader</string>
 </resources>

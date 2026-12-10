@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG thích ứng %1$d</string>
     <string name="lsfg_needs_steam">Cần Lossless Scaling trên Steam</string>
     <string name="lsfg_problem_failed">LSFG không thể chuẩn bị shader từ Lossless.dll</string>
+    <string name="lsfg_npu_title">Dùng NPU</string>
+    <string name="lsfg_npu_hint">Chuyển phần tính chuyển động của LSFG từ GPU sang NPU. Thêm độ trễ một khung hình.</string>
+    <string name="lsfg_npu_checking">Đang kiểm tra NPU</string>
+    <string name="lsfg_npu_unavailable">Ứng dụng không thể dùng NPU của thiết bị này</string>
+    <string name="lsfg_npu_dll">Phiên bản Lossless Scaling này không hoạt động với NPU</string>
+    <string name="lsfg_npu_failed">Công cụ NPU không khởi động được</string>
     <string name="hud_fg_unsupported">%1$s: không hỗ trợ</string>
     <string name="hud_fg_failed">%1$s: engine lỗi</string>
     <string name="hud_fg_needs_lossless">%1$s: cần Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Chạm</string>
     <string name="mode_pen_button">Nút bên</string>
     <string name="mode_osc">Điều khiển trên màn hình</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Tự động hiện các nút điều khiển khi không có tay cầm kết nối.</string>
     <string name="osc_steam_touch">Chạm Steam (beta)</string>
     <string name="osc_style_next_session">Các nút chạm của Steam bắt đầu từ phiên Steam kế tiếp</string>
@@ -4191,10 +4196,12 @@
     <string name="theme_custom_rgb_hint">Luân phiên màu chính và màu nhấn qua toàn bộ dải màu cầu vồng.</string>
     <string name="theme_custom_rgb_locked">Được điều khiển bởi chế độ RGB khi bật.</string>
     <string name="shader_prep_title">Chuẩn bị shader</string>
-    <string name="shader_prep_button">Chuẩn bị</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="other">%d trò chơi sẵn sàng</item>
-    </plurals>
+    <string name="shader_prep_complete">Hoàn tất</string>
+    <string name="shader_prep_waiting">Đang chờ</string>
     <string name="shader_prep_failed">Thất bại: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Chuẩn bị thủ công</string>
+    <string name="shader_prep_start">Chuẩn bị</string>
+    <string name="shader_prep_preparing">Đang chuẩn bị shader</string>
     <string name="shader_prep_clear">Xóa bộ nhớ đệm shader</string>
 </resources>

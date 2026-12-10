@@ -41,6 +41,8 @@ pub struct DepotWriteRequest<'a> {
     pub ca_bundle_path: &'a str,
     pub max_workers: usize,
     pub process_workers: usize,
+    /// Leave symlinks out instead of creating them.
+    pub skip_symlinks: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -345,7 +347,7 @@ fn prepare(
     for file in &manifest.files {
         let path = request.target_dir.join(&file.filename);
         let result = if !file.linktarget.is_empty() {
-            create_symlink(&root, &path, &file.linktarget)
+            if request.skip_symlinks { Ok(()) } else { create_symlink(&root, &path, &file.linktarget) }
         } else if (file.flags & DEPOT_FILE_FLAG_DIRECTORY) != 0 {
             make_dirs(&root, &path)
         } else {
@@ -873,6 +875,7 @@ mod tests {
             ca_bundle_path: "",
             max_workers: 1,
             process_workers: 1,
+            skip_symlinks: false,
         };
         let prepared = prepare(&request, &AtomicBool::new(false)).unwrap();
         let offsets: Vec<u64> = prepared
@@ -929,6 +932,7 @@ mod tests {
             ca_bundle_path: "",
             max_workers: 4,
             process_workers: 2,
+            skip_symlinks: false,
         };
         let cancel = AtomicBool::new(false);
         let prepared = prepare(&request, &cancel).unwrap();

@@ -21,6 +21,7 @@ pub mod handshake_messages;
 pub mod heartbeat;
 pub mod http;
 pub mod install;
+pub mod export;
 pub mod jni;
 pub mod job_manager;
 pub mod key_dictionary;
