@@ -203,7 +203,7 @@ case "$KEEP" in *" mesa_glthread "*) ;; *) export mesa_glthread=false ;; esac
 LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
 PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
 WINE_PRELOAD=$PRELOAD
-case "${DD_SEMPOOL:-}" in ""|0) ;; *) WINE_PRELOAD=$WINE_PRELOAD:$PACK/preload/libsempool.so ;; esac
+case "${DD_SEMPOOL:-}" in ""|0) ;; *) WINE_PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libsempool.so:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so ;; esac
 wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$WINE_PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
 wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/bin/wineserver" "$@"; }
 
