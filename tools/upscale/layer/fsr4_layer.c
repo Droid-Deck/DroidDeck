@@ -31,7 +31,6 @@
 
 #include "fsr4_seam_proto.h"
 #include "fsr4_pipeline.h"
-#include "fsr_gpu_timer.h"
 
 #ifndef VK_KHR_compute_shader_derivatives
 typedef VkPhysicalDeviceComputeShaderDerivativesFeaturesNV VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR;
@@ -128,8 +127,6 @@ typedef struct {
     uint32_t usage;
     int kind; // 1 = mailbox candidate, 2 = marker candidate
     VkBuffer pair; // marker: the mailbox its thread created just before it (each bridge creates its mailbox, then its marker)
-    int timer_open; // marker: an XeSS telemetry begin is waiting for its end
-    uint32_t timer_slot;
 } SeamBufEnt;
 
 // A mailbox-sized mapping made while a mailbox candidate had no memory bound yet: without a VkPhysicalDevice the
@@ -148,6 +145,114 @@ typedef struct {
     uint32_t w, h;
     VkImageUsageFlags usage;
 } ImgEnt;
+
+// ---- XeSS GPU time for the HUD ----
+// The XeSS bridge brackets each xess*Execute with a begin and an end doorbell on its marker. Clients record on any
+// thread, so slots are taken under the timer's lock; an end closes the newest open begin of the same marker in the
+// same command buffer; and a slot is reused only once the recordings holding its two queries are done.
+#define XESS_TS_SLOTS 8u
+
+enum { XTS_FREE = 0, XTS_OPEN, XTS_CLOSED };
+
+typedef struct {
+    int state;
+    VkBuffer marker;
+    VkCommandBuffer cb;
+    uint64_t order;
+    WlRetireToken tok_begin, tok_end;
+} XessTsSlot;
+
+typedef struct {
+    pthread_mutex_t mu;
+    int ready;
+    VkQueryPool pool;
+    uint64_t order;
+    uint32_t last_us;
+    XessTsSlot slot[XESS_TS_SLOTS];
+} XessTimer;
+
+static void xess_timer_init(XessTimer *t, const WlVkDispatch *vk) {
+    memset(t, 0, sizeof *t);
+    if (!vk->retire || !vk->has_timestamps || vk->timestamp_period <= 0.0f || !vk->CreateQueryPool ||
+        !vk->DestroyQueryPool || !vk->CmdResetQueryPool || !vk->CmdWriteTimestamp || !vk->GetQueryPoolResults)
+        return;
+    VkQueryPoolCreateInfo ci = {
+        .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+        .queryType = VK_QUERY_TYPE_TIMESTAMP,
+        .queryCount = XESS_TS_SLOTS * 2u,
+    };
+    if (vk->CreateQueryPool(vk->device, &ci, NULL, &t->pool) != VK_SUCCESS || !t->pool) {
+        t->pool = VK_NULL_HANDLE;
+        return;
+    }
+    pthread_mutex_init(&t->mu, NULL);
+    t->ready = 1;
+}
+
+static void xess_timer_destroy(XessTimer *t, const WlVkDispatch *vk) {
+    if (!t->ready) return;
+    vk->DestroyQueryPool(vk->device, t->pool, NULL);
+    pthread_mutex_destroy(&t->mu);
+    memset(t, 0, sizeof *t);
+}
+
+// Frees the slots whose recordings are done, reading back the time of finished brackets first. An open bracket
+// whose recording is over never gets its end and is freed too.
+static void xess_timer_reclaim_locked(XessTimer *t, const WlVkDispatch *vk) {
+    for (uint32_t s = 0; s < XESS_TS_SLOTS; s++) {
+        XessTsSlot *e = &t->slot[s];
+        if (e->state == XTS_FREE || !wl_retire_done(vk->retire, e->tok_begin)) continue;
+        if (e->state == XTS_CLOSED) {
+            if (!wl_retire_done(vk->retire, e->tok_end)) continue;
+            uint64_t ts[2] = {0, 0};
+            if (vk->GetQueryPoolResults(vk->device, t->pool, s * 2u, 2u, sizeof ts, ts, sizeof ts[0],
+                                        VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && ts[1] >= ts[0]) {
+                double us = (double)(ts[1] - ts[0]) * (double)vk->timestamp_period * 1e-3;
+                if (us < 500000.0) t->last_us = (uint32_t)(us + 0.5);
+            }
+        }
+        e->state = XTS_FREE;
+    }
+}
+
+static void xess_timer_begin(XessTimer *t, const WlVkDispatch *vk, VkCommandBuffer cb, VkBuffer marker) {
+    if (!t->ready) return;
+    wl_retire_poll(vk->retire);
+    pthread_mutex_lock(&t->mu);
+    xess_timer_reclaim_locked(t, vk);
+    for (uint32_t s = 0; s < XESS_TS_SLOTS; s++) {
+        XessTsSlot *e = &t->slot[s];
+        if (e->state != XTS_FREE) continue;
+        *e = (XessTsSlot){XTS_OPEN, marker, cb, ++t->order, wl_retire_mark(vk->retire, cb), 0};
+        vk->CmdResetQueryPool(cb, t->pool, s * 2u, 2u);
+        vk->CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, t->pool, s * 2u);
+        break;
+    }
+    pthread_mutex_unlock(&t->mu);
+}
+
+// Returns the latest time read back (0 until the first one).
+static uint32_t xess_timer_end(XessTimer *t, const WlVkDispatch *vk, VkCommandBuffer cb, VkBuffer marker) {
+    if (!t->ready) return 0u;
+    pthread_mutex_lock(&t->mu);
+    XessTsSlot *open = NULL;
+    uint32_t open_s = 0;
+    for (uint32_t s = 0; s < XESS_TS_SLOTS; s++) {
+        XessTsSlot *e = &t->slot[s];
+        if (e->state == XTS_OPEN && e->marker == marker && e->cb == cb && (!open || e->order > open->order)) {
+            open = e;
+            open_s = s;
+        }
+    }
+    if (open) {
+        vk->CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, t->pool, open_s * 2u + 1u);
+        open->state = XTS_CLOSED;
+        open->tok_end = wl_retire_mark(vk->retire, cb);
+    }
+    uint32_t us = t->last_us;
+    pthread_mutex_unlock(&t->mu);
+    return us;
+}
 
 typedef struct {
     pthread_mutex_t mu;
@@ -209,7 +314,7 @@ typedef struct {
     WlFsr4Pipeline *pipe;
     int has_supported_npu;
     int64_t last_present_ns;
-    WlGpuTimer xess_timer;
+    XessTimer xess_timer;
 
     SeamBufEnt bufs[MAX_TRACK_BUF];
     int nbufs;
@@ -1555,10 +1660,10 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     d->pipe = d->retire ? wl_fsr4_pipe_create(v) : NULL;
     if (!d->retire) F4_LOGW("no completion tracker: the upscaler stays off on this device");
     d->has_supported_npu = detect_supported_npu(g_real_gpu_name);
-    wl_gpu_timer_init(&d->xess_timer, v);
+    xess_timer_init(&d->xess_timer, v);
 
     if (!register_device(d)) {
-        wl_gpu_timer_destroy(&d->xess_timer, &d->disp);
+        xess_timer_destroy(&d->xess_timer, &d->disp);
         if (d->pipe) wl_fsr4_pipe_destroy(d->pipe);
         wl_retire_destroy(d->retire);
         pthread_mutex_destroy(&d->pacer.mu);
@@ -1699,7 +1804,7 @@ static void VKAPI_CALL hook_vkDestroyDevice(VkDevice device, const VkAllocationC
             // Deferred releases may point into engine state, so they run before the engines are torn down.
             if (d->retire && d->disp.DeviceWaitIdle) d->disp.DeviceWaitIdle(device);
             wl_retire_flush(d->retire);
-            wl_gpu_timer_destroy(&d->xess_timer, &d->disp);
+            xess_timer_destroy(&d->xess_timer, &d->disp);
             if (d->pipe) wl_fsr4_pipe_destroy(d->pipe);
             wl_retire_destroy(d->retire);
         }
@@ -1906,8 +2011,6 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
     PFN_vkCmdUpdateBuffer down = d ? d->CmdUpdateBuffer : NULL;
     WlFsr4Mailbox *mbox = NULL;
     int is_marker = 0;
-    int timer_open = 0;
-    uint32_t timer_slot = 0;
     if (d && dstOffset == 0 && dataSize == sizeof(WlFsr4DoorbellPayload) && pData) {
         const WlFsr4DoorbellPayload *pay = (const WlFsr4DoorbellPayload *)pData;
         if (pay->magic == WLFSR4_DOORBELL_MAGIC || pay->magic == WLFSR4_HELLO_MAGIC || pay->magic == WLFSR4_TELEMETRY_MAGIC) {
@@ -1920,11 +2023,6 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
                 if (d->bufs[i].buf == dstBuffer && d->bufs[i].kind == 2) {
                     is_marker = 1;
                     pair = d->bufs[i].pair;
-                    if (pay->magic == WLFSR4_TELEMETRY_MAGIC && pay->seq != 0u) {
-                        timer_open = d->bufs[i].timer_open;
-                        timer_slot = d->bufs[i].timer_slot;
-                        d->bufs[i].timer_open = 0;
-                    }
                 }
             }
             for (int i = 0; is_marker && i < d->nbufs; i++) {
@@ -1958,26 +2056,15 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
             // Direct XeSS 3.0 DP4a execution telemetry ping from Windows bridge.
             // seq == 0: bracket start (record GPU timestamp begin before xess*Execute)
             // seq >  0: bracket end (record GPU timestamp end + update live HUD status)
-            // Each XeSS client brackets its work with begin/end on its own marker, so the query slot is kept there.
             if (pay->seq == 0u) {
-                uint32_t slot = wl_gpu_timer_begin(&d->xess_timer, &d->disp, cb);
-                pthread_mutex_lock(&g_mu);
-                for (int i = 0; i < d->nbufs; i++) {
-                    if (d->bufs[i].buf == dstBuffer && d->bufs[i].kind == 2) {
-                        d->bufs[i].timer_open = 1;
-                        d->bufs[i].timer_slot = slot;
-                        break;
-                    }
-                }
-                pthread_mutex_unlock(&g_mu);
+                xess_timer_begin(&d->xess_timer, &d->disp, cb, dstBuffer);
                 return;
             }
             static uint64_t g_xess_dispatches = 0;
             uint64_t seq = pay->seq;
             WlFsr4FrameDesc frame = mbox->slots[seq % WLFSR4_SLOTS];
-            if (timer_open) wl_gpu_timer_end(&d->xess_timer, &d->disp, cb, timer_slot);
             // 0 until a GPU timestamp result exists; mbox->tele_gpu_us is the bridge's CPU recording time.
-            uint32_t gpu_us = d->xess_timer.last_us;
+            uint32_t gpu_us = xess_timer_end(&d->xess_timer, &d->disp, cb, dstBuffer);
             g_xess_dispatches++;
             __atomic_store_n(&mbox->last_gpu_us, gpu_us, __ATOMIC_RELAXED);
             __atomic_store_n(&mbox->last_htp_us, 0u, __ATOMIC_RELAXED);
