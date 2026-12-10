@@ -1118,9 +1118,7 @@ class SessionService : Service() {
         extra.forEach { guest.add(it) }
         com.droiddeck.launcher.gpu.TpUbwcHint.forThisDevice(this)?.let { guest.add("${com.droiddeck.launcher.gpu.TpUbwcHint.ENV}=$it") }
         val clientPinned = steamHere && SessionPrefs.clientCpusOverride(this)
-        val sustained = if (!clientPinned && SessionPrefs.gameCpus(this).isEmpty() && SessionPrefs.paceCores(this)) {
-            CpuCores.sustainedCores()
-        } else ""
+        val sustained = SessionPrefs.sustainedCoresIfActive(this)
         if (clientPinned) {
             guest.add("DD_CLIENT_CPUS=" + CpuCores.listOrAll(SessionPrefs.clientCpus(this)))
         } else if (sustained.isNotEmpty()) {

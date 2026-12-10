@@ -45,4 +45,12 @@ class GameThreadHintsTest {
         assertFalse(GameThreadHints.holdsPace(105.0, 120.0))
         assertFalse(GameThreadHints.holdsPace(3.0, 120.0))
     }
+
+    @Test fun `measured fps divides frame delta by elapsed seconds and rejects invalid intervals`() {
+        assertEquals(25.0, GameThreadHints.measuredFps(100L, 1_000_000_000L, 190L, 4_600_000_000L), 0.01)
+        assertEquals(60.0, GameThreadHints.measuredFps(0L, 0L, 180L, 3_000_000_000L), 0.01)
+        assertEquals(0.0, GameThreadHints.measuredFps(100L, 1_000L, 130L, 1_000L), 0.0)
+        assertEquals(0.0, GameThreadHints.measuredFps(100L, 2_000L, 130L, 1_000L), 0.0)
+        assertEquals(0.0, GameThreadHints.measuredFps(100L, 1_000L, 90L, 2_000_000_000L), 0.0)
+    }
 }

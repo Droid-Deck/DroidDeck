@@ -52,7 +52,7 @@ object GameThreadHints {
         val scanner = Scanner()
         var session: PerformanceHintManager.Session? = null
         var boosted = emptySet<Int>()
-        val frames = ArrayDeque<Long>()
+        val frames = ArrayDeque<Pair<Long, Long>>()
         var pacedFor = 0
         var tick = 0
         try {
@@ -64,9 +64,11 @@ object GameThreadHints {
                 val targetNs = targetDurationNs(SessionState.fpsLimit, SessionState.refreshHz, thermal)
                 if (tick++ % scanEvery == 0) {
                     val busy = scanner.sample()
-                    frames.addLast(WaylandCompositor.gameFrameCount())
+                    frames.addLast(WaylandCompositor.gameFrameCount() to System.nanoTime())
                     if (frames.size > PACE_WINDOW_S + 1) frames.removeFirst()
-                    val fps = (frames.last() - frames.first()).toDouble() / (frames.size - 1).coerceAtLeast(1)
+                    val first = frames.first()
+                    val last = frames.last()
+                    val fps = measuredFps(first.first, first.second, last.first, last.second)
                     val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, SessionState.refreshHz.toDouble())
                     pacedFor = if (paced) pacedFor + 1 else 0
                     val spare = pm.isPowerSaveMode || thermal >= PowerManager.THERMAL_STATUS_LIGHT
@@ -121,6 +123,13 @@ object GameThreadHints {
         if (contentFps <= 0) return targetNs * 11 / 10
         val frameNs = 1_000_000_000L / contentFps
         return if (frameNs > targetNs) frameNs.coerceAtMost(targetNs * 11 / 10) else targetNs
+    }
+
+    internal fun measuredFps(firstCount: Long, firstTimeNs: Long, lastCount: Long, lastTimeNs: Long): Double {
+        val elapsedNs = lastTimeNs - firstTimeNs
+        if (elapsedNs <= 0L) return 0.0
+        val delta = lastCount - firstCount
+        return if (delta <= 0L) 0.0 else delta * 1_000_000_000.0 / elapsedNs
     }
 
     internal fun holdsPace(fps: Double, refreshHz: Double): Boolean =

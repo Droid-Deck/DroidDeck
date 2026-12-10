@@ -66,6 +66,12 @@ class GameEnvironmentStoreTest {
         assertEquals("\n", live.readText())
 
         SessionPrefs.setPaceCores(context, true)
+        SessionPrefs.setClientCpusOverride(context, true)
+        assertEquals("", SessionPrefs.sustainedCoresIfActive(context, sustainedOverride = "0,1,2,3,4,5"))
+        GameEnvironmentStore.publishGameCores(context, sustainedOverride = "0,1,2,3,4,5")
+        assertEquals("\n", live.readText())
+
+        SessionPrefs.setClientCpusOverride(context, false)
         SessionPrefs.setGameCpus(context, com.droiddeck.launcher.core.CpuCores.format(all.toSet()))
         GameEnvironmentStore.publishGameCores(context, sustainedOverride = "0,1,2,3,4,5")
         assertEquals("\n", live.readText())

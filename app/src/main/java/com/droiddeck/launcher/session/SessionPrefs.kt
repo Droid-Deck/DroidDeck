@@ -1012,11 +1012,15 @@ object SessionPrefs {
         GameEnvironmentStore.publishGameCores(context)
     }
 
+    fun sustainedCoresIfActive(context: Context, sustainedOverride: String? = null): String =
+        if (!clientCpusOverride(context) && gameCpus(context).isEmpty() && paceCores(context)) {
+            sustainedOverride ?: com.droiddeck.launcher.core.CpuCores.sustainedCores()
+        } else ""
+
     fun effectiveGameCpus(context: Context, sustainedOverride: String? = null): String {
         val explicit = gameCpus(context)
         if (explicit.isNotEmpty()) return com.droiddeck.launcher.core.CpuCores.restrictionOrEmpty(explicit)
-        if (clientCpusOverride(context) || !paceCores(context)) return ""
-        return sustainedOverride ?: com.droiddeck.launcher.core.CpuCores.sustainedCores()
+        return sustainedCoresIfActive(context, sustainedOverride)
     }
 
     fun noXalia(context: Context): Boolean = prefs(context).getBoolean("noXalia", true)
