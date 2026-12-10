@@ -128,6 +128,8 @@ typedef struct {
     uint32_t usage;
     int kind; // 1 = mailbox candidate, 2 = marker candidate
     VkBuffer pair; // marker: the mailbox its thread created just before it (each bridge creates its mailbox, then its marker)
+    int timer_open; // marker: an XeSS telemetry begin is waiting for its end
+    uint32_t timer_slot;
 } SeamBufEnt;
 
 // A mailbox-sized mapping made while a mailbox candidate had no memory bound yet: without a VkPhysicalDevice the
@@ -197,7 +199,6 @@ typedef struct {
     int has_supported_npu;
     int64_t last_present_ns;
     WlGpuTimer xess_timer;
-    uint32_t xess_timer_slot;
 
     SeamBufEnt bufs[MAX_TRACK_BUF];
     int nbufs;
@@ -1847,6 +1848,8 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
     PFN_vkCmdUpdateBuffer down = d ? d->CmdUpdateBuffer : NULL;
     WlFsr4Mailbox *mbox = NULL;
     int is_marker = 0;
+    int timer_open = 0;
+    uint32_t timer_slot = 0;
     if (d && dstOffset == 0 && dataSize == sizeof(WlFsr4DoorbellPayload) && pData) {
         const WlFsr4DoorbellPayload *pay = (const WlFsr4DoorbellPayload *)pData;
         if (pay->magic == WLFSR4_DOORBELL_MAGIC || pay->magic == WLFSR4_HELLO_MAGIC || pay->magic == WLFSR4_TELEMETRY_MAGIC) {
@@ -1856,7 +1859,15 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
             VkBuffer pair = VK_NULL_HANDLE;
             WlFsr4Mailbox *by_seq = NULL, *last = NULL, *paired = NULL;
             for (int i = 0; i < d->nbufs; i++) {
-                if (d->bufs[i].buf == dstBuffer && d->bufs[i].kind == 2) { is_marker = 1; pair = d->bufs[i].pair; }
+                if (d->bufs[i].buf == dstBuffer && d->bufs[i].kind == 2) {
+                    is_marker = 1;
+                    pair = d->bufs[i].pair;
+                    if (pay->magic == WLFSR4_TELEMETRY_MAGIC && pay->seq != 0u) {
+                        timer_open = d->bufs[i].timer_open;
+                        timer_slot = d->bufs[i].timer_slot;
+                        d->bufs[i].timer_open = 0;
+                    }
+                }
             }
             for (int i = 0; is_marker && i < d->nbufs; i++) {
                 if (d->bufs[i].kind != 1 || !d->bufs[i].mapped) continue;
@@ -1889,14 +1900,24 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
             // Direct XeSS 3.0 DP4a execution telemetry ping from Windows bridge.
             // seq == 0: bracket start (record GPU timestamp begin before xess*Execute)
             // seq >  0: bracket end (record GPU timestamp end + update live HUD status)
+            // Each XeSS client brackets its work with begin/end on its own marker, so the query slot is kept there.
             if (pay->seq == 0u) {
-                d->xess_timer_slot = wl_gpu_timer_begin(&d->xess_timer, &d->disp, cb);
+                uint32_t slot = wl_gpu_timer_begin(&d->xess_timer, &d->disp, cb);
+                pthread_mutex_lock(&g_mu);
+                for (int i = 0; i < d->nbufs; i++) {
+                    if (d->bufs[i].buf == dstBuffer && d->bufs[i].kind == 2) {
+                        d->bufs[i].timer_open = 1;
+                        d->bufs[i].timer_slot = slot;
+                        break;
+                    }
+                }
+                pthread_mutex_unlock(&g_mu);
                 return;
             }
             static uint64_t g_xess_dispatches = 0;
             uint64_t seq = pay->seq;
             WlFsr4FrameDesc frame = mbox->slots[seq % WLFSR4_SLOTS];
-            wl_gpu_timer_end(&d->xess_timer, &d->disp, cb, d->xess_timer_slot);
+            if (timer_open) wl_gpu_timer_end(&d->xess_timer, &d->disp, cb, timer_slot);
             uint32_t gpu_us = d->xess_timer.last_us;
             if (gpu_us == 0u) gpu_us = __atomic_load_n(&mbox->tele_gpu_us, __ATOMIC_RELAXED);
             g_xess_dispatches++;
