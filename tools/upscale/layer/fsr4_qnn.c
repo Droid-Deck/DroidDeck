@@ -69,7 +69,8 @@ typedef struct {
 
 static pthread_mutex_t g_rt_mu = PTHREAD_MUTEX_INITIALIZER;
 static qnn_rt g_rt;
-static char g_qnn_last_err[64] = "none";
+// Per thread: the Lite and Full NPU workers can fail their inits at the same time and each reads its own reason.
+static __thread char g_qnn_last_err[64] = "none";
 
 static void set_qnn_err(const char *fmt, ...) {
     va_list ap;

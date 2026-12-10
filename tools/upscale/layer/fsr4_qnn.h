@@ -81,6 +81,7 @@ int          wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot,
 int          wl_fsr4_qnn_set_power_mode(const char *power_mode);
 const char  *wl_fsr4_qnn_get_power_mode(void);
 void         wl_fsr4_pin_worker_non_prime(const char *worker_name);
+// Reason for the calling thread's last failed init or precompile.
 const char  *wl_fsr4_qnn_last_error(void);
 void         wl_fsr4_qnn_free(wl_fsr4_qnn *q);
 // Writes <fsr4_dir>/<htp arch>/<name>; returns 0 when it does not fit or an argument is missing.
