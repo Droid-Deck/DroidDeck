@@ -2029,7 +2029,7 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
     }
     val sharpness = com.droiddeck.launcher.core.GameUpscaler.sharpnessSteps.map { it to stringResource(R.string.game_upscaler_sharpness_value, it) }
     val waitingText = stringResource(R.string.game_upscaler_waiting)
-    /** Saved for the game; the running layer follows engine and sharpness at once, and stays on in Auto. */
+    /** Saved for the game; when it is the game running, its layer follows engine and sharpness at once, and stays on in Auto. */
     fun applyChoice(next: com.droiddeck.launcher.core.GameUpscaler.Choice?) {
         choice = next
         val request = saveRequests.incrementAndGet()
@@ -2044,6 +2044,9 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
                 com.droiddeck.launcher.session.UpscaleComponent.ensure(context,
                     com.droiddeck.launcher.session.UpscaleComponent.groups(com.droiddeck.launcher.core.GameUpscaler.Engine.XESS, npuHere))
             }
+            // The control file belongs to the game started last (droiddeck-game-env writes it at each launch): another
+            // game's profile is only saved.
+            if (com.droiddeck.launcher.session.UpscaleComponent.launchScan(context)?.appId != scope) engine = null
             engine?.let { com.droiddeck.launcher.session.UpscaleComponent.writeControl(context, it, live.sharpness, live.npuSync, enabled = next != null) }
             val failure = runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.setGameUpscaler(context, scope, next) }.exceptionOrNull()
             // The live change stays; the rows go back to what the profile still holds, unless a newer pick followed.
