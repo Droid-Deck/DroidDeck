@@ -302,7 +302,6 @@ typedef struct {
     PFN_vkQueueSubmit QueueSubmit;
     PFN_vkQueueSubmit2 QueueSubmit2;
     PFN_vkQueueSubmit2KHR QueueSubmit2KHR;
-    PFN_vkQueueWaitIdle QueueWaitIdle;
     PFN_vkCreateFence CreateFence;
     PFN_vkDestroyFence DestroyFence;
     PFN_vkWaitForFences WaitForFences;
@@ -1752,7 +1751,6 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     LOAD_DEV(QueueSubmit);
     LOAD_DEV(QueueSubmit2);
     LOAD_DEV(QueueSubmit2KHR);
-    LOAD_DEV(QueueWaitIdle);
     LOAD_DEV(CreateFence);
     LOAD_DEV(DestroyFence);
     LOAD_DEV(WaitForFences);
@@ -1845,7 +1843,7 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     #undef LOAD_V
 
     WlRetireDispatch rd = {
-        .device = *pDevice, .QueueSubmit = d->QueueSubmit, .QueueWaitIdle = d->QueueWaitIdle,
+        .device = *pDevice, .QueueSubmit = d->QueueSubmit,
         .CreateFence = d->CreateFence, .DestroyFence = d->DestroyFence, .GetFenceStatus = d->GetFenceStatus,
         .ResetFences = d->ResetFences, .DestroyImageView = v->DestroyImageView, .DestroyImage = v->DestroyImage,
         .DestroyBuffer = v->DestroyBuffer, .FreeMemory = v->FreeMemory,

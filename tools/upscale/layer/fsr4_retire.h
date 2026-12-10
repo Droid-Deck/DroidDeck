@@ -37,7 +37,8 @@
 // A recording is done when it can no longer execute: it was discarded (cb begun again, reset, freed, its pool reset
 // or destroyed) and every submission of it has completed; or it was begun ONE_TIME_SUBMIT and its one submission has
 // completed. Submissions complete when a fence the layer queues right behind the game's submit signals (an empty
-// vkQueueSubmit signals only after all earlier work on that queue). Secondary command buffers count as done only when
+// vkQueueSubmit signals only after all earlier work on that queue; when it cannot be queued, the next one queued on
+// that queue covers the submission too). Secondary command buffers count as done only when
 // discarded (they run inside a primary the tracker does not follow).
 #pragma once
 
@@ -71,7 +72,6 @@ void          wl_retire_poll(WlRetire *r);
 typedef struct {
     VkDevice                  device;
     PFN_vkQueueSubmit         QueueSubmit;
-    PFN_vkQueueWaitIdle       QueueWaitIdle;
     PFN_vkCreateFence         CreateFence;
     PFN_vkDestroyFence        DestroyFence;
     PFN_vkGetFenceStatus      GetFenceStatus;
@@ -92,7 +92,8 @@ void wl_retire_on_reset(WlRetire *r, VkCommandBuffer cb);
 void wl_retire_on_free(WlRetire *r, uint32_t n, const VkCommandBuffer *cbs);
 void wl_retire_on_pool_reset(WlRetire *r, VkCommandPool pool);
 void wl_retire_on_pool_destroy(WlRetire *r, VkCommandPool pool);
-// After the game's submit returned VK_SUCCESS, still inside the game's call (the queue's external sync is held).
+// After the game's submit returned VK_SUCCESS, still inside the game's call (the queue's external sync is held). Never
+// waits.
 void wl_retire_on_submit(WlRetire *r, VkQueue queue, uint32_t n, const VkSubmitInfo *submits);
 void wl_retire_on_submit2(WlRetire *r, VkQueue queue, uint32_t n, const VkSubmitInfo2 *submits);
 // With the device idle: every recording counts as done and all deferred callbacks run; later marks return 0 and

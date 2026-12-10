@@ -46,6 +46,11 @@ typedef struct {
 enum { FENCE_FREE = 0, FENCE_RESERVED, FENCE_BUSY };
 
 typedef struct {
+    VkQueue queue;
+    WlRetireToken tok;
+} Carry;
+
+typedef struct {
     VkFence fence;
     int state;
     WlRetireToken *cover;     // recordings whose submission this fence completes
@@ -69,6 +74,8 @@ struct WlRetire {
     uint32_t nfence;
     Deferred *deferred;       // ascending tok; each runs once no recording up to its tok is live
     Deferred *orphans;        // deferred on TOK_UNTRACKED: run at flush
+    Carry *carry;             // submitted recordings whose completion fence could not be queued yet
+    uint32_t ncarry, carry_cap;
 };
 
 static int live_now(WlRetire *r) {
@@ -517,29 +524,60 @@ typedef struct {
     uint32_t n, cap;
 } TokList;
 
-static void submit_cb_locked(WlRetire *r, VkCommandBuffer cb, TokList *l) {
-    Rec *x = rec_current(r, cb_find(r, cb));
-    if (!x) return;
+static int tok_push(TokList *l, WlRetireToken tok) {
     if (l->n == l->cap) {
         uint32_t cap = l->cap * 2u;
         WlRetireToken *t = (WlRetireToken *)malloc(cap * sizeof *t);
-        // Without room the recording is not counted: it then waits for the game to discard the command buffer,
-        // which the game may only do once this submission has completed.
-        if (!t) return;
+        if (!t) return 0;
         memcpy(t, l->tok, l->n * sizeof *t);
         if (l->tok != l->local) free(l->tok);
         l->tok = t;
         l->cap = cap;
     }
-    x->pending++;
-    if (x->one_time) x->closed = 1;
-    l->tok[l->n++] = x->tok;
+    l->tok[l->n++] = tok;
+    return 1;
 }
 
-// Queues a fence behind the submission that put the recordings in l on the queue; unlocks r->mu.
+static void submit_cb_locked(WlRetire *r, VkCommandBuffer cb, TokList *l) {
+    Rec *x = rec_current(r, cb_find(r, cb));
+    // Without room the recording is not counted: it then waits for the game to discard the command buffer, which the
+    // game may only do once this submission has completed.
+    if (!x || !tok_push(l, x->tok)) return;
+    x->pending++;
+    if (x->one_time) x->closed = 1;
+}
+
+// Keeps the submissions whose completion fence could not be queued: the next fence queued on the same queue signals
+// after them too. Returns 0 when there is no room (they then stay pending until the device is idle at destruction).
+static int carry_add_locked(WlRetire *r, VkQueue queue, const TokList *l) {
+    uint32_t need = r->ncarry + l->n;
+    if (need > r->carry_cap) {
+        uint32_t cap = r->carry_cap ? r->carry_cap : 16u;
+        while (cap < need) cap *= 2u;
+        Carry *c = (Carry *)realloc(r->carry, cap * sizeof *c);
+        if (!c) return 0;
+        r->carry = c;
+        r->carry_cap = cap;
+    }
+    for (uint32_t i = 0; i < l->n; i++) r->carry[r->ncarry + i] = (Carry){queue, l->tok[i]};
+    r->ncarry = need;
+    return 1;
+}
+
+// Moves the carried submissions of this queue into l, so the fence queued now covers them.
+static void carry_take_locked(WlRetire *r, VkQueue queue, TokList *l) {
+    for (uint32_t i = 0; i < r->ncarry;) {
+        if (r->carry[i].queue == queue && tok_push(l, r->carry[i].tok)) r->carry[i] = r->carry[--r->ncarry];
+        else i++;
+    }
+}
+
+// Queues a fence behind the submission that put the recordings in l on the queue; unlocks r->mu. Never waits: a game
+// may submit work that waits for a semaphore it signals from the host only after its submit has returned.
 static void submit_finish(WlRetire *r, VkQueue queue, TokList *l) {
     DList ready;
     dlist_init(&ready);
+    if (r->ncarry) carry_take_locked(r, queue, l);
     if (l->n == 0) {
         pthread_mutex_unlock(&r->mu);
         return;
@@ -555,11 +593,6 @@ static void submit_finish(WlRetire *r, VkQueue queue, TokList *l) {
 
     // The empty batch signals once everything submitted to this queue before it has completed.
     VkResult sr = fence != VK_NULL_HANDLE ? r->vk.QueueSubmit(queue, 0, NULL, fence) : VK_ERROR_OUT_OF_HOST_MEMORY;
-    VkResult wr = VK_SUCCESS;
-    if (sr != VK_SUCCESS) {
-        wr = r->vk.QueueWaitIdle ? r->vk.QueueWaitIdle(queue) : VK_ERROR_OUT_OF_HOST_MEMORY;
-        dd_upscale_log(DD_LOG_WARN, RT_TAG, "completion fence not queued (%d); waited for the queue (%d)", sr, wr);
-    }
 
     pthread_mutex_lock(&r->mu);
     if (sr == VK_SUCCESS) {
@@ -569,10 +602,12 @@ static void submit_finish(WlRetire *r, VkQueue queue, TokList *l) {
             r->fences[fi].ncover = 0;
             r->fences[fi].state = FENCE_FREE;
         }
-        // Without a completed wait the recordings stay pending until the device is idle at destruction.
-        if (wr == VK_SUCCESS || wr == VK_ERROR_DEVICE_LOST) {
+        if (sr == VK_ERROR_DEVICE_LOST) {
+            // A lost device runs nothing more.
             FenceEnt tmp = { .cover = l->tok, .ncover = l->n };
             fence_complete(r, &tmp, &ready);
+        } else if (!carry_add_locked(r, queue, l)) {
+            dd_upscale_log(DD_LOG_WARN, RT_TAG, "completion fence not queued (%d); its work counts as pending until the device is destroyed", sr);
         }
     }
     poll_fences_locked(r, &ready);
@@ -624,6 +659,7 @@ void wl_retire_flush(WlRetire *r) {
         dlist_push(&ready, d);
     }
     for (uint32_t i = 0; i < r->nfence; i++) r->fences[i].ncover = 0;
+    r->ncarry = 0;
     pthread_mutex_unlock(&r->mu);
     dlist_run(&ready);
 }
@@ -636,6 +672,7 @@ void wl_retire_destroy(WlRetire *r) {
         free(r->fences[i].cover);
     }
     free(r->fences);
+    free(r->carry);
     free(r->recs);
     free(r->cbs);
     pthread_mutex_destroy(&r->mu);
