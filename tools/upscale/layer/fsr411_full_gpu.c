@@ -36,6 +36,7 @@ enum {
     F411_UH            = 1080u,
     F411_DESC_COUNT    = 128u,
     F411_DESC_SLOTS    = 8u,   /* 4 frames x (pre + post descriptor buffers) */
+    F411_DESC_SLOTS_MAX = 32u, /* the pairs grow to this while recordings still use every pair */
     F411_SCRATCH_BYTES = 20880256u,
     F411_CONST_BYTES   = 2048u,
     F411_PASS_COUNT    = 28u,
@@ -100,6 +101,7 @@ typedef struct {
     VkFormat fmt;
     VkImageAspectFlags aspect;
     VkImageView view;
+    WlRetireToken tok; // newest recording that may use the view
 } F411ViewEnt;
 
 struct WlFsr411FullGpu {
@@ -116,15 +118,18 @@ struct WlFsr411FullGpu {
     int direct_out_logged;
     int skip_spd_logged;
     int last_preset;
-    int last_preset_slot[F411_DESC_SLOTS];
+    int last_preset_slot[F411_DESC_SLOTS_MAX];
 
     VkSampler sampler;
     VkDescriptorSetLayout dsl[4];
     VkPipelineLayout pipe_lay;
     VkDeviceSize dsl_sizes[3], dsl_offs[3], mut_stride;
 
-    F411Buf desc_buf[F411_DESC_SLOTS][3];
-    F411Buf const_buf[F411_DESC_SLOTS];
+    F411Buf desc_buf[F411_DESC_SLOTS_MAX][3];
+    F411Buf const_buf[F411_DESC_SLOTS_MAX];
+    WlRetireToken pair_tok[F411_DESC_SLOTS_MAX / 2]; // recording that last used the pre/post slot pair
+    uint32_t ndesc;                                   // slots created (always pairs)
+    uint32_t pair_idx;
     F411Buf scratch_buf;
 
     F411Img img_hist, img_reproj, img_recurrent, img_out;
@@ -134,7 +139,6 @@ struct WlFsr411FullGpu {
     F411ViewEnt vcache[F411_VIEW_CACHE];
     int vcache_n;
 
-    uint64_t frame_idx;
     uint64_t dispatches;
     float prev_pre_exp;
     float prev_jx, prev_jy;
@@ -882,6 +886,55 @@ static int f411_bind_npu_vk_resources(WlFsr411FullGpu *p) {
     return 1;
 }
 
+// Creates descriptor slot s (constants + 3 descriptor buffers). NULL on success, else the failure reason.
+static const char *f411_make_desc_slot(WlFsr411FullGpu *p, uint32_t s) {
+    VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    if (!f411_make_buf(p, F411_CONST_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                       host, 1, 1, &p->const_buf[s])) {
+        return "411_const_fail";
+    }
+    for (int i = 0; i < 3; i++) {
+        VkBufferUsageFlags u = (i == 0) ? VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT
+                                        : VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT;
+        if (!f411_make_buf(p, p->dsl_sizes[i] ? p->dsl_sizes[i] : 4096u, u, host, 1, 1, &p->desc_buf[s][i])) {
+            return "411_desc_fail";
+        }
+        memset(p->desc_buf[s][i].mapped, 0, (size_t)p->desc_buf[s][i].size);
+    }
+    f411_write_buf_desc(p, (int)s, 11u, &p->scratch_buf);
+    f411_write_buf_desc(p, (int)s, 62u, &p->scratch_buf);
+    p->last_preset_slot[s] = -1;
+    return NULL;
+}
+
+// Takes a pre/post descriptor slot pair whose last recording is done (never one the game can still run), growing up
+// to F411_DESC_SLOTS_MAX slots when every pair is in use. -1 = none free: the caller falls back for this frame.
+static int f411_acquire_pair(WlFsr411FullGpu *p, WlRetireToken tok) {
+    uint32_t npairs = p->ndesc / 2u;
+    for (uint32_t n = 0; n < npairs; n++) {
+        uint32_t k = (p->pair_idx + n) % npairs;
+        if (wl_retire_done(p->vk.retire, p->pair_tok[k])) {
+            p->pair_idx = (k + 1u) % npairs;
+            p->pair_tok[k] = tok;
+            return (int)k;
+        }
+    }
+    if (p->ndesc < F411_DESC_SLOTS_MAX) {
+        uint32_t s = p->ndesc;
+        if (!f411_make_desc_slot(p, s) && !f411_make_desc_slot(p, s + 1u)) {
+            p->ndesc += 2u;
+            p->pair_idx = 0u;
+            p->pair_tok[s / 2u] = tok;
+            return (int)(s / 2u);
+        }
+        for (uint32_t i = s; i < s + 2u; i++) {
+            f411_free_buf(p, &p->const_buf[i]);
+            for (int j = 0; j < 3; j++) f411_free_buf(p, &p->desc_buf[i][j]);
+        }
+    }
+    return -1;
+}
+
 WlFsr411FullGpu *wl_fsr411_full_gpu_create(const WlVkDispatch *vk, const char *fsr4_dir, const char *power_mode) {
     if (!vk || !vk->device || !fsr4_dir) return NULL;
     WlFsr411FullGpu *p = (WlFsr411FullGpu *)calloc(1, sizeof *p);
@@ -890,7 +943,7 @@ WlFsr411FullGpu *wl_fsr411_full_gpu_create(const WlVkDispatch *vk, const char *f
     snprintf(p->dir, sizeof p->dir, "%s", fsr4_dir);
     snprintf(p->power_mode, sizeof p->power_mode, "%s", (power_mode && *power_mode) ? power_mode : "balanced");
     p->last_preset = -1;
-    for (uint32_t i = 0; i < F411_DESC_SLOTS; i++) p->last_preset_slot[i] = -1;
+    for (uint32_t i = 0; i < F411_DESC_SLOTS_MAX; i++) p->last_preset_slot[i] = -1;
     pthread_mutex_init(&p->npu_mu, NULL);
     pthread_cond_init(&p->npu_cv, NULL);
     pthread_cond_init(&p->npu_done_cv, NULL);
@@ -1019,28 +1072,18 @@ WlFsr411FullGpu *wl_fsr411_full_gpu_create(const WlVkDispatch *vk, const char *f
         snprintf(p->fail_reason, sizeof p->fail_reason, "411_pl_fail"); return p;
     }
 
-    VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     if (!f411_make_buf(p, F411_SCRATCH_BYTES,
                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 1, 0, &p->scratch_buf)) {
         snprintf(p->fail_reason, sizeof p->fail_reason, "411_scratch_fail"); return p;
     }
     for (uint32_t s = 0; s < F411_DESC_SLOTS; s++) {
-        if (!f411_make_buf(p, F411_CONST_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                           host, 1, 1, &p->const_buf[s])) {
-            snprintf(p->fail_reason, sizeof p->fail_reason, "411_const_fail"); return p;
+        const char *err = f411_make_desc_slot(p, s);
+        if (err) {
+            snprintf(p->fail_reason, sizeof p->fail_reason, "%s", err); return p;
         }
-        for (int i = 0; i < 3; i++) {
-            VkBufferUsageFlags u = (i == 0) ? VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT
-                                            : VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT;
-            if (!f411_make_buf(p, p->dsl_sizes[i] ? p->dsl_sizes[i] : 4096u, u, host, 1, 1, &p->desc_buf[s][i])) {
-                snprintf(p->fail_reason, sizeof p->fail_reason, "411_desc_fail"); return p;
-            }
-            memset(p->desc_buf[s][i].mapped, 0, (size_t)p->desc_buf[s][i].size);
-        }
-        f411_write_buf_desc(p, (int)s, 11u, &p->scratch_buf);
-        f411_write_buf_desc(p, (int)s, 62u, &p->scratch_buf);
     }
+    p->ndesc = F411_DESC_SLOTS;
 
     VkImageUsageFlags rw = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
                            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -1094,10 +1137,22 @@ const char *wl_fsr411_full_gpu_fail_reason(const WlFsr411FullGpu *p) {
     return (p && p->fail_reason[0]) ? p->fail_reason : "ok";
 }
 
-static VkImageView f411_get_view(WlFsr411FullGpu *p, VkImage img, VkFormat fmt, VkImageAspectFlags asp) {
+static VkImageView f411_get_view(WlFsr411FullGpu *p, VkImage img, VkFormat fmt, VkImageAspectFlags asp, WlRetireToken tok) {
     for (int i = 0; i < p->vcache_n; i++) {
-        if (p->vcache[i].img == img && p->vcache[i].fmt == fmt && p->vcache[i].aspect == asp)
+        if (p->vcache[i].img == img && p->vcache[i].fmt == fmt && p->vcache[i].aspect == asp) {
+            if (tok > p->vcache[i].tok) p->vcache[i].tok = tok;
             return p->vcache[i].view;
+        }
+    }
+    // Full cache: replace the entry with the oldest token once every recording up to it is done (then no recording
+    // can use its view). Otherwise keep all views and decline: the caller falls back for this frame.
+    int victim = -1;
+    if (p->vcache_n >= (int)F411_VIEW_CACHE) {
+        victim = 0;
+        for (int i = 1; i < p->vcache_n; i++) {
+            if (p->vcache[i].tok < p->vcache[victim].tok) victim = i;
+        }
+        if (!wl_retire_done_through(p->vk.retire, p->vcache[victim].tok)) return VK_NULL_HANDLE;
     }
     VkImageViewCreateInfo ci = {
         VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, img, VK_IMAGE_VIEW_TYPE_2D, fmt,
@@ -1105,8 +1160,27 @@ static VkImageView f411_get_view(WlFsr411FullGpu *p, VkImage img, VkFormat fmt, 
     };
     VkImageView v = VK_NULL_HANDLE;
     if (p->vk.CreateImageView(p->vk.device, &ci, NULL, &v) != VK_SUCCESS) return VK_NULL_HANDLE;
-    if (p->vcache_n < F411_VIEW_CACHE) p->vcache[p->vcache_n++] = (F411ViewEnt){ img, fmt, asp, v };
+    if (victim >= 0) {
+        wl_retire_defer_destroy(p->vk.retire, p->vcache[victim].tok, WL_RETIRE_IMAGE_VIEW,
+                                (uint64_t)(uintptr_t)p->vcache[victim].view);
+        p->vcache[victim] = (F411ViewEnt){ img, fmt, asp, v, tok };
+    } else {
+        p->vcache[p->vcache_n++] = (F411ViewEnt){ img, fmt, asp, v, tok };
+    }
     return v;
+}
+
+void wl_fsr411_full_gpu_forget_image(WlFsr411FullGpu *p, VkImage img) {
+    if (!p || img == VK_NULL_HANDLE) return;
+    for (int i = 0; i < p->vcache_n;) {
+        if (p->vcache[i].img == img) {
+            wl_retire_defer_destroy(p->vk.retire, p->vcache[i].tok, WL_RETIRE_IMAGE_VIEW,
+                                    (uint64_t)(uintptr_t)p->vcache[i].view);
+            p->vcache[i] = p->vcache[--p->vcache_n];
+        } else {
+            i++;
+        }
+    }
 }
 
 static void f411_img_bar2(WlFsr411FullGpu *p, VkCommandBuffer cb, VkImage img, VkImageAspectFlags asp,
@@ -1238,6 +1312,9 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
                    p->ev_e1[0] && p->ev_e1[1] && p->ev_e2[0] && p->ev_e2[1];
     if (active_npu && npu_sync && !use_sync) active_npu = 0;
 
+    wl_retire_poll(p->vk.retire);
+    WlRetireToken tok = wl_retire_mark(p->vk.retire, cb);
+
     // NPU graph uses performance (1080p) weights; GPU mode selects quality or performance by ratio
     int preset = active_npu ? 1 : ((ow * 10u >= rw * 18u) ? 1 : 0);
     if (!f411_load_preset(p, preset)) {
@@ -1251,11 +1328,11 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     F411Preset *pr = &p->presets[preset];
 
     VkImageView vcol = frame->color.vk_view ? (VkImageView)(uintptr_t)frame->color.vk_view
-                                            : f411_get_view(p, color_img, color_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
+                                            : f411_get_view(p, color_img, color_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok);
     VkImageView vdep = frame->depth.vk_view ? (VkImageView)(uintptr_t)frame->depth.vk_view
-                                            : f411_get_view(p, depth_img, depth_fmt, VK_IMAGE_ASPECT_DEPTH_BIT);
+                                            : f411_get_view(p, depth_img, depth_fmt, VK_IMAGE_ASPECT_DEPTH_BIT, tok);
     VkImageView vmv  = frame->motion.vk_view ? (VkImageView)(uintptr_t)frame->motion.vk_view
-                                             : f411_get_view(p, motion_img, motion_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
+                                             : f411_get_view(p, motion_img, motion_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok);
     if (!vcol || !vdep || !vmv) {
         if (out_reason) *out_reason = "411_view_fail";
         return 0;
@@ -1269,7 +1346,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     VkImageView vout_target = p->img_out.view;
     if (direct_out) {
         VkImageView vdir = frame->output.vk_view ? (VkImageView)(uintptr_t)frame->output.vk_view
-                                                 : f411_get_view(p, out_img, out_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
+                                                 : f411_get_view(p, out_img, out_fmt, VK_IMAGE_ASPECT_COLOR_BIT, tok);
         if (vdir) {
             vout_target = vdir;
             if (!p->direct_out_logged) {
@@ -1279,6 +1356,14 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         } else {
             direct_out = 0;
         }
+    }
+
+    // Nothing is recorded yet, so without a free slot pair this frame falls back and no pair a pending recording uses
+    // changes.
+    int pair = f411_acquire_pair(p, tok);
+    if (pair < 0) {
+        if (out_reason) *out_reason = "411_slots_busy";
+        return 0;
     }
 
     uint32_t tslot = wl_gpu_timer_begin(&p->timer, &p->vk, cb);
@@ -1466,7 +1551,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         }
     }
 
-    int base_slot = (int)((p->frame_idx & 3u) * 2u);
+    int base_slot = pair * 2;
     int slot_pre  = base_slot;
     int slot_post = base_slot + 1;
 
@@ -1888,7 +1973,6 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
 
     wl_gpu_timer_end(&p->timer, &p->vk, cb, tslot);
     p->last_preset = preset;
-    p->frame_idx++;
     p->dispatches++;
     if (out_gpu_us) *out_gpu_us = p->timer.last_us;
     if (out_htp_us) *out_htp_us = active_npu ? p->last_htp_us : 0u;
@@ -1941,7 +2025,7 @@ void wl_fsr411_full_gpu_destroy(WlFsr411FullGpu *p) {
     f411_free_img(p, &p->img_exp_at);
     f411_free_img(p, &p->img_exp_mip);
     f411_free_buf(p, &p->scratch_buf);
-    for (uint32_t s = 0; s < F411_DESC_SLOTS; s++) {
+    for (uint32_t s = 0; s < F411_DESC_SLOTS_MAX; s++) {
         f411_free_buf(p, &p->const_buf[s]);
         for (int i = 0; i < 3; i++) f411_free_buf(p, &p->desc_buf[s][i]);
     }

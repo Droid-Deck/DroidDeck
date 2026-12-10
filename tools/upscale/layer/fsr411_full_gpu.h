@@ -28,6 +28,9 @@ int              wl_fsr411_full_gpu_is_ready(const WlFsr411FullGpu *ctx);
 int              wl_fsr411_full_gpu_is_npu_ready(const WlFsr411FullGpu *ctx);
 const char      *wl_fsr411_full_gpu_npu_state(const WlFsr411FullGpu *ctx);
 const char      *wl_fsr411_full_gpu_fail_reason(const WlFsr411FullGpu *ctx);
+// Drops the cached views of img (destroyed once no recording can use them) so a new image that gets the same handle
+// never receives them. Call before the image is destroyed, under the pipeline lock.
+void             wl_fsr411_full_gpu_forget_image(WlFsr411FullGpu *ctx, VkImage img);
 
 int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *ctx, VkCommandBuffer cb,
                                 const WlFsr4FrameDesc *frame,
