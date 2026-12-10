@@ -519,6 +519,8 @@ __declspec(dllexport) ffxReturnCode_t ffxDispatch(ffxContext *context, const ffx
             fill_vk_img_ref(&f.output, &d->output, 0);
             fill_vk_img_ref(&f.reactive, &d->reactive, 0);
             fill_vk_img_ref(&f.exposure, &d->exposure, 0);
+            int live_en = 1;
+            if (wl_seam_live_backend(&ctx->seam, &live_en) == WL_FSR_BACKEND_XESS3_GPU && live_en) wl_xess3_tag_no_views(&f);
             if (!wl_seam_dispatch_or_blit(&ctx->seam, (VkCommandBuffer)d->commandList, &f))
                 return FFX_API_RETURN_ERROR_RUNTIME_ERROR;
         } else if (ctx->dx12_interop) {

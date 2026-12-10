@@ -36,6 +36,8 @@ its source's `dllexport` names.
 When the XeSS 3.0 backend is selected, `wl_xess3_direct.h` loads Intel's XeSS SDK runtime as
 `wl_xess_official.dll` (from the DLL search path, then `C:\windows\system32`). When it is missing or
 fails, the frame goes to the layer flagged `WLFSR4_FLAG_XESS_FALLBACK` (FSR 3.1 on the GPU). That DLL is Intel's prebuilt binary and is not built here.
+FidelityFX games on Vulkan (FSR 2 / 3, the FFX API) pass images without the views XeSS's Vulkan entry needs, so
+their frames always take that fallback.
 
 ## Build
 

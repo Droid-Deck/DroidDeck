@@ -206,6 +206,15 @@ static void wl_xess3_tag_fallback(const WlXess3State *st, WlFsr4FrameDesc *f) {
     f->pad[1] = st ? (uint32_t)st->fail_rc : 0u;
 }
 
+// FidelityFX on Vulkan (FSR 2 / 3, the FFX API) passes images without views and XeSS's Vulkan entry needs a view per
+// image: with XeSS selected those frames go to the layer tagged like a failed XeSS (FSR 3.1), not as plain FSR 3.1.
+static void wl_xess3_tag_no_views(WlFsr4FrameDesc *f) {
+    if (!f) return;
+    f->flags |= WLFSR4_FLAG_XESS_FALLBACK;
+    f->pad[0] = 6u; /* missing handles */
+    f->pad[1] = 5u;
+}
+
 static void wl_xess3_on_inactive(WlXess3State *st) {
     if (!st) return;
     // Allow clean retry when user toggles away from XeSS 3 and back

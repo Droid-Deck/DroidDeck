@@ -447,6 +447,8 @@ static int fsr_submit_frame_ex(WlFsr23Ctx *ctx, void *cmd_list, WlFsr4FrameDesc 
     *temporal = 0;
     if (!ctx || !cmd_list || !ctx->seam.ready) return 0;
     if (!ctx->is_dx12) {
+        int live_en = 1;
+        if (wl_seam_live_backend(&ctx->seam, &live_en) == WL_FSR_BACKEND_XESS3_GPU && live_en) wl_xess3_tag_no_views(f);
         return wl_seam_dispatch_or_blit_ex(&ctx->seam, (VkCommandBuffer)cmd_list, f, temporal);
     } else if (ctx->dx12_interop) {
         int live_en = 1;
