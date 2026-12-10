@@ -4057,7 +4057,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val steamSetup = com.droiddeck.launcher.session.SteamClientSetupFailure.find(text.lineSequence())
             val launchFailure = com.droiddeck.launcher.session.SessionLaunchFailure.find(text.lineSequence())
             val fexKernel by lazy {
-                if (fexKernelRejected) getString(R.string.session_end_fex_kernel, System.getProperty("os.version").orEmpty()) else null
+                if (fexKernelRejected || com.droiddeck.launcher.session.FexHost.kernelHidesCpuFeatures())
+                    getString(R.string.session_end_fex_kernel, System.getProperty("os.version").orEmpty())
+                else null
             }
             if (steamSetup != null) {
                 val message = getString(if (steamSetup.download) R.string.session_end_steam_download else R.string.session_end_steam_setup)
