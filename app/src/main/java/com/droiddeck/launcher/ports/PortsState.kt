@@ -1,0 +1,489 @@
+package com.droiddeck.launcher.ports
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.droiddeck.launcher.R
+import com.droiddeck.launcher.core.Downloader
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoresState
+import com.droiddeck.launcher.stores.download.DownloadEntry
+import com.droiddeck.launcher.stores.download.DownloadQueue
+import com.droiddeck.launcher.stores.download.DownloadStage
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+object PortsState {
+    private const val TAG = "Ports"
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "ports").apply { isDaemon = true } }
+
+    var ports by mutableStateOf<List<PortCatalog.Port>>(emptyList())
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var loaded by mutableStateOf(false)
+        private set
+    var found by mutableStateOf<Map<String, List<PortMatch.Found>>>(emptyMap())
+        private set
+    var installed by mutableStateOf<Map<String, PortApk.Installed>>(emptyMap())
+    // Every installed build of each port; [installed] holds the first (the one DroidDeck last installed).
+    var installedAll by mutableStateOf<Map<String, List<PortApk.Installed>>>(emptyMap())
+        private set
+    var incompatible by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var errors by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+    // Where each port's game files were last copied, keyed by [deliveryKey]. Kept across restarts, so a set-up port's
+    // page reads as done.
+    var delivered by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    fun deliveryKey(portId: String, need: PortCatalog.DataNeed?) = "$portId|${need?.id ?: ""}"
+
+    fun deliveredAny(portId: String) = delivered.keys.any { it.startsWith("$portId|") }
+
+    private fun deliveredFile(app: Context) = File(app.filesDir, "ports/delivered.json")
+
+    // The saved records, and the keys whose folders are verified gone.
+    private fun readDelivered(app: Context): Pair<Map<String, String>, Map<String, String>> = runCatching {
+        val json = org.json.JSONObject(String(android.util.AtomicFile(deliveredFile(app)).readFully()))
+        // A folder that is gone counts only when DroidDeck can see the whole of shared storage.
+        val sees = runCatching { !com.droiddeck.launcher.files.AllFilesAccess.missing() }.getOrDefault(false)
+        val all = json.keys().asSequence().associateWith { json.getString(it) }
+        val gone = if (sees) all.filterValues { !File(it).exists() } else emptyMap()
+        (all - gone.keys) to gone
+    }.getOrDefault(emptyMap<String, String>() to emptyMap())
+
+    // Which mark set each record, so a refresh that checked disk before it doesn't drop it.
+    private var marks = 0L
+    private val markedAt = mutableMapOf<String, Long>()
+
+    private fun markDelivered(app: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, path: String) = main.post {
+        val key = deliveryKey(port.id, need)
+        markedAt[key] = ++marks
+        delivered = delivered + (key to path)
+        val snapshot = delivered
+        worker.execute {
+            runCatching {
+                val file = android.util.AtomicFile(deliveredFile(app).apply { parentFile?.mkdirs() })
+                val out = file.startWrite()
+                try {
+                    out.write(org.json.JSONObject(snapshot).toString().toByteArray())
+                    file.finishWrite(out)
+                } catch (e: Exception) {
+                    file.failWrite(out)
+                    throw e
+                }
+            }.onFailure { Log.w(TAG, "delivered: $it") }
+        }
+    }
+
+    // An action held while the player grants a permission in Android's settings. It runs when they come back with it
+    // granted, so the press that asked isn't lost; coming back without it drops the action.
+    private var waiting: Pair<() -> Boolean, () -> Unit>? = null
+
+    fun whenAllowed(granted: () -> Boolean, ask: () -> Unit, action: () -> Unit) {
+        if (granted()) { waiting = null; action(); return }
+        waiting = granted to action
+        ask()
+    }
+
+    fun resumeWaiting() {
+        val (granted, action) = waiting ?: return
+        waiting = null
+        // Declined: the rest of an Update all would only ask again.
+        if (granted()) action() else queue.clear()
+    }
+
+    fun canInstall(context: Context) = com.droiddeck.launcher.update.SelfInstaller.canInstall(context)
+
+    fun askInstalls(context: Context) {
+        runCatching {
+            context.startActivity(com.droiddeck.launcher.update.SelfInstaller.permissionIntent(context).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    // Each port's downloads and copies run in the Downloads queue, so they get its progress, speed, ETA, notification and
+    // tab; these keys find them again. The rows borrow Steam as their store and carry "recomps:<port>" as their origin.
+    enum class JobKind { APK, DATA, STORE }
+
+    fun jobId(portId: String, kind: JobKind) = "recomps-${kind.name.lowercase()}-$portId"
+
+    fun entry(portId: String, kind: JobKind): DownloadEntry? = StoresState.download("${Store.STEAM.id}:${jobId(portId, kind)}")
+
+    fun active(portId: String, kind: JobKind): DownloadEntry? = entry(portId, kind)?.takeIf { it.isActive }
+
+    fun origin(portId: String) = "recomps:$portId"
+
+    fun cancel(context: Context, portId: String, kind: JobKind) {
+        entry(portId, kind)?.let { DownloadQueue.cancel(context.applicationContext, it.key) }
+    }
+
+    private var again = false
+    private var installedAgain = false
+
+
+    fun refresh(context: Context, force: Boolean = false, offline: Boolean = false) {
+        val app = context.applicationContext
+        if (loading) {
+            if (!offline) again = true
+            return
+        }
+        loading = true
+        val since = marks
+        PortApk.onChanged = { main.post { refreshInstalled(app) } }
+        PortApk.onFailed = { pkg, message -> main.post { ports.firstOrNull { pkg in it.packages }?.let { setError(it.id, message) } } }
+        worker.execute {
+            val list = runCatching { PortCatalog.load(app, force, offline) }.onFailure { Log.w(TAG, "load: $it") }.getOrDefault(emptyList())
+            val copies = runCatching { PortMatch.copies(app) }.getOrDefault(emptyList())
+            val index = PortMatch.Index(copies)
+            val matches = list.associate { it.id to PortMatch.find(it, index) }.filterValues { it.isNotEmpty() }
+            val all = list.associate { p -> p.id to PortApk.installedAll(app, p) }.filterValues { it.isNotEmpty() }
+            val inst = all.mapValues { it.value.first() }
+            val bad = PortApk.incompatible(app)
+            val (copied, gone) = readDelivered(app)
+            main.post {
+                ports = list; found = matches; installed = inst; installedAll = all; incompatible = bad
+                // A record made since the check stays.
+                delivered = copied + delivered.filter { (key, path) -> gone[key] != path || (markedAt[key] ?: 0) > since }
+                loading = false; loaded = loaded || !offline
+                if (installedAgain) { installedAgain = false; refreshInstalled(app) }
+                if (again) { again = false; refresh(app) }
+            }
+        }
+    }
+
+    // The saved catalog, for the Library's "Android port" button: it shows once the tab has loaded the catalogs.
+    fun ensureLoaded(context: Context) {
+        if (!loaded && !loading && ports.isEmpty()) refresh(context, offline = true)
+    }
+
+    fun refreshInstalled(context: Context) {
+        val app = context.applicationContext
+        val list = ports
+        // Before the first catalog there is nothing to check; the refresh that publishes it checks again afterwards.
+        if (list.isEmpty()) { installedAgain = true; return }
+        worker.execute {
+            val all = list.associate { p -> p.id to PortApk.installedAll(app, p) }.filterValues { it.isNotEmpty() }
+            val inst = all.mapValues { it.value.first() }
+            val bad = PortApk.incompatible(app)
+            // A refresh that replaced the catalog meanwhile has published its own answer.
+            // A catalog that changed meanwhile is read again rather than dropped, so a result found here isn't lost.
+            main.post { if (ports === list) { installed = inst; installedAll = all; incompatible = bad } else refreshInstalled(app) }
+        }
+    }
+
+    // Ports of the game a Library page shows: by Steam app ID when the catalog names one, else by title.
+    fun portsFor(store: Store?, id: String?, title: String?, steamAppId: Int?): List<PortCatalog.Port> {
+        if (title.isNullOrBlank() && steamAppId == null) return emptyList()
+        val copy = PortMatch.Copy(if (steamAppId != null) Store.STEAM else store ?: Store.STEAM, steamAppId?.toString() ?: id, title.orEmpty(), null, null)
+        val index = PortMatch.Index(listOf(copy))
+        return ports.filter { PortMatch.find(it, index).isNotEmpty() }
+    }
+
+    // A fork that installs over what is there, else the first one with code for this device.
+    fun preferredApk(port: PortCatalog.Port): PortCatalog.Apk? {
+        val inst = installed[port.id]
+        inst?.let { i -> port.apks.firstOrNull { (it.pkg ?: i.pkg) == i.pkg && (i.repo == null || it.repo == i.repo) } ?: port.apks.firstOrNull { it.pkg == i.pkg } }?.let { return it }
+        return port.apks.filterNot { it.pkg != null && it.pkg in incompatible }.sortedWith(compareBy({ it.beta }, { -it.downloads })).firstOrNull()
+            ?: port.apks.firstOrNull()
+    }
+
+    // A newer release of the installed fork, signed so that it installs over it.
+    fun update(port: PortCatalog.Port): PortCatalog.Apk? = installed[port.id]?.let { updateFor(port, it) }
+
+    // A newer release of the fork [inst] came from (any installed build, not only the first), signed to install over it.
+    fun updateFor(port: PortCatalog.Port, inst: PortApk.Installed): PortCatalog.Apk? {
+        if (inst.trust != PortApk.Trust.OK) return null
+        val tag = inst.tag ?: return null
+        val apk = port.apks.firstOrNull { (it.pkg ?: inst.pkg) == inst.pkg && (inst.repo == null || it.repo == inst.repo) } ?: return null
+        return apk.takeIf { it.tag.isNotEmpty() && PortApk.normalize(it.tag) != PortApk.normalize(tag) }
+    }
+
+    // Ports with an update, for the tab's filter, "Update all" and the rail's dot.
+    val updates: List<PortCatalog.Port> get() = ports.filter { update(it) != null }
+
+    private val queue = ArrayDeque<String>()
+    private val stagingDirs = mutableSetOf<String>()
+
+    // One at a time: each update is a download and then Android's own install, which may ask to confirm.
+    fun updateAll(context: Context) {
+        val app = context.applicationContext
+        queue.clear()
+        updates.forEach { queue.addLast(it.id) }
+        next(app)
+    }
+
+    val queued: Int get() = queue.size
+
+
+    private fun next(app: Context) {
+        // The last job's row turns terminal only once its job returns: wait for it rather than drop the queue.
+        if (ports.any { active(it.id, JobKind.APK) != null }) { if (queue.isNotEmpty()) main.postDelayed({ next(app) }, 1000); return }
+        while (queue.isNotEmpty()) {
+            val id = queue.removeFirst()
+            val port = ports.firstOrNull { it.id == id } ?: continue
+            val apk = update(port) ?: continue
+            installApk(app, port, apk)
+            return
+        }
+    }
+
+    private const val CHECK_EVERY_MS = 6L * 60 * 60 * 1000
+    @Volatile private var checkedAt = 0L
+
+    // On each return to DroidDeck, at most every 6 hours, and only once the tab has been used: the catalogs are
+    // revalidated with their ETags, so an unchanged catalog costs three small requests.
+    fun checkInBackground(context: Context) {
+        val now = System.currentTimeMillis()
+        if (now - checkedAt < CHECK_EVERY_MS || loading) return
+        if (listOf("recompa", "decomp-buddy").none { java.io.File(context.filesDir, "ports/$it.json").isFile }) return
+        checkedAt = now
+        refresh(context, force = loaded)
+    }
+
+    private fun setError(portId: String, message: String?) {
+        errors = if (message == null) errors - portId else errors + (portId to message)
+    }
+
+    // An APK job lasts until Android has answered its install session, so the next queued update starts only then.
+    private fun finish(portId: String, error: String?, app: Context? = null) = main.post {
+        setError(portId, error)
+        if (app != null) main.postDelayed({ next(app) }, 500)
+    }
+
+    private fun enqueue(context: Context, port: PortCatalog.Port, kind: JobKind, name: String, bytes: Long, folders: List<File> = emptyList(),
+                        job: () -> DownloadQueue.DownloadJob) {
+        setError(port.id, null)
+        val app = context.applicationContext
+        DownloadQueue.enqueue(app, DownloadEntry(
+            store = Store.STEAM, id = jobId(port.id, kind), name = name, cover = port.cover, bytesTotal = bytes, origin = origin(port.id),
+        )) { job().let { if (folders.isNotEmpty()) exclusive(app, port.id, folders, it) else it } }
+    }
+
+    // Folders a copy or store download is writing to. A job whose folder is one of them, or inside or around one, waits
+    // for the player to start it again rather than write the same files at once (Steam, GOG and copies alike). It is
+    // taken before the job creates the folder.
+    private val busyFolders = mutableListOf<String>()
+
+    // A copy holds the folder it reads as well as what it writes, so nothing changes its source mid-copy.
+    private fun exclusive(app: Context, portId: String, folders: List<File>, inner: DownloadQueue.DownloadJob) = object : DownloadQueue.DownloadJob {
+        override fun run(handle: DownloadQueue.JobHandle): String? {
+            val keys = folders.map { f -> runCatching { f.canonicalPath }.getOrDefault(f.absolutePath).trimEnd('/') + "/" }.distinct()
+            synchronized(busyFolders) {
+                if (keys.any { key -> busyFolders.any { it.startsWith(key) || key.startsWith(it) } }) {
+                    val msg = app.getString(R.string.ports_folder_busy)
+                    finish(portId, msg)
+                    throw IllegalStateException(msg)
+                }
+                busyFolders += keys
+            }
+            try {
+                return inner.run(handle)
+            } finally {
+                synchronized(busyFolders) { keys.forEach { busyFolders.remove(it) } }
+            }
+        }
+
+        override fun cancel(deleteFiles: Boolean) = inner.cancel(deleteFiles)
+    }
+
+    fun installApk(context: Context, port: PortCatalog.Port, apk: PortCatalog.Apk) {
+        val app = context.applicationContext
+        // Asked before the download, so granting it doesn't cost a second one.
+        if (!canInstall(app)) {
+            whenAllowed({ canInstall(app) }, { askInstalls(app) }) { installApk(app, port, apk) }
+            return
+        }
+        enqueue(app, port, JobKind.APK, app.getString(R.string.ports_job_apk, port.name), apk.size) {
+            object : DownloadQueue.DownloadJob {
+                private val stop = AtomicBoolean(false)
+
+                override fun run(handle: DownloadQueue.JobHandle): String? {
+                    // A retried row keeps the last attempt's flags: this attempt may be paused until it submits.
+                    handle.interruptible(true)
+                    handle.stage(DownloadStage.DOWNLOAD)
+                    // Each job its own folder: the queue may run two APK jobs at once.
+                    // Old leftovers are swept, never a folder a running job holds (a long download doesn't touch its folder's time).
+                    val root = File(app.cacheDir, "ports").apply { mkdirs() }
+                    val dir = synchronized(stagingDirs) {
+                        root.listFiles()?.filter { it.name !in stagingDirs && System.currentTimeMillis() - it.lastModified() > 24 * 3600_000L }
+                            ?.forEach { it.deleteRecursively() }
+                        File(root, "apk-%08x-%d".format(port.id.hashCode(), System.nanoTime())).apply { mkdirs(); stagingDirs += name }
+                    }
+                    try {
+                        val download = File(dir, apk.fileName.replace('/', '_'))
+                        var session = -1
+                        val error = runCatching {
+                            val ok = Downloader.downloadFile(apk.url, download, false, apk.sha256, { stop.get() || handle.isCancelled }) { f ->
+                                if (f >= 0) {
+                                    if (apk.size > 0) handle.progress((f * apk.size).toLong(), apk.size)
+                                    else handle.stageProgress((f * 1000).toLong(), 1000)
+                                }
+                            }
+                            if (stop.get() || handle.isCancelled) { finish(port.id, null, app); return null }
+                            if (!ok) return@runCatching app.getString(R.string.ports_download_failed)
+                            handle.stage(DownloadStage.INSTALL)
+                            val file = if (download.name.endsWith(".zip", ignoreCase = true))
+                                PortApk.unzipApk(download, apk.zipEntry, File(dir, "port.apk"), apk.entryPath, apk.entrySha256) else download
+                            // Once Android has the APK the job can't be paused: a resume would download and submit it again.
+                            if (stop.get() || handle.isCancelled) { finish(port.id, null, app); return null }
+                            handle.interruptible(false)
+                            PortApk.install(app, port, apk, file) { session = it }
+                        }.getOrElse { it.message ?: it.toString() }
+                        if (error != null) {
+                            finish(port.id, error, app)
+                            throw IllegalStateException(error)
+                        }
+                        // The row stays open until Android answers: installed, refused or cancelled at its prompt.
+                        handle.stage(DownloadStage.INSTALL, app.getString(R.string.ports_waiting_android))
+                        val result = PortApk.awaitResult(session, 15 * 60_000L) { stop.get() || handle.isCancelled }
+                        // No answer (stopped or timed out): end Android's session too, so its prompt can't still install
+                        // this port while the next update in a batch starts.
+                        // If Android won't end it, its prompt may still be open: the rest of a batch waits for the player.
+                        if (result == null && !PortApk.abandon(app, session)) main.post { queue.clear() }
+                        main.postDelayed({ refreshInstalled(app) }, 1000)
+                        when {
+                            result == null && (stop.get() || handle.isCancelled) -> { finish(port.id, null, app); return null }
+                            result == null -> { finish(port.id, app.getString(R.string.ports_no_answer), app); throw IllegalStateException(app.getString(R.string.ports_no_answer)) }
+                            result.status != android.content.pm.PackageInstaller.STATUS_SUCCESS -> {
+                                finish(port.id, result.message, app)
+                                throw IllegalStateException(result.message ?: app.getString(R.string.ports_download_failed))
+                            }
+                        }
+                        finish(port.id, null, app)
+                        return download.path
+                    } finally {
+                        dir.deleteRecursively()
+                        synchronized(stagingDirs) { stagingDirs -= dir.name }
+                    }
+                }
+
+                override fun cancel(deleteFiles: Boolean) { stop.set(true) }
+            }
+        }
+    }
+
+    fun copyData(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: PortData.Shape,
+                 named: List<String> = emptyList()) {
+        val app = context.applicationContext
+        // A ZIP is written beside the folder it is named after, so it holds that file, not the folder.
+        val writes = if (shape == PortData.Shape.ZIP) PortData.Plan(source, target, shape).zipFile else target
+        enqueue(app, port, JobKind.DATA, app.getString(R.string.ports_job_copy, port.game.ifBlank { port.name }), 0, listOf(writes, source)) {
+            object : DownloadQueue.DownloadJob {
+                private val stop = AtomicBoolean(false)
+
+                override fun run(handle: DownloadQueue.JobHandle): String? {
+                    handle.stage(DownloadStage.MANIFEST)
+                    val out = try {
+                        val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
+                        val plan = PortData.plan(port, need, source, target, shape, named, record)
+                        PortData.copy(plan, { stop.get() || handle.isCancelled }) { p -> handle.progress(p.done, p.total, p.file) }
+                    } catch (e: InterruptedException) {
+                        finish(port.id, null, app)
+                        return null
+                    } catch (e: Exception) {
+                        val message = when (e) {
+                            is PortData.MissingFile -> app.getString(R.string.ports_missing_file, e.name)
+                            is PortData.Overlap -> app.getString(R.string.ports_overlap)
+                            else -> app.getString(R.string.ports_copy_failed, e.message ?: e.toString())
+                        }
+                        finish(port.id, message, app)
+                        throw IllegalStateException(message)
+                    }
+                    markDelivered(app, port, need, out.absolutePath)
+                    finish(port.id, null, app)
+                    return out.absolutePath
+                }
+
+                override fun cancel(deleteFiles: Boolean) { stop.set(true) }
+            }
+        }
+    }
+
+    // The game's files straight from Steam into [target]: the build for [os] on [branch], no install and copy.
+    fun downloadFromSteam(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, appId: Int, os: String, branch: String, target: File, bytes: Long, label: String) {
+        val app = context.applicationContext
+        enqueue(app, port, JobKind.STORE, label, bytes, listOf(target)) {
+            val inner = com.droiddeck.launcher.stores.steam.SteamExportJob(app, appId, os, branch, target)
+            object : DownloadQueue.DownloadJob {
+                override fun run(handle: DownloadQueue.JobHandle): String? {
+                    val out = try {
+                        inner.run(handle)
+                    } catch (e: Exception) {
+                        finish(port.id, e.message ?: e.toString(), app)
+                        throw e
+                    } ?: run { finish(port.id, null, app); return null }
+                    markDelivered(app, port, need, out)
+                    finish(port.id, null, app)
+                    return out
+                }
+
+                override fun cancel(deleteFiles: Boolean) = inner.cancel(deleteFiles)
+            }
+        }
+    }
+
+    // An owned GOG game straight into [target], for ports that use its Windows build.
+    fun downloadFromGog(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, item: com.droiddeck.launcher.stores.CatalogItem, target: File, label: String) {
+        val app = context.applicationContext
+        enqueue(app, port, JobKind.STORE, label, item.sizeBytes, listOf(target)) {
+            val inner = com.droiddeck.launcher.stores.gog.GogExportJob(app, item, target)
+            object : DownloadQueue.DownloadJob {
+                override fun run(handle: DownloadQueue.JobHandle): String? {
+                    val out = try {
+                        inner.run(handle)
+                    } catch (e: Exception) {
+                        finish(port.id, e.message ?: e.toString(), app)
+                        throw e
+                    } ?: run { finish(port.id, null, app); return null }
+                    markDelivered(app, port, need, out)
+                    finish(port.id, null, app)
+                    return out
+                }
+
+                override fun cancel(deleteFiles: Boolean) = inner.cancel(deleteFiles)
+            }
+        }
+    }
+
+    class SteamBranch(val name: String, val description: String, val buildId: Long)
+
+    class SteamPlan(val downloadBytes: Long, val installBytes: Long, val buildId: Long, val branches: List<SteamBranch>, val error: String?)
+
+    private val steamPlans = java.util.concurrent.ConcurrentHashMap<String, SteamPlan>()
+
+    // What downloading [appId]'s [os] build on [branch] from Steam would take, with its branches. Reaches the network;
+    // call off the main thread. Answers are kept for the run.
+    fun steamPlan(context: Context, appId: Int, os: String, branch: String): SteamPlan {
+        val key = "$appId|$os|$branch"
+        steamPlans[key]?.let { return it }
+        val app = context.applicationContext
+        val answer = com.droiddeck.launcher.stores.steam.SteamEngine.planFor(app, appId, com.droiddeck.launcher.stores.steam.SteamClient.language(app), os, branch)
+        val branches = answer.optJSONArray("branches")?.let { a ->
+            (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { SteamBranch(it.optString("name"), it.optString("description"), it.optLong("buildId")) }
+        }.orEmpty()
+        val plan = SteamPlan(answer.optLong("downloadBytes"), answer.optLong("installBytes"), answer.optLong("buildId"), branches,
+            if (answer.optBoolean("ok")) null else com.droiddeck.launcher.stores.steam.SteamStore.errorText(app, answer))
+        if (plan.error == null || branches.isNotEmpty()) steamPlans[key] = plan
+        return plan
+    }
+
+    // The branch a port was made for, when its text names a version a branch is named or described by: every
+    // component must match ("1.5.12620" picks 1_5_12620, never 1_5_12459; "2.5" picks 2_5_old).
+    fun branchFor(text: String, branches: List<SteamBranch>): String? {
+        val versions = Regex("(?<![\\d.])\\d+(?:\\.\\d+)+(?!\\d|\\.\\d)").findAll(text).map { it.value.split('.') }.toList()
+        for (parts in versions.sortedByDescending { it.size }) {
+            val sep = parts.joinToString("[._]")
+            val pattern = Regex("(?<![0-9])(?<![0-9][._])$sep(?![._]?[0-9])")
+            branches.firstOrNull { b -> b.name != "public" && (pattern.containsMatchIn(b.name) || pattern.containsMatchIn(b.description)) }?.let { return it.name }
+        }
+        return null
+    }
+}
