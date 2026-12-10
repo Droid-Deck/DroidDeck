@@ -1985,6 +1985,7 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
     val stored = remember(scope) { runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(context) }.getOrNull() } ?: return
     var choice by remember(scope) { mutableStateOf(com.droiddeck.launcher.core.GameUpscaler.choice(stored, scope)) }
     var saveFailed by remember(scope) { mutableStateOf<String?>(null) }
+    val saveRequests = remember(scope) { java.util.concurrent.atomic.AtomicInteger() }
     val npuHere = remember { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
     var status by remember { mutableStateOf<com.droiddeck.launcher.core.GameUpscaler.Status?>(null) }
     var waiting by remember { mutableStateOf(false) }
@@ -2031,6 +2032,7 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
     /** Saved for the game; the running layer follows engine and sharpness at once, and stays on in Auto. */
     fun applyChoice(next: com.droiddeck.launcher.core.GameUpscaler.Choice?) {
         choice = next
+        val request = saveRequests.incrementAndGet()
         val live = next ?: current ?: com.droiddeck.launcher.core.GameUpscaler.Choice(com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO)
         com.droiddeck.launcher.session.UpscaleComponent.inOrder {
             var engine: com.droiddeck.launcher.core.GameUpscaler.Engine? = live.engine
@@ -2044,11 +2046,11 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
             }
             engine?.let { com.droiddeck.launcher.session.UpscaleComponent.writeControl(context, it, live.sharpness, live.npuSync, enabled = next != null) }
             val failure = runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.setGameUpscaler(context, scope, next) }.exceptionOrNull()
-            // The live change stays; the rows go back to what the profile still holds.
+            // The live change stays; the rows go back to what the profile still holds, unless a newer pick followed.
             val saved = failure?.let { runCatching { com.droiddeck.launcher.core.GameUpscaler.choice(com.droiddeck.launcher.session.GameEnvironmentStore.read(context), scope) } }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 saveFailed = failure?.let { it.message ?: it.javaClass.simpleName }
-                if (choice == next) saved?.onSuccess { choice = it }
+                if (saveRequests.get() == request) saved?.onSuccess { choice = it }
             }
         }
     }
