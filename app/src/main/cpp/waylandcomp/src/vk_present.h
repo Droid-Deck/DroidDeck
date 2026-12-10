@@ -4,6 +4,10 @@
 #include <stddef.h>
 #include <android/native_window.h>
 #include <android/hardware_buffer.h>
+#ifndef VK_USE_PLATFORM_ANDROID_KHR
+#define VK_USE_PLATFORM_ANDROID_KHR
+#endif
+#include <vulkan/vulkan.h>
 
 void vk_present_set_driver(const char *driver_path, const char *library_name,
                            const char *native_lib_dir);
@@ -56,6 +60,9 @@ void vkp_image_upload_shm(struct vkp_image *img, const void *data, int stride);
 
 int vkp_image_width(const struct vkp_image *img);
 int vkp_image_height(const struct vkp_image *img);
+VkImageView vkp_image_storage_view(struct vkp_image *img);
+void vkp_image_forget_storage_view(struct vkp_image *img);
+VkImage vkp_image_vk_handle(const struct vkp_image *img);
 void vkp_image_destroy(struct vkp_image *img);
 
 struct vkp_draw {
@@ -75,6 +82,8 @@ int vkp_device_lost(void);
  * buffer references and withhold DMA-BUF releases until the app process exits.
  * This terminal state is distinct from genuine device loss. */
 int vkp_completion_unknown(void);
+/* Only release or replace frame generation resources after confirmed completion. */
+int vkp_framegen_wait_idle(void);
 
 int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
 int vkp_render_plain(int scene_w, int scene_h);
@@ -125,6 +134,28 @@ int vkp_pass_begin_generate(int scene_w, int scene_h, const struct vkp_draw *dra
                             const struct vkp_hdr_frame *hf, int *rw, int *rh);
 int vkp_pass_copy_generated(struct vkp_image *const *dsts, int n, struct vkp_image *real, int wait_fd);
 void vkp_pass_abort(void);
+
+/* vkp_pass_begin_generate returns VKP_PASS_QUEUED for a frame that was sent to the GPU on its own: nothing of it is shown
+ * yet. vkp_pass_begin_queued opens the pass that shows the oldest such frame, if it can be shown (-1 otherwise), and returns
+ * the number of generated images. vkp_pass_copy_generated does not wait for that pass: take_finished gives the sync fd that
+ * is signalled when its pictures are finished (-1: they are), and the caller closes it. */
+#define VKP_PASS_QUEUED 100
+int vkp_pass_queued_upscaling(int w, int h);
+int vkp_pass_begin_queued(int make_room, int *rw, int *rh);
+int vkp_pass_begin_queued_direct(int make_room, struct vkp_image *const *dsts, int dst_count,
+                                 int *rw, int *rh);
+int vkp_pass_t2_size(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
+                     int *out_w, int *out_h);
+int vkp_pass_begin_generate_t2(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
+                               struct vkp_image *linear_dst, int *rw, int *rh, VkFence *out_fence);
+int vkp_pass_take_finished(void);
+
+/* Frames sent to the GPU without a wait (framegen_bridge.h). settle waits for all of them before something they may use is
+ * destroyed, and does nothing when there are none. mark is the last client picture one of them may still be reading (0:
+ * none), and passed says that the GPU is through with it. */
+void vkp_queue_settle(void);
+uint64_t vkp_queue_mark(void);
+int vkp_queue_passed(uint64_t mark);
 
 void droiddeck_log(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 

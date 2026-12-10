@@ -204,8 +204,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         val lm = LinuxVulkanDriverManager(activity)
         val td = TurnipDriver(activity)
         val pairs = DriverPairs.from(TurnipReleases.cached(activity))
-        val recommended = if (QuestExperimental.isSupported()) null else recommendedKey(pairs)
-        pairRows = pairs.map { p ->
+        val rows = pairs.map { p ->
             val nad = DriverPairs.isNonAdreno(p.key)
             val bundle = p.bundle?.let { if (nad) installedBundleAnyBuild(it) else installedBundle(it) }
             val displayId = if (p.bundle != null) bundle?.androidId else p.display?.let { TurnipReleases.installedId(activity, it, td::isInstalled) }
@@ -222,19 +221,25 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
             PairRow(
                 key = p.key, name = p.name, version = version, update = if (update) builtOn.takeIf { it.isNotEmpty() }?.let { activity.getString(R.string.drivers_built_on, it) } ?: p.version else null,
                 detail = if (!p.complete) activity.getString(R.string.drivers_half_published) else activity.getString(R.string.drivers_pair_size, mb),
-                recommended = p.key == recommended, suits = p.suits(gpu), complete = p.complete,
+                recommended = false, suits = p.suits(gpu), complete = p.complete,
                 installed = displayId != null && linuxId != null,
                 active = displayId != null && linuxId != null && SessionPrefs.linuxDriver(activity) == linuxId &&
                     (SessionPrefs.androidDriver(activity) == displayId ||
                         // A Mali pair under Auto: the display is the phone's own driver.
                         (gpu.family.mali && DriverPairs.isNonAdreno(p.key) && SessionPrefs.androidDriver(activity) == TurnipDriver.AUTO)),
             )
-        }.sortedByDescending { it.recommended }
+        }
+        val recommended = if (QuestExperimental.isSupported()) null else recommendedKey(pairs, rows.firstOrNull { it.active }?.key)
+        pairRows = rows.map { if (it.key == recommended) it.copy(recommended = true) else it }.sortedByDescending { it.recommended }
     }
 
-    private fun recommendedKey(pairs: List<DriverPairs.DriverPair>) = DriverPairs.recommendedKey(
+    private fun recommendedKey(
+        pairs: List<DriverPairs.DriverPair>,
+        active: String? = pairRows.firstOrNull { it.active }?.key,
+    ) = DriverPairs.recommendedKey(
         gpu, pairs, TurnipReleases.autoPicks(activity), AutoDriverTrial.bad(activity),
         blob = AutoPicks.blobVersion(com.droiddeck.launcher.gpu.VulkanInfo.cachedOrNull()?.get("driver_version")),
+        active = active,
     )
 
     fun chooseMode(next: String) {
@@ -266,10 +271,13 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
             (!DeviceSupport.adreno() && cached.assets.none { DriverPairs.isNonAdreno(it.pair) })
     }
 
+    /** A frozen session has the driver mapped by path, so it holds drivers in place like a running one. */
+    private fun held() = SessionState.running || com.droiddeck.launcher.session.SessionSnapshots.any(activity)
+
     fun ensureAuto(force: Boolean) {
         mode = SessionPrefs.gpuDriverMode(activity)
         if (mode != SessionPrefs.GPU_DRIVERS_AUTO || pairBusy != null || releaseChecking) return
-        if (SessionState.running) {
+        if (held()) {
             if (force) autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
             return
         }
@@ -405,7 +413,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                             refreshDrivers()
                         }
                     }
-                    SessionState.running -> autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
+                    held() -> autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
                     holdBack && row?.installed != true -> autoStatus = activity.getString(R.string.drivers_auto_waits_for_network, pair.name, pair.version)
                     else -> installPair(pair, auto = true)
                 }
@@ -521,7 +529,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         android.widget.Toast.makeText(activity, activity.getString(R.string.drivers_pair_updated, pair.name), android.widget.Toast.LENGTH_LONG).show()
                         return@onSuccess
                     }
-                    if (auto && SessionState.running) {
+                    if (auto && held()) {
                         lastAutoCheck = 0L
                         autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
                         return@onSuccess
@@ -555,7 +563,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                             activity, AutoDriverTrial.release(pair), "${pair.name} ${pair.version}", displayId, linuxId,
                             trial?.previousDisplay ?: previousDisplay, trial?.previousLinux ?: previousLinux,
                         )
-                        if (!SessionState.running) AutoDriverTrial.prune(activity, lastGood + setOf(displayId, linuxId))
+                        if (!held()) AutoDriverTrial.prune(activity, lastGood + setOf(displayId, linuxId))
                         autoStatus = activity.getString(
                             if (downloaded) { if (restart) R.string.drivers_updated_to_restart else R.string.drivers_updated_to }
                             else { if (restart) R.string.drivers_switched_to_restart else R.string.drivers_switched_to },

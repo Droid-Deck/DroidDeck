@@ -10,6 +10,7 @@ import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
+import com.droiddeck.launcher.input.SecondScreenMode
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -208,21 +209,32 @@ object SessionPrefs {
     }
 
     fun setSecondScreenPanel(context: Context, desktop: Boolean, mode: String) {
-        prefs(context).edit().putString(secondScreenPanelKey(desktop), mode).apply()
+        val store = prefs(context)
+        val editor = store.edit()
+        // Keep per-game Dashboard tabs that still inherit the old global Dashboard.
+        // Save them in the same write that replaces that global preference.
+        if (!desktop && mode != "dashboard" && secondScreenPanel(context, desktop = false) == "dashboard") {
+            for ((key, value) in store.all) {
+                if (!key.startsWith("bottomPage.app.") || value !is String) continue
+                val panelKey = "secondScreenPanel.app." + key.removePrefix("bottomPage.app.")
+                if (!store.contains(panelKey)) {
+                    editor.putString(panelKey, SecondScreenMode.savedPanelId("dashboard", value))
+                }
+            }
+        }
+        editor.putString(secondScreenPanelKey(desktop), mode).apply()
     }
 
     private fun secondScreenPanelKey(desktop: Boolean) = if (desktop) "secondScreenPanel.desktop" else "secondScreenPanel.game"
 
-    fun gameSecondScreenPanel(context: Context, game: String): String? = prefs(context).getString("secondScreenPanel.app.$game", null)
+    fun gameSecondScreenPanel(context: Context, game: String, global: String? = null): String? = prefs(context).let {
+        val saved = it.getString("secondScreenPanel.app.$game", null)
+        val legacy = it.getString("bottomPage.app.$game", null)
+        SecondScreenMode.gamePanelId(saved, global, legacy)
+    }
 
     fun setGameSecondScreenPanel(context: Context, game: String, mode: String) {
         prefs(context).edit().putString("secondScreenPanel.app.$game", mode).apply()
-    }
-
-    fun gameBottomPage(context: Context, game: String): String? = prefs(context).getString("bottomPage.app.$game", null)
-
-    fun setGameBottomPage(context: Context, game: String, page: String) {
-        prefs(context).edit().putString("bottomPage.app.$game", page).apply()
     }
 
     /** The bottom screen's brightness in percent, or null to follow the system. */
@@ -230,12 +242,6 @@ object SessionPrefs {
 
     fun setBottomBrightness(context: Context, percent: Int) {
         prefs(context).edit().putInt("bottomBrightness", percent).apply()
-    }
-
-    fun bottomAutoDim(context: Context): Boolean = prefs(context).getBoolean("bottomAutoDim", true)
-
-    fun setBottomAutoDim(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("bottomAutoDim", on).apply()
     }
 
     fun mirrorRegion(context: Context, game: String): String? = prefs(context).getString("mirrorRegion.app.$game", null)
@@ -286,12 +292,6 @@ object SessionPrefs {
 
     fun setBottomHud(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("bottomHud", on).apply()
-    }
-
-    fun bottomStripOnTabs(context: Context): Boolean = prefs(context).getBoolean("bottomStripTabs", true)
-
-    fun setBottomStripOnTabs(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("bottomStripTabs", on).apply()
     }
 
     fun statsHud(context: Context): String? = prefs(context).getString("statsHud", null)
@@ -857,6 +857,7 @@ object SessionPrefs {
         prefs(context).edit().putString("osc", mode).apply()
     }
 
+
     fun oscRearButtons(context: Context): Boolean = prefs(context).getBoolean("oscRearButtons", false)
     fun setOscRearButtons(context: Context, shown: Boolean) { prefs(context).edit().putBoolean("oscRearButtons", shown).apply() }
 
@@ -991,6 +992,19 @@ object SessionPrefs {
     }
 
     fun returnAfterGame(context: Context): Boolean = prefs(context).getBoolean("returnAfterGame", true)
+
+    /** A sleeping session writes its memory to storage instead of zram. */
+    fun diskSpill(context: Context): Boolean = prefs(context).getBoolean("diskSpill", false)
+
+    /**
+     * Steam sessions can be saved to storage and resumed later (SessionSnapshots). It routes the session's
+     * Vulkan through the snapshot shim and its Wayland through a relay, so it takes effect at the next start.
+     */
+    fun sessionSnapshots(context: Context): Boolean = prefs(context).getBoolean("sessionSnapshots", true)
+
+    fun setSessionSnapshots(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("sessionSnapshots", on).apply()
+    }
 
     fun valveProtonOnDemand(context: Context): Boolean = prefs(context).getBoolean("valveProtonOnDemand", true)
 
@@ -1180,6 +1194,12 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("gpuClockPin", on).apply()
     }
 
+    fun shaderPrepManual(context: Context): Boolean = prefs(context).getBoolean("shaderPrepManual", false)
+
+    fun setShaderPrepManual(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("shaderPrepManual", on).apply()
+    }
+
     fun gameThreadHints(context: Context): Boolean = prefs(context).getBoolean("gameThreadHints", true)
 
     /** Whether the phone's shared storage (/sdcard) is mounted into the Linux container. */
@@ -1296,6 +1316,34 @@ object SessionPrefs {
     fun setSteamGpuCompositing(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("steamGpuCompositing", on && steamGpuCompositingAllowed()).apply()
     }
+
+    const val STEAM_UI_AUTO = "auto"
+    const val STEAM_UI_ON = "on"
+    const val STEAM_UI_OFF = "off"
+
+    private fun steamUiChoice(context: Context, key: String): String =
+        prefs(context).getString(key, STEAM_UI_AUTO)?.takeIf { it == STEAM_UI_ON || it == STEAM_UI_OFF } ?: STEAM_UI_AUTO
+
+    private fun setSteamUiChoice(context: Context, key: String, value: String) {
+        require(value == STEAM_UI_AUTO || value == STEAM_UI_ON || value == STEAM_UI_OFF)
+        prefs(context).edit().putString(key, value).apply()
+    }
+
+    /** Steam's blur and long decorative animations; automatic turns them off where its UI draws in software. */
+    fun steamUiLite(context: Context): String = steamUiChoice(context, "steamUiLite")
+
+    fun setSteamUiLite(context: Context, value: String) = setSteamUiChoice(context, "steamUiLite", value)
+
+    /** Steam downloads pausing while the controls are in use; automatic does so where its UI draws in software. */
+    fun steamDownloadPause(context: Context): String = steamUiChoice(context, "steamDownloadPause")
+
+    fun setSteamDownloadPause(context: Context, value: String) = setSteamUiChoice(context, "steamDownloadPause", value)
+
+    /** The session's environment for [steamUiLite] and [steamDownloadPause]: nothing when automatic. */
+    fun steamUiEnvironment(context: Context): List<String> = listOfNotNull(
+        steamUiLite(context).takeIf { it != STEAM_UI_AUTO }?.let { "DD_STEAM_UI_LITE=" + if (it == STEAM_UI_ON) "1" else "0" },
+        steamDownloadPause(context).takeIf { it != STEAM_UI_AUTO }?.let { "DD_STEAM_DOWNLOAD_PAUSE=" + if (it == STEAM_UI_ON) "1" else "0" },
+    )
 
     fun takeMemoryKillNotice(context: Context): Boolean {
         val on = prefs(context).getBoolean("memoryKillNotice", false)
@@ -1603,7 +1651,7 @@ object SessionPrefs {
     )
 
     fun bootMovie(context: Context): String =
-        prefs(context).getString("bootMovie", BootMovie.DROIDDECK_30) ?: BootMovie.DROIDDECK_30
+        prefs(context).getString("bootMovie", BootMovie.DEFAULT) ?: BootMovie.DEFAULT
     fun setBootMovie(context: Context, id: String) { prefs(context).edit().putString("bootMovie", id).apply() }
     fun bootMovieSound(context: Context): Boolean = prefs(context).getBoolean("bootMovieSound", true)
     fun setBootMovieSound(context: Context, on: Boolean) { prefs(context).edit().putBoolean("bootMovieSound", on).apply() }
@@ -1817,6 +1865,13 @@ object SessionPrefs {
         prefs(context).edit().putInt("innerGamerSpeed", speed.coerceIn(1, com.droiddeck.launcher.ui.Themes.RGB_SPEEDS)).apply()
     }
 
+    fun customRgbEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("customThemeRgb", false)
+
+    fun setCustomRgbEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("customThemeRgb", enabled).apply()
+    }
+
     fun setGradientColors(context: Context, primary: Int, secondary: Int) {
         prefs(context).edit().putInt("gradientPrimary", primary).putInt("gradientSecondary", secondary).apply()
     }
@@ -1907,12 +1962,8 @@ object SessionPrefs {
     const val FPS_LIMIT_OFF = 15
     const val FPS_LIMIT_MAX = 165
 
-    const val PIP_FPS = 30
-
-    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, pip: Boolean = false, hostCap: Int = 0): Int {
-        val limit = listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
-        return if (pip && mirrorRefreshLimit <= 0 && (limit <= 0 || limit > PIP_FPS)) PIP_FPS else limit
-    }
+    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, hostCap: Int = 0): Int =
+        listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
 
     fun layerFrameRate(ownLimit: Int, refreshHz: Float, blackFrameInsertion: Boolean): Float =
         if (ownLimit > 0 && !blackFrameInsertion) ownLimit.toFloat() else refreshHz

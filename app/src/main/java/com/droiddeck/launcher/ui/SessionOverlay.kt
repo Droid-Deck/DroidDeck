@@ -34,7 +34,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DesktopWindows
@@ -193,6 +195,7 @@ internal val SessionDrawerPage.title: Int get() = when (this) {
     SessionDrawerPage.CONTROLLER -> R.string.drawer_page_controller
     SessionDrawerPage.DISPLAY -> R.string.drawer_page_display
     SessionDrawerPage.HUD -> R.string.drawer_page_performance
+    SessionDrawerPage.POWER -> R.string.drawer_page_power
     SessionDrawerPage.FRAMEGEN -> R.string.frame_gen_title
     SessionDrawerPage.VR -> R.string.drawer_page_vr
     SessionDrawerPage.EFFECTS -> R.string.drawer_page_effects
@@ -207,6 +210,7 @@ internal val SessionDrawerPage.icon get() = when (this) {
     SessionDrawerPage.CONTROLLER -> Icons.Outlined.SportsEsports
     SessionDrawerPage.DISPLAY -> Icons.Outlined.DesktopWindows
     SessionDrawerPage.HUD -> Icons.Outlined.Speed
+    SessionDrawerPage.POWER -> Icons.Outlined.Bolt
     SessionDrawerPage.FRAMEGEN -> Icons.Outlined.Layers
     SessionDrawerPage.VR -> VrHeadsetIcon
     SessionDrawerPage.EFFECTS -> Icons.Outlined.AutoFixHigh
@@ -313,7 +317,7 @@ class DrawerActions(
     val gameSwapAvailable: Boolean = false,
     val gameSwapBuiltIn: Boolean = true,
     val onGameOnBottom: (Boolean) -> Unit = {},
-    val dashboardAvailable: Boolean = false,
+    val sessionPanelsAvailable: Boolean = false,
     val desktopAvailable: Boolean = false,
     val secondScreenDisplays: List<SecondScreenDisplay>,
     val selectedSecondScreenDisplay: Int,
@@ -349,7 +353,6 @@ class DrawerActions(
     val achievementsTitle: String? = null,
     val achievementsProgress: Pair<Int, Int>? = null,
     val onOsc: (String) -> Unit,
-    val onEditSteamTouch: (() -> Unit)? = null,
     val controller: com.droiddeck.launcher.input.ControllerPrefs.Settings? = null,
     val onControllerSize: (Int) -> Unit = {},
     val onControllerOpacity: (Int) -> Unit = {},
@@ -376,6 +379,11 @@ class DrawerActions(
     val onTouch: (String) -> Unit,
     val onInputSettings: () -> Unit = {},
     val onInputSelection: (com.droiddeck.launcher.input.InputRole?) -> Unit = {},
+    /** The game in front, as its key and name, when its controls can differ from the profile's. */
+    val inputGame: Pair<String, String>? = null,
+    val gesturesForGame: Boolean = false,
+    val onEditButtons: () -> Unit = {},
+    val onEditLayout: (() -> Unit)? = null,
     val onGestureSettings: () -> Unit = {},
     val touchActive: String = "",
     val directHoldBehavior: String = MOUSE_BEHAVIOR_CLICK,
@@ -405,6 +413,11 @@ class DrawerActions(
     val onPip: () -> Unit = {},
     val onPause: () -> Unit = {},
     val paused: Boolean = false,
+    /** The session can be saved to storage (it started with snapshots on); null hides it. */
+    val snapshotsOn: Boolean = false,
+    val savingSnapshot: Boolean = false,
+    val onSaveToStorage: () -> Unit = {},
+    /** The snapshots setting, for Steam sessions; null hides it. */
     val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val onOrientation: (Int) -> Unit = {},
     val fullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
@@ -414,6 +427,9 @@ class DrawerActions(
     val unfoldedControls: Boolean? = null,
     val adaptiveSticks: Boolean? = null,
     val onAdaptiveSticks: (Boolean) -> Unit = {},
+    /** dd-directcontroller's mode for the running game; null = the game does not use it. */
+    val directController: Boolean? = null,
+    val onDirectController: (Boolean) -> Unit = {},
     val showFloatingSteamControls: Boolean = false,
     val oscRearButtons: Boolean = false,
     val oscTrackpads: Boolean = false,
@@ -637,7 +653,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                     if (showPicker) Box(if (roomyHeader) Modifier.weight(1f) else Modifier) {
                         ScreenPickerChip(
                             ScreenPicker(
-                                secondScreenModes(a.secondScreenNone, com.droiddeck.launcher.session.SessionState.deckPad, a.dashboardAvailable, a.desktopAvailable),
+                                secondScreenModes(a.secondScreenNone, com.droiddeck.launcher.session.SessionState.deckPad, a.sessionPanelsAvailable, a.desktopAvailable),
                                 a.secondScreenMode, onPick = { host.open = null; a.onSecondScreenMode(it) },
                                 onMenu = if (docked) ({ host.open = null; a.onSelectMenuMode() }) else null, menuShown = docked,
                             ),
@@ -717,6 +733,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                             else DrawerControllerPage(host, a, a.controllerConnected || controllerActive, track) { host.open = null; airTriggersShown = true }
                         }
                         SessionDrawerPage.HUD -> DrawerPerformancePage(host, a, track)
+                        SessionDrawerPage.POWER -> DrawerPowerPage(host, a, track)
                         SessionDrawerPage.FRAMEGEN -> DrawerFrameGenPage(host, a, track)
                         SessionDrawerPage.DISPLAY -> DrawerDisplayPage(host, a, track)
                         SessionDrawerPage.EFFECTS -> ScreenEffectsGroup(host, a, track)
@@ -780,9 +797,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     val off = stringResource(R.string.widgets_off)
     val padTag = if (padConnected) stringResource(R.string.drawer_tag_controller) else null
     val noPadTag = if (padConnected) null else stringResource(R.string.drawer_tag_no_controller)
-    SettingsGroup(stringResource(R.string.drawer_section_input), key = "controller-input") {
-        InputQuickSettings(host, desktop = a.desktop, onChanged = a.onInputSelection, onEdit = a.onInputSettings, track = track)
-    }
+    DrawerControlsGroup(host, a, track)
     val c = a.controller
     val padTypes = listOf(SessionPrefs.CONTROLLER_DECK to stringResource(R.string.mode_controller_deck),
         SessionPrefs.CONTROLLER_STEAM to stringResource(R.string.mode_controller_steam),
@@ -792,10 +807,12 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     val rumbleLabel = stringResource(R.string.ctrl_rumble)
     val airTriggers = a.airTriggers
     val airTriggersLabel = stringResource(R.string.air_triggers_title)
-    if (a.padType != null || c != null || airTriggers != null) SettingsGroup(
+    val directControllerLabel = stringResource(R.string.ctrl_direct_controller)
+    if (a.padType != null || c != null || airTriggers != null || a.directController != null) SettingsGroup(
         stringResource(R.string.input_device_settings), key = "controller-pad", tag = padTag,
         detail = summary(a.padType?.let { padTypes.labelOf(it) }, c?.let { "$rumbleLabel ${if (it.rumble) on else off}" },
-            airTriggers?.let { "$airTriggersLabel ${if (it.enabled) on else off}" }),
+            airTriggers?.let { "$airTriggersLabel ${if (it.enabled) on else off}" },
+            a.directController?.let { "$directControllerLabel ${if (it) on else off}" }),
     ) {
         a.padType?.let { type ->
             ChoiceRow(host, "pad-type", stringResource(R.string.input_virtual_controller), stringResource(R.string.input_virtual_controller_hint),
@@ -804,19 +821,29 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         c?.let {
             ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)
         }
+        a.directController?.let {
+            ToggleRow(host, "direct-controller", directControllerLabel, null, it, chipModifier = track("direct-controller"), onChange = a.onDirectController)
+        }
         airTriggers?.let {
             ActionRow(airTriggersLabel, if (it.enabled) on else off, stringResource(R.string.air_triggers_open), onAirTriggers,
                 modifier = track("air-triggers"))
         }
     }
-    val oscChoices = if (a.steam) listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always), SessionPrefs.OSC_STEAM_TOUCH to stringResource(R.string.osc_steam_touch), SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.mode_osc_qam), SessionPrefs.OSC_NEVER to stringResource(R.string.common_never))
-        else listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always), SessionPrefs.OSC_NEVER to stringResource(R.string.common_never))
     val oscValue = if (!a.steam && a.oscMode == SessionPrefs.OSC_STEAM_TOUCH) SessionPrefs.OSC_AUTO else a.oscMode
-    SettingsGroup(stringResource(R.string.input_screen_visibility), key = "controller-osc", tag = noPadTag,
-        detail = summary(oscChoices.labelOf(oscValue), c?.let { "${it.size}%" })) {
-        ChoiceRow(host, "osc", stringResource(R.string.mode_osc), null, oscChoices, oscValue, chipModifier = track("osc"), onPick = a.onOsc)
+    val source = touchSource(oscValue)
+    val sources = listOfNotNull(if (a.steam) TOUCH_STEAM to stringResource(R.string.osc_steam_touch) else null,
+        TOUCH_DROIDDECK to stringResource(R.string.flow_touch_droiddeck), TOUCH_OFF to stringResource(R.string.widgets_off))
+    val shows = listOfNotNull(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
+        if (a.steam) SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.flow_show_steam_qam) else null)
+    SettingsGroup(stringResource(R.string.flow_touch_controls), key = "controller-osc", tag = noPadTag,
+        detail = summary(sources.labelOf(source), if (source == TOUCH_DROIDDECK) shows.labelOf(oscValue) else null, c?.let { "${it.size}%" }, c?.let { "${it.onScreenOpacity}%" })) {
+        ChoiceRow(host, "osc", stringResource(R.string.flow_touch_type), stringResource(R.string.flow_scope_every_game), sources, source, chipModifier = track("osc")) { picked ->
+            if (picked != source) a.onOsc(touchMode(picked))
+        }
+        if (source == TOUCH_DROIDDECK) ChoiceRow(host, "osc-show", stringResource(R.string.flow_show), stringResource(R.string.mode_osc_note), shows, oscValue,
+            chipModifier = track("osc-show"), onPick = a.onOsc)
         c?.let {
-            SliderRow(stringResource(R.string.ctrl_size), null, it.size, 80..125, step = 5,
+            SliderRow(stringResource(R.string.flow_size_overall), null, it.size, 80..125, step = 5,
                 format = { v -> "$v%" }, modifier = track("controller-size"), onChange = a.onControllerSize)
             SliderRow(stringResource(R.string.ctrl_opacity), null, it.onScreenOpacity, ControllerPrefs.onScreenOpacityRange, step = 5,
                 format = { v -> "$v%" }, modifier = track("controller-opacity").testTag("controller-opacity"),
@@ -837,10 +864,6 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             ToggleRow(host, key, stringResource(quickButtonLabel(button)), null, shown,
                 chipModifier = track(key)) { a.onQuickButton(button, it) }
         }
-        a.onEditSteamTouch?.let { edit ->
-            ActionRow(stringResource(R.string.osc_steam_layout), stringResource(R.string.osc_steam_layout_hint), stringResource(R.string.ctrl_edit), edit,
-                modifier = track("steam-touch-layout"))
-        }
         if (a.steam && a.unfoldedControls != null) ToggleRow(host, "unfolded-controls", stringResource(R.string.unfolded_controls),
             stringResource(R.string.unfolded_controls_hint), a.unfoldedControls,
             chipModifier = track("unfolded-controls"), onChange = a.onUnfoldedControls)
@@ -856,8 +879,8 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             onChange = a.onUnfoldedControlsWithController)
     }
     val touchChoices = listOf(SessionPrefs.TOUCH_AUTO to stringResource(R.string.drawer_touch_auto, a.touchAuto), SessionPrefs.TOUCH_PAD to stringResource(R.string.mode_touch_touchpad), SessionPrefs.TOUCH_DIRECT to stringResource(R.string.mode_touch_direct), SessionPrefs.TOUCH_GESTURES to stringResource(R.string.mode_touch_gestures), SessionPrefs.TOUCH_OFF to stringResource(R.string.widgets_off))
-    SettingsGroup(stringResource(R.string.input_touchscreen), key = "controller-touch", tag = noPadTag, detail = touchChoices.labelOf(a.touchMode)) {
-        ChoiceRow(host, "touch", stringResource(R.string.input_touchscreen), stringResource(R.string.input_touchscreen_hint),
+    SettingsGroup(stringResource(R.string.flow_mouse_touch), key = "controller-touch", tag = noPadTag, detail = touchChoices.labelOf(a.touchMode)) {
+        ChoiceRow(host, "touch", stringResource(R.string.input_touchscreen), stringResource(R.string.input_touchscreen_hint) + " " + stringResource(R.string.flow_scope_every_game),
             touchChoices, a.touchMode, chipModifier = track("touch"), onPick = a.onTouch)
         if (a.touchActive == SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
         if (a.touchActive == SessionPrefs.TOUCH_DIRECT)
@@ -867,20 +890,17 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         when (a.touchActive) {
             SessionPrefs.TOUCH_GESTURES -> ActionRow(stringResource(R.string.gesture_settings), null,
                 stringResource(R.string.ctrl_edit), a.onGestureSettings, modifier = track("gesture-settings"))
-            SessionPrefs.TOUCH_DIRECT -> ChoiceRow(host, "long-press", stringResource(R.string.input_touch_hold), stringResource(R.string.input_touch_hold_hint),
+            SessionPrefs.TOUCH_DIRECT -> ChoiceRow(host, "long-press", stringResource(R.string.input_touch_hold), perGame(a, stringResource(R.string.input_touch_hold_hint)),
                 listOf(MOUSE_BEHAVIOR_NONE to stringResource(R.string.gesture_hold_left),
                     MOUSE_BEHAVIOR_CLICK to stringResource(R.string.gesture_right_click),
                     MOUSE_BEHAVIOR_HOLD to stringResource(R.string.gesture_hold_right)),
                 a.directHoldBehavior, chipModifier = track("long-press"), onPick = a.onDirectHoldBehavior)
         }
-    }
-    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen) }
-    SettingsGroup(stringResource(R.string.drawer_section_mouse), key = "controller-mouse",
-        detail = "${stringResource(R.string.drawer_evdev_mouse)} ${if (a.evdevMouse) on else off}") {
         ToggleRow(host, "evdev-mouse", stringResource(R.string.drawer_evdev_mouse), null, a.evdevMouse,
             chipModifier = track("evdev-mouse"), onChange = a.onEvdevMouse)
         if (a.touchActive != SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
     }
+    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen) }
     val backOrders = listOf(false to stringResource(SessionPrefs.BACK_MENU_THEN_QAM), true to stringResource(SessionPrefs.BACK_QAM_THEN_MENU))
     SettingsGroup(stringResource(R.string.shortcuts_title), key = "controller-shortcuts",
         detail = if (a.steam) summary(backOrders.labelOf(a.backActionsInverted), stringResource(R.string.back_tap_ms, a.backDoubleTapMs)) else null) {
@@ -1149,6 +1169,15 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
             host.open = null
             if (a.paused) a.onResume() else a.onPause()
         }
+        if (a.snapshotsOn) DrawerActionButton(
+            stringResource(if (a.savingSnapshot) R.string.snapshot_saving else R.string.drawer_save_quit),
+            Icons.Outlined.Save, modifier = track("save-quit"),
+        ) {
+            if (!a.savingSnapshot) {
+                host.open = null
+                a.onSaveToStorage()
+            }
+        }
         if (a.pipSupported) DrawerActionButton(stringResource(R.string.pip_title), Icons.Outlined.PictureInPictureAlt, modifier = track("pip")) {
             host.open = null
             a.onPip()
@@ -1214,6 +1243,23 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
 private fun <T> List<Pair<T, String>>.labelOf(value: T): String? = firstOrNull { it.first == value }?.second
 
 private fun summary(vararg parts: String?): String = parts.filterNot { it.isNullOrEmpty() }.joinToString(" · ")
+
+internal const val TOUCH_STEAM = "steam"
+internal const val TOUCH_DROIDDECK = "droiddeck"
+internal const val TOUCH_OFF = "off"
+
+/** Which touch controls a stored mode draws: Steam's, DroidDeck's, or none. How DroidDeck's show is the rest of the mode. */
+internal fun touchSource(mode: String) = when (mode) {
+    SessionPrefs.OSC_STEAM_TOUCH -> TOUCH_STEAM
+    SessionPrefs.OSC_NEVER -> TOUCH_OFF
+    else -> TOUCH_DROIDDECK
+}
+
+internal fun touchMode(source: String) = when (source) {
+    TOUCH_STEAM -> SessionPrefs.OSC_STEAM_TOUCH
+    TOUCH_OFF -> SessionPrefs.OSC_NEVER
+    else -> SessionPrefs.OSC_AUTO
+}
 
 @Composable
 private fun DrawerActionButton(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -1699,13 +1745,13 @@ private fun SteamVrRow(a: DrawerActions) {
     }
 }
 
-internal fun secondScreenModes(none: Boolean, deckPad: Boolean, dashboard: Boolean, desktop: Boolean,
+internal fun secondScreenModes(none: Boolean, deckPad: Boolean, sessionPanels: Boolean, desktop: Boolean,
     steam: Boolean = com.droiddeck.launcher.session.SessionState.mode == com.droiddeck.launcher.session.SessionService.MODE_STEAM): List<SecondScreenMode> =
     (if (none) listOf(SecondScreenMode.NONE) else emptyList()) + listOf(SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.TERMINAL) +
         (if (deckPad) listOf(SecondScreenMode.DECK_CONTROLS) else emptyList()) + listOf(SecondScreenMode.CUSTOM_CONTROLS) +
-        (if (dashboard) listOf(SecondScreenMode.DASHBOARD) else emptyList()) +
-        (if (dashboard && steam) listOf(SecondScreenMode.STEAM_QAM, SecondScreenMode.ART) else emptyList()) +
-        (if (dashboard) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR) else emptyList()) +
+        (if (sessionPanels) SecondScreenMode.dashboardPanels else emptyList()) +
+        (if (sessionPanels && steam) listOf(SecondScreenMode.STEAM_QAM, SecondScreenMode.ART) else emptyList()) +
+        (if (sessionPanels) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR) else emptyList()) +
         (if (desktop) listOf(SecondScreenMode.DESKTOP) else emptyList())
 
 private val DRAWER_MIN_WIDTH = 300.dp
@@ -1844,10 +1890,17 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
             chipModifier = track("second-screen-display"), onPick = a.onSecondScreenDisplay)
     }
 }
+/** A launcher program (emulator, Proton run, Flatpak) keys the gestures of every game it runs; only a Steam app id is one game. */
+internal fun gesturesBelongToOneGame(gestureKey: String?) = gestureKey != null && !gestureKey.startsWith("program:")
+
+/** Touch gestures are saved per game while one runs, unlike the rest of the touch settings beside them. */
+@Composable
+private fun perGame(a: DrawerActions, hint: String?): String? =
+    if (!a.gesturesForGame) hint else listOfNotNull(hint, stringResource(R.string.flow_scope_this_game)).joinToString(" ")
 
 @Composable
 private fun RelativeMouseRow(host: MenuHost, a: DrawerActions, modifier: Modifier) {
-    ChoiceRow(host, "relative-mouse", stringResource(R.string.drawer_relative_mouse), null,
+    ChoiceRow(host, "relative-mouse", stringResource(R.string.drawer_relative_mouse), perGame(a, null),
         listOf(com.droiddeck.launcher.input.TouchGestureConfig.RELATIVE_MOUSE_AUTO to stringResource(R.string.drawer_relative_mouse_auto),
             com.droiddeck.launcher.input.TouchGestureConfig.RELATIVE_MOUSE_ON to stringResource(R.string.drawer_relative_mouse_on),
             com.droiddeck.launcher.input.TouchGestureConfig.RELATIVE_MOUSE_OFF to stringResource(R.string.drawer_relative_mouse_off)),
