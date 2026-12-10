@@ -183,7 +183,7 @@ run time. Paths the layer opens, relative to the dir:
 | `fsr411_full/{quality,performance}/pass-00.spv` ... `pass-27.spv`, `initializers.bin` | FSR 4.1.1 Full GPU (`fsr411_full_gpu.c:328`, `:346`) | No: precompiled AMD FidelityFX SDK passes (per upstream) |
 | `fsr411_full/performance/fsr411_full_zc_{s8,i8}.wpack` | FSR 4.1.1 Full NPU graph, S8 first then U8 (r5) | No (upstream `scripts/pack_fsr411_full_npu.py`) |
 | `fsr412_lite/fsr412_lite_zc_{s8,i8}.wpack` | FSR 4.1.2 Lite NPU graph, S8 first then U8 (r5) | No (upstream `scripts/build_fsr412_lite_tiers.py`) |
-| `sgsr2_convert.spv`, `sgsr2_activate.spv`, `sgsr2_upscale.spv` | SGSR 2 (`sgsr2_gpu.c`) | Source in `shaders/` |
+| `sgsr2_convert.spv`, `sgsr2_activate.spv`, `sgsr2_upscale.spv` | SGSR 2 (`sgsr2_gpu.c`) | Source in `shaders/`, not built by the layer builds: the sources carry fixes (chroma packing, reset and off-screen history) that the downloaded files do not have |
 | `adsp/libQnnHtpV79Skel.so`, `adsp/libQnnHtpV81Skel.so` | NPU side, loaded by FastRPC through `ADSP_LIBRARY_PATH`; also probed for the arch (`fsr4_qnn.c:224`) | No: Qualcomm QNN |
 | `<arch>/fsr4_v07_i8_cache.bin`, `<arch>/fsr412_lite_i8_cache.bin` | Compiled NPU graphs, written by the layer on first use | Made on the device |
 | `1080/{performance,ultraperf}/pass-00.spv`, `pass-01-npu.spv`, `pass-28.spv`, `initializers.bin`, `v81/nf4_k1h.bin`, `v81/nf4up_k1h.bin` | Optional external FSR 4.1.1 Full NPU pack (`fsr4_pipeline.c:460`-`478`, `fsr4_qnn.c:1018`); v81 only | No |

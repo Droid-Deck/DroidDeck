@@ -258,7 +258,10 @@ void main() {
     rectboxvar *= rectboxweight;
     rectboxvar = sqrt(abs(rectboxvar - rectboxcenter * rectboxcenter));
 
-    Upsampledcw.xyz = clamp(Upsampledcw.xyz / max(Upsampledcw.w, 1e-5), rectboxmin - vec3(0.05), rectboxmax + vec3(0.05));
+    // The Lanczos lobes can sum to zero or less (a wide kernel with no sample near the centre): the weighted sum has no
+    // usable normalisation then, so take the box-weighted mean of the same samples (its weights are all positive).
+    vec3 upsampled = (Upsampledcw.w > 1e-5) ? Upsampledcw.xyz / Upsampledcw.w : rectboxcenter;
+    Upsampledcw.xyz = clamp(upsampled, rectboxmin - vec3(0.05), rectboxmax + vec3(0.05));
     Upsampledcw.w = Upsampledcw.w * (1.0 / 3.0);
 
     float tcontribute = history_value * clamp(rectboxvar.x * 10.0, 0.0, 1.0);
@@ -287,7 +290,8 @@ void main() {
     basealpha = mix(basemin, basealpha, clamp(lerpcontribution, 0.0, 1.0));
 
     float alphasum = max(EPSILON, basealpha + Upsampledcw.w);
-    float alpha = clamp(Upsampledcw.w / alphasum + resetF + (offscreen ? 1.0 : 0.0), 0.0, 1.0);
+    // Reset and off-screen pixels take the current frame only, whatever the kernel weight; the rest blend as before.
+    float alpha = (resetF > 0.0 || offscreen) ? 1.0 : clamp(Upsampledcw.w / alphasum, 0.0, 1.0);
     Upsampledcw.xyz = mix(HistoryColor, Upsampledcw.xyz, alpha);
 
     imageStore(HistoryOutput, gid, vec4(Upsampledcw.xyz, Wfactor));
