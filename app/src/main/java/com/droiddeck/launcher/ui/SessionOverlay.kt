@@ -2006,7 +2006,8 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
         }
     }
     val active = status?.active == true
-    val switchedOn = choice?.let { it.mode != com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO } == true
+    // A stored choice other than Auto, Off included (choice == null), keeps the group up so it can be changed back.
+    val switchedOn = choice?.let { it.mode != com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO } ?: true
     if (!active && !waiting && !switchedOn && !hasFiles) return
     val current = choice
     val modes: List<Pair<com.droiddeck.launcher.core.GameUpscaler.Mode?, String>> = listOf(
@@ -2046,6 +2047,12 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
                 com.droiddeck.launcher.session.UpscaleComponent.ensure(context,
                     com.droiddeck.launcher.session.UpscaleComponent.groups(com.droiddeck.launcher.core.GameUpscaler.Engine.XESS, npuHere))
             }
+            // An NPU engine also needs its files and prepared graphs, as when it is picked before the game (FrontEndSetup).
+            if (next != null && live.engine.npu && npuHere)
+                com.droiddeck.launcher.session.UpscaleComponent.ensure(context,
+                    com.droiddeck.launcher.session.UpscaleComponent.groups(live.engine, npuHere)) { ok ->
+                    if (ok) com.droiddeck.launcher.session.UpscaleNpuCache.afterFiles(context, prep = true)
+                }
             // The control file belongs to the game started last (droiddeck-game-env writes it at each launch): another
             // game's profile is only saved.
             if (com.droiddeck.launcher.session.UpscaleComponent.launchScan(context)?.appId != scope) engine = null
