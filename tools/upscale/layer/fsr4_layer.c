@@ -1918,8 +1918,8 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
             uint64_t seq = pay->seq;
             WlFsr4FrameDesc frame = mbox->slots[seq % WLFSR4_SLOTS];
             if (timer_open) wl_gpu_timer_end(&d->xess_timer, &d->disp, cb, timer_slot);
+            // 0 until a GPU timestamp result exists; mbox->tele_gpu_us is the bridge's CPU recording time.
             uint32_t gpu_us = d->xess_timer.last_us;
-            if (gpu_us == 0u) gpu_us = __atomic_load_n(&mbox->tele_gpu_us, __ATOMIC_RELAXED);
             g_xess_dispatches++;
             __atomic_store_n(&mbox->last_gpu_us, gpu_us, __ATOMIC_RELAXED);
             __atomic_store_n(&mbox->last_htp_us, 0u, __ATOMIC_RELAXED);
