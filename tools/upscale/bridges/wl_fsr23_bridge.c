@@ -440,11 +440,13 @@ static void fsr_fill_ref(WlFsr23Ctx *ctx, WlFsr4ImageRef *dst, void *res,
     }
 }
 
+// *temporal = 1 when the layer or direct XeSS took the frame (and with it any RESET flag), 0 for the guest copy or a failure.
 static int fsr_submit_frame_ex(WlFsr23Ctx *ctx, void *cmd_list, WlFsr4FrameDesc *f,
-                               void *res_col, void *res_dep, void *res_mv, void *res_out) {
+                               void *res_col, void *res_dep, void *res_mv, void *res_out, int *temporal) {
+    *temporal = 0;
     if (!ctx || !cmd_list || !ctx->seam.ready) return 0;
     if (!ctx->is_dx12) {
-        return wl_seam_dispatch_or_blit(&ctx->seam, (VkCommandBuffer)cmd_list, f);
+        return wl_seam_dispatch_or_blit_ex(&ctx->seam, (VkCommandBuffer)cmd_list, f, temporal);
     } else if (ctx->dx12_interop) {
         int live_en = 1;
         int live_backend = wl_seam_live_backend(&ctx->seam, &live_en);
@@ -452,6 +454,7 @@ static int fsr_submit_frame_ex(WlFsr23Ctx *ctx, void *cmd_list, WlFsr4FrameDesc 
             if (wl_xess3_eval_d3d12(&ctx->xess3, &ctx->seam, ctx->dx12_interop,
                                     ctx->d3d12_dev, cmd_list, f,
                                     res_col, res_dep, res_mv, res_out)) {
+                *temporal = 1;
                 return 1;
             }
             wl_xess3_tag_fallback(&ctx->xess3, f);
@@ -462,7 +465,7 @@ static int fsr_submit_frame_ex(WlFsr23Ctx *ctx, void *cmd_list, WlFsr4FrameDesc 
         int ok = 0;
         void *cl_used = NULL;
         if (wl_vkd3d_begin_cb(ctx->dx12_interop, cmd_list, &vk_cb, &cl_used)) {
-            ok = wl_seam_dispatch_or_blit(&ctx->seam, (VkCommandBuffer)vk_cb, f);
+            ok = wl_seam_dispatch_or_blit_ex(&ctx->seam, (VkCommandBuffer)vk_cb, f, temporal);
             wl_vkd3d_end_cb(ctx->dx12_interop, cmd_list, cl_used);
         }
         return ok;
@@ -615,10 +618,8 @@ __declspec(dllexport) FfxErrorCode ffxFsr3UpscalerContextDispatch(void *pContext
     f.camera_fov_y  = c_fov;
     f.flags         = fsr_flags_to_wl(ctx->flags);
     if (en_sharp) f.flags |= WLFSR4_FLAG_SHARPEN;
-    if (reset || ctx->needs_reset) {
-        f.flags |= WLFSR4_FLAG_RESET;
-        ctx->needs_reset = 0;
-    }
+    int want_reset = reset || ctx->needs_reset;
+    if (want_reset) f.flags |= WLFSR4_FLAG_RESET;
 
     f.api_source   = ctx->is_dx12 ? WLFSR4_API_FSR3_DX12 : WLFSR4_API_FSR3_VK;
     f.quality_mode = fsr_infer_quality(rw, ow); /* from this frame's sizes, not the last mode a game queried */
@@ -642,9 +643,12 @@ __declspec(dllexport) FfxErrorCode ffxFsr3UpscalerContextDispatch(void *pContext
                  d30->reactive.description.height ? d30->reactive.description.height : rh, 0);
     fsr_fill_ref(ctx, &f.exposure, d30->exposure.resource,    d30->exposure.description.format,      d30->exposure.state, 1u, 1u, 0);
 
+    int temporal = 0;
     int ok = fsr_submit_frame_ex(ctx, d30->commandList, &f,
                                  d30->color.resource, d30->depth.resource,
-                                 d30->motionVectors.resource, d30->output.resource);
+                                 d30->motionVectors.resource, d30->output.resource, &temporal);
+    // A reset that only reached the guest copy (or nothing) stays pending, or the next frame would reuse pre-cut history.
+    ctx->needs_reset = want_reset && !temporal;
     return ok ? FFX_OK : FFX_ERROR_NULL_DEVICE;
 }
 
@@ -786,10 +790,8 @@ __declspec(dllexport) FfxErrorCode ffxFsr2ContextDispatch(void *pContext, const 
     f.camera_fov_y = use_21 ? d21->cameraFovAngleVertical : d20->cameraFovAngleVertical;
     f.flags        = fsr_flags_to_wl(ctx->flags);
     if (use_21 ? d21->enableSharpening : d20->enableSharpening) f.flags |= WLFSR4_FLAG_SHARPEN;
-    if ((use_21 ? d21->reset : d20->reset) || ctx->needs_reset) {
-        f.flags |= WLFSR4_FLAG_RESET;
-        ctx->needs_reset = 0;
-    }
+    int want_reset = (use_21 ? d21->reset : d20->reset) || ctx->needs_reset;
+    if (want_reset) f.flags |= WLFSR4_FLAG_RESET;
 
     f.api_source   = ctx->is_dx12 ? WLFSR4_API_FSR2_DX12 : WLFSR4_API_FSR2_VK;
     f.quality_mode = fsr_infer_quality(rw, ow); /* from this frame's sizes, not the last mode a game queried */
@@ -827,11 +829,13 @@ __declspec(dllexport) FfxErrorCode ffxFsr2ContextDispatch(void *pContext, const 
         fsr_fill_ref(ctx, &f.exposure, d20->exposure.resource,    d20->exposure.description.format,      d20->exposure.state, 1u, 1u, 0);
     }
 
+    int temporal = 0;
     int ok = fsr_submit_frame_ex(ctx, d21->commandList, &f,
                                  use_21 ? d21->color.resource : d20->color.resource,
                                  use_21 ? d21->depth.resource : d20->depth.resource,
                                  use_21 ? d21->motionVectors.resource : d20->motionVectors.resource,
-                                 use_21 ? d21->output.resource : d20->output.resource);
+                                 use_21 ? d21->output.resource : d20->output.resource, &temporal);
+    ctx->needs_reset = want_reset && !temporal; /* see ffxFsr3UpscalerContextDispatch */
     return ok ? FFX_OK : FFX_ERROR_NULL_DEVICE;
 }
 

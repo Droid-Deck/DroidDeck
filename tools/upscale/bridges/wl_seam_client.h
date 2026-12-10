@@ -387,11 +387,17 @@ static int wl_seam_fallback_blit(WlSeamClient *c, VkCommandBuffer cb, const WlFs
 }
 
 // 1 = the output is written (layer work or the guest copy), 0 = the game must be told the evaluation failed.
-static int wl_seam_dispatch_or_blit(WlSeamClient *c, VkCommandBuffer cb, const WlFsr4FrameDesc *f) {
+// *layer_work (optional) = 1 only when the layer recorded the work, i.e. it saw the frame's flags such as RESET.
+static int wl_seam_dispatch_or_blit_ex(WlSeamClient *c, VkCommandBuffer cb, const WlFsr4FrameDesc *f, int *layer_work) {
     int rc = wl_seam_dispatch(c, cb, f);
+    if (layer_work) *layer_work = rc > 0;
     if (rc > 0) return 1;
     if (rc < 0) return 0;
     return wl_seam_fallback_blit(c, cb, f);
+}
+
+static int wl_seam_dispatch_or_blit(WlSeamClient *c, VkCommandBuffer cb, const WlFsr4FrameDesc *f) {
+    return wl_seam_dispatch_or_blit_ex(c, cb, f, NULL);
 }
 
 static int wl_seam_parse_backend_env(void) {
