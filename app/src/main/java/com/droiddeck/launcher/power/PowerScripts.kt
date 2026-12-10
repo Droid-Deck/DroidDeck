@@ -54,6 +54,31 @@ internal object PowerScripts {
         return lines
     }
 
+    /**
+     * What a finished restore leaves behind: each saved ceiling and governor value, and every saved node mode. Floors
+     * are left out of the values because the vendor moves them every second or two. Without [limits], only governors.
+     */
+    fun expected(hw: Hardware, saved: Saved, limits: Boolean = true): Pair<Map<String, String>, Map<String, String>> {
+        val values = LinkedHashMap<String, String>()
+        if (limits) {
+            for (c in hw.clusters) saved.limits.cpu[c.policy]?.let { values[PowerNodes.scalingMax(c.policy)] = it.maxKhz.toString() }
+            if (hw.gpu != null) saved.limits.gpu?.let { values[PowerNodes.GPU_MAX_LEVEL] = it.maxLevel.toString() }
+        }
+        for (c in hw.clusters) saved.governors[c.policy]?.let { values[PowerNodes.governor(c.policy)] = it }
+        val governorPaths = hw.clusters.map { PowerNodes.governor(it.policy) }.toSet()
+        val modes = saved.modes.filterKeys { limits || it in governorPaths }
+        return values to modes
+    }
+
+    /** Nodes whose value or mode is not what [expected] wants; reading nothing back counts as a mismatch. */
+    fun mismatches(
+        expected: Pair<Map<String, String>, Map<String, String>>,
+        values: Map<String, String?>,
+        modes: Map<String, String?>,
+    ): List<String> =
+        expected.first.filter { (path, want) -> values[path]?.trim() != want }.keys.toList() +
+            expected.second.filter { (path, want) -> modes[path]?.trim() != want }.keys.map { "$it (mode)" }
+
     /** Every node a session may touch, for reading their modes before the first write. */
     fun nodes(hw: Hardware): List<String> =
         hw.clusters.flatMap { listOf(PowerNodes.scalingMax(it.policy), PowerNodes.scalingMin(it.policy), PowerNodes.governor(it.policy)) } +
