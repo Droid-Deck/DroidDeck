@@ -90,10 +90,33 @@ at 1920x1080 with flow at 100 %:
 | Each generated frame after the first | 6.2 ms more |
 | Portrait pre-rotation (90°/270° panel) | 0.75 ms per output frame (`ngen + 1` frames) |
 | Cache work | 0.36 ms a frame, 0.18 ms more for each generated frame after the first |
+| Floor of a call | 9.08 ms for the frame's call, 7.58 ms for each further generated frame's (not scaled) |
 
 The mipmaps, generated frames, and portrait pre-rotation scale with the game's
-pixels, and all but the cache work with 4 / the HVX threads. At DroidDeck's flow
-scale of 80 % on a Thor (4 HVX threads) at 120 Hz (or 60 Hz where noted):
+pixels, and all but the cache work with 4 / the HVX threads.
+
+The NPU does a game frame in one call for the frame (mipmaps, flow, the first
+generated frame) and one more call for each further generated frame, and below
+1280x720 a call takes longer than its steps. Timed in the app on the Thor at
+960x540, the frame's call takes 8.6 to 9.1 ms and a further one 7.6 to 8.0 ms,
+where the steps above come to 6.3 and 5.2 ms; at 1280x720 they take 10.4 to
+11.3 and 8.9 to 9.9 ms against 10.6 and 9.1, the higher ones as the DSP warms
+(near 11.2 and 9.8 once steady). So the estimate of each call is the larger of
+its steps and a floor, fitted to that call's time at the DSP's MAX corner at
+960x540 and 1152x648 (the same weight each; 1152x648 is one launch). At
+960x540 the frame call's floor is up to 0.5 ms over the calls timed and the
+further call's up to 0.4 ms under them: a game frame at `x4` was timed at 23.8
+to 25.1 ms, against 24.2 estimated. Under 960x540 the calls take less than the
+floors (5.4 to 5.5 and 4.2 ms at 768x432, where the steps come to 4.3 and
+3.4). The floors were measured with 4 HVX threads on a portrait panel with
+flow at 80 % of the picture (768x432 at 960x540), the scale DroidDeck asks
+LSFG for; they are not scaled by the thread count, are the same in landscape
+and do not move with the flow's size. A floor can only raise the estimate. No
+size above 1280x720 has been timed in the app, and the estimate there is the
+steps alone.
+
+At DroidDeck's flow scale of 80 % on a Thor (4 HVX threads) at 120 Hz (or
+60 Hz where noted):
 
 | Game size | Multiplier | Refresh | Estimate (landscape / portrait) | Budget | Tier |
 |---|---|---|---|---|---|
@@ -102,8 +125,10 @@ scale of 80 % on a Thor (4 HVX threads) at 120 Hz (or 60 Hz where noted):
 | 1280x720 | x2 | 120 Hz | 9.9 / 10.6 ms | 13.3 ms | 2 |
 | 1280x720 | x3 | 120 Hz | 18.6 / 19.6 ms | 20.0 ms | 2 |
 | 1280x720 | x4 | 120 Hz | 27.3 / 28.6 ms | 26.7 ms | 1 |
-| 960x540 | x3 | 120 Hz | 10.9 / 11.4 ms | 20.0 ms | 2 |
-| 960x540 | x4 | 120 Hz | 15.9 / 16.6 ms | 26.7 ms | 2 |
+| 1152x648 | x3 | 120 Hz | 16.7 / 16.7 ms | 20.0 ms | 2 |
+| 1152x648 | x4 | 120 Hz | 24.2 / 24.2 ms | 26.7 ms | 2 |
+| 960x540 | x3 | 120 Hz | 16.7 / 16.7 ms | 20.0 ms | 2 |
+| 960x540 | x4 | 120 Hz | 24.2 / 24.2 ms | 26.7 ms | 2 |
 
 If the system refuses to map one of Tier 2's buffers for the NPU, Tier 1 runs for
 30 seconds, then 60, then 90. After four refusals in one NPU session, Tier 1 runs
