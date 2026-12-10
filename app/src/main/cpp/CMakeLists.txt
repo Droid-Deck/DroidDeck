@@ -8,6 +8,10 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-z,max-page-size=16384
 
 add_subdirectory(adrenotools)
 
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    add_subdirectory(npu)
+endif()
+
 add_subdirectory(thirdparty/dxbc)
 
 # Pin ZeroFG to a fixed revision instead of vendoring thousands of generated shader lines.

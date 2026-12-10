@@ -140,6 +140,45 @@ pub fn public_build_id(appinfo: &KVNode) -> u64 {
     uint_at(appinfo, &["depots", "branches", "public", "buildid"])
 }
 
+pub fn branch_build_id(appinfo: &KVNode, branch: &str) -> u64 {
+    uint_at(appinfo, &["depots", "branches", branch, "buildid"])
+}
+
+/// The app's branches other than password-protected ones, for a picker: name, build, last update, description.
+pub fn branches(appinfo: &KVNode) -> Vec<Value> {
+    branches_for(appinfo, None)
+}
+
+/// [`branches`] that have a manifest for at least one of `os`'s depots: an old Windows-only patch is no use to a port
+/// that runs the macOS build. The public branch is always kept.
+pub fn branches_for(appinfo: &KVNode, os: Option<&str>) -> Vec<Value> {
+    let Some(depots) = appinfo.child("depots") else {
+        return Vec::new();
+    };
+    let Some(node) = depots.child("branches") else {
+        return Vec::new();
+    };
+    let serves = |branch: &str| {
+        let Some(os) = os else { return true };
+        branch == "public"
+            || depots.children.iter().any(|d| {
+                d.name.parse::<u32>().is_ok() && os_ok(d.child("config"), os) && branch_manifest(d, branch).is_some()
+            })
+    };
+    node.children
+        .iter()
+        .filter(|b| b.is_object() && str_at(b, &["pwdrequired"]) != "1" && serves(&b.name))
+        .map(|b| {
+            json!({
+                "name": b.name,
+                "buildId": uint_at(b, &["buildid"]),
+                "updated": uint_at(b, &["timeupdated"]),
+                "description": str_at(b, &["description"]),
+            })
+        })
+        .collect()
+}
+
 /// Free to play / free app, as appinfo marks it.
 pub fn is_free(appinfo: &KVNode) -> bool {
     str_at(appinfo, &["common", "freetogame"]) == "1"
@@ -149,7 +188,12 @@ pub fn is_free(appinfo: &KVNode) -> bool {
 /// Public manifest gid, size and download size of one depot entry (new layout
 /// `manifests.public { gid size download }`, or the old `manifests.public "<gid>"` + `maxsize`).
 pub fn public_manifest(depot: &KVNode) -> Option<(u64, u64, u64)> {
-    let public = depot.child("manifests")?.child("public")?;
+    branch_manifest(depot, "public")
+}
+
+/// [`public_manifest`] for any unencrypted branch (`manifests.<branch>`).
+pub fn branch_manifest(depot: &KVNode, branch: &str) -> Option<(u64, u64, u64)> {
+    let public = depot.child("manifests")?.child(branch)?;
     if public.is_object() {
         let gid = uint_at(public, &["gid"]);
         if gid == 0 {
@@ -167,12 +211,13 @@ pub fn public_manifest(depot: &KVNode) -> Option<(u64, u64, u64)> {
     }
 }
 
-fn os_ok(config: Option<&KVNode>) -> bool {
+/// A depot for every OS, or one whose `oslist` names `os` ("windows", "macos" or "linux").
+fn os_ok(config: Option<&KVNode>, os: &str) -> bool {
     let oslist = config.map(|c| str_at(c, &["oslist"])).unwrap_or_default();
     oslist.trim().is_empty()
         || oslist
             .split(',')
-            .any(|os| os.trim().eq_ignore_ascii_case("windows"))
+            .any(|o| o.trim().eq_ignore_ascii_case(os))
 }
 
 fn arch_of(config: Option<&KVNode>) -> String {
@@ -247,12 +292,28 @@ pub fn plan_app(
     owned_depots: Option<&HashSet<u32>>,
     language: &str,
 ) -> Result<AppPlan, String> {
+    plan_app_for(app_id, appinfo, owned_apps, owned_depots, language, "windows", "public")
+}
+
+/// [`plan_app`] for another OS's build (a port that runs a game's macOS build) or another
+/// unencrypted branch (an older version a port was made for).
+pub fn plan_app_for(
+    app_id: u32,
+    appinfo: &KVNode,
+    owned_apps: &HashSet<u32>,
+    owned_depots: Option<&HashSet<u32>>,
+    language: &str,
+    os: &str,
+    branch: &str,
+) -> Result<AppPlan, String> {
     let appinfo = appinfo_root(appinfo);
+    let os = if os.trim().is_empty() { "windows" } else { os.trim() };
+    let branch = if branch.trim().is_empty() { "public" } else { branch.trim() };
     let mut plan = AppPlan {
         app_id,
         name: app_name(appinfo),
         install_dir: app_install_dir(appinfo),
-        build_id: public_build_id(appinfo),
+        build_id: branch_build_id(appinfo, branch),
         linux_build: str_at(appinfo, &["common", "oslist"])
             .split(',')
             .any(|os| os.trim().eq_ignore_ascii_case("linux")),
@@ -278,7 +339,7 @@ pub fn plan_app(
             continue;
         }
         let config = depot.child("config");
-        if !os_ok(config) || low_violence(config) {
+        if !os_ok(config, os) || low_violence(config) {
             continue;
         }
         let dlc = uint_at(depot, &["dlcappid"]) as u32;
@@ -299,7 +360,7 @@ pub fn plan_app(
         };
         if is_shared {
             shared.push(candidate);
-        } else if public_manifest(depot).is_some() {
+        } else if branch_manifest(depot, branch).is_some() {
             // Only a depot with a public manifest can be installed, so only those take part in
             // the language and architecture choice.
             own.push(candidate);
@@ -321,7 +382,7 @@ pub fn plan_app(
     plan.language = language.clone();
 
     for candidate in narrow(own, &language) {
-        let Some((manifest_id, size, download)) = public_manifest(candidate.node) else {
+        let Some((manifest_id, size, download)) = branch_manifest(candidate.node, branch) else {
             continue;
         };
         plan.depots.push(PlannedDepot {
@@ -343,6 +404,9 @@ pub fn plan_app(
         });
     }
     if plan.depots.is_empty() {
+        if os != "windows" {
+            return Err(format!("no_{os}_depot"));
+        }
         // The client installs the Linux build of a game that has no Windows depot.
         return Err(if plan.linux_build {
             "linux_build".to_string()
@@ -681,5 +745,36 @@ pub mod tests {
                 "1" { "config" { "oslist" "windows" } "manifests" { "public" { "gid" "1" "size" "1" } } } } }"#,
         );
         assert!(plan_app(1, &info, &HashSet::new(), None, "english").unwrap().linux_build);
+    }
+
+    /// Shaped like Cyberpunk 2077's (1091500): Windows and macOS depots, a language pack per OS, and an
+    /// older `2_5_old` branch a port was made for. Ids are the real ones; gids and sizes are made up.
+    const MAC_AND_WINDOWS: &str = r#""appinfo" { "common" { "oslist" "windows,macos" } "config" { "installdir" "Cyberpunk 2077" } "depots" {
+        "1091501" { "config" { "oslist" "windows" } "manifests" { "public" { "gid" "11" "size" "100" "download" "90" } "2_5_old" { "gid" "21" "size" "99" } } }
+        "1091502" { "config" { "oslist" "windows" "language" "german" } "manifests" { "public" { "gid" "12" "size" "5" } } }
+        "1460472" { "config" { "oslist" "macos" } "manifests" { "public" { "gid" "31" "size" "65" "download" "62" } "2_5_old" { "gid" "41" "size" "64" "download" "61" } } }
+        "1460473" { "config" { "oslist" "macos" "language" "german" } "manifests" { "public" { "gid" "32" "size" "5" } } }
+        "branches" { "public" { "buildid" "27201887" } "2_5_old" { "buildid" "20000000" "description" "Patch 2.5" } "beta" { "buildid" "1" "pwdrequired" "1" } } } }"#;
+
+    #[test]
+    fn plans_another_os_and_branch_for_an_export() {
+        let info = parse(MAC_AND_WINDOWS);
+        let windows = plan_app(1091500, &info, &HashSet::new(), None, "english").unwrap();
+        assert_eq!(windows.depots.iter().map(|d| d.depot_id).collect::<Vec<_>>(), vec![1091501]);
+        let mac = plan_app_for(1091500, &info, &HashSet::new(), None, "english", "macos", "public").unwrap();
+        assert_eq!(mac.depots.iter().map(|d| (d.depot_id, d.manifest_id)).collect::<Vec<_>>(), vec![(1460472, 31)]);
+        assert_eq!((mac.download_bytes(), mac.build_id), (62, 27201887));
+        let old = plan_app_for(1091500, &info, &HashSet::new(), None, "german", "macos", "2_5_old").unwrap();
+        assert_eq!(old.depots.iter().map(|d| (d.depot_id, d.manifest_id)).collect::<Vec<_>>(), vec![(1460472, 41)]);
+        assert_eq!(old.build_id, 20000000);
+        assert!(plan_app_for(1091500, &info, &HashSet::new(), None, "english", "linux", "public").unwrap_err().contains("no_linux_depot"));
+        let names: Vec<String> = branches(appinfo_root(&info)).iter().map(|b| b["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(names, vec!["public", "2_5_old"]);
+        let linux: Vec<String> = branches_for(appinfo_root(&info), Some("linux")).iter().map(|b| b["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(linux, vec!["public"]);
+        let info2 = parse(&MAC_AND_WINDOWS.replace(r#""1460472" { "config" { "oslist" "macos" } "manifests" { "public" { "gid" "31" "size" "65" "download" "62" } "2_5_old" { "gid" "41" "size" "64" "download" "61" } } }"#,
+            r#""1460472" { "config" { "oslist" "macos" } "manifests" { "public" { "gid" "31" "size" "65" "download" "62" } } }"#));
+        let mac: Vec<String> = branches_for(appinfo_root(&info2), Some("macos")).iter().map(|b| b["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(mac, vec!["public"]);
     }
 }
