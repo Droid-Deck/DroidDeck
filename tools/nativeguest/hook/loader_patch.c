@@ -128,11 +128,16 @@ static int loader_temp_open(char *out, size_t size, const char *path, size_t len
     if (n + (size_t)d + 1 > sizeof(tag)) return -1;
     for (int i = 0; i < d; i++) tag[n + (size_t)i] = digits[d - 1 - i];
     tag[n + (size_t)d] = 0;
-    if (!loader_join(out, size, path, len, tag)) return -1;
-    for (int attempt = 0; attempt < 2; attempt++) {
+    size_t base = loader_join(out, size, path, len, tag);
+    if (!base || base + 4 > size) return -1;
+    for (int attempt = 0; attempt < 16; attempt++) {
+        if (attempt) {
+            out[base] = '.';
+            out[base + 1] = (char)('a' + attempt);
+            out[base + 2] = 0;
+        }
         int fd = (int)syscall(SYS_openat, AT_FDCWD, out, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
         if (fd >= 0 || errno != EEXIST) return fd;
-        syscall(SYS_unlinkat, AT_FDCWD, out, 0);
     }
     return -1;
 }

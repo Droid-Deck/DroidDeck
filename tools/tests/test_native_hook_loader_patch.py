@@ -31,6 +31,17 @@ static void init_ddnatv_hook(void) {}
 int main(int argc, char **argv) {
   g_ddnatv_root_len = strlen(argv[1]);
   memcpy(g_ddnatv_root, argv[1], g_ddnatv_root_len + 1);
+  if (argc == 3) {
+    char first[PATH_MAX], second[PATH_MAX];
+    int a = loader_temp_open(first, sizeof(first), argv[2], strlen(argv[2]), ".ddpatch", 0644);
+    if (a < 0 || write(a, "first", 5) != 5) return 1;
+    close(a);
+    int b = loader_temp_open(second, sizeof(second), argv[2], strlen(argv[2]), ".ddpatch", 0644);
+    if (b < 0 || write(b, "second", 6) != 6) return 1;
+    close(b);
+    printf("%s %s\n", first, second);
+    return 0;
+  }
   if (argc == 5) {
     struct stat st;
     struct loader_sig expected, made;
@@ -166,6 +177,16 @@ class NativeHookLoaderPatchTest(unittest.TestCase):
         self.assertEqual(b"newer", target.read_bytes())
         self.assertEqual(b"opened", opened.read_bytes())
         self.assertFalse(temp.exists())
+
+    def test_a_file_left_at_the_temp_name_is_never_deleted(self):
+        target = self.lib / "libc.so.6"
+        out = subprocess.run(list(self.prefix or []) + [str(self.harness), str(self.root), str(target)],
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        first, second = out.stdout.split()
+        self.assertNotEqual(first, second)
+        self.assertEqual(b"first", Path(first).read_bytes())
+        self.assertEqual(b"second", Path(second).read_bytes())
 
     def test_a_root_without_a_loader_changes_nothing(self):
         for name in ("ld-linux-aarch64.so.1", "libc.so.6"):
