@@ -181,6 +181,7 @@ struct WlFsr412Lite {
     int spd_was_run;
     int direct_out_logged;
     int skip_spd_logged;
+    int color_no_copy_logged;
     uint32_t mip_w, mip_h;
 
     VkDeviceSize ubo_stride;
@@ -1495,6 +1496,23 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         pthread_mutex_unlock(&c->npu_mu);
         if (npu_q_full) use_sync = active_npu = 0;
     }
+    // Async keeps each frame's color for the next frame's K1 with a transfer copy, which needs TRANSFER_SRC (a native
+    // XeSS color input may be sampled only). Without it the GPU draws the frame, before anything is recorded, and the
+    // Async slots keep their state. An image the layer does not track counts as copyable, as in the bridge fallback:
+    // the table holds a limited number, and game images past it take the copy.
+    int color_no_copy = 0;
+    if (active_npu && !use_sync) {
+        VkImageUsageFlags cu = 0u;
+        if (wl_fsr4_lookup_image_info(vk->device, color_img, NULL, NULL, NULL, &cu) &&
+            !(cu & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
+            color_no_copy = 1;
+            active_npu = 0;
+            if (!c->color_no_copy_logged) {
+                c->color_no_copy_logged = 1;
+                L4_LOGI("FSR 4.1.2 Lite Async: the color input has no TRANSFER_SRC, its frames run on the GPU");
+            }
+        }
+    }
     // A reset frame starts a new history epoch, and a result from before it never stands in for a failed job: Sync K1
     // also waits until the other slot holds a finished result of this frame's epoch (after a reset the GPU passes write
     // the frames until then).
@@ -2023,6 +2041,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         else if ((npu_job || active_npu || npu_q_full) && c->npu_fail_frames) *out_reason = "ok_fsr412_lite_gpu_npu_job_failed";
         else if (npu_job) *out_reason = "ok_fsr412_lite_gpu_npu_warmup";
         else if (active_npu || npu_q_full) *out_reason = "ok_fsr412_lite_gpu_npu_busy";
+        else if (color_no_copy) *out_reason = "ok_fsr412_lite_gpu_color_no_transfer";
         else if (use_npu && __atomic_load_n(&c->npu_init_state, __ATOMIC_ACQUIRE) < 0) *out_reason = "ok_fsr412_lite_gpu_npu_failed";
         else if (use_npu) *out_reason = "ok_fsr412_lite_gpu_while_npu_init";
         else *out_reason = "ok_fsr412_lite_gpu";
