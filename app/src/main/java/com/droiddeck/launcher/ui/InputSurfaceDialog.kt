@@ -643,8 +643,11 @@ private class SurfaceEditorPresentation(private val host: ComponentActivity, dis
             it.setViewTreeLifecycleOwner(host); it.setViewTreeViewModelStoreOwner(host)
             it.setViewTreeSavedStateRegistryOwner(host); it.setViewTreeOnBackPressedDispatcherOwner(host)
         }
+        window?.decorView?.defaultFocusHighlightEnabled = false
         window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-        view = ComposeView(context).also { it.setContent { DroidDeckTheme {
+        view = ComposeView(context).also {
+            it.defaultFocusHighlightEnabled = false
+            it.setContent { DroidDeckTheme {
             Surface(Modifier.fillMaxSize(), color = if (transparent) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.surface) { content() }
         } }; setContentView(it) }
     }

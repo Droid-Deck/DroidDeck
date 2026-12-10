@@ -186,6 +186,7 @@ private class MenuPresentation(
         super.onCreate(savedInstanceState)
         window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window?.decorView?.defaultFocusHighlightEnabled = false
         setContentView(surface)
     }
 

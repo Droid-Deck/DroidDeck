@@ -305,11 +305,13 @@ internal class PetWindows(private val context: Context) {
         touchable: Boolean, focusable: Boolean, full: Boolean = false, onSize: ((Int, Int) -> Unit)? = null, content: @Composable () -> Unit,
     ): Window {
         val compose = ComposeView(context).apply {
+            defaultFocusHighlightEnabled = false
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
             setContent { DroidDeckTheme(appScale = com.droiddeck.launcher.core.AppUiPrefs.scale(context)) { content() } }
         }
         val frame = object : FrameLayout(context) {
+            init { defaultFocusHighlightEnabled = false }
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 if (full && event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && chatOpen) {
                     closeChat()

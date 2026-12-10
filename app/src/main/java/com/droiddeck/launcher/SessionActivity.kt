@@ -1011,8 +1011,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): android.view.PointerIcon? =
                 if (platformPointerShown == false && PenStream.isPen(event, pointerIndex)) pointerIcon
                 else super.onResolvePointerIcon(event, pointerIndex)
-        }
+        }.apply { defaultFocusHighlightEnabled = false }
         sessionRoot = root
+        window.decorView.defaultFocusHighlightEnabled = false
         window.decorView.setOnApplyWindowInsetsListener { view, insets ->
             applyNotchInset(insets)
             @Suppress("DEPRECATION")
@@ -1020,7 +1021,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (Build.VERSION.SDK_INT >= 30) windowKeyboard = if (fitted) insets.getInsets(android.view.WindowInsets.Type.ime()).bottom else 0
             view.onApplyWindowInsets(insets)
         }
-        surfaceView = SurfaceView(this)
+        surfaceView = SurfaceView(this).apply { defaultFocusHighlightEnabled = false }
         surfaceView.holder.addCallback(this)
         root.addView(surfaceView)
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
@@ -1160,7 +1161,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         root.addView(object : FrameLayout(this) {
             override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): android.view.PointerIcon? =
                 if (platformPointerShown == true) super.onResolvePointerIcon(event, pointerIndex) else null
-        }.apply { addView(sessionOverlay) })
+        }.apply {
+            defaultFocusHighlightEnabled = false
+            addView(sessionOverlay)
+        })
         if (airTriggerInput != null) airTriggerGlow = com.droiddeck.launcher.ui.AirTriggerGlow(this).also { root.addView(it) }
         setContentView(root)
         glassesScope.launch { Glasses.state.collect {
