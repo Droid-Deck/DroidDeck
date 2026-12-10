@@ -376,6 +376,7 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
     }
     if (is_proc_self_exe(filename) && g_real_exe[0] != '\0') filename = g_real_exe;
     if (depth == 0 && !in_exec_rehearsal()) ddh_try(filename, argv, envp);
+    if (depth == 0 && !in_exec_rehearsal()) ddnatv_repatch_loader();
 
     // Scripts get the path exactly as the caller wrote it ("./x.sh" stays "./x.sh" in $0),
     // like the kernel would pass it; routing below uses the absolute form.
@@ -930,6 +931,7 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
                               const posix_spawnattr_t *attrp,
                               char *const argv[], char *const envp[], int depth) {
     orig_posix_spawn_f_type orig_posix_spawn = real_posix_spawn();
+    if (depth == 0) ddnatv_repatch_loader();
 
     const char *caller_path = path;
     char abs_buf[PATH_MAX];
