@@ -24,30 +24,30 @@ object ThermalGovernor {
 
     @Volatile private var active = false
     @Volatile private var currentTier = Tier.NORMAL
-    private var ownerGen: Int? = null
+    private var ownerToken: Any? = null
     private var lastElevatedMs = 0L
     private var lastMemWarnMs = 0L
     private var worker: Thread? = null
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
 
     @Synchronized
-    fun start(context: Context, gen: Int? = null): String {
+    fun start(context: Context, owner: Any? = null): String {
         if (!SessionPrefs.thermalGovernor(context)) {
             active = false
-            ownerGen = null
+            ownerToken = null
             currentTier = Tier.NORMAL
             return "thermal governor: off"
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             active = false
-            ownerGen = null
+            ownerToken = null
             return "thermal governor: Android 10+ required"
         }
         val pm = context.getSystemService(PowerManager::class.java)
             ?: return "thermal governor: no PowerManager"
         val am = context.getSystemService(ActivityManager::class.java)
         active = true
-        ownerGen = gen
+        ownerToken = owner
         currentTier = Tier.NORMAL
         lastElevatedMs = 0L
         lastMemWarnMs = 0L
@@ -61,19 +61,19 @@ object ThermalGovernor {
     }
 
     @Synchronized
-    fun stop(gen: Int? = null) {
-        if (!ownsStop(gen, ownerGen)) return
+    fun stop(owner: Any? = null) {
+        if (!ownsStop(owner, ownerToken)) return
         worker?.interrupt()
         worker = null
         val wasActive = active
         active = false
-        ownerGen = null
+        ownerToken = null
         currentTier = Tier.NORMAL
         if (wasActive) notifyListeners()
     }
 
-    internal fun ownsStop(gen: Int?, owner: Int?): Boolean =
-        gen == null || owner == null || gen == owner
+    internal fun ownsStop(owner: Any?, currentOwner: Any?): Boolean =
+        owner == null || currentOwner == null || owner == currentOwner
 
     fun refreshCapHz(): Int = if (active) currentTier.refreshCapHz else 0
 

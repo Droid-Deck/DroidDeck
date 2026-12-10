@@ -7082,6 +7082,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         @Suppress("DEPRECATION")
         if (level >= TRIM_MEMORY_RUNNING_LOW &&
             !SessionState.suspended &&
+            !SessionState.manualPause &&
             !freezing &&
             !SessionState.savingSnapshot &&
             !SessionState.snapshotSealed &&

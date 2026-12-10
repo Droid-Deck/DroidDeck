@@ -186,6 +186,8 @@ class SessionService : Service() {
         updateSuspendPolicy()
     }
     @Volatile private var sessionGen = 0
+    private val serviceInstanceId = nextServiceInstanceId.incrementAndGet()
+    private fun governorOwner(gen: Int): Any = serviceInstanceId to gen
     // What this session's agent observer is told when a game comes to the front (null in a thawed session)
     private var gameFocusListener: ((Long) -> Unit)? = null
 
@@ -685,7 +687,12 @@ class SessionService : Service() {
 
         Log.i(TAG, SessionEvents.step("gpu-clock-pin") { GpuClockPin.start(this) })
         Log.i(TAG, SessionEvents.step("thread-hints") { GameThreadHints.start(this) })
-        Log.i(TAG, SessionEvents.step("thermal-governor") { ThermalGovernor.start(this, gen) })
+        Log.i(TAG, SessionEvents.step("thermal-governor") {
+            synchronized(stopLock) {
+                if (gen == sessionGen && SessionState.running) ThermalGovernor.start(this, governorOwner(gen))
+                else "thermal governor: skipped"
+            }
+        })
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStart(this) }.onFailure { Log.w(TAG, "power", it) }
 
         val size = SessionState.outputSize
@@ -1159,7 +1166,7 @@ class SessionService : Service() {
             components.clear()
             GpuClockPin.stop(this)
             GameThreadHints.stop()
-            ThermalGovernor.stop(gen)
+            ThermalGovernor.stop(governorOwner(gen))
             runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
             com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
             MemoryLog.stop()
@@ -2718,7 +2725,7 @@ class SessionService : Service() {
         SessionState.stopRequested = false
         GpuClockPin.stop(this)
         GameThreadHints.stop()
-        ThermalGovernor.stop(stoppedGen)
+        ThermalGovernor.stop(governorOwner(stoppedGen))
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
         suspendOperationPending = false
         freezePending = false
@@ -2812,7 +2819,7 @@ class SessionService : Service() {
     override fun onDestroy() {
         stopSession(0)
         GameThreadHints.stop()
-        ThermalGovernor.stop()
+        ThermalGovernor.stop(governorOwner(sessionGen))
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
         if (screenReceiverRegistered) {
             unregisterReceiver(screenReceiver)
@@ -3028,6 +3035,7 @@ class SessionService : Service() {
 
     companion object {
         private const val TAG = "SessionService"
+        private val nextServiceInstanceId = java.util.concurrent.atomic.AtomicLong()
         private const val TRACER_NICE = -6
         private const val MIC_RELEASE_TIMEOUT_MS = 5_000L
         private const val TU_DEBUG_SWITCH = "Download/droiddeck-tu-debug"
