@@ -129,14 +129,18 @@ and TURBO corners.
 
 Where the game kept its frame limit (60 fps at `x2`, 40 at `x3`, 30 at `x4`)
 the panel showed 120 images a second in those runs, with one exception. At
-960x540 `x4` with the HUD hold, entering the game was followed by a stretch
-short of 120, with the game at its 30 fps and the NPU's times unchanged: by
-the compositor's ten-second counts, about 90 and then 104 to 110 images a
-second for two minutes in one session, about 91 for 45 seconds in another,
-and 120 after. Entered the same way without the HUD hold (one session), the
-count was 120 from twenty seconds after the entry. The HUD hold adds about
-1.3 ms a game frame there (25.4 to 26.0 ms against 24.0 to 24.6 ms, of a
-33.3 ms frame). Outdoors at 1280x720 with frame generation on, Skyrim does
+960x540 `x4` there were stretches short of 120, with the HUD hold and without
+it, with the game at its 30 fps, every image computed and the NPU's times
+unchanged. Of five sessions that entered the game there, three had one, by
+the compositor's ten-second counts. With the HUD hold: about 90 and then 104
+to 110 images a second for two minutes after the entry in one, about 91 for
+45 seconds in another. Without it: 110 for 20 seconds from 45 seconds after
+the entry and for 45 more from 135 seconds after it, where a capture has the
+missing images twelve refreshes apart in 92 of 93 gaps. The other two, one
+with the HUD hold and one without, showed 120 from twenty seconds after the
+entry. The HUD hold adds about 1.3 ms a game frame there (25.4 to 26.0 ms
+against 24.0 to 24.6 ms, of a 33.3 ms frame); the stretches are not shown to
+depend on it. Outdoors at 1280x720 with frame generation on, Skyrim does
 not keep 60 fps on the Thor with or without the HUD hold, on either tier (104
 to 106 images a second on Tier 2 with the HUD hold, 96 without it, 91 on
 Tier 1 with it, the GPU full in all three).
