@@ -5,6 +5,7 @@ from pathlib import Path
 import runpy
 import select
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -176,6 +177,40 @@ class ElectronCompatibility(unittest.TestCase):
                                 env=self.env, capture_output=True, timeout=4)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, b"background application started\n")
+
+    def test_cancellation_ends_forwarding_when_a_background_app_retains_stderr(self):
+        gate = self.base / "background.lock"
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport fcntl, os, signal, sys, time\n"
+            "leader = os.getpid()\n"
+            "if os.fork() == 0:\n"
+            "    if os.environ['PHASE'] == 'detached':\n"
+            "        while os.getppid() == leader:\n            time.sleep(0.01)\n"
+            "        print('ready', flush=True)\n"
+            "    with open(os.environ['GATE']) as gate:\n        fcntl.flock(gate, fcntl.LOCK_SH)\n"
+            "    os._exit(0)\n"
+            "if os.environ['PHASE'] == 'live':\n"
+            "    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
+            "    print('ready', flush=True)\n"
+            "    while True:\n        signal.pause()\n"
+        )
+        cases = [("detached", sig) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)]
+        cases.append(("live", signal.SIGTERM))
+        for phase, sig in cases:
+            with self.subTest(phase=phase, signal=sig), gate.open("w") as release:
+                fcntl.flock(release, fcntl.LOCK_EX)
+                with subprocess.Popen([sys.executable, str(SCRIPT), "run", str(self.app)],
+                                      env=dict(self.env, GATE=str(gate), PHASE=phase),
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as launcher:
+                    try:
+                        self.assertTrue(select.select([launcher.stdout], [], [], 4)[0])
+                        self.assertEqual(launcher.stdout.readline(), b"ready\n")
+                        launcher.send_signal(sig)
+                        self.assertEqual(launcher.wait(timeout=3), 0)
+                    finally:
+                        fcntl.flock(release, fcntl.LOCK_UN)
+                        if launcher.poll() is None:
+                            launcher.terminate()
 
     def test_closing_the_launcher_forwards_the_signal_and_suppresses_a_retry(self):
         self.app.write_text(

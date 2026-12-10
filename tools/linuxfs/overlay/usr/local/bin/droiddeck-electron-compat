@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Retry a native Electron desktop launcher once after Chromium refuses to start its sandbox."""
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import os
@@ -101,7 +102,7 @@ def write_stderr(data):
 
 def first_attempt(argv):
     receiver, sender = socket.socketpair()
-    with receiver, sender:
+    with receiver, sender, ExitStack() as cleanup:
         deadline = time.monotonic() + STARTUP_WINDOW
         proc = subprocess.Popen(argv, stderr=sender)
         failed_in_time = False
@@ -110,7 +111,10 @@ def first_attempt(argv):
         def forward_signal(signum, frame):
             nonlocal cancelled
             cancelled = True
-            proc.send_signal(signum)
+            if proc.poll() is None:
+                proc.send_signal(signum)
+            else:
+                receiver.shutdown(socket.SHUT_RD)
 
         def wait_for_exit():
             nonlocal failed_in_time
@@ -118,15 +122,16 @@ def first_attempt(argv):
             exited_at = time.monotonic()
             failed_in_time = status != 0 and exited_at <= deadline
             try:
-                if status != 0:
-                    # Drain queued bytes without waiting for a failed launcher's reporter to close stderr.
+                if status != 0 or cancelled:
+                    # Drain queued bytes without waiting for a reporter after failure or cancellation.
                     sender.shutdown(socket.SHUT_WR)
             finally:
                 # A successful launcher may hand its stderr to a running application.
                 sender.close()
 
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-            signal.signal(sig, forward_signal)
+            previous = signal.signal(sig, forward_signal)
+            cleanup.callback(signal.signal, sig, previous)
         waiter = threading.Thread(target=wait_for_exit)
         waiter.start()
         found = False
@@ -138,7 +143,7 @@ def first_attempt(argv):
                 tail = tail[-512:]
             write_stderr(chunk)
         waiter.join()
-        return proc.returncode, failed_in_time and found and not cancelled
+    return proc.returncode, failed_in_time and found and not cancelled
 
 
 def start(argv):
