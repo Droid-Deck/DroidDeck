@@ -118,15 +118,18 @@ class XboxTitlePresenceTest {
             watchdogIntervalMs = 0L,
         )
         assertTrue(presence.accept("42", auth, postSig, removeSig))
-        awaitCalls(calls, 1)
+        assertTrue(presence.awaitIdle())
+        assertEquals(1, calls.size)
         repeat(10) { assertTrue(presence.accept("42", auth, postSig, removeSig)) }
+        assertTrue(presence.awaitIdle())
         assertEquals(1, calls.size)
 
         time.addAndGet(60_000L)
         val nextPost = "C".repeat(102) + "=="
         val nextRemove = "D".repeat(102) + "=="
         assertTrue(presence.accept("42", auth, nextPost, nextRemove))
-        awaitCalls(calls, 2)
+        assertTrue(presence.awaitIdle())
+        assertEquals(2, calls.size)
         assertEquals(nextPost, calls[1].headers["Signature"])
 
         presence.stop()
@@ -150,21 +153,23 @@ class XboxTitlePresenceTest {
             watchdogIntervalMs = 0L,
         )
         assertTrue(presence.accept("42", auth, postSig, removeSig))
-        awaitCalls(calls, 1)
+        assertTrue(presence.awaitIdle())
+        assertEquals(1, calls.size)
 
         time.addAndGet(120_000L)
         presence.watchTick()
+        assertTrue(presence.awaitIdle())
         assertEquals(1, calls.size)
 
         suspended.set(false)
         time.addAndGet(90_000L)
         presence.watchTick()
-        awaitCalls(calls, 2)
+        assertTrue(presence.awaitIdle())
         assertEquals(listOf("POST", "DELETE"), calls.map { it.method })
 
         assertFalse(presence.accept("43", auth, postSig, removeSig))
         assertTrue(presence.accept("42", auth, postSig, removeSig))
-        awaitCalls(calls, 3)
+        assertTrue(presence.awaitIdle())
         assertEquals(listOf("POST", "DELETE", "POST"), calls.map { it.method })
 
         presence.stop()
@@ -220,25 +225,30 @@ class XboxTitlePresenceTest {
             watchdogIntervalMs = 0L,
         )
         assertTrue(presence.accept("42", auth, postSig, removeSig))
-        awaitCalls(calls, 1)
+        assertTrue(presence.awaitIdle())
+        assertEquals(1, calls.size)
 
         time.addAndGet(300_000L)
         assertTrue(presence.accept("42", auth, postSig, removeSig))
+        assertTrue(presence.awaitIdle())
         assertEquals(1, calls.size)
 
         time.addAndGet(600_000L)
         statusToReturn.set(500)
         assertTrue(presence.accept("42", auth, postSig, removeSig))
-        awaitCalls(calls, 2)
+        assertTrue(presence.awaitIdle())
+        assertEquals(2, calls.size)
 
         time.addAndGet(30_000L)
         assertTrue(presence.accept("42", auth, postSig, removeSig))
+        assertTrue(presence.awaitIdle())
         assertEquals(2, calls.size)
 
         time.addAndGet(30_000L)
         statusToReturn.set(-1)
         assertTrue(presence.accept("42", auth, postSig, removeSig))
-        awaitCalls(calls, 3)
+        assertTrue(presence.awaitIdle())
+        assertEquals(3, calls.size)
 
         presence.stop()
         assertEquals(4, calls.size)
@@ -309,9 +319,9 @@ class XboxTitlePresenceTest {
                         }
                     }.concatToString() else ""
                     val code = if (requestLine.startsWith("DELETE ")) "204 No Content" else "201 Created"
+                    received.add("$requestLine|${headers["authorization"]}|${headers["signature"]}|${headers["x-xbl-contract-version"]}|$body")
                     client.getOutputStream().write("HTTP/1.1 $code\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
                     client.getOutputStream().flush()
-                    received.add("$requestLine|${headers["authorization"]}|${headers["signature"]}|${headers["x-xbl-contract-version"]}|$body")
                 } catch (_: Exception) {
                 } finally {
                     runCatching { client.close() }
@@ -357,7 +367,10 @@ class XboxTitlePresenceTest {
             Socket("127.0.0.1", bridge.port).use { bad ->
                 bad.soTimeout = 2_000
                 bad.getOutputStream().write(("0".repeat(64) + "NXSI").toByteArray(Charsets.US_ASCII) + byteArrayOf(4, 0, 0, 0, 0, 0, 0, 0))
-                assertEquals(-1, bad.getInputStream().read())
+                val reply = runCatching { bad.getInputStream().read() }.getOrElse { e ->
+                    if (e is java.net.SocketException) -1 else throw e
+                }
+                assertEquals(-1, reply)
             }
 
             assertEquals(XboxPresenceBridge.S_OK, sendNxsi(bridge.port, bridge.key, listOf("presence-ready")))
@@ -368,6 +381,7 @@ class XboxTitlePresenceTest {
 
             awaitCalls(received, 1)
             bridge.stopAndAwait()
+            awaitCalls(received, 2)
             assertEquals(2, received.size)
             assertEquals("POST /users/xuid(42)/devices/current/titles/current HTTP/1.1|$auth|$postSig|3|{\"state\":\"active\"}", received[0])
             assertEquals("DELETE /users/xuid(42)/devices/current/titles/current HTTP/1.1|$auth|$removeSig|3|", received[1])
@@ -376,6 +390,76 @@ class XboxTitlePresenceTest {
             httpRunning.set(false)
             runCatching { httpServer.close() }
             httpThread.join(1_000)
+        }
+    }
+
+    @Test fun stopAwaitsQueuedRetirementDeleteWithoutDroppingIt() {
+        val time = AtomicLong(1_000L)
+        val deleteStarted = CountDownLatch(1)
+        val releaseDelete = CountDownLatch(1)
+        val methods = Collections.synchronizedList(ArrayList<String>())
+        val presence = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                methods.add(method)
+                if (method == "DELETE") {
+                    deleteStarted.countDown()
+                    releaseDelete.await(3, TimeUnit.SECONDS)
+                }
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+            },
+            now = { time.get() },
+            watchdogIntervalMs = 0L,
+        )
+        assertTrue(presence.accept("42", auth, postSig, removeSig))
+        assertTrue(presence.awaitIdle())
+
+        time.addAndGet(90_000L)
+        presence.watchTick()
+        val stopFuture = presence.stopAsync()
+        assertTrue(deleteStarted.await(3, TimeUnit.SECONDS))
+        assertFalse(stopFuture.isDone)
+        releaseDelete.countDown()
+        stopFuture.get(3, TimeUnit.SECONDS)
+        assertEquals(listOf("POST", "DELETE"), methods)
+    }
+
+    @Test fun bridgeDropsTricklingClientWhenFrameDeadlineExpires() {
+        val presence = XboxTitlePresence(
+            current = { true },
+            request = { _, _, _, _, _ -> XboxTitlePresence.HttpResult(200) },
+            watchdogIntervalMs = 0L,
+        )
+        val bridge = XboxPresenceBridge("123", { true }, presence, frameTimeoutMs = 250L)
+        try {
+            val started = System.nanoTime()
+            Socket("127.0.0.1", bridge.port).use { slow ->
+                slow.soTimeout = 2_000
+                val out = slow.getOutputStream()
+                val header = (bridge.key + "NXSI").toByteArray(Charsets.US_ASCII) + byteArrayOf(8, 0, 0, 0)
+                var failed = false
+                for (b in header) {
+                    try {
+                        out.write(b.toInt())
+                        out.flush()
+                        Thread.sleep(40)
+                    } catch (_: Exception) {
+                        failed = true
+                        break
+                    }
+                }
+                if (!failed) {
+                    val reply = runCatching { slow.getInputStream().read() }.getOrElse { e ->
+                        if (e is java.net.SocketException) -1 else throw e
+                    }
+                    assertEquals(-1, reply)
+                }
+            }
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            assertTrue("Slow client should be dropped near the 250ms frame deadline, took ${elapsedMs}ms", elapsedMs < 2_000L)
+            assertEquals(XboxPresenceBridge.S_OK, sendNxsi(bridge.port, bridge.key, listOf("presence-ready")))
+        } finally {
+            bridge.stopAndAwait()
         }
     }
 

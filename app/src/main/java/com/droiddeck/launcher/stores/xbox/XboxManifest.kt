@@ -13,6 +13,7 @@ internal object XboxManifest {
     private const val APPX_MANIFEST = "AppxManifest.xml"
     private const val FULL_TRUST = "Windows.FullTrustApplication"
     private const val APP_MODEL = "windowsApp"
+    private const val MAX_TITLE_ID_TEXT_LENGTH = 64
     private val directBehaviors = setOf("packagedClassicApp", "win32App")
 
     fun read(folder: File): Info {
@@ -40,6 +41,19 @@ internal object XboxManifest {
             .firstOrNull { parser.getAttributeName(it).substringAfterLast(':') == name }?.let(parser::getAttributeValue).orEmpty()
         var root = false
         var elements = 0
+        var inTitleId = false
+        var titleIdNested = false
+        var titleIdInvalid = false
+        val titleIdText = StringBuilder()
+        fun appendTitleId(chunk: String) {
+            if (titleIdInvalid || titleIdNested) return
+            if (titleIdText.length + chunk.length > MAX_TITLE_ID_TEXT_LENGTH) {
+                titleIdInvalid = true
+                titleIdText.setLength(0)
+            } else {
+                titleIdText.append(chunk)
+            }
+        }
         manifest.inputStream().use { input ->
             parser.setInput(input, null)
             while (true) {
@@ -49,10 +63,16 @@ internal object XboxManifest {
                     XmlPullParser.START_TAG -> {
                         require(++elements <= 10_000 && parser.depth <= 64) { "Xbox game manifest is too complex." }
                         if (parser.depth == 1) { require(!root && parser.name == rootTag); root = true }
+                        if (inTitleId) titleIdNested = true
                         when (parser.name) {
                             "Identity" -> identities.add(listOf(attribute("Name"), attribute("Publisher"), attribute("Version")))
                             "StoreId" -> storeIds.add(parser.nextText().trim())
-                            "TitleId" -> if (rootTag == "Game" && parser.depth == 2) titleIds.add(readElementText(parser))
+                            "TitleId" -> if (rootTag == "Game" && parser.depth == 2) {
+                                inTitleId = true
+                                titleIdNested = false
+                                titleIdInvalid = false
+                                titleIdText.setLength(0)
+                            }
                             "MainPackageDependency" -> dependencies.add(attribute("Name"))
                             "RelatedProduct" -> related.add(parser.nextText().trim())
                             // Both carry the launch path: an attribute on the config's
@@ -68,6 +88,22 @@ internal object XboxManifest {
                             }
                         }
                     }
+                    XmlPullParser.TEXT, XmlPullParser.CDSECT, XmlPullParser.IGNORABLE_WHITESPACE -> {
+                        if (inTitleId && parser.depth == 2) appendTitleId(parser.text.orEmpty())
+                    }
+                    XmlPullParser.ENTITY_REF -> {
+                        if (inTitleId && parser.depth == 2) {
+                            val resolved = parser.text
+                            if (resolved == null) titleIdInvalid = true else appendTitleId(resolved)
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        if (inTitleId && parser.depth == 2) {
+                            titleIds.add(if (titleIdNested || titleIdInvalid) "" else titleIdText.toString())
+                            inTitleId = false
+                            titleIdText.setLength(0)
+                        }
+                    }
                 }
             }
         }
@@ -81,21 +117,6 @@ internal object XboxManifest {
         val titleId = titleIds.singleOrNull()?.let(::parseTitleId).orEmpty()
         return Info(storeIds.singleOrNull().orEmpty(), identity?.get(0).orEmpty(), identity?.get(1).orEmpty(), identity?.get(2).orEmpty(),
             dependencies.singleOrNull().orEmpty(), ids, entries, entry.singleOrNull().orEmpty(), behavior.singleOrNull().orEmpty(), titleId)
-    }
-
-    private fun readElementText(parser: XmlPullParser): String {
-        val startDepth = parser.depth
-        val text = StringBuilder()
-        var nested = false
-        while (true) {
-            when (parser.nextToken()) {
-                XmlPullParser.END_DOCUMENT -> return ""
-                XmlPullParser.DOCDECL -> error("Xbox game manifests cannot contain a DTD.")
-                XmlPullParser.TEXT, XmlPullParser.CDSECT -> if (!nested && parser.depth == startDepth && text.length < 64) text.append(parser.text.orEmpty())
-                XmlPullParser.START_TAG -> nested = true
-                XmlPullParser.END_TAG -> if (parser.depth == startDepth) return if (nested) "" else text.toString()
-            }
-        }
     }
 
     private fun parseTitleId(raw: String): String {
