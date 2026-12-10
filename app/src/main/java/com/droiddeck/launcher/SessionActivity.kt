@@ -4025,6 +4025,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 String(bytes, Charsets.ISO_8859_1)
             }
             text.lineSequence().forEach { line ->
+                if (line.startsWith("== droiddeck-session ")) fexMissing = false
                 if (line.contains(FEX_MISSING)) fexMissing = true
             }
             val steamSetup = com.droiddeck.launcher.session.SteamClientSetupFailure.find(text.lineSequence())
@@ -4043,20 +4044,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     family != com.droiddeck.launcher.gpu.GpuInfo.Family.POWERVR && !family.mali
                 val message = getString(R.string.session_end_vulkan_device)
                 EndHint(if (adreno) message else "${gpu.name} (${family.label(gpu.name)})\n$message")
+            } else if (fexMissing) {
+                val what = com.droiddeck.launcher.frontend.Library.nameForProgram(SessionState.program) ?: getString(R.string.session_end_program)
+                EndHint(getString(R.string.session_end_fex_missing, what), evenOnSuccess = true)
             } else if (launchFailure == com.droiddeck.launcher.session.SessionLaunchFailure.GPU_DEVICE_LOST) {
                 val gpu = com.droiddeck.launcher.gpu.GpuInfo.detect()
                 val msgRes = if (!com.droiddeck.launcher.core.DeviceSupport.adreno() &&
                     !com.droiddeck.launcher.gpu.SystemVulkanDriver.isAvailable() &&
-                    !com.droiddeck.launcher.session.VenusComponent.wanted(this)
+                    !com.droiddeck.launcher.session.SessionPrefs.venus(this) &&
+                    com.droiddeck.launcher.session.VenusComponent.available(this) &&
+                    com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(this) == null
                 ) {
                     R.string.session_end_gpu_device_lost_venus
                 } else {
                     R.string.session_end_gpu_device_lost
                 }
                 EndHint("${gpu.name}\n${getString(msgRes)}")
-            } else if (fexMissing) {
-                val what = com.droiddeck.launcher.frontend.Library.nameForProgram(SessionState.program) ?: getString(R.string.session_end_program)
-                EndHint(getString(R.string.session_end_fex_missing, what), evenOnSuccess = true)
             } else null
         } catch (e: Exception) {
             null
