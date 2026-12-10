@@ -12,8 +12,10 @@ Uses 100% genuine AMD FidelityFX FSR 4.1.1 Full INT8 weights & biases extracted 
 Input  tensor (zero-copy AHB+0)         : SFIXED_POINT_8 [1, 542, 962, 16] (scale=1.0, offset=0)
 Output tensor (zero-copy AHB+8343552)   : SFIXED_POINT_8 [1, 542, 962, 16] (scale=1.0, offset=0)
 
-Includes a full 12-block numerical verification comparing the packed QNN graph
-against gen_n1.py's exact integer shader math reference (forward_ref).
+Before either file is written, both packs are read back from their bytes and run
+through a QNN graph simulator on a 32x64 input: each must match a numpy integer
+reference of the shader math (correlation > 0.998), keep its 1-px output halo at
+zero, and give the same output as the other variant.
 """
 import argparse
 import hashlib
@@ -29,7 +31,8 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from pack_fsr412_lite_weights import WPK_MAGIC, WPK_VERSION, PASS0_PAD
 from build_fsr412_lite_tiers import (
     ZcGraphPacker,
-    TK_APP_WRITE_S8, TK_APP_READ_S8, TK_NATIVE_S8, TK_NATIVE,
+    TK_APP_WRITE, TK_APP_READ, TK_NATIVE, TK_STATIC_U8, TK_STATIC_S32,
+    TK_APP_WRITE_S8, TK_APP_READ_S8, TK_NATIVE_S8, TK_STATIC_S8,
     OP_CONV2D, OP_RELU, OP_ADD, OP_CONCAT, OP_SLICE_CH, OP_DEPTH_TO_SPACE,
     OP_CONVERT, OP_SLICE_HW, OP_PAD_HW,
 )
@@ -346,7 +349,7 @@ def emit_tail(gp: ZcGraphPacker, v: dict, y_pair, res_pair, use_s8: bool):
     return (outs[0], outs[1])
 
 
-def build_fsr411_full_wpack(L: dict, name: str, native_s8: bool):
+def build_fsr411_full_wpack(L: dict, name: str, native_s8: bool) -> bytes:
     gp = ZcGraphPacker()
     s8 = bool(native_s8)
     nh, nw = 540, 960
@@ -416,7 +419,7 @@ def build_fsr411_full_wpack(L: dict, name: str, native_s8: bool):
 
     print(f"  packed {name}: {len(buf)} B ({len(gp.tensors)} tensors, {len(gp.ops)} ops, "
           f"s_out={s_out_final}, sha256={hashlib.sha256(buf).hexdigest()[:12]})")
-    return gp, bytes(buf)
+    return bytes(buf)
 
 
 def publish(path: Path, data: bytes):
@@ -426,10 +429,58 @@ def publish(path: Path, data: bytes):
     os.replace(tmp, path)
 
 
-def verify_against_shader_ref(L: dict, gp: ZcGraphPacker):
-    """Run both gen_n1.py's exact integer shader reference AND our packed QNN graph
-    simulator on a small 32x64 synthetic input to prove every layer's weights, biases,
-    scales, concats, and DepthToSpace match!"""
+HALO = 1
+U8_KINDS = (TK_APP_WRITE, TK_APP_READ, TK_NATIVE, TK_STATIC_U8)
+STATIC_DTYPES = {TK_STATIC_U8: np.uint8, TK_STATIC_S32: np.int32, TK_STATIC_S8: np.int8}
+
+
+def parse_wpack(buf: bytes, name: str) -> dict:
+    """Read a pack back from its bytes, with the checks fsr4_qnn.c wpack_valid() makes."""
+    def fail(msg):
+        raise RuntimeError(f"{name}: {msg}")
+
+    (magic, version, ih, iw, ic, oh, ow, oc, n_t, n_o,
+     in_id, s_in, s_out, out_id, payload_bytes) = struct.unpack_from("<QIIIIIIIIIIffII", buf, 0)
+    t_off = 64 + PASS0_PAD
+    o_off = t_off + 44 * n_t
+    p_off = o_off + 40 * n_o
+    if magic != WPK_MAGIC or version != WPK_VERSION:
+        fail("bad magic/version")
+    if p_off + payload_bytes != len(buf):
+        fail(f"size {len(buf)} != {p_off + payload_bytes}")
+    tensors = []
+    for i in range(n_t):
+        f = struct.unpack_from("<IIIIIIIfiII", buf, t_off + 44 * i)
+        t = dict(id=f[0], kind=f[1], dims=list(f[2:6]), rank=f[6], scale=f[7], offset=f[8],
+                 data_offset=f[9], data_size=f[10])
+        static = t["kind"] in STATIC_DTYPES
+        if t["id"] != i or t["kind"] > TK_STATIC_S8 or t["rank"] > 4 or \
+                (static and t["data_offset"] + t["data_size"] > payload_bytes):
+            fail(f"tensor {i} invalid: {t}")
+        tensors.append(t)
+    ops = []
+    for i in range(n_o):
+        f = struct.unpack_from("<IIIIIIIIII", buf, o_off + 40 * i)
+        o = dict(op_type=f[0], in_ids=list(f[1:4]), num_ins=f[4], out_id=f[5], p0=f[6], p1=f[7], p2=f[8], p3=f[9])
+        if not (OP_CONV2D <= o["op_type"] <= OP_PAD_HW) or not (1 <= o["num_ins"] <= 3) or \
+                o["out_id"] >= n_t or any(k >= n_t for k in o["in_ids"][:o["num_ins"]]):
+            fail(f"op {i} invalid: {o}")
+        ops.append(o)
+    if in_id >= n_t or out_id >= n_t:
+        fail("input/output id out of range")
+    ti, to = tensors[in_id], tensors[out_id]
+    if ti["kind"] != TK_APP_WRITE_S8 or to["kind"] != TK_APP_READ_S8:
+        fail(f"input/output kinds {ti['kind']}/{to['kind']}")
+    if ti["dims"] != [1, ih, iw, ic] or to["dims"] != [1, oh, ow, oc] or ti["scale"] != s_in or to["scale"] != s_out:
+        fail("header input/output does not match its tensors")
+    return dict(tensors=tensors, ops=ops, payload=buf[p_off:], in_id=in_id, out_id=out_id, s_out=s_out)
+
+
+def verify_against_shader_ref(L: dict, packs: dict):
+    """Run a numpy integer reference of the shader math and a QNN graph simulator for
+    each pack (read back from its bytes) on a small 32x64 input. Tensor kinds, scales,
+    offsets, static data and op parameters all come from the pack; the full-size crop
+    and pad parameters are carried over to the test size."""
     def rq(a, s, relu=False):
         s = np.asarray(s, np.int64)
         if relu:
@@ -482,57 +533,100 @@ def verify_against_shader_ref(L: dict, gp: ZcGraphPacker):
     H0 = ref_tail(L["p23"], ref_block(L["p23"], G1), X2)
     OUT_ref = ref_block(L["p25"], H0)
 
-    # Simulate our packed S8 QNN graph on the exact same 32x64 input (with 1-px halo)
-    vals = {}
-    vals[0] = np.pad(x0.astype(np.int8), ((1, 1), (1, 1), (0, 0)))[None, ...]
-    for t in gp.tensors:
-        if t["data_size"] > 0:
-            raw = bytes(gp.payload[t["data_offset"]:t["data_offset"] + t["data_size"]])
-            if t["kind"] == 8:  # TK_STATIC_S8
-                vals[t["id"]] = np.frombuffer(raw, dtype=np.int8).reshape(t["dims"][:t["rank"]])
-            elif t["kind"] == 4:  # TK_STATIC_S32
-                vals[t["id"]] = np.frombuffer(raw, dtype=np.int32).reshape(t["dims"][:t["rank"]])
+    # Graph input: the 32x64 core inside a 1-px halo of random values the crop must drop.
+    x_in = rng.integers(-128, 128, size=(32 + 2 * HALO, 64 + 2 * HALO, 16)).astype(np.int64)
+    x_in[HALO:-HALO, HALO:-HALO] = x0
+    ring = np.ones(x_in.shape[:2], bool)
+    ring[HALO:-HALO, HALO:-HALO] = False
 
-    for o in gp.ops:
-        ot = o["op_type"]
-        ins = [vals[o["in_ids"][k]] for k in range(o["num_ins"])]
-        out_t = gp.tensors[o["out_id"]]
-        s_out = out_t["scale"]
-        if ot == OP_SLICE_HW:
-            # Map full 540x960 slice to 32x64 test size
-            vals[o["out_id"]] = ins[0][:, 1:-1, 1:-1, :]
-        elif ot == OP_PAD_HW:
-            vals[o["out_id"]] = np.pad(ins[0], ((0, 0), (1, 1), (1, 1), (0, 0)), mode="constant", constant_values=0)
-        elif ot == OP_SLICE_CH:
-            vals[o["out_id"]] = ins[0][..., o["p0"]:o["p1"]]
-        elif ot == OP_CONCAT:
-            vals[o["out_id"]] = np.concatenate(ins, axis=o["p0"])
-        elif ot == OP_RELU:
-            vals[o["out_id"]] = np.maximum(ins[0], 0).astype(np.int8)
-        elif ot == OP_DEPTH_TO_SPACE:
-            vals[o["out_id"]] = d2s(ins[0][0])[None, ...]
-        elif ot == OP_CONV2D:
-            x, w, b = ins[0][0].astype(np.int64), ins[1].transpose(3, 2, 0, 1).astype(np.int64), ins[2].astype(np.int64)
-            s_x = gp.tensors[o["in_ids"][0]]["scale"]
-            s_w = gp.tensors[o["in_ids"][1]]["scale"]
-            grp = o["p2"] if o["p2"] > 0 else 1
-            acc = ref_conv(x, w, b, stride=o["p0"], pad=o["p1"], group=grp)
-            real = acc * (s_x * s_w)
-            vals[o["out_id"]] = np.clip(np.rint(real / s_out), -128, 127).astype(np.int8)[None, ...]
-        elif ot == OP_ADD:
-            s_a = gp.tensors[o["in_ids"][0]]["scale"]
-            s_b = gp.tensors[o["in_ids"][1]]["scale"]
-            real = ins[0].astype(np.float64) * s_a + ins[1].astype(np.float64) * s_b
-            vals[o["out_id"]] = np.clip(np.rint(real / s_out), -128, 127).astype(np.int8)
-        else:
-            raise ValueError(f"Unexpected op {ot}")
+    def simulate(name, pk):
+        T = pk["tensors"]
 
-    out_sim = vals[gp.ops[-1]["out_id"]][0, 1:-1, 1:-1, :].astype(np.int64)
-    diff = np.abs(out_sim - OUT_ref)
-    print(f"  12-block FSR 4.1.1 Full verification (32x64x16): "
-          f"mean_abs_diff={diff.mean():.3f}, p95={np.percentile(diff, 95):.1f}, max={diff.max()}, "
-          f"corr={np.corrcoef(out_sim.ravel(), OUT_ref.ravel())[0,1]:.6f}")
-    assert np.corrcoef(out_sim.ravel(), OUT_ref.ravel())[0, 1] > 0.998, "Correlation too low — check graph!"
+        def fail(msg):
+            raise RuntimeError(f"{name}: {msg}")
+
+        def requant(real, t):
+            # Values are kept as (q + offset), i.e. real / scale, clamped to the tensor's quantized range.
+            lo, hi = (0, 255) if t["kind"] in U8_KINDS else (-128, 127)
+            return np.clip(np.rint(real / t["scale"]), lo + t["offset"], hi + t["offset"]).astype(np.int64)
+
+        vals = {pk["in_id"]: x_in[None, ...]}
+        for t in T:
+            if t["kind"] in STATIC_DTYPES:
+                dt = np.dtype(STATIC_DTYPES[t["kind"]])
+                shape = t["dims"][:t["rank"]]
+                if t["data_size"] != int(np.prod(shape)) * dt.itemsize:
+                    fail(f"tensor {t['id']} data size {t['data_size']} does not match dims {shape}")
+                raw = pk["payload"][t["data_offset"]:t["data_offset"] + t["data_size"]]
+                vals[t["id"]] = np.frombuffer(raw, dtype=dt).astype(np.int64).reshape(shape) + t["offset"]
+
+        for i, o in enumerate(pk["ops"]):
+            ot = o["op_type"]
+            ids = o["in_ids"][:o["num_ins"]]
+            ins = [vals[k] for k in ids]
+            ti = [T[k] for k in ids]
+            to = T[o["out_id"]]
+            if ot == OP_SLICE_HW:
+                Hf, Wf = ti[0]["dims"][1:3]
+                Ht, Wt = ins[0].shape[1:3]
+                h0, h1, w0, w1 = o["p0"], o["p1"] - Hf + Ht, o["p2"], o["p3"] - Wf + Wt
+                if to["dims"][1:3] != [o["p1"] - o["p0"], o["p3"] - o["p2"]] or not (0 <= h0 < h1 <= Ht and 0 <= w0 < w1 <= Wt):
+                    fail(f"op {i} slice [{o['p0']}:{o['p1']}, {o['p2']}:{o['p3']}] does not fit {ti[0]['dims']}")
+                out = requant(ins[0][:, h0:h1, w0:w1, :] * ti[0]["scale"], to)
+            elif ot == OP_PAD_HW:
+                pads = (o["p0"], o["p1"], o["p2"], o["p3"])
+                if to["dims"][1:3] != [ti[0]["dims"][1] + pads[0] + pads[1], ti[0]["dims"][2] + pads[2] + pads[3]]:
+                    fail(f"op {i} pad {pads} does not match output dims {to['dims']}")
+                padded = np.pad(ins[0] * ti[0]["scale"], ((0, 0), pads[0:2], pads[2:4], (0, 0)), constant_values=0.0)
+                out = requant(padded, to)
+            elif ot == OP_CONVERT:
+                out = requant(ins[0] * ti[0]["scale"], to)
+            elif ot == OP_SLICE_CH:
+                out = requant(ins[0][..., o["p0"]:o["p1"]] * ti[0]["scale"], to)
+            elif ot == OP_CONCAT:
+                if o["p0"] != 3:
+                    fail(f"op {i} concat axis {o['p0']}")
+                out = requant(np.concatenate([v * t["scale"] for v, t in zip(ins, ti)], axis=3), to)
+            elif ot == OP_RELU:
+                out = requant(np.maximum(ins[0], 0) * ti[0]["scale"], to)
+            elif ot == OP_DEPTH_TO_SPACE:
+                if o["p0"] != 2 or o["p1"] != 0:
+                    fail(f"op {i} DepthToSpace block={o['p0']} mode={o['p1']}")
+                out = requant(d2s(ins[0][0])[None, ...] * ti[0]["scale"], to)
+            elif ot == OP_CONV2D:
+                x, w, b = ins[0][0], ins[1].transpose(3, 2, 0, 1), ins[2]
+                grp = o["p2"] if o["p2"] > 0 else 1
+                acc = ref_conv(x, w, np.zeros(w.shape[0], np.int64), stride=o["p0"], pad=o["p1"], group=grp)
+                real = acc * (ti[0]["scale"] * ti[1]["scale"]) + b * ti[2]["scale"]
+                out = requant(real, to)[None, ...]
+            elif ot == OP_ADD:
+                out = requant(ins[0] * ti[0]["scale"] + ins[1] * ti[1]["scale"], to)
+            else:
+                fail(f"unexpected op {ot}")
+            if out.shape[3] != to["dims"][3]:
+                fail(f"op {i} gives {out.shape[3]} channels, tensor {o['out_id']} has {to['dims'][3]}")
+            vals[o["out_id"]] = out
+
+        out = vals[pk["out_id"]][0]
+        if out.shape[:2] != x_in.shape[:2]:
+            fail(f"output {out.shape[:2]} != halo layout {x_in.shape[:2]}")
+        if np.any(out[ring] != 0):
+            fail(f"{int(np.count_nonzero(out[ring]))} non-zero values in the output halo")
+        core = out[HALO:-HALO, HALO:-HALO]
+        diff = np.abs(core - OUT_ref)
+        corr = np.corrcoef(core.ravel(), OUT_ref.ravel())[0, 1]
+        print(f"  12-block FSR 4.1.1 Full verification {name} (32x64x16): "
+              f"mean_abs_diff={diff.mean():.3f}, p95={np.percentile(diff, 95):.1f}, max={diff.max()}, "
+              f"corr={corr:.6f}, halo zero")
+        if not corr > 0.998:
+            fail(f"correlation {corr:.6f} too low")
+        return core, pk["s_out"]
+
+    results = {name: simulate(name, parse_wpack(buf, name)) for name, buf in packs.items()}
+    (n0, (c0, s0)), *rest = results.items()
+    for n1, (c1, s1) in rest:
+        if s1 != s0 or not np.array_equal(c1, c0):
+            raise RuntimeError(f"{n1} output differs from {n0}")
 
 
 def main():
@@ -544,12 +638,14 @@ def main():
 
     L = load_fsr411_full_weights(args.vela_params, args.initializers)
     print("=== Packing Genuine AMD FSR 4.1.1 Full INT8 (12 blocks, 540x960) ===")
-    gp_s8, s8_pack = build_fsr411_full_wpack(L, "fsr411_full_zc_s8.wpack", native_s8=True)
-    _, i8_pack = build_fsr411_full_wpack(L, "fsr411_full_zc_i8.wpack", native_s8=False)
-    verify_against_shader_ref(L, gp_s8)
-    publish(args.out_dir / "fsr411_full_zc_s8.wpack", s8_pack)
-    publish(args.out_dir / "fsr411_full_zc_i8.wpack", i8_pack)
-    print(f"FSR 4.1.1 Full INT8 NPU wpack verification PASSED, wrote both packs to {args.out_dir}")
+    packs = {
+        "fsr411_full_zc_s8.wpack": build_fsr411_full_wpack(L, "fsr411_full_zc_s8.wpack", native_s8=True),
+        "fsr411_full_zc_i8.wpack": build_fsr411_full_wpack(L, "fsr411_full_zc_i8.wpack", native_s8=False),
+    }
+    verify_against_shader_ref(L, packs)
+    for name, buf in packs.items():
+        publish(args.out_dir / name, buf)
+    print(f"FSR 4.1.1 Full INT8 NPU wpack verification PASSED (S8 and U8), wrote both packs to {args.out_dir}")
 
 
 if __name__ == "__main__":
