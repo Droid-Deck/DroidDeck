@@ -19,8 +19,10 @@ struct ScratchState {
     VkDeviceMemory gmUboMem[ddfg::FrameGen::kGmSlots]{};
     void* gmUboPtr[ddfg::FrameGen::kGmSlots]{};
     VkDescriptorSet sLumaCurr = VK_NULL_HANDLE, sLumaPrev = VK_NULL_HANDLE;
-    std::vector<VkDescriptorSet> sDownA, sDownB, sFlow;
+    std::vector<VkDescriptorSet> sDownA, sDownB, sFlow, sFlowRaw;
     VkDescriptorSet sExpand[ddfg::FrameGen::kGmSlots]{};
+    VkDescriptorSet sExpandRegA[ddfg::FrameGen::kGmSlots]{};
+    VkDescriptorSet sExpandRegB[ddfg::FrameGen::kGmSlots]{};
     VkDescriptorSet sFlowReg0 = VK_NULL_HANDLE, sFlowRegAB = VK_NULL_HANDLE, sFlowRegBA = VK_NULL_HANDLE;
     VkDescriptorSet sSynth[ddfg::FrameGen::kSynthSlots]{};
     VkDescriptorSet sGmReduce[ddfg::FrameGen::kGmSlots]{};
@@ -183,7 +185,7 @@ bool FrameGen::init(const DeviceDispatch* dd, const InstanceDispatch* id,
     if (!makePipe(pGmReduce_,  embedded::OF3_GM_REDUCE,  unused)) return false;
     if (!makePipe(pGmPrewarp_, embedded::OF3_GM_PREWARP, unused)) return false;
     if (!makePipe(pFlowReg_,  embedded::OF3_FLOWREG, unused)) return false;
-    if (!makePipe(pSynth_,    embedded::DDFG_SYNTH, unused)) return false;
+    if (!makePipe(pSynth_,    embedded::DDFG_SYNTH_FALLBACK, unused)) return false;
     if (!makeGmBuffers()) { DDFG_LOGE("framegen: GM SSBO alloc failed - C1 disabled"); }
     DDFG_LOGI("framegen init ok (queueFamily=%u, 10 pipelines, model=%d, C1 gm=%d, C2 flow_reg=%d iters=%d)",
              queueFamily_, cfg_.model, cfg_.gmMode, cfg_.frMode, cfg_.frIters);

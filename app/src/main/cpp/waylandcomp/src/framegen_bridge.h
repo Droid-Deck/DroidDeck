@@ -44,6 +44,10 @@ void vkp_framegen_pacer_abort(void);
 void vkp_framegen_output_planned(int k, int gens, int64_t *planned);
 /* The last run's GPU work finished (the compositor's fence signalled). */
 void vkp_framegen_completed(void);
+/* Resolve DDFG GPU timestamp samples against compositor command-buffer submission. */
+void vkp_framegen_timing_submitted(void);
+void vkp_framegen_timing_completed(void);
+void vkp_framegen_timing_aborted(void);
 /* A real frame the pacer timed for planned_ns was shown at shown_ns. */
 void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns);
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
