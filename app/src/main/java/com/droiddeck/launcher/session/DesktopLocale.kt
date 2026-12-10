@@ -43,6 +43,7 @@ object DesktopLocale {
     }
 
     private fun chineseRegion(locale: Locale): String = when {
+        locale.script != "Hant" && locale.country == "SG" -> "SG"
         locale.script == "Hans" -> "CN"
         locale.script == "Hant" -> if (locale.country == "HK") "HK" else "TW"
         locale.country == "HK" -> "HK"
@@ -58,6 +59,7 @@ object DesktopLocale {
         return when {
             short == "en" -> full
             full == "zh_HK" -> "zh_HK:zh_TW:zh"
+            full == "zh_SG" -> "zh_SG:zh_CN:zh"
             else -> "$full:$short"
         }
     }
