@@ -1587,6 +1587,16 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     // UNLESS per-game compatibility quirks explicitly force Auto-Exposure ON.
     int force_auto_exp = (frame->flags & WLFSR4_FLAG_AUTO_EXPOSURE) != 0u;
     int have_ext_exp  = !force_auto_exp && (exp_img != VK_NULL_HANDLE && exp_fmt != VK_FORMAT_UNDEFINED);
+    // The texture is read with a blit, which needs TRANSFER_SRC (the NGX Vulkan bridge forwards it unchecked). Without
+    // it the frame takes the fallback below as if no texture came: auto exposure for HDR without a custom
+    // pre-exposure, else the default exposure. An image the layer does not track counts as readable, as in the bridge
+    // fallback.
+    if (have_ext_exp) {
+        VkImageUsageFlags eu = 0u;
+        if (wl_fsr4_lookup_image_info(p->vk.device, exp_img, NULL, NULL, NULL, &eu) &&
+            !(eu & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+            have_ext_exp = 0;
+    }
     int is_hdr        = (frame->flags & WLFSR4_FLAG_HDR) != 0u;
     int has_custom_pe = (isfinite(frame->pre_exposure) && frame->pre_exposure > 1e-4f && fabsf(frame->pre_exposure - 1.0f) > 1e-3f);
     int run_spd       = force_auto_exp || !(have_ext_exp || !is_hdr || has_custom_pe);
