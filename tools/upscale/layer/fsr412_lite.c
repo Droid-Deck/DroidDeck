@@ -32,7 +32,7 @@ enum {
     L4_MIN_RENDER_W  = 426u,
     L4_MIN_RENDER_H  = 240u,
     L4_PASSES        = 11u,
-    L4_SLOTS         = 4u,
+    L4_SLOTS         = 8u,  // 4 frames x 2 (an Async frame uses two descriptor/UBO slots)
     L4_SCRATCH_BYTES = WL_FSR4_LITE_SLOT_STRIDE,
     L4_WEIGHTS_BYTES = 27392u,
     L4_VIEW_CACHE    = 64u,
