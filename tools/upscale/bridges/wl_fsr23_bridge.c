@@ -263,8 +263,6 @@ typedef struct {
     WlFsr23Ctx *ctx;
 } WlFsrContextHeader;
 
-static volatile uint32_t g_last_quality_mode = WLFSR4_QUALITY_AUTO;
-
 static float fsr_halton(int32_t index, int32_t base) {
     float f = 1.0f, r = 0.0f;
     int32_t cur = index;
@@ -284,17 +282,6 @@ static float fsr_quality_ratio(uint32_t mode) {
         case 3: return 2.0f; /* Performance */
         case 4: return 3.0f; /* Ultra Performance */
         default: return 0.0f;
-    }
-}
-
-static uint32_t fsr_mode_to_wl(uint32_t mode) {
-    switch (mode) {
-        case 0: return WLFSR4_QUALITY_NATIVE_AA;
-        case 1: return WLFSR4_QUALITY_QUALITY;
-        case 2: return WLFSR4_QUALITY_BALANCED;
-        case 3: return WLFSR4_QUALITY_PERF;
-        case 4: return WLFSR4_QUALITY_ULTRA_PERF;
-        default: return WLFSR4_QUALITY_AUTO;
     }
 }
 
@@ -634,9 +621,7 @@ __declspec(dllexport) FfxErrorCode ffxFsr3UpscalerContextDispatch(void *pContext
     }
 
     f.api_source   = ctx->is_dx12 ? WLFSR4_API_FSR3_DX12 : WLFSR4_API_FSR3_VK;
-    f.quality_mode = (g_last_quality_mode != WLFSR4_QUALITY_AUTO)
-                         ? g_last_quality_mode
-                         : fsr_infer_quality(rw, ow);
+    f.quality_mode = fsr_infer_quality(rw, ow); /* from this frame's sizes, not the last mode a game queried */
     if (f.quality_mode == WLFSR4_QUALITY_ULTRA_PERF) f.preset_hint = WLFSR4_PRESET_ULTRAPERF;
 
     int high_res_mv = (ctx->flags & (1u << 1)) ? 1 : 0;
@@ -675,7 +660,6 @@ __declspec(dllexport) FfxErrorCode ffxFsr3UpscalerContextDestroy(void *pContext)
 }
 
 __declspec(dllexport) float ffxFsr3UpscalerGetUpscaleRatioFromQualityMode(uint32_t qualityMode) {
-    g_last_quality_mode = fsr_mode_to_wl(qualityMode);
     return fsr_quality_ratio(qualityMode);
 }
 
@@ -685,7 +669,6 @@ __declspec(dllexport) FfxErrorCode ffxFsr3UpscalerGetRenderResolutionFromQuality
     if (!pRenderWidth || !pRenderHeight) return FFX_ERROR_INVALID_POINTER;
     float r = fsr_quality_ratio(qualityMode);
     if (r <= 0.0f) return FFX_ERROR_INVALID_ENUM;
-    g_last_quality_mode = fsr_mode_to_wl(qualityMode);
     *pRenderWidth  = (uint32_t)((float)displayWidth  / r);
     *pRenderHeight = (uint32_t)((float)displayHeight / r);
     return FFX_OK;
@@ -808,9 +791,7 @@ __declspec(dllexport) FfxErrorCode ffxFsr2ContextDispatch(void *pContext, const 
     }
 
     f.api_source   = ctx->is_dx12 ? WLFSR4_API_FSR2_DX12 : WLFSR4_API_FSR2_VK;
-    f.quality_mode = (g_last_quality_mode != WLFSR4_QUALITY_AUTO)
-                         ? g_last_quality_mode
-                         : fsr_infer_quality(rw, ow);
+    f.quality_mode = fsr_infer_quality(rw, ow); /* from this frame's sizes, not the last mode a game queried */
     if (f.quality_mode == WLFSR4_QUALITY_ULTRA_PERF) f.preset_hint = WLFSR4_PRESET_ULTRAPERF;
 
     if (use_21) {
@@ -865,7 +846,6 @@ __declspec(dllexport) FfxErrorCode ffxFsr2ContextDestroy(void *pContext) {
 }
 
 __declspec(dllexport) float ffxFsr2GetUpscaleRatioFromQualityMode(uint32_t qualityMode) {
-    g_last_quality_mode = fsr_mode_to_wl(qualityMode);
     return fsr_quality_ratio(qualityMode);
 }
 

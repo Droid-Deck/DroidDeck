@@ -228,19 +228,6 @@ typedef struct WlFfxUpscaleCtx {
     WlID3D12DXVKInteropDevice1 *dx12_interop;
 } WlFfxUpscaleCtx;
 
-static volatile uint32_t g_last_ffx_quality = WLFSR4_QUALITY_AUTO;
-
-static uint32_t ffx_mode_to_wl_quality(uint32_t mode) {
-    switch (mode) {
-        case FFX_UPSCALE_QUALITY_MODE_NATIVEAA:          return WLFSR4_QUALITY_NATIVE_AA;
-        case FFX_UPSCALE_QUALITY_MODE_QUALITY:           return WLFSR4_QUALITY_QUALITY;
-        case FFX_UPSCALE_QUALITY_MODE_BALANCED:          return WLFSR4_QUALITY_BALANCED;
-        case FFX_UPSCALE_QUALITY_MODE_PERFORMANCE:       return WLFSR4_QUALITY_PERF;
-        case FFX_UPSCALE_QUALITY_MODE_ULTRA_PERFORMANCE: return WLFSR4_QUALITY_ULTRA_PERF;
-        default:                                         return WLFSR4_QUALITY_AUTO;
-    }
-}
-
 static uint32_t ffx_infer_quality(uint32_t rw, uint32_t ow) {
     if (rw == 0u || ow == 0u) return WLFSR4_QUALITY_AUTO;
     float r = (float)ow / (float)rw;
@@ -397,13 +384,11 @@ __declspec(dllexport) ffxReturnCode_t ffxQuery(ffxContext *context, ffxApiHeader
             }
             case FFX_API_QUERY_DESC_TYPE_UPSCALE_GETUPSCALERATIO: {
                 ffxQueryDescUpscaleGetUpscaleRatio *q = (ffxQueryDescUpscaleGetUpscaleRatio *)h;
-                g_last_ffx_quality = ffx_mode_to_wl_quality(q->qualityMode);
                 if (q->pOutUpscaleRatio) *q->pOutUpscaleRatio = quality_ratio(q->qualityMode);
                 break;
             }
             case FFX_API_QUERY_DESC_TYPE_UPSCALE_GETRENDERRES: {
                 ffxQueryDescUpscaleGetRenderRes *q = (ffxQueryDescUpscaleGetRenderRes *)h;
-                g_last_ffx_quality = ffx_mode_to_wl_quality(q->qualityMode);
                 float r = quality_ratio(q->qualityMode);
                 if (q->pOutRenderWidth)  *q->pOutRenderWidth  = (uint32_t)((float)q->displayWidth / r);
                 if (q->pOutRenderHeight) *q->pOutRenderHeight = (uint32_t)((float)q->displayHeight / r);
@@ -518,9 +503,9 @@ __declspec(dllexport) ffxReturnCode_t ffxDispatch(ffxContext *context, const ffx
         if (ctx->create_flags & (1u << 3)) f.flags |= WLFSR4_FLAG_DEPTH_INVERTED;
         if (ctx->create_flags & (1u << 5)) f.flags |= WLFSR4_FLAG_AUTO_EXPOSURE;
         if (d->enableSharpening) f.flags |= WLFSR4_FLAG_SHARPEN;
-        f.quality_mode = (g_last_ffx_quality != WLFSR4_QUALITY_AUTO)
-            ? g_last_ffx_quality
-            : ffx_infer_quality(f.render_w, f.output_w);
+        // From this frame's sizes: queries (for any context, or a settings menu listing every mode) say nothing
+        // about which mode this frame uses.
+        f.quality_mode = ffx_infer_quality(f.render_w, f.output_w);
         if (f.quality_mode == WLFSR4_QUALITY_ULTRA_PERF) f.preset_hint = WLFSR4_PRESET_ULTRAPERF;
 
         if (!ctx->is_dx12) {
