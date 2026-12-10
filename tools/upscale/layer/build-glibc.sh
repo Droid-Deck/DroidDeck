@@ -43,9 +43,15 @@ if [ -d "$vkinc/vk_video" ]; then cp -R "$vkinc/vk_video" "$work/include/"; fi
     "$here/fsr411_full_gpu.c" "$here/fsr3_gpu.c" "$here/sgsr2_gpu.c" "$here/fsr4_qnn.c" -lm -ldl
 "$strip" --strip-unneeded "$work/out/libVkLayer_droiddeck_upscale.so"
 
-sed "s|\"library_path\": \"[^\"]*\"|\"library_path\": \"$guest_lib\"|" \
-    "$here/VK_LAYER_DROIDDECK_upscale.json" > "$work/out/VK_LAYER_DROIDDECK_upscale.json"
-grep -q "\"library_path\": \"$guest_lib\"" "$work/out/VK_LAYER_DROIDDECK_upscale.json"
+python3 -I -c '
+import json, sys
+with open(sys.argv[1]) as f:
+    doc = json.load(f)
+doc["layer"]["library_path"] = sys.argv[3]
+with open(sys.argv[2], "w") as f:
+    json.dump(doc, f, indent=4)
+    f.write("\n")
+' "$here/VK_LAYER_DROIDDECK_upscale.json" "$work/out/VK_LAYER_DROIDDECK_upscale.json" "$guest_lib"
 
 mkdir -p "$out"
 cp "$work/out/libVkLayer_droiddeck_upscale.so" "$work/out/VK_LAYER_DROIDDECK_upscale.json" "$out/"
