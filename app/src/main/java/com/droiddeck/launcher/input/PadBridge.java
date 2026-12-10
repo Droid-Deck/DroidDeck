@@ -59,7 +59,7 @@ public final class PadBridge {
     private final PadState[] playerStates = new PadState[SLOTS];
     private final float[][] rawSticks = new float[SLOTS][4];
     private final Map<Integer, Boolean> rightStickLayouts = new HashMap<>();
-    private final boolean[][] keyTriggers = new boolean[SLOTS][2];
+    private final TriggerKey[][] keyTriggers = TriggerKey.slots(SLOTS);
     private final int[] retainedSticks = new int[SLOTS];
     private final PadState effectiveState = new PadState();
     private final PadState homeGuideReport = new PadState();
@@ -357,9 +357,13 @@ public final class PadBridge {
     }
 
     public synchronized void syncConnectedControllers() {
+        syncConnectedControllers(device -> true);
+    }
+
+    public synchronized void syncConnectedControllers(java.util.function.Predicate<InputDevice> accepts) {
         for (int deviceId : InputDevice.getDeviceIds()) {
             InputDevice device = InputDevice.getDevice(deviceId);
-            if (!isFromController(device) || excluded.test(deviceId)) continue;
+            if (!isFromController(device) || excluded.test(deviceId) || !accepts.test(device)) continue;
             int slot = slotFor(device);
             if (slot >= 0) publish(slot);
         }
@@ -484,7 +488,7 @@ public final class PadBridge {
         stateFor(slot).clear();
         retainedSticks[slot] = 0;
         Arrays.fill(rawSticks[slot], 0f);
-        Arrays.fill(keyTriggers[slot], false);
+        for (TriggerKey key : keyTriggers[slot]) key.reset();
     }
 
     private void mutateState(java.util.function.Consumer<PadState> mutation) {
@@ -570,26 +574,76 @@ public final class PadBridge {
         return true;
     }
 
-    static float keyTrigger(float current, boolean pressed, int repeatCount, boolean analog, boolean[] held, int side) {
+    static final class TriggerKey {
+        static final float RELEASE_FROM_PEAK = 0.05f;
+        boolean held;
+        boolean handoff;
+        boolean axisLive;
+        boolean axisMovedWhilePressed;
+        float peak;
+        float axis;
+
+        static TriggerKey[][] slots(int count) {
+            TriggerKey[][] keys = new TriggerKey[count][2];
+            for (TriggerKey[] pair : keys) {
+                pair[0] = new TriggerKey();
+                pair[1] = new TriggerKey();
+            }
+            return keys;
+        }
+
+        void reset() {
+            held = false;
+            handoff = false;
+            axisLive = false;
+            axisMovedWhilePressed = false;
+            peak = 0f;
+            axis = 0f;
+        }
+    }
+
+    static float keyTrigger(float current, boolean pressed, int repeatCount, boolean analog, TriggerKey[] keys, int side) {
+        TriggerKey key = keys[side];
         if (repeatCount > 0) return current;
         if (!analog) {
-            held[side] = pressed;
+            key.held = pressed;
             return pressed ? 1f : 0f;
         }
         if (pressed) {
-            if (current != 0f) return current;
-            held[side] = true;
+            key.axisMovedWhilePressed = false;
+            if (key.axisLive || current != 0f) return current;
+            key.held = true;
             return 1f;
         }
-        if (!held[side]) return current;
-        held[side] = false;
+        if (!key.axisMovedWhilePressed) key.axisLive = false;
+        if (key.handoff) {
+            key.handoff = false;
+            return key.axis;
+        }
+        if (!key.held) return current;
+        key.held = false;
         return 0f;
     }
 
-    static float axisTrigger(float value, boolean[] held, int side) {
-        if (!held[side]) return value;
-        if (value == 0f) return 1f;
-        held[side] = false;
+    static float axisTrigger(float value, TriggerKey[] keys, int side) {
+        TriggerKey key = keys[side];
+        key.axis = value;
+        if (value != 0f) {
+            key.axisLive = true;
+            key.axisMovedWhilePressed = true;
+        }
+        if (key.held) {
+            if (value == 0f) return 1f;
+            key.held = false;
+            key.handoff = true;
+            key.peak = value;
+            return 1f;
+        }
+        if (key.handoff) {
+            key.peak = Math.max(key.peak, value);
+            if (value > key.peak - TriggerKey.RELEASE_FROM_PEAK) return 1f;
+            key.handoff = false;
+        }
         return value;
     }
 

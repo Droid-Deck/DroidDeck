@@ -259,7 +259,7 @@ class PadPartialAxesTest {
     }
 
     @Test fun keyTriggerDecision() {
-        val held = BooleanArray(2)
+        val held = PadBridge.TriggerKey.slots(1)[0]
         assertEquals(1f, PadBridge.keyTrigger(0f, true, 0, false, held, 0))
         assertEquals(0f, PadBridge.keyTrigger(1f, false, 0, false, held, 0))
         assertEquals(0.25f, PadBridge.keyTrigger(0.25f, true, 1, false, held, 0))
@@ -269,6 +269,64 @@ class PadPartialAxesTest {
         assertEquals(1f, PadBridge.axisTrigger(0f, held, 1))
         assertEquals(0f, PadBridge.keyTrigger(1f, false, 0, true, held, 1))
         assertEquals(0f, PadBridge.axisTrigger(0f, held, 1))
+    }
+
+    @Test fun keyBeforeAxisOnAFullPullIsOnePress() {
+        val device = device(MotionEvent.AXIS_GAS)
+        motion(device)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        assertEquals(1f, pad().rightTrigger)
+        for (value in listOf(0.1f, 0.3f, 0.6f, 1f, 0.98f)) {
+            motion(device, MotionEvent.AXIS_GAS to value)
+            assertEquals(1f, pad().rightTrigger)
+        }
+        motion(device, MotionEvent.AXIS_GAS to 0.7f)
+        assertEquals(0.7f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.ACTION_UP)
+        assertEquals(0.7f, pad().rightTrigger)
+        motion(device, MotionEvent.AXIS_GAS to 0f)
+        assertEquals(0f, pad().rightTrigger)
+    }
+
+    @Test fun releasingDuringTheHandoffFollowsTheAxis() {
+        val device = device(MotionEvent.AXIS_GAS)
+        motion(device)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        motion(device, MotionEvent.AXIS_GAS to 0.4f)
+        assertEquals(1f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.ACTION_UP)
+        assertEquals(0.4f, pad().rightTrigger)
+    }
+
+    @Test fun movingTriggerAxisStaysAnalogWhenItsKeyFiresFirst() {
+        val device = device(MotionEvent.AXIS_GAS)
+        motion(device, MotionEvent.AXIS_GAS to 0.5f)
+        motion(device, MotionEvent.AXIS_GAS to 0f)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        assertEquals(0f, pad().rightTrigger)
+        motion(device, MotionEvent.AXIS_GAS to 0.1f)
+        assertEquals(0.1f, pad().rightTrigger)
+        motion(device, MotionEvent.AXIS_GAS to 0.35f)
+        assertEquals(0.35f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.ACTION_UP)
+        motion(device, MotionEvent.AXIS_GAS to 0f)
+        assertEquals(0f, pad().rightTrigger)
+    }
+
+    @Test fun triggerSwitchedToDigitalPressesAgainAfterOneSilentPress() {
+        val device = device(MotionEvent.AXIS_GAS)
+        motion(device, MotionEvent.AXIS_GAS to 0.5f)
+        motion(device, MotionEvent.AXIS_GAS to 0f)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        motion(device)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.ACTION_UP)
+        assertEquals(0f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        assertEquals(1f, pad().rightTrigger)
+        motion(device)
+        assertEquals(1f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.ACTION_UP)
+        assertEquals(0f, pad().rightTrigger)
     }
 
     @Test fun silentTriggerAxesLetTheirKeysPress() {
@@ -294,11 +352,15 @@ class PadPartialAxesTest {
         key(device, KeyEvent.KEYCODE_BUTTON_L2)
         assertEquals(1f, pad().leftTrigger)
         motion(device, MotionEvent.AXIS_LTRIGGER to 0.4f)
-        assertEquals(0.4f, pad().leftTrigger)
+        assertEquals(1f, pad().leftTrigger)
         motion(device, MotionEvent.AXIS_LTRIGGER to 0f)
         assertEquals(0f, pad().leftTrigger)
         key(device, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.ACTION_UP)
         assertEquals(0f, pad().leftTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2)
+        assertEquals(0f, pad().leftTrigger)
+        motion(device, MotionEvent.AXIS_LTRIGGER to 0.4f)
+        assertEquals(0.4f, pad().leftTrigger)
     }
 
     private fun pad(): PadState = requireNotNull(JoyConPadTest.RecordingWriter.pads[0])
