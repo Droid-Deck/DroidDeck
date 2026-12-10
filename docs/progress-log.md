@@ -7,26 +7,36 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
 
 ---
 
-## 2026-12-09 - `feat/neural-upscaler`: Bionic upscaler path fix + Cyberpunk NPU test on the Odin 3 Portal (paused)
+## 2026-12-09 - `feat/neural-upscaler`: Bionic upscaler + Plague Tale fixes, NPU test on the Odin 3 Portal (done)
 
-- **Why:** user 12-09: test Cyberpunk 2077 with the NPU upscaler in DroidDeck like the Bannerlator A/B/C test, HTML
-  report with metrics and screenshots.
-- **Found:** published Bionic tools (r192) drop every `DROIDDECK_UPSCALE*` variable, so the upscaler never runs
-  there; the branch tool (r220) lets them through, but the layer then read
-  `/usr/local/lib/droiddeck-upscale/...` (glibc-root paths from droiddeck-game-env) and logged "Missing or invalid
-  FSR 4.1.2 Lite weights.bin", NPU never opened. A bionic game opens Android paths.
-- **Fix `0d0b0c53`:** `tools/bionic-runtime/tool/launch.sh` puts `$ROOTFS` in front of the upscaler's data, native
-  lib, status and ctrl paths and of the upscaler entries in `WINEDLLPATH` / `ADSP_LIBRARY_PATH`. Shell-tested (host
-  sh + Android sh), then swapped into the Odin's r192 `bionic/launch.sh` (backup kept).
-- **Device test (Odin 3 Portal, app = branch code `836d5e620` signed, DD-Turnip v1.4.2, no Steam, 1280x720, DLSS
-  Quality through the NVIDIA spoof, on battery):** NPU upscaling DEVICE-PROVEN in DroidDeck: status `active=1 npu=1`,
-  852x479 -> 1280x720, NPU ~5.5 ms + GPU ~3.7 ms per frame (same as Bannerlator). Runs so far: B (FSR 4.1 Lite GPU)
-  23.6 fps, C (FSR 4.1 Lite NPU) 25.1 / 24.6 fps; A1 (no upscaler) lost the GPU (`vkWaitSemaphores vr -4`) at the
-  end of the benchmark and hung (only device-lost run of 7). Bannerlator on the same device: A 26.0 / B 28.0 / C
-  30.7 fps. With DroidDeck in front the CPU is capped at 2.4 / 3.28 GHz (2.92 / 4.2 GHz with Bannerlator) and the
-  GPU sits at 99 % busy (91 % in Bannerlator) - cause of the cap not proven (AYN game list).
-- **Open / next:** paused 17:2x EST (user, Wi-Fi). Left: A2, Turbo, Burst, extra A3; menu screenshots (Prepare NPU
-  fill, Full switch); HTML report. Bionic pack with `0d0b0c53` not published.
+- **Why:** user 12-09: test the NPU upscaler in DroidDeck like the Bannerlator A/B/C test (Cyberpunk 2077, then also
+  A Plague Tale: Requiem), HTML report with in-game screenshots and metrics per run; "keep going until everything works".
+- **Fix 1 `0d0b0c53`:** published Bionic tools (r192) drop every `DROIDDECK_UPSCALE*` variable; the branch tool
+  passed them, but the layer read glibc-root paths (`/usr/local/lib/droiddeck-upscale/...`) and never found its data
+  ("Missing or invalid FSR 4.1.2 Lite weights.bin"). launch.sh now puts `$ROOTFS` in front of the upscaler's data,
+  native lib, status/ctrl files and the upscaler entries of `WINEDLLPATH` / `ADSP_LIBRARY_PATH`.
+- **Fix 2 `f030be5b`:** A Plague Tale: Requiem died on every save load in Bionic (`nettle_cbc_decrypt ... "!(length %
+  block_size)"`): the pack's imagefs GnuTLS is a Termux build without hardware acceleration (same bug as Bannerlator
+  12-07). build.sh now lays Bannerlator's gnutls-accel.tzst (f56f75cb, sha256 da742371, libgnutls.so 22817f98) over the
+  imagefs copy; NOTICE + manifest line added.
+- **CI:** Build bionic runtime pack runs 48412391503 (0d0b0c53) and 48460144243 (f030be5b) GREEN; r222 checked: MANIFEST
+  lists libgnutls.so 22817f98, bionic/launch.sh md5 a4bfa81c == the file tested on the Odin.
+- **Device test (Odin 3 Portal, app code `836d5e620` signed, r192 + both fixes swapped in, DD-Turnip v1.4.2, no Steam,
+  1280x720, DLSS Quality through the NVIDIA spoof):** NPU upscaling DEVICE-PROVEN in both games (852x479/480 -> 1280x720,
+  NPU ~5.6 ms, GPU share 3.8-3.9 ms vs 5.8-6.5 ms all on the GPU).
+  - Cyberpunk (benchmark, 2 runs each): A 26.1 / B 23.5 / C 24.9 / Turbo 25.1 / Burst 25.1 fps.
+  - Plague Tale (same save, 64 s standing, fps from the HUD frame ring): A 23.1 / B 25.7 / C 26.9 / Turbo 26.9 /
+    Burst 26.8 fps -> NPU +16 % vs native. Save loads after fix 2 (crashed ~25 s in before).
+  - Bannerlator on the same Odin, Cyberpunk: A 26.0 / B 28.0 / C 30.7. Difference measured: with DroidDeck in front the
+    CPU sits at 2.40/3.28 GHz (AYN's default profile steps clocks by case temperature: <38.6 C 2.92/3.51, >=39 C
+    2.40/3.28), Bannerlator's pubg package (com.tencent.ig) gets AYN's game profile 2.92/4.20 GHz. Not DroidDeck:
+    game-thread hints off and Android game mode Performance changed nothing; root writes get reset by the power HAL.
+  - Menu: game Settings upscaler rows + Prepare NPU fill (button fills 13 -> 95 %, ~7 s, graphs rebuilt) and in-game
+    drawer Lite -> Full switch captured.
+- **Open:** one Cyberpunk run lost the GPU at benchmark end (1 of 15, `vr -4`, no upscaler); one Plague Tale launch
+  black picture (once); first Lite -> Full switch froze 7 s once (clean repeat: 125 ms, later switches none). Bionic
+  pack with both fixes not published (r222 = CI artifact). Report: Download/DroidDeck-NPU-upscaler-test-Odin-20261209.html
+  on the Odin.
 
 ## 2026-12-09 - `feat/neural-upscaler`: Bannerlator's 12-09 NPU work ported (Odin chip, Auto mode, graph caches, Prepare NPU)
 
