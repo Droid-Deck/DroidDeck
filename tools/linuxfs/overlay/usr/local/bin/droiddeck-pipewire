@@ -55,7 +55,16 @@ EOF
 }
 
 stop() {
-    for pid in $(cat "$state/pids" 2>/dev/null); do kill "$pid" 2>/dev/null; done
+    pids=$(cat "$state/pids" 2>/dev/null)
+    for pid in $pids; do kill "$pid" 2>/dev/null; done
+    for pid in $pids; do
+        tries=0
+        while [ "$tries" -lt 50 ] && kill -0 "$pid" 2>/dev/null; do
+            case $(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null) in Z*|X*) break ;; esac
+            sleep 0.1
+            tries=$((tries + 1))
+        done
+    done
     rm -f "$state/pids"
 }
 

@@ -306,7 +306,10 @@ class PipeWireHelperTest(unittest.TestCase):
         self.send("update: id:0 key:'default.configured.audio.sink' value:'{\"name\": \"remote\"}' type:'Spa:String:JSON'")
         self.pulse_when(lambda s: s['default'] == 'remote' and all(sink != 0 for _, sink in s['inputs']))
         self.run_helper('stop')
-        state = self.pulse_when(lambda s: s['default'] == 'DirectAudio' and len(s['sinks']) == 1)
+        state = json.loads(self.pulse.read_text())
+        self.assertEqual('DirectAudio', state['default'])
+        self.assertEqual(['DirectAudio'], [s['name'] for s in state['sinks']])
+        self.assertNotIn('module-null-sink', [m['name'] for m in state['modules']])
         self.assertEqual({sink for _, sink in state['inputs']}, {0})
 
     def test_existing_pulseaudio_sinks_are_never_unloaded(self):
