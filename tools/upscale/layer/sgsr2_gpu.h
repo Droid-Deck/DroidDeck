@@ -16,7 +16,9 @@ WlSgsr2Gpu *wl_sgsr2_gpu_create(const WlVkDispatch *vk, const char *fsr4_dir);
 void wl_sgsr2_gpu_reset(WlSgsr2Gpu *g);
 int wl_sgsr2_gpu_is_ready(const WlSgsr2Gpu *g);
 
-// Returns: 2 = real SGSR 2 recorded, 0 = failed (caller falls back to FSR 3.1)
+// Returns: 2 = real SGSR 2 recorded, 0 = failed (caller falls back to FSR 3.1),
+//   WL_FSR4_DISPATCH_UNSUPPORTED = the output has no TRANSFER_DST for the final copy, or the output origin lies outside
+//       the image; nothing recorded (FSR 3.1 refuses the same frame)
 int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
                           const WlFsr4FrameDesc *frame,
                           VkImage color_img, VkFormat color_fmt, uint32_t cw, uint32_t ch,

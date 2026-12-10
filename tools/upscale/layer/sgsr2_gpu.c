@@ -620,6 +620,36 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
     if (ch && rh > ch) rh = ch;
     if (!rw || !rh || !ow || !oh) return 0;
 
+    // The final blit writes ow x oh at the output origin. The D3D11 NGX bridge passes the backing width as the output
+    // size even with a non-zero origin, so only the copy is clipped to the image: the targets keep the output size.
+    // Same rules as FSR 3.1 (fsr3_gpu.c), which the pipeline falls back to.
+    uint32_t copy_w = ow, copy_h = oh;
+    uint32_t bw = 0, bh = 0;
+    VkImageUsageFlags out_usage = 0u;
+    int out_known = wl_fsr4_lookup_image_info(g->vk.device, out_img, NULL, &bw, &bh, &out_usage);
+    if (out_known && !(out_usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+        if (out_reason) *out_reason = "sgsr2_output_no_transfer";
+        return WL_FSR4_DISPATCH_UNSUPPORTED;
+    }
+    if (!out_known && frame->api_source == WLFSR4_API_NGX_DX11) {
+        // Not in the layer's table (it tracks a limited number): the D3D11 NGX bridge sends the image's own extent.
+        bw = frame->output.width;
+        bh = frame->output.height;
+    }
+    if (bw && bh) {
+        uint32_t ox = frame->output.subrect_x, oy = frame->output.subrect_y;
+        if (ox >= bw || oy >= bh) {
+            if (out_reason) *out_reason = "sgsr2_output_rect";
+            return WL_FSR4_DISPATCH_UNSUPPORTED;
+        }
+        if (copy_w > bw - ox) copy_w = bw - ox;
+        if (copy_h > bh - oy) copy_h = bh - oy;
+    } else if (frame->output.subrect_x || frame->output.subrect_y) {
+        // The extent is unknown, so a copy at a non-zero origin could reach past the edge.
+        if (out_reason) *out_reason = "sgsr2_output_rect_unknown";
+        return 0;
+    }
+
     if (!s2_ensure_targets(g, rw, rh, ow, oh)) {
         if (out_reason) *out_reason = "sgsr2_alloc_failed";
         return 0;
@@ -909,9 +939,9 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
     int32_t oy = (int32_t)frame->output.subrect_y;
     VkImageBlit blit = {
         .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-        .srcOffsets = { {0, 0, 0}, {(int32_t)ow, (int32_t)oh, 1} },
+        .srcOffsets = { {0, 0, 0}, {(int32_t)copy_w, (int32_t)copy_h, 1} },
         .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-        .dstOffsets = { {ox, oy, 0}, {ox + (int32_t)ow, oy + (int32_t)oh, 1} },
+        .dstOffsets = { {ox, oy, 0}, {ox + (int32_t)copy_w, oy + (int32_t)copy_h, 1} },
     };
     vk->CmdBlitImage(cb, final_src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                      out_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
