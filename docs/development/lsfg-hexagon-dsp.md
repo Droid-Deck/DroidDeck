@@ -74,6 +74,17 @@ Thor reached 60.1 fps (`x2`, 30->60, 10.8 ms NPU) and 119.2–120.0 fps (`x3`,
 test build bypassed the budget gate below (this branch keeps `1280x720 x4` at
 120 Hz on Tier 1).
 
+Frames with large vertical motion (scene changes, menus, a fast camera pitch)
+used to send many of a Tier 2 frame's pixels to a slow scalar path on the DSP:
+single calls took 100–280 ms, and an answer later than 150 ms drops the NPU
+service, which stops frame generation for 3 seconds. Since lsfg-hexagon
+`395deca`, each source image has its own VTCM window, placed where its samples
+land, so those pixels stay on the HVX path. On the Thor (Skyrim at 1280x720,
+`x3`, launched into the game and left for 2 minutes), the engine before it had
+9 and 18 calls over 100 ms and 4 and 3 service drops in two runs; with it, two
+runs had none, and the slowest call took 53 ms. Motion that no window can hold
+(incoherent motion spread far wider than the window) still takes the slow path.
+
 When it is on, Tier 2 runs only if the NPU can do a game frame's work in 80 % of
 the time that frame and its generated ones are on screen at the refresh rate, or
 at the Adaptive target if that is lower. A game's own frame limit doesn't change
