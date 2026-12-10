@@ -202,26 +202,33 @@ static void loader_write_stamp(const struct loader_sig *list, int count) {
     if (!written || syscall(SYS_renameat, AT_FDCWD, temp, AT_FDCWD, path) != 0) syscall(SYS_unlinkat, AT_FDCWD, temp, 0);
 }
 
-static int loader_install(const char *temp, const char *target, const struct loader_sig *expected) {
+static int loader_holds(const char *path, const struct loader_sig *sig) {
+    struct stat st;
+    struct loader_sig now;
+    if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, AT_SYMLINK_NOFOLLOW) != 0) return 0;
+    loader_sig_of(&st, &now);
+    return memcmp(&now, sig, sizeof(now)) == 0;
+}
+
+static int loader_install(const char *temp, const char *target, const struct loader_sig *expected, const struct loader_sig *made) {
     if (syscall(SYS_renameat2, AT_FDCWD, temp, AT_FDCWD, target, RENAME_EXCHANGE) == 0) {
-        struct stat old;
-        struct loader_sig old_sig;
-        int same = syscall(SYS_newfstatat, AT_FDCWD, temp, &old, AT_SYMLINK_NOFOLLOW) == 0;
-        if (same) {
-            loader_sig_of(&old, &old_sig);
-            same = memcmp(&old_sig, expected, sizeof(old_sig)) == 0;
+        if (loader_holds(temp, expected)) {
+            syscall(SYS_unlinkat, AT_FDCWD, temp, 0);
+            return 1;
         }
-        if (!same) syscall(SYS_renameat2, AT_FDCWD, temp, AT_FDCWD, target, RENAME_EXCHANGE);
-        syscall(SYS_unlinkat, AT_FDCWD, temp, 0);
-        return same;
+        if (syscall(SYS_renameat2, AT_FDCWD, temp, AT_FDCWD, target, RENAME_EXCHANGE) == 0) {
+            if (loader_holds(temp, made)) syscall(SYS_unlinkat, AT_FDCWD, temp, 0);
+        } else if (errno == ENOENT) {
+            syscall(SYS_renameat2, AT_FDCWD, temp, AT_FDCWD, target, RENAME_NOREPLACE);
+        }
+        return 0;
     }
-    if (errno != EINVAL && errno != ENOSYS) return 0;
-    struct stat now;
-    struct loader_sig now_sig;
-    if (syscall(SYS_newfstatat, AT_FDCWD, target, &now, 0) != 0) return 0;
-    loader_sig_of(&now, &now_sig);
-    if (memcmp(&now_sig, expected, sizeof(now_sig)) != 0) return 0;
-    return syscall(SYS_renameat, AT_FDCWD, temp, AT_FDCWD, target) == 0;
+    int ok = 0;
+    if (errno == EINVAL || errno == ENOSYS) {
+        ok = loader_holds(target, expected) && syscall(SYS_renameat, AT_FDCWD, temp, AT_FDCWD, target) == 0;
+    }
+    if (!ok) syscall(SYS_unlinkat, AT_FDCWD, temp, 0);
+    return ok;
 }
 
 static int loader_repatch_file(const char *path, const struct loader_sig *expected, struct loader_sig *result) {
@@ -265,11 +272,13 @@ static int loader_repatch_file(const char *path, const struct loader_sig *expect
             struct stat made;
             written = written && syscall(SYS_fchmod, out, st.st_mode & 07777) == 0 && syscall(SYS_fstat, out, &made) == 0;
             syscall(SYS_close, out);
-            if (written && loader_install(temp, target, expected)) {
-                loader_sig_of(&made, result);
-                ok = 1;
-            } else {
+            struct loader_sig made_sig;
+            loader_sig_of(&made, &made_sig);
+            if (!written) {
                 syscall(SYS_unlinkat, AT_FDCWD, temp, 0);
+            } else if (loader_install(temp, target, expected, &made_sig)) {
+                *result = made_sig;
+                ok = 1;
             }
         }
     }
