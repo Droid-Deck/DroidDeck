@@ -424,6 +424,39 @@ class XboxTitlePresenceTest {
         assertEquals(listOf("POST", "DELETE"), methods)
     }
 
+    @Test fun abortsPostBeforeConnectWhenStoppedBeforeCancelRegistration() {
+        val enteredPost = CountDownLatch(1)
+        val proceedToRegister = CountDownLatch(1)
+        val postConnected = AtomicBoolean(false)
+        val cancelInvoked = AtomicBoolean(false)
+        val methods = Collections.synchronizedList(ArrayList<String>())
+        val presence = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, registerCancel ->
+                methods.add(method)
+                if (method == "POST") {
+                    enteredPost.countDown()
+                    assertTrue(proceedToRegister.await(3, TimeUnit.SECONDS))
+                    registerCancel { cancelInvoked.set(true) }
+                    postConnected.set(true)
+                }
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+        )
+        assertTrue(presence.accept("42", auth, postSig, removeSig))
+        assertTrue(enteredPost.await(3, TimeUnit.SECONDS))
+
+        val stopFuture = presence.stopAsync()
+        proceedToRegister.countDown()
+        stopFuture.get(3, TimeUnit.SECONDS)
+
+        assertTrue(cancelInvoked.get())
+        assertFalse(postConnected.get())
+        assertEquals(listOf("POST", "DELETE"), methods)
+    }
+
     @Test fun bridgeDropsTricklingClientWhenFrameDeadlineExpires() {
         val presence = XboxTitlePresence(
             current = { true },

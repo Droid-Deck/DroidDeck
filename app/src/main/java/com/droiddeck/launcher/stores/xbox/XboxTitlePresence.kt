@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.stores.xbox
 
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.ZonedDateTime
@@ -10,6 +11,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class XboxTitlePresence(
     private val current: () -> Boolean,
@@ -150,10 +152,13 @@ internal class XboxTitlePresence(
                 if (!abortable) return@request
                 val abortNow: Boolean
                 synchronized(lock) {
-                    activeCancel = cancel
                     abortNow = cancel != null && (closed || retiring)
+                    activeCancel = if (abortNow) null else cancel
                 }
-                if (abortNow) runCatching { cancel?.invoke() }
+                if (abortNow) {
+                    runCatching { cancel?.invoke() }
+                    throw IOException("cancelled")
+                }
             }
             val success = if (method == "POST") result.status in POST_OK else result.status in DELETE_OK
             diagnostic("Xbox title presence $action: HTTP ${result.status}${if (success) "" else " (not confirmed)"}.")
@@ -299,11 +304,17 @@ internal class XboxTitlePresence(
                     doOutput = false
                 }
             }
-            registerCancel { runCatching { connection.disconnect() } }
+            val cancelled = AtomicBoolean(false)
+            registerCancel {
+                cancelled.set(true)
+                runCatching { connection.disconnect() }
+            }
             try {
+                if (cancelled.get()) throw IOException("cancelled")
                 if (body != null) {
                     connection.outputStream.use { it.write(body) }
                 }
+                if (cancelled.get()) throw IOException("cancelled")
                 val status = connection.responseCode
                 val retryAfter = if (status == 429) connection.getHeaderField("Retry-After") else null
                 runCatching { (if (status < 400) connection.inputStream else connection.errorStream)?.close() }
