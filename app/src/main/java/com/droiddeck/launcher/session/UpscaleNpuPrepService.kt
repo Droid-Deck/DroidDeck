@@ -2,7 +2,9 @@ package com.droiddeck.launcher.session
 
 import android.app.Service
 import android.content.Intent
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.system.Os
 import android.util.Log
 import java.io.File
@@ -21,9 +23,13 @@ class UpscaleNpuPrepService : Service() {
         @Volatile private var busy = false
     }
 
+    private val main = Handler(Looper.getMainLooper())
+    private var lastStartId = 0
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         val ids = intent?.getStringArrayExtra(EXTRA_GRAPHS)?.toList().orEmpty()
         if (busy) return START_NOT_STICKY
         busy = true
@@ -34,8 +40,12 @@ class UpscaleNpuPrepService : Service() {
                 Log.e(TAG, "NPU prep failed", t)
                 UpscaleNpuCache.writeStatus(applicationContext, "failed", null, t.message ?: t.javaClass.simpleName)
             } finally {
-                busy = false
-                stopSelf(startId)
+                // Starts that came in meanwhile asked for the same graphs (every caller asks for all). stopSelf only
+                // stops with the newest start id, so this runs on the main thread like onStartCommand.
+                main.post {
+                    busy = false
+                    stopSelf(lastStartId)
+                }
             }
         }, "upscale-npu-prep").start()
         return START_NOT_STICKY
