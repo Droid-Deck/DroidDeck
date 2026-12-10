@@ -1212,7 +1212,13 @@ private fun GameCard(
                 CardMarker(item, installed, download, compact = true, status = false)
             }
         }) else null
-        ArtCard(item.title, item.imageUrl, item.tallImageUrl, download, hot, capsule = false, chip = chip, badge = pill) { CardMarker(item, installed, download, status = false) }
+        val steamAppId = item.id.toIntOrNull()?.takeIf { store == Store.STEAM }
+        val compat = (rememberGameCompatibility(item.title.takeIf { it.isNotBlank() }, steamAppId, fetch = hot, debounceMs = 250L) as? com.droiddeck.launcher.stores.Lookup.Found)?.value
+        val deviceRam = rememberDeviceRamBytes()
+        ArtCard(
+            item.title, item.imageUrl, item.tallImageUrl, download, hot, capsule = false, chip = chip, badge = pill,
+            topEndOverlay = if (hot && compat != null) ({ CardCompatOverlay(compat, deviceRam, Modifier.align(Alignment.TopEnd).padding(6.dp)) }) else null,
+        ) { CardMarker(item, installed, download, status = false) }
     }
 }
 

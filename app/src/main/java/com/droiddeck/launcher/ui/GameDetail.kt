@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.VideogameAsset
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
@@ -191,6 +192,8 @@ internal fun GameDetail(
     val title = game?.name ?: item?.title ?: installed?.sidecar?.title ?: id.orEmpty()
     val favoriteKey = if (store == Store.STEAM && id != null) "app:$id" else if (store != null && id != null) "${store.id}:$id" else game?.let { GameRef.key(it) } ?: key
     val scores = if (source != Library.ADDED) rememberGameScores(title.takeIf { it.isNotBlank() && it != id }) else null
+    val steamAppId = game?.appId?.takeIf { source == Library.SOURCE_STEAM && it > 0 } ?: id?.toIntOrNull()?.takeIf { store == Store.STEAM }
+    val compat = if (source != Library.ADDED) (rememberGameCompatibility(title.takeIf { it.isNotBlank() && it != id }, steamAppId) as? Lookup.Found)?.value else null
     val achievements = remember(store, id, item?.accessible, installed) {
         when {
             store == null || StoreAchievements.forSource(store.id) == null -> null
@@ -287,7 +290,7 @@ internal fun GameDetail(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Spacer(Modifier.height(if (narrow) 8.dp else 20.dp))
                     GameTitle(title, game?.logo ?: item?.logoUrl, if (narrow) 30.sp else 40.sp)
-                    GameStatusLine(source, game, item, installed, download?.location ?: failed?.location)
+                    GameStatusLine(source, game, item, installed, download?.location ?: failed?.location, compat)
                     if (!failed?.error.isNullOrBlank()) Text(
                         failed!!.error!!, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis,
@@ -364,10 +367,11 @@ internal fun SourceBadge(source: String) {
 }
 
 @Composable
-private fun GameStatusLine(source: String, game: Library.SteamGame?, item: CatalogItem?, installed: InstalledStoreGame?, downloadAt: String?) {
+private fun GameStatusLine(source: String, game: Library.SteamGame?, item: CatalogItem?, installed: InstalledStoreGame?, downloadAt: String?, compat: GameFacts.Compatibility? = null) {
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
+    val deviceRam = rememberDeviceRamBytes()
     val folder = installed?.folder ?: game?.gameFiles
     val passName = item?.includedWith.orEmpty()
     val state = when {
@@ -390,6 +394,14 @@ private fun GameStatusLine(source: String, game: Library.SteamGame?, item: Catal
         SourceBadge(source)
         if (where.isNotBlank()) StatusChip(where)
         if (size != null) StatusChip(formatBytes(size))
+        compat?.controller?.let {
+            val (label, icon, tint) = controllerChipInfo(it)
+            StatusChip(label, icon, tint)
+        }
+        compat?.minRamMb?.let { mb ->
+            val (label, tint) = ramChipInfo(mb, GameFacts.ramFit(mb, deviceRam))
+            StatusChip(label, Icons.Outlined.Memory, tint)
+        }
     }
 }
 

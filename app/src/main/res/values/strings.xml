@@ -3136,6 +3136,12 @@
     <string name="stores_fact_released">Released</string>
     <string name="stores_fact_metacritic" translatable="false">Metacritic</string>
     <string name="stores_fact_hltb" translatable="false">HowLongToBeat</string>
+    <string name="stores_controller_full">Full controller</string>
+    <string name="stores_controller_partial">Partial controller</string>
+    <string name="stores_controller_none">Keyboard &amp; mouse</string>
+    <string name="stores_ram_min">Min %1$s RAM</string>
+    <string name="stores_ram_tight">Min %1$s RAM · tight</string>
+    <string name="stores_ram_low">Needs %1$s RAM</string>
     <string name="stores_hltb_main">Main</string>
     <string name="stores_hltb_extras">+ Extras</string>
     <string name="stores_hltb_completionist">Completionist</string>
