@@ -473,6 +473,8 @@ __declspec(dllexport) ffxReturnCode_t ffxDispatch(ffxContext *context, const ffx
     WlFfxUpscaleCtx *ctx = (WlFfxUpscaleCtx *)(*context);
 
     for (const ffxApiHeader *h = desc; h; h = h->pNext) {
+        // Reactive mask generation is not implemented: never report success for a mask that was not written.
+        if (h->type == FFX_API_DISPATCH_DESC_TYPE_UPSCALE_GENREACTIVEMASK) return FFX_API_RETURN_ERROR_UNKNOWN_DESCTYPE;
         if (h->type != FFX_API_DISPATCH_DESC_TYPE_UPSCALE) continue;
         const ffxDispatchDescUpscale *d = (const ffxDispatchDescUpscale *)h;
         if (!d->commandList || !ctx->seam.ready) return FFX_API_RETURN_ERROR_RUNTIME_ERROR;

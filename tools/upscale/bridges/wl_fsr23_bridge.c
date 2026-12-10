@@ -648,9 +648,10 @@ __declspec(dllexport) FfxErrorCode ffxFsr3UpscalerContextDispatch(void *pContext
     return ok ? FFX_OK : FFX_ERROR_NULL_DEVICE;
 }
 
+// Mask generation is not implemented: fail instead of returning FFX_OK with the output left unwritten.
 __declspec(dllexport) FfxErrorCode ffxFsr3UpscalerContextGenerateReactiveMask(void *pContext, const void *pParams) {
     (void)pContext; (void)pParams;
-    return FFX_OK;
+    return FFX_ERROR_INCOMPLETE_INTERFACE;
 }
 
 __declspec(dllexport) FfxErrorCode ffxFsr3UpscalerContextDestroy(void *pContext) {
@@ -834,9 +835,10 @@ __declspec(dllexport) FfxErrorCode ffxFsr2ContextDispatch(void *pContext, const 
     return ok ? FFX_OK : FFX_ERROR_NULL_DEVICE;
 }
 
+// Mask generation is not implemented: fail instead of returning FFX_OK with the output left unwritten.
 __declspec(dllexport) FfxErrorCode ffxFsr2ContextGenerateReactiveMask(void *pContext, const void *pParams) {
     (void)pContext; (void)pParams;
-    return FFX_OK;
+    return FFX_ERROR_INCOMPLETE_INTERFACE;
 }
 
 __declspec(dllexport) FfxErrorCode ffxFsr2ContextDestroy(void *pContext) {
