@@ -1,19 +1,20 @@
 // Winlator Ludashi Native Vulkan Qualcomm Snapdragon Game Super Resolution 2 (SGSR 2)
 // Official 3-pass Adreno-optimized compute pipeline (quic/snapdragon-gsr):
-//   Pass 1: sgsr2_convert.spv  - 3x3 depth dilation, MV decode, max-RGB tonemap + R32UI 11-11-10 YCoCg pack
-//   Pass 2: sgsr2_activate.spv - Bilinear depthclip + packed FP16 luma history instability tracking
-//   Pass 3: sgsr2_upscale.spv  - 9-tap FastLanczos R32UI textureGather + adaptive variance clamping + blend
+//   Pass 1: sgsr2_convert  - 3x3 depth dilation, MV decode, max-RGB tonemap + R32UI 11-11-10 YCoCg pack
+//   Pass 2: sgsr2_activate - Bilinear depthclip + packed FP16 luma history instability tracking
+//   Pass 3: sgsr2_upscale  - 9-tap FastLanczos R32UI textureGather + adaptive variance clamping + blend
 //   Pass 4 (optional, only if sharpness >= 0.01): fsr3_rcas.spv sharpening
+// Passes 1-3 are built from shaders/sgsr2_*.comp (sgsr2_spv.h); the downloaded sgsr2_*.spv are the fallback.
 #define _GNU_SOURCE
 #include "sgsr2_gpu.h"
 #include "fsr_gpu_timer.h"
 
 #include "dd_upscale_compat.h"
+#include "shaders/sgsr2_spv.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #define S2_TAG "DroidDeckUpscaleSGSR2"
 #define S2_LOGI(...) dd_upscale_log(DD_LOG_INFO, S2_TAG, __VA_ARGS__)
@@ -219,6 +220,13 @@ static void s2_destroy_img(const WlVkDispatch *vk, S2Img *im) {
     memset(im, 0, sizeof *im);
 }
 
+static VkShaderModule s2_module(const WlVkDispatch *vk, const uint32_t *code, size_t size) {
+    VkShaderModuleCreateInfo ci = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, size, code };
+    VkShaderModule sm = VK_NULL_HANDLE;
+    if (vk->CreateShaderModule(vk->device, &ci, NULL, &sm) != VK_SUCCESS) return VK_NULL_HANDLE;
+    return sm;
+}
+
 static VkShaderModule s2_load_spv(const WlVkDispatch *vk, const char *dir, const char *name) {
     char path[640];
     snprintf(path, sizeof path, "%s/%s", dir, name);
@@ -231,11 +239,40 @@ static VkShaderModule s2_load_spv(const WlVkDispatch *vk, const char *dir, const
     void *buf = malloc((size_t)sz);
     if (!buf || fread(buf, 1, (size_t)sz, f) != (size_t)sz) { fclose(f); free(buf); return VK_NULL_HANDLE; }
     fclose(f);
-    VkShaderModuleCreateInfo ci = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)sz, (const uint32_t *)buf };
-    VkShaderModule sm = VK_NULL_HANDLE;
-    vk->CreateShaderModule(vk->device, &ci, NULL, &sm);
+    VkShaderModule sm = s2_module(vk, (const uint32_t *)buf, (size_t)sz);
     free(buf);
     return sm;
+}
+
+static int s2_create_layout(const WlVkDispatch *vk, const VkDescriptorSetLayoutBinding *binds, uint32_t nbinds,
+                            uint32_t pc_bytes, VkDescriptorSetLayout *out_dsl, VkPipelineLayout *out_pl) {
+    VkDescriptorSetLayoutCreateInfo dci = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, nbinds, binds };
+    if (vk->CreateDescriptorSetLayout(vk->device, &dci, NULL, out_dsl) != VK_SUCCESS) {
+        *out_dsl = VK_NULL_HANDLE; return 0;
+    }
+    VkPushConstantRange pcr = { VK_SHADER_STAGE_COMPUTE_BIT, 0, pc_bytes };
+    VkPipelineLayoutCreateInfo pci = {
+        VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, out_dsl,
+        pc_bytes ? 1u : 0u, pc_bytes ? &pcr : NULL
+    };
+    if (vk->CreatePipelineLayout(vk->device, &pci, NULL, out_pl) != VK_SUCCESS) {
+        *out_pl = VK_NULL_HANDLE; return 0;
+    }
+    return 1;
+}
+
+/* Consumes sm. */
+static int s2_create_compute(const WlVkDispatch *vk, VkShaderModule sm, VkPipelineLayout pl, VkPipeline *out_pipe) {
+    if (!sm) return 0;
+    VkComputePipelineCreateInfo cpci = {
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, sm, "main", NULL },
+        .layout = pl,
+    };
+    VkResult r = vk->CreateComputePipelines(vk->device, VK_NULL_HANDLE, 1, &cpci, NULL, out_pipe);
+    vk->DestroyShaderModule(vk->device, sm, NULL);
+    if (r != VK_SUCCESS) { *out_pipe = VK_NULL_HANDLE; return 0; }
+    return 1;
 }
 
 static int s2_create_pipe(const WlVkDispatch *vk, const char *dir, const char *spv_name,
@@ -244,26 +281,41 @@ static int s2_create_pipe(const WlVkDispatch *vk, const char *dir, const char *s
                           VkDescriptorSetLayout *out_dsl, VkPipelineLayout *out_pl, VkPipeline *out_pipe) {
     VkShaderModule sm = s2_load_spv(vk, dir, spv_name);
     if (!sm) return 0;
-    VkDescriptorSetLayoutCreateInfo dci = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, nbinds, binds };
-    if (vk->CreateDescriptorSetLayout(vk->device, &dci, NULL, out_dsl) != VK_SUCCESS) {
+    if (!s2_create_layout(vk, binds, nbinds, pc_bytes, out_dsl, out_pl)) {
         vk->DestroyShaderModule(vk->device, sm, NULL); return 0;
     }
-    VkPushConstantRange pcr = { VK_SHADER_STAGE_COMPUTE_BIT, 0, pc_bytes };
-    VkPipelineLayoutCreateInfo pci = {
-        VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, out_dsl,
-        pc_bytes ? 1u : 0u, pc_bytes ? &pcr : NULL
-    };
-    if (vk->CreatePipelineLayout(vk->device, &pci, NULL, out_pl) != VK_SUCCESS) {
-        vk->DestroyShaderModule(vk->device, sm, NULL); return 0;
+    return s2_create_compute(vk, sm, *out_pl, out_pipe);
+}
+
+typedef struct {
+    const char *file;
+    const uint32_t *code;
+    size_t size;
+} S2Pass;
+
+static const S2Pass s2_passes[3] = {
+    { "sgsr2_convert.spv",  sgsr2_convert_spv,  sizeof sgsr2_convert_spv },
+    { "sgsr2_activate.spv", sgsr2_activate_spv, sizeof sgsr2_activate_spv },
+    { "sgsr2_upscale.spv",  sgsr2_upscale_spv,  sizeof sgsr2_upscale_spv },
+};
+
+/* The built-in passes (sgsr2_spv.h) and the downloaded ones pack color and mark unusable motion differently, so all
+ * three always come from the same set. */
+static int s2_create_passes(WlSgsr2Gpu *g, int builtin) {
+    const VkPipelineLayout pls[3] = { g->pl_conv, g->pl_act, g->pl_up };
+    VkPipeline *pipes[3] = { &g->pipe_conv, &g->pipe_act, &g->pipe_up };
+    for (int i = 0; i < 3; i++) {
+        VkShaderModule sm = builtin ? s2_module(&g->vk, s2_passes[i].code, s2_passes[i].size)
+                                    : s2_load_spv(&g->vk, g->dir, s2_passes[i].file);
+        if (!s2_create_compute(&g->vk, sm, pls[i], pipes[i])) {
+            for (int j = 0; j < i; j++) {
+                g->vk.DestroyPipeline(g->vk.device, *pipes[j], NULL);
+                *pipes[j] = VK_NULL_HANDLE;
+            }
+            return 0;
+        }
     }
-    VkComputePipelineCreateInfo cpci = {
-        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-        .stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, sm, "main", NULL },
-        .layout = *out_pl,
-    };
-    VkResult r = vk->CreateComputePipelines(vk->device, VK_NULL_HANDLE, 1, &cpci, NULL, out_pipe);
-    vk->DestroyShaderModule(vk->device, sm, NULL);
-    return r == VK_SUCCESS;
+    return 1;
 }
 
 static void s2_img_bar_asp(const WlVkDispatch *vk, VkCommandBuffer cb, VkImage img,
@@ -411,10 +463,6 @@ WlSgsr2Gpu *wl_sgsr2_gpu_create(const WlVkDispatch *vk, const char *fsr4_dir) {
     if (!vk->CreateDescriptorPool || !vk->AllocateDescriptorSets ||
         !vk->UpdateDescriptorSets || !vk->CmdBindDescriptorSets) return NULL;
 
-    char test_p[640];
-    snprintf(test_p, sizeof test_p, "%s/sgsr2_convert.spv", fsr4_dir);
-    if (access(test_p, R_OK) != 0) return NULL;
-
     WlSgsr2Gpu *g = (WlSgsr2Gpu *)calloc(1, sizeof *g);
     if (!g) return NULL;
     g->vk = *vk;
@@ -468,12 +516,21 @@ WlSgsr2Gpu *wl_sgsr2_gpu_create(const WlVkDispatch *vk, const char *fsr4_dir) {
         {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
     };
 
-    if (!s2_create_pipe(vk, fsr4_dir, "sgsr2_convert.spv",  b_conv, 8, 0, &g->dsl_conv, &g->pl_conv, &g->pipe_conv) ||
-        !s2_create_pipe(vk, fsr4_dir, "sgsr2_activate.spv", b_act,  6, 0, &g->dsl_act,  &g->pl_act,  &g->pipe_act) ||
-        !s2_create_pipe(vk, fsr4_dir, "sgsr2_upscale.spv",  b_up,   7, 0, &g->dsl_up,   &g->pl_up,   &g->pipe_up)) {
-        S2_LOGE("Failed to create Qualcomm SGSR 2 compute pipelines (dir=%s)", fsr4_dir);
+    if (!s2_create_layout(vk, b_conv, 8, 0, &g->dsl_conv, &g->pl_conv) ||
+        !s2_create_layout(vk, b_act,  6, 0, &g->dsl_act,  &g->pl_act) ||
+        !s2_create_layout(vk, b_up,   7, 0, &g->dsl_up,   &g->pl_up)) {
+        S2_LOGE("Failed to create Qualcomm SGSR 2 pipeline layouts");
         goto fail;
     }
+    int builtin = s2_create_passes(g, 1);
+    if (!builtin) {
+        S2_LOGW("SGSR 2 built-in shaders failed to build, trying the downloaded %s/sgsr2_*.spv", fsr4_dir);
+        if (!s2_create_passes(g, 0)) {
+            S2_LOGE("Failed to create Qualcomm SGSR 2 compute pipelines (dir=%s)", fsr4_dir);
+            goto fail;
+        }
+    }
+    S2_LOGI("SGSR 2 passes from the %s", builtin ? "built-in shaders (shaders/sgsr2_spv.h)" : "downloaded sgsr2_*.spv");
     // Optional RCAS sharpening pass (reuses fsr3_rcas.spv when user sharpness > 0%)
     s2_create_pipe(vk, fsr4_dir, "fsr3_rcas.spv", b_rcas, 3, sizeof(S2RcasPC), &g->dsl_rcas, &g->pl_rcas, &g->pipe_rcas);
 
