@@ -510,6 +510,20 @@ static void qnn_ahb_free(qnn_ahb *b) {
     b->bytes = 0;
 }
 
+// Begin (DMA_BUF_SYNC_START) or end (DMA_BUF_SYNC_END) a CPU access to the buffer through its mapping: the dma-buf
+// contract asks for it around every such access, and the exporter does its own cache steps there. No fd (heap buffer):
+// nothing to do.
+static int dmabuf_cpu_sync(int fd, uint64_t flags) {
+    if (fd < 0) return 1;
+    struct dma_buf_sync s = { .flags = flags };
+    for (int tries = 0; tries < 100; tries++) {
+        if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &s) == 0) return 1;
+        if (errno != EINTR && errno != EAGAIN) break;
+    }
+    F4_LOGW("DMA_BUF_IOCTL_SYNC(0x%llx) failed errno=%d", (unsigned long long)flags, errno);
+    return 0;
+}
+
 static int qnn_ahb_alloc(qnn_ahb *b, size_t bytes, size_t dline) {
     memset(b, 0, sizeof *b);
     b->dmabuf_fd = -1;
@@ -533,8 +547,10 @@ static int qnn_ahb_alloc(qnn_ahb *b, size_t bytes, size_t dline) {
             void *mp = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, b->dmabuf_fd, 0);
             if (mp != MAP_FAILED) {
                 b->mapped = (uint8_t *)mp;
+                dmabuf_cpu_sync(b->dmabuf_fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE);
                 memset(b->mapped, 0, bytes);
                 civac_range(b->mapped, bytes, dline);
+                dmabuf_cpu_sync(b->dmabuf_fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE);
                 return 1;
             }
             F4_LOGW("mmap AHB dmabuf(%zu B) failed errno=%d; trying rpcmem fallback", bytes, errno);
@@ -562,8 +578,10 @@ static int qnn_ahb_alloc(qnn_ahb *b, size_t bytes, size_t dline) {
                     b->rpc_free = p_free;
                     b->dmabuf_fd = fd;
                     b->mapped = (uint8_t *)p;
+                    dmabuf_cpu_sync(fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE);
                     memset(b->mapped, 0, bytes);
                     civac_range(b->mapped, bytes, dline);
+                    dmabuf_cpu_sync(fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE);
                     F4_LOGI("Allocated %zu B QNN tensor buffer via FastRPC rpcmem (fd=%d)", bytes, fd);
                     return 1;
                 }
@@ -2045,20 +2063,6 @@ int wl_fsr4_qnn_exec_offsets(wl_fsr4_qnn *q, int slot,
                              uint64_t out_off, uint32_t out_bytes,
                              double *out_ms) {
     return wl_fsr4_qnn_exec_offsets_zc(q, slot, in_off, in_bytes, out_off, out_bytes, 0, out_ms);
-}
-
-// Begin (DMA_BUF_SYNC_START) or end (DMA_BUF_SYNC_END) a CPU access to the buffer through its mapping: the dma-buf
-// contract asks for it around every such access, and the exporter does its own cache steps there. No fd (heap buffer):
-// nothing to do.
-static int dmabuf_cpu_sync(int fd, uint64_t flags) {
-    if (fd < 0) return 1;
-    struct dma_buf_sync s = { .flags = flags };
-    for (int tries = 0; tries < 100; tries++) {
-        if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &s) == 0) return 1;
-        if (errno != EINTR && errno != EAGAIN) break;
-    }
-    F4_LOGW("DMA_BUF_IOCTL_SYNC(0x%llx) failed errno=%d", (unsigned long long)flags, errno);
-    return 0;
 }
 
 int wl_fsr4_qnn_copy_zc(wl_fsr4_qnn *q, uint64_t dst_off, uint64_t src_off, uint32_t bytes) {
