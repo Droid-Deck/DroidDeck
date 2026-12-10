@@ -34,6 +34,7 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(mode, "udp")) hints.ai_protocol = IPPROTO_UDP;
     if (!strcmp(mode, "service")) service = "dd-test-datagram";
+    if (!strcmp(mode, "missing-service")) service = "dd-service-missing";
     if (!strcmp(mode, "mapped") || !strcmp(mode, "all") || !strcmp(mode, "numeric")) {
         hints.ai_family = AF_INET6;
         hints.ai_socktype = SOCK_STREAM;
@@ -45,7 +46,7 @@ int main(int argc, char **argv) {
     int rc = getaddrinfo(node, service, &hints, &list);
     if (rc) {
         puts(rc == EAI_AGAIN ? "again" : rc == EAI_NONAME ? "noname" :
-             rc == EAI_ADDRFAMILY ? "family" : gai_strerror(rc));
+             rc == EAI_ADDRFAMILY ? "family" : rc == EAI_SERVICE ? "service" : gai_strerror(rc));
         return 0;
     }
     for (struct addrinfo *a = list; a; a = a->ai_next) {
@@ -157,6 +158,8 @@ class NativeGuestDnsTest(unittest.TestCase):
 
     def test_temporary_truncated_and_definitive_failures(self):
         self.assertEqual(["again"], self.run_probe("udp"))
+        self.assertEqual(["again"], self.run_probe("service"))
+        self.assertEqual(["service"], self.run_probe("missing-service"))
         self.assertEqual(["again"], self.run_probe("udp", struct.pack("<6i", 2, 0, 0, 0, 0, 2)))
         self.assertEqual(["again"], self.run_probe("udp", address_reply("192.0.2.10", "192.0.2.11")[:-1]))
         self.assertEqual(["noname"], self.run_probe("udp", struct.pack("<6i", 2, 0, 0, 0, 0, 1)))

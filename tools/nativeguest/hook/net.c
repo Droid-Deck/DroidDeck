@@ -531,6 +531,16 @@ int getaddrinfo(const char *node, const char *service,
     struct in_addr literal4;
     if (strchr(node, ':') || inet_aton(node, &literal4)) return rc;
 
+    if (service) {
+        // Validate the service independently of DNS. An unavailable name-service socket
+        // must not turn an invalid service into a transient hostname error.
+        const char *loopback = effective.ai_family == AF_INET6 ? "::1" : "127.0.0.1";
+        struct addrinfo *service_only = NULL;
+        int service_status = numeric_addrinfo(libc_gai, loopback, service, &effective, &service_only);
+        freeaddrinfo(service_only);
+        if (service_status != 0) return service_status;
+    }
+
     struct guest_dns_address addresses[GUEST_DNS_MAX_ADDRS];
     int count;
     int status = dns_lookup(node, addresses, &count);
