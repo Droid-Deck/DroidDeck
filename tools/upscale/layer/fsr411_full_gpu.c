@@ -170,9 +170,15 @@ struct WlFsr411FullGpu {
     int npu_slot_submitted[2];
     int npu_slot_done[2];
     int npu_slot_ok[2];
-    // Worker only: the slot's output region holds a network result, and the job it came from.
+    // Worker only: the slot's output region holds a network result, and the job and history epoch it came from.
     int npu_out_ok[2];
     uint32_t npu_out_seq[2];
+    uint32_t npu_out_epoch[2];
+    // Worker writes, recording thread reads: (epoch << 1) | 1 while the slot's output region holds a result, else 0.
+    uint64_t npu_out_pub[2];
+    // Recording thread: history epoch (every reset frame starts a new one), and the epoch of each slot's Async job.
+    uint32_t npu_epoch;
+    uint32_t npu_slot_epoch[2];
     // Set once both slots held a result: a failed job then always has one to stand in for its output.
     volatile int npu_out_ready;
     uint32_t npu_jobs_failed;   // NPU jobs that failed or timed out (worker adds, recording thread reads)
@@ -194,6 +200,7 @@ struct WlFsr411FullGpu {
     int npu_q_slot[8];
     int npu_q_sync[8];
     uint32_t npu_q_seq[8];
+    uint32_t npu_q_epoch[8];
     uint32_t npu_q_head, npu_q_tail;
     uint32_t last_htp_us;
 };
@@ -547,27 +554,37 @@ static int f411_copy_npu_out(WlFsr411FullGpu *p, int dst, int src) {
 
 // The worker, after job seq on slot s and before it sets the slot's events: pass 27 recorded in Sync and GPU-wait mode
 // reads the slot's output whatever the job did. A job that ran and failed left the region as it was (staging) or perhaps
-// partly written (zero-copy): the newer result of either slot goes there, one frame older than the job's would be. A
-// job whose prepass never arrived did not run, and the GPU may still read the region: it stays as it is.
-// Returns 1 when the region holds a result.
-static int f411_npu_settle_out(WlFsr411FullGpu *p, int s, uint32_t seq, int ran, int exec_ok) {
+// partly written (zero-copy): the newer result of either slot from the job's history epoch goes there, one frame older
+// than the job's would be (a result from before a reset never stands in). A job whose prepass never arrived did not
+// run, and the GPU may still read the region: it stays as it is. Returns 1 when the region holds a result.
+static int f411_npu_settle_out(WlFsr411FullGpu *p, int s, uint32_t seq, uint32_t epoch, int ran, int exec_ok) {
     const int o = s ^ 1;
     if (exec_ok) {
         p->npu_out_ok[s] = 1;
         p->npu_out_seq[s] = seq;
+        p->npu_out_epoch[s] = epoch;
     } else if (ran) {
-        const int own = p->npu_ahb_staging && p->npu_out_ok[s];
-        const int other = p->npu_out_ok[o] && (!own || (int32_t)(p->npu_out_seq[o] - p->npu_out_seq[s]) > 0);
+        const int own = p->npu_ahb_staging && p->npu_out_ok[s] && p->npu_out_epoch[s] == epoch;
+        const int other = p->npu_out_ok[o] && p->npu_out_epoch[o] == epoch &&
+                          (!own || (int32_t)(p->npu_out_seq[o] - p->npu_out_seq[s]) > 0);
         if (other && f411_copy_npu_out(p, s, o)) {
             p->npu_out_seq[s] = p->npu_out_seq[o];
+            p->npu_out_epoch[s] = epoch;
             p->npu_out_ok[s] = 1;
         } else if (!own) {
-            if (p->npu_out_ready) F411_LOGW("FSR 4.1.1 Full NPU job %u failed with no result to stand in", seq);
+            if (p->npu_out_ready) F411_LOGW("FSR 4.1.1 Full NPU job %u failed with no result of its history to stand in", seq);
             p->npu_out_ok[s] = 0;
         }
     }
+    __atomic_store_n(&p->npu_out_pub[s], p->npu_out_ok[s] ? (((uint64_t)p->npu_out_epoch[s] << 1) | 1u) : 0u, __ATOMIC_RELEASE);
     if (p->npu_out_ok[0] && p->npu_out_ok[1] && !p->npu_out_ready) __atomic_store_n(&p->npu_out_ready, 1, __ATOMIC_RELEASE);
     return p->npu_out_ok[s];
+}
+
+// Recording thread: slot s's output region holds a finished result of history epoch e, so a job of epoch e on the
+// other slot that fails has a stand-in.
+static int f411_npu_out_has(WlFsr411FullGpu *p, int s, uint32_t e) {
+    return __atomic_load_n(&p->npu_out_pub[s], __ATOMIC_ACQUIRE) == (((uint64_t)e << 1) | 1u);
 }
 
 static void *f411_npu_exec_worker(void *arg) {
@@ -624,6 +641,7 @@ static void *f411_npu_exec_worker(void *arg) {
         int slot = p->npu_q_slot[qi];
         int is_sync = p->npu_q_sync[qi];
         uint32_t seq = p->npu_q_seq[qi];
+        uint32_t epoch = p->npu_q_epoch[qi];
         p->npu_q_head++;
         pthread_mutex_unlock(&p->npu_mu);
 
@@ -781,7 +799,7 @@ static void *f411_npu_exec_worker(void *arg) {
         // prepass never arrived in time failed too; a wait cut short by shutdown is not counted.
         if (gpu_ready || !p->npu_stop) {
             exec_fail_run = exec_ok ? 0u : exec_fail_run + 1u;
-            const int has_out = p->npu_stop ? 0 : f411_npu_settle_out(p, slot, seq, gpu_ready && p->npu_qnn, exec_ok);
+            const int has_out = p->npu_stop ? 0 : f411_npu_settle_out(p, slot, seq, epoch, gpu_ready && p->npu_qnn, exec_ok);
             if (!exec_ok) {
                 const uint32_t n = __atomic_add_fetch(&p->npu_jobs_failed, 1u, __ATOMIC_RELAXED);
                 if ((n & (n - 1u)) == 0u) {
@@ -1425,7 +1443,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     // Pass 27 recorded before its job runs (Sync, GPU-wait Async) reads the job's output region whatever the job does.
     // Only once both slots held a result, so a failed job always has one to stand in; until then these frames queue
     // their jobs and wait as usual, and the GPU passes write the output.
-    const int npu_post = active_npu && __atomic_load_n(&p->npu_out_ready, __ATOMIC_ACQUIRE);
+    const int npu_out_ready = active_npu && __atomic_load_n(&p->npu_out_ready, __ATOMIC_ACQUIRE);
 
     wl_retire_poll(p->vk.retire);
     WlRetireToken tok = wl_retire_mark(p->vk.retire, cb);
@@ -1496,6 +1514,12 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     int do_reset = first_imgs || p->need_reset || ((frame->flags & WLFSR4_FLAG_RESET) != 0) ||
                    (p->last_preset >= 0 && p->last_preset != preset);
     p->need_reset = 0;
+    // A reset frame starts a new history epoch, and a result from before it never stands in for a failed job: Sync pass
+    // 27 also waits until the other slot holds a finished result of this frame's epoch (after a reset the GPU passes
+    // write the frames until then).
+    const uint32_t epoch = p->npu_epoch + (do_reset ? 1u : 0u);
+    p->npu_epoch = epoch;
+    const int npu_post = npu_out_ready && (!use_sync || f411_npu_out_has(p, (int)(p->npu_frame_idx & 1u) ^ 1, epoch));
 
     int disp_res_mv = (frame->flags & WLFSR4_FLAG_DISPLAY_RES_MV) != 0;
     float mv_w = (float)(disp_res_mv ? ow : rw);
@@ -1748,6 +1772,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             p->npu_q_slot[qi] = ns;
             p->npu_q_sync[qi] = 1;
             p->npu_q_seq[qi] = seq;
+            p->npu_q_epoch[qi] = epoch;
             p->npu_q_tail++;
         }
         pthread_cond_signal(&p->npu_cv);
@@ -1812,7 +1837,14 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             p->vk.CmdWaitEvents(cb, 1u, &p->ev_done[prev], VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                 1u, &mb_done, 0u, NULL, 0u, NULL);
             wl_gpu_timer_resume(&p->timer, &p->vk, cb, tslot);
-            prev_ready = npu_post;
+            // Pass 27 reads the job's output whatever it does: only once the job succeeded, or with a stand-in of the
+            // job's epoch in the other slot.
+            prev_ready = npu_post && f411_npu_out_has(p, cur, p->npu_slot_epoch[prev]);
+            if (npu_post && !prev_ready) {
+                pthread_mutex_lock(&p->npu_mu);
+                prev_ready = p->npu_slot_done[prev] && p->npu_slot_ok[prev];
+                pthread_mutex_unlock(&p->npu_mu);
+            }
         }
         if (prev_ready) {
             if (tok > p->npu_color_tok[prev]) p->npu_color_tok[prev] = tok;
@@ -1926,6 +1958,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
             }
             p->npu_prev_c[cur] = k;
+            p->npu_slot_epoch[cur] = epoch;
             p->npu_slot_meta_valid[cur] = 1;
 
             pthread_mutex_lock(&p->npu_mu);
@@ -1951,6 +1984,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
                 p->npu_q_slot[qi] = cur;
                 p->npu_q_sync[qi] = 0;
                 p->npu_q_seq[qi] = seq;
+                p->npu_q_epoch[qi] = epoch;
                 p->npu_q_tail++;
             }
             pthread_cond_signal(&p->npu_cv);
