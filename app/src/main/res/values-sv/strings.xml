@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG adaptiv %1$d</string>
     <string name="lsfg_needs_steam">Kräver Lossless Scaling på Steam</string>
     <string name="lsfg_problem_failed">LSFG kunde inte förbereda sina shaders från Lossless.dll</string>
+    <string name="lsfg_npu_title">Använd NPU:n</string>
+    <string name="lsfg_npu_hint">Flyttar LSFG:s rörelseberäkning från GPU:n till NPU:n. Lägger till en bildrutas fördröjning.</string>
+    <string name="lsfg_npu_checking">Kontrollerar NPU:n</string>
+    <string name="lsfg_npu_unavailable">Appar kan inte använda den här enhetens NPU</string>
+    <string name="lsfg_npu_dll">Den här versionen av Lossless Scaling fungerar inte med NPU:n</string>
+    <string name="lsfg_npu_failed">NPU-motorn startade inte</string>
     <string name="hud_fg_unsupported">%1$s: stöds inte</string>
     <string name="hud_fg_failed">%1$s: motorn misslyckades</string>
     <string name="hud_fg_needs_lossless">%1$s: kräver Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Pekskärm</string>
     <string name="mode_pen_button">Sidoknapp</string>
     <string name="mode_osc">Skärmkontroller</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto visar kontrollerna när ingen handkontroll är ansluten.</string>
     <string name="osc_steam_touch">Steam-pekstyrning (beta)</string>
     <string name="osc_style_next_session">Steams pekstyrning startar med nästa Steam-session</string>
@@ -4221,11 +4226,12 @@
     <string name="theme_custom_rgb_hint">Växlar huvudfärgen och markeringsfärgen genom regnbågens färger.</string>
     <string name="theme_custom_rgb_locked">Styrs av RGB-läget när det är aktiverat.</string>
     <string name="shader_prep_title">Förbered shaders</string>
-    <string name="shader_prep_button">Förbered</string>
-    <plurals name="shader_prep_ready">
-        <item quantity="one">%d spel klart</item>
-        <item quantity="other">%d spel klara</item>
-    </plurals>
+    <string name="shader_prep_complete">Klart</string>
+    <string name="shader_prep_waiting">Väntar</string>
     <string name="shader_prep_failed">Misslyckades: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Förbered manuellt</string>
+    <string name="shader_prep_start">Förbered</string>
+    <string name="shader_prep_preparing">Förbereder shaders</string>
     <string name="shader_prep_clear">Rensa shadercache</string>
 </resources>

@@ -42,7 +42,8 @@ lists them under `session.snapshot.slots`, and `start steam --restore --slot <id
 The Frozen tab lists them, each with its picture, age and size, a Thaw button and a two-step Discard
 (the first tap shows what it frees). A game's page uses its frozen picture as the hero and puts a
 "Thaw <game>" button above Play. Thawing flies the picture from its tile into the session, freezing
-lands it in the tile (`FrozenHandoff`), and discarding shatters it.
+lands it in the tile (`FrozenHandoff`), and discarding shatters it. The tab sits under More; its gear
+holds the switch for Freeze and quit (on by default), and the tab stays when it is off.
 
 The virtual pad's files (`SessionSnapshots.keepInput`) are kept with the slot and put back before a
 restore, so the controller works in a thawed session.
@@ -71,13 +72,25 @@ path points into it.
 
 ## Save
 
+0. Before anything else, every file a process has mapped must be reachable from where ddsnap runs.
+   A native game in Steam's container (Plants vs. Zombies on the Duo) sees its paths from inside it, and
+   maps dma-bufs ddsnap cannot reopen: such a session's snapshot could never be thawed, so the save is
+   given up (`ddsnap: process N (name) has <file> mapped, which a restore could not open`) and the
+   session runs on. A process started in another mount namespace of the app reads its files without
+   the data directory (`/files/linuxfs/tmp/x` for `<app>/files/linuxfs/tmp/x`): where the full name
+   exists, that is the one saved (`heal_app_path`). A save is also refused (exit 76, which the app does
+   not retry) when most of the selected processes end while the set is being stopped, or when the session's
+   root is not among those saved: with a nearly full disk the Duo's session dies while it is saved, and what
+   is left of it cannot be thawed. The app refuses a freeze outright below 3 GB of free storage.
 1. Each rendering process's shim checkpoints its GPU state while the process still runs, in waves:
    clients first, then Xwayland, then the compositors (a swapchain teardown does a Wayland round
    trip to a compositor that must still answer). Which process is a display server is read off its
    own listening sockets; `/proc/net/unix` is closed to apps on newer Android. A checkpoint takes
    20 to 250 ms per process. A save that fails after this has the shims build their state again.
 2. Every thread of every process is seized and interrupted with ptrace; the set is collected again
-   until it holds still. A thread in a system call is rewound to re-issue it.
+   until it holds still. A thread in a system call is rewound to re-issue it. A save given up lets
+   every thread go before ddsnap exits: a thread a step or an injected call left in its SIGTRAP stop
+   would otherwise get that SIGTRAP once its tracer is gone, which ends the process.
 3. Per process: registers, FP state, TLS, signal state and limits, the command line, auxv and the
    kernel's layout fields; every descriptor, classified into shared objects by identity (pipes,
    socket pairs, TCP pairs, eventfds, timerfds with their pending expiries, epoll sets, pidfds,
@@ -87,6 +100,9 @@ path points into it.
    a view of the object with its written pages on top. Kept as a copy, a game would never see the
    flag wineserver sets there when its X connection has input, and wineserver stops watching that
    connection until the game drains it: no keyboard or mouse after a thaw.
+   A pipe's pending data is copied with `tee()` through a pipe of ddsnap's own: read from the
+   program's pipe, it would leave a failed save's session with the data gone and the pipe nonblocking
+   (Wine's `wine client error … read: Resource temporarily unavailable`).
    Shared memory reached only through a mapping is read without making it grow: swapped pages are
    called back (`MADV_WILLNEED`), `mincore()` then tells written pages from holes, and holes are not
    read. The native hook maps a 32 MB table in every process and writes a few pages of it; read
