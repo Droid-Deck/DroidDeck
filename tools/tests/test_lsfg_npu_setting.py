@@ -1,0 +1,195 @@
+"""The LSFG compute DSP option reaches the engine only when it or its folders change, and with its folders."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from test_vk_pending_completion import function
+
+SOURCE = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/waylandcomp/src/framegen_bridge.c'
+HOST = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/framegen/lsfg/lsfg_npu_host.cpp'
+
+PREAMBLE = r'''
+#define _POSIX_C_SOURCE 200809L
+#include <assert.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+static _Atomic int g_cfg_dirty, g_lsfg_npu;
+static char *g_npu_dsp_dir, *g_npu_params_dir;
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+'''
+
+CHECKS = r'''
+static int taken(void) { return atomic_exchange(&g_cfg_dirty, 0); }
+
+int main(void) {
+    assert(!atomic_load(&g_lsfg_npu));
+
+    vkp_framegen_set_lsfg_npu(0, "/data/dsp", "/data/params");
+    assert(taken() && !atomic_load(&g_lsfg_npu));
+    assert(!strcmp(g_npu_dsp_dir, "/data/dsp") && !strcmp(g_npu_params_dir, "/data/params"));
+
+    vkp_framegen_set_lsfg_npu(0, "/data/dsp", "/data/params");
+    assert(!taken());
+
+    vkp_framegen_set_lsfg_npu(7, "/data/dsp", "/data/params");
+    assert(taken() && atomic_load(&g_lsfg_npu) == 1);
+    vkp_framegen_set_lsfg_npu(1, "/data/dsp", "/data/params");
+    assert(!taken());
+
+    vkp_framegen_set_lsfg_npu(1, "/data/dsp", "/other/params");
+    assert(taken() && !strcmp(g_npu_params_dir, "/other/params"));
+
+    vkp_framegen_set_lsfg_npu(0, NULL, NULL);
+    assert(taken() && !atomic_load(&g_lsfg_npu) && !g_npu_dsp_dir && !g_npu_params_dir);
+    vkp_framegen_set_lsfg_npu(0, NULL, NULL);
+    assert(!taken());
+    return 0;
+}
+'''
+
+HOST_PREAMBLE = r'''
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <sys/eventfd.h>
+#include <unistd.h>
+struct lsfg_npu;
+struct lsfg_npu_pipe {};
+struct lsfg_npu_host {
+    void *ctx;
+    void (*log)(void *, const char *);
+    int (*wait_inputs)(void *, uint64_t, int);
+    void (*answered)(void *);
+};
+static int waitInputs(void *, uint64_t, int) { return 1; }
+static void answered(void *) {}
+static int g_answerFd = -1;
+struct lsfg_npu_local_config {
+    const char *dsp_dir, *params_dir, *dll_path;
+    int corner, map_static, allow_sleep;
+    const void *rpc;
+    void (*log)(void *, const char *);
+    void *log_ctx;
+};
+typedef lsfg_npu *(*lsfg_npu_connect_fn)(void *, uint32_t, uint32_t);
+static int pipes, releases;
+static lsfg_npu_pipe the_pipe;
+static void *connect_ctx;
+static void lsfg_npu_local_config_init(lsfg_npu_local_config *c) { std::memset(c, 0, sizeof *c); c->corner = 3; c->map_static = 1; }
+static lsfg_npu *lsfg_npu_local_open(void *, uint32_t, uint32_t) { return nullptr; }
+static lsfg_npu_pipe *lsfg_npu_pipe_new(const lsfg_npu_host *host) { assert(host->log); pipes++; return &the_pipe; }
+static void lsfg_npu_pipe_set_connect(lsfg_npu_pipe *, lsfg_npu_connect_fn fn, void *ctx) { assert(fn == lsfg_npu_local_open); connect_ctx = ctx; }
+#define NLOG(...) (void)0
+static lsfg_npu_pipe *g_pipe;
+static lsfg_npu_local_config g_config;
+static std::string g_dspDir, g_paramsDir, g_dll;
+static void logLine(void *, const char *) {}
+struct NpuHost {
+    bool on_{};
+    void release() { releases++; }
+    void configure(bool on, const char *dspDir, const char *paramsDir);
+};
+'''
+
+HOST_CHECKS = r'''
+static void expect(const char *dsp, const char *params) {
+    const lsfg_npu_local_config *c = static_cast<const lsfg_npu_local_config *>(connect_ctx);
+    assert(c == &g_config && c->log == logLine && c->corner == 3 && c->map_static == 1);
+    assert(c->dsp_dir && !std::strcmp(c->dsp_dir, dsp) && c->params_dir && !std::strcmp(c->params_dir, params));
+}
+
+int main() {
+    NpuHost host;
+
+    /* the usual order: a session starts with the option off, and it is switched on later */
+    host.configure(false, "/files/dsp", "/files/params");
+    assert(!host.on_ && pipes == 0);
+    host.configure(true, "/files/dsp", "/files/params");
+    assert(host.on_ && pipes == 1);
+    expect("/files/dsp", "/files/params");
+
+    releases = 0;
+    host.configure(true, "/files/dsp", "/files/params");
+    assert(host.on_ && pipes == 1 && releases == 0);
+    expect("/files/dsp", "/files/params");
+
+    host.configure(true, "/files/dsp", "/other/params");
+    assert(host.on_ && releases == 1);
+    expect("/files/dsp", "/other/params");
+
+    host.configure(false, "/files/dsp", "/other/params");
+    assert(!host.on_ && releases == 2);
+    host.configure(true, "/files/dsp", "/other/params");
+    expect("/files/dsp", "/other/params");
+
+    /* the user's Lossless.dll is kept in the folder that holds the engine's own */
+    host.configure(true, "/f/lsfg/npu/dsp", "/f/lsfg/npu/params");
+    assert(!std::strcmp(g_config.dll_path, "/f/lsfg/Lossless.dll"));
+
+    host.configure(true, "/files/dsp", nullptr);
+    assert(!host.on_);
+    return 0;
+}
+'''
+
+
+class LsfgNpuSettingTest(unittest.TestCase):
+    def test_the_option_marks_the_configuration_only_on_a_change(self):
+        compiler = shutil.which(os.environ.get('CC', 'cc'))
+        if not compiler:
+            self.skipTest('A host C compiler is required')
+        source = SOURCE.read_text()
+        code = PREAMBLE + function(source, 'replace_text') + '\n' + function(source, 'vkp_framegen_set_lsfg_npu') + CHECKS
+        with tempfile.TemporaryDirectory(prefix='droiddeck-lsfg-npu-setting-') as tmp:
+            folder = Path(tmp)
+            (folder / 'setting.c').write_text(code)
+            build = subprocess.run([compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-pthread',
+                                    str(folder / 'setting.c'), '-o', str(folder / 'setting')],
+                                   capture_output=True, text=True)
+            self.assertEqual(0, build.returncode, build.stderr)
+            subprocess.run([str(folder / 'setting')], check=True, capture_output=True, timeout=10)
+
+    def test_the_engine_is_given_its_folders_whenever_the_option_comes_on(self):
+        compiler = shutil.which(os.environ.get('CXX', 'c++'))
+        if not compiler:
+            self.skipTest('A host C++ compiler is required')
+        source = HOST.read_text()
+        code = HOST_PREAMBLE + function(source, 'dllBeside') + '\n' + function(source, 'pipe') + '\n' + function(source, 'NpuHost::configure') + HOST_CHECKS
+        with tempfile.TemporaryDirectory(prefix='droiddeck-lsfg-npu-folders-') as tmp:
+            folder = Path(tmp)
+            (folder / 'folders.cpp').write_text(code)
+            build = subprocess.run([compiler, '-std=c++17', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+                                    str(folder / 'folders.cpp'), '-o', str(folder / 'folders')],
+                                   capture_output=True, text=True)
+            self.assertEqual(0, build.returncode, build.stderr)
+            subprocess.run([str(folder / 'folders')], check=True, capture_output=True, timeout=10)
+
+    def test_the_engine_gets_the_option_with_the_rest_of_the_configuration(self):
+        text = SOURCE.read_text()
+        run = function(text, 'vkp_framegen_run')
+        if 'sync_engine_config(' in run:
+            sync = function(text, 'sync_engine_config')
+            self.assertLess(sync.index('fge_configure('), sync.index('fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu)'))
+            self.assertLess(run.index('atomic_exchange(&g_cfg_dirty, 0)'), run.index('sync_engine_config('))
+            self.assertLess(run.index('sync_engine_config('), run.index('fge_prepare('))
+        else:
+            configure = run.index('fge_configure(')
+            self.assertLess(run.index('atomic_exchange(&g_cfg_dirty, 0)'), configure)
+            self.assertLess(configure, run.index('fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu)'))
+            self.assertLess(run.index('fge_configure_lsfg_npu('), run.index('fge_prepare('))
+
+    def test_tier2_submit_keeps_engine_history_fresh(self):
+        engine = (HOST.parent / 'lsfg_engine.cpp').read_text()
+        fn = function(engine, 'Engine::npuT2Submit')
+        self.assertIn('lastCopiedCount_ = count;', fn)
+        self.assertIn('haveCopied_ = true;', fn)
+
+
+if __name__ == '__main__':
+    unittest.main()

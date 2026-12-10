@@ -27,6 +27,10 @@
         <intent>
             <action android:name="com.novalauncher.THEME" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="vnd.android.document/directory" />
+        </intent>
     </queries>
 
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -89,6 +93,9 @@
         android:isGame="true">
 
         <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+        <service android:name="com.droiddeck.launcher.npu.NpuUpscalerService"
+            android:exported="false" android:process=":npu" />
         <service android:name=".glasses.LumaRgbCaptureService" android:exported="false"
             android:process=":rgb_diagnostic" />
         <service android:name=".wallpaper.SteamWallService"
@@ -408,6 +415,13 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
+        <receiver
+            android:name=".ports.PortInstallReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.droiddeck.launcher.ports.INSTALL_STATUS" />
+            </intent-filter>
+        </receiver>
         <receiver
             android:name=".agent.AgentCallReceiver"
             android:exported="true"

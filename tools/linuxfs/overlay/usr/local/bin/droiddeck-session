@@ -20,6 +20,36 @@ fi
 mode=${1:-desktop}
 shift || true
 
+# Session snapshots: the guest's Wayland clients reach the app's compositor through ddwlrelay, which
+# can rebuild their connections on the compositor of a later session the snapshot is restored into.
+if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -z "${DD_RELAY_DISPLAY:-}" ] \
+   && [ -n "${WAYLAND_DISPLAY:-}" ] && [ ! -x /usr/local/bin/ddwlrelay ]; then
+  echo "== wayland: ddwlrelay is not usable; this session cannot be frozen"
+  [ -n "${DD_DEBUG_DIR:-}" ] && : > "$DD_DEBUG_DIR/wlrelay-failed"
+elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -z "${DD_RELAY_DISPLAY:-}" ] \
+   && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  export DD_RELAY_DISPLAY=droiddeck-relay-0
+  rm -f "${XDG_RUNTIME_DIR:-/tmp}/$DD_RELAY_DISPLAY"
+  # its own log: it outlives this session's, and goes on writing there in a session it is restored into
+  _dd_relay_log=${DD_DEBUG_DIR:-${XDG_RUNTIME_DIR:-/tmp}}/ddwlrelay.log
+  if [ -n "${DD_SPAWN:-}" ] && [ -x /usr/local/bin/droiddeck-spawn ]; then
+    /usr/local/bin/droiddeck-spawn -- /usr/local/bin/ddwlrelay "$DD_RELAY_DISPLAY" "$WAYLAND_DISPLAY" >/dev/null 2>>"$_dd_relay_log"
+  else
+    /usr/local/bin/ddwlrelay "$DD_RELAY_DISPLAY" "$WAYLAND_DISPLAY" 2>>"$_dd_relay_log" &
+  fi
+  unset _dd_relay_log
+  for _dd_i in $(seq 1 50); do [ -S "${XDG_RUNTIME_DIR:-/tmp}/$DD_RELAY_DISPLAY" ] && break; sleep 0.02; done
+  if [ -S "${XDG_RUNTIME_DIR:-/tmp}/$DD_RELAY_DISPLAY" ]; then
+    echo "== wayland: clients reach the compositor through ddwlrelay ($DD_RELAY_DISPLAY)"
+    export WAYLAND_DISPLAY=$DD_RELAY_DISPLAY
+  else
+    echo "== wayland: ddwlrelay did not start; this session cannot be frozen"
+    # the app refuses to freeze the session: a thaw could not reconnect its windows
+    [ -n "${DD_DEBUG_DIR:-}" ] && : > "$DD_DEBUG_DIR/wlrelay-failed"
+  fi
+  unset _dd_i
+fi
+
 # Steam and its helpers share one session bus per session; an existing desktop bus is inherited.
 if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
   exec dbus-run-session -- "$0" "$mode" "$@"
@@ -410,6 +440,39 @@ if [ "${DD_VKBRIDGE:-0}" = 1 ]; then
   fi
   unset dd_vkb_icd dd_vkb_missing
 fi
+# Session snapshots: every Vulkan program loads the snapshot shim, which loads the session's driver
+# and can rebuild its objects after a restore. The Mali bridge keeps its state in the app instead.
+dd_shim_icd=/usr/local/lib/droiddeck-snapshot/vkshim_icd.json
+if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "${DD_VKBRIDGE:-0}" != 1 ] && [ -r "$dd_shim_icd" ] \
+   && [ ! -r /usr/local/lib/droiddeck-snapshot/libvkshim.so ]; then
+  echo "== vulkan driver: snapshots on, but the snapshot shim library is missing; GPU state cannot be saved"
+  [ -n "${DD_DEBUG_DIR:-}" ] && : > "$DD_DEBUG_DIR/vkshim-failed"
+elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -n "${DD_VKSHIM_DRIVER:-}" ] && [ -r "$dd_shim_icd" ]; then
+  # this script again inside gamescope: the driver choice above put the driver itself back
+  export VK_DRIVER_FILES=$dd_shim_icd VK_ICD_FILENAMES=$dd_shim_icd
+elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "${DD_VKBRIDGE:-0}" != 1 ] && [ -r "$dd_shim_icd" ]; then
+  dd_icd=${VK_ICD_FILENAMES:-}
+  dd_icd=${dd_icd%%:*}
+  dd_icd_lib=$(sed -n 's/.*"library_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$dd_icd" 2>/dev/null | head -1 | sed 's|\\/|/|g')
+  # a bare name is for the loader's library search, as the shim's dlopen does with it
+  case $dd_icd_lib in
+    /*|'') dd_icd_bare= ;;
+    */*) dd_icd_bare= ; dd_icd_lib="$(dirname "$dd_icd")/$dd_icd_lib" ;;
+    *) dd_icd_bare=1 ;;
+  esac
+  if [ -n "$dd_icd" ] && [ -r "$dd_icd" ] && [ -n "$dd_icd_lib" ] && { [ -n "$dd_icd_bare" ] || [ -r "$dd_icd_lib" ]; }; then
+    # Mesa's shader cache database keeps a lock in memory that a restored process would find held.
+    export DD_VKSHIM_DRIVER=$dd_icd_lib VK_DRIVER_FILES=$dd_shim_icd VK_ICD_FILENAMES=$dd_shim_icd MESA_DISK_CACHE_DATABASE=0
+    export DD_VKSHIM_STAGE=/var/lib/droiddeck-snapshots/vk
+    [ -z "${DD_VKSHIM_LOG:-}" ] && [ -n "${DD_DEBUG_DIR:-}" ] && export DD_VKSHIM_LOG="$DD_DEBUG_DIR/vkshim.log"
+    echo "== vulkan driver: through the snapshot shim ($dd_icd_lib)"
+  else
+    echo "== vulkan driver: snapshots on, but the driver behind ${dd_icd:-no manifest} was not found; GPU state cannot be saved"
+    [ -n "${DD_DEBUG_DIR:-}" ] && : > "$DD_DEBUG_DIR/vkshim-failed"
+  fi
+  unset dd_icd dd_icd_lib dd_icd_bare
+fi
+unset dd_shim_icd
 if [ "${DD_VENUS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && command -v vulkaninfo >/dev/null 2>&1; then
   if dd_vn_info=$(timeout 30 vulkaninfo 2>/dev/null); then
     case $(printf '%s\n' "$dd_vn_info" | grep -m1 'nullDescriptor') in
@@ -805,9 +868,9 @@ case $mode in
       _dd_x64_repair=0
       [ -e "$HOME/.dd-steam-repair" ] && _dd_x64_repair=1
       droiddeck-steam-install || steam_setup_failed $?
-      droiddeck-steam-install --sync steamdeck_publicbeta || step "could not update the arm64 client's parts; the x86-64 client keeps its own web helper"
       step "checking the x86-64 Steam client (FEX, experimental; the first run downloads ~2 GB)"
       DD_X64_REPAIR=$_dd_x64_repair droiddeck-steam-x64 --prepare || steam_setup_failed $?
+      droiddeck-steam-install --sync "$(droiddeck-steam-x64 --build)" || step "no arm64 web helper of the x86-64 client's build; the x86-64 client keeps its own web helper"
       step "x86-64 Steam client ready"
       steam_root=${DD_X64_HOME:-$HOME/.droiddeck-x64}/.local/share/Steam
       steam_client=(droiddeck-steam-x64 --exec)
