@@ -120,7 +120,8 @@ The estimate scales with the game's pixels, and the time measured on the Thor
 shrinks less than that, so the estimate is low at small sizes. In portrait at
 960x540, Tier 2 took 16.4 to 16.8 ms of NPU time a game frame at `x3` without
 the HUD hold and 17.6 to 18.2 ms with it (the table's 11.4 and 13.0 ms), and
-24.0 ms at `x4` without it and 25.4 to 26.0 ms with it (16.6 and 18.5 ms). At
+24.0 to 24.6 ms at `x4` without it and 25.4 to 26.0 ms with it (16.6 and
+18.5 ms). At
 1152x648 `x3` with the HUD hold it took 19.8 ms (18.4 ms by the same sum). At
 1280x720 `x2` with the HUD hold it took 12.4 to 13.0 ms, as the table says
 (12.9 ms). The DSP's clock vote was on auto in these runs and sat at its MAX
@@ -129,13 +130,13 @@ and TURBO corners.
 Where the game kept its frame limit (60 fps at `x2`, 40 at `x3`, 30 at `x4`)
 the panel showed 120 images a second in those runs, with one exception. At
 960x540 `x4` with the HUD hold, entering the game was followed by a stretch
-short of 120, with the game at its 30 fps and the NPU's times unchanged:
-about 90 and then 104 to 110 images a second for two minutes in one session,
-about 91 for 45 seconds in another, and 120 after. Entered the same way
-without the HUD hold (one session), the panel showed 120 from the second ten
-seconds on. The HUD hold adds about 1.3 ms a game frame there (25.4 to
-26.0 ms against 24.0 to 24.6 ms, of a 33.3 ms frame). Outdoors at 1280x720
-with frame generation on, Skyrim does
+short of 120, with the game at its 30 fps and the NPU's times unchanged: by
+the compositor's ten-second counts, about 90 and then 104 to 110 images a
+second for two minutes in one session, about 91 for 45 seconds in another,
+and 120 after. Entered the same way without the HUD hold (one session), the
+count was 120 from twenty seconds after the entry. The HUD hold adds about
+1.3 ms a game frame there (25.4 to 26.0 ms against 24.0 to 24.6 ms, of a
+33.3 ms frame). Outdoors at 1280x720 with frame generation on, Skyrim does
 not keep 60 fps on the Thor with or without the HUD hold, on either tier (104
 to 106 images a second on Tier 2 with the HUD hold, 96 without it, 91 on
 Tier 1 with it, the GPU full in all three).
