@@ -267,7 +267,7 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
         self.assertEqual("0", self.hooked["sealed-noexec"][6])
         status, total, seals, name, cloexec, offset, mode, unwritable, fixed = self.exec_sealed(self.hooked, "sealed-exec")
         self.assertEqual("ok", status)
-        self.assertEqual(sealed, seals)
+        self.assertEqual(str(0x2 | 0x4 | 0x8 | 0x10 | 0x20), seals)
         self.assertEqual("100", mode)
 
     def test_an_exec_sealed_copy_whose_execute_bits_cannot_match_is_refused(self):
