@@ -152,8 +152,8 @@ class CompatLaunchTest {
         val source = Intent(Intent.ACTION_VIEW)
         activity.intent = source
         val ticket = ReflectionHelpers.callInstanceMethod<LaunchTicket>(activity, "beginUiLaunch")
-        ReflectionHelpers.callInstanceMethod<Void>(activity, "setLinuxAppLoading",
-            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, true))
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "setLinuxAppLookupTicket",
+            ReflectionHelpers.ClassParameter.from(LaunchTicket::class.java, ticket))
         protons.protonBusyId = null
         activity.startActivity(request("newer"))
         assertEquals("newer", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
@@ -165,7 +165,7 @@ class CompatLaunchTest {
             ReflectionHelpers.ClassParameter.from(LinuxAppShortcuts.Resolution::class.java,
                 LinuxAppShortcuts.Resolution.Unavailable(R.string.linux_app_shortcut_missing)))
         assertNull(source.action)
-        assertFalse(ReflectionHelpers.callInstanceMethod<Boolean>(activity, "getLinuxAppLoading"))
+        assertNull(ReflectionHelpers.callInstanceMethod<LaunchTicket?>(activity, "getLinuxAppLookupTicket"))
         assertEquals(previousToast, ShadowToast.getTextOfLatestToast())
     }
 
