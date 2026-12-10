@@ -98,8 +98,7 @@ static WlNgxKv *kv_find(WlNgxParam *s, const char *k) {
     return NULL;
 }
 
-static void kv_set(WlNgxParam *s, const char *k, int type, uint64_t u, float f, double d, void *p) {
-    if (!s || !k) return;
+static void kv_set_one(WlNgxParam *s, const char *k, int type, uint64_t u, float f, double d, void *p) {
     WlNgxKv *e = kv_find(s, k);
     if (!e) {
         if (s->count >= MAX_PARAMS) return;
@@ -108,6 +107,27 @@ static void kv_set(WlNgxParam *s, const char *k, int type, uint64_t u, float f, 
         strncpy(e->key, k, sizeof(e->key) - 1);
     }
     e->type = type; e->u = u; e->f = f; e->d = d; e->p = p;
+}
+
+// Keys populate_cap_params seeds under the modern name that older SDKs write as "#<EParameter>"
+// (NVIDIA/DLSS nvsdk_ngx_defs.h). Both spellings hold the same value, so the seeded default cannot hide a legacy write.
+static const char *kv_alias(const char *k) {
+    static const char *const pairs[][2] = {
+        { "PerfQualityValue", "#\x3f" }, { "Sharpness", "#\x14" },
+        { "MV.Scale.X", "#\x2c" }, { "MV.Scale.Y", "#\x2d" },
+    };
+    for (size_t i = 0; i < sizeof pairs / sizeof pairs[0]; i++) {
+        if (_stricmp(k, pairs[i][0]) == 0) return pairs[i][1];
+        if (strcmp(k, pairs[i][1]) == 0) return pairs[i][0];
+    }
+    return NULL;
+}
+
+static void kv_set(WlNgxParam *s, const char *k, int type, uint64_t u, float f, double d, void *p) {
+    if (!s || !k) return;
+    kv_set_one(s, k, type, u, f, d, p);
+    const char *alias = kv_alias(k);
+    if (alias) kv_set_one(s, alias, type, u, f, d, p);
 }
 
 static int kv_get_u(WlNgxParam *s, const char *k, uint64_t *out) {
