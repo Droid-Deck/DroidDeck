@@ -1457,6 +1457,14 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             direct_out = 0;
         }
     }
+    // Otherwise the output is blitted, which needs TRANSFER_DST (a native XeSS output may lack it): decline before
+    // recording anything, so the caller can try Lite and then its unsupported-output handling.
+    VkImageUsageFlags known_usage = 0u;
+    if (!direct_out && wl_fsr4_lookup_image_info(p->vk.device, out_img, NULL, NULL, NULL, &known_usage) &&
+        !(known_usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+        if (out_reason) *out_reason = "411_output_no_transfer";
+        return 0;
+    }
 
     // Nothing is recorded yet, so without a free slot pair this frame falls back and no pair a pending recording uses
     // changes.
