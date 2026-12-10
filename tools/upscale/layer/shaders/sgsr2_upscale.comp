@@ -94,7 +94,9 @@ void main() {
     vec4 History = textureLod(PrevHistoryOutput, PrevUV, 0.0);
     vec3 HistoryColor = History.xyz;
     float Historyw = History.w;
-    float Wfactor = max(clamp(abs(Historyw), 0.0, 1.0), alphamask);
+    // A reset or off-screen reprojection has no valid history: its stored weight (or the clamped edge's) must not
+    // shape the kernel or be carried into the next frame.
+    float Wfactor = (resetF > 0.0 || offscreen) ? alphamask : max(clamp(abs(Historyw), 0.0, 1.0), alphamask);
 
     // Upsample and compute variance bounding box (Qualcomm SGSR 2 9-tap FastLanczos on R32UI YCoCg)
     vec4 Upsampledcw = vec4(0.0);
