@@ -336,7 +336,7 @@ private fun PortTile(row: PortRow, first: Boolean, onOpen: () -> Unit) {
             .controllerConfirm(onClick = onOpen),
     ) {
         ArtCard(
-            p.name, wide = p.screenshots.firstOrNull(), tall = p.cover, download = null, hot = hot, capsule = true, chip = null,
+            "port:${p.id}", p.name, wide = p.screenshots.firstOrNull(), tall = p.cover, download = null, hot = hot, capsule = true, chip = null,
             badge = {
                 // Backed, since the chips' own fills are see-through and covers can be any colour.
                 if (working || status != null) Box(Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(6.dp))
