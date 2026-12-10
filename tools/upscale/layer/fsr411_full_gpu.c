@@ -1416,6 +1416,31 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         if (out_reason) *out_reason = "411_full_res_unsupported";
         return 0;
     }
+    // The output is written as ow x oh at the output origin (as Lite). The D3D11 NGX bridge passes the backing width as
+    // the output size even with a non-zero origin, so keep the rectangle inside the image. Display-resolution motion
+    // vectors and the preset's scale ratio stay with the size the frame gave: the cut does not change them.
+    const uint32_t frame_ow = ow, frame_oh = oh;
+    uint32_t bw = 0, bh = 0;
+    const uint32_t ox = frame->output.subrect_x, oy = frame->output.subrect_y;
+    if (!wl_fsr4_lookup_image_info(p->vk.device, out_img, NULL, &bw, &bh, NULL) && frame->api_source == WLFSR4_API_NGX_DX11) {
+        // Not in the layer's table (it tracks a limited number): the D3D11 NGX bridge sends the image's own extent
+        // (DXVK's create info) with the frame.
+        bw = frame->output.width;
+        bh = frame->output.height;
+    }
+    if (bw && bh) {
+        if (ox >= bw || oy >= bh) {
+            if (out_reason) *out_reason = "411_output_rect";
+            return 0;
+        }
+        if (ow > bw - ox) ow = bw - ox;
+        if (oh > bh - oy) oh = bh - oy;
+    } else if (ox || oy) {
+        // The extent is unknown, and a rectangle at a non-zero origin could reach past the edge: decline before
+        // recording anything.
+        if (out_reason) *out_reason = "411_output_rect_unknown";
+        return 0;
+    }
 
     // Lazily compile/load the FSR 4.1.1 Full Hexagon HTP NPU graph when NPU is requested
     int active_npu = 0;
@@ -1449,7 +1474,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     WlRetireToken tok = wl_retire_mark(p->vk.retire, cb);
 
     // NPU graph uses performance (1080p) weights; GPU mode selects quality or performance by ratio
-    int preset = (active_npu || npu_q_full) ? 1 : ((ow * 10u >= rw * 18u) ? 1 : 0);
+    int preset = (active_npu || npu_q_full) ? 1 : ((frame_ow * 10u >= rw * 18u) ? 1 : 0);
     if (!f411_load_preset(p, preset)) {
         if (!active_npu && f411_load_preset(p, preset ^ 1)) {
             preset ^= 1;
@@ -1471,7 +1496,8 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         return 0;
     }
 
-    // Tier 1.1: Direct output write from pass-27 straight into game's out_img (skip CmdBlitImage!)
+    // Tier 1.1: Direct output write from pass-27 straight into game's out_img (skip CmdBlitImage!). Pass 27 writes
+    // from texel (0,0), so a non-zero output origin takes the blit.
     int direct_out = (ow == F411_UW && oh == F411_UH &&
                       (out_usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0u &&
                       f411_fmt_storage_ok(out_fmt) &&
@@ -1522,8 +1548,8 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     const int npu_post = npu_out_ready && (!use_sync || f411_npu_out_has(p, (int)(p->npu_frame_idx & 1u) ^ 1, epoch));
 
     int disp_res_mv = (frame->flags & WLFSR4_FLAG_DISPLAY_RES_MV) != 0;
-    float mv_w = (float)(disp_res_mv ? ow : rw);
-    float mv_h = (float)(disp_res_mv ? oh : rh);
+    float mv_w = (float)(disp_res_mv ? frame_ow : rw);
+    float mv_h = (float)(disp_res_mv ? frame_oh : rh);
     float mvsx = (frame->mv_scale_x != 0.0f ? frame->mv_scale_x : 1.0f) / mv_w;
     float mvsy = (frame->mv_scale_y != 0.0f ? frame->mv_scale_y : 1.0f) / mv_h;
 
@@ -2157,7 +2183,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
             .srcOffsets = { {0, 0, 0}, {(int32_t)F411_UW, (int32_t)F411_UH, 1} },
             .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-            .dstOffsets = { {0, 0, 0}, {(int32_t)ow, (int32_t)oh, 1} },
+            .dstOffsets = { {(int32_t)ox, (int32_t)oy, 0}, {(int32_t)(ox + ow), (int32_t)(oy + oh), 1} },
         };
         p->vk.CmdBlitImage(cb, p->img_out.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                            out_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
