@@ -1727,98 +1727,111 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         }
 
-        // 2. Run pass-01 (prepass) for Frame N into AHB+cur_in_off + save color_copy[cur]
-        VkDeviceAddress cur_in = p->npu_ahb_addr + (VkDeviceSize)cur * WL_FSR411_FULL_SLOT_STRIDE;
-        f411_write_frame_descs(p, slot_pre, vcol, vdep, vmv, vcol, vout_target, cur_in, WL_FSR411_FULL_IN_BYTES, pr, preset);
-        f411_mem_bar2(p, cb, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_WRITE_BIT,
-                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_DESCRIPTOR_BUFFER_READ_BIT_EXT);
-        f411_bind_desc_slot(p, cb, slot_pre);
-
-        if (run_spd) {
-            f411_img_bar2(p, cb, p->img_exp_out.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-            VkDeviceAddress spd_addr = p->const_buf[slot_pre].addr + 512u;
-            uint32_t push_exp[4] = { (uint32_t)spd_addr, (uint32_t)(spd_addr >> 32), 90u, 93u };
-            p->vk.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pr->pipes[0]);
-            p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push_exp);
-            p->vk.CmdDispatch(cb, f411_div_up(rw, 64u), f411_div_up(rh, 64u), 1u);
-            f411_img_bar2(p, cb, p->img_exp_out.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-            p->spd_was_run = 1;
+        // CPU wait: a job that outlived the wait above may still run on the NPU with this slot (its execute has no
+        // deadline), and only its return frees the slot. Leave the slot to it: no prepass or job this frame (the GPU
+        // passes below write the output) and the next frame does not use the slot.
+        VkDeviceAddress caddr = p->const_buf[slot_pre].addr;   // also used by the warmup passes below
+        int cur_busy = 0;
+        if (!gpu_wait) {
+            pthread_mutex_lock(&p->npu_mu);
+            cur_busy = p->npu_slot_submitted[cur] && !p->npu_slot_done[cur];
+            pthread_mutex_unlock(&p->npu_mu);
         }
-
-        VkDeviceAddress caddr = p->const_buf[slot_pre].addr;
-        uint32_t push_pre[4] = { (uint32_t)caddr, (uint32_t)(caddr >> 32), 0u, 12u };
-        p->vk.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pr->pipes[1]);
-        p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push_pre);
-        p->vk.CmdDispatch(cb, f411_div_up(F411_UW, 16u), f411_div_up(F411_UH, 16u), 1u);
-
-        // Unsignal ev_done[cur] before the retire value that lets the worker start on this slot; it runs after all
-        // earlier compute work, so the previous wait on this event has finished.
-        if (gpu_wait) p->vk.CmdResetEvent(cb, p->ev_done[cur], VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-        f411_mem_bar2(p, cb, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                      VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        p->vk.CmdFillBuffer(cb, p->npu_retire_buf.buf, (VkDeviceSize)cur * 4u, 4u, seq);
-        f411_mem_bar2(p, cb,
-                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                      VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                      VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
-
-        // Save Frame N native color for Frame N+1's postpass
-        f411_ensure_color_copy(p, cb, cur, color_fmt, rw, rh, tok);
-        if (p->npu_color_copy[cur].img) {
-            f411_img_bar2(p, cb, color_img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                          VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-            f411_img_bar2(p, cb, p->npu_color_copy[cur].img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                          VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-            VkImageCopy ic = {
-                .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-                .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-                .extent = { rw, rh, 1 },
-            };
-            p->vk.CmdCopyImage(cb, color_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                               p->npu_color_copy[cur].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &ic);
-            f411_img_bar2(p, cb, color_img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                          VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
-                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-            f411_img_bar2(p, cb, p->npu_color_copy[cur].img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                          VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        }
-        p->npu_prev_c[cur] = k;
-        p->npu_slot_meta_valid[cur] = 1;
-
-        pthread_mutex_lock(&p->npu_mu);
-        if (p->npu_q_tail - p->npu_q_head >= 8u) {
-            // Recording ran 8 frames ahead of the NPU: wait (bounded) for room instead of overwriting a queued job.
-            struct timespec dl;
-            clock_gettime(CLOCK_REALTIME, &dl);
-            dl.tv_nsec += 200000000L;
-            if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
-            while (p->npu_q_tail - p->npu_q_head >= 8u && !p->npu_stop) {
-                if (pthread_cond_timedwait(&p->npu_done_cv, &p->npu_mu, &dl) == ETIMEDOUT) break;
-            }
-        }
-        if (p->npu_q_tail - p->npu_q_head >= 8u) {
-            // Still full: drop this frame's NPU job; the next frame neither waits for it nor uses its result.
+        if (cur_busy) {
             p->npu_slot_meta_valid[cur] = 0;
-            p->npu_slot_submitted[cur] = 0;
         } else {
-            p->npu_slot_submitted[cur] = 1;
-            p->npu_slot_done[cur] = 0;
-            uint32_t qi = p->npu_q_tail & 7u;
-            p->npu_q_slot[qi] = cur;
-            p->npu_q_sync[qi] = 0;
-            p->npu_q_seq[qi] = seq;
-            p->npu_q_tail++;
+            // 2. Run pass-01 (prepass) for Frame N into AHB+cur_in_off + save color_copy[cur]
+            VkDeviceAddress cur_in = p->npu_ahb_addr + (VkDeviceSize)cur * WL_FSR411_FULL_SLOT_STRIDE;
+            f411_write_frame_descs(p, slot_pre, vcol, vdep, vmv, vcol, vout_target, cur_in, WL_FSR411_FULL_IN_BYTES, pr, preset);
+            f411_mem_bar2(p, cb, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                          VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_DESCRIPTOR_BUFFER_READ_BIT_EXT);
+            f411_bind_desc_slot(p, cb, slot_pre);
+
+            if (run_spd) {
+                f411_img_bar2(p, cb, p->img_exp_out.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+                VkDeviceAddress spd_addr = p->const_buf[slot_pre].addr + 512u;
+                uint32_t push_exp[4] = { (uint32_t)spd_addr, (uint32_t)(spd_addr >> 32), 90u, 93u };
+                p->vk.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pr->pipes[0]);
+                p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push_exp);
+                p->vk.CmdDispatch(cb, f411_div_up(rw, 64u), f411_div_up(rh, 64u), 1u);
+                f411_img_bar2(p, cb, p->img_exp_out.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+                p->spd_was_run = 1;
+            }
+
+            uint32_t push_pre[4] = { (uint32_t)caddr, (uint32_t)(caddr >> 32), 0u, 12u };
+            p->vk.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pr->pipes[1]);
+            p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push_pre);
+            p->vk.CmdDispatch(cb, f411_div_up(F411_UW, 16u), f411_div_up(F411_UH, 16u), 1u);
+
+            // Unsignal ev_done[cur] before the retire value that lets the worker start on this slot; it runs after all
+            // earlier compute work, so the previous wait on this event has finished.
+            if (gpu_wait) p->vk.CmdResetEvent(cb, p->ev_done[cur], VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+            f411_mem_bar2(p, cb, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            p->vk.CmdFillBuffer(cb, p->npu_retire_buf.buf, (VkDeviceSize)cur * 4u, 4u, seq);
+            f411_mem_bar2(p, cb,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                          VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+
+            // Save Frame N native color for Frame N+1's postpass
+            f411_ensure_color_copy(p, cb, cur, color_fmt, rw, rh, tok);
+            if (p->npu_color_copy[cur].img) {
+                f411_img_bar2(p, cb, color_img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                              VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+                f411_img_bar2(p, cb, p->npu_color_copy[cur].img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                              VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+                VkImageCopy ic = {
+                    .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                    .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                    .extent = { rw, rh, 1 },
+                };
+                p->vk.CmdCopyImage(cb, color_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                   p->npu_color_copy[cur].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &ic);
+                f411_img_bar2(p, cb, color_img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                              VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+                f411_img_bar2(p, cb, p->npu_color_copy[cur].img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                              VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            }
+            p->npu_prev_c[cur] = k;
+            p->npu_slot_meta_valid[cur] = 1;
+
+            pthread_mutex_lock(&p->npu_mu);
+            if (p->npu_q_tail - p->npu_q_head >= 8u) {
+                // Recording ran 8 frames ahead of the NPU: wait (bounded) for room instead of overwriting a queued job.
+                struct timespec dl;
+                clock_gettime(CLOCK_REALTIME, &dl);
+                dl.tv_nsec += 200000000L;
+                if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
+                while (p->npu_q_tail - p->npu_q_head >= 8u && !p->npu_stop) {
+                    if (pthread_cond_timedwait(&p->npu_done_cv, &p->npu_mu, &dl) == ETIMEDOUT) break;
+                }
+            }
+            if (p->npu_q_tail - p->npu_q_head >= 8u) {
+                // Still full: drop this frame's NPU job; the next frame neither waits for it nor uses its result.
+                p->npu_slot_meta_valid[cur] = 0;
+                p->npu_slot_submitted[cur] = 0;
+            } else {
+                p->npu_slot_submitted[cur] = 1;
+                p->npu_slot_done[cur] = 0;
+                uint32_t qi = p->npu_q_tail & 7u;
+                p->npu_q_slot[qi] = cur;
+                p->npu_q_sync[qi] = 0;
+                p->npu_q_seq[qi] = seq;
+                p->npu_q_tail++;
+            }
+            pthread_cond_signal(&p->npu_cv);
+            pthread_mutex_unlock(&p->npu_mu);
         }
-        pthread_cond_signal(&p->npu_cv);
-        pthread_mutex_unlock(&p->npu_mu);
 
         if (!wrote_out) {
             // Warmup frame 0: finish cleanly on GPU into p->scratch_buf so frame 0 is never black
