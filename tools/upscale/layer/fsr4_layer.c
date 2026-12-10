@@ -854,10 +854,12 @@ static VkResult VKAPI_CALL hook_vkCreateInstance(const VkInstanceCreateInfo *pCr
     VkResult r = next_ci(pCreateInfo, pAllocator, pInstance);
     if (r != VK_SUCCESS) return r;
 
+    int registered = 0;
     pthread_mutex_lock(&g_mu);
     for (int i = 0; i < MAX_INSTANCES; i++) {
         if (!g_insts[i].key) {
             InstCtx *ic = &g_insts[i];
+            registered = 1;
             memset(ic, 0, sizeof *ic);
             ic->key = dispatch_key(*pInstance);
             ic->instance = *pInstance;
@@ -884,6 +886,14 @@ static VkResult VKAPI_CALL hook_vkCreateInstance(const VkInstanceCreateInfo *pCr
         }
     }
     pthread_mutex_unlock(&g_mu);
+    // Without an entry this layer's proc lookups return NULL for the instance, so it cannot be used.
+    if (!registered) {
+        F4_LOGW("instance table full (%d): vkCreateInstance refused", MAX_INSTANCES);
+        PFN_vkDestroyInstance destroy = (PFN_vkDestroyInstance)next_gipa(*pInstance, "vkDestroyInstance");
+        if (destroy) destroy(*pInstance, pAllocator);
+        *pInstance = VK_NULL_HANDLE;
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     try_patch_rdr2_exe();
     int spoof_id = GPU_SPOOF_NONE, spoof_driver = 0;
     gpu_spoof_config(&spoof_id, &spoof_driver);
@@ -1035,6 +1045,26 @@ static VkResult VKAPI_CALL hook_vkEnumerateDeviceExtensionProperties(VkPhysicalD
     return (out_n < total) ? VK_INCOMPLETE : VK_SUCCESS;
 }
 
+static int register_device(DevCtx *d) {
+    int registered = 0;
+    pthread_mutex_lock(&g_mu);
+    for (int i = 0; i < MAX_DEVICES; i++) {
+        if (!g_devs[i]) { g_devs[i] = d; registered = 1; break; }
+    }
+    pthread_mutex_unlock(&g_mu);
+    return registered;
+}
+
+// A device without an entry gets NULL from this layer's proc lookups, so it is destroyed and the create fails.
+static VkResult refuse_device(PFN_vkGetDeviceProcAddr next_gdpa, VkDevice *pDevice,
+                              const VkAllocationCallbacks *pAllocator, VkResult err) {
+    F4_LOGW("vkCreateDevice refused (%d): no layer entry for the device (table of %d)", err, MAX_DEVICES);
+    PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)next_gdpa(*pDevice, "vkDestroyDevice");
+    if (destroy) destroy(*pDevice, pAllocator);
+    *pDevice = VK_NULL_HANDLE;
+    return err;
+}
+
 // ---- Device creation with transparent FSR 4 NPU extension & feature injection ----
 static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
                                                const VkDeviceCreateInfo *pCreateInfo,
@@ -1063,7 +1093,7 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
         VkResult r = next_cd(pd, pCreateInfo, pAllocator, pDevice);
         if (r != VK_SUCCESS) return r;
         DevCtx *d = (DevCtx *)calloc(1, sizeof *d);
-        if (!d) return VK_SUCCESS;
+        if (!d) return refuse_device(next_gdpa, pDevice, pAllocator, VK_ERROR_OUT_OF_HOST_MEMORY);
         d->key = dispatch_key(*pDevice);
         d->device = *pDevice;
         d->phys_dev = pd;
@@ -1079,11 +1109,11 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
         d->ResetFences     = (PFN_vkResetFences)next_gdpa(*pDevice, "vkResetFences");
         pthread_mutex_init(&d->pacer.mu, NULL);
         d->pacer.mu_init = 1;
-        pthread_mutex_lock(&g_mu);
-        for (int i = 0; i < MAX_DEVICES; i++) {
-            if (!g_devs[i]) { g_devs[i] = d; break; }
+        if (!register_device(d)) {
+            pthread_mutex_destroy(&d->pacer.mu);
+            free(d);
+            return refuse_device(next_gdpa, pDevice, pAllocator, VK_ERROR_INITIALIZATION_FAILED);
         }
-        pthread_mutex_unlock(&g_mu);
         F4_LOGI("vkCreateDevice attached (pacer-only low-latency mode, present=%d)", d->QueuePresentKHR != NULL);
         return VK_SUCCESS;
     }
@@ -1359,7 +1389,7 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     if (r != VK_SUCCESS) return r;
 
     DevCtx *d = (DevCtx *)calloc(1, sizeof *d);
-    if (!d) return VK_SUCCESS;
+    if (!d) return refuse_device(next_gdpa, pDevice, pAllocator, VK_ERROR_OUT_OF_HOST_MEMORY);
     d->key = dispatch_key(*pDevice);
     d->device = *pDevice;
     d->phys_dev = pd;
@@ -1466,11 +1496,13 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     d->has_supported_npu = detect_supported_npu(g_real_gpu_name);
     wl_gpu_timer_init(&d->xess_timer, v);
 
-    pthread_mutex_lock(&g_mu);
-    for (int i = 0; i < MAX_DEVICES; i++) {
-        if (!g_devs[i]) { g_devs[i] = d; break; }
+    if (!register_device(d)) {
+        wl_gpu_timer_destroy(&d->xess_timer, &d->disp);
+        if (d->pipe) wl_fsr4_pipe_destroy(d->pipe);
+        pthread_mutex_destroy(&d->pacer.mu);
+        free(d);
+        return refuse_device(next_gdpa, pDevice, pAllocator, VK_ERROR_INITIALIZATION_FAILED);
     }
-    pthread_mutex_unlock(&g_mu);
     F4_LOGI("vkCreateDevice attached (gpu=%s db=%d mut=%d ahb=%d bda=%d f16=%d i8=%d dot=%d deriv=%d s8=%d s16=%d sync2=%d ts=%d sg=%u..%u)",
             g_real_gpu_name, v->has_desc_buf, v->has_mut_desc, v->has_ext_ahb, v->has_bda,
             v->has_f16, v->has_i8, v->has_int_dot, v->has_compute_derivs, v->has_8bit_storage,
