@@ -318,8 +318,8 @@ static int wl_seam_dispatch(WlSeamClient *c, VkCommandBuffer cb, const WlFsr4Fra
     return (ack & WLFSR4_ACK_UNSUPPORTED_BIT) ? -1 : 0;
 }
 
-// Fail-closed guest-side bilinear blit fallback if the Vulkan layer did not ack a frame.
-// Ensures the game's output image is NEVER left unwritten / corrupted with stale VRAM.
+// Guest-side bilinear blit of the render-resolution image to the output when the Vulkan layer did not ack a frame.
+// 1 = the blit is recorded; 0 = nothing recorded (no usable images, Vulkan entry points or rectangles).
 static int wl_seam_fallback_blit(WlSeamClient *c, VkCommandBuffer cb, const WlFsr4FrameDesc *f) {
     if (!c || !cb || !f || !c->CmdPipelineBarrier || !c->CmdBlitImage) return 0;
     if (!f->color.vk_image || !f->output.vk_image || f->color.vk_image == f->output.vk_image) return 0;
@@ -327,6 +327,35 @@ static int wl_seam_fallback_blit(WlSeamClient *c, VkCommandBuffer cb, const WlFs
     uint32_t rh = f->render_h ? f->render_h : f->color.height;
     uint32_t ow = f->output_w ? f->output_w : f->output.width;
     uint32_t oh = f->output_h ? f->output_h : f->output.height;
+    if (!rw || !rh || !ow || !oh) return 0;
+
+    // Rectangles start at the frame's subrect origins. A known image size bounds them: a rectangle that starts
+    // outside its image is not copied; one that runs past it is cut, and the other side by the same share so the
+    // scale stays (the D3D11 NGX bridge reports the backing width as the output size). Sizes of 0 are unknown.
+    uint32_t sx = f->color.subrect_x, sy = f->color.subrect_y;
+    uint32_t dx = f->output.subrect_x, dy = f->output.subrect_y;
+    if ((f->color.width && sx >= f->color.width) || (f->color.height && sy >= f->color.height) ||
+        (f->output.width && dx >= f->output.width) || (f->output.height && dy >= f->output.height)) return 0;
+    if (f->color.width && rw > f->color.width - sx) {
+        uint32_t cut = f->color.width - sx;
+        ow = (uint32_t)((uint64_t)ow * cut / rw);
+        rw = cut;
+    }
+    if (f->color.height && rh > f->color.height - sy) {
+        uint32_t cut = f->color.height - sy;
+        oh = (uint32_t)((uint64_t)oh * cut / rh);
+        rh = cut;
+    }
+    if (f->output.width && ow > f->output.width - dx) {
+        uint32_t cut = f->output.width - dx;
+        rw = (uint32_t)((uint64_t)rw * cut / ow);
+        ow = cut;
+    }
+    if (f->output.height && oh > f->output.height - dy) {
+        uint32_t cut = f->output.height - dy;
+        rh = (uint32_t)((uint64_t)rh * cut / oh);
+        oh = cut;
+    }
     if (!rw || !rh || !ow || !oh) return 0;
 
     uint32_t src_lay = f->color.vk_layout  ? f->color.vk_layout  : 1u; /* GENERAL */
@@ -359,13 +388,17 @@ static int wl_seam_fallback_blit(WlSeamClient *c, VkCommandBuffer cb, const WlFs
     memset(&reg, 0, sizeof reg);
     reg.srcSubresource.aspectMask = 1u;
     reg.srcSubresource.layerCount = 1u;
-    reg.srcOffsets[1].x = (int32_t)rw;
-    reg.srcOffsets[1].y = (int32_t)rh;
+    reg.srcOffsets[0].x = (int32_t)sx;
+    reg.srcOffsets[0].y = (int32_t)sy;
+    reg.srcOffsets[1].x = (int32_t)(sx + rw);
+    reg.srcOffsets[1].y = (int32_t)(sy + rh);
     reg.srcOffsets[1].z = 1;
     reg.dstSubresource.aspectMask = 1u;
     reg.dstSubresource.layerCount = 1u;
-    reg.dstOffsets[1].x = (int32_t)ow;
-    reg.dstOffsets[1].y = (int32_t)oh;
+    reg.dstOffsets[0].x = (int32_t)dx;
+    reg.dstOffsets[0].y = (int32_t)dy;
+    reg.dstOffsets[1].x = (int32_t)(dx + ow);
+    reg.dstOffsets[1].y = (int32_t)(dy + oh);
     reg.dstOffsets[1].z = 1;
     c->CmdBlitImage(cb, f->color.vk_image, 6u, f->output.vk_image, 7u, 1u, &reg, 1u /* LINEAR */);
 
