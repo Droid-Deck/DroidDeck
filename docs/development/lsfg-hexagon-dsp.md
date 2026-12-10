@@ -14,7 +14,7 @@ While **Use the NPU** is on, a second contextual toggle appears underneath it:
 **HUD hold (BacterIA)**. It is off by default, is saved globally and per game,
 and can be toggled live in-game without tearing down the NPU session. It runs
 the BacterIA neural HUD-hold model
-([docs/third-party/bacteria](docs/third-party/bacteria/README.md), MIT) on the
+([docs/third-party/bacteria](../third-party/bacteria/README.md), MIT) on the
 Hexagon DSP to keep static HUD elements from warping during camera movement.
 When it is off, no BacterIA shaders, buffers, or DSP passes are allocated or
 run.

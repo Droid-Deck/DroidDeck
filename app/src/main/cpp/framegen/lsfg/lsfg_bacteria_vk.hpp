@@ -24,10 +24,21 @@ public:
     LsfgBacteriaVk(const LsfgBacteriaVk&) = delete;
     LsfgBacteriaVk& operator=(const LsfgBacteriaVk&) = delete;
 
-    static bool formatSupported(VkExtent2D ext, VkFormat fmt) {
-        return fmt == VK_FORMAT_R8G8B8A8_UNORM &&
-               ext.width >= 4 && ext.height >= 4 &&
-               (ext.width & 3u) == 0 && (ext.height & 3u) == 0;
+    static uint64_t packedInputBytes(VkExtent2D ext) {
+        const uint64_t q = (uint64_t)(ext.width >> 2) * (uint64_t)(ext.height >> 2);
+        return q * 5u;
+    }
+
+    static bool formatSupported(VkExtent2D ext, VkFormat fmt, uint64_t maxPackedInputBytes = 0) {
+        if (fmt != VK_FORMAT_R8G8B8A8_UNORM ||
+            ext.width < 4 || ext.height < 4 ||
+            (ext.width & 3u) != 0 || (ext.height & 3u) != 0) {
+            return false;
+        }
+        if (maxPackedInputBytes != 0 && packedInputBytes(ext) > maxPackedInputBytes) {
+            return false;
+        }
+        return true;
     }
 
     static VkDeviceSize packBufferBytes(VkExtent2D ext) {
@@ -40,9 +51,9 @@ public:
         return (q + 3u) & ~(VkDeviceSize)3u;
     }
 
-    bool init(const Device& device, VkExtent2D ext, VkFormat fmt) {
+    bool init(const Device& device, VkExtent2D ext, VkFormat fmt, uint64_t maxPackedInputBytes = 0) {
         destroy();
-        if (!formatSupported(ext, fmt)) return false;
+        if (!formatSupported(ext, fmt, maxPackedInputBytes)) return false;
         if (!vkd.CreateShaderModule || !vkd.CreateDescriptorSetLayout || !vkd.CreatePipelineLayout ||
             !vkd.CreateComputePipelines || !vkd.CreateDescriptorPool || !vkd.AllocateDescriptorSets ||
             !vkd.UpdateDescriptorSets || !vkd.CreateSampler || !vkd.CreateBuffer ||

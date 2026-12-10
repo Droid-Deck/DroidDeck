@@ -444,6 +444,7 @@ bool NpuHost::attach(LsfgChain* chain, VkExtent2D extent) {
     x_.bac_reset = 0;
     bacTried_ = false;
     bacWasOn_ = false;
+    bacSkipLogged_ = false;
     for (int g = 0; g < LSFG_NPU_GENS; g++)
         for (int i = 0; i < LSFG_NPU_IMAGES; i++)
             x_.mot[g][i] = reinterpret_cast<uint16_t*>(out_.map + motOff_[g][i]);
@@ -453,13 +454,37 @@ bool NpuHost::attach(LsfgChain* chain, VkExtent2D extent) {
     return true;
 }
 
+bool NpuHost::bacFitsService() {
+    if (!g_pipe || !lsfg_npu_pipe_bac_ok(g_pipe)) return false;
+    const lsfg_npu_msg* L = lsfg_npu_pipe_layout(g_pipe);
+    if (!L || L->t2[1] <= 0 || L->t2[2] <= 0 || L->t2[3] <= 0) return false;
+    const uint64_t cap = (uint64_t)L->t2[3];
+    if (LsfgBacteriaVk::formatSupported(extent_, format_, cap)) {
+        const uint64_t inB = LsfgBacteriaVk::packedInputBytes(extent_);
+        const uint64_t outB = (uint64_t)(extent_.width >> 2) * (uint64_t)(extent_.height >> 2);
+        if ((uint64_t)L->t2[1] + inB <= L->mem_size && (uint64_t)L->t2[2] + outB <= L->mem_size)
+            return true;
+    }
+    if (!bacSkipLogged_) {
+        bacSkipLogged_ = true;
+        const uint64_t need = (extent_.width >= 4 && extent_.height >= 4 &&
+                               (extent_.width & 3u) == 0 && (extent_.height & 3u) == 0)
+                              ? LsfgBacteriaVk::packedInputBytes(extent_) : 0;
+        NLOG("LSFG Native: BacterIA HUD hold skipped for %ux%u (fmt %u, needs %llu B, service capacity %d B)",
+             extent_.width, extent_.height, (unsigned)format_, (unsigned long long)need, L->t2[3]);
+    }
+    return false;
+}
+
 bool NpuHost::ensureBacNonQueued() {
     if (bacVk_.nonQueueReady()) return true;
     if (!device_ || !chain_) return false;
+    const lsfg_npu_msg* L = g_pipe ? lsfg_npu_pipe_layout(g_pipe) : nullptr;
+    const uint64_t cap = (L && L->t2[3] > 0) ? (uint64_t)L->t2[3] : 0;
     if (!bacVk_.ready()) {
         if (bacTried_) return false;
         bacTried_ = true;
-        if (!bacVk_.init(*device_, extent_, format_)) return false;
+        if (!bacVk_.init(*device_, extent_, format_, cap)) return false;
     }
     const VkDeviceSize bi = LsfgBacteriaVk::packBufferBytes(extent_);
     const VkDeviceSize bo = LsfgBacteriaVk::w4BufferBytes(extent_);
@@ -480,10 +505,12 @@ bool NpuHost::ensureBacNonQueued() {
 bool NpuHost::ensureBacQueued() {
     if (bacVk_.queueReady()) return true;
     if (!device_ || !chain_ || !queueMade_) return false;
+    const lsfg_npu_msg* L = g_pipe ? lsfg_npu_pipe_layout(g_pipe) : nullptr;
+    const uint64_t cap = (L && L->t2[3] > 0) ? (uint64_t)L->t2[3] : 0;
     if (!bacVk_.ready()) {
         if (bacTried_) return false;
         bacTried_ = true;
-        if (!bacVk_.init(*device_, extent_, format_)) return false;
+        if (!bacVk_.init(*device_, extent_, format_, cap)) return false;
     }
     const VkDeviceSize bi = LsfgBacteriaVk::packBufferBytes(extent_);
     const VkDeviceSize bo = LsfgBacteriaVk::w4BufferBytes(extent_);
@@ -592,6 +619,7 @@ bool NpuHost::detach() {
         }
     bacTried_ = false;
     bacWasOn_ = false;
+    bacSkipLogged_ = false;
     queueMade_ = queueRefused_ = false;
     chain_ = nullptr;
     refused_ = nullptr;
@@ -865,7 +893,7 @@ bool NpuHost::queueFrame(VkCommandBuffer cmd, VkImage source, uint64_t count, ui
     }
     picture.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
     if (g_pipe) lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
-    const bool bacOn = service && hudHold_ && lsfg_npu_pipe_bac_ok(g_pipe) && ensureBacQueued();
+    const bool bacOn = service && hudHold_ && bacFitsService() && ensureBacQueued();
     if (service) {
         chain_->DispatchQueued(cmd, k);
         readMips(cmd, (int)k);
@@ -1071,7 +1099,7 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
     if (in) {
         chain_->DispatchMipmaps(cmd, count);
         readMips(cmd);
-        const bool bacOn = hudHold_ && lsfg_npu_pipe_bac_ok(p) && ensureBacNonQueued();
+        const bool bacOn = hudHold_ && bacFitsService() && ensureBacNonQueued();
         if (bacOn) bacVk_.dispatchPackNonQueued(cmd, count, consecutive);
         x_.bac_on = bacOn ? 1 : 0;
         x_.bac_reset = (bacOn && (!bacWasOn_ || !consecutive)) ? 1 : 0;

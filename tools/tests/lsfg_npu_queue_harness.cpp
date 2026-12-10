@@ -1049,6 +1049,44 @@ static void hud_hold_t1() {
     assert(bacT1Calls.load() == bacAfterOn);
     assert(computeDispatches == dispAfterOn);
     assert(generated.back() == 2);
+
+    // Oversized frame (3840x2160 needs 2,592,000 B > service capacity): must skip allocation, pack dispatch, and RPC.
+    host.detach();
+    const VkExtent2D e4k{3840, 2160};
+    host.ensure(&chain, e4k, shaders, VK_FORMAT_R8G8B8A8_UNORM);
+    host.setHudHold(true);
+    shaderModulesCreated = 0;
+    computeDispatches = 0;
+    bacT1Calls = 0;
+    in.clear();
+    out.clear();
+    generated.clear();
+    for (int i = 0; i < 6; i++) {
+        while (host.queueReady(true)) {
+            VkImage real{};
+            VkExtent2D e{};
+            generated.push_back(host.queueOut(VK_NULL_HANDLE, outImgs, outViews, 3, &real, &e));
+            assert(e.width == e4k.width && e.height == e4k.height);
+            out.push_back(in[out.size()]);
+        }
+        assert(frame());
+        gpu(1);
+        usleep(300);
+    }
+    gpu(1000);
+    for (int w = 0; w < 2000 && out.size() < in.size(); w++) {
+        while (host.queueReady(false)) {
+            VkImage real{};
+            VkExtent2D e{};
+            generated.push_back(host.queueOut(VK_NULL_HANDLE, outImgs, outViews, 3, &real, &e));
+            assert(e.width == e4k.width && e.height == e4k.height);
+            out.push_back(in[out.size()]);
+        }
+        usleep(500);
+    }
+    assert(out == in);
+    assert(generated.back() == 2);
+    assert(shaderModulesCreated == 0 && computeDispatches == 0 && bacT1Calls == 0);
 }
 
 /* Tier 2 BacterIA HUD hold: sets TFG_DO_BACTERIA live without DSP restart and accounts for BacterIA in Tier 2 budget. */

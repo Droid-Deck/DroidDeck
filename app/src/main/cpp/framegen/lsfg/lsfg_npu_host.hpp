@@ -144,6 +144,7 @@ private:
     void freeRpcmem();
     bool hasInputs() const;
     bool attach(LsfgChain* chain, VkExtent2D extent);
+    bool bacFitsService();
     bool ensureBacNonQueued();
     bool ensureBacQueued();
     bool engineReady();
@@ -176,6 +177,7 @@ private:
     bool hudHold_{};
     bool bacTried_{};
     bool bacWasOn_{};
+    bool bacSkipLogged_{};
     VkDeviceSize inSize_{};
     uint32_t mipStride_[LSFG_NPU_LEVELS]{};
     VkDeviceSize mipOff_[LSFG_NPU_LEVELS]{}, motOff_[LSFG_NPU_GENS][LSFG_NPU_IMAGES]{};
