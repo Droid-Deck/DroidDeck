@@ -445,6 +445,17 @@ class PadPartialAxesTest {
         assertEquals(1f, pad().leftTrigger)
     }
 
+    @Test fun reinjectedMotionThatCanNoLongerBeAttributedReleasesTheTrackedPad() {
+        val device = device()
+        secondPad()
+        key(device, KeyEvent.KEYCODE_BUTTON_A)
+        motion(device, MotionEvent.AXIS_X to 0.8f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertEquals(0.8f, pad().leftX)
+        bridge.applyTouch { }
+        motion(device, MotionEvent.AXIS_X to 0f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD, handled = false)
+        assertEquals(0f, pad().leftX)
+    }
+
     private fun secondPad(): InputDevice = InputDeviceBuilder.newBuilder().setId(61).setName("second pad")
         .setDescriptor("second-pad").setExternal(true).setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
         .setKeyboardType(InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)

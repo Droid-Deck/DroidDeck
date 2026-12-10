@@ -559,7 +559,14 @@ public final class PadBridge {
 
     public synchronized boolean onMotionEvent(MotionEvent event) {
         InputDevice device = motionDevice(event);
-        if (!isControllerMotionEvent(event, device) || excluded.test(device.getId())) return false;
+        if (!isControllerMotionEvent(event, device) || excluded.test(device.getId())) {
+            if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD && event.isFromSource(InputDevice.SOURCE_JOYSTICK)
+                    && reinjectedDevice != NO_CONTROLLER) {
+                releaseMotion(reinjectedDevice);
+                reinjectedDevice = NO_CONTROLLER;
+            }
+            return false;
+        }
         if (event.getAction() != MotionEvent.ACTION_MOVE) return false;
         int slot = slotFor(device);
         if (slot < 0) return false;
