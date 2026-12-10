@@ -4033,8 +4033,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         EndHint(getString(R.string.session_end_present_fault, it), evenOnSuccess = true)
     }
 
-    private fun sessionExitHint(status: Int): EndHint? = if (status == 0) presentationFaultHint()
-        else runtimeDamageHint() ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
+    private fun sessionExitHint(status: Int): EndHint? {
+        val hint = if (status == 0) sessionEndHint(SessionState.logFile)
+            else runtimeDamageHint() ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
+        return hint?.takeIf { status != 0 || it.evenOnSuccess }
+    }
 
     private fun sessionEndHint(log: File?): EndHint? {
         presentationFaultHint()?.let { return it }
