@@ -56,8 +56,6 @@ internal class XboxTitlePresence(
         if (authorization.length > MAX_AUTH_LENGTH || !AUTH_PATTERN.matches(authorization)) return false
         if (!SIGNATURE_PATTERN.matches(post) || !SIGNATURE_PATTERN.matches(remove)) return false
 
-        val toSend: Credentials?
-        val exec: ExecutorService?
         synchronized(lock) {
             if (closed || retiring || !current() || (this.user != null && this.user != user)) return false
             val currentTime = now()
@@ -67,18 +65,12 @@ internal class XboxTitlePresence(
             this.lastSeen = currentTime
             ensureWatchdogLocked()
             if (!postInFlight && currentTime >= nextAttempt) {
+                val exec = ensureHttpExecutorLocked()
                 nextAttempt = currentTime + MIN_REFRESH_MS
                 postInFlight = true
                 sent = true
-                toSend = creds
-                exec = ensureHttpExecutorLocked()
-            } else {
-                toSend = null
-                exec = null
+                exec.execute { sendPost(creds) }
             }
-        }
-        if (toSend != null && exec != null) {
-            exec.execute { sendPost(toSend) }
         }
         return true
     }
@@ -100,23 +92,23 @@ internal class XboxTitlePresence(
 
     internal fun watchTick() {
         val shouldStop: Boolean
-        val shouldRetire: Boolean
+        var cancel: (() -> Unit)? = null
         synchronized(lock) {
             if (closed) return
             if (!current()) {
                 shouldStop = true
-                shouldRetire = false
             } else if (suspended()) {
                 if (credentials != null) lastSeen = maxOf(lastSeen, now())
                 shouldStop = false
-                shouldRetire = false
             } else {
                 shouldStop = false
-                shouldRetire = credentials != null && !retiring && now() - lastSeen >= HEARTBEAT_TIMEOUT_MS
+                if (credentials != null && !retiring && now() - lastSeen >= HEARTBEAT_TIMEOUT_MS) {
+                    cancel = retireLocked()
+                }
             }
         }
         if (shouldStop) stopAsync()
-        else if (shouldRetire) retire()
+        else runCatching { cancel?.invoke() }
     }
 
     private fun sendPost(creds: Credentials) {
@@ -172,76 +164,81 @@ internal class XboxTitlePresence(
         }
     }
 
-    private fun retire() {
-        val creds: Credentials?
-        val wasSent: Boolean
-        val cancel: (() -> Unit)?
-        val exec: ExecutorService?
-        synchronized(lock) {
-            if (retiring || closed) return
-            retiring = true
-            creds = credentials
-            wasSent = sent
-            cancel = activeCancel
-            credentials = null
-            sent = false
-            exec = if (wasSent && creds != null) ensureHttpExecutorLocked() else httpExecutor
+    private fun retireLocked(): (() -> Unit)? {
+        val creds = credentials
+        val wasSent = sent
+        val cancel = activeCancel
+        credentials = null
+        sent = false
+        val exec = if (wasSent && creds != null) ensureHttpExecutorLocked() else httpExecutor
+        if (exec == null) return cancel
+        retiring = true
+        try {
+            exec.execute {
+                try {
+                    if (wasSent && creds != null) send("DELETE", creds, abortable = false)
+                } finally {
+                    synchronized(lock) { retiring = false }
+                }
+            }
+        } catch (_: Throwable) {
+            retiring = false
         }
-        runCatching { cancel?.invoke() }
-        if (exec == null) {
-            synchronized(lock) { retiring = false }
-            return
-        }
-        exec.execute {
-            try {
-                if (wasSent && creds != null) send("DELETE", creds, abortable = false)
-            } finally {
-                synchronized(lock) { retiring = false }
+        return cancel
+    }
+
+    internal fun awaitIdle(timeoutMs: Long = 3_000L): Boolean {
+        val future: Future<Unit> = synchronized(lock) {
+            if (closed) {
+                closing ?: return true
+            } else {
+                val exec = httpExecutor ?: return true
+                CompletableFuture<Unit>().also { done ->
+                    exec.execute { done.complete(Unit) }
+                }
             }
         }
+        return runCatching { future.get(timeoutMs, TimeUnit.MILLISECONDS); true }.getOrDefault(false)
     }
 
     fun stopAsync(): Future<Unit> {
-        val creds: Credentials?
-        val wasSent: Boolean
         val cancel: (() -> Unit)?
         val watch: ScheduledExecutorService?
-        val exec: ExecutorService?
         val done: CompletableFuture<Unit>
         synchronized(lock) {
             closing?.let { return it }
             closed = true
-            creds = credentials
-            wasSent = sent
+            val creds = credentials
+            val wasSent = sent
             cancel = activeCancel
             watch = watchdogExecutor
-            exec = httpExecutor
+            val exec = if (wasSent && creds != null) ensureHttpExecutorLocked() else httpExecutor
             credentials = null
             sent = false
             watchdogExecutor = null
             httpExecutor = null
             done = CompletableFuture()
             closing = done
+            if (exec == null) {
+                done.complete(Unit)
+            } else {
+                try {
+                    exec.execute {
+                        try {
+                            if (wasSent && creds != null) send("DELETE", creds, abortable = false)
+                        } finally {
+                            done.complete(Unit)
+                        }
+                    }
+                } catch (_: Throwable) {
+                    done.complete(Unit)
+                } finally {
+                    runCatching { exec.shutdown() }
+                }
+            }
         }
         runCatching { watch?.shutdownNow() }
         runCatching { cancel?.invoke() }
-        if (exec == null) {
-            done.complete(Unit)
-            return done
-        }
-        try {
-            exec.execute {
-                try {
-                    if (wasSent && creds != null) send("DELETE", creds, abortable = false)
-                } finally {
-                    done.complete(Unit)
-                }
-            }
-        } catch (_: Throwable) {
-            done.complete(Unit)
-        } finally {
-            runCatching { exec.shutdown() }
-        }
         return done
     }
 

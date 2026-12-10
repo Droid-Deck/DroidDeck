@@ -17,6 +17,7 @@ internal class XboxPresenceBridge(
     private val titleId: String,
     private val current: () -> Boolean,
     private val presence: XboxTitlePresence,
+    private val frameTimeoutMs: Long = SOCKET_TIMEOUT_MS.toLong(),
 ) : Closeable {
     val key: String = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     private val expectedKey = key.toByteArray(Charsets.US_ASCII)
@@ -55,16 +56,16 @@ internal class XboxPresenceBridge(
 
     private fun handle(socket: Socket) {
         try {
-            socket.soTimeout = SOCKET_TIMEOUT_MS
+            val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(frameTimeoutMs)
             val input = socket.getInputStream()
             val header = ByteArray(HEADER_SIZE)
-            if (!readExact(input, header)) return
+            if (!readExact(socket, input, header, deadlineNanos)) return
             if (!MessageDigest.isEqual(header.copyOfRange(0, KEY_BYTES), expectedKey)) return
             if (header[64] != MAGIC[0] || header[65] != MAGIC[1] || header[66] != MAGIC[2] || header[67] != MAGIC[3]) return
             val bodyLength = readU32Le(header, 68)
             if (bodyLength < 4 || bodyLength > MAX_BODY_BYTES) return
             val body = ByteArray(bodyLength)
-            if (!readExact(input, body)) return
+            if (!readExact(socket, input, body, deadlineNanos)) return
 
             val status = try {
                 exchange(decodeFields(body))
@@ -130,9 +131,13 @@ internal class XboxPresenceBridge(
         private const val SOCKET_TIMEOUT_MS = 5_000
         private val MAGIC = byteArrayOf('N'.code.toByte(), 'X'.code.toByte(), 'S'.code.toByte(), 'I'.code.toByte())
 
-        private fun readExact(input: InputStream, buffer: ByteArray): Boolean {
+        private fun readExact(socket: Socket, input: InputStream, buffer: ByteArray, deadlineNanos: Long): Boolean {
             var offset = 0
             while (offset < buffer.size) {
+                val remainingNanos = deadlineNanos - System.nanoTime()
+                if (remainingNanos <= 0L) return false
+                val remainingMs = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L)
+                socket.soTimeout = remainingMs.coerceAtMost(SOCKET_TIMEOUT_MS.toLong()).toInt()
                 val read = input.read(buffer, offset, buffer.size - offset)
                 if (read < 0) return false
                 offset += read
