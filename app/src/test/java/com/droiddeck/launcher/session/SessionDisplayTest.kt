@@ -198,5 +198,11 @@ class SessionDisplayTest {
         assertFalse(SessionPrefs.autoUpscaleAfterFrameGen(7, lsfgNpu = true))
         assertTrue(SessionPrefs.autoUpscaleAfterFrameGen(4, lsfgNpu = false))
         assertTrue(SessionPrefs.autoUpscaleAfterFrameGen(7, lsfgNpu = false))
+        assertEquals(true, SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = false, afterMayBeUnavailable = false))
+        assertEquals(true, SessionPrefs.autoUpscaleOrderHint(3, lsfgNpu = true, afterMayBeUnavailable = false))
+        assertNull(SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = false, afterMayBeUnavailable = true))
+        assertNull(SessionPrefs.autoUpscaleOrderHint(3, lsfgNpu = true, afterMayBeUnavailable = true))
+        assertEquals(false, SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = true, afterMayBeUnavailable = false))
+        assertEquals(false, SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = true, afterMayBeUnavailable = true))
     }
 }

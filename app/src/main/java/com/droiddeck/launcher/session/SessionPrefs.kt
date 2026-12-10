@@ -2025,6 +2025,17 @@ object SessionPrefs {
         return !lsfgNpu || m == 3 || m == 8
     }
 
+    /**
+     * The order the row may name for Auto: true after frame generation, false before, null for neither.
+     * The compositor upscales after frame generation only with no screen effect and no Cardboard pass
+     * (vkp_effects_prepare_generated(), post_upscale in vk_present.c), so "after" is not named where one may be on.
+     */
+    fun autoUpscaleOrderHint(upscaler: Int, lsfgNpu: Boolean, afterMayBeUnavailable: Boolean): Boolean? = when {
+        !autoUpscaleAfterFrameGen(upscaler, lsfgNpu) -> false
+        afterMayBeUnavailable -> null
+        else -> true
+    }
+
     fun upscaler(context: Context): Int = canonicalUpscaler(prefs(context).getInt("upscaler", 2))
 
     fun setUpscaler(context: Context, mode: Int) {

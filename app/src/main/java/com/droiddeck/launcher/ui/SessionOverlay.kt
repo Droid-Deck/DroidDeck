@@ -1054,12 +1054,15 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
             stringResource(R.string.display_sharpness), null, a.upscaleSharpness, 0..100, step = 5,
             format = { "$it%" }, modifier = track("upscale-sharpness"), onChange = a.onUpscaleSharpness)
         if (SessionPrefs.upscalerIsSpatial(a.upscaler) && a.frameGen.engine != FrameGen.ENGINE_OFF) {
-            val autoAfter = SessionPrefs.autoUpscaleAfterFrameGen(
+            val autoAfter = SessionPrefs.autoUpscaleOrderHint(
                 a.upscaler,
                 a.frameGen.engine == FrameGen.ENGINE_LSFG && a.frameGen.npu,
+                // SteamVR and a glasses picture run the Cardboard pass too.
+                afterMayBeUnavailable = a.effects.any || a.cardboard.enabled || a.glassesPresent ||
+                    a.steamVr == SteamVr.Status.RUNNING,
             )
-            val orderHint = if (a.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) {
-                stringResource(if (autoAfter) R.string.display_upscale_order_auto_after else R.string.display_upscale_order_auto_before)
+            val orderHint = if (a.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) autoAfter?.let {
+                stringResource(if (it) R.string.display_upscale_order_auto_after else R.string.display_upscale_order_auto_before)
             } else null
             ChoiceRow(
                 host, "upscale-framegen-order", stringResource(R.string.display_upscale_order), orderHint,
