@@ -87,6 +87,7 @@ Each key is read as `DROIDDECK_UPSCALE_<KEY>` first, then `WINLATOR_FSR4_<KEY>`
 | `FULL_ON_TURNIP` | `fsr4_pipeline.c` `full_black_here` | `1` = run FSR 4.1.1 Full on Turnip even when the game enabled descriptor buffers itself. Default: Lite stands in then |
 | `NPU_SYNC` | `fsr4_layer.c:462` | `1` = GPU waits for the NPU each frame. Anything else = async (default). `sync`/`true` also mean sync |
 | `NPU_CPU_WAIT` | `dd_upscale_compat.h` `dd_upscale_npu_gpu_wait` | Async only. `1`/`true` = the game's recording thread waits for the previous frame's NPU result (old behaviour). Default: the next frame's command buffer waits for it on the GPU, so recording does not block on that result. Either way, when 8 jobs are already queued (recording 8 frames ahead of the NPU), the recording thread waits up to 200 ms for room before it drops that frame's job. The GPU wait needs `vkCmdWaitEvents`, `vkCmdResetEvent`, `vkSetEvent` and both completion events (`gpu_wait` in `fsr412_lite.c`, `fsr411_full_gpu.c`); without them Lite and Full wait on the recording thread as with `1` |
+| `SGSR2_SHADERS` | `sgsr2_gpu.c` `wl_sgsr2_gpu_create` | `downloaded` = SGSR 2 uses the downloaded `sgsr2_*.spv` only. Default: the built-in passes from `shaders/sgsr2_spv.h`, with the downloaded files as the fallback |
 | `SHARPNESS` | `fsr4_layer.c:464` | RCAS 0.0-1.0, default 0.55 |
 | `PRESET` | `fsr4_pipeline.c:1239` | `ultraperf` or `performance` forces the preset; else from the game's quality mode / ratio |
 | `CTRL_FILE` | `fsr4_layer.c:472` | Live control file, format below |

@@ -522,9 +522,12 @@ WlSgsr2Gpu *wl_sgsr2_gpu_create(const WlVkDispatch *vk, const char *fsr4_dir) {
         S2_LOGE("Failed to create Qualcomm SGSR 2 pipeline layouts");
         goto fail;
     }
-    int builtin = s2_create_passes(g, 1);
+    // DROIDDECK_UPSCALE_SGSR2_SHADERS=downloaded runs upstream's files only (for comparing the two on a device).
+    const char *which = dd_upscale_env("SGSR2_SHADERS");
+    int want_builtin = !(which && !strcmp(which, "downloaded"));
+    int builtin = want_builtin && s2_create_passes(g, 1);
     if (!builtin) {
-        S2_LOGW("SGSR 2 built-in shaders failed to build, trying the downloaded %s/sgsr2_*.spv", fsr4_dir);
+        if (want_builtin) S2_LOGW("SGSR 2 built-in shaders failed to build, trying the downloaded %s/sgsr2_*.spv", fsr4_dir);
         if (!s2_create_passes(g, 0)) {
             S2_LOGE("Failed to create Qualcomm SGSR 2 compute pipelines (dir=%s)", fsr4_dir);
             goto fail;
