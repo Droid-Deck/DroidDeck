@@ -119,6 +119,7 @@ struct WlFsr411FullGpu {
     int spd_was_run;
     int direct_out_logged;
     int skip_spd_logged;
+    int color_no_copy_logged;
     int last_preset;
     int last_preset_slot[F411_DESC_SLOTS_MAX];
 
@@ -1465,6 +1466,23 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         pthread_mutex_unlock(&p->npu_mu);
         if (npu_q_full) use_sync = active_npu = 0;
     }
+    // Async keeps each frame's color for the next frame's pass 27 with a transfer copy, which needs TRANSFER_SRC (a
+    // native XeSS color input may be sampled only). Without it the GPU draws the frame with the NPU's preset, before
+    // anything is recorded, and the Async slots keep their state. An image the layer does not track counts as
+    // copyable, as in the bridge fallback: the table holds a limited number, and game images past it take the copy.
+    int color_no_copy = 0;
+    if (active_npu && !use_sync) {
+        VkImageUsageFlags cu = 0u;
+        if (wl_fsr4_lookup_image_info(p->vk.device, color_img, NULL, NULL, NULL, &cu) &&
+            !(cu & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
+            color_no_copy = 1;
+            active_npu = 0;
+            if (!p->color_no_copy_logged) {
+                p->color_no_copy_logged = 1;
+                F411_LOGI("FSR 4.1.1 Full Async: the color input has no TRANSFER_SRC, its frames run on the GPU");
+            }
+        }
+    }
     // Pass 27 recorded before its job runs (Sync, GPU-wait Async) reads the job's output region whatever the job does.
     // Only once both slots held a result, so a failed job always has one to stand in; until then these frames queue
     // their jobs and wait as usual, and the GPU passes write the output.
@@ -1474,7 +1492,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     WlRetireToken tok = wl_retire_mark(p->vk.retire, cb);
 
     // NPU graph uses performance (1080p) weights; GPU mode selects quality or performance by ratio
-    int preset = (active_npu || npu_q_full) ? 1 : ((frame_ow * 10u >= rw * 18u) ? 1 : 0);
+    int preset = (active_npu || npu_q_full || color_no_copy) ? 1 : ((frame_ow * 10u >= rw * 18u) ? 1 : 0);
     if (!f411_load_preset(p, preset)) {
         if (!active_npu && f411_load_preset(p, preset ^ 1)) {
             preset ^= 1;
@@ -2225,6 +2243,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         else if ((npu_job || active_npu || npu_q_full) && p->npu_fail_frames) *out_reason = "ok_fsr411_full_gpu_npu_job_failed";
         else if (npu_job) *out_reason = "ok_fsr411_full_gpu_npu_warmup";
         else if (active_npu || npu_q_full) *out_reason = "ok_fsr411_full_gpu_npu_busy";
+        else if (color_no_copy) *out_reason = "ok_fsr411_full_gpu_color_no_transfer";
         else if (use_npu && __atomic_load_n(&p->npu_init_state, __ATOMIC_ACQUIRE) < 0) *out_reason = "ok_fsr411_full_gpu_npu_failed";
         else *out_reason = (preset == 0) ? "ok_fsr411_full_gpu_qual" : "ok_fsr411_full_gpu_perf";
     }
