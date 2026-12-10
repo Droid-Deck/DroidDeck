@@ -996,8 +996,9 @@ static const char *f411_make_desc_slot(WlFsr411FullGpu *p, uint32_t s) {
 }
 
 // Takes a pre/post descriptor slot pair whose last recording is done (never one the game can still run), growing up
-// to F411_DESC_SLOTS_MAX slots when every pair is in use. -1 = none free: the caller falls back for this frame.
-static int f411_acquire_pair(WlFsr411FullGpu *p, WlRetireToken tok) {
+// to F411_DESC_SLOTS_MAX slots when every pair is in use. -1 = none free: the caller falls back for this frame, and
+// *why says whether every pair was in use or the new pair could not be made.
+static int f411_acquire_pair(WlFsr411FullGpu *p, WlRetireToken tok, const char **why) {
     uint32_t npairs = p->ndesc / 2u;
     for (uint32_t n = 0; n < npairs; n++) {
         uint32_t k = (p->pair_idx + n) % npairs;
@@ -1007,14 +1008,18 @@ static int f411_acquire_pair(WlFsr411FullGpu *p, WlRetireToken tok) {
             return (int)k;
         }
     }
+    *why = "411_slots_busy";
     if (p->ndesc < F411_DESC_SLOTS_MAX) {
         uint32_t s = p->ndesc;
-        if (!f411_make_desc_slot(p, s) && !f411_make_desc_slot(p, s + 1u)) {
+        const char *err = f411_make_desc_slot(p, s);
+        if (!err) err = f411_make_desc_slot(p, s + 1u);
+        if (!err) {
             p->ndesc += 2u;
             p->pair_idx = 0u;
             p->pair_tok[s / 2u] = tok;
             return (int)(s / 2u);
         }
+        *why = err;
         for (uint32_t i = s; i < s + 2u; i++) {
             f411_free_buf(p, &p->const_buf[i]);
             for (int j = 0; j < 3; j++) f411_free_buf(p, &p->desc_buf[i][j]);
@@ -1478,9 +1483,10 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
 
     // Nothing is recorded yet, so without a free slot pair this frame falls back and no pair a pending recording uses
     // changes.
-    int pair = f411_acquire_pair(p, tok);
+    const char *pair_why = NULL;
+    int pair = f411_acquire_pair(p, tok, &pair_why);
     if (pair < 0) {
-        if (out_reason) *out_reason = "411_slots_busy";
+        if (out_reason) *out_reason = pair_why;
         return 0;
     }
 
