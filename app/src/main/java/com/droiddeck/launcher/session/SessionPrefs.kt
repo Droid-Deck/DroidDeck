@@ -2060,6 +2060,19 @@ object SessionPrefs {
         appliesToLiveOutput = appliesToLiveOutput,
     )
 
+    /**
+     * The settings dialog's line for Auto. That dialog has no session behind it, and a game may bring its own
+     * filter, effects and frame generation, so the line states Auto's rule for the filter and frame generation
+     * set there, with what overrides it, and never one of the in-game menu's two lines, which name the order in use.
+     */
+    @StringRes
+    fun autoUpscaleOrderRule(upscaler: Int, frameGen: FrameGen.Mode): Int =
+        if (autoUpscaleAfterFrameGen(upscaler, frameGen.engine == FrameGen.ENGINE_LSFG && frameGen.npu)) {
+            R.string.display_upscale_order_rule_after
+        } else {
+            R.string.display_upscale_order_rule_before
+        }
+
     fun upscaler(context: Context): Int = canonicalUpscaler(prefs(context).getInt("upscaler", 2))
 
     fun setUpscaler(context: Context, mode: Int) {
