@@ -83,6 +83,9 @@ int          wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot,
                                          uint64_t in_off, uint32_t in_bytes,
                                          uint64_t out_off, uint32_t out_bytes,
                                          int zero_copy, double *out_ms);
+// CPU copy of bytes from src_off to dst_off inside the shared buffer, for the GPU or NPU to read next: the source lines
+// are invalidated first (a device wrote them) and the copy is cleaned to memory. 0 = no mapping or out of range.
+int          wl_fsr4_qnn_copy_zc(wl_fsr4_qnn *q, uint64_t dst_off, uint64_t src_off, uint32_t bytes);
 int          wl_fsr4_qnn_set_power_mode(const char *power_mode);
 const char  *wl_fsr4_qnn_get_power_mode(void);
 void         wl_fsr4_pin_worker_non_prime(const char *worker_name);
