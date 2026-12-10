@@ -1,6 +1,16 @@
 package com.droiddeck.launcher.input
 
+import java.security.MessageDigest
 import java.util.UUID
+
+private const val MAX_INPUT_GAME_KEY_LENGTH = 128
+
+/** Keep existing keys intact; long ad-hoc launch paths have no stable short game ID. */
+internal fun boundedInputGameKey(key: String): String {
+    if (key.length <= MAX_INPUT_GAME_KEY_LENGTH || !key.startsWith("program:")) return key
+    val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+    return "program-sha256:" + digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
 
 enum class InputLayoutTemplate { CUSTOM, OVERLAY, DECK, TRACKPAD }
 
@@ -22,13 +32,19 @@ data class SavedInputLayout(
     val aspect: Float = 0f,
     val origin: String? = null,
     val scale: Float = 1f,
+    val rotated: List<InputSurfaceElement> = emptyList(),
+    val rotatedAspect: Float = 0f,
+    val rotatedScale: Float = 1f,
+    val frameWidth: Int = 0,
+    val frameHeight: Int = 0,
 ) {
     val editable get() = template == InputLayoutTemplate.CUSTOM
+    val overlay get() = (origin ?: id).let { it == InputLibraries.OVERLAY || it.startsWith("migrated.layout.") }
     val quickButtons get() = QUICK_BUTTONS.filter { button -> elements.any { it.quickButton == button } }
     fun withQuickButton(button: InputCommand, shown: Boolean) =
         copy(style = style.copy(hidden = if (shown) style.hidden - button else style.hidden + button))
     fun derived(id: String, name: String) = copy(id = id, name = name, origin = origin ?: this.id)
-    val adaptiveSticks get() = elements.filter { it.kind == InputElementKind.STICK }.takeIf { editable && it.isNotEmpty() }?.all { it.floating && it.hideWhenIdle }
+    val adaptiveSticks get() = elements.filter { it.kind == InputElementKind.STICK }.takeIf { editable && it.isNotEmpty() }?.all { it.adaptiveStick }
     fun supports(role: InputRole) = screen.supports(role) && when (template) {
         InputLayoutTemplate.OVERLAY -> role == InputRole.PRIMARY
         InputLayoutTemplate.DECK, InputLayoutTemplate.TRACKPAD -> role == InputRole.SECONDARY
@@ -65,11 +81,15 @@ data class SavedInputProfile(val id: String, val name: String, val base: String,
     fun binding(role: InputRole) = parts.getValue(role).bindings
 }
 
+/** One game's own controls: a profile it always uses, and parts copied from that profile and then changed for it alone. */
+data class GameInput(val name: String, val profile: String? = null, val parts: Map<InputRole, InputPart> = emptyMap())
+
 data class InputLibrary(
     val profiles: List<SavedInputProfile>, val layouts: List<SavedInputLayout>, val bindings: List<SavedInputBindings>,
     val selected: String = InputProfiles.AUTO,
     val steam: String = InputProfile.GAME, val desktop: String = InputProfile.DESKTOP,
     val selections: Map<String, InputSelection> = emptyMap(),
+    val games: Map<String, GameInput> = emptyMap(),
 ) {
     fun profile(id: String) = profiles.first { it.id == id }
     fun preset(id: String) = bindings.first { it.id == id }
@@ -77,26 +97,52 @@ data class InputLibrary(
         ?.let { id -> layouts.firstOrNull { it.id == id } }
     private fun mode(isDesktop: Boolean) = if (isDesktop) InputProfile.DESKTOP else InputProfile.GAME
     fun selection(isDesktop: Boolean) = selections[mode(isDesktop)] ?: InputSelection(selected)
-    fun activeId(isDesktop: Boolean): String {
+    fun defaultId(isDesktop: Boolean) = if (isDesktop) desktop else steam
+    fun activeId(isDesktop: Boolean, game: String? = null): String {
+        games[game]?.profile?.let { return it }
         val id = selection(isDesktop).profile
-        return if (id == InputProfiles.AUTO) { if (isDesktop) desktop else steam } else id
+        return if (id == InputProfiles.AUTO) defaultId(isDesktop) else id
     }
     fun selectProfile(isDesktop: Boolean, id: String) = copy(selections = selections + (mode(isDesktop) to InputSelection(id, profileSelected = true)))
     fun selectPart(isDesktop: Boolean, role: InputRole, bindingsId: String): InputLibrary {
+        require(!isGameOwnedBindings(bindingsId)) { "Game-owned mappings cannot be used as shared mappings" }
         val previous = selection(isDesktop)
         return copy(selections = selections + (mode(isDesktop) to previous.copy(parts = previous.parts + (role to bindingsId))))
     }
-    fun activePart(isDesktop: Boolean, role: InputRole): InputPart {
-        val binding = selection(isDesktop).parts[role]?.let(::preset)
-        return if (binding != null) InputPart(binding.id, binding.layoutId) else profile(activeId(isDesktop)).parts.getValue(role)
+    /** Whether the mode's picked parts differ from its profile; older migrations left picks that name the profile's own parts. */
+    fun mixed(isDesktop: Boolean): Boolean {
+        val profile = profile(activeId(isDesktop))
+        return selection(isDesktop).parts.keys.any { activePart(isDesktop, it) != profile.parts.getValue(it) }
     }
-    fun activeLayout(isDesktop: Boolean, role: InputRole) = activePart(isDesktop, role).layout?.let { id -> layouts.first { it.id == id } }
-    fun panelPart(isDesktop: Boolean, panel: String?): InputPart =
-        panel?.let { id -> bindings.firstOrNull { it.id == id } }?.let { InputPart(it.id, it.layoutId) } ?: activePart(isDesktop, InputRole.SECONDARY)
-    fun panelLayout(isDesktop: Boolean, panel: String?) = panelPart(isDesktop, panel).layout?.let { id -> layouts.firstOrNull { it.id == id } }
-    fun compileActive(isDesktop: Boolean, panel: String? = null): InputProfile = compileParts(activeId(isDesktop), InputRole.entries.associateWith {
-        preset(if (it == InputRole.SECONDARY) panelPart(isDesktop, panel).bindings else activePart(isDesktop, it).bindings)
+    fun activePart(isDesktop: Boolean, role: InputRole, game: String? = null): InputPart {
+        games[game]?.parts?.get(role)?.let { return it }
+        val binding = selection(isDesktop).parts[role]?.takeIf { games[game]?.profile == null }?.let(::preset)
+        return if (binding != null) InputPart(binding.id, binding.layoutId) else profile(activeId(isDesktop, game)).parts.getValue(role)
+    }
+    /** The part the game would use without its own copy, including the live shared mix when unpinned. */
+    fun inheritedGamePart(isDesktop: Boolean, role: InputRole, game: String): InputPart {
+        val current = games[game] ?: return activePart(isDesktop, role)
+        return copy(games = games + (game to current.copy(parts = current.parts - role))).activePart(isDesktop, role, game)
+    }
+    fun activeLayout(isDesktop: Boolean, role: InputRole, game: String? = null) =
+        activePart(isDesktop, role, game).layout?.let { id -> layouts.first { it.id == id } }
+    fun panelPart(isDesktop: Boolean, panel: String?, game: String? = null): InputPart =
+        panel?.let { id -> bindings.firstOrNull { it.id == id } }?.let { InputPart(it.id, it.layoutId) } ?: activePart(isDesktop, InputRole.SECONDARY, game)
+    fun panelLayout(isDesktop: Boolean, panel: String?, game: String? = null) =
+        panelPart(isDesktop, panel, game).layout?.let { id -> layouts.firstOrNull { it.id == id } }
+    fun compileActive(isDesktop: Boolean, panel: String? = null, game: String? = null): InputProfile = compileParts(activeId(isDesktop, game), InputRole.entries.associateWith {
+        preset(if (it == InputRole.SECONDARY) panelPart(isDesktop, panel, game).bindings else activePart(isDesktop, it, game).bindings)
     })
+    fun compileStock(isDesktop: Boolean, panel: String? = null, game: String? = null): InputProfile {
+        val defaults = InputProfile.defaults(profile(activeId(isDesktop, game)).base)
+        val stock = InputStockLayouts.presets(InputStockLayouts.layouts())
+        return compileParts(defaults.id, InputRole.entries.associateWith { role ->
+            val part = if (role == InputRole.SECONDARY) panelPart(isDesktop, panel, game) else activePart(isDesktop, role, game)
+            val origin = layouts.firstOrNull { it.id == part.layout }?.origin ?: part.layout
+            stock.firstOrNull { it.id == part.bindings || (origin != null && it.layoutId == origin) }
+                ?: SavedInputBindings(part.bindings, "", role == InputRole.PHYSICAL, part.layout, defaults.bindings[role].orEmpty())
+        })
+    }
 
     fun saveSelection(isDesktop: Boolean, name: String, id: String = newInputId()): InputLibrary {
         val current = profile(activeId(isDesktop))
@@ -119,9 +165,80 @@ data class InputLibrary(
             parts.mapValues { it.value.clicks }.filterValues { it.isNotEmpty() })
     }
 
+    fun isGameOwnedBindings(id: String) = games.values.any { game -> game.parts.values.any { it.bindings == id } }
     fun usersOfBindings(id: String) = profiles.filter { p -> p.parts.values.any { it.bindings == id } }
-    fun selectedBindings(id: String) = selections.values.any { id in it.parts.values }
+    fun selectedBindings(id: String) = selections.values.any { id in it.parts.values } || games.values.any { g -> g.parts.values.any { it.bindings == id } }
     fun usersOfLayout(id: String) = profiles.filter { p -> p.parts.values.any { it.layout == id } }
+    /** Game-owned editable copies are not reusable shared defaults; built-in layouts can still be used by both. */
+    fun isGameOwnedLayout(id: String) = layouts.any { it.id == id && it.editable } && gamesUsingLayout(id)
+
+    fun sharedLayouts(role: InputRole): List<SavedInputLayout> {
+        val gameLayouts = games.values.flatMap { it.parts.values }.mapNotNull { it.layout }.toSet()
+        return layouts.filter { it.supports(role) && !(it.editable && it.id in gameLayouts) }
+    }
+
+    private fun gamesUsingLayout(id: String) = games.values.any { g -> g.parts.values.any { it.layout == id } }
+
+    /** Gives [game] its own copy of the part it uses for [role], so edits made for it leave the profile alone. */
+    fun withGamePart(isDesktop: Boolean, game: String, name: String, role: InputRole,
+        bindingsId: String = newInputId(), layoutId: String = newInputId()): InputLibrary {
+        val current = games[game] ?: GameInput(inputName(name))
+        if (role in current.parts) return this
+        val source = activePart(isDesktop, role, game)
+        val label = (current.name + " / " + role.name.lowercase()).take(80)
+        val sourceLayout = source.layout?.let { id -> layouts.first { it.id == id } }
+        val copiedLayout = sourceLayout?.takeIf { it.editable }?.derived(layoutId, label)
+        val copied = preset(source.bindings).copy(id = bindingsId, name = label, layoutId = copiedLayout?.id ?: preset(source.bindings).layoutId)
+        val part = InputPart(copied.id, copiedLayout?.id ?: source.layout)
+        return (if (copiedLayout == null) this else withLayout(copiedLayout)).withPreset(copied)
+            .copy(games = games + (game to current.copy(parts = current.parts + (role to part))))
+    }
+
+    fun withGameProfile(game: String, name: String, profile: String?): InputLibrary {
+        require(profile == null || profiles.any { it.id == profile })
+        val current = games[game] ?: GameInput(inputName(name))
+        val next = current.copy(profile = profile)
+        return copy(games = if (next.profile == null && next.parts.isEmpty()) games - game else games + (game to next))
+    }
+
+    /** Drops [game]'s own controls (one part, or all of them) and the copies nothing else uses. */
+    fun resetGame(game: String, role: InputRole? = null): InputLibrary {
+        val current = games[game] ?: return this
+        val dropped = if (role == null) current.parts.values.toList() else listOfNotNull(current.parts[role])
+        val remaining = if (role == null) null else current.copy(parts = current.parts - role).takeIf { it.profile != null || it.parts.isNotEmpty() }
+        var result = copy(games = if (remaining == null) games - game else games + (game to remaining))
+        for (part in dropped) {
+            if (result.usersOfBindings(part.bindings).isEmpty() && !result.selectedBindings(part.bindings))
+                result = result.copy(bindings = result.bindings.filterNot { it.id == part.bindings })
+            val layout = part.layout ?: continue
+            if (result.usersOfLayout(layout).isEmpty() && !result.gamesUsingLayout(layout) && result.layouts.first { it.id == layout }.editable &&
+                result.bindings.none { it.layoutId == layout })
+                result = result.copy(layouts = result.layouts.filterNot { it.id == layout })
+        }
+        return result
+    }
+
+    /** How many controls [game]'s own parts set differently from the profile it would otherwise use. */
+    fun gameChanges(isDesktop: Boolean, game: String, only: InputRole? = null): Int {
+        val current = games[game] ?: return 0
+        return current.parts.entries.filter { only == null || it.key == only }.sumOf { (role, part) ->
+            val base = inheritedGamePart(isDesktop, role, game)
+            val mine = preset(part.bindings)
+            val theirs = preset(base.bindings)
+            val controls = (mine.controls.keys + theirs.controls.keys).count { (mine.controls[it] ?: InputAction.Native()) != (theirs.controls[it] ?: InputAction.Native()) }
+            val keys = (mine.keys.toSet() - theirs.keys.toSet()).size + (theirs.keys.toSet() - mine.keys.toSet()).size
+            val layout = part.layout?.let { id -> layouts.firstOrNull { it.id == id } }
+            val baseLayout = base.layout?.let { id -> layouts.firstOrNull { it.id == id } }
+            val elements = layout?.elements.orEmpty().count { e ->
+                val before = baseLayout?.elements?.firstOrNull { it.id == e.id }
+                before == null || before != e || mine.action(e) != theirs.action(e) || (e.hasClick && mine.clickAction(e) != theirs.clickAction(e))
+            } + if (layout == null) 0 else baseLayout?.elements.orEmpty().count { e -> layout.elements.none { it.id == e.id } }
+            val styled = if (layout != null && layout.id != baseLayout?.id && (baseLayout == null || layout.style != baseLayout.style ||
+                layout.scale != baseLayout.scale || layout.aspect != baseLayout.aspect || layout.rotated != baseLayout.rotated ||
+                layout.rotatedAspect != baseLayout.rotatedAspect || layout.rotatedScale != baseLayout.rotatedScale)) 1 else 0
+            controls + keys + styled + if (layout?.id == baseLayout?.id) 0 else elements
+        }
+    }
     fun withProfile(value: SavedInputProfile) = copy(profiles = profiles.filterNot { it.id == value.id } + value)
     fun withPreset(value: SavedInputBindings) = copy(bindings = bindings.filterNot { it.id == value.id } + value)
     fun withLayout(value: SavedInputLayout) = copy(layouts = layouts.filterNot { it.id == value.id } + value,
@@ -150,6 +267,7 @@ data class InputLibrary(
     }
 
     fun useLayout(profileId: String, role: InputRole, layoutId: String, shared: Boolean): InputLibrary {
+        require(!isGameOwnedLayout(layoutId)) { "A game-owned layout cannot be used as a shared layout" }
         val source = layouts.first { it.id == layoutId }
         require(source.supports(role))
         val target = profile(profileId)
@@ -172,12 +290,14 @@ data class InputLibrary(
     }
 
     fun chooseBindings(profileId: String, role: InputRole, id: String): InputLibrary {
+        require(!isGameOwnedBindings(id)) { "Game-owned mappings cannot be used as shared mappings" }
         val profile = profile(profileId)
         require(preset(id).compatible(layout(profileId, role)))
         return withProfile(profile.copy(parts = profile.parts + (role to profile.parts.getValue(role).copy(bindings = id))))
     }
 
     fun chooseLayout(profileId: String, role: InputRole, id: String): InputLibrary {
+        require(!isGameOwnedLayout(id)) { "A game-owned layout cannot be used as a shared layout" }
         val layout = layouts.first { it.id == id }
         require(layout.supports(role))
         val profile = profile(profileId)
@@ -198,11 +318,12 @@ data class InputLibrary(
         require(id != InputProfile.GAME && id != InputProfile.DESKTOP)
         return copy(profiles = profiles.filterNot { it.id == id }, selected = selected.takeUnless { it == id } ?: InputProfiles.AUTO,
             steam = steam.takeUnless { it == id } ?: InputProfile.GAME, desktop = desktop.takeUnless { it == id } ?: InputProfile.DESKTOP,
-            selections = selections.mapValues { (_, selection) -> if (selection.profile == id) selection.copy(profile = InputProfiles.AUTO) else selection })
+            selections = selections.mapValues { (_, selection) -> if (selection.profile == id) selection.copy(profile = InputProfiles.AUTO) else selection },
+            games = games.mapValues { (_, game) -> if (game.profile == id) game.copy(profile = null) else game }.filterValues { it.profile != null || it.parts.isNotEmpty() })
     }
 
     fun removeLayout(id: String): InputLibrary {
-        require(usersOfLayout(id).isEmpty() && bindings.none { it.layoutId == id && selectedBindings(it.id) } && layouts.first { it.id == id }.editable)
+        require(usersOfLayout(id).isEmpty() && !gamesUsingLayout(id) && bindings.none { it.layoutId == id && selectedBindings(it.id) } && layouts.first { it.id == id }.editable)
         return copy(layouts = layouts.filterNot { it.id == id }, bindings = bindings.filterNot { it.layoutId == id })
     }
 
@@ -239,6 +360,8 @@ data class InputLibrary(
         for (layout in layouts) {
             require(layout.style.opacity in 1..100 && layout.style.hidden.all { it in QUICK_BUTTONS })
             require(layout.aspect == 0f || layout.aspect.isFinite() && layout.aspect in .05f..20f)
+            require(layout.rotated.isEmpty() || layout.rotatedAspect.isFinite() && layout.rotatedAspect in .05f..20f && layout.rotatedScale.isFinite() && layout.rotatedScale in .5f..2f)
+            require(layout.rotated.size <= 64 && layout.rotated.all { r -> listOf(r.x, r.y, r.width, r.height).all { it.isFinite() } })
             require(layout.scale.isFinite() && layout.scale in .5f..2f)
             inputName(layout.name); require(layout.elements.size <= 64); unique(layout.elements.map { it.id })
             for (e in layout.elements) {
@@ -276,6 +399,20 @@ data class InputLibrary(
                 require(binding.compatible(layout) && (layout == null || layout.supports(role)))
             }
         }
+        require(games.size <= 512)
+        for ((key, game) in games) {
+            require(key.isNotBlank() && key.length <= MAX_INPUT_GAME_KEY_LENGTH)
+            inputName(game.name)
+            require(game.profile == null || profiles.any { it.id == game.profile })
+            require(game.profile != null || game.parts.isNotEmpty())
+            for ((role, part) in game.parts) {
+                val binding = preset(part.bindings)
+                require(binding.physical == (role == InputRole.PHYSICAL))
+                val layout = part.layout?.let { id -> layouts.first { it.id == id } }
+                require(if (role == InputRole.PHYSICAL) layout == null else layout?.supports(role) == true)
+                require(binding.compatible(layout))
+            }
+        }
         for (p in profiles) {
             inputName(p.name); require(p.base == InputProfile.GAME || p.base == InputProfile.DESKTOP)
             require(p.parts.keys == InputRole.entries.toSet())
@@ -294,6 +431,7 @@ fun newInputId(): String = UUID.randomUUID().toString()
 
 internal fun InputAction.validFor(element: InputSurfaceElement): Boolean = when {
     this !is InputAction.Native -> validFor(element.control)
+    element.id.startsWith("legacy:") && element.kind == InputElementKind.BUTTON && target in setOf(InputControl.L3, InputControl.R3) -> true
     element.id.startsWith("legacy:") -> validFor(element.control)
     element.kind == InputElementKind.DPAD -> target == null
     target == null -> false

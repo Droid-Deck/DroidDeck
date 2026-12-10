@@ -13,6 +13,11 @@ def pythonExecutable = project.findProperty('pythonExecutable')
     ?: localBuildOptions.getProperty('droiddeck.python', 'python3')
 def vitureSdkDir = project.hasProperty('vitureSdkDir') ? project.property('vitureSdkDir') : localBuildOptions.getProperty('droiddeck.vitureSdk', '')
 def uvcDir = project.hasProperty('uvcDir') ? project.property('uvcDir') : localBuildOptions.getProperty('droiddeck.uvcDir', '')
+def velaNpuDir = providers.gradleProperty('DROIDDECK_VELA_NPU_DIR')
+    .orElse(providers.environmentVariable('DROIDDECK_VELA_NPU_DIR'))
+    .orElse(localBuildOptions.getProperty('droiddeck.velaNpuDir', '')).get()
+def qairtJniLibs = localBuildOptions.getProperty('droiddeck.qairtJniLibs',
+    localBuildOptions.getProperty('droiddeck.qairtJniDir', ''))
 if (uvcDir) {
     ['arm64-v8a/libusb.so', 'arm64-v8a/libuvc.a', 'include/libusb.h', 'include/libuvc/libuvc.h',
      'licenses/libusb-COPYING', 'licenses/libuvc-LICENSE.txt'].each { required ->
@@ -82,6 +87,8 @@ def buildBranch = providers.environmentVariable('GITHUB_HEAD_REF').getOrNull()?.
     ?: gitValue(['branch', '--show-current']) ?: ''
 def escapeJava = { String value -> value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ').replace('\r', ' ') }
 def ciBuild = providers.environmentVariable('GITHUB_ACTIONS').getOrNull() == 'true'
+// The Unit tests workflow compiles no APK, so it has no add-on packs to pin.
+def unitTestsOnly = project.findProperty('unitTestsOnly')?.toString()?.toBoolean() ?: false
 def releaseSigner = rootProject.file('keystore/release-signer.sha256').text.trim()
 def commitTime = (gitValue(['show', '-s', '--format=%ct', '--end-of-options', sourceCommit]) ?: '0').with { it.isLong() ? it : '0' }
 def desktopKde = rootProject.file('tools/desktop-kde/release.env').readLines()
@@ -93,13 +100,15 @@ def trackingPack = rootProject.file('tools/packs/tracking/release.env').readLine
 def prootPackPin = rootProject.file('tools/packs/proot/release.env').readLines()
     .findAll { it.contains('=') && !it.startsWith('#') }
     .collectEntries { def kv = it.split('=', 2); [(kv[0].trim()): kv[1].trim()] }
-def addonPacks = ['proot', 'directaudio', 'tracking', 'xbox', 'comet', 'butler', 'powervr'].collectEntries { name ->
+def addonPacks = ['proot', 'directaudio', 'tracking', 'xbox', 'comet', 'butler', 'powervr', 'ubisoft', 'rockstar', 'dirt', 'epic'].collectEntries { name ->
     def pack = file("build/packs/${name}.tar.zst")
     if (!pack.isFile()) {
-        if (ciBuild) throw new GradleException("Add-on pack ${pack} is missing: run tools/packs/build.sh app/build/packs")
+        if (ciBuild && !unitTestsOnly) throw new GradleException("Add-on pack ${pack} is missing: run tools/packs/build.sh app/build/packs")
         if (name == 'proot' && prootPackPin.PROOT_PACK_SHA256) {
             return [(name): [sha256: prootPackPin.PROOT_PACK_SHA256, size: (prootPackPin.PROOT_PACK_SIZE ?: '0') as long]]
         }
+        // A CI APK pins every pack, and CI_BUILD code assumes that, so the tests see a placeholder pin.
+        if (unitTestsOnly) return [(name): [sha256: '0' * 64, size: 0L]]
         return [(name): [sha256: '', size: 0L]]
     }
     def digest = java.security.MessageDigest.getInstance('SHA-256')
@@ -125,22 +134,25 @@ def variantSuffixes = rootProject.file('tools/release/variants.txt').readLines()
 android {
     namespace 'com.droiddeck.launcher'
     compileSdk 34
-    ndkVersion project.findProperty('ndkVersion') ?: '27.3.13750724'
+    ndkVersion project.findProperty('ndkVersion') ?: providers.fileContents(rootProject.layout.projectDirectory.file('tools/ci/toolchains.env'))
+        .asText.get().readLines().find { it.startsWith('CI_ANDROID_NDK_VERSION=') }.split('=', 2)[1].trim()
 
     defaultConfig {
         applicationId "com.droiddeck.launcher"
         minSdkVersion 26
-        targetSdkVersion 28
-        versionCode 18
-        versionName "0.7.0"
+        targetSdkVersion 34
+        versionCode 21
+        versionName "0.8.0"
         buildConfigField "String", "BUILD_LABEL", "\"${escapedBuildLabel}\""
         buildConfigField "String", "SOURCE_COMMIT", "\"${sourceCommit}\""
         buildConfigField "int", "PR_NUMBER", "${prNumber}"
         buildConfigField "String", "PR_TITLE", "\"${escapeJava(prTitle)}\""
         buildConfigField "String", "BUILD_BRANCH", "\"${escapeJava(buildBranch)}\""
         buildConfigField "boolean", "CI_BUILD", "${ciBuild}"
+        buildConfigField "boolean", "VELA_NPU_BRIDGE", "${!velaNpuDir.isEmpty()}"
         buildConfigField "String", "RELEASE_SIGNER", "\"${releaseSigner}\""
         buildConfigField "long", "COMMIT_TIME", "${commitTime}L * 1000L"
+        buildConfigField "String", "UPDATE_CATALOG_BRANCH", "\"${(System.getenv("DROIDDECK_UPDATE_CATALOG_BRANCH") ?: "main").with { it ==~ /[A-Za-z0-9._-]+/ ? it : "main" }}\""
         buildConfigField "String", "VARIANT_SUFFIXES", "\"${variantSuffixes}\""
         buildConfigField "String", "SGDB_API_KEY", "\"${System.getenv("SGDB_API_KEY") ?: project.findProperty("sgdbApiKey") ?: ""}\""
         buildConfigField "String", "DESKTOP_KDE_TAG", "\"${desktopKde.DESKTOP_KDE_TAG}\""
@@ -160,6 +172,7 @@ android {
                 arguments '-DANDROID_STL=c++_shared'
                 arguments "-DDROIDDECK_VITURE_SDK_DIR=${vitureSdkDir.toString().replace('\\', '/')}"
                 arguments "-DDROIDDECK_UVC_DIR=${uvcDir.toString().replace('\\', '/')}"
+                if (velaNpuDir) arguments "-DDROIDDECK_VELA_NPU_DIR=${rootProject.file(velaNpuDir).path.replace('\\', '/')}"
             }
         }
     }
@@ -200,12 +213,10 @@ android {
         }
     }
 
-    lint {
-        disable 'ExpiredTargetSdkVersion'
-    }
+    if (velaNpuDir && qairtJniLibs) sourceSets.main.jniLibs.srcDir(rootProject.file(qairtJniLibs))
 
     androidResources {
-        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:<dir>droiddeck-xbox:<dir>droiddeck-comet:<dir>directaudio:<dir>hybris'
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:<dir>droiddeck-xbox:<dir>droiddeck-comet:<dir>droiddeck-ubisoft:<dir>droiddeck-rockstar:<dir>droiddeck-dirt:<dir>droiddeck-epic:<dir>directaudio:<dir>hybris'
     }
 
     packagingOptions {
@@ -215,7 +226,7 @@ android {
         jniLibs {
             useLegacyPackaging = true
             pickFirsts += ['**/libtermux.so']
-            excludes += ['**/libproot.so', '**/libproot-loader.so', '**/libopencv_java4.so', '**/libmediapipe_tasks_jni.so']
+            excludes += ['**/libproot.so', '**/libopencv_java4.so', '**/libmediapipe_tasks_jni.so']
         }
     }
 
@@ -235,8 +246,14 @@ android {
             }
             maxHeapSize = '2g'
             maxParallelForks = 2
+            def jvmTemp = new File(temporaryDir, 'jvm')
+            systemProperty 'java.io.tmpdir', jvmTemp.absolutePath
+            doFirst { jvmTemp.mkdirs() }
             def logTarget = providers.systemProperty('robolectric.logging').orNull
             if (logTarget != null) systemProperty 'robolectric.logging', logTarget
+            // Robolectric resolves Android SDK jars inside the test JVM independently of Gradle.
+            def robolectricMirror = providers.gradleProperty('robolectricMavenMirror').orNull
+            if (robolectricMirror) systemProperty 'robolectric.dependency.repo.url', robolectricMirror
         }
     }
 
@@ -264,11 +281,9 @@ if (vitureSdkDir) {
     tasks.named('preBuild').configure { dependsOn(stageVitureNotices) }
 }
 
-def stageSessionScripts = tasks.register('stageSessionScripts', Copy) {
-    from(rootProject.file('tools/linuxfs/overlay')) {
-        include 'usr/local/bin/droiddeck-*', 'usr/local/bin/steam-compatibility', 'usr/bin/**'
-    }
-    into(layout.projectDirectory.dir('src/main/assets/linuxfs'))
+def stageSessionScripts = tasks.register('stageSessionScripts', Exec) {
+    workingDir rootProject.projectDir
+    commandLine pythonExecutable, 'tools/release/check_session_assets.py', '--stage'
 }
 tasks.named('preBuild').configure { dependsOn(stageSessionScripts) }
 
@@ -277,10 +292,20 @@ def stageRuntimeAssets = tasks.register('stageRuntimeAssets', Sync) {
     dependsOn(stageSessionScripts)
     from(layout.projectDirectory.dir('src/main/assets')) { exclude 'pulseaudio.tzst' }
     from(rootProject.file('tools/linuxfs/innoextract'))
+    from(rootProject.file('tools')) { include 'droiddeckctl', 'droiddeck-scenario', 'adb_device.py', 'proot_profile.py'; into('agent/ctl') }
+    from(rootProject.file('tools/agent/AGENTS.md')) { into('agent/ctl') }
+    from(rootProject.file('docs/agent-control.md')) { into('agent/ctl') }
+    from(rootProject.file('tools/agent/skills')) { into('agent/skills') }
     from(layout.buildDirectory.dir('prepared-assets'))
     into(runtimeAssetsDir)
 }
 android.sourceSets.main.assets.setSrcDirs([runtimeAssetsDir])
+def stageGraphicsNotices = tasks.register('stageGraphicsNotices', Copy) {
+    from(layout.projectDirectory.file('src/main/cpp/shaders/THIRD_PARTY_NOTICES.txt'))
+    into(layout.buildDirectory.dir('graphicsNotices/licenses/graphics'))
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('graphicsNotices'))
+tasks.named('preBuild').configure { dependsOn(stageGraphicsNotices) }
 if (vitureSdkDir) android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('vitureAssets'))
 if (uvcDir) {
     def stageUvcNotices = tasks.register('stageUvcNotices', Copy) {
@@ -291,6 +316,16 @@ if (uvcDir) {
     android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('uvcAssets'))
 }
 tasks.named('preBuild').configure { dependsOn(stageRuntimeAssets) }
+
+android.sourceSets.main.java.srcDir(rootProject.file('shortcuts/src/protocol/java'))
+def stageShortcuts = tasks.register('stageShortcuts', Copy) {
+    dependsOn(':shortcuts:assembleRelease')
+    from(project(':shortcuts').layout.buildDirectory.file('outputs/apk/release/shortcuts-release.apk'))
+    into(layout.buildDirectory.dir('shortcutsAssets'))
+    rename { 'shortcuts.apk' }
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('shortcutsAssets'))
+tasks.named('preBuild').configure { dependsOn(stageShortcuts) }
 
 def stageGogNotices = tasks.register('stageGogNotices', Copy) {
     from(layout.projectDirectory.dir('src/main/rust/stores/vendor/xdelta3')) { include 'LICENSE', 'README.droiddeck.md' }
@@ -367,6 +402,7 @@ android.sourceSets.main.jniLibs.srcDir(vkbridgeJniLibsDir)
 tasks.named('preBuild').configure { dependsOn(buildVkBridgeServer) }
 
 dependencies {
+    implementation project(':xr-core')
     implementation "org.opencv:opencv:${trackingPack.OPENCV_VERSION}"
     implementation 'org.khronos.openxr:openxr_loader_for_android:1.1.49'
     implementation 'com.github.luben:zstd-jni:1.5.7-4@aar'
@@ -377,9 +413,16 @@ dependencies {
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.ui:ui-tooling-preview'
     debugImplementation 'androidx.compose.ui:ui-tooling'
+    // Declares the ComponentActivity that createComposeRule launches, for PreviewRenderTest.
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
     implementation 'androidx.activity:activity-compose:1.8.2'
     implementation 'androidx.compose.material:material-icons-extended'
     implementation 'io.coil-kt:coil-compose:2.6.0'
+    implementation 'io.noties.markwon:core:4.6.2'
+    implementation 'io.noties.markwon:ext-strikethrough:4.6.2'
+    implementation 'io.noties.markwon:ext-tables:4.6.2'
+    implementation 'io.noties.markwon:ext-tasklist:4.6.2'
+    implementation 'com.atlassian.commonmark:commonmark-ext-autolink:0.13.0'
     implementation 'com.caverock:androidsvg-aar:1.4'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
     implementation 'com.flyfishxu:kadb-android:1.2.1'
@@ -387,11 +430,14 @@ dependencies {
     implementation 'androidx.camera:camera-camera2:1.4.2'
     implementation 'androidx.camera:camera-lifecycle:1.4.2'
     implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.palette:palette:1.0.0'
     implementation 'io.github.webrtc-sdk:android:125.6422.07'
     implementation("com.google.mediapipe:tasks-vision:${trackingPack.MEDIAPIPE_VERSION}") {
         exclude group: 'com.google.auto.value', module: 'auto-value'
     }
     implementation 'com.google.zxing:core:3.5.3'
+    implementation 'androidx.media3:media3-exoplayer:1.3.1'
+    implementation 'androidx.media3:media3-session:1.3.1'
 
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.16.1'

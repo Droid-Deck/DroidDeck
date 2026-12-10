@@ -66,16 +66,29 @@ BRIGHTNESS_JS = r"""
 """.replace("__BINDING__", BRIGHTNESS_BINDING)
 
 
+def control_request(name, text, directory):
+    path = os.path.join(directory, name)
+    with open(path + ".tmp", "w") as target:
+        target.write(text + "\n")
+    os.replace(path + ".tmp", path)
+
+
 def brightness_request(payload, directory=CONTROLS_DIR):
     try:
         value = float(payload)
         if not math.isfinite(value) or not 0 <= value <= 1:
             return
-        path = os.path.join(directory, "brightness.request")
-        with open(path + ".tmp", "w") as target:
-            target.write(str(value) + "\n")
-        os.replace(path + ".tmp", path)
+        control_request("brightness.request", str(value), directory)
     except (ValueError, TypeError, OSError):
+        return
+
+
+def hdr_request(payload, directory=CONTROLS_DIR):
+    if payload not in ("0", "1"):
+        return
+    try:
+        control_request("hdr.request", payload, directory)
+    except OSError:
         return
 
 
@@ -256,6 +269,49 @@ TOUR_JS = r"""
   return "off";
 })()
 """
+SET_SETTING_JS = r"""(field, value) => {
+    const bytes = [];
+    for (let n of [field * 8, value]) {
+      while (n > 127) { bytes.push((n & 127) | 128); n = Math.floor(n / 128); }
+      bytes.push(n);
+    }
+    return SteamClient.Settings.SetSetting(btoa(String.fromCharCode(...bytes)));
+  }"""
+HDR_BINDING = "droiddeckHdrChanged"
+HDR_JS = r"""
+(() => {
+  if (window.__droiddeckHdr) return "present";
+  const settings = window.settingsStore;
+  if (typeof settings?.clientSettings?.gamescope_hdr_enabled !== "boolean" ||
+      typeof SteamClient.Settings?.SetSetting !== "function") return "unavailable";
+  const write = __SET_SETTING__;
+  const HOLD_MS = 3000;
+  const self = { known: settings.clientSettings.gamescope_hdr_enabled, pending: null, until: 0 };
+  self.set = value => {
+    if (typeof value !== "boolean") return true;
+    self.known = value;
+    if (settings.clientSettings.gamescope_hdr_enabled === value && self.pending === null) return true;
+    self.pending = value;
+    self.until = performance.now() + HOLD_MS;
+    write(21015, value ? 1 : 0);
+    return true;
+  };
+  self.check = () => {
+    const value = settings.clientSettings.gamescope_hdr_enabled;
+    if (typeof value !== "boolean") return;
+    if (self.pending !== null) {
+      if (value !== self.pending && performance.now() < self.until) return;
+      self.pending = null;
+    }
+    if (value === self.known) return;
+    self.known = value;
+    if (typeof window.__BINDING__ === "function") window.__BINDING__(value ? "1" : "0");
+  };
+  self.interval = setInterval(self.check, 500);
+  window.__droiddeckHdr = self;
+  return "installed";
+})()
+""".replace("__BINDING__", HDR_BINDING).replace("__SET_SETTING__", SET_SETTING_JS)
 FRAME_LIMIT_JS = r"""
 (() => {
   if (window.__droiddeckFrameLimit) return "present";
@@ -281,14 +337,7 @@ FRAME_LIMIT_JS = r"""
   }
   if (!service || !settings?.clientSettings || typeof SteamClient.Settings?.SetSetting !== "function") return "unavailable";
   const self = { timer: null };
-  const write = value => {
-    const bytes = [];
-    for (let n of [21002 * 8, value]) {
-      while (n > 127) { bytes.push((n & 127) | 128); n = Math.floor(n / 128); }
-      bytes.push(n);
-    }
-    return SteamClient.Settings.SetSetting(btoa(String.fromCharCode(...bytes)));
-  };
+  const write = value => (__SET_SETTING__)(21002, value);
   self.check = async () => {
     let rates;
     try {
@@ -316,7 +365,166 @@ FRAME_LIMIT_JS = r"""
   window.__droiddeckFrameLimit = self;
   return "installed";
 })()
+""".replace("__SET_SETTING__", SET_SETTING_JS)
+# Valve's UI blurs panels and backgrounds (CSS filter and backdrop-filter) and runs decorative animations of
+# 10 s and more (the hero art zoom, a focus pulse repeated 20 times after every move). A software-drawn UI
+# pays for both in every frame. Endless animations (spinners) and short ones keep running. The animation
+# rules are built from Steam's own stylesheets, so they follow its renamed classes.
+UI_LITE_JS = r"""
+(() => {
+  if (window.__droiddeckUiLite) return "present";
+  window.__droiddeckUiLite = true;
+  const BLUR = "*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;filter:none!important}";
+  // One entry per animation name: CSS repeats shorter duration and count lists to match the names.
+  const total = s => {
+    const names = s.animationName.split(","), d = s.animationDuration.split(","), n = s.animationIterationCount.split(",");
+    return names.map((_, i) => {
+      const x = d[i % d.length].trim(), it = n[i % n.length].trim();
+      return parseFloat(x) * (x.endsWith("ms") ? 0.001 : 1) * (it === "infinite" ? Infinity : (parseFloat(it) || 1));
+    });
+  };
+  const longAnimations = () => {
+    const out = new Set();
+    const walk = (rules, conds) => {
+      for (const r of rules) {
+        if (r instanceof CSSStyleRule) {
+          const s = r.style;
+          if (!s.animationName || s.animationName === "none") continue;
+          const long = total(s).map(x => x >= 10 && x !== Infinity);
+          let decl = null;
+          if (long.length === 1 && long[0]) decl = "animation:none!important";
+          else if (long.some(Boolean)) decl = "animation-play-state:" + long.map(x => x ? "paused" : "running").join(",") + "!important";
+          if (decl) out.add(conds.reduceRight((body, c) => `${c}{${body}}`, `${r.selectorText}{${decl}}`));
+        } else if (r.cssRules && !(r instanceof CSSKeyframesRule)) {
+          const c = r instanceof CSSMediaRule ? "@media " + r.conditionText : r instanceof CSSSupportsRule ? "@supports " + r.conditionText : null;
+          walk(r.cssRules, c ? [...conds, c] : conds);
+        }
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      if (sheet.ownerNode && (sheet.ownerNode.id || "").startsWith("droiddeck-lite")) continue;
+      try { walk(sheet.cssRules, []); } catch (e) {}
+    }
+    return [...out].join("\n");
+  };
+  const style = (id, text) => {
+    let s = document.getElementById(id);
+    if (!s) {
+      s = document.createElement("style");
+      s.id = id;
+      (document.head || document.documentElement).appendChild(s);
+    }
+    if (s.textContent !== text) s.textContent = text;
+  };
+  const add = () => { style("droiddeck-lite-blur", BLUR); style("droiddeck-lite-anim", longAnimations()); };
+  let pending = 0;
+  const later = () => { if (!pending) pending = setTimeout(() => { pending = 0; add(); }, 300); };
+  const watch = () => {
+    new MutationObserver(ms => {
+      for (const m of ms) for (const n of m.addedNodes)
+        if ((n.tagName === "STYLE" || n.tagName === "LINK") && !(n.id || "").startsWith("droiddeck-lite")) return later();
+    }).observe(document.head, { childList: true });
+    document.addEventListener("load", e => { if (e.target && e.target.tagName === "LINK") later(); }, true);
+  };
+  add();
+  if (document.head) watch(); else document.addEventListener("DOMContentLoaded", () => { add(); watch(); });
+  return "installed";
+})()
 """
+# A running download leaves a software-drawn Big Picture too short of processor and memory to follow the controls.
+# Downloads pause, with Steam's own Pause, at the first button press and continue 30 s after the last. Left alone:
+# the Downloads page, a download the user resumed (that app only), and anything already paused. Steam reports a pause
+# late under load, so the user counts as having resumed only once the pause has shown and gone; Steam's download
+# updates are watched for that, so a resume between two ticks is seen too. The shared context's own timers run
+# minutes late (Chromium's budget for a hidden page), so the helper drives the resume through tick().
+DOWNLOAD_PAUSE_JS = r"""
+(() => {
+  if (window.__droiddeckDlPause) return "present";
+  const overview = () => {
+    const o = typeof downloadsStore === "object" ? downloadsStore.m_DownloadOverview : null;
+    return o && o.get ? o.get("0") : null;
+  };
+  if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function" ||
+      typeof SteamClient?.Input?.RegisterForControllerInputMessages !== "function" || !overview()) return "unavailable";
+  const IDLE = 30000, KEY = "droiddeckDownloadsPaused";
+  const self = { last: 0, ours: false, sawPaused: false, appid: 0, left: 0, note: "" };
+  const downloadsPage = () => [...(window.g_PopupManager?.GetPopups?.() || [])]
+    .some(p => (p?.window?.location?.pathname || "").includes("/downloads"));
+  const enable = on => {
+    SteamClient.Downloads.EnableAllDownloads(on, "0");
+    self.ours = !on;
+    self.sawPaused = false;
+    try { on ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, "1"); } catch (e) {}
+  };
+  const watch = () => {
+    const o = overview();
+    if (!self.ours || !o) return;
+    if (o.paused) self.sawPaused = true;
+    else if (self.sawPaused) {
+      self.ours = false;
+      self.left = self.appid;
+      self.note = "left to the user";
+      try { localStorage.removeItem(KEY); } catch (e) {}
+    }
+  };
+  let flag = null;
+  try { flag = localStorage.getItem(KEY); } catch (e) {}
+  if (flag) enable(true);
+  // Steam's own handler updates the store for the same message; the check runs after it.
+  SteamClient.Downloads.RegisterForDownloadOverview?.(() => Promise.resolve().then(watch));
+  SteamClient.Input.RegisterForControllerInputMessages(() => {
+    self.last = Date.now();
+    const o = overview();
+    if (!o || !o.update_appid || self.ours || o.update_appid === self.left || o.paused ||
+        !(o.update_network_bytes_per_second > 0) || downloadsPage()) return;
+    self.appid = o.update_appid;
+    enable(false);
+  });
+  self.tick = () => {
+    watch();
+    if (self.note) { const note = self.note; self.note = ""; return note; }
+    if (!self.ours) return "";
+    if (Date.now() - self.last > IDLE || downloadsPage()) { enable(true); return "resumed"; }
+    return "paused";
+  };
+  window.__droiddeckDlPause = self;
+  return "installed";
+})()
+"""
+DOWNLOAD_PAUSE_TICK_JS = "window.__droiddeckDlPause ? window.__droiddeckDlPause.tick() : 'missing'"
+DOWNLOAD_PAUSE_UNDO_JS = r"""
+(() => {
+  let flag = null;
+  try { flag = localStorage.getItem("droiddeckDownloadsPaused"); } catch (e) {}
+  if (!flag) return "";
+  if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "unavailable";
+  SteamClient.Downloads.EnableAllDownloads(true, "0");
+  try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {}
+  return "resumed";
+})()
+"""
+# Big Picture, Quick Access and the other UI windows are popups of the shared context, opened as about:blank.
+STEAM_UI_PAGES = ("https://steamloopback.host/", "about:blank?")
+
+
+def software_ui(proc="/proc"):
+    """Whether the web helper's browser process runs with --disable-gpu; None until it runs. The session and the
+    x86-64 client each pick software drawing in their own way, so the running process is what counts."""
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit()]
+    except OSError:
+        return None
+    for pid in pids:
+        try:
+            with open(os.path.join(proc, pid, "cmdline"), "rb") as f:
+                args = f.read().split(b"\0")
+        except OSError:
+            continue
+        # argv[0], or argv[1] under FEX for the x86-64 client's helper
+        if not any(a.startswith(b"/") and a.endswith(b"/steamwebhelper") for a in args[:2]) or any(a.startswith(b"--type=") for a in args):
+            continue
+        return b"--disable-gpu" in args
+    return None
 WINDOW_BINDING = "droiddeckWindowAction"
 WINDOW_TARGET = "createflags=18"
 WINDOW_MOVES = {"nw": 0, "n": 1, "ne": 2, "e": 3, "se": 4, "s": 5, "sw": 6, "w": 7, "move": 8}
@@ -917,14 +1125,26 @@ class Helper:
         self.fex_asked = set()
         self.tools_asked = {}
         self.tools_checked = None
+        self.valve_names = None
         self.vr_launch = None
         self.chooser = None
         self.controls_state = None
         self.controls_installed = False
         self.frame_limit_state = None
         self.frame_limit_retry = 0
+        self.hdr_state = None
+        self.hdr_installed = False
+        self.hdr_retry = 0
         self.windows = {}
         self.windows_retry = 0
+        self.ui_lite = os.environ.get("DD_STEAM_UI_LITE", "auto")
+        self.lite_pages = {}
+        self.lite_retry = 0
+        self.download_pause = os.environ.get("DD_STEAM_DOWNLOAD_PAUSE", "auto")
+        self.software_ui = None
+        self.download_pause_undone = False
+        self.download_pause_state = None
+        self.download_pause_next = 0
 
     def sync_controls(self):
         try:
@@ -982,6 +1202,97 @@ class Helper:
                         window_action(event.get("params", {}).get("payload"))
             except (Closed, OSError, ValueError):
                 del self.windows[ident]
+
+    def wants(self, setting):
+        """An explicit 1 or 0, or automatic: on once the web helper turns out to draw without the GPU."""
+        if setting in ("0", "1"):
+            return setting == "1"
+        if self.software_ui is None:
+            self.software_ui = software_ui()
+            if self.software_ui is not None:
+                say("Steam's web helper draws %s" % ("in software" if self.software_ui else "on the GPU"))
+        return bool(self.software_ui)
+
+    def sync_ui_lite(self):
+        if time.monotonic() < self.lite_retry:
+            return
+        self.lite_retry = time.monotonic() + 2
+        if not self.wants(self.ui_lite):
+            return
+        try:
+            targets = http_get(self.port, "/json/list")
+        except (OSError, ValueError):
+            return
+        seen = set()
+        for target in targets:
+            url = target.get("webSocketDebuggerUrl")
+            if target.get("type") != "page" or not target.get("url", "").startswith(STEAM_UI_PAGES) or not url:
+                continue
+            seen.add(target.get("id"))
+            try:
+                page = self.lite_pages.get(target.get("id"))
+                if page is None:
+                    page = Page(self.port, "/" + url.split("/", 3)[3])
+                    self.lite_pages[target.get("id")] = page
+                if page.evaluate(UI_LITE_JS, timeout=5) == "installed":
+                    say("lighter Steam UI: %s" % (target.get("title") or target.get("url")))
+            except (Closed, OSError, RuntimeError, ValueError):
+                page = self.lite_pages.pop(target.get("id"), None)
+                if page is not None:
+                    page.ws.close()
+        for ident in set(self.lite_pages) - seen:
+            self.lite_pages.pop(ident).ws.close()
+
+    def sync_download_pause(self):
+        if time.monotonic() < self.download_pause_next:
+            return
+        self.download_pause_next = time.monotonic() + 6
+        if not self.wants(self.download_pause):
+            # Off (or Auto on the GPU): still undo a pause an earlier session left behind, once.
+            decided = self.download_pause == "0" or self.software_ui is not None
+            if decided and not self.download_pause_undone:
+                try:
+                    undo = self.page.evaluate(DOWNLOAD_PAUSE_UNDO_JS)
+                    if undo == "resumed":
+                        say("download pause: resumed a pause left by an earlier session")
+                    self.download_pause_undone = undo != "unavailable"
+                except RuntimeError:
+                    pass
+            return
+        try:
+            state = self.page.evaluate(DOWNLOAD_PAUSE_JS)
+            if state == "installed":
+                say("downloads pause while the controls are in use")
+            if state in ("installed", "present"):
+                state = self.page.evaluate(DOWNLOAD_PAUSE_TICK_JS)
+        except RuntimeError as e:
+            state = "failed (%s)" % e
+        if state != self.download_pause_state and state not in ("", "paused"):
+            say("download pause: %s" % state)
+        self.download_pause_state = state
+
+    def sync_hdr(self):
+        try:
+            with open(os.path.join(CONTROLS_DIR, "state.json")) as source:
+                value = json.load(source).get("hdr")
+            if not isinstance(value, bool):
+                return
+            if not self.hdr_installed:
+                if time.monotonic() < self.hdr_retry:
+                    return
+                self.page.call("Runtime.addBinding", {"name": HDR_BINDING})
+                self.hdr_installed = self.page.evaluate(HDR_JS) in ("installed", "present")
+                if not self.hdr_installed:
+                    self.hdr_retry = time.monotonic() + 10
+                    return
+            if value != self.hdr_state:
+                if self.page.evaluate("window.__droiddeckHdr ? window.__droiddeckHdr.set(%s) : false" % json.dumps(value)) is True:
+                    self.hdr_state = value
+                else:
+                    self.hdr_state = None
+                    self.hdr_installed = False
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
 
     def sync_frame_limit(self):
         if self.frame_limit_state in ("installed", "present") or time.monotonic() < self.frame_limit_retry:
@@ -1095,6 +1406,9 @@ class Helper:
         self.controls_installed = False
         self.frame_limit_state = None
         self.frame_limit_retry = 0
+        self.hdr_state = None
+        self.hdr_installed = False
+        self.hdr_retry = 0
         self.sync_controls()
         return True
 
@@ -1178,6 +1492,10 @@ class Helper:
                 page.compat("set(%d, %s)" % (int(app), json.dumps(tool if tool is not None else "")))
                 say("%s -> %s" % ("default" if app == "0" else "app %s" % app,
                                    tool if tool is not None else "Steam native default"))
+            names = set(dict(current, **changes).values()) | {default}
+            if COMPAT["uses_valve_proton"](names) and not COMPAT["uses_valve_proton"](self.valve_names or ()):
+                self.tools_checked = None
+            self.valve_names = names
             state.update(
                 auto={app: tool for app, tool in auto.items() if tool is not COMPAT["NATIVE_CHOICE"]},
                 native_choices=sorted(refused_native | {app for app, tool in auto.items() if tool is COMPAT["NATIVE_CHOICE"]}),
@@ -1198,7 +1516,8 @@ class Helper:
         self.tools_checked = now
         if COMPAT["game_running"]():
             return
-        for app, action in COMPAT["tool_downloads"](self.steam_root):
+        needed = COMPAT["valve_proton_needed"](self.steam_root, self.valve_names)
+        for app, action in COMPAT["tool_downloads"](self.steam_root, needed):
             if now - self.tools_asked.get(app, -TOOL_RETRY_SECONDS) < TOOL_RETRY_SECONDS:
                 continue
             self.tools_asked[app] = now
@@ -1231,6 +1550,8 @@ class Helper:
         for e in events:
             if called(e, BRIGHTNESS_BINDING):
                 brightness_request(e.get("params", {}).get("payload"))
+            if called(e, HDR_BINDING):
+                hdr_request(e.get("params", {}).get("payload"))
             if called(e, FILE_BINDING) and isinstance(e.get("params", {}).get("payload"), str):
                 self.open_chooser(e["params"]["payload"])
         return events
@@ -1240,6 +1561,8 @@ class Helper:
         while True:
             self.sync_controls()
             self.sync_windows()
+            self.sync_ui_lite()
+            self.sync_download_pause()
             sources = [self.page.ws] + ([self.chooser[1].stdout] if self.chooser is not None else [])
             sources += [page.ws for page in self.windows.values()]
             queued = self.page.ws.pending() or bool(self.page.events)
@@ -1260,7 +1583,10 @@ class Helper:
         while True:
             self.sync_controls()
             self.sync_frame_limit()
+            self.sync_hdr()
             self.sync_windows()
+            self.sync_ui_lite()
+            self.sync_download_pause()
             sources = [self.page.ws] + ([watcher] if watcher.fileno() >= 0 else [])
             sources += [page.ws for page in self.windows.values()]
             if self.chooser is not None:
@@ -1315,7 +1641,7 @@ def main():
     files_only = sys.argv[1:2] == ["--files-only"]
     steam_root = sys.argv[2 if files_only else 1]
     try:
-        port = int(os.environ.get("BL_CDP_PORT", ""))
+        port = int(os.environ.get("DD_CDP_PORT", ""))
     except ValueError:
         say("no devtools port for this session; the client's mapping is kept through config.vdf")
         return 0
@@ -1339,7 +1665,7 @@ def main():
     watcher = Watcher([COMPAT["state_path"]("request.json"), COMPAT["state_path"]("games.json"),
                        os.path.join(steam_root, "appcache", "appinfo.vdf")] +
                       [os.path.join(lib, "steamapps", "libraryfolders.vdf") for lib in (steam_root, COMPAT["LIBRARY"] + "-sd")])
-    steamos = os.environ.get("BL_STEAMDECK") == "1" and os.environ.get("BL_STEAM_UI") != "desktop"
+    steamos = os.environ.get("DD_STEAMDECK") == "1" and os.environ.get("DD_STEAM_UI") != "desktop"
     helper = Helper(steam_root, port, steamos)
     failures = 0
     last = None

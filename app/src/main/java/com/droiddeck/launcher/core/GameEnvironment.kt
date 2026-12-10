@@ -23,6 +23,7 @@ object GameEnvironment {
     )
 
     fun validName(name: String) = namePattern.matches(name)
+    fun currentName(name: String) = if (name.startsWith("BL_")) "DD_" + name.removePrefix("BL_") else name
     fun supported(name: String) = name !in unused && !name.startsWith("BOX64_") && !name.startsWith("BOX86_")
     fun validValue(value: String) = '\u0000' !in value && value.length <= 8192
     fun validScope(scope: String) = scope.isEmpty() || (Regex("[1-9][0-9]*").matches(scope) && scope.toLongOrNull()?.let { it in 1..4294967295L } == true)
@@ -49,8 +50,41 @@ object GameEnvironment {
         return withScopeValue(config, scope, NO_STEAM, if (on) "1" else null)
     }
 
+    /** dd-directcontroller on DroidDeck-Bionic: "0" starts the game in pass-through (Wine's own xinput); unset = the pad state. */
+    const val DIRECT_CONTROLLER = "DD_DIRECTCONTROLLER"
+
+    fun gameDirectController(config: Config, scope: String): Boolean =
+        scope.isEmpty() || config.games[scope]?.get(DIRECT_CONTROLLER) != "0"
+
+    fun withGameDirectController(config: Config, scope: String, on: Boolean): Config {
+        require(scope.isNotEmpty() && validScope(scope))
+        return withScopeValue(config, scope, DIRECT_CONTROLLER, if (on) null else "0")
+    }
+
+    const val GAME_RESOLUTION = "DROIDDECK_GAME_RESOLUTION"
+
+    fun gameResolution(config: Config, scope: String): GameResolution.Choice? =
+        if (scope.isEmpty()) null else GameResolution.parse(config.games[scope]?.get(GAME_RESOLUTION))
+
+    fun withGameResolution(config: Config, scope: String, choice: GameResolution.Choice?): Config {
+        require(scope.isNotEmpty() && validScope(scope))
+        return withScopeValue(config, scope, GAME_RESOLUTION, choice?.let(GameResolution::format))
+    }
+
     fun effective(config: Config, preset: String, scope: String, forceSsbs: Boolean = false): Map<String, String?> =
-        defaults(preset, forceSsbs) + config.shared + if (scope.isEmpty()) emptyMap() else config.games[scope].orEmpty()
+        defaults(preset, forceSsbs) + config.shared + if (scope.isEmpty()) emptyMap() else knownGames[scope].orEmpty() + config.games[scope].orEmpty()
+
+    /**
+     * What some Steam games need here whatever the shared settings say; the game's own settings still win.
+     * GTA III dies at 0042A703 when a new game starts with FEX's reduced x87 precision, as the Rockstar store copy does.
+     */
+    val knownGames: Map<String, Map<String, String?>> = mapOf(
+        "12100" to mapOf("FEX_X87REDUCEDPRECISION" to "0"),
+    )
+
+    /** [config] with [knownGames] folded under each game's own settings, for the guest to read. */
+    fun withKnownGames(config: Config): Config =
+        config.copy(games = config.games + knownGames.mapValues { (scope, known) -> known + config.games[scope].orEmpty() })
 
     fun hasOverride(config: Config, scope: String, name: String): Boolean =
         scope.isNotEmpty() && config.entries(scope).containsKey(name)
@@ -67,7 +101,7 @@ object GameEnvironment {
         val entries = config.games[scope].orEmpty()
         if (FexPreset.environmentKeys.none(entries::containsKey)) return null
         return FexPreset.all.firstOrNull { preset ->
-            val expected = FexPreset.environment(preset.id)
+            val expected = presetFor(scope, preset.id)
             FexPreset.environmentKeys.all { key -> entries.containsKey(key) && entries[key] == expected[key] }
         }?.id ?: CUSTOM_FEX_PRESET
     }
@@ -77,24 +111,28 @@ object GameEnvironment {
         require(preset == null || FexPreset.all.any { it.id == preset })
         val entries = config.entries(scope).filterKeys { it !in FexPreset.environmentKeys }.toMutableMap()
         if (preset != null) {
-            val values = FexPreset.environment(preset)
+            val values = presetFor(scope, preset)
             FexPreset.environmentKeys.forEach { key -> entries[key] = values[key] }
         }
         return config.withEntries(scope, entries)
     }
 
+    /** A FEX preset as a game gets it: picking one never undoes a fix the game is known to need. */
+    private fun presetFor(scope: String, preset: String): Map<String, String?> =
+        FexPreset.environment(preset) + knownGames[scope].orEmpty().filterKeys { it in FexPreset.environmentKeys }
+
     const val CUSTOM_FEX_PRESET = "__custom__"
 
     val syncBackends = listOf(SessionPrefs.SYNC_NTSYNC, SessionPrefs.SYNC_FSYNC, SessionPrefs.SYNC_ESYNC, SessionPrefs.SYNC_WINESERVER)
 
-    val syncKeys = listOf("BL_SYNC", "BL_FSYNC_FIRST", "BL_SYNC_FALLBACK", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "PROTON_NO_NTSYNC", "WINEESYNC")
+    val syncKeys = listOf("DD_SYNC", "DD_FSYNC_FIRST", "DD_SYNC_FALLBACK", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "PROTON_NO_NTSYNC", "WINEESYNC")
 
     fun syncEnvironment(backend: String): Map<String, String> {
         require(backend in syncBackends) { "unknown sync $backend" }
         return buildMap {
-            put("BL_SYNC", if (backend == SessionPrefs.SYNC_NTSYNC) "1" else "0")
-            put("BL_FSYNC_FIRST", if (backend == SessionPrefs.SYNC_FSYNC) "1" else "0")
-            put("BL_SYNC_FALLBACK", if (backend == SessionPrefs.SYNC_WINESERVER) "0" else "1")
+            put("DD_SYNC", if (backend == SessionPrefs.SYNC_NTSYNC) "1" else "0")
+            put("DD_FSYNC_FIRST", if (backend == SessionPrefs.SYNC_FSYNC) "1" else "0")
+            put("DD_SYNC_FALLBACK", if (backend == SessionPrefs.SYNC_WINESERVER) "0" else "1")
             if (backend == SessionPrefs.SYNC_FSYNC) put("PROTON_NO_ESYNC", "1")
         }
     }

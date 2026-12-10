@@ -15,6 +15,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,11 +26,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.session.GpuClockPin
 import com.droiddeck.launcher.session.SessionPrefs
 
 class CoreRow(val core: Int, val label: String)
-
-private const val MEMORY_CAP_STEP_MB = 256
 
 @Composable
 fun PerformancePage(
@@ -36,6 +38,7 @@ fun PerformancePage(
     clientOverride: Boolean,
     clientCores: Set<Int>,
     gameCores: Set<Int>,
+    paceCores: Boolean,
     tuSysmem: Boolean,
     zinkLazy: Boolean,
     glThread: Boolean,
@@ -46,17 +49,15 @@ fun PerformancePage(
     fsyncFirst: Boolean,
     gamescopeRealtime: Boolean,
     gpuClockPin: Boolean,
-    ramCapMb: Int,
-    zramClient: Boolean,
-    vramCapMb: Int,
-    deviceRamMb: Int,
-    ramCapAvailable: Boolean,
-    prootNoSeccomp: Boolean,
-    prootFastPath: Boolean,
+    steamUiLite: String,
+    steamDownloadPause: String,
+    nativeDesktopAvailable: Boolean,
+    desktopAsUser: Boolean,
     cursorComposite: Boolean,
     guestHostname: String,
     phantomWarning: String?,
     onClientOverride: (Boolean) -> Unit,
+    onPaceCores: (Boolean) -> Unit,
     onTuSysmem: (Boolean) -> Unit,
     onZinkLazy: (Boolean) -> Unit,
     onGlThread: (Boolean) -> Unit,
@@ -67,152 +68,163 @@ fun PerformancePage(
     onFsyncFirst: (Boolean) -> Unit,
     onGamescopeRealtime: (Boolean) -> Unit,
     onGpuClockPin: (Boolean) -> Unit,
-    onRamCapMb: (Int) -> Unit,
-    onZramClient: (Boolean) -> Unit,
-    onVramCapMb: (Int) -> Unit,
-    onProotNoSeccomp: (Boolean) -> Unit,
-    onProotFastPath: (Boolean) -> Unit,
+    onSteamUiLite: (String) -> Unit,
+    onSteamDownloadPause: (String) -> Unit,
+    onDesktopAsUser: (Boolean) -> Unit,
     onCursorComposite: (Boolean) -> Unit,
     onGuestHostname: (String) -> Unit,
     onClientCore: (Int, Boolean) -> Unit,
     onGameCore: (Int, Boolean) -> Unit,
     onDismiss: () -> Unit,
+    embedded: Boolean = false,
+    memory: @Composable () -> Unit = {},
+    games: List<Library.SteamGame> = emptyList(),
 ) {
     val host = rememberMenuHost()
     val colors = MaterialTheme.colorScheme
     val coreItems = cores.map { it.core to it.label }
-    SettingsPage(
-        host, title = stringResource(R.string.perf_title),
-        lede = stringResource(R.string.perf_lede),
-        onBack = onDismiss,
-    ) {
-        SettingsGroup(stringResource(R.string.perf_client_cores_group)) {
+    var showCompatibility by rememberSaveable { mutableStateOf(false) }
+    var hostnameDraft by remember(guestHostname) { mutableStateOf(guestHostname) }
+    val jump = SettingsJump.target
+    val compatibilityLabels = listOf(
+        R.string.perf_glthread, R.string.perf_zink, R.string.perf_noglerror, R.string.perf_gsrealtime,
+        R.string.perf_sysmem, R.string.perf_xalia, R.string.perf_esync, R.string.perf_fsync,
+        R.string.perf_fastsync,
+        R.string.perf_cursor_composite, R.string.perf_hostname, R.string.perf_desktop_as_user,
+    ).map { stringResource(it) }
+    LaunchedEffect(jump) {
+        if (jump != null && jump.label in compatibilityLabels) showCompatibility = true
+    }
+    val body: @Composable () -> Unit = {
+        SettingsGroup(stringResource(R.string.setup_performance_cpu)) {
             ToggleRow(
                 host, "override", stringResource(R.string.perf_override),
                 stringResource(R.string.perf_override_hint),
-                clientOverride, onChange = onClientOverride,
+                clientOverride, sideBySide = true, onChange = onClientOverride,
             )
             MultiRow(
                 host, "clientCores", stringResource(R.string.perf_client_cores), if (clientOverride) stringResource(R.string.perf_client_cores_on) else stringResource(R.string.perf_client_cores_off),
-                coreItems, clientCores, enabled = clientOverride, onToggle = onClientCore,
+                coreItems, clientCores, enabled = clientOverride, sideBySide = true, onToggle = onClientCore,
             )
-        }
-        SettingsGroup(stringResource(R.string.perf_game_cores_group)) {
             MultiRow(
                 host, "gameCores", stringResource(R.string.perf_game_cores),
                 stringResource(R.string.perf_game_cores_hint),
-                coreItems, gameCores, onToggle = onGameCore,
+                coreItems, gameCores, sideBySide = true, onToggle = onGameCore,
             )
         }
-        SettingsGroup(stringResource(R.string.perf_client_ui)) {
+        SettingsGroup(stringResource(R.string.setup_performance_graphics), key = "performance-gpu") {
             ToggleRow(
-                host, "glthread", stringResource(R.string.perf_glthread),
-                stringResource(R.string.perf_glthread_hint),
-                glThread, onChange = onGlThread,
+                host, "paceCores", stringResource(R.string.perf_pace_cores),
+                stringResource(R.string.perf_pace_cores_hint),
+                paceCores, sideBySide = true, onChange = onPaceCores,
             )
-            ToggleRow(
-                host, "zink", stringResource(R.string.perf_zink),
-                stringResource(R.string.perf_zink_hint),
-                zinkLazy, onChange = onZinkLazy,
+            if (GpuClockPin.supported) ToggleRow(
+                host, "gpuclock", stringResource(R.string.perf_gpuclock), null,
+                gpuClockPin, sideBySide = true, onChange = onGpuClockPin,
             )
-            ToggleRow(
-                host, "noglerror", stringResource(R.string.perf_noglerror),
-                stringResource(R.string.perf_noglerror_hint),
-                noGlError, onChange = onNoGlError,
+            ShaderPrecompRows(host, games)
+        }
+        SettingsGroup(stringResource(R.string.perf_steam_ui)) {
+            val choices = listOf(
+                SessionPrefs.STEAM_UI_AUTO to stringResource(R.string.common_auto),
+                SessionPrefs.STEAM_UI_ON to stringResource(R.string.app_fex_on),
+                SessionPrefs.STEAM_UI_OFF to stringResource(R.string.app_fex_off),
             )
-            ToggleRow(
-                host, "gsrealtime", stringResource(R.string.perf_gsrealtime),
-                stringResource(R.string.perf_gsrealtime_hint),
-                gamescopeRealtime, onChange = onGamescopeRealtime,
+            ChoiceRow(
+                host, "steam-ui-lite", stringResource(R.string.perf_steam_ui_lite), stringResource(R.string.perf_steam_ui_lite_hint),
+                choices, steamUiLite, onPick = onSteamUiLite, sideBySide = true,
+            )
+            ChoiceRow(
+                host, "steam-download-pause", stringResource(R.string.perf_steam_download_pause),
+                stringResource(R.string.perf_steam_download_pause_hint),
+                choices, steamDownloadPause, onPick = onSteamDownloadPause, sideBySide = true,
             )
         }
-        SettingsGroup(stringResource(R.string.perf_gpu)) {
-            ToggleRow(
-                host, "gpuclock", stringResource(R.string.perf_gpuclock),
-                stringResource(R.string.perf_gpuclock_hint),
-                gpuClockPin, onChange = onGpuClockPin,
+        memory()
+        if (embedded) SettingsGroup(stringResource(R.string.setup_performance_advanced)) {
+            ActionRow(
+                stringResource(R.string.setup_performance_compatibility), stringResource(R.string.setup_performance_compatibility_hint),
+                stringResource(if (showCompatibility) R.string.common_close else R.string.setup_expand_open),
+                onClick = { showCompatibility = !showCompatibility }, sideBySide = true,
             )
         }
-        SettingsGroup(stringResource(R.string.perf_memory)) {
-            val top = (deviceRamMb / MEMORY_CAP_STEP_MB * MEMORY_CAP_STEP_MB).coerceAtLeast(MEMORY_CAP_STEP_MB)
-            val off = stringResource(R.string.perf_cap_off)
-            val auto = stringResource(R.string.perf_cap_auto)
-            ToggleRow(
-                host, "zramclient", stringResource(R.string.perf_zram_client),
-                if (ramCapAvailable) stringResource(R.string.perf_zram_client_hint) else stringResource(R.string.perf_ram_cap_unavailable),
-                zramClient && ramCapAvailable, enabled = ramCapAvailable, onChange = onZramClient,
-            )
-            SliderRow(
-                stringResource(R.string.perf_ram_cap),
-                if (ramCapAvailable) stringResource(R.string.perf_ram_cap_hint) else stringResource(R.string.perf_ram_cap_unavailable),
-                ramCapMb.coerceAtMost(top), 0..top, step = MEMORY_CAP_STEP_MB, enabled = ramCapAvailable,
-                format = { if (it == 0) off else "$it MB" }, onChange = onRamCapMb,
-            )
-            SliderRow(
-                stringResource(R.string.perf_vram_cap), stringResource(R.string.perf_vram_cap_hint),
-                vramCapMb.coerceAtMost(top), 0..top, step = MEMORY_CAP_STEP_MB,
-                format = { if (it == 0) auto else "$it MB" }, onChange = onVramCapMb,
-            )
-        }
-        SettingsGroup(stringResource(R.string.perf_fixes)) {
-            ToggleRow(
-                host, "sysmem", stringResource(R.string.perf_sysmem),
-                stringResource(R.string.perf_sysmem_hint),
-                tuSysmem, onChange = onTuSysmem,
-            )
-            ToggleRow(
-                host, "xalia", stringResource(R.string.perf_xalia),
-                stringResource(R.string.perf_xalia_hint),
-                noXalia, onChange = onNoXalia,
-            )
-            ToggleRow(
-                host, "syncfallback", stringResource(R.string.perf_esync),
-                stringResource(R.string.perf_esync_hint),
-                syncFallback, onChange = onSyncFallback,
-            )
-            ToggleRow(
-                host, "fsyncfirst", stringResource(R.string.perf_fsync),
-                stringResource(R.string.perf_fsync_hint),
-                fsyncFirst, onChange = onFsyncFirst,
-            )
-            ToggleRow(
-                host, "fastsync", stringResource(R.string.perf_fastsync),
-                stringResource(R.string.perf_fastsync_hint),
-                fastSync, onChange = onFastSync,
-            )
-            ToggleRow(
-                host, "seccomp", stringResource(R.string.perf_seccomp),
-                stringResource(R.string.perf_seccomp_hint),
-                prootNoSeccomp, onChange = onProotNoSeccomp,
-            )
-            ToggleRow(
-                host, "fastpath", stringResource(R.string.perf_fastpath),
-                if (prootNoSeccomp) stringResource(R.string.perf_fastpath_needs_seccomp)
-                else stringResource(R.string.perf_fastpath_hint),
-                prootFastPath && !prootNoSeccomp, enabled = !prootNoSeccomp, onChange = onProotFastPath,
-            )
-            ToggleRow(
-                host, "cursorcomposite", stringResource(R.string.perf_cursor_composite),
-                stringResource(R.string.perf_cursor_composite_hint),
-                cursorComposite, onChange = onCursorComposite,
-            )
-        }
-        SettingsGroup(stringResource(R.string.perf_identity)) {
-            var draft by remember(guestHostname) { mutableStateOf(guestHostname) }
-            val valid = SessionPrefs.validGuestHostname(draft) != null
-            SettingsRow(
-                stringResource(R.string.perf_hostname),
-                if (valid || draft.isBlank()) stringResource(R.string.perf_hostname_hint, SessionPrefs.DEFAULT_GUEST_HOSTNAME)
-                else stringResource(R.string.perf_hostname_invalid),
-            ) {
-                OutlinedTextField(
-                    draft, { v ->
-                        draft = v.take(63)
-                        if (draft.isBlank() || SessionPrefs.validGuestHostname(draft) != null) onGuestHostname(draft)
-                    },
-                    singleLine = true, isError = !valid && draft.isNotBlank(),
-                    placeholder = { Text(SessionPrefs.DEFAULT_GUEST_HOSTNAME) },
-                    modifier = Modifier.width(220.dp).focusGlide(),
+        if (!embedded || showCompatibility) {
+            SettingsGroup(stringResource(R.string.perf_client_ui)) {
+                ToggleRow(
+                    host, "glthread", stringResource(R.string.perf_glthread),
+                    stringResource(R.string.perf_glthread_hint),
+                    glThread, onChange = onGlThread,
+                )
+                ToggleRow(
+                    host, "zink", stringResource(R.string.perf_zink),
+                    stringResource(R.string.perf_zink_hint),
+                    zinkLazy, onChange = onZinkLazy,
+                )
+                ToggleRow(
+                    host, "noglerror", stringResource(R.string.perf_noglerror),
+                    stringResource(R.string.perf_noglerror_hint),
+                    noGlError, onChange = onNoGlError,
+                )
+                ToggleRow(
+                    host, "gsrealtime", stringResource(R.string.perf_gsrealtime),
+                    stringResource(R.string.perf_gsrealtime_hint),
+                    gamescopeRealtime, onChange = onGamescopeRealtime,
+                )
+            }
+            SettingsGroup(stringResource(R.string.perf_fixes)) {
+                ToggleRow(
+                    host, "sysmem", stringResource(R.string.perf_sysmem),
+                    stringResource(R.string.perf_sysmem_hint),
+                    tuSysmem, onChange = onTuSysmem,
+                )
+                ToggleRow(
+                    host, "xalia", stringResource(R.string.perf_xalia),
+                    stringResource(R.string.perf_xalia_hint),
+                    noXalia, onChange = onNoXalia,
+                )
+                ToggleRow(
+                    host, "syncfallback", stringResource(R.string.perf_esync),
+                    stringResource(R.string.perf_esync_hint),
+                    syncFallback, onChange = onSyncFallback,
+                )
+                ToggleRow(
+                    host, "fsyncfirst", stringResource(R.string.perf_fsync),
+                    stringResource(R.string.perf_fsync_hint),
+                    fsyncFirst, onChange = onFsyncFirst,
+                )
+                ToggleRow(
+                    host, "fastsync", stringResource(R.string.perf_fastsync),
+                    stringResource(R.string.perf_fastsync_hint),
+                    fastSync, onChange = onFastSync,
+                )
+                ToggleRow(
+                    host, "cursorcomposite", stringResource(R.string.perf_cursor_composite),
+                    stringResource(R.string.perf_cursor_composite_hint),
+                    cursorComposite, onChange = onCursorComposite,
+                )
+            }
+            SettingsGroup(stringResource(R.string.perf_identity)) {
+                val valid = SessionPrefs.validGuestHostname(hostnameDraft) != null
+                SettingsRow(
+                    stringResource(R.string.perf_hostname),
+                    if (valid || hostnameDraft.isBlank()) stringResource(R.string.perf_hostname_hint, SessionPrefs.DEFAULT_GUEST_HOSTNAME)
+                    else stringResource(R.string.perf_hostname_invalid),
+                ) {
+                    OutlinedTextField(
+                        hostnameDraft, { v ->
+                            hostnameDraft = v.take(63)
+                            if (hostnameDraft.isBlank() || SessionPrefs.validGuestHostname(hostnameDraft) != null) onGuestHostname(hostnameDraft)
+                        },
+                        singleLine = true, isError = !valid && hostnameDraft.isNotBlank(),
+                        placeholder = { Text(SessionPrefs.DEFAULT_GUEST_HOSTNAME) },
+                        modifier = Modifier.width(220.dp).focusGlide(),
+                    )
+                }
+                ToggleRow(
+                    host, "desktopasuser", stringResource(R.string.perf_desktop_as_user),
+                    stringResource(R.string.perf_desktop_as_user_hint),
+                    desktopAsUser && nativeDesktopAvailable, enabled = nativeDesktopAvailable,
+                    onChange = onDesktopAsUser,
                 )
             }
         }
@@ -226,5 +238,21 @@ fun PerformancePage(
                 Text(phantomWarning, fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             }
         }
+    }
+    if (embedded) body() else SettingsPage(
+        host, title = stringResource(R.string.perf_title),
+        lede = stringResource(R.string.perf_lede),
+        onBack = onDismiss,
+    ) { body() }
+}
+
+@Composable
+internal fun GpuClockGroup(host: MenuHost, on: Boolean, chipModifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
+    SettingsGroup(stringResource(R.string.perf_gpu), key = "performance-gpu") {
+        ToggleRow(
+            host, "gpuclock", stringResource(R.string.perf_gpuclock),
+            null,
+            on, chipModifier = chipModifier, onChange = onChange,
+        )
     }
 }

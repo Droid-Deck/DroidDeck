@@ -31,6 +31,19 @@ class SteamHomeHeadsetTest {
 
     @After fun unplug() { headset(GlassesState()) }
 
+    @Test fun androidXrCanPlayWithoutConnectedGlasses() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        org.robolectric.Shadows.shadowOf(context.packageManager)
+            .setSystemFeature("android.software.xr.api.openxr", true)
+        headset(GlassesState())
+        show()
+        compose.onNodeWithTag("play-steamvr").assertIsEnabled().performClick()
+        assertEquals(1, vrStarts)
+        compose.onNodeWithTag("drop-open").performClick()
+        settle()
+        compose.onNodeWithTag("drop-close").assertExists()
+    }
+
     @Test fun nothingShowsUntilAHeadsetIsConnected() {
         show()
         for (state in listOf(GlassesState(), GlassesState(present = true, displayId = 2, width = 1920, height = 1080),
@@ -93,15 +106,15 @@ class SteamHomeHeadsetTest {
                     FocusGlideHost {
                         SteamHome(FrontEndState(
                             installed = "r9", ready = true, available = null, busy = false, stage = "", percent = -1,
-                            desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "",
+                            desktopInstalled = true, offlineAccount = null, frameGenLabel = "",
                             romsDir = null, logsEnabled = false, steamGames = emptyList(), emulators = emptyList(), running = null,
                         ), FrontEndActions(
                             onPlay = {}, onPlaySteamVr = { vrStarts++ }, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
                             onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
                             onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
-                            onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
-                            onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
-                            onWirelessAdbPair = { _, _, _, _ -> }, onWirelessAdbApply = { _, _, _, _ -> },
+                            onProtons = {}, onComponents = {}, onPerformance = {},
+                            onRoms = {}, onFiles = {}, onLogs = {},
+                            
                             onSetPhantomProcessLimit = { _, _ -> },
                         ), Modifier.fillMaxSize())
                     }

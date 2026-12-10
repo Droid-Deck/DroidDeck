@@ -74,16 +74,34 @@ class AgentBridgeProvider : ContentProvider() {
         "state" -> state(context).put("ok", true)
         "start" -> error("USE_DROIDDECKCTL", "Start sessions with tools/droiddeckctl so Android launches a visible Activity")
         "stop" -> stop(context)
+        "save" -> {
+            if (!SessionState.running) error("NO_ACTIVE_SESSION", "There is no running session")
+            else if (!SessionState.snapshotsOn) error("SNAPSHOTS_OFF", "This session was not started with session snapshots on")
+            else {
+                SessionService.saveToStorage(context)
+                JSONObject().put("ok", true).put("command", "save")
+            }
+        }
         "resume" -> resume(context)
         "launch" -> launch(context, request)
+        "library" -> AgentStores.library(context, request)
+        "xodus" -> AgentStores.xodus(context, request)
+        "cloud" -> AgentStores.cloud(context, request)
         "focus" -> guest(context, JSONObject().put("kind", "focus"), 15_000)
         "quit" -> guest(context, JSONObject().put("kind", "quit").put("appId", request.opt("appId"))
             .put("timeout", request.optDouble("timeout", 15.0)), timeoutMs(request, 15.0, 30_000))
         "input" -> AgentInput.handle(request)
         "ui" -> AgentUi.handle(request)
+        "drawer" -> AgentDrawer.handle(request)
+        "settings" -> AgentSettings.handle(context, request)
+        "steam" -> AgentSteam.handle(context, request)
         "guest" -> {
             AgentAccess.requireCommands(context)
             guest(context, JSONObject(request.toString()).put("kind", "exec"), timeoutMs(request, 30.0, 10_000))
+        }
+        "native" -> {
+            AgentAccess.requireCommands(context)
+            AgentNative.run(context, request, timeoutMs(request, 30.0, 0))
         }
         "cdp" -> {
             AgentAccess.requireCommands(context)
@@ -268,6 +286,13 @@ class AgentBridgeProvider : ContentProvider() {
             .put("message", SessionState.failureMessage ?: JSONObject.NULL)
             .put("status", SessionState.failureStatus ?: JSONObject.NULL)
         session.put("failure", failure)
+        session.put("snapshot", JSONObject()
+            .put("saving", SessionState.savingSnapshot)
+            .put("saves", SessionState.snapshotSaves)
+            .put("lastFailure", SessionState.snapshotFailure ?: JSONObject.NULL)
+            .put("slots", org.json.JSONArray(com.droiddeck.launcher.session.SessionSnapshots.all(context).map {
+                JSONObject().put("id", it.id).put("gameId", it.gameId ?: JSONObject.NULL).put("savedAt", it.savedAt).put("bytes", it.bytes)
+            })))
 
         val focus = AgentGuest.focus(context)?.let { snap ->
             JSONObject()
@@ -284,6 +309,8 @@ class AgentBridgeProvider : ContentProvider() {
         return JSONObject()
             .put("schema", SCHEMA)
             .put("build", BuildConfig.BUILD_LABEL)
+            .put("apkCommit", com.droiddeck.launcher.lab.LabOverlay.apkCommit)
+            .put("lab", com.droiddeck.launcher.lab.LabOverlay.active?.label ?: JSONObject.NULL)
             .put("appVersion", context.packageManager.getPackageInfo(context.packageName, 0).versionName)
             .put("runtime", JSONObject()
                 .put("installed", LinuxRuntime.isInstalled(context))

@@ -1,5 +1,5 @@
 #include "ddfg_vkd.h"
-#include "../VulkanRendererContext.h"
+#include "../VkDispatchTable.h"
 #include <android/log.h>
 
 bool ddfgVkdInit(const VkTable& table, ddfg::DeviceDispatch& dd, ddfg::InstanceDispatch& id) {
@@ -49,7 +49,14 @@ bool ddfgVkdInit(const VkTable& table, ddfg::DeviceDispatch& dd, ddfg::InstanceD
     COPY(dd, ResetDescriptorPool);
     COPY(dd, UnmapMemory);
     COPY(dd, UpdateDescriptorSets);
+    dd.CreateQueryPool = table.CreateQueryPool;
+    dd.DestroyQueryPool = table.DestroyQueryPool;
+    dd.CmdResetQueryPool = table.CmdResetQueryPool;
+    dd.CmdWriteTimestamp = table.CmdWriteTimestamp;
+    dd.GetQueryPoolResults = table.GetQueryPoolResults;
     COPY(id, GetPhysicalDeviceMemoryProperties);
+    id.GetPhysicalDeviceProperties = table.GetPhysicalDeviceProperties;
+    id.GetPhysicalDeviceQueueFamilyProperties = table.GetPhysicalDeviceQueueFamilyProperties;
 #undef COPY
     return ok;
 }

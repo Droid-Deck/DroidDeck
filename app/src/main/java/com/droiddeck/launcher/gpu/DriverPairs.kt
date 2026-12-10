@@ -18,6 +18,7 @@ object DriverPairs {
     /** RADV-Xclipse rebased on JimVulkan's upstream: a manual choice, never Auto. */
     const val NAD_RADV_XCLIPSE_UPSTREAM = "nad:radv-xclipse-upstream"
     private val XCLIPSE_MODEL = Regex("""(?i)xclipse\s*(\d{3})\b""")
+    private val SUPPORTED_XCLIPSE_MODELS = setOf("530", "920", "940")
     const val NAD_MALI_JM = "nad:panvk-mali-jm"
     const val NAD_MALI_G710 = "nad:panvk-mali-g710"
     const val NAD_MALI_G615 = "nad:panvk-mali-g615"
@@ -112,19 +113,23 @@ object DriverPairs {
             }
     }
 
-    /** 950 and 960 panic on the older build; a name without a model number is treated the same way. */
-    private fun xclipseNeedsUpstream(name: String): Boolean =
-        XCLIPSE_MODEL.find(name)?.groupValues?.get(1).let { it == null || it == "950" || it == "960" }
+    internal fun xclipseNeedsUpstream(name: String): Boolean =
+        XCLIPSE_MODEL.find(name)?.groupValues?.get(1) !in SUPPORTED_XCLIPSE_MODELS
+
+    fun autoEligible(gpu: GpuInfo, sdk: Int = android.os.Build.VERSION.SDK_INT): Boolean =
+        recommendedKey(gpu, emptyList(), sdk = sdk) != null ||
+            (gpu.family == Family.POWERVR && gpu.name.contains("Xclipse", ignoreCase = true))
 
     fun recommendedKey(
         gpu: GpuInfo, pairs: List<DriverPair>,
         rules: List<AutoPicks.Rule> = AutoPicks.BUILT_IN, bad: Set<String> = emptySet(),
-        sdk: Int = android.os.Build.VERSION.SDK_INT, blob: Int? = null,
+        sdk: Int = android.os.Build.VERSION.SDK_INT, blob: Int? = null, active: String? = null,
     ): String? {
         when (gpu.family) {
             Family.POWERVR -> return when {
                 !gpu.name.contains("Xclipse", ignoreCase = true) -> null
                 xclipseNeedsUpstream(gpu.name) && pairs.any { it.key == NAD_RADV_XCLIPSE_UPSTREAM } -> NAD_RADV_XCLIPSE_UPSTREAM
+                xclipseNeedsUpstream(gpu.name) -> null
                 else -> NAD_RADV_XCLIPSE
             }
             Family.MALI_OTHER, Family.NOT_ADRENO -> return null
@@ -132,12 +137,18 @@ object DriverPairs {
                 return maliKey(gpu, pairs, sdk)
             else -> Unit
         }
-        val keys = AutoPicks.preferences(gpu, rules, sdk, blob)
+        val preferred = AutoPicks.preferences(gpu, rules, sdk, blob)
             .ifEmpty { AutoPicks.preferences(gpu, AutoPicks.BUILT_IN, sdk, blob) }
-            .mapNotNull { if (it == AutoPicks.NEWEST_DD_TURNIP) newestDdTurnip(pairs) else it }
-        return keys.firstOrNull { key -> pairs.any { it.key == key && it.complete && AutoDriverTrial.release(it) !in bad } }
+        val keys = preferred.mapNotNull { if (it == AutoPicks.NEWEST_DD_TURNIP) newestDdTurnip(pairs) else it }
+        val chosen = keys.firstOrNull { key -> pairs.any { it.key == key && it.complete && AutoDriverTrial.release(it) !in bad } }
             ?: keys.firstOrNull()
+        val activeRank = active?.let { rank(preferred, it) } ?: -1
+        val activeBad = pairs.any { it.key == active && AutoDriverTrial.release(it) in bad }
+        return if (activeRank >= 0 && !activeBad && chosen != null && activeRank < rank(preferred, chosen)) active else chosen
     }
+
+    private fun rank(preferred: List<String>, key: String): Int =
+        preferred.indexOfFirst { it == key || it == AutoPicks.NEWEST_DD_TURNIP && key.startsWith("$DD_TURNIP:") }
 
     private fun maliKey(gpu: GpuInfo, pairs: List<DriverPair>, sdk: Int): String? {
         val family = when (gpu.family) {

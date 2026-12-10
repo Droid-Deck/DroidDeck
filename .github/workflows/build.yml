@@ -1,5 +1,5 @@
 name: Build APK
-run-name: ${{ github.event_name == 'pull_request' && format('building pr {0} on {1}', github.event.pull_request.number, github.event.pull_request.head.sha) || format('building {0} on {1}', github.ref_name, github.sha) }}
+run-name: ${{ github.event_name == 'pull_request' && format('building pr {0} on {1} against {2}', github.event.pull_request.number, github.event.pull_request.head.sha, github.event.pull_request.base.sha) || format('building {0} on {1}', github.ref_name, github.sha) }}
 
 on:
   push:
@@ -57,15 +57,18 @@ jobs:
       - name: Pin and merge the APK source
         id: merge
         if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin main
-          echo "base-sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
+          # Unit tests uses the same event snapshot, including when either workflow is rerun.
+          git fetch --no-tags origin "$PR_BASE_SHA"
+          echo "base-sha=$PR_BASE_SHA" >> "$GITHUB_OUTPUT"
           git config user.name "ci"
           git config user.email "ci@users.noreply.github.com"
           # Partial clone: a merged blob that only exists in a fork's history can't be lazily fetched (GitHub: "not our ref"); merge-tree writes it locally first.
-          git merge-tree --write-tree HEAD origin/main >/dev/null || true
-          git merge --no-ff --no-edit origin/main
+          git merge-tree --write-tree HEAD FETCH_HEAD >/dev/null || true
+          git merge --no-ff --no-edit FETCH_HEAD
       - name: Resolve trusted manifest base
         id: trusted
         if: github.event_name != 'pull_request'
@@ -127,6 +130,7 @@ jobs:
           name: xbox-arm64
           path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
           retention-days: 14
+          overwrite: true
       - uses: actions/upload-artifact@v4
         with:
           name: xbox-corresponding-source
@@ -135,6 +139,7 @@ jobs:
             app/build/xbox/runtime/*-source.tar.xz
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
 
   components-runner:
     needs: source
@@ -150,6 +155,9 @@ jobs:
     runs-on: ${{ fromJSON(needs.components-runner.outputs.labels) }}
     timeout-minutes: 40
     steps:
+      - name: Reclaim files a cancelled container build left owned by root
+        if: runner.environment == 'self-hosted'
+        run: sudo -n chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || echo "::warning::could not reclaim $GITHUB_WORKSPACE"
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
@@ -159,6 +167,9 @@ jobs:
             !/docs/releases/media/
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - name: Clear scratch earlier runs left behind
+        if: runner.environment == 'self-hosted'
+        run: bash tools/ci/clear-runner-scratch.sh "$GITHUB_WORKSPACE"
       - name: Merge the pinned APK base
         if: github.event_name == 'pull_request'
         env:
@@ -190,16 +201,17 @@ jobs:
             app/src/main/assets/linuxfs
             !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-comet
             !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
-            !app/src/main/assets/linuxfs/i386/libblsession.so
+            !app/src/main/assets/linuxfs/i386/libddsession.so
             !app/src/main/assets/linuxfs/i386/libfakeinput.so
             !app/src/main/assets/linuxfs/i386/libfaultreport.so
-            !app/src/main/assets/linuxfs/libblaudit.so
-            !app/src/main/assets/linuxfs/libblfastpath.so
-            !app/src/main/assets/linuxfs/libblsession.so
+            !app/src/main/assets/linuxfs/libddaudit.so
+            !app/src/main/assets/linuxfs/libddfastpath.so
+            !app/src/main/assets/linuxfs/libddnatv-hook.so
+            !app/src/main/assets/linuxfs/libddsession.so
             !app/src/main/assets/linuxfs/libfakeinput.so
             !app/src/main/assets/linuxfs/libssbs.so
             !app/src/main/assets/linuxfs/usr/local/bin/droiddeck-clipboard
-            !app/src/main/assets/linuxfs/x86_64/libblsession.so
+            !app/src/main/assets/linuxfs/x86_64/libddsession.so
             !app/src/main/assets/linuxfs/x86_64/libfakeinput.so
             !app/src/main/assets/linuxfs/x86_64/libfaultreport.so
             !app/src/main/assets/linuxfs/x86_64/libvulkan-thunk.so
@@ -255,10 +267,8 @@ jobs:
       - name: Build the Mali bridge's Linux side
         run: python3 tools/components/prepare.py vkbridge
 
-      - name: Fetch the Debian image the preloads build in
+      - name: Pull the pinned Debian image the x86 preloads build in
         if: steps.component-preloads.outputs.x86 != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: python3 tools/components/prepare.py debian-image
 
       - name: Build the x86 preloads FEX guests load (glibc 2.31)
@@ -285,7 +295,7 @@ jobs:
       - name: Build the non-Adreno test additions (Mali bridge client, Venus GL probe, Xclipse layer)
         run: |
           set -euo pipefail
-          bash tools/ci/install-ubuntu-packages.sh gcc-aarch64-linux-gnu libvulkan-dev
+          bash tools/ci/install-ubuntu-packages.sh gcc-aarch64-linux-gnu libc6-dev-arm64-cross libvulkan-dev
           D=app/src/main/assets/linuxfs
           mkdir -p "$D/usr/local/bin" "$D/usr/local/lib/droiddeck-xclipse"
           aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -fvisibility=hidden -pthread \
@@ -294,6 +304,12 @@ jobs:
           install -m644 tools/linuxfs/xclipse-layer/VkLayer_droiddeck_xclipse.json "$D/usr/local/lib/droiddeck-xclipse/"
           aarch64-linux-gnu-gcc -O2 -Wall -o "$D/usr/local/bin/droiddeck-glprobe" tools/venus/glprobe.c -ldl
           aarch64-linux-gnu-strip --strip-unneeded "$D/usr/local/bin/droiddeck-glprobe"
+
+      - name: Build the LSE atomics emulator for ARMv8.0 CPUs
+        run: bash tools/linuxfs/lse-emu/build.sh app/src/main/assets/linuxfs
+
+      - name: Build the session snapshot tools
+        run: bash tools/snapshot/build.sh app/src/main/assets/linuxfs
 
       - name: Check the preloads
         run: |
@@ -313,6 +329,12 @@ jobs:
       - name: Build the DiRT 3 / DiRT Showdown ws2_32 stand-in
         run: python3 tools/components/prepare.py dirt-ws2
 
+      - name: Build the shader pipeline replayer
+        run: python3 tools/components/prepare.py fossilize
+
+      - name: Build the LSFG engine's DSP library
+        run: python3 tools/components/prepare.py lsfg-npu
+
       - name: Cache graphics driver inputs
         uses: actions/cache@v4
         with:
@@ -329,6 +351,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+          overwrite: true
 
   build-runner:
     needs: [components]
@@ -339,13 +362,16 @@ jobs:
 
   build:
     needs: [source, components, xbox, build-runner]
-    name: Compile APK and Android tests
+    name: Compile APK
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ fromJSON(needs.build-runner.outputs.labels) }}
     timeout-minutes: 45
     outputs:
       variants: ${{ steps.variants.outputs.list }}
     steps:
+      - name: Reclaim files a cancelled container build left owned by root
+        if: runner.environment == 'self-hosted'
+        run: sudo -n chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || echo "::warning::could not reclaim $GITHUB_WORKSPACE"
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
@@ -356,6 +382,10 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
           submodules: recursive
+
+      - name: Clear scratch earlier runs left behind
+        if: runner.environment == 'self-hosted'
+        run: bash tools/ci/clear-runner-scratch.sh "$GITHUB_WORKSPACE"
 
       - name: Check human authorship
         env:
@@ -490,23 +520,7 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BUILD_REF: ${{ github.ref_name }}
           BUILD_SHA: ${{ github.sha }}
-        run: |
-          if [[ -n "$(git status --porcelain)" ]]; then
-            tree_state=dirty
-          else
-            tree_state=clean
-          fi
-          echo "DROIDDECK_BUILD_TREE_STATE=$tree_state" >> "$GITHUB_ENV"
-          if [[ -n "$PR_NUMBER" ]]; then
-            label="pr${PR_NUMBER} at ${PR_HEAD_SHA:0:7}"
-          else
-            label="${BUILD_REF} at ${BUILD_SHA:0:7}"
-          fi
-          echo "label=$label" >> "$GITHUB_OUTPUT"
-          echo "DROIDDECK_SOURCE_COMMIT=${PR_HEAD_SHA:-$BUILD_SHA}" >> "$GITHUB_ENV"
-          echo "DROIDDECK_PR_NUMBER=${PR_NUMBER:-0}" >> "$GITHUB_ENV"
-          echo "DROIDDECK_PR_TITLE=${PR_TITLE//$'\n'/ }" >> "$GITHUB_ENV"
-          echo "Build: \`$label\`" >> "$GITHUB_STEP_SUMMARY"
+        run: bash tools/ci/build-label.sh
 
       - name: Rust toolchain for the store engines (aarch64-linux-android)
         id: rust
@@ -555,6 +569,66 @@ jobs:
           SOURCE_TREE: ${{ needs.source.outputs.tree-sha }}
         run: python3 tools/components/prepare.py unpack --tree "$SOURCE_TREE"
 
+      # A hosted runner needs over 20 minutes per launcher; rebuild only when its sources change, and save each
+      # build as soon as it finishes so a later timeout cannot discard it.
+      - name: Restore the Ubisoft launcher build
+        id: ubisoft-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-ubisoft
+          key: ubisoft-launcher-v1-${{ steps.rust.outputs.rustc }}-${{ hashFiles('tools/ubisoft-launcher/src/**', 'tools/ubisoft-launcher/Cargo.toml', 'tools/ubisoft-launcher/Cargo.lock', 'tools/ubisoft-launcher/build.sh', 'tools/ubisoft-launcher/build.rs', 'tools/ubisoft-launcher/.cargo/**') }}
+      - name: Ubisoft launcher service (x86_64-pc-windows-gnu)
+        if: steps.ubisoft-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          command -v x86_64-w64-mingw32-gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64; }
+          bash tools/ubisoft-launcher/build.sh
+      - name: Save the Ubisoft launcher build
+        if: steps.ubisoft-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-ubisoft
+          key: ${{ steps.ubisoft-cache.outputs.cache-primary-key }}
+
+      - name: Restore the Rockstar launcher build
+        id: rockstar-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-rockstar
+          key: rockstar-launcher-v1-${{ steps.rust.outputs.rustc }}-${{ hashFiles('tools/rockstar-launcher/src/**', 'tools/rockstar-launcher/Cargo.toml', 'tools/rockstar-launcher/Cargo.lock', 'tools/rockstar-launcher/build.sh', 'tools/rockstar-launcher/build.rs', 'tools/rockstar-launcher/.cargo/**') }}
+      - name: Rockstar launcher service (32-bit and 64-bit)
+        if: steps.rockstar-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          command -v i686-w64-mingw32-gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-i686; }
+          command -v x86_64-w64-mingw32-gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64; }
+          bash tools/rockstar-launcher/build.sh
+      - name: Save the Rockstar launcher build
+        if: steps.rockstar-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-rockstar
+          key: ${{ steps.rockstar-cache.outputs.cache-primary-key }}
+
+      - name: Restore the Epic launcher build
+        id: epic-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-epic
+          key: epic-launcher-v1-${{ steps.rust.outputs.rustc }}-${{ hashFiles('tools/epic-launcher/src/**', 'tools/epic-launcher/Cargo.toml', 'tools/epic-launcher/Cargo.lock', 'tools/epic-launcher/build.sh', 'tools/epic-launcher/build.rs', 'tools/epic-launcher/.cargo/**') }}
+      - name: Epic Games Launcher parent stand-in (x86_64-pc-windows-gnu)
+        if: steps.epic-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          command -v x86_64-w64-mingw32-gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64; }
+          bash tools/epic-launcher/build.sh
+      - name: Save the Epic launcher build
+        if: steps.epic-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-epic
+          key: ${{ steps.epic-cache.outputs.cache-primary-key }}
+
       - uses: actions/download-artifact@v4
         with:
           name: xbox-arm64
@@ -566,7 +640,7 @@ jobs:
           path: |
             ~/.cache/droiddeck-pack-inputs
             ~/.cache/droiddeck-build
-          key: pack-inputs-v2-${{ hashFiles('tools/packs/build.sh', 'tools/packs/fetch-verified.sh', 'tools/packs/tracking/release.env', 'tools/powervr/release.json') }}
+          key: pack-inputs-v2-${{ hashFiles('tools/packs/build.sh', 'tools/packs/fetch-verified.sh', 'tools/packs/tracking/release.env', 'tools/packs/zstd/release.env', 'tools/powervr/release.json') }}
           restore-keys: pack-inputs-v2-
       - name: Build the add-on packs
         run: |
@@ -597,25 +671,28 @@ jobs:
           export NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
           tools/syncthing/build.sh app/src/main/jniLibs/arm64-v8a
 
-      - name: Note when the proot pack pin is behind this build
+      - name: Check the proot pack pin against this build
         run: |
           set -euo pipefail
           # shellcheck disable=SC1091
           source tools/packs/proot/release.env
           sha=$(sha256sum app/build/packs/proot.tar.zst | cut -d' ' -f1)
-          if [ "$sha" != "$PROOT_PACK_SHA256" ]; then
-            echo "::warning::built proot pack $sha does not match tools/packs/proot/release.env ($PROOT_PACK_SHA256). This build publishes the pack it just built. Source builds keep downloading the pinned pack until release.env is updated."
+          size=$(stat -c %s app/build/packs/proot.tar.zst)
+          if [ "$sha" != "$PROOT_PACK_SHA256" ] || [ "$size" != "$PROOT_PACK_SIZE" ]; then
+            level=warning
+            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then level=error; fi
+            echo "::$level::built proot pack $sha ($size bytes) does not match tools/packs/proot/release.env ($PROOT_PACK_SHA256, $PROOT_PACK_SIZE bytes). Source builds download the pinned pack, so set PROOT_PACK_SHA256=$sha and PROOT_PACK_SIZE=$size in tools/packs/proot/release.env."
+            if [ "$level" = error ]; then exit 1; fi
           fi
 
       - name: Check out MaliBridge
         run: git submodule update --init external/MaliBridge
       - name: Fetch the Mali (Venus) component (tools/venus/release.env)
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           . tools/venus/release.env
-          gh release download "${VENUS_TAG}" -R "${VENUS_REPO}" -p venus.tzst -O venus.tzst
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o venus.tzst \
+            "https://github.com/${VENUS_REPO}/releases/download/${VENUS_TAG}/venus.tzst"
           echo "${VENUS_SHA256}  venus.tzst" | sha256sum -c -
           tar --use-compress-program=unzstd -xf venus.tzst -C app/src/main
           test -f app/src/main/jniLibs/arm64-v8a/libvirgl_test_server.so
@@ -652,29 +729,7 @@ jobs:
           name: stores-cargo-lock
           path: app/src/main/rust/stores/Cargo.lock
           if-no-files-found: ignore
-
-      - name: Unit tests
-        id: unit-tests
-        env:
-          DROIDDECK_BUILD_LABEL: ${{ steps.build-label.outputs.label }}
-          SGDB_API_KEY: ${{ secrets.SGDB_API_KEY }}
-        run: |
-          set -o pipefail
-          mkdir -p app/build
-          ./gradlew testReleaseUnitTest --console=plain --info --stacktrace -Drobolectric.logging=stderr -PndkVersion="$NDK_VERSION" 2>&1 | tee app/build/unit-tests.log
-
-      - name: Upload unit test diagnostics
-        id: unit-test-diagnostics
-        if: always() && steps.unit-tests.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-test-results
-          path: |
-            app/build/unit-tests.log
-            app/build/test-results/testReleaseUnitTest/
-            app/build/reports/tests/testReleaseUnitTest/
-          if-no-files-found: ignore
-          retention-days: 14
+          overwrite: true
 
       - name: Sign with the testkey (v1 + v2 + v3)
         run: |
@@ -712,6 +767,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+          overwrite: true
 
       - uses: actions/upload-artifact@v4
         with:
@@ -720,6 +776,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+          overwrite: true
 
       - name: Report on the pull request
         if: always() && github.event_name == 'pull_request'
@@ -729,8 +786,6 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BUILD_OUTCOME: ${{ steps.build.outcome }}
-          UNIT_TEST_OUTCOME: ${{ steps.unit-tests.outcome }}
-          TEST_DIAGNOSTICS_URL: ${{ steps.unit-test-diagnostics.outputs.artifact-url }}
           APK_OUTCOME: ${{ steps.apk-upload.outcome }}
         run: bash tools/release/report-build.sh
 
@@ -740,7 +795,6 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    continue-on-error: true
     permissions:
       contents: read
       actions: read
@@ -786,11 +840,16 @@ jobs:
             stores-host-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.rustc }}-
       - name: Store engines host unit tests
         timeout-minutes: 10
-        continue-on-error: true
         run: |
           set -o pipefail
           cd app/src/main/rust/stores
           cargo test --locked 2>&1 | tail -60
+      - name: Windows launcher service host unit tests
+        timeout-minutes: 10
+        run: |
+          cargo test --locked --manifest-path tools/ubisoft-launcher/Cargo.toml
+          cargo test --locked --manifest-path tools/rockstar-launcher/Cargo.toml
+          cargo test --locked --manifest-path tools/epic-launcher/Cargo.toml
 
   python-tests:
     name: Python and native regression tests
@@ -825,7 +884,7 @@ jobs:
         run: test "$(git rev-parse 'HEAD^{tree}')" = "$XBOX_SOURCE_TREE"
       - name: Install Python test dependencies
         timeout-minutes: 7
-        run: bash tools/ci/install-ubuntu-packages.sh python3-yaml gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user libvulkan-dev mesa-vulkan-drivers
+        run: bash tools/ci/install-ubuntu-packages.sh python3-yaml gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user libvulkan-dev mesa-vulkan-drivers spirv-tools
       - name: Resolve the pinned Android NDK
         run: bash tools/ci/resolve-ndk.sh
 
@@ -855,12 +914,22 @@ jobs:
             -ldl -o /tmp/test-presenter-shutdown
           timeout 10 /tmp/test-presenter-shutdown
 
+      - name: Fetch the Mali compatibility layer's headers
+        run: |
+          set -euo pipefail
+          sdk=$(sed -n 's/^SDK=//p' tools/venus/ci-build.sh)
+          bcdec=$(grep -o 'https://raw.githubusercontent.com/iOrange/bcdec/[^ ]*' tools/venus/ci-build.sh)
+          mkdir -p build/layer-deps/bcdec
+          git -c advice.detachedHead=false clone -q --depth 1 -b "$sdk" https://github.com/KhronosGroup/Vulkan-Headers.git build/layer-deps/vulkan
+          git -c advice.detachedHead=false clone -q --depth 1 -b "$sdk" https://github.com/KhronosGroup/SPIRV-Headers.git build/layer-deps/spirv
+          curl -sSfL -o build/layer-deps/bcdec/bcdec.h "$bcdec"
+
       - name: Steam import and game environment tests
         run: bash tools/ci/run-python-tests.sh
 
   checks:
     name: Compile and test APK
-    needs: [build, python-tests]
+    needs: [build, python-tests, store-tests]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -869,7 +938,8 @@ jobs:
         env:
           BUILD_RESULT: ${{ needs.build.result }}
           PYTHON_RESULT: ${{ needs.python-tests.result }}
-        run: test "$BUILD_RESULT" = success && test "$PYTHON_RESULT" = success
+          STORE_RESULT: ${{ needs.store-tests.result }}
+        run: test "$BUILD_RESULT" = success && test "$PYTHON_RESULT" = success && test "$STORE_RESULT" = success
 
   sign:
     needs: [build, checks]
@@ -881,6 +951,18 @@ jobs:
     with:
       environment: signing-main
       variants: ${{ needs.build.outputs.variants }}
+    secrets: inherit
+
+  scan:
+    needs: sign
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/scan.yml
+    with:
+      artifact: droiddeck-signed
+      variant: standard
+      fail_on_detection: true
     secrets: inherit
 
   packs:
@@ -902,7 +984,7 @@ jobs:
       pull-requests: read
     env:
       CI_REPO: Droid-Deck/DroidDeck-CI
-      KEEP: 10
+      KEEP_DAYS: 14
     steps:
       - uses: actions/checkout@v4
         with:
@@ -945,5 +1027,37 @@ jobs:
   catalog:
     needs: announce
     if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.announce.result != 'skipped' }}
+    uses: ./.github/workflows/update-catalog.yml
+    secrets: inherit
+
+  retire-tests:
+    needs: catalog
+    if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.catalog.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/create-github-app-token@v2
+        id: ci-token
+        with:
+          app-id: ${{ vars.DROIDDECK_CI_APP_ID }}
+          private-key: ${{ secrets.DROIDDECK_CI_APP_KEY }}
+          owner: Droid-Deck
+          repositories: DroidDeck-CI
+      - name: Delete the test builds this Preview build replaces
+        env:
+          SOURCE_GITHUB_TOKEN: ${{ github.token }}
+          CI_GITHUB_TOKEN: ${{ steps.ci-token.outputs.token }}
+        run: python3 tools/release/retire_test_builds.py
+
+  catalog-after-retire:
+    needs: retire-tests
+    if: ${{ always() && needs.retire-tests.result == 'success' }}
     uses: ./.github/workflows/update-catalog.yml
     secrets: inherit
