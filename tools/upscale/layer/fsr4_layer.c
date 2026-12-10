@@ -971,7 +971,8 @@ static void *find_pnext(void *pnext, VkStructureType stype) {
 // A game node that needs a bit turned on is replaced by a layer-owned copy. A copy can only be linked in from its
 // predecessor, so every node before it is copied too; nodes after the last copy stay the game's own. Copying needs
 // each node's size: known for the loader's link nodes and the structs below, read from the driver for any other
-// feature struct (probe_feature_sizes). A node of unknown size ends the copied part.
+// feature struct (probe_feature_sizes). A node of unknown size ends the copied part. The VkDeviceCreateInfo-only
+// structs are listed so they are never put into the vkGetPhysicalDeviceFeatures2 probe.
 static size_t chain_node_size(const VkBaseInStructure *n) {
     switch (n->sType) {
         case VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO: {
@@ -980,6 +981,29 @@ static size_t chain_node_size(const VkBaseInStructure *n) {
         }
         case VK_STRUCTURE_TYPE_DEVICE_GROUP_DEVICE_CREATE_INFO: return sizeof(VkDeviceGroupDeviceCreateInfo);
         case VK_STRUCTURE_TYPE_DEVICE_PRIVATE_DATA_CREATE_INFO: return sizeof(VkDevicePrivateDataCreateInfo);
+#ifdef VK_EXT_device_memory_report
+        case VK_STRUCTURE_TYPE_DEVICE_DEVICE_MEMORY_REPORT_CREATE_INFO_EXT:
+            return sizeof(VkDeviceDeviceMemoryReportCreateInfoEXT);
+#endif
+#ifdef VK_AMD_memory_overallocation_behavior
+        case VK_STRUCTURE_TYPE_DEVICE_MEMORY_OVERALLOCATION_CREATE_INFO_AMD:
+            return sizeof(VkDeviceMemoryOverallocationCreateInfoAMD);
+#endif
+#ifdef VK_NV_device_diagnostics_config
+        case VK_STRUCTURE_TYPE_DEVICE_DIAGNOSTICS_CONFIG_CREATE_INFO_NV: return sizeof(VkDeviceDiagnosticsConfigCreateInfoNV);
+#endif
+#ifdef VK_KHR_pipeline_binary
+        case VK_STRUCTURE_TYPE_DEVICE_PIPELINE_BINARY_INTERNAL_CACHE_CONTROL_KHR:
+            return sizeof(VkDevicePipelineBinaryInternalCacheControlKHR);
+#endif
+#ifdef VK_ARM_scheduling_controls
+        case VK_STRUCTURE_TYPE_DEVICE_QUEUE_SHADER_CORE_CONTROL_CREATE_INFO_ARM:
+            return sizeof(VkDeviceQueueShaderCoreControlCreateInfoARM);
+#endif
+#ifdef VK_NV_external_compute_queue
+        case VK_STRUCTURE_TYPE_EXTERNAL_COMPUTE_QUEUE_DEVICE_CREATE_INFO_NV:
+            return sizeof(VkExternalComputeQueueDeviceCreateInfoNV);
+#endif
         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2: return sizeof(VkPhysicalDeviceFeatures2);
         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES: return sizeof(VkPhysicalDeviceVulkan11Features);
         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES: return sizeof(VkPhysicalDeviceVulkan12Features);
