@@ -30,6 +30,16 @@ class FrameGenTest {
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 90), FrameGen.mode(context))
     }
 
+    @Test fun zeroFgModeRoundTrips() {
+        FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3))
+        assertEquals(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3), FrameGen.mode(context))
+    }
+
+    @Test fun zeroFgDoesNotKeepAdaptiveTarget() {
+        FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_ZEROFG, multiplier = 4, target = 60))
+        assertEquals(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 4), FrameGen.mode(context))
+    }
+
     @Test fun fixedMultiplierReplacesATarget() {
         FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 120))
         FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_LSFG, 3))
@@ -63,6 +73,40 @@ class FrameGenTest {
 
         assertFalse(FrameGen.hasGameOverride(context, "12345"))
         assertEquals(global, FrameGen.mode(context, "12345"))
+    }
+
+    @Test fun theNpuIsOffUntilPicked() {
+        FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_LSFG, 3))
+        assertFalse(FrameGen.mode(context).npu)
+    }
+
+    @Test fun theNpuChoiceIsKeptWithTheModeAndPerGame() {
+        val global = FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 90, npu = true)
+        val game = FrameGen.Mode(FrameGen.ENGINE_LSFG, 2)
+
+        FrameGen.set(context, global)
+        FrameGen.setForGame(context, "12345", game)
+
+        assertEquals(global, FrameGen.mode(context))
+        assertEquals(game, FrameGen.mode(context, "12345"))
+
+        FrameGen.setForGame(context, "12345", game.copy(npu = true))
+        FrameGen.set(context, global.copy(npu = false))
+
+        assertTrue(FrameGen.mode(context, "12345").npu)
+        assertFalse(FrameGen.mode(context).npu)
+
+        FrameGen.clearGame(context, "12345")
+        FrameGen.set(context, global)
+        assertEquals(global, FrameGen.mode(context, "12345"))
+
+        FrameGen.clearGlobal(context)
+        assertEquals(FrameGen.Mode.OFF, FrameGen.mode(context))
+    }
+
+    @Test fun switchingFrameGenerationOffKeepsTheNpuChoice() {
+        FrameGen.set(context, FrameGen.Mode.OFF.copy(multiplier = 3, npu = true))
+        assertEquals(FrameGen.Mode(FrameGen.ENGINE_OFF, 3, npu = true), FrameGen.mode(context))
     }
 
 }

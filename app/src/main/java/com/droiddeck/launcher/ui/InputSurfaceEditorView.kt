@@ -38,6 +38,12 @@ internal class InputSurfaceEditorView(context: Context) : FrameLayout(context) {
         set(value) { field = value; updatePreviewStyle() }
     var snap = true
         set(value) { field = value; if (!value) clearGuides() }
+    /** Grid spacing as a fraction of the width; 0 for no grid. */
+    var grid = 0f
+        set(value) { field = value; invalidate() }
+    /** Taps select a control; nothing moves. */
+    var selectOnly = false
+    private val gridPaint = Paint().apply { color = Color.argb(40, 255, 255, 255); strokeWidth = 1f }
     private var guideX: Float? = null
     private var guideY: Float? = null
     var selected: String? = null
@@ -99,6 +105,13 @@ internal class InputSurfaceEditorView(context: Context) : FrameLayout(context) {
     }
 
     override fun dispatchDraw(canvas: Canvas) {
+        if (grid > 0f && !selectOnly && width > 0) {
+            val step = grid * width
+            var x = step
+            while (x < width) { canvas.drawLine(x, 0f, x, height.toFloat(), gridPaint); x += step }
+            var y = step
+            while (y < height) { canvas.drawLine(0f, y, width.toFloat(), y, gridPaint); y += step }
+        }
         super.dispatchDraw(canvas)
         paint.style = Paint.Style.STROKE
         guideX?.let { canvas.drawLine(width * it, 0f, width * it, height.toFloat(), paint) }
@@ -107,12 +120,25 @@ internal class InputSurfaceEditorView(context: Context) : FrameLayout(context) {
         val l = width * e.x; val t = height * e.y; val r = l + width * e.width; val b = t + height * e.height
         paint.style = Paint.Style.STROKE; canvas.drawRect(l, t, r, b, paint)
         paint.style = Paint.Style.FILL
-        for (x in listOf(l, r)) for (y in listOf(t, b)) canvas.drawCircle(x, y, radius / 3, paint)
+        if (!selectOnly) for (x in listOf(l, r)) for (y in listOf(t, b)) canvas.drawCircle(x, y, radius / 3, paint)
     }
 
     private fun contains(e: InputSurfaceElement, x: Float, y: Float) = x / width in e.x..(e.x + e.width) && y / height in e.y..(e.y + e.height)
 
     private fun clearGuides() { guideX = null; guideY = null; invalidate() }
+
+    private fun onGrid(e: InputSurfaceElement, corner: Int): InputSurfaceElement {
+        val sx = grid
+        val sy = grid * width / height.coerceAtLeast(1)
+        fun round(value: Float, step: Float) = (Math.round(value / step) * step)
+        if (corner == 0) return e.copy(x = round(e.x, sx).coerceIn(0f, 1f - e.width), y = round(e.y, sy).coerceIn(0f, 1f - e.height))
+        fun Float.within(low: Float, high: Float) = coerceIn(minOf(low, high), maxOf(low, high))
+        val right = if (corner and 2 != 0) round(e.x + e.width, sx).within(e.x + .03f, 1f) else e.x + e.width
+        val bottom = if (corner and 8 != 0) round(e.y + e.height, sy).within(e.y + .03f, 1f) else e.y + e.height
+        val left = if (corner and 1 != 0) round(e.x, sx).within(0f, right - .03f) else e.x
+        val top = if (corner and 4 != 0) round(e.y, sy).within(0f, bottom - .03f) else e.y
+        return e.copy(x = left, y = top, width = right - left, height = bottom - top).bounded()
+    }
 
     override fun onInterceptTouchEvent(event: MotionEvent) = true
 
@@ -124,7 +150,7 @@ internal class InputSurfaceEditorView(context: Context) : FrameLayout(context) {
                 clearGuides()
                 downX = event.x; downY = event.y; dragging = false; corner = 0
                 val current = visibleElements.firstOrNull { it.id == selected }?.let { visibleElements.groupOf(it).frame() }
-                if (current != null) {
+                if (current != null && !selectOnly) {
                     val left = width * current.x; val top = height * current.y
                     val right = left + width * current.width; val bottom = top + height * current.height
                     val horizontal = if (abs(downX - left) < radius) 1 else if (abs(downX - right) < radius) 2 else 0
@@ -139,7 +165,7 @@ internal class InputSurfaceEditorView(context: Context) : FrameLayout(context) {
                 selected = touched?.id; onSelect(selected)
             }
             MotionEvent.ACTION_MOVE -> {
-                if (original.isEmpty()) return true
+                if (original.isEmpty() || selectOnly) return true
                 val e = original.frame()
                 if (!dragging && abs(event.x - downX) + abs(event.y - downY) > ViewConfiguration.get(context).scaledTouchSlop) {
                     dragging = true; onBeginEdit(visibleElements, width, height)
@@ -160,7 +186,7 @@ internal class InputSurfaceEditorView(context: Context) : FrameLayout(context) {
                     9 * resources.displayMetrics.density / height, corner) else null
                 if (aligned != null && (aligned.x != null && aligned.x != guideX || aligned.y != null && aligned.y != guideY)) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 guideX = aligned?.x; guideY = aligned?.y
-                val f = aligned?.element ?: next
+                val f = aligned?.element ?: next.takeIf { grid > 0f }?.let { onGrid(it, corner) } ?: next
                 val sx = f.width / e.width; val sy = f.height / e.height
                 onChange(original.map { it.copy(x = f.x + (it.x - e.x) * sx, y = f.y + (it.y - e.y) * sy, width = it.width * sx, height = it.height * sy) })
                 invalidate()

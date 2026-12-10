@@ -156,9 +156,30 @@ def ask(channel, request, timeout=TIMEOUT, claim=False):
     return wait(CLAIMED_TIMEOUT) if claim else None
 
 
+def guest_tempdir(prefix):
+    # Native guest sets TMPDIR to the Android rootfs path, which non-Bionic Wine cannot reach through Z:.
+    return tempfile.TemporaryDirectory(prefix=prefix, dir="/tmp" if os.path.isdir("/tmp") else None)
+
+
+def guest_path(unix):
+    root = os.environ.get("DDNATV_ROOT", "").rstrip("/")
+    if not root:
+        return unix
+    roots = [root]
+    # Android aliases /data/user/0 to /data/data, so native guest paths can carry either prefix.
+    if root.startswith("/data/user/0/"):
+        roots.append("/data/data/" + root[len("/data/user/0/"):])
+    elif root.startswith("/data/data/"):
+        roots.append("/data/user/0/" + root[len("/data/data/"):])
+    for prefix in roots:
+        if unix == prefix or unix.startswith(prefix + "/"):
+            return unix[len(prefix):] or "/"
+    return unix
+
+
 def windows_path(unix):
     tool = bionic_tool(os.environ.get("DD_STORE_PROTON", ""))
-    return (tool and bionic_path(tool, unix)) or "Z:" + unix.replace("/", "\\")
+    return (tool and bionic_path(tool, unix)) or "Z:" + guest_path(unix).replace("/", "\\")
 
 
 def bionic_tool(proton):
@@ -448,7 +469,7 @@ def rockstar_registry(folder, title, compat_data, proton, sdk_arch=None, launche
         return True
     if wait_for_server(pfx, 2):
         return all(set_value(reg, "[" + key.replace("\\", "\\\\") + "]", "InstallFolder", value) for key, value in entries)
-    with tempfile.TemporaryDirectory(prefix="droiddeck-rockstar-") as temp:
+    with guest_tempdir("droiddeck-rockstar-") as temp:
         path = Path(temp) / "install.reg"
         text = "Windows Registry Editor Version 5.00\r\n\r\n"
         text += "\r\n".join('[HKEY_LOCAL_MACHINE\\%s]\r\n"InstallFolder"="%s"\r\n' % (key, reg_escape(value)) for key, value in entries)
@@ -915,7 +936,7 @@ def provision_galaxy(compat_data, proton, timeout=90):
         stamp = version + " " + " ".join(hashlib.sha256(p.read_bytes()).hexdigest() for p in tools)
         if marker.is_file() and marker.read_text() == stamp and (data / "pfx/system.reg").is_file():
             return "ready"
-        with tempfile.TemporaryDirectory(prefix="droiddeck-galaxy-") as tmp:
+        with guest_tempdir("droiddeck-galaxy-") as tmp:
             folder = Path(tmp)
             result = folder / "result"
             bat = folder / "install.bat"
@@ -968,6 +989,7 @@ def prepare_gog(sidecar, compat_data, launch_dir):
 GOG_SCRIPTS = "goggame-*.script"
 GOG_REGISTRY_MARK = ".droiddeck-gog-registry"
 GOG_SUPPORT_MARK = ".droiddeck-gog-support"
+GOG_SAVE_PATH_MARK = ".droiddeck-gog-save-path"
 GOG_ROOTS = {"HKEY_LOCAL_MACHINE": "HKEY_LOCAL_MACHINE", "HKLM": "HKEY_LOCAL_MACHINE",
              "HKEY_CURRENT_USER": "HKEY_CURRENT_USER", "HKCU": "HKEY_CURRENT_USER",
              "HKEY_CLASSES_ROOT": "HKEY_CLASSES_ROOT", "HKCR": "HKEY_CLASSES_ROOT"}
@@ -1211,7 +1233,7 @@ def apply_gog_registry(folder, compat_data, proton, timeout=90, installation=Non
                 and set(expected) <= existing):
             return "ready" + note
         Path(compat_data).mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="droiddeck-gog-") as tmp:
+        with guest_tempdir("droiddeck-gog-") as tmp:
             source = Path(tmp) / "registry.reg"
             source.write_bytes(b"\xff\xfe" + text.encode("utf-16-le"))
             executable = pfx / "drive_c/windows/system32/reg.exe"
@@ -1362,7 +1384,7 @@ def ea_hardware(compat_data, proton, timeout=240):
     if not proton or not Path(proton).is_file():
         return {}, "no-proton"
     values = {}
-    with tempfile.TemporaryDirectory(prefix="droiddeck-ea-") as tmp:
+    with guest_tempdir("droiddeck-ea-") as tmp:
         folder = Path(tmp)
         lines = ["@echo off"]
         for key, cls, prop in EA_WMI:
@@ -1451,7 +1473,7 @@ def ea_registry(folder, sidecar, compat_data, proton, timeout=90):
     try:
         if marker.is_file() and marker.read_text() == stamp and (pfx / "system.reg").is_file():
             return "ready"
-        with tempfile.TemporaryDirectory(prefix="droiddeck-ea-") as tmp:
+        with guest_tempdir("droiddeck-ea-") as tmp:
             source = Path(tmp) / "registry.reg"
             source.write_bytes(b"\xff\xfe" + text.encode("utf-16-le"))
             executable = pfx / "drive_c/windows/system32/reg.exe"
@@ -1716,7 +1738,7 @@ def prepare_steam_ea(argv, compat_data, launch_dir):
     return REPLACED
 
 
-def gog_support_actions(folder):
+def gog_script_actions(folder, name):
     found = []
     for script in sorted(Path(folder).glob(GOG_SCRIPTS)):
         product = script.name[len("goggame-"):-len(".script")]
@@ -1726,17 +1748,34 @@ def gog_support_actions(folder):
             continue
         for action in actions if isinstance(actions, list) else []:
             install = action.get("install") if isinstance(action, dict) else None
-            if isinstance(install, dict) and install.get("action") == "supportData" \
+            if isinstance(install, dict) and install.get("action") == name \
                     and isinstance(install.get("arguments"), dict):
                 found.append((product, install["arguments"]))
     return found
 
 
+def gog_support_actions(folder):
+    return gog_script_actions(folder, "supportData")
+
+
+def gog_case_child(path, part):
+    exact = path / part
+    try:
+        if not exact.exists() and path.is_dir():
+            return next((child for child in path.iterdir() if child.name.lower() == part.lower()), exact)
+    except OSError:
+        pass
+    return exact
+
+
 def gog_support_bases(folder, product, pfx):
     user = Path(pfx) / "drive_c" / "users" / "steamuser"
     support = Path(folder) / "support" / product
+    appdata = gog_case_child(user, "AppData")
     return {"app": Path(folder), "supportdir": support, "support": support,
-            "userdocs": user / "Documents", "localappdata": user / "AppData" / "Local"}
+            "userdocs": gog_case_child(user, "Documents"),
+            "localappdata": gog_case_child(appdata, "Local"),
+            "userappdata": gog_case_child(appdata, "Roaming")}
 
 
 def gog_inside(path, base):
@@ -1755,10 +1794,7 @@ def gog_support_path(text, bases):
     base = bases[match.group(1).lower()]
     path = base
     for part in parts:
-        exact = path / part
-        if not exact.exists() and path.is_dir():
-            exact = next((child for child in path.iterdir() if child.name.lower() == part.lower()), exact)
-        path = exact
+        path = gog_case_child(path, part)
     if path != base and not gog_inside(path.parent, base):
         return None
     return path, base
@@ -1830,6 +1866,44 @@ def gog_support_data(folder, compat_data, proton):
     return "copied=%d%s" % (copied, note)
 
 
+def gog_save_paths(folder, compat_data, proton):
+    actions = gog_script_actions(folder, "savePath")
+    if not actions:
+        return "none"
+    pfx = Path(compat_data) / "pfx" if compat_data else None
+    if not pfx or not (pfx / "drive_c" / "users" / "steamuser").is_dir():
+        made = create_prefix(compat_data, proton)
+        if made not in ("present", "created") or not (pfx / "drive_c" / "users" / "steamuser").is_dir():
+            return "no-prefix"
+    stamp = hashlib.sha256(json.dumps(actions, sort_keys=True).encode("utf-8")).hexdigest()
+    marker = pfx / GOG_SAVE_PATH_MARK
+    try:
+        if marker.is_file() and marker.read_text() == stamp:
+            return "ready"
+    except OSError:
+        pass
+    paths = skipped = 0
+    for product, arguments in actions:
+        bases = gog_support_bases(folder, product, pfx)
+        found = gog_support_path(arguments.get("savePath") or arguments.get("target"), bases)
+        if found is None:
+            skipped += 1
+            continue
+        target, _root = found
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            paths += 1
+        except OSError:
+            skipped += 1
+    note = " skipped=%d" % skipped if skipped else ""
+    if not skipped:
+        try:
+            marker.write_text(stamp)
+        except OSError:
+            pass
+    return "paths=%d%s" % (paths, note)
+
+
 def main(argv):
     if os.environ.get("DROIDDECK_GOG_MAINTENANCE") == "1":
         return 0
@@ -1876,6 +1950,7 @@ def main(argv):
         prepare_gog(sidecar, compat_data, launch_dir)
         log("gog registry: " + apply_gog_registry(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
         log("gog support data: " + gog_support_data(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
+        log("gog save paths: " + gog_save_paths(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
     if store == "rockstar":
         if game not in ROCKSTAR_TITLES and not rockstar_sdk(folder, sidecar):
             if compat_data:

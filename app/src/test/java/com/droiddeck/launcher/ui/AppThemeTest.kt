@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.view.ContextThemeWrapper
 import com.droiddeck.launcher.R
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,5 +22,18 @@ class AppThemeTest {
         attrs.recycle()
         assertEquals(0xFF, Color.alpha(color))
         assertTrue(Color.luminance(color) < 0.1f)
+    }
+
+    @Test fun theStatusBarIsOpaqueAndDarkSoNothingLightShowsThroughIt() {
+        val themed = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.AppTheme)
+        val attrs = themed.obtainStyledAttributes(
+            intArrayOf(android.R.attr.statusBarColor, android.R.attr.windowLightStatusBar),
+        )
+        val color = attrs.getColor(0, Color.TRANSPARENT)
+        val lightIcons = attrs.getBoolean(1, true)
+        attrs.recycle()
+        assertEquals(0xFF, Color.alpha(color))
+        assertTrue(Color.luminance(color) < 0.1f)
+        assertFalse(lightIcons)
     }
 }
