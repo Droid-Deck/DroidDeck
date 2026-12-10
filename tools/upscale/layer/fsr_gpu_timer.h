@@ -80,9 +80,11 @@ static inline void wl_gpu_timer_pause(WlGpuTimer *t, const WlVkDispatch *vk, VkC
     vk->CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, t->pool, slot * 4u + 1u);
 }
 
+// Every caller resumes right after a vkCmdWaitEvents whose dstStageMask is COMPUTE_SHADER: a TOP_OF_PIPE write is
+// outside that wait's scope and can land before the event is set, so the resume uses the wait's stage.
 static inline void wl_gpu_timer_resume(WlGpuTimer *t, const WlVkDispatch *vk, VkCommandBuffer cb, uint32_t slot) {
     if (!t || !t->enabled) return;
-    vk->CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, t->pool, slot * 4u + 2u);
+    vk->CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, t->pool, slot * 4u + 2u);
     t->slot_used[slot] = 2u;
 }
 
