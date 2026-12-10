@@ -6,6 +6,7 @@ import android.os.Looper
 import com.droiddeck.launcher.frontend.LinuxAppShortcuts
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.UserApps
+import com.droiddeck.launcher.session.LaunchCoordinator
 import com.droiddeck.launcher.session.LaunchTicket
 import com.droiddeck.launcher.session.LoadingState
 import com.droiddeck.launcher.session.ProtonExtras
@@ -155,8 +156,12 @@ class CompatLaunchTest {
         ReflectionHelpers.callInstanceMethod<Void>(activity, "setLinuxAppLookupTicket",
             ReflectionHelpers.ClassParameter.from(LaunchTicket::class.java, ticket))
         protons.protonBusyId = null
-        activity.startActivity(request("newer"))
-        assertEquals("newer", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
+        val coordinator = ReflectionHelpers.getField<LaunchCoordinator<Intent, Any>>(activity, "launchCoordinator")
+        val preparing = coordinator.beginLaunch()
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "launchProgram",
+            ReflectionHelpers.ClassParameter.from(String::class.java, "newer"))
+        assertEquals("newer", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_PROGRAM))
+        assertFalse(coordinator.isCurrent(preparing))
 
         val previousToast = ShadowToast.getTextOfLatestToast()
         ReflectionHelpers.callInstanceMethod<Void>(activity, "finishLinuxAppLookup",
