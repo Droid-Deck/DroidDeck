@@ -490,6 +490,22 @@ object UpscaleComponent {
         }.onFailure { Log.w(TAG, "could not write the upscaler control file", it) }
     }
 
+    /** The engine in the control file now: droiddeck-game-env's at launch, or the in-game menu's since. */
+    fun liveEngine(context: Context): GameUpscaler.Engine? = runCatching {
+        File(runDir(context), "ctrl").readLines().firstOrNull { it.startsWith("backend=") }
+            ?.substringAfter('=')?.let { GameUpscaler.Engine.byId(it) }
+    }.getOrNull()
+
+    /**
+     * Intel's XeSS runtime was there before the last launch, so droiddeck-game-env put it in that game's prefix. A
+     * running game only loads it from there: one fetched later reaches the game at its next launch.
+     */
+    fun xessPlaced(context: Context): Boolean {
+        if (!filesReady(context, setOf(Group.XESS))) return false
+        val launched = launchScan(context)?.timestampMs ?: return true
+        return FILES.filter { it.group == Group.XESS }.all { File(dataDir(context), it.relative).lastModified() <= launched }
+    }
+
     /** What the layer reports, if it wrote in the last few seconds. */
     fun status(context: Context, nowMs: Long = System.currentTimeMillis()): GameUpscaler.Status? {
         val file = File(runDir(context), "status")
