@@ -592,6 +592,11 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
         }
         if (copy_w > bw - ox) copy_w = bw - ox;
         if (copy_h > bh - oy) copy_h = bh - oy;
+    } else if (!out_known && (frame->output.subrect_x || frame->output.subrect_y)) {
+        // Untracked image (the layer tracks a limited number): its extent is unknown, so a copy at a non-zero origin
+        // could reach past the edge.
+        if (out_reason) *out_reason = "fsr3_output_rect_unknown";
+        return 0;
     }
 
     wl_retire_poll(g->vk.retire);
