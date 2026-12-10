@@ -41,6 +41,7 @@ struct WlFsr4Pipeline {
     WlSgsr2Gpu *sgsr2_gpu;
     int sgsr2_gpu_tried;
     int last_engine;
+    int history_stale;       /* frames went out unscaled (Off): the next upscaled frame starts a new history */
     int turnip;              /* -1 = not asked yet */
     int full_dx12_logged;
     /* Game threads can record dispatches into different command buffers at the same time. */
@@ -551,6 +552,7 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
 
     // Live OFF switch from Winlator's in-game left sidebar
     if (force_bypass) {
+        p->history_stale = 1;
         if (dst_no_xfer) {
             res->rc = WL_FSR4_DISPATCH_UNSUPPORTED;
             res->backend_tag = "Off";
@@ -595,13 +597,16 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
     }
 
     // Handle live backend switching with clean history reset (no ghost frames on mode change)
-    if (p->last_engine >= 0 && p->last_engine != backend) {
+    int switched = p->last_engine >= 0 && p->last_engine != backend;
+    if (switched)
         F4_LOGI("Live backend switch: %s -> %s",
                 backend_display_name(p->last_engine), backend_display_name(backend));
+    if (switched || p->history_stale) {
         wl_fsr3_gpu_reset(p->fsr3_gpu);
         wl_sgsr2_gpu_reset(p->sgsr2_gpu);
         wl_fsr412_lite_reset(p->fsr412_lite);
         wl_fsr411_full_gpu_reset(p->fsr411_full);
+        p->history_stale = 0;
     }
     p->last_engine = backend;
 
