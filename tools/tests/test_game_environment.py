@@ -236,6 +236,23 @@ class UpscalerSettingsTest(unittest.TestCase):
         self.assertEqual(b"someone else's nvngx", (system32 / "nvngx.dll").read_bytes())
 
 
+    def test_a_foreign_nvapi_is_kept_aside_in_dlss_mode_and_back_after_it(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        system32 = Path(prefix, "pfx/drive_c/windows/system32")
+        system32.mkdir(parents=True)
+        (system32 / "nvapi64.dll").write_bytes(b"MZ-dxvk-nvapi")
+        for name in ("nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll"):
+            Path(self.root, "bridges/x86_64-windows", name).write_bytes(b"MZ-v1-" + name.encode())
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        self.assertEqual(b"MZ-v1-nvapi64.dll", (system32 / "nvapi64.dll").read_bytes())
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        self.assertEqual(b"MZ-dxvk-nvapi", (system32 / ("nvapi64.dll" + MODULE["UPSCALE_NGX_SAVED"])).read_bytes())
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr"}, prefix)
+        self.assertEqual(b"MZ-dxvk-nvapi", (system32 / "nvapi64.dll").read_bytes())
+        self.assertFalse((system32 / ("nvapi64.dll" + MODULE["UPSCALE_NGX_SAVED"])).exists())
+        self.assertFalse((system32 / "_nvngx.dll").exists())
+
     def test_our_ngx_copies_go_after_a_newer_bridge_pack_but_replaced_ones_stay(self):
         prefix = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, prefix, True)

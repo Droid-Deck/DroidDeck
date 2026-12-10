@@ -1260,6 +1260,7 @@ def upscale_link(source, target, hard_link=True):
 # the upscaler already on; Bright Memory: Infinite's prefix predates it: "Failed to initialize NVAPI", then NGX
 # "failed to load C:\windows\system32\_nvngx.dll". With these four in system32 NGX reports "DLSS supported 1".
 UPSCALE_NGX_FILES = ("nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll")
+UPSCALE_NGX_SAVED = ".droiddeck-saved"
 UPSCALE_NGX_RECORD = ".droiddeck-upscale-ngx"
 
 
@@ -1289,8 +1290,15 @@ def upscale_ngx_files(prefix, bridges, dlss):
     for name in UPSCALE_NGX_FILES:
         source = os.path.join(bridges, "x86_64-windows", name)
         target = os.path.join(system32, name)
+        saved = target + UPSCALE_NGX_SAVED
         if dlss:
             if os.path.isfile(source):
+                # Someone else's file there (e.g. Proton's dxvk-nvapi nvapi64.dll) is kept aside and comes back when
+                # the game leaves DLSS mode.
+                recorded = owned.get(name)
+                if (os.path.isfile(target) and not upscale_same_file(source, target)
+                        and not (recorded and upscale_file_digest(target) == recorded)):
+                    os.replace(target, saved)
                 # A copy, not a hard link: something writing over the prefix's nvapi64.dll in place must not change
                 # DroidDeck's staged bridge.
                 upscale_link(source, target, hard_link=False)
@@ -1299,12 +1307,10 @@ def upscale_ngx_files(prefix, bridges, dlss):
         recorded = owned.pop(name, None)
         if not os.path.isfile(target):
             continue
-        if recorded and upscale_file_digest(target) == recorded:
+        if (recorded and upscale_file_digest(target) == recorded) or upscale_same_file(source, target):
             os.unlink(target)
-        elif os.path.isfile(source) and os.path.getsize(target) == os.path.getsize(source):
-            with open(source, "rb") as a, open(target, "rb") as b:
-                if a.read() == b.read():
-                    os.unlink(target)
+            if os.path.isfile(saved):
+                os.replace(saved, target)
     if owned != before:
         if owned:
             staged = record + ".%d" % os.getpid()
