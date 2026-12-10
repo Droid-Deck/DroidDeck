@@ -6,6 +6,7 @@ import android.os.Looper
 import com.droiddeck.launcher.frontend.LinuxAppShortcuts
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.UserApps
+import com.droiddeck.launcher.session.LaunchTicket
 import com.droiddeck.launcher.session.LoadingState
 import com.droiddeck.launcher.session.ProtonExtras
 import com.droiddeck.launcher.session.SessionService
@@ -145,6 +146,27 @@ class CompatLaunchTest {
         protons.protonBusyId = null
         advance()
         assertEquals("first", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
+    }
+
+    @Test fun aNewerDirectLaunchSupersedesTheShortcutLookup() {
+        val source = Intent(Intent.ACTION_VIEW)
+        activity.intent = source
+        val ticket = ReflectionHelpers.callInstanceMethod<LaunchTicket>(activity, "beginUiLaunch")
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "setLinuxAppLoading",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, true))
+        protons.protonBusyId = null
+        activity.startActivity(request("newer"))
+        assertEquals("newer", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
+
+        val previousToast = ShadowToast.getTextOfLatestToast()
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "finishLinuxAppLookup",
+            ReflectionHelpers.ClassParameter.from(Intent::class.java, source),
+            ReflectionHelpers.ClassParameter.from(LaunchTicket::class.java, ticket),
+            ReflectionHelpers.ClassParameter.from(LinuxAppShortcuts.Resolution::class.java,
+                LinuxAppShortcuts.Resolution.Unavailable(R.string.linux_app_shortcut_missing)))
+        assertNull(source.action)
+        assertFalse(ReflectionHelpers.callInstanceMethod<Boolean>(activity, "getLinuxAppLoading"))
+        assertEquals(previousToast, ShadowToast.getTextOfLatestToast())
     }
 
     @Test fun anInstallOutsideTheLauncherUsesIndeterminateProgress() {

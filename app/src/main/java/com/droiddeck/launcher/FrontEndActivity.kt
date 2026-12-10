@@ -796,6 +796,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         if (intent?.component?.className == SessionActivity::class.java.name) {
             if (flood != null) return
+            if (linuxAppLoading && !LinuxAppShortcuts.isSessionShortcut(intent)) beginUiLaunch()
             val from = com.droiddeck.launcher.ui.LaunchOrigin.take()
             if (from != null && !SessionState.running && com.droiddeck.launcher.ui.Motion.scale != 0f) {
                 flood = PendingFlood(from, intent)
@@ -1037,6 +1038,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var linuxAppLoading by mutableStateOf(false)
 
     private fun readLinuxAppShortcut(request: Intent) {
+        val ticket = beginUiLaunch()
         val target = LinuxAppShortcuts.parse(request.dataString)
         gameLinkReading = false
         shortcutPicker = false
@@ -1050,19 +1052,23 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     LinuxAppShortcuts.Resolution.Unavailable(R.string.linux_app_shortcut_missing)
                 }
             }
-            lifecycle.withResumed {
-                if (intent !== request || isFinishing) return@withResumed
-                request.action = null
-                request.data = null
-                linuxAppLoading = false
-                when (result) {
-                    is LinuxAppShortcuts.Resolution.Ready -> launchResolvedLinuxShortcut(result)
-                    is LinuxAppShortcuts.Resolution.Unavailable ->
-                        android.widget.Toast.makeText(this@FrontEndActivity, result.message, android.widget.Toast.LENGTH_LONG).show()
-                }
-                syncDualPanel()
+            lifecycle.withResumed { finishLinuxAppLookup(request, ticket, result) }
+        }
+    }
+
+    private fun finishLinuxAppLookup(request: Intent, ticket: LaunchTicket, result: LinuxAppShortcuts.Resolution) {
+        if (intent !== request || isFinishing) return
+        request.action = null
+        request.data = null
+        linuxAppLoading = false
+        if (launchCoordinator.isCurrent(ticket)) {
+            when (result) {
+                is LinuxAppShortcuts.Resolution.Ready -> launchResolvedLinuxShortcut(result)
+                is LinuxAppShortcuts.Resolution.Unavailable ->
+                    android.widget.Toast.makeText(this, result.message, android.widget.Toast.LENGTH_LONG).show()
             }
         }
+        syncDualPanel()
     }
 
     private fun showMissingLinuxShortcut() =
