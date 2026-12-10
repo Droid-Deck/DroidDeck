@@ -284,6 +284,9 @@ static void f411_free_buf(WlFsr411FullGpu *p, F411Buf *b) {
     memset(b, 0, sizeof *b);
 }
 
+static void f411_free_img(WlFsr411FullGpu *p, F411Img *im);
+
+// On failure nothing stays allocated and *out is zeroed, so a retry can call it again.
 static int f411_make_img(WlFsr411FullGpu *p, uint32_t w, uint32_t h, VkFormat fmt, VkImageUsageFlags usage, F411Img *out) {
     memset(out, 0, sizeof *out);
     out->w = w; out->h = h; out->fmt = fmt;
@@ -294,21 +297,24 @@ static int f411_make_img(WlFsr411FullGpu *p, uint32_t w, uint32_t h, VkFormat fm
         .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
-    if (p->vk.CreateImage(p->vk.device, &ci, NULL, &out->img) != VK_SUCCESS) return 0;
+    if (p->vk.CreateImage(p->vk.device, &ci, NULL, &out->img) != VK_SUCCESS) { out->img = VK_NULL_HANDLE; goto fail; }
     VkMemoryRequirements mr;
     p->vk.GetImageMemoryRequirements(p->vk.device, out->img, &mr);
     uint32_t mt = f411_pick_mem(&p->memp, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (mt == UINT32_MAX) return 0;
+    if (mt == UINT32_MAX) goto fail;
     VkMemoryAllocateInfo ai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, mr.size, mt };
-    if (p->vk.AllocateMemory(p->vk.device, &ai, NULL, &out->mem) != VK_SUCCESS ||
-        p->vk.BindImageMemory(p->vk.device, out->img, out->mem, 0) != VK_SUCCESS) return 0;
+    if (p->vk.AllocateMemory(p->vk.device, &ai, NULL, &out->mem) != VK_SUCCESS) { out->mem = VK_NULL_HANDLE; goto fail; }
+    if (p->vk.BindImageMemory(p->vk.device, out->img, out->mem, 0) != VK_SUCCESS) goto fail;
     VkImageViewCreateInfo vi = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = out->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt,
         .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
     };
-    if (p->vk.CreateImageView(p->vk.device, &vi, NULL, &out->view) != VK_SUCCESS) return 0;
+    if (p->vk.CreateImageView(p->vk.device, &vi, NULL, &out->view) != VK_SUCCESS) { out->view = VK_NULL_HANDLE; goto fail; }
     return 1;
+fail:
+    f411_free_img(p, out);
+    return 0;
 }
 
 static void f411_free_img(WlFsr411FullGpu *p, F411Img *im) {
