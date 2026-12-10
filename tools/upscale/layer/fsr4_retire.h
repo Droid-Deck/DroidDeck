@@ -18,7 +18,9 @@
 //   3. Release: instead of destroying a resource an unfinished recording may use, defer it with its newest token:
 //          wl_retire_defer_destroy(vk->retire, tok, WL_RETIRE_IMAGE_VIEW, (uint64_t)(uintptr_t)view);
 //      or wl_retire_defer(vk->retire, tok, fn, ctx, arg) for anything else. A deferral runs once tok and every
-//      recording marked before it are done (wl_retire_done_through); at once when that already holds.
+//      recording marked before it are done (wl_retire_done_through); at once when that already holds. A deferral
+//      returns 0 only when the tracker is out of memory: the object is then still the caller's, to keep (never to
+//      destroy while a recording may use it).
 //   4. Engine teardown runs after wl_retire_flush (device idle): destroy directly there.
 //
 // Rules:
@@ -64,8 +66,12 @@ typedef enum {
 WlRetireToken wl_retire_mark(WlRetire *r, VkCommandBuffer cb);
 int           wl_retire_done(WlRetire *r, WlRetireToken tok);
 int           wl_retire_done_through(WlRetire *r, WlRetireToken tok);
-void          wl_retire_defer(WlRetire *r, WlRetireToken tok, WlRetireFn fn, void *ctx, uint64_t arg);
-void          wl_retire_defer_destroy(WlRetire *r, WlRetireToken tok, WlRetireObject kind, uint64_t handle);
+// 1 = queued (or run at once); 0 = the tracker is out of memory: nothing was queued, the caller still owns the objects.
+int           wl_retire_defer(WlRetire *r, WlRetireToken tok, WlRetireFn fn, void *ctx, uint64_t arg);
+int           wl_retire_defer_destroy(WlRetire *r, WlRetireToken tok, WlRetireObject kind, uint64_t handle);
+// Both or neither (an image and its memory).
+int           wl_retire_defer_destroy2(WlRetire *r, WlRetireToken tok, WlRetireObject kind1, uint64_t handle1,
+                                       WlRetireObject kind2, uint64_t handle2);
 void          wl_retire_poll(WlRetire *r);
 
 // ---- Layer API (fsr4_layer.c hooks; next-layer entry points) ----

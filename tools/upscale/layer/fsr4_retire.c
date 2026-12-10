@@ -348,28 +348,44 @@ int wl_retire_done_through(WlRetire *r, WlRetireToken tok) {
     return done;
 }
 
-void wl_retire_defer(WlRetire *r, WlRetireToken tok, WlRetireFn fn, void *ctx, uint64_t arg) {
-    if (!fn) return;
+// Queues the n (at most 2) releases on tok, all or none. 1 = queued, or run at once when tok is done; 0 = out of
+// memory: nothing queued and nothing run, the caller keeps the objects.
+static int defer_n(WlRetire *r, WlRetireToken tok, uint32_t n, const WlRetireFn *fn, void *const *ctx, const uint64_t *arg) {
     if (r && tok) {
         pthread_mutex_lock(&r->mu);
         if (!done_through_locked(r, tok)) {
-            Deferred *d = (Deferred *)malloc(sizeof *d);
-            if (d) {
-                *d = (Deferred){NULL, tok, fn, ctx, arg};
+            Deferred *d[2] = {NULL, NULL};
+            for (uint32_t i = 0; i < n; i++) {
+                if (!fn[i]) continue;
+                d[i] = (Deferred *)malloc(sizeof *d[i]);
+                if (!d[i]) {
+                    pthread_mutex_unlock(&r->mu);
+                    for (uint32_t k = 0; k < i; k++) free(d[k]);
+                    dd_upscale_log(DD_LOG_WARN, RT_TAG, "out of memory: a release waiting for the GPU is not queued");
+                    return 0;
+                }
+            }
+            for (uint32_t i = 0; i < n; i++) {
+                if (!d[i]) continue;
+                *d[i] = (Deferred){NULL, tok, fn[i], ctx[i], arg[i]};
                 Deferred **at = tok == TOK_UNTRACKED ? &r->orphans : &r->deferred;
                 if (tok != TOK_UNTRACKED) while (*at && (*at)->tok <= tok) at = &(*at)->next;
-                d->next = *at;
-                *at = d;
-            } else {
-                // Leaked rather than released while the GPU may still use it.
-                dd_upscale_log(DD_LOG_WARN, RT_TAG, "out of memory: a release waiting for the GPU is dropped");
+                d[i]->next = *at;
+                *at = d[i];
             }
             pthread_mutex_unlock(&r->mu);
-            return;
+            return 1;
         }
         pthread_mutex_unlock(&r->mu);
     }
-    fn(ctx, arg);
+    for (uint32_t i = 0; i < n; i++) {
+        if (fn[i]) fn[i](ctx[i], arg[i]);
+    }
+    return 1;
+}
+
+int wl_retire_defer(WlRetire *r, WlRetireToken tok, WlRetireFn fn, void *ctx, uint64_t arg) {
+    return defer_n(r, tok, 1, &fn, &ctx, &arg);
 }
 
 static void destroy_image_view(void *ctx, uint64_t h) {
@@ -389,16 +405,28 @@ static void free_memory(void *ctx, uint64_t h) {
     r->vk.FreeMemory(r->vk.device, (VkDeviceMemory)(uintptr_t)h, NULL);
 }
 
-void wl_retire_defer_destroy(WlRetire *r, WlRetireToken tok, WlRetireObject kind, uint64_t handle) {
-    if (!r || !handle) return;
-    WlRetireFn fn = NULL;
+static WlRetireFn destroy_fn(const WlRetire *r, WlRetireObject kind) {
     switch (kind) {
-        case WL_RETIRE_IMAGE_VIEW: fn = r->vk.DestroyImageView ? destroy_image_view : NULL; break;
-        case WL_RETIRE_IMAGE:      fn = r->vk.DestroyImage ? destroy_image : NULL; break;
-        case WL_RETIRE_BUFFER:     fn = r->vk.DestroyBuffer ? destroy_buffer : NULL; break;
-        case WL_RETIRE_MEMORY:     fn = r->vk.FreeMemory ? free_memory : NULL; break;
+        case WL_RETIRE_IMAGE_VIEW: return r->vk.DestroyImageView ? destroy_image_view : NULL;
+        case WL_RETIRE_IMAGE:      return r->vk.DestroyImage ? destroy_image : NULL;
+        case WL_RETIRE_BUFFER:     return r->vk.DestroyBuffer ? destroy_buffer : NULL;
+        case WL_RETIRE_MEMORY:     return r->vk.FreeMemory ? free_memory : NULL;
     }
-    wl_retire_defer(r, tok, fn, r, handle);
+    return NULL;
+}
+
+int wl_retire_defer_destroy(WlRetire *r, WlRetireToken tok, WlRetireObject kind, uint64_t handle) {
+    if (!r || !handle) return 1;
+    return wl_retire_defer(r, tok, destroy_fn(r, kind), r, handle);
+}
+
+int wl_retire_defer_destroy2(WlRetire *r, WlRetireToken tok, WlRetireObject kind1, uint64_t handle1,
+                             WlRetireObject kind2, uint64_t handle2) {
+    if (!r) return 1;
+    WlRetireFn fn[2] = { handle1 ? destroy_fn(r, kind1) : NULL, handle2 ? destroy_fn(r, kind2) : NULL };
+    void *ctx[2] = { r, r };
+    uint64_t arg[2] = { handle1, handle2 };
+    return defer_n(r, tok, 2, fn, ctx, arg);
 }
 
 void wl_retire_poll(WlRetire *r) {

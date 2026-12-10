@@ -71,16 +71,20 @@ static void blank_depth_free(WlFsr4Pipeline *p) {
 }
 
 /* The work is recorded into the game's command buffers, which may not have run (or been submitted) yet: a replaced
- * image goes once every recording that used it is done. The engines drop their views of it first. */
-static void blank_depth_retire(WlFsr4Pipeline *p) {
+ * image goes once every recording that used it is done. The engines drop their views of it first. 0 = the release
+ * could not be queued (out of memory): the image stays. */
+static int blank_depth_retire(WlFsr4Pipeline *p) {
     wl_fsr3_gpu_forget_image(p->fsr3_gpu, p->blank_depth);
     if (p->fsr412_lite) wl_fsr412_lite_forget_image(p->fsr412_lite, p->blank_depth);
     if (p->fsr411_full) wl_fsr411_full_gpu_forget_image(p->fsr411_full, p->blank_depth);
-    wl_retire_defer_destroy(p->vk.retire, p->blank_depth_tok, WL_RETIRE_IMAGE, (uint64_t)(uintptr_t)p->blank_depth);
-    wl_retire_defer_destroy(p->vk.retire, p->blank_depth_tok, WL_RETIRE_MEMORY, (uint64_t)(uintptr_t)p->blank_depth_mem);
+    if (!wl_retire_defer_destroy2(p->vk.retire, p->blank_depth_tok,
+                                  WL_RETIRE_IMAGE, (uint64_t)(uintptr_t)p->blank_depth,
+                                  WL_RETIRE_MEMORY, (uint64_t)(uintptr_t)p->blank_depth_mem))
+        return 0;
     p->blank_depth = VK_NULL_HANDLE; p->blank_depth_mem = VK_NULL_HANDLE;
     p->blank_depth_w = p->blank_depth_h = 0;
     p->blank_depth_tok = 0;
+    return 1;
 }
 
 static VkImage blank_depth_use(WlFsr4Pipeline *p, VkCommandBuffer cb) {
@@ -95,7 +99,7 @@ static VkImage blank_depth_use(WlFsr4Pipeline *p, VkCommandBuffer cb) {
 static VkImage blank_depth_get(WlFsr4Pipeline *p, VkCommandBuffer cb, uint32_t w, uint32_t h, int inverted) {
     if (p->blank_depth && p->blank_depth_w == w && p->blank_depth_h == h && p->blank_depth_far_zero == inverted)
         return blank_depth_use(p, cb);
-    if (p->blank_depth) blank_depth_retire(p);
+    if (p->blank_depth && !blank_depth_retire(p)) return VK_NULL_HANDLE;
     if (!p->vk.CmdClearDepthStencilImage || !p->vk.GetPhysicalDeviceMemoryProperties) return VK_NULL_HANDLE;
     VkImageCreateInfo ici = {
         VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
