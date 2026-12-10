@@ -295,7 +295,7 @@ internal fun ProgressLabel(label: @Composable (Modifier) -> Unit, progress: Floa
 }
 
 @Composable
-internal fun SecondaryButton(text: String, enabled: Boolean = true, compact: Boolean = false, modifier: Modifier = Modifier, progress: Float? = null, onClick: () -> Unit) {
+internal fun SecondaryButton(text: String, enabled: Boolean = true, compact: Boolean = false, modifier: Modifier = Modifier, progress: Float? = null, main: Boolean = false, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pill = LocalPillButtons.current
     val shape = if (pill) CircleShape else Shape12
@@ -305,9 +305,16 @@ internal fun SecondaryButton(text: String, enabled: Boolean = true, compact: Boo
     val scale by animateFloatAsState(if (pressed) 0.955f else if (hot) 1.02f else 1f, Motion.sp(0.5f, Spring.StiffnessMedium), label = "secScale")
     val pal = LocalPalette.current
     val fill by animateColorAsState(if (hot) pal.signal.copy(alpha = 0.14f) else Color.White.copy(alpha = if (pill) 0.09f else 0.03f), Motion.tw(250), label = "secFill")
+    val frontFocus = if (main) LocalFrontFocus.current else null
+    if (frontFocus != null) DisposableEffect(Unit) {
+        frontFocus.primaryAttached++
+        onDispose { frontFocus.primaryAttached-- }
+    }
+    val track = if (frontFocus == null) Modifier.paneItem("btn:$text")
+    else Modifier.focusRequester(frontFocus.primary).onFocusChanged { if (it.isFocused) frontFocus.last = FrontFocus.PRIMARY }
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.paneItem("btn:$text").downToFirstTile().heightIn(min = if (pill) 40.dp else if (compact) 44.dp else 48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(shape).background(fill).glideBorder(hot, shape, pal.signal, if (pill) Color.White.copy(alpha = 0.14f) else pal.line2)
+        modifier = modifier.then(track).downToFirstTile().heightIn(min = if (pill) 40.dp else if (compact) 44.dp else 48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(shape).background(fill).glideBorder(hot, shape, pal.signal, if (pill) Color.White.copy(alpha = 0.14f) else pal.line2)
             // The label always gets a layer of its own: sharing one with the fill and outline, they did not draw under the agent's latest reply.
             .graphicsLayer { alpha = if (enabled) 1f else 0.5f }
             .hoverable(src).clickable(role = androidx.compose.ui.semantics.Role.Button, interactionSource = src, indication = LocalIndication.current, enabled = enabled, onClick = onClick)
