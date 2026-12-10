@@ -1059,6 +1059,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (intent !== request || isFinishing || linuxAppLookupTicket !== ticket) return
         request.action = null
         request.data = null
+        linuxAppLookup = null
         linuxAppLookupTicket = null
         if (launchCoordinator.isCurrent(ticket)) {
             when (result) {
@@ -1068,6 +1069,19 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             }
         }
         syncDualPanel()
+    }
+
+    private fun retireLinuxAppLookup(): Boolean {
+        if (linuxAppLookupTicket == null) return false
+        // An unresolved shortcut must not be replayed if Android recreates this activity.
+        intent?.takeIf(LinuxAppShortcuts::accepts)?.apply {
+            action = null
+            data = null
+        }
+        linuxAppLookup?.cancel()
+        linuxAppLookup = null
+        linuxAppLookupTicket = null
+        return true
     }
 
     private fun showMissingLinuxShortcut() =
@@ -1110,6 +1124,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val ticket = launchCoordinator.beginLaunch()
         dropped?.let { if (intent === it.owner) clearGameLinkIntent(it.owner) }
         if (LinuxAppShortcuts.isSessionShortcut(pendingSwitch)) pendingSwitch = null
+        if (retireLinuxAppLookup()) syncDualPanel()
         return ticket
     }
 
@@ -2217,8 +2232,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        linuxAppLookup?.cancel()
-        linuxAppLookupTicket = null
+        retireLinuxAppLookup()
         if (LinuxAppShortcuts.isSessionShortcut(pendingSwitch)) pendingSwitch = null
         setIntent(intent)
         supersedeUncommittedLaunch()

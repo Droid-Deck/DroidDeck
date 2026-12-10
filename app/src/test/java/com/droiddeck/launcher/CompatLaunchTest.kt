@@ -150,7 +150,8 @@ class CompatLaunchTest {
     }
 
     @Test fun aNewerDirectLaunchSupersedesTheShortcutLookup() {
-        val source = Intent(Intent.ACTION_VIEW)
+        val source = Intent(Intent.ACTION_VIEW,
+            android.net.Uri.parse("droiddeck://app/script:editor/0123456789abcdef0123456789abcdef"))
         activity.intent = source
         val ticket = ReflectionHelpers.callInstanceMethod<LaunchTicket>(activity, "beginUiLaunch")
         ReflectionHelpers.callInstanceMethod<Void>(activity, "setLinuxAppLookupTicket",
@@ -162,6 +163,9 @@ class CompatLaunchTest {
             ReflectionHelpers.ClassParameter.from(String::class.java, "newer"))
         assertEquals("newer", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_PROGRAM))
         assertFalse(coordinator.isCurrent(preparing))
+        assertFalse(LinuxAppShortcuts.accepts(activity.intent))
+        assertNull(activity.intent.data)
+        assertNull(ReflectionHelpers.callInstanceMethod<LaunchTicket?>(activity, "getLinuxAppLookupTicket"))
 
         val previousToast = ShadowToast.getTextOfLatestToast()
         ReflectionHelpers.callInstanceMethod<Void>(activity, "finishLinuxAppLookup",
@@ -170,7 +174,6 @@ class CompatLaunchTest {
             ReflectionHelpers.ClassParameter.from(LinuxAppShortcuts.Resolution::class.java,
                 LinuxAppShortcuts.Resolution.Unavailable(R.string.linux_app_shortcut_missing)))
         assertNull(source.action)
-        assertNull(ReflectionHelpers.callInstanceMethod<LaunchTicket?>(activity, "getLinuxAppLookupTicket"))
         assertEquals(previousToast, ShadowToast.getTextOfLatestToast())
     }
 
