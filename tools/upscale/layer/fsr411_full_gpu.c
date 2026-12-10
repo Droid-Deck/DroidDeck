@@ -1524,6 +1524,10 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             };
             p->vk.CmdCopyImage(cb, p->img_exp_out.img, VK_IMAGE_LAYOUT_GENERAL,
                                p->img_exp_out.img, VK_IMAGE_LAYOUT_GENERAL, 1, &shift);
+            // The copy reads texel 0 before the blit below overwrites it.
+            f411_img_bar2(p, cb, p->img_exp_out.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                          VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
         }
         VkImageBlit eblit = {
             .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffsets = { {0, 0, 0}, {1, 1, 1} },
