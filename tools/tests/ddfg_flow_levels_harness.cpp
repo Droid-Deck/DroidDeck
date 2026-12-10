@@ -804,6 +804,29 @@ int main(int argc, char **argv) {
             }
             gpu_pending = false;
         }
+        if (mode == "reuse-edge-cases") {
+            ddfg::FrameGen fg;
+            initialize(fg);
+            auto tagged = [&](uint64_t prev_id, uint64_t curr_id) -> unsigned {
+                gpu_pending = false;
+                recorded_ops.clear();
+                const auto first = dispatches.size();
+                assert(fg.record(reinterpret_cast<VkCommandBuffer>(1), external_image(width, height),
+                                 external_image(width, height), external_image(width, height),
+                                 0.5f, 0, 0, false, prev_id, curr_id));
+                fg.commitRecorded();
+                recorded_ops.clear();
+                clear_external_images();
+                gpu_pending = true;
+                return static_cast<unsigned>(dispatches.size() - first);
+            };
+            const unsigned full = tagged(10, 11);
+            assert(tagged(11, 12) < full);
+            assert(tagged(0, 0) == full);
+            assert(tagged(12, 13) == full);
+            assert(tagged(13, 14) < full);
+            gpu_pending = false;
+        }
         record_ops = false;
         check_empty();
         std::printf("PASS cold=%u steady=%u cold_barriers=%u steady_barriers=%u\n",

@@ -423,6 +423,9 @@ bool FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
                 reusePrev = true;
             }
         }
+        if (!reusePrev) {
+            invalidatePyramids();
+        }
         const int prevBank = 1 - currBank;
 
         bool gmEngaged = updateGlobalMotion(gmSlot, extent_);
