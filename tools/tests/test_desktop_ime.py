@@ -173,6 +173,63 @@ class DesktopImeTest(unittest.TestCase):
         self.assertEqual(b'\x00', self.send_text('abc'))
         self.assert_compositor_quiet()
 
+    def test_text_goes_to_the_field_focused_when_the_frame_completes(self):
+        self.focus(serial=3)
+        data = 'abc'.encode('utf-8')
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(client.close)
+        client.settimeout(5)
+        client.connect(str(self.session / 'ime-text.sock'))
+        client.sendall(struct.pack('>I', len(data)))
+        time.sleep(0.1)
+        self.server.sendall(message(3, 1, struct.pack('<I', 100)) + message(3, 0, struct.pack('<I', 101))
+                            + message(101, 4, struct.pack('<I', 8)))
+        self.assertEqual(message(100, 0), self.read(8))
+        time.sleep(0.1)
+        client.sendall(data)
+        expected = self.commit_message(101, 8, 'abc')
+        self.assertEqual(expected, self.read(len(expected)))
+        self.answer_sync(4)
+        self.assertEqual(b'\x01', client.recv(1))
+
+    def test_text_is_refused_when_the_field_closes_before_the_frame_completes(self):
+        self.focus()
+        data = 'abc'.encode('utf-8')
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(client.close)
+        client.settimeout(5)
+        client.connect(str(self.session / 'ime-text.sock'))
+        client.sendall(struct.pack('>I', len(data)))
+        time.sleep(0.1)
+        self.server.sendall(message(3, 1, struct.pack('<I', 100)))
+        self.assertEqual(message(100, 0), self.read(8))
+        time.sleep(0.1)
+        client.sendall(data)
+        self.assertEqual(b'\x00', client.recv(1))
+        self.assert_compositor_quiet()
+
+    def test_a_field_closed_before_the_commit_is_processed_is_not_reported_as_delivered(self):
+        self.focus(serial=2)
+        with self.open_text('abc') as client:
+            expected = self.commit_message(100, 2, 'abc')
+            self.assertEqual(expected, self.read(len(expected)))
+            self.assertEqual(message(1, 0, struct.pack('<I', 4)), self.read(12))
+            self.server.sendall(message(3, 1, struct.pack('<I', 100)))
+            self.assertEqual(message(100, 0), self.read(8))
+            self.server.sendall(message(4, 0, struct.pack('<I', 0)) + message(1, 1, struct.pack('<I', 4)))
+            self.assertEqual(b'\x00', client.recv(1))
+
+    def test_a_stalled_text_client_does_not_block_the_compositor_connection(self):
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(client.close)
+        client.settimeout(5)
+        client.connect(str(self.session / 'ime-text.sock'))
+        client.sendall(b'\x00\x00')
+        time.sleep(0.05)
+        self.server.sendall(message(3, 0, struct.pack('<I', 100)))
+        self.assertTrue(self.state(1, timeout=0.3)['textField'])
+        self.assertEqual(b'\x00', client.recv(1))
+
     def test_soft_controls_are_left_to_key_events(self):
         self.focus()
         for text in ('\b', '\r', 'line\n', '\t'):
@@ -218,6 +275,71 @@ class DesktopImeTest(unittest.TestCase):
         self.assertEqual([True], targets, 'committed text must not also be typed through X11')
         self.assertFalse(helper['deliver'](Bridge(), 'abc', None, str(self.session / 'missing.sock')))
         self.assertEqual([True, True], targets)
+
+    def fake_input_method(self, respond):
+        path = str(self.session / 'fake-ime.sock')
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        listener.bind(path)
+        listener.listen(1)
+
+        def run():
+            client, _ = listener.accept()
+            with client:
+                header = client.recv(4)
+                client.recv(struct.unpack('>I', header)[0])
+                respond(client)
+
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        return path
+
+    def test_x11_helper_waits_for_a_slow_input_method_acknowledgement(self):
+        helper = runpy.run_path(str(HELPER))
+        targets = []
+
+        class Bridge:
+            def target_display(self):
+                targets.append(True)
+                return None
+
+        def slow(client):
+            time.sleep(1.5)
+            client.sendall(b'\x01')
+
+        self.assertTrue(helper['deliver'](Bridge(), 'abc', None, self.fake_input_method(slow)))
+        self.assertEqual([], targets, 'acknowledged text must not also be typed through X11')
+
+    def test_x11_helper_leaves_an_unacknowledged_commit_unresolved(self):
+        helper = runpy.run_path(str(HELPER))
+        targets = []
+
+        class Bridge:
+            def target_display(self):
+                targets.append(True)
+                return None
+
+        self.assertIsNone(helper['deliver'](Bridge(), 'abc', None, self.fake_input_method(lambda client: None)))
+        self.assertEqual([], targets, 'text that may already be committed must not be typed through X11')
+        server, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(peer.close)
+        with server:
+            helper['answer'](server, None)
+        peer.settimeout(5)
+        self.assertEqual(b'', peer.recv(1), 'an unresolved delivery must not be answered as accepted or rejected')
+
+    def test_x11_helper_falls_back_when_the_input_method_rejects(self):
+        helper = runpy.run_path(str(HELPER))
+        targets = []
+
+        class Bridge:
+            def target_display(self):
+                targets.append(True)
+                return None
+
+        self.assertFalse(helper['deliver'](Bridge(), 'abc', None,
+                                           self.fake_input_method(lambda client: client.sendall(b'\x00'))))
+        self.assertEqual([True], targets)
 
     def test_x11_helper_drops_text_cancelled_while_reaching_the_input_method(self):
         helper = runpy.run_path(str(HELPER))

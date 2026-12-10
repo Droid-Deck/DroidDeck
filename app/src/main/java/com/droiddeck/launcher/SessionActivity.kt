@@ -4092,8 +4092,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             return
         }
         for (evdev in keys) {
-            orderedImeKeySender(evdev, true)
-            orderedImeKeySender(evdev, false)
+            sendGuestKey(evdev, true, 16, orderedImeKey = true)
+            sendGuestKey(evdev, false, 16, orderedImeKey = true)
         }
     }
 

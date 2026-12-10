@@ -79,30 +79,21 @@ class Report:
         print(f"droiddeck-ime: text field {'focused' if field else 'left'}", file=sys.stderr, flush=True)
 
 
-def recv_exact(client, count):
-    data = b""
-    while len(data) < count:
-        chunk = client.recv(count - len(data))
-        if not chunk:
-            return None
-        data += chunk
-    return data
-
-
-def read_text(client):
-    header = recv_exact(client, 4)
-    if header is None:
+def parse_text(data):
+    if len(data) < 4:
         return None
-    length = struct.unpack(">I", header)[0] & LENGTH_MASK
+    length = struct.unpack_from(">I", data)[0] & LENGTH_MASK
     if length < 1 or length > MAX_TEXT:
+        return False
+    if len(data) < 4 + length:
         return None
-    body = recv_exact(client, length)
-    if body is None or b"\0" in body:
-        return None
+    body = data[4:4 + length]
+    if b"\0" in body:
+        return False
     try:
         return body.decode("utf-8")
     except UnicodeDecodeError:
-        return None
+        return False
 
 
 def chunks(text):
@@ -126,20 +117,32 @@ def commit(conn, context, serial, text):
     return True
 
 
-def serve_text(listener, conn, context, serial):
+def accept_text(listener, readers):
     try:
         client, _ = listener.accept()
     except OSError:
-        return None
-    try:
-        client.settimeout(CLIENT_TIMEOUT)
-        text = read_text(client)
-    except OSError:
+        return
+    client.setblocking(False)
+    readers[client] = [b"", time.monotonic() + CLIENT_TIMEOUT]
+
+
+def read_text(client, entry, readable):
+    if readable:
+        try:
+            chunk = client.recv(4 + MAX_TEXT - len(entry[0]))
+        except BlockingIOError:
+            return None
+        except OSError:
+            return False
+        if not chunk:
+            return False
+        entry[0] += chunk
+        text = parse_text(entry[0])
+    else:
         text = None
-    if text is not None and commit(conn, context, serial, text):
-        return client
-    reply(client, False)
-    return None
+    if text is None and time.monotonic() >= entry[1]:
+        return False
+    return text
 
 
 def reply(client, committed):
@@ -183,7 +186,7 @@ def listen(launch):
         if not stale(path):
             return None, None
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        previous = os.umask(0o077)
+        previous = os.umask(0o177)
         try:
             listener.bind(path)
         finally:
@@ -231,17 +234,20 @@ def main():
 
 def run(conn, report, listener):
     waiting = {}
+    readers = {}
     try:
-        return serve(conn, report, listener, waiting)
+        return serve(conn, report, listener, waiting, readers)
     except (EOFError, ConnectionError):
         report.write(False)
         return 0
     finally:
-        for client in waiting.values():
+        for client, _ in waiting.values():
+            client.close()
+        for client in readers:
             client.close()
 
 
-def serve(conn, report, listener, waiting):
+def serve(conn, report, listener, waiting, readers):
     conn.send(DISPLAY_ID, 1, struct.pack("<I", REGISTRY_ID))
     sources = [conn.sock] + ([listener] if listener is not None else [])
     contexts = {}
@@ -250,8 +256,9 @@ def serve(conn, report, listener, waiting):
     free = []
     last = METHOD_ID
     while True:
-        timeout = None if pending is None else max(0.0, pending - time.monotonic())
-        ready, _, _ = select.select(sources, [], [], timeout)
+        deadlines = [entry[1] for entry in readers.values()] + ([] if pending is None else [pending])
+        timeout = max(0.0, min(deadlines) - time.monotonic()) if deadlines else None
+        ready, _, _ = select.select(sources + list(readers), [], [], timeout)
         batch = conn.messages() if conn.sock in ready else []
         for obj, opcode, payload in batch:
             if obj == DISPLAY_ID and opcode == 0:
@@ -263,7 +270,8 @@ def serve(conn, report, listener, waiting):
             if obj == DISPLAY_ID and opcode == 1:
                 free.extend(struct.unpack_from("<I", payload))
             elif obj in waiting and opcode == 0:
-                reply(waiting.pop(obj), True)
+                client, target = waiting.pop(obj)
+                reply(client, target is not None)
             elif obj == REGISTRY_ID and opcode == 0:
                 (name,) = struct.unpack_from("<I", payload)
                 interface, offset = read_string(payload, 4)
@@ -280,6 +288,9 @@ def serve(conn, report, listener, waiting):
             elif obj == METHOD_ID and opcode == 1:
                 (context,) = struct.unpack_from("<I", payload)
                 contexts.pop(context, None)
+                for entry in waiting.values():
+                    if entry[1] == context:
+                        entry[1] = None
                 conn.send(context, 0)
                 if context == current:
                     current = None
@@ -291,16 +302,23 @@ def serve(conn, report, listener, waiting):
                     report.write(True, hint, purpose)
             elif obj in contexts and opcode == 4:
                 (contexts[obj][2],) = struct.unpack_from("<I", payload)
+        for client, entry in list(readers.items()):
+            text = read_text(client, entry, client in ready)
+            if text is None:
+                continue
+            del readers[client]
+            if not text or not commit(conn, current, contexts[current][2] if current in contexts else 0, text):
+                reply(client, False)
+                continue
+            if free:
+                callback = free.pop()
+            else:
+                last += 1
+                callback = last
+            waiting[callback] = [client, current]
+            conn.send(DISPLAY_ID, 0, struct.pack("<I", callback))
         if listener in ready:
-            client = serve_text(listener, conn, current, contexts[current][2] if current in contexts else 0)
-            if client is not None:
-                if free:
-                    callback = free.pop()
-                else:
-                    last += 1
-                    callback = last
-                waiting[callback] = client
-                conn.send(DISPLAY_ID, 0, struct.pack("<I", callback))
+            accept_text(listener, readers)
         if pending is not None and time.monotonic() >= pending:
             pending = None
             if current is None:

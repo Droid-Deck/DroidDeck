@@ -47,6 +47,7 @@ class SecondScreenImeTest {
         SessionState.deckPad = false
         CompositorShadow.commits.clear()
         CompositorShadow.keys.clear()
+        CompositorShadow.heldKeys.clear()
     }
 
     @After fun tearDown() {
@@ -137,6 +138,28 @@ class SecondScreenImeTest {
         }
     }
 
+    @Test fun desktopSoftEditingKeyLeavesAPhysicallyHeldKeyDown() {
+        SessionState.mode = SessionService.MODE_DESKTOP
+        val fixture = keyboard(forField = false) {}
+        try {
+            val activity: SessionActivity = ReflectionHelpers.getField(fixture.panel, "sessionActivity")
+            ReflectionHelpers.callInstanceMethod<Any?>(
+                activity, "sendGuestKey",
+                ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 14),
+                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+                ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 8),
+                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            )
+            assertTrue(fixture.connection.deleteSurroundingText(1, 0))
+            idle()
+
+            assertEquals(listOf(14 to 1), CompositorShadow.heldKeys)
+            assertTrue(CompositorShadow.keys.isEmpty())
+        } finally {
+            fixture.close()
+        }
+    }
+
     @Test fun nonDesktopSessionsKeepSoftEditingKeysOnTheTextChannel() {
         SessionState.mode = SessionService.MODE_STEAM
         val fixture = keyboard(forField = false) {}
@@ -200,6 +223,7 @@ class SecondScreenImeTest {
         companion object {
             val commits = mutableListOf<String>()
             val keys = mutableListOf<Pair<Int, Int>>()
+            val heldKeys = mutableListOf<Pair<Int, Int>>()
 
             @JvmStatic @Implementation fun __staticInitializer__() {}
 
@@ -209,6 +233,10 @@ class SecondScreenImeTest {
 
             @JvmStatic @Implementation fun nativeSendKeyOrdered(evdev: Int, state: Int) {
                 keys += evdev to state
+            }
+
+            @JvmStatic @Implementation fun nativeSendKey(evdev: Int, state: Int) {
+                heldKeys += evdev to state
             }
         }
     }

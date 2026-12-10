@@ -16,6 +16,7 @@ CANCELLABLE = 1 << 31
 CLIENT_TIMEOUT = 2.0
 PROBE_TIMEOUT = 0.5
 INPUT_METHOD_TIMEOUT = 1.0
+INPUT_METHOD_COMMIT_TIMEOUT = 5.0
 FOCUS_PROPERTY = b'GAMESCOPE_KEYBOARD_FOCUS_DISPLAY'
 ANY_PROPERTY_TYPE = 0
 PROPERTY_WORDS = 1024
@@ -340,7 +341,8 @@ def read_request(connection):
 
 def answer(connection, accepted):
     try:
-        connection.sendall(b'\x01' if accepted else b'\x00')
+        if accepted is not None:
+            connection.sendall(b'\x01' if accepted else b'\x00')
         connection.shutdown(socket.SHUT_WR)
     except OSError:
         return
@@ -370,13 +372,19 @@ def commit_to_input_method(path, text, cancelled=None):
     client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         client.settimeout(INPUT_METHOD_TIMEOUT)
-        client.connect(path)
-        if cancelled is not None and cancelled():
+        try:
+            client.connect(path)
+            if cancelled is not None and cancelled():
+                return False
+            client.sendall(struct.pack('>I', len(data)) + data)
+        except OSError:
             return False
-        client.sendall(struct.pack('>I', len(data)) + data)
-        return client.recv(1) == b'\x01'
-    except OSError:
-        return False
+        client.settimeout(INPUT_METHOD_COMMIT_TIMEOUT)
+        try:
+            ack = client.recv(1)
+        except OSError:
+            return None
+        return {b'\x01': True, b'\x00': False}.get(ack)
     finally:
         client.close()
 
@@ -385,8 +393,9 @@ def deliver(bridge, text, cancelled=None, input_method=None):
     if cancelled is not None and cancelled():
         return False
     if input_method:
-        if commit_to_input_method(input_method, text, cancelled):
-            return True
+        committed = commit_to_input_method(input_method, text, cancelled)
+        if committed is not False:
+            return committed
         if cancelled is not None and cancelled():
             return False
     target = bridge.target_display()
