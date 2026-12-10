@@ -12,12 +12,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.droiddeck.launcher.session.SessionSnapshots
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.ui.UpdatesActions
 import com.droiddeck.launcher.ui.UpdatesState
 import com.droiddeck.launcher.update.AppUpdates
 import com.droiddeck.launcher.update.SelfInstaller
 import com.droiddeck.launcher.update.UpdateWatch
+import java.io.File
 
 internal class UpdatesMenu(private val activity: Activity, private val ui: Handler) {
     var catalog by mutableStateOf<AppUpdates.Catalog?>(null)
@@ -28,11 +30,14 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
     var percent by mutableIntStateOf(-1)
     var askPermission by mutableStateOf(false)
     private var pending: AppUpdates.Release? = null
+    private data class SaveStateWarning(val file: File, val commit: String, val slots: Set<String>)
+    private var saveStateWarning by mutableStateOf<SaveStateWarning?>(null)
     private var lastCheck = 0L
     private var request = 0
     @Volatile private var session = -1
 
-    fun state() = UpdatesState(catalog, follow, checking, error, stage, percent, askPermission)
+    fun state() = UpdatesState(catalog, follow, checking, error, stage, percent, askPermission,
+        saveStatesAtRisk = saveStateWarning?.slots?.size ?: 0)
 
     fun actions() = UpdatesActions(
         onCheck = { check(force = true) },
@@ -44,6 +49,13 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
                 .onFailure { error = activity.getString(R.string.upd_unknown_apps_failed); pending = null }
         },
         onDismissPermission = { askPermission = false; pending = null },
+        onConfirmSaveStateLoss = {
+            saveStateWarning?.let { warning ->
+                saveStateWarning = null
+                installDownloaded(warning.file, warning.commit, warning.slots)
+            }
+        },
+        onDismissSaveStateWarning = { saveStateWarning = null },
         onSeen = { r -> UpdateWatch.seen(activity, r) },
     )
 
@@ -85,10 +97,10 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
     }
 
     private fun install(r: AppUpdates.Release) {
-        if (stage != null) return
+        if (stage != null || saveStateWarning != null) return
         val apk = r.apk ?: run { error = activity.getString(R.string.upd_no_download); return }
         AppUpdates.installBlock(r)?.let { error = it.message(activity); return }
-        if (SessionState.running) { error = activity.getString(R.string.upd_stop_first); return }
+        if (sessionBlocksInstall()) return
         if (!SelfInstaller.canInstall(activity)) { pending = r; askPermission = true; return }
         error = null
         session = -1
@@ -96,21 +108,46 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
         percent = 0
         Thread({
             val result = runCatching {
-                val file = try {
-                    SelfInstaller.download(activity, apk) { pct -> ui.post { percent = pct } }
+                val (file, commit) = try {
+                    SelfInstaller.download(activity, apk) { pct -> ui.post { percent = pct } } to r.commit
                 } catch (e: java.io.IOException) {
                     // Each push replaces a test build's APK, so a list read before the push names a file that is gone.
                     if (r.pr <= 0) throw e
                     val fresh = runCatching { AppUpdates.refresh(activity) }.getOrNull() ?: throw e
                     ui.post { catalog = fresh }
-                    val newer = fresh.tests.firstOrNull { it.tag == r.tag }?.apk?.takeIf { it.url != apk.url } ?: throw e
+                    val newer = fresh.tests.firstOrNull { it.tag == r.tag && it.apk?.url != apk.url } ?: throw e
+                    val newerApk = newer.apk ?: throw e
                     ui.post { percent = 0 }
-                    SelfInstaller.download(activity, newer) { pct -> ui.post { percent = pct } }
+                    SelfInstaller.download(activity, newerApk) { pct -> ui.post { percent = pct } } to newer.commit
                 }
-                ui.post { stage = activity.getString(R.string.upd_stage_installing); percent = -1 }
-                SelfInstaller.install(activity, file) { id -> session = id }
+                ui.post { installDownloaded(file, commit) }
             }
             result.onFailure { e -> ui.post { stage = null; error = e.message ?: activity.getString(R.string.upd_failed) } }
+        }, "app-update-download").start()
+    }
+
+    private fun sessionBlocksInstall(): Boolean {
+        if (!SessionState.running && !SessionState.savingSnapshot) return false
+        stage = null
+        error = activity.getString(R.string.upd_stop_first)
+        return true
+    }
+
+    private fun installDownloaded(file: File, commit: String, confirmedSlots: Set<String> = emptySet()) {
+        if (activity.isFinishing || activity.isDestroyed || sessionBlocksInstall()) return
+        val slots = AppUpdates.saveStatesNeedingConfirmation(commit, confirmedSlots) {
+            SessionSnapshots.all(activity).map { it.id }.toSet()
+        }
+        if (slots.isNotEmpty()) {
+            stage = null
+            saveStateWarning = SaveStateWarning(file, commit, slots)
+            return
+        }
+        stage = activity.getString(R.string.upd_stage_installing)
+        percent = -1
+        Thread({
+            runCatching { SelfInstaller.install(activity, file) { id -> session = id } }
+                .onFailure { e -> ui.post { stage = null; error = e.message ?: activity.getString(R.string.upd_failed) } }
         }, "app-update-install").start()
     }
 

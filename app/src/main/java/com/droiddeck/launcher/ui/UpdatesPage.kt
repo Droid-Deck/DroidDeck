@@ -91,6 +91,7 @@ class UpdatesState(
     val stage: String? = null,
     val percent: Int = -1,
     val askPermission: Boolean = false,
+    val saveStatesAtRisk: Int = 0,
 ) {
     val hasUpdate: Boolean get() = AppUpdates.hasUpdate(catalog, follow)
 }
@@ -101,6 +102,8 @@ class UpdatesActions(
     val onInstall: (Release) -> Unit = {},
     val onAllowInstalls: () -> Unit = {},
     val onDismissPermission: () -> Unit = {},
+    val onConfirmSaveStateLoss: () -> Unit = {},
+    val onDismissSaveStateWarning: () -> Unit = {},
     val onSeen: (Release) -> Unit = {},
 )
 
@@ -160,6 +163,23 @@ internal fun UpdatesPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
             }
         }
     }
+    if (u.saveStatesAtRisk > 0) AlertDialog(
+        onDismissRequest = ua.onDismissSaveStateWarning,
+        title = { Text(stringResource(R.string.upd_save_states_title)) },
+        text = {
+            Text(pluralStringResource(R.plurals.upd_save_states_warning, u.saveStatesAtRisk, u.saveStatesAtRisk))
+        },
+        confirmButton = {
+            TextButton(onClick = ua.onConfirmSaveStateLoss, modifier = Modifier.focusGlide(CircleShape)) {
+                Text(stringResource(R.string.upd_install_anyway))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = ua.onDismissSaveStateWarning, modifier = Modifier.focusGlide(CircleShape)) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        },
+    )
     if (u.askPermission) AlertDialog(
         onDismissRequest = ua.onDismissPermission,
         title = { Text(stringResource(R.string.upd_perm_title)) },

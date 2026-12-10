@@ -80,6 +80,32 @@ class AppUpdatesTest {
     )
 
     @Test
+    fun exactSameBuildDoesNotNeedSaveStateConfirmation() {
+        val sha = "a".repeat(40)
+        assertTrue(AppUpdates.saveStatesNeedingConfirmation(sha, emptySet(), sha) { error("No slot scan needed") }.isEmpty())
+    }
+
+    @Test
+    fun differentOrUnverifiedBuildWarnsOnlyWhenSaveStatesExist() {
+        val current = "a".repeat(40)
+        val slots = setOf("f1", "f2")
+        for (target in listOf("b".repeat(40), "", current.take(7))) {
+            assertEquals(slots, AppUpdates.saveStatesNeedingConfirmation(target, emptySet(), current) { slots })
+            assertTrue(AppUpdates.saveStatesNeedingConfirmation(target, emptySet(), current) { emptySet() }.isEmpty())
+        }
+    }
+
+    @Test
+    fun aNewlySavedSlotRequiresFreshConfirmation() {
+        val current = "a".repeat(40)
+        val target = "b".repeat(40)
+        val before = setOf("f1")
+        val after = before + "f2"
+        assertTrue(AppUpdates.saveStatesNeedingConfirmation(target, before, current) { before }.isEmpty())
+        assertEquals(after, AppUpdates.saveStatesNeedingConfirmation(target, before, current) { after })
+    }
+
+    @Test
     fun theStableBuildIsCurrentOnStable() {
         assertEquals(Offer.CURRENT, AppUpdates.offer(catalog, Follow(Channel.STABLE), me(stable.commit)))
     }

@@ -250,6 +250,19 @@ object AppUpdates {
             (installed.length < 40 && published.startsWith(installed, ignoreCase = true))
     }
 
+    private val fullCommit = Regex("[0-9a-fA-F]{40}")
+
+    internal fun saveStatesNeedingConfirmation(
+        targetCommit: String,
+        confirmedSlots: Set<String>,
+        currentCommit: String = BuildConfig.SOURCE_COMMIT,
+        savedSlots: () -> Set<String>,
+    ): Set<String> {
+        if (fullCommit.matches(targetCommit) && targetCommit.equals(currentCommit, ignoreCase = true)) return emptySet()
+        val slots = savedSlots()
+        return if (confirmedSlots.containsAll(slots)) emptySet() else slots
+    }
+
     fun installBlock(r: Release, me: Installed = installed()): InstallBlock? = when {
         me.nonAdrenoTest -> InstallBlock(R.string.upd_block_non_adreno_test)
         r.apk == null -> InstallBlock(R.string.upd_block_no_apk)
