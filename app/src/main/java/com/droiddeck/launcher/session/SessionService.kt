@@ -186,6 +186,7 @@ class SessionService : Service() {
         updateSuspendPolicy()
     }
     @Volatile private var sessionGen = 0
+    @Volatile private var destroyed = false
     private val serviceInstanceId = nextServiceInstanceId.incrementAndGet()
     private fun governorOwner(gen: Int): Any = serviceInstanceId to gen
     // What this session's agent observer is told when a game comes to the front (null in a thawed session)
@@ -689,7 +690,7 @@ class SessionService : Service() {
         Log.i(TAG, SessionEvents.step("thread-hints") { GameThreadHints.start(this) })
         Log.i(TAG, SessionEvents.step("thermal-governor") {
             synchronized(stopLock) {
-                if (gen == sessionGen && SessionState.running) ThermalGovernor.start(this, governorOwner(gen))
+                if (!destroyed && gen == sessionGen && SessionState.running) ThermalGovernor.start(this, governorOwner(gen))
                 else "thermal governor: skipped"
             }
         })
@@ -2817,6 +2818,7 @@ class SessionService : Service() {
     }
 
     override fun onDestroy() {
+        synchronized(stopLock) { destroyed = true }
         stopSession(0)
         GameThreadHints.stop()
         ThermalGovernor.stop(governorOwner(sessionGen))

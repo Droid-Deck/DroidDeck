@@ -6992,6 +6992,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onResume() {
         super.onResume()
         com.droiddeck.launcher.session.ThermalGovernor.addListener(thermalListener)
+        if (CompositorHost.isStarted) applyOutputPacing()
         com.droiddeck.launcher.agent.AgentDrawer.attach(agentDrawerHost)
         SessionState.freezeScreen = { uiHandler.post { freezeSession() } }
         com.droiddeck.launcher.agent.AgentAttachments.picking = false
