@@ -97,7 +97,7 @@ object ComponentUpdater {
     }
 
     fun ensure(context: Context, force: Boolean): List<String> = synchronized(lock) {
-        if (SessionState.running) return emptyList()
+        if (SessionState.running || SessionSnapshots.any(context)) return emptyList()
         settle(context)
         val state = load(context)
         val notes = ArrayList<String>()
