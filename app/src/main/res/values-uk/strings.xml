@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG адаптивний %1$d</string>
     <string name="lsfg_needs_steam">Потрібен Lossless Scaling зі Steam</string>
     <string name="lsfg_problem_failed">LSFG не вдалося підготувати шейдери з Lossless.dll</string>
+    <string name="lsfg_npu_title">Використовувати NPU</string>
+    <string name="lsfg_npu_hint">Переносить обчислення руху LSFG з GPU на NPU. Додає затримку в один кадр.</string>
+    <string name="lsfg_npu_checking">Перевірка NPU</string>
+    <string name="lsfg_npu_unavailable">Застосунки не можуть використовувати NPU цього пристрою</string>
+    <string name="lsfg_npu_dll">Ця версія Lossless Scaling не працює з NPU</string>
+    <string name="lsfg_npu_failed">Рушій NPU не запустився</string>
     <string name="hud_fg_unsupported">%1$s: не підтримується</string>
     <string name="hud_fg_failed">%1$s: збій рушія</string>
     <string name="hud_fg_needs_lossless">%1$s: потрібен Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Сенсорне введення</string>
     <string name="mode_pen_button">Бічна кнопка</string>
     <string name="mode_osc">Екранне керування</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">«Авто» показує екранне керування, коли контролер не під’єднано.</string>
     <string name="osc_steam_touch">Сенсорне керування Steam (бета)</string>
     <string name="osc_style_next_session">Сенсорне керування Steam увімкнеться з наступним сеансом Steam</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">«Авто» призупиняє сеанс і відновлює його, коли додаток знову на екрані. «Нативний» спершу готує Steam до сну. «Вручну» чекає на «Відновити». «Ніколи» — сеанс працює далі.</string>
     <string name="mode_background_downloads">Не переривати завантаження</string>
     <string name="mode_background_downloads_hint">Відкладає призупинення у фоні, поки Steam активно щось завантажує.</string>
+    <string name="session_snapshots">Зберігати у сховище</string>
+    <string name="session_snapshots_hint">Додає до меню сеансу пункт «Заморозити й вийти». Увесь сеанс разом із грою чекає в розділі «Заморожено», доки ви його не розморозите, навіть після перезапуску. Діє з наступного запуску.</string>
+    <string name="drawer_save_quit">Заморозити й вийти</string>
+    <string name="snapshot_saving">Заморожування…</string>
+    <string name="snapshot_freezing">Заморожування…</string>
+    <string name="snapshot_frozen">Заморожено</string>
+    <string name="snapshot_thawing">Розморожування…</string>
+    <string name="frozen_session">Заморожено</string>
+    <string name="frozen_thaw">Розморозити</string>
+    <string name="frozen_thaw_game">Розморозити %1$s</string>
+    <string name="frozen_discard">Відкинути</string>
+    <string name="frozen_detail">Заморожено %1$s · %2$s</string>
+    <string name="frozen_empty">Нічого не заморожено. Заморозьте сеанс із його меню, і він чекатиме тут, доки ви не розморозите або не відкинете його. Оновлення застосунку видаляє заморожені сеанси.</string>
+    <string name="frozen_busy">Зупиніть запущений сеанс, щоб розморозити цей.</string>
+    <string name="snapshot_save_failed">Не вдалося зберегти сеанс: %1$s</string>
     <string name="mode_suspend_note">«Авто» призупиняє сеанс у фоні й відновлює, коли додаток знову на екрані. «Вручну» чекає на «Відновити». «Ніколи» — сеанс працює далі.</string>
     <string name="mode_startup">Запуск</string>
     <string name="mode_startup_session">Відкривати під час запуску</string>
@@ -603,6 +623,11 @@
     <string name="perf_pace_cores">Заощаджувати енергію в стабільних іграх</string>
     <string name="perf_pace_cores_hint">Запускає гру на повільніших ядрах, поки вона тримає стабільну частоту кадрів, і повертає її на звичні ядра, щойно вона відстає.</string>
     <string name="perf_client_ui">Інтерфейс клієнта</string>
+    <string name="perf_steam_ui">Інтерфейс Steam</string>
+    <string name="perf_steam_ui_lite">Полегшений інтерфейс Steam</string>
+    <string name="perf_steam_ui_lite_hint">Вимикає розмиття та довгі декоративні анімації Steam, які сповільнюють Big Picture, коли Steam малює без GPU (більшість пристроїв із Mali). «Авто» вимикає їх у такому разі. Застосовується під час запуску Steam.</string>
+    <string name="perf_steam_download_pause">Призупиняти завантаження, поки ви користуєтеся керуванням</string>
+    <string name="perf_steam_download_pause_hint">Завантаження Steam призупиняються при натисканні кнопки й продовжуються через 30 секунд після останнього натискання, щоб Big Picture працював плавно. Крім випадків, коли відкрита сторінка «Завантаження». «Авто» робить так, коли Steam малює без GPU. Застосовується під час запуску Steam.</string>
     <string name="perf_glthread">Багатопотоковий GL</string>
     <string name="perf_glthread_hint">Меню Steam можуть реагувати швидше.</string>
     <string name="perf_zink">Zink: ліниві дескриптори</string>
@@ -1890,7 +1915,6 @@
     <string name="game_sync_err_steam_library">Бібліотека Steam недоступна</string>
     <string name="game_sync_err_previous_sd">Попередня бібліотека на SD-карті недоступна</string>
     <string name="game_sync_err_game_storage">Сховище ігор недоступне</string>
-    <string name="game_sync_err_added_games">Папка доданих ігор недоступна</string>
     <string name="game_sync_err_manifests">Маніфести Steam недоступні</string>
     <string name="content_system_many">Багато систем</string>
     <string name="fm_drive_internal">Внутрішня пам’ять</string>
@@ -2491,7 +2515,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK надається системним середовищем виконання PowerVR. Інші пакети DXVK можна зберігати, але з цим драйвером вони не застосовуються.</string>
     <string name="gpuinfo_supported">Підтримується</string>
     <string name="gpuinfo_experimental">Експериментально: його драйвери - тестові збірки</string>
-    <string name="gpuinfo_a850_experimental">Експериментальна підтримка Adreno 850: потрібні сумісні експериментальні драйвери дисплея та ігор; не перевірено на цьому пристрої</string>
     <string name="gpuinfo_below_tested">Нижче за протестоване обладнання (Adreno 725 і новіші): може не запрацювати</string>
     <string name="gpuinfo_unsupported">Не підтримується: для цього GPU немає сумісного графічного бекенда</string>
     <string name="gpuinfo_bridge">Працює через міст Mali на власному драйвері Vulkan телефону</string>
@@ -4282,4 +4305,13 @@
     <string name="theme_custom_rgb">Режим RGB</string>
     <string name="theme_custom_rgb_hint">Змінює основний колір і колір виділення в усьому спектрі веселки.</string>
     <string name="theme_custom_rgb_locked">Керується режимом RGB, коли його ввімкнено.</string>
+    <string name="shader_prep_title">Підготувати шейдери</string>
+    <string name="shader_prep_complete">Завершено</string>
+    <string name="shader_prep_waiting">Очікування</string>
+    <string name="shader_prep_failed">Помилка: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Готувати вручну</string>
+    <string name="shader_prep_start">Підготувати</string>
+    <string name="shader_prep_preparing">Підготовка шейдерів</string>
+    <string name="shader_prep_clear">Очистити кеш шейдерів</string>
 </resources>
