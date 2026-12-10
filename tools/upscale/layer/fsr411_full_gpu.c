@@ -1407,6 +1407,16 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
                    p->vk.SetEvent && p->vk.ResetEvent && p->vk.GetEventStatus &&
                    p->ev_e1[0] && p->ev_e1[1] && p->ev_e2[0] && p->ev_e2[1];
     if (active_npu && npu_sync && !use_sync) active_npu = 0;
+    // A Sync frame records a GPU wait that only its own job releases, so the job's queue entry is taken before anything
+    // is recorded (only this thread queues jobs, so the room stays). Recordings that ran 8 jobs ahead of the NPU leave
+    // this frame to the GPU, with no wait recorded.
+    int npu_q_full = 0;
+    if (use_sync) {
+        pthread_mutex_lock(&p->npu_mu);
+        npu_q_full = p->npu_q_tail - p->npu_q_head >= 8u;
+        pthread_mutex_unlock(&p->npu_mu);
+        if (npu_q_full) use_sync = active_npu = 0;
+    }
     // Pass 27 recorded before its job runs (Sync, GPU-wait Async) reads the job's output region whatever the job does.
     // Only once both slots held a result, so a failed job always has one to stand in; until then these frames queue
     // their jobs and wait as usual, and the GPU passes write the output.
@@ -1416,7 +1426,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     WlRetireToken tok = wl_retire_mark(p->vk.retire, cb);
 
     // NPU graph uses performance (1080p) weights; GPU mode selects quality or performance by ratio
-    int preset = active_npu ? 1 : ((ow * 10u >= rw * 18u) ? 1 : 0);
+    int preset = (active_npu || npu_q_full) ? 1 : ((ow * 10u >= rw * 18u) ? 1 : 0);
     if (!f411_load_preset(p, preset)) {
         if (!active_npu && f411_load_preset(p, preset ^ 1)) {
             preset ^= 1;
@@ -2143,7 +2153,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     if (out_reason) {
         if (npu_frame && p->npu_fail_frames) *out_reason = use_sync ? "ok_fsr411_full_npu_sync_job_failed" : "ok_fsr411_full_npu_async_job_failed";
         else if (npu_frame) *out_reason = use_sync ? "ok_fsr411_full_npu_sync" : "ok_fsr411_full_npu_async";
-        else if (active_npu) *out_reason = "ok_fsr411_full_gpu_npu_busy";
+        else if (active_npu || npu_q_full) *out_reason = "ok_fsr411_full_gpu_npu_busy";
         else if (use_npu && __atomic_load_n(&p->npu_init_state, __ATOMIC_ACQUIRE) < 0) *out_reason = "ok_fsr411_full_gpu_npu_failed";
         else *out_reason = (preset == 0) ? "ok_fsr411_full_gpu_qual" : "ok_fsr411_full_gpu_perf";
     }
