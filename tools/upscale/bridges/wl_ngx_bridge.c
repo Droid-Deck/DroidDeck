@@ -1221,8 +1221,9 @@ __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature(void *ctx
                : (kv_get_u(p, "#\x2a", &u) ? (uint32_t)u : (f.color.width ? f.color.width : feat_rw));
     f.render_h = kv_get_u(p, "DLSS.Render.Subrect.Dimensions.Height", &u) ? (uint32_t)u
                : (kv_get_u(p, "#\x2b", &u) ? (uint32_t)u : (f.color.height ? f.color.height : feat_rh));
-    f.output_w = f.output.width ? f.output.width : (feat_ow ? feat_ow : 1920u);
-    f.output_h = f.output.height ? f.output.height : (feat_oh ? feat_oh : 1080u);
+    // The feature's output size, as in D3D12: the texture can be larger than the region at the output subrect origin.
+    f.output_w = feat_ow ? feat_ow : (f.output.width ? f.output.width : 1920u);
+    f.output_h = feat_oh ? feat_oh : (f.output.height ? f.output.height : 1080u);
 
     kv_get_f(p, "Jitter.Offset.X", &f.jitter_x);
     kv_get_f(p, "Jitter.Offset.Y", &f.jitter_y);

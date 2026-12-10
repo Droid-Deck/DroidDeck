@@ -331,7 +331,7 @@ static int wl_seam_fallback_blit(WlSeamClient *c, VkCommandBuffer cb, const WlFs
 
     // Rectangles start at the frame's subrect origins. A known image size bounds them: a rectangle that starts
     // outside its image is not copied; one that runs past it is cut, and the other side by the same share so the
-    // scale stays (the D3D11 NGX bridge reports the backing width as the output size). Sizes of 0 are unknown.
+    // scale stays. Sizes of 0 are unknown.
     uint32_t sx = f->color.subrect_x, sy = f->color.subrect_y;
     uint32_t dx = f->output.subrect_x, dy = f->output.subrect_y;
     if ((f->color.width && sx >= f->color.width) || (f->color.height && sy >= f->color.height) ||
