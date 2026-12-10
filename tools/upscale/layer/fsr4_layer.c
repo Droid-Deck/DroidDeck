@@ -149,7 +149,9 @@ typedef struct {
 // ---- XeSS GPU time for the HUD ----
 // The XeSS bridge brackets each xess*Execute with a begin and an end doorbell on its marker. Clients record on any
 // thread, so slots are taken under the timer's lock; an end closes the newest open begin of the same marker in the
-// same command buffer; and a slot is reused only once the recordings holding its two queries are done.
+// same command buffer, else the newest one the same thread opened (D3D12: the bridge asks vkd3d for the list's command
+// buffer once for the begin and again for the end, and may get another one); and a slot is reused only once the
+// recordings holding its two queries are done.
 #define XESS_TS_SLOTS 8u
 
 enum { XTS_FREE = 0, XTS_OPEN, XTS_CLOSED };
@@ -158,6 +160,7 @@ typedef struct {
     int state;
     VkBuffer marker;
     VkCommandBuffer cb;
+    pthread_t thread;
     uint64_t order;
     WlRetireToken tok_begin, tok_end;
 } XessTsSlot;
@@ -223,7 +226,7 @@ static void xess_timer_begin(XessTimer *t, const WlVkDispatch *vk, VkCommandBuff
     for (uint32_t s = 0; s < XESS_TS_SLOTS; s++) {
         XessTsSlot *e = &t->slot[s];
         if (e->state != XTS_FREE) continue;
-        *e = (XessTsSlot){XTS_OPEN, marker, cb, ++t->order, wl_retire_mark(vk->retire, cb), 0};
+        *e = (XessTsSlot){XTS_OPEN, marker, cb, pthread_self(), ++t->order, wl_retire_mark(vk->retire, cb), 0};
         vk->CmdResetQueryPool(cb, t->pool, s * 2u, 2u);
         vk->CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, t->pool, s * 2u);
         break;
@@ -237,11 +240,16 @@ static uint32_t xess_timer_end(XessTimer *t, const WlVkDispatch *vk, VkCommandBu
     pthread_mutex_lock(&t->mu);
     XessTsSlot *open = NULL;
     uint32_t open_s = 0;
-    for (uint32_t s = 0; s < XESS_TS_SLOTS; s++) {
-        XessTsSlot *e = &t->slot[s];
-        if (e->state == XTS_OPEN && e->marker == marker && e->cb == cb && (!open || e->order > open->order)) {
-            open = e;
-            open_s = s;
+    pthread_t self = pthread_self();
+    for (int same_cb = 1; same_cb >= 0 && !open; same_cb--) {
+        for (uint32_t s = 0; s < XESS_TS_SLOTS; s++) {
+            XessTsSlot *e = &t->slot[s];
+            if (e->state != XTS_OPEN || e->marker != marker) continue;
+            if (same_cb ? e->cb != cb : !pthread_equal(e->thread, self)) continue;
+            if (!open || e->order > open->order) {
+                open = e;
+                open_s = s;
+            }
         }
     }
     if (open) {
