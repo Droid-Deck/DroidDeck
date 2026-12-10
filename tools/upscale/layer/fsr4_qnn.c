@@ -1916,7 +1916,11 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_wpack_layout(const char *fsr4_dir, const char *wpa
     }
 
     wl_fsr4_qnn *q = (wl_fsr4_qnn *)calloc(1, sizeof *q);
-    if (!q) { free(wpk); return NULL; }
+    if (!q) {
+        set_qnn_err("qnn_alloc_oom");
+        free(wpk);
+        return NULL;
+    }
     q->buf.dmabuf_fd = -1;
     q->dline = query_dcache_line();
     snprintf(q->dir, sizeof q->dir, "%s", fsr4_dir);
@@ -2049,7 +2053,11 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_builtin(const char *fsr4_dir, const char *power_mo
     }
 
     wl_fsr4_qnn *q = (wl_fsr4_qnn *)calloc(1, sizeof *q);
-    if (!q) { free(wpk); return NULL; }
+    if (!q) {
+        set_qnn_err("qnn_alloc_oom");
+        free(wpk);
+        return NULL;
+    }
     q->buf.dmabuf_fd = -1;
     q->dline = query_dcache_line();
     snprintf(q->dir, sizeof q->dir, "%s", fsr4_dir);
