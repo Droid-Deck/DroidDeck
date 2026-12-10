@@ -167,6 +167,13 @@ struct WlFsr411FullGpu {
     int npu_slot_meta_valid[2];
     int npu_slot_submitted[2];
     int npu_slot_done[2];
+    int npu_slot_ok[2];
+    // Worker only: the slot's output region holds a network result, and the job it came from.
+    int npu_out_ok[2];
+    uint32_t npu_out_seq[2];
+    // Set once both slots held a result: a failed job then always has one to stand in for its output.
+    volatile int npu_out_ready;
+    uint32_t npu_jobs_failed;   // NPU jobs that failed or timed out (worker adds, recording thread reads)
     uint64_t npu_frame_idx;
 
     VkEvent ev_e1[2];
@@ -516,6 +523,43 @@ static const char *f411_htp_gear_mode(int gear, const char *base_mode) {
     return (base_mode && *base_mode) ? base_mode : "balanced";
 }
 
+// Copies slot src's output region over slot dst's, where the GPU reads it.
+static int f411_copy_npu_out(WlFsr411FullGpu *p, int dst, int src) {
+    const uint64_t d = (uint64_t)dst * WL_FSR411_FULL_SLOT_STRIDE + WL_FSR411_FULL_OUT_OFFSET;
+    const uint64_t s = (uint64_t)src * WL_FSR411_FULL_SLOT_STRIDE + WL_FSR411_FULL_OUT_OFFSET;
+    if (p->npu_ahb_staging) {
+        if (!p->npu_ahb_mapped) return 0;
+        memcpy(p->npu_ahb_mapped + d, p->npu_ahb_mapped + s, WL_FSR411_FULL_OUT_BYTES);
+        return 1;
+    }
+    return wl_fsr4_qnn_copy_zc(p->npu_qnn, d, s, WL_FSR411_FULL_OUT_BYTES);
+}
+
+// The worker, after job seq on slot s and before it sets the slot's events: pass 27 recorded in Sync and GPU-wait mode
+// reads the slot's output whatever the job did. A job that ran and failed left the region as it was (staging) or perhaps
+// partly written (zero-copy): the newer result of either slot goes there, one frame older than the job's would be. A
+// job whose prepass never arrived did not run, and the GPU may still read the region: it stays as it is.
+// Returns 1 when the region holds a result.
+static int f411_npu_settle_out(WlFsr411FullGpu *p, int s, uint32_t seq, int ran, int exec_ok) {
+    const int o = s ^ 1;
+    if (exec_ok) {
+        p->npu_out_ok[s] = 1;
+        p->npu_out_seq[s] = seq;
+    } else if (ran) {
+        const int own = p->npu_ahb_staging && p->npu_out_ok[s];
+        const int other = p->npu_out_ok[o] && (!own || (int32_t)(p->npu_out_seq[o] - p->npu_out_seq[s]) > 0);
+        if (other && f411_copy_npu_out(p, s, o)) {
+            p->npu_out_seq[s] = p->npu_out_seq[o];
+            p->npu_out_ok[s] = 1;
+        } else if (!own) {
+            if (p->npu_out_ready) F411_LOGW("FSR 4.1.1 Full NPU job %u failed with no result to stand in", seq);
+            p->npu_out_ok[s] = 0;
+        }
+    }
+    if (p->npu_out_ok[0] && p->npu_out_ok[1] && !p->npu_out_ready) __atomic_store_n(&p->npu_out_ready, 1, __ATOMIC_RELEASE);
+    return p->npu_out_ok[s];
+}
+
 static void *f411_npu_exec_worker(void *arg) {
     WlFsr411FullGpu *p = (WlFsr411FullGpu *)arg;
     wl_fsr4_pin_worker_non_prime("fsr411_full_npu");
@@ -658,6 +702,7 @@ static void *f411_npu_exec_worker(void *arg) {
             }
         }
 
+        int exec_ok = 0;
         if (gpu_ready && p->npu_qnn) {
             const uint64_t off_in  = (uint64_t)slot * (uint64_t)WL_FSR411_FULL_SLOT_STRIDE;
             const uint64_t off_out = off_in + (uint64_t)WL_FSR411_FULL_OUT_OFFSET;
@@ -670,6 +715,7 @@ static void *f411_npu_exec_worker(void *arg) {
                                             off_in, WL_FSR411_FULL_IN_BYTES,
                                             off_out, WL_FSR411_FULL_OUT_BYTES,
                                             !p->npu_ahb_staging, &ms)) {
+                exec_ok = 1;
                 p->last_htp_us = (uint32_t)(ms * 1000.0 + 0.5);
                 if (p->npu_ahb_staging && p->npu_ahb_mapped) {
                     uint8_t *qptr = (uint8_t *)wl_fsr4_qnn_mapped(p->npu_qnn);
@@ -720,6 +766,20 @@ static void *f411_npu_exec_worker(void *arg) {
             }
         }
 
+        // Sync and GPU-wait pass 27 is recorded before the job runs: its output region gets a result first. A job whose
+        // prepass never arrived in time failed too; a wait cut short by shutdown is not counted.
+        if (gpu_ready || !p->npu_stop) {
+            const int has_out = p->npu_stop ? 0 : f411_npu_settle_out(p, slot, seq, gpu_ready && p->npu_qnn, exec_ok);
+            if (!exec_ok) {
+                const uint32_t n = __atomic_add_fetch(&p->npu_jobs_failed, 1u, __ATOMIC_RELAXED);
+                if ((n & (n - 1u)) == 0u) {
+                    F411_LOGW("FSR 4.1.1 Full NPU job %u %s (%u failed so far); its slot holds %s", seq,
+                              gpu_ready ? "failed" : "timed out", n, has_out ? "an earlier result" : "no finished result");
+                }
+            }
+        }
+
+        // ALWAYS signal E2 in sync mode (even on a failed job or timeout) so the GPU can never deadlock.
         if (is_sync && p->ev_e2[slot] && p->vk.SetEvent) {
             p->vk.SetEvent(p->vk.device, p->ev_e2[slot]);
         }
@@ -729,6 +789,7 @@ static void *f411_npu_exec_worker(void *arg) {
         }
 
         pthread_mutex_lock(&p->npu_mu);
+        p->npu_slot_ok[slot] = exec_ok;
         p->npu_slot_done[slot] = 1;
         pthread_cond_broadcast(&p->npu_done_cv);
         pthread_mutex_unlock(&p->npu_mu);
@@ -1323,12 +1384,15 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             active_npu = 1;
         }
     }
-    // Sync alternates both ping-pong slots and needs every event. Without them run on the GPU, not Async: a failed Async
-    // job still sets its done event, and nothing stops the next postpass from sampling output the NPU never wrote.
+    // Sync alternates both ping-pong slots and needs every event. Without them run on the GPU, not Async.
     int use_sync = active_npu && npu_sync && p->vk.CmdSetEvent && p->vk.CmdWaitEvents &&
                    p->vk.SetEvent && p->vk.ResetEvent && p->vk.GetEventStatus &&
                    p->ev_e1[0] && p->ev_e1[1] && p->ev_e2[0] && p->ev_e2[1];
     if (active_npu && npu_sync && !use_sync) active_npu = 0;
+    // Pass 27 recorded before its job runs (Sync, GPU-wait Async) reads the job's output region whatever the job does.
+    // Only once both slots held a result, so a failed job always has one to stand in; until then these frames queue
+    // their jobs and wait as usual, and the GPU passes write the output.
+    const int npu_post = active_npu && __atomic_load_n(&p->npu_out_ready, __ATOMIC_ACQUIRE);
 
     wl_retire_poll(p->vk.retire);
     WlRetireToken tok = wl_retire_mark(p->vk.retire, cb);
@@ -1585,6 +1649,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
 
     int wrote_out = 0;
     int npu_frame = 0;   // this frame used the NPU: Sync, or Async that consumed a result or queued a job
+    int cur_busy = 0;    // Async CPU wait: the slot's last job has not returned, so this frame skipped its prepass
     if (use_sync) {
         // ---- FSR 4.1.1 Full INT8 NPU (SYNC / ZERO-COPY AHB — ONLY 2-3 GPU SHADERS!) ----
         int ns = (int)(p->npu_frame_idx & 1u);
@@ -1598,7 +1663,9 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         VkDeviceAddress out_addr = in_addr + WL_FSR411_FULL_OUT_OFFSET;
 
         f411_write_frame_descs(p, slot_pre,  vcol, vdep, vmv, vcol, vout_target, in_addr,  WL_FSR411_FULL_IN_BYTES,  pr, preset);
-        f411_write_frame_descs(p, slot_post, vcol, vdep, vmv, vcol, vout_target, out_addr, WL_FSR411_FULL_OUT_BYTES, pr, preset);
+        if (npu_post) {
+            f411_write_frame_descs(p, slot_post, vcol, vdep, vmv, vcol, vout_target, out_addr, WL_FSR411_FULL_OUT_BYTES, pr, preset);
+        }
         f411_mem_bar2(p, cb, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_WRITE_BIT,
                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                       VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_DESCRIPTOR_BUFFER_READ_BIT_EXT);
@@ -1651,20 +1718,22 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
                             1u, &mb_e2, 0u, NULL, 0u, NULL);
         wl_gpu_timer_resume(&p->timer, &p->vk, cb, tslot);
 
-        // Transition history/recurrent/reproj for postpass (pass-27) + bind AHB+out_off
-        f411_img_bar2(p, cb, p->img_hist.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        f411_img_bar2(p, cb, p->img_recurrent.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        f411_img_bar2(p, cb, p->img_reproj.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        if (npu_post) {
+            // Transition history/recurrent/reproj for postpass (pass-27) + bind AHB+out_off
+            f411_img_bar2(p, cb, p->img_hist.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            f411_img_bar2(p, cb, p->img_recurrent.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            f411_img_bar2(p, cb, p->img_reproj.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
-        f411_bind_desc_slot(p, cb, slot_post);
-        uint32_t push_post[4] = { (uint32_t)caddr, (uint32_t)(caddr >> 32), 51u, 63u };
-        p->vk.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pr->pipes[27]);
-        p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push_post);
-        p->vk.CmdDispatch(cb, f411_div_up(F411_UW, 32u), f411_div_up(F411_UH, 32u), 1u);
-        wrote_out = 1;
+            f411_bind_desc_slot(p, cb, slot_post);
+            uint32_t push_post[4] = { (uint32_t)caddr, (uint32_t)(caddr >> 32), 51u, 63u };
+            p->vk.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pr->pipes[27]);
+            p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push_post);
+            p->vk.CmdDispatch(cb, f411_div_up(F411_UW, 32u), f411_div_up(F411_UH, 32u), 1u);
+            wrote_out = 1;
+        }
         npu_frame = 1;
     } else if (active_npu) {
         // ---- FSR 4.1.1 Full INT8 NPU (ASYNC PIPELINED / ZERO-COPY AHB — ONLY 2-3 GPU SHADERS!) ----
@@ -1686,21 +1755,24 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
                 while (!p->npu_slot_done[prev] && !p->npu_stop) {
                     if (pthread_cond_timedwait(&p->npu_done_cv, &p->npu_mu, &dl) == ETIMEDOUT) break;
                 }
-                prev_ready = p->npu_slot_done[prev];
+                prev_ready = p->npu_slot_done[prev] && p->npu_slot_ok[prev];
                 pthread_mutex_unlock(&p->npu_mu);
             }
         }
 
         // 1. Run pass-27 (postpass) on prev slot's completed HTP output
-        if (prev_ready && p->npu_color_copy[prev].view) {
-            if (gpu_wait) {
-                // The NPU worker sets ev_done[prev] once frame N-1's result is in the buffer.
-                wl_gpu_timer_pause(&p->timer, &p->vk, cb, tslot);
-                VkMemoryBarrier mb_done = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT };
-                p->vk.CmdWaitEvents(cb, 1u, &p->ev_done[prev], VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                    1u, &mb_done, 0u, NULL, 0u, NULL);
-                wl_gpu_timer_resume(&p->timer, &p->vk, cb, tslot);
-            }
+        prev_ready = prev_ready && p->npu_color_copy[prev].view;
+        if (prev_ready && gpu_wait) {
+            // The NPU worker sets ev_done[prev] once frame N-1's result is in the buffer. Without pass 27 below (no
+            // results yet) the wait still keeps the next prepass on that slot behind the job.
+            wl_gpu_timer_pause(&p->timer, &p->vk, cb, tslot);
+            VkMemoryBarrier mb_done = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT };
+            p->vk.CmdWaitEvents(cb, 1u, &p->ev_done[prev], VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                1u, &mb_done, 0u, NULL, 0u, NULL);
+            wl_gpu_timer_resume(&p->timer, &p->vk, cb, tslot);
+            prev_ready = npu_post;
+        }
+        if (prev_ready) {
             if (tok > p->npu_color_tok[prev]) p->npu_color_tok[prev] = tok;
             uint8_t *pcm = (uint8_t *)p->const_buf[slot_post].mapped;
             memset(pcm, 0, F411_CONST_BYTES);
@@ -1740,8 +1812,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         // CPU wait: a job that outlived the wait above may still run on the NPU with this slot (its execute has no
         // deadline), and only its return frees the slot. Leave the slot to it: no prepass or job this frame (the GPU
         // passes below write the output) and the next frame does not use the slot.
-        VkDeviceAddress caddr = p->const_buf[slot_pre].addr;   // also used by the warmup passes below
-        int cur_busy = 0;
+        VkDeviceAddress caddr = p->const_buf[slot_pre].addr;
         if (!gpu_wait) {
             pthread_mutex_lock(&p->npu_mu);
             cur_busy = p->npu_slot_submitted[cur] && !p->npu_slot_done[cur];
@@ -1844,73 +1915,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             pthread_mutex_unlock(&p->npu_mu);
         }
 
-        if (!wrote_out) {
-            // Warmup frame 0: finish cleanly on GPU into p->scratch_buf so frame 0 is never black
-            f411_write_frame_descs(p, slot_post, vcol, vdep, vmv, vcol, vout_target,
-                                   p->scratch_buf.addr, p->scratch_buf.size, pr, preset);
-            p->vk.CmdFillBuffer(cb, p->scratch_buf.buf, 0, VK_WHOLE_SIZE, 0u);
-            f411_mem_bar2(p, cb, VK_PIPELINE_STAGE_2_CLEAR_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
-                          VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_HOST_WRITE_BIT,
-                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                          VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_DESCRIPTOR_BUFFER_READ_BIT_EXT);
-            f411_bind_desc_slot(p, cb, slot_post);
-            if (run_spd && cur_busy) {
-                // A busy slot skipped the prepass and its SPD: run SPD here so auto-exposure stays current.
-                f411_img_bar2(p, cb, p->img_exp_out.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-                VkDeviceAddress spd_addr = caddr + 512u;
-                uint32_t push_exp[4] = { (uint32_t)spd_addr, (uint32_t)(spd_addr >> 32), 90u, 93u };
-                p->vk.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pr->pipes[0]);
-                p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push_exp);
-                p->vk.CmdDispatch(cb, f411_div_up(rw, 64u), f411_div_up(rh, 64u), 1u);
-                f411_img_bar2(p, cb, p->img_exp_out.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-                p->spd_was_run = 1;
-            }
-            for (uint32_t i = 0; i < 27u; i++) {
-                if (i == 26u) {
-                    f411_img_bar2(p, cb, p->img_hist.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-                    f411_img_bar2(p, cb, p->img_recurrent.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-                    f411_img_bar2(p, cb, p->img_reproj.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-                }
-                int border = (i % 2u) == 1u;
-                int main_p = (i == 0u || i == 26u);
-                int root = main_p || border || (i != 6u && i != 12u && i != 14u && i != 16u);
-                uint32_t push[4] = {0, 0, 0, 0};
-                uint32_t cnt = 0;
-                if (root) {
-                    VkDeviceAddress a = caddr + (main_p ? 0u : 1024u);
-                    push[cnt++] = (uint32_t)a; push[cnt++] = (uint32_t)(a >> 32);
-                }
-                push[cnt++] = (i == 26u) ? 51u : 0u;
-                if (!border) push[cnt++] = (i == 26u) ? 63u : 12u;
-                uint32_t gx = 1u, gy = 1u;
-                if (i == 0u) { gx = f411_div_up(F411_UW, 16u); gy = f411_div_up(F411_UH, 16u); }
-                else if (i == 26u) { gx = f411_div_up(F411_UW, 32u); gy = f411_div_up(F411_UH, 32u); }
-                else if (border) {
-                    uint32_t d = k_bdiv[i / 2u];
-                    uint32_t w = aw / d, h = ah / d;
-                    uint32_t px = F411_UW / d + 1u - w; if (px > 5u) px = 5u;
-                    uint32_t py = F411_UH / d + 1u - h; if (py > 1u) py = 1u;
-                    gx = f411_div_up((w + 1u + px) * (1u + py) + h * (1u + px), 32u);
-                    gy = 1u;
-                } else {
-                    uint32_t mdl = i / 2u;
-                    uint32_t d = (mdl <= 2u || mdl == 12u) ? 2u : ((mdl <= 5u || mdl >= 10u) ? 4u : 8u);
-                    gx = f411_div_up(aw / d, 64u); gy = ah / d;
-                }
-                p->vk.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pr->pipes[i + 1u]);
-                p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, cnt * 4u, push);
-                p->vk.CmdDispatch(cb, gx, gy, 1u);
-                if (i != 26u) f411_compute_bar2(p, cb);
-            }
-            wrote_out = 1;
-        } else {
+        if (wrote_out) {
             // Keep invariant: next frame expects hist/recurrent in GENERAL and reproj in SHADER_READ_ONLY
             f411_img_bar2(p, cb, p->img_hist.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -1948,6 +1953,75 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         }
 
         VkDeviceAddress caddr = p->const_buf[slot_pre].addr;
+        for (uint32_t i = 0; i < 27u; i++) {
+            if (i == 26u) {
+                f411_img_bar2(p, cb, p->img_hist.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+                f411_img_bar2(p, cb, p->img_recurrent.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+                f411_img_bar2(p, cb, p->img_reproj.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            }
+            int border = (i % 2u) == 1u;
+            int main_p = (i == 0u || i == 26u);
+            int root = main_p || border || (i != 6u && i != 12u && i != 14u && i != 16u);
+            uint32_t push[4] = {0, 0, 0, 0};
+            uint32_t cnt = 0;
+            if (root) {
+                VkDeviceAddress a = caddr + (main_p ? 0u : 1024u);
+                push[cnt++] = (uint32_t)a; push[cnt++] = (uint32_t)(a >> 32);
+            }
+            push[cnt++] = (i == 26u) ? 51u : 0u;
+            if (!border) push[cnt++] = (i == 26u) ? 63u : 12u;
+            uint32_t gx = 1u, gy = 1u;
+            if (i == 0u) { gx = f411_div_up(F411_UW, 16u); gy = f411_div_up(F411_UH, 16u); }
+            else if (i == 26u) { gx = f411_div_up(F411_UW, 32u); gy = f411_div_up(F411_UH, 32u); }
+            else if (border) {
+                uint32_t d = k_bdiv[i / 2u];
+                uint32_t w = aw / d, h = ah / d;
+                uint32_t px = F411_UW / d + 1u - w; if (px > 5u) px = 5u;
+                uint32_t py = F411_UH / d + 1u - h; if (py > 1u) py = 1u;
+                gx = f411_div_up((w + 1u + px) * (1u + py) + h * (1u + px), 32u);
+                gy = 1u;
+            } else {
+                uint32_t mdl = i / 2u;
+                uint32_t d = (mdl <= 2u || mdl == 12u) ? 2u : ((mdl <= 5u || mdl >= 10u) ? 4u : 8u);
+                gx = f411_div_up(aw / d, 64u); gy = ah / d;
+            }
+            p->vk.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pr->pipes[i + 1u]);
+            p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, cnt * 4u, push);
+            p->vk.CmdDispatch(cb, gx, gy, 1u);
+            if (i != 26u) f411_compute_bar2(p, cb);
+        }
+        wrote_out = 1;
+    }
+    if (!wrote_out) {
+        // NPU frame without pass 27 (warmup frame 0, a busy slot, or no NPU results yet): finish cleanly on GPU into
+        // p->scratch_buf so the frame is never black
+        VkDeviceAddress caddr = p->const_buf[slot_pre].addr;
+        f411_write_frame_descs(p, slot_post, vcol, vdep, vmv, vcol, vout_target,
+                               p->scratch_buf.addr, p->scratch_buf.size, pr, preset);
+        p->vk.CmdFillBuffer(cb, p->scratch_buf.buf, 0, VK_WHOLE_SIZE, 0u);
+        f411_mem_bar2(p, cb, VK_PIPELINE_STAGE_2_CLEAR_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
+                      VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_HOST_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_DESCRIPTOR_BUFFER_READ_BIT_EXT);
+        f411_bind_desc_slot(p, cb, slot_post);
+        if (run_spd && cur_busy) {
+            // A busy slot skipped the prepass and its SPD: run SPD here so auto-exposure stays current.
+            f411_img_bar2(p, cb, p->img_exp_out.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            VkDeviceAddress spd_addr = caddr + 512u;
+            uint32_t push_exp[4] = { (uint32_t)spd_addr, (uint32_t)(spd_addr >> 32), 90u, 93u };
+            p->vk.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pr->pipes[0]);
+            p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push_exp);
+            p->vk.CmdDispatch(cb, f411_div_up(rw, 64u), f411_div_up(rh, 64u), 1u);
+            f411_img_bar2(p, cb, p->img_exp_out.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            p->spd_was_run = 1;
+        }
         for (uint32_t i = 0; i < 27u; i++) {
             if (i == 26u) {
                 f411_img_bar2(p, cb, p->img_hist.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
