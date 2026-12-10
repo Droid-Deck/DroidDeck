@@ -54,6 +54,7 @@ typedef struct {
     VkFormat fmt;
     VkImageAspectFlags aspect;
     VkImageView view;
+    uint64_t last_use;       /* g->dispatches when last returned */
 } F3ViewEnt;
 
 struct WlFsr3Gpu {
@@ -258,8 +259,10 @@ static void f3_img_bar(const WlVkDispatch *vk, VkCommandBuffer cb, VkImage img,
 
 static VkImageView f3_get_view(WlFsr3Gpu *g, VkImage img, VkFormat fmt, VkImageAspectFlags aspect) {
     for (int i = 0; i < g->vcache_n; i++) {
-        if (g->vcache[i].img == img && g->vcache[i].fmt == fmt && g->vcache[i].aspect == aspect)
+        if (g->vcache[i].img == img && g->vcache[i].fmt == fmt && g->vcache[i].aspect == aspect) {
+            g->vcache[i].last_use = g->dispatches;
             return g->vcache[i].view;
+        }
     }
     VkImageViewCreateInfo ci = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -268,12 +271,18 @@ static VkImageView f3_get_view(WlFsr3Gpu *g, VkImage img, VkFormat fmt, VkImageA
     };
     VkImageView v = VK_NULL_HANDLE;
     if (g->vk.CreateImageView(g->vk.device, &ci, NULL, &v) != VK_SUCCESS) return VK_NULL_HANDLE;
+    int at = g->vcache_n;
     if (g->vcache_n >= F3_VIEW_CACHE) {
-        g->vk.DestroyImageView(g->vk.device, g->vcache[0].view, NULL);
-        memmove(&g->vcache[0], &g->vcache[1], (F3_VIEW_CACHE - 1) * sizeof(F3ViewEnt));
-        g->vcache_n--;
+        // Evict the least recently used view rather than the oldest one: recent frames may not have run yet.
+        at = 0;
+        for (int i = 1; i < F3_VIEW_CACHE; i++) {
+            if (g->vcache[i].last_use < g->vcache[at].last_use) at = i;
+        }
+        g->vk.DestroyImageView(g->vk.device, g->vcache[at].view, NULL);
+    } else {
+        g->vcache_n++;
     }
-    g->vcache[g->vcache_n++] = (F3ViewEnt){ img, fmt, aspect, v };
+    g->vcache[at] = (F3ViewEnt){ img, fmt, aspect, v, g->dispatches };
     return v;
 }
 
