@@ -1308,14 +1308,19 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     // The output is written as ow x oh at the output origin. The D3D11 NGX bridge passes the backing width as the output
     // size even with a non-zero origin, so keep the rectangle inside the image.
     uint32_t bw = 0, bh = 0;
+    uint32_t ox = frame->output.subrect_x, oy = frame->output.subrect_y;
     if (wl_fsr4_lookup_image_info(vk->device, out_img, NULL, &bw, &bh, NULL) && bw && bh) {
-        uint32_t ox = frame->output.subrect_x, oy = frame->output.subrect_y;
         if (ox >= bw || oy >= bh) {
             if (out_reason) *out_reason = "lite_output_rect";
             return 0;
         }
         if (ow > bw - ox) ow = bw - ox;
         if (oh > bh - oy) oh = bh - oy;
+    } else if (ox || oy) {
+        // The layer does not track this image (it tracks a limited number), so its extent is unknown and a rectangle
+        // at a non-zero origin could reach past the edge: decline before recording anything.
+        if (out_reason) *out_reason = "lite_output_rect_unknown";
+        return 0;
     }
 
     // Lazily start background HTP v81 compilation if NPU mode was requested
@@ -1785,13 +1790,11 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
                        o_old, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                        VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-        int32_t ox = (int32_t)frame->output.subrect_x;
-        int32_t oy = (int32_t)frame->output.subrect_y;
         VkImageBlit blit = {
             .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
             .srcOffsets = { {0, 0, 0}, {(int32_t)L4_OUT_W, (int32_t)L4_OUT_H, 1} },
             .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-            .dstOffsets = { {ox, oy, 0}, {ox + (int32_t)ow, oy + (int32_t)oh, 1} },
+            .dstOffsets = { {(int32_t)ox, (int32_t)oy, 0}, {(int32_t)(ox + ow), (int32_t)(oy + oh), 1} },
         };
         VkFilter filt = (ow == L4_OUT_W && oh == L4_OUT_H) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
         vk->CmdBlitImage(cb, c->imgs[L4_IMG_OUT].img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
