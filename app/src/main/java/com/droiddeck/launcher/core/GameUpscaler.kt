@@ -164,9 +164,10 @@ object GameUpscaler {
 
     /**
      * What droiddeck-game-env found at the last launch (UPSCALE_RUN/game): [appId], the upscaler DLLs in the game folder
-     * ([files], lower case) and whether that launch runs with the upscaler ([on]).
+     * ([files], lower case), whether that launch runs with the upscaler ([on]) and whether Intel's XeSS runtime is in the
+     * system32 of the prefix it started from ([xess]).
      */
-    data class LaunchScan(val appId: String, val files: List<String>, val on: Boolean, val timestampMs: Long)
+    data class LaunchScan(val appId: String, val files: List<String>, val on: Boolean, val timestampMs: Long, val xess: Boolean = false)
 
     fun parseLaunchScan(text: String, timestampMs: Long = 0L): LaunchScan? {
         val values = text.lineSequence().mapNotNull { line ->
@@ -175,6 +176,6 @@ object GameUpscaler {
         }.toMap()
         val app = values["app"].orEmpty().ifEmpty { return null }
         return LaunchScan(app, values["files"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() },
-            values["upscaler"] == "1", timestampMs)
+            values["upscaler"] == "1", timestampMs, values["xess"] == "1")
     }
 }

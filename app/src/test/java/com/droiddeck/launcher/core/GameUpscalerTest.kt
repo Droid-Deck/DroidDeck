@@ -45,6 +45,8 @@ class GameUpscalerTest {
         assertEquals(listOf("libxess.dll", "nvngx_dlss.dll"), scan.files)
         assertTrue(scan.on)
         assertEquals(5L, scan.timestampMs)
+        assertFalse(scan.xess)
+        assertTrue(GameUpscaler.parseLaunchScan("app=42\nfiles=\nupscaler=1\nxess=1\n")!!.xess)
         assertEquals(emptyList<String>(), GameUpscaler.parseLaunchScan("app=42\nfiles=\nupscaler=0\n")!!.files)
         assertNull(GameUpscaler.parseLaunchScan("files=libxess.dll\n"))
     }

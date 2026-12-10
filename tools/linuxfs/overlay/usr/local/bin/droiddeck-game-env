@@ -1383,8 +1383,9 @@ def upscale_scan(exe):
     return sorted(found)
 
 
-def upscale_scan_record(app_id, files, on, run=None):
-    """UPSCALE_RUN/game for the app's in-game menu: which game, the upscaler DLLs it has, whether it runs with it."""
+def upscale_scan_record(app_id, files, on, run=None, xess=False):
+    """UPSCALE_RUN/game for the app's in-game menu: which game, the upscaler DLLs it has, whether it runs with it and
+    whether Intel's XeSS runtime is in the system32 of the prefix it started from."""
     if not app_id:
         return
     run = run or UPSCALE_RUN
@@ -1392,7 +1393,7 @@ def upscale_scan_record(app_id, files, on, run=None):
         os.makedirs(run, exist_ok=True)
         staged = os.path.join(run, "game.%d" % os.getpid())
         with open(staged, "w") as f:
-            f.write("app=%s\nfiles=%s\nupscaler=%d\n" % (app_id, ",".join(files), 1 if on else 0))
+            f.write("app=%s\nfiles=%s\nupscaler=%d\nxess=%d\n" % (app_id, ",".join(files), 1 if on else 0, 1 if xess else 0))
         os.replace(staged, os.path.join(run, "game"))
     except OSError:
         pass
@@ -1430,7 +1431,6 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
             return env, ["in-game upscaler auto: the game has %s but the upscaler files are not installed; launched without it"
                          % ", ".join(files)]
         return env, ["in-game upscaler chosen but its bridge pack is not installed; launched without it"]
-    upscale_scan_record(app_id, files, True)
     notes = [auto_note] if auto_note else []
     result = dict(env)
     engine = (env.get("DROIDDECK_UPSCALE_ENGINE") or "").strip().lower()
@@ -1512,6 +1512,8 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
             problem = str(error)
         if problem and engine == "xess3_gpu":
             notes.append("XeSS: %s; the layer falls back to FSR" % problem)
+    upscale_scan_record(app_id, files, True, xess=bool(prefix) and os.path.isfile(
+        os.path.join(prefix, "pfx", "drive_c", "windows", "system32", UPSCALE_XESS)))
     try:
         upscale_control(engine, sharpness, env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1")
     except OSError as error:

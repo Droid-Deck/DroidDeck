@@ -59,7 +59,7 @@ class UpscalerSettingsTest(unittest.TestCase):
         self.assertEqual("1", env["DROIDDECK_UPSCALE"])
         self.assertEqual("rtx", env["DROIDDECK_UPSCALE_GPU_SPOOF"])
         self.assertTrue(any("auto: the game has libxess.dll, nvngx_dlss.dll" in n for n in notes))
-        self.assertEqual("app=42\nfiles=libxess.dll,nvngx_dlss.dll\nupscaler=1\n", Path(self.run, "game").read_text())
+        self.assertEqual("app=42\nfiles=libxess.dll,nvngx_dlss.dll\nupscaler=1\nxess=0\n", Path(self.run, "game").read_text())
 
     def test_auto_without_dlss_files_runs_fsr_mode_without_the_nvidia_spoof(self):
         exe = self.game("Binaries/Win64/ffx_fsr2_api_x64.dll")
@@ -74,13 +74,13 @@ class UpscalerSettingsTest(unittest.TestCase):
         result, notes = MODULE["upscale_settings"](env, None, exe, "42")
         self.assertEqual(env, result)
         self.assertTrue(any("auto: off" in n for n in notes))
-        self.assertEqual("app=42\nfiles=\nupscaler=0\n", Path(self.run, "game").read_text())
+        self.assertEqual("app=42\nfiles=\nupscaler=0\nxess=0\n", Path(self.run, "game").read_text())
 
     def test_off_still_records_the_files_for_the_in_game_menu(self):
         exe = self.game("Binaries/Win64/nvngx_dlss.dll")
         env = {"DROIDDECK_UPSCALE_MODE": "off"}
         self.assertEqual((env, []), MODULE["upscale_settings"](env, None, exe, "42"))
-        self.assertEqual("app=42\nfiles=nvngx_dlss.dll\nupscaler=0\n", Path(self.run, "game").read_text())
+        self.assertEqual("app=42\nfiles=nvngx_dlss.dll\nupscaler=0\nxess=0\n", Path(self.run, "game").read_text())
 
     def test_auto_finds_unreal_plugins_from_the_root_launcher(self):
         self.game("Plugins/Runtime/Nvidia/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll")
@@ -167,10 +167,11 @@ class UpscalerSettingsTest(unittest.TestCase):
         source = Path(self.root, "data/xess", MODULE["UPSCALE_XESS"])
         source.parent.mkdir(parents=True)
         source.write_bytes(b"MZ-xess")
-        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_lite_gpu"}, prefix)
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_lite_gpu"}, prefix, None, "42")
         target = Path(prefix, "pfx/drive_c/windows/system32", MODULE["UPSCALE_XESS"])
         self.assertEqual(b"MZ-xess", target.read_bytes())
         self.assertEqual(source.stat().st_ino, target.stat().st_ino)
+        self.assertEqual("app=42\nfiles=\nupscaler=1\nxess=1\n", Path(self.run, "game").read_text())
 
     def test_dlss_mode_turns_the_signature_fix_on_unless_switched_off(self):
         env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, None)
