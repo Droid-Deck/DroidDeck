@@ -78,6 +78,19 @@ typedef struct {
     VkImageAspectFlags aspect;
     VkImageView view;
 } S2ViewEnt;
+/* The passes are recorded into the game's command buffers, so each recording binds its own descriptor sets and uniform
+ * slot, and a slot is written again only once that recording is done. Slots come S2_DS_RING (an even count) per pool,
+ * up to S2_DS_MAX; index parity selects the history image pair. */
+#define S2_DS_RING 8
+#define S2_DS_MAX 64
+#define S2_UBO_STRIDE 256u   /* the largest minUniformBufferOffsetAlignment Vulkan allows */
+/* Replaced targets, kept until no recording that can still run used a slot written for one of their generations. With
+ * S2_OLD_MAX groups waiting, the targets are not replaced and the frame falls back. */
+#define S2_OLD_MAX 16
+typedef struct {
+    S2Img img[5];
+    uint32_t gen_lo, gen_hi; /* targets_gen values of the slots that may reference them */
+} S2OldTargets;
 
 struct WlSgsr2Gpu {
     WlVkDispatch vk;
@@ -91,10 +104,14 @@ struct WlSgsr2Gpu {
     VkPipelineLayout pl_conv, pl_act, pl_up, pl_rcas;
     VkPipeline pipe_conv, pipe_act, pipe_up, pipe_rcas;
 
-    VkDescriptorPool dpool;
-    VkDescriptorSet ds_conv[2], ds_act[2], ds_up[2], ds_rcas[2];
+    VkDescriptorPool dpool[S2_DS_MAX / S2_DS_RING];
+    S2Buf ubo[S2_DS_MAX / S2_DS_RING];   /* per pool: S2_DS_RING uniform slots, S2_UBO_STRIDE apart */
+    int ds_n;
+    uint32_t ds_cursor[2];   /* per parity: pair index to try first */
+    VkDescriptorSet ds_conv[S2_DS_MAX], ds_act[S2_DS_MAX], ds_up[S2_DS_MAX], ds_rcas[S2_DS_MAX];
+    WlRetireToken ds_tok[S2_DS_MAX];   /* recording that bound the slot last */
+    uint32_t ds_gen[S2_DS_MAX];        /* targets_gen the slot's target bindings were written for */
 
-    S2Buf ubo[2];
     S2Img ycocg;
     S2Img mda;
     S2Img mdca;
@@ -103,6 +120,10 @@ struct WlSgsr2Gpu {
     S2Img scene_out;
     S2Img rcas_out;
     S2Img dummy_img;
+    uint32_t targets_gen;    /* bumped whenever the targets are replaced */
+    uint32_t lr_gen, hr_gen; /* first targets_gen of the render-size / output-size targets */
+    S2OldTargets old[S2_OLD_MAX];
+    int nold;
 
     uint32_t frame_idx;
     uint64_t dispatches;
@@ -361,112 +382,208 @@ static VkImageView s2_get_view(WlSgsr2Gpu *g, VkImage img, VkFormat fmt, VkImage
     return v;
 }
 
-static void s2_destroy_lr(WlSgsr2Gpu *g) {
-    s2_destroy_img(&g->vk, &g->ycocg);
-    s2_destroy_img(&g->vk, &g->mda);
-    s2_destroy_img(&g->vk, &g->mdca);
-    s2_destroy_img(&g->vk, &g->luma_hist[0]);
-    s2_destroy_img(&g->vk, &g->luma_hist[1]);
+#define S2_LR_GROUP(g) { &(g)->ycocg, &(g)->mda, &(g)->mdca, &(g)->luma_hist[0], &(g)->luma_hist[1] }
+#define S2_HR_GROUP(g) { &(g)->hist[0], &(g)->hist[1], &(g)->scene_out, &(g)->rcas_out }
+
+static void s2_destroy_group(WlSgsr2Gpu *g, S2Img *const *imgs, int n) {
+    for (int k = 0; k < n; k++) s2_destroy_img(&g->vk, imgs[k]);
 }
 
-static void s2_destroy_hr(WlSgsr2Gpu *g) {
-    s2_destroy_img(&g->vk, &g->hist[0]);
-    s2_destroy_img(&g->vk, &g->hist[1]);
-    s2_destroy_img(&g->vk, &g->scene_out);
-    s2_destroy_img(&g->vk, &g->rcas_out);
+// Moves a target group out of use. Its images were used only by recordings that bound a slot written for generations
+// gen_lo..now.
+static void s2_retire_group(WlSgsr2Gpu *g, S2Img *const *imgs, int n, uint32_t gen_lo) {
+    int any = 0;
+    for (int k = 0; k < n; k++) any |= imgs[k]->img != VK_NULL_HANDLE;
+    if (!any) return;
+    S2OldTargets *o = &g->old[g->nold++];
+    memset(o, 0, sizeof *o);
+    for (int k = 0; k < n; k++) {
+        o->img[k] = *imgs[k];
+        memset(imgs[k], 0, sizeof *imgs[k]);
+    }
+    o->gen_lo = gen_lo;
+    o->gen_hi = g->targets_gen;
 }
 
-// A group that fails part way is destroyed whole: ycocg / scene_out stay empty, so the next frame tries again.
-static int s2_ensure_targets(WlSgsr2Gpu *g, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
+// Destroys the replaced groups no recording that can still run references.
+static void s2_free_old(WlSgsr2Gpu *g) {
+    for (int i = 0; i < g->nold;) {
+        S2OldTargets *o = &g->old[i];
+        int busy = 0;
+        for (int s = 0; s < g->ds_n && !busy; s++)
+            busy = g->ds_gen[s] >= o->gen_lo && g->ds_gen[s] <= o->gen_hi && !wl_retire_done(g->vk.retire, g->ds_tok[s]);
+        if (busy) { i++; continue; }
+        for (int k = 0; k < 5; k++) s2_destroy_img(&g->vk, &o->img[k]);
+        g->old[i] = g->old[--g->nold];
+    }
+}
+
+// NULL = ready, else the reason the frame falls back. Replaced targets wait in g->old for the recordings that use them.
+// A new group that fails part way was never bound, so it is destroyed whole: ycocg / scene_out stay empty and the next
+// frame tries again.
+static const char *s2_ensure_targets(WlSgsr2Gpu *g, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
     int lr_ch = (!g->ycocg.img || g->ycocg.w != rw || g->ycocg.h != rh);
     int hr_ch = (!g->scene_out.img || g->scene_out.w != ow || g->scene_out.h != oh);
-    if (!lr_ch && !hr_ch) return 1;
-
-    if (g->vk.DeviceWaitIdle) g->vk.DeviceWaitIdle(g->vk.device);
+    if (!lr_ch && !hr_ch) return NULL;
+    if (g->nold + lr_ch + hr_ch > S2_OLD_MAX) return "sgsr2_targets_busy";
 
     const VkImageUsageFlags rw_use = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     const VkImageUsageFlags out_use = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
+    // New targets join generation targets_gen + 1; slots point at them once they are picked again.
     if (lr_ch) {
-        s2_destroy_lr(g);
+        S2Img *const lr[5] = S2_LR_GROUP(g);
+        s2_retire_group(g, lr, 5, g->lr_gen);
+        g->lr_gen = g->targets_gen + 1u;
         if (!s2_create_img(&g->vk, &g->ycocg,        rw, rh, VK_FORMAT_R32_UINT,            rw_use) ||
             !s2_create_img(&g->vk, &g->mda,          rw, rh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use) ||
             !s2_create_img(&g->vk, &g->mdca,         rw, rh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use) ||
             !s2_create_img(&g->vk, &g->luma_hist[0], rw, rh, VK_FORMAT_R32_UINT,            rw_use) ||
             !s2_create_img(&g->vk, &g->luma_hist[1], rw, rh, VK_FORMAT_R32_UINT,            rw_use)) {
-            s2_destroy_lr(g);
-            return 0;
+            s2_destroy_group(g, lr, 5);
+            return "sgsr2_alloc_failed";
         }
         g->need_reset = 1;
     }
     if (hr_ch) {
-        s2_destroy_hr(g);
+        S2Img *const hr[4] = S2_HR_GROUP(g);
+        s2_retire_group(g, hr, 4, g->hr_gen);
+        g->hr_gen = g->targets_gen + 1u;
         if (!s2_create_img(&g->vk, &g->hist[0],   ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use) ||
             !s2_create_img(&g->vk, &g->hist[1],   ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use) ||
             !s2_create_img(&g->vk, &g->scene_out, ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, out_use) ||
             !s2_create_img(&g->vk, &g->rcas_out,  ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
-            s2_destroy_hr(g);
-            return 0;
+            s2_destroy_group(g, hr, 4);
+            return "sgsr2_alloc_failed";
         }
         g->need_reset = 1;
     }
-
-    // Bind static internal resources for both ping-pong slots
-    for (int s = 0; s < 2; s++) {
-        int prev = s ^ 1;
-        VkDescriptorBufferInfo bi = { g->ubo[s].buf, 0, sizeof(S2Ubo) };
-
-        VkDescriptorImageInfo yc_st  = { VK_NULL_HANDLE, g->ycocg.view, VK_IMAGE_LAYOUT_GENERAL };
-        VkDescriptorImageInfo mda_st = { VK_NULL_HANDLE, g->mda.view,   VK_IMAGE_LAYOUT_GENERAL };
-        VkWriteDescriptorSet w_conv[3] = {
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, NULL, &bi, NULL },
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[s], 6, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &yc_st, NULL, NULL },
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[s], 7, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &mda_st, NULL, NULL },
-        };
-        g->vk.UpdateDescriptorSets(g->vk.device, 3, w_conv, 0, NULL);
-
-        VkDescriptorImageInfo plh_ro  = { g->sampler_nearest, g->luma_hist[prev].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkDescriptorImageInfo mda_ro  = { g->sampler_nearest, g->mda.view,             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkDescriptorImageInfo yc_ro   = { g->sampler_nearest, g->ycocg.view,           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkDescriptorImageInfo mdca_st = { VK_NULL_HANDLE,     g->mdca.view,            VK_IMAGE_LAYOUT_GENERAL };
-        VkDescriptorImageInfo lh_st   = { VK_NULL_HANDLE,     g->luma_hist[s].view,    VK_IMAGE_LAYOUT_GENERAL };
-        VkWriteDescriptorSet w_act[6] = {
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_act[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, NULL, &bi, NULL },
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_act[s], 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &plh_ro, NULL, NULL },
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_act[s], 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &mda_ro, NULL, NULL },
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_act[s], 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &yc_ro, NULL, NULL },
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_act[s], 4, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &mdca_st, NULL, NULL },
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_act[s], 5, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &lh_st, NULL, NULL },
-        };
-        g->vk.UpdateDescriptorSets(g->vk.device, 6, w_act, 0, NULL);
-
-        VkDescriptorImageInfo ph_ro   = { g->sampler_linear,  g->hist[prev].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkDescriptorImageInfo mdca_ro = { g->sampler_linear,  g->mdca.view,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkDescriptorImageInfo h_st    = { VK_NULL_HANDLE,     g->hist[s].view,    VK_IMAGE_LAYOUT_GENERAL };
-        VkDescriptorImageInfo sc_st   = { VK_NULL_HANDLE,     g->scene_out.view,  VK_IMAGE_LAYOUT_GENERAL };
-        VkWriteDescriptorSet w_up[6] = {
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, NULL, &bi, NULL },
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[s], 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ph_ro, NULL, NULL },
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[s], 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &mdca_ro, NULL, NULL },
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[s], 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &yc_ro, NULL, NULL },
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[s], 4, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &h_st, NULL, NULL },
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[s], 5, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &sc_st, NULL, NULL },
-        };
-        g->vk.UpdateDescriptorSets(g->vk.device, 6, w_up, 0, NULL);
-
-        if (g->pipe_rcas) {
-            VkDescriptorImageInfo sc_ro = { g->sampler_nearest, g->scene_out.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-            VkDescriptorImageInfo rc_st = { VK_NULL_HANDLE,     g->rcas_out.view,  VK_IMAGE_LAYOUT_GENERAL };
-            VkWriteDescriptorSet w_rc[2] = {
-                { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_rcas[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &sc_ro, NULL, NULL },
-                { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_rcas[s], 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &rc_st, NULL, NULL },
-            };
-            g->vk.UpdateDescriptorSets(g->vk.device, 2, w_rc, 0, NULL);
-        }
-    }
+    g->targets_gen++;
 
     S2_LOGI("Qualcomm SGSR 2 (3-pass CS) targets ready (render=%ux%u -> output=%ux%u)", rw, rh, ow, oh);
+    return NULL;
+}
+
+// Points slot s at the internal targets and its uniform slot; slot parity picks the history ping-pong pair.
+static void s2_write_targets(WlSgsr2Gpu *g, int s) {
+    int par = s & 1;
+    int prev = par ^ 1;
+    VkDescriptorBufferInfo bi = { g->ubo[s / S2_DS_RING].buf, (VkDeviceSize)(s % S2_DS_RING) * S2_UBO_STRIDE, sizeof(S2Ubo) };
+
+    VkDescriptorImageInfo yc_st  = { VK_NULL_HANDLE, g->ycocg.view, VK_IMAGE_LAYOUT_GENERAL };
+    VkDescriptorImageInfo mda_st = { VK_NULL_HANDLE, g->mda.view,   VK_IMAGE_LAYOUT_GENERAL };
+    VkWriteDescriptorSet w_conv[3] = {
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, NULL, &bi, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[s], 6, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &yc_st, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[s], 7, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &mda_st, NULL, NULL },
+    };
+    g->vk.UpdateDescriptorSets(g->vk.device, 3, w_conv, 0, NULL);
+
+    VkDescriptorImageInfo plh_ro  = { g->sampler_nearest, g->luma_hist[prev].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo mda_ro  = { g->sampler_nearest, g->mda.view,             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo yc_ro   = { g->sampler_nearest, g->ycocg.view,           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo mdca_st = { VK_NULL_HANDLE,     g->mdca.view,            VK_IMAGE_LAYOUT_GENERAL };
+    VkDescriptorImageInfo lh_st   = { VK_NULL_HANDLE,     g->luma_hist[par].view,  VK_IMAGE_LAYOUT_GENERAL };
+    VkWriteDescriptorSet w_act[6] = {
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_act[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, NULL, &bi, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_act[s], 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &plh_ro, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_act[s], 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &mda_ro, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_act[s], 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &yc_ro, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_act[s], 4, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &mdca_st, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_act[s], 5, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &lh_st, NULL, NULL },
+    };
+    g->vk.UpdateDescriptorSets(g->vk.device, 6, w_act, 0, NULL);
+
+    VkDescriptorImageInfo ph_ro   = { g->sampler_linear,  g->hist[prev].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo mdca_ro = { g->sampler_linear,  g->mdca.view,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo h_st    = { VK_NULL_HANDLE,     g->hist[par].view,  VK_IMAGE_LAYOUT_GENERAL };
+    VkDescriptorImageInfo sc_st   = { VK_NULL_HANDLE,     g->scene_out.view,  VK_IMAGE_LAYOUT_GENERAL };
+    VkWriteDescriptorSet w_up[6] = {
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, NULL, &bi, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[s], 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ph_ro, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[s], 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &mdca_ro, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[s], 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &yc_ro, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[s], 4, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &h_st, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[s], 5, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &sc_st, NULL, NULL },
+    };
+    g->vk.UpdateDescriptorSets(g->vk.device, 6, w_up, 0, NULL);
+
+    if (g->pipe_rcas) {
+        VkDescriptorImageInfo sc_ro = { g->sampler_nearest, g->scene_out.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        VkDescriptorImageInfo rc_st = { VK_NULL_HANDLE,     g->rcas_out.view,  VK_IMAGE_LAYOUT_GENERAL };
+        VkWriteDescriptorSet w_rc[2] = {
+            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_rcas[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &sc_ro, NULL, NULL },
+            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_rcas[s], 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &rc_st, NULL, NULL },
+        };
+        g->vk.UpdateDescriptorSets(g->vk.device, 2, w_rc, 0, NULL);
+    }
+    g->ds_gen[s] = g->targets_gen;
+}
+
+// One more pool of S2_DS_RING slots: a set per pass and a uniform slot each.
+static int s2_alloc_slots(WlSgsr2Gpu *g) {
+    if (g->ds_n + S2_DS_RING > S2_DS_MAX) return 0;
+    const WlVkDispatch *vk = &g->vk;
+    int with_rcas = g->dsl_rcas != VK_NULL_HANDLE;
+    VkDescriptorPoolSize psizes[3] = {
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3 * S2_DS_RING },
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 14 * S2_DS_RING },
+        { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 7 * S2_DS_RING },
+    };
+    VkDescriptorPoolCreateInfo dpci = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .maxSets = 4 * S2_DS_RING, .poolSizeCount = 3, .pPoolSizes = psizes,
+    };
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    if (vk->CreateDescriptorPool(vk->device, &dpci, NULL, &pool) != VK_SUCCESS) return 0;
+
+    VkDescriptorSetLayout layouts[4 * S2_DS_RING];
+    for (int i = 0; i < S2_DS_RING; i++) {
+        layouts[i] = g->dsl_conv;
+        layouts[S2_DS_RING + i] = g->dsl_act;
+        layouts[2 * S2_DS_RING + i] = g->dsl_up;
+        layouts[3 * S2_DS_RING + i] = g->dsl_rcas;
+    }
+    VkDescriptorSet sets[4 * S2_DS_RING];
+    VkDescriptorSetAllocateInfo dsai = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = pool, .descriptorSetCount = (with_rcas ? 4u : 3u) * S2_DS_RING, .pSetLayouts = layouts,
+    };
+    S2Buf *ub = &g->ubo[g->ds_n / S2_DS_RING];
+    if (vk->AllocateDescriptorSets(vk->device, &dsai, sets) != VK_SUCCESS ||
+        !s2_create_buf(vk, ub, (VkDeviceSize)S2_DS_RING * S2_UBO_STRIDE)) {
+        s2_destroy_buf(vk, ub);
+        vk->DestroyDescriptorPool(vk->device, pool, NULL);
+        return 0;
+    }
+    g->dpool[g->ds_n / S2_DS_RING] = pool;
+    for (int i = 0; i < S2_DS_RING; i++) {
+        int s = g->ds_n + i;
+        g->ds_conv[s] = sets[i];
+        g->ds_act[s]  = sets[S2_DS_RING + i];
+        g->ds_up[s]   = sets[2 * S2_DS_RING + i];
+        g->ds_rcas[s] = with_rcas ? sets[3 * S2_DS_RING + i] : VK_NULL_HANDLE;
+        g->ds_tok[s] = 0;
+        g->ds_gen[s] = 0;
+    }
+    g->ds_n += S2_DS_RING;
     return 1;
+}
+
+// A slot of parity par whose last recording is done (more are made when all are in use), or -1.
+static int s2_pick_slot(WlSgsr2Gpu *g, int par) {
+    uint32_t pairs = (uint32_t)g->ds_n / 2u;
+    for (uint32_t k = 0; k < pairs; k++) {
+        uint32_t h = (g->ds_cursor[par] + k) % pairs;
+        if (wl_retire_done(g->vk.retire, g->ds_tok[2u * h + (uint32_t)par])) {
+            g->ds_cursor[par] = (h + 1u) % pairs;
+            return (int)(2u * h) + par;
+        }
+    }
+    if (!s2_alloc_slots(g)) return -1;
+    uint32_t h = pairs;
+    g->ds_cursor[par] = (h + 1u) % ((uint32_t)g->ds_n / 2u);
+    return (int)(2u * h) + par;
 }
 
 WlSgsr2Gpu *wl_sgsr2_gpu_create(const WlVkDispatch *vk, const char *fsr4_dir) {
@@ -548,35 +665,7 @@ WlSgsr2Gpu *wl_sgsr2_gpu_create(const WlVkDispatch *vk, const char *fsr4_dir) {
     // Optional RCAS sharpening pass (reuses fsr3_rcas.spv when user sharpness > 0%)
     s2_create_pipe(vk, fsr4_dir, "fsr3_rcas.spv", b_rcas, 3, sizeof(S2RcasPC), &g->dsl_rcas, &g->pl_rcas, &g->pipe_rcas);
 
-    VkDescriptorPoolSize psizes[3] = {
-        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 12 },
-        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 36 },
-        { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 20 },
-    };
-    VkDescriptorPoolCreateInfo dpci = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = 8, .poolSizeCount = 3, .pPoolSizes = psizes,
-    };
-    if (vk->CreateDescriptorPool(vk->device, &dpci, NULL, &g->dpool) != VK_SUCCESS) goto fail;
-
-    VkDescriptorSetLayout layouts[8] = {
-        g->dsl_conv, g->dsl_conv, g->dsl_act, g->dsl_act, g->dsl_up, g->dsl_up,
-        g->dsl_rcas ? g->dsl_rcas : g->dsl_up, g->dsl_rcas ? g->dsl_rcas : g->dsl_up
-    };
-    VkDescriptorSet sets[8];
-    uint32_t nsets = g->dsl_rcas ? 8u : 6u;
-    VkDescriptorSetAllocateInfo dsai = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-        .descriptorPool = g->dpool, .descriptorSetCount = nsets, .pSetLayouts = layouts,
-    };
-    if (vk->AllocateDescriptorSets(vk->device, &dsai, sets) != VK_SUCCESS) goto fail;
-    g->ds_conv[0] = sets[0]; g->ds_conv[1] = sets[1];
-    g->ds_act[0]  = sets[2]; g->ds_act[1]  = sets[3];
-    g->ds_up[0]   = sets[4]; g->ds_up[1]   = sets[5];
-    if (g->dsl_rcas) { g->ds_rcas[0] = sets[6]; g->ds_rcas[1] = sets[7]; }
-
-    if (!s2_create_buf(vk, &g->ubo[0], sizeof(S2Ubo)) ||
-        !s2_create_buf(vk, &g->ubo[1], sizeof(S2Ubo)) ||
+    if (!s2_alloc_slots(g) ||
         !s2_create_img(vk, &g->dummy_img, 1, 1, VK_FORMAT_R16G16_SFLOAT,
                        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
         goto fail;
@@ -650,10 +739,15 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
         return 0;
     }
 
-    if (!s2_ensure_targets(g, rw, rh, ow, oh)) {
-        if (out_reason) *out_reason = "sgsr2_alloc_failed";
+    wl_retire_poll(g->vk.retire);
+    s2_free_old(g);
+    const char *t_why = s2_ensure_targets(g, rw, rh, ow, oh);
+    if (t_why) {
+        if (out_reason) *out_reason = t_why;
         return 0;
     }
+
+    WlRetireToken tok = wl_retire_mark(g->vk.retire, cb);
 
     VkImageView color_v = s2_get_view(g, color_img, color_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
     if (!color_v) {
@@ -695,6 +789,13 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
                          : (expo_fmt != VK_FORMAT_UNDEFINED ? s2_get_view(g, expo_img, expo_fmt, VK_IMAGE_ASPECT_COLOR_BIT) : VK_NULL_HANDLE);
         if (ev) { expo_v = ev; has_expo_tex = 1; }
     }
+    int slot = s2_pick_slot(g, (int)(g->frame_idx & 1u));
+    if (slot < 0) {
+        if (out_reason) *out_reason = "sgsr2_slots_busy";
+        return 0;
+    }
+    if (g->ds_gen[slot] != g->targets_gen) s2_write_targets(g, slot);
+    g->ds_tok[slot] = tok;
 
     const WlVkDispatch *vk = &g->vk;
     VkClearColorValue zclr; memset(&zclr, 0, sizeof zclr);
@@ -742,13 +843,13 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
     VkDescriptorImageInfo re_ii = { g->sampler_nearest, react_v, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
     VkDescriptorImageInfo ex_ii = { g->sampler_nearest, expo_v,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
     VkWriteDescriptorSet ws[7] = {
-        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[cur], 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &c_ii,  NULL, NULL },
-        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[cur], 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &d_ii,  NULL, NULL },
-        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[cur], 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &mv_ii, NULL, NULL },
-        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[cur], 4, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &re_ii, NULL, NULL },
-        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[cur], 5, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ex_ii, NULL, NULL },
-        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[cur],   6, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ex_ii, NULL, NULL },
-        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_rcas[cur], 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ex_ii, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[slot], 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &c_ii,  NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[slot], 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &d_ii,  NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[slot], 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &mv_ii, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[slot], 4, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &re_ii, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_conv[slot], 5, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ex_ii, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_up[slot],   6, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ex_ii, NULL, NULL },
+        { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g->ds_rcas[slot], 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ex_ii, NULL, NULL },
     };
     vk->UpdateDescriptorSets(vk->device, g->pipe_rcas ? 7u : 6u, ws, 0, NULL);
 
@@ -838,7 +939,7 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
         .sharpness = sharp,
         .pad0 = { 0.f, 0.f },
     };
-    memcpy(g->ubo[cur].mapped, &ubo_data, sizeof ubo_data);
+    memcpy((char *)g->ubo[slot / S2_DS_RING].mapped + (size_t)(slot % S2_DS_RING) * S2_UBO_STRIDE, &ubo_data, sizeof ubo_data);
 
     uint32_t tslot = wl_gpu_timer_begin(&g->timer, vk, cb);
 
@@ -850,7 +951,7 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
                VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT);
     vk->CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pipe_conv);
-    vk->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pl_conv, 0, 1, &g->ds_conv[cur], 0, NULL);
+    vk->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pl_conv, 0, 1, &g->ds_conv[slot], 0, NULL);
     vk->CmdDispatch(cb, (rw + 7u) / 8u, (rh + 7u) / 8u, 1u);
     g->ycocg.inited = 1;
     g->mda.inited = 1;
@@ -869,7 +970,7 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
                VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT);
     vk->CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pipe_act);
-    vk->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pl_act, 0, 1, &g->ds_act[cur], 0, NULL);
+    vk->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pl_act, 0, 1, &g->ds_act[slot], 0, NULL);
     vk->CmdDispatch(cb, (rw + 7u) / 8u, (rh + 7u) / 8u, 1u);
     g->mdca.inited = 1;
     g->luma_hist[cur].inited = 1;
@@ -890,7 +991,7 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT,
                VK_ACCESS_SHADER_WRITE_BIT);
     vk->CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pipe_up);
-    vk->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pl_up, 0, 1, &g->ds_up[cur], 0, NULL);
+    vk->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pl_up, 0, 1, &g->ds_up[slot], 0, NULL);
     vk->CmdDispatch(cb, (ow + 7u) / 8u, (oh + 7u) / 8u, 1u);
     g->hist[cur].inited = 1;
     g->scene_out.inited = 1;
@@ -915,7 +1016,7 @@ int wl_sgsr2_gpu_dispatch(WlSgsr2Gpu *g, VkCommandBuffer cb,
             expo, sharp, rw, rh, ow, oh, uflags, col_base, dep_base, mv_base, react_base, 0u,
         };
         vk->CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pipe_rcas);
-        vk->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pl_rcas, 0, 1, &g->ds_rcas[cur], 0, NULL);
+        vk->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pl_rcas, 0, 1, &g->ds_rcas[slot], 0, NULL);
         vk->CmdPushConstants(cb, g->pl_rcas, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof rpc, &rpc);
         vk->CmdDispatch(cb, (ow + 7u) / 8u, (oh + 7u) / 8u, 1u);
         g->rcas_out.inited = 1;
@@ -1003,9 +1104,12 @@ void wl_sgsr2_gpu_destroy(WlSgsr2Gpu *g) {
     s2_destroy_img(vk, &g->scene_out);
     s2_destroy_img(vk, &g->rcas_out);
     s2_destroy_img(vk, &g->dummy_img);
-    s2_destroy_buf(vk, &g->ubo[0]);
-    s2_destroy_buf(vk, &g->ubo[1]);
-    if (g->dpool) vk->DestroyDescriptorPool(vk->device, g->dpool, NULL);
+    for (int i = 0; i < g->nold; i++)
+        for (int k = 0; k < 5; k++) s2_destroy_img(vk, &g->old[i].img[k]);
+    for (int i = 0; i < g->ds_n / S2_DS_RING; i++) {
+        s2_destroy_buf(vk, &g->ubo[i]);
+        vk->DestroyDescriptorPool(vk->device, g->dpool[i], NULL);
+    }
     if (g->pipe_conv) vk->DestroyPipeline(vk->device, g->pipe_conv, NULL);
     if (g->pipe_act) vk->DestroyPipeline(vk->device, g->pipe_act, NULL);
     if (g->pipe_up) vk->DestroyPipeline(vk->device, g->pipe_up, NULL);
