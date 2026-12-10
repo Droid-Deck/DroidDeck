@@ -141,14 +141,27 @@ internal object GuestNameService {
             val response = GuestNameProtocol.respond(DataInputStream(socket.inputStream)) { name, addressSize ->
                 localAddresses(root.resolve("etc/hosts"), name, addressSize) ?: try {
                     InetAddress.getAllByName(name).map { it.address }
-                } catch (_: UnknownHostException) {
-                    emptyList()
+                } catch (error: UnknownHostException) {
+                    if (isDefinitiveAndroidMiss(error)) emptyList() else null
                 }
             } ?: return
             socket.outputStream.write(response)
         } catch (_: IOException) {
             // Clients may close early. Do not log names or addresses.
         }
+    }
+
+    // GaiException is a hidden Android API. The public exception's cause carries the
+    // stable POSIX error name on AOSP. Its negative cache drops that cause and keeps the
+    // Bionic message. Treat unknown failures as retryable rather than caching a false miss.
+    internal fun isDefinitiveAndroidMiss(error: UnknownHostException): Boolean {
+        val cause = error.cause
+        if (cause != null) {
+            val code = cause.message?.substringAfter(" failed: ", "")?.substringBefore(' ')
+            return code == "EAI_NONAME" || code == "EAI_NODATA"
+        }
+        val detail = error.message?.substringAfterLast("\": ")
+        return detail == "No address associated with hostname" || detail == "Name or service not known"
     }
 
     internal fun localAddresses(file: File, name: String, addressSize: Int): List<ByteArray>? {
@@ -179,25 +192,35 @@ internal object GuestNameProtocol {
     private const val AF_INET = 2
     private const val AF_INET6 = 10
     private const val HOST_NOT_FOUND = 1
+    private const val TRY_AGAIN = 2
 
-    fun respond(input: DataInputStream, lookup: (String, Int) -> List<ByteArray>): ByteArray? {
+    // A null lookup result indicates a temporary failure, not an authoritative miss.
+    fun respond(input: DataInputStream, lookup: (String, Int) -> List<ByteArray>?): ByteArray? {
         val header = ByteBuffer.wrap(ByteArray(12).also(input::readFully)).order(ByteOrder.LITTLE_ENDIAN)
         val version = header.int
         val type = header.int
         val size = header.int
         if (version != VERSION || type !in listOf(HOST4, HOST6, ADDRINFO) || size !in 2..1024) return null
         val key = ByteArray(size).also(input::readFully)
-        if (key.last() != 0.toByte() || (0 until key.lastIndex).any { key[it].toInt() in 0..32 || key[it].toInt() == 127 }) return null
-        val name = key.decodeToString(0, size - 1)
+        val valid = key.last() == 0.toByte() && (0 until key.lastIndex).none {
+            key[it].toInt() in 0..32 || key[it].toInt() == 127
+        }
         val expectedSize = when (type) {
             HOST4 -> 4
             HOST6 -> 16
             else -> 0
         }
-        val addresses = lookup(name, expectedSize).filter { it.size in listOf(4, 16) && (expectedSize == 0 || it.size == expectedSize) }.take(32)
+        val resolved = if (valid) lookup(key.decodeToString(0, size - 1), expectedSize) else emptyList()
+        val addresses = resolved.orEmpty().filter {
+            (it.size == 4 || it.size == 16) && (expectedSize == 0 || it.size == expectedSize)
+        }.take(32)
         val found = if (addresses.isEmpty()) 0 else 1
         val bytes = addresses.sumOf { it.size }
-        val error = if (found == 0) HOST_NOT_FOUND else 0
+        val error = when {
+            resolved == null -> TRY_AGAIN
+            found == 0 -> HOST_NOT_FOUND
+            else -> 0
+        }
         if (type == ADDRINFO) {
             return ByteBuffer.allocate(24 + bytes + addresses.size).order(ByteOrder.LITTLE_ENDIAN).apply {
                 putInt(VERSION); putInt(found); putInt(addresses.size); putInt(bytes); putInt(0); putInt(error)

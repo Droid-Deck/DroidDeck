@@ -2,11 +2,14 @@ package com.droiddeck.launcher.runtime
 
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GuestNameProtocolTest {
@@ -52,11 +55,36 @@ class GuestNameProtocolTest {
         assertEquals(0, fields.remaining())
     }
 
-    @Test fun ignoresOtherNscdOperationsAndMalformedNames() {
+    @Test fun distinguishesMalformedTemporaryAndUnsupportedRequests() {
+        for (key in listOf("test.invalid", "bad name\u0000", "one\u0000two\u0000")) {
+            val response = GuestNameProtocol.respond(packet(14, key)) { _, _ -> error("must not resolve") }!!
+            val fields = ByteBuffer.wrap(response).order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(listOf(2, 0, 0, 0, 0, 1), List(6) { fields.int })
+        }
+        val retry = GuestNameProtocol.respond(packet(14, "retry.invalid\u0000")) { _, _ -> null }!!
+        val fields = ByteBuffer.wrap(retry).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(listOf(2, 0, 0, 0, 0, 2), List(6) { fields.int })
+        val legacy = GuestNameProtocol.respond(packet(4, "retry.invalid\u0000")) { _, _ -> null }!!
+        assertEquals(2, ByteBuffer.wrap(legacy).order(ByteOrder.LITTLE_ENDIAN).getInt(28))
+
         val rejected = listOf(packet(8, "shutdown\u0000"), packet(13, "hosts\u0000"),
-            packet(14, "test.invalid"), packet(14, "one\u0000two\u0000"), packet(14, "test.invalid\u0000", 1))
+            packet(14, "test.invalid\u0000", 1))
         for (request in rejected) {
             assertNull(GuestNameProtocol.respond(request) { _, _ -> error("must not resolve") })
         }
+    }
+
+    @Test fun recognizesAndroidResolverMissesWithoutHiddenApiAccess() {
+        fun failure(code: String) = UnknownHostException("lookup failed").apply {
+            initCause(IllegalStateException("android_getaddrinfo failed: $code (detail)"))
+        }
+        assertTrue(GuestNameService.isDefinitiveAndroidMiss(failure("EAI_NONAME")))
+        assertTrue(GuestNameService.isDefinitiveAndroidMiss(failure("EAI_NODATA")))
+        assertFalse(GuestNameService.isDefinitiveAndroidMiss(failure("EAI_AGAIN")))
+        assertFalse(GuestNameService.isDefinitiveAndroidMiss(failure("EAI_FAIL")))
+        assertTrue(GuestNameService.isDefinitiveAndroidMiss(
+            UnknownHostException("Unable to resolve host \"none.invalid\": No address associated with hostname"),
+        ))
+        assertFalse(GuestNameService.isDefinitiveAndroidMiss(UnknownHostException("vendor error")))
     }
 }
