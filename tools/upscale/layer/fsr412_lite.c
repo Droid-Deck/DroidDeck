@@ -247,6 +247,12 @@ struct WlFsr412Lite {
     int npu_slot_submitted[2];
     int npu_slot_done[2];
     int npu_slot_ok[2];
+    // Worker only: the slot's output region holds a network result, and the job it came from.
+    int npu_out_ok[2];
+    uint32_t npu_out_seq[2];
+    // Set once both slots held a result: a failed job then always has one to stand in for its output.
+    volatile int npu_out_ready;
+    uint32_t npu_jobs_failed;   // NPU jobs that failed or timed out (worker adds, recording thread reads)
     uint32_t npu_frame_idx;
     uint32_t last_htp_us;
 
@@ -545,6 +551,43 @@ static const char *l4_htp_gear_mode(int gear, const char *base_mode) {
     return (base_mode && *base_mode) ? base_mode : "balanced";
 }
 
+// Copies slot src's output region over slot dst's, where the GPU reads it.
+static int l4_copy_npu_out(WlFsr412Lite *c, int dst, int src) {
+    const uint64_t d = (uint64_t)dst * WL_FSR4_LITE_SLOT_STRIDE + WL_FSR4_LITE_OUT_OFFSET;
+    const uint64_t s = (uint64_t)src * WL_FSR4_LITE_SLOT_STRIDE + WL_FSR4_LITE_OUT_OFFSET;
+    if (c->npu_ahb_staging) {
+        if (!c->npu_ahb_mapped) return 0;
+        memcpy(c->npu_ahb_mapped + d, c->npu_ahb_mapped + s, WL_FSR4_LITE_OUT_BYTES);
+        return 1;
+    }
+    return wl_fsr4_qnn_copy_zc(c->npu_qnn, d, s, WL_FSR4_LITE_OUT_BYTES);
+}
+
+// The worker, after job seq on slot s and before it sets the slot's events: K1 recorded in Sync and GPU-wait mode reads
+// the slot's output whatever the job did. A job that ran and failed left the region as it was (staging) or perhaps
+// partly written (zero-copy): the newer result of either slot goes there, one frame older than the job's would be. A
+// job whose prepass never arrived did not run, and the GPU may still read the region: it stays as it is.
+// Returns 1 when the region holds a result.
+static int l4_npu_settle_out(WlFsr412Lite *c, int s, uint32_t seq, int ran, int exec_ok) {
+    const int o = s ^ 1;
+    if (exec_ok) {
+        c->npu_out_ok[s] = 1;
+        c->npu_out_seq[s] = seq;
+    } else if (ran) {
+        const int own = c->npu_ahb_staging && c->npu_out_ok[s];
+        const int other = c->npu_out_ok[o] && (!own || (int32_t)(c->npu_out_seq[o] - c->npu_out_seq[s]) > 0);
+        if (other && l4_copy_npu_out(c, s, o)) {
+            c->npu_out_seq[s] = c->npu_out_seq[o];
+            c->npu_out_ok[s] = 1;
+        } else if (!own) {
+            if (c->npu_out_ready) L4_LOGW("FSR 4.1.2 Lite NPU job %u failed with no result to stand in", seq);
+            c->npu_out_ok[s] = 0;
+        }
+    }
+    if (c->npu_out_ok[0] && c->npu_out_ok[1] && !c->npu_out_ready) __atomic_store_n(&c->npu_out_ready, 1, __ATOMIC_RELEASE);
+    return c->npu_out_ok[s];
+}
+
 static void *l4_npu_exec_worker(void *arg) {
     WlFsr412Lite *c = (WlFsr412Lite *)arg;
     wl_fsr4_pin_worker_non_prime("fsr412_lite_npu");
@@ -755,6 +798,14 @@ static void *l4_npu_exec_worker(void *arg) {
         // prepass never arrived in time failed too; a wait cut short by shutdown is not counted.
         if (gpu_ready || !c->npu_stop) {
             exec_fail_run = exec_ok ? 0u : exec_fail_run + 1u;
+            const int has_out = c->npu_stop ? 0 : l4_npu_settle_out(c, slot, seq, gpu_ready && c->npu_qnn, exec_ok);
+            if (!exec_ok) {
+                const uint32_t n = __atomic_add_fetch(&c->npu_jobs_failed, 1u, __ATOMIC_RELAXED);
+                if ((n & (n - 1u)) == 0u) {
+                    L4_LOGW("FSR 4.1.2 Lite NPU job %u %s (%u failed so far); its slot holds %s", seq,
+                            gpu_ready ? "failed" : "timed out", n, has_out ? "an earlier result" : "no finished result");
+                }
+            }
             if (exec_fail_run == L4_NPU_FAIL_MAX) {
                 snprintf(c->npu_fail_reason, sizeof c->npu_fail_reason, "npu_exec_failed");
                 L4_LOGW("FSR 4.1.2 Lite NPU job failed or timed out %u times in a row — GPU DP4a path takes over",
@@ -1384,14 +1435,19 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         }
     }
 
+    // K1 recorded before its job runs (Sync, GPU-wait Async) reads the job's output region whatever the job does. Only
+    // once both slots held a result, so a failed job always has one to stand in; until then these frames queue their
+    // jobs and wait as usual, and the GPU passes write the output.
+    const int npu_post = active_npu && __atomic_load_n(&c->npu_out_ready, __ATOMIC_ACQUIRE);
     // Sync alternates both ping-pong slots; without every event it runs Async instead.
     int use_sync = active_npu && npu_sync && vk->CmdSetEvent && vk->CmdWaitEvents &&
                    vk->SetEvent && vk->ResetEvent && vk->GetEventStatus &&
                    c->ev_e1[0] && c->ev_e1[1] && c->ev_e2[0] && c->ev_e2[1];
-    // Async records two slots (its prepass, then the previous frame's postpass or the warmup passes). Nothing is
-    // recorded yet, so without enough free slots this frame falls back and no slot a pending recording uses changes.
+    // Async records two slots (its prepass, then the previous frame's postpass or the GPU passes), and so does Sync
+    // while the GPU passes write the output. Nothing is recorded yet, so without enough free slots this frame falls
+    // back and no slot a pending recording uses changes.
     int slot_a = l4_acquire_slot(c, tok, -1);
-    int slot_b = (slot_a >= 0 && active_npu && !use_sync) ? l4_acquire_slot(c, tok, slot_a) : slot_a;
+    int slot_b = (slot_a >= 0 && active_npu && (!use_sync || !npu_post)) ? l4_acquire_slot(c, tok, slot_a) : slot_a;
     if (slot_a < 0 || slot_b < 0) {
         if (slot_a >= 0) c->slot_tok[slot_a] = 0; // it was free before this call
         if (out_reason) *out_reason = "lite_slots_busy";
@@ -1596,6 +1652,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
 
     int wrote_out = 0;
     int npu_frame = 0;   // this frame used the NPU: Sync, or Async that consumed a result or queued a job
+    int cur_busy = 0;    // Async CPU wait: the slot's last job has not returned, so this frame skipped its prepass
     if (use_sync) {
         // ---- FSR 4.1.2 Lite INT8 NPU (SYNC / ZERO-COPY AHB SCRATCH — ONLY 3 GPU SHADERS!) ----
         int ns = (int)(c->npu_frame_idx & 1u);
@@ -1605,7 +1662,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             vk->ResetEvent(vk->device, c->ev_e1[ns]);
             vk->ResetEvent(vk->device, c->ev_e2[ns]);
         }
-        uint32_t sync_mask = (run_spd ? (1u << 0) : 0u) | (1u << 1) | (1u << 10);
+        uint32_t sync_mask = (run_spd ? (1u << 0) : 0u) | (1u << 1) | (npu_post ? (1u << 10) : 0u);
         l4_write_sets(c, slot, c->npu_scratch_buf[ns], vcol, vdep, vmv, vout_target,
                       vcol, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sync_mask);
         l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -1643,9 +1700,11 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         wl_gpu_timer_resume(&c->timer, vk, cb, tslot);
 
         // K1 (0009.spv) reads scratch[ns]+16687104 directly (NO lite_npu_unpack.spv!) -> K2 (0013.spv) -> vout_target!
-        l4_run_pass(c, cb, c->pipe[10], 10u, slot, rw, rh, 0);
-        l4_run_pass(c, cb, c->pipe_k2,  10u, slot, rw, rh, 1);
-        wrote_out = 1;
+        if (npu_post) {
+            l4_run_pass(c, cb, c->pipe[10], 10u, slot, rw, rh, 0);
+            l4_run_pass(c, cb, c->pipe_k2,  10u, slot, rw, rh, 1);
+            wrote_out = 1;
+        }
         npu_frame = 1;
     } else if (active_npu) {
         // ---- FSR 4.1.2 Lite INT8 NPU (ASYNC PIPELINED / ZERO-COPY AHB SCRATCH — 0 PACK/UNPACK!) ----
@@ -1673,15 +1732,18 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             }
         }
 
-        if (prev_ready && c->npu_color_copy[prev].view) {
-            if (gpu_wait) {
-                // The NPU worker sets ev_done[prev] once frame N-1's result is in the buffer.
-                wl_gpu_timer_pause(&c->timer, vk, cb, tslot);
-                VkMemoryBarrier mb_done = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT };
-                vk->CmdWaitEvents(cb, 1u, &c->ev_done[prev], VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                  1u, &mb_done, 0u, NULL, 0u, NULL);
-                wl_gpu_timer_resume(&c->timer, vk, cb, tslot);
-            }
+        prev_ready = prev_ready && c->npu_color_copy[prev].view;
+        if (prev_ready && gpu_wait) {
+            // The NPU worker sets ev_done[prev] once frame N-1's result is in the buffer. Without K1 below (no results
+            // yet) the wait still keeps the next prepass on that slot behind the job.
+            wl_gpu_timer_pause(&c->timer, vk, cb, tslot);
+            VkMemoryBarrier mb_done = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT };
+            vk->CmdWaitEvents(cb, 1u, &c->ev_done[prev], VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                              1u, &mb_done, 0u, NULL, 0u, NULL);
+            wl_gpu_timer_resume(&c->timer, vk, cb, tslot);
+            prev_ready = npu_post;
+        }
+        if (prev_ready) {
             uint32_t pslot = (uint32_t)slot_b;
             if (tok > c->npu_color_tok[prev]) c->npu_color_tok[prev] = tok;
             uint8_t *pub = c->ubo.mapped + (VkDeviceSize)(pslot * L4_PASSES) * c->ubo_stride;
@@ -1701,7 +1763,6 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         // CPU wait: a job that outlived the wait above may still run on the NPU with this slot (its execute has no
         // deadline), and only its return frees the slot. Leave the slot to it: no prepass or job this frame (the GPU
         // passes below write the output) and the next frame does not use the slot.
-        int cur_busy = 0;
         if (!gpu_wait) {
             pthread_mutex_lock(&c->npu_mu);
             cur_busy = c->npu_slot_submitted[cur] && !c->npu_slot_done[cur];
@@ -1781,27 +1842,6 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             pthread_mutex_unlock(&c->npu_mu);
         }
 
-        if (!wrote_out) {
-            // Warmup frame 0: finish pass0_post + passes 3..9 + K1 + K2 on GPU into a separate scratch
-            // (use c->scratch.buf so we never race with HTP reading npu_scratch_buf[cur]!)
-            // A busy slot skipped the prepass and its SPD: run SPD here so auto-exposure stays current.
-            const int fb_spd = run_spd && cur_busy;
-            uint32_t wslot = (uint32_t)slot_b;
-            uint8_t *wub = c->ubo.mapped + (VkDeviceSize)(wslot * L4_PASSES) * c->ubo_stride;
-            if (fb_spd) memcpy(wub + 0u * c->ubo_stride, &spd, sizeof spd);
-            memcpy(wub + 1u * c->ubo_stride, &k, sizeof k);
-            memcpy(wub + 10u * c->ubo_stride, &k, sizeof k);
-            l4_write_sets(c, wslot, c->scratch.buf, vcol, vdep, vmv, vout_target,
-                          vcol, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, fb_spd ? ~0u : (~0u & ~1u));
-            if (fb_spd) {
-                l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                           VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-                l4_run_pass(c, cb, c->pipe[0], 0u, wslot, rw, rh, 0);
-            }
-            for (uint32_t p = 1u; p <= 10u; p++) l4_run_pass(c, cb, c->pipe[p], p, wslot, rw, rh, 1);
-            l4_run_pass(c, cb, c->pipe_k2, 10u, wslot, rw, rh, 1);
-            wrote_out = 1;
-        }
     } else {
         // ---- FSR 4.1.2 Lite INT8 GPU (PURE ADRENO DP4a — Tier 1.1 direct-out + Tier 1.2 SPD skip + wave64/128!) ----
         uint32_t gpu_mask = run_spd ? ~0u : (~0u & ~1u);
@@ -1814,6 +1854,27 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             l4_run_pass(c, cb, c->pipe[p], p, slot, rw, rh, (p == p0) ? 0 : 1);
         }
         l4_run_pass(c, cb, c->pipe_k2, 10u, slot, rw, rh, 1);
+        wrote_out = 1;
+    }
+    if (!wrote_out) {
+        // NPU frame without K1 (warmup frame 0, a busy slot, or no NPU results yet): finish pass0_post + passes 3..9 +
+        // K1 + K2 on GPU into a separate scratch (use c->scratch.buf so we never race with HTP reading npu_scratch_buf!)
+        // A busy slot skipped the prepass and its SPD: run SPD here so auto-exposure stays current.
+        const int fb_spd = run_spd && cur_busy;
+        uint32_t wslot = (uint32_t)slot_b;
+        uint8_t *wub = c->ubo.mapped + (VkDeviceSize)(wslot * L4_PASSES) * c->ubo_stride;
+        if (fb_spd) memcpy(wub + 0u * c->ubo_stride, &spd, sizeof spd);
+        memcpy(wub + 1u * c->ubo_stride, &k, sizeof k);
+        memcpy(wub + 10u * c->ubo_stride, &k, sizeof k);
+        l4_write_sets(c, wslot, c->scratch.buf, vcol, vdep, vmv, vout_target,
+                      vcol, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, fb_spd ? ~0u : (~0u & ~1u));
+        if (fb_spd) {
+            l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                       VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+            l4_run_pass(c, cb, c->pipe[0], 0u, wslot, rw, rh, 0);
+        }
+        for (uint32_t p = 1u; p <= 10u; p++) l4_run_pass(c, cb, c->pipe[p], p, wslot, rw, rh, 1);
+        l4_run_pass(c, cb, c->pipe_k2, 10u, wslot, rw, rh, 1);
         wrote_out = 1;
     }
 
