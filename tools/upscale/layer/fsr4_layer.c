@@ -1829,6 +1829,7 @@ static void VKAPI_CALL hook_vkDestroyImage(VkDevice device, VkImage image, const
     pthread_mutex_lock(&g_mu);
     DevCtx *d = find_dev_locked(device);
     PFN_vkDestroyImage down = d ? d->DestroyImage : NULL;
+    WlFsr4Pipeline *pipe = d ? d->pipe : NULL;
     if (d) {
         for (uint32_t i = 0; i < d->img_count; i++) {
             if (d->imgs[i].img == image) {
@@ -1838,6 +1839,8 @@ static void VKAPI_CALL hook_vkDestroyImage(VkDevice device, VkImage image, const
         }
     }
     pthread_mutex_unlock(&g_mu);
+    // Without g_mu: a dispatch holds the pipeline lock and then takes g_mu.
+    if (pipe) wl_fsr4_pipe_forget_image(pipe, image);
     if (down) down(device, image, pAllocator);
 }
 
