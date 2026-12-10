@@ -312,6 +312,21 @@ class PipeWireHelperTest(unittest.TestCase):
         self.assertNotIn('module-null-sink', [m['name'] for m in state['modules']])
         self.assertEqual({sink for _, sink in state['inputs']}, {0})
 
+    def test_a_process_that_outlives_stop_keeps_its_pid_and_blocks_start(self):
+        self.pack('exec sleep 30')
+        lingering = subprocess.Popen(['sh', '-c', "trap '' TERM; while :; do sleep 0.1; done"])
+        self.addCleanup(lambda: (lingering.kill(), lingering.wait()))
+        pids = self.runtime / 'droiddeck-pipewire/pids'
+        pids.parent.mkdir(parents=True, exist_ok=True)
+        pids.write_text('%d\n' % lingering.pid)
+        result = self.run_helper('stop')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual([str(lingering.pid)], pids.read_text().split())
+        result = self.run_helper('start')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual([str(lingering.pid)], pids.read_text().split())
+        self.assertFalse((self.runtime / 'pipewire-0').exists())
+
     def test_existing_pulseaudio_sinks_are_never_unloaded(self):
         self.start_following()
         self.send("update: id:0 key:'default.configured.audio.sink' value:'{\"name\":\"DirectAudio\"}' type:'Spa:String:JSON'")

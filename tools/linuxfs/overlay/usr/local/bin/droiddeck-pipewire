@@ -57,14 +57,20 @@ EOF
 stop() {
     pids=$(cat "$state/pids" 2>/dev/null)
     for pid in $pids; do kill "$pid" 2>/dev/null; done
+    alive=
     for pid in $pids; do
         tries=0
-        while [ "$tries" -lt 50 ] && kill -0 "$pid" 2>/dev/null; do
+        while kill -0 "$pid" 2>/dev/null; do
             case $(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null) in Z*|X*) break ;; esac
+            [ "$tries" -lt 50 ] || { alive="$alive $pid"; break; }
             sleep 0.1
             tries=$((tries + 1))
         done
     done
+    if [ -n "$alive" ]; then
+        printf '%s\n' $alive > "$state/pids"
+        return 1
+    fi
     rm -f "$state/pids"
 }
 
@@ -143,7 +149,7 @@ start)
         unpack || exit 1
         access_config || { echo "droiddeck-pipewire: could not write the access settings" >&2; exit 1; }
     ) 9> "$dir.lock" || exit 1
-    stop
+    stop || { echo "droiddeck-pipewire: the previous session is still running" >&2; exit 1; }
     mkdir -p "$state"
     eval "$(client_env)"
     export LD_LIBRARY_PATH=$dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
