@@ -287,6 +287,9 @@ class DroidDeckHudHost(context: Context) {
             proton = protonName(pid) ?: proton
         }
         hud.setWineVersion(proton)
+        hud.setUpscale(com.droiddeck.launcher.session.UpscaleComponent.status(context)?.takeIf { it.active }?.let {
+            it.backendTag + " " + String.format(java.util.Locale.ROOT, "%.1fms", if (it.npu) it.npuMs else it.gpuMs)
+        })
         hud.setPresentedFps(presentedFps())
     }
 

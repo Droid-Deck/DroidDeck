@@ -1133,6 +1133,7 @@ private fun DrawerGamePage(host: MenuHost, a: DrawerActions, track: (String) -> 
             color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
     }
     TextureFilteringGroup(host, a, track)
+    if (a.steam || a.direct) DrawerUpscalerGroup(host, a, track)
     ComponentsDrawerPage(host, a, track)
     ComponentDownloadsDrawerGroup(
         host = host,
@@ -1967,6 +1968,91 @@ private fun TextureFilteringGroup(host: MenuHost, a: DrawerActions, track: (Stri
         ChoiceRow(host, "texture-sharpness", stringResource(R.string.drawer_texture_sharpness), null,
             lodBiasChoices, a.textureLodBias, note = stringResource(R.string.drawer_texture_sharpness_note),
             chipModifier = track("texture-sharpness"), onPick = a.onTextureLodBias)
+    }
+}
+
+/**
+ * The selected game's in-game upscaler. Mode (Auto / Off / FSR and XeSS / DLSS / Native) applies at the next launch;
+ * engine and sharpness switch live (the layer polls its control file); Prepare NPU builds the NPU graphs. Shown while a
+ * game runs with the upscaler, when it is switched on for this game, or when droiddeck-game-env's launch scan found
+ * DLSS / XeSS / FSR files in its folder, also when it started without the upscaler (ported from Bannerlator b9c9800c).
+ */
+@Composable
+private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
+    val appId = a.selectedGameProfileId ?: return
+    val context = LocalContext.current.applicationContext
+    val scope = appId.toString()
+    val stored = remember(scope) { runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(context) }.getOrNull() } ?: return
+    var choice by remember(scope) { mutableStateOf(com.droiddeck.launcher.core.GameUpscaler.choice(stored, scope)) }
+    val npuHere = remember { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
+    var status by remember { mutableStateOf<com.droiddeck.launcher.core.GameUpscaler.Status?>(null) }
+    var waiting by remember { mutableStateOf(false) }
+    var hasFiles by remember(scope) { mutableStateOf(false) }
+    LaunchedEffect(scope) {
+        while (true) {
+            val now = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                Triple(
+                    com.droiddeck.launcher.session.UpscaleComponent.status(context),
+                    com.droiddeck.launcher.session.UpscaleComponent.waiting(context),
+                    com.droiddeck.launcher.session.UpscaleComponent.launchScan(context)?.takeIf { it.appId == scope }?.files?.isNotEmpty() == true,
+                )
+            }
+            status = now.first
+            waiting = now.second
+            hasFiles = now.third
+            delay(1000)
+        }
+    }
+    val active = status?.active == true
+    val switchedOn = choice?.let { it.mode != com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO } == true
+    if (!active && !waiting && !switchedOn && !hasFiles) return
+    val current = choice
+    val modes: List<Pair<com.droiddeck.launcher.core.GameUpscaler.Mode?, String>> = listOf(
+        com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO to stringResource(R.string.game_upscaler_auto),
+        null to stringResource(R.string.game_upscaler_off),
+        com.droiddeck.launcher.core.GameUpscaler.Mode.FSR_XESS to stringResource(R.string.game_upscaler_mode_fsr),
+        com.droiddeck.launcher.core.GameUpscaler.Mode.DLSS to stringResource(R.string.game_upscaler_mode_dlss),
+        com.droiddeck.launcher.core.GameUpscaler.Mode.NATIVE_FSR4 to stringResource(R.string.game_upscaler_mode_native),
+    )
+    val engines = com.droiddeck.launcher.core.GameUpscaler.Engine.entries.filter { !it.npu || npuHere }.map { engine ->
+        engine to stringResource(when (engine) {
+            com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_GPU -> R.string.game_upscaler_engine_fsr4_lite
+            com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_FULL_GPU -> R.string.game_upscaler_engine_fsr4_full
+            com.droiddeck.launcher.core.GameUpscaler.Engine.XESS -> R.string.game_upscaler_engine_xess
+            com.droiddeck.launcher.core.GameUpscaler.Engine.BASIC -> R.string.game_upscaler_engine_basic
+            com.droiddeck.launcher.core.GameUpscaler.Engine.SGSR2 -> R.string.game_upscaler_engine_sgsr2
+            com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_NPU -> R.string.game_upscaler_engine_fsr4_npu
+            com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_NPU -> R.string.game_upscaler_engine_fsr4_lite_npu
+        })
+    }
+    val sharpness = com.droiddeck.launcher.core.GameUpscaler.sharpnessSteps.map { it to stringResource(R.string.game_upscaler_sharpness_value, it) }
+    val waitingText = stringResource(R.string.game_upscaler_waiting)
+    /** Saved for the game; the running layer follows engine and sharpness at once, and stays on in Auto. */
+    fun applyChoice(next: com.droiddeck.launcher.core.GameUpscaler.Choice?) {
+        choice = next
+        val live = next ?: current ?: com.droiddeck.launcher.core.GameUpscaler.Choice(com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO)
+        Thread({
+            com.droiddeck.launcher.session.UpscaleComponent.writeControl(context, live.engine, live.sharpness, live.npuSync, enabled = next != null)
+            runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.setGameUpscaler(context, scope, next) }
+        }, "upscale-live").start()
+    }
+    SettingsGroup(stringResource(R.string.game_upscaler_title)) {
+        ChoiceRow(host, "upscale-mode", stringResource(R.string.game_upscaler_mode), null,
+            modes, current?.mode, chipModifier = track("upscale-mode")) { mode ->
+            applyChoice(mode?.let { (current ?: com.droiddeck.launcher.core.GameUpscaler.Choice(it)).copy(mode = it) })
+        }
+        if (current == null) return@SettingsGroup
+        ChoiceRow(host, "upscale-engine", stringResource(R.string.game_upscaler_engine),
+            status?.takeIf { it.active }?.let { "${it.backendTag} · ${it.render} → ${it.output} · " + String.format(java.util.Locale.ROOT, "%.1f ms", if (it.npu) it.npuMs else it.gpuMs) }
+                ?: waitingText.takeIf { waiting },
+            engines, current.engine, chipModifier = track("upscale-engine")) { engine -> applyChoice(current.copy(engine = engine)) }
+        ChoiceRow(host, "upscale-sharpness", stringResource(R.string.game_upscaler_sharpness), null,
+            sharpness, current.sharpness, chipModifier = track("upscale-sharpness")) { value -> applyChoice(current.copy(sharpness = value)) }
+        if (current.engine.npu && npuHere) {
+            val prep = rememberNpuPrep()
+            ActionRow(npuPrepLabel(prep), null, npuPrepButton(prep), onClick = { com.droiddeck.launcher.session.UpscaleNpuCache.prepare(context) },
+                modifier = track("upscale-npu-prep"), fill = npuPrepFill(prep), enabled = prep?.running == null)
+        }
     }
 }
 

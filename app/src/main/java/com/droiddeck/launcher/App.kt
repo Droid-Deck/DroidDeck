@@ -6,12 +6,14 @@ import com.droiddeck.launcher.runtime.BwrapSpawner
 import com.droiddeck.launcher.session.CrashHandler
 import com.droiddeck.launcher.session.EnhancedSessionLogShare
 import com.droiddeck.launcher.session.GpuClockPin
+import com.droiddeck.launcher.session.UpscaleNpuPrepService
 
 class App : Application() {
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(com.droiddeck.launcher.core.AppLanguage.wrap(base))
         val process = if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName() else packageName
-        if (process == packageName + NpuUpscalerService.PROCESS_SUFFIX) return
+        if (process == packageName + NpuUpscalerService.PROCESS_SUFFIX ||
+            process == packageName + UpscaleNpuPrepService.PROCESS_SUFFIX) return
         com.droiddeck.launcher.lab.LabOverlay.load(this, process == packageName)
     }
 
@@ -25,6 +27,7 @@ class App : Application() {
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             val process = Application.getProcessName()
             if (process == packageName + NpuUpscalerService.PROCESS_SUFFIX ||
+                process == packageName + UpscaleNpuPrepService.PROCESS_SUFFIX ||
                 com.droiddeck.launcher.runtime.GuestWorker.isWorkerProcess(this, process)) return
         }
         if (android.os.Build.VERSION.SDK_INT >= 28 && Application.getProcessName() == packageName)
