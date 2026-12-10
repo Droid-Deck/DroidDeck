@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.CompositionLocalProvider
+import com.droiddeck.launcher.files.AndroidGameFiles
 import com.droiddeck.launcher.stores.GameFacts
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.FlowRow
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -82,6 +84,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -96,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.frontend.AddedGameEdits
 import com.droiddeck.launcher.frontend.GameRemoval
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.runtime.CurseForgeApp
@@ -104,6 +108,7 @@ import com.droiddeck.launcher.runtime.WowAddonCatalog
 import com.droiddeck.launcher.runtime.WowAddons
 import com.droiddeck.launcher.store.UserAppsState
 import com.droiddeck.launcher.session.GameSaves
+import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.CloudSaves
@@ -233,7 +238,7 @@ internal fun GameDetail(
             steppedTo = null
             return@LaunchedEffect
         }
-        focusSoon { tabFocus.getValue(t) }
+        holdFocus({ onStrip }) { tabFocus.getValue(t) }
         steppedTo = null
     }
     fun cycle(step: Int) {
@@ -241,12 +246,28 @@ internal fun GameDetail(
         val at = tabs.indexOf(tab).coerceAtLeast(0)
         val next = tabs[(at + step + tabs.size) % tabs.size]
         picked = next
-        if (inPage) steppedTo = next
+        steppedTo = next
     }
-    val art: Any? = game?.hero ?: item?.imageUrl ?: installed?.sidecar?.hero ?: installed?.sidecar?.cover
+    // a session of this game waiting in ice: its last picture is the hero until it is thawed or discarded
+    val frozen = game?.let { g -> s.frozenSessions.firstOrNull { it.gameId != null && (it.gameId == Integer.toUnsignedString(g.appId) || it.gameId == g.gameIdString) } }
+    val frozenHero = remember(frozen?.id, frozen?.picture) { frozen?.picture?.asAndroidBitmap() }
+    val art: Any? = frozenHero ?: game?.hero ?: item?.imageUrl ?: installed?.sidecar?.hero ?: installed?.sidecar?.cover
     val artModel: Any? = if (art is String) cardArtRequest(art, item?.tallImageUrl) else art
     val inset = LocalDetailInset.current
-    GameBackdrop(artModel, art ?: game?.art, hueOf(title), fadeTop = inset.top < 8.dp, onArtPlaced = { StoresMotion.heroAt = it }) {
+    // The hero stands in for the slot's tile while this page shows: gone with the page, unless the Frozen row has placed its own since.
+    val heroTile = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
+    DisposableEffect(frozen?.id) {
+        val id = frozen?.id
+        onDispose {
+            val placed = heroTile[0]
+            if (id != null && placed != null && FrozenHandoff.tiles[id] == placed) FrozenHandoff.tiles.remove(id)
+            heroTile[0] = null
+        }
+    }
+    GameBackdrop(artModel, art ?: game?.art, hueOf(title), fadeTop = inset.top < 8.dp, onArtPlaced = {
+        StoresMotion.heroAt = it
+        frozen?.let { f -> if (it != null) { FrozenHandoff.tiles[f.id] = it; heroTile[0] = it } }
+    }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = inset.horizontal).padding(top = inset.top).onFocusChanged { inPage = it.hasFocus }.bumpers(onPrevious = { cycle(-1) }, onNext = { cycle(1) })) {
             Rise(0) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -272,9 +293,19 @@ internal fun GameDetail(
                         color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(2.dp))
+                    if (frozen != null && !s.shortcutPicker) CompositionLocalProvider(LocalPillButtons provides true) {
+                        PrimaryButton(
+                            stringResource(R.string.frozen_thaw_game, title), enabled = !s.sessionRunning && !s.busy, main = true,
+                            icon = Icons.Outlined.AcUnit, modifier = Modifier.testTag("thaw-game"),
+                            onClick = { a.onThawSlot(frozen.id) },
+                        )
+                    }
                     Column {
-                        CompositionLocalProvider(LocalPillButtons provides true, LocalGradientOutline provides true) {
-                            GameActions(store, id, game, item, installed, s, a, Modifier.focusRequester(lead), compactMenu = stacked, inStore = inStore, part = ActionPart.LEAD)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            CompositionLocalProvider(LocalPillButtons provides true, LocalGradientOutline provides true) {
+                                GameActions(store, id, game, item, installed, s, a, Modifier.focusRequester(lead), compactMenu = stacked, inStore = inStore, part = ActionPart.LEAD)
+                            }
+                            ShaderPrepProgress(game, Modifier.weight(1f))
                         }
                         Spacer(Modifier.height(LeadGap - ActionGap))
                         GameCapsule(scores) { GameActions(store, id, game, item, installed, s, a, Modifier, compactMenu = stacked, inStore = inStore, part = ActionPart.REST) }
@@ -394,7 +425,7 @@ private fun GameCapsule(scores: GameScores?, actions: @Composable () -> Unit) {
 }
 
 @Composable
-private fun GameTabBar(
+internal fun GameTabBar(
     tabs: List<String>, selected: Int, onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier, focusRequesters: List<FocusRequester>? = null,
     bumpers: Boolean = true, compact: Boolean = false,
@@ -542,18 +573,20 @@ internal fun GameActions(
         when {
             s.shortcutPicker && game != null -> {
                 if (lead) PrimaryButton(stringResource(R.string.game_shortcut_choose), enabled = !s.busy, main = true, icon = Icons.Filled.PlayArrow, modifier = leadOn) { a.onSteamGame(game) }
-                if (rest) FileButtons(game, a)
+                if (rest) FileButtons(game, a, includeAndroidFiles = false)
             }
             !cloud && (game != null || installed != null) -> {
                 val gone = storeKey?.let { StoresState.uninstalling[it] }
                 val xboxBusy = store == Store.XBOX && id != null && XboxContent.busy(id)
                 val preparing = (game?.launchKey ?: storeKey)?.let { it in s.preparingGames } == true
-                if (lead) PrimaryButton(
-                    stringResource(if (preparing) R.string.store_starting else R.string.stores_play),
-                    enabled = !s.busy && !preparing && gone == null && download == null && !xboxBusy && (store != Store.GOG || installed?.sidecar?.isInstalled != false),
-                    main = true, icon = Icons.Filled.PlayArrow, modifier = leadOn,
-                ) {
-                    if (game != null) a.onSteamGame(game) else if (store != null && id != null) launchStoreGame(store, id, s, a)
+                if (lead) CompositionLocalProvider(LocalRingBeckon provides true) {
+                    PrimaryButton(
+                        stringResource(if (preparing) R.string.store_starting else R.string.stores_play),
+                        enabled = !s.busy && !preparing && gone == null && download == null && !xboxBusy && (store != Store.GOG || installed?.sidecar?.isInstalled != false),
+                        main = true, icon = Icons.Filled.PlayArrow, modifier = leadOn,
+                    ) {
+                        if (game != null) a.onSteamGame(game) else if (store != null && id != null) launchStoreGame(store, id, s, a)
+                    }
                 }
                 if (rest) {
                     if (game != null) {
@@ -666,6 +699,8 @@ internal fun GameActions(
                 XboxStreamButton(game.storeId.orEmpty(), game.name)
                 XboxLibraryButton(game.storeId.orEmpty(), item)
             }
+            if (!s.shortcutPicker && !cloud) AndroidPortButton(store, id, game?.name ?: item?.title ?: installed?.sidecar?.title,
+                game?.takeIf { it.source == Library.SOURCE_STEAM }?.appId)
             BusyChip(s)
         }
     }
@@ -723,9 +758,27 @@ private fun buyLabel(item: CatalogItem): String = when {
 }
 
 @Composable
-internal fun FileButtons(game: Library.SteamGame, a: FrontEndActions) {
-    game.gameFiles?.takeIf { it.isDirectory }?.let { dir -> SecondaryButton(stringResource(R.string.games_files), compact = true) { a.onBrowseFiles(dir) } }
+internal fun FileButtons(game: Library.SteamGame, a: FrontEndActions, includeAndroidFiles: Boolean = true) {
+    game.gameFiles?.takeIf { it.isDirectory }?.let { dir ->
+        SecondaryButton(stringResource(R.string.games_files), compact = true) { a.onBrowseFiles(dir) }
+        if (includeAndroidFiles) rememberAndroidGameFiles(dir)?.let { open ->
+            SecondaryButton(stringResource(R.string.games_files_android), compact = true, onClick = open)
+        }
+    }
     game.protonPrefix?.takeIf { it.isDirectory }?.let { dir -> SecondaryButton(stringResource(R.string.games_prefix), compact = true) { a.onBrowseFiles(dir) } }
+}
+
+@Composable
+private fun rememberAndroidGameFiles(dir: File): (() -> Unit)? {
+    val context = LocalContext.current
+    val available = remember(context, dir) { AndroidGameFiles.intent(context, dir) != null }
+    return if (available) {
+        {
+            if (!AndroidGameFiles.open(context, dir)) {
+                Toast.makeText(context, R.string.games_files_android_unavailable, Toast.LENGTH_SHORT).show()
+            }
+        }
+    } else null
 }
 
 @Composable
@@ -785,7 +838,12 @@ private fun GameMoreMenu(g: Library.SteamGame, a: FrontEndActions) {
         AnchoredMenu(open, onDismiss = { open = false }, title = stringResource(R.string.game_more), compact = true) { first ->
             var lead: FocusRequester? = first
             fun take(): FocusRequester? = lead.also { lead = null }
-            g.gameFiles?.takeIf { it.isDirectory }?.let { dir -> MenuItem(stringResource(R.string.games_files), checked = false, focusRequester = take()) { open = false; a.onBrowseFiles(dir) } }
+            g.gameFiles?.takeIf { it.isDirectory }?.let { dir ->
+                MenuItem(stringResource(R.string.games_files), checked = false, focusRequester = take()) { open = false; a.onBrowseFiles(dir) }
+                rememberAndroidGameFiles(dir)?.let { view ->
+                    MenuItem(stringResource(R.string.games_files_android), checked = false) { open = false; view() }
+                }
+            }
             g.protonPrefix?.takeIf { it.isDirectory }?.let { dir -> MenuItem(stringResource(R.string.games_prefix), checked = false, focusRequester = take()) { open = false; a.onBrowseFiles(dir) } }
             MenuItem(stringResource(R.string.game_shortcut_add), checked = false, focusRequester = take()) { open = false; a.onGameShortcut(g) }
             MenuItem(stringResource(R.string.game_file_export), checked = false) { open = false; a.onExportGameFile(g) }
@@ -1001,6 +1059,25 @@ private fun LaunchTab(game: Library.SteamGame, s: FrontEndState, a: FrontEndActi
         }
         val folder = game.gameFiles
         if (game.library == Library.ADDED && game.source == Library.ADDED && !s.shortcutPicker && folder != null) ShortcutFields(game, folder)
+        if (game.library == Library.ADDED && Store.byId(game.source) == Store.EA && folder != null) StoreLaunchOptions(folder, a)
+    }
+}
+
+@Composable
+private fun StoreLaunchOptions(folder: File, a: FrontEndActions) {
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var saved by remember(folder.path) { mutableStateOf(SessionPrefs.addedGameLaunch(app, folder.path)) }
+    var editing by remember(folder.path) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().tabPanel()) {
+        MenuItem(stringResource(R.string.edit_launch_options), checked = false, detail = saved.ifEmpty { "—" }) { editing = true }
+    }
+    if (editing) TextEntryDialog(stringResource(R.string.edit_launch_options), saved, onDismiss = { editing = false }) { value ->
+        scope.launch {
+            withContext(Dispatchers.IO) { AddedGameEdits.setLaunchOptions(app, folder.path, value) }
+            saved = value
+            a.onAddedGamesChanged(listOf(folder.path))
+        }
     }
 }
 

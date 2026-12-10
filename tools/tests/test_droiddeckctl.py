@@ -59,7 +59,10 @@ FAKE_ADB = textwrap.dedent('''\
         print(config.get("dumpsys_input", ""))
     elif args[:3] == ["shell", "uinput", "-"]:
         entry["stdin"] = sys.stdin.read()
-        if "uinput_stdout" in config:
+        if config.get("uinput_numeric_only") and '"UI_SET_EVBIT"' in entry["stdin"]:
+            print("Error reading in object, ignoring.")
+            entry["denied"] = True
+        elif "uinput_stdout" in config:
             print(config["uinput_stdout"])
         else:
             for line in entry["stdin"].splitlines():
@@ -370,7 +373,7 @@ class DroiddeckctlTest(FakeAdbTest):
         code, out = self.run_ctl("run", "/usr/bin/sh", "--", "-c", "true")
         self.assertEqual(7, code)
         self.assertEqual("AGENT_COMMANDS_DISABLED", out["error"]["code"])
-        self.assertIn("Setup > Developer > Debugging tools", out["error"]["message"])
+        self.assertIn("Setup > Developer > droiddeckctl", out["error"]["message"])
         self.assertEqual(["access"], [c.get("method") for c in self.calls()])
 
     def test_override_checks_names_before_pushing_any_file(self):
@@ -519,7 +522,9 @@ class DroiddeckctlTest(FakeAdbTest):
             answer = ctl.provider_call("adb", "fake-1", "state", arg="a b", request={"x": 1})
         self.assertEqual({"ok": True, "command": "state"}, answer)
         broadcast = next(c for c in calls if c[:2] == ("shell", "am"))
-        self.assertEqual(("shell", "am", "broadcast", "-a", ctl.PACKAGE + ".AGENT_CALL", "-p", ctl.PACKAGE), broadcast[:7])
+        receiver = ctl.PACKAGE + "/com.droiddeck.launcher.agent.AgentCallReceiver"
+        self.assertEqual(("shell", "am", "broadcast", "-n", receiver), broadcast[:5])
+        self.assertNotIn("-a", broadcast)
         self.assertIn("'a b'", broadcast)
         self.assertEqual(ctl.encode_request({"x": 1}), broadcast[broadcast.index("request") + 1])
         call_id = broadcast[broadcast.index("id") + 1]
@@ -955,11 +960,34 @@ class ProviderFallbackTest(unittest.TestCase):
         calls, patch = self.adb([
             (["shell", "content"], (127, "", self.MISSING)),
             (["shell", "pidof"], (1, "", "")),
+            (["shell", "am", "start"], (0, "Status: ok", "")),
         ])
-        with patch, self.assertRaises(ctl.ControlError) as raised:
+        with patch, unittest.mock.patch.object(ctl, "APP_START_SECONDS", 0), \
+                unittest.mock.patch.object(ctl.time, "sleep"), self.assertRaises(ctl.ControlError) as raised:
             ctl.provider_call("adb", "s", "state")
         self.assertEqual("APP_NOT_RUNNING", raised.exception.code)
+        self.assertTrue(any(c[:3] == ("shell", "am", "start") for c in calls))
         self.assertFalse(any(c[:3] == ("shell", "am", "broadcast") for c in calls))
+
+    def test_the_broadcast_opens_the_app_first(self):
+        pids = iter(["", "4940\n"])
+        calls = []
+
+        def run(adb, serial, *args, timeout=None):
+            calls.append(args)
+            line = " ".join(args)
+            if line.startswith("shell content"):
+                return unittest.mock.Mock(returncode=127, stdout=b"", stderr=self.MISSING.encode())
+            if line.startswith("shell pidof"):
+                return unittest.mock.Mock(returncode=0, stdout=next(pids, "4940\n").encode(), stderr=b"")
+            if line.startswith("shell cat"):
+                return unittest.mock.Mock(returncode=0, stdout=b'{"ok": true}', stderr=b"")
+            return unittest.mock.Mock(returncode=0, stdout=b"Status: ok", stderr=b"")
+        with unittest.mock.patch.object(ctl, "run_adb", run), unittest.mock.patch.object(ctl.time, "sleep"), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertTrue(ctl.provider_call("adb", "s", "state")["ok"])
+        self.assertEqual(("shell", "am", "start"), calls[2][:3])
+        self.assertTrue(any(c[:3] == ("shell", "am", "broadcast") for c in calls))
 
 
 if __name__ == "__main__":

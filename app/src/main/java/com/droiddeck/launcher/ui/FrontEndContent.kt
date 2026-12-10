@@ -251,6 +251,10 @@ private fun Content(
         }
         return
     }
+    if (selected == "frozen") {
+        FrozenTabPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
     if (selected == "downloads") {
         DownloadsPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
         return
@@ -272,7 +276,10 @@ private fun Content(
         return
     }
     if (selected == "steam") {
-        SteamHome(s, a, modifier)
+        Box(modifier) {
+            SteamHome(s, a, Modifier.fillMaxSize())
+            SteamHomePreviewPill(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 20.dp))
+        }
         return
     }
     if (selected == "store") {
@@ -307,6 +314,10 @@ private fun Content(
     }
     if (selected == "agent") {
         AgentPage(modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
+    if (selected == PORTS_TAB) {
+        PortsPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
         return
     }
     if (selected == "android-apps") {

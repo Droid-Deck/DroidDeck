@@ -6,21 +6,29 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.session.SessionPrefs
 
+/** HUD holds the Performance page and GAMES the Game page; the names stay because saved page orders use them. */
 internal enum class SessionDrawerPage(val firstControl: String) {
-    CONTROLLER("input-profile"),
-    GLASSES("glasses-game"),
-    DISPLAY("fg"),
-    HUD("hud"),
-    EFFECTS("look"),
-    GAMES("anisotropy"),
-    AGENT("agent-input"),
-    SESSION("suspend"),
+    CONTROLLER("section-controller-input"),
+    HUD("section-performance-pacing"),
+    POWER("section-power-manage"),
+    FRAMEGEN("fg"),
+    DISPLAY("section-display"),
+    EFFECTS("section-effects-look"),
+    GAMES("section-game-profile"),
+    VR("section-vr-steamvr"),
+    SESSION("pause"),
     MORE("more-edit"),
-    VR("steamvr"),
+    ACHIEVEMENTS("achievements"),
+    AGENT("agent-input"),
 }
 
 internal object DrawerPages {
-    var order by mutableStateOf(SessionDrawerPage.entries.toList())
+    private val defaultOrder = SessionDrawerPage.entries.toMutableList().apply {
+        remove(SessionDrawerPage.VR)
+        add(indexOf(SessionDrawerPage.MORE) + 1, SessionDrawerPage.VR)
+    }.toList()
+
+    var order by mutableStateOf(defaultOrder)
         private set
     var hidden by mutableStateOf(emptySet<SessionDrawerPage>())
         private set
@@ -37,6 +45,7 @@ internal object DrawerPages {
     }
 
     fun arrange(saved: List<String>): List<SessionDrawerPage> {
+        if (saved.isEmpty()) return defaultOrder
         val all = SessionDrawerPage.entries
         val out = saved.mapNotNull { name -> all.firstOrNull { it.name == name } }.distinct().toMutableList()
         for (page in all.filterNot { it in out }) {
@@ -60,27 +69,27 @@ internal object DrawerPages {
     }
 
     fun reset(context: Context) {
-        order = SessionDrawerPage.entries.toList()
+        order = defaultOrder
         hidden = emptySet()
         if (DevPreview.drawer != null) return
         SessionPrefs.setDrawerPageOrder(context, order.map { it.name })
         SessionPrefs.setDrawerPageHidden(context, emptySet())
     }
 
-    fun isDefault() = order == SessionDrawerPage.entries.toList() && hidden.isEmpty()
+    fun isDefault() = order == defaultOrder && hidden.isEmpty()
 }
 
 internal fun offeredDrawerPages(
-    hasGlasses: Boolean = false, hasAgent: Boolean = com.droiddeck.launcher.agent.AgentTab.shown,
+    hasAchievements: Boolean = false, hasAgent: Boolean = com.droiddeck.launcher.agent.AgentTab.shown,
 ): List<SessionDrawerPage> =
     DrawerPages.order.filter {
-        (hasGlasses || it != SessionDrawerPage.GLASSES) &&
+        (hasAchievements || it != SessionDrawerPage.ACHIEVEMENTS) &&
             (hasAgent || it != SessionDrawerPage.AGENT)
     }
 
 internal fun sessionDrawerPages(
-    hasGlasses: Boolean = false, hasAgent: Boolean = com.droiddeck.launcher.agent.AgentTab.shown,
-): List<SessionDrawerPage> = offeredDrawerPages(hasGlasses, hasAgent).filter { it !in DrawerPages.hidden }
+    hasAchievements: Boolean = false, hasAgent: Boolean = com.droiddeck.launcher.agent.AgentTab.shown,
+): List<SessionDrawerPage> = offeredDrawerPages(hasAchievements, hasAgent).filter { it !in DrawerPages.hidden }
 
 /** The pages shown as tabs: everything up to and including the More tab. */
 internal fun List<SessionDrawerPage>.strip(): List<SessionDrawerPage> {

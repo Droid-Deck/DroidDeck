@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Редактировать на экране</string>
     <string name="input_saved_layouts">Сохранённые раскладки…</string>
     <string name="input_saved_layouts_hint">Выберите раскладку или создайте свою</string>
-    <string name="input_second_screen_enable">Выберите «Управление профиля» в меню сеанса второго экрана. Селекторы «Профиль» и «Второй экран» в меню контроллера определяют, какое управление показывать.</string>
     <string name="input_assign_actions">Действия кнопок</string>
     <string name="input_shared_with">Общий доступ с %1$s. Изменения также применятся к этим профилям.</string>
     <string name="input_reuse">Повторно использовать настройки</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Профиль</string>
     <string name="input_mouse_gestures">Жесты тачпада мыши</string>
     <string name="input_mouse_gestures_hint">Если назначено указателю мыши: касание — клик, удержание — перетаскивание, прокрутка двумя пальцами.</string>
-    <string name="input_quick_override_hint">Для %1$s задано переопределение быстрого меню. Выберите «Авто», чтобы использовать профиль по умолчанию и все три сохранённые части.</string>
     <string name="input_route_local">Ввод DroidDeck</string>
     <string name="input_axis_action_hint" formatted="false">Удерживается, пока стик отклонён в любом направлении: нажатие выше 55%, отпускание ниже 35%. Используйте «Клавиши направлений», чтобы назначить каждое направление отдельно. Команды DroidDeck срабатывают один раз за отклонение. Нажатие стика настраивается отдельно.</string>
     <string name="input_contact_action_hint">Удерживается, пока вы касаетесь тачпада; отпускается при поднятии пальца. Команды DroidDeck срабатывают один раз за касание. Нажатие тачпада настраивается отдельно.</string>
