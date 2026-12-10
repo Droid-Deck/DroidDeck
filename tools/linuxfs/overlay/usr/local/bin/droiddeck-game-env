@@ -1254,27 +1254,59 @@ def upscale_link(source, target, hard_link=True):
 # the upscaler already on; Bright Memory: Infinite's prefix predates it: "Failed to initialize NVAPI", then NGX
 # "failed to load C:\windows\system32\_nvngx.dll". With these four in system32 NGX reports "DLSS supported 1".
 UPSCALE_NGX_FILES = ("nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll")
+UPSCALE_NGX_RECORD = ".droiddeck-upscale-ngx"
+
+
+def upscale_file_digest(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def upscale_ngx_files(prefix, bridges, dlss):
-    """DLSS mode: the bridge's NVAPI and NGX DLLs as files in the prefix's system32. Other modes: our copies go,
-    so a game taken out of DLSS mode no longer sees the NVIDIA stand-in (other files there are left alone)."""
+    """DLSS mode: the bridge's NVAPI and NGX DLLs as files in the prefix's system32, each copy's SHA-256 kept in
+    pfx/.droiddeck-upscale-ngx. Other modes: our copies go (the recorded ones, also after a newer bridge pack, or
+    ones equal to the staged bridge), so a game taken out of DLSS mode no longer sees the NVIDIA stand-in (other
+    files there, and ours something else replaced since, are left alone)."""
     system32 = os.path.join(prefix, "pfx", "drive_c", "windows", "system32")
     if not os.path.isdir(system32):
         return False
+    record = os.path.join(prefix, "pfx", UPSCALE_NGX_RECORD)
+    try:
+        with open(record) as f:
+            owned = dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line)
+    except (OSError, ValueError):
+        owned = {}
+    before = dict(owned)
     for name in UPSCALE_NGX_FILES:
         source = os.path.join(bridges, "x86_64-windows", name)
         target = os.path.join(system32, name)
-        if not os.path.isfile(source):
-            continue
         if dlss:
-            # A copy, not a hard link: something writing over the prefix's nvapi64.dll in place must not change
-            # DroidDeck's staged bridge.
-            upscale_link(source, target, hard_link=False)
-        elif os.path.isfile(target) and os.path.getsize(target) == os.path.getsize(source):
+            if os.path.isfile(source):
+                # A copy, not a hard link: something writing over the prefix's nvapi64.dll in place must not change
+                # DroidDeck's staged bridge.
+                upscale_link(source, target, hard_link=False)
+                owned[name] = upscale_file_digest(target)
+            continue
+        recorded = owned.pop(name, None)
+        if not os.path.isfile(target):
+            continue
+        if recorded and upscale_file_digest(target) == recorded:
+            os.unlink(target)
+        elif os.path.isfile(source) and os.path.getsize(target) == os.path.getsize(source):
             with open(source, "rb") as a, open(target, "rb") as b:
                 if a.read() == b.read():
                     os.unlink(target)
+    if owned != before:
+        if owned:
+            staged = record + ".%d" % os.getpid()
+            with open(staged, "w") as f:
+                f.write("".join("%s=%s\n" % item for item in sorted(owned.items())))
+            os.replace(staged, record)
+        else:
+            os.unlink(record)
     return True
 
 

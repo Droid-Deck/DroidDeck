@@ -203,6 +203,22 @@ class UpscalerSettingsTest(unittest.TestCase):
         self.assertEqual(b"someone else's nvngx", (system32 / "nvngx.dll").read_bytes())
 
 
+    def test_our_ngx_copies_go_after_a_newer_bridge_pack_but_replaced_ones_stay(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        system32 = Path(prefix, "pfx/drive_c/windows/system32")
+        system32.mkdir(parents=True)
+        for name in ("nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll"):
+            Path(self.root, "bridges/x86_64-windows", name).write_bytes(b"MZ-v1-" + name.encode())
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        self.assertTrue(Path(prefix, "pfx", MODULE["UPSCALE_NGX_RECORD"]).is_file())
+        for name in ("nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll"):
+            Path(self.root, "bridges/x86_64-windows", name).write_bytes(b"MZ-v2-" + name.encode())
+        (system32 / "nvngx.dll").write_bytes(b"someone else's nvngx")
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr"}, prefix)
+        self.assertEqual(["nvngx.dll"], sorted(p.name for p in system32.iterdir()))
+        self.assertFalse(Path(prefix, "pfx", MODULE["UPSCALE_NGX_RECORD"]).exists())
+
     def test_off_takes_our_nvapi_and_ngx_copies_out_too(self):
         prefix = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, prefix, True)
