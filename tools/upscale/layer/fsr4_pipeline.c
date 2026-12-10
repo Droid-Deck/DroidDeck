@@ -242,11 +242,14 @@ void wl_fsr4_pipe_forget_image(WlFsr4Pipeline *p, VkImage img) {
 
 uint64_t wl_fsr4_pipe_caps(const WlFsr4Pipeline *p) {
     uint64_t c = 1u; // bit 0: layer alive
+    if (p && (wl_fsr411_full_gpu_is_npu_ready(p->fsr411_full) ||
+              wl_fsr412_lite_is_npu_ready(p->fsr412_lite)))
+        c |= 1u << 1;  // bit 1: HTP NPU ready
     if (p && (wl_fsr411_full_gpu_is_ready(p->fsr411_full) ||
               wl_fsr412_lite_is_gpu_ready(p->fsr412_lite) ||
               wl_fsr3_gpu_is_ready(p->fsr3_gpu) ||
               wl_sgsr2_gpu_is_ready(p->sgsr2_gpu)))
-        c |= (1u << 1) | (1u << 2);
+        c |= 1u << 2;  // bit 2: GPU shaders ready
     return c;
 }
 
