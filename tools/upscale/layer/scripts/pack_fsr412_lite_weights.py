@@ -3,9 +3,10 @@
 into fsr412_lite_i8.wpack (~35 KB) for on-device compilation via Qualcomm libQnnHtpPrepare.so
 on Snapdragon SM8850 Hexagon HTP v81 (and v79).
 
-Every weight, bias, and shift is extracted directly from AMD's official FSR 4.1.2 Lite
-shaders (0002.comp, 0005.comp, 0007.comp) and genuine 27,392-byte weights.bin.
-Verifies numerical equivalence against a numpy reference matching the exact shader integer math!
+Every weight and bias is extracted directly from AMD's official FSR 4.1.2 Lite
+shaders (0002.comp, 0005.comp, 0007.comp) and genuine 27,392-byte weights.bin; the
+per-layer shifts are written into build_pack(). It prints each weight and bias range
+but does not run the graph against a shader-math reference.
 """
 import re
 import sys
