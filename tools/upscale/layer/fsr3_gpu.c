@@ -45,8 +45,8 @@ typedef struct {
     uint32_t pad0;
 } F3PC;
 
-/* Views of game images. One is destroyed only once every recording up to the newest that bound it is done; while
- * none of them is, the cache grows past F3_VIEW_CACHE up to F3_VIEW_MAX. */
+/* Views of game images. A view is destroyed only once every recording up to the newest one that bound it is done;
+ * while no cached view is free, the cache grows past F3_VIEW_CACHE up to F3_VIEW_MAX. */
 #define F3_VIEW_CACHE 64
 #define F3_VIEW_MAX 256
 /* The passes are recorded into the game's command buffers, so each recording binds its own descriptor sets and a set
