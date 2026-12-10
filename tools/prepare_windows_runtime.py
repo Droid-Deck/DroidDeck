@@ -368,6 +368,8 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
                     raise ValueError('Unexpected existing generated asset: ' + str(path))
     for source in helpers:
         data = source.read_bytes()
+        if b'\0' in data:
+            continue
         normalized = data.replace(b'\r\n', b'\n')
         if data != normalized:
             source.write_bytes(normalized)

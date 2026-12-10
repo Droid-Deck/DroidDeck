@@ -1,8 +1,0 @@
-efb0f7e3d994eb96d3286f631c3fa42e8054772d0ddd5e4d501780575536929b  linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/dri/zink_dri.so
-a537d5a6c091f4a1707b45cf979bb52e88117b2e7ae34f44cca04a4d9946361a  linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/gbm/dri_gbm.so
-978a34d4b9af38f45663b69d4fd7580935be0194b72fec0edd3e8f604b0181bb  linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libEGL_mesa.so.0
-1fb74749de539cbe656417cfa7555b3ddd00beb5702c56d937f422c8b86815c8  linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libGLX_mesa.so.0
-13348209b2c683d095c34fdc9f39cd75d4ffc1de434af9ffe868d2628aedfee7  linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libdroiddeck-server-env.so
-6553bb0249ae3a7870222f7d802821beede93994fea988637c41e67ee6380407  linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libgallium-26.0.8.so
-9dcb02bf6844ca781f48ac1b7ae62c6e89fbc96412a8be0988d6a41eeff796ef  linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libgbm.so.1
-f0fdec3dd191a7eb7117b90aa3cfb4eb0e3f10db75e1b7c4f7b75c6a1ee32a9d  linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland

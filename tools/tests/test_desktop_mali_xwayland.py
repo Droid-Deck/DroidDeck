@@ -41,7 +41,12 @@ if [ -n "${VKBRIDGE_SOCKET:-}" ]; then id=$PANVK; else
 fi
 printf 'driverID = DRIVER_ID_%s\\ndeviceName = %s\\ndriverInfo = %s\\n' "$id" "$GPU" "$DRIVER"''')
         self.private = self.program("private-Xwayland", 'printf "private %s\\n" "${DD_XWAYLAND_PANVK_PRESENT:-}"')
-        runtime = TOOLS / "mali-xwayland/runtime/linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8"
+        runtime = self.root / "private-mesa"
+        for name in ("libEGL_mesa.so.0", "libGLX_mesa.so.0", "libgbm.so.1", "libgallium-26.0.8.so",
+                     "dri/zink_dri.so", "gbm/dri_gbm.so", "libdroiddeck-server-env.so"):
+            path = runtime / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
         mesa = self.script("droiddeck-kwin-mesa").replace("/usr/local/lib/droiddeck-x11-mesa-26.0.8", str(runtime))
         self.mesa = self.program("mesa-helper", mesa)
         route = self.script("droiddeck-xwayland-redraw").replace("/dev/mali0", str(self.root / "mali0"))

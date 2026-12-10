@@ -8,40 +8,10 @@ The session probes both drivers before it changes the launch environment. KWin u
 
 The Mesa patch preserves dma-buf modifiers on import and allocation and includes the sampler-view fix in DroidDeck's Ubuntu Mesa. The Xwayland patch performs a read-access transition after glamor flushes and before the Wayland commit. The quirk applies to server-owned, single-plane, linear 32-bit RGB buffers on the implicit-sync path. Client pixmaps and explicit-sync presentation keep their existing behavior.
 
-## Native payload
+## Building and verifying the native components
 
-The eight arm64 files in `runtime/` are the native components exercised on the K Pad. Normal APK asset staging checks their digests against `SHA256SUMS`. The session stages them for Mali devices with the Linux desktop installed. License notices are in `app/src/main/assets/licenses/mesa-26.0.8-dri3.zip` and `xwayland-panvk.zip`. To verify the files independently, run `(cd runtime && sha256sum -c ../SHA256SUMS)` from this directory.
+DroidDeck-Components builds the eight ARM64 executables and libraries and the two matching license archives. Its [Mali Xwayland workflow](https://github.com/Droid-Deck/DroidDeck-Components/blob/main/.github/workflows/build-mali-xwayland.yml) pins the DroidDeck source revision, Mesa and Xwayland archives. This directory supplies the two downstream patches and the cross file. The preload helper is in `tools/linuxfs/desktop/mesa-server-env.c`.
 
-## Building the native components
+APK staging downloads the component release in `release.json`, checks the archive size and SHA-256, and verifies the source inputs and the expected APK members. The first successful build populates `build/mali-xwayland/` for offline use. To test an independently obtained copy, set `DROIDDECK_MALI_XWAYLAND_ARCHIVE` to the ZIP path. It must match the same pin. Check the final APK with `python3 tools/release/check_session_assets.py path/to/app.apk`.
 
-Use an amd64 Linux build environment with the AArch64 GNU cross toolchain and the arm64 Mesa/Xwayland development dependencies. The checked-in patches apply to these source archives.
-
-| Archive | SHA-256 |
-| --- | --- |
-| [Mesa 26.0.8](https://archive.mesa3d.org/mesa-26.0.8.tar.xz) | `caf1c0061a68e88dfa74967a7e780c0e85d65b6c4e334cd69095a5dc54ad78bc` |
-| [Xwayland 24.1.10](https://archive.ubuntu.com/ubuntu/pool/main/x/xwayland/xwayland_24.1.10.orig.tar.xz) | `459762be8ea046c94386687d77a87add6073868bee14f02913eafebb945b7aa0` |
-
-Set `repo` to this DroidDeck checkout. From the directory containing the extracted upstream sources, run the following commands.
-
-```sh
-candidate="$repo/tools/mali-xwayland"
-mesa=/usr/local/lib/droiddeck-x11-mesa-26.0.8
-patch -d mesa-26.0.8 -p1 < "$candidate/mesa-26.0.8.patch"
-patch -d xwayland-24.1.10 -p1 < "$candidate/xwayland-24.1.10.patch"
-meson setup build-mesa mesa-26.0.8 --cross-file "$candidate/arm64.ini" \
-  --buildtype=release --prefix=/usr --libdir=lib/aarch64-linux-gnu -Db_ndebug=true -Db_lto=false \
-  -Dgallium-drivers=zink -Dvulkan-drivers= -Dplatforms=x11,wayland -Dglx=dri -Degl=enabled \
-  -Dgbm=enabled -Dllvm=disabled -Dgallium-va=disabled -Dglvnd=enabled -Dbuild-tests=false \
-  -Dvalgrind=disabled -Dlibunwind=disabled -Dvideo-codecs= \
-  -Ddri-drivers-path="$mesa/dri" -Dgbm-backends-path="$mesa/gbm"
-ninja -C build-mesa
-DESTDIR="$PWD/staged-mesa" ninja -C build-mesa install
-aarch64-linux-gnu-gcc -O2 -shared -fPIC "$repo/tools/linuxfs/desktop/mesa-server-env.c" -o libdroiddeck-server-env.so -ldl
-meson setup build-xwayland xwayland-24.1.10 --cross-file "$candidate/arm64.ini" \
-  --prefix=/usr --buildtype=release -Dglamor=true -Dglx=true -Ddri3=true -Dxwayland_ei=portal \
-  -Dxkb_bin_dir=/usr/bin -Dxkb_dir=/usr/share/X11/xkb -Dxvfb=false -Ddocs=false -Ddevel-docs=false
-ninja -C build-xwayland hw/xwayland/Xwayland
-aarch64-linux-gnu-strip -o Xwayland build-xwayland/hw/xwayland/Xwayland
-```
-
-The Mesa payload uses the four installed shared libraries, the Zink DRI module, the GBM DRI backend and the server environment helper. The published copies were stripped with `aarch64-linux-gnu-strip --strip-unneeded`.
+After changing a native input, build and test the corresponding revision in DroidDeck-Components, publish a new tag, then update the app pin with the checksums and size of that release.

@@ -1,3 +1,0 @@
-*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
-SHA256SUMS text eol=lf
-runtime/** binary

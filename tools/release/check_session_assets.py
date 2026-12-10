@@ -1,5 +1,5 @@
 from pathlib import Path
-import hashlib
+import os
 import importlib.util
 import re
 import shutil
@@ -27,13 +27,11 @@ def source_assets(overlay=OVERLAY):
     sources += [path for path in (overlay / 'usr/local/lib/droiddeck-snapshot').glob('*') if path.is_file()]
     result = {source: 'assets/linuxfs/' + source.relative_to(overlay).as_posix() for source in sources}
     if overlay == OVERLAY:
-        native = overlay.parents[1] / 'mali-xwayland'
-        for line in (native / 'SHA256SUMS').read_text(encoding='ascii').splitlines():
-            digest, relative = line.split('  ', 1)
-            source = native / 'runtime' / relative
-            if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
-                raise ValueError('Mali Xwayland component checksum mismatch: ' + relative)
-            result[source] = 'assets/' + relative
+        spec = importlib.util.spec_from_file_location('mali_assets', overlay.parents[1] / 'mali-xwayland/assets.py')
+        component = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(component)
+        root = overlay.parents[2]
+        result.update(component.assets(root, component.read_release(root), os.getenv('DROIDDECK_MALI_XWAYLAND_ARCHIVE')))
         desktop = overlay.parent / 'desktop'
         for name in ['droiddeck-desktop', 'droiddeck-gpu', 'droiddeck-desktop-gpu', 'droiddeck-device-info',
                      'kwin_wayland_wrapper']:

@@ -6,20 +6,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import zipfile
 
 
 TOOLS = Path(__file__).resolve().parents[1]
 SCRIPTS = TOOLS / "linuxfs/overlay/usr/local/bin"
 MESA = "/usr/local/lib/droiddeck-x11-mesa-26.0.8"
 HELPER = "libdroiddeck-server-env.so"
-
-
-class MaliSourceArchiveTest(unittest.TestCase):
-    def test_apk_includes_the_source_of_its_server_environment_helper(self):
-        with zipfile.ZipFile(TOOLS.parent / "app/src/main/assets/licenses/mesa-26.0.8-dri3.zip") as archive:
-            self.assertEqual((TOOLS / "linuxfs/desktop/mesa-server-env.c").read_text(),
-                             archive.read("mesa-server-env.c").decode())
 
 
 class MaliServerEnvironmentTest(unittest.TestCase):
