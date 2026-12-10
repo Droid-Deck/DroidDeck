@@ -495,6 +495,10 @@ def parse_wpack(buf: bytes, name: str) -> dict:
         fail(f"input/output kinds {ti['kind']}/{to['kind']}")
     if ti["dims"] != [1, ih, iw, ic] or to["dims"] != [1, oh, ow, oc] or ti["scale"] != s_in or to["scale"] != s_out:
         fail("header input/output does not match its tensors")
+    # The shaders write the input and read the output as plain int8; the simulator takes them the same way.
+    if ti["scale"] != 1.0 or ti["offset"] != 0 or to["offset"] != 0:
+        fail(f"input must be scale 1.0 offset 0 and output offset 0, got input {ti['scale']}/{ti['offset']}, "
+             f"output offset {to['offset']}")
     return dict(tensors=tensors, ops=ops, payload=buf[p_off:], in_id=in_id, out_id=out_id, s_out=s_out)
 
 
