@@ -49,9 +49,11 @@ typedef struct {
  * none of them is, the cache grows past F3_VIEW_CACHE up to F3_VIEW_MAX. */
 #define F3_VIEW_CACHE 64
 #define F3_VIEW_MAX 256
-/* The passes are recorded into the game's command buffers, so a descriptor set can still be in use by a frame that has
- * not run yet when it comes round again. Even count: slot parity selects the history image pair. */
+/* The passes are recorded into the game's command buffers, so each recording binds its own descriptor sets and a set
+ * is written again only once that recording is done. Sets come F3_DS_RING (an even count) per pool, up to F3_DS_MAX:
+ * index parity selects the history image pair. */
 #define F3_DS_RING 8
+#define F3_DS_MAX 64
 typedef struct {
     VkImage img;
     VkFormat fmt;
@@ -73,8 +75,12 @@ struct WlFsr3Gpu {
     VkPipelineLayout pl_prep, pl_accum, pl_rcas;
     VkPipeline pipe_prep, pipe_accum, pipe_rcas;
 
-    VkDescriptorPool dpool;
-    VkDescriptorSet ds_prep[F3_DS_RING], ds_accum[F3_DS_RING], ds_rcas[F3_DS_RING];
+    VkDescriptorPool dpool[F3_DS_MAX / F3_DS_RING];
+    int ds_n;
+    uint32_t ds_cursor[2];   /* per parity: pair index to try first */
+    VkDescriptorSet ds_prep[F3_DS_MAX], ds_accum[F3_DS_MAX], ds_rcas[F3_DS_MAX];
+    WlRetireToken ds_tok[F3_DS_MAX];   /* recording that bound the set last */
+    uint32_t ds_gen[F3_DS_MAX];        /* targets_gen the set's target bindings were written for */
 
     // Dynamically sized per-render-res & per-output-res GPU images
     F3Img dilated_mv;
@@ -82,7 +88,8 @@ struct WlFsr3Gpu {
     F3Img hist_img[2];
     F3Img out_img;
     F3Img dummy_img;
-    int targets_ok;          /* every target above exists and every descriptor slot points at it */
+    int targets_ok;          /* every target above exists */
+    uint32_t targets_gen;    /* bumped whenever the targets are replaced */
 
     uint32_t frame_idx;
     uint64_t dispatches;
@@ -308,6 +315,99 @@ static VkImageView f3_get_view(WlFsr3Gpu *g, VkImage img, VkFormat fmt, VkImageA
     return v;
 }
 
+// Points set s at the internal targets; set parity picks the history ping-pong pair.
+static void f3_write_targets(WlFsr3Gpu *g, int s) {
+    int par = s & 1;
+    int prev = par ^ 1;
+    VkDescriptorImageInfo mv_st  = { VK_NULL_HANDLE, g->dilated_mv.view, VK_IMAGE_LAYOUT_GENERAL };
+    VkDescriptorImageInfo lk_st  = { VK_NULL_HANDLE, g->lock_mask.view,  VK_IMAGE_LAYOUT_GENERAL };
+    VkWriteDescriptorSet w_prep[2] = {
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_prep[s], .dstBinding = 3, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &mv_st },
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_prep[s], .dstBinding = 4, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &lk_st },
+    };
+    g->vk.UpdateDescriptorSets(g->vk.device, 2, w_prep, 0, NULL);
+
+    VkDescriptorImageInfo mv_ro   = { g->sampler_nearest, g->dilated_mv.view,    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo lk_ro   = { g->sampler_nearest, g->lock_mask.view,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo hp_ro   = { g->sampler_linear,  g->hist_img[prev].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo hc_st   = { VK_NULL_HANDLE,     g->hist_img[par].view,  VK_IMAGE_LAYOUT_GENERAL };
+    VkWriteDescriptorSet w_acc[4] = {
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_accum[s], .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &mv_ro },
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_accum[s], .dstBinding = 2, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &lk_ro },
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_accum[s], .dstBinding = 3, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &hp_ro },
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_accum[s], .dstBinding = 4, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          .pImageInfo = &hc_st },
+    };
+    g->vk.UpdateDescriptorSets(g->vk.device, 4, w_acc, 0, NULL);
+
+    VkDescriptorImageInfo hc_ro  = { g->sampler_nearest, g->hist_img[par].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo out_st = { VK_NULL_HANDLE,     g->out_img.view,     VK_IMAGE_LAYOUT_GENERAL };
+    VkWriteDescriptorSet w_rcas[2] = {
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_rcas[s], .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &hc_ro },
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_rcas[s], .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          .pImageInfo = &out_st },
+    };
+    g->vk.UpdateDescriptorSets(g->vk.device, 2, w_rcas, 0, NULL);
+    g->ds_gen[s] = g->targets_gen;
+}
+
+// One more pool of F3_DS_RING set triples.
+static int f3_alloc_sets(WlFsr3Gpu *g) {
+    if (g->ds_n + F3_DS_RING > F3_DS_MAX) return 0;
+    const WlVkDispatch *vk = &g->vk;
+    VkDescriptorPoolSize psizes[2] = {
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16 * F3_DS_RING },
+        { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 6 * F3_DS_RING },
+    };
+    VkDescriptorPoolCreateInfo dpci = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .maxSets = 3 * F3_DS_RING, .poolSizeCount = 2, .pPoolSizes = psizes,
+    };
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    if (vk->CreateDescriptorPool(vk->device, &dpci, NULL, &pool) != VK_SUCCESS) return 0;
+
+    VkDescriptorSetLayout layouts[3 * F3_DS_RING];
+    for (int i = 0; i < F3_DS_RING; i++) {
+        layouts[i] = g->dsl_prep;
+        layouts[F3_DS_RING + i] = g->dsl_accum;
+        layouts[2 * F3_DS_RING + i] = g->dsl_rcas;
+    }
+    VkDescriptorSet sets[3 * F3_DS_RING];
+    VkDescriptorSetAllocateInfo dsai = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = pool, .descriptorSetCount = 3 * F3_DS_RING, .pSetLayouts = layouts,
+    };
+    if (vk->AllocateDescriptorSets(vk->device, &dsai, sets) != VK_SUCCESS) {
+        vk->DestroyDescriptorPool(vk->device, pool, NULL);
+        return 0;
+    }
+    g->dpool[g->ds_n / F3_DS_RING] = pool;
+    for (int i = 0; i < F3_DS_RING; i++) {
+        int s = g->ds_n + i;
+        g->ds_prep[s]  = sets[i];
+        g->ds_accum[s] = sets[F3_DS_RING + i];
+        g->ds_rcas[s]  = sets[2 * F3_DS_RING + i];
+        g->ds_tok[s] = 0;
+        g->ds_gen[s] = 0;
+    }
+    g->ds_n += F3_DS_RING;
+    return 1;
+}
+
+// A set of parity par whose last recording is done (more are made when all are in use), or -1.
+static int f3_pick_set(WlFsr3Gpu *g, int par) {
+    uint32_t pairs = (uint32_t)g->ds_n / 2u;
+    for (uint32_t k = 0; k < pairs; k++) {
+        uint32_t h = (g->ds_cursor[par] + k) % pairs;
+        if (wl_retire_done(g->vk.retire, g->ds_tok[2u * h + (uint32_t)par])) {
+            g->ds_cursor[par] = (h + 1u) % pairs;
+            return (int)(2u * h) + par;
+        }
+    }
+    if (!f3_alloc_sets(g)) return -1;
+    uint32_t h = pairs;
+    g->ds_cursor[par] = (h + 1u) % ((uint32_t)g->ds_n / 2u);
+    return (int)(2u * h) + par;
+}
+
 static int f3_ensure_targets(WlFsr3Gpu *g, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
     int lr_changed = (!g->targets_ok || !g->dilated_mv.img || g->dilated_mv.w != rw || g->dilated_mv.h != rh);
     int hr_changed = (!g->targets_ok || !g->out_img.img || g->out_img.w != ow || g->out_img.h != oh);
@@ -339,38 +439,7 @@ static int f3_ensure_targets(WlFsr3Gpu *g, uint32_t rw, uint32_t rh, uint32_t ow
         g->need_reset = 1;
     }
 
-    // Bind static internal images for every slot; slot parity picks the history ping-pong pair
-    for (int s = 0; s < F3_DS_RING; s++) {
-        int par = s & 1;
-        int prev = par ^ 1;
-        VkDescriptorImageInfo mv_st  = { VK_NULL_HANDLE, g->dilated_mv.view, VK_IMAGE_LAYOUT_GENERAL };
-        VkDescriptorImageInfo lk_st  = { VK_NULL_HANDLE, g->lock_mask.view,  VK_IMAGE_LAYOUT_GENERAL };
-        VkWriteDescriptorSet w_prep[2] = {
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_prep[s], .dstBinding = 3, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &mv_st },
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_prep[s], .dstBinding = 4, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &lk_st },
-        };
-        g->vk.UpdateDescriptorSets(g->vk.device, 2, w_prep, 0, NULL);
-
-        VkDescriptorImageInfo mv_ro   = { g->sampler_nearest, g->dilated_mv.view,    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkDescriptorImageInfo lk_ro   = { g->sampler_nearest, g->lock_mask.view,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkDescriptorImageInfo hp_ro   = { g->sampler_linear,  g->hist_img[prev].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkDescriptorImageInfo hc_st   = { VK_NULL_HANDLE,     g->hist_img[par].view,  VK_IMAGE_LAYOUT_GENERAL };
-        VkWriteDescriptorSet w_acc[4] = {
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_accum[s], .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &mv_ro },
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_accum[s], .dstBinding = 2, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &lk_ro },
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_accum[s], .dstBinding = 3, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &hp_ro },
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_accum[s], .dstBinding = 4, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          .pImageInfo = &hc_st },
-        };
-        g->vk.UpdateDescriptorSets(g->vk.device, 4, w_acc, 0, NULL);
-
-        VkDescriptorImageInfo hc_ro  = { g->sampler_nearest, g->hist_img[par].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkDescriptorImageInfo out_st = { VK_NULL_HANDLE,     g->out_img.view,     VK_IMAGE_LAYOUT_GENERAL };
-        VkWriteDescriptorSet w_rcas[2] = {
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_rcas[s], .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &hc_ro },
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_rcas[s], .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          .pImageInfo = &out_st },
-        };
-        g->vk.UpdateDescriptorSets(g->vk.device, 2, w_rcas, 0, NULL);
-    }
+    g->targets_gen++;
     g->targets_ok = 1;
 
     F3_LOGI("GPU FSR 3.1 targets ready (render=%ux%u -> output=%ux%u)", rw, rh, ow, oh);
@@ -436,33 +505,7 @@ WlFsr3Gpu *wl_fsr3_gpu_create(const WlVkDispatch *vk, const char *fsr4_dir) {
         goto fail;
     }
 
-    VkDescriptorPoolSize psizes[2] = {
-        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16 * F3_DS_RING },
-        { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 6 * F3_DS_RING },
-    };
-    VkDescriptorPoolCreateInfo dpci = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = 3 * F3_DS_RING, .poolSizeCount = 2, .pPoolSizes = psizes,
-    };
-    if (vk->CreateDescriptorPool(vk->device, &dpci, NULL, &g->dpool) != VK_SUCCESS) goto fail;
-
-    VkDescriptorSetLayout layouts[3 * F3_DS_RING];
-    for (int i = 0; i < F3_DS_RING; i++) {
-        layouts[i] = g->dsl_prep;
-        layouts[F3_DS_RING + i] = g->dsl_accum;
-        layouts[2 * F3_DS_RING + i] = g->dsl_rcas;
-    }
-    VkDescriptorSet sets[3 * F3_DS_RING];
-    VkDescriptorSetAllocateInfo dsai = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-        .descriptorPool = g->dpool, .descriptorSetCount = 3 * F3_DS_RING, .pSetLayouts = layouts,
-    };
-    if (vk->AllocateDescriptorSets(vk->device, &dsai, sets) != VK_SUCCESS) goto fail;
-    for (int i = 0; i < F3_DS_RING; i++) {
-        g->ds_prep[i]  = sets[i];
-        g->ds_accum[i] = sets[F3_DS_RING + i];
-        g->ds_rcas[i]  = sets[2 * F3_DS_RING + i];
-    }
+    if (!f3_alloc_sets(g)) goto fail;
 
     if (!f3_create_img(vk, &g->dummy_img, 1, 1, VK_FORMAT_R16G16_SFLOAT,
                        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
@@ -598,6 +641,13 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
         if (out_reason) *out_reason = "fsr3_views_busy";
         return 0;
     }
+    int slot = f3_pick_set(g, (int)(g->frame_idx & 1u));
+    if (slot < 0) {
+        if (out_reason) *out_reason = "fsr3_sets_busy";
+        return 0;
+    }
+    if (g->ds_gen[slot] != g->targets_gen) f3_write_targets(g, slot);
+    g->ds_tok[slot] = tok;
 
     const WlVkDispatch *vk = &g->vk;
     if (!g->dummy_img.inited) {
@@ -613,7 +663,6 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
 
     int cur = (int)(g->frame_idx & 1u);
     int prev = cur ^ 1;
-    int slot = (int)(g->frame_idx % F3_DS_RING);
     int do_reset = g->need_reset || !g->hist_img[prev].inited || ((frame->flags & WLFSR4_FLAG_RESET) != 0);
     g->need_reset = 0;
 
@@ -849,7 +898,7 @@ void wl_fsr3_gpu_destroy(WlFsr3Gpu *g) {
     f3_destroy_img(vk, &g->hist_img[1]);
     f3_destroy_img(vk, &g->out_img);
     f3_destroy_img(vk, &g->dummy_img);
-    if (g->dpool) vk->DestroyDescriptorPool(vk->device, g->dpool, NULL);
+    for (int i = 0; i < g->ds_n / F3_DS_RING; i++) vk->DestroyDescriptorPool(vk->device, g->dpool[i], NULL);
     if (g->pipe_prep) vk->DestroyPipeline(vk->device, g->pipe_prep, NULL);
     if (g->pipe_accum) vk->DestroyPipeline(vk->device, g->pipe_accum, NULL);
     if (g->pipe_rcas) vk->DestroyPipeline(vk->device, g->pipe_rcas, NULL);
