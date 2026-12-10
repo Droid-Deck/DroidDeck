@@ -36,6 +36,7 @@ enum {
     L4_SCRATCH_BYTES = WL_FSR4_LITE_SLOT_STRIDE,
     L4_WEIGHTS_BYTES = 27392u,
     L4_VIEW_CACHE    = 64u,
+    L4_VIEW_IDLE     = 16u,
     L4_IMG_HISTORY   = 0,
     L4_IMG_REPROJ    = 1,
     L4_IMG_RECURRENT = 2,
@@ -163,6 +164,7 @@ typedef struct {
     VkFormat fmt;
     VkImageAspectFlags aspect;
     VkImageView view;
+    uint64_t last_use;
 } L4ViewEnt;
 
 struct WlFsr412Lite {
@@ -245,6 +247,7 @@ struct WlFsr412Lite {
 
     L4ViewEnt vcache[L4_VIEW_CACHE];
     int vcache_n;
+    uint64_t view_clock;
 };
 
 static uint32_t l4_find_mem(const WlVkDispatch *vk, uint32_t bits, VkMemoryPropertyFlags want) {
@@ -376,8 +379,19 @@ static VkImageAspectFlags l4_depth_aspect(VkFormat fmt) {
 
 static VkImageView l4_get_view(WlFsr412Lite *c, VkImage img, VkFormat fmt, VkImageAspectFlags asp) {
     for (int i = 0; i < c->vcache_n; i++) {
-        if (c->vcache[i].img == img && c->vcache[i].fmt == fmt && c->vcache[i].aspect == asp)
+        if (c->vcache[i].img == img && c->vcache[i].fmt == fmt && c->vcache[i].aspect == asp) {
+            c->vcache[i].last_use = c->view_clock;
             return c->vcache[i].view;
+        }
+    }
+    // Full cache: reuse the least recently used entry, but only once frames still in flight cannot use its view.
+    int victim = -1;
+    if (c->vcache_n >= (int)L4_VIEW_CACHE) {
+        victim = 0;
+        for (int i = 1; i < c->vcache_n; i++) {
+            if (c->vcache[i].last_use < c->vcache[victim].last_use) victim = i;
+        }
+        if (c->view_clock - c->vcache[victim].last_use < L4_VIEW_IDLE) return VK_NULL_HANDLE;
     }
     VkImageViewCreateInfo ci = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -386,8 +400,11 @@ static VkImageView l4_get_view(WlFsr412Lite *c, VkImage img, VkFormat fmt, VkIma
     };
     VkImageView v = VK_NULL_HANDLE;
     if (c->vk.CreateImageView(c->vk.device, &ci, NULL, &v) != VK_SUCCESS) return VK_NULL_HANDLE;
-    if (c->vcache_n < L4_VIEW_CACHE) {
-        c->vcache[c->vcache_n++] = (L4ViewEnt){ img, fmt, asp, v };
+    if (victim >= 0) {
+        c->vk.DestroyImageView(c->vk.device, c->vcache[victim].view, NULL);
+        c->vcache[victim] = (L4ViewEnt){ img, fmt, asp, v, c->view_clock };
+    } else {
+        c->vcache[c->vcache_n++] = (L4ViewEnt){ img, fmt, asp, v, c->view_clock };
     }
     return v;
 }
@@ -1232,6 +1249,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         }
     }
 
+    c->view_clock++;
     VkImageView vcol = frame->color.vk_view ? (VkImageView)(uintptr_t)frame->color.vk_view
                                             : l4_get_view(c, color_img, color_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
     VkImageView vdep = frame->depth.vk_view ? (VkImageView)(uintptr_t)frame->depth.vk_view
