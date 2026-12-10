@@ -1382,7 +1382,13 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     const uint32_t mv_ow = ow, mv_oh = oh;
     uint32_t bw = 0, bh = 0;
     uint32_t ox = frame->output.subrect_x, oy = frame->output.subrect_y;
-    if (wl_fsr4_lookup_image_info(vk->device, out_img, NULL, &bw, &bh, NULL) && bw && bh) {
+    if (!wl_fsr4_lookup_image_info(vk->device, out_img, NULL, &bw, &bh, NULL) && frame->api_source == WLFSR4_API_NGX_DX11) {
+        // Not in the layer's table (it tracks a limited number): the D3D11 NGX bridge sends the image's own extent
+        // (DXVK's create info) with the frame.
+        bw = frame->output.width;
+        bh = frame->output.height;
+    }
+    if (bw && bh) {
         if (ox >= bw || oy >= bh) {
             if (out_reason) *out_reason = "lite_output_rect";
             return 0;
@@ -1390,8 +1396,8 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         if (ow > bw - ox) ow = bw - ox;
         if (oh > bh - oy) oh = bh - oy;
     } else if (ox || oy) {
-        // The layer does not track this image (it tracks a limited number), so its extent is unknown and a rectangle
-        // at a non-zero origin could reach past the edge: decline before recording anything.
+        // The extent is unknown, and a rectangle at a non-zero origin could reach past the edge: decline before
+        // recording anything.
         if (out_reason) *out_reason = "lite_output_rect_unknown";
         return 0;
     }
