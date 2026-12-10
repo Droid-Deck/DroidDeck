@@ -302,6 +302,7 @@ class DrawerActions(
     val screenEffectsTarget: String = "auto",
     val screenEffectsTargets: List<Pair<String, String>> = emptyList(),
     val screenEffectsCanDelete: Boolean = false,
+    val screenEffectsAppliesToLiveOutput: Boolean = true,
     val cardboard: Cardboard = Cardboard.OFF,
     val cardboardSensor: Boolean = false,
     val steamVr: SteamVr.Status? = null,
@@ -1060,6 +1061,7 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
                 // SteamVR and a glasses picture run the Cardboard pass too.
                 afterMayBeUnavailable = a.effects.any || a.cardboard.enabled || a.glassesPresent ||
                     a.steamVr == SteamVr.Status.RUNNING,
+                appliesToLiveOutput = a.screenEffectsAppliesToLiveOutput,
             )
             val orderHint = if (a.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) autoAfter?.let {
                 stringResource(if (it) R.string.display_upscale_order_auto_after else R.string.display_upscale_order_auto_before)

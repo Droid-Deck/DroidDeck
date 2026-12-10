@@ -2029,8 +2029,15 @@ object SessionPrefs {
      * The order the row may name for Auto: true after frame generation, false before, null for neither.
      * The compositor upscales after frame generation only with no screen effect and no Cardboard pass
      * (vkp_effects_prepare_generated(), post_upscale in vk_present.c), so "after" is not named where one may be on.
+     * Neither is named when the filter and effects given are not the ones the live output uses.
      */
-    fun autoUpscaleOrderHint(upscaler: Int, lsfgNpu: Boolean, afterMayBeUnavailable: Boolean): Boolean? = when {
+    fun autoUpscaleOrderHint(
+        upscaler: Int,
+        lsfgNpu: Boolean,
+        afterMayBeUnavailable: Boolean,
+        appliesToLiveOutput: Boolean = true,
+    ): Boolean? = when {
+        !appliesToLiveOutput -> null
         !autoUpscaleAfterFrameGen(upscaler, lsfgNpu) -> false
         afterMayBeUnavailable -> null
         else -> true

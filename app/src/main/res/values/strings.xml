@@ -2933,7 +2933,7 @@
     <string name="display_upscale_order">Upscale order</string>
     <string name="display_upscale_order_before">Before frame gen</string>
     <string name="display_upscale_order_after">After frame gen</string>
-    <string name="display_upscale_order_auto_after">Auto currently upscales after frame generation.</string>
+    <string name="display_upscale_order_auto_after">Auto currently upscales after frame generation (before it while the game\'s picture is HDR).</string>
     <string name="display_upscale_order_auto_before">Auto currently upscales before frame generation.</string>
     <string name="display_upscale_order_note">Before upscales each game frame once before frame generation. After runs frame generation at game resolution and upscales each output frame. Ignored when screen post-processing effects are active, the game\'s picture is HDR, or a VR or glasses view is on.</string>
     <string name="display_look_filter">%1$s Sets scaling to %2$s.</string>
