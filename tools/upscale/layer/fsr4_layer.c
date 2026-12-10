@@ -1331,8 +1331,11 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     #undef FEAT_ON
     mod_ci.pNext = pnext_head;
 
+    // Lower layers advance the link cursor before calling down and leave it there on failure.
+    WlVkLayerDeviceLink *retry_link = chain->u.pLayerInfo;
     VkResult r = next_cd(pd, &mod_ci, pAllocator, pDevice);
     if (r != VK_SUCCESS) {
+        chain->u.pLayerInfo = retry_link;
         // Retry with unmodified pCreateInfo (except stripped fake NVX exts) so games never fail to boot
         F4_LOGW("augmented vkCreateDevice failed (%d); retrying with game's original features", r);
         for (uint32_t i = 0; i < n_feat_patches; i++) *feat_patches[i].field = feat_patches[i].old;
