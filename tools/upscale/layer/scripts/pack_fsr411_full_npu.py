@@ -502,11 +502,71 @@ def parse_wpack(buf: bytes, name: str) -> dict:
     return dict(tensors=tensors, ops=ops, payload=buf[p_off:], in_id=in_id, out_id=out_id, s_out=s_out)
 
 
+ACT_KINDS = (TK_APP_WRITE, TK_APP_READ, TK_NATIVE, TK_APP_WRITE_S8, TK_APP_READ_S8, TK_NATIVE_S8)
+OP_NUM_INS = {OP_CONV2D: 3, OP_ADD: 2, OP_CONCAT: 2}
+
+
+def check_declared_shapes(pk: dict, name: str):
+    """QNN builds the graph from the full-size dims in the pack, while the simulator runs a small
+    input, so every op's declared output dims must follow from its declared inputs and parameters."""
+    T = pk["tensors"]
+
+    def fail(msg):
+        raise RuntimeError(f"{name}: {msg}")
+
+    def act(k):
+        t = T[k]
+        if t["kind"] not in ACT_KINDS or t["rank"] != 4 or t["dims"][0] != 1:
+            fail(f"tensor {k} is not a [1, H, W, C] activation: {t}")
+        return t["dims"]
+
+    for i, o in enumerate(pk["ops"]):
+        ot, ids, (p0, p1, p2, p3) = o["op_type"], o["in_ids"][:o["num_ins"]], (o["p0"], o["p1"], o["p2"], o["p3"])
+        if len(ids) != OP_NUM_INS.get(ot, 1):
+            fail(f"op {i} type {ot} has {len(ids)} inputs")
+        _, H, W, C = act(ids[0])
+        bad = False
+        if ot == OP_CONV2D:
+            wt, bt = T[ids[1]], T[ids[2]]
+            kh, kw, ci, co = wt["dims"]
+            grp = p2 if p2 > 0 else 1
+            bad = wt["kind"] not in (TK_STATIC_U8, TK_STATIC_S8) or wt["rank"] != 4 or \
+                bt["kind"] != TK_STATIC_S32 or bt["rank"] != 1 or bt["dims"][0] != co or \
+                ci * grp != C or co % grp or p0 < 1 or H + 2 * p1 < kh or W + 2 * p1 < kw
+            want = [1, (H + 2 * p1 - kh) // max(p0, 1) + 1, (W + 2 * p1 - kw) // max(p0, 1) + 1, co]
+        elif ot in (OP_RELU, OP_CONVERT):
+            want = [1, H, W, C]
+        elif ot == OP_ADD:
+            bad = act(ids[1]) != [1, H, W, C]
+            want = [1, H, W, C]
+        elif ot == OP_CONCAT:
+            d1 = act(ids[1])
+            bad = p0 != 3 or d1[:3] != [1, H, W]
+            want = [1, H, W, C + d1[3]]
+        elif ot == OP_SLICE_CH:
+            bad = not 0 <= p0 < p1 <= C
+            want = [1, H, W, p1 - p0]
+        elif ot == OP_DEPTH_TO_SPACE:
+            bad = p0 < 1 or C % (p0 * p0) != 0
+            want = [1, H * p0, W * p0, C // max(p0 * p0, 1)]
+        elif ot == OP_SLICE_HW:
+            bad = not (0 <= p0 < p1 <= H and 0 <= p2 < p3 <= W)
+            want = [1, p1 - p0, p3 - p2, C]
+        elif ot == OP_PAD_HW:
+            want = [1, H + p0 + p1, W + p2 + p3, C]
+        else:
+            fail(f"op {i} unexpected type {ot}")
+        if bad:
+            fail(f"op {i} (type {ot}) inputs {[T[k]['dims'] for k in ids]} do not fit its parameters {o}")
+        if act(o["out_id"]) != want:
+            fail(f"op {i} (type {ot}) declares output {T[o['out_id']]['dims']}, its inputs and parameters give {want}")
+
+
 def verify_against_shader_ref(L: dict, packs: dict):
     """Run a numpy integer reference of the shader math and a QNN graph simulator for
     each pack (read back from its bytes) on a small 32x64 input. Tensor kinds, scales,
-    offsets, static data and op parameters all come from the pack; the full-size crop
-    and pad parameters are carried over to the test size."""
+    offsets, static data and op parameters all come from the pack, whose full-size shapes
+    are checked first; the full-size crop and pad parameters are carried over to the test size."""
     def rq(a, s, relu=False):
         s = np.asarray(s, np.int64)
         if relu:
@@ -566,6 +626,7 @@ def verify_against_shader_ref(L: dict, packs: dict):
     ring[HALO:-HALO, HALO:-HALO] = False
 
     def simulate(name, pk):
+        check_declared_shapes(pk, name)
         T = pk["tensors"]
 
         def fail(msg):
@@ -596,13 +657,11 @@ def verify_against_shader_ref(L: dict, packs: dict):
                 Hf, Wf = ti[0]["dims"][1:3]
                 Ht, Wt = ins[0].shape[1:3]
                 h0, h1, w0, w1 = o["p0"], o["p1"] - Hf + Ht, o["p2"], o["p3"] - Wf + Wt
-                if to["dims"][1:3] != [o["p1"] - o["p0"], o["p3"] - o["p2"]] or not (0 <= h0 < h1 <= Ht and 0 <= w0 < w1 <= Wt):
-                    fail(f"op {i} slice [{o['p0']}:{o['p1']}, {o['p2']}:{o['p3']}] does not fit {ti[0]['dims']}")
+                if not (0 <= h0 < h1 <= Ht and 0 <= w0 < w1 <= Wt):
+                    fail(f"op {i} slice [{o['p0']}:{o['p1']}, {o['p2']}:{o['p3']}] of {ti[0]['dims']} does not fit the test size")
                 out = requant(ins[0][:, h0:h1, w0:w1, :] * ti[0]["scale"], to)
             elif ot == OP_PAD_HW:
                 pads = (o["p0"], o["p1"], o["p2"], o["p3"])
-                if to["dims"][1:3] != [ti[0]["dims"][1] + pads[0] + pads[1], ti[0]["dims"][2] + pads[2] + pads[3]]:
-                    fail(f"op {i} pad {pads} does not match output dims {to['dims']}")
                 padded = np.pad(ins[0] * ti[0]["scale"], ((0, 0), pads[0:2], pads[2:4], (0, 0)), constant_values=0.0)
                 out = requant(padded, to)
             elif ot == OP_CONVERT:
