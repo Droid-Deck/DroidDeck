@@ -5,11 +5,17 @@ XeSS libraries inside Wine. They do not upscale anything themselves: each frame'
 motion-vector and output images are written into a host-visible Vulkan mailbox buffer, and a
 `vkCmdUpdateBuffer` "doorbell" on a marker buffer tells the Android Vulkan layer to record the
 upscaler into the game's command buffer. The layer finds both buffers by their sizes and magic
-numbers. `fsr4_seam_proto.h` is that contract and is a verbatim copy of the fork's
-`app/src/main/cpp/fsr4npu/fsr4_seam_proto.h` (sha256 `a9f614c53ae9209edf0fa9c5acb0a27fdf923c08026362b23f60e1bcb39acd15`).
-It must stay byte-identical to the layer's copy. If the layer does not acknowledge a frame,
-the bridge blits the render-resolution image to the output (bilinear) so the game never shows
-stale memory. D3D12 games reach Vulkan through vkd3d-proton's `ID3D12DXVKInteropDevice1`.
+numbers. `fsr4_seam_proto.h` is that contract. It must stay byte-identical to the layer's copy,
+`tools/upscale/layer/fsr4_seam_proto.h`; check with
+`cmp tools/upscale/bridges/fsr4_seam_proto.h tools/upscale/layer/fsr4_seam_proto.h`.
+Provenance: it started as the fork's `app/src/main/cpp/fsr4npu/fsr4_seam_proto.h` (sha256
+`a9f614c53ae9209edf0fa9c5acb0a27fdf923c08026362b23f60e1bcb39acd15` at `a0ab6b0f`,
+`380a4c8cf75335ee27bcfbdd28edcacd9343d7ab71697247ca9f6cac15ab1178` at `71c140d9`); DroidDeck added
+`WLFSR4_ACK_UNSUPPORTED_BIT`. If the layer does not acknowledge a frame, the bridge tries a bilinear
+blit of the render-resolution image to the output; it records one only when the image handles, the
+Vulkan entry points and the image rectangles allow it. When the layer refuses the output
+(`WLFSR4_ACK_UNSUPPORTED_BIT`) or no blit can be recorded, the call reports failure to the game.
+D3D12 games reach Vulkan through vkd3d-proton's `ID3D12DXVKInteropDevice1`.
 
 | DLL | Source | Export list | Replaces |
 | --- | --- | --- | --- |
@@ -69,11 +75,13 @@ pack (`tools/packs/build.sh`), whose entries are `bridges/{x86_64,aarch64}-windo
 - Logging is off unless `DROIDDECK_UPSCALE_LOG=1`; the fork always wrote the log.
 - `DROIDDECK_UPSCALE_*` variables are read first, the fork's names after them (`dd_env.h`).
 - `fsr4_seam_proto.h` is included from this folder instead of `../fsr4npu/`.
+- `fsr4_seam_proto.h` adds `WLFSR4_ACK_UNSUPPORTED_BIT` (and `last_status` 3): the layer sets it when the
+  game's output image cannot take its copy, and the bridges then fail the frame instead of blitting.
 - Built with Ubuntu's MinGW-w64 GCC (msvcrt) instead of the fork's PowerShell script; flags as in
   its `build_win_dlls.ps1` plus `-s` and `-Wl,--no-insert-timestamp`. The fork stamped the
   signature at install time; here it is stamped at build time.
 
-Seam protocol, struct layouts, magics and backend IDs are unchanged.
+Apart from that ack bit, the seam protocol, struct layouts, magics and backend IDs are unchanged.
 
 ## Credits and licence
 
