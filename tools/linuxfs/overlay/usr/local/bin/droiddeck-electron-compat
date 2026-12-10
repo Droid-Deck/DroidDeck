@@ -1,0 +1,329 @@
+#!/usr/bin/python3
+"""Retry a native Electron desktop launcher once after Chromium refuses to start its sandbox."""
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+
+HELPER = "/usr/local/bin/droiddeck-electron-compat"
+PREFIX = HELPER + " run "
+MARK = "X-DroidDeck-Electron-Compat="
+DBUS_MARK = "X-DroidDeck-Electron-DBus=true"
+FATAL = re.compile(
+    rb"(?:FATAL|ERROR):(?:[\w./-]*/)?zygote_host_impl_linux\.cc[:(][0-9]+\)?\]"
+    rb"\s*(?:No usable sandbox!?|Running as root without --no-sandbox is not supported)"
+    rb"|FATAL:(?:[\w./-]*/)?setuid_sandbox_host\.cc[:(][0-9]+\)?\]\s*"
+    rb"The SUID sandbox helper binary was found, but is not configured correctly"
+)
+
+
+def setting():
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "droiddeck/electron-sandbox-compat"
+
+
+def enabled():
+    try:
+        return bool(os.environ.get("DDNATV_ROOT")) and setting().read_text().strip() == "auto"
+    except OSError:
+        return False
+
+
+def command_index(argv):
+    """Find the application behind the native desktop's GPU and env launchers."""
+    i = 0
+    while i < len(argv):
+        if argv[i] in ("droiddeck-gpu", "/usr/local/bin/droiddeck-gpu"):
+            i += 1
+            continue
+        if argv[i] not in ("env", "/usr/bin/env", "/bin/env"):
+            break
+        i += 1
+        while i < len(argv):
+            if argv[i] == "--":
+                i += 1
+                break
+            if argv[i] in ("-u", "--unset"):
+                i += 2
+            elif argv[i].startswith("--unset="):
+                i += 1
+            else:
+                break
+        while i < len(argv) and re.match(r"^[A-Za-z_][A-Za-z_0-9]*=", argv[i]):
+            i += 1
+    if i >= len(argv) or argv[i].startswith("-"):
+        return None
+    if Path(argv[i]).name in ("sh", "bash", "dash", "flatpak", "droiddeck-flatpak-run", "snap",
+                              "sudo", "su", "pkexec", "wine", "env", "droiddeck-gpu"):
+        return None
+    return i
+
+
+def retry_env():
+    env = os.environ.copy()
+    # Some bundled backends issue raw file syscalls and cannot resolve the guest's /root alias.
+    root = env["DDNATV_ROOT"].rstrip("/")
+    home = env.get("HOME", "")
+    if home == "/root" or home.startswith("/home/"):
+        actual = root + home
+        if os.path.isdir(actual) and os.access(actual, os.W_OK):
+            for key in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+                path = env.get(key, "")
+                if path == home or path.startswith(home + "/"):
+                    env[key] = root + path
+    return env
+
+
+def start(argv):
+    idx = command_index(argv)
+    if (not enabled() or idx is None or os.environ.get("ELECTRON_RUN_AS_NODE") or
+            any(a in ("--no-sandbox", "--enable-sandbox") or a.startswith("--type=") for a in argv[idx + 1:])):
+        os.execvp(argv[0], argv)
+    if idx:
+        # Gamescope redirects stderr and owns the game window. Observe the application inside it.
+        inner = [sys.executable, os.path.abspath(__file__), "run", *argv[idx:]]
+        os.execvp(argv[0], [*argv[:idx], *inner])
+    # Keep stderr live even when a launcher forks. Only inspect the short startup interval.
+    proc = subprocess.Popen(argv, stderr=subprocess.PIPE, bufsize=0)
+    cancelled = False
+    def forward_signal(signum, frame):
+        nonlocal cancelled
+        cancelled = True
+        proc.send_signal(signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, forward_signal)
+    deadline = time.monotonic() + 12
+    found = False
+    tail = b""
+    try:
+        while chunk := os.read(proc.stderr.fileno(), 32768):
+            if time.monotonic() <= deadline and not found:
+                tail += chunk
+                found = bool(FATAL.search(tail))
+                tail = tail[-512:]
+            try:
+                sys.stderr.buffer.write(chunk)
+                sys.stderr.buffer.flush()
+            except (OSError, ValueError):
+                pass
+        status = proc.wait()
+    finally:
+        proc.stderr.close()
+    if status and found and not cancelled and time.monotonic() <= deadline:
+        print("DroidDeck is retrying this application once with --no-sandbox after sandbox initialization failed",
+              file=sys.stderr, flush=True)
+        os.execvpe(argv[0], [argv[0], "--no-sandbox", *argv[1:]], retry_env())
+    return status if status >= 0 else 128 - status
+
+
+def has_runtime(folder):
+    resources = folder / "resources"
+    return (any(p.is_file() for p in (resources/"app.asar", resources/"default_app.asar", resources/"app/package.json",
+                                       folder/"chrome-sandbox")) and
+            any((folder/n).is_file() for n in ("chrome_100_percent.pak", "resources.pak", "v8_context_snapshot.bin", "icudtl.dat")))
+
+
+def packaged_entries():
+    """Resolve distro launch scripts in /usr/bin even when the actual runtime lives elsewhere."""
+    if not shutil.which("dpkg-query"):
+        return set()
+    query = subprocess.run(["dpkg-query", "-S", "*/resources/app.asar", "*/resources/app/package.json",
+                            "*/resources/default_app.asar", "*/chrome-sandbox"], capture_output=True, text=True)
+    packages = set()
+    for line in query.stdout.splitlines():
+        owner, sep, path = line.partition(": ")
+        if sep and path.startswith("/") and re.fullmatch(r"[\w.+:-]+", owner):
+            folder = Path(path).parent
+            while folder.name in ("app", "resources"):
+                folder = folder.parent
+            if has_runtime(folder):
+                packages.add(owner)
+    if not packages:
+        return set()
+    files = subprocess.run(["dpkg-query", "-L", *sorted(packages)], capture_output=True, text=True)
+    return {p for p in files.stdout.splitlines() if p.endswith(".desktop") and "/applications/" in p}
+
+
+def exec_target(value):
+    try:
+        args = shlex.split(value)
+    except ValueError:
+        return None
+    idx = command_index(args)
+    return args[idx] if idx is not None else None
+
+
+def entry_target(text):
+    group = re.search(r"(?ms)^\[Desktop Entry\]\s*\n(.*?)(?=^\[|\Z)", text)
+    if not group or not re.search(r"(?m)^Type=Application\s*$", group[1]):
+        return None
+    entry = re.search(r"(?m)^Exec=(.+)$", group[1])
+    return exec_target(entry[1]) if entry else None
+
+
+def eligible(text, source, packages):
+    target = entry_target(text)
+    if not target:
+        return False
+    if str(source) in packages and entry_target(source.read_text(encoding="utf-8")) == target:
+        return True
+    exe = shutil.which(target)
+    if not exe:
+        return False
+    folder = Path(exe).resolve().parent
+    return (has_runtime(folder) or (folder.name == "bin" and has_runtime(folder.parent))
+            or (folder == Path("/usr/bin") and has_runtime(Path("/usr/lib") / Path(exe).name)))
+
+
+def plain(text):
+    text = re.sub(r"(?m)^X-DroidDeck-Electron-Compat=.*\n?", "", text)
+    text = text.replace("DBusActivatable=false\n" + DBUS_MARK, "DBusActivatable=true")
+    return text.replace("\nExec=" + PREFIX, "\nExec=")
+
+
+def decorated(text, kind):
+    target = entry_target(text)
+    def wrap(match):
+        value = match[1]
+        return "Exec=" + PREFIX + value if exec_target(value) == target else match[0]
+    text = re.sub(r"(?m)^Exec=(.+)$", wrap, text)
+    text = re.sub(r"(?m)^DBusActivatable=true$", "DBusActivatable=false\n" + DBUS_MARK, text)
+    marker = kind if kind == "user" else hashlib.sha256(text.encode()).hexdigest()
+    return text.replace("[Desktop Entry]\n", "[Desktop Entry]\n" + MARK + marker + "\n", 1)
+
+
+def atomic(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as out:
+        tmp = Path(out.name)
+        try:
+            out.write(content)
+            out.flush()
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def reconcile(user, dirs, packages, active):
+    sources = {}
+    for directory in dirs:
+        if directory != user and directory.is_dir():
+            for path in directory.rglob("*.desktop"):
+                sources.setdefault(path.relative_to(directory), path)
+    originals = {f.relative_to(user) for f in user.rglob("*.desktop")} if user.is_dir() else set()
+    changed = 0
+    for name in originals | sources.keys():
+        target = user/name
+        try:
+            if target.is_symlink():
+                continue
+            before = target.read_text(encoding="utf-8") if name in originals else None
+            mark = re.search(r"(?m)^" + MARK + r"(.*)$", before or "")
+            untouched_copy = mark and mark[1] == hashlib.sha256(re.sub(r"(?m)^" + MARK + r".*\n?", "", before).encode()).hexdigest()
+            if before is not None and not untouched_copy:
+                original = plain(before) if mark else before
+                # A customized copy can still belong to the original distribution package.
+                path = sources.get(name, target)
+                after = decorated(original, "user") if active and eligible(original, path, packages) else original
+            else:
+                path = sources.get(name)
+                original = path.read_text(encoding="utf-8") if active and path else None
+                after = decorated(original, "copy") if original and eligible(original, path, packages) else None
+            if after != before:
+                if after is None:
+                    target.unlink()
+                else:
+                    atomic(target, after)
+                changed += 1
+        except (OSError, UnicodeError):
+            continue
+    return changed
+
+
+def locations():
+    user = Path(os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share") / "applications"
+    dirs = [Path(d)/"applications" for d in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":") if d.startswith("/")]
+    return user, dirs
+
+
+def sync():
+    user, sources = locations()
+    lock = setting().parent/"electron-launchers.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        on = enabled()
+        return reconcile(user, sources, packaged_entries() if on else set(), on)
+
+
+def watch():
+    if not enabled():
+        return
+    from gi.repository import Gio, GLib
+    loop = GLib.MainLoop()
+    lock = (Path(os.environ.get("XDG_RUNTIME_DIR") or setting().parent) / "droiddeck-electron-watch.lock").open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        return
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    bus.connect("closed", lambda *unused: loop.quit())
+    pending = 0
+    def refresh():
+        nonlocal pending
+        pending = 0
+        sync()
+        if not enabled():
+            loop.quit()
+        # GLib arms the next notification after the application database is queried.
+        Gio.AppInfo.get_all()
+        return False
+    def changed(*unused):
+        nonlocal pending
+        if not pending:
+            pending = GLib.timeout_add(700, refresh)
+    monitor = Gio.AppInfoMonitor.get()
+    monitor.connect("changed", changed)
+    refresh()
+    loop.run()
+    lock.close()
+
+
+def main(argv):
+    if argv[:1] == ["run"] and len(argv) > 1:
+        return start(argv[1:])
+    if argv == ["watch"]:
+        watch()
+    elif argv in (["enable"], ["disable"], ["sync"]):
+        if argv == ["enable"]:
+            if not os.environ.get("DDNATV_ROOT"):
+                raise SystemExit("This setting belongs to a native DroidDeck desktop.")
+            atomic(setting(), "auto\n")
+            print("Enabled for this desktop user. A matching failure will retry the application without "
+                  "Chromium's process sandbox. Use droiddeck-electron-compat disable to turn this off.")
+        if argv == ["disable"]:
+            setting().unlink(missing_ok=True)
+        print(f"{sync()} desktop entries updated")
+        if argv == ["enable"] and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "watch"], start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        raise SystemExit("usage: droiddeck-electron-compat {enable|disable|sync|watch|run COMMAND...}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

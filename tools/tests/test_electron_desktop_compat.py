@@ -1,0 +1,209 @@
+import json
+import os
+from pathlib import Path
+import runpy
+import select
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/droiddeck-electron-compat"
+COMPAT = runpy.run_path(str(SCRIPT))
+EXACT = "[17:17:FATAL:content/browser/zygote_host/zygote_host_impl_linux.cc:144] No usable sandbox!"
+
+
+class ElectronCompatibility(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.sys = self.base/"share/applications"
+        self.sys.mkdir(parents=True)
+        self.user = self.base/"user/applications"
+        self.app = self.base/"Bundle with spaces/main"
+        self.app.parent.mkdir()
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport os,sys,json\n"
+            "with open(os.environ['CAPTURE'], 'a') as f:\n"
+            " print(json.dumps([sys.argv[1:],os.getenv('HOME'),os.getenv('CHANNEL')]), file=f)\n"
+            "if '--no-sandbox' not in sys.argv:\n"
+            " print(os.environ['DIAG'], file=sys.stderr, flush=True)\n"
+            " sys.exit(int(os.getenv('STATUS','1')))\n"
+        )
+        self.app.chmod(0o755)
+        (self.app.parent/"resources").mkdir()
+        (self.app.parent/"resources/app.asar").touch()
+        (self.app.parent/"icudtl.dat").touch()
+        self.entry = '[Desktop Entry]\nType=Application\nName=A\nExec="' + str(self.app) + '" %U\n'
+        self.log = self.base/"calls"
+        self.cfg = self.base/"settings/droiddeck/electron-sandbox-compat"
+        self.cfg.parent.mkdir(parents=True)
+        self.cfg.write_text("auto\n")
+        self.env = dict(os.environ, XDG_CONFIG_HOME=str(self.cfg.parents[1]), DDNATV_ROOT=str(self.base/"rootfs"),
+                        CAPTURE=str(self.log), DIAG=EXACT, HOME="/root")
+        (self.base/"rootfs/root").mkdir(parents=True)
+        self.env.pop("ELECTRON_RUN_AS_NODE", None)
+
+    def launches(self, argv=(), wrapper=(), **env):
+        self.log.unlink(missing_ok=True)
+        result = subprocess.run([sys.executable, str(SCRIPT), "run", *wrapper, str(self.app), *argv],
+                                env={**self.env, **env}, capture_output=True, timeout=6)
+        return result.returncode, [json.loads(s) for s in self.log.read_text().splitlines()]
+
+    def test_specific_failure_retries_once_with_original_urls_and_native_home(self):
+        url = "file:///tmp/a b?x=1"
+        code, rows = self.launches([url], ["env", "CHANNEL=test"])
+        self.assertEqual(code, 0)
+        self.assertEqual(rows, [[[url], "/root", "test"], [["--no-sandbox", url], str(self.base/"rootfs/root"), "test"]])
+
+    def test_gpu_game_keeps_one_gamescope_session_for_both_launches(self):
+        tools = SCRIPT.parents[5]
+        commands = self.base / "bin"
+        commands.mkdir()
+        gpu = commands / "droiddeck-gpu"
+        gpu.write_text('#!/bin/sh\nexec bash "$TEST_GPU_SCRIPT" "$@"\n')
+        gpu.chmod(0o755)
+        gamescope = commands / "gamescope"
+        gamescope.write_text(
+            "#!/usr/bin/env python3\nimport json, os, sys\n"
+            "args = sys.argv[sys.argv.index('--') + 1:]\n"
+            "with open(os.environ['GAMESCOPE_CALLS'], 'a') as f:\n"
+            "    print(json.dumps(args), file=f)\n"
+            "window = args.index('/usr/local/bin/droiddeck-gpu-window')\n"
+            "args[window:window + 1] = [sys.executable, os.environ['TEST_GPU_WINDOW']]\n"
+            "os.execvp(args[0], args)\n"
+        )
+        gamescope.chmod(0o755)
+        command = 'env CHANNEL=outer droiddeck-gpu env CHANNEL=game "' + str(self.app) + '" %U'
+        entry = self.entry.replace('"' + str(self.app) + '" %U', command)
+        (self.sys / "game.desktop").write_text(entry)
+        reconcile = COMPAT["reconcile"]
+        self.assertEqual(reconcile(self.user, [self.sys], set(), True), 1)
+        launcher = (self.user / "game.desktop").read_text()
+        exec_line = next(line[5:] for line in launcher.splitlines() if line.startswith("Exec="))
+        argv = shlex.split(exec_line)
+        self.assertEqual(argv[0], COMPAT["HELPER"])
+        self.assertEqual(argv[-1], "%U")
+        url = "file:///tmp/game save?slot=2"
+        scope_log = self.base / "gamescope-calls"
+        env = dict(self.env, PATH=os.pathsep.join([str(commands), self.env["PATH"]]),
+                   TEST_GPU_SCRIPT=str(tools / "linuxfs/desktop/droiddeck-gpu"),
+                   TEST_GPU_WINDOW=str(tools / "linuxfs/overlay/usr/local/bin/droiddeck-gpu-window"),
+                   GAMESCOPE_CALLS=str(scope_log), DD_DEBUG_DIR=str(self.base),
+                   DD_GAMESCOPE_BACKEND="wayland", WAYLAND_DISPLAY="wayland-0", DISPLAY="")
+        result = subprocess.run([sys.executable, str(SCRIPT), *argv[1:-1], url],
+                                env=env, capture_output=True, timeout=10)
+        log = (self.base / "desktop.log").read_text()
+        self.assertEqual(result.returncode, 0, log)
+        self.assertEqual(len(scope_log.read_text().splitlines()), 1)
+        self.assertEqual([json.loads(line) for line in self.log.read_text().splitlines()],
+                         [[[url], "/root", "game"], [["--no-sandbox", url], str(self.base/"rootfs/root"), "game"]])
+        self.assertEqual(log.count("retrying"), 1)
+        self.assertNotIn(b"retrying", result.stderr)
+        self.assertEqual(reconcile(self.user, [self.sys], set(), False), 1)
+        self.assertFalse((self.user / "game.desktop").exists())
+
+    def test_env_wrapper_can_select_node_mode(self):
+        code, rows = self.launches(wrapper=["env", "ELECTRON_RUN_AS_NODE=1"])
+        self.assertEqual((code, len(rows)), (1, 1))
+
+    def test_closing_the_launcher_forwards_the_signal_and_suppresses_a_retry(self):
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport os, signal, sys, time\n"
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(42))\n"
+            "print(os.environ['DIAG'], file=sys.stderr, flush=True)\n"
+            "time.sleep(5)\n"
+        )
+        with subprocess.Popen([sys.executable, str(SCRIPT), "run", str(self.app)],
+                              env=self.env, stderr=subprocess.PIPE) as launcher:
+            try:
+                self.assertTrue(select.select([launcher.stderr], [], [], 4)[0])
+                self.assertEqual(launcher.stderr.readline().decode().strip(), EXACT)
+                launcher.terminate()
+                _, rest = launcher.communicate(timeout=3)
+                self.assertEqual(launcher.returncode, 42)
+                self.assertNotIn(b"retrying", rest)
+            finally:
+                if launcher.poll() is None:
+                    launcher.kill()
+
+    def test_ordinary_exit_unrelated_failure_and_copied_error_message_do_not_retry(self):
+        for text, status in [(EXACT, "0"), ("bad profile", "1"), ("No usable sandbox!", "1")]:
+            with self.subTest(text=text):
+                code, rows = self.launches(DIAG=text, STATUS=status)
+                self.assertEqual((code, len(rows)), (int(status), 1))
+
+    def test_both_native_sandbox_diagnostics(self):
+        for error in ("[18:ERROR:content/browser/zygote_host/zygote_host_impl_linux.cc:117] Running as root without --no-sandbox is not supported",
+                      "[18:FATAL:setuid_sandbox_host.cc(169)] The SUID sandbox helper binary was found, but is not configured correctly."):
+            self.assertEqual(len(self.launches(DIAG=error)[1]), 2)
+
+    def test_explicit_sandbox_choice_children_node_and_disabled_installation(self):
+        for args in (["--enable-sandbox"], ["--type=renderer"], ["--no-sandbox"]):
+            self.assertEqual(len(self.launches(args)[1]), 1)
+        self.assertEqual(len(self.launches(ELECTRON_RUN_AS_NODE="1")[1]), 1)
+        self.cfg.unlink()
+        self.assertEqual(len(self.launches()[1]), 1)
+
+    def test_preserves_actions_quotes_translations_and_updates_removals(self):
+        native = self.sys/"vendor.desktop"
+        text = self.entry + 'Name[zh]=编辑器\nDBusActivatable=true\nActions=new;\n[Desktop Action new]\nExec="' + str(self.app)+'" --new %F\n'
+        native.write_text(text)
+        (self.sys/"calc.desktop").write_text("[Desktop Entry]\nType=Application\nExec=/bin/true\n")
+        reconcile = COMPAT["reconcile"]
+        self.assertEqual(reconcile(self.user, [self.sys], set(), True), 1)
+        userfile = self.user/native.name
+        wrapped = userfile.read_text()
+        self.assertEqual(wrapped.count(COMPAT["PREFIX"]), 2)
+        self.assertIn("DBusActivatable=false", wrapped)
+        self.assertEqual(COMPAT["plain"](wrapped), text)
+        self.assertFalse((self.user/"calc.desktop").exists())
+        self.assertEqual(reconcile(self.user, [self.sys], set(), True), 0)
+        native.write_text(text.replace("Name=A","Name=B"))
+        self.assertEqual(reconcile(self.user, [self.sys], set(), True), 1)
+        self.assertIn("Name=B", userfile.read_text())
+        native.unlink()
+        self.assertEqual(reconcile(self.user, [self.sys], set(), True), 1)
+        self.assertFalse(userfile.exists())
+
+    def test_user_entries_and_customized_generated_entries_round_trip(self):
+        self.user.mkdir(parents=True)
+        own = self.user/"mine.desktop"
+        own.write_text(self.entry)
+        own.chmod(0o750)
+        reconcile = COMPAT["reconcile"]
+        reconcile(self.user, [], set(), True)
+        self.assertIn(COMPAT["MARK"]+"user", own.read_text())
+        reconcile(self.user, [], set(), False)
+        self.assertEqual((own.read_text(),own.stat().st_mode & 0o777), (self.entry,0o750))
+        (self.sys/"new.desktop").write_text(self.entry)
+        reconcile(self.user, [self.sys], set(), True)
+        generated = self.user/"new.desktop"
+        generated.write_text(generated.read_text().replace("Name=A","Name=My editor"))
+        reconcile(self.user, [self.sys], set(), False)
+        self.assertEqual(generated.read_text(), self.entry.replace("Name=A","Name=My editor"))
+
+    def test_distro_wrapper_and_user_sandboxed_launcher(self):
+        p = self.sys/"vendor.desktop"
+        plain = "[Desktop Entry]\nType=Application\nExec=/usr/bin/vendor-wrapper %F\n"
+        p.write_text(plain)
+        self.assertTrue(COMPAT["eligible"](plain,p,{str(p)}))
+        for command in ("flatpak run org.example.Foo", "sh -c 'echo test'", "pkexec editor",
+                        "droiddeck-gpu env CHANNEL=game /usr/local/bin/droiddeck-flatpak-run org.example.Foo",
+                        "droiddeck-gpu env --", "/usr/bin/true"):
+            self.assertFalse(COMPAT["eligible"](plain.replace("/usr/bin/vendor-wrapper",command),p,{str(p)}))
+
+    def test_unrelated_desktop_action_keeps_its_original_command(self):
+        entry = self.entry + "\n[Desktop Action help]\nName=Help\nExec=/usr/bin/xdg-open %U\n"
+        (self.sys / "editor.desktop").write_text(entry)
+        self.assertEqual(COMPAT["reconcile"](self.user, [self.sys], set(), True), 1)
+        wrapped = (self.user / "editor.desktop").read_text()
+        self.assertIn("Exec=/usr/bin/xdg-open %U\n", wrapped)
+        self.assertEqual(COMPAT["plain"](wrapped), entry)
+
+
+if __name__ == "__main__":
+    unittest.main()
