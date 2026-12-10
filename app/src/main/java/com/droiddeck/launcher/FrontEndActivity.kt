@@ -2366,7 +2366,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun scrollPageWithRightStick(event: android.view.MotionEvent) {
         if (event.actionMasked != android.view.MotionEvent.ACTION_MOVE ||
             !com.droiddeck.launcher.input.PadBridge.isControllerMotionEvent(event)) return
-        val device = event.device ?: return
+        val device = com.droiddeck.launcher.input.PadBridge.motionDevice(event) ?: return
         val rxRy = com.droiddeck.launcher.input.PadBridge.rightStickUsesRxRy(event, device, rightStickLayouts)
             ?: run {
                 if (rightStickScrollDeviceId == event.deviceId) stopRightStickScroll()

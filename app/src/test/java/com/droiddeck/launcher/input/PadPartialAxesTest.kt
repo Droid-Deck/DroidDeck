@@ -2,6 +2,7 @@ package com.droiddeck.launcher.input
 
 import android.hardware.input.InputManager
 import android.view.InputDevice
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import java.nio.file.Files
@@ -363,6 +364,27 @@ class PadPartialAxesTest {
         assertEquals(0.4f, pad().leftTrigger)
     }
 
+    @Test fun reinjectedMotionUnderTheVirtualKeyboardIdDrivesTheOnlyPad() {
+        val device = device(MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
+            MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y, MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_GAS)
+        motion(device, MotionEvent.AXIS_X to -0.7f, MotionEvent.AXIS_Z to 0.6f, MotionEvent.AXIS_HAT_X to 1f,
+            MotionEvent.AXIS_BRAKE to 0.8f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertEquals(-0.7f, pad().leftX)
+        assertEquals(0.6f, pad().rightX)
+        assertTrue(pad().right)
+        assertEquals(0.8f, pad().leftTrigger)
+    }
+
+    @Test fun reinjectedMotionStaysUnclaimedWhenTwoPadsAreIdle() {
+        val device = device(MotionEvent.AXIS_HAT_X)
+        val other = InputDeviceBuilder.newBuilder().setId(61).setName("second pad").setDescriptor("second-pad")
+            .setExternal(true).setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
+            .setKeyboardType(InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
+            .addMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK, -1f, 1f, 0f, 0f, 0f).build()
+        shadowOf(RuntimeEnvironment.getApplication().getSystemService(InputManager::class.java)).addInputDevice(other)
+        motion(device, MotionEvent.AXIS_HAT_X to 1f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD, handled = false)
+    }
+
     private fun pad(): PadState = requireNotNull(JoyConPadTest.RecordingWriter.pads[0])
 
     private fun key(device: InputDevice, code: Int, action: Int = KeyEvent.ACTION_DOWN, repeat: Int = 0) {
@@ -370,15 +392,15 @@ class PadPartialAxesTest {
             device.id, 0, 0, InputDevice.SOURCE_GAMEPAD)))
     }
 
-    private fun motion(device: InputDevice, vararg values: Pair<Int, Float>) {
+    private fun motion(device: InputDevice, vararg values: Pair<Int, Float>, deviceId: Int = device.id, handled: Boolean = true) {
         val coords = MotionEvent.PointerCoords().apply {
             setAxisValue(MotionEvent.AXIS_X, 0.5f)
             for ((axis, value) in values) setAxisValue(axis, value)
         }
         val event = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, 1,
             arrayOf(MotionEvent.PointerProperties().apply { id = 0 }), arrayOf(coords),
-            0, 0, 1f, 1f, device.id, 0, InputDevice.SOURCE_JOYSTICK, 0)
-        try { assertTrue(bridge.onMotionEvent(event)) } finally { event.recycle() }
+            0, 0, 1f, 1f, deviceId, 0, InputDevice.SOURCE_JOYSTICK, 0)
+        try { assertEquals(handled, bridge.onMotionEvent(event)) } finally { event.recycle() }
     }
 
     private fun device(vararg axes: Int, wired: Boolean = false, zeroToOneAxes: Set<Int> = emptySet()): InputDevice {
