@@ -404,24 +404,141 @@ class XboxTitlePresenceTest {
                 methods.add(method)
                 if (method == "DELETE") {
                     deleteStarted.countDown()
-                    releaseDelete.await(3, TimeUnit.SECONDS)
+                    releaseDelete.await()
                 }
                 XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
             },
             now = { time.get() },
             watchdogIntervalMs = 0L,
         )
+        try {
+            assertTrue(presence.accept("42", auth, postSig, removeSig))
+            assertTrue(presence.awaitIdle())
+
+            time.addAndGet(90_000L)
+            presence.watchTick()
+            val stopFuture = presence.stopAsync()
+            assertTrue(deleteStarted.await(3, TimeUnit.SECONDS))
+            assertFalse(stopFuture.isDone)
+            releaseDelete.countDown()
+            stopFuture.get(3, TimeUnit.SECONDS)
+            assertEquals(listOf("POST", "DELETE"), methods)
+        } finally {
+            releaseDelete.countDown()
+            presence.stop()
+        }
+    }
+
+    @Test fun temporaryCredentialUnavailabilityPausesWithoutClosingAndResumesOnRecovery() {
+        val time = AtomicLong(1_000L)
+        val state = java.util.concurrent.atomic.AtomicReference(XboxTitlePresence.Lifecycle.ACTIVE)
+        val calls = Collections.synchronizedList(ArrayList<Call>())
+        val presence = XboxTitlePresence(
+            lifecycle = { state.get() },
+            request = { url, method, headers, body, _ ->
+                calls.add(Call(url, method, headers, body?.toString(Charsets.UTF_8)))
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+            },
+            now = { time.get() },
+            watchdogIntervalMs = 0L,
+        )
+        try {
+            assertTrue(presence.accept("42", auth, postSig, removeSig))
+            assertTrue(presence.awaitIdle())
+            assertEquals(listOf("POST"), calls.map { it.method })
+
+            state.set(XboxTitlePresence.Lifecycle.UNAVAILABLE)
+            time.addAndGet(30_000L)
+            presence.watchTick()
+            assertFalse(presence.accept("42", auth, postSig, removeSig))
+            assertTrue(presence.awaitIdle())
+            assertEquals(listOf("POST"), calls.map { it.method })
+
+            state.set(XboxTitlePresence.Lifecycle.ACTIVE)
+            time.addAndGet(30_000L)
+            val nextPost = "C".repeat(102) + "=="
+            val nextRemove = "D".repeat(102) + "=="
+            assertTrue(presence.accept("42", auth, nextPost, nextRemove))
+            assertTrue(presence.awaitIdle())
+            assertEquals(listOf("POST", "POST"), calls.map { it.method })
+            assertEquals(nextPost, calls[1].headers["Signature"])
+
+            state.set(XboxTitlePresence.Lifecycle.REVOKED)
+            presence.watchTick()
+            assertTrue(presence.awaitIdle())
+            assertFalse(presence.accept("42", auth, nextPost, nextRemove))
+            assertEquals(listOf("POST", "POST", "DELETE"), calls.map { it.method })
+            assertEquals(nextRemove, calls[2].headers["Signature"])
+        } finally {
+            presence.stop()
+        }
+    }
+
+    @Test fun retainsSameUserHeartbeatDuringRetirementAndPostsAfterDelete() {
+        val time = AtomicLong(1_000L)
+        val deleteStarted = CountDownLatch(1)
+        val releaseDelete = CountDownLatch(1)
+        val calls = Collections.synchronizedList(ArrayList<Call>())
+        val presence = XboxTitlePresence(
+            current = { true },
+            request = { url, method, headers, body, _ ->
+                calls.add(Call(url, method, headers, body?.toString(Charsets.UTF_8)))
+                if (method == "DELETE" && calls.size == 2) {
+                    deleteStarted.countDown()
+                    releaseDelete.await()
+                }
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+            },
+            now = { time.get() },
+            watchdogIntervalMs = 0L,
+        )
+        try {
+            assertTrue(presence.accept("42", auth, postSig, removeSig))
+            assertTrue(presence.awaitIdle())
+
+            time.addAndGet(90_000L)
+            presence.watchTick()
+            assertTrue(deleteStarted.await(3, TimeUnit.SECONDS))
+
+            val nextPost = "C".repeat(102) + "=="
+            val nextRemove = "D".repeat(102) + "=="
+            assertFalse(presence.accept("43", auth, nextPost, nextRemove))
+            assertTrue(presence.accept("42", auth, nextPost, nextRemove))
+
+            releaseDelete.countDown()
+            assertTrue(presence.awaitIdle())
+            assertEquals(listOf("POST", "DELETE", "POST"), calls.map { it.method })
+            assertEquals(nextPost, calls[2].headers["Signature"])
+
+            presence.stop()
+            assertEquals(listOf("POST", "DELETE", "POST", "DELETE"), calls.map { it.method })
+            assertEquals(nextRemove, calls[3].headers["Signature"])
+        } finally {
+            releaseDelete.countDown()
+            presence.stop()
+        }
+    }
+
+    @Test fun skipsQueuedPostWhenLeaseRevokedBeforeDispatch() {
+        val checks = AtomicInteger(0)
+        val methods = Collections.synchronizedList(ArrayList<String>())
+        val presence = XboxTitlePresence(
+            lifecycle = {
+                if (checks.incrementAndGet() == 1) XboxTitlePresence.Lifecycle.ACTIVE
+                else XboxTitlePresence.Lifecycle.REVOKED
+            },
+            request = { _, method, _, _, _ ->
+                methods.add(method)
+                XboxTitlePresence.HttpResult(204)
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+        )
         assertTrue(presence.accept("42", auth, postSig, removeSig))
         assertTrue(presence.awaitIdle())
-
-        time.addAndGet(90_000L)
-        presence.watchTick()
-        val stopFuture = presence.stopAsync()
-        assertTrue(deleteStarted.await(3, TimeUnit.SECONDS))
-        assertFalse(stopFuture.isDone)
-        releaseDelete.countDown()
-        stopFuture.get(3, TimeUnit.SECONDS)
-        assertEquals(listOf("POST", "DELETE"), methods)
+        assertEquals(emptyList<String>(), methods)
+        presence.stop()
+        assertEquals(listOf("DELETE"), methods)
     }
 
     @Test fun abortsPostBeforeConnectWhenStoppedBeforeCancelRegistration() {

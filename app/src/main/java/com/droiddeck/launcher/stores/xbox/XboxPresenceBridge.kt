@@ -26,9 +26,15 @@ internal class XboxPresenceBridge(
 
     @Volatile private var stopped = false
     private val clients = HashSet<Socket>()
-    private val acceptThread = Thread(::acceptLoop, "xbox-presence-bridge").apply {
-        isDaemon = true
-        start()
+    private val acceptThread: Thread = try {
+        Thread(::acceptLoop, "xbox-presence-bridge").apply {
+            isDaemon = true
+            start()
+        }
+    } catch (t: Throwable) {
+        stopped = true
+        runCatching { server.close() }
+        throw t
     }
 
     private fun acceptLoop() {

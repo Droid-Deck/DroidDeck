@@ -192,6 +192,22 @@ class ToolArguments(unittest.TestCase):
                 self.assertIn(f'FD_DEV_FEATURES={value}', lines)
                 self.assertNotIn('OTHER=x', lines)
 
+    def test_xbox_presence_bridge_env_reaches_wine(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
+        env = dict(
+            PATH=os.environ['PATH'],
+            DROIDDECK_BIONIC_KEEP='PATH',
+            NEXUS_INVITE_PORT='45678',
+            NEXUS_INVITE_KEY='a' * 64,
+            NEXUS_INVITE_OTHER='drop',
+        )
+        result = subprocess.run(['sh', '-c', block + 'env\n'], env=env, text=True, capture_output=True, check=True)
+        kept = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+        self.assertEqual('45678', kept.get('NEXUS_INVITE_PORT'))
+        self.assertEqual('a' * 64, kept.get('NEXUS_INVITE_KEY'))
+        self.assertNotIn('NEXUS_INVITE_OTHER', kept)
+
 
 def lsteamclient(**env):
     text = LAUNCH.read_text()

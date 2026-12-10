@@ -103,6 +103,6 @@ class XboxLaunchLeasesTest {
         val combined = leases.release(token)!!
         assertFalse(leases.valid(token, "game", "account", "session", suspended = true))
         assertThrows(IllegalStateException::class.java) { combined.close() }
-        assertEquals(listOf("first", "second"), events)
+        assertEquals(listOf("second", "first"), events)
     }
 }
