@@ -85,7 +85,7 @@ Each key is read as `DROIDDECK_UPSCALE_<KEY>` first, then `WINLATOR_FSR4_<KEY>`
 | `APP_DESCRIPTOR_BUFFER` | `fsr4_layer.c` `hide_app_descriptor_buffer` | `1` = let the game see `VK_EXT_descriptor_buffer`. Default: hidden from the game (the layer still uses it), because vkd3d-proton's own descriptor buffers make FSR 4.1.1 Full write a black frame on Turnip |
 | `FULL_ON_TURNIP` | `fsr4_pipeline.c` `full_black_here` | `1` = run FSR 4.1.1 Full on Turnip even when the game enabled descriptor buffers itself. Default: Lite stands in then |
 | `NPU_SYNC` | `fsr4_layer.c:462` | `1` = GPU waits for the NPU each frame. Anything else = async (default). `sync`/`true` also mean sync |
-| `NPU_CPU_WAIT` | `dd_upscale_compat.h` `dd_upscale_npu_gpu_wait` | Async only. `1`/`true` = the game's recording thread waits for the previous frame's NPU result (old behaviour). Default: the next frame's command buffer waits for it on the GPU, so recording never blocks |
+| `NPU_CPU_WAIT` | `dd_upscale_compat.h` `dd_upscale_npu_gpu_wait` | Async only. `1`/`true` = the game's recording thread waits for the previous frame's NPU result (old behaviour). Default: the next frame's command buffer waits for it on the GPU, so recording does not block. That needs `vkCmdWaitEvents`, `vkCmdResetEvent`, `vkSetEvent` and both completion events (`gpu_wait` in `fsr412_lite.c`, `fsr411_full_gpu.c`); without them Lite and Full wait on the recording thread as with `1` |
 | `SHARPNESS` | `fsr4_layer.c:464` | RCAS 0.0-1.0, default 0.55 |
 | `PRESET` | `fsr4_pipeline.c:1239` | `ultraperf` or `performance` forces the preset; else from the game's quality mode / ratio |
 | `CTRL_FILE` | `fsr4_layer.c:472` | Live control file, format below |
@@ -112,9 +112,9 @@ Spoof examples: `SPOOF_DLSS=1` gives RTX 2060 IDs with the real driverID; add `G
 
 ## Ctrl file (read)
 
-`read_live_ctrl`, `fsr4_layer.c:454`-`505`. Re-read at most every 200 ms, when a doorbell arrives
-and at `vkCreateDevice`. One `key=value` per line; keys missing from the file keep their last value
-(first the env values):
+`read_live_ctrl`, `fsr4_layer.c:701`-`776`. Re-read at most every 100 ms, when a doorbell arrives,
+after a present and at `vkCreateDevice`. One `key=value` per line; keys missing from the file keep their
+last value (first the env values):
 
 ```
 enabled=1          # 0, off..., false... = bypass (plain blit); anything else = on
@@ -135,9 +135,11 @@ the upscaler off, anything else on.
 
 ## Status file (written)
 
-`write_live_status`, `fsr4_layer.c:507`-`553`. Written to `<STATUS_FILE>.tmp`, then renamed over
-`STATUS_FILE`. At most every 250 ms unless enabled/backend/sync/NPU use/quality/render width
-changed; always at `vkCreateDevice`. Exactly these lines in this order:
+`write_live_status`, `fsr4_layer.c:778`-`834`. Written to `<STATUS_FILE>.tmp`, then renamed over
+`STATUS_FILE` once the write and the close succeeded. After a failed write the temp file is deleted,
+`STATUS_FILE` keeps its last content, and only the `vkCreateDevice` write retries within 250 ms. At most
+every 250 ms unless enabled/backend/sync/NPU use/quality/render width changed; always at
+`vkCreateDevice`. Exactly these lines in this order:
 
 ```
 layer=1
@@ -153,7 +155,7 @@ sharpness=<%.2f>
 enabled=<0|1>
 active=<0|1>
 npu=<0|1>
-api=<None|FSR 4 (Vulkan)|FSR 4 (DX12)|DLSS (Vulkan)|DLSS (DX12)|XeSS (Vulkan)|XeSS (DX12)|FSR 3 (...)|FSR 2 (...)>
+api=<None|FSR 4 (Vulkan)|FSR 4 (DX12)|DLSS (Vulkan)|DLSS (DX12)|DLSS (DX11)|XeSS (Vulkan)|XeSS (DX12)|FSR 3 (...)|FSR 2 (...)>
 quality=<Native AA (DLAA)|Ultra Quality|Quality|Balanced|Performance|Ultra Performance|Auto>
 render=<w>x<h>
 output=<w>x<h>
