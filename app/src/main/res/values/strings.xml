@@ -1209,6 +1209,7 @@
     <string name="upd_lab_on_version">On DroidDeck %1$s</string>
     <string name="upd_droiddeck_version">DroidDeck %1$s</string>
     <string name="upd_built_ago">built %1$s</string>
+    <string name="upd_published_on">Published %1$s · %2$s</string>
     <string name="upd_check_now">Check now</string>
     <string name="upd_tests_short">Tests</string>
     <string name="upd_latest_ago">latest %1$s</string>
