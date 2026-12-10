@@ -264,6 +264,7 @@ class DrawerActions(
     val hudConfig: Map<String, String> = emptyMap(),
     val gpuClockPin: Boolean = false,
     val frameGen: FrameGen.Mode,
+    val liveFrameGen: FrameGen.Mode? = null,
     val frameGenTargetGameId: String? = null,
     val frameGenTargetGameName: String? = null,
     val hasGameOverride: Boolean = false,
@@ -1057,7 +1058,8 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (SessionPrefs.upscalerIsSpatial(a.upscaler) && a.frameGen.engine != FrameGen.ENGINE_OFF) {
             val autoAfter = SessionPrefs.autoUpscaleOrderHint(
                 a.upscaler,
-                a.frameGen.engine == FrameGen.ENGINE_LSFG && a.frameGen.npu,
+                // What the compositor runs: a profile picked in the menu, or the game selected in Steam, need not be it.
+                a.liveFrameGen,
                 // SteamVR and a glasses picture run the Cardboard pass too.
                 afterMayBeUnavailable = a.effects.any || a.cardboard.enabled || a.glassesPresent ||
                     a.steamVr == SteamVr.Status.RUNNING,

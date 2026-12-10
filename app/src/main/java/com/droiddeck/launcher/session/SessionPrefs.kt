@@ -7,6 +7,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.TextureFiltering
 import com.droiddeck.launcher.gpu.Cardboard
+import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
@@ -2042,6 +2043,22 @@ object SessionPrefs {
         afterMayBeUnavailable -> null
         else -> true
     }
+
+    /**
+     * The same from the frame generation the compositor was last given, which need not be the mode the menu is
+     * editing. Neither order is named while none runs: not applied, off, or held off for picture-in-picture.
+     */
+    fun autoUpscaleOrderHint(
+        upscaler: Int,
+        liveFrameGen: FrameGen.Mode?,
+        afterMayBeUnavailable: Boolean,
+        appliesToLiveOutput: Boolean = true,
+    ): Boolean? = if (liveFrameGen == null || liveFrameGen.engine == FrameGen.ENGINE_OFF) null else autoUpscaleOrderHint(
+        upscaler,
+        lsfgNpu = liveFrameGen.engine == FrameGen.ENGINE_LSFG && liveFrameGen.npu,
+        afterMayBeUnavailable = afterMayBeUnavailable,
+        appliesToLiveOutput = appliesToLiveOutput,
+    )
 
     fun upscaler(context: Context): Int = canonicalUpscaler(prefs(context).getInt("upscaler", 2))
 

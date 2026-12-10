@@ -761,6 +761,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             startActivity(android.content.Intent(this, AndroidXrActivity::class.java))
     }
     private var frameGen by mutableStateOf(FrameGen.Mode.OFF)
+    /** [appliedFrameGenMode] as the menu sees it: what the compositor was last given, null before that or after a failure. */
+    private var liveFrameGen by mutableStateOf<FrameGen.Mode?>(null)
     private var frameGenActiveGameId by mutableStateOf<Long?>(null)
     private var frameGenActiveGameName by mutableStateOf<String?>(null)
     private var frameGenHasGameOverride by mutableStateOf(false)
@@ -1950,6 +1952,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             textureAnisotropy = if (drawerGameProfileId == null) textureAnisotropy else drawerTextureAnisotropy,
             textureLodBias = if (drawerGameProfileId == null) textureLodBias else drawerTextureLodBias,
             frameGen = frameGen,
+            // The immersive view switches frame generation off by itself (onXrActive()).
+            liveFrameGen = liveFrameGen.takeUnless { drawerXr },
             frameGenTargetGameId = frameGenTargetGameId()?.toString(),
             frameGenTargetGameName = when {
                 !drawerGameProfileFollowState.followsSteam ->
@@ -3872,6 +3876,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             runOnUiThread {
                 if (frameGenActivityGeneration != frameGenGlobalGeneration.get()) return@runOnUiThread
                 lossless = state
+                liveFrameGen = appliedFrameGenMode
                 if (problem != null) Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
                 if (appliedFrameGenMode != pacedFrameGenMode) applyOutputPacing()
             }

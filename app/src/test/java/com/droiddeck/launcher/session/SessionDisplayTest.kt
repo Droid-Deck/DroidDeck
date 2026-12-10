@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.gpu.FrameGen
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -208,5 +209,22 @@ class SessionDisplayTest {
         assertNull(SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = true, afterMayBeUnavailable = false, appliesToLiveOutput = false))
         assertEquals(true, SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = false, afterMayBeUnavailable = false, appliesToLiveOutput = true))
         assertEquals(false, SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = true, afterMayBeUnavailable = false, appliesToLiveOutput = true))
+    }
+
+    @Test
+    fun upscaleOrderHintFollowsTheFrameGenerationTheCompositorRuns() {
+        val lsfgGpu = FrameGen.Mode(FrameGen.ENGINE_LSFG)
+        val lsfgNpu = FrameGen.Mode(FrameGen.ENGINE_LSFG, npu = true)
+        // AMD FSR 1 (4) runs after LSFG on the GPU and before LSFG on the NPU; Snapdragon GSR (3) after both.
+        assertEquals(true, SessionPrefs.autoUpscaleOrderHint(4, lsfgGpu, afterMayBeUnavailable = false))
+        assertEquals(false, SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu, afterMayBeUnavailable = false))
+        assertEquals(true, SessionPrefs.autoUpscaleOrderHint(3, lsfgNpu, afterMayBeUnavailable = false))
+        // The NPU switch counts for LSFG only, as in vkp_framegen_lsfg_npu().
+        assertEquals(true, SessionPrefs.autoUpscaleOrderHint(4, FrameGen.Mode(FrameGen.ENGINE_DDFG, npu = true), afterMayBeUnavailable = false))
+        // No frame generation runs: not applied, off, or held off for picture-in-picture.
+        assertNull(SessionPrefs.autoUpscaleOrderHint(4, null, afterMayBeUnavailable = false))
+        assertNull(SessionPrefs.autoUpscaleOrderHint(4, FrameGen.Mode.OFF, afterMayBeUnavailable = false))
+        assertNull(SessionPrefs.autoUpscaleOrderHint(4, lsfgGpu, afterMayBeUnavailable = true))
+        assertNull(SessionPrefs.autoUpscaleOrderHint(4, lsfgGpu, afterMayBeUnavailable = false, appliesToLiveOutput = false))
     }
 }
