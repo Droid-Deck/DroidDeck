@@ -62,19 +62,30 @@ internal object XboxRuntime {
             check(renew(app, id, token) && synchronized(state) { generation == current }) { "Xbox launch was cancelled" }
             val titleId = runCatching { XboxManifest.read(game.first).titleId }.getOrDefault("")
             val presenceBridge = if (titleId.isNotEmpty()) {
-                val active = {
-                    synchronized(state) { generation == current } &&
+                val lifecycle = {
+                    val live = synchronized(state) { generation == current } &&
                         launches.valid(token, id, account, session, SessionState.suspended) &&
-                        StoreAccounts.signedInAs(app, Store.XBOX) == account &&
                         SessionState.running &&
                         SessionState.sessionId == session
+                    if (!live) {
+                        XboxTitlePresence.Lifecycle.REVOKED
+                    } else {
+                        val signedIn = StoreAccounts.signedInAs(app, Store.XBOX)
+                        when {
+                            signedIn == account -> XboxTitlePresence.Lifecycle.ACTIVE
+                            StoreAccounts.isUnavailable(Store.XBOX) -> XboxTitlePresence.Lifecycle.UNAVAILABLE
+                            else -> XboxTitlePresence.Lifecycle.REVOKED
+                        }
+                    }
                 }
                 val report: (String) -> Unit = { line -> StoresState.logLine("Xbox: $line") }
                 runCatching {
-                    val presence = XboxTitlePresence(current = active, suspended = { SessionState.suspended }, report = report)
-                    XboxPresenceBridge(titleId, active, presence)
+                    val presence = XboxTitlePresence(lifecycle = lifecycle, suspended = { SessionState.suspended }, report = report)
+                    XboxPresenceBridge(titleId, { lifecycle() == XboxTitlePresence.Lifecycle.ACTIVE }, presence)
                 }.onFailure { error ->
-                    StoresState.logLine("Xbox: title presence unavailable (${error.javaClass.simpleName})")
+                    runCatching {
+                        StoresState.logLine("Xbox: title presence unavailable (${error.javaClass.simpleName})")
+                    }
                 }.getOrNull()
             } else null
             if (presenceBridge != null && !launches.attach(token, presenceBridge)) {

@@ -14,7 +14,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class XboxTitlePresence(
-    private val current: () -> Boolean,
+    private val current: () -> Boolean = { true },
+    private val lifecycle: () -> Lifecycle = { if (current()) Lifecycle.ACTIVE else Lifecycle.REVOKED },
     private val suspended: () -> Boolean = { false },
     private val report: (String) -> Unit = {},
     private val request: (
@@ -28,6 +29,8 @@ internal class XboxTitlePresence(
     private val wallNow: () -> Long = { System.currentTimeMillis() },
     private val watchdogIntervalMs: Long = 1_000L,
 ) {
+    internal enum class Lifecycle { ACTIVE, UNAVAILABLE, REVOKED }
+
     internal data class HttpResult(val status: Int, val retryAfter: String? = null)
 
     private data class Credentials(val user: String, val authorization: String, val post: String, val remove: String)
@@ -59,22 +62,26 @@ internal class XboxTitlePresence(
         if (!SIGNATURE_PATTERN.matches(post) || !SIGNATURE_PATTERN.matches(remove)) return false
 
         synchronized(lock) {
-            if (closed || retiring || !current() || (this.user != null && this.user != user)) return false
+            if (closed || (this.user != null && this.user != user) || lifecycle() != Lifecycle.ACTIVE) return false
             val currentTime = now()
             val creds = Credentials(user, authorization, post, remove)
             this.user = user
             this.credentials = creds
             this.lastSeen = currentTime
             ensureWatchdogLocked()
-            if (!postInFlight && currentTime >= nextAttempt) {
-                val exec = ensureHttpExecutorLocked()
-                nextAttempt = currentTime + MIN_REFRESH_MS
-                postInFlight = true
-                sent = true
-                exec.execute { sendPost(creds) }
+            if (!retiring && !postInFlight && currentTime >= nextAttempt) {
+                schedulePostLocked(creds, currentTime)
             }
         }
         return true
+    }
+
+    private fun schedulePostLocked(creds: Credentials, currentTime: Long) {
+        val exec = ensureHttpExecutorLocked()
+        nextAttempt = currentTime + MIN_REFRESH_MS
+        postInFlight = true
+        sent = true
+        exec.execute { sendPost(creds) }
     }
 
     private fun ensureHttpExecutorLocked(): ExecutorService {
@@ -97,7 +104,7 @@ internal class XboxTitlePresence(
         var cancel: (() -> Unit)? = null
         synchronized(lock) {
             if (closed) return
-            if (!current()) {
+            if (lifecycle() == Lifecycle.REVOKED) {
                 shouldStop = true
             } else if (suspended()) {
                 if (credentials != null) lastSeen = maxOf(lastSeen, now())
@@ -115,8 +122,17 @@ internal class XboxTitlePresence(
 
     private fun sendPost(creds: Credentials) {
         try {
-            synchronized(lock) {
+            val state = synchronized(lock) {
                 if (closed || retiring) return
+                lifecycle()
+            }
+            if (state != Lifecycle.ACTIVE) {
+                if (state == Lifecycle.UNAVAILABLE) {
+                    synchronized(lock) {
+                        if (!closed && !retiring) nextAttempt = 0L
+                    }
+                }
+                return
             }
             val result = send("POST", creds, abortable = true)
             if (result != null) {
@@ -183,7 +199,14 @@ internal class XboxTitlePresence(
                 try {
                     if (wasSent && creds != null) send("DELETE", creds, abortable = false)
                 } finally {
-                    synchronized(lock) { retiring = false }
+                    synchronized(lock) {
+                        retiring = false
+                        val pending = credentials
+                        val currentTime = now()
+                        if (!closed && pending != null && !postInFlight && currentTime >= nextAttempt && lifecycle() == Lifecycle.ACTIVE) {
+                            schedulePostLocked(pending, currentTime)
+                        }
+                    }
                 }
             }
         } catch (_: Throwable) {
@@ -193,17 +216,25 @@ internal class XboxTitlePresence(
     }
 
     internal fun awaitIdle(timeoutMs: Long = 3_000L): Boolean {
-        val future: Future<Unit> = synchronized(lock) {
-            if (closed) {
-                closing ?: return true
-            } else {
-                val exec = httpExecutor ?: return true
-                CompletableFuture<Unit>().also { done ->
-                    exec.execute { done.complete(Unit) }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        while (true) {
+            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+            if (remainingMs <= 0L) return false
+            val future: Future<Unit> = synchronized(lock) {
+                if (closed) {
+                    closing ?: return true
+                } else {
+                    val exec = httpExecutor ?: return true
+                    CompletableFuture<Unit>().also { done ->
+                        exec.execute { done.complete(Unit) }
+                    }
                 }
             }
+            if (runCatching { future.get(remainingMs, TimeUnit.MILLISECONDS); true }.isFailure) return false
+            synchronized(lock) {
+                if (closed || (!postInFlight && !retiring)) return true
+            }
         }
-        return runCatching { future.get(timeoutMs, TimeUnit.MILLISECONDS); true }.getOrDefault(false)
     }
 
     fun stopAsync(): Future<Unit> {

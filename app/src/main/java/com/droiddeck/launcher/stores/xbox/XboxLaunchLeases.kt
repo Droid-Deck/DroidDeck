@@ -16,12 +16,15 @@ internal class XboxLaunchLeases(private val now: () -> Long) {
     private fun combine(resources: List<Closeable>): Closeable? = when (resources.size) {
         0 -> null
         1 -> resources[0]
-        else -> Closeable {
-            var first: Throwable? = null
-            for (resource in resources.toList()) {
-                try { resource.close() } catch (t: Throwable) { if (first == null) first = t }
+        else -> {
+            val snapshot = resources.asReversed().toList()
+            Closeable {
+                var first: Throwable? = null
+                for (resource in snapshot) {
+                    try { resource.close() } catch (t: Throwable) { if (first == null) first = t }
+                }
+                if (first != null) throw first
             }
-            if (first != null) throw first
         }
     }
 
