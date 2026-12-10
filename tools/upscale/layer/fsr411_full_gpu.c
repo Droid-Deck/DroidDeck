@@ -162,6 +162,7 @@ struct WlFsr411FullGpu {
 
     F411Buf npu_retire_buf;
     F411Img npu_color_copy[2];
+    WlRetireToken npu_color_tok[2]; // newest recording that writes or samples npu_color_copy[s]
     F411Consts npu_prev_c[2];
     int npu_slot_meta_valid[2];
     int npu_slot_submitted[2];
@@ -1229,12 +1230,21 @@ static VkImageAspectFlags f411_dep_asp(VkFormat fmt) {
     }
 }
 
-static void f411_ensure_color_copy(WlFsr411FullGpu *p, VkCommandBuffer cb, int s, VkFormat fmt, uint32_t rw, uint32_t rh) {
+static void f411_ensure_color_copy(WlFsr411FullGpu *p, VkCommandBuffer cb, int s, VkFormat fmt, uint32_t rw, uint32_t rh,
+                                   WlRetireToken tok) {
     if (p->npu_color_copy[s].img && p->npu_color_copy[s].fmt == fmt &&
         p->npu_color_copy[s].w == rw && p->npu_color_copy[s].h == rh) {
+        if (tok > p->npu_color_tok[s]) p->npu_color_tok[s] = tok;
         return;
     }
-    f411_free_img(p, &p->npu_color_copy[s]);
+    // The old copy may still be read by a recording the game can run (a render size change): release it once done.
+    F411Img *old = &p->npu_color_copy[s];
+    WlRetireToken otok = p->npu_color_tok[s];
+    p->npu_color_tok[s] = tok;
+    if (old->view) wl_retire_defer_destroy(p->vk.retire, otok, WL_RETIRE_IMAGE_VIEW, (uint64_t)(uintptr_t)old->view);
+    if (old->img) wl_retire_defer_destroy(p->vk.retire, otok, WL_RETIRE_IMAGE, (uint64_t)(uintptr_t)old->img);
+    if (old->mem) wl_retire_defer_destroy(p->vk.retire, otok, WL_RETIRE_MEMORY, (uint64_t)(uintptr_t)old->mem);
+    memset(old, 0, sizeof *old);
     if (f411_make_img(p, rw, rh, fmt, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &p->npu_color_copy[s])) {
         f411_img_bar2(p, cb, p->npu_color_copy[s].img, VK_IMAGE_ASPECT_COLOR_BIT,
                       VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -1678,6 +1688,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
                                     1u, &mb_done, 0u, NULL, 0u, NULL);
                 wl_gpu_timer_resume(&p->timer, &p->vk, cb, tslot);
             }
+            if (tok > p->npu_color_tok[prev]) p->npu_color_tok[prev] = tok;
             uint8_t *pcm = (uint8_t *)p->const_buf[slot_post].mapped;
             memset(pcm, 0, F411_CONST_BYTES);
             memcpy(pcm, &p->npu_prev_c[prev], sizeof(F411Consts));
@@ -1753,7 +1764,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
                       VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
 
         // Save Frame N native color for Frame N+1's postpass
-        f411_ensure_color_copy(p, cb, cur, color_fmt, rw, rh);
+        f411_ensure_color_copy(p, cb, cur, color_fmt, rw, rh, tok);
         if (p->npu_color_copy[cur].img) {
             f411_img_bar2(p, cb, color_img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,

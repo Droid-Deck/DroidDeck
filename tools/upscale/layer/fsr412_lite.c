@@ -223,6 +223,7 @@ struct WlFsr412Lite {
     int npu_scratch_inited;
     L4Buf npu_retire_buf;
     L4Img npu_color_copy[2];
+    WlRetireToken npu_color_tok[2]; // newest recording that writes or samples npu_color_copy[s]
     L4OptConsts npu_prev_c[2];
     int npu_slot_meta_valid[2];
     uint32_t npu_slot_rw[2], npu_slot_rh[2];
@@ -1253,12 +1254,21 @@ static void l4_run_pass(WlFsr412Lite *c, VkCommandBuffer cb, VkPipeline pipe,
     }
 }
 
-static void l4_ensure_color_copy(WlFsr412Lite *c, VkCommandBuffer cb, int s, VkFormat fmt, uint32_t rw, uint32_t rh) {
+static void l4_ensure_color_copy(WlFsr412Lite *c, VkCommandBuffer cb, int s, VkFormat fmt, uint32_t rw, uint32_t rh,
+                                 WlRetireToken tok) {
     if (c->npu_color_copy[s].img && c->npu_color_copy[s].fmt == fmt &&
         c->npu_color_copy[s].w == rw && c->npu_color_copy[s].h == rh) {
+        if (tok > c->npu_color_tok[s]) c->npu_color_tok[s] = tok;
         return;
     }
-    l4_free_img(&c->vk, &c->npu_color_copy[s]);
+    // The old copy may still be read by a recording the game can run (a render size change): release it once done.
+    L4Img *old = &c->npu_color_copy[s];
+    WlRetireToken otok = c->npu_color_tok[s];
+    c->npu_color_tok[s] = tok;
+    if (old->view) wl_retire_defer_destroy(c->vk.retire, otok, WL_RETIRE_IMAGE_VIEW, (uint64_t)(uintptr_t)old->view);
+    if (old->img) wl_retire_defer_destroy(c->vk.retire, otok, WL_RETIRE_IMAGE, (uint64_t)(uintptr_t)old->img);
+    if (old->mem) wl_retire_defer_destroy(c->vk.retire, otok, WL_RETIRE_MEMORY, (uint64_t)(uintptr_t)old->mem);
+    memset(old, 0, sizeof *old);
     if (l4_make_img(&c->vk, &c->npu_color_copy[s], rw, rh, fmt,
                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
         l4_img_bar_asp(&c->vk, cb, c->npu_color_copy[s].img, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -1648,6 +1658,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
                 wl_gpu_timer_resume(&c->timer, vk, cb, tslot);
             }
             uint32_t pslot = (uint32_t)slot_b;
+            if (tok > c->npu_color_tok[prev]) c->npu_color_tok[prev] = tok;
             uint8_t *pub = c->ubo.mapped + (VkDeviceSize)(pslot * L4_PASSES) * c->ubo_stride;
             memcpy(pub + 10u * c->ubo_stride, &c->npu_prev_c[prev], sizeof(L4OptConsts));
             l4_write_sets(c, pslot, c->npu_scratch_buf[prev], vcol, vdep, vmv, vout_target,
@@ -1680,7 +1691,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT);
 
         // Save frame N's native color for next frame's K1/K2
-        l4_ensure_color_copy(c, cb, cur, color_fmt, rw, rh);
+        l4_ensure_color_copy(c, cb, cur, color_fmt, rw, rh, tok);
         if (c->npu_color_copy[cur].img) {
             l4_img_bar_asp(vk, cb, color_img, VK_IMAGE_ASPECT_COLOR_BIT,
                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
