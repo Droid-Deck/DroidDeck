@@ -33,9 +33,9 @@ void          wl_fsr412_lite_forget_image(WlFsr412Lite *ctx, VkImage img);
 
 // Record one FSR 4.1.2 Lite frame (GPU DP4a or Hexagon HTP v81 NPU).
 // Returns:
-//   2 = Active FSR 4.1.2 Lite frame recorded
-//   1 = Warmup/fallback (caller may fall back to FSR 3.1 GPU or blit)
-//   0 = Unsupported resolution or missing features/assets (caller should fall back to FSR 3.1 GPU)
+//   2 = Frame recorded into out_img; this includes the NPU warmup frames, which Lite finishes on the GPU itself
+//   0 = Nothing recorded (unsupported size or output rectangle, missing assets, no free slot): the caller falls back
+//   1 is never returned.
 int wl_fsr412_lite_dispatch(WlFsr412Lite *ctx, VkCommandBuffer cb,
                             const WlFsr4FrameDesc *frame,
                             VkImage color_img, VkFormat color_fmt, uint32_t cw, uint32_t ch,
