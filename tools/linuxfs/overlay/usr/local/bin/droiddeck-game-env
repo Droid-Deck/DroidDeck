@@ -1225,13 +1225,19 @@ def time_now():
     return time.time()
 
 
+def upscale_same_file(source, target):
+    """True when target is a file with source's bytes."""
+    if not (os.path.isfile(target) and os.path.isfile(source)) or os.path.getsize(target) != os.path.getsize(source):
+        return False
+    with open(source, "rb") as a, open(target, "rb") as b:
+        return a.read() == b.read()
+
+
 def upscale_link(source, target, hard_link=True):
     """target = source's bytes: a hard link when both are on one file system (and hard_link), else a copy. Kept when
     equal."""
-    if os.path.isfile(target) and os.path.getsize(target) == os.path.getsize(source):
-        with open(source, "rb") as a, open(target, "rb") as b:
-            if a.read() == b.read():
-                return
+    if upscale_same_file(source, target):
+        return
     staged = target + ".droiddeck-tmp"
     if os.path.lexists(staged):
         os.unlink(staged)
@@ -1441,6 +1447,8 @@ def upscale_npu_now(env):
 
 def upscale_settings(env, prefix, exe=None, app_id=None):
     """The game's upscaler choice -> DLL overrides, bridge folder, layer switch and the files the layer reads."""
+    # The prefix the game really starts in: a game profile applied after the caller read it may have changed it.
+    prefix = (env.get("STEAM_COMPAT_DATA_PATH") or "").rstrip("/") or prefix
     stored = (env.get("DROIDDECK_UPSCALE_MODE") or "").strip().lower()
     auto = stored in ("", "auto")
     files = upscale_scan(exe) if exe else []
@@ -1542,6 +1550,7 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
     result["WINEDLLOVERRIDES"] = (own + ";" if own else "") + ";".join(overrides)
     # Intel's runtime goes into every upscaler game once it is downloaded, so XeSS 3 also works when it is
     # picked in the in-game menu; a game started on XeSS 3 without it falls back to FSR.
+    xess_placed = False
     if prefix and (engine == "xess3_gpu" or os.path.isfile(os.path.join(data, "xess", UPSCALE_XESS))):
         try:
             problem = upscale_xess(prefix, data)
@@ -1549,8 +1558,10 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
             problem = str(error)
         if problem and engine == "xess3_gpu":
             notes.append("XeSS: %s; the layer falls back to FSR" % problem)
-    upscale_scan_record(app_id, files, True, xess=bool(prefix) and os.path.isfile(
-        os.path.join(prefix, "pfx", "drive_c", "windows", "system32", UPSCALE_XESS)))
+        # Recorded only when system32 now holds this runtime: an older copy left by a failed replace does not count.
+        xess_placed = not problem and upscale_same_file(
+            os.path.join(data, "xess", UPSCALE_XESS), os.path.join(prefix, "pfx", "drive_c", "windows", "system32", UPSCALE_XESS))
+    upscale_scan_record(app_id, files, True, xess=xess_placed)
     try:
         upscale_control(engine, sharpness, env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1")
     except OSError as error:

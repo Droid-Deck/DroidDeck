@@ -173,6 +173,39 @@ class UpscalerSettingsTest(unittest.TestCase):
         self.assertEqual(source.stat().st_ino, target.stat().st_ino)
         self.assertEqual("app=42\nfiles=\nupscaler=1\nxess=1\n", Path(self.run, "game").read_text())
 
+    def test_the_xess_runtime_goes_into_the_prefix_the_launch_environment_names(self):
+        stale, actual = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, stale, True)
+        self.addCleanup(shutil.rmtree, actual, True)
+        for prefix in (stale, actual):
+            Path(prefix, "pfx/drive_c/windows/system32").mkdir(parents=True)
+        source = Path(self.root, "data/xess", MODULE["UPSCALE_XESS"])
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"MZ-xess")
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "xess3_gpu",
+                                    "STEAM_COMPAT_DATA_PATH": actual + "/"}, stale, None, "42")
+        self.assertEqual(b"MZ-xess", Path(actual, "pfx/drive_c/windows/system32", MODULE["UPSCALE_XESS"]).read_bytes())
+        self.assertFalse(Path(stale, "pfx/drive_c/windows/system32", MODULE["UPSCALE_XESS"]).exists())
+        self.assertEqual("app=42\nfiles=\nupscaler=1\nxess=1\n", Path(self.run, "game").read_text())
+
+    def test_a_failed_xess_replace_is_not_recorded_as_placed(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        system32 = Path(prefix, "pfx/drive_c/windows/system32")
+        system32.mkdir(parents=True)
+        Path(system32, MODULE["UPSCALE_XESS"]).write_bytes(b"MZ-old")
+        source = Path(self.root, "data/xess", MODULE["UPSCALE_XESS"])
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"MZ-xess")
+        def failing_link(*_args, **_kwargs):
+            raise OSError("read-only")
+        scope = MODULE["upscale_settings"].__globals__
+        self.addCleanup(scope.__setitem__, "upscale_link", scope["upscale_link"])
+        scope["upscale_link"] = failing_link
+        _, notes = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "xess3_gpu"}, prefix, None, "42")
+        self.assertEqual("app=42\nfiles=\nupscaler=1\nxess=0\n", Path(self.run, "game").read_text())
+        self.assertTrue([n for n in notes if n.startswith("XeSS: read-only")])
+
     def test_dlss_mode_turns_the_signature_fix_on_unless_switched_off(self):
         env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, None)
         self.assertEqual("1", env["DROIDDECK_UPSCALE_SIGFIX"])
