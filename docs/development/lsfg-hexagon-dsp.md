@@ -174,6 +174,18 @@ Measured live in Skyrim outdoors at 1280x720 on the AYN Thor (4 HVX threads):
   42 %); enabling HUD hold on `720p x3` (4-HVX) drops cleanly to Tier 1 via the
   budget gate above.
 
+With the slow-call fix above, a strip's window of an image can sit away from
+the strip's own rows. The HUD-hold blend reads both images at the output
+pixel's own row, so since lsfg-hexagon `b906d86` it takes a row from DDR when
+a moved window doesn't hold it, and a pixel repaired on the scalar path gets
+the scalar blend. On the Thor with that engine (Skyrim at 960x540, `x3`, a
+40 fps limit), Tier 2 with the HUD hold put 120.0 images a second on the
+panel in the menu and outdoors, as it did without it, and took 17.8 to
+18.1 ms of NPU time a game frame against 16.4 to 16.8 ms without. In a launch
+and two minutes in the game with the HUD hold on, no NPU call took over
+100 ms and the service never dropped; the engine before the fix had five
+calls over 100 ms and two service drops in a run of the same kind.
+
 | Code | Purpose |
 |---|---|
 | `app/src/main/cpp/framegen/lsfg/lsfg_npu_host.*` | Connects LSFG to the engine |
