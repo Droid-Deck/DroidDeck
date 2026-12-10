@@ -1443,6 +1443,14 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             direct_out = 0;
         }
     }
+    // Otherwise the output is blitted, which needs TRANSFER_DST (a native XeSS output may lack it): decline before
+    // recording anything, so the caller's unsupported-output handling applies.
+    VkImageUsageFlags known_usage = 0u;
+    if (!direct_out && wl_fsr4_lookup_image_info(vk->device, out_img, NULL, NULL, NULL, &known_usage) &&
+        !(known_usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+        if (out_reason) *out_reason = "lite_output_no_transfer";
+        return 0;
+    }
 
     // K1 recorded before its job runs (Sync, GPU-wait Async) reads the job's output region whatever the job does. Only
     // once both slots held a result, so a failed job always has one to stand in; until then these frames queue their
