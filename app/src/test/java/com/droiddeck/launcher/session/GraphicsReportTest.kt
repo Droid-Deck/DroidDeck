@@ -77,7 +77,7 @@ class GraphicsReportTest {
         GraphicsReport.keepHeadAndTail(log, max)
         val text = log.readText()
         assertTrue(log.length() <= max)
-        assertTrue(text.startsWith(first + EnhancedSessionLogShare.TRUNCATION_MARKER))
+        assertTrue(text.startsWith(first + "\n" + EnhancedSessionLogShare.TRUNCATION_MARKER))
         assertTrue(text.endsWith("m\nlast\n"))
     }
 
