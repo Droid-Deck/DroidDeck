@@ -1560,13 +1560,13 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
     if prefix and (engine == "xess3_gpu" or os.path.isfile(os.path.join(data, "xess", UPSCALE_XESS))):
         try:
             problem = upscale_xess(prefix, data)
+            # Recorded only when system32 now holds this runtime: an older copy left by a failed replace does not count.
+            xess_placed = not problem and upscale_same_file(
+                os.path.join(data, "xess", UPSCALE_XESS), os.path.join(prefix, "pfx", "drive_c", "windows", "system32", UPSCALE_XESS))
         except OSError as error:
             problem = str(error)
         if problem and engine == "xess3_gpu":
             notes.append("XeSS: %s; the layer falls back to FSR" % problem)
-        # Recorded only when system32 now holds this runtime: an older copy left by a failed replace does not count.
-        xess_placed = not problem and upscale_same_file(
-            os.path.join(data, "xess", UPSCALE_XESS), os.path.join(prefix, "pfx", "drive_c", "windows", "system32", UPSCALE_XESS))
     upscale_scan_record(app_id, files, True, xess=xess_placed)
     try:
         upscale_control(engine, sharpness, env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1")
