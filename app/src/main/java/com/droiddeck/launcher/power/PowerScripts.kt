@@ -73,7 +73,8 @@ internal object PowerScripts {
         // The restore is built beside the live one and moved into place in one step, so a loop that fires mid-rebuild
         // always finds a whole script.
         val next = "$file.new"
-        add(if (launch) "rm -f $next $loop; echo 1 > $marker" else "rm -f $next")
+        // Truncating (not removing) the new file means an empty restore still replaces the old one.
+        add(if (launch) "rm -f $loop; : > $next; echo 1 > $marker" else ": > $next")
         fun append(text: String, target: String) {
             val chunks = text.chunked(WATCH_CHUNK)
             chunks.forEachIndexed { i, chunk ->

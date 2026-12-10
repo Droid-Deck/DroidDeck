@@ -108,8 +108,13 @@ class PowerScriptsTest {
 
     @Test fun aRebuildWithoutLaunchingWritesBesideTheLiveScriptAndMovesItIn() {
         val watch = PowerScripts.watchdog(listOf("echo 1 > /x"), 7, "/m", "/f.sh", "/w", launch = false)
-        assertEquals("rm -f /f.sh.new", watch.first())
+        assertEquals(": > /f.sh.new", watch.first())
         assertEquals("mv -f /f.sh.new /f.sh", watch.last())
         assertTrue(watch.none { it.contains("setsid") || it.contains(">> /w") || it.contains(">> /f.sh ") })
+    }
+
+    @Test fun anEmptyRebuildStillReplacesTheLiveScript() {
+        val watch = PowerScripts.watchdog(emptyList(), 7, "/m", "/f.sh", "/w", launch = false)
+        assertEquals(listOf(": > /f.sh.new", "mv -f /f.sh.new /f.sh"), watch)
     }
 }
