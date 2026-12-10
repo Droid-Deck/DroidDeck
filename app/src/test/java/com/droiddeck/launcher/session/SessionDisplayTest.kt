@@ -104,23 +104,6 @@ class SessionDisplayTest {
         assertEquals(606, SessionDisplay.unfoldedGameHeight(1080, 1920, controlsPercent = 0))
     }
 
-    @Test fun controllerHotplugSelectsSecondScreenWithoutReplacingTheSavedChoice() {
-        assertFalse(SessionDisplay.unfoldedUsesSecondScreen(preferSecondScreen = false, controllerConnected = false))
-        assertTrue(SessionDisplay.unfoldedUsesSecondScreen(preferSecondScreen = false, controllerConnected = true))
-        assertTrue(SessionDisplay.unfoldedUsesSecondScreen(preferSecondScreen = true, controllerConnected = false))
-        assertTrue(SessionDisplay.unfoldedUsesSecondScreen(preferSecondScreen = true, controllerConnected = true))
-    }
-
-    @Test fun keepingControlsWithAControllerPreservesEitherScreenChoice() {
-        for (preferSecondScreen in listOf(false, true)) {
-            for (controllerConnected in listOf(false, true)) {
-                assertEquals(preferSecondScreen, SessionDisplay.unfoldedUsesSecondScreen(
-                    preferSecondScreen, controllerConnected, keepWithController = true,
-                ))
-            }
-        }
-    }
-
     @Test fun theDockSupportsSteamAndStandaloneGamesButNotDesktopSessions() {
         assertTrue(SessionDisplay.controlsBelowSupported(SessionService.MODE_STEAM))
         assertTrue(SessionDisplay.controlsBelowSupported(SessionService.MODE_RUN))
@@ -129,9 +112,11 @@ class SessionDisplayTest {
 
     @Test fun unfoldedControlsStillRequireAnEligibleWindow() {
         fun wanted(enabled: Boolean = true, foldable: Boolean = true, pad: Boolean = true, pip: Boolean = false,
-            width: Int = 2448, height: Int = 1848, smallestWidthDp: Int = 700) =
-            SessionDisplay.unfoldedControlsWanted(enabled, foldable, pad, pip, width, height, smallestWidthDp)
+            width: Int = 2448, height: Int = 1848, smallestWidthDp: Int = 700, connected: Boolean = false, keep: Boolean = false) =
+            SessionDisplay.unfoldedControlsWanted(enabled, foldable, connected, keep, pad, pip, width, height, smallestWidthDp)
         assertTrue(wanted())
+        assertFalse(wanted(connected = true))
+        assertTrue(wanted(connected = true, keep = true))
         assertTrue(wanted(foldable = false, width = 1080, height = 1920, smallestWidthDp = 393))
         assertFalse(wanted(enabled = false))
         assertFalse(wanted(foldable = false))

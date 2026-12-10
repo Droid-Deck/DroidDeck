@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.droiddeck.launcher.core.FexPreset
-import com.droiddeck.launcher.input.SecondScreenMode
+import com.droiddeck.launcher.input.UnfoldedLayout
 import com.droiddeck.launcher.runtime.DeckyManager
 import com.droiddeck.launcher.session.BootMovie
 import com.droiddeck.launcher.session.SessionDisplay
@@ -104,8 +104,7 @@ class ModeSettings(
     val unfoldedControls: Boolean? = null,
     val unfoldedControlsPercent: Int = 0,
     val unfoldedControlsWithController: Boolean = false,
-    val unfoldedControlsSecondScreen: Boolean = false,
-    val unfoldedControlsPanel: SecondScreenMode = SecondScreenMode.CUSTOM_CONTROLS,
+    val unfoldedLayout: UnfoldedLayout = UnfoldedLayout.GAMEPAD,
     val unfoldedDeckAvailable: Boolean = false,
     val startupSession: String = SessionPrefs.STARTUP_OFF,
     val bootMovie: String? = null,
@@ -173,8 +172,7 @@ class ModeSettingsActions(
     val onUnfoldedControls: (Boolean) -> Unit = {},
     val onUnfoldedControlsPercent: (Int) -> Unit = {},
     val onUnfoldedControlsWithController: (Boolean) -> Unit = {},
-    val onUnfoldedControlsSecondScreen: (Boolean) -> Unit = {},
-    val onUnfoldedControlsPanel: (SecondScreenMode) -> Unit = {},
+    val onUnfoldedLayout: (UnfoldedLayout) -> Unit = {},
     val onStartupSession: (String) -> Unit = {},
     val onBootMovie: (String) -> Unit = {},
     val onBootMovieSound: (Boolean) -> Unit = {},
@@ -380,9 +378,8 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             )
             if (steam && s.unfoldedControls == true) {
                 UnfoldedControlsHeightRow(s.unfoldedControlsPercent, onChange = a.onUnfoldedControlsPercent)
-                UnfoldedControlsScreenRow(host, s.unfoldedControlsSecondScreen, onPick = a.onUnfoldedControlsSecondScreen)
-                UnfoldedControlsPanelRow(host, s.unfoldedControlsPanel,
-                    deckPad = s.unfoldedDeckAvailable, onPick = a.onUnfoldedControlsPanel)
+                UnfoldedControlsLayoutRow(host, s.unfoldedLayout,
+                    deckPad = s.unfoldedDeckAvailable, onPick = a.onUnfoldedLayout)
                 UnfoldedControlsWithControllerRow(host, s.unfoldedControlsWithController, onChange = a.onUnfoldedControlsWithController)
             }
             if (steam) ToggleRow(
@@ -779,20 +776,13 @@ internal fun PicturePositionRow(
 }
 
 @Composable
-internal fun UnfoldedControlsScreenRow(host: MenuHost, second: Boolean, modifier: Modifier = Modifier, onPick: (Boolean) -> Unit) {
-    ChoiceRow(host, "unfolded-controls-screen", stringResource(R.string.unfolded_controls_screen),
-        stringResource(R.string.unfolded_controls_screen_hint),
-        listOf(false to stringResource(R.string.input_primary), true to stringResource(R.string.input_secondary)),
-        second, chipModifier = modifier, onPick = onPick)
-}
-
-@Composable
-internal fun UnfoldedControlsPanelRow(host: MenuHost, panel: SecondScreenMode, deckPad: Boolean,
-    modifier: Modifier = Modifier, onPick: (SecondScreenMode) -> Unit,
+internal fun UnfoldedControlsLayoutRow(host: MenuHost, layout: UnfoldedLayout, deckPad: Boolean,
+    modifier: Modifier = Modifier, onPick: (UnfoldedLayout) -> Unit,
 ) {
-    ChoiceRow(host, "unfolded-controls-panel", stringResource(R.string.unfolded_controls_panel), null,
-        SecondScreenMode.inlineControls(deckPad).map { it to stringResource(it.label) },
-        SecondScreenMode.inlineControls(panel.id, deckPad), chipModifier = modifier, onPick = onPick)
+    val layouts = UnfoldedLayout.entries.filter { it.available(deckPad) == it }
+    ChoiceRow(host, "unfolded-controls-layout", stringResource(R.string.ctrl_layout),
+        stringResource(R.string.unfolded_controls_layout_hint), layouts.map { it to stringResource(it.label) },
+        layout.available(deckPad), chipModifier = modifier, onPick = onPick)
 }
 
 @Composable

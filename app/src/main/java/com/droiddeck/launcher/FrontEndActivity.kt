@@ -21,7 +21,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import com.droiddeck.launcher.input.SecondScreenMode
+import com.droiddeck.launcher.input.UnfoldedLayout
 import android.widget.EditText
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -3000,8 +3000,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 unfoldedControls = if (mode == SessionService.MODE_STEAM) unfoldedControls else null,
                 unfoldedControlsPercent = unfoldedControlsPercent,
                 unfoldedControlsWithController = unfoldedControlsWithController,
-                unfoldedControlsSecondScreen = unfoldedControlsSecondScreen,
-                unfoldedControlsPanel = unfoldedControlsPanel,
+                unfoldedLayout = unfoldedLayout,
                 unfoldedDeckAvailable = SessionState.running && SessionState.mode == mode && SessionState.deckPad,
                 oscMode = if (mode == SessionService.MODE_STEAM) oscMode else null,
                 backHold = backHold,
@@ -3073,13 +3072,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     steamDownloadsInBackground = enabled
                 },
                 onPipAutoEnter = { on -> SessionPrefs.setPipAutoEnter(this, on); pipAutoEnter = on },
-                onUnfoldedControlsPanel = { panel ->
-                    SessionPrefs.setUnfoldedControlsPanel(this, panel)
-                    unfoldedControlsPanel = panel
-                },
-                onUnfoldedControlsSecondScreen = { second ->
-                    SessionPrefs.setUnfoldedControlsSecondScreen(this, second)
-                    unfoldedControlsSecondScreen = second
+                onUnfoldedLayout = { layout ->
+                    SessionPrefs.setUnfoldedLayout(this, layout)
+                    unfoldedLayout = layout
                 },
                 onUnfoldedControlsPercent = { percent ->
                     SessionPrefs.setUnfoldedControlsPercent(this, percent); unfoldedControlsPercent = percent
@@ -3401,8 +3396,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var unfoldedControls by mutableStateOf(false)
     private var unfoldedControlsPercent by mutableIntStateOf(0)
     private var unfoldedControlsWithController by mutableStateOf(false)
-    private var unfoldedControlsSecondScreen by mutableStateOf(false)
-    private var unfoldedControlsPanel by mutableStateOf(SecondScreenMode.CUSTOM_CONTROLS)
+    private var unfoldedLayout by mutableStateOf(UnfoldedLayout.GAMEPAD)
     private var shaderPrecacheGeneration = 0
 
     private fun loadShaderPrecache(mode: String) {
@@ -3433,8 +3427,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         unfoldedControls = SessionPrefs.unfoldedControls(this)
         unfoldedControlsPercent = SessionPrefs.unfoldedControlsPercent(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
-        unfoldedControlsSecondScreen = SessionPrefs.unfoldedControlsSecondScreen(this)
-        unfoldedControlsPanel = SessionPrefs.unfoldedControlsPanel(this)
+        unfoldedLayout = SessionPrefs.unfoldedLayout(this)
         loadResolutions(mode)
         fexPreset = SessionPrefs.fexPreset(this)
         forceSsbs = SessionPrefs.forceSsbs(this)

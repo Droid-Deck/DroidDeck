@@ -185,6 +185,7 @@ import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.input.PC_KEY_GROUP_IDS
 import com.droiddeck.launcher.input.SecondScreenDisplay
 import com.droiddeck.launcher.input.SecondScreenMode
+import com.droiddeck.launcher.input.UnfoldedLayout
 import com.droiddeck.launcher.input.TouchGestureConfig.Companion.MOUSE_BEHAVIOR_CLICK
 import com.droiddeck.launcher.input.TouchGestureConfig.Companion.MOUSE_BEHAVIOR_HOLD
 import com.droiddeck.launcher.input.TouchGestureConfig.Companion.MOUSE_BEHAVIOR_NONE
@@ -440,13 +441,11 @@ class DrawerActions(
     val onUnfoldedControls: (Boolean) -> Unit = {},
     val unfoldedControlsPercent: Int = 0,
     val unfoldedControlsWithController: Boolean = false,
-    val unfoldedControlsSecondScreen: Boolean = false,
-    val unfoldedControlsPanel: SecondScreenMode = SecondScreenMode.CUSTOM_CONTROLS,
+    val unfoldedLayout: UnfoldedLayout = UnfoldedLayout.GAMEPAD,
     val unfoldedDeckAvailable: Boolean = false,
     val onUnfoldedControlsPercent: (Int) -> Unit = {},
     val onUnfoldedControlsWithController: (Boolean) -> Unit = {},
-    val onUnfoldedControlsSecondScreen: (Boolean) -> Unit = {},
-    val onUnfoldedControlsPanel: (SecondScreenMode) -> Unit = {},
+    val onUnfoldedLayout: (UnfoldedLayout) -> Unit = {},
     val onShareLogs: () -> Unit,
     val onStop: () -> Unit,
     val onStopFrom: ((androidx.compose.ui.geometry.Rect?) -> Unit)? = null,
@@ -874,9 +873,8 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             chipModifier = track("unfolded-controls"), onChange = a.onUnfoldedControls)
         if (a.unfoldedControls == true) {
             UnfoldedControlsHeightRow(a.unfoldedControlsPercent, track("unfolded-controls-height"), a.onUnfoldedControlsPercent)
-            UnfoldedControlsScreenRow(host, a.unfoldedControlsSecondScreen, track("unfolded-controls-screen"), a.onUnfoldedControlsSecondScreen)
-            UnfoldedControlsPanelRow(host, a.unfoldedControlsPanel,
-                a.unfoldedDeckAvailable, track("unfolded-controls-panel"), a.onUnfoldedControlsPanel)
+            UnfoldedControlsLayoutRow(host, a.unfoldedLayout,
+                a.unfoldedDeckAvailable, track("unfolded-controls-layout"), a.onUnfoldedLayout)
             UnfoldedControlsWithControllerRow(host, a.unfoldedControlsWithController,
                 track("unfolded-controls-with-controller"), a.onUnfoldedControlsWithController)
         }

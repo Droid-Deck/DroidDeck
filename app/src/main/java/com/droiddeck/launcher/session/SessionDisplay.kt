@@ -109,24 +109,20 @@ object SessionDisplay {
         return gameHeight.coerceAtLeast(0) and 1.inv()
     }
 
-    fun unfoldedUsesSecondScreen(
-        preferSecondScreen: Boolean,
-        controllerConnected: Boolean,
-        keepWithController: Boolean = false,
-    ): Boolean = preferSecondScreen || (controllerConnected && !keepWithController)
-
     fun controlsBelowSupported(mode: String): Boolean =
         mode == SessionService.MODE_STEAM || mode == SessionService.MODE_RUN
 
     fun unfoldedControlsWanted(
         enabled: Boolean,
         foldable: Boolean,
+        controllerConnected: Boolean,
+        keepWithController: Boolean,
         gamepadAvailable: Boolean,
         pip: Boolean,
         width: Int,
         height: Int,
         smallestWidthDp: Int,
-    ): Boolean = enabled && gamepadAvailable &&
+    ): Boolean = enabled && (keepWithController || !controllerConnected) && gamepadAvailable &&
         !pip && width > 0 && height > 0 &&
         (height > width || (foldable && smallestWidthDp >= UNFOLDED_MIN_DP))
 

@@ -15,6 +15,21 @@ enum class DeckPanel(val id: String, val layout: String, val bindings: String, @
     }
 }
 
+enum class UnfoldedLayout(val id: String, @StringRes val label: Int, val deck: DeckPanel? = null) {
+    GAMEPAD("gamepad", R.string.deck_tab_gamepad),
+    STEAM_CONTROLLER("steam-controller", R.string.unfolded_steam_controller, DeckPanel.GAMEPAD),
+    GRIPS("grips", R.string.deck_tab_grips, DeckPanel.GRIPS),
+    LEFT("left", R.string.deck_tab_left, DeckPanel.LEFT),
+    RIGHT("right", R.string.deck_tab_right, DeckPanel.RIGHT),
+    BOTH("both", R.string.deck_tab_both, DeckPanel.BOTH);
+
+    fun available(deckAvailable: Boolean): UnfoldedLayout = if (deckAvailable || deck == null) this else GAMEPAD
+
+    companion object {
+        fun from(id: String?): UnfoldedLayout = entries.firstOrNull { it.id == id } ?: GAMEPAD
+    }
+}
+
 internal object InputStockLayouts {
     private val NEUTRAL = InputSurfaceStyle(tint = null)
     const val DECK = "preset.deck"

@@ -23,6 +23,7 @@ import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
 import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.SecondScreenDisplay
+import com.droiddeck.launcher.input.UnfoldedLayout
 import com.droiddeck.launcher.input.SecondScreenMode
 import com.droiddeck.launcher.input.PadBridgeRoutingTest
 import com.droiddeck.launcher.session.SessionService
@@ -72,56 +73,38 @@ class SessionSecondScreenTest {
         SessionState.deckPad = previousDeckPad
     }
 
-    @Test fun theUnderGameScreenAndHeightCanBeSelectedIndependently() {
-        var second by androidx.compose.runtime.mutableStateOf(false)
+    @Test fun theLayoutPickerKeepsTheDeckOptionsAndAddsSteamController() {
+        var layout by androidx.compose.runtime.mutableStateOf(UnfoldedLayout.GAMEPAD)
         var percent by androidx.compose.runtime.mutableIntStateOf(0)
         val host = MenuHost()
-        compose.setContent {
-            DroidDeckTheme {
-                androidx.compose.foundation.layout.Column {
-                    UnfoldedControlsScreenRow(host, second, onPick = { second = it })
-                    UnfoldedControlsHeightRow(percent, androidx.compose.ui.Modifier.testTag("controls-height")) { percent = it }
-                }
+        compose.setContent { DroidDeckTheme {
+            androidx.compose.foundation.layout.Column {
+                UnfoldedControlsHeightRow(percent, androidx.compose.ui.Modifier.testTag("controls-height")) { percent = it }
+                UnfoldedControlsLayoutRow(host, layout, deckPad = true) { layout = it }
             }
-        }
-        compose.onNodeWithTag("setting-unfolded-controls-screen").performClick()
-        compose.onNodeWithText(context.getString(R.string.input_secondary)).performClick()
+        } }
         compose.onNodeWithTag("controls-height")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(4f) }
+        compose.onNodeWithTag("setting-unfolded-controls-layout").performClick()
+        compose.onNodeWithText(context.getString(R.string.unfolded_steam_controller)).performClick()
         compose.runOnIdle {
-            assertTrue(second)
             assertEquals(40, percent)
+            assertEquals(UnfoldedLayout.STEAM_CONTROLLER, layout)
         }
+        assertEquals(listOf(R.string.deck_tab_gamepad, R.string.unfolded_steam_controller, R.string.deck_tab_grips,
+            R.string.deck_tab_left, R.string.deck_tab_right, R.string.deck_tab_both), UnfoldedLayout.entries.map { it.label })
     }
 
-    @Test fun inlinePanelPickerOffersKeyboardAndDeckControls() {
-        var panel by androidx.compose.runtime.mutableStateOf(SecondScreenMode.CUSTOM_CONTROLS)
-        val host = MenuHost()
-        compose.setContent {
-            DroidDeckTheme {
-                UnfoldedControlsPanelRow(host, panel, deckPad = true) { panel = it }
-            }
-        }
-        compose.onNodeWithTag("setting-unfolded-controls-panel").performClick()
-        compose.onNodeWithText(context.getString(R.string.second_mode_deck_controls)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.second_mode_keyboard_trackpad)).performClick()
-        compose.runOnIdle { assertEquals(SecondScreenMode.KEYBOARD_TRACKPAD, panel) }
-        assertEquals(SecondScreenMode.CUSTOM_CONTROLS,
-            SecondScreenMode.inlineControls(SecondScreenMode.DECK_CONTROLS.id, deckPad = false))
-    }
-
-    @Test fun anUnavailableDeckPanelIsHiddenWithoutReplacingTheSavedSelection() {
-        val saved = SecondScreenMode.DECK_CONTROLS
+    @Test fun unavailableDeckLayoutsFallBackToGamepadWithoutChangingTheSavedSelection() {
+        val saved = UnfoldedLayout.STEAM_CONTROLLER
         var selected = saved
         val host = MenuHost()
-        compose.setContent {
-            DroidDeckTheme {
-                UnfoldedControlsPanelRow(host, saved, deckPad = false) { selected = it }
-            }
-        }
-        compose.onNodeWithTag("setting-unfolded-controls-panel").performClick()
-        compose.onNodeWithText(context.getString(R.string.second_mode_deck_controls)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.second_mode_keyboard_trackpad)).assertExists()
+        compose.setContent { DroidDeckTheme {
+            UnfoldedControlsLayoutRow(host, saved, deckPad = false) { selected = it }
+        } }
+        compose.onNodeWithTag("setting-unfolded-controls-layout").performClick()
+        compose.onNodeWithText(context.getString(R.string.unfolded_steam_controller)).assertDoesNotExist()
+        compose.onNode(hasText(context.getString(R.string.deck_tab_gamepad)) and isSelected()).assertExists()
         compose.runOnIdle { assertEquals(saved, selected) }
     }
 

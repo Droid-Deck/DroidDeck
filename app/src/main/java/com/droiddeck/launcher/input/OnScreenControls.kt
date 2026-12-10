@@ -121,7 +121,7 @@ class OnScreenControls(context: Context, pad: PadBridge?, val dock: OnScreenLayo
         super.onLayout(changed, left, top, right, bottom)
         val actions = dockActions ?: return
         val gap = (4 * resources.displayMetrics.density).toInt()
-        val (x, y) = OnScreenLayout.dockActionsPosition(placed(), width, height, safe,
+        val (x, y) = OnScreenLayout.dockActionsPosition(surface.shownElements, width, height, safe,
             actions.measuredWidth, actions.measuredHeight, gap)
         actions.layout(x, y, x + actions.measuredWidth, y + actions.measuredHeight)
     }

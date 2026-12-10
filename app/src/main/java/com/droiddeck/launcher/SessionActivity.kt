@@ -96,7 +96,6 @@ import com.droiddeck.launcher.input.InputControl
 import com.droiddeck.launcher.input.InputMotion
 import com.droiddeck.launcher.input.HeldInput
 import com.droiddeck.launcher.input.DeckControls
-import com.droiddeck.launcher.input.DeckPanel
 import com.droiddeck.launcher.input.PadBridge
 import com.droiddeck.launcher.input.PhysicalShortcuts
 import com.droiddeck.launcher.input.PhysicalShortcutRouter
@@ -119,6 +118,7 @@ import com.droiddeck.launcher.input.pointerSubset
 import com.droiddeck.launcher.input.SecondScreenDisplay
 import com.droiddeck.launcher.input.SecondScreenDisplays
 import com.droiddeck.launcher.input.SecondScreenMode
+import com.droiddeck.launcher.input.UnfoldedLayout
 import com.droiddeck.launcher.input.TouchpadGestures
 import com.droiddeck.launcher.input.TouchscreenGestures
 import com.droiddeck.launcher.input.ScrollTouchGestures
@@ -192,15 +192,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var unfoldedControls by mutableStateOf(false)
     private var unfoldedControlsPercent by mutableIntStateOf(0)
     private var unfoldedControlsWithController by mutableStateOf(false)
-    private var unfoldedControlsSecondScreen by mutableStateOf(false)
-    private var unfoldedControllerConnected by mutableStateOf(false)
-    private val showUnfoldedSecondScreen get() =
-        SessionDisplay.unfoldedUsesSecondScreen(unfoldedControlsSecondScreen, unfoldedControllerConnected, unfoldedControlsWithController)
-    private var unfoldedControlsPanel by mutableStateOf(SecondScreenMode.CUSTOM_CONTROLS)
-    private var unfoldedDeckPanel by mutableStateOf(DeckPanel.BOTH)
+    private var unfoldedLayout by mutableStateOf(UnfoldedLayout.GAMEPAD)
     private var unfoldedDeckAvailable by mutableStateOf(false)
-    private var unfoldedKeyboardWindowMode: Int? = null
-    private var unfoldedKeyboardVisible by mutableStateOf(false)
     private var adaptiveSticks by mutableStateOf<Boolean?>(null)
     private var directController by mutableStateOf<Boolean?>(null)
     private var quickButtons by mutableStateOf<Map<InputCommand, Boolean>>(emptyMap())
@@ -259,10 +252,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     private var unfoldedPanel by mutableStateOf<OnScreenControls?>(null)
     private var unfoldedColumn: android.widget.LinearLayout? = null
-    private var unfoldedSecondSurface: InputSurfaceView? = null
-    private var unfoldedSecondLayout: SavedInputLayout? = null
-    private var unfoldedSecondBindings: InputProfile? = null
-    private var unfoldedSecondStock: InputProfile? = null
+    private var unfoldedPresetSurface: InputSurfaceView? = null
+    private var unfoldedPresetLayout: SavedInputLayout? = null
+    private var unfoldedPresetBindings: InputProfile? = null
+    private var unfoldedPresetStock: InputProfile? = null
     private var swappedInputSurface: com.droiddeck.launcher.ui.InputSurfaceView? = null
     private lateinit var sessionRoot: FrameLayout
     private var inputRouter: InputRouter? = null
@@ -278,7 +271,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var profileUsesPointer = false
     private var unfoldedProfileUsesPointer = false
     private val inputUsesPointer: Boolean
-        get() = profileUsesPointer || unfoldedSecondSurface?.isShown == true && unfoldedProfileUsesPointer
+        get() = profileUsesPointer || unfoldedPresetSurface?.isShown == true && unfoldedProfileUsesPointer
     private var inputProfile = InputProfile.defaults(InputProfile.GAME)
     private var stockInputProfile = InputProfile.defaults(InputProfile.GAME)
     private val inputMotion = InputMotion { inputRouter }
@@ -341,7 +334,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onScreenControls?.reload()
             bottomInputControls?.reload()
             unfoldedDeckAvailable = SessionState.deckPad
-            refreshUnfoldedPanelProfile()
+            refreshUnfoldedPresetProfile()
             applyUnfoldedControls()
             leaveDeckPanel()
         }
@@ -2163,14 +2156,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onUnfoldedControlsWithController = ::chooseUnfoldedControlsWithController,
             unfoldedControlsPercent = unfoldedControlsPercent,
             unfoldedControlsWithController = unfoldedControlsWithController,
-            unfoldedControlsSecondScreen = unfoldedControlsSecondScreen,
-            unfoldedControlsPanel = unfoldedControlsPanel,
+            unfoldedLayout = unfoldedLayout,
             unfoldedDeckAvailable = unfoldedDeckAvailable,
-            onUnfoldedControlsPanel = ::chooseUnfoldedControlsPanel,
-            onUnfoldedControlsSecondScreen = ::chooseUnfoldedControlsSecondScreen,
+            onUnfoldedLayout = ::chooseUnfoldedLayout,
             onUnfoldedControlsPercent = ::chooseUnfoldedControlsPercent,
             adaptiveSticks = adaptiveSticks.takeIf {
-                if (unfoldedPanel != null) !showUnfoldedSecondScreen
+                if (unfoldedPanel != null) effectiveUnfoldedLayout() == UnfoldedLayout.GAMEPAD
                 else oscMode != SessionPrefs.OSC_NEVER && oscMode != SessionPrefs.OSC_STEAM_QAM && !steamTouchInUse
             },
             onAdaptiveSticks = { on ->
@@ -2182,7 +2173,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 com.droiddeck.launcher.session.DirectControllerSwitch.set(this@SessionActivity, on)
                 directController = on
             },
-            showFloatingSteamControls = SessionState.mode == SessionService.MODE_STEAM && SessionState.deckPad && unfoldedPanel == null &&
+            showFloatingSteamControls = SessionState.mode == SessionService.MODE_STEAM && SessionState.deckPad && (unfoldedPanel == null || effectiveUnfoldedLayout() == UnfoldedLayout.GAMEPAD) &&
                 oscMode != SessionPrefs.OSC_NEVER && oscMode != SessionPrefs.OSC_STEAM_QAM &&
                 !steamTouchInUse && OnScreenLayout.supportsFloatingSteamControls(padType, primaryInputLayout),
             oscRearButtons = oscRearButtons,
@@ -2192,15 +2183,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 oscRearButtons = shown
                 onScreenControls?.reload()
                 bottomInputControls?.reload()
+                unfoldedPanel?.reload()
             },
             onOscTrackpads = { shown ->
                 SessionPrefs.setOscTrackpads(this@SessionActivity, shown)
                 oscTrackpads = shown
                 onScreenControls?.reload()
                 bottomInputControls?.reload()
+                unfoldedPanel?.reload()
             },
             quickButtons = quickButtons.takeIf {
-                if (unfoldedPanel != null) !showUnfoldedSecondScreen
+                if (unfoldedPanel != null) effectiveUnfoldedLayout() == UnfoldedLayout.GAMEPAD
                 else oscMode != SessionPrefs.OSC_NEVER && !steamTouchInUse
             }.orEmpty(),
             onQuickButton = { button, on ->
@@ -2489,38 +2482,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         pendingFieldKeyboard = false
         fieldKeyboardOnPrimary = false
         keyboard?.hide()
-        restoreUnfoldedKeyboardWindow()
-    }
-
-    private fun toggleUnfoldedKeyboard() {
-        if (unfoldedKeyboardWindowMode != null) {
-            closeUnfoldedKeyboard()
-            return
-        }
-        if (keyboard == null) return
-        unfoldedKeyboardWindowMode = window.attributes.softInputMode
-        window.setSoftInputMode((window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
-            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
-        showPrimaryKeyboard()
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) unfoldedKeyboardVisible = true
-    }
-
-    private fun closeUnfoldedKeyboard() {
-        if (unfoldedKeyboardWindowMode != null) hidePrimaryKeyboard()
-    }
-
-    private fun restoreUnfoldedKeyboardWindow() {
-        val previous = unfoldedKeyboardWindowMode ?: return
-        unfoldedKeyboardWindowMode = null
-        unfoldedKeyboardVisible = false
-        window.setSoftInputMode(previous)
     }
 
     private fun onPrimaryImeChanged(visible: Boolean) {
-        if (unfoldedKeyboardWindowMode != null) {
-            if (visible) unfoldedKeyboardVisible = true
-            else if (unfoldedKeyboardVisible || keyboard?.shown == false) hidePrimaryKeyboard()
-        }
         if (visible) fieldKeyboardImeShown = true
         else if (fieldKeyboardImeShown) {
             fieldKeyboardImeShown = false
@@ -3070,13 +3034,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         unfoldedControls = SessionPrefs.unfoldedControls(this)
         unfoldedControlsPercent = SessionPrefs.unfoldedControlsPercent(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
-        unfoldedControlsSecondScreen = SessionPrefs.unfoldedControlsSecondScreen(this)
-        val previousPanel = effectiveUnfoldedPanel()
-        val previousDeckTab = unfoldedDeckPanel
-        unfoldedControlsPanel = SessionPrefs.unfoldedControlsPanel(this)
-        unfoldedDeckPanel = SessionPrefs.unfoldedDeckPanel(this)
+        val previousEffective = effectiveUnfoldedLayout()
+        val previousLayout = unfoldedLayout
+        unfoldedLayout = SessionPrefs.unfoldedLayout(this)
         unfoldedDeckAvailable = SessionState.deckPad
-        if (previousPanel != effectiveUnfoldedPanel() || previousDeckTab != unfoldedDeckPanel) refreshUnfoldedPanelProfile()
+        if (previousEffective != effectiveUnfoldedLayout() || previousLayout != unfoldedLayout) refreshUnfoldedPresetProfile()
         picturePosition = SessionPrefs.picturePosition(this, picturePortrait())
         integerScaling = SessionPrefs.integerScaling(this)
         avoidNotch = SessionPrefs.avoidNotch(this)
@@ -4413,8 +4375,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return onScreenControls?.let { takes(it, it::takesTouchAt) } == true ||
             steamTouchControls?.let { takes(it, it::takesTouchAt) } == true ||
             unfoldedPanel?.let { takes(it, it::takesTouchAt) } == true ||
-            unfoldedSecondSurface?.let { takes(it, it::takesTouchAt) } == true ||
-            unfoldedColumn?.getChildAt(0)?.let { takes(it) { _, _ -> true } } == true
+            unfoldedPresetSurface?.let { takes(it, it::takesTouchAt) } == true ||
+            unfoldedColumn?.let { it.getChildAt(it.childCount - 1) }?.let { takes(it) { _, _ -> true } } == true
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -5409,7 +5371,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     fun inputEditorDisplay(role: InputRole): Display? {
         val main = window.decorView.display
         if (role == InputRole.PRIMARY) return bottomGame?.display ?: main
-        if (bottomGame != null || unfoldedSecondSurface != null) return main
+        if (bottomGame != null || unfoldedPresetSurface != null) return main
         return com.droiddeck.launcher.input.SecondScreenDisplays.editorCandidates(selectedSecondScreenDisplay,
             secondScreenDisplays.map { it.id }, com.droiddeck.launcher.input.DualScreen::taken).firstNotNullOfOrNull(displayManager::getDisplay)
     }
@@ -5451,7 +5413,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         adaptiveSticks = primaryInputLayout?.adaptiveSticks
         quickButtons = primaryInputLayout?.takeIf { it.editable }?.let { l -> l.quickButtons.associateWith { it !in l.style.hidden } }.orEmpty()
         secondaryInputLayout = library.panelLayout(desktop, secondScreenMode.panel(this), game)
-        refreshUnfoldedPanelProfile(library, desktop, game)
+        refreshUnfoldedPresetProfile(library, desktop, game)
         inputUsesLocalActions = InputControl.padControls.any { inputProfile.action(InputRole.PHYSICAL, it) !is InputAction.Native }
         profileUsesPointer = inputProfile.usesPointer()
         physicalInputBindings?.configure(inputProfile.keys)
@@ -5501,16 +5463,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             (role == null && keys.any { it.action is InputAction.MouseButton })
     }
 
-    private fun effectiveUnfoldedPanel() = SecondScreenMode.inlineControls(unfoldedControlsPanel.id, unfoldedDeckAvailable)
+    private fun effectiveUnfoldedLayout() = unfoldedLayout.available(unfoldedDeckAvailable)
 
-    private fun refreshUnfoldedPanelProfile(library: InputLibrary = InputLibraries.read(this),
+    private fun refreshUnfoldedPresetProfile(library: InputLibrary = InputLibraries.read(this),
         desktop: Boolean = loadingMode() == SessionService.MODE_DESKTOP, game: String? = inputGameKey(),
     ) {
-        val mode = effectiveUnfoldedPanel()
-        val preset = if (mode == SecondScreenMode.DECK_CONTROLS) unfoldedDeckPanel.bindings else mode.bindings
-        unfoldedSecondLayout = library.panelLayout(desktop, preset, game)
-        unfoldedSecondBindings = library.compileActive(desktop, preset, game).also { unfoldedProfileUsesPointer = it.usesPointer(InputRole.SECONDARY) }
-        unfoldedSecondStock = library.compileStock(desktop, preset, game)
+        val preset = effectiveUnfoldedLayout().deck?.bindings
+        unfoldedPresetLayout = library.panelLayout(desktop, preset, game)
+        unfoldedPresetBindings = library.compileActive(desktop, preset, game).also { unfoldedProfileUsesPointer = it.usesPointer(InputRole.SECONDARY) }
+        unfoldedPresetStock = library.compileStock(desktop, preset, game)
     }
 
     private fun tapQam() {
@@ -5536,24 +5497,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         applyUnfoldedControls()
     }
 
-    private fun chooseUnfoldedControlsSecondScreen(second: Boolean) {
-        SessionPrefs.setUnfoldedControlsSecondScreen(this, second)
-        unfoldedControlsSecondScreen = second
-        applyUnfoldedControls()
-    }
-
-    private fun chooseUnfoldedControlsPanel(panel: SecondScreenMode) {
-        SessionPrefs.setUnfoldedControlsPanel(this, panel)
-        unfoldedControlsPanel = panel
-        refreshUnfoldedPanelProfile()
-        applyUnfoldedControls()
-    }
-
-    private fun chooseUnfoldedDeckPanel(panel: DeckPanel) {
-        if (unfoldedDeckPanel == panel) return
-        SessionPrefs.setUnfoldedDeckPanel(this, panel)
-        unfoldedDeckPanel = panel
-        refreshUnfoldedPanelProfile()
+    private fun chooseUnfoldedLayout(layout: UnfoldedLayout) {
+        if (layout == unfoldedLayout) return
+        SessionPrefs.setUnfoldedLayout(this, layout)
+        unfoldedLayout = layout
+        refreshUnfoldedPresetProfile()
         applyUnfoldedControls()
     }
 
@@ -5580,13 +5528,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val width = rootContentWidth()
         val height = rootContentHeight()
         val wanted = controlsBelowWanted()
-        unfoldedControllerConnected = PadBridge.anyControllerConnected() || SteamControllerBle.connected
-        if (!wanted || !showUnfoldedSecondScreen || effectiveUnfoldedPanel() != SecondScreenMode.KEYBOARD_TRACKPAD)
-            closeUnfoldedKeyboard()
         val outputAspect = if (!wanted || SessionState.followScreen) 0f
             else outputSize().let { it.first.toFloat() / it.second.coerceAtLeast(1) }
         val gameHeight = if (wanted) {
-            val deckPanel = showUnfoldedSecondScreen && effectiveUnfoldedPanel() == SecondScreenMode.DECK_CONTROLS
+            val deckPanel = effectiveUnfoldedLayout().deck != null
             SessionDisplay.unfoldedGameHeight(width, height, outputAspect, unfoldedControlsPercent,
                 minControlsHeight = if (deckPanel) deckDockMinHeight(resources.displayMetrics) else 0)
         } else FrameLayout.LayoutParams.MATCH_PARENT
@@ -5596,13 +5541,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             Log.i(TAG, if (wanted) "unfolded controls: game ${width}x$gameHeight, controls ${width}x${height - gameHeight}"
                 else "unfolded controls: game full screen")
         }
-        val dock = OnScreenLayout.Dock(portrait = height > width, grips = false)
+        val dock = OnScreenLayout.Dock(portrait = height > width, grips = false, overlayFrame = width to height)
         var panel = unfoldedPanel
         if (panel != null && (!wanted || panel.dock != dock)) {
-            unfoldedSecondSurface?.releaseInputs()
+            unfoldedPresetSurface?.releaseInputs()
             sessionRoot.removeView(unfoldedColumn)
             unfoldedColumn = null
-            unfoldedSecondSurface = null
+            unfoldedPresetSurface = null
             unfoldedPanel = null
             panel = null
             if (!wanted) updateOnScreenControls()
@@ -5612,14 +5557,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             panel = OnScreenControls(this, padBridge, dock).also {
                 it.updateLayout(primaryInputLayout)
                 it.addDockActions(com.droiddeck.launcher.ui.inlineDockActionsView(this,
-                    { chooseUnfoldedControls(false) }, { drawerOpen = true }))
+                    { chooseUnfoldedControls(false) }, { releasePads(); drawerOpen = true }))
             }
             val column = android.widget.LinearLayout(this).apply {
                 alpha = onScreenOpacityAlpha()
                 orientation = android.widget.LinearLayout.VERTICAL
-                addView(unfoldedBar(), android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT))
                 addView(panel, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+                addView(unfoldedKeys(), android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT))
             }
             sessionRoot.addView(column, sessionRoot.indexOfChild(surfaceView) + 1)
             unfoldedColumn = column
@@ -5635,38 +5580,36 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun showUnfoldedControls(column: android.widget.LinearLayout, main: OnScreenControls) {
-        val layout = unfoldedSecondLayout
-        val bindings = unfoldedSecondBindings
-        val selected = showUnfoldedSecondScreen
-        column.getChildAt(0).visibility = if (selected) View.VISIBLE else View.GONE
+        val layout = unfoldedPresetLayout
+        val bindings = unfoldedPresetBindings
+        val selected = effectiveUnfoldedLayout().deck != null
+        column.getChildAt(column.childCount - 1).visibility = if (selected) View.VISIBLE else View.GONE
         if (selected && main.visibility == View.VISIBLE) main.releaseAll()
         main.visibility = if (selected) View.GONE else View.VISIBLE
-        val current = unfoldedSecondSurface
-        val configuration = layout to bindings
+        val current = unfoldedPresetSurface
+        val fixedSteamController = effectiveUnfoldedLayout() == UnfoldedLayout.STEAM_CONTROLLER
+        val configuration = Triple(layout, bindings, fixedSteamController)
         if (selected && current?.tag == configuration) return
         current?.let { it.releaseInputs(); column.removeView(it) }
-        unfoldedSecondSurface = if (selected) InputSurfaceView(this, padBridge, layout?.elements.orEmpty(),
+        unfoldedPresetSurface = if (selected) InputSurfaceView(this, padBridge, if (fixedSteamController) emptyList() else layout?.elements.orEmpty(),
             surfaceStyle = layout?.style ?: InputSurfaceStyle(), bindingProfile = bindings).also {
             it.tag = configuration
-            column.addView(it, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            if (fixedSteamController) {
+                it.updateStyle(layout?.style ?: InputSurfaceStyle(), com.droiddeck.launcher.input.PadKit.STEAM_DECK)
+                it.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                    val width = right - left
+                    val height = bottom - top
+                    if (width != oldRight - oldLeft || height != oldBottom - oldTop)
+                        it.updateCustomLayout(OnScreenLayout.fixedDeckGamepad(width, height))
+                }
+            }
+            column.addView(it, 1, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         } else null
     }
 
-    private fun unfoldedBar(): View = com.droiddeck.launcher.ui.bottomScreenBarView(this) {
-        val mode = effectiveUnfoldedPanel()
-        val keyboardExtras = if (mode == SecondScreenMode.KEYBOARD_TRACKPAD) listOf(
-            com.droiddeck.launcher.ui.BarExtra(
-                getString(if (unfoldedKeyboardVisible) R.string.second_hide_keyboard else R.string.second_show_keyboard),
-                icon = R.drawable.ic_bottom_keyboard, active = unfoldedKeyboardVisible, tag = "unfolded-keyboard",
-                onClick = ::toggleUnfoldedKeyboard,
-            ),
-        ) else emptyList()
-        val tabs = if (mode == SecondScreenMode.DECK_CONTROLS)
-            com.droiddeck.launcher.ui.deckPanelTabs(this, unfoldedDeckPanel, ::chooseUnfoldedDeckPanel) else null
-        com.droiddeck.launcher.ui.sessionBarModel(getString(mode.label),
-            { chooseUnfoldedControls(false) }, { drawerOpen = true }, ::tapSteamButton, ::tapQam,
-            extras = keyboardExtras, tabs = tabs)
-    }
+    private fun unfoldedKeys(): View = com.droiddeck.launcher.ui.padKeysView(
+        this, SessionState.mode == SessionService.MODE_STEAM, { releasePads(); drawerOpen = true }, ::tapSteamButton, ::tapQam,
+    )
 
     private fun bottomKeyboardPresentation(): SecondScreenPresentation? {
         if (!started) return null
@@ -6016,15 +5959,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var screenTapsClick = true
 
     private fun inputSurfaces() = listOfNotNull(
-        onScreenControls?.inputSurface, bottomInputControls?.inputSurface, unfoldedPanel?.inputSurface, unfoldedSecondSurface,
+        onScreenControls?.inputSurface, bottomInputControls?.inputSurface, unfoldedPanel?.inputSurface, unfoldedPresetSurface,
         secondScreenPresentation?.controlsView, swappedInputSurface,
     )
 
     private fun onScreenLeftMouseButtonShown(): Boolean =
         inputSurfaces().any {
-            val dock = it === unfoldedSecondSurface
-            val active = if (dock) unfoldedSecondBindings ?: inputProfile else inputProfile
-            val stock = if (dock) unfoldedSecondStock ?: stockInputProfile else stockInputProfile
+            val dock = it === unfoldedPresetSurface
+            val active = if (dock) unfoldedPresetBindings ?: inputProfile else inputProfile
+            val stock = if (dock) unfoldedPresetStock ?: stockInputProfile else stockInputProfile
             it.isShown && active.showsLeftMouseButton(it.inputRole, it.shownElements, stock)
         }
 
@@ -6540,7 +6483,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val shown = if (inputSettingsOpen) View.INVISIBLE else View.VISIBLE
             if (column.visibility != shown) {
                 unfoldedPanel?.releaseAll()
-                unfoldedSecondSurface?.releaseInputs()
+                unfoldedPresetSurface?.releaseInputs()
                 column.visibility = shown
             }
         }
@@ -6548,7 +6491,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         fun showPinned() {
             controls.setPinnedOnly(true)
             val pinned = controls.hasPinned && !pipUi && !inputSettingsOpen &&
-                !(unfoldedPanel != null && unfoldedControllerConnected)
+                unfoldedPanel == null
             if (!pinned) controls.releaseAll()
             controls.visibility = if (pinned) View.VISIBLE else View.GONE
         }
@@ -7195,7 +7138,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onPause() {
         SessionState.freezeScreen = null
         uiHandler.removeCallbacks(questSteamVrRequest)
-        closeUnfoldedKeyboard()
         departureCleanup()
         super.onPause()
     }

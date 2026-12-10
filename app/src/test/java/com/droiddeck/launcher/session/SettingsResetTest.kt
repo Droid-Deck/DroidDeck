@@ -4,7 +4,7 @@ import android.content.Context
 import com.droiddeck.launcher.core.AppUiPrefs
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.input.DeckPanel
-import com.droiddeck.launcher.input.SecondScreenMode
+import com.droiddeck.launcher.input.UnfoldedLayout
 import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.InputAction
 import com.droiddeck.launcher.input.InputControl
@@ -42,14 +42,13 @@ class SettingsResetTest {
         assertFalse(SessionPrefs.unfoldedControlsWithController(app))
         SessionPrefs.setUnfoldedControlsWithController(app, true)
         assertTrue(SessionPrefs.unfoldedControlsWithController(app))
-        assertFalse(SessionPrefs.unfoldedControlsSecondScreen(app))
-        SessionPrefs.setUnfoldedControlsSecondScreen(app, true)
-        assertTrue(SessionPrefs.unfoldedControlsSecondScreen(app))
-        SessionPrefs.setUnfoldedControlsPanel(app, SecondScreenMode.KEYBOARD_TRACKPAD)
-        SessionPrefs.setUnfoldedDeckPanel(app, DeckPanel.RIGHT)
-        assertEquals(SecondScreenMode.KEYBOARD_TRACKPAD, SessionPrefs.unfoldedControlsPanel(app))
-        assertEquals(DeckPanel.RIGHT, SessionPrefs.unfoldedDeckPanel(app))
-        assertEquals(DeckPanel.BOTH, SessionPrefs.deckPanel(app))
+        assertEquals(UnfoldedLayout.GAMEPAD, SessionPrefs.unfoldedLayout(app))
+        SessionPrefs.setDeckPanel(app, DeckPanel.RIGHT)
+        assertEquals(UnfoldedLayout.RIGHT, SessionPrefs.unfoldedLayout(app))
+        SessionPrefs.setUnfoldedLayout(app, UnfoldedLayout.STEAM_CONTROLLER)
+        assertEquals(UnfoldedLayout.STEAM_CONTROLLER, SessionPrefs.unfoldedLayout(app))
+        assertEquals(DeckPanel.RIGHT, SessionPrefs.deckPanel(app))
+        SessionPrefs.setDeckPanel(app, DeckPanel.GAMEPAD)
         SessionPrefs.setUnfoldedControlsPercent(app, 40)
         assertEquals(40, SessionPrefs.unfoldedControlsPercent(app))
         SessionPrefs.setNoXalia(app, false)
@@ -79,9 +78,8 @@ class SettingsResetTest {
         assertTrue(SessionPrefs.penSeen(app))
         assertFalse(session.contains("unfoldedControlsWithController"))
         assertFalse(SessionPrefs.unfoldedControlsWithController(app))
-        assertFalse(SessionPrefs.unfoldedControlsSecondScreen(app))
-        assertEquals(SecondScreenMode.CUSTOM_CONTROLS, SessionPrefs.unfoldedControlsPanel(app))
-        assertEquals(DeckPanel.BOTH, SessionPrefs.unfoldedDeckPanel(app))
+        assertFalse(session.contains("unfoldedLayout"))
+        assertEquals(UnfoldedLayout.GAMEPAD, SessionPrefs.unfoldedLayout(app))
         assertEquals(0, SessionPrefs.unfoldedControlsPercent(app))
         assertTrue(SessionPrefs.noXalia(app))
         assertFalse(session.contains("fpsLimit.steam"))

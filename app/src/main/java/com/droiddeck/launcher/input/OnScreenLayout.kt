@@ -15,7 +15,20 @@ object OnScreenLayout {
         layout?.overlay == true &&
             (controller == SessionPrefs.CONTROLLER_DECK || controller == SessionPrefs.CONTROLLER_STEAM)
 
-    data class Dock(val portrait: Boolean, val grips: Boolean)
+    data class Dock(val portrait: Boolean, val grips: Boolean, val left: InputControl = InputControl.LS, val right: InputControl = InputControl.RS,
+        val overlayFrame: Pair<Int, Int>? = null,
+    ) {
+        companion object {
+            fun deck(portrait: Boolean, gamepad: SavedInputLayout?): Dock {
+                fun side(right: Boolean) = gamepad?.elements?.firstOrNull {
+                    (it.kind == InputElementKind.STICK || it.kind == InputElementKind.TRACKPAD) && (it.x + it.width / 2f >= .5f) == right
+                }?.kind
+                val left = if (side(false) == InputElementKind.TRACKPAD) InputControl.LEFT_PAD else InputControl.LS
+                val right = if (side(true) == InputElementKind.STICK) InputControl.RS else InputControl.RIGHT_PAD
+                return Dock(portrait, true, left, right)
+            }
+        }
+    }
 
     internal fun dockActionsPosition(elements: List<InputSurfaceElement>, width: Int, height: Int,
         safe: Rect, actionsWidth: Int, actionsHeight: Int, gap: Int,
@@ -50,10 +63,64 @@ object OnScreenLayout {
     fun elements(context: Context, saved: SavedInputLayout?, width: Int, height: Int, safe: Rect,
         buttonsOnly: Boolean = false, dock: Dock? = null, rearButtons: Boolean? = null,
         trackpads: Boolean? = null): List<InputSurfaceElement> {
-        val placed = placeElements(context, saved, width, height, safe, buttonsOnly, dock, rearButtons, trackpads)
+        val frame = dock?.overlayFrame
+        val placed = if (frame != null && width > 0 && height > 0 && saved != null) {
+            val (frameWidth, frameHeight) = frame
+            val overlay = placeElements(context, saved, frameWidth, frameHeight, Rect(), buttonsOnly, null, rearButtons, trackpads)
+            fitOverlayInDock(saved.style.shown(overlay), frameWidth, frameHeight, width, height, safe)
+        } else placeElements(context, saved, width, height, safe, buttonsOnly, dock, rearButtons, trackpads)
         // Docked sticks stay visible and only pick up touches inside their own bounds.
         return if (dock == null) placed else placed.map {
             if (it.kind == InputElementKind.STICK) it.copy(hideWhenIdle = false, adaptiveCapture = false) else it
+        }
+    }
+
+    internal fun fixedDeckGamepad(width: Int, height: Int): List<InputSurfaceElement> {
+        if (width <= 0 || height <= 0) return emptyList()
+        fun box(control: InputControl, x: Int, y: Int, w: Int, h: Int = w,
+            shape: InputButtonShape = InputButtonShape.ROUNDED) = InputSurfaceElement(control,
+            (x - w / 2f) / 1000, (y - h / 2f) / 400, w / 1000f, h / 400f,
+            floating = false, buttonShape = shape)
+        fun round(control: InputControl, x: Int, y: Int, size: Int = 36) = box(control, x, y, size, shape = InputButtonShape.CIRCLE)
+        fun shoulder(control: InputControl, x: Int) = box(control, x, 46, 104, 36, InputButtonShape.PILL)
+        return fitOverlayInDock(listOf(
+            shoulder(InputControl.LT, 80), shoulder(InputControl.LB, 198),
+            shoulder(InputControl.RB, 802), shoulder(InputControl.RT, 920),
+            box(InputControl.SELECT, 438, 66, 60, 32, InputButtonShape.PILL),
+            box(InputControl.START, 562, 66, 60, 32, InputButtonShape.PILL),
+            round(InputControl.LS, 237, 286, 136), round(InputControl.RS, 763, 286, 136),
+            round(InputControl.UP, 142, 123), round(InputControl.LEFT, 105, 160),
+            round(InputControl.RIGHT, 179, 160), round(InputControl.DOWN, 142, 197),
+            round(InputControl.Y, 858, 123), round(InputControl.X, 821, 160),
+            round(InputControl.B, 895, 160), round(InputControl.A, 858, 197),
+            box(InputControl.LEFT_PAD, 419, 206, 140), box(InputControl.RIGHT_PAD, 581, 206, 140),
+        ), 1000, 400, width, height, Rect())
+    }
+
+    // Compress the spacing to fit the strip, but scale each control uniformly so sticks stay round.
+    private fun fitOverlayInDock(elements: List<InputSurfaceElement>, frameWidth: Int, frameHeight: Int,
+        width: Int, height: Int, safe: Rect,
+    ): List<InputSurfaceElement> {
+        if (elements.isEmpty()) return elements
+        val left = elements.minOf { it.x }
+        val right = elements.maxOf { it.x + it.width }
+        val top = elements.minOf { it.y }
+        val bottom = elements.maxOf { it.y + it.height }
+        val spanX = (max(1f, right) - min(0f, left)).coerceAtLeast(.001f)
+        val spanY = (bottom - top).coerceAtLeast(.001f)
+        val w = (width - safe.left - safe.right).coerceAtLeast(0).toFloat()
+        val h = (height - safe.top - safe.bottom).coerceAtLeast(0).toFloat()
+        val sx = w / spanX
+        val sy = min(h / spanY, frameHeight.toFloat())
+        val scale = min(sx / frameWidth, sy / frameHeight)
+        val x0 = safe.left - min(0f, left) * sx
+        val y0 = safe.top + (h - spanY * sy) / 2f - top * sy
+        return elements.map { e ->
+            val ew = e.width * frameWidth * scale
+            val eh = e.height * frameHeight * scale
+            e.copy(x = (x0 + (e.x + e.width / 2f) * sx - ew / 2f) / width,
+                y = (y0 + (e.y + e.height / 2f) * sy - eh / 2f) / height,
+                width = ew / width, height = eh / height)
         }
     }
 
@@ -67,7 +134,7 @@ object OnScreenLayout {
         val generator = LegacyGamepadLayout(context, width, height, safe, layout.scale)
         val (reference, matched) = reference(context, layout, width, height)
         if (buttonsOnly && dock == null) return generator.buttonsOnly(stored) + fit(stored.filter { it.alwaysShown }, reference.first, reference.second, width, height, safe)
-        if (dock != null && !dock.grips && !matched && layout.aspect > 0f && stored.any(::isGamepad))
+        if (dock?.portrait == true && !dock.grips && !matched && layout.aspect > 0f && layout.aspect < 1f && stored.any(::isGamepad))
             return scaleDocked(context, cluster(stored.filterNot { it.alwaysShown || isGamepad(it) && (it.id == KEYBOARD_ID || it.control in BAR) }, layout.aspect, width, height, safe), ControllerPrefs.read(context).size / 100f, width, height, safe)
         val generated = matched || PadKit.forOverlay(context, layout) != null && stored.any(::isGamepad) &&
             (dock != null || height > width && layout.aspect >= 1f || height <= width && layout.aspect > 0f && layout.aspect < 1f)
@@ -75,7 +142,7 @@ object OnScreenLayout {
         val others = fit(stored.filterNot { generated && isGamepad(it) || dock != null && it.alwaysShown }, reference.first, reference.second, width, height, safe)
         val regenerated = when {
             gamepad.isEmpty() -> emptyList()
-            dock != null -> generator.dock(gamepad, dock.portrait, dock.grips)
+            dock != null -> generator.dock(gamepad, dock.portrait, dock.grips, dock.left, dock.right)
             else -> generator.regenerate(gamepad)
         }
         val placed = regenerated + gamepad.filter { g -> dock == null && optional(g) && regenerated.none { it.id == g.id } }
@@ -134,7 +201,7 @@ object OnScreenLayout {
                 .coerceIn(leftBound, (rightBound - w).coerceAtLeast(leftBound))
             val y = (element.y + element.height / 2f - h / 2f)
                 .coerceIn(topBound, (bottomBound - h).coerceAtLeast(topBound))
-            element.copy(x = x, y = y, width = w, height = h, hideWhenIdle = element.hideWhenIdle && element.kind != InputElementKind.STICK)
+            element.copy(x = x, y = y, width = w, height = h)
         }.toMutableList()
         if (scale > 1f) {
             val gap = 4f / width
@@ -381,7 +448,7 @@ object OnScreenLayout {
                 val generator = LegacyGamepadLayout(display, w, h, scale = layout.scale)
                 val sizedGenerator = LegacyGamepadLayout(
                     display, w, h, scale = layout.scale,
-                    sizeOverride = 100
+                    sizeOverride = ControllerPrefs.read(context).size
                 )
                 if (matches(gamepad, generator.elements()) || matches(gamepad, generator.elements(previousStickGeometry = true)) ||
                     matches(gamepad, sizedGenerator.elements()) || matches(gamepad, sizedGenerator.elements(previousStickGeometry = true))) {
