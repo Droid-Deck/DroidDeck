@@ -41,6 +41,7 @@ typedef struct {
     uint32_t pending;         // submissions whose completion has not been seen
     uint8_t closed;           // cannot be submitted again
     uint8_t one_time;
+    WlRetireWatch *watch;     // wl_retire_watch nodes, unlinked when the recording is done
 } Rec;
 
 enum { FENCE_FREE = 0, FENCE_RESERVED, FENCE_BUSY };
@@ -193,6 +194,10 @@ static Rec *rec_current(WlRetire *r, const CbEnt *e) {
 }
 
 static void rec_retire(WlRetire *r, Rec *x, DList *ready) {
+    for (WlRetireWatch *w = x->watch, *n; w; w = n) {
+        n = w->next;
+        w->next = NULL;
+    }
     uint32_t i = (uint32_t)(x - r->recs);
     memmove(&r->recs[i], &r->recs[i + 1u], (size_t)(r->nrec - i - 1u) * sizeof *r->recs);
     r->nrec--;
@@ -226,11 +231,13 @@ static void close_pool_recs(WlRetire *r, VkCommandPool pool, DList *ready) {
 }
 
 // ---- fences ----
-static void fence_complete(WlRetire *r, FenceEnt *f, DList *ready) {
+// ran = 0: the work counts as complete without having run (lost device).
+static void fence_complete(WlRetire *r, FenceEnt *f, DList *ready, int ran) {
     for (uint32_t k = 0; k < f->ncover; k++) {
         Rec *x = rec_find(r, f->cover[k]);
         if (x && x->pending) {
             x->pending--;
+            if (ran) for (WlRetireWatch *w = x->watch; w; w = w->next) w->ran = 1;
             rec_check(r, x, ready);
         }
     }
@@ -244,7 +251,7 @@ static void poll_fences_locked(WlRetire *r, DList *ready) {
         VkResult s = r->vk.GetFenceStatus(r->vk.device, f->fence);
         // A lost device runs nothing more, so its work counts as complete.
         if (s != VK_SUCCESS && s != VK_ERROR_DEVICE_LOST) continue;
-        fence_complete(r, f, ready);
+        fence_complete(r, f, ready, s == VK_SUCCESS);
         if (s != VK_SUCCESS || r->vk.ResetFences(r->vk.device, 1, &f->fence) != VK_SUCCESS) {
             r->vk.DestroyFence(r->vk.device, f->fence, NULL);
             f->fence = VK_NULL_HANDLE;
@@ -427,6 +434,21 @@ int wl_retire_defer_destroy2(WlRetire *r, WlRetireToken tok, WlRetireObject kind
     void *ctx[2] = { r, r };
     uint64_t arg[2] = { handle1, handle2 };
     return defer_n(r, tok, 2, fn, ctx, arg);
+}
+
+void wl_retire_watch(WlRetire *r, WlRetireToken tok, WlRetireWatch *w) {
+    if (!w) return;
+    w->next = NULL;
+    w->tok = tok;
+    w->ran = 0;
+    if (!r || !tok || tok == TOK_UNTRACKED) return;
+    pthread_mutex_lock(&r->mu);
+    Rec *x = rec_find(r, tok);
+    if (x) {
+        w->next = x->watch;
+        x->watch = w;
+    }
+    pthread_mutex_unlock(&r->mu);
 }
 
 void wl_retire_poll(WlRetire *r) {
@@ -652,7 +674,7 @@ static void submit_finish(WlRetire *r, VkQueue queue, WlRetireSubmit *l, DList *
         if (sr == VK_ERROR_DEVICE_LOST) {
             // A lost device runs nothing more.
             FenceEnt tmp = { .cover = l->tok, .ncover = l->n };
-            fence_complete(r, &tmp, ready);
+            fence_complete(r, &tmp, ready, 0);
         } else if (!carry_add_locked(r, queue, l)) {
             dd_upscale_log(DD_LOG_WARN, RT_TAG, "completion fence not queued (%d); its work counts as pending until the device is destroyed", sr);
         }

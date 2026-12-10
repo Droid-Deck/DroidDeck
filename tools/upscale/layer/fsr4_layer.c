@@ -151,7 +151,8 @@ typedef struct {
 // thread, so slots are taken under the timer's lock; an end closes the newest open begin of the same marker in the
 // same command buffer, else the newest one the same thread opened (D3D12: the bridge asks vkd3d for the list's command
 // buffer once for the begin and again for the end, and may get another one); and a slot is reused only once the
-// recordings holding its two queries are done.
+// recordings holding its two queries are done. Its time is read only if both recordings ran: one thrown away
+// unsubmitted never reset the queries, which then still hold an older bracket's values (or none).
 #define XESS_TS_SLOTS 8u
 
 enum { XTS_FREE = 0, XTS_OPEN, XTS_CLOSED };
@@ -163,6 +164,7 @@ typedef struct {
     pthread_t thread;
     uint64_t order;
     WlRetireToken tok_begin, tok_end;
+    WlRetireWatch ran_begin, ran_end;
 } XessTsSlot;
 
 typedef struct {
@@ -208,7 +210,8 @@ static void xess_timer_reclaim_locked(XessTimer *t, const WlVkDispatch *vk) {
         if (e->state == XTS_CLOSED) {
             if (!wl_retire_done(vk->retire, e->tok_end)) continue;
             uint64_t ts[2] = {0, 0};
-            if (vk->GetQueryPoolResults(vk->device, t->pool, s * 2u, 2u, sizeof ts, ts, sizeof ts[0],
+            if (e->ran_begin.ran && e->ran_end.ran &&
+                vk->GetQueryPoolResults(vk->device, t->pool, s * 2u, 2u, sizeof ts, ts, sizeof ts[0],
                                         VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && ts[1] >= ts[0]) {
                 double us = (double)(ts[1] - ts[0]) * (double)vk->timestamp_period * 1e-3;
                 if (us < 500000.0) t->last_us = (uint32_t)(us + 0.5);
@@ -227,6 +230,7 @@ static void xess_timer_begin(XessTimer *t, const WlVkDispatch *vk, VkCommandBuff
         XessTsSlot *e = &t->slot[s];
         if (e->state != XTS_FREE) continue;
         *e = (XessTsSlot){XTS_OPEN, marker, cb, pthread_self(), ++t->order, wl_retire_mark(vk->retire, cb), 0};
+        wl_retire_watch(vk->retire, e->tok_begin, &e->ran_begin);
         vk->CmdResetQueryPool(cb, t->pool, s * 2u, 2u);
         vk->CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, t->pool, s * 2u);
         break;
@@ -256,6 +260,7 @@ static uint32_t xess_timer_end(XessTimer *t, const WlVkDispatch *vk, VkCommandBu
         vk->CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, t->pool, open_s * 2u + 1u);
         open->state = XTS_CLOSED;
         open->tok_end = wl_retire_mark(vk->retire, cb);
+        wl_retire_watch(vk->retire, open->tok_end, &open->ran_end);
     }
     uint32_t us = t->last_us;
     pthread_mutex_unlock(&t->mu);

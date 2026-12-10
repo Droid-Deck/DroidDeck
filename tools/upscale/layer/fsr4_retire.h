@@ -73,6 +73,16 @@ int           wl_retire_defer_destroy(WlRetire *r, WlRetireToken tok, WlRetireOb
 int           wl_retire_defer_destroy2(WlRetire *r, WlRetireToken tok, WlRetireObject kind1, uint64_t handle1,
                                        WlRetireObject kind2, uint64_t handle2);
 void          wl_retire_poll(WlRetire *r);
+// Tells whether a recording ran, for state its commands set up (a query reset, an image clear): done alone cannot tell
+// a recording that completed from one thrown away unsubmitted. wl_retire_watch(r, tok, &w) right after marking tok;
+// once wl_retire_done(r, w.tok), w.ran is 1 if a submission of that recording completed on the GPU, else 0. w is the
+// caller's (embed it in the state it guards) and may be watched again only once w.tok is done.
+typedef struct WlRetireWatch {
+    struct WlRetireWatch *next;   // tracker-owned while w.tok is not done
+    WlRetireToken tok;
+    int ran;
+} WlRetireWatch;
+void          wl_retire_watch(WlRetire *r, WlRetireToken tok, WlRetireWatch *w);
 
 // ---- Layer API (fsr4_layer.c hooks; next-layer entry points) ----
 typedef struct {
