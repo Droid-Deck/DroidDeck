@@ -51,8 +51,10 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
     private var lastImuModeCmd2015: ByteArray? = null
     private var lastStateEmitMs = 0L
     private val keepAliveTask = Runnable { keepAlive2015() }
+    private val lizardRetryTask = Runnable { refreshLizardMode() }
     private val fwTimestamp2015 by lazy { resolveFwTimestamp() }
     private var lizardOffSent = false
+    private var lizardWriteInFlight = false
     private var reportedNone = false
     private var discoveries = 0
     private var outputSequence = 0L
@@ -138,6 +140,9 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
         discoveries = 0
         input = null
         lizardOffSent = false
+        lizardWriteInFlight = false
+        handler.removeCallbacks(keepAliveTask)
+        handler.removeCallbacks(lizardRetryTask)
         outputWritePending = false
         featureRead = 0L
         pendingFeatureCmd2015 = 0
@@ -213,9 +218,25 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
 
         override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
             if (g !== gatt) return
-            if (characteristic.uuid == REPORT && !lizardOffSent) {
-                lizardOffSent = true
-                Log.i(TAG, "lizard mode off for $model (status $status)")
+            @Suppress("DEPRECATION")
+            val isValveModeWrite = characteristic.uuid == REPORT && !lizardOffSent && (
+                model != SteamControllerModel.ORIGINAL_2015 ||
+                    lizardWriteInFlight ||
+                    characteristic.value?.contentEquals(SteamControllerUuids.VALVE_MODE_2015) == true
+                )
+            lizardWriteInFlight = false
+            if (isValveModeWrite) {
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    lizardOffSent = true
+                    handler.removeCallbacks(lizardRetryTask)
+                    Log.i(TAG, "lizard mode off for $model (status $status)")
+                } else {
+                    Log.w(TAG, "lizard mode off write failed for $model (status $status)")
+                    if (model == SteamControllerModel.ORIGINAL_2015 && running && connected) {
+                        handler.removeCallbacks(lizardRetryTask)
+                        handler.postDelayed(lizardRetryTask, LIZARD_RETRY_2015_MS)
+                    }
+                }
             } else if (status != BluetoothGatt.GATT_SUCCESS) {
                 Log.w(TAG, "output report write failed for ${characteristic.uuid} (status $status)")
             }
@@ -322,6 +343,10 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
     private fun refreshLizardMode() = withSlot {
         if (!connected) return@withSlot
         if (model == SteamControllerModel.ORIGINAL_2015) {
+            if (lizardOffSent || lizardWriteInFlight ||
+                queuedWrites.any { it.first == REPORT && it.second?.contentEquals(SteamControllerUuids.VALVE_MODE_2015) == true }) {
+                return@withSlot
+            }
             enqueueOutput(REPORT, SteamControllerUuids.VALVE_MODE_2015.copyOf())
             lastImuModeCmd2015?.let { enqueueOutput(REPORT, it.copyOf()) }
             return@withSlot
@@ -383,16 +408,22 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
         }
     }
 
-    private fun pollOutput() = withSlot {
-        if (!running || !connected || gatt == null) return@withSlot
+    private fun consumeOutput() {
         FakeInputWriter.readTritonOutput(SLOT, outputSequence)?.let { output ->
             outputSequence = ByteBuffer.wrap(output, 0, 8).order(ByteOrder.LITTLE_ENDIAN).long
             sendOutputReport(output[8] != 0.toByte(), output.copyOfRange(9, output.size))
         }
+    }
+
+    private fun pollOutput() = withSlot {
+        if (!running || !connected || gatt == null) return@withSlot
+        consumeOutput()
         val request = FakeInputWriter.readTritonFeatureRequest(SLOT)
         if (request != 0L && request != featureRead) {
             featureRead = request
             if (model == SteamControllerModel.ORIGINAL_2015) {
+                // Drain any SET_FEATURE command published after the initial poll and before GET_FEATURE.
+                consumeOutput()
                 val reply = Sc2015ReportParser.buildFeatureReply(
                     command = pendingFeatureCmd2015,
                     batteryMv = state2015.batteryVoltageMv,
@@ -488,6 +519,10 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
             queuedWrites.addFirst(uuid to value)
             handler.postDelayed(::writeNextOutput, OUTPUT_RETRY_MS)
         } else {
+            lizardWriteInFlight = uuid == REPORT && !lizardOffSent && (
+                model != SteamControllerModel.ORIGINAL_2015 ||
+                    value.contentEquals(SteamControllerUuids.VALVE_MODE_2015)
+                )
             outputWritePending = true
         }
     }
@@ -499,6 +534,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
         private const val SLOT = 0
         private const val RETRY_MS = 5_000L
         private const val LIZARD_REFRESH_MS = 3_000L
+        private const val LIZARD_RETRY_2015_MS = 500L
         private const val OUTPUT_POLL_MS = 4L
         private const val OUTPUT_RETRY_MS = 10L
         private const val KEEPALIVE_2015_MS = 10L

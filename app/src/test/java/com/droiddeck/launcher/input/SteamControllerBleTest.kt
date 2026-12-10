@@ -51,6 +51,8 @@ class SteamControllerBleTest {
         Writer.featureReplies.clear()
         Writer.featureRequest = 0L
         Writer.tritonOutput = null
+        Writer.tritonOutputProvider = null
+        Writer.featureRequestProvider = null
         router.setProfile(InputProfile.defaults(InputProfile.GAME)
             .withBinding(InputRole.PHYSICAL, InputControl.A, InputAction.Keys(listOf(57))))
         controller = SteamControllerBle(RuntimeEnvironment.getApplication(), router)
@@ -275,6 +277,80 @@ class SteamControllerBleTest {
         assertArrayEquals(BluetoothGattDescriptor.ENABLE_INDICATION_VALUE, tritonCccd.value)
     }
 
+    @Test fun original2015RetriesValveModeAfterWriteFailureAndStopsAfterSuccess() {
+        val device = BluetoothAdapter.getDefaultAdapter().getRemoteDevice("00:11:22:33:44:66")
+        val gatt = ShadowBluetoothGatt.newInstance(device)
+        val service = BluetoothGattService(SteamControllerUuids.SERVICE, BluetoothGattService.SERVICE_TYPE_PRIMARY)
+        val input = BluetoothGattCharacteristic(SteamControllerUuids.INPUT_2015, BluetoothGattCharacteristic.PROPERTY_NOTIFY, 0)
+        val cccd = BluetoothGattDescriptor(SteamControllerUuids.CCCD, 0)
+        input.addDescriptor(cccd)
+        val report = BluetoothGattCharacteristic(SteamControllerUuids.REPORT, BluetoothGattCharacteristic.PROPERTY_WRITE, 0)
+        service.addCharacteristic(input)
+        service.addCharacteristic(report)
+        shadowOf(gatt).addDiscoverableService(service)
+        shadowOf(gatt).setGattCallback(object : BluetoothGattCallback() {})
+        gatt.discoverServices()
+
+        ReflectionHelpers.setField(controller, "gatt", gatt)
+        ReflectionHelpers.setField(controller, "input", SteamControllerUuids.INPUT_2015)
+        ReflectionHelpers.setField(controller, "reportId", 0x45)
+        ReflectionHelpers.setField(controller, "model", SteamControllerModel.ORIGINAL_2015)
+        ReflectionHelpers.setField(controller, "running", true)
+
+        val callback = ReflectionHelpers.getField<BluetoothGattCallback>(controller, "callback")
+        callback.onDescriptorWrite(gatt, cccd, BluetoothGatt.GATT_SUCCESS)
+        assertFalse(ReflectionHelpers.getField<Boolean>(controller, "lizardOffSent"))
+        assertArrayEquals(SteamControllerUuids.VALVE_MODE_2015, report.value)
+
+        // First ValveMode write fails: flag must remain false and retry must be scheduled.
+        callback.onCharacteristicWrite(gatt, report, BluetoothGatt.GATT_FAILURE)
+        assertFalse(ReflectionHelpers.getField<Boolean>(controller, "lizardOffSent"))
+
+        // An unrelated IMU command write completing before the retry must not mark ValveMode done.
+        ReflectionHelpers.callInstanceMethod<Unit>(controller, "sendOutputReport",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.java, true),
+            ReflectionHelpers.ClassParameter.from(ByteArray::class.java, byteArrayOf(0x00, 0x87.toByte(), 0x06, 0x08, 0x07, 0x00, 0x30, 0x18, 0x00)))
+        val imuWrite = byteArrayOf(0xC0.toByte(), 0x87.toByte(), 0x03, 0x30, 0x18, 0x00)
+        assertArrayEquals(imuWrite, report.value)
+        callback.onCharacteristicWrite(gatt, report, BluetoothGatt.GATT_SUCCESS)
+        assertFalse(ReflectionHelpers.getField<Boolean>(controller, "lizardOffSent"))
+
+        // After the retry delay, ValveMode is written again; success marks the handshake complete.
+        shadowOf(handler.looper).idleFor(500, TimeUnit.MILLISECONDS)
+        assertArrayEquals(SteamControllerUuids.VALVE_MODE_2015, report.value)
+        callback.onCharacteristicWrite(gatt, report, BluetoothGatt.GATT_SUCCESS)
+        assertTrue(ReflectionHelpers.getField<Boolean>(controller, "lizardOffSent"))
+
+        // No further ValveMode retries once completed.
+        report.value = byteArrayOf(0x01)
+        shadowOf(handler.looper).idleFor(2000, TimeUnit.MILLISECONDS)
+        assertArrayEquals(byteArrayOf(0x01), report.value)
+    }
+
+    @Test fun original2015ConsumesFeatureCommandArrivingBetweenOutputAndRequestPoll() {
+        val setCmdPacket = ByteArray(11).apply {
+            this[0] = 2 // little-endian sequence = 2
+            this[8] = 1 // feature = true
+            this[9] = 0x00 // report ID
+            this[10] = 0x83.toByte() // GET_ATTRIBUTES_VALUES
+        }
+        var outputPublished = false
+        Writer.tritonOutputProvider = { lastSeq ->
+            if (outputPublished && lastSeq < 2L) setCmdPacket else null
+        }
+        Writer.featureRequestProvider = {
+            // Simulate SET_FEATURE + GET_FEATURE arriving between the initial output poll and feature request read.
+            outputPublished = true
+            99L
+        }
+        connect2015()
+        assertEquals(1, Writer.featureReplies.size)
+        assertEquals(99L, Writer.featureReplies[0].first)
+        val reply = Writer.featureReplies[0].second!!
+        assertEquals(62, reply.size)
+        assertEquals(0x83, reply[0].toInt() and 0xFF)
+    }
+
     @Test fun keepAliveExpiresStationaryPadTouchAndRepublishesCentered() {
         connect2015()
         val state2015 = ReflectionHelpers.getField<Sc2015State>(controller, "state2015")
@@ -331,11 +407,13 @@ class SteamControllerBleTest {
             var features = 0
             var featureRequest = 0L
             var tritonOutput: ByteArray? = null
+            var tritonOutputProvider: ((Long) -> ByteArray?)? = null
+            var featureRequestProvider: (() -> Long)? = null
             @JvmStatic @Implementation fun writeTritonState(slot: Int, reportId: Int, report: ByteArray) { reports += report.copyOf() }
             @JvmStatic @Implementation fun setTritonConnected(slot: Int, connected: Boolean) { connections += connected }
             @JvmStatic @Implementation fun writeTritonFeatureReply(slot: Int, request: Long, report: ByteArray?) { features++; featureReplies += request to report?.copyOf() }
-            @JvmStatic @Implementation fun readTritonFeatureRequest(slot: Int): Long = featureRequest
-            @JvmStatic @Implementation fun readTritonOutput(slot: Int, lastSequence: Long): ByteArray? = tritonOutput
+            @JvmStatic @Implementation fun readTritonFeatureRequest(slot: Int): Long = featureRequestProvider?.invoke() ?: featureRequest
+            @JvmStatic @Implementation fun readTritonOutput(slot: Int, lastSequence: Long): ByteArray? = tritonOutputProvider?.invoke(lastSequence) ?: tritonOutput
         }
     }
 }

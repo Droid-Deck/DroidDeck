@@ -56,7 +56,7 @@ Both the 2015 (`D0G`) and 2025 (`Triton`) controllers advertise the custom Valve
 1. **MTU Negotiation**: `requestMtu(517)` returns `mtu = 23` (`status = 0`) on the 2015 hardware. `SteamControllerBle` proceeds to service discovery regardless of negotiated MTU.
 2. **Characteristic Detection**: `100F6C7C` → Triton `0x47`, else `100F6C7A` → Triton `0x45`, else `100F6C33` → `ORIGINAL_2015` (published as report `0x45`).
 3. **CCCD Subscription**: Writes `ENABLE_NOTIFICATION_VALUE` to `00002902-...` on the input characteristic (`ENABLE_INDICATION_VALUE` if the characteristic only supports indications).
-4. **ValveMode Handshake**: Immediately after `onDescriptorWrite` succeeds, requests `CONNECTION_PRIORITY_HIGH` and writes `{0xC0, 0x87, 0x03, 0x08, 0x07, 0x00}` to `100F6C34` once per connection. This sets setting `0x08` (right trackpad mode) to `0x0007` (`TRACKPAD_NONE`), disabling mouse emulation and exiting lizard mode. Any previously captured IMU mode command is replayed after the mode switch.
+4. **ValveMode Handshake**: Immediately after `onDescriptorWrite` succeeds, requests `CONNECTION_PRIORITY_HIGH` and writes `{0xC0, 0x87, 0x03, 0x08, 0x07, 0x00}` to `100F6C34` once per connection (retrying if the write fails). This sets setting `0x08` (right trackpad mode) to `0x0007` (`TRACKPAD_NONE`), disabling mouse emulation and exiting lizard mode. Any previously captured IMU mode command is replayed after the mode switch.
 5. **Packet Reassembly & Input Translation**:
    - [`Sc2015PacketReassembler`](../../app/src/main/java/com/droiddeck/launcher/input/steamcontroller/Sc2015PacketReassembler.kt) reassembles multi-fragment BLE notifications (`0x80..0x8F` continuation, `0xC0..0xCF` final segment).
    - [`Sc2015ReportParser`](../../app/src/main/java/com/droiddeck/launcher/input/steamcontroller/Sc2015ReportParser.kt) decodes variable-chunk Report `0x04` (`k_EBLEReportState`) and battery telemetry Report `0x05` (`k_EBLEReportStatus`), adapting state into the 45-byte `FakeInputWriter` ring buffer format.
@@ -142,7 +142,7 @@ flowchart TD
     → disconnect / suspend → zero state, release slot, schedule retry
 ```
 
-- All GATT callbacks, writes and state mutation run on the dedicated `HandlerThread("steam-controller-ble")` Looper; Android delivers `BluetoothGattCallback` on Binder threads, so nothing is mutated directly in a callback.
+- `connectGatt(..., handler)` delivers `BluetoothGattCallback` events directly onto the dedicated `HandlerThread("steam-controller-ble")` Looper, so GATT callbacks, writes and protocol state mutation run sequentially on that thread; cross-thread lifecycle entry points (`start()` / `stop()`) synchronize shared state with `inputLock` and `slotLock`.
 - Slot ownership guards prevent a stale instance from clearing or publishing into its replacement's slot; `stop()` detaches routed input and zeroes the published state before queued callbacks can run.
 - Both `onCharacteristicChanged` overloads are implemented (API 33 deprecated the two-argument form).
 - Session integration is unchanged: `SessionService` activates the Triton path when a Steam Controller is paired, and `SessionActivity` refreshes on-screen controls through `SteamControllerBle.listener`.
