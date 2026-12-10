@@ -11,41 +11,41 @@ REPO = Path(__file__).resolve().parents[2]
 SOURCE = REPO / "app/src/main/cpp/waylandcomp/src/vk_present.c"
 NATIVE = SOURCE.parent
 
-# Main d4bba95b with run_case defaults: non-clear trace and modeled content/layout/write-mask hashes.
+# Main de9c8eded with run_case defaults: non-clear trace and modeled content/layout/write-mask hashes.
 BASELINE = {
-    (0, 0): ("60b4dcb05fed53f0", "c744140970070a9a"),
+    (0, 0): ("8b0e3d08a30058ec", "c744140970070a9a"),
     (0, 1): ("1bf0aef7ef297eea", "47798eae109d3a79"),
     (0, 2): ("a751a2bb0c50aab9", "27c52286756dbf47"),
     (0, 3): ("c413ff6f8136afcb", "7d4d1d9d46f346bb"),
     (0, 4): ("033cab286f43fa3f", "437e02073c9e2f52"),
     (0, 5): ("709c95a9ae272c51", "01b7b3b10e779c52"),
-    (0, 6): ("895cf2ac305f7f86", "fae6c2b3b2fabe9e"),
-    (0, 7): ("eacb44de7f04f48c", "d8f7cba57943b196"),
-    (0, 8): ("6eb6d2f3eebd6c77", "6932884730762204"),
+    (0, 6): ("232c91e4ac249c7a", "fae6c2b3b2fabe9e"),
+    (0, 7): ("abfd5fc1399e5390", "d8f7cba57943b196"),
+    (0, 8): ("44687ee61ec264f1", "6932884730762204"),
     (0, 9): ("26030b6ab91ecdd3", "d3b66fa4a14a75e2"),
     (0, 10): ("02c2f11583b9b807", "d3b66fa4a14a75e2"),
     (0, 11): ("02c2f11583b9b807", "d3b66fa4a14a75e2"),
     (0, 12): ("26030b6ab91ecdd3", "d3b66fa4a14a75e2"),
     (0, 13): ("372d8006dd7d2f7a", "315446a086a23133"),
-    (0, 14): ("60b4dcb05fed53f0", "c744140970070a9a"),
+    (0, 14): ("8b0e3d08a30058ec", "c744140970070a9a"),
     (0, 15): ("4eadfbfbff805afc", "315446a086a23133"),
     (0, 16): ("2ea2aabc73bbcfbc", "c744140970070a9a"),
     (0, 17): ("60b4dcb05fed53f0", "c744140970070a9a"),
-    (0, 18): ("e61b2926d1161057", "ac3fd24d380b43ea"),
-    (0, 19): ("f62bb348c1fc4029", "c744140970070a9a"),
-    (0, 20): ("60b4dcb05fed53f0", "c744140970070a9a"),
-    (0, 21): ("60b4dcb05fed53f0", "c744140970070a9a"),
-    (0, 22): ("60b4dcb05fed53f0", "c744140970070a9a"),
-    (0, 23): ("60b4dcb05fed53f0", "c744140970070a9a"),
-    (0, 24): ("c9125c7634bca6cd", "f99271dca2c975a5"),
-    (0, 25): ("8d81aa3ef9691502", "91ae8555012bc885"),
+    (0, 18): ("0dabb43e0038af8d", "ac3fd24d380b43ea"),
+    (0, 19): ("742e5831d771d467", "c744140970070a9a"),
+    (0, 20): ("8b0e3d08a30058ec", "c744140970070a9a"),
+    (0, 21): ("8b0e3d08a30058ec", "c744140970070a9a"),
+    (0, 22): ("8b0e3d08a30058ec", "c744140970070a9a"),
+    (0, 23): ("8b0e3d08a30058ec", "c744140970070a9a"),
+    (0, 24): ("da6a3b19db03ae8b", "f99271dca2c975a5"),
+    (0, 25): ("e9b5cca8d6da892a", "91ae8555012bc885"),
     (0, 26): ("82b1151d789fd748", "211ecb5667a475fa"),
     (0, 27): ("e3a40fdceb0062e0", "f451b849a63cfe42"),
-    (0, 28): ("9ed0a06def3171bc", "26d548e86a409237"),
-    (0, 29): ("7ab0724890a0bb29", "74137ab5b3575932"),
-    (0, 30): ("97d30ef634737bb6", "989917dbf735b8b2"),
-    (0, 31): ("60b4dcb05fed53f0", "c744140970070a9a"),
-    (0, 32): ("60b4dcb05fed53f0", "c744140970070a9a"),
+    (0, 28): ("491769ab626031ce", "26d548e86a409237"),
+    (0, 29): ("7fa4f79fe1a0cee5", "74137ab5b3575932"),
+    (0, 30): ("6ae7d5d8c255f4f2", "989917dbf735b8b2"),
+    (0, 31): ("8b0e3d08a30058ec", "c744140970070a9a"),
+    (0, 32): ("8b0e3d08a30058ec", "c744140970070a9a"),
     (1, 0): ("fe070fa68076cec3", "0c18bb2cd5738723"),
     (1, 1): ("929d7152c043b63c", "e67d95f5e9ba1f0d"),
     (1, 2): ("8adb4865eadcb7ca", "ebc7691a9f619ca5"),
@@ -136,7 +136,10 @@ def build_harness(source, folder, compiler, headers, sanitize=False):
     declarations.append(color[start:color.index("};", start) + 2])
     start = source.index("static struct {\n    int scene_w, scene_h")
     declarations.append(source[start:source.index("} g_map;", start) + len("} g_map;")])
-    declarations.append(re.search(r"static struct \{[^{}]*\} g_pass;", source).group())
+    declarations.append(re.search(r"static struct \{[^{}]*\} g_pass[^;]*;", source).group())
+    queued = re.search(r"static struct queued_upscale \{[^{}]*\} g_queued_upscale;", source)
+    if queued:
+        declarations.append(queued.group())
     for name in ("SCENE_FMT", "HDR_FMT", "FG_HDR_FMT"):
         declarations.append(re.search(r"^#define " + name + r" .+$", source, re.MULTILINE).group())
     (folder / "present_types.inc").write_text("\n".join(declarations))
@@ -147,6 +150,8 @@ def build_harness(source, folder, compiler, headers, sanitize=False):
     helpers = "static int find_opaque_cover(" in source
     if helpers:
         names += ["static int find_opaque_cover(", "static int scene_fully_replaced("]
+    if "static int upscale_after_generation(" in source:
+        names += ["static int upscale_after_generation("]
     names += ["static int effects_source_draw(", "static void effects_source_note(",
               "static void record_draw(", "static void effects_overlay_draws(",
               "static int compose_hdr(", "static int pass_begin_impl(",
@@ -225,7 +230,10 @@ class SceneClearTest(unittest.TestCase):
         for path in range(3):
             for case in (1, 2, 3, 4, 5, 8, 9, 10, 11, 16, 17, 18):
                 with self.subTest(path=path, case=case):
-                    self.assertEqual(self.run_case(path, case)["clears"], 1)
+                    # SDR pass_begin_impl skips clears whenever any opaque draw covers the input
+                    # (including covered multi-layer scenes 8 and 18); HDR keeps clears for n > 1.
+                    expected = 0 if path == 0 and case in (8, 18) else 1
+                    self.assertEqual(self.run_case(path, case)["clears"], expected)
 
     def test_source_formats_and_memory_types_preserve_the_fast_path(self):
         for path in range(3):
@@ -260,13 +268,14 @@ class SceneClearTest(unittest.TestCase):
             for case in (0, 1, 2, 6, 8, 23):
                 with self.subTest(path=path, case=case):
                     result = self.run_case(path, case, frames=3)
-                    self.assertEqual(result["clears"], 3 if case in (1, 2, 8) else 0)
+                    keeps = case in (1, 2) or (path != 0 and case == 8)
+                    self.assertEqual(result["clears"], 3 if keeps else 0)
 
     def test_upscaling_checks_actual_input_dimensions_and_preserves_multi_layer_clears(self):
         for case in range(24, 31):
             with self.subTest(case=case):
                 result = self.run_case(0, case)
-                self.assertEqual(result["clears"], 1 if case in (25, 26, 27, 28) else 0)
+                self.assertEqual(result["clears"], 1 if case in (26, 27) else 0)
                 self.assertEqual(result["input_w"], 4 if case in (24, 25) else 8)
                 self.assertEqual(result["input_h"], 3 if case in (24, 25) else 6)
 

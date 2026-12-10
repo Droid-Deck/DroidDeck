@@ -83,6 +83,10 @@ void copyPresentedFrame(VkCommandBuffer cmd, VkImage source, LsfgImage& destinat
 Engine::Engine() = default;
 
 Engine::~Engine() {
+    if (!npu_.detach()) {
+        (void)chain_.release();
+        (void)shaders_.release();
+    }
     chain_.reset();
     shaders_.reset();
 }
@@ -98,6 +102,7 @@ bool Engine::init(VkDevice device, VkPhysicalDevice physicalDevice, const std::s
 
     device_ = Device(device, physicalDevice);
     cachePath_ = cachePath;
+    npu_.init(device_);
 
     shaders_ = std::make_unique<LsfgShaders>(device_, cachePath_, spirvTarget);
     if (!shaders_->IsValid()) {
@@ -117,6 +122,7 @@ void Engine::configure(uint32_t multiplier, uint32_t targetRate, float flowScale
     config.refresh_rate = refreshRate;
     pacer_.SetConfig(config);
     flowScale_ = std::clamp(flowScale, kFlowScaleMin, kFlowScaleMax);
+    npu_.configureBudget(multiplier, targetRate, refreshRate);
 }
 
 void Engine::setRefreshRate(float refreshRate) {
@@ -124,6 +130,7 @@ void Engine::setRefreshRate(float refreshRate) {
     if (config.refresh_rate == refreshRate) return;
     config.refresh_rate = refreshRate;
     pacer_.SetConfig(config);
+    npu_.configureBudget(config.multiplier, config.target_rate, refreshRate);
 }
 
 void Engine::setGuestExtent(uint32_t width, uint32_t height) {
@@ -144,19 +151,43 @@ bool Engine::needsRebuild(uint32_t width, uint32_t height, VkFormat format) cons
     return !chain_
         || builtExtent_.width != width || builtExtent_.height != height
         || builtFormat_ != format
-        || builtFlowScale_ != effectiveFlowScale(width);
+        || builtFlowScale_ != effectiveFlowScale(width)
+        || builtNpu_ != npuOn_
+        || builtFit_.width != fitNow_.width || builtFit_.height != fitNow_.height;
 }
 
 bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
     if (unavailable_ || !shaders_) return false;
     if (width == 0 || height == 0 || format == VK_FORMAT_UNDEFINED) return false;
-    if (!needsRebuild(width, height, format)) return chain_ && chain_->Valid();
+    npuOn_ = npu_.enabled();
+    fitNow_ = VkExtent2D{};
+    if (npuOn_) {
+        // The engine may have offered another flow size than the one this chain would ask for.
+        const float asked = effectiveFlowScale(width);
+        fitNow_ = npu_.fit(VkExtent2D{width, height},
+                           VkExtent2D{std::max(1u, (uint32_t)((float)width * asked)),
+                                      std::max(1u, (uint32_t)((float)height * asked))});
+    } else if (!npu_.detach()) {
+        (void)chain_.release();
+        unavailable_ = true;
+        return false;
+    }
+    if (!needsRebuild(width, height, format)) {
+        if (npuOn_ && chain_ && chain_->Valid()) npu_.ensure(chain_.get(), builtExtent_, *shaders_, builtFormat_);
+        return chain_ && chain_->Valid();
+    }
 
     const float scale = effectiveFlowScale(width);
 
+    if (!npu_.detach()) {
+        (void)chain_.release();
+        unavailable_ = true;
+        return false;
+    }
     chain_.reset();
     chain_ = std::make_unique<LsfgChain>(device_, *shaders_, VkExtent2D{width, height}, format,
-                                         scale);
+                                         fitNow_.width ? (float)fitNow_.width / (float)width : scale,
+                                         fitNow_, npuOn_);
     if (!chain_->Valid()) {
         LSFG_LOGW("chain build failed at %ux%u; frame generation unavailable", width, height);
         chain_.reset();
@@ -167,6 +198,9 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
     builtExtent_    = VkExtent2D{width, height};
     builtFormat_    = format;
     builtFlowScale_ = scale;
+    builtFit_       = fitNow_;
+    builtNpu_       = npuOn_;
+    if (npuOn_) npu_.ensure(chain_.get(), builtExtent_, *shaders_, builtFormat_);
     frameCount_ = 0;
     lastCopiedCount_ = 0;
     haveCopied_ = false;
@@ -178,7 +212,8 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
     pacer_.Reset();
     governor_.reset();
     LSFG_LOGI("chain built at %ux%u, flow %ux%u scale %.2f (preset %.2f, guest %ux%u)",
-              width, height, (unsigned)(width * scale), (unsigned)(height * scale),
+              width, height, chain_->FlowLevel(0).Extent().width,
+              chain_->FlowLevel(0).Extent().height,
               (double)scale, (double)flowScale_,
               peakGuestExtent_.width, peakGuestExtent_.height);
     return true;
@@ -186,6 +221,7 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
 
 uint32_t Engine::plan(uint32_t capacity, uint64_t sourceFrames) {
     if (unavailable_ || !chain_) return 0;
+    if (npuOn_) capacity = std::min<uint32_t>(capacity, npu_.genCap());
 
     plan_ = pacer_.Plan(std::min<size_t>(capacity, kMaxGenerations), sourceFrames);
 
@@ -256,6 +292,38 @@ void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t tar
     chain_->SetTarget(device_, lastGenerations_, generation, targetIndex, targetView);
     chain_->DispatchGeneration(cmd, lastCount_, lastGenerations_, generation, targetIndex,
                                targetImage, VkExtent2D{width, height});
+}
+
+uint32_t Engine::npuFrame(VkCommandBuffer cmd, VkImage source, uint32_t planned, const VkImage* images,
+                          const VkImageView* views, uint32_t capacity, uint32_t serial) {
+    if (!chain_ || !chain_->Valid()) return 0;
+    const LsfgPacerStats rates = pacer_.Stats();
+    if (npu_.queues() && rates.source_rate >= 1.0f)
+        planned = npu_.fitRefresh(planned, rates.refresh_rate / rates.source_rate);
+    const uint64_t count = frameCount_++;
+    lastCount_ = count;
+    lastGenerations_ = planned;
+    lastCopiedCount_ = count;
+    haveCopied_ = true;
+    if (npu_.queueFrame(cmd, source, count, planned, warm_, capacity, serial)) return 0;
+    return npu_.frame(cmd, source, count, planned, warm_, pacer_.Config().target_rate != 0, images,
+                      views, capacity, serial);
+}
+
+bool Engine::npuT2Submit(const lsfg_npu_t2_buf* in, VkFence gpuFence, uint32_t w, uint32_t h,
+                         uint32_t planned, uint32_t serial) {
+    if (!chain_ || !chain_->Valid() || !npuOn_) return false;
+    const LsfgPacerStats rates = pacer_.Stats();
+    if (rates.source_rate >= 1.0f)
+        planned = npu_.fitRefresh(planned, rates.refresh_rate / rates.source_rate);
+    const uint32_t want = warm_ ? planned : 0u;
+    if (!npu_.t2Submit(in, gpuFence, VkExtent2D{w, h}, want, serial)) return false;
+    const uint64_t count = frameCount_++;
+    lastCount_ = count;
+    lastGenerations_ = want;
+    lastCopiedCount_ = count;
+    haveCopied_ = true;
+    return true;
 }
 
 float Engine::sourceRate() const { return pacer_.Stats().source_rate; }

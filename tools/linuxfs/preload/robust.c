@@ -361,6 +361,8 @@ int dd_openat2(int dirfd, const char *path, void *how, size_t size) {
 
 int dd_writewatch_syscall(long number, const long *args, long (*real)(long, ...), long *rc) __attribute__((visibility("hidden")));
 int dd_clock_syscall(long number, const long *args, long (*real)(long, ...), long *ret) __attribute__((visibility("hidden")));
+// Weak: this file is also built without the pid map (the vrclient loader, the tests of single preloads).
+int dd_pid_syscall(long number, const long *args, long *ret) __attribute__((weak, visibility("hidden")));
 
 long syscall(long number, ...) {
   va_list ap;
@@ -381,6 +383,9 @@ long syscall(long number, ...) {
     return 0;
   }
   long handled;
+  if (dd_pid_syscall && dd_pid_syscall(number, args, &handled)) {
+    return handled;
+  }
   if (dd_fsync_syscall(number, args, &handled)) {
     return handled;
   }

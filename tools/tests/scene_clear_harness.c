@@ -27,6 +27,7 @@ static struct vkp_img_slot g_mixed, g_hdrscene, g_fgscene;
 static VkExtent2D g_extent;
 static VkCommandBuffer g_cmds[1];
 static uint32_t g_qfam;
+static int g_dev_state = 1;
 static struct vkp_image inputs[3];
 static uint64_t trace;
 static int clears, blits, blends, frame_seed, ensure_fail, encode_fail, map_fail, blend_fail, effects_on;
@@ -221,6 +222,7 @@ int vkp_update_map(int w, int h) { record(12); record(w); record(h); return map_
 int vkp_effects_active(void) { return effects_on; }
 int vkp_effects_upscaling(void) { return effects_on && upscaling; }
 int vkp_effects_sharpening(void) { return effects_on && upscaling; }
+int vkp_effects_light_upscaler(void) { return 0; }
 int vkp_effects_postprocessing(void) { return effects_on && postprocessing; }
 void vkp_effects_set_formats(VkFormat src, VkFormat dst, int pq) { record(13); record(src); record(dst); record(pq); }
 int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
@@ -232,6 +234,15 @@ VkImage vkp_effects_run_before_generated(VkCommandBuffer cmd, VkImage scene, int
     abort();
 }
 int vkp_framegen_format_ok(VkFormat fmt) { return 0; }
+int vkp_framegen_lsfg_npu(void) { return 0; }
+VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) {
+    fputs("queued frame generation is outside this non-generating pass model\n", stderr);
+    abort();
+}
+void zfg_discard_history_update(void) {
+    fputs("frame generation history is outside this non-generating pass model\n", stderr);
+    abort();
+}
 void vkp_framegen_set_layer_timing(int layer) {
     fputs("frame generation is outside this non-generating pass model\n", stderr);
     abort();

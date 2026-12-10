@@ -14,7 +14,9 @@ internal class ControllerOverlayGeometry(
     private val dpi = metrics.ydpi.takeIf { it in metrics.densityDpi * .6f..metrics.densityDpi * 1.6f }
         ?: metrics.densityDpi.toFloat()
     private val fit = minOf(
-        min(w / 1600f, h / 900f) * min(1f, 80f / max(h / dpi * 25.4f, 1f)),
+        min(w / 1600f, h / 900f),
+        80f / 25.4f * dpi / 900f,
+        if (h / dpi * 25.4f > 110f) h * .55f / 840f else Float.MAX_VALUE,
         (w - safe.left - safe.right).coerceAtLeast(1f) / 1200f,
         (h - safe.top - safe.bottom).coerceAtLeast(1f) / 900f,
     )
