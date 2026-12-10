@@ -306,6 +306,17 @@ static LONG WINAPI hk_WinVerifyTrust(HWND hwnd, GUID *pgActionID, LPVOID pWVTDat
                 data->hWVTStateData = copy.hWVTStateData;
                 if (r == ERROR_SUCCESS) return ERROR_SUCCESS;
             }
+            // CLOSE frees the state the VERIFY call above got from the real API; without such state there is nothing to free.
+            if (data->dwStateAction == 2u && data->hWVTStateData && g_wl_signed_nv_dll[0] && o_WinVerifyTrust) {
+                WlWintrustData copy = *data;
+                WlWintrustFileInfo fcopy = *data->u.pFile;
+                fcopy.pcwszFilePath = g_wl_signed_nv_dll;
+                copy.u.pFile = &fcopy;
+                wl_enter_hook();
+                o_WinVerifyTrust(hwnd, pgActionID, &copy);
+                wl_leave_hook();
+                data->hWVTStateData = copy.hWVTStateData;
+            }
             return ERROR_SUCCESS;
         }
     }
