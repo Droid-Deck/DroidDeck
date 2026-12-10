@@ -43,6 +43,8 @@ struct WlFsr4Pipeline {
     int last_engine;
     int turnip;              /* -1 = not asked yet */
     int full_dx12_logged;
+    /* Game threads can record dispatches into different command buffers at the same time. */
+    pthread_mutex_t mu;
 
     /* Stand-in depth for callers that send none (XeSS makes depth optional): D32, cleared to "far". */
     VkImage blank_depth; VkDeviceMemory blank_depth_mem; uint32_t blank_depth_w, blank_depth_h; int blank_depth_far_zero;
@@ -169,6 +171,7 @@ WlFsr4Pipeline *wl_fsr4_pipe_create(const WlVkDispatch *vk) {
     p->vk = *vk;
     p->last_engine = -1;
     p->turnip = -1;
+    pthread_mutex_init(&p->mu, NULL);
     return p;
 }
 
@@ -187,6 +190,7 @@ void wl_fsr4_pipe_destroy(WlFsr4Pipeline *p) {
     if (p->fsr3_gpu) { wl_fsr3_gpu_destroy(p->fsr3_gpu); p->fsr3_gpu = NULL; }
     if (p->sgsr2_gpu) { wl_sgsr2_gpu_destroy(p->sgsr2_gpu); p->sgsr2_gpu = NULL; }
     blank_depth_free(p);
+    pthread_mutex_destroy(&p->mu);
     free(p);
 }
 
@@ -418,10 +422,10 @@ static int run_fsr412_lite(WlFsr4Pipeline *p, VkCommandBuffer cb,
     return 0;
 }
 
-int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
-                          const WlFsr4FrameDesc *frame,
-                          const WlFsrDispatchConfig *cfg,
-                          WlFsrDispatchResult *out_res) {
+static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
+                                const WlFsr4FrameDesc *frame,
+                                const WlFsrDispatchConfig *cfg,
+                                WlFsrDispatchResult *out_res) {
     WlFsrDispatchResult local_res;
     memset(&local_res, 0, sizeof local_res);
     local_res.backend_tag = "Off";
@@ -639,5 +643,16 @@ int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
         }
     }
 
+    return rc;
+}
+
+int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
+                          const WlFsr4FrameDesc *frame,
+                          const WlFsrDispatchConfig *cfg,
+                          WlFsrDispatchResult *out_res) {
+    if (!p) return pipe_dispatch_locked(p, cb, frame, cfg, out_res);
+    pthread_mutex_lock(&p->mu);
+    int rc = pipe_dispatch_locked(p, cb, frame, cfg, out_res);
+    pthread_mutex_unlock(&p->mu);
     return rc;
 }
