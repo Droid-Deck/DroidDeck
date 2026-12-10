@@ -4288,6 +4288,7 @@
     <string name="epic_client_install">Install</string>
     <string name="library_filter_added">Added</string>
     <string name="library_filter">Filter</string>
+    <string name="library_random">Random game</string>
     <string name="library_filter_installed">Installed only</string>
     <string name="library_filter_all_owned">All owned games</string>
     <string name="library_no_installed_matches">No installed games match these filters.</string>
