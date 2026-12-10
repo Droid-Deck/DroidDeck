@@ -516,15 +516,7 @@ void wl_retire_on_pool_destroy(WlRetire *r, VkCommandPool pool) {
     dlist_run(&ready);
 }
 
-#define SUBMIT_LOCAL_TOKENS 16u
-
-typedef struct {
-    WlRetireToken local[SUBMIT_LOCAL_TOKENS];
-    WlRetireToken *tok;
-    uint32_t n, cap;
-} TokList;
-
-static int tok_push(TokList *l, WlRetireToken tok) {
+static int tok_push(WlRetireSubmit *l, WlRetireToken tok) {
     if (l->n == l->cap) {
         uint32_t cap = l->cap * 2u;
         WlRetireToken *t = (WlRetireToken *)malloc(cap * sizeof *t);
@@ -538,18 +530,45 @@ static int tok_push(TokList *l, WlRetireToken tok) {
     return 1;
 }
 
-static void submit_cb_locked(WlRetire *r, VkCommandBuffer cb, TokList *l) {
+static void submit_init(WlRetireSubmit *l) {
+    l->tok = l->local;
+    l->n = 0;
+    l->cap = WL_RETIRE_SUBMIT_LOCAL;
+}
+
+static void submit_pin_locked(WlRetire *r, VkCommandBuffer cb, WlRetireSubmit *l) {
     Rec *x = rec_current(r, cb_find(r, cb));
     // Without room the recording is not counted: it then waits for the game to discard the command buffer, which the
     // game may only do once this submission has completed.
     if (!x || !tok_push(l, x->tok)) return;
     x->pending++;
-    if (x->one_time) x->closed = 1;
+}
+
+void wl_retire_submit_prepare(WlRetire *r, uint32_t n, const VkSubmitInfo *submits, WlRetireSubmit *s) {
+    submit_init(s);
+    if (!r || !submits || live_now(r) == 0) return;
+    pthread_mutex_lock(&r->mu);
+    for (uint32_t i = 0; i < n; i++) {
+        for (uint32_t j = 0; j < submits[i].commandBufferCount; j++)
+            submit_pin_locked(r, submits[i].pCommandBuffers[j], s);
+    }
+    pthread_mutex_unlock(&r->mu);
+}
+
+void wl_retire_submit2_prepare(WlRetire *r, uint32_t n, const VkSubmitInfo2 *submits, WlRetireSubmit *s) {
+    submit_init(s);
+    if (!r || !submits || live_now(r) == 0) return;
+    pthread_mutex_lock(&r->mu);
+    for (uint32_t i = 0; i < n; i++) {
+        for (uint32_t j = 0; j < submits[i].commandBufferInfoCount; j++)
+            submit_pin_locked(r, submits[i].pCommandBufferInfos[j].commandBuffer, s);
+    }
+    pthread_mutex_unlock(&r->mu);
 }
 
 // Keeps the submissions whose completion fence could not be queued: the next fence queued on the same queue signals
 // after them too. Returns 0 when there is no room (they then stay pending until the device is idle at destruction).
-static int carry_add_locked(WlRetire *r, VkQueue queue, const TokList *l) {
+static int carry_add_locked(WlRetire *r, VkQueue queue, const WlRetireSubmit *l) {
     uint32_t need = r->ncarry + l->n;
     if (need > r->carry_cap) {
         uint32_t cap = r->carry_cap ? r->carry_cap : 16u;
@@ -560,26 +579,26 @@ static int carry_add_locked(WlRetire *r, VkQueue queue, const TokList *l) {
         r->carry_cap = cap;
     }
     for (uint32_t i = 0; i < l->n; i++) r->carry[r->ncarry + i] = (Carry){queue, l->tok[i]};
-    r->ncarry = need;
+    __atomic_store_n(&r->ncarry, need, __ATOMIC_RELAXED);
     return 1;
 }
 
 // Moves the carried submissions of this queue into l, so the fence queued now covers them.
-static void carry_take_locked(WlRetire *r, VkQueue queue, TokList *l) {
-    for (uint32_t i = 0; i < r->ncarry;) {
-        if (r->carry[i].queue == queue && tok_push(l, r->carry[i].tok)) r->carry[i] = r->carry[--r->ncarry];
+static void carry_take_locked(WlRetire *r, VkQueue queue, WlRetireSubmit *l) {
+    uint32_t n = r->ncarry;
+    for (uint32_t i = 0; i < n;) {
+        if (r->carry[i].queue == queue && tok_push(l, r->carry[i].tok)) r->carry[i] = r->carry[--n];
         else i++;
     }
+    __atomic_store_n(&r->ncarry, n, __ATOMIC_RELAXED);
 }
 
 // Queues a fence behind the submission that put the recordings in l on the queue; unlocks r->mu. Never waits: a game
 // may submit work that waits for a semaphore it signals from the host only after its submit has returned.
-static void submit_finish(WlRetire *r, VkQueue queue, TokList *l) {
-    DList ready;
-    dlist_init(&ready);
-    if (r->ncarry) carry_take_locked(r, queue, l);
+static void submit_finish(WlRetire *r, VkQueue queue, WlRetireSubmit *l, DList *ready) {
     if (l->n == 0) {
         pthread_mutex_unlock(&r->mu);
+        dlist_run(ready);
         return;
     }
     int fi = fence_acquire_locked(r);
@@ -605,44 +624,40 @@ static void submit_finish(WlRetire *r, VkQueue queue, TokList *l) {
         if (sr == VK_ERROR_DEVICE_LOST) {
             // A lost device runs nothing more.
             FenceEnt tmp = { .cover = l->tok, .ncover = l->n };
-            fence_complete(r, &tmp, &ready);
+            fence_complete(r, &tmp, ready);
         } else if (!carry_add_locked(r, queue, l)) {
             dd_upscale_log(DD_LOG_WARN, RT_TAG, "completion fence not queued (%d); its work counts as pending until the device is destroyed", sr);
         }
     }
-    poll_fences_locked(r, &ready);
+    poll_fences_locked(r, ready);
     pthread_mutex_unlock(&r->mu);
-    dlist_run(&ready);
+    dlist_run(ready);
 }
 
-void wl_retire_on_submit(WlRetire *r, VkQueue queue, uint32_t n, const VkSubmitInfo *submits) {
-    if (!r || !submits || live_now(r) == 0) return;
-    TokList l;
-    l.tok = l.local;
-    l.n = 0;
-    l.cap = SUBMIT_LOCAL_TOKENS;
-    pthread_mutex_lock(&r->mu);
-    for (uint32_t i = 0; i < n; i++) {
-        for (uint32_t j = 0; j < submits[i].commandBufferCount; j++)
-            submit_cb_locked(r, submits[i].pCommandBuffers[j], &l);
+void wl_retire_submit_done(WlRetire *r, VkQueue queue, WlRetireSubmit *s, VkResult result) {
+    if (!s) return;
+    if (r && (s->n || __atomic_load_n(&r->ncarry, __ATOMIC_RELAXED))) {
+        DList ready;
+        dlist_init(&ready);
+        pthread_mutex_lock(&r->mu);
+        for (uint32_t i = 0; i < s->n; i++) {
+            Rec *x = rec_find(r, s->tok[i]);
+            if (!x) continue;
+            if (result != VK_SUCCESS) {
+                // Not submitted: the command buffers stay as they were.
+                x->pending--;
+                rec_check(r, x, &ready);
+            } else if (x->one_time) {
+                x->closed = 1;
+            }
+        }
+        if (result != VK_SUCCESS) s->n = 0;
+        if (r->ncarry) carry_take_locked(r, queue, s);
+        submit_finish(r, queue, s, &ready);
     }
-    submit_finish(r, queue, &l);
-    if (l.tok != l.local) free(l.tok);
-}
-
-void wl_retire_on_submit2(WlRetire *r, VkQueue queue, uint32_t n, const VkSubmitInfo2 *submits) {
-    if (!r || !submits || live_now(r) == 0) return;
-    TokList l;
-    l.tok = l.local;
-    l.n = 0;
-    l.cap = SUBMIT_LOCAL_TOKENS;
-    pthread_mutex_lock(&r->mu);
-    for (uint32_t i = 0; i < n; i++) {
-        for (uint32_t j = 0; j < submits[i].commandBufferInfoCount; j++)
-            submit_cb_locked(r, submits[i].pCommandBufferInfos[j].commandBuffer, &l);
-    }
-    submit_finish(r, queue, &l);
-    if (l.tok != l.local) free(l.tok);
+    if (s->tok != s->local) free(s->tok);
+    s->tok = s->local;
+    s->n = 0;
 }
 
 void wl_retire_flush(WlRetire *r) {
@@ -659,7 +674,7 @@ void wl_retire_flush(WlRetire *r) {
         dlist_push(&ready, d);
     }
     for (uint32_t i = 0; i < r->nfence; i++) r->fences[i].ncover = 0;
-    r->ncarry = 0;
+    __atomic_store_n(&r->ncarry, 0u, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&r->mu);
     dlist_run(&ready);
 }

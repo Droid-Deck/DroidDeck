@@ -92,10 +92,19 @@ void wl_retire_on_reset(WlRetire *r, VkCommandBuffer cb);
 void wl_retire_on_free(WlRetire *r, uint32_t n, const VkCommandBuffer *cbs);
 void wl_retire_on_pool_reset(WlRetire *r, VkCommandPool pool);
 void wl_retire_on_pool_destroy(WlRetire *r, VkCommandPool pool);
-// After the game's submit returned VK_SUCCESS, still inside the game's call (the queue's external sync is held). Never
-// waits.
-void wl_retire_on_submit(WlRetire *r, VkQueue queue, uint32_t n, const VkSubmitInfo *submits);
-void wl_retire_on_submit2(WlRetire *r, VkQueue queue, uint32_t n, const VkSubmitInfo2 *submits);
+// Around the next layer's vkQueueSubmit*, inside the game's call (the queue's external sync is held): prepare before
+// it pins the recordings being submitted, done after it with its result queues their completion fence (VK_SUCCESS) or
+// unpins them. Pinning first keeps a command buffer that another thread begins again, once this submission has
+// completed but before done runs, from being taken for the recording submitted here. done never waits.
+#define WL_RETIRE_SUBMIT_LOCAL 16u
+typedef struct {
+    WlRetireToken local[WL_RETIRE_SUBMIT_LOCAL];
+    WlRetireToken *tok;
+    uint32_t n, cap;
+} WlRetireSubmit;
+void wl_retire_submit_prepare(WlRetire *r, uint32_t n, const VkSubmitInfo *submits, WlRetireSubmit *s);
+void wl_retire_submit2_prepare(WlRetire *r, uint32_t n, const VkSubmitInfo2 *submits, WlRetireSubmit *s);
+void wl_retire_submit_done(WlRetire *r, VkQueue queue, WlRetireSubmit *s, VkResult result);
 // With the device idle: every recording counts as done and all deferred callbacks run; later marks return 0 and
 // later defers run at once. wl_retire_destroy flushes first if needed, then frees the tracker and its fences.
 void wl_retire_flush(WlRetire *r);

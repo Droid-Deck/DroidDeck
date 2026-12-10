@@ -2439,24 +2439,30 @@ static void VKAPI_CALL hook_vkDestroyCommandPool(VkDevice device, VkCommandPool 
 static VkResult VKAPI_CALL hook_vkQueueSubmit(VkQueue queue, uint32_t submitCount, const VkSubmitInfo *pSubmits, VkFence fence) {
     DevCtx *d = find_dev_nolock(queue);
     if (!d || !d->QueueSubmit) return VK_ERROR_DEVICE_LOST;
+    WlRetireSubmit rs;
+    wl_retire_submit_prepare(d->retire, submitCount, pSubmits, &rs);
     VkResult r = d->QueueSubmit(queue, submitCount, pSubmits, fence);
-    if (r == VK_SUCCESS) wl_retire_on_submit(d->retire, queue, submitCount, pSubmits);
+    wl_retire_submit_done(d->retire, queue, &rs, r);
     return r;
 }
 
 static VkResult VKAPI_CALL hook_vkQueueSubmit2(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2 *pSubmits, VkFence fence) {
     DevCtx *d = find_dev_nolock(queue);
     if (!d || !d->QueueSubmit2) return VK_ERROR_DEVICE_LOST;
+    WlRetireSubmit rs;
+    wl_retire_submit2_prepare(d->retire, submitCount, pSubmits, &rs);
     VkResult r = d->QueueSubmit2(queue, submitCount, pSubmits, fence);
-    if (r == VK_SUCCESS) wl_retire_on_submit2(d->retire, queue, submitCount, pSubmits);
+    wl_retire_submit_done(d->retire, queue, &rs, r);
     return r;
 }
 
 static VkResult VKAPI_CALL hook_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2 *pSubmits, VkFence fence) {
     DevCtx *d = find_dev_nolock(queue);
     if (!d || !d->QueueSubmit2KHR) return VK_ERROR_DEVICE_LOST;
+    WlRetireSubmit rs;
+    wl_retire_submit2_prepare(d->retire, submitCount, pSubmits, &rs);
     VkResult r = d->QueueSubmit2KHR(queue, submitCount, pSubmits, fence);
-    if (r == VK_SUCCESS) wl_retire_on_submit2(d->retire, queue, submitCount, pSubmits);
+    wl_retire_submit_done(d->retire, queue, &rs, r);
     return r;
 }
 
