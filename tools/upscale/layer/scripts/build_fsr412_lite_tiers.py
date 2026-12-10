@@ -19,6 +19,7 @@ Zero-copy HTP graph layout (per tier):
   -> Eliminates 0001.spv, lite_npu_pack.spv, and lite_npu_unpack.spv completely!
 """
 import hashlib
+import os
 import re
 import struct
 import subprocess
@@ -216,13 +217,16 @@ def patch_spirv(src_spv: Path, dst_spv: Path, shader_id: str, g: dict):
 
     dst_spv.parent.mkdir(parents=True, exist_ok=True)
     asm_path = dst_spv.with_suffix(".spvasm")
+    tmp_spv = dst_spv.with_name(dst_spv.name + ".tmp")
     asm_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
     try:
-        subprocess.check_call([str(SPIRV_AS), "--target-env", SPIRV_TARGET_ENV, str(asm_path), "-o", str(dst_spv)])
-        subprocess.check_call([str(SPIRV_VAL), "--target-env", SPIRV_TARGET_ENV, str(dst_spv)])
+        subprocess.check_call([str(SPIRV_AS), "--target-env", SPIRV_TARGET_ENV, str(asm_path), "-o", str(tmp_spv)])
+        subprocess.check_call([str(SPIRV_VAL), "--target-env", SPIRV_TARGET_ENV, str(tmp_spv)])
+        os.replace(tmp_spv, dst_spv)
     finally:
-        if asm_path.exists():
-            asm_path.unlink()
+        for p in (asm_path, tmp_spv):
+            if p.exists():
+                p.unlink()
 
 
 class ZcGraphPacker:
