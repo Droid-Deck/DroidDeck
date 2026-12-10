@@ -314,6 +314,9 @@ static void l4_free_buf(const WlVkDispatch *vk, L4Buf *b) {
     memset(b, 0, sizeof *b);
 }
 
+static void l4_free_img(const WlVkDispatch *vk, L4Img *im);
+
+// On failure nothing stays allocated and *im is zeroed, so a retry can call it again.
 static int l4_make_img(const WlVkDispatch *vk, L4Img *im, uint32_t w, uint32_t h,
                        VkFormat fmt, VkImageUsageFlags usage) {
     memset(im, 0, sizeof *im);
@@ -325,24 +328,27 @@ static int l4_make_img(const WlVkDispatch *vk, L4Img *im, uint32_t w, uint32_t h
         .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
-    if (vk->CreateImage(vk->device, &ci, NULL, &im->img) != VK_SUCCESS) return 0;
+    if (vk->CreateImage(vk->device, &ci, NULL, &im->img) != VK_SUCCESS) { im->img = VK_NULL_HANDLE; goto fail; }
     VkMemoryRequirements mr;
     vk->GetImageMemoryRequirements(vk->device, im->img, &mr);
     uint32_t mt = l4_find_mem(vk, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (mt == UINT32_MAX) return 0;
+    if (mt == UINT32_MAX) goto fail;
     VkMemoryAllocateInfo ai = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
         .allocationSize = mr.size, .memoryTypeIndex = mt,
     };
-    if (vk->AllocateMemory(vk->device, &ai, NULL, &im->mem) != VK_SUCCESS) return 0;
-    if (vk->BindImageMemory(vk->device, im->img, im->mem, 0) != VK_SUCCESS) return 0;
+    if (vk->AllocateMemory(vk->device, &ai, NULL, &im->mem) != VK_SUCCESS) { im->mem = VK_NULL_HANDLE; goto fail; }
+    if (vk->BindImageMemory(vk->device, im->img, im->mem, 0) != VK_SUCCESS) goto fail;
     VkImageViewCreateInfo vci = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = im->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt,
         .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
     };
-    if (vk->CreateImageView(vk->device, &vci, NULL, &im->view) != VK_SUCCESS) return 0;
+    if (vk->CreateImageView(vk->device, &vci, NULL, &im->view) != VK_SUCCESS) { im->view = VK_NULL_HANDLE; goto fail; }
     return 1;
+fail:
+    l4_free_img(vk, im);
+    return 0;
 }
 
 static void l4_free_img(const WlVkDispatch *vk, L4Img *im) {
