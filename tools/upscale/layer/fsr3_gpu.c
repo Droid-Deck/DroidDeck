@@ -584,7 +584,13 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
         if (out_reason) *out_reason = "fsr3_output_no_transfer";
         return WL_FSR4_DISPATCH_UNSUPPORTED;
     }
-    if (out_known && bw && bh) {
+    if (!out_known && frame->api_source == WLFSR4_API_NGX_DX11) {
+        // Not in the layer's table (it tracks a limited number): the D3D11 NGX bridge sends the image's own extent
+        // (DXVK's create info) with the frame.
+        bw = frame->output.width;
+        bh = frame->output.height;
+    }
+    if (bw && bh) {
         uint32_t ox = frame->output.subrect_x, oy = frame->output.subrect_y;
         if (ox >= bw || oy >= bh) {
             if (out_reason) *out_reason = "fsr3_output_rect";
@@ -592,9 +598,8 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
         }
         if (copy_w > bw - ox) copy_w = bw - ox;
         if (copy_h > bh - oy) copy_h = bh - oy;
-    } else if (!out_known && (frame->output.subrect_x || frame->output.subrect_y)) {
-        // Untracked image (the layer tracks a limited number): its extent is unknown, so a copy at a non-zero origin
-        // could reach past the edge.
+    } else if (frame->output.subrect_x || frame->output.subrect_y) {
+        // The extent is unknown, so a copy at a non-zero origin could reach past the edge.
         if (out_reason) *out_reason = "fsr3_output_rect_unknown";
         return 0;
     }
