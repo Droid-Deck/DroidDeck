@@ -132,7 +132,7 @@ class FrontEndState(
     val emulators: List<Library.Emulator>,
     val running: String?,
     val frozenSessions: List<FrozenEntry> = emptyList(),
-    val sessionSnapshots: Boolean = true,
+    val sessionSnapshots: Boolean = false,
     val frameGen: FrameGen.Mode = FrameGen.Mode.OFF,
     val lossless: Lossless.State = Lossless.State.NONE,
     val shortcutPicker: Boolean = false,
