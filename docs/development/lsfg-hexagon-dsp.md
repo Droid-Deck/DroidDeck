@@ -60,23 +60,25 @@ at 1920x1080 with flow at 100 %:
 
 | Step | Cost |
 |---|---|
-| Mipmaps | 5.2 ms |
+| Mipmaps | 1.5 ms (0.85 ms at 1:1, 1.34 ms scaled) |
 | Flow | 8.5 ms, scaled by the flow's pixels to the power 0.8 |
-| Each generated frame | 20.5 ms |
+| Each generated frame | 13.0 ms (11.4 to 12.1 ms measured) |
 | Each generated frame after the first | 6.2 ms more |
 | Cache work | 0.36 ms a frame, 0.18 ms more for each generated frame after the first |
 
 The mipmaps and the generated frames scale with the game's pixels, and all but
 the cache work with 4 / the HVX threads. At DroidDeck's flow scale of 80 % on a
-Thor at 120 Hz (Measured is the NPU's time per game frame in Tier 2 runs):
+Thor (4 HVX threads) at 120 Hz (or 60 Hz where noted):
 
-| Game size | Multiplier | Estimate | Budget | Tier | Measured |
+| Game size | Multiplier | Refresh | Estimate | Budget | Tier |
 |---|---|---|---|---|---|
-| 1920x1080 | x2 | 32.0 ms | 13.3 ms | 1 | |
-| 1280x720 | x2 | 14.9 ms | 13.3 ms | 1 | 13.4 to 14.4 ms |
-| 1280x720 | x4 | 39.0 ms | 26.7 ms | 1 | |
-| 960x540 | x3 | 15.6 ms | 20.0 ms | 2 | 17.4 to 17.6 ms |
-| 960x540 | x4 | 22.5 ms | 26.7 ms | 2 | 24.8 to 25.8 ms |
+| 1920x1080 | x2 | 120 Hz | 20.8 ms | 13.3 ms | 1 |
+| 1920x1080 | x2 | 60 Hz | 20.8 ms | 26.7 ms | 2 |
+| 1280x720 | x2 | 120 Hz | 9.9 ms | 13.3 ms | 2 |
+| 1280x720 | x3 | 120 Hz | 18.6 ms | 20.0 ms | 2 |
+| 1280x720 | x4 | 120 Hz | 27.3 ms | 26.7 ms | 1 |
+| 960x540 | x3 | 120 Hz | 10.9 ms | 20.0 ms | 2 |
+| 960x540 | x4 | 120 Hz | 15.9 ms | 26.7 ms | 2 |
 
 If the system refuses to map one of Tier 2's buffers for the NPU, Tier 1 runs for
 30 seconds, then 60, then 90. After four refusals in one NPU session, Tier 1 runs

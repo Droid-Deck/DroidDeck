@@ -1042,10 +1042,11 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
     }
     if (!lsfg_npu_pipe_t2_ok(g_pipe)) return false;
     // Gate Tier 2 on the estimated DSP time of one game frame. Per-stage costs on a 4-HVX Hexagon V73 at
-    // 1920x1080 with flow at 100 %: mipmaps 5.2 ms, flow 8.5 ms (about flow pixels^0.8), 20.5 ms a generation,
-    // 6.2 ms more a further generation, plus 0.36 ms of cache work a frame call and 0.18 ms a further call.
-    // In DroidDeck this gives 14.9 ms at 1280x720 x2 (13.4-14.4 measured) and 15.6 / 22.5 ms at 960x540 x3 / x4
-    // (17.4-17.6 / 24.8-25.8 measured).
+    // 1920x1080 with flow at 100 %: mipmaps 1.5 ms (0.85 ms at 1:1, 1.34 ms scaled), flow 8.5 ms (about flow
+    // pixels^0.8), 13.0 ms a generation (11.4-12.1 ms measured), 6.2 ms more a further generation, plus 0.36 ms
+    // of cache work a frame call and 0.18 ms a further call.
+    // At DroidDeck's 80 % flow scale this gives 20.8 ms at 1080p x2 (fits 60 Hz, not 120 Hz), 9.9 ms at 720p x2
+    // (fits 120 Hz; 9.9 ms measured at 75 % flow), 18.6 ms at 720p x3, and 5.9 / 10.9 / 15.9 ms at 540p x2/x3/x4.
     const int threads = std::max(lsfg_npu_pipe_threads(g_pipe), 1);
     const uint32_t ngen = budgetMult_ >= 2
         ? std::min<uint32_t>(budgetMult_ - 1, (uint32_t)LSFG_NPU_GENS)
@@ -1061,7 +1062,7 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
                                              : (double)extent.width * (double)extent.height;
     const double flowScale = flowPx / ref;
     const double thrScale = 4.0 / (double)threads;
-    const double estMs = (5.2 * pxScale + 8.5 * std::pow(flowScale, 0.8) + (double)ngen * 20.5 * pxScale
+    const double estMs = (1.5 * pxScale + 8.5 * std::pow(flowScale, 0.8) + (double)ngen * 13.0 * pxScale
                           + (double)(ngen - 1) * 6.2 * pxScale) * thrScale
                          + 0.36 + (double)(ngen - 1) * 0.18;
     const double budgetMs = (1000.0 * (double)(ngen + 1) / (double)hz) * 0.80;

@@ -802,7 +802,7 @@ static void tier2_budget() {
 
     const VkExtent2D e1080{1920, 1080}, e720{1280, 720}, e540{960, 540};
 
-    // 2-HVX DSP: thread count must NOT be clamped up to 4; 720p x2 @ 120 Hz exceeds budget (29.4 ms > 13.3 ms).
+    // 2-HVX DSP: thread count must NOT be clamped up to 4; 720p x2 @ 120 Hz exceeds budget (19.5 ms > 13.3 ms).
     advertiseThreads = 2;
     host.detach();
     flowAt80(e720);
@@ -810,8 +810,9 @@ static void tier2_budget() {
     host.configureBudget(2, 0, 120.0f);
     assert(!host.t2Supported(e720));
 
-    // 4-HVX (Snapdragon 8 Gen 2): 1080p stays on Tier 1, and so does 720p x2 @ 120 Hz (14.9 ms estimated, 13.4-14.4 ms
-    // measured, against 13.3 ms); 720p x2 capped at 60 fps and 960x540 up to x4 @ 120 Hz use Tier 2.
+    // 4-HVX (Snapdragon 8 Gen 2): 1080p x2 @ 120 Hz and x3 @ 120 Hz stay on Tier 1, while 1080p x2 @ 60 Hz
+    // (20.8 ms <= 26.7 ms), 720p x2/x3 @ 120 Hz (9.9 / 18.6 ms), and 540p up to x4 @ 120 Hz use Tier 2;
+    // 720p x4 @ 120 Hz (27.3 ms > 26.7 ms) stays on Tier 1.
     advertiseThreads = 4;
     host.detach();
     flowAt80(e1080);
@@ -821,27 +822,30 @@ static void tier2_budget() {
     host.configureBudget(2, 0, 120.0f);
     assert(!host.t2Supported(e1080));
     host.configureBudget(2, 0, 60.0f);
-    assert(!host.t2Supported(e1080));
+    assert(host.t2Supported(e1080));
+    host.configureBudget(2, 60, 120.0f);   // target cap 60 fps on 120 Hz panel fits Tier 2 at 1080p
+    assert(host.t2Supported(e1080));
 
     host.detach();
     flowAt80(e720);
     host.ensure(&chain, e720, shaders, VK_FORMAT_R8G8B8A8_UNORM);
     host.configureBudget(2, 0, 120.0f);
-    assert(!host.t2Supported(e720));
-    host.configureBudget(2, 60, 120.0f);   // target cap 60 fps on 120 Hz panel fits Tier 2
     assert(host.t2Supported(e720));
     host.configureBudget(3, 0, 120.0f);
+    assert(host.t2Supported(e720));
+    host.configureBudget(4, 0, 120.0f);
     assert(!host.t2Supported(e720));
 
     host.detach();
     flowAt80(e540);
     host.ensure(&chain, e540, shaders, VK_FORMAT_R8G8B8A8_UNORM);
-    host.configureBudget(3, 0, 120.0f);   // 15.6 ms against 20.0 ms
+    host.configureBudget(3, 0, 120.0f);   // 10.9 ms against 20.0 ms
     assert(host.t2Supported(e540));
-    host.configureBudget(4, 0, 120.0f);   // 22.5 ms against 26.7 ms
+    host.configureBudget(4, 0, 120.0f);   // 15.9 ms against 26.7 ms
     assert(host.t2Supported(e540));
 
-    // 6-HVX (Snapdragon 8 Gen 3 / 8 Elite): 720p x3 @ 120 Hz and 1080p x2 @ 60 Hz use Tier 2; 1080p x3 @ 120 Hz stays Tier 1.
+    // 6-HVX (Snapdragon 8 Gen 3 / 8 Elite): 720p x3 @ 120 Hz and 1080p x2 @ 60/90 Hz use Tier 2;
+    // 1080p x2/x3 @ 120 Hz stay Tier 1.
     advertiseThreads = 6;
     host.detach();
     flowAt80(e720);
@@ -855,6 +859,8 @@ static void tier2_budget() {
     host.configureBudget(2, 0, 60.0f);
     assert(host.t2Supported(e1080));
     host.configureBudget(2, 0, 90.0f);
+    assert(host.t2Supported(e1080));
+    host.configureBudget(2, 0, 120.0f);
     assert(!host.t2Supported(e1080));
     host.configureBudget(3, 0, 120.0f);
     assert(!host.t2Supported(e1080));
