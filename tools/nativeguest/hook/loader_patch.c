@@ -277,13 +277,15 @@ static int loader_repatch_file(const char *path, const struct loader_sig *expect
             struct stat made;
             written = written && syscall(SYS_fchmod, out, st.st_mode & 07777) == 0 && syscall(SYS_fstat, out, &made) == 0;
             syscall(SYS_close, out);
-            struct loader_sig made_sig;
-            loader_sig_of(&made, &made_sig);
             if (!written) {
                 syscall(SYS_unlinkat, AT_FDCWD, temp, 0);
-            } else if (loader_install(temp, target, expected, &made_sig)) {
-                *result = made_sig;
-                ok = 1;
+            } else {
+                struct loader_sig made_sig;
+                loader_sig_of(&made, &made_sig);
+                if (loader_install(temp, target, expected, &made_sig)) {
+                    *result = made_sig;
+                    ok = 1;
+                }
             }
         }
     }

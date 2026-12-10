@@ -39,7 +39,7 @@ int main(int argc, char **argv) {
     int b = loader_temp_open(second, sizeof(second), argv[2], strlen(argv[2]), ".ddpatch", 0644);
     if (b < 0 || write(b, "second", 6) != 6) return 1;
     close(b);
-    printf("%s %s\n", first, second);
+    printf("%s%c%s", first, 0, second);
     return 0;
   }
   if (argc == 5) {
@@ -183,7 +183,7 @@ class NativeHookLoaderPatchTest(unittest.TestCase):
         out = subprocess.run(list(self.prefix or []) + [str(self.harness), str(self.root), str(target)],
                              capture_output=True, text=True, timeout=120)
         self.assertEqual(out.returncode, 0, out.stderr)
-        first, second = out.stdout.split()
+        first, second = out.stdout.split("\0")
         self.assertNotEqual(first, second)
         self.assertEqual(b"first", Path(first).read_bytes())
         self.assertEqual(b"second", Path(second).read_bytes())
