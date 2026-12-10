@@ -118,11 +118,21 @@ where noted), showing landscape / portrait estimates:
 
 The estimate scales with the game's pixels, and the time measured on the Thor
 shrinks less than that, so the estimate is low at small sizes. In portrait at
-`x3` with a 40 fps limit, Tier 2 took 16.4 to 16.8 ms of NPU time a game frame
-at 960x540 without the HUD hold and 17.6 to 18.2 ms with it (the table's 11.4
-and 13.0 ms), and 19.8 ms at 1152x648 with it (18.4 ms by the same sum), on the
-NPU's two fastest clocks. The panel showed 120 images a second in each of those
-runs.
+960x540, Tier 2 took 16.4 to 16.8 ms of NPU time a game frame at `x3` without
+the HUD hold and 17.6 to 18.2 ms with it (the table's 11.4 and 13.0 ms), and
+24.0 ms at `x4` without it and 25.4 to 26.0 ms with it (16.6 and 18.5 ms). At
+1152x648 `x3` with the HUD hold it took 19.8 ms (18.4 ms by the same sum). At
+1280x720 `x2` with the HUD hold it took 12.4 to 13.0 ms, as the table says
+(12.9 ms). The DSP's clock vote was on auto in these runs and sat at its MAX
+and TURBO corners.
+
+Where the game kept its frame limit (60 fps at `x2`, 40 at `x3`, 30 at `x4`)
+the panel showed 120 images a second in those runs, but for one stretch of
+about 40 seconds at `x4` with the HUD hold that showed 110 and ended by
+itself. Outdoors at 1280x720 Skyrim does not keep 60 fps on the Thor with or
+without the HUD hold, on either tier (104 to 106 images a second on Tier 2
+with the HUD hold, 96 without it, 91 on Tier 1 with it, the GPU full in all
+three).
 
 If the system refuses to map one of Tier 2's buffers for the NPU, Tier 1 runs for
 30 seconds, then 60, then 90. After four refusals in one NPU session, Tier 1 runs
@@ -174,8 +184,11 @@ When **HUD hold (BacterIA)** is turned on under either tier:
   display buffer.
 
 The HUD hold needs a game width and height that are multiples of 4. At any
-other size frame generation runs without it: at 854x480 with the hold asked for,
-Tier 2 ran with no hold on the DSP.
+other size frame generation runs without it. Tier 1 logs that once
+(`BacterIA HUD hold skipped for ...`); Tier 2 logs nothing: at 854x480 with the
+hold asked for, Tier 2 ran with no hold on the DSP. A preset's width follows
+the panel's shape, so 720p, 900p and 1080p are multiples of 4 on a 16:9 panel
+and may not be on a wider one (900p on a 2340x1080 panel is 1950 wide).
 
 Measured live in Skyrim outdoors at 1280x720 on the AYN Thor (4 HVX threads):
 
@@ -199,8 +212,9 @@ game with the HUD hold on, no NPU call took over 100 ms and the service never
 dropped; the engine before the fix had five calls over 100 ms and two service
 drops in a run of the same kind. The engine's host tests run that blend
 through the same window rule as the DSP (`test_hold_pan`), and a test build
-compared it on the DSP with the scalar blend: 1.07 billion pixels, rows copied
-from DDR and a partial last chunk among them, none different.
+compared it on the DSP with the scalar blend at four game sizes from 852x480
+to 1280x720: 1.13 billion pixels, rows copied from DDR and a partial last
+chunk among them, none different.
 
 | Code | Purpose |
 |---|---|
