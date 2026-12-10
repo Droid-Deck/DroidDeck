@@ -889,6 +889,30 @@ static void tier2_rot_crop(void) {
         assert(src[0] == cases[c].want_src[0] && src[1] == cases[c].want_src[1] &&
                src[2] == cases[c].want_src[2] && src[3] == cases[c].want_src[3]);
         assert(dst[0] == 0 && dst[1] == 0 && dst[2] == 1920 && dst[3] == 1080);
+        /* 1280x720 -> 1920x1080 is genuinely scaled, so overlay_affordable must reject it. */
+        assert(sc_layer_overlay_affordable() == 0);
+    }
+
+    /* Unscaled 1280x720 -> 1280x720 on 90/270 panels: buffer is rotated 720x1280, but logical source matches
+     * destination so overlay_affordable must allow a separate overlay layer; zoom=2 still counts as scaling. */
+    win_w = 1280; win_h = 720;
+    present_set_extent(1280, 720);
+    const struct { int deg; float zoom; int want_affordable; } ov_cases[] = {
+        { 90, 1.0f, 1},
+        {270, 1.0f, 1},
+        { 90, 2.0f, 0},
+        {270, 2.0f, 0},
+    };
+    for (size_t c = 0; c < sizeof(ov_cases) / sizeof(ov_cases[0]); c++) {
+        present_set_surface_rot(ov_cases[c].deg);
+        present_set_zoom(ov_cases[c].zoom);
+        for (int i = 0; i < 4; i++) {
+            frame_number++;
+            assert(sc_layer_present_generated(&draw, 1, NULL, 1280, 720, 1, NULL) >= 0);
+            for (int e = 0; e < 3; e++) { finish(1); sc_layer_queue_pump(0); refresh(); }
+        }
+        drain();
+        assert(sc_layer_overlay_affordable() == ov_cases[c].want_affordable);
     }
     auto_complete = 1;
     drain_completions_now();

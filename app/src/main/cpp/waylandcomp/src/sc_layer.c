@@ -840,7 +840,16 @@ static void note_game_geometry(const int r[8]) {
 
 static void apply_geometry_xform(ASurfaceTransaction *tx, struct layer *l, const int r[8], int transform) {
     ARect srcR = {r[0], r[1], r[2], r[3]}, dstR = {r[4], r[5], r[6], r[7]};
-    if (l == &g_layers[SC_LAYER_GAME]) note_game_geometry(r);
+    if (l == &g_layers[SC_LAYER_GAME]) {
+        if (transform == 4 || transform == 7) {
+            /* Keep logical (post-transform) source dimensions so overlay_affordable
+             * does not mistake a 90/270-degree buffer transform for scaling. */
+            const int logical[8] = {r[1], r[0], r[3], r[2], r[4], r[5], r[6], r[7]};
+            note_game_geometry(logical);
+        } else {
+            note_game_geometry(r);
+        }
+    }
     if (!l->geo_valid || l->geo_transform != transform ||
         memcmp(&srcR, &l->geo_src, sizeof(srcR)) || memcmp(&dstR, &l->geo_dst, sizeof(dstR))) {
         api.setGeometry(tx, l->sc, &srcR, &dstR, transform);
@@ -2020,9 +2029,10 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     if (!hf && composed && vkp_framegen_lsfg_npu() &&
         vkp_pass_t2_size(scene_w, scene_h, draws, n_draws, &t2_w, &t2_h)) {
         t2_ensure_callbacks(l);
+        const int deg = vkp_surface_rotation_degrees();
+        const int t2_rot = (deg == 90) ? 1 : (deg == 270) ? 3 : 0;
+        vkp_framegen_t2_set_rot(t2_rot);
         if (vkp_framegen_t2_supported(t2_w, t2_h)) {
-            const int deg = vkp_surface_rotation_degrees();
-            const int t2_rot = (deg == 90) ? 1 : (deg == 270) ? 3 : 0;
             if (g_t2_rot_cur != t2_rot) {
                 if (g_t2_live) {
                     vkp_framegen_queue_drop();
@@ -2035,7 +2045,6 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
                             : "off (landscape)",
                               deg);
             }
-            vkp_framegen_t2_set_rot(t2_rot);
             t2_prepare_pool(l, t2_rot ? t2_h : t2_w, t2_rot ? t2_w : t2_h);
             const int in_idx = t2_in_take_slot(l, t2_w, t2_h);
             if (in_idx >= 0) {

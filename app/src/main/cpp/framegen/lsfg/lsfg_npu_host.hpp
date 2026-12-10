@@ -242,6 +242,8 @@ private:
     uint32_t t2BudgetLoggedNgen_{};
     int t2BudgetLoggedHz_{};
     int t2BudgetLoggedThreads_{};
+    int t2OutRot_{};
+    int t2BudgetLoggedRot_{-1};
 };
 
 }

@@ -58,11 +58,12 @@ Tier 2 remains off by default (`debug.droiddeck.lsfg.tier2=1` enables it) while
 it collects broader soak testing. Previously, presenting landscape linear RGBA8
 Tier 2 buffers on the Thor's native-portrait 120 Hz display forced Qualcomm's
 SDM HWC through its inline rotator (`IWE`), which serialized linear rotation
-and capped display scanout at ~62 fps outdoors (107 fps in menus). With HVX
-portrait pre-rotation bypassing `IWE`, live Skyrim 720p tests on the Thor lock
-smoothly at 60.1 fps (`x2`, 30->60, 10.8 ms NPU), 120.0 fps (`x3`, 40->120,
-19.4 ms NPU), and 120.1 fps (`x4`, 30->120, 28.1 ms NPU, 0.00% off-cadence,
-GPU 55%, `0/64` Display HAL frames).
+and capped display scanout at ~62 fps outdoors (107 fps in menus). In a test
+build running this HVX portrait pre-rotation kernel, Skyrim at 1280x720 on the
+Thor reached 60.1 fps (`x2`, 30->60, 10.8 ms NPU) and 119.2–120.0 fps (`x3`,
+40->120, 19.4 ms NPU), plus 120.1 fps (`x4`, 30->120, 28.1 ms NPU) when that
+test build bypassed the budget gate below (this branch keeps `1280x720 x4` at
+120 Hz on Tier 1).
 
 When it is on, Tier 2 runs only if the NPU can do a game frame's work in 80 % of
 the time that frame and its generated ones are on screen at the refresh rate, or
@@ -76,21 +77,22 @@ at 1920x1080 with flow at 100 %:
 | Flow | 8.5 ms, scaled by the flow's pixels to the power 0.8 |
 | Each generated frame | 13.0 ms (11.4 to 12.1 ms measured) |
 | Each generated frame after the first | 6.2 ms more |
+| Portrait pre-rotation (90°/270° panel) | 0.75 ms per output frame (`ngen + 1` frames) |
 | Cache work | 0.36 ms a frame, 0.18 ms more for each generated frame after the first |
 
-The mipmaps and the generated frames scale with the game's pixels, and all but
-the cache work with 4 / the HVX threads. At DroidDeck's flow scale of 80 % on a
-Thor (4 HVX threads) at 120 Hz (or 60 Hz where noted):
+The mipmaps, generated frames, and portrait pre-rotation scale with the game's
+pixels, and all but the cache work with 4 / the HVX threads. At DroidDeck's flow
+scale of 80 % on a Thor (4 HVX threads) at 120 Hz (or 60 Hz where noted):
 
-| Game size | Multiplier | Refresh | Estimate | Budget | Tier |
+| Game size | Multiplier | Refresh | Estimate (landscape / portrait) | Budget | Tier |
 |---|---|---|---|---|---|
-| 1920x1080 | x2 | 120 Hz | 20.8 ms | 13.3 ms | 1 |
-| 1920x1080 | x2 | 60 Hz | 20.8 ms | 26.7 ms | 2 |
-| 1280x720 | x2 | 120 Hz | 9.9 ms | 13.3 ms | 2 |
-| 1280x720 | x3 | 120 Hz | 18.6 ms | 20.0 ms | 2 |
-| 1280x720 | x4 | 120 Hz | 27.3 ms | 26.7 ms | 1 |
-| 960x540 | x3 | 120 Hz | 10.9 ms | 20.0 ms | 2 |
-| 960x540 | x4 | 120 Hz | 15.9 ms | 26.7 ms | 2 |
+| 1920x1080 | x2 | 120 Hz | 20.8 / 22.3 ms | 13.3 ms | 1 |
+| 1920x1080 | x2 | 60 Hz | 20.8 / 22.3 ms | 26.7 ms | 2 |
+| 1280x720 | x2 | 120 Hz | 9.9 / 10.6 ms | 13.3 ms | 2 |
+| 1280x720 | x3 | 120 Hz | 18.6 / 19.6 ms | 20.0 ms | 2 |
+| 1280x720 | x4 | 120 Hz | 27.3 / 28.6 ms | 26.7 ms | 1 |
+| 960x540 | x3 | 120 Hz | 10.9 / 11.4 ms | 20.0 ms | 2 |
+| 960x540 | x4 | 120 Hz | 15.9 / 16.6 ms | 26.7 ms | 2 |
 
 If the system refuses to map one of Tier 2's buffers for the NPU, Tier 1 runs for
 30 seconds, then 60, then 90. After four refusals in one NPU session, Tier 1 runs

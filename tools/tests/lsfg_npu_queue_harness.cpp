@@ -886,6 +886,14 @@ static void tier2_budget() {
     assert(host.t2Supported(e720));
     host.configureBudget(3, 0, 120.0f);
     assert(host.t2Supported(e720));
+    // Portrait pre-rotation adds ~1.0 ms at 720p x3: still fits 120 Hz (19.6 <= 20.0 ms), but exceeds a tight 124 Hz
+    // budget (19.35 ms) where landscape (18.6 ms) fits.
+    host.setT2Rot(1);
+    assert(host.t2Supported(e720));
+    host.configureBudget(3, 0, 124.0f);
+    assert(!host.t2Supported(e720));
+    host.setT2Rot(0);
+    assert(host.t2Supported(e720));
     host.configureBudget(4, 0, 120.0f);
     assert(!host.t2Supported(e720));
 

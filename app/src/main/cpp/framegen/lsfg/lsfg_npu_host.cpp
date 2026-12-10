@@ -1013,7 +1013,8 @@ void NpuHost::setT2Callbacks(const lsfg_npu_t2_cb* cb) {
 }
 
 void NpuHost::setT2Rot(int rot) {
-    if (lsfg_npu_pipe* p = pipe()) lsfg_npu_pipe_t2_set_rot(p, rot);
+    t2OutRot_ = (rot == 1 || rot == 3) ? rot : 0;
+    if (g_pipe) lsfg_npu_pipe_t2_set_rot(g_pipe, t2OutRot_);
 }
 
 bool NpuHost::t2Supported(VkExtent2D extent) {
@@ -1045,12 +1046,15 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
         if (!engineReady()) return false;
     }
     if (!lsfg_npu_pipe_t2_ok(g_pipe)) return false;
+    lsfg_npu_pipe_t2_set_rot(g_pipe, t2OutRot_);
     // Gate Tier 2 on the estimated DSP time of one game frame. Per-stage costs on a 4-HVX Hexagon V73 at
     // 1920x1080 with flow at 100 %: mipmaps 1.5 ms (0.85 ms at 1:1, 1.34 ms scaled), flow 8.5 ms (about flow
-    // pixels^0.8), 13.0 ms a generation (11.4-12.1 ms measured), 6.2 ms more a further generation, plus 0.36 ms
-    // of cache work a frame call and 0.18 ms a further call.
-    // At DroidDeck's 80 % flow scale this gives 20.8 ms at 1080p x2 (fits 60 Hz, not 120 Hz), 9.9 ms at 720p x2
-    // (fits 120 Hz; 9.9 ms measured at 75 % flow), 18.6 ms at 720p x3, and 5.9 / 10.9 / 15.9 ms at 540p x2/x3/x4.
+    // pixels^0.8), 13.0 ms a generation (11.4-12.1 ms measured), 6.2 ms more a further generation, 0.75 ms per
+    // output frame when pre-rotating for a portrait panel (ngen + 1 outputs: generated + rotated real), plus
+    // 0.36 ms of cache work a frame call and 0.18 ms a further call.
+    // At DroidDeck's 80 % flow scale this gives 20.8 ms (22.3 portrait) at 1080p x2 (fits 60 Hz, not 120 Hz),
+    // 9.9 ms (10.6 portrait) at 720p x2, 18.6 ms (19.6 portrait) at 720p x3, and 5.9 / 10.9 / 15.9 ms
+    // (6.6 / 11.4 / 16.6 portrait) at 540p x2/x3/x4.
     const int threads = std::max(lsfg_npu_pipe_threads(g_pipe), 1);
     const uint32_t ngen = budgetMult_ >= 2
         ? std::min<uint32_t>(budgetMult_ - 1, (uint32_t)LSFG_NPU_GENS)
@@ -1066,20 +1070,25 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
                                              : (double)extent.width * (double)extent.height;
     const double flowScale = flowPx / ref;
     const double thrScale = 4.0 / (double)threads;
+    const int rotActive = t2OutRot_ ? 1 : 0;
+    const double rotMs = rotActive ? (double)(ngen + 1) * 0.75 * pxScale * thrScale : 0.0;
     const double estMs = (1.5 * pxScale + 8.5 * std::pow(flowScale, 0.8) + (double)ngen * 13.0 * pxScale
                           + (double)(ngen - 1) * 6.2 * pxScale) * thrScale
-                         + 0.36 + (double)(ngen - 1) * 0.18;
+                         + rotMs + 0.36 + (double)(ngen - 1) * 0.18;
     const double budgetMs = (1000.0 * (double)(ngen + 1) / (double)hz) * 0.80;
     if (estMs > budgetMs) {
         const int hzInt = (int)(hz + 0.5f);
         if (t2BudgetLoggedExt_.width != extent.width || t2BudgetLoggedExt_.height != extent.height ||
-            t2BudgetLoggedNgen_ != ngen || t2BudgetLoggedHz_ != hzInt || t2BudgetLoggedThreads_ != threads) {
+            t2BudgetLoggedNgen_ != ngen || t2BudgetLoggedHz_ != hzInt || t2BudgetLoggedThreads_ != threads ||
+            t2BudgetLoggedRot_ != rotActive) {
             t2BudgetLoggedExt_ = extent;
             t2BudgetLoggedNgen_ = ngen;
             t2BudgetLoggedHz_ = hzInt;
             t2BudgetLoggedThreads_ = threads;
-            NLOG("LSFG Native: Tier 2 DSP estimate %.1f ms exceeds %.1f ms frame budget (%ux%u x%u @ %d Hz, %d HVX); using Tier 1",
-                 estMs, budgetMs, extent.width, extent.height, ngen + 1, hzInt, threads);
+            t2BudgetLoggedRot_ = rotActive;
+            NLOG("LSFG Native: Tier 2 DSP estimate %.1f ms exceeds %.1f ms frame budget (%ux%u x%u @ %d Hz, %d HVX%s); using Tier 1",
+                 estMs, budgetMs, extent.width, extent.height, ngen + 1, hzInt, threads,
+                 rotActive ? ", portrait rot" : "");
         }
         return false;
     }

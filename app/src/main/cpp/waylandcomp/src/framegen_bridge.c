@@ -31,6 +31,7 @@ static _Atomic int   g_lsfg_npu;
  * is turned on. Off, the Tier 2 check answers no before it builds or asks anything, and a change of the multiplier
  * (g_cfg_dirty) is left to Tier 1. */
 static _Atomic int   g_t2_on, g_t2_said;
+static _Atomic int   g_t2_rot;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
 static float g_flow = 0.8f, g_refresh_hz;
 static char *g_cache_path;
@@ -760,7 +761,9 @@ void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb) {
 }
 
 void vkp_framegen_t2_set_rot(int rot) {
-    fge_lsfg_npu_t2_set_rot(rot);
+    const int r = (rot == 1 || rot == 3) ? rot : 0;
+    atomic_store(&g_t2_rot, r);
+    if (atomic_load(&g_t2_on) && g_engine_ok) fge_lsfg_npu_t2_set_rot(r);
 }
 
 int vkp_framegen_t2_supported(int w, int h) {
@@ -795,6 +798,7 @@ int vkp_framegen_t2_supported(int w, int h) {
         g_built_fmt = VK_FORMAT_R8G8B8A8_UNORM;
         g_generating_logged = 0;
     }
+    fge_lsfg_npu_t2_set_rot(atomic_load(&g_t2_rot));
     return fge_lsfg_npu_t2_supported((uint32_t)w, (uint32_t)h);
 }
 
