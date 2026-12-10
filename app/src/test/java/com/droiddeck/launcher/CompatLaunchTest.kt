@@ -128,25 +128,7 @@ class CompatLaunchTest {
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 
-    @Test fun refusedShortcutLeavesTheWaitingLaunchIntact() {
-        activity.startActivity(request("first"))
-        val original = waiting()
-        assertNotNull(original)
-        val stopped = SessionState.stopRequested
-        try {
-            SessionState.stopRequested = true
-            launchResolvedShortcut()
-            assertEquals(activity.getString(R.string.linux_app_shortcut_session_busy), ShadowToast.getTextOfLatestToast())
-            assertSame(original, waiting())
-        } finally {
-            SessionState.stopRequested = stopped
-        }
-        protons.protonBusyId = null
-        advance()
-        assertEquals("first", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
-    }
-
-    @Test fun dismissingAShortcutSwitchLetsTheEarlierLaunchContinue() {
+    @Test fun linuxShortcutDoesNotInterruptAnExistingCompatibilityWait() {
         activity.startActivity(request("first"))
         val original = waiting()
         assertNotNull(original)
@@ -154,32 +136,15 @@ class CompatLaunchTest {
         try {
             SessionState.running = true
             launchResolvedShortcut()
-            assertNotNull(ReflectionHelpers.callInstanceMethod<Intent?>(activity, "getPendingSwitch"))
-            protons.protonBusyId = null
-            advance()
+            assertNull(ReflectionHelpers.callInstanceMethod<Intent?>(activity, "getPendingSwitch"))
             assertSame(original, waiting())
-            assertNull(shadowOf(activity).nextStartedActivity)
-            ReflectionHelpers.callInstanceMethod<Void>(activity, "setPendingSwitch",
-                ReflectionHelpers.ClassParameter.from(Intent::class.java, null))
+            assertEquals(activity.getString(R.string.linux_app_shortcut_session_busy), ShadowToast.getTextOfLatestToast())
         } finally {
             SessionState.running = running
         }
-        advance()
-        assertEquals("first", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
-    }
-
-    @Test fun anAcceptedShortcutReplacesTheEarlierWaitingLaunch() {
-        activity.startActivity(request("first"))
-        val original = waiting()
-        assertNotNull(original)
-        activity.startActivity(shortcutRequest())
-        assertNotNull(waiting())
-        assertNotSame(original, waiting())
         protons.protonBusyId = null
         advance()
-        assertEquals(UserApps.SCRIPT_LAUNCHER, shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_PROGRAM))
-        advance()
-        assertNull(shadowOf(activity).nextStartedActivity)
+        assertEquals("first", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
     }
 
     @Test fun anInstallOutsideTheLauncherUsesIndeterminateProgress() {

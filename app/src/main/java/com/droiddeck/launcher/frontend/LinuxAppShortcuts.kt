@@ -3,6 +3,7 @@ package com.droiddeck.launcher.frontend
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Icon
@@ -11,6 +12,8 @@ import android.util.Log
 import android.widget.Toast
 import coil.imageLoader
 import coil.request.ImageRequest
+import com.droiddeck.launcher.FrontEndActivity
+import com.droiddeck.launcher.LauncherIcon
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.UserApps
@@ -43,9 +46,7 @@ internal object LinuxAppShortcuts {
         return true
     }
 
-    fun sessionIntent(intent: Intent, target: Target?) = intent.apply {
-        if (target != null) putExtra(EXTRA_TARGET, target.uri)
-    }
+    fun sessionIntent(intent: Intent, target: Target) = intent.putExtra(EXTRA_TARGET, target.uri)
 
     fun isSessionShortcut(intent: Intent?) = intent?.hasExtra(EXTRA_TARGET) == true
 
@@ -76,6 +77,18 @@ internal object LinuxAppShortcuts {
         return Resolution.Ready(app, target)
     }
 
+    fun launchIntent(context: Context, uri: Uri) = Intent(Intent.ACTION_VIEW, uri, context, FrontEndActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+    private fun info(context: Context, id: String, name: String, intent: Intent, icon: Icon?): ShortcutInfo {
+        val label = name.ifBlank { context.getString(R.string.app_name) }
+        return ShortcutInfo.Builder(context, id)
+            .setActivity(LauncherIcon.activity(context))
+            .setShortLabel(label.take(40)).setLongLabel(label)
+            .setIcon(icon ?: Icon.createWithResource(context, R.mipmap.ic_launcher))
+            .setIntent(intent).build()
+    }
+
     suspend fun pin(activity: Activity, appKey: String) {
         val manager = activity.getSystemService(ShortcutManager::class.java)
         if (manager == null || runCatching { manager.isRequestPinShortcutSupported }.getOrNull() != true) {
@@ -100,8 +113,8 @@ internal object LinuxAppShortcuts {
             (activity.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap?.let(Icon::createWithBitmap)
         }
         val requested = runCatching {
-            manager.requestPinShortcut(PinnedShortcuts.info(activity, target.shortcutId, app.name,
-                PinnedShortcuts.launchIntent(activity, Uri.parse(target.uri)), icon), null)
+            manager.requestPinShortcut(info(activity, target.shortcutId, app.name,
+                launchIntent(activity, Uri.parse(target.uri)), icon), null)
         }.onFailure { Log.w("LinuxAppShortcuts", "Pin request failed", it) }
             .getOrDefault(false)
         if (!requested) Toast.makeText(activity, R.string.linux_app_shortcut_failed, Toast.LENGTH_LONG).show()

@@ -462,6 +462,11 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetZeroCopy(JNIEnv *
 }
 
 JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetMirrorCapture(JNIEnv *env, jclass clazz, jboolean on) {
+    droiddeck_host_mirror_capture(on ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetDisplayBufferDriver(JNIEnv *env, jclass clazz, jboolean on) {
     g_display_buffer_driver = on ? 1 : 0;
     droiddeck_dmabuf_formats_stale();
@@ -915,4 +920,43 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeStreamFrame(JNIEnv *
 JNIEXPORT jint JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeStreamFrames(JNIEnv *env, jclass clazz) {
     return (jint)droiddeck_stream_frames();
+}
+
+
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+extern int droiddeck_frame_worker_grant(int owner, pid_t pid, uint64_t expires, const char *path,
+                                         uint64_t dev, uint64_t ino, uint64_t receipt);
+extern void droiddeck_frame_worker_revoke(int owner, int pid);
+#endif
+
+JNIEXPORT jboolean JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_frameWorkerProbeEnabled(JNIEnv *env, jclass c) {
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_frameWorkerProbeGrant(JNIEnv *env, jclass c,
+        jint owner, jint pid, jlong expires, jstring path, jlong dev, jlong ino, jlong start_ticks) {
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+    if (!path || expires <= 0 || ino <= 0 || start_ticks <= 0) return JNI_FALSE;
+    const char *name = (*env)->GetStringUTFChars(env, path, NULL);
+    if (!name) return JNI_FALSE;
+    int granted = droiddeck_frame_worker_grant(owner, pid, (uint64_t)expires, name, (uint64_t)dev, (uint64_t)ino, (uint64_t)start_ticks);
+    (*env)->ReleaseStringUTFChars(env, path, name);
+    return granted ? JNI_TRUE : JNI_FALSE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_frameWorkerProbeRevoke(JNIEnv *env, jclass c,
+        jint owner, jint pid) {
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+    droiddeck_frame_worker_revoke(owner, pid);
+#endif
 }

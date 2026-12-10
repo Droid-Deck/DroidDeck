@@ -10,16 +10,23 @@ import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.widget.Toast
+import com.droiddeck.launcher.LauncherIcon
+import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.R
 import java.io.File
 
 object GameShortcuts {
-    fun launchIntent(context: Context, gameId: String) =
-        PinnedShortcuts.launchIntent(context, Uri.parse(GameLaunchLink.uri(gameId)))
+    fun launchIntent(context: Context, gameId: String) = Intent(Intent.ACTION_VIEW,
+        Uri.parse(GameLaunchLink.uri(gameId)), context, FrontEndActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     private fun info(context: Context, game: Library.SteamGame): ShortcutInfo {
-        return PinnedShortcuts.info(context, "game:${game.gameIdString}", game.name,
-            launchIntent(context, game.gameIdString), iconBitmap(game)?.let(Icon::createWithBitmap))
+        val name = game.name.ifBlank { context.getString(R.string.app_name) }
+        val icon = iconBitmap(game)?.let(Icon::createWithBitmap) ?: Icon.createWithResource(context, R.mipmap.ic_launcher)
+        return ShortcutInfo.Builder(context, "game:${game.gameIdString}")
+            .setActivity(LauncherIcon.activity(context))
+            .setShortLabel(name.take(40)).setLongLabel(name).setIcon(icon)
+            .setIntent(launchIntent(context, game.gameIdString)).build()
     }
 
     internal fun iconBitmap(game: Library.SteamGame): Bitmap? {

@@ -48,7 +48,7 @@ class LinuxAppShortcutsTest {
             val target = LinuxAppShortcuts.Target(appKey, token)
             assertEquals(target, LinuxAppShortcuts.parse(target.uri))
             assertEquals("linux-app:$token", target.shortcutId)
-            val launch = PinnedShortcuts.launchIntent(context, Uri.parse(target.uri))
+            val launch = LinuxAppShortcuts.launchIntent(context, Uri.parse(target.uri))
             assertTrue(LinuxAppShortcuts.accepts(launch))
             assertFalse(LinuxAppShortcuts.accepts(Intent(Intent.ACTION_SEND, launch.data)))
             assertEquals(FrontEndActivity::class.java.name, launch.component?.className)
@@ -142,7 +142,7 @@ class LinuxAppShortcutsTest {
 
     @Test fun ignoresRecentsAndCrossProcessReplaysButKeepsFreshShortcutTaps() {
         val target = LinuxAppShortcuts.Target("script:demo", token)
-        fun launch() = PinnedShortcuts.launchIntent(context, Uri.parse(target.uri))
+        fun launch() = LinuxAppShortcuts.launchIntent(context, Uri.parse(target.uri))
 
         val fresh = launch()
         assertFalse(LinuxAppShortcuts.discardReplay(fresh, restored = false, savedProcess = null, process = "current"))

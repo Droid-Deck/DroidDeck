@@ -212,7 +212,8 @@ internal fun TabStrip(
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = modifier) {
         if (bumpers) BumperKey("LB", stringResource(R.string.widgets_prev_tab)) { onSelect((selected + tabs.size - 1) % tabs.size) }
         // Centred, the bumpers sit at the edges and the tabs in the middle, as in the bottom bar.
-        Box(if (centered) Modifier.weight(1f) else Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) { Row(
+        Box(if (centered) Modifier.weight(1f) else Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) { androidx.compose.foundation.layout.BoxWithConstraints {
+        if (tabsAsMenu(maxWidth, tabs.size)) TabMenu(tabs, selected, onSelect, focus = focusRequesters) else Row(
             modifier = Modifier.clip(shape).background(colors.surfaceVariant).border(1.dp, pal.line2, shape)
                 .horizontalScroll(scroll).selectableGroup().padding(3.dp),
         ) {
@@ -239,7 +240,7 @@ internal fun TabStrip(
                         .padding(horizontal = tabPadding, vertical = if (compact) 6.dp else 12.dp),
                 )
             }
-        } }
+        } } }
         if (bumpers) BumperKey("RB", stringResource(R.string.widgets_next_tab)) { onSelect((selected + 1) % tabs.size) }
     }
 }
@@ -455,12 +456,13 @@ fun MenuItem(
             .padding(horizontal = 10.dp, vertical = 9.dp),
     ) {
         Text("✓", fontSize = 12.sp, color = pal.signal, modifier = Modifier.width(18.dp).alpha(if (checked) 1f else 0f).clearAndSetSemantics {})
+        val ink = if (checked) pal.signal else colors.onBackground
         if (leading != null) {
-            leading()
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides ink) { leading() }
             Spacer(Modifier.width(8.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(label, fontSize = 13.5.sp, color = if (checked) pal.signal else colors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(label, fontSize = 13.5.sp, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (detail != null) Text(detail, fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
@@ -524,7 +526,7 @@ fun SettingsGroup(title: String, compact: Boolean = false, detail: String? = nul
 }
 
 @Composable
-fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hintLines: Int? = null, stacked: Boolean = false, tightControlSpacing: Boolean = false, control: @Composable () -> Unit) {
+fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hintLines: Int? = null, stacked: Boolean = false, tightControlSpacing: Boolean = false, sideBySide: Boolean = false, control: @Composable () -> Unit) {
     val compact = LocalCompactSettings.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -534,8 +536,8 @@ fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hint
             lineHeight = if (compact) 14.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
             minLines = hintLines ?: 1, maxLines = hintLines ?: Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
     }
-    if (compact && !stacked) Column(
-        modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 10.dp, vertical = 6.dp),
+    if (compact && !stacked && !sideBySide) Column(
+        modifier = Modifier.searchTarget(label).fillMaxWidth().background(bg).padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(label, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground,
@@ -543,8 +545,8 @@ fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hint
             control()
         }
         if (hint != null || hintLines != null) hintText(11.sp)
-    } else if (stacked || LocalNarrowPane.current) Column(
-        modifier = Modifier.fillMaxWidth().background(bg).padding(
+    } else if (stacked || (LocalNarrowPane.current && !sideBySide)) Column(
+        modifier = Modifier.searchTarget(label).fillMaxWidth().background(bg).padding(
             horizontal = if (compact) 10.dp else 14.dp,
             vertical = if (tightControlSpacing) 2.dp else if (compact) 6.dp else 12.dp),
     ) {
@@ -555,7 +557,7 @@ fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hint
         Box(Modifier.padding(top = if (tightControlSpacing) 2.dp else if (compact) 6.dp else 8.dp)) { control() }
     } else Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 14.dp, vertical = 11.dp),
+        modifier = Modifier.searchTarget(label).fillMaxWidth().background(bg).padding(horizontal = 14.dp, vertical = 11.dp),
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
@@ -573,9 +575,10 @@ fun <T> ChoiceRow(
     chipModifier: Modifier = Modifier,
     hintLines: Int? = null,
     stacked: Boolean = false,
+    sideBySide: Boolean = false,
     onPick: (T) -> Unit,
 ) {
-    SettingsRow(label, hint, highlighted = host.open == key, hintLines = hintLines, stacked = stacked) {
+    SettingsRow(label, hint, highlighted = host.open == key, hintLines = hintLines, stacked = stacked, sideBySide = sideBySide) {
         ChoiceChip(host, key, label, options, selected, enabled, note, chipModifier, onPick)
     }
 }
@@ -611,8 +614,8 @@ fun UncertainMark(description: String) {
 }
 
 @Composable
-fun ToggleRow(host: MenuHost, key: String, label: String, hint: String?, checked: Boolean, enabled: Boolean = true, chipModifier: Modifier = Modifier, onChange: (Boolean) -> Unit) =
-    SettingsRow(label, hint) {
+fun ToggleRow(host: MenuHost, key: String, label: String, hint: String?, checked: Boolean, enabled: Boolean = true, chipModifier: Modifier = Modifier, sideBySide: Boolean = false, onChange: (Boolean) -> Unit) =
+    SettingsRow(label, hint, sideBySide = sideBySide) {
         ToggleSwitch(checked, enabled, label, chipModifier.testTag("setting-$key")) { host.open = null; onChange(it) }
     }
 
@@ -659,7 +662,7 @@ fun SliderRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.searchTarget(label).fillMaxWidth()) {
         ValueSlider(value, range, step, enabled, label, format,
             modifier = modifier.padding(horizontal = 6.dp, vertical = 3.dp), onChange = onChange)
         if (hint != null) Text(hint, fontSize = 12.5.sp, color = colors.onSurfaceVariant,
@@ -750,6 +753,7 @@ fun ValueSlider(
 fun MultiRow(
     host: MenuHost, key: String, label: String, hint: String?,
     items: List<Pair<Int, String>>, selected: Set<Int>, enabled: Boolean = true, note: String? = null,
+    sideBySide: Boolean = false,
     onToggle: (Int, Boolean) -> Unit,
 ) {
     val open = host.open == key
@@ -758,7 +762,7 @@ fun MultiRow(
         selected.isEmpty() -> stringResource(R.string.widgets_none)
         else -> stringResource(R.string.widgets_n_of_m, selected.size, items.size)
     }
-    SettingsRow(label, hint, highlighted = open) {
+    SettingsRow(label, hint, highlighted = open, sideBySide = sideBySide) {
         Box {
             ValueChip(summary, open, enabled) { host.open = if (open) null else key }
             AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = label, note = note) { firstItemFocus ->
@@ -772,8 +776,10 @@ fun MultiRow(
 }
 
 @Composable
-fun ActionRow(label: String, hint: String?, button: String, onClick: () -> Unit, progress: Float? = null, modifier: Modifier = Modifier) {
-    SettingsRow(label, hint) { SecondaryButton(button, modifier = modifier, progress = progress, onClick = onClick) }
+fun ActionRow(label: String, hint: String?, button: String, onClick: () -> Unit, progress: Float? = null, modifier: Modifier = Modifier, sideBySide: Boolean = false) {
+    SettingsRow(label, hint, sideBySide = sideBySide) {
+        SecondaryButton(button, compact = sideBySide, modifier = modifier, progress = progress, onClick = onClick)
+    }
 }
 
 @Composable
