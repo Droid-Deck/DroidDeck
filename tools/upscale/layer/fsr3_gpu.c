@@ -62,6 +62,14 @@ typedef struct {
     uint64_t last_use;       /* g->dispatches when last returned */
     WlRetireToken tok;       /* newest recording that bound it */
 } F3ViewEnt;
+/* Replaced targets, kept until no recording that can still run used a set written for one of their generations
+ * (another recording the game keeps executable does not hold them). With F3_OLD_MAX groups waiting, the targets are
+ * not replaced and the frame falls back. */
+#define F3_OLD_MAX 16
+typedef struct {
+    F3Img img[3];
+    uint32_t gen_lo, gen_hi; /* targets_gen values of the sets that may reference them */
+} F3OldTargets;
 
 struct WlFsr3Gpu {
     WlVkDispatch vk;
@@ -90,7 +98,9 @@ struct WlFsr3Gpu {
     F3Img dummy_img;
     int targets_ok;          /* every target above exists */
     uint32_t targets_gen;    /* bumped whenever the targets are replaced */
-    WlRetireToken targets_tok;   /* newest recording that used the targets */
+    uint32_t lr_gen, hr_gen; /* first targets_gen of the render-size / output-size targets */
+    F3OldTargets old[F3_OLD_MAX];
+    int nold;
 
     uint32_t frame_idx;
     uint64_t dispatches;
@@ -188,12 +198,30 @@ static void f3_destroy_img(const WlVkDispatch *vk, F3Img *im) {
     memset(im, 0, sizeof *im);
 }
 
-// A replaced target goes once every recording that used the targets is done.
-static void f3_retire_img(WlFsr3Gpu *g, F3Img *im) {
-    wl_retire_defer_destroy(g->vk.retire, g->targets_tok, WL_RETIRE_IMAGE_VIEW, (uint64_t)(uintptr_t)im->view);
-    wl_retire_defer_destroy(g->vk.retire, g->targets_tok, WL_RETIRE_IMAGE, (uint64_t)(uintptr_t)im->img);
-    wl_retire_defer_destroy(g->vk.retire, g->targets_tok, WL_RETIRE_MEMORY, (uint64_t)(uintptr_t)im->mem);
-    memset(im, 0, sizeof *im);
+// Moves a target group out of use. Its images were bound only through sets written for generations gen_lo..now.
+static void f3_retire_group(WlFsr3Gpu *g, F3Img *a, F3Img *b, F3Img *c, uint32_t gen_lo) {
+    if (!a->img && !b->img && (!c || !c->img)) return;
+    F3OldTargets *o = &g->old[g->nold++];
+    memset(o, 0, sizeof *o);
+    o->img[0] = *a; o->img[1] = *b;
+    if (c) o->img[2] = *c;
+    o->gen_lo = gen_lo;
+    o->gen_hi = g->targets_gen;
+    memset(a, 0, sizeof *a); memset(b, 0, sizeof *b);
+    if (c) memset(c, 0, sizeof *c);
+}
+
+// Destroys the replaced groups no recording that can still run references.
+static void f3_free_old(WlFsr3Gpu *g) {
+    for (int i = 0; i < g->nold;) {
+        F3OldTargets *o = &g->old[i];
+        int busy = 0;
+        for (int s = 0; s < g->ds_n && !busy; s++)
+            busy = g->ds_gen[s] >= o->gen_lo && g->ds_gen[s] <= o->gen_hi && !wl_retire_done(g->vk.retire, g->ds_tok[s]);
+        if (busy) { i++; continue; }
+        for (int k = 0; k < 3; k++) f3_destroy_img(&g->vk, &o->img[k]);
+        g->old[i] = g->old[--g->nold];
+    }
 }
 
 static VkShaderModule f3_load_spv(const WlVkDispatch *vk, const char *dir, const char *name) {
@@ -417,32 +445,34 @@ static int f3_pick_set(WlFsr3Gpu *g, int par) {
     return (int)(2u * h) + par;
 }
 
-static int f3_ensure_targets(WlFsr3Gpu *g, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
+// NULL = ready, else the reason the frame falls back.
+static const char *f3_ensure_targets(WlFsr3Gpu *g, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
     int lr_changed = (!g->targets_ok || !g->dilated_mv.img || g->dilated_mv.w != rw || g->dilated_mv.h != rh);
     int hr_changed = (!g->targets_ok || !g->out_img.img || g->out_img.w != ow || g->out_img.h != oh);
-    if (!lr_changed && !hr_changed) return 1;
+    if (!lr_changed && !hr_changed) return NULL;
+    if (g->nold + lr_changed + hr_changed > F3_OLD_MAX) return "fsr3_targets_busy";
     g->targets_ok = 0;
 
     // Sets still pointing at replaced targets are rewritten only when picked again, once their recording is done.
     const VkImageUsageFlags rw_use = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     const VkImageUsageFlags out_use = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
+    // New targets join generation targets_gen + 1; one left from a failed call was never bound (empty range).
     if (lr_changed) {
-        f3_retire_img(g, &g->dilated_mv);
-        f3_retire_img(g, &g->lock_mask);
+        f3_retire_group(g, &g->dilated_mv, &g->lock_mask, NULL, g->lr_gen);
+        g->lr_gen = g->targets_gen + 1u;
         if (!f3_create_img(&g->vk, &g->dilated_mv, rw, rh, VK_FORMAT_R16G16_SFLOAT, rw_use) ||
             !f3_create_img(&g->vk, &g->lock_mask,  rw, rh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use)) {
-            return 0;
+            return "fsr3_alloc_failed";
         }
     }
     if (hr_changed) {
-        f3_retire_img(g, &g->hist_img[0]);
-        f3_retire_img(g, &g->hist_img[1]);
-        f3_retire_img(g, &g->out_img);
+        f3_retire_group(g, &g->hist_img[0], &g->hist_img[1], &g->out_img, g->hr_gen);
+        g->hr_gen = g->targets_gen + 1u;
         if (!f3_create_img(&g->vk, &g->hist_img[0], ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use) ||
             !f3_create_img(&g->vk, &g->hist_img[1], ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use) ||
             !f3_create_img(&g->vk, &g->out_img,     ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, out_use)) {
-            return 0;
+            return "fsr3_alloc_failed";
         }
         g->need_reset = 1;
     }
@@ -451,7 +481,7 @@ static int f3_ensure_targets(WlFsr3Gpu *g, uint32_t rw, uint32_t rh, uint32_t ow
     g->targets_ok = 1;
 
     F3_LOGI("GPU FSR 3.1 targets ready (render=%ux%u -> output=%ux%u)", rw, rh, ow, oh);
-    return 1;
+    return NULL;
 }
 
 WlFsr3Gpu *wl_fsr3_gpu_create(const WlVkDispatch *vk, const char *fsr4_dir) {
@@ -606,8 +636,10 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
     }
 
     wl_retire_poll(g->vk.retire);
-    if (!f3_ensure_targets(g, rw, rh, ow, oh)) {
-        if (out_reason) *out_reason = "fsr3_alloc_failed";
+    f3_free_old(g);
+    const char *t_why = f3_ensure_targets(g, rw, rh, ow, oh);
+    if (t_why) {
+        if (out_reason) *out_reason = t_why;
         return 0;
     }
 
@@ -675,7 +707,6 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
     }
     if (g->ds_gen[slot] != g->targets_gen) f3_write_targets(g, slot);
     g->ds_tok[slot] = tok;
-    g->targets_tok = f3_tok_max(g->targets_tok, tok);
 
     const WlVkDispatch *vk = &g->vk;
     if (!g->dummy_img.inited) {
@@ -920,6 +951,8 @@ void wl_fsr3_gpu_destroy(WlFsr3Gpu *g) {
     for (int i = 0; i < g->vcache_n; i++) {
         if (g->vcache[i].view) vk->DestroyImageView(vk->device, g->vcache[i].view, NULL);
     }
+    for (int i = 0; i < g->nold; i++)
+        for (int k = 0; k < 3; k++) f3_destroy_img(vk, &g->old[i].img[k]);
     f3_destroy_img(vk, &g->dilated_mv);
     f3_destroy_img(vk, &g->lock_mask);
     f3_destroy_img(vk, &g->hist_img[0]);
