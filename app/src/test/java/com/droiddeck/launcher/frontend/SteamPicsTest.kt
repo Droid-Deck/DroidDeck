@@ -192,7 +192,6 @@ class SteamPicsTest {
         assertTrue(SteamAppInfo.lookup(app, listOf(200, 201)))
         assertEquals(listOf(listOf(200, 201)), picsCalls)
 
-        // Updating appinfo.vdf mtime re-checks local vdf misses but keeps recent picsAt cooldown.
         writeMultiV29Appinfo(vdf, listOf(Triple(100, "Other", 10), Triple(200, "Now Local", 10)))
         vdf.setLastModified(1_000_000_100_000L)
         assertTrue(SteamAppInfo.needLookup(app, listOf(200, 201)).isEmpty())
@@ -236,7 +235,6 @@ class SteamPicsTest {
         worker.start()
         assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
 
-        // state() and info() must proceed while PICS I/O is blocked, and a concurrent local hit must survive a PICS miss.
         assertEquals("hit", SteamAppInfo.state(app, 1145360))
         writeMultiV29Appinfo(vdf, listOf(Triple(1145360, "Hades", 10), Triple(888, "Resolved Locally", 10)))
         vdf.setLastModified(1_000_000_100_000L)
@@ -267,7 +265,6 @@ class SteamPicsTest {
         cacheFile.writeText("""{"1145360":{"at":1,"mtime":0,"name":"Cached Hades","depots":[]}}""")
         assertEquals("hit", SteamAppInfo.state(app, 1145360))
 
-        // Block AtomicFile.startWrite() by placing a non-empty directory at the .new path; resolved batch names must survive.
         val blocker = File(cacheFile.path + ".new").apply { mkdirs(); File(this, "keep").writeText("x") }
         try {
             val resolved = SteamAppInfo.infos(app, listOf(1145360, 2054970))
@@ -289,7 +286,6 @@ class SteamPicsTest {
             .putInt(1145360).putInt(body.size).put(body).putInt(0).array()
         val head = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
             .putInt(0x07564429).putInt(1).putLong(16L + recs.size).array()
-        // count = 1 with 0 trailing bytes -> unreadable v29 string table.
         val brokenTable = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(1).array()
         vdf.parentFile!!.mkdirs()
         vdf.writeBytes(head + recs + brokenTable)
@@ -310,7 +306,6 @@ class SteamPicsTest {
             write(0x08); write(0x08); write(0x08)
         }.toByteArray()
         val body1 = ByteArray(60) + kv1
-        // Second record declares size=5000 bytes, extending past tableAt (truncated record).
         val recs = ByteArrayOutputStream().apply {
             write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(10).putInt(body1.size).array())
             write(body1)

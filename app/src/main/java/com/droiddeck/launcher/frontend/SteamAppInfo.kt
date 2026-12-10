@@ -140,7 +140,6 @@ object SteamAppInfo {
     }
 
     private fun fileStamp(file: File): FileStamp? {
-        // AtomicFile restores from .bak on openRead(), so bypass the cache whenever a backup exists.
         if (File(file.path + ".bak").exists()) return null
         val path = file.absolutePath
         if (!file.exists()) return FileStamp(path, exists = false, mtime = null, fallbackMtime = 0L, length = 0L, fileKey = null)
@@ -186,7 +185,6 @@ object SteamAppInfo {
 
     private fun writeCache(context: Context, cache: JSONObject): Boolean {
         val file = File(context.filesDir, CACHE)
-        // Leave cached invalidated after finishWrite() so the next read observes only what was committed on disk.
         cached = null
         val atomic = AtomicFile(file)
         var out: FileOutputStream? = null
