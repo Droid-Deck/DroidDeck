@@ -512,10 +512,14 @@ object UpscaleComponent {
         runCatching {
             val dir = runDir(context).apply { mkdirs() }
             val ctrl = File(dir, "ctrl")
-            val staged = File(dir, "ctrl.tmp")
+            val staged = File.createTempFile("ctrl.", ".tmp", dir)
             val effective = GameUpscaler.effectiveEngine(engine, npuArch() != null)
-            staged.writeText(GameUpscaler.controlText(effective, sharpness, npuSync, enabled))
-            staged.renameTo(ctrl)
+            try {
+                staged.writeText(GameUpscaler.controlText(effective, sharpness, npuSync, enabled))
+                if (!staged.renameTo(ctrl)) throw java.io.IOException("could not replace $ctrl")
+            } finally {
+                staged.delete()
+            }
         }.onFailure { Log.w(TAG, "could not write the upscaler control file", it) }
     }
 
