@@ -507,6 +507,13 @@ object UpscaleComponent {
         return st.enabled && !st.active
     }
 
+    /** The in-game menu's changes, one after another in the order picked: the last pick sets both the live engine and the saved choice. */
+    private val liveChanges = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "upscale-live") }
+
+    fun inOrder(change: () -> Unit) {
+        liveChanges.execute { runCatching(change).onFailure { Log.w(TAG, "upscaler change failed", it) } }
+    }
+
     /** Live switch while a game runs: the layer polls this file (fsr4_layer.c read_live_ctrl). */
     fun writeControl(context: Context, engine: GameUpscaler.Engine, sharpness: Int, npuSync: Boolean, enabled: Boolean = true) {
         runCatching {
