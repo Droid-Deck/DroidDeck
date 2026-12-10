@@ -23,6 +23,7 @@ import os
 import pickle
 import struct
 import sys
+import tempfile
 from pathlib import Path
 import numpy as np
 
@@ -442,10 +443,12 @@ def build_fsr411_full_wpack(L: dict, name: str, native_s8: bool) -> bytes:
 
 
 def publish(path: Path, data: bytes):
+    # Stage in a temp dir only this run uses, so another run on the same out_dir cannot rewrite it first.
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=f".{path.name}.") as staging:
+        tmp = Path(staging) / path.name
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
 
 
 HALO = 1
