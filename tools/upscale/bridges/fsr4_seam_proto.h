@@ -46,6 +46,7 @@ enum {
 #define WLFSR4_CTRL_SYNC_BIT        (1ULL << 9)
 #define WLFSR4_CTRL_SHARP_SHIFT     16u
 #define WLFSR4_CTRL_SHARP_MASK      0xFFFFULL /* sharpness * 1000 */
+#define WLFSR4_CTRL_VALID_BIT       (1ULL << 63) /* set in every value the layer publishes; 0 = not published yet (launch setting) */
 
 // Ack flags written by the Vulkan layer into mailbox->ack
 #define WLFSR4_ACK_WORK_BIT         0x8000000000000000ULL /* real GPU/NPU work recorded */

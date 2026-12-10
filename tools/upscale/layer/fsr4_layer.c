@@ -691,7 +691,7 @@ static void touch_pacer_heartbeat(void) {
 }
 
 static uint64_t pack_live_ctrl(const LiveCtrlState *c) {
-    uint64_t v = ((uint64_t)(c->backend & 0xFF));
+    uint64_t v = WLFSR4_CTRL_VALID_BIT | ((uint64_t)(c->backend & 0xFF));
     if (c->enabled) v |= WLFSR4_CTRL_ENABLED_BIT;
     if (c->npu_sync) v |= WLFSR4_CTRL_SYNC_BIT;
     float sh = c->sharpness;

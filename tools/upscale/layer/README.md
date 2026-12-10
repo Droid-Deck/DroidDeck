@@ -10,6 +10,9 @@ upstream bridge DLLs work against this layer. Protocol version 4 (the version a 
 mailbox) adds one ack bit, `WLFSR4_ACK_UNSUPPORTED_BIT`: the frame cannot be copied, so the bridge must not
 copy it either. Older bridges (version 3, upstream's) never get that bit: such a frame is acked to them as
 work, so they record nothing, and the layer logs once that the bridges should be restaged.
+Every live control word the layer publishes into the mailbox carries `WLFSR4_CTRL_VALID_BIT`, so it is never 0
+(FSR 3.1 is backend 0): the bridges read 0 as "nothing published yet" and use their launch setting. Bridges that
+do not know the bit only mask the backend and on/off bits, so they read the same values as before.
 
 Layer name `VK_LAYER_DROIDDECK_upscale`, library `libVkLayer_droiddeck_upscale.so`, implicit layer.
 The manifest template `VK_LAYER_DROIDDECK_upscale.json` turns it on with `DROIDDECK_UPSCALE=1` and
