@@ -400,15 +400,17 @@ private fun FanGroup(host: MenuHost, ui: PowerUiState, config: PowerConfig, trac
         FanMode.SMART to stringResource(R.string.power_fan_smart), FanMode.SPORT to stringResource(R.string.power_fan_sport),
         FanMode.STEADY to stringResource(R.string.power_fan_steady), FanMode.CURVE to stringResource(R.string.power_fan_curve),
     ).filter { ui.fanScaled || it.first.vendorMode != null || it.first == FanMode.STOCK }
-    val hint = when (config.fan) {
+    // A saved Steady or Curve on a fan without a duty scale runs as Stock; show what runs, keep the saved choice.
+    val fan = if (!ui.fanScaled && config.fan.vendorMode == null) FanMode.STOCK else config.fan
+    val hint = when (fan) {
         FanMode.STOCK -> R.string.power_fan_stock_hint
         FanMode.QUIET, FanMode.SMART, FanMode.SPORT -> R.string.power_fan_vendor_hint
         FanMode.STEADY -> R.string.power_fan_steady_hint
         FanMode.CURVE -> R.string.power_fan_curve_hint
     }
     val labels = rememberLabels()
-    SettingsGroup(stringResource(R.string.power_fan_title), key = "power-fan", detail = (modes.firstOrNull { it.first == config.fan } ?: modes.first()).second) {
-        ChoiceRow(host, "power-fan-mode", stringResource(R.string.power_fan_mode), stringResource(hint), modes, config.fan,
+    SettingsGroup(stringResource(R.string.power_fan_title), key = "power-fan", detail = (modes.firstOrNull { it.first == fan } ?: modes.first()).second) {
+        ChoiceRow(host, "power-fan-mode", stringResource(R.string.power_fan_mode), stringResource(hint), modes, fan,
             chipModifier = track("power-fan-mode")) { save(config.copy(fan = it)) }
         if (config.fan == FanMode.STEADY && ui.fanScaled) SliderRow(
             stringResource(R.string.power_fan_target), null, config.fanTargetC, 55..90, step = 1,

@@ -69,6 +69,7 @@ object PowerManager {
     private const val REFUSED_LIMIT = 3
     private const val GPU_PRESSURE = 0.5
     private const val GPU_FLOOR = 0.35
+    private const val FAN_FALLBACK = 50
     private const val CPU_FLOOR = 0.35
     private const val MAIN_FLOOR = 0.5
     private const val VENDOR_FAN = -100
@@ -164,9 +165,9 @@ object PowerManager {
         frameTask = null
         runCatching {
             worker.submit {
-                restore(context)
+                restore(context, endPause = true)
                 ui.active = false
-                ui.paused = null
+                decision = PowerStore.foreignChoice(context)
             }.get(STOP_WAIT_S, TimeUnit.SECONDS)
         }.onFailure { Log.w(TAG, "restore at session end did not finish; the watchdog will", it) }
     }
@@ -183,7 +184,10 @@ object PowerManager {
 
     fun update(context: Context, config: PowerConfig, perGame: Boolean = ui.perGame) {
         ui.config = config
+        val target = game
         post {
+            // Focus can move to another game before this runs; an edit made on one game's page never lands on another.
+            if (game != target) return@post
             PowerStore.save(context, game, config, perGame)
             ui.config = config
             ui.perGame = PowerStore.hasGameConfig(context, game)
@@ -214,7 +218,7 @@ object PowerManager {
             val off = ui.config.copy(enabled = false, fan = FanMode.STOCK)
             PowerStore.save(context, game, off, perGame = false)
             ui.config = off
-            restore(context)
+            restore(context, endPause = true)
             ui.active = false
         }
     }
@@ -233,17 +237,17 @@ object PowerManager {
             PowerStore.setForeignChoice(context, null)
             decision = null
             ui.foreignChoice = null
-            restore(context)
+            restore(context, endPause = true)
             ui.foreignPending = ui.foreign.isNotEmpty()
             ui.active = false
         }
     }
 
+    /** Starts over from what is there now: a fresh baseline and watchdog, as at the start of a game. */
     fun resume() {
         post {
-            ui.paused = null
-            applied = null
-            refused = 0
+            val context = appContext ?: return@post
+            restore(context, endPause = true)
         }
     }
 
@@ -292,14 +296,27 @@ object PowerManager {
         val stale = PowerSnapshot.decode(PowerStore.snapshot(context)) ?: return
         val w = PowerWriters.pick(context)
         val hw = HardwareProbe.read(if (w != null) PrivilegedSysFs(w) else RealSysFs)
-        if (w != null && hw.supported) {
-            w.run(PowerScripts.restore(hw, stale).joinToString("\n"))
-            stale.performanceMode?.let { PowerDevice.set(w, it) }
-            stale.fan?.let { PowerFan.restore(w, it) }
-            w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
+        if (w == null || !hw.supported) {
+            Log.w(TAG, "state left over from an earlier session; kept until it can be restored")
+            return
         }
+        var ok = w.run(PowerScripts.restore(hw, stale).joinToString("\n"))
+        stale.performanceMode?.let { ok = PowerDevice.set(w, it) && ok }
+        stale.fan?.let { ok = PowerFan.restore(w, it) && ok }
+        if (!ok) {
+            Log.w(TAG, "could not restore all the state left over from an earlier session; trying again next time")
+            return
+        }
+        w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
         PowerStore.setSnapshot(context, null)
         Log.w(TAG, "restored state left over from an earlier session")
+    }
+
+    /** Any display that is on counts, so a game shown on an external display is not put to sleep with the phone. */
+    private fun screenOn(context: Context): Boolean {
+        if (context.getSystemService(android.os.PowerManager::class.java)?.isInteractive != false) return true
+        val displays = context.getSystemService(android.hardware.display.DisplayManager::class.java)?.displays.orEmpty()
+        return displays.any { it.state == android.view.Display.STATE_ON }
     }
 
     private fun countFrames() {
@@ -316,11 +333,11 @@ object PowerManager {
         val context = appContext ?: return
         val activeGame = currentGame()
         if (activeGame != game) {
-            if (saved != null) restore(context)
+            if (saved != null) restore(context, endPause = false)
             reloadConfig()
         }
         ui.live = readLive(context)
-        val screenOn = context.getSystemService(android.os.PowerManager::class.java)?.isInteractive ?: true
+        val screenOn = screenOn(context)
         val scene = PowerProfiles.scene(
             screenOn, ui.sleep, activeGame, SessionState.mode == SessionService.MODE_STEAM, ui.menus, ui.config,
         )
@@ -339,7 +356,7 @@ object PowerManager {
         val w = writer
         if (hw == null || !hw.supported || w == null || scene == PowerScene.NONE ||
             ui.foreignPending || decision == ForeignChoice.READ_ONLY) {
-            if (saved != null) restore(context)
+            if (saved != null) restore(context, endPause = false)
             ui.active = false
             return
         }
@@ -350,9 +367,14 @@ object PowerManager {
         if (read != null && last != null && !sameCeilings(read, last)) {
             ui.paused = PowerPause.SOMETHING_ELSE
             ownershipLost = true
-            // Neither the watchdog nor the next start may write the old values over the other tool's.
-            w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
-            PowerStore.setSnapshot(context, null)
+            // The limits are the other tool's now: the watchdog and the next start keep only what DroidDeck still
+            // owns (fan, governor, performance mode), so neither writes the old limits over the other tool's.
+            saved?.let { s ->
+                val owned = s.copy(limits = Limits(emptyMap(), null))
+                saved = owned
+                PowerStore.setSnapshot(context, PowerSnapshot.encode(owned))
+                watch(hw, w, owned, launch = false)
+            }
             Log.w(TAG, "a limit was changed by something else; stopped writing and left the limits to it")
             return
         }
@@ -361,7 +383,7 @@ object PowerManager {
         if (key != configKey) {
             configKey = key
             governor = null
-            fanApplied = -1
+            fanApplied = Int.MIN_VALUE
             if (config.mode == PowerMode.AUTO && scene == PowerScene.GAME) targetListener(config.targetFps) else targetListener(0)
         }
         val wanted = when (config.mode) {
@@ -377,6 +399,11 @@ object PowerManager {
 
     /** Records everything that is about to change. False when it could not be read, and then nothing is written. */
     private fun begin(context: Context, hw: Hardware, w: PowerWriter): Boolean {
+        // An earlier restore that did not finish goes first, or its leftovers would become the new baseline.
+        if (PowerStore.snapshot(context) != null) {
+            recover(context)
+            if (PowerStore.snapshot(context) != null) return false
+        }
         val before = HardwareProbe.limits(fs, hw) ?: return false
         val modes = w.readMany(PowerScripts.nodes(hw), "stat -c %a").mapNotNull { (path, mode) -> mode?.let { path to it } }.toMap()
         val fan = if (fanInfo != null) PowerFan.save(w) else null
@@ -572,8 +599,9 @@ object PowerManager {
         val percent = when (mode) {
             FanMode.STOCK -> -1
             FanMode.QUIET, FanMode.SMART, FanMode.SPORT -> VENDOR_FAN - vendor!!
-            FanMode.STEADY -> PowerFan.safe(fanHold.tick(soc ?: return, config.fanTargetC), soc, status)
-            FanMode.CURVE -> PowerFan.safe(config.fanCurve.duty(soc ?: return, config.fanShiftC), soc, status)
+            // Without a chip reading the last duty stays, still under Android's own thermal floor.
+            FanMode.STEADY -> PowerFan.safe(soc?.let { fanHold.tick(it, config.fanTargetC) } ?: lastDuty(), soc, status)
+            FanMode.CURVE -> PowerFan.safe(soc?.let { config.fanCurve.duty(it, config.fanShiftC) } ?: lastDuty(), soc, status)
         }
         if (percent == fanApplied) return
         if (vendor != null) {
@@ -585,22 +613,27 @@ object PowerManager {
         fanApplied = percent
     }
 
-    private fun restore(context: Context) {
+    private fun lastDuty(): Int = fanApplied.takeIf { it >= 0 } ?: FAN_FALLBACK
+
+    private fun restore(context: Context, endPause: Boolean) {
         val hw = ui.hardware
         val before = saved
         val w = writer
+        var ok = true
         if (hw != null && before != null && w != null) {
             // Limits another tool has since changed are its own now: writing the snapshot back would undo its work.
-            if (!ownershipLost) w.run(PowerScripts.restore(hw, before).joinToString("\n"))
-            else if (before.governors.isNotEmpty() && appliedGovernor != null) w.run(PowerScripts.governors(hw, before.governors, before.modes).joinToString("\n"))
+            if (!ownershipLost) ok = w.run(PowerScripts.restore(hw, before).joinToString("\n"))
+            else if (before.governors.isNotEmpty() && appliedGovernor != null) ok = w.run(PowerScripts.governors(hw, before.governors, before.modes).joinToString("\n"))
             // The vendor sets its own fan mode whenever the performance mode changes, so the fan goes back last.
-            if (appliedDeviceMode != null) before.performanceMode?.let { PowerDevice.set(w, it) }
-            if (touchedFan) before.fan?.let { PowerFan.restore(w, it) }
-            w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
-        }
+            if (appliedDeviceMode != null) before.performanceMode?.let { ok = PowerDevice.set(w, it) && ok }
+            if (touchedFan) before.fan?.let { ok = PowerFan.restore(w, it) && ok }
+            // A restore that did not fully run keeps the watchdog and the snapshot, so a later start tries again.
+            if (ok) w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
+        } else if (before != null) ok = false
         val wasActive = before != null
         ownershipLost = false
-        ui.paused = null
+        // A pause lasts until the user resumes, the session ends or the user changes the decision; a game change keeps it.
+        if (endPause) ui.paused = null
         appliedDeviceMode = null
         resumeOwnBoosts(context)
         appliedGovernor = null
@@ -611,7 +644,7 @@ object PowerManager {
         fanApplied = -1
         refused = 0
         configKey = ""
-        PowerStore.setSnapshot(context, null)
+        if (ok) PowerStore.setSnapshot(context, null) else Log.w(TAG, "restore did not fully run; kept for the next start")
         if (wasActive) targetListener(0)
         val read = if (hw != null && hw.supported) HardwareProbe.limits(fs, hw) else null
         ui.current = read

@@ -70,14 +70,18 @@ internal object PowerScripts {
      * and the loop is started in a session of its own with nothing attached to the service's shell.
      */
     fun watchdog(lines: List<String>, pid: Int, marker: String, file: String, loop: String, launch: Boolean = true): List<String> = buildList {
-        add(if (launch) "rm -f $file $loop; echo 1 > $marker" else "rm -f $file")
+        // The restore is built beside the live one and moved into place in one step, so a loop that fires mid-rebuild
+        // always finds a whole script.
+        val next = "$file.new"
+        add(if (launch) "rm -f $next $loop; echo 1 > $marker" else "rm -f $next")
         fun append(text: String, target: String) {
             val chunks = text.chunked(WATCH_CHUNK)
             chunks.forEachIndexed { i, chunk ->
                 add(if (i < chunks.lastIndex) "printf '%s' '$chunk' >> $target" else "echo '$chunk' >> $target")
             }
         }
-        for (line in lines) append(line, file)
+        for (line in lines) append(line, next)
+        add("mv -f $next $file")
         if (!launch) return@buildList
         append("while [ -e /proc/$pid ] && [ -e $marker ]; do sleep 2; done; [ -e $marker ] && sh $file; rm -f $marker $file $loop", loop)
         add("setsid sh $loop </dev/null >/dev/null 2>&1 &")

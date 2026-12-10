@@ -97,11 +97,19 @@ class PowerScriptsTest {
         val watch = PowerScripts.watchdog(lines, 99, "/data/local/tmp/ddpw.m", "/data/local/tmp/ddpw.sh", "/data/local/tmp/ddpw.w")
         assertTrue(watch.all { it.length <= PowerWriter.MAX_COMMAND })
         val rebuilt = StringBuilder()
-        for (command in watch.drop(1).dropLast(1).filter { it.endsWith("ddpw.sh") }) {
+        assertTrue(watch.contains("mv -f /data/local/tmp/ddpw.sh.new /data/local/tmp/ddpw.sh"))
+        for (command in watch.filter { it.endsWith(">> /data/local/tmp/ddpw.sh.new") }) {
             val body = Regex("""^(printf '%s'|echo) '(.*)' >> \S+$""").find(command)!!
             rebuilt.append(body.groupValues[2])
             if (body.groupValues[1] == "echo") rebuilt.append("\n")
         }
         assertEquals(lines.joinToString("\n") + "\n", rebuilt.toString())
+    }
+
+    @Test fun aRebuildWithoutLaunchingWritesBesideTheLiveScriptAndMovesItIn() {
+        val watch = PowerScripts.watchdog(listOf("echo 1 > /x"), 7, "/m", "/f.sh", "/w", launch = false)
+        assertEquals("rm -f /f.sh.new", watch.first())
+        assertEquals("mv -f /f.sh.new /f.sh", watch.last())
+        assertTrue(watch.none { it.contains("setsid") || it.contains(">> /w") || it.contains(">> /f.sh ") })
     }
 }
