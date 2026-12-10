@@ -1740,16 +1740,22 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
                             *slash = '\0';
                             mkdir(arch_dir, 0755);
                         }
-                        snprintf(tmp_path, sizeof tmp_path, "%s.tmp", dst_path);
-                        FILE *f = fopen(tmp_path, "wb");
-                        if (f && fwrite(bin_out, 1, (size_t)written, f) == (size_t)written) {
-                            fclose(f);
-                            rename(tmp_path, dst_path);
+                        // Prepare (its own process) and a game can build the same cache at once: each writer
+                        // gets its own temp file and only a complete one is renamed into place.
+                        snprintf(tmp_path, sizeof tmp_path, "%s.XXXXXX", dst_path);
+                        int fd = mkstemp(tmp_path);
+                        FILE *f = NULL;
+                        if (fd >= 0) {
+                            f = fdopen(fd, "wb");
+                            if (!f) close(fd);
+                        }
+                        int saved = f && fwrite(bin_out, 1, (size_t)written, f) == (size_t)written;
+                        if (f && fclose(f) != 0) saved = 0;
+                        if (saved && rename(tmp_path, dst_path) == 0) {
                             F4_LOGI("Saved compiled Hexagon HTP binary cache: %s (%llu B)",
                                     dst_path, (unsigned long long)written);
                         } else {
-                            if (f) fclose(f);
-                            unlink(tmp_path);
+                            if (fd >= 0) unlink(tmp_path);
                             set_qnn_err("qnn_save_cache");
                             ok = 0;
                         }
