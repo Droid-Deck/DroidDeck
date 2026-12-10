@@ -347,26 +347,28 @@ static struct addrinfo *alloc_addrinfo(const char *node, int family, const void 
 // The direct native runtime has no chroot: glibc's internal open/connect calls do not
 // use the guest path wrappers. Send the same host request as glibc, with the actual
 // socket path inside the selected rootfs. No DNS name leaves the device here.
-static int dns_lookup(const char *name, int qtype, unsigned char *out, int *server) {
-    if (!name || !out) return -1;
+enum { DNS_HIT, DNS_MISS, DNS_RETRY };
+
+static int dns_lookup(const char *name, int qtype, unsigned char *out) {
+    if (!name || !out) return DNS_MISS;
     int family = qtype == DDNATV_DNS_TYPE_AAAA ? AF_INET6 : AF_INET;
     size_t address_size = family == AF_INET6 ? 16 : 4;
-    if (inet_pton(family, name, out) == 1) return 0;
+    if (inet_pton(family, name, out) == 1) return DNS_HIT;
     size_t key_size = strlen(name) + 1;
-    if (key_size < 2 || key_size > 1024) return -1;
+    if (key_size < 2 || key_size > 1024) return DNS_MISS;
 
     init_ddnatv_hook();
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
     int len = snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/run/nscd/socket", g_ddnatv_root);
-    if (!g_ddnatv_root[0] || len >= (int)sizeof(addr.sun_path)) return -1;
+    if (!g_ddnatv_root[0] || len >= (int)sizeof(addr.sun_path)) return DNS_RETRY;
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) return -1;
+    if (fd < 0) return DNS_RETRY;
     struct timeval timeout = {.tv_sec = 2};
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     // Use the real connect so the absolute, already translated path is not rewritten.
     int (*real_connect)(int, const struct sockaddr *, socklen_t) = dlsym(RTLD_NEXT, "connect");
-    int result = -1;
+    int result = DNS_RETRY;
     if (!real_connect || real_connect(fd, (const struct sockaddr *)&addr, sizeof(addr)) != 0) goto done;
 
     // nscd request header: protocol v2, GETHOSTBYNAME/GETHOSTBYNAMEv6, NUL-terminated key.
@@ -383,13 +385,13 @@ static int dns_lookup(const char *name, int qtype, unsigned char *out, int *serv
     }
     int32_t reply[8];
     if (recv(fd, reply, sizeof(reply), MSG_WAITALL) != sizeof(reply) || reply[0] != 2) goto done;
-    *server = 0;
+    if (reply[1] == 0 && reply[7] == HOST_NOT_FOUND) { result = DNS_MISS; goto done; }
     if (reply[1] != 1 || reply[2] < 1 || reply[2] > 1024 || reply[3] != 0 ||
         reply[4] != family || reply[5] != (int32_t)address_size || reply[6] < 1) goto done;
     char canonical[1024];
     if (recv(fd, canonical, (size_t)reply[2], MSG_WAITALL) != reply[2]) goto done;
     if (recv(fd, out, address_size, MSG_WAITALL) != (ssize_t)address_size) goto done;
-    result = 0;
+    result = DNS_HIT;
 done:
     close(fd);
     return result;
@@ -497,9 +499,12 @@ static int synthesize_fallback_addrinfo(const char *node, const char *service,
                                         struct addrinfo **res) {
     if (!node || !res) return EAI_NONAME;
 
-    int socktype = (hints && hints->ai_socktype) ? hints->ai_socktype : SOCK_STREAM;
-    int protocol = (hints && hints->ai_protocol) ? hints->ai_protocol
-        : socktype == SOCK_DGRAM ? IPPROTO_UDP : socktype == SOCK_STREAM ? IPPROTO_TCP : 0;
+    int protocol = hints ? hints->ai_protocol : 0;
+    int socktype = hints ? hints->ai_socktype : 0;
+    if (!socktype) socktype = protocol == IPPROTO_UDP ? SOCK_DGRAM : SOCK_STREAM;
+    if (!protocol) protocol = socktype == SOCK_DGRAM ? IPPROTO_UDP : socktype == SOCK_STREAM ? IPPROTO_TCP : 0;
+    if ((socktype == SOCK_STREAM && protocol == IPPROTO_UDP) ||
+        (socktype == SOCK_DGRAM && protocol == IPPROTO_TCP)) return EAI_SOCKTYPE;
     int family = hints ? hints->ai_family : AF_UNSPEC;
     if (family != AF_UNSPEC && family != AF_INET && family != AF_INET6) return EAI_FAMILY;
 
@@ -521,22 +526,24 @@ static int synthesize_fallback_addrinfo(const char *node, const char *service,
         }
     }
 
-    // The address families the caller asked for: an IPv6-only caller must not get an IPv4 address,
-    // and AF_UNSPEC gets both, IPv6 first on a network whose DNS servers are all IPv6 ones. The second
-    // lookup only asks the server that answered the first, and is skipped when none answered.
+    // Use Android for the requested families. If the bridge did not answer at all,
+    // report a temporary failure rather than making the second family wait too.
     int want4 = family == AF_UNSPEC || family == AF_INET;
     int want6 = family == AF_UNSPEC || family == AF_INET6;
     int v6_first = want6 && (!want4 || network_dns_is_ipv6_only());
     unsigned char resolved[16];
-    int server = -1;
     struct addrinfo *first = NULL;
     struct addrinfo *second = NULL;
-    if (dns_lookup(node, v6_first ? DDNATV_DNS_TYPE_AAAA : DDNATV_DNS_TYPE_A, resolved, &server) == 0) {
+    int a = dns_lookup(node, v6_first ? DDNATV_DNS_TYPE_AAAA : DDNATV_DNS_TYPE_A, resolved);
+    int b = DNS_MISS;
+    if (a == DNS_HIT) {
         first = alloc_addrinfo(node, v6_first ? AF_INET6 : AF_INET, resolved, port, socktype, protocol);
+        if (!first) return EAI_MEMORY;
     }
-    if (want4 && want6 && server >= 0 &&
-        dns_lookup(node, v6_first ? DDNATV_DNS_TYPE_A : DDNATV_DNS_TYPE_AAAA, resolved, &server) == 0) {
-        second = alloc_addrinfo(node, v6_first ? AF_INET : AF_INET6, resolved, port, socktype, protocol);
+    if (want4 && want6 && a != DNS_RETRY) {
+        b = dns_lookup(node, v6_first ? DDNATV_DNS_TYPE_A : DDNATV_DNS_TYPE_AAAA, resolved);
+        if (b == DNS_HIT) second = alloc_addrinfo(node, v6_first ? AF_INET : AF_INET6, resolved, port, socktype, protocol);
+        if (b == DNS_HIT && !first && !second) return EAI_MEMORY;
     }
     if (first && second) {
         first->ai_next = second;
@@ -547,7 +554,7 @@ static int synthesize_fallback_addrinfo(const char *node, const char *service,
         return 0;
     }
 
-    return EAI_NONAME;
+    return a == DNS_RETRY || b == DNS_RETRY ? EAI_AGAIN : EAI_NONAME;
 }
 
 int getaddrinfo(const char *node, const char *service,
@@ -581,7 +588,8 @@ int getaddrinfo(const char *node, const char *service,
         // EAI_NONAME: no such name) is the more precise one.
         // A request the fallback rejects outright (no such service, an unsupported family) is that
         // error whatever glibc's was
-        if (fallback == 0 || ret == 0 || fallback == EAI_SERVICE || fallback == EAI_FAMILY) ret = fallback;
+        if (fallback == 0 || ret == 0 || fallback == EAI_AGAIN || fallback == EAI_MEMORY ||
+            fallback == EAI_SERVICE || fallback == EAI_FAMILY || fallback == EAI_SOCKTYPE) ret = fallback;
     }
     return ret;
 }

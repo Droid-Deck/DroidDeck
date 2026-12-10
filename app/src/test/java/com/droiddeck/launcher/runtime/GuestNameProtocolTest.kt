@@ -22,8 +22,9 @@ class GuestNameProtocolTest {
 
     @Test fun getaddrinfoSendsBothFamiliesWithNoAdditionalLookup() {
         var calls = 0
-        val response = GuestNameProtocol.respond(packet(14, "test.invalid\u0000")) {
-            assertEquals("test.invalid", it)
+        val response = GuestNameProtocol.respond(packet(14, "test.invalid\u0000")) { name, family ->
+            assertEquals("test.invalid", name)
+            assertEquals(0, family)
             calls++
             listOf(v6, v4)
         }!!
@@ -35,14 +36,17 @@ class GuestNameProtocolTest {
 
     @Test fun legacyHostLookupSendsOnlyTheRequestedFamily() {
         val name = "test.invalid\u0000"
-        val response = GuestNameProtocol.respond(packet(4, name)) { listOf(v6, v4) }!!
+        val response = GuestNameProtocol.respond(packet(4, name)) { _, family ->
+            assertEquals(4, family)
+            listOf(v6, v4)
+        }!!
         val fields = ByteBuffer.wrap(response).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(listOf(2, 1, name.length, 0, 2, 4, 1, 0), List(8) { fields.int })
         assertArrayEquals(name.encodeToByteArray() + v4, response.copyOfRange(32, response.size))
     }
 
     @Test fun notFoundCannotBecomeAPublicFallback() {
-        val response = GuestNameProtocol.respond(packet(14, "not-found.invalid\u0000")) { emptyList() }!!
+        val response = GuestNameProtocol.respond(packet(14, "not-found.invalid\u0000")) { _, _ -> emptyList() }!!
         val fields = ByteBuffer.wrap(response).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(listOf(2, 0, 0, 0, 0, 1), List(6) { fields.int })
         assertEquals(0, fields.remaining())
@@ -52,7 +56,7 @@ class GuestNameProtocolTest {
         val rejected = listOf(packet(8, "shutdown\u0000"), packet(13, "hosts\u0000"),
             packet(14, "test.invalid"), packet(14, "one\u0000two\u0000"), packet(14, "test.invalid\u0000", 1))
         for (request in rejected) {
-            assertNull(GuestNameProtocol.respond(request) { error("must not resolve") })
+            assertNull(GuestNameProtocol.respond(request) { _, _ -> error("must not resolve") })
         }
     }
 }

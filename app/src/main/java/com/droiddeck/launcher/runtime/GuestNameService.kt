@@ -34,14 +34,48 @@ internal object GuestNameService {
         { task -> Thread(task, "guest-name-lookup").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
 
-    private class Listener(val bound: LocalSocket, val server: LocalServerSocket, val owner: RandomAccessFile, val lock: FileLock)
+    private data class SocketIdentity(val device: Long, val inode: Long)
+
+    private fun identity(file: File): SocketIdentity? = runCatching {
+        val stat = Os.lstat(file.absolutePath)
+        if (OsConstants.S_ISSOCK(stat.st_mode)) SocketIdentity(stat.st_dev, stat.st_ino) else null
+    }.getOrNull()
+
+    private class Listener(
+        val identity: SocketIdentity,
+        val bound: LocalSocket,
+        val server: LocalServerSocket,
+        val owner: RandomAccessFile,
+        val lock: FileLock,
+    ) {
+        @Volatile var closed = false
+            private set
+
+        // Caller holds the service monitor. Shutdown wakes the accepting thread even when an older
+        // Android wraps a descriptor whose owner is this LocalSocket, not the LocalServerSocket.
+        fun close() {
+            if (closed) return
+            closed = true
+            runCatching { Os.shutdown(bound.fileDescriptor, OsConstants.SHUT_RDWR) }
+            runCatching { server.close() }
+            runCatching { bound.close() }
+            runCatching { lock.release() }
+            runCatching { owner.close() }
+        }
+    }
 
     @Synchronized
     fun ensureStarted(root: File) {
         val dir = root.resolve(DIR)
         val socketPath = dir.resolve("socket")
         val path = socketPath.absolutePath
-        if (path in servers) return
+        val existing = servers[path]
+        if (existing != null) {
+            if (!existing.closed && identity(socketPath) == existing.identity) return
+            // Runtime repair can replace the entire root while the app is still running.
+            servers.remove(path)
+            existing.close()
+        }
         var owner: RandomAccessFile? = null
         var bound: LocalSocket? = null
         var lock: FileLock? = null
@@ -55,7 +89,8 @@ internal object GuestNameService {
             val socket = LocalSocket(LocalSocket.SOCKET_STREAM)
             bound = socket
             socket.bind(LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM))
-            val listener = Listener(socket, LocalServerSocket(socket.fileDescriptor), owner, lock)
+            val socketIdentity = identity(socketPath) ?: throw IOException("Guest resolver socket disappeared")
+            val listener = Listener(socketIdentity, socket, LocalServerSocket(socket.fileDescriptor), owner, lock)
             servers[path] = listener
             Thread({ accept(root, path, listener) }, "guest-name-service").apply { isDaemon = true; start() }
             owner = null
@@ -71,24 +106,30 @@ internal object GuestNameService {
     }
 
     private fun accept(root: File, path: String, listener: Listener) {
+        var retryMs = 50L
         try {
-            while (true) {
-                val client = listener.server.accept()
+            while (!listener.closed) {
+                val client = try {
+                    listener.server.accept()
+                } catch (e: IOException) {
+                    if (listener.closed || listener.bound.fileDescriptor?.valid() != true) break
+                    if (retryMs == 50L) Log.w(TAG, "Linux guest name service will retry accepting", e)
+                    Thread.sleep(retryMs)
+                    retryMs = (retryMs * 2).coerceAtMost(1000)
+                    continue
+                }
+                retryMs = 50L
                 try {
                     workers.execute { client.use { serve(root, it) } }
                 } catch (_: java.util.concurrent.RejectedExecutionException) {
-                    client.close()
+                    runCatching { client.close() }
                 }
             }
-        } catch (e: IOException) {
-            Log.w(TAG, "Linux guest name service stopped", e)
         } finally {
             synchronized(this) {
-                servers.remove(path)
-                runCatching { listener.server.close() }
-                runCatching { listener.bound.close() }
-                runCatching { listener.lock.release() }
-                runCatching { listener.owner.close() }
+                // If a repaired root has already started another listener, leave that one alone.
+                if (servers[path] === listener) servers.remove(path)
+                listener.close()
             }
         }
     }
@@ -97,8 +138,8 @@ internal object GuestNameService {
         try {
             if (socket.peerCredentials.uid != Process.myUid()) return
             socket.soTimeout = TIMEOUT_MS
-            val response = GuestNameProtocol.respond(DataInputStream(socket.inputStream)) { name ->
-                localAddresses(root.resolve("etc/hosts"), name) ?: try {
+            val response = GuestNameProtocol.respond(DataInputStream(socket.inputStream)) { name, addressSize ->
+                localAddresses(root.resolve("etc/hosts"), name, addressSize) ?: try {
                     InetAddress.getAllByName(name).map { it.address }
                 } catch (_: UnknownHostException) {
                     emptyList()
@@ -110,18 +151,22 @@ internal object GuestNameService {
         }
     }
 
-    private fun localAddresses(file: File, name: String): List<ByteArray>? {
-        try {
+    internal fun localAddresses(file: File, name: String, addressSize: Int): List<ByteArray>? {
+        return try {
+            var foundLocal = false
+            val wanted = name.trimEnd('.')
             val result = file.useLines { lines ->
                 lines.mapNotNull { line ->
                     val words = line.substringBefore('#').trim().split(Regex("\\s+"))
-                    if (words.size < 2 || words.drop(1).none { it.equals(name.trimEnd('.'), ignoreCase = true) }) null
-                    else (Os.inet_pton(OsConstants.AF_INET, words[0]) ?: Os.inet_pton(OsConstants.AF_INET6, words[0]))?.address
-                }.take(32).toList()
+                    if (words.size < 2 || words.drop(1).none { it.equals(wanted, ignoreCase = true) }) null
+                    else (Os.inet_pton(OsConstants.AF_INET, words[0]) ?: Os.inet_pton(OsConstants.AF_INET6, words[0]))
+                        ?.address?.also { foundLocal = true }
+                }.filter { addressSize == 0 || it.size == addressSize }.take(32).toList()
             }
-            if (result.isNotEmpty()) return result
-        } catch (_: IOException) { }
-        return null
+            if (foundLocal) result else null
+        } catch (_: IOException) {
+            null
+        }
     }
 }
 
@@ -135,7 +180,7 @@ internal object GuestNameProtocol {
     private const val AF_INET6 = 10
     private const val HOST_NOT_FOUND = 1
 
-    fun respond(input: DataInputStream, lookup: (String) -> List<ByteArray>): ByteArray? {
+    fun respond(input: DataInputStream, lookup: (String, Int) -> List<ByteArray>): ByteArray? {
         val header = ByteBuffer.wrap(ByteArray(12).also(input::readFully)).order(ByteOrder.LITTLE_ENDIAN)
         val version = header.int
         val type = header.int
@@ -149,7 +194,7 @@ internal object GuestNameProtocol {
             HOST6 -> 16
             else -> 0
         }
-        val addresses = lookup(name).filter { it.size in listOf(4, 16) && (expectedSize == 0 || it.size == expectedSize) }.take(32)
+        val addresses = lookup(name, expectedSize).filter { it.size in listOf(4, 16) && (expectedSize == 0 || it.size == expectedSize) }.take(32)
         val found = if (addresses.isEmpty()) 0 else 1
         val bytes = addresses.sumOf { it.size }
         val error = if (found == 0) HOST_NOT_FOUND else 0
