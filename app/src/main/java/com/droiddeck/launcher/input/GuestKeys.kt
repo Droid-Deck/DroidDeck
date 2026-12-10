@@ -25,12 +25,14 @@ object GuestKeys {
     }
 
     /** Sends [event] as evdev presses, with Shift around characters typed by a keyboard that has no Shift key; false when it has no evdev code. */
-    fun send(event: KeyEvent, sendKey: (code: Int, down: Boolean) -> Unit): Boolean {
+    fun send(event: KeyEvent, preferKeypadScanCode: Boolean = false, sendKey: (code: Int, down: Boolean) -> Unit): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN
         if (!down && event.action != KeyEvent.ACTION_UP) return false
         var evdev = if (isKeyboardEscape(event.keyCode, event.scanCode)) KEY_ESC else EvdevKeys.fromKeyCode(event.keyCode)
         // Numeric keypad keys can report the same characters as the number row when Num Lock is on.
-        if (evdev <= 0 && event.keyCode in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_RIGHT_PAREN && isPhysicalKeyboard(event)) {
+        if (preferKeypadScanCode && evdev <= 0 &&
+            event.keyCode in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_RIGHT_PAREN && isPhysicalKeyboard(event)
+        ) {
             evdev = event.scanCode
         }
         val ch = event.unicodeChar

@@ -4266,8 +4266,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val down = event.action == KeyEvent.ACTION_DOWN
             if (down && event.repeatCount > 0) return true
             val owner = if (event.deviceId <= 0) 16 else 8
-            val locks = if (SessionState.mode == SessionService.MODE_DESKTOP && !orderedImeKey) GuestKeys.physicalLocks(event) else null
-            if (GuestKeys.send(event) { code, pressed -> sendGuestKey(code, pressed, owner, orderedImeKey, locks) }) return true
+            val syncPhysicalLocks = SessionState.mode == SessionService.MODE_DESKTOP && !orderedImeKey
+            val locks = if (syncPhysicalLocks) GuestKeys.physicalLocks(event) else null
+            if (GuestKeys.send(event, preferKeypadScanCode = syncPhysicalLocks) { code, pressed ->
+                    sendGuestKey(code, pressed, owner, orderedImeKey, locks)
+                }) return true
         }
         return super.dispatchKeyEvent(event)
     }

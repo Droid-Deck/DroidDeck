@@ -7,6 +7,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -34,13 +36,23 @@ class GuestKeysTest {
         assertEquals(69, EvdevKeys.fromKeyCode(KeyEvent.KEYCODE_NUM_LOCK))
     }
 
-    @Test fun physicalKeypadKeepsItsScanCodeWithNumLockOn() {
-        val sent = mutableListOf<Pair<Int, Boolean>>()
+    @Test
+    @Config(shadows = [NumpadDigit::class])
+    fun physicalKeypadKeepsItsScanCodeWhenTheGuestSynchronizesNumLock() {
+        val physical = mutableListOf<Pair<Int, Boolean>>()
+        val fallback = mutableListOf<Pair<Int, Boolean>>()
         for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
             val event = key(action = action, code = KeyEvent.KEYCODE_NUMPAD_1, scan = 79, meta = KeyEvent.META_NUM_LOCK_ON)
-            assertTrue(GuestKeys.send(event) { code, down -> sent += code to down })
+            assertTrue(GuestKeys.send(event, preferKeypadScanCode = true) { code, down -> physical += code to down })
+            assertTrue(GuestKeys.send(event) { code, down -> fallback += code to down })
         }
-        assertEquals(listOf(79 to true, 79 to false), sent)
+        assertEquals(listOf(79 to true, 79 to false), physical)
+        assertEquals(listOf(2 to true, 2 to false), fallback)
+    }
+
+    @Implements(KeyEvent::class)
+    class NumpadDigit {
+        @Implementation fun getUnicodeChar() = '1'.code
     }
 
     private fun key(
