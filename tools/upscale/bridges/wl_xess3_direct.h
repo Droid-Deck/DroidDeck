@@ -180,6 +180,7 @@ typedef struct WlXess3State {
     uint32_t quality;
     uint32_t init_flags;
     float last_mv_sx, last_mv_sy;
+    int history_stale; /* another backend rendered frames since XeSS last ran: reset on the next execute */
 } WlXess3State;
 
 static void wl_xess3_destroy(WlXess3State *st) {
@@ -208,6 +209,7 @@ static void wl_xess3_on_inactive(WlXess3State *st) {
     if (!st) return;
     // Allow clean retry when user toggles away from XeSS 3 and back
     st->failed = 0;
+    st->history_stale = 1;
 }
 
 static uint32_t wl_xess3_map_quality(uint32_t wl_q) {
@@ -343,7 +345,7 @@ static int wl_xess3_eval_vk(WlXess3State *st, WlSeamClient *seam,
     ep.jitterOffsetX   = f->jitter_x;
     ep.jitterOffsetY   = f->jitter_y;
     ep.exposureScale   = (f->pre_exposure > 0.0f) ? f->pre_exposure : 1.0f;
-    ep.resetHistory    = (f->flags & WLFSR4_FLAG_RESET) ? 1u : 0u;
+    ep.resetHistory    = ((f->flags & WLFSR4_FLAG_RESET) || st->history_stale) ? 1u : 0u;
     ep.inputWidth      = f->render_w;
     ep.inputHeight     = f->render_h;
 
@@ -369,6 +371,7 @@ static int wl_xess3_eval_vk(WlXess3State *st, WlSeamClient *seam,
         return 0;
     }
 
+    st->history_stale = 0;
     wl_seam_telemetry_end(seam, cb, f, cpu_us);
     return 1;
 }
@@ -445,7 +448,7 @@ static int wl_xess3_eval_d3d12(WlXess3State *st, WlSeamClient *seam,
     ep.jitterOffsetX    = f->jitter_x;
     ep.jitterOffsetY    = f->jitter_y;
     ep.exposureScale    = (f->pre_exposure > 0.0f) ? f->pre_exposure : 1.0f;
-    ep.resetHistory     = (f->flags & WLFSR4_FLAG_RESET) ? 1u : 0u;
+    ep.resetHistory     = ((f->flags & WLFSR4_FLAG_RESET) || st->history_stale) ? 1u : 0u;
     ep.inputWidth       = f->render_w;
     ep.inputHeight      = f->render_h;
 
@@ -473,6 +476,7 @@ static int wl_xess3_eval_d3d12(WlXess3State *st, WlSeamClient *seam,
         wl_xess3_mark_fail(st, 5u, rc);
         return 0;
     }
+    st->history_stale = 0;
 
     if (seam && seam->ready && interop) {
         void *vk_cb = NULL;
