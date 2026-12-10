@@ -1295,6 +1295,18 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         if (out_reason) *out_reason = "lite_res_unsupported";
         return 0;
     }
+    // The output is written as ow x oh at the output origin. The D3D11 NGX bridge passes the backing width as the output
+    // size even with a non-zero origin, so keep the rectangle inside the image.
+    uint32_t bw = 0, bh = 0;
+    if (wl_fsr4_lookup_image_info(vk->device, out_img, NULL, &bw, &bh, NULL) && bw && bh) {
+        uint32_t ox = frame->output.subrect_x, oy = frame->output.subrect_y;
+        if (ox >= bw || oy >= bh) {
+            if (out_reason) *out_reason = "lite_output_rect";
+            return 0;
+        }
+        if (ow > bw - ox) ow = bw - ox;
+        if (oh > bh - oy) oh = bh - oy;
+    }
 
     // Lazily start background HTP v81 compilation if NPU mode was requested
     int active_npu = 0;
