@@ -1404,6 +1404,15 @@ static VkResult refuse_device(PFN_vkGetDeviceProcAddr next_gdpa, VkDevice *pDevi
 }
 
 // ---- Device creation with transparent FSR 4 NPU extension & feature injection ----
+// Core features are the game's own (the layer adds none): pEnabledFeatures or a VkPhysicalDeviceFeatures2 node.
+static int game_enables_gather_ext(const VkDeviceCreateInfo *ci) {
+    if (ci->pEnabledFeatures) return ci->pEnabledFeatures->shaderImageGatherExtended == VK_TRUE;
+    for (const VkBaseInStructure *n = (const VkBaseInStructure *)ci->pNext; n; n = n->pNext)
+        if (n->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
+            return ((const VkPhysicalDeviceFeatures2 *)n)->features.shaderImageGatherExtended == VK_TRUE;
+    return 0;
+}
+
 static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
                                                const VkDeviceCreateInfo *pCreateInfo,
                                                const VkAllocationCallbacks *pAllocator,
@@ -1813,6 +1822,7 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     v->has_compute_derivs = want_deriv;
     v->has_8bit_storage = want_8bit;
     v->has_16bit_storage = want_16bit;
+    v->gather_ext_off = !game_enables_gather_ext(pCreateInfo);
     v->timestamp_period = ts_period;
     v->has_timestamps = (ts_period > 0.0f) ? 1 : 0;
 

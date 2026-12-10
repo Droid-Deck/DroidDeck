@@ -33,6 +33,7 @@ typedef struct WlVkDispatch {
     int has_compute_derivs;
     int has_8bit_storage;
     int has_16bit_storage;
+    int gather_ext_off;     // the game left shaderImageGatherExtended off (SGSR 2 Activate needs it)
     int has_timestamps;
     float timestamp_period;
     uint32_t subgroup_req_stages;

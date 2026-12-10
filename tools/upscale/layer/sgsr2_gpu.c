@@ -640,6 +640,11 @@ WlSgsr2Gpu *wl_sgsr2_gpu_create(const WlVkDispatch *vk, const char *fsr4_dir) {
     if (!vk || !fsr4_dir || !*fsr4_dir) return NULL;
     if (!vk->CreateDescriptorPool || !vk->AllocateDescriptorSets ||
         !vk->UpdateDescriptorSets || !vk->CmdBindDescriptorSets) return NULL;
+    // The Activate pass (built-in and downloaded alike) uses offset gathers, which need shaderImageGatherExtended.
+    if (vk->gather_ext_off) {
+        S2_LOGW("SGSR 2 unavailable: the game did not enable shaderImageGatherExtended");
+        return NULL;
+    }
 
     WlSgsr2Gpu *g = (WlSgsr2Gpu *)calloc(1, sizeof *g);
     if (!g) return NULL;
