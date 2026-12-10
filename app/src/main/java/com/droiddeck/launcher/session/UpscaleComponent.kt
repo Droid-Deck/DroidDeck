@@ -150,6 +150,9 @@ object UpscaleComponent {
     val state: StateFlow<State> = mutableState.asStateFlow()
     private val lock = Any()
     @Volatile private var busy = false
+    /** Asked for while a fetch ran; the running worker fetches them next. Guarded by [lock]. */
+    private var queued: Set<Group> = emptySet()
+    private val queuedDone = mutableListOf<(Boolean) -> Unit>()
 
     fun root(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_ROOT.removePrefix("/"))
     fun dataDir(context: Context) = File(root(context), "data")
@@ -246,7 +249,10 @@ object UpscaleComponent {
     /** Everything a game with [groups] needs: the data files and the bridge DLLs. */
     fun ready(context: Context, groups: Set<Group>): Boolean = filesReady(context, groups) && bridgesReady(context)
 
-    /** Fetches what [groups] still lack (data files, then the bridge DLLs) in the background. */
+    /**
+     * Fetches what [groups] still lack (data files, then the bridge DLLs) in the background. Asked for while another
+     * fetch runs, [groups] are fetched right after it.
+     */
     fun ensure(context: Context, groups: Set<Group>, onDone: (Boolean) -> Unit = {}) {
         val app = context.applicationContext
         if (ready(app, groups)) {
@@ -255,28 +261,50 @@ object UpscaleComponent {
             return
         }
         synchronized(lock) {
-            if (busy) return
+            if (busy) {
+                queued = queued + groups
+                queuedDone += onDone
+                return
+            }
             busy = true
         }
         Thread({
-            val ok = try {
-                val files = filesReady(app, groups) || download(app, groups)
-                // Staged DLLs are refreshed when the pack or local copy changed; a download only when none are staged.
-                val bridges = files && (if (bridgesReady(app)) stageBridges(app) else fetchBridges(app))
-                when {
-                    bridges -> mutableState.value = State.Ready
-                    files -> mutableState.value = State.Failed("upscaler DLLs not installed")
+            var wanted = groups
+            var callbacks = listOf(onDone)
+            while (true) {
+                val ok = fetch(app, wanted)
+                val next = synchronized(lock) {
+                    if (queued.isEmpty()) {
+                        busy = false
+                        null
+                    } else {
+                        (queued to queuedDone.toList()).also {
+                            queued = emptySet()
+                            queuedDone.clear()
+                        }
+                    }
                 }
-                bridges
-            } catch (e: Exception) {
-                Log.w(TAG, "upscaler files not fetched", e)
-                mutableState.value = State.Failed(e.message ?: e.javaClass.simpleName)
-                false
-            } finally {
-                synchronized(lock) { busy = false }
+                callbacks.forEach { done -> runCatching { done(ok) }.onFailure { Log.w(TAG, "upscaler files callback failed", it) } }
+                if (next == null) break
+                wanted = next.first
+                callbacks = next.second
             }
-            onDone(ok)
         }, "upscale-files").start()
+    }
+
+    private fun fetch(app: Context, groups: Set<Group>): Boolean = try {
+        val files = filesReady(app, groups) || download(app, groups)
+        // Staged DLLs are refreshed when the pack or local copy changed; a download only when none are staged.
+        val bridges = files && (if (bridgesReady(app)) stageBridges(app) else fetchBridges(app))
+        when {
+            bridges -> mutableState.value = State.Ready
+            files -> mutableState.value = State.Failed("upscaler DLLs not installed")
+        }
+        bridges
+    } catch (e: Exception) {
+        Log.w(TAG, "upscaler files not fetched", e)
+        mutableState.value = State.Failed(e.message ?: e.javaClass.simpleName)
+        false
     }
 
     private fun download(context: Context, groups: Set<Group>): Boolean {
