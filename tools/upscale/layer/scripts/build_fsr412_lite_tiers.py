@@ -26,6 +26,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 import numpy as np
 
@@ -219,17 +220,14 @@ def patch_spirv(src_spv: Path, dst_spv: Path, shader_id: str, g: dict):
     assert not missing, f"{shader_id} ({g['name']}): missing expected OpConstants {missing}"
 
     dst_spv.parent.mkdir(parents=True, exist_ok=True)
-    asm_path = dst_spv.with_suffix(".spvasm")
-    tmp_spv = dst_spv.with_name(dst_spv.name + ".tmp")
-    asm_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
-    try:
+    # Stage in a temp dir only this run uses, so another build into the same dir cannot rewrite it first.
+    with tempfile.TemporaryDirectory(dir=dst_spv.parent, prefix=f".{dst_spv.name}.") as staging:
+        asm_path = Path(staging) / (dst_spv.stem + ".spvasm")
+        tmp_spv = Path(staging) / dst_spv.name
+        asm_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
         subprocess.check_call([str(SPIRV_AS), "--target-env", SPIRV_TARGET_ENV, str(asm_path), "-o", str(tmp_spv)])
         subprocess.check_call([str(SPIRV_VAL), "--target-env", SPIRV_TARGET_ENV, str(tmp_spv)])
         os.replace(tmp_spv, dst_spv)
-    finally:
-        for p in (asm_path, tmp_spv):
-            if p.exists():
-                p.unlink()
 
 
 class ZcGraphPacker:
