@@ -367,7 +367,8 @@ ssize_t writev(int fd, const struct iovec *iov, int iovcnt) {
   ssize_t nl;
   if (dd_nl_writev(fd, iov, iovcnt, &nl)) return nl;
   if (__builtin_expect(!__atomic_load_n(&sp_real_writev, __ATOMIC_ACQUIRE), 0)) sp_resolve();
-  if (iovcnt > 0 && iov[0].iov_len == SP_MSG && sp_on() && dd_from_ntdll(__builtin_return_address(0))) {
+  if (iovcnt > 0 && iov != NULL && sp_on() && dd_from_ntdll(__builtin_return_address(0)) &&
+      iov[0].iov_len == SP_MSG) {
     ssize_t r = sp_send_masked(fd, iov, iovcnt);
     if (r != -2) return r;
     size_t total = 0;
