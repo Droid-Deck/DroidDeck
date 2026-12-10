@@ -29,7 +29,7 @@ object ProtonExtras {
     var installInProgress = false
         private set
     private val installLock = java.util.concurrent.locks.ReentrantLock()
-    private val removeLock = Any()
+    private val removeLock = java.util.concurrent.locks.ReentrantLock()
     @Volatile var prefetching = false
         private set
     @Volatile private var checkedArchive: Triple<String, Long, Long>? = null
@@ -215,13 +215,32 @@ object ProtonExtras {
         deleteTool(context, name)
     }
 
-    private fun cleanRemoved(tools: File) {
-        if (SessionState.running) return
-        synchronized(removeLock) {
-            if (SessionState.running) return
-            val trash = File(tools, REMOVED)
-            if (trash.exists() || java.nio.file.Files.isSymbolicLink(trash.toPath())) FileUtils.delete(trash)
+    internal fun cleanRemoved(tools: File, cancelled: java.util.function.BooleanSupplier? = null) {
+        if (SessionState.running || cancelled?.asBoolean == true) return
+        if (!acquireProtonInstallLock(removeLock, cancelled)) return
+        try {
+            if (SessionState.running || cancelled?.asBoolean == true) return
+            deleteTree(File(tools, REMOVED), cancelled)
+        } finally {
+            removeLock.unlock()
         }
+    }
+
+    private fun deleteTree(file: File, cancelled: java.util.function.BooleanSupplier?) {
+        if (cancelled?.asBoolean == true) return
+        val symlink = runCatching { java.nio.file.Files.isSymbolicLink(file.toPath()) }.getOrDefault(false)
+        if (!file.exists() && !symlink) return
+        if (file.isDirectory && !symlink) {
+            val children = file.listFiles()
+            if (children != null) {
+                for (child in children) {
+                    if (cancelled?.asBoolean == true) return
+                    deleteTree(child, cancelled)
+                }
+            }
+            if (cancelled?.asBoolean == true) return
+        }
+        file.delete()
     }
 
     // Move the build out of compatibilitytools.d before deleting so an interrupted removal never leaves a half-deleted
@@ -229,7 +248,8 @@ object ProtonExtras {
     internal fun deleteTool(context: Context, name: String, delete: (File) -> Unit = FileUtils::delete): Boolean {
         val tools = toolsDir(context)
         val dir = File(tools, name)
-        synchronized(removeLock) {
+        removeLock.lock()
+        return try {
             if (!dir.exists() && !java.nio.file.Files.isSymbolicLink(dir.toPath())) return true
             val trash = File(tools, REMOVED)
             if (java.nio.file.Files.isSymbolicLink(trash.toPath())) return false
@@ -244,7 +264,9 @@ object ProtonExtras {
             ComponentsManager.forgetProton(context, name)
             delete(doomed)
             if (trash.list()?.isEmpty() == true) trash.delete()
-            return true
+            true
+        } finally {
+            removeLock.unlock()
         }
     }
 
@@ -366,7 +388,8 @@ object ProtonExtras {
                            startingSession: Boolean, onProgress: (String, Int) -> Unit): String? {
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
-        cleanRemoved(toolsDir(context))
+        cleanRemoved(toolsDir(context), cancelled)
+        if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
 
         val asset = releases(tool, cancelled)?.let { pickAsset(tool, it) }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)

@@ -506,4 +506,28 @@ class ProtonExtrasTest {
         ProtonExtras.tidy(context)
         assertFalse(File(tools, ProtonExtras.REMOVED).exists())
     }
+
+    @Test
+    fun cleanRemovedStopsWhenCancelledAndLeavesRestForNextCleanup() {
+        val tools = temp.newFolder("tools")
+        val stale = File(tools, "${ProtonExtras.REMOVED}/stale").apply { mkdirs() }
+        val files = listOf(
+            File(stale, "a"),
+            File(stale, "b"),
+            File(stale, "c"),
+            File(stale, "nested/d").apply { parentFile?.mkdirs() },
+        ).onEach { it.writeText("x") }
+
+        ProtonExtras.cleanRemoved(tools) { true }
+        assertTrue(files.all { it.isFile })
+
+        var checks = 0
+        ProtonExtras.cleanRemoved(tools) { ++checks > 12 }
+        assertTrue(File(tools, ProtonExtras.REMOVED).exists())
+        assertTrue(files.any { !it.exists() })
+        assertTrue(files.any { it.isFile })
+
+        ProtonExtras.cleanRemoved(tools)
+        assertFalse(File(tools, ProtonExtras.REMOVED).exists())
+    }
 }
