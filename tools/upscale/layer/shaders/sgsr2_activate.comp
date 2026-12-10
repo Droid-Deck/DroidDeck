@@ -59,6 +59,7 @@ void main() {
     float depth = mda.z;
     float alphamask = mda.w;
     vec2 motion = mda.xy;
+    bool mv_invalid = fract(alphamask) >= 0.25;   // Convert's mark for a vector it replaced by zero motion
 
     vec2 PrevUV = vec2(-0.5 * motion.x + ViewportUV.x, -0.5 * motion.y + ViewportUV.y);
     float depthclip = 0.0;
@@ -103,6 +104,7 @@ void main() {
         }
         depthclip = clamp(1.0 - Wdepth, 0.0, 1.0);
     }
+    if (mv_invalid) depthclip = 1.0;   // no known motion: Upscale takes the current frame here
 
     vec2 current_luma_diff;
     uint prev_luma_diff_pack = textureGather(PrevLumaHistory, clamp(PrevUV, vec2(0.0), vec2(1.0)), 0).w;
