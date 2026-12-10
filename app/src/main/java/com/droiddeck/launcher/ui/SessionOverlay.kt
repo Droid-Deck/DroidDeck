@@ -2037,7 +2037,8 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
         val live = next ?: current ?: com.droiddeck.launcher.core.GameUpscaler.Choice(com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO)
         com.droiddeck.launcher.session.UpscaleComponent.inOrder {
             var engine: com.droiddeck.launcher.core.GameUpscaler.Engine? = live.engine
-            if (engine == com.droiddeck.launcher.core.GameUpscaler.Engine.XESS) {
+            // Off is always sent (the layer ignores the engine while switched off); the XeSS guard is for switching on.
+            if (next != null && engine == com.droiddeck.launcher.core.GameUpscaler.Engine.XESS) {
                 // Without Intel's runtime in its prefix the game would fall back to FSR 3: it keeps its engine until
                 // the next launch, which gets the runtime fetched here. Nothing is written when that engine is unknown.
                 if (!com.droiddeck.launcher.session.UpscaleComponent.xessPlaced(context))
