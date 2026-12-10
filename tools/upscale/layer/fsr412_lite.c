@@ -1900,6 +1900,9 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
                 };
                 vk->CmdCopyImage(cb, color_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                  c->npu_color_copy[cur].img, VK_IMAGE_LAYOUT_GENERAL, 1, &ic);
+                // The next frame's K1/K2 sample the saved color: its own barrier covers only the NPU's host write.
+                l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
                 l4_img_bar_asp(vk, cb, color_img, VK_IMAGE_ASPECT_COLOR_BIT,
                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,

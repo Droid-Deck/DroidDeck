@@ -2133,6 +2133,9 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         VkDeviceAddress caddr = p->const_buf[slot_pre].addr;
         f411_write_frame_descs(p, slot_post, vcol, vdep, vmv, vcol, vout_target,
                                p->scratch_buf.addr, p->scratch_buf.size, pr, preset);
+        // As on the GPU path: earlier frames' passes may still use scratch_buf, so the clear waits for them.
+        f411_mem_bar2(p, cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
         p->vk.CmdFillBuffer(cb, p->scratch_buf.buf, 0, VK_WHOLE_SIZE, 0u);
         f411_mem_bar2(p, cb, VK_PIPELINE_STAGE_2_CLEAR_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
                       VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_HOST_WRITE_BIT,
