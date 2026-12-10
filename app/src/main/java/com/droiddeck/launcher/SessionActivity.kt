@@ -4044,7 +4044,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (log == null || !log.isFile) return null
         return try {
             var fexMissing = false
-            var fexKernelRejected = false
+            val fexKernelRejected = java.io.RandomAccessFile(log, "r").use { f ->
+                var rejected = false
+                while (true) {
+                    val line = f.readLine() ?: break
+                    if (line.contains(FEX_KERNEL_REJECTED)) rejected = true
+                }
+                rejected
+            }
             val size = log.length()
             val text = java.io.RandomAccessFile(log, "r").use { f ->
                 val start = maxOf(0L, size - 512L * 1024)
@@ -4055,7 +4062,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
             text.lineSequence().forEach { line ->
                 if (line.contains(FEX_MISSING)) fexMissing = true
-                if (line.contains(FEX_KERNEL_REJECTED)) fexKernelRejected = true
             }
             val steamSetup = com.droiddeck.launcher.session.SteamClientSetupFailure.find(text.lineSequence())
             val launchFailure = com.droiddeck.launcher.session.SessionLaunchFailure.find(text.lineSequence())
@@ -4085,7 +4091,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 EndHint(if (adreno) message else "${gpu.name} (${family.label(gpu.name)})\n$message")
             } else if (fexKernelRejected) {
                 EndHint(fexKernel ?: getString(R.string.session_end_fex_missing, getString(R.string.session_end_program)), evenOnSuccess = true)
-            } else if (fexMissing) {
+            } else if (fexMissing && !com.droiddeck.launcher.runtime.LinuxFex.installed(this)) {
                 val what = com.droiddeck.launcher.frontend.Library.nameForProgram(SessionState.program) ?: getString(R.string.session_end_program)
                 EndHint(fexKernel ?: getString(R.string.session_end_fex_missing, what), evenOnSuccess = true)
             } else null
