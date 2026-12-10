@@ -20,7 +20,11 @@ extern "C" {
 #define WLFSR4_DOORBELL_MAGIC       0x444246535234574CULL /* "LWR4SFBD" */
 #define WLFSR4_HELLO_MAGIC          0x48454C4F46535234ULL /* "4RSFOLEH" */
 #define WLFSR4_TELEMETRY_MAGIC      0x54454C4D46535234ULL /* "4RSFMLET" (XeSS 3.0 direct telemetry ping) */
-#define WLFSR4_PROTO_VERSION        3u
+#define WLFSR4_PROTO_VERSION        4u
+// The bridge writes its version into mailbox->version. Version 4 bridges honour WLFSR4_ACK_UNSUPPORTED_BIT; the layer
+// never sends that bit to older ones (upstream's bridges write 3) and acks such a frame as work instead, so they do not
+// copy it either.
+#define WLFSR4_PROTO_VERSION_REFUSAL 4u
 #define WLFSR4_SLOTS                4u
 
 // Multi-backend IDs shared across Android Vulkan layer, Windows bridge DLLs, and Java/Kotlin UI
@@ -138,7 +142,7 @@ typedef struct WlFsr4FrameDesc {
 
 typedef struct WlFsr4Mailbox {
     volatile uint64_t magic;
-    volatile uint64_t version;
+    volatile uint64_t version;        /* WLFSR4_PROTO_VERSION of the bridge that created the mailbox */
     volatile uint64_t ack;            /* layer writes seq | flags synchronously inside vkCmdUpdateBuffer */
     volatile uint64_t ack_count;
     volatile uint64_t layer_caps;     /* bit 0: layer alive, bit 1: HTP NPU ready, bit 2: 1080p shaders ready */

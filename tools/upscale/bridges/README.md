@@ -78,12 +78,15 @@ pack (`tools/packs/build.sh`), whose entries are `bridges/{x86_64,aarch64}-windo
 - `DROIDDECK_UPSCALE_*` variables are read first, the fork's names after them (`dd_env.h`).
 - `fsr4_seam_proto.h` is included from this folder instead of `../fsr4npu/`.
 - `fsr4_seam_proto.h` adds `WLFSR4_ACK_UNSUPPORTED_BIT` (and `last_status` 3): the layer sets it when the
-  game's output image cannot take its copy, and the bridges then fail the frame instead of blitting.
+  game's output image cannot take its copy, and the bridges then fail the frame instead of blitting. It raises
+  `WLFSR4_PROTO_VERSION` (written into the mailbox) from 3 to 4: the layer sends that bit only to version 4
+  bridges and acks the frame as work for older ones (upstream's), so they do not blit it either.
 - Built with Ubuntu's MinGW-w64 GCC (msvcrt) instead of the fork's PowerShell script; flags as in
   its `build_win_dlls.ps1` plus `-s` and `-Wl,--no-insert-timestamp`. The fork stamped the
   signature at install time; here it is stamped at build time.
 
-Apart from that ack bit, the seam protocol, struct layouts, magics and backend IDs are unchanged.
+Apart from that ack bit and the version number, the seam protocol, struct layouts, magics and backend IDs are
+unchanged.
 
 ## Credits and licence
 

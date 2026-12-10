@@ -6,7 +6,10 @@ Hexagon NPU through Qualcomm QNN. The Windows side is a set of bridge DLLs
 (`amd_fidelityfx_*.dll`, `nvngx.dll`, `libxess.dll`, ...). They talk to this layer through two
 Vulkan buffers with magic sizes and a `vkCmdUpdateBuffer` doorbell (`fsr4_seam_proto.h`). That
 protocol, its buffer sizes, magic values and backend IDs are unchanged from upstream, so the
-upstream bridge DLLs work against this layer.
+upstream bridge DLLs work against this layer. Protocol version 4 (the version a bridge writes into its
+mailbox) adds one ack bit, `WLFSR4_ACK_UNSUPPORTED_BIT`: the frame cannot be copied, so the bridge must not
+copy it either. Older bridges (version 3, upstream's) never get that bit: such a frame is acked to them as
+work, so they record nothing, and the layer logs once that the bridges should be restaged.
 
 Layer name `VK_LAYER_DROIDDECK_upscale`, library `libVkLayer_droiddeck_upscale.so`, implicit layer.
 The manifest template `VK_LAYER_DROIDDECK_upscale.json` turns it on with `DROIDDECK_UPSCALE=1` and
@@ -47,7 +50,7 @@ Work this code builds on, as credited upstream:
 | `fsr3_gpu.c/.h` | FSR 3.1 on the GPU, also the fallback for every other backend |
 | `sgsr2_gpu.c/.h` | Snapdragon Game Super Resolution 2 on the GPU (passes from `shaders/sgsr2_spv.h`) |
 | `fsr4_qnn.c/.h` | QNN/FastRPC/AHardwareBuffer runtime; stubs only in glibc builds |
-| `fsr4_seam_proto.h` | Shared protocol with the Windows bridge DLLs (do not change) |
+| `fsr4_seam_proto.h` | Shared protocol with the Windows bridge DLLs; same file as `../bridges/fsr4_seam_proto.h`, changes stay compatible with version 3 bridges |
 | `fsr_gpu_timer.h` | GPU timestamp helper for the status file |
 | `dd_upscale_compat.h` | DroidDeck env lookup and logging (logcat, or stderr in glibc builds) |
 | `shaders/*.comp` | GLSL source of `fsr3_*.spv`, `fsr4_builtin_*.spv`, `fsr412_lite/lite_npu_{pack,unpack}.spv`, the SGSR 2 passes |

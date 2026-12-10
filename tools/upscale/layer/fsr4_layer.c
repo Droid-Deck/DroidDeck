@@ -2203,6 +2203,16 @@ static void VKAPI_CALL hook_vkDestroyImage(VkDevice device, VkImage image, const
     if (down) down(device, image, pAllocator);
 }
 
+// The ack bit that refuses a frame nobody may copy (WLFSR4_PROTO_VERSION_REFUSAL).
+static uint64_t ack_refusal(const WlFsr4Mailbox *mbox) {
+    if (mbox->version >= WLFSR4_PROTO_VERSION_REFUSAL) return WLFSR4_ACK_UNSUPPORTED_BIT;
+    static int warned;
+    if (!__atomic_exchange_n(&warned, 1, __ATOMIC_RELAXED))
+        F4_LOGW("bridge DLLs of protocol %llu predate the unsupported ack: such frames are acked as done and left as they"
+                " are; restage the bridges", (unsigned long long)mbox->version);
+    return WLFSR4_ACK_WORK_BIT;
+}
+
 // A copy from the input or into the output would be invalid (a tracked image without TRANSFER_SRC / TRANSFER_DST).
 static int frame_copy_forbidden(VkDevice dev, const WlFsr4FrameDesc *f) {
     VkImageUsageFlags u = 0u;
@@ -2255,7 +2265,7 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
         WlFsr4FrameDesc frame = mbox->slots[seq % WLFSR4_SLOTS];
         if (frame_copy_forbidden(d->device, &frame)) {
             __atomic_store_n(&mbox->last_status, 3u, __ATOMIC_RELAXED);
-            __atomic_store_n(&mbox->ack, (seq & WLFSR4_ACK_SEQ_MASK) | WLFSR4_ACK_UNSUPPORTED_BIT, __ATOMIC_RELEASE);
+            __atomic_store_n(&mbox->ack, (seq & WLFSR4_ACK_SEQ_MASK) | ack_refusal(mbox), __ATOMIC_RELEASE);
             __atomic_add_fetch(&mbox->ack_count, 1u, __ATOMIC_RELAXED);
         }
     }
@@ -2368,7 +2378,7 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
         if (rc >= 1) ack_val |= WLFSR4_ACK_WORK_BIT;
         if (rc == 2 && dres.npu_used) ack_val |= WLFSR4_ACK_NPU_ACTIVE_BIT;
         // No work and no copy either: the output cannot take a transfer (wl_fsr4_pipe_dispatch's contract).
-        if (rc == WL_FSR4_DISPATCH_UNSUPPORTED) ack_val |= WLFSR4_ACK_UNSUPPORTED_BIT;
+        if (rc == WL_FSR4_DISPATCH_UNSUPPORTED) ack_val |= ack_refusal(mbox);
         __atomic_store_n(&mbox->layer_caps, wl_fsr4_pipe_caps(d->pipe), __ATOMIC_RELAXED);
         __atomic_store_n(&mbox->npu_dispatches, dres.dispatches, __ATOMIC_RELAXED);
         __atomic_store_n(&mbox->last_htp_us, dres.htp_us, __ATOMIC_RELAXED);
