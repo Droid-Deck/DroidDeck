@@ -473,6 +473,8 @@ if [[ "${ci_components}" != 1 ]]; then
         "${bundle_dir}/modules/arm64/module-aaudio-sink.so"
     install -m755 "${sink_output}/module-directaudio-native-sink.so" \
         "${bundle_dir}/modules/arm64/module-directaudio-native-sink.so"
+    install -m755 "${sink_output}/module-null-sink.so" \
+        "${bundle_dir}/modules/arm64/module-null-sink.so"
     tar -cf - -C "${bundle_dir}" . | zstd -19 -T0 -c > "${staging_dir}/pulseaudio.tzst"
     mkdir -p "${repo_root}/app/build/prepared-assets"
     mv "${staging_dir}/pulseaudio.tzst" "${repo_root}/app/build/prepared-assets/pulseaudio.tzst"
@@ -565,7 +567,8 @@ unzip -p "${apk}" assets/pulseaudio.tzst | zstd -dc | tar -xf - -C "${audio_chec
 for audio_file in \
     pactl \
     modules/arm64/module-aaudio-sink.so \
-    modules/arm64/module-directaudio-native-sink.so; do
+    modules/arm64/module-directaudio-native-sink.so \
+    modules/arm64/module-null-sink.so; do
     if [[ ! -f "${audio_check}/${audio_file}" ]]; then
         echo "APK audio bundle is missing ${audio_file}." >&2
         exit 1
