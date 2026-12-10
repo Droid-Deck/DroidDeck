@@ -274,7 +274,7 @@ else
     fi
 
     vr_out="${linuxfs_dir}/usr/local/lib/droiddeck-vr"
-    vr_key=$(inputs_hash "${image_id} ${ndk_version} ${VK_INCLUDE:-}" tools/vr app/src/main/cpp/waylandcomp/generated/xdg-shell-protocol.c)
+    vr_key=$(inputs_hash "${image_id} ${ndk_version} ${VK_INCLUDE:-}" tools/vr xr-core/src/main/cpp app/src/main/cpp/waylandcomp/generated/xdg-shell-protocol.c)
     if ! restore_step vr "${vr_key}" "${vr_out}"; then
         DROIDDECK_BUILD_IMAGE="${image_name}" "${repo_root}/tools/vr/build.sh" "${vr_out}"
         save_step vr "${vr_key}" "${vr_out}"
@@ -513,6 +513,13 @@ if [[ "${ci_components}" != 1 ]]; then
     if ! restore_step comet "${comet_key}" "${comet_out}"; then
         DROIDDECK_BUILD_IMAGE="${image_name}" bash tools/comet/build-local.sh
         save_step comet "${comet_key}" "${comet_out}"
+    fi
+    # The NPU library is pinned by its hash (tools/lsfg-npu/release.env), so the image does not change it.
+    lsfg_npu_out="${repo_root}/app/build/prepared-assets/lsfg-npu"
+    lsfg_npu_key=$(inputs_hash "clang-18" tools/lsfg-npu tools/components/recipes/lsfg-npu.sh)
+    if ! restore_step lsfg-npu "${lsfg_npu_key}" "${lsfg_npu_out}"; then
+        DROIDDECK_BUILD_IMAGE="${image_name}" bash tools/lsfg-npu/build-local.sh
+        save_step lsfg-npu "${lsfg_npu_key}" "${lsfg_npu_out}"
     fi
 fi
 if [[ "${DROIDDECK_SKIP_RUST:-0}" != 1 ]]; then
