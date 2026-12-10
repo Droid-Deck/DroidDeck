@@ -90,6 +90,7 @@ struct WlFsr3Gpu {
     F3Img dummy_img;
     int targets_ok;          /* every target above exists */
     uint32_t targets_gen;    /* bumped whenever the targets are replaced */
+    WlRetireToken targets_tok;   /* newest recording that used the targets */
 
     uint32_t frame_idx;
     uint64_t dispatches;
@@ -184,6 +185,14 @@ static void f3_destroy_img(const WlVkDispatch *vk, F3Img *im) {
     if (im->view) vk->DestroyImageView(vk->device, im->view, NULL);
     if (im->img) vk->DestroyImage(vk->device, im->img, NULL);
     if (im->mem) vk->FreeMemory(vk->device, im->mem, NULL);
+    memset(im, 0, sizeof *im);
+}
+
+// A replaced target goes once every recording that used the targets is done.
+static void f3_retire_img(WlFsr3Gpu *g, F3Img *im) {
+    wl_retire_defer_destroy(g->vk.retire, g->targets_tok, WL_RETIRE_IMAGE_VIEW, (uint64_t)(uintptr_t)im->view);
+    wl_retire_defer_destroy(g->vk.retire, g->targets_tok, WL_RETIRE_IMAGE, (uint64_t)(uintptr_t)im->img);
+    wl_retire_defer_destroy(g->vk.retire, g->targets_tok, WL_RETIRE_MEMORY, (uint64_t)(uintptr_t)im->mem);
     memset(im, 0, sizeof *im);
 }
 
@@ -414,23 +423,22 @@ static int f3_ensure_targets(WlFsr3Gpu *g, uint32_t rw, uint32_t rh, uint32_t ow
     if (!lr_changed && !hr_changed) return 1;
     g->targets_ok = 0;
 
-    if (g->vk.DeviceWaitIdle) g->vk.DeviceWaitIdle(g->vk.device);
-
+    // Sets still pointing at replaced targets are rewritten only when picked again, once their recording is done.
     const VkImageUsageFlags rw_use = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     const VkImageUsageFlags out_use = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
     if (lr_changed) {
-        f3_destroy_img(&g->vk, &g->dilated_mv);
-        f3_destroy_img(&g->vk, &g->lock_mask);
+        f3_retire_img(g, &g->dilated_mv);
+        f3_retire_img(g, &g->lock_mask);
         if (!f3_create_img(&g->vk, &g->dilated_mv, rw, rh, VK_FORMAT_R16G16_SFLOAT, rw_use) ||
             !f3_create_img(&g->vk, &g->lock_mask,  rw, rh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use)) {
             return 0;
         }
     }
     if (hr_changed) {
-        f3_destroy_img(&g->vk, &g->hist_img[0]);
-        f3_destroy_img(&g->vk, &g->hist_img[1]);
-        f3_destroy_img(&g->vk, &g->out_img);
+        f3_retire_img(g, &g->hist_img[0]);
+        f3_retire_img(g, &g->hist_img[1]);
+        f3_retire_img(g, &g->out_img);
         if (!f3_create_img(&g->vk, &g->hist_img[0], ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use) ||
             !f3_create_img(&g->vk, &g->hist_img[1], ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, rw_use) ||
             !f3_create_img(&g->vk, &g->out_img,     ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, out_use)) {
@@ -566,7 +574,9 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
     if (!rw || !rh || !ow || !oh) return 0;
 
     // The final blit writes ow x oh at the output origin. The D3D11 NGX bridge passes the backing width as the output
-    // size even with a non-zero origin, so keep the rectangle inside the image.
+    // size even with a non-zero origin, so only the copy is clipped to the image: the targets keep the output size,
+    // and another origin never replaces them.
+    uint32_t copy_w = ow, copy_h = oh;
     uint32_t bw = 0, bh = 0;
     if (wl_fsr4_lookup_image_info(g->vk.device, out_img, NULL, &bw, &bh, NULL) && bw && bh) {
         uint32_t ox = frame->output.subrect_x, oy = frame->output.subrect_y;
@@ -574,16 +584,16 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
             if (out_reason) *out_reason = "fsr3_output_rect";
             return 0;
         }
-        if (ow > bw - ox) ow = bw - ox;
-        if (oh > bh - oy) oh = bh - oy;
+        if (copy_w > bw - ox) copy_w = bw - ox;
+        if (copy_h > bh - oy) copy_h = bh - oy;
     }
 
+    wl_retire_poll(g->vk.retire);
     if (!f3_ensure_targets(g, rw, rh, ow, oh)) {
         if (out_reason) *out_reason = "fsr3_alloc_failed";
         return 0;
     }
 
-    wl_retire_poll(g->vk.retire);
     WlRetireToken tok = wl_retire_mark(g->vk.retire, cb);
     g->vcache_full = 0;
 
@@ -648,6 +658,7 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
     }
     if (g->ds_gen[slot] != g->targets_gen) f3_write_targets(g, slot);
     g->ds_tok[slot] = tok;
+    g->targets_tok = f3_tok_max(g->targets_tok, tok);
 
     const WlVkDispatch *vk = &g->vk;
     if (!g->dummy_img.inited) {
@@ -838,9 +849,9 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
     int32_t oy = (int32_t)frame->output.subrect_y;
     VkImageBlit blit = {
         .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-        .srcOffsets = { {0, 0, 0}, {(int32_t)ow, (int32_t)oh, 1} },
+        .srcOffsets = { {0, 0, 0}, {(int32_t)copy_w, (int32_t)copy_h, 1} },
         .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-        .dstOffsets = { {ox, oy, 0}, {ox + (int32_t)ow, oy + (int32_t)oh, 1} },
+        .dstOffsets = { {ox, oy, 0}, {ox + (int32_t)copy_w, oy + (int32_t)copy_h, 1} },
     };
     vk->CmdBlitImage(cb, g->out_img.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                      out_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
