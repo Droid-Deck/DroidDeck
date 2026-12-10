@@ -1700,22 +1700,27 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
         chain->u.pLayerInfo = retry_link;
         // Retry with unmodified pCreateInfo (except stripped fake NVX exts) so games never fail to boot
         F4_LOGW("augmented vkCreateDevice failed (%d); retrying with game's original features", r);
-        VkDeviceCreateInfo fallback_ci = *pCreateInfo;
-        fallback_ci.enabledExtensionCount = 0;
-        const char **clean_exts = (const char **)calloc(pCreateInfo->enabledExtensionCount ? pCreateInfo->enabledExtensionCount : 1, sizeof(char *));
-        if (!clean_exts) {
-            r = VK_ERROR_OUT_OF_HOST_MEMORY;
+        if (pCreateInfo->enabledExtensionCount == 0u) {
+            // Nothing to filter: the game's own request as it is, no list to allocate.
+            r = next_cd(pd, pCreateInfo, pAllocator, pDevice);
         } else {
-            for (uint32_t i = 0; i < pCreateInfo->enabledExtensionCount; i++) {
-                const char *en = pCreateInfo->ppEnabledExtensionNames[i];
-                if (!en) continue;
-                if ((!strcmp(en, "VK_NVX_binary_import") || !strcmp(en, "VK_NVX_image_view_handle")) &&
-                    !(avail && ext_in_list(avail, avail_n, en))) continue;
-                clean_exts[fallback_ci.enabledExtensionCount++] = en;
+            VkDeviceCreateInfo fallback_ci = *pCreateInfo;
+            fallback_ci.enabledExtensionCount = 0;
+            const char **clean_exts = (const char **)calloc(pCreateInfo->enabledExtensionCount, sizeof(char *));
+            if (!clean_exts) {
+                r = VK_ERROR_OUT_OF_HOST_MEMORY;
+            } else {
+                for (uint32_t i = 0; i < pCreateInfo->enabledExtensionCount; i++) {
+                    const char *en = pCreateInfo->ppEnabledExtensionNames[i];
+                    if (!en) continue;
+                    if ((!strcmp(en, "VK_NVX_binary_import") || !strcmp(en, "VK_NVX_image_view_handle")) &&
+                        !(avail && ext_in_list(avail, avail_n, en))) continue;
+                    clean_exts[fallback_ci.enabledExtensionCount++] = en;
+                }
+                fallback_ci.ppEnabledExtensionNames = clean_exts;
+                r = next_cd(pd, &fallback_ci, pAllocator, pDevice);
+                free(clean_exts);
             }
-            fallback_ci.ppEnabledExtensionNames = clean_exts;
-            r = next_cd(pd, &fallback_ci, pAllocator, pDevice);
-            free(clean_exts);
         }
         want_db = want_mut = want_deriv = want_dot = want_f16 = want_i8 = want_bda = can_ahb = 0;
         want_sync2 = want_8bit = want_16bit = 0;
