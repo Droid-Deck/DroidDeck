@@ -73,6 +73,8 @@ static void blank_depth_free(WlFsr4Pipeline *p) {
  * image goes once every recording that used it is done. The engines drop their views of it first. */
 static void blank_depth_retire(WlFsr4Pipeline *p) {
     wl_fsr3_gpu_forget_image(p->fsr3_gpu, p->blank_depth);
+    if (p->fsr412_lite) wl_fsr412_lite_forget_image(p->fsr412_lite, p->blank_depth);
+    if (p->fsr411_full) wl_fsr411_full_gpu_forget_image(p->fsr411_full, p->blank_depth);
     wl_retire_defer_destroy(p->vk.retire, p->blank_depth_tok, WL_RETIRE_IMAGE, (uint64_t)(uintptr_t)p->blank_depth);
     wl_retire_defer_destroy(p->vk.retire, p->blank_depth_tok, WL_RETIRE_MEMORY, (uint64_t)(uintptr_t)p->blank_depth_mem);
     p->blank_depth = VK_NULL_HANDLE; p->blank_depth_mem = VK_NULL_HANDLE;
@@ -232,6 +234,8 @@ void wl_fsr4_pipe_forget_image(WlFsr4Pipeline *p, VkImage img) {
     if (!p || img == VK_NULL_HANDLE) return;
     pthread_mutex_lock(&p->mu);
     wl_fsr3_gpu_forget_image(p->fsr3_gpu, img);
+    if (p->fsr412_lite) wl_fsr412_lite_forget_image(p->fsr412_lite, img);
+    if (p->fsr411_full) wl_fsr411_full_gpu_forget_image(p->fsr411_full, img);
     pthread_mutex_unlock(&p->mu);
 }
 
