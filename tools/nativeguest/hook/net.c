@@ -801,4 +801,67 @@ int res_search(const char *dname, int class, int type,
     return orig_res_search ? orig_res_search(dname, class, type, answer, anslen) : -1;
 }
 
+#include <nss.h>
+
+enum nss_status _nss_droiddeck_android_gethostbyname4_r(const char *name, struct gaih_addrtuple **out,
+        char *buf, size_t cap, int *err, int *herr, int32_t *ttl) {
+    if (!name || !out || !buf) { *err = EINVAL; *herr = NO_RECOVERY; return NSS_STATUS_UNAVAIL; }
+    *out = NULL;
+    struct guest_dns_address addresses[GUEST_DNS_MAX_ADDRS];
+    int count = 0;
+    int result = dns_lookup(name, addresses, &count);
+    if (result != DNS_HIT) {
+        *err = result == DNS_RETRY ? EAGAIN : ENOENT;
+        *herr = result == DNS_RETRY ? TRY_AGAIN : HOST_NOT_FOUND;
+        return result == DNS_RETRY ? NSS_STATUS_TRYAGAIN : NSS_STATUS_NOTFOUND;
+    }
+    size_t align = _Alignof(struct gaih_addrtuple);
+    size_t pad = (-(uintptr_t)buf) & (align - 1);
+    size_t bytes = (size_t)count * sizeof(struct gaih_addrtuple);
+    size_t namesize = strlen(name) + 1;
+    if (pad > cap || bytes > cap - pad || namesize > cap - pad - bytes) {
+        *err = ERANGE;
+        *herr = NETDB_INTERNAL;
+        return NSS_STATUS_TRYAGAIN;
+    }
+    struct gaih_addrtuple *items = (struct gaih_addrtuple *)(buf + pad);
+    char *canon = buf + pad + bytes;
+    memcpy(canon, name, namesize);
+    memset(items, 0, bytes);
+    for (int j = 0; j < count; ++j) {
+        items[j].next = j + 1 == count ? NULL : &items[j + 1];
+        items[j].name = canon;
+        items[j].family = addresses[j].family;
+        memcpy(items[j].addr, addresses[j].bytes, addresses[j].family == AF_INET ? 4 : 16);
+    }
+    *out = items;
+    *err = 0;
+    *herr = NETDB_SUCCESS;
+    if (ttl) *ttl = 0;
+    return NSS_STATUS_SUCCESS;
+}
+
+enum nss_status _nss_droiddeck_android_gethostbyname2_r(const char *name, int family, struct hostent *host,
+        char *buf, size_t cap, int *err, int *herr) {
+    struct hostent *out = NULL;
+    *err = hostent_from_getaddrinfo(name, family, host, buf, cap, &out, herr);
+    if (out && *err == 0) return NSS_STATUS_SUCCESS;
+    return (*err == ERANGE || *herr == TRY_AGAIN) ? NSS_STATUS_TRYAGAIN : NSS_STATUS_NOTFOUND;
+}
+
+enum nss_status _nss_droiddeck_android_gethostbyname_r(const char *name, struct hostent *host,
+        char *buf, size_t cap, int *err, int *herr) {
+    return _nss_droiddeck_android_gethostbyname2_r(name, AF_INET, host, buf, cap, err, herr);
+}
+
+// Steam's Chromium explicitly looks up getaddrinfo in glibc. It bypasses the preload even
+// though it loads this library. Select the same Android resolver inside glibc for that helper
+// only; ordinary native guests retain the existing hooks. Do this once, before browser startup.
+__attribute__((constructor)) static void ddnatv_configure_browser_dns(void) {
+    const char *name = program_invocation_short_name;
+    if (!name || strcmp(name, "steamwebhelper") != 0 || !g_ddnatv_root[0]) return;
+    int (*configure)(const char *, const char *) = dlsym(RTLD_NEXT, "__nss_configure_lookup");
+    if (configure) configure("hosts", "droiddeck_android");
+}
+
 #endif /* !DDNATV_HOST_TEST */

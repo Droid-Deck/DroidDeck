@@ -14,6 +14,7 @@ HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
 PROBE = r"""
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <dlfcn.h>
 #include <netdb.h>
 #include <stdio.h>
 #include <string.h>
@@ -43,7 +44,15 @@ int main(int argc, char **argv) {
         if (!strcmp(mode, "numeric")) node = "127.0.0.1";
     }
     if (!strcmp(mode, "canonical")) hints.ai_flags = AI_CANONNAME;
-    int rc = getaddrinfo(node, service, &hints, &list);
+    int (*resolver)(const char *, const char *, const struct addrinfo *, struct addrinfo **) = getaddrinfo;
+    if (!strncmp(mode, "direct-", 7)) {
+        void *libc = dlopen("libc.so.6", RTLD_LAZY | RTLD_NOLOAD);
+        resolver = libc ? dlsym(libc, "getaddrinfo") : NULL;
+        if (!resolver || resolver == getaddrinfo) return 3;
+        hints.ai_socktype = SOCK_STREAM;
+        if (!strcmp(mode, "direct-ipv4")) hints.ai_family = AF_INET;
+    }
+    int rc = resolver(node, service, &hints, &list);
     if (rc) {
         puts(rc == EAI_AGAIN ? "again" : rc == EAI_NONAME ? "noname" :
              rc == EAI_ADDRFAMILY ? "family" : rc == EAI_SERVICE ? "service" : gai_strerror(rc));
@@ -85,10 +94,13 @@ class NativeGuestDnsTest(unittest.TestCase):
         (cls.root / "run/nscd").mkdir(parents=True)
         cls.socket_path = cls.root / "run/nscd/socket"
         cls.probe, cls.hook = base / "probe", base / "hook.so"
+        cls.browser = base / "steamwebhelper"
+        cls.browser.symlink_to(cls.probe)
+        (base / "libnss_droiddeck_android.so.2").symlink_to(cls.hook)
         source = base / "probe.c"
         source.write_text(PROBE)
         subprocess.run(["bash", str(HOOK_BUILD), str(cls.hook), cls.cc], check=True)
-        subprocess.run([cls.cc, "-O2", "-o", str(cls.probe), str(source)], check=True)
+        subprocess.run([cls.cc, "-O2", "-o", str(cls.probe), str(source), "-ldl"], check=True)
 
     def run_probe(self, mode, reply=None):
         requests = []
@@ -116,6 +128,9 @@ class NativeGuestDnsTest(unittest.TestCase):
             worker.start()
 
         hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook)}
+        direct = mode.startswith("direct-")
+        if direct:
+            hook_env["LD_LIBRARY_PATH"] = str(self.hook.parent)
         env = {k: v for k, v in os.environ.items() if k not in hook_env}
         cmd = list(self.prefix)
         if cmd:
@@ -124,7 +139,7 @@ class NativeGuestDnsTest(unittest.TestCase):
         else:
             env.update(hook_env)
         try:
-            out = subprocess.run(cmd + [str(self.probe), mode], env=env, text=True,
+            out = subprocess.run(cmd + [str(self.browser if direct else self.probe), mode], env=env, text=True,
                                  capture_output=True, check=True, timeout=8)
             if worker:
                 worker.join(timeout=5)
@@ -149,6 +164,15 @@ class NativeGuestDnsTest(unittest.TestCase):
         rows = self.run_probe("canonical", reply)
         self.assertTrue(rows[0].endswith(" dd.test.invalid"))
         self.assertTrue(all(row.endswith(" -") for row in rows[1:]))
+
+    def test_steam_browser_uses_android_even_when_calling_glibc_directly(self):
+        reply = address_reply("192.0.2.10", "192.0.2.11", "2001:db8::1")
+        self.assertEqual({"192.0.2.10 1 -", "192.0.2.11 1 -", "2001:db8::1 1 -"},
+                         set(self.run_probe("direct-unspecified", reply)))
+        self.assertEqual({"192.0.2.10 1 -", "192.0.2.11 1 -"},
+                         set(self.run_probe("direct-ipv4", reply)))
+        self.assertEqual(["again"], self.run_probe("direct-unspecified"))
+        self.assertEqual(["noname"], self.run_probe("direct-unspecified", struct.pack("<6i", 2, 0, 0, 0, 0, 1)))
 
     def test_v4mapped_follows_family_flags(self):
         self.assertEqual(["::ffff:192.0.2.10 1 -"], self.run_probe("mapped", address_reply("192.0.2.10")))
