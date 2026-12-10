@@ -224,6 +224,9 @@ static void bi_destroy_buf(const WlVkDispatch *vk, BiBuf *b) {
     memset(b, 0, sizeof *b);
 }
 
+static void bi_destroy_img(const WlVkDispatch *vk, BiImg *im);
+
+// On failure nothing stays allocated and *im is zeroed, so a same-size retry creates a complete image.
 static int bi_create_img(const WlVkDispatch *vk, BiImg *im, uint32_t w, uint32_t h,
                          VkFormat fmt, VkImageUsageFlags usage) {
     memset(im, 0, sizeof *im);
@@ -240,20 +243,20 @@ static int bi_create_img(const WlVkDispatch *vk, BiImg *im, uint32_t w, uint32_t
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
-    if (vk->CreateImage(vk->device, &ci, NULL, &im->img) != VK_SUCCESS) return 0;
+    if (vk->CreateImage(vk->device, &ci, NULL, &im->img) != VK_SUCCESS) { memset(im, 0, sizeof *im); return 0; }
     VkMemoryRequirements mr;
     vk->GetImageMemoryRequirements(vk->device, im->img, &mr);
     uint32_t mt = bi_find_mem(vk, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (mt == UINT32_MAX) return 0;
+    if (mt == UINT32_MAX) { bi_destroy_img(vk, im); return 0; }
     VkMemoryAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = mt };
-    if (vk->AllocateMemory(vk->device, &ai, NULL, &im->mem) != VK_SUCCESS) return 0;
-    if (vk->BindImageMemory(vk->device, im->img, im->mem, 0) != VK_SUCCESS) return 0;
+    if (vk->AllocateMemory(vk->device, &ai, NULL, &im->mem) != VK_SUCCESS) { im->mem = VK_NULL_HANDLE; bi_destroy_img(vk, im); return 0; }
+    if (vk->BindImageMemory(vk->device, im->img, im->mem, 0) != VK_SUCCESS) { bi_destroy_img(vk, im); return 0; }
     VkImageViewCreateInfo vci = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = im->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt,
         .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
     };
-    if (vk->CreateImageView(vk->device, &vci, NULL, &im->view) != VK_SUCCESS) return 0;
+    if (vk->CreateImageView(vk->device, &vci, NULL, &im->view) != VK_SUCCESS) { im->view = VK_NULL_HANDLE; bi_destroy_img(vk, im); return 0; }
     return 1;
 }
 
