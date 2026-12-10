@@ -314,8 +314,10 @@ class PipeWireHelperTest(unittest.TestCase):
 
     def test_a_process_that_outlives_stop_keeps_its_pid_and_blocks_start(self):
         self.pack('exec sleep 30')
-        lingering = subprocess.Popen(['sh', '-c', "trap '' TERM; while :; do sleep 0.1; done"])
-        self.addCleanup(lambda: (lingering.kill(), lingering.wait()))
+        lingering = subprocess.Popen(['sh', '-c', "trap '' TERM; echo ready; while :; do sleep 0.1; done"],
+                                     stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (lingering.kill(), lingering.wait(), lingering.stdout.close()))
+        self.assertEqual('ready\n', lingering.stdout.readline())
         pids = self.runtime / 'droiddeck-pipewire/pids'
         pids.parent.mkdir(parents=True, exist_ok=True)
         pids.write_text('%d\n' % lingering.pid)
