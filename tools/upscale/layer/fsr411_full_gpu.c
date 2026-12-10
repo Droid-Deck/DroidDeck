@@ -1584,6 +1584,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     memcpy(cm + 1024, tensors, sizeof tensors);
 
     int wrote_out = 0;
+    int npu_frame = 0;   // this frame used the NPU: Sync, or Async that consumed a result or queued a job
     if (use_sync) {
         // ---- FSR 4.1.1 Full INT8 NPU (SYNC / ZERO-COPY AHB — ONLY 2-3 GPU SHADERS!) ----
         int ns = (int)(p->npu_frame_idx & 1u);
@@ -1664,7 +1665,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push_post);
         p->vk.CmdDispatch(cb, f411_div_up(F411_UW, 32u), f411_div_up(F411_UH, 32u), 1u);
         wrote_out = 1;
-        if (out_used_npu) *out_used_npu = 1;
+        npu_frame = 1;
     } else if (active_npu) {
         // ---- FSR 4.1.1 Full INT8 NPU (ASYNC PIPELINED / ZERO-COPY AHB — ONLY 2-3 GPU SHADERS!) ----
         int cur  = (int)(p->npu_frame_idx & 1u);
@@ -1725,6 +1726,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             p->vk.CmdPushConstants(cb, p->pipe_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push_post);
             p->vk.CmdDispatch(cb, f411_div_up(F411_UW, 32u), f411_div_up(F411_UH, 32u), 1u);
             wrote_out = 1;
+            npu_frame = 1;
 
             // Transition hist/recurrent back to SHADER_READ_ONLY & reproj back to GENERAL for Frame N's pass-01!
             f411_img_bar2(p, cb, p->img_hist.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -1831,6 +1833,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             } else {
                 p->npu_slot_submitted[cur] = 1;
                 p->npu_slot_done[cur] = 0;
+                npu_frame = 1;
                 uint32_t qi = p->npu_q_tail & 7u;
                 p->npu_q_slot[qi] = cur;
                 p->npu_q_sync[qi] = 0;
@@ -1916,7 +1919,6 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             f411_img_bar2(p, cb, p->img_reproj.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
-        if (out_used_npu) *out_used_npu = 1;
     } else {
         // ---- FSR 4.1.1 Full INT8 GPU (OPTIMIZED ADRENO DP4a: Tier 1.1 direct-out + Tier 1.2 SPD skip) ----
         f411_write_frame_descs(p, slot_pre, vcol, vdep, vmv, vcol, vout_target,
@@ -2026,10 +2028,13 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     p->last_preset = preset;
     p->dispatches++;
     if (out_gpu_us) *out_gpu_us = p->timer.last_us;
-    if (out_htp_us) *out_htp_us = active_npu ? p->last_htp_us : 0u;
+    // Engine and timing of this frame's output; a busy NPU (no result to use, no room for a job) left it to the GPU.
+    if (out_used_npu) *out_used_npu = npu_frame;
+    if (out_htp_us) *out_htp_us = npu_frame ? p->last_htp_us : 0u;
     if (out_dispatches) *out_dispatches = p->dispatches;
     if (out_reason) {
-        if (active_npu) *out_reason = use_sync ? "ok_fsr411_full_npu_sync" : "ok_fsr411_full_npu_async";
+        if (npu_frame) *out_reason = use_sync ? "ok_fsr411_full_npu_sync" : "ok_fsr411_full_npu_async";
+        else if (active_npu) *out_reason = "ok_fsr411_full_gpu_npu_busy";
         else *out_reason = (preset == 0) ? "ok_fsr411_full_gpu_qual" : "ok_fsr411_full_gpu_perf";
     }
     return 2;

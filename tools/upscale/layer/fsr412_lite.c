@@ -1595,6 +1595,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     memcpy(ub + 10u * c->ubo_stride, &k, sizeof k);
 
     int wrote_out = 0;
+    int npu_frame = 0;   // this frame used the NPU: Sync, or Async that consumed a result or queued a job
     if (use_sync) {
         // ---- FSR 4.1.2 Lite INT8 NPU (SYNC / ZERO-COPY AHB SCRATCH — ONLY 3 GPU SHADERS!) ----
         int ns = (int)(c->npu_frame_idx & 1u);
@@ -1645,7 +1646,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         l4_run_pass(c, cb, c->pipe[10], 10u, slot, rw, rh, 0);
         l4_run_pass(c, cb, c->pipe_k2,  10u, slot, rw, rh, 1);
         wrote_out = 1;
-        if (out_used_npu) *out_used_npu = 1;
+        npu_frame = 1;
     } else if (active_npu) {
         // ---- FSR 4.1.2 Lite INT8 NPU (ASYNC PIPELINED / ZERO-COPY AHB SCRATCH — 0 PACK/UNPACK!) ----
         int cur = (int)(c->npu_frame_idx & 1u);
@@ -1694,6 +1695,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             l4_run_pass(c, cb, c->pipe[10], 10u, pslot, c->npu_slot_rw[prev], c->npu_slot_rh[prev], 0);
             l4_run_pass(c, cb, c->pipe_k2,  10u, pslot, c->npu_slot_rw[prev], c->npu_slot_rh[prev], 1);
             wrote_out = 1;
+            npu_frame = 1;
         }
 
         // CPU wait: a job that outlived the wait above may still run on the NPU with this slot (its execute has no
@@ -1768,6 +1770,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             } else {
                 c->npu_slot_submitted[cur] = 1;
                 c->npu_slot_done[cur] = 0;
+                npu_frame = 1;
                 uint32_t qi = c->npu_q_tail & 7u;
                 c->npu_q_slot[qi] = cur;
                 c->npu_q_sync[qi] = 0;
@@ -1799,7 +1802,6 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             l4_run_pass(c, cb, c->pipe_k2, 10u, wslot, rw, rh, 1);
             wrote_out = 1;
         }
-        if (out_used_npu) *out_used_npu = 1;
     } else {
         // ---- FSR 4.1.2 Lite INT8 GPU (PURE ADRENO DP4a — Tier 1.1 direct-out + Tier 1.2 SPD skip + wave64/128!) ----
         uint32_t gpu_mask = run_spd ? ~0u : (~0u & ~1u);
@@ -1870,10 +1872,13 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
 
     c->dispatches++;
     if (out_gpu_us) *out_gpu_us = c->timer.last_us;
-    if (out_htp_us) *out_htp_us = active_npu ? c->last_htp_us : 0u;
+    // Engine and timing of this frame's output; a busy NPU (no result to use, no room for a job) left it to the GPU.
+    if (out_used_npu) *out_used_npu = npu_frame;
+    if (out_htp_us) *out_htp_us = npu_frame ? c->last_htp_us : 0u;
     if (out_dispatches) *out_dispatches = c->dispatches;
     if (out_reason) {
-        if (active_npu) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync" : "ok_fsr412_lite_npu_async";
+        if (npu_frame) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync" : "ok_fsr412_lite_npu_async";
+        else if (active_npu) *out_reason = "ok_fsr412_lite_gpu_npu_busy";
         else if (use_npu) *out_reason = "ok_fsr412_lite_gpu_while_npu_init";
         else *out_reason = "ok_fsr412_lite_gpu";
     }
