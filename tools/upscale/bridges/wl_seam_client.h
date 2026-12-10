@@ -296,6 +296,8 @@ static void wl_seam_destroy(WlSeamClient *c) {
     memset(c, 0, sizeof *c);
 }
 
+// 1 = the layer recorded the work, 0 = no work (the bridge may copy), -1 = the layer refused the output image
+// (WLFSR4_ACK_UNSUPPORTED_BIT): the bridge must not copy either.
 static int wl_seam_dispatch(WlSeamClient *c, VkCommandBuffer cb, const WlFsr4FrameDesc *in_frame) {
     if (!c || !c->ready || !cb || !in_frame || !c->mbox) return 0;
     uint64_t seq = c->next_seq++;
@@ -311,7 +313,9 @@ static int wl_seam_dispatch(WlSeamClient *c, VkCommandBuffer cb, const WlFsr4Fra
     MemoryBarrier();
 
     uint64_t ack = c->mbox->ack;
-    return ((ack & WLFSR4_ACK_SEQ_MASK) == seq && (ack & WLFSR4_ACK_WORK_BIT)) ? 1 : 0;
+    if ((ack & WLFSR4_ACK_SEQ_MASK) != seq) return 0;
+    if (ack & WLFSR4_ACK_WORK_BIT) return 1;
+    return (ack & WLFSR4_ACK_UNSUPPORTED_BIT) ? -1 : 0;
 }
 
 // Fail-closed guest-side bilinear blit fallback if the Vulkan layer did not ack a frame.
@@ -382,8 +386,11 @@ static int wl_seam_fallback_blit(WlSeamClient *c, VkCommandBuffer cb, const WlFs
     return 1;
 }
 
+// 1 = the output is written (layer work or the guest copy), 0 = the game must be told the evaluation failed.
 static int wl_seam_dispatch_or_blit(WlSeamClient *c, VkCommandBuffer cb, const WlFsr4FrameDesc *f) {
-    if (wl_seam_dispatch(c, cb, f)) return 1;
+    int rc = wl_seam_dispatch(c, cb, f);
+    if (rc > 0) return 1;
+    if (rc < 0) return 0;
     return wl_seam_fallback_blit(c, cb, f);
 }
 
