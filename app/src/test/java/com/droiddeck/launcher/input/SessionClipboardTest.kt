@@ -157,6 +157,49 @@ class SessionClipboardTest {
         assertEquals("newer", runDeferredCopy(androidChangesWhileAway = true))
     }
 
+    @Test fun unknownGenerationFromFirstUnfocusedStartDoesNotReplaceAndroidText() {
+        val id = "unfocused-start"
+        val dir = SessionClipboard.guestFile(context, id).parentFile!!
+        dir.mkdirs()
+        File(dir, "text.queue.1.1.ready").writeText("desktop before focus")
+        SessionState.sessionId = id
+        SessionState.mode = SessionService.MODE_DESKTOP
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "phone"))
+        var focus = false
+        val clipboard = SessionClipboard(context) { focus }
+        clipboard.start()
+        try {
+            awaitClaimed(dir)
+            assertTrue(dir.listFiles()!!.any { it.name.endsWith(".claimed") })
+            manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "newer"))
+            focus = true
+            clipboard.refresh()
+            awaitQueueDrained(dir)
+            assertEquals("newer", androidText(manager))
+        } finally {
+            clipboard.stop()
+            SessionState.sessionId = null
+        }
+    }
+
+    @Test fun staleDesktopCopyCannotSatisfyAnArmedGameFieldCapture() {
+        val away = startAway("game-capture")
+        var captured: String? = null
+        try {
+            away.clipboard.captureGuest(5000) { captured = it }
+            away.manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "newer"))
+            away.focus = true
+            away.clipboard.refresh()
+            awaitQueueDrained(away.dir)
+            assertNull(captured)
+            assertEquals("newer", androidText(away.manager))
+        } finally {
+            away.clipboard.stop()
+            SessionState.sessionId = null
+        }
+    }
+
     @Test fun pausedDesktopCopyDoesNotOverwriteANewerAndroidCopyOnResume() {
         val away = startAway("paused")
         val ready = File(away.dir, "text.queue.1.1.ready")
@@ -363,6 +406,18 @@ class SessionClipboardTest {
     }
 
     @Test fun anEventAlreadyWaitingForTheReaderKeepsItsEarlierGeneration() {
+        verifyEventWaitingForReader(pause = false, androidChanges = true)
+    }
+
+    @Test fun anUnclaimedEventRetainsItsGenerationAcrossAStop() {
+        verifyEventWaitingForReader(pause = true, androidChanges = true)
+    }
+
+    @Test fun anUnclaimedEventRemainsDeliverableWhenAndroidIsUnchangedAcrossAStop() {
+        verifyEventWaitingForReader(pause = true, androidChanges = false)
+    }
+
+    private fun verifyEventWaitingForReader(pause: Boolean, androidChanges: Boolean) {
         val sessionId = "queued-behind-a-read"
         val dir = SessionClipboard.guestFile(context, sessionId).parentFile!!
         dir.mkdirs()
@@ -390,11 +445,18 @@ class SessionClipboardTest {
             val second = File(dir, "text.queue.2.1.ready")
             second.writeText("second")
             ReflectionHelpers.getField<FileObserver>(clipboard, "guestObserver").onEvent(FileObserver.MOVED_TO, second.name)
-            manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "newer"))
-            clipboard.refresh()
+            if (androidChanges) {
+                manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "newer"))
+                clipboard.refresh()
+            }
+            if (pause) {
+                clipboard.stop()
+                assertTrue(second.exists())
+                clipboard.start()
+            }
             allowFirst.countDown()
             awaitQueueDrained(dir)
-            assertEquals("newer", androidText(manager))
+            assertEquals(if (androidChanges) "newer" else "second", androidText(manager))
         } finally {
             allowFirst.countDown()
             clipboard.stop()

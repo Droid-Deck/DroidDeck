@@ -52,15 +52,15 @@ class SessionClipboard(
 
     class DesktopQueueState : ViewModel() {
         internal val lock = Any()
-        internal val restoredGenerations = mutableMapOf<File, Long?>()
+        internal val admittedGenerations = mutableMapOf<File, Long>()
         internal var directory: File? = null
         internal var selection: AndroidSelection? = null
-        @Volatile internal var generation: Long? = null
+        @Volatile internal var generation = 0L
     }
 
-    private class GuestClaim(val source: File, val generation: Long?)
+    private class GuestClaim(val source: File, val generation: Long)
 
-    private class DeferredCopy(val claimed: File, val text: String, val generation: Long?)
+    private class DeferredCopy(val claimed: File, val text: String, val generation: Long)
 
     private fun observeAndroidSelection(clip: ClipData? = clipboard.primaryClip): AndroidSelection {
         val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
@@ -68,25 +68,27 @@ class SessionClipboard(
         if (selection != queueState.selection) {
             // A guest write advances the selection without invalidating other copies admitted in this generation.
             if (guestWrite == null || guestWrite != text) {
-                queueState.generation = (queueState.generation ?: 0L) + 1
+                queueState.generation++
             }
             queueState.selection = selection
         }
         return selection
     }
 
-    private fun receiveGuestText(text: String, current: Boolean, generation: Long? = null): Boolean {
+    private fun receiveGuestText(text: String, current: Boolean) {
+        if (!current) return
         val taken = capture?.takeIf { text != captureBefore }
-        if (taken != null && current) {
+        if (taken != null) {
             capture = null
             handler.removeCallbacks(captureTimeout)
             WaylandCompositor.setClipboardText(shared)
             taken(text)
-            return true
+            return
         }
-        if (!active || !hasFocus() || !current) return false
-        val selection = observeAndroidSelection()
-        if (generation != null && generation != queueState.generation) return false
+        if (active && hasFocus()) applyGuestClipboard(text, observeAndroidSelection())
+    }
+
+    private fun applyGuestClipboard(text: String, selection: AndroidSelection) {
         shared = text
         published = true
         if (selection.text != text) {
@@ -99,7 +101,6 @@ class SessionClipboard(
                 guestWrite = null
             }
         }
-        return true
     }
 
     private fun replayDeferredCopies(): Boolean {
@@ -107,7 +108,9 @@ class SessionClipboard(
         if (due.isEmpty()) return false
         var applied = false
         due.forEach { copy ->
-            if (receiveGuestText(copy.text, true, copy.generation)) {
+            val selection = observeAndroidSelection()
+            if (copy.generation == queueState.generation) {
+                applyGuestClipboard(copy.text, selection)
                 applied = true
             }
             synchronized(guestObserverLock) { pendingGuestClaims.remove(copy.claimed) }
@@ -116,7 +119,7 @@ class SessionClipboard(
         return applied
     }
 
-    private fun watchGuestFile(guestFile: File, initialGeneration: Long?) {
+    private fun watchGuestFile(guestFile: File, initialGeneration: Long) {
         val parent = guestFile.parentFile ?: return
         @Suppress("DEPRECATION")
         val observer = object : FileObserver(parent.path, MOVED_TO) {
@@ -124,8 +127,9 @@ class SessionClipboard(
                 if (path == null || !isGuestQueueFile(guestFile, path)) return
                 synchronized(guestObserverLock) {
                     if (!active || guestObserver !== this) return
-                    val generation = queueState.generation
-                    guestQueueExecutor?.execute { consumeGuestFile(this, File(parent, path), generation) }
+                    val file = File(parent, path)
+                    queueState.admittedGenerations.putIfAbsent(file, queueState.generation)
+                    guestQueueExecutor?.execute { consumeGuestFile(this, file) }
                 }
             }
         }
@@ -139,8 +143,10 @@ class SessionClipboard(
                     if (!active || guestQueueExecutor !== executor) return@execute
                     guestObserver = observer
                     observer.startWatching()
+                    val ready = readyGuestFiles(guestFile)
+                    ready.forEach { queueState.admittedGenerations.putIfAbsent(it, initialGeneration) }
                     executor.execute {
-                        readyGuestFiles(guestFile).forEach { consumeGuestFile(observer, it, initialGeneration) }
+                        ready.forEach { consumeGuestFile(observer, it) }
                     }
                 }
             }
@@ -150,13 +156,18 @@ class SessionClipboard(
     private fun isGuestQueueFile(guestFile: File, name: String) =
         name.startsWith("${guestFile.name}.queue.") && name.endsWith(".ready")
 
-    private fun consumeGuestFile(source: FileObserver, file: File, generation: Long?) {
+    private fun consumeGuestFile(source: FileObserver, file: File) {
         val claimed = File(file.parentFile, "${file.name}.${System.nanoTime()}.claimed")
         val claim = synchronized(guestObserverLock) {
-            if (!active || guestObserver !== source || !file.renameTo(claimed)) return
-            val restored = queueState.restoredGenerations
-            val previous = if (restored.containsKey(file)) restored.remove(file) else generation
-            GuestClaim(file, previous).also { pendingGuestClaims[claimed] = it }
+            if (!active || guestObserver !== source) return
+            val admitted = queueState.admittedGenerations
+            val generation = admitted[file] ?: return
+            if (!file.renameTo(claimed)) {
+                if (!file.exists()) admitted.remove(file)
+                return
+            }
+            admitted.remove(file)
+            GuestClaim(file, generation).also { pendingGuestClaims[claimed] = it }
         }
         val text = try {
             readGuestText(claimed).orEmpty()
@@ -166,7 +177,7 @@ class SessionClipboard(
         }
         synchronized(guestObserverLock) {
             if (pendingGuestClaims[claimed] !== claim) {
-                if (queueState.restoredGenerations.containsKey(file)) claimed.renameTo(file)
+                if (queueState.admittedGenerations.containsKey(file)) claimed.renameTo(file)
                 return
             }
             if (text.isEmpty()) {
@@ -207,7 +218,7 @@ class SessionClipboard(
         clipboard.addPrimaryClipChangedListener(androidListener)
         WaylandCompositor.setClipboardListener(guestListener)
         SessionState.sessionIdListener = sessionIdListener
-        if (queueState.generation == null && hasFocus()) observeAndroidSelection()
+        if (queueState.generation == 0L && hasFocus()) observeAndroidSelection()
         bindGuestQueue()
         refresh()
     }
@@ -219,7 +230,7 @@ class SessionClipboard(
         guestQueueExecutor = null
         watchedGuestFile = null
         pendingGuestClaims.forEach { (claimed, claim) ->
-            queueState.restoredGenerations[claim.source] = claim.generation
+            queueState.admittedGenerations[claim.source] = claim.generation
             claimed.renameTo(claim.source)
         }
         pendingGuestClaims.clear()
@@ -233,7 +244,7 @@ class SessionClipboard(
             if (target == watchedGuestFile) return
             releaseGuestQueue()
             val sameQueue = target?.parentFile == queueState.directory
-            if (!sameQueue) queueState.restoredGenerations.clear()
+            if (!sameQueue) queueState.admittedGenerations.clear()
             queueState.directory = target?.parentFile
             watchedGuestFile = target
             target?.let { watchGuestFile(it, queueState.generation) }
