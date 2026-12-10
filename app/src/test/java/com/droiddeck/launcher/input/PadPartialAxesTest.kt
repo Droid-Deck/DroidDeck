@@ -385,6 +385,25 @@ class PadPartialAxesTest {
         motion(device, MotionEvent.AXIS_HAT_X to 1f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD, handled = false)
     }
 
+    @Test fun reinjectedMotionMovingToAnotherPadReleasesTheFirst() {
+        val device = device(MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_BRAKE)
+        val other = InputDeviceBuilder.newBuilder().setId(61).setName("second pad").setDescriptor("second-pad")
+            .setExternal(true).setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
+            .setKeyboardType(InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
+            .addMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK, -1f, 1f, 0f, 0f, 0f).build()
+        shadowOf(RuntimeEnvironment.getApplication().getSystemService(InputManager::class.java)).addInputDevice(other)
+        key(device, KeyEvent.KEYCODE_BUTTON_A)
+        key(device, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_UP)
+        motion(device, MotionEvent.AXIS_X to 0.8f, MotionEvent.AXIS_HAT_X to 1f, MotionEvent.AXIS_BRAKE to 0.6f,
+            deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertEquals(0.8f, pad().leftX)
+        key(other, KeyEvent.KEYCODE_BUTTON_X)
+        motion(device, MotionEvent.AXIS_X to 0f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertEquals(0f, pad().leftX)
+        assertFalse(pad().right)
+        assertEquals(0f, pad().leftTrigger)
+    }
+
     private fun pad(): PadState = requireNotNull(JoyConPadTest.RecordingWriter.pads[0])
 
     private fun key(device: InputDevice, code: Int, action: Int = KeyEvent.ACTION_DOWN, repeat: Int = 0) {

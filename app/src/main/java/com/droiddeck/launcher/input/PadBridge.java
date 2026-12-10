@@ -60,6 +60,7 @@ public final class PadBridge {
     private final PadState[] playerStates = new PadState[SLOTS];
     private final float[][] rawSticks = new float[SLOTS][4];
     private final Map<Integer, Boolean> rightStickLayouts = new HashMap<>();
+    private int reinjectedSlot = -1;
     private final TriggerKey[][] keyTriggers = TriggerKey.slots(SLOTS);
     private final int[] retainedSticks = new int[SLOTS];
     private final PadState effectiveState = new PadState();
@@ -245,6 +246,7 @@ public final class PadBridge {
         releaseBackPaddles();
         activeControllerId = NO_CONTROLLER;
         rightStickLayouts.clear();
+        reinjectedSlot = -1;
         for (int slot = 0; slot < SLOTS; slot++) {
             owners[slot] = NO_CONTROLLER;
             partners[slot] = NO_CONTROLLER;
@@ -525,12 +527,36 @@ public final class PadBridge {
         return Math.max(Math.abs(x), Math.abs(y)) >= DEAD_ZONE;
     }
 
+    // Reinjected motion names no pad, so the pad it leaves never sees a neutral event.
+    private void releaseMotion(int slot) {
+        InputDevice device = InputDevice.getDevice(owners[slot]);
+        if (device == null) return;
+        PadState pad = stateFor(slot);
+        retainStick(slot, JoyCon.LEFT, 0f, 0f);
+        retainStick(slot, JoyCon.RIGHT, 0f, 0f);
+        projectSticks(slot);
+        if (analogTrigger(device, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE)) {
+            pad.leftTrigger = axisTrigger(0f, keyTriggers[slot], 0);
+        }
+        if (analogTrigger(device, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS)) {
+            pad.rightTrigger = axisTrigger(0f, keyTriggers[slot], 1);
+        }
+        if (hasAxis(device, InputDevice.SOURCE_JOYSTICK, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y)) {
+            pad.up = pad.down = pad.left = pad.right = false;
+        }
+        publish(slot);
+    }
+
     public synchronized boolean onMotionEvent(MotionEvent event) {
         InputDevice device = motionDevice(event);
         if (!isControllerMotionEvent(event, device) || excluded.test(device.getId())) return false;
         if (event.getAction() != MotionEvent.ACTION_MOVE) return false;
         int slot = slotFor(device);
         if (slot < 0) return false;
+        if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) {
+            if (reinjectedSlot >= 0 && reinjectedSlot != slot) releaseMotion(reinjectedSlot);
+            reinjectedSlot = slot;
+        }
         long timing = InputTiming.begin();
         PadState pad = stateFor(slot);
         noteDevice(device, slot);
