@@ -593,8 +593,9 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
     if (bw && bh) {
         uint32_t ox = frame->output.subrect_x, oy = frame->output.subrect_y;
         if (ox >= bw || oy >= bh) {
+            // No rectangle of the image starts there: the caller's fallback copy (from the origin) must not run either.
             if (out_reason) *out_reason = "fsr3_output_rect";
-            return 0;
+            return WL_FSR4_DISPATCH_UNSUPPORTED;
         }
         if (copy_w > bw - ox) copy_w = bw - ox;
         if (copy_h > bh - oy) copy_h = bh - oy;

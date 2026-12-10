@@ -22,7 +22,8 @@ void       wl_fsr3_gpu_forget_image(WlFsr3Gpu *g, VkImage img);
 // Returns:
 //   2 = GPU FSR 3.1 path recorded
 //   0 = Failed / unavailable (caller should fall back to blit)
-//   WL_FSR4_DISPATCH_UNSUPPORTED = the output has no TRANSFER_DST for the final copy; nothing recorded, no blit either
+//   WL_FSR4_DISPATCH_UNSUPPORTED = the output has no TRANSFER_DST for the final copy, or the output origin lies outside
+//       the image; nothing recorded, no blit either
 int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
                          const WlFsr4FrameDesc *frame,
                          VkImage color_img, VkFormat color_fmt, uint32_t cw, uint32_t ch,
