@@ -656,9 +656,17 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
         return WL_FSR4_DISPATCH_UNSUPPORTED;
     }
 
+    WlFsr4FrameDesc standin_frame;
     if (!dep_img) {
         dep_img = blank_depth_get(p, cb, rw, rh, (frame->flags & WLFSR4_FLAG_DEPTH_INVERTED) != 0);
-        if (dep_img) dep_fmt = VK_FORMAT_D32_SFLOAT;
+        if (dep_img) {
+            dep_fmt = VK_FORMAT_D32_SFLOAT;
+            // The engines take the depth layout (and view, subrect) from the frame.
+            standin_frame = *frame;
+            standin_frame.depth = (WlFsr4ImageRef){ .vk_image = (uint64_t)(uintptr_t)dep_img, .vk_format = (uint32_t)dep_fmt,
+                .vk_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, .width = rw, .height = rh };
+            frame = &standin_frame;
+        }
     }
 
     // Resolve color backing texture dimensions once for all backends
