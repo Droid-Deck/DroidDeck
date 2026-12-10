@@ -1,0 +1,249 @@
+package com.droiddeck.launcher.ports
+
+import android.os.Environment
+import java.io.File
+import java.io.IOException
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+// Copies a PC game's files from where a store installed them to where its Android port reads them.
+object PortData {
+    enum class Shape { FOLDER, ZIP }
+
+    // What to copy: the whole game folder, or the one file the port asks for.
+    // [only]: the files and folders to take, each placed at the top of the target (as instructions such as "copy
+    // `main.pak` and `properties`" mean); empty takes the whole game folder.
+    // [record]: where this copy notes which source file each output came from (in DroidDeck's own storage, since some
+    // ports check their folder's file list); a stopped copy reuses only outputs it can prove are the same file.
+    class Plan(val source: File, val target: File, val shape: Shape, val only: List<File> = emptyList(), val record: File? = null) {
+        val onlyFile: File? get() = only.singleOrNull()?.takeIf { it.isFile }
+        val zipFile: File get() = if (target.name.endsWith(".zip", ignoreCase = true)) target else File(target.parentFile, target.name + ".zip")
+        val result: File get() = if (shape == Shape.ZIP) zipFile else onlyFile?.let { File(target, it.name) } ?: target
+    }
+
+    fun storageRoot(): File = Environment.getExternalStorageDirectory()
+
+    // The folder the catalog names, or a folder of DroidDeck's own under Download that the port's file picker can open.
+    fun defaultTarget(port: PortCatalog.Port, need: PortCatalog.DataNeed?, root: File = storageRoot()): File =
+        need?.path?.let { PortCatalog.safePath(it) }?.let { File(root, it) }?.takeIf { inside(it, root) } ?: staging(port, root)
+
+    // Download/DroidDeckPorts/<game>, unless that resolves (through a link) somewhere else; then the first numbered
+    // name that doesn't. A name that doesn't exist yet always resolves inside, so this never settles on a link out.
+    internal fun staging(port: PortCatalog.Port, root: File): File {
+        val ports = File(root, "Download/DroidDeckPorts")
+        val name = safeName(port.game.ifBlank { port.name })
+        return (sequenceOf(name, "$name (DroidDeck)") + (2..1000).asSequence().map { "$name (DroidDeck $it)" })
+            .map { File(ports, it) }.firstOrNull { inside(it, ports) }
+            ?: throw java.io.IOException("no folder under $ports for $name")
+    }
+
+    // Whether [file] resolves (links included) to somewhere under [root].
+    internal fun inside(file: File, root: File): Boolean = runCatching {
+        file.canonicalPath.startsWith(root.canonicalPath.trimEnd('/') + "/")
+    }.getOrDefault(false)
+
+    internal fun safeName(name: String): String = name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), " ").replace(Regex("\\s+"), " ").trim()
+        .takeIf { it.isNotEmpty() && it.any { c -> c != '.' } } ?: "Game"
+
+    // Android keeps other apps' Android/data and Android/obb folders from every app but the owner since Android 11.
+    fun isPrivateAppFolder(path: String?): Boolean {
+        val p = path?.trim('/')?.lowercase() ?: return false
+        return p.startsWith("android/data/") || p.startsWith("android/obb/") || p == "android/data" || p == "android/obb"
+    }
+
+    fun packageOfPrivateFolder(path: String?): String? =
+        path?.trim('/')?.split('/')?.takeIf { it.size >= 3 && isPrivateAppFolder(path) }?.get(2)
+
+    // Where a catalog folder sits, which decides whether DroidDeck may make and fill it:
+    // PUBLIC: anywhere else on shared storage. Writable with all-files access; created when the copy runs (like
+    //   mkdir -p), before or after the port is installed, and kept if the port is uninstalled.
+    // APP_MEDIA: Android/media/<package>. Also writable with all-files access, and MediaProvider gives files there to
+    //   <package> by their path, so the port can read them whoever wrote them.
+    // APP_PRIVATE: Android/data or Android/obb/<package>. From Android 11 no other app may write there, all-files access
+    //   included; before that only once <package> is installed, so the folder isn't made before Android knows its
+    //   owner. Android deletes it with the app.
+    enum class Kind { PUBLIC, APP_MEDIA, APP_PRIVATE }
+
+    fun kindOf(path: String?): Kind {
+        val p = path?.trim('/')?.lowercase() ?: return Kind.PUBLIC
+        return when {
+            isPrivateAppFolder(p) -> Kind.APP_PRIVATE
+            p.startsWith("android/media/") -> Kind.APP_MEDIA
+            else -> Kind.PUBLIC
+        }
+    }
+
+    fun packageOfFolder(path: String?): String? =
+        path?.trim('/')?.split('/')?.takeIf { it.size >= 3 && it[0].equals("Android", ignoreCase = true) && kindOf(path) != Kind.PUBLIC }?.get(2)
+
+    fun canWrite(dir: File, root: File = storageRoot(), sdk: Int = android.os.Build.VERSION.SDK_INT, ownerInstalled: Boolean = false): Boolean {
+        val rel = dir.absolutePath.removePrefix(root.absolutePath).trim('/')
+        if (kindOf(rel) == Kind.APP_PRIVATE && (sdk >= 30 || !ownerInstalled)) return false
+        var d: File? = dir
+        while (d != null && !d.exists()) d = d.parentFile
+        return d != null && d.isDirectory && d.canWrite()
+    }
+
+    class MissingFile(val name: String) : IOException("$name is not in the chosen folder")
+
+    class Overlap : IOException("the target is inside the source or the source inside the target")
+
+    fun plan(port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: Shape, named: List<String> = emptyList(),
+             record: File? = null): Plan {
+        need?.fileName?.let { name ->
+            val only = PortMatch.locate(source, name)?.takeIf { it.isFile } ?: throw MissingFile(name)
+            return Plan(source, target, shape, listOf(only), record)
+        }
+        // Every name picked must still be there; an empty list here would otherwise mean the whole folder.
+        return Plan(source, target, shape, named.map { PortMatch.locate(source, it) ?: throw MissingFile(it) }.distinct(), record)
+    }
+
+    // Which of the names a port's instructions mention this copy of the game has, so the page can offer them alone.
+    fun present(source: File, names: List<String>): List<String> = names.filter { PortMatch.locate(source, it) != null }
+
+    class Item(val file: File, val rel: String, val size: Long)
+
+    // One attribute read per entry: shared storage and SD cards go through FUSE, where each stat costs milliseconds.
+    fun files(plan: Plan): List<Item> {
+        val roots = plan.only.ifEmpty { null }
+        val out = mutableListOf<Item>()
+        if (roots == null) walk(plan.source, plan.source, out)
+        else roots.forEach { r -> if (r.isFile) out += Item(r, r.name, r.length()) else walk(r, r.parentFile ?: r, out) }
+        return out.distinctBy { it.rel }.sortedBy { it.rel }
+    }
+
+    private fun walk(dir: File, base: File, out: MutableList<Item>) {
+        val root = base.toPath()
+        java.nio.file.Files.walkFileTree(dir.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+            override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                if (attrs.isRegularFile) out += Item(file.toFile(), root.relativize(file).toString().replace('\\', '/'), attrs.size())
+                return java.nio.file.FileVisitResult.CONTINUE
+            }
+
+            // A file that can't be read would make the copy incomplete, so the copy stops instead of skipping it.
+            override fun visitFileFailed(file: java.nio.file.Path, exc: IOException): java.nio.file.FileVisitResult = throw exc
+        })
+    }
+
+    class Progress(val done: Long, val total: Long, val file: String)
+
+    // Writing into the tree being read would overwrite files before they are read.
+    internal fun overlaps(a: File, b: File): Boolean {
+        val x = a.canonicalPath.trimEnd('/') + "/"
+        val y = b.canonicalPath.trimEnd('/') + "/"
+        return x.startsWith(y) || y.startsWith(x)
+    }
+
+    // The source file's identity as well as its path, size and time: a file replaced at the same path is a new file.
+    internal fun sourceKey(item: Item): String {
+        val id = runCatching {
+            java.nio.file.Files.readAttributes(item.file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()?.toString()
+        }.getOrNull().orEmpty()
+        return "${item.file.absolutePath}|${item.size}|${item.file.lastModified()}|$id"
+    }
+
+    // An output this copy (or a stopped one into the same folder) wrote from this very source file, still whole.
+    internal fun alreadyCopied(dest: File, item: Item, record: Map<String, String>): Boolean =
+        record[item.rel] == sourceKey(item) && dest.isFile && dest.length() == item.size && item.file.length() == item.size
+
+    private fun readRecord(file: File?): MutableMap<String, String> = runCatching {
+        val json = org.json.JSONObject(file!!.readText())
+        json.keys().asSequence().associateWith { json.getString(it) }.toMutableMap()
+    }.getOrDefault(HashMap())
+
+    private fun writeRecord(file: File?, record: Map<String, String>) {
+        file ?: return
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(org.json.JSONObject(record).toString())
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    // Each output is written to a temporary file of its own, created exclusively beside it, and only then moved over
+    // the old one, so a failed copy never truncates a file that was already there.
+    private inline fun <T> publish(dest: File, write: (File) -> T): T {
+        val dir = dest.parentFile ?: throw IOException("no folder for $dest")
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("could not create $dir")
+        val part = File.createTempFile(".dd-", ".part", dir)
+        try {
+            val result = write(part)
+            // Only an atomic rename (always possible beside the file): a failed one leaves the old output as it was.
+            java.nio.file.Files.move(part.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            return result
+        } finally {
+            part.delete()
+        }
+    }
+
+    fun copy(plan: Plan, cancelled: () -> Boolean = { false }, progress: (Progress) -> Unit = {}): File {
+        val out = if (plan.shape == Shape.ZIP) plan.zipFile else plan.target
+        if (overlaps(plan.source, out)) throw Overlap()
+        val list = files(plan)
+        if (list.isEmpty()) throw IOException("no files in ${plan.source}")
+        val total = list.sumOf { it.size }
+        var done = 0L
+        val buf = ByteArray(1 shl 20)
+        fun pump(from: File, to: java.io.OutputStream, rel: String) = from.inputStream().use { input ->
+            while (true) {
+                val n = input.read(buf); if (n < 0) break
+                to.write(buf, 0, n); done += n
+                progress(Progress(done, total, rel))
+                if (cancelled()) throw InterruptedException()
+            }
+        }
+        if (plan.shape == Shape.ZIP) {
+            val zip = plan.zipFile
+            publish(zip) { part ->
+                ZipOutputStream(part.outputStream().buffered(1 shl 20)).use { z ->
+                    z.setLevel(Deflater.BEST_SPEED)
+                    for (item in list) {
+                        if (cancelled()) throw InterruptedException()
+                        val before = sourceKey(item)
+                        z.putNextEntry(ZipEntry(item.rel).apply { time = item.file.lastModified() })
+                        pump(item.file, z, item.rel)
+                        z.closeEntry()
+                        // A source that changed while it was read fails the archive before it replaces the old one.
+                        if (sourceKey(item) != before || item.file.length() != item.size) throw IOException("${item.rel} changed while it was copied; copy again")
+                    }
+                }
+            }
+            return zip
+        }
+        if (!plan.target.isDirectory && !plan.target.mkdirs()) throw IOException("could not create ${plan.target}")
+        val record = readRecord(plan.record)
+        var unsaved = 0
+        try {
+            for (item in list) {
+                if (cancelled()) throw InterruptedException()
+                val dest = File(plan.target, item.rel)
+                // A link already in the target must not carry a file out of it.
+                // The nearest folder that exists decides where missing ones would be created.
+                var folder: File = dest.parentFile ?: plan.target
+                while (!folder.exists() && folder.parentFile != null) folder = folder.parentFile!!
+                if (!inside(folder, plan.target) && folder.canonicalPath != plan.target.canonicalPath) {
+                    throw IOException("${item.rel} would be written outside ${plan.target}")
+                }
+                if (alreadyCopied(dest, item, record)) { done += item.size; progress(Progress(done, total, item.rel)); continue }
+                // Forget the old output before replacing it, so a stop between the two can't vouch for the new bytes.
+                if (record.remove(item.rel) != null) writeRecord(plan.record, record)
+                // The source's revision before reading. One that changed while it was read is never published, so the
+                // existing file stays as it was and the next copy tries again.
+                val before = sourceKey(item)
+                publish(dest) { part ->
+                    part.outputStream().use { pump(item.file, it, item.rel) }
+                    if (sourceKey(item) != before) throw IOException("${item.rel} changed while it was copied; copy again")
+                }
+                dest.setLastModified(item.file.lastModified())
+                record[item.rel] = before
+                if (++unsaved >= 50) { writeRecord(plan.record, record); unsaved = 0 }
+            }
+        } finally {
+            writeRecord(plan.record, record)
+        }
+        return plan.result
+    }
+}

@@ -34,7 +34,7 @@ std::map<VkBuffer, unsigned> buffer_ids;
 std::vector<Dispatch> dispatches;
 std::vector<VkImageView> external_views;
 uintptr_t serial = 100;
-unsigned buffer_creates, set_creates, pipeline_creates, idle_calls, image_creates, fail_image_at;
+unsigned buffer_creates, set_creates, pipeline_creates, idle_calls, image_creates, fail_image_at, copy_image_calls;
 bool gpu_pending;
 VkResult idle_result = VK_SUCCESS, reset_result = VK_SUCCESS;
 const ddfg::DeviceDispatch *engine_dispatch;
@@ -273,6 +273,7 @@ void VKAPI_CALL clear_image(VkCommandBuffer, VkImage image, VkImageLayout layout
 void VKAPI_CALL copy_image(VkCommandBuffer, VkImage src, VkImageLayout sl, VkImage dst,
                            VkImageLayout dl, uint32_t count, const VkImageCopy *region) {
     assert(count == 1);
+    copy_image_calls++;
     hash(4); hash_image(src); hash(sl); hash_image(dst); hash(dl);
     hash(region->extent.width); hash(region->extent.height); hash(region->extent.depth);
 }
@@ -295,7 +296,8 @@ VkImageView external_image(uint32_t width, uint32_t height) {
     VkImage image = handle<VkImage>();
     VkImageView view = handle<VkImageView>();
     images[image] = {{width, height, 1}, VK_FORMAT_R8G8B8A8_UNORM,
-                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT};
+                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
     views[view] = image;
     external_views.push_back(view);
     return view;
@@ -324,7 +326,7 @@ void record(ddfg::FrameGen &fg, int model, uint32_t width, uint32_t height, unsi
     add(LUMA, 0); add(LUMA, 0);
     for (int level = 1; level < levels; level++) { add(DOWNSAMPLE, level); add(DOWNSAMPLE, level); }
     expected.push_back({GLOBAL_MOTION, 8, 1, 1});
-    for (int level = fg.flowFinest(); level < levels; level++) add(PREWARP, level);
+    // The mock does not execute GM reduction, so gmEngaged_ remains false and prewarp is skipped.
     for (int level = levels - 1; level >= fg.flowFinest(); level--) add(model == 4 ? FLOW4 : FLOW3, level);
     for (int i = 0; i < 4; i++) add(FLOW_REG, fg.flowFinest());
     add(model == 4 ? EXPAND4 : EXPAND3, 0);
@@ -346,7 +348,7 @@ void check_empty() {
 void check_working_set(const ddfg::FrameGen &fg) {
     assert(images.size() == static_cast<size_t>(32 - 2 * fg.flowFinest()));
     assert(buffers.size() == static_cast<size_t>(18 - fg.flowFinest()));
-    assert(descriptors.size() == static_cast<size_t>(54 - 4 * fg.flowFinest()));
+    assert(descriptors.size() == static_cast<size_t>(60 - 4 * fg.flowFinest() + levels - fg.flowFinest()));
     assert(allocations.size() == images.size() + buffers.size());
 }
 
@@ -450,7 +452,7 @@ int main(int argc, char **argv) {
             ddfg::Engine engine;
             assert(engine.init(VkTable{}, reinterpret_cast<VkPhysicalDevice>(1),
                                reinterpret_cast<VkDevice>(2), 0, reinterpret_cast<VkQueue>(3)));
-            engine.configure(generations + 1, model, preset, 0.6f);
+            engine.configure(generations + 1, 60, 60.0f, model, preset, 0.6f);
             assert(engine.prepare(width, height, VK_FORMAT_R8G8B8A8_UNORM));
             for (unsigned frame = 0; frame < 3; frame++) {
                 gpu_pending = false;
@@ -468,6 +470,14 @@ int main(int argc, char **argv) {
                 idle_result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
                 assert(!engine.prepare(width + 17, height + 9, VK_FORMAT_R8G8B8A8_UNORM));
                 assert(engine.unavailable() && !engine.valid());
+                const auto prior_copies = copy_image_calls;
+                for (unsigned generation = 0; generation < 2; generation++) {
+                    const auto output = external_image(width, height);
+                    engine.generateInto(reinterpret_cast<VkCommandBuffer>(1), generation, 2,
+                                        views.at(output), output, width, height);
+                }
+                assert(copy_image_calls == prior_copies + 2);
+                clear_external_images();
             }
         }
         if (mode == "engine") check_empty();
@@ -526,7 +536,7 @@ int main(int argc, char **argv) {
         if (mode != "record") {
             check_working_set(fg);
             assert(buffer_creates - old_buffers == static_cast<unsigned>(15 - fg.flowFinest()));
-            assert(set_creates - old_sets == static_cast<unsigned>(54 - 4 * fg.flowFinest()));
+            assert(set_creates - old_sets == static_cast<unsigned>(60 - 4 * fg.flowFinest() + levels - fg.flowFinest()));
         }
         if (repeat + 1 == repeats) break;
         if (mode == "resize") {

@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG تكيّفي %1$d</string>
     <string name="lsfg_needs_steam">يتطلب Lossless Scaling على Steam</string>
     <string name="lsfg_problem_failed">تعذّر على LSFG تجهيز أدوات التظليل من Lossless.dll</string>
+    <string name="lsfg_npu_title">استخدام وحدة NPU</string>
+    <string name="lsfg_npu_hint">ينقل حساب الحركة في LSFG من وحدة GPU إلى وحدة NPU. يضيف تأخيرًا بمقدار إطار واحد.</string>
+    <string name="lsfg_npu_checking">جارٍ فحص وحدة NPU</string>
+    <string name="lsfg_npu_unavailable">لا يمكن للتطبيقات استخدام وحدة NPU في هذا الجهاز</string>
+    <string name="lsfg_npu_dll">هذا الإصدار من Lossless Scaling لا يعمل مع وحدة NPU</string>
+    <string name="lsfg_npu_failed">لم يبدأ محرك وحدة NPU</string>
     <string name="hud_fg_unsupported">%1$s: غير مدعوم</string>
     <string name="hud_fg_failed">%1$s: فشل المحرك</string>
     <string name="hud_fg_needs_lossless">%1$s: يتطلب Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">اللمس</string>
     <string name="mode_pen_button">الزر الجانبي</string>
     <string name="mode_osc">عناصر التحكم على الشاشة</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">يعرض الخيار «تلقائي» عناصر التحكم عند عدم توصيل وحدة تحكم.</string>
     <string name="osc_steam_touch">لمس Steam (تجريبي)</string>
     <string name="osc_style_next_session">تبدأ عناصر التحكم باللمس من Steam مع جلسة Steam التالية</string>
@@ -4384,5 +4389,9 @@
     <string name="shader_prep_complete">مكتمل</string>
     <string name="shader_prep_waiting">في الانتظار</string>
     <string name="shader_prep_failed">فشل: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">التحضير يدويًا</string>
+    <string name="shader_prep_start">تحضير</string>
+    <string name="shader_prep_preparing">جارٍ تحضير المظللات</string>
     <string name="shader_prep_clear">مسح ذاكرة المظللات المؤقتة</string>
 </resources>

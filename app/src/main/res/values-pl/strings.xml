@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG adaptacyjne %1$d</string>
     <string name="lsfg_needs_steam">Wymaga Lossless Scaling ze Steam</string>
     <string name="lsfg_problem_failed">Nie udało się przygotować shaderów LSFG z pliku Lossless.dll</string>
+    <string name="lsfg_npu_title">Użyj NPU</string>
+    <string name="lsfg_npu_hint">Przenosi obliczanie ruchu LSFG z GPU na NPU. Dodaje opóźnienie jednej klatki.</string>
+    <string name="lsfg_npu_checking">Sprawdzanie NPU</string>
+    <string name="lsfg_npu_unavailable">Aplikacje nie mogą używać NPU tego urządzenia</string>
+    <string name="lsfg_npu_dll">Ta wersja Lossless Scaling nie działa z NPU</string>
+    <string name="lsfg_npu_failed">Silnik NPU nie uruchomił się</string>
     <string name="hud_fg_unsupported">%1$s: nieobsługiwane</string>
     <string name="hud_fg_failed">%1$s: błąd silnika</string>
     <string name="hud_fg_needs_lossless">%1$s: wymaga Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Dotyk</string>
     <string name="mode_pen_button">Przycisk boczny</string>
     <string name="mode_osc">Sterowanie ekranowe</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto pokazuje sterowanie, gdy nie jest podłączony żaden kontroler.</string>
     <string name="osc_steam_touch">Dotyk Steam (beta)</string>
     <string name="osc_style_next_session">Sterowanie dotykowe Steam zacznie działać od następnej sesji Steam</string>
@@ -4304,5 +4309,9 @@
     <string name="shader_prep_complete">Ukończono</string>
     <string name="shader_prep_waiting">Oczekiwanie</string>
     <string name="shader_prep_failed">Niepowodzenie: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Przygotuj ręcznie</string>
+    <string name="shader_prep_start">Przygotuj</string>
+    <string name="shader_prep_preparing">Przygotowywanie shaderów</string>
     <string name="shader_prep_clear">Wyczyść pamięć podręczną shaderów</string>
 </resources>
