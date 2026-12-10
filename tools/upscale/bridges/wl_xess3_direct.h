@@ -123,6 +123,7 @@ typedef int32_t (__cdecl *PFN_xessD3D12Init)(wl_xess_ctx_t, const wl_xess_d3d12_
 typedef int32_t (__cdecl *PFN_xessD3D12Execute)(wl_xess_ctx_t, void *, const wl_xess_d3d12_exec_t *);
 typedef int32_t (__cdecl *PFN_xessSetVelocityScale)(wl_xess_ctx_t, float, float);
 typedef int32_t (__cdecl *PFN_xessSetJitterScale)(wl_xess_ctx_t, float, float);
+typedef int32_t (__cdecl *PFN_xessSetMaxResponsiveMaskValue)(wl_xess_ctx_t, float);
 typedef int32_t (__cdecl *PFN_xessDestroyContext)(wl_xess_ctx_t);
 
 typedef struct WlXess3Api {
@@ -138,6 +139,7 @@ typedef struct WlXess3Api {
     PFN_xessD3D12Execute       D3D12Execute;
     PFN_xessSetVelocityScale   SetVelocityScale;
     PFN_xessSetJitterScale     SetJitterScale;
+    PFN_xessSetMaxResponsiveMaskValue SetMaxResponsiveMask;
     PFN_xessDestroyContext     DestroyContext;
 } WlXess3Api;
 
@@ -162,6 +164,7 @@ static int wl_xess3_load_api(void) {
     g_wl_xess3_api.D3D12Execute       = (PFN_xessD3D12Execute)(void *)GetProcAddress(m, "xessD3D12Execute");
     g_wl_xess3_api.SetVelocityScale   = (PFN_xessSetVelocityScale)(void *)GetProcAddress(m, "xessSetVelocityScale");
     g_wl_xess3_api.SetJitterScale     = (PFN_xessSetJitterScale)(void *)GetProcAddress(m, "xessSetJitterScale");
+    g_wl_xess3_api.SetMaxResponsiveMask = (PFN_xessSetMaxResponsiveMaskValue)(void *)GetProcAddress(m, "xessSetMaxResponsiveMaskValue");
     g_wl_xess3_api.DestroyContext     = (PFN_xessDestroyContext)(void *)GetProcAddress(m, "xessDestroyContext");
     if ((g_wl_xess3_api.VKCreateContext && g_wl_xess3_api.VKInit && g_wl_xess3_api.VKExecute) ||
         (g_wl_xess3_api.D3D12CreateContext && g_wl_xess3_api.D3D12Init && g_wl_xess3_api.D3D12Execute)) {
@@ -182,6 +185,9 @@ typedef struct WlXess3State {
     uint32_t init_flags;
     float last_mv_sx, last_mv_sy;
     int history_stale; /* another backend rendered frames since XeSS last ran: reset on the next execute */
+    int max_mask_set;  /* the XeSS bridge's game set a responsive mask maximum (max_mask): the runtime gets it */
+    float max_mask;
+    float applied_max_mask;
 } WlXess3State;
 
 static void wl_xess3_destroy(WlXess3State *st) {
@@ -284,6 +290,13 @@ static void wl_xess3_vk_barrier(WlSeamClient *seam, VkCommandBuffer cb,
     seam->CmdPipelineBarrier(cb, 0x00010000u, 0x00010000u, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
+// The game's responsive mask maximum (xessSetMaxResponsiveMaskValue) for the runtime, when it uses a mask.
+static void wl_xess3_apply_max_mask(WlXess3State *st, int has_mask) {
+    if (!has_mask || !st->max_mask_set || !g_wl_xess3_api.SetMaxResponsiveMask || st->applied_max_mask == st->max_mask) return;
+    g_wl_xess3_api.SetMaxResponsiveMask(st->ctx, st->max_mask);
+    st->applied_max_mask = st->max_mask;
+}
+
 static int wl_xess3_eval_vk(WlXess3State *st, WlSeamClient *seam,
                             VkCommandBuffer cb, const WlFsr4FrameDesc *f,
                             const wl_xess_vk_img_t *col,
@@ -350,6 +363,7 @@ static int wl_xess3_eval_vk(WlXess3State *st, WlSeamClient *seam,
         st->init_flags  = init_flags;
         st->last_mv_sx  = 1e9f;
         st->last_mv_sy  = 1e9f;
+        st->applied_max_mask = -1.0f;
     }
 
     if (g_wl_xess3_api.SetVelocityScale && (st->last_mv_sx != f->mv_scale_x || st->last_mv_sy != f->mv_scale_y)) {
@@ -357,6 +371,7 @@ static int wl_xess3_eval_vk(WlXess3State *st, WlSeamClient *seam,
         st->last_mv_sx = f->mv_scale_x;
         st->last_mv_sy = f->mv_scale_y;
     }
+    wl_xess3_apply_max_mask(st, has_mask);
 
     // Ensure XeSS VK layout contract: inputs = SHADER_READ_ONLY_OPTIMAL (5), output = GENERAL (1)
     uint32_t col_lay = f->color.vk_layout  ? f->color.vk_layout  : 5u;
@@ -473,6 +488,7 @@ static int wl_xess3_eval_d3d12(WlXess3State *st, WlSeamClient *seam,
         st->init_flags  = init_flags;
         st->last_mv_sx  = 1e9f;
         st->last_mv_sy  = 1e9f;
+        st->applied_max_mask = -1.0f;
     }
 
     if (g_wl_xess3_api.SetVelocityScale && (st->last_mv_sx != f->mv_scale_x || st->last_mv_sy != f->mv_scale_y)) {
@@ -480,6 +496,7 @@ static int wl_xess3_eval_d3d12(WlXess3State *st, WlSeamClient *seam,
         st->last_mv_sx = f->mv_scale_x;
         st->last_mv_sy = f->mv_scale_y;
     }
+    wl_xess3_apply_max_mask(st, res_mask != NULL);
 
     wl_xess_d3d12_exec_t ep;
     memset(&ep, 0, sizeof ep);

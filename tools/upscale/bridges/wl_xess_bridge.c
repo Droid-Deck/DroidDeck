@@ -213,6 +213,7 @@ typedef struct WlXessCtx {
     float vel_scale_y;
     float exposure_mult;
     float max_responsive_mask;
+    int   max_responsive_mask_set;
 
     WlSeamClient seam;
     WlID3D12DXVKInteropDevice1 *dx12_interop;
@@ -443,11 +444,14 @@ __declspec(dllexport) xess_result_t xessGetExposureMultiplier(xess_context_handl
     return XESS_RESULT_SUCCESS;
 }
 
+// Intel's XeSS 3 runtime gets it (direct XeSS path); the layer's upscalers take the mask as their reactive mask, which
+// has no maximum.
 __declspec(dllexport) xess_result_t xessSetMaxResponsiveMaskValue(xess_context_handle_t hContext, float value) {
     WlXessCtx *c = xess_unwrap(hContext);
     if (!c) return XESS_RESULT_ERROR_INVALID_CONTEXT;
     if (value < 0.0f || value > 1.0f) return XESS_RESULT_ERROR_INVALID_ARGUMENT;
     c->max_responsive_mask = value;
+    c->max_responsive_mask_set = 1;
     return XESS_RESULT_SUCCESS;
 }
 
@@ -658,6 +662,8 @@ __declspec(dllexport) xess_result_t xessD3D12Execute(xess_context_handle_t hCont
     int live_en = 1;
     int live_backend = wl_seam_live_backend(&c->seam, &live_en);
     if (live_en && live_backend == WL_FSR_BACKEND_XESS3_GPU && c->d3d12_dev) {
+        c->xess3.max_mask_set = c->max_responsive_mask_set;
+        c->xess3.max_mask     = c->max_responsive_mask;
         if (wl_xess3_eval_d3d12(&c->xess3, &c->seam, c->dx12_interop, c->d3d12_dev, pCommandList,
                                 &f, pExecParams->pColorTexture, pExecParams->pDepthTexture,
                                 pExecParams->pVelocityTexture, pExecParams->pOutputTexture, res_mask)) {
@@ -839,6 +845,8 @@ __declspec(dllexport) xess_result_t xessVKExecute(xess_context_handle_t hContext
         memcpy(&x_mv,  &pExecParams->velocityTexture, sizeof x_mv);
         memcpy(&x_out, &pExecParams->outputTexture, sizeof x_out);
         memcpy(&x_mask, &pExecParams->responsivePixelMaskTexture, sizeof x_mask);
+        c->xess3.max_mask_set = c->max_responsive_mask_set;
+        c->xess3.max_mask     = c->max_responsive_mask;
         if (wl_xess3_eval_vk(&c->xess3, &c->seam, commandBuffer, &f, &x_col, &x_dep, &x_mv, &x_out,
                              use_mask ? &x_mask : NULL)) {
             return XESS_RESULT_SUCCESS;
