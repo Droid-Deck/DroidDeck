@@ -190,17 +190,19 @@ class SessionClipboardTest {
         }
     }
 
-    @Test fun copyQueuedWhileObserverIsStoppedDoesNotReplaceANewerAndroidCopy() {
-        val sessionId = "queued-during-pause"
+    @Test fun copyQueuedWhileObserverIsStoppedDoesNotReplaceANewerAndroidCopyAfterRecreation() {
+        val sessionId = "queued-during-recreation"
         val file = File(SessionClipboard.guestFile(context, sessionId).parentFile!!, "text.queue.1.1.ready")
         file.parentFile!!.mkdirs()
         SessionState.sessionId = sessionId
         SessionState.mode = SessionService.MODE_DESKTOP
         val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "phone"))
-        val clipboard = SessionClipboard(context) { true }
-        clipboard.start()
-        clipboard.stop()
+        val queueState = SessionClipboard.DesktopQueueState()
+        val before = SessionClipboard(context, queueState = queueState) { true }
+        before.start()
+        before.stop()
+        val clipboard = SessionClipboard(context, queueState = queueState) { true }
         try {
             file.writeText("copy from desktop while paused")
             manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "newer"))
@@ -208,6 +210,51 @@ class SessionClipboardTest {
             awaitQueueDrained(file.parentFile!!)
             assertEquals("newer", androidText(manager))
         } finally {
+            clipboard.stop()
+            SessionState.sessionId = null
+        }
+    }
+
+    @Test fun pauseDuringASecondReadDoesNotDiscardTheCopyAfterDirectDelivery() {
+        val sessionId = "pause-after-direct-delivery"
+        val dir = SessionClipboard.guestFile(context, sessionId).parentFile!!
+        dir.mkdirs()
+        File(dir, "text.queue.1.1.ready").writeText("first")
+        File(dir, "text.queue.2.1.ready").writeText("second")
+        SessionState.sessionId = null
+        SessionState.mode = SessionService.MODE_DESKTOP
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "phone"))
+        val allowFirst = CountDownLatch(1)
+        val secondStarted = CountDownLatch(1)
+        val allowSecond = CountDownLatch(1)
+        val reads = AtomicInteger()
+        val clipboard = SessionClipboard(context, readGuestText = { file ->
+            when (reads.incrementAndGet()) {
+                1 -> allowFirst.await(5, TimeUnit.SECONDS)
+                2 -> {
+                    secondStarted.countDown()
+                    allowSecond.await(5, TimeUnit.SECONDS)
+                }
+            }
+            file.takeIf { it.exists() }?.let(GuestClipboardTextReader::read)
+        }) { true }
+
+        clipboard.start()
+        try {
+            SessionState.sessionId = sessionId
+            shadowOf(Looper.getMainLooper()).idle()
+            allowFirst.countDown()
+            assertTrue(secondStarted.await(5, TimeUnit.SECONDS))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("first", androidText(manager))
+            clipboard.stop()
+            clipboard.start()
+            awaitQueueDrained(dir)
+            assertEquals("second", androidText(manager))
+        } finally {
+            allowFirst.countDown()
+            allowSecond.countDown()
             clipboard.stop()
             SessionState.sessionId = null
         }
