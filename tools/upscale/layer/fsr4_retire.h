@@ -9,17 +9,22 @@
 // How engines use it:
 //   1. Record time: tok = wl_retire_mark(vk->retire, cb) while recording into cb (once per dispatch is enough; every
 //      call for the same recording returns the same token). Store tok with every ring slot, cached view, scratch
-//      image or query slot this recording uses (keep the newest token when a resource is used again).
-//   2. Reuse: call wl_retire_poll(vk->retire) once per dispatch, then reuse a slot only if wl_retire_done(vk->retire,
-//      slot_tok). When no slot is done, skip or fall back for this frame (or grow the ring); never wait.
-//   3. Release: instead of destroying a resource an unfinished recording may use, defer it:
+//      image or query slot this recording uses. When a resource is used again, keep the newest token.
+//   2. Reuse: call wl_retire_poll(vk->retire) once per dispatch, then reuse a slot that one recording at a time uses
+//      only if wl_retire_done(vk->retire, slot_tok). A resource several recordings share (a cached view, a stand-in
+//      image) is free only if wl_retire_done_through(vk->retire, newest_tok): a newer recording can be done (thrown
+//      away unsubmitted) while an older one using the same resource is still pending. When nothing is free, skip
+//      or fall back for this frame (or grow the ring); never wait.
+//   3. Release: instead of destroying a resource an unfinished recording may use, defer it with its newest token:
 //          wl_retire_defer_destroy(vk->retire, tok, WL_RETIRE_IMAGE_VIEW, (uint64_t)(uintptr_t)view);
-//      or wl_retire_defer(vk->retire, tok, fn, ctx, arg) for anything else. Already-done tokens release at once.
+//      or wl_retire_defer(vk->retire, tok, fn, ctx, arg) for anything else. A deferral runs once tok and every
+//      recording marked before it are done (wl_retire_done_through); at once when that already holds.
 //   4. Engine teardown runs after wl_retire_flush (device idle): destroy directly there.
 //
 // Rules:
-//   - Token 0 means "no recording" and is always done. vk->retire may be NULL (allocation failure at device
-//     creation): every call then behaves as untracked (mark returns 0, done reports 1, defer runs fn at once).
+//   - Token 0 means "no recording" and is always done. Engines always get a tracker (the layer creates no pipeline
+//     without one). The functions also accept NULL and then act untracked: mark returns 0, done and done_through
+//     report 1, defer runs fn at once, defer_destroy does nothing.
 //   - Deferred callbacks run on any thread: inside wl_retire_defer (token already done), from the layer's submit and
 //     command buffer hooks, from wl_retire_poll, or at device destruction after vkDeviceWaitIdle. They run with no
 //     layer lock held by the tracker, but possibly under the caller's own locks (an engine calling defer or poll
@@ -57,6 +62,7 @@ typedef enum {
 // ---- Engine API ----
 WlRetireToken wl_retire_mark(WlRetire *r, VkCommandBuffer cb);
 int           wl_retire_done(WlRetire *r, WlRetireToken tok);
+int           wl_retire_done_through(WlRetire *r, WlRetireToken tok);
 void          wl_retire_defer(WlRetire *r, WlRetireToken tok, WlRetireFn fn, void *ctx, uint64_t arg);
 void          wl_retire_defer_destroy(WlRetire *r, WlRetireToken tok, WlRetireObject kind, uint64_t handle);
 void          wl_retire_poll(WlRetire *r);

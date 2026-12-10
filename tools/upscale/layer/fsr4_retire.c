@@ -25,6 +25,7 @@ typedef struct {
 
 typedef struct Deferred {
     struct Deferred *next;
+    WlRetireToken tok;
     WlRetireFn fn;
     void *ctx;
     uint64_t arg;
@@ -41,7 +42,6 @@ typedef struct {
     uint32_t pending;         // submissions whose completion has not been seen
     uint8_t closed;           // cannot be submitted again
     uint8_t one_time;
-    Deferred *deferred;       // newest first
 } Rec;
 
 enum { FENCE_FREE = 0, FENCE_RESERVED, FENCE_BUSY };
@@ -68,7 +68,8 @@ struct WlRetire {
     uint32_t nrec, rec_cap;
     FenceEnt *fences;
     uint32_t nfence;
-    Deferred *orphans;        // deferred on TOK_UNTRACKED
+    Deferred *deferred;       // ascending tok; each runs once no recording up to its tok is live
+    Deferred *orphans;        // deferred on TOK_UNTRACKED: run at flush
 };
 
 static int live_now(WlRetire *r) {
@@ -80,17 +81,10 @@ static void dlist_init(DList *l) {
     l->tail = &l->head;
 }
 
-// Moves a newest-first list onto the end of l in deferral order.
-static void dlist_take(DList *l, Deferred *newest_first) {
-    Deferred *fifo = NULL;
-    while (newest_first) {
-        Deferred *n = newest_first->next;
-        newest_first->next = fifo;
-        fifo = newest_first;
-        newest_first = n;
-    }
-    *l->tail = fifo;
-    while (*l->tail) l->tail = &(*l->tail)->next;
+static void dlist_push(DList *l, Deferred *d) {
+    d->next = NULL;
+    *l->tail = d;
+    l->tail = &d->next;
 }
 
 static void dlist_run(DList *l) {
@@ -172,6 +166,19 @@ static Rec *rec_find(WlRetire *r, WlRetireToken tok) {
     return (lo < r->nrec && r->recs[lo].tok == tok) ? &r->recs[lo] : NULL;
 }
 
+// Every recording up to tok is done (recs is sorted, so only the oldest live one matters).
+static int done_through_locked(const WlRetire *r, WlRetireToken tok) {
+    return r->closing || (tok != TOK_UNTRACKED && (r->nrec == 0 || r->recs[0].tok > tok));
+}
+
+static void release_ready_locked(WlRetire *r, DList *ready) {
+    while (r->deferred && done_through_locked(r, r->deferred->tok)) {
+        Deferred *d = r->deferred;
+        r->deferred = d->next;
+        dlist_push(ready, d);
+    }
+}
+
 // The recording marked for this command buffer if it is still being recorded or executable.
 static Rec *rec_current(WlRetire *r, const CbEnt *e) {
     if (!e || !e->cur) return NULL;
@@ -180,11 +187,11 @@ static Rec *rec_current(WlRetire *r, const CbEnt *e) {
 }
 
 static void rec_retire(WlRetire *r, Rec *x, DList *ready) {
-    dlist_take(ready, x->deferred);
     uint32_t i = (uint32_t)(x - r->recs);
     memmove(&r->recs[i], &r->recs[i + 1u], (size_t)(r->nrec - i - 1u) * sizeof *r->recs);
     r->nrec--;
     __atomic_sub_fetch(&r->live, 1, __ATOMIC_RELEASE);
+    if (i == 0) release_ready_locked(r, ready);
 }
 
 // Returns 1 when x was retired (x is then invalid).
@@ -326,24 +333,27 @@ int wl_retire_done(WlRetire *r, WlRetireToken tok) {
     return done;
 }
 
+int wl_retire_done_through(WlRetire *r, WlRetireToken tok) {
+    if (!r || !tok) return 1;
+    if (tok != TOK_UNTRACKED && live_now(r) == 0) return 1;
+    pthread_mutex_lock(&r->mu);
+    int done = done_through_locked(r, tok);
+    pthread_mutex_unlock(&r->mu);
+    return done;
+}
+
 void wl_retire_defer(WlRetire *r, WlRetireToken tok, WlRetireFn fn, void *ctx, uint64_t arg) {
     if (!fn) return;
     if (r && tok) {
         pthread_mutex_lock(&r->mu);
-        Deferred **list = NULL;
-        if (!r->closing) {
-            if (tok == TOK_UNTRACKED) {
-                list = &r->orphans;
-            } else {
-                Rec *x = rec_find(r, tok);
-                if (x) list = &x->deferred;
-            }
-        }
-        if (list) {
+        if (!done_through_locked(r, tok)) {
             Deferred *d = (Deferred *)malloc(sizeof *d);
             if (d) {
-                *d = (Deferred){*list, fn, ctx, arg};
-                *list = d;
+                *d = (Deferred){NULL, tok, fn, ctx, arg};
+                Deferred **at = tok == TOK_UNTRACKED ? &r->orphans : &r->deferred;
+                if (tok != TOK_UNTRACKED) while (*at && (*at)->tok <= tok) at = &(*at)->next;
+                d->next = *at;
+                *at = d;
             } else {
                 // Leaked rather than released while the GPU may still use it.
                 dd_upscale_log(DD_LOG_WARN, RT_TAG, "out of memory: a release waiting for the GPU is dropped");
@@ -611,8 +621,12 @@ void wl_retire_flush(WlRetire *r) {
     pthread_mutex_lock(&r->mu);
     r->closing = 1;
     while (r->nrec) rec_retire(r, &r->recs[r->nrec - 1u], &ready);
-    dlist_take(&ready, r->orphans);
-    r->orphans = NULL;
+    release_ready_locked(r, &ready);
+    while (r->orphans) {
+        Deferred *d = r->orphans;
+        r->orphans = d->next;
+        dlist_push(&ready, d);
+    }
     for (uint32_t i = 0; i < r->nfence; i++) r->fences[i].ncover = 0;
     pthread_mutex_unlock(&r->mu);
     dlist_run(&ready);
