@@ -15,6 +15,7 @@ Output tensor (zero-copy AHB+8343552)   : SFIXED_POINT_8 [1, 542, 962, 16] (scal
 Includes a full 12-block numerical verification comparing the packed QNN graph
 against gen_n1.py's exact integer shader math reference (forward_ref).
 """
+import argparse
 import hashlib
 import pickle
 import struct
@@ -32,9 +33,6 @@ from build_fsr412_lite_tiers import (
     OP_CONVERT, OP_SLICE_HW, OP_PAD_HW,
 )
 
-VELA_PARAMS = Path(r"c:\Users\omeru\OneDrive\Desktop\print\refs\vela\npu\graphs\params\performance")
-ASSETS_FULL = Path(r"c:\Users\omeru\OneDrive\Desktop\print\Winlator-Ludashi-5.0\app\src\main\assets\fsr4\fsr411_full\performance")
-
 
 def _sb(w: int):
     return [((w >> (8 * i)) & 0xFF) - (256 if (w >> (8 * i)) & 0x80 else 0) for i in range(4)]
@@ -50,10 +48,11 @@ def _put(W: np.ndarray, o: int, words):
             W[o, ib + i, dy, dx] = b
 
 
-def load_fsr411_full_weights():
-    P = pickle.load(open(VELA_PARAMS / "params_n1.pkl", "rb"))
-    INIT = (ASSETS_FULL / "initializers.bin").read_bytes()
-    p13_npz = np.load(VELA_PARAMS / "p13_w.npz")
+def load_fsr411_full_weights(vela_params: Path, initializers: Path):
+    with open(vela_params / "params_n1.pkl", "rb") as f:
+        P = pickle.load(f)
+    INIT = initializers.read_bytes()
+    p13_npz = np.load(vela_params / "p13_w.npz")
 
     def i32(uidx, n):
         return np.array(struct.unpack_from(f"<{n}i", INIT, 4 * uidx), dtype=np.int64)
@@ -531,10 +530,16 @@ def verify_against_shader_ref(L: dict, gp: ZcGraphPacker):
 
 
 def main():
-    L = load_fsr411_full_weights()
+    ap = argparse.ArgumentParser(description="Pack FSR 4.1.1 Full INT8 into fsr411_full_zc_s8.wpack and fsr411_full_zc_i8.wpack.")
+    ap.add_argument("vela_params", type=Path, help="vela npu/graphs/params/performance (params_n1.pkl, p13_w.npz)")
+    ap.add_argument("initializers", type=Path, help="fsr411_full/performance/initializers.bin")
+    ap.add_argument("out_dir", type=Path, help="dir the two .wpack files are written to")
+    args = ap.parse_args()
+
+    L = load_fsr411_full_weights(args.vela_params, args.initializers)
     print("=== Packing Genuine AMD FSR 4.1.1 Full INT8 (12 blocks, 540x960) ===")
-    gp_s8 = build_fsr411_full_wpack(L, ASSETS_FULL / "fsr411_full_zc_s8.wpack", native_s8=True)
-    build_fsr411_full_wpack(L, ASSETS_FULL / "fsr411_full_zc_i8.wpack", native_s8=False)
+    gp_s8 = build_fsr411_full_wpack(L, args.out_dir / "fsr411_full_zc_s8.wpack", native_s8=True)
+    build_fsr411_full_wpack(L, args.out_dir / "fsr411_full_zc_i8.wpack", native_s8=False)
     verify_against_shader_ref(L, gp_s8)
     print("FSR 4.1.1 Full INT8 NPU wpack verification PASSED!")
 
