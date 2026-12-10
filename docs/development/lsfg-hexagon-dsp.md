@@ -116,6 +116,14 @@ where noted), showing landscape / portrait estimates:
 | 960x540 | x3 | 120 Hz | 10.9 / 11.4 ms | 12.5 / 13.0 ms | 20.0 ms | 2 / 2 |
 | 960x540 | x4 | 120 Hz | 15.9 / 16.6 ms | 17.8 / 18.5 ms | 26.7 ms | 2 / 2 |
 
+The estimate scales with the game's pixels, and the time measured on the Thor
+shrinks less than that, so the estimate is low at small sizes. In portrait at
+`x3` with a 40 fps limit, Tier 2 took 16.4 to 16.8 ms of NPU time a game frame
+at 960x540 without the HUD hold and 17.6 to 18.2 ms with it (the table's 11.4
+and 13.0 ms), and 19.8 ms at 1152x648 with it (18.4 ms by the same sum), on the
+NPU's two fastest clocks. The panel showed 120 images a second in each of those
+runs.
+
 If the system refuses to map one of Tier 2's buffers for the NPU, Tier 1 runs for
 30 seconds, then 60, then 90. After four refusals in one NPU session, Tier 1 runs
 until the next session.
@@ -165,6 +173,10 @@ When **HUD hold (BacterIA)** is turned on under either tier:
   resident on the NPU and blending static HUD pixels in HVX before writing the
   display buffer.
 
+The HUD hold needs a game width and height that are multiples of 4. At any
+other size frame generation runs without it: at 854x480 with the hold asked for,
+Tier 2 ran with no hold on the DSP.
+
 Measured live in Skyrim outdoors at 1280x720 on the AYN Thor (4 HVX threads):
 
 - **Tier 1 + BacterIA**: `x2` 120.0 fps (3.9 ms DSP), `x3` 120.0 fps (5.3 ms
@@ -180,11 +192,15 @@ pixel's own row, so since lsfg-hexagon `b906d86` it takes a row from DDR when
 a moved window doesn't hold it, and a pixel repaired on the scalar path gets
 the scalar blend. On the Thor with that engine (Skyrim at 960x540, `x3`, a
 40 fps limit), Tier 2 with the HUD hold put 120.0 images a second on the
-panel in the menu and outdoors, as it did without it, and took 17.8 to
-18.1 ms of NPU time a game frame against 16.4 to 16.8 ms without. In a launch
-and two minutes in the game with the HUD hold on, no NPU call took over
-100 ms and the service never dropped; the engine before the fix had five
-calls over 100 ms and two service drops in a run of the same kind.
+panel in the menu and outdoors, as it did without it, and took 18.15 and
+17.76 ms of NPU time a game frame there, against 18.04 and 17.61 ms on the
+engine before the fix, taken side by side. In a launch and two minutes in the
+game with the HUD hold on, no NPU call took over 100 ms and the service never
+dropped; the engine before the fix had five calls over 100 ms and two service
+drops in a run of the same kind. The engine's host tests run that blend
+through the same window rule as the DSP (`test_hold_pan`), and a test build
+compared it on the DSP with the scalar blend: 1.07 billion pixels, rows copied
+from DDR and a partial last chunk among them, none different.
 
 | Code | Purpose |
 |---|---|
