@@ -1472,6 +1472,10 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     // Build filtered + augmented extension list (strip fake VK_NVX_* if spoofed)
     uint32_t max_exts = pCreateInfo->enabledExtensionCount + 20;
     const char **exts = (const char **)calloc(max_exts, sizeof(char *));
+    if (!exts) {
+        free(avail);
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     uint32_t ext_n = 0;
     int app_db = 0;
     for (uint32_t i = 0; i < pCreateInfo->enabledExtensionCount; i++) {
@@ -1664,16 +1668,20 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
         VkDeviceCreateInfo fallback_ci = *pCreateInfo;
         fallback_ci.enabledExtensionCount = 0;
         const char **clean_exts = (const char **)calloc(pCreateInfo->enabledExtensionCount ? pCreateInfo->enabledExtensionCount : 1, sizeof(char *));
-        for (uint32_t i = 0; i < pCreateInfo->enabledExtensionCount; i++) {
-            const char *en = pCreateInfo->ppEnabledExtensionNames[i];
-            if (!en) continue;
-            if ((!strcmp(en, "VK_NVX_binary_import") || !strcmp(en, "VK_NVX_image_view_handle")) &&
-                !(avail && ext_in_list(avail, avail_n, en))) continue;
-            clean_exts[fallback_ci.enabledExtensionCount++] = en;
+        if (!clean_exts) {
+            r = VK_ERROR_OUT_OF_HOST_MEMORY;
+        } else {
+            for (uint32_t i = 0; i < pCreateInfo->enabledExtensionCount; i++) {
+                const char *en = pCreateInfo->ppEnabledExtensionNames[i];
+                if (!en) continue;
+                if ((!strcmp(en, "VK_NVX_binary_import") || !strcmp(en, "VK_NVX_image_view_handle")) &&
+                    !(avail && ext_in_list(avail, avail_n, en))) continue;
+                clean_exts[fallback_ci.enabledExtensionCount++] = en;
+            }
+            fallback_ci.ppEnabledExtensionNames = clean_exts;
+            r = next_cd(pd, &fallback_ci, pAllocator, pDevice);
+            free(clean_exts);
         }
-        fallback_ci.ppEnabledExtensionNames = clean_exts;
-        r = next_cd(pd, &fallback_ci, pAllocator, pDevice);
-        free(clean_exts);
         want_db = want_mut = want_deriv = want_dot = want_f16 = want_i8 = want_bda = can_ahb = 0;
         want_sync2 = want_8bit = want_16bit = 0;
     }
