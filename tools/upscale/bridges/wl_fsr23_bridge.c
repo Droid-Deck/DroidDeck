@@ -441,7 +441,8 @@ static void fsr_fill_ref(WlFsr23Ctx *ctx, WlFsr4ImageRef *dst, void *res,
     }
 }
 
-// *temporal = 1 when the layer or direct XeSS took the frame (and with it any RESET flag), 0 for the guest copy or a failure.
+// *temporal = 1 when a layer upscaler or direct XeSS took the frame (and with it any RESET flag), 0 for a copy (the
+// layer's or the guest's) or a failure.
 static int fsr_submit_frame_ex(WlFsr23Ctx *ctx, void *cmd_list, WlFsr4FrameDesc *f,
                                void *res_col, void *res_dep, void *res_mv, void *res_out, int *temporal) {
     *temporal = 0;

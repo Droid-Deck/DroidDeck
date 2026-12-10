@@ -420,10 +420,11 @@ static int wl_seam_fallback_blit(WlSeamClient *c, VkCommandBuffer cb, const WlFs
 }
 
 // 1 = the output is written (layer work or the guest copy), 0 = the game must be told the evaluation failed.
-// *layer_work (optional) = 1 only when the layer recorded the work, i.e. it saw the frame's flags such as RESET.
+// *layer_work (optional) = 1 only when a layer upscaler took the frame, and with it flags such as RESET. A layer copy
+// (Off, or its blit when the upscaler fails) acks work too but reports last_status 1 and leaves it 0.
 static int wl_seam_dispatch_or_blit_ex(WlSeamClient *c, VkCommandBuffer cb, const WlFsr4FrameDesc *f, int *layer_work) {
     int rc = wl_seam_dispatch(c, cb, f);
-    if (layer_work) *layer_work = rc > 0;
+    if (layer_work) *layer_work = rc > 0 && c->mbox->last_status == 0u;
     if (rc > 0) return 1;
     if (rc < 0) return 0;
     return wl_seam_fallback_blit(c, cb, f);
