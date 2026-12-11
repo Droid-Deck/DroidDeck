@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
+from test_effects_source_resolution import function
 from test_queued_frames import HEADERS
 from test_vk_terminal_callers import vulkan_include
 
@@ -44,6 +45,10 @@ class Tier2RefusedTest(unittest.TestCase):
         for name, text in {**HEADERS, **OWN_HEADERS}.items():
             (tmp / name).parent.mkdir(parents=True, exist_ok=True)
             (tmp / name).write_text(text)
+        # The presenter's size for the Tier 2 check, as vk_present.c has it.
+        present = (SRC / 'vk_present.c').read_text()
+        (tmp / 't2_size_source.c').write_text(function(present, 'static int upscale_after_generation(') +
+                                              function(present, 'int vkp_pass_t2_size('))
         cls.binary = tmp / 't2-refused'
         built = subprocess.run([compiler, '-std=gnu11', '-g', '-Wall', '-Wno-unused-function', '-UNDEBUG',
                                 '-I', str(tmp), '-idirafter', str(headers), '-I', str(SRC),
@@ -78,6 +83,13 @@ class Tier2RefusedTest(unittest.TestCase):
                          'chains rebuilt 600, ring images made 0, log lines 600, frames generated 0',
                          sizes['tier 1 behind it'])
         self.assertEqual(TIER1_X2, sizes['tier 1 with tier 2 off'])
+
+    def test_the_presenter_asks_the_check_at_the_size_tier1_generates_at(self):
+        sizes = self.counts('presenter-size')
+        self.assertEqual('2560x1440', sizes['tier 2 asked at'])
+        self.assertEqual(REFUSED, sizes["check at the presenter's size"])
+        self.assertEqual(TIER1_X2, sizes["tier 1 behind the check at the presenter's size"])
+
 
 if __name__ == '__main__':
     unittest.main()

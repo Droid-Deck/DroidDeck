@@ -154,6 +154,31 @@ int __system_property_get(const char *name, char *value) {
     return (int)strlen(value);
 }
 
+/* ---- the size the presenter names for the Tier 2 check ----
+ * vkp_pass_t2_size and upscale_after_generation as vk_present.c has them (the test copies both from the source into
+ * t2_size_source.c), on a 1920x1080 screen that fits the scene into it. The screen effects are those effects_chain.c
+ * reports for an upscaling filter alone (scaling mode 4, no sharpening, no other effect). */
+static int g_dev_state = 1;
+static struct { float kx, ky; } g_map;
+int vkp_update_map(int scene_w, int scene_h) {
+    const float kx = 1920.0f / (float)scene_w, ky = 1080.0f / (float)scene_h;
+    g_map.kx = g_map.ky = kx < ky ? kx : ky;
+    return 0;
+}
+int vkp_effects_active(void) { return 1; }
+int vkp_effects_upscaling(void) { return 1; }
+int vkp_effects_sharpening(void) { return 1; }
+int vkp_effects_postprocessing(void) { return 0; }
+int vkp_effects_light_upscaler(void) { return 0; }
+int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
+    (void)in_w; (void)in_h; (void)out_w; (void)out_h; return 1;
+}
+/* No source draw: the game's picture fills the scene, so the input is the scene's own size. */
+static int effects_source_draw(int scene_w, int scene_h, const struct vkp_draw *draws, int count, struct vkp_draw *out) {
+    (void)scene_w; (void)scene_h; (void)draws; (void)count; (void)out; return 0;
+}
+#include "t2_size_source.c"
+
 struct vk_api g_vk;
 static VkResult create_image(VkDevice d, const VkImageCreateInfo *ci, const VkAllocationCallbacks *a, VkImage *img) {
     (void)d; (void)ci; (void)a;
@@ -469,9 +494,38 @@ static int two_sizes(void) {
     return 0;
 }
 
+/* The size the presenter names, for a picture larger than the area it is shown in (a custom resolution of 2560x1440 on
+ * the 1920x1080 screen) with an upscaling filter alone. The effects run builds no chain for a picture it would not
+ * enlarge and hands it back at 2560x1440 (test_effects_source_resolution.py holds that against effects_run), so Tier 1
+ * generates at that size. At a size the engine refuses, the check has to be asked at the same size, so that it and
+ * Tier 1 keep the one chain: nothing rebuilt, no line a frame, and Tier 1 generates as it does with Tier 2 off. */
+static int presenter_size(void) {
+    const struct vkp_draw draw = {.sw = 2560, .sh = 1440, .dw = 2560, .dh = 1440};
+    int t2_w = 0, t2_h = 0;
+    assert(vkp_pass_t2_size(2560, 1440, &draw, 1, &t2_w, &t2_h));
+    printf("tier 2 asked at: %dx%d\n", t2_w, t2_h);
+    fflush(stdout);
+    start(2, "1");
+    admit_w = admit_h = 0;
+    struct frame f = frame_sized(t2_w, t2_h, 2560, 1440);
+    f = frame_sized(t2_w, t2_h, 2560, 1440);
+    struct counts check = {0}, tier1 = {0};
+    for (int i = 0; i < FRAMES; i++) {
+        f = frame_sized(t2_w, t2_h, 2560, 1440);
+        add(&check, f.check);
+        add(&tier1, f.tier1);
+    }
+    print_counts("check at the presenter's size", check, FRAMES);
+    print_counts("tier 1 behind the check at the presenter's size", tier1, FRAMES);
+    fflush(stdout);
+    assert(check.rebuilt == 0 && tier1.rebuilt == 0 && tier1.lines == 0 && tier1.generated == FRAMES);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "refused")) return refused();
     if (argc == 2 && !strcmp(argv[1], "off")) return off();
     if (argc == 2 && !strcmp(argv[1], "two-sizes")) return two_sizes();
+    if (argc == 2 && !strcmp(argv[1], "presenter-size")) return presenter_size();
     return 2;
 }
