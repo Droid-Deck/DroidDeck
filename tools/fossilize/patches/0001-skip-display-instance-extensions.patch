@@ -1,0 +1,22 @@
+--- a/cli/device.cpp
++++ b/cli/device.cpp
+@@ -48,6 +48,19 @@
+ 
+ static bool filter_instance_extension(const char *ext, uint32_t api_version)
+ {
++	static const char *display_extensions[] = {
++		VK_KHR_DISPLAY_EXTENSION_NAME,
++		VK_KHR_GET_DISPLAY_PROPERTIES_2_EXTENSION_NAME,
++		VK_EXT_DIRECT_MODE_DISPLAY_EXTENSION_NAME,
++		VK_EXT_DISPLAY_SURFACE_COUNTER_EXTENSION_NAME,
++		"VK_EXT_acquire_drm_display",
++		"VK_EXT_acquire_xlib_display",
++	};
++
++	for (auto *candidate : display_extensions)
++		if (strcmp(candidate, ext) == 0)
++			return false;
++
+ 	if (api_version >= VK_API_VERSION_1_1)
+ 		return true;
+ 

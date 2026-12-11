@@ -44,6 +44,7 @@ import com.droiddeck.launcher.core.HostProcess
 import com.droiddeck.launcher.frontend.GameLaunchLink
 import com.droiddeck.launcher.input.FakeInputWriter
 import com.droiddeck.launcher.input.SteamControllerBle
+import com.droiddeck.launcher.npu.NpuGuestBridge
 import com.droiddeck.launcher.runtime.BwrapSpawner
 import com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -65,6 +66,7 @@ class SessionService : Service() {
     private var deckBinds: List<String> = emptyList()
     private var inputSysfs: InputSysfsComponent? = null
     private val stopLock = Any()
+    private var npuBridge: NpuGuestBridge? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var sessionPid = -1
@@ -477,6 +479,8 @@ class SessionService : Service() {
                 SessionState.steamClientArch = null
                 SessionState.gameZoom = 1.0f
                 SessionState.running = true
+                // where the generation is taken: an older generation's startup thread can no longer clear a newer session's record
+                com.droiddeck.launcher.gpu.VkBridgeComponent.newSession()
                 ++sessionGen
             }
         }
@@ -683,6 +687,7 @@ class SessionService : Service() {
 
         Log.i(TAG, SessionEvents.step("gpu-clock-pin") { GpuClockPin.start(this) })
         Log.i(TAG, SessionEvents.step("thread-hints") { GameThreadHints.start(this) })
+        runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStart(this) }.onFailure { Log.w(TAG, "power", it) }
 
         val size = SessionState.outputSize
         val guest = ArrayList<String>()
@@ -823,6 +828,13 @@ class SessionService : Service() {
         // an Adreno, or Setup's switch), and graphics-report.txt for every session.
         if (GraphicsReport.detailed(this)) guest.add("DD_GAME_LOGS=1")
         SessionEvents.step("graphics-report") { GraphicsReport.begin(this, sessionDir, guest) }
+        val npu = NpuGuestBridge.forSession(this, guest)?.takeIf { bridge ->
+            synchronized(stopLock) {
+                stillStarting().also { if (it) npuBridge = bridge }
+            }
+        }
+        val activeNpu = npu?.takeIf { it.awaitReady() }
+        if (activeNpu == null) npu?.close() else activeNpu.configureEnvironment(guest)
         val shellGuest = ArrayList(guest).apply {
             add("SHELL=/bin/bash")
             add("TERM=xterm-256color")
@@ -880,6 +892,7 @@ class SessionService : Service() {
         val nativeUserland = NativeGuest.enabled(this)
         val fastPath = ProotFastPath.enabled(this, nativeUserland)
         val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir, sharedStorage, fastPath)
+        activeNpu?.let { binds.add(it.layerBind) }
         synchronized(stopLock) {
             if (gen == sessionGen && SessionState.running) com.droiddeck.launcher.runtime.NativeGuest.sessionMode = nativeUserland
         }
@@ -1042,10 +1055,19 @@ class SessionService : Service() {
                 syncWatcher?.stopWatching()
                 syncWatcher = null
             }
-            abandonStart(gen, sessionDir, started)
+            // The bridge server goes after the guest's programs (the session root's and its workers'): stopped first, it ends
+            // every Vulkan client with a device loss, and the logs of a session stopped by hand read like a crash.
+            val stopLast = abandonStart(gen, sessionDir, started, bridgeLater = true)
             val workers = ownWorkers
-            if (pid > 1) Thread({ teardown(pid, workerSession = workers) }, "session-teardown").start()
-            else com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
+            if (pid > 1) {
+                Thread({
+                    teardown(pid, workerSession = workers)
+                    stopLast.forEach { runCatching { it.stop() } }
+                }, "session-teardown").start()
+            } else {
+                com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
+                stopLast.forEach { runCatching { it.stop() } }
+            }
             return
         }
         sessionPid = pid
@@ -1141,12 +1163,17 @@ class SessionService : Service() {
         }
     }
 
-    private fun abandonStart(gen: Int, sessionDir: File, started: List<SessionPart> = emptyList()) {
+    /** [bridgeLater]: the bridge server is not stopped here but returned, for the caller to stop after the guest's
+     *  programs (VkBridgeComponent.stopOrder); otherwise nothing is returned. */
+    private fun abandonStart(
+        gen: Int, sessionDir: File, started: List<SessionPart> = emptyList(), bridgeLater: Boolean = false,
+    ): List<SessionPart> {
         val (ended, endedArch) = synchronized(stopLock) {
-            if (gen != sessionGen || SessionState.running) return
+            if (gen != sessionGen || SessionState.running) return emptyList()
             components.clear()
             GpuClockPin.stop(this)
             GameThreadHints.stop()
+            runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
             com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
             MemoryLog.stop()
             val ended = synchronized(SessionPaths) {
@@ -1155,7 +1182,9 @@ class SessionService : Service() {
             if (ended != null) SessionArtifacts.collectionStarted(ended)
             ended to SessionState.steamClientArch
         }
-        started.asReversed().forEach {
+        val (stopFirst, bridge) = com.droiddeck.launcher.gpu.VkBridgeComponent.stopOrder(started)
+        val stopNow = if (bridgeLater) stopFirst else stopFirst + bridge
+        stopNow.forEach {
             try {
                 it.stop()
             } catch (e: Exception) {
@@ -1163,6 +1192,7 @@ class SessionService : Service() {
             }
         }
         if (ended != null) Thread({ collectSessionArtifacts(ended, endedArch) }, "session-collect").start()
+        return if (bridgeLater) bridge else emptyList()
     }
 
     private fun openSessionFolder(): File {
@@ -1279,6 +1309,8 @@ class SessionService : Service() {
         if (SessionPrefs.noGlError(this)) guest.add("MESA_NO_ERROR=1")
         guest.add("MESA_DISK_CACHE_DATABASE=1")
         guest.addAll(GpuStatsComponent.guestEnv(LinuxRuntime.rootDir(this)))
+        guest.addAll(UpscaleComponent.guestEnv(this))
+        UpscaleComponent.prepare(this)
         guest.add("GLIBC_TUNABLES=glibc.pthread.rseq=0:glibc.malloc.top_pad=16777216")
         if (SessionState.mode == MODE_STEAM) guest.add("DD_MANGOAPP=" + (if (SessionPrefs.mangoapp(this)) "1" else "0"))
         if (SessionState.mode == MODE_STEAM) guest.addAll(SessionPrefs.steamUiEnvironment(this))
@@ -1327,6 +1359,10 @@ class SessionService : Service() {
         bridge.attach(this)
         components.add(bridge)
         guest.add("DD_VKBRIDGE=1")
+        // The Mali compat layer (an implicit layer for the Venus route, on in every Wine process) stays out of bridge sessions:
+        // it would sit over the bridge's own ICD. The loader does not load it at all.
+        MaliCompatLayer.env(true).forEach { guest.add(it) }
+        Log.i(TAG, MaliCompatLayer.BRIDGE_LINE)
         if (SessionPrefs.steamGpuCompositing(this)) guest.add("DD_STEAM_GPU_COMPOSITING=1")
         SessionPrefs.linuxDriver(this).takeIf { it.isNotEmpty() }
             ?.let { runCatching { LinuxVulkanDriver.resolveIcdPath(this, it) }.getOrNull() }
@@ -1812,7 +1848,7 @@ class SessionService : Service() {
                     snapshotSaved = true
                     runCatching {
                         SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame)?.let { first ->
-                            if (gen != sessionGen || !SessionState.running) first
+                            if (first.final || gen != sessionGen || !SessionState.running) first
                             else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame))
                         }
                     }.getOrElse { e ->
@@ -2445,6 +2481,7 @@ class SessionService : Service() {
                     if (success) {
                         SessionState.suspended = true
                         SessionState.resumeFailed = false
+                        runCatching { com.droiddeck.launcher.power.PowerManager.onSuspendChanged(this, true) }
                         SessionEvents.transition(SessionPhase.SUSPENDED, "session.suspended")
                         releaseLocks()
                         refreshNotification()
@@ -2475,6 +2512,7 @@ class SessionService : Service() {
                     if (success) {
                         SessionState.suspended = false
                         SessionState.resumeFailed = false
+                        runCatching { com.droiddeck.launcher.power.PowerManager.onSuspendChanged(this, false) }
                         SessionEvents.transition(SessionEvents.resumePhase(), "session.resumed")
                         refreshNotification()
                     } else {
@@ -2668,6 +2706,8 @@ class SessionService : Service() {
             workers = guestWorkerSession
             cancelQueuedSteamGame()
             gameExitWatchToken++
+            npuBridge?.close()
+            npuBridge = null
             // also when startup stopped before the guest ran
             com.droiddeck.launcher.runtime.NativeGuest.sessionMode = null
             com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = null
@@ -2691,6 +2731,7 @@ class SessionService : Service() {
         SessionState.stopRequested = false
         GpuClockPin.stop(this)
         GameThreadHints.stop()
+        runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
         suspendOperationPending = false
         freezePending = false
         SessionState.suspending = false
@@ -2711,13 +2752,15 @@ class SessionService : Service() {
         if (ended != null) {
             VacDiagnostics.snapshot(this, ended)
         }
-        components.reversed().forEach {
+        val (stopFirst, stopLast) = com.droiddeck.launcher.gpu.VkBridgeComponent.stopOrder(components)
+        fun stopPart(part: com.droiddeck.launcher.core.SessionPart) {
             try {
-                it.stop()
+                part.stop()
             } catch (e: Exception) {
-                Log.w(TAG, "stopping ${it.javaClass.simpleName}", e)
+                Log.w(TAG, "stopping ${part.javaClass.simpleName}", e)
             }
         }
+        stopFirst.forEach(::stopPart)
         components.clear()
         val collectEnded = {
             if (ended != null) Thread({ collectSessionArtifacts(ended, endedArch) }, "session-collect").start()
@@ -2734,6 +2777,7 @@ class SessionService : Service() {
                     if (prootPid > 1) teardown(prootPid, workerSession = workers)
                     else com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
                     killGuestLeftovers(ended)
+                    stopLast.forEach(::stopPart)
                     pruneSystemVulkanRuntime()
                     finishSessionStop(status, stoppedGen, collectEnded)
                     if (launcherEnded) importLauncherGames()
@@ -2742,6 +2786,7 @@ class SessionService : Service() {
                 Thread({ pruneSystemVulkanRuntime() }, "system-vulkan-prune").start()
                 Thread({
                     com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
+                    stopLast.forEach(::stopPart)  // after the guest's programs in workers (see above)
                     com.droiddeck.launcher.stores.gog.GogComet.end(stoppedSession)
                     finishSessionStop(status, stoppedGen, collectEnded)
                     if (launcherEnded) importLauncherGames()
@@ -2778,6 +2823,7 @@ class SessionService : Service() {
     override fun onDestroy() {
         stopSession(0)
         GameThreadHints.stop()
+        runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
         if (screenReceiverRegistered) {
             unregisterReceiver(screenReceiver)
             screenReceiverRegistered = false

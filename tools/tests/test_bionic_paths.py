@@ -473,6 +473,25 @@ class StorePaths(unittest.TestCase):
         with self.env():
             self.assertEqual('Z:\\home\\games\\c.reg', store.windows_path('/home/games/c.reg'))
 
+    def test_other_tools_strip_the_android_rootfs_prefix(self):
+        (self.tool / 'bionic/launch.sh').unlink()
+        with self.env():
+            self.assertEqual('Z:\\tmp\\droiddeck-ea-1\\probe.bat',
+                             store.windows_path(ANDROID + '/tmp/droiddeck-ea-1/probe.bat'))
+            self.assertEqual('Z:\\tmp\\droiddeck-ea-1\\probe.bat',
+                             store.windows_path('/data/data/com.droiddeck.launcher/files/linuxfs/tmp/droiddeck-ea-1/probe.bat'))
+            self.assertEqual('Z:\\', store.windows_path(ANDROID))
+            self.assertEqual('Z:\\data\\user\\0\\com.droiddeck.launcher\\files\\linuxfs-other\\a.reg',
+                             store.windows_path(ANDROID + '-other/a.reg'))
+        with self.env(DDNATV_ROOT='/data/data/com.droiddeck.launcher/files/linuxfs/'):
+            self.assertEqual('Z:\\tmp\\a.reg',
+                             store.windows_path('/data/user/0/com.droiddeck.launcher/files/linuxfs/tmp/a.reg'))
+
+    def test_bionic_temp_paths_resolve_to_android_tmp(self):
+        with self.env():
+            self.assertEqual('Z:\\data\\user\\0\\com.droiddeck.launcher\\files\\linuxfs\\tmp\\droiddeck-ea-1\\probe.bat',
+                             store.windows_path('/tmp/droiddeck-ea-1/probe.bat'))
+
 
 if __name__ == '__main__':
     unittest.main()
