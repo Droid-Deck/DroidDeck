@@ -8,9 +8,9 @@ trap 'rm -rf -- "$scratch"' EXIT
 
 # Termux's build uses Android EGL/GLES without a DRM render node.
 package=virglrenderer-android_1.3.0-1_aarch64.deb
-# Versioned artifact URL; the pinned digest below rejects changed or substituted packages.
-base=https://mirrors.aliyun.com/termux/termux-main/pool/main/v/virglrenderer-android
-fallback_base=https://termux.librehat.com/apt/termux-main/pool/main/v/virglrenderer-android
+# Pin the package version and verify its digest before extracting it.
+base=https://mirrors.qlu.edu.cn/termux/apt/termux-main/pool/main/v/virglrenderer-android
+fallback_base=https://mirrors.ravidwivedi.in/termux/apt/termux-main/pool/main/v/virglrenderer-android
 digest=f1a7297bc0edf701b2955fcc9ba679707e092e1b78d9f1d620ba9e4567aa0c5b
 if ! curl -fsSL --retry 2 --retry-all-errors --connect-timeout 20 -o "$scratch/virgl.deb" "$base/$package"; then
     echo "Primary mirror failed; retrying the secondary Termux mirror." >&2
