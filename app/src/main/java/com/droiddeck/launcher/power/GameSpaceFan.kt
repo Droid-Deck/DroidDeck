@@ -15,6 +15,7 @@ object GameSpaceFan {
     private const val TAG = "GameSpaceFan"
     private const val PREFS = "game_space_fan"
     private const val COLUMN = "autoOpenFan"
+    private const val HELD = "heldComponents"
     private val GAMES = Uri.parse("content://cn.nubia.gamelauncher.db.AppAddProvider/appadd")
 
     // The fan service follows this list through the change notification the provider sends for "notify=true".
@@ -52,7 +53,7 @@ object GameSpaceFan {
     }
 
     private fun apply(context: Context, off: Boolean) {
-        val held = prefs(context).getStringSet("held", emptySet())!!.mapNotNull { it.toLongOrNull() }.toSet()
+        val held = prefs(context).getStringSet(HELD, emptySet())!!
         val rows = entries(context)
         if (rows.isEmpty()) return
         if (off) {
@@ -63,30 +64,32 @@ object GameSpaceFan {
             save(context, held + now)
             Log.i(TAG, "fan off between games for ${now.size} of ${on.size} entries")
         } else {
-            val back = held.filter { rows[it] == 0 }.toSet()
+            val back = rows.filter { it.key in held && it.value == 0 }.keys
             if (back.isNotEmpty()) write(context, back, 1)
             val stuck = entries(context).filter { it.key in back && it.value == 0 }.keys
-            save(context, stuck)
+            save(context, stuck + held.filter { it !in rows })
             Log.i(TAG, "fan handed back to Game Space; ${stuck.size} entries did not take the write")
         }
     }
 
-    private fun entries(context: Context): Map<Long, Int> {
+    /** DroidDeck's entries by component. Game Space re-creates entries under new ids, so ids are not kept. */
+    private fun entries(context: Context): Map<String, Int> {
         val prefix = context.packageName + ","
-        return context.contentResolver.query(GAMES, arrayOf("_id", "component", COLUMN), null, null, null)?.use { c ->
+        return context.contentResolver.query(GAMES, arrayOf("component", COLUMN), null, null, null)?.use { c ->
             buildMap {
-                while (c.moveToNext()) if (c.getString(1)?.startsWith(prefix) == true) put(c.getLong(0), c.getInt(2))
+                while (c.moveToNext()) c.getString(0)?.takeIf { it.startsWith(prefix) }?.let { put(it, c.getInt(1)) }
             }
         } ?: emptyMap()
     }
 
-    private fun write(context: Context, ids: Set<Long>, value: Int) {
+    private fun write(context: Context, components: Set<String>, value: Int) {
         context.contentResolver.update(
-            GAMES_NOTIFY, ContentValues().apply { put(COLUMN, value) }, "_id IN (${ids.joinToString(",")})", null,
+            GAMES_NOTIFY, ContentValues().apply { put(COLUMN, value) },
+            "component IN (${components.joinToString(",") { "?" }})", components.toTypedArray(),
         )
     }
 
-    private fun save(context: Context, ids: Set<Long>) {
-        prefs(context).edit().putStringSet("held", ids.mapTo(HashSet()) { it.toString() }).commit()
+    private fun save(context: Context, components: Set<String>) {
+        prefs(context).edit().putStringSet(HELD, HashSet(components)).commit()
     }
 }
