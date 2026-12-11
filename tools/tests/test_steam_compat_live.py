@@ -270,6 +270,27 @@ class ReconcileTest(unittest.TestCase):
         self.assertTrue(state["live"])
         self.assertEqual(self.helper.installed, ["10", "11"])
 
+    def test_a_linux_store_shortcut_stays_on_the_linux_tool_live(self):
+        listing = Path(self.tmp.name) / "added.json"
+        listing.write_text(json.dumps([{"appid": 3723230429, "exe": "/root/Games/Stores/Humble/W/W.x86", "linux": True},
+                                       {"appid": 2147483650, "exe": "/root/Games/Stores/Humble/E/E.exe"}]))
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": "droiddeck-fex", "2147483650": TOOL}, [TOOL, TOOL_11])
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL, "3723230429": TOOL, "2147483650": TOOL}}))
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(listing)}):
+            self.reconcile(page)
+        self.assertEqual(page.mapping["3723230429"], "droiddeck-fex")
+        self.assertEqual(page.mapping["2147483650"], TOOL)
+        self.assertNotIn(("3723230429", TOOL), page.sets)
+
+    def test_a_linux_shortcut_set_to_proton_goes_back_to_the_linux_tool(self):
+        listing = Path(self.tmp.name) / "added.json"
+        listing.write_text(json.dumps([{"appid": 3723230429, "exe": "/x/W.x86", "linux": True}]))
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": TOOL}, [TOOL, TOOL_11])
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL, "3723230429": TOOL}}))
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(listing)}):
+            self.reconcile(page)
+        self.assertEqual(page.mapping["3723230429"], "droiddeck-fex")
+
     def test_an_app_the_client_refuses_is_dropped_instead_of_failing_the_sync(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": "proton_experimental"}, [TOOL, TOOL_11], refused={"1628350"})
         (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "1628350": TOOL}}))

@@ -4047,6 +4047,13 @@
     <string name="stores_gamejolt_build_open">Buka di Game Jolt</string>
     <string name="stores_gamejolt_archive">Arsip %1$s tidak didukung</string>
     <string name="stores_gamejolt_extract_failed">Tidak dapat mengekstrak unduhan (kode %1$d)</string>
+    <string name="stores_humble_not_owned">Tidak ada di pustaka Humble Anda</string>
+    <string name="stores_humble_no_build">Tidak ada unduhan Windows atau Linux untuk game ini</string>
+    <string name="stores_humble_no_exe">Tidak ditemukan game Windows dalam unduhan</string>
+    <string name="stores_humble_no_linux_exe">Tidak ditemukan program Linux x86 dalam unduhan</string>
+    <string name="stores_humble_no_link">Humble tidak memberikan tautan unduhan</string>
+    <string name="stores_humble_download_failed">Humble menjawab HTTP %1$d</string>
+    <string name="stores_humble_checksum">Unduhan tidak cocok dengan checksum Humble. Coba lagi.</string>
     <string name="stores_gamejolt_download_unreachable">Tidak dapat menghubungi Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt tidak memberikan tautan unduhan</string>
     <string name="stores_gamejolt_section_featured">Unggulan</string>

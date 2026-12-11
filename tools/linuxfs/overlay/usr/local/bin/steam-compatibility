@@ -1766,8 +1766,29 @@ def live_helper_running(directory=None):
         return False
 
 
+def linux_shortcuts(listing=None, tool=FEX_TOOL):
+    """The added games whose install record marks a native Linux build ("linux": true in DroidDeck's listing), mapped to
+    the Linux tool. Steam lists no Linux tool for a shortcut, so these are kept on it here."""
+    path = listing or os.environ.get("DD_ADDED_GAMES")
+    if not path:
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            games = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for game in games if isinstance(games, list) else ():
+        if isinstance(game, dict) and game.get("exe") and game.get("linux"):
+            try:
+                out[str(int(game["appid"]) & 0xFFFFFFFF)] = tool
+            except (KeyError, TypeError, ValueError):
+                continue
+    return out
+
+
 def register_default(config_path, apps=(), protect=(), default=None, catalog=None, directory=None, settle=False, picks=(),
-                     linux_tool=FEX_TOOL, owned=None):
+                     linux_tool=FEX_TOOL, owned=None, linux=()):
     with locked(directory):
         state = read_json(state_path("state.json", directory))
         with open(config_path, encoding="utf-8", errors="replace") as f:
@@ -1827,6 +1848,7 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
         native = native_targets(steam_root, set(apps) | set(picks) | set(managed) | set(native_choices))
         if linux_tool != FEX_TOOL:
             native = {app: linux_tool if tool == FEX_TOOL else tool for app, tool in native.items()}
+        native.update({str(app): linux_tool for app in linux})
         for app in picked_apps(state) & set(native):
             current.setdefault(app, "")
         changes, auto = plan_mapping(

@@ -402,6 +402,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
             GameJoltCollections.load(ctx)
             GameJoltUpdates.check(ctx)
         }
+        if (source == Store.HUMBLE.id && owned.containsKey(Store.HUMBLE)) com.droiddeck.launcher.stores.humble.HumbleUpdates.check(ctx)
     }
     val collectionId = when (source) {
         Store.ITCH.id -> ItchCollections.chosen()?.id
@@ -1226,7 +1227,7 @@ internal fun LibraryMarker(e: LibraryEntry, download: DownloadEntry?, showDownlo
     }
 }
 
-private fun libraryUpdateAvailable(e: LibraryEntry): Boolean = e.storeKey?.let { it in ItchUpdates.available || it in GameJoltUpdates.available || it in com.droiddeck.launcher.stores.ea.EaUpdates.available } == true ||
+private fun libraryUpdateAvailable(e: LibraryEntry): Boolean = e.storeKey?.let { it in ItchUpdates.available || it in GameJoltUpdates.available || it in com.droiddeck.launcher.stores.humble.HumbleUpdates.available || it in com.droiddeck.launcher.stores.ea.EaUpdates.available } == true ||
     e.source == Store.GOG.id && (e.item?.id ?: e.game?.storeId)?.let { GogMaintenance.checks[it]?.state } == GogMaintenance.State.AVAILABLE
 
 @Composable

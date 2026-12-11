@@ -4046,6 +4046,13 @@
     <string name="stores_gamejolt_build_open">在 Game Jolt 開啟</string>
     <string name="stores_gamejolt_archive">不支援 %1$s 壓縮檔</string>
     <string name="stores_gamejolt_extract_failed">無法解壓下載內容（代碼 %1$d）</string>
+    <string name="stores_humble_not_owned">不在你的 Humble 遊戲庫中</string>
+    <string name="stores_humble_no_build">此遊戲沒有 Windows 或 Linux 下載</string>
+    <string name="stores_humble_no_exe">下載內容中找不到 Windows 遊戲</string>
+    <string name="stores_humble_no_linux_exe">下載內容中找不到 x86 Linux 程式</string>
+    <string name="stores_humble_no_link">Humble 沒有提供下載連結</string>
+    <string name="stores_humble_download_failed">Humble 回應了 HTTP %1$d</string>
+    <string name="stores_humble_checksum">下載內容與 Humble 的校驗碼不符。請再試一次。</string>
     <string name="stores_gamejolt_download_unreachable">無法連線至 Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt 沒有提供下載連結</string>
     <string name="stores_gamejolt_section_featured">精選</string>

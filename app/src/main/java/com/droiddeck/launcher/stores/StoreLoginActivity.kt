@@ -283,7 +283,7 @@ class StoreLoginActivity : ComponentActivity() {
         }
 
         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-            if (!isPopup && store == Store.GAMEJOLT && url != null && view != null && flow?.isRedirect(url) == true && flow?.readsPage != true) complete(view, url)
+            if (!isPopup && (store == Store.GAMEJOLT || store == Store.HUMBLE) && url != null && view != null && flow?.isRedirect(url) == true && flow?.readsPage != true) complete(view, url)
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {

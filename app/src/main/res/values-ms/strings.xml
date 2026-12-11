@@ -4047,6 +4047,13 @@
     <string name="stores_gamejolt_build_open">Buka di Game Jolt</string>
     <string name="stores_gamejolt_archive">Arkib %1$s tidak disokong</string>
     <string name="stores_gamejolt_extract_failed">Tidak dapat mengekstrak muat turun (kod %1$d)</string>
+    <string name="stores_humble_not_owned">Tiada dalam pustaka Humble anda</string>
+    <string name="stores_humble_no_build">Tiada muat turun Windows atau Linux untuk permainan ini</string>
+    <string name="stores_humble_no_exe">Tiada permainan Windows ditemui dalam muat turun</string>
+    <string name="stores_humble_no_linux_exe">Tiada program Linux x86 ditemui dalam muat turun</string>
+    <string name="stores_humble_no_link">Humble tidak memberikan pautan muat turun</string>
+    <string name="stores_humble_download_failed">Humble menjawab HTTP %1$d</string>
+    <string name="stores_humble_checksum">Muat turun tidak sepadan dengan checksum Humble. Cuba lagi.</string>
     <string name="stores_gamejolt_download_unreachable">Tidak dapat menghubungi Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt tidak memberikan pautan muat turun</string>
     <string name="stores_gamejolt_section_featured">Pilihan</string>

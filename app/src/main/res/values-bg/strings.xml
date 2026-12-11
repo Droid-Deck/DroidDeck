@@ -4077,6 +4077,13 @@
     <string name="stores_gamejolt_build_open">Отваряне в Game Jolt</string>
     <string name="stores_gamejolt_archive">Архивите %1$s не се поддържат</string>
     <string name="stores_gamejolt_extract_failed">Изтеглянето не можа да бъде разархивирано (код %1$d)</string>
+    <string name="stores_humble_not_owned">Не е в библиотеката ви в Humble</string>
+    <string name="stores_humble_no_build">Няма изтегляне за Windows или Linux за тази игра</string>
+    <string name="stores_humble_no_exe">В изтеглянето не е намерена игра за Windows</string>
+    <string name="stores_humble_no_linux_exe">В изтеглянето не е намерена x86 програма за Linux</string>
+    <string name="stores_humble_no_link">Humble не даде връзка за изтегляне</string>
+    <string name="stores_humble_download_failed">Humble отговори с HTTP %1$d</string>
+    <string name="stores_humble_checksum">Изтеглянето не съвпада с контролната сума на Humble. Опитайте отново.</string>
     <string name="stores_gamejolt_download_unreachable">Game Jolt не може да бъде достигнат</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt не даде връзка за изтегляне</string>
     <string name="stores_gamejolt_section_featured">Препоръчани</string>

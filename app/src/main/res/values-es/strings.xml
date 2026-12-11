@@ -4117,6 +4117,13 @@
     <string name="stores_gamejolt_build_open">Abrir en Game Jolt</string>
     <string name="stores_gamejolt_archive">Los archivos %1$s no son compatibles</string>
     <string name="stores_gamejolt_extract_failed">No se ha podido extraer la descarga (código %1$d)</string>
+    <string name="stores_humble_not_owned">No está en tu biblioteca de Humble</string>
+    <string name="stores_humble_no_build">No hay descarga para Windows ni Linux de este juego</string>
+    <string name="stores_humble_no_exe">No se ha encontrado un juego de Windows en la descarga</string>
+    <string name="stores_humble_no_linux_exe">No se ha encontrado un programa de Linux x86 en la descarga</string>
+    <string name="stores_humble_no_link">Humble no ha dado un enlace de descarga</string>
+    <string name="stores_humble_download_failed">Humble respondió HTTP %1$d</string>
+    <string name="stores_humble_checksum">La descarga no coincide con la suma de verificación de Humble. Inténtalo de nuevo.</string>
     <string name="stores_gamejolt_download_unreachable">No se pudo conectar con Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt no proporcionó un enlace de descarga</string>
     <string name="stores_gamejolt_section_featured">Destacados</string>

@@ -4077,6 +4077,13 @@
     <string name="stores_gamejolt_build_open">Game Jolt पर खोलें</string>
     <string name="stores_gamejolt_archive">%1$s आर्काइव समर्थित नहीं हैं</string>
     <string name="stores_gamejolt_extract_failed">डाउनलोड एक्सट्रैक्ट नहीं हो सका (कोड %1$d)</string>
+    <string name="stores_humble_not_owned">आपकी Humble लाइब्रेरी में नहीं है</string>
+    <string name="stores_humble_no_build">इस गेम के लिए कोई Windows या Linux डाउनलोड नहीं है</string>
+    <string name="stores_humble_no_exe">डाउनलोड में कोई Windows गेम नहीं मिला</string>
+    <string name="stores_humble_no_linux_exe">डाउनलोड में कोई x86 Linux प्रोग्राम नहीं मिला</string>
+    <string name="stores_humble_no_link">Humble ने डाउनलोड लिंक नहीं दिया</string>
+    <string name="stores_humble_download_failed">Humble ने HTTP %1$d लौटाया</string>
+    <string name="stores_humble_checksum">डाउनलोड Humble के चेकसम से मेल नहीं खाता। फिर से कोशिश करें।</string>
     <string name="stores_gamejolt_download_unreachable">Game Jolt तक नहीं पहुँचा जा सका</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt ने डाउनलोड लिंक नहीं दिया</string>
     <string name="stores_gamejolt_section_featured">फ़ीचर्ड</string>

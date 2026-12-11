@@ -4077,6 +4077,13 @@
     <string name="stores_gamejolt_build_open">Auf Game Jolt öffnen</string>
     <string name="stores_gamejolt_archive">%1$s-Archive werden nicht unterstützt</string>
     <string name="stores_gamejolt_extract_failed">Download konnte nicht entpackt werden (Code %1$d)</string>
+    <string name="stores_humble_not_owned">Nicht in deiner Humble-Bibliothek</string>
+    <string name="stores_humble_no_build">Kein Windows- oder Linux-Download für dieses Spiel</string>
+    <string name="stores_humble_no_exe">Kein Windows-Spiel im Download gefunden</string>
+    <string name="stores_humble_no_linux_exe">Kein x86-Linux-Programm im Download gefunden</string>
+    <string name="stores_humble_no_link">Humble hat keinen Download-Link geliefert</string>
+    <string name="stores_humble_download_failed">Humble antwortete mit HTTP %1$d</string>
+    <string name="stores_humble_checksum">Der Download stimmt nicht mit Humbles Prüfsumme überein. Versuche es erneut.</string>
     <string name="stores_gamejolt_download_unreachable">Game Jolt ist nicht erreichbar</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt hat keinen Download-Link geliefert</string>
     <string name="stores_gamejolt_section_featured">Empfohlen</string>

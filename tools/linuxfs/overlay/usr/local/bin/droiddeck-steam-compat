@@ -1441,7 +1441,8 @@ class Helper:
             runnable = {t["name"].lower() for t in live}
             apps = sorted(set(installed) | set(picks) | set(prior_auto) | native_choices | set(tools), key=COMPAT["app_order"])
             asked = [app for app, request in COMPAT["game_requests"]().items() if COMPAT["valid_game_request"](app, request)]
-            apps = sorted(set(apps) | set(asked), key=COMPAT["app_order"])
+            linux = COMPAT["linux_shortcuts"]()
+            apps = sorted(set(apps) | set(asked) | set(linux), key=COMPAT["app_order"])
             current = dict(page.compat("many(%s)" % json.dumps(apps)) or {})
             refused = set(apps) - set(current)
             refused_native = native_choices & refused
@@ -1456,6 +1457,7 @@ class Helper:
                 tools = {app: platforms for app, platforms in tools.items() if app not in refused}
             current["0"] = top["selected"]
             native = COMPAT["native_targets"](self.steam_root, apps)
+            native.update({app: tool for app, tool in linux.items() if app not in refused})
             raw_mapping = COMPAT["read_config_mapping"](
                 os.path.join(self.steam_root, "config", "config.vdf"))
             if raw_mapping is None:
