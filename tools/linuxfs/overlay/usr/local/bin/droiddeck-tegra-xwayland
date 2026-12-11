@@ -146,7 +146,7 @@ def run(session, arguments):
     icd = '/usr/share/vulkan/icd.d/lvp_icd.json'
     if not Path(icd).is_file():
         raise RuntimeError('the Linux runtime does not contain the Lavapipe driver')
-    if arguments[0] == 'steam' and not Path('/usr/local/lib/droiddeck-tegra/liblse_emu.so').is_file():
+    if arguments[0] == 'steam' and not Path('/usr/local/lib/droiddeck-lse/liblse_emu.so').is_file():
         raise RuntimeError('the Linux runtime does not contain the Tegra LSE emulator')
 
     runtime = os.environ['XDG_RUNTIME_DIR']
