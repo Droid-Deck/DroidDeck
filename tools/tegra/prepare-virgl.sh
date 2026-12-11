@@ -8,8 +8,12 @@ trap 'rm -rf -- "$scratch"' EXIT
 
 # Termux's build uses Android EGL/GLES without a DRM render node.
 url=https://packages.termux.dev/apt/termux-main/pool/main/v/virglrenderer-android/virglrenderer-android_1.3.0-1_aarch64.deb
+fallback_url=https://packages-cf.termux.dev/apt/termux-main/pool/main/v/virglrenderer-android/virglrenderer-android_1.3.0-1_aarch64.deb
 digest=f1a7297bc0edf701b2955fcc9ba679707e092e1b78d9f1d620ba9e4567aa0c5b
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$scratch/virgl.deb" "$url"
+if ! curl -fsSL --retry 2 --retry-all-errors --connect-timeout 20 -o "$scratch/virgl.deb" "$url"; then
+    echo "Primary Termux endpoint failed; retrying the official Cloudflare endpoint." >&2
+    curl -fsSL --retry 2 --retry-all-errors --connect-timeout 20 -o "$scratch/virgl.deb" "$fallback_url"
+fi
 printf '%s  %s\n' "$digest" "$scratch/virgl.deb" | sha256sum -c -
 dpkg-deb -x "$scratch/virgl.deb" "$scratch"
 prefix="$scratch/data/data/com.termux/files/usr"
