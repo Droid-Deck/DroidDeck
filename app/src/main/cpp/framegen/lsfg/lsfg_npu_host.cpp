@@ -480,6 +480,27 @@ void NpuHost::release() {
     g_engaged.store(false);
 }
 
+// Whether detach() would change anything: a chain, its buffers, the queue, Tier 2 or the engine's pipe.
+bool NpuHost::attached() const {
+    const auto held = [](const Mem& m) { return m.buffer || m.memory || m.map || m.size; };
+    if (chain_ || refused_ || queueMade_ || queueRefused_ || g_engaged.load()) return true;
+    if (queueIn_ != queueOut_ || t2In_ != t2Out_ || t2Owed_ > 0) return true;
+    if (held(in_) || held(out_)) return true;
+    if (rpcMem_.srcFd >= 0 || rpcMem_.connId || rpcMem_.buffer || rpcMem_.memory || rpcMem_.size || rpcMem_.tried ||
+        rpcMem_.ok)
+        return true;
+    for (const Flight& f : flight_)
+        if (held(f.in) || held(f.out)) return true;
+    return false;
+}
+
+// detach() settles the GPU's queue. Frames that LSFG queues on the GPU leave it unsettled, so detaching an empty host on
+// every frame would wait for each frame's whole GPU pass. With nothing attached there is nothing for the queue to finish.
+bool NpuHost::detachIfAttached() {
+    if (attached()) return detach();
+    return !vkp_completion_unknown();
+}
+
 bool NpuHost::detach() {
     release();
     // Frames that were not waited for may still use the chain's images and these buffers.

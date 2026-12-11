@@ -231,6 +231,9 @@ static struct {
 static int g_flights_state;
 static int g_unsettled;
 static uint64_t g_flights_in, g_flights_out;
+/* LSFG's own passes on the GPU read the client's picture themselves, so a mark made after one counts the display passes. */
+#define OUT_MARK (1ull << 63)
+static int g_marks_out;
 /* Queued frames of the size w x h are upscaled to ow x oh when they are shown. */
 static struct queued_upscale { int w, h, ow, oh; } g_queued_upscale;
 
@@ -3611,7 +3614,7 @@ static struct {
     int direct_gens;
     VkImage direct_dst[VKP_FG_MAX_GENERATIONS];
     int queueable, queued;
-    int from_queue, finished_fd;
+    int from_queue, gpu_queued, finished_fd;
 } g_pass = {.finished_fd = -1};
 
 int vkp_pass_queued_upscaling(int w, int h) {
@@ -3627,13 +3630,16 @@ int vkp_pass_begin(int scene_w, int scene_h, const struct vkp_draw *draws, int n
 }
 
 int vkp_pass_begin_generate(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
-                            const struct vkp_hdr_frame *hf, int *rw, int *rh) {
+                            const struct vkp_hdr_frame *hf, int composed, int *rw, int *rh) {
     g_pass.queueable = !hf;
     g_pass.queued = 0;
     const int begun = pass_begin_impl(scene_w, scene_h, draws, n, hf, 1, rw, rh);
     g_pass.queueable = 0;
     if (begun != 0) return -1;
     if (g_pass.queued) { g_pass.active = 0; return VKP_PASS_QUEUED; }
+    /* LSFG on the GPU: sent without a wait. Only on the composed route this pass was given: a direct pass has no real slot to
+     * queue, and the settings may have changed since the compositor chose its route. */
+    if (!hf && composed && vkp_framegen_pass_queues()) g_pass.from_queue = g_pass.gpu_queued = 1;
     return g_pass.ngen;
 }
 
@@ -3725,16 +3731,23 @@ VkFence vkp_pass_queue(void) {
     g_flight[k].in = cmd;
     g_flights_in++;
     g_unsettled = 1;
+    g_marks_out = 0;
     return g_flight[k].in_done;
 }
 
 int vkp_queue_passed(uint64_t mark) {
-    if (!mark || !g_unsettled || g_dev_state != 1 || g_flights_in - mark >= FLIGHTS) return 1;
-    const VkResult r = g_vk.WaitForFences(g_dev, 1, &g_flight[(mark - 1) % FLIGHTS].in_done, VK_TRUE, 0);
+    const int out = (mark & OUT_MARK) != 0;
+    mark &= ~OUT_MARK;
+    if (!mark || !g_unsettled || g_dev_state != 1 || (out ? g_flights_out : g_flights_in) - mark >= FLIGHTS) return 1;
+    const VkResult r = g_vk.WaitForFences(g_dev, 1, out ? &g_flight[(mark - 1) % FLIGHTS].out_done
+                                                        : &g_flight[(mark - 1) % FLIGHTS].in_done, VK_TRUE, 0);
     return r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST;   /* any other error is no answer */
 }
 
-uint64_t vkp_queue_mark(void) { return vkp_queue_passed(g_flights_in) ? 0 : g_flights_in; }
+uint64_t vkp_queue_mark(void) {
+    const uint64_t mark = g_marks_out ? (g_flights_out | OUT_MARK) : g_flights_in;
+    return vkp_queue_passed(mark) ? 0 : mark;
+}
 
 int vkp_pass_begin_queued(int make_room, int *rw, int *rh) {
     if (g_flights_state != 1 || g_dev_state != 1 || !vkp_framegen_queue_ready(make_room)) return -1;
@@ -3751,6 +3764,7 @@ int vkp_pass_begin_queued(int make_room, int *rw, int *rh) {
     g_pass.ngen = vkp_framegen_queue_out(cmd, g_pass.gens, &g_pass.result, &g_pass.rw, &g_pass.rh);
     barrier_all(cmd);
     g_pass.active = g_pass.from_queue = 1;
+    g_pass.gpu_queued = 0;
     g_pass.ow = g_pass.rw;
     g_pass.oh = g_pass.rh;
     g_pass.post_upscale = g_pass.rw == g_queued_upscale.w && g_pass.rh == g_queued_upscale.h &&
@@ -3827,6 +3841,7 @@ int vkp_pass_begin_queued_direct(int make_room, struct vkp_image *const *dsts, i
                             VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                             0, 0, NULL, 0, NULL, (uint32_t)dst_count, rel);
     g_pass.active = g_pass.from_queue = 1;
+    g_pass.gpu_queued = 0;
     g_pass.post_upscale = 0;
     g_pass.ow = g_pass.rw;
     g_pass.oh = g_pass.rh;
@@ -4030,7 +4045,11 @@ int vkp_pass_take_finished(void) {
     return fd;
 }
 
+int vkp_pass_gpu_queued(void) { return g_pass.gpu_queued; }
+
 static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
+    const int gpu = g_pass.gpu_queued;
+    g_pass.gpu_queued = 0;
     if (g_dev_state != 1) return -1;
     const int k = (int)(g_flights_out % FLIGHTS);
     const VkPipelineStageFlags stage = g_pass.direct_gens
@@ -4042,6 +4061,8 @@ static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
                              .signalSemaphoreCount = 1, .pSignalSemaphores = &g_flight[k].finished};
     barrier_all(cmd);
     VkResult r = g_vk.EndCommandBuffer(cmd);
+    if (r == VK_SUCCESS && gpu && g_flights_out >= VKP_GPU_QUEUE_FRAMES)
+        r = timed_wait(g_flight[(g_flights_out - VKP_GPU_QUEUE_FRAMES) % FLIGHTS].out_done, 1000000000ULL);
     if (r == VK_SUCCESS) r = timed_wait(g_flight[k].out_done, 1000000000ULL);
     if (r == VK_SUCCESS) r = g_vk.ResetFences(g_dev, 1, &g_flight[k].out_done);
     if (r == VK_SUCCESS) r = g_vk.QueueSubmit(g_queue, 1, &si, g_flight[k].out_done);
@@ -4058,6 +4079,7 @@ static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
     g_flight[k].wait = waited;
     g_flights_out++;
     g_unsettled = 1;
+    if (gpu) g_marks_out = 1;
     const VkSemaphoreGetFdInfoKHR gi = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
                                         .semaphore = g_flight[k].finished,
                                         .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
@@ -4072,6 +4094,7 @@ static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
 static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
                            const struct vkp_hdr_frame *hf, int generate, int *rw, int *rh) {
     if (g_pass.active) vkp_pass_abort();
+    g_pass.gpu_queued = 0;
     g_pass.ngen = 0;
     g_pass.direct_gens = 0;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;

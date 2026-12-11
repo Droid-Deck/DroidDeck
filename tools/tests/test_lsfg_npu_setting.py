@@ -6,7 +6,13 @@ import subprocess
 import tempfile
 import unittest
 
-from test_vk_pending_completion import function
+# From the root as tools.tests.<name>, or with this folder on the path (CI, direct runs, another `tools` package).
+try:
+    from tools.tests.test_vk_pending_completion import function
+except ModuleNotFoundError as e:
+    if e.name not in ('tools', 'tools.tests'):
+        raise
+    from test_vk_pending_completion import function
 
 SOURCE = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/waylandcomp/src/framegen_bridge.c'
 HOST = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/framegen/lsfg/lsfg_npu_host.cpp'
@@ -199,6 +205,20 @@ class LsfgNpuSettingTest(unittest.TestCase):
         fn = function(engine, 'Engine::npuT2Submit')
         self.assertIn('lastCopiedCount_ = count;', fn)
         self.assertIn('haveCopied_ = true;', fn)
+
+    def test_only_the_per_frame_release_skips_an_empty_host(self):
+        engine = (HOST.parent / 'lsfg_engine.cpp').read_text()
+        prepare = function(engine, 'Engine::prepare')
+        npu_off = prepare[prepare.index('} else if ('):prepare.index('if (!needsRebuild(')]
+        self.assertIn('npu_.detachIfAttached()', npu_off)
+        self.assertNotIn('npu_.detach()', npu_off)
+        rebuild = prepare[prepare.index('if (!needsRebuild('):]
+        self.assertIn('npu_.detach()', rebuild)
+        self.assertNotIn('detachIfAttached', rebuild)
+        start = engine.index('Engine::~Engine() {')
+        destructor = engine[start:engine.index('\n}\n', start)]
+        self.assertIn('npu_.detach()', destructor)
+        self.assertNotIn('detachIfAttached', destructor)
 
 
 if __name__ == '__main__':

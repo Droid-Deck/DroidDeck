@@ -501,6 +501,7 @@ int vkp_framegen_run(VkCommandBuffer c, VkImage s, VkImageView v, int w, int h, 
     return 0;
 }
 int vkp_framegen_queues(void) { return engine_on || t2_on; }
+int vkp_framegen_pass_queues(void) { return 0; }
 int vkp_framegen_queue_ready(int make_room) {
     if (!nflights) return 0;
     return bare || fences[(uintptr_t)flights[0].inputs].signalled || (make_room && nflights == VKP_QUEUE_FRAMES - 1);

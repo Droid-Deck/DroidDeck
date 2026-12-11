@@ -354,7 +354,7 @@ int main(void) {
 '''
         with tempfile.TemporaryDirectory(prefix="droiddeck-ddfg-bridge-") as tmp:
             folder = Path(tmp)
-            for name in ("framegen_bridge.c", "framegen_bridge.h", "framegen_engine.h"):
+            for name in ("framegen_bridge.c", "framegen_bridge.h", "framegen_engine.h", "framegen_fit.h"):
                 shutil.copy(src / name, folder / name)
             (folder / "vk_loader.h").write_text(
                 "#include <vulkan/vulkan.h>\n"

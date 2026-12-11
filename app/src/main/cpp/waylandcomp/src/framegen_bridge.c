@@ -5,6 +5,7 @@
 #include "vk_loader.h"
 #include "vk_present.h"
 #include "sc_layer.h"
+#include "framegen_fit.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -121,6 +122,9 @@ static int64_t now_ns(void) {
  * compositor, the game moment each generated frame shows, and the refresh the pacer timed each for. */
 static _Atomic int g_pacer_on;
 static int g_layer_path;
+static float g_room, g_room_left;
+static int g_run_kind = -1;
+static int gpu_queues(void);
 static int g_out_gens;
 static int64_t g_out_planned[VKP_FG_MAX_GENERATIONS + 1];
 static int64_t g_completion_issue;
@@ -554,6 +558,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     }
     ++g_run_serial;
     int kind = atomic_load(&g_kind);
+    g_run_kind = kind;
     int armed = atomic_load(&g_armed);
     int mult = atomic_load(&g_mult);
     g_planned = 0;
@@ -610,6 +615,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     const uint64_t planning_sequence = game_frames ? game_frames : g_source_frames;
     uint32_t n_gen = fge_plan(g_ring_n, planning_sequence, g_presented_rate);
     if (n_gen > g_ring_n) n_gen = g_ring_n;
+    if (g_layer_path && gpu_queues()) n_gen = framegen_fit(n_gen, g_room, &g_room_left);
     if (kind == VKP_FG_ENGINE_ZEROFG && n_gen > 0 && !scene_view) {
         scene_view = vkp_effects_framegen_image_view(scene, w, h, fmt);
         if (!scene_view) {
@@ -718,9 +724,20 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     return (int)n_gen;
 }
 
-int vkp_framegen_queues(void) {
-    return vkp_framegen_active() && g_engine_ok && (g_ring_n > 0 || g_t2_active) && fge_lsfg_npu_queues();
+/* LSFG on the GPU, with the NPU option off: a frame's whole pass goes to the GPU without a wait. Not for a target rate. */
+static int gpu_queues(void) {
+    return vkp_framegen_active() && atomic_load(&g_kind) == VKP_FG_ENGINE_LSFG && !vkp_framegen_lsfg_npu() &&
+           !atomic_load(&g_target) && vkp_queue_supported();
 }
+
+int vkp_framegen_queues(void) {
+    return (vkp_framegen_active() && g_engine_ok && (g_ring_n > 0 || g_t2_active) && fge_lsfg_npu_queues()) ||
+           gpu_queues();
+}
+
+int vkp_framegen_pass_queues(void) { return g_run_kind == VKP_FG_ENGINE_LSFG && gpu_queues(); }
+
+void vkp_framegen_set_room(float refreshes) { g_room = refreshes; }
 
 int vkp_framegen_queue_ready(int make_room) {
     return g_engine_ok && g_ring_n > 0 && fge_lsfg_npu_queue_ready(make_room);

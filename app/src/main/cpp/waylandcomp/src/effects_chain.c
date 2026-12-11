@@ -314,6 +314,7 @@ static VkImageView make_view(VkImage img, VkFormat fmt) {
 static void target_destroy(struct fx_target *t) {
     if (t->img) vkp_queue_settle();
     if (vkp_completion_unknown()) return;
+    if (t->img) vkp_effects_forget_image(t->img);
     if (t->img) blendp_forget_image(t->img);
     if (t->ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &t->ds);
     if (t->fb) g_vk.DestroyFramebuffer(g_dev, t->fb, NULL);

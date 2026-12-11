@@ -123,6 +123,7 @@ void vkp_framegen_timing_aborted(void) { record_timing(TIMING_ABORTED); }
 void zfg_discard_history_update(void) {}
 void zfg_commit_history_update(void) {}
 int vkp_framegen_lsfg_npu(void) { return 0; }
+int vkp_framegen_pass_queues(void) { return 0; }
 int vkp_framegen_queue_ready(int make_room) { return 0; }
 int vkp_framegen_queue_out(VkCommandBuffer c, VkImage g[VKP_FG_MAX_GENERATIONS], VkImage *r, int *w, int *h) { return 0; }
 VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) { return VK_NULL_HANDLE; }

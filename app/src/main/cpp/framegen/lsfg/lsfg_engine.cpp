@@ -167,7 +167,7 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
         fitNow_ = npu_.fit(VkExtent2D{width, height},
                            VkExtent2D{std::max(1u, (uint32_t)((float)width * asked)),
                                       std::max(1u, (uint32_t)((float)height * asked))});
-    } else if (!npu_.detach()) {
+    } else if (!npu_.detachIfAttached()) {
         (void)chain_.release();
         unavailable_ = true;
         return false;
@@ -179,6 +179,11 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
 
     const float scale = effectiveFlowScale(width);
 
+    /* Frames that use the old chain may still be on the GPU. */
+    if (chain_) {
+        const VkResult idle = vkd.DeviceWaitIdle(device_.Handle());
+        if (idle != VK_SUCCESS && idle != VK_ERROR_DEVICE_LOST) return false;
+    }
     if (!npu_.detach()) {
         (void)chain_.release();
         unavailable_ = true;

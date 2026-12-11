@@ -6,7 +6,13 @@ import subprocess
 import tempfile
 import unittest
 
-from test_vk_terminal_callers import vulkan_include
+# From the root as tools.tests.<name>, or with this folder on the path (CI, direct runs, another `tools` package).
+try:
+    from tools.tests.test_vk_terminal_callers import vulkan_include
+except ModuleNotFoundError as e:
+    if e.name not in ('tools', 'tools.tests'):
+        raise
+    from test_vk_terminal_callers import vulkan_include
 
 LSFG = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/framegen/lsfg'
 
@@ -160,6 +166,9 @@ class LsfgNpuQueueTest(unittest.TestCase):
 
     def test_frames_are_given_up_when_frame_generation_goes_off(self):
         self.check('off')
+
+    def test_an_empty_host_does_not_wait_for_the_gpu_each_frame(self):
+        self.check('off_each_frame')
 
     def test_a_frame_that_cannot_be_queued_leaves_the_queue_usable(self):
         self.check('between')

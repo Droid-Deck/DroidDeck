@@ -3289,6 +3289,8 @@ static void render_scene(void) {
         static int fell_back;
         vkp_apply_window_request();
         sc_layer_hide_overlay();
+        /* The HDR pass waits for the GPU and is never queued, so it has no generation budget: not the one route 0 left. */
+        if (framegen) vkp_framegen_set_room(0.0f);
         const int generated = framegen ? sc_layer_present_generated(dl.d, dl.n, &hs.hf, w, h, 1, hs.color) : 0;
         if (framegen) g_framegen_layer = generated >= 0;
         if (generated > 0 && g_framegen_layer_said != 3) {
@@ -3323,8 +3325,10 @@ static void render_scene(void) {
     } else if (hdr_route == 0 || hdr_route == 3) {
     const int pass_on = fx_on || framegen;
     tell_overlay_planes();
-    const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 &&
-                         (vkp_framegen_queues() || framegen_fits_layer());
+    const int queues = framegen && vkp_framegen_queues();
+    vkp_framegen_set_room(queues && g_content_fps > 0
+                              ? (float)atomic_load(&g_output_refresh_mhz) / 1000.0f / (float)g_content_fps : 0.0f);
+    const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 && (queues || framegen_fits_layer());
     g_framegen_layer = fg_layer;
     /* Linear with the ZeroFG pacer: composed through a plain copy, so the pacer times the game's frames too. */
     const int fg_linear = fg_layer && !fx_on && vkp_effects_linear_pass() && vkp_framegen_pacer_needs_pass();
@@ -3374,7 +3378,7 @@ static void render_scene(void) {
     if (li >= 0 || ls) {
         vkp_apply_window_request();
         int r = -1;
-        const int fg_pass = framegen && (fx_pass || vkp_framegen_late_real()) && li >= 0;
+        const int fg_pass = framegen && (fx_pass || queues || vkp_framegen_late_real()) && li >= 0;
         if (framegen && li >= 0) settle_unwaited();
         const int generated = (framegen && li >= 0)
                                   ? sc_layer_present_generated(&dl.d[li], 1, NULL, w, h, fg_pass,

@@ -528,6 +528,11 @@ static void retire_sc(struct layer *l) {
     l->ds_applied = -1; l->md_applied = 0; l->hr_applied = -1.0f;
 }
 
+/* Slots of discarded queued frames (the game layer's) that could not have a copy of the frame's fence: parked with the fence
+ * itself, they stay taken until it signals. Each entry holds taken slots of its own, so there are never more than the pool. */
+static struct parked { int fd, n, idx[VKP_FG_MAX_GENERATIONS + 1]; } g_parked[POOL_MAX];
+static int g_parked_n;
+
 static void drain_and_free_pools(void) {
     int64_t deadline = now_ns() + 300000000LL;
     for (;;) {
@@ -546,6 +551,14 @@ static void drain_and_free_pools(void) {
             droiddeck_log("layer", "pool drain deferred for %s (%s)", l->name,
                           pending ? "SurfaceControl callbacks are pending" : "SurfaceControl retirement is deferred");
             continue;
+        }
+        if (i == SC_LAYER_GAME) {
+            for (int k = 0; k < g_parked_n; k++) {
+                struct pollfd p = {.fd = g_parked[k].fd, .events = POLLIN};
+                poll(&p, 1, 100);
+                close(g_parked[k].fd);
+            }
+            g_parked_n = 0;
         }
         for (int j = 0; j < POOL_MAX; j++) {
             struct slot *s = &l->slots[j];
@@ -734,9 +747,23 @@ static void slot_keep_fence(struct slot *s, int fd) {
     pthread_mutex_unlock(&g_lock);
 }
 
+/* Frees the parked slots whose fence has signalled. */
+static void parked_release(void) {
+    for (int k = 0; k < g_parked_n;) {
+        struct parked *p = &g_parked[k];
+        if (!fence_signalled(p->fd)) { k++; continue; }
+        pthread_mutex_lock(&g_lock);
+        for (int i = 0; i < p->n; i++) g_layers[SC_LAYER_GAME].slots[p->idx[i]].busy = 0;
+        pthread_mutex_unlock(&g_lock);
+        close(p->fd);
+        *p = g_parked[--g_parked_n];
+    }
+}
+
 static int take_free_slot(struct layer *l, int w, int h, uint32_t fmt, int *wait_fd) {
     int idx = -1, pending = -1, fd = -1;
     *wait_fd = -1;
+    if (g_parked_n) parked_release();
     g_alloc_failed = 0;
     pthread_mutex_lock(&g_lock);
     for (int i = 0; i < l->pool_n; i++) {
@@ -1314,7 +1341,10 @@ static int show_generated(struct layer *l, const int *idx, int m, int real, cons
 
 /* The pictures of queued frames, the oldest first. They go to the display when the GPU has finished them and not before:
  * one layer with an unfinished buffer can hold up the whole screen. */
-static struct queued { int idx[VKP_FG_MAX_GENERATIONS + 1], m, r[8], fd; } g_queued[VKP_QUEUE_FRAMES];
+static struct queued {
+    int idx[VKP_FG_MAX_GENERATIONS + 1], m, r[8], fd, coloured;
+    struct droiddeck_color color;
+} g_queued[VKP_QUEUE_FRAMES];
 static int g_queued_n;
 static int g_queue_w, g_queue_h;
 /* Presents the display has not reported back yet. Above this a game frame leaves one generated image out, and a game faster
@@ -1322,14 +1352,17 @@ static int g_queue_w, g_queue_h;
 #define QUEUE_RESERVE 5
 
 static void queued_discard(struct layer *l, const struct queued *q) {
-    /* The GPU may still be writing them: the slots carry its fence on. */
+    /* The GPU may still be writing them: the slots carry its fence on. A slot that cannot have a copy of it is parked with
+     * the fence itself until it signals. */
+    struct parked p = {.fd = q->fd};
     for (int i = 0; i <= q->m; i++) {
         const int at = i < q->m ? i : VKP_FG_MAX_GENERATIONS, fd = dup(q->fd);
-        if (fd >= 0) slot_keep_fence(&l->slots[q->idx[at]], fd);
-        else if (fence_wait(q->fd, 1000) <= 0) continue;   /* nothing to tell by when it is free: it stays taken */
+        if (fd < 0) { p.idx[p.n++] = q->idx[at]; continue; }
+        slot_keep_fence(&l->slots[q->idx[at]], fd);
         slots_idle(l, q->idx, at, at + 1);
     }
-    close(q->fd);
+    if (p.n && g_parked_n < POOL_MAX) g_parked[g_parked_n++] = p;
+    else close(q->fd);
 }
 
 static struct queued queued_pop(void) {
@@ -1354,11 +1387,12 @@ static void queued_next(struct layer *l, int wait_ms) {
         return;
     }
     g_showing_queued = 1;
-    show_generated(l, q.idx, q.m, 1, q.r, NULL);
+    show_generated(l, q.idx, q.m, 1, q.r, q.coloured ? &q.color : NULL);
     g_showing_queued = 0;
 }
 
 static void pool_shrink(struct layer *l) {
+    if (g_parked_n) parked_release();
     if (l->pool_n <= POOL_GAME || vkp_framegen_queues()) return;
     for (int i = POOL_GAME; i < l->pool_n; i++) {
         struct slot *s = &l->slots[i];
@@ -1849,12 +1883,14 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
     }
     const int finished = vkp_pass_take_finished();
     if (finished >= 0) {
-        if (g_queued_n == VKP_QUEUE_FRAMES) queued_next(l, 100);
+        while (g_queued_n >= (vkp_framegen_lsfg_npu() ? VKP_QUEUE_FRAMES : VKP_GPU_QUEUE_FRAMES)) queued_next(l, 100);
         struct queued *q = &g_queued[g_queued_n++];
         memcpy(q->idx, idx, sizeof(idx));
         memcpy(q->r, r, sizeof(r));
         q->m = m;
         q->fd = finished;
+        q->coloured = color != NULL;
+        if (color) q->color = *color;
         return m;
     }
     /* This pass was waited for, and so is everything sent before it. */
@@ -1940,6 +1976,7 @@ static int place_queued_direct(struct layer *l, int make_room, int pw, int ph, i
         memcpy(q->r, r, sizeof(r));
         q->m = use_m;
         q->fd = finished;
+        q->coloured = 0;
         return 1;
     }
     while (g_queued_n) queued_next(l, 100);
@@ -2086,7 +2123,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         t2_in_clear_npu_refs();
     }
 
-    int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, &rw, &rh);
+    int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, composed, &rw, &rh);
     if (n < 0) return -1;
     if (n == VKP_PASS_QUEUED) {
         pthread_mutex_lock(&g_lock);
@@ -2099,7 +2136,15 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     }
     vkp_framegen_queue_drop();
     t2_in_clear_npu_refs();
-    pool_shrink(l);
+    /* Only a pass that goes to the queue needs the larger pool. One that is waited for (an HDR picture, or a frame of another
+     * engine) leaves the pool as it is. */
+    if (vkp_pass_gpu_queued()) {
+        pthread_mutex_lock(&g_lock);
+        l->pool_n = POOL_MAX;
+        pthread_mutex_unlock(&g_lock);
+    } else {
+        pool_shrink(l);
+    }
     return place_generated(l, n, rw, rh, hf, scene_w, scene_h, composed, color);
 }
 
