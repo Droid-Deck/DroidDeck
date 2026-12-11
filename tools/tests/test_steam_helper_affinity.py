@@ -19,7 +19,7 @@ class SteamHelperAffinityTest(unittest.TestCase):
             for index, capacity in enumerate(capacities or []):
                 (cpus / f"cpu{index}").mkdir()
                 if capacity is not None:
-                    (cpus / f"cpu{index}/cpu_capacity").write_text(f"{capacity}\n")
+                    (cpus / f"cpu{index}/cpu_capacity").write_text(f"{capacity}\n", newline="\n")
             helper = root / "steamwebhelper"
             helper.write_text(f"#!{sys.executable}\n" +
                               'import json, os, sys\n'
@@ -34,7 +34,7 @@ class SteamHelperAffinityTest(unittest.TestCase):
             real.chmod(0o755)
             wrapper = root / "taskset"
             wrapper.write_text(WRAPPER.read_text().replace("/usr/bin/taskset", shlex.quote(str(real)))
-                               .replace("/sys/devices/system/cpu", str(cpus)))
+                               .replace("/sys/devices/system/cpu", cpus.as_posix()))
             helper_path = helper
             if form == "alias":
                 helper_path = root / "helper symlink"
