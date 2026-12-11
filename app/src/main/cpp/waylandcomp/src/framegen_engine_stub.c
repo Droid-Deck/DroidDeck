@@ -76,6 +76,7 @@ uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer cmd, const VkImage *images, cons
 void fge_lsfg_npu_queue_drop(void) {}
 int fge_lsfg_npu_answer_fd(void) { return -1; }
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) { (void)cb; }
+void fge_lsfg_npu_t2_set_rot(int rot) { (void)rot; }
 int fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h) { (void)w; (void)h; return 0; }
 int fge_lsfg_npu_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, uint32_t w, uint32_t h,
                            uint32_t planned, uint32_t serial) {
@@ -85,6 +86,7 @@ int fge_lsfg_npu_t2_take(int make_room, fge_t2_done *out) { (void)make_room; (vo
 void fge_lsfg_npu_t2_forget_fd(int fd) { (void)fd; }
 void fge_frame_done(void) {}
 void fge_idle(void) {}
+void fge_pacer_last(uint32_t *skipped, int *held) { *skipped = 0; *held = 0; }
 void fge_telemetry(float *accepted, float *source_rate, float *thermal) {
     *accepted = 0.0f; *source_rate = 0.0f; *thermal = -1.0f;
 }

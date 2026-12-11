@@ -46,6 +46,8 @@ uint32_t fge_pacer_plan(uint32_t multiplier, int64_t period_ns, int64_t vsync_ns
 void fge_pacer_completed(int64_t issue_ns, int64_t done_ns);
 void fge_pacer_shown(int64_t planned_ns, int64_t shown_ns);
 void fge_pacer_reset(void);
+/* The last fge_pacer_plan's generated frames skipped and whether it held B one vsync for an early game frame. */
+void fge_pacer_last(uint32_t *skipped, int *held);
 void fge_telemetry(float *accepted, float *source_rate, float *thermal);
 void fge_configure_lsfg_npu(int on, const char *dsp_dir, const char *params_dir);
 int fge_lsfg_npu_active(void);
@@ -82,13 +84,16 @@ typedef struct fge_t2_callbacks {
 typedef struct fge_t2_done {
     uint32_t w, h;
     int ngen;                         /* 0..VKP_FG_MAX_GENERATIONS generated linear AHBs finished by DSP */
+    int out_rot;                      /* 0=landscape, 1=90 CW portrait (h x w), 3=270 CW portrait (h x w) */
     int real_ready;                   /* 1 when the real input GPU fence completed; 0 if input wait failed */
     fge_t2_buf gen[3];                /* finished generated display AHBs (cache-flushed by DSP) */
     fge_t2_buf real;                  /* the real linear input AHB (finished by GPU detile blit) */
+    fge_t2_buf real_rot;              /* pre-rotated real display AHB (slot_id >= 0 when out_rot != 0) */
 } fge_t2_done;
 #endif
 
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb);
+void fge_lsfg_npu_t2_set_rot(int rot);
 int  fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h);
 int  fge_lsfg_npu_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, uint32_t w, uint32_t h,
                             uint32_t planned, uint32_t serial);

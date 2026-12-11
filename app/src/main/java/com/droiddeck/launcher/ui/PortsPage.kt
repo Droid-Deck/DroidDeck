@@ -664,6 +664,9 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     LaunchedEffect(remote, dest) { if (remote != null && dest == Dest.ZIP) dest = Dest.NEW_FOLDER }
     var present by remember(key, source) { mutableStateOf(emptyList<String>()) }
     var onlyNamed by remember(key, source) { mutableStateOf(false) }
+    // Moving takes the files out of the installed copy (then uninstalls it), so the game never takes its size twice.
+    var moveFiles by remember(key, source) { mutableStateOf(false) }
+    val sourceStore = local.firstOrNull { it.copy.folder == source }?.copy?.store
     LaunchedEffect(key, source) {
         val from = source
         present = if (from == null || need == null || need.fileName != null || need.names.isEmpty()) emptyList()
@@ -708,13 +711,19 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
             withAccess { PortsState.downloadFromGog(ctx, p, need, gogItem, target!!, ctx.getString(R.string.ports_job_store, p.game.ifBlank { p.name }, Store.GOG.shortLabel)) }
         }
         else -> Triple(
-            if (sourceSize > 0) stringResource(R.string.ports_copy_size, formatBytes(sourceSize)) else stringResource(R.string.ports_copy),
+            when {
+                moveFiles && sourceSize > 0 -> stringResource(R.string.ports_move_size, formatBytes(sourceSize))
+                moveFiles -> stringResource(R.string.ports_move)
+                sourceSize > 0 -> stringResource(R.string.ports_copy_size, formatBytes(sourceSize))
+                else -> stringResource(R.string.ports_copy)
+            },
             source != null && target != null,
         ) {
             val from = source!!
             val to = target!!
             val names = if (onlyNamed) present else emptyList()
-            withAccess { PortsState.copyData(ctx, p, need, from, to, shape, names) }
+            val move = moveFiles
+            withAccess { PortsState.copyData(ctx, p, need, from, to, shape, names, move) }
         }
     }
     val goButton: @Composable (String) -> Unit = { label ->
@@ -760,7 +769,9 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
         } else null
         val tag = "port-check-files"
         add(when {
-            running != null -> Step(CheckState.BUSY, stepTitle(R.string.ports_check_files_busy),
+            running != null -> Step(CheckState.BUSY, stepTitle(
+                if (PortsState.entry(p.id, running)?.name == ctx.getString(R.string.ports_job_move, p.game.ifBlank { p.name })) R.string.ports_check_files_busy_move
+                else R.string.ports_check_files_busy),
                 PortsState.entry(p.id, running)?.let { jobText(it, running) }, tag) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     DownloadsLink(p.id)
@@ -773,7 +784,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
                 val picker = need?.delivery == PortCatalog.Delivery.IN_APP_PICKER || out.startsWith(staging.parent.orEmpty())
                 Step(CheckState.OK, stepTitle(R.string.ports_check_files_ok),
                     listOfNotNull(ctx.getString(R.string.ports_copied, out), ctx.getString(R.string.ports_copied_pick, p.name).takeIf { picker }).joinToString("\n"), tag) {
-                    goButton(stringResource(R.string.ports_copy_again))
+                    goButton(stringResource(if (moveFiles) R.string.ports_move_again else R.string.ports_copy_again))
                 }
             }
             sourceLine != null -> Step(CheckState.WARN, stepTitle(R.string.ports_check_files),
@@ -809,6 +820,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
         var editFrom by remember(key) { mutableStateOf(false) }
         var editWhat by remember(key) { mutableStateOf(false) }
         var editTo by remember(key) { mutableStateOf(false) }
+        var editHow by remember(key) { mutableStateOf(false) }
         val about = buildList {
             if (need != null) {
                 if (need.instructions.isNotBlank()) add(plainText(need.instructions))
@@ -865,6 +877,18 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
                     Choice(stringResource(R.string.ports_what_all), null, selected = !onlyNamed, modifier = Modifier.testTag("port-what-all")) { onlyNamed = false }
                     Choice(stringResource(R.string.ports_what_named), present.joinToString(", "), selected = onlyNamed,
                         modifier = Modifier.testTag("port-what-named")) { onlyNamed = true }
+                }
+            }
+            if (remote == null && source != null) {
+                EditRow(stringResource(R.string.ports_how), stringResource(if (moveFiles) R.string.ports_how_move else R.string.ports_how_copy), editHow, "port-edit-how") {
+                    editHow = !editHow
+                }
+                if (editHow) Options {
+                    Choice(stringResource(R.string.ports_how_copy), stringResource(R.string.ports_how_copy_detail), selected = !moveFiles,
+                        modifier = Modifier.testTag("port-how-copy")) { moveFiles = false }
+                    Choice(stringResource(R.string.ports_how_move),
+                        sourceStore?.let { stringResource(R.string.ports_how_move_store, it.shortLabel) } ?: stringResource(R.string.ports_how_move_folder),
+                        selected = moveFiles, modifier = Modifier.testTag("port-how-move")) { moveFiles = true }
                 }
             }
             val privateNote = if (portTarget != null && kind == PortData.Kind.APP_PRIVATE && android.os.Build.VERSION.SDK_INT >= 30)
