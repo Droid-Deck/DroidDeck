@@ -85,8 +85,12 @@ def outputs(root):
                 continue
             if path.is_file() and not any(part.startswith('.') for part in path.relative_to(base).parts):
                 result['assets/' + tree + '/' + path.relative_to(base).as_posix()] = path.relative_to(root).as_posix()
-    for library in ['libproot.so', 'libproot-loader.so', 'libdirectaudiorelay.so'] + TEGRA_LIBRARIES:
+    for library in ['libproot.so', 'libproot-loader.so', 'libdirectaudiorelay.so']:
         result['lib/arm64-v8a/' + library] = 'app/src/main/jniLibs/arm64-v8a/' + library
+    tegra_paths = [root / 'app/src/main/jniLibs/arm64-v8a' / library for library in TEGRA_LIBRARIES]
+    if any(path.is_file() for path in tegra_paths):
+        for library in TEGRA_LIBRARIES:
+            result['lib/arm64-v8a/' + library] = 'app/src/main/jniLibs/arm64-v8a/' + library
     result['assets/pulseaudio.tzst'] = 'app/build/prepared-assets/pulseaudio.tzst'
     result['assets/lsfg-npu/libthorflow_skel.so'] = 'app/build/prepared-assets/lsfg-npu/libthorflow_skel.so'
     result['assets/graphics_driver/adrenotools-turnip25.1.0-quest1.tzst'] = \
