@@ -633,6 +633,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">關閉</string>
     <string name="perf_gpuclock">讓 GPU 保持最高頻率</string>
+    <string name="perf_menu_fan_off">在 DroidDeck 選單中關閉風扇</string>
+    <string name="perf_menu_fan_off_hint">只要 DroidDeck 處於開啟狀態，遊戲空間就會開啟風扇。開啟此項後，主畫面和 Steam 選單中風扇保持關閉。遊戲開始後，遊戲空間的風扇設定重新生效。</string>
     <string name="perf_fixes">會話修正</string>
     <string name="perf_sysmem">Turnip：sysmem 渲染</string>
     <string name="perf_sysmem_hint">適用於 Steam 用戶端和遊戲。Adreno 710/720/722 必須開啟。</string>

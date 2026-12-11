@@ -633,6 +633,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Nonaktif</string>
     <string name="perf_gpuclock">Pertahankan GPU pada clock tertingginya</string>
+    <string name="perf_menu_fan_off">Kipas mati di menu DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space menyalakan kipas setiap kali DroidDeck terbuka. Opsi ini membuatnya tetap mati di layar utama dan menu Steam. Setelan kipas Game Space berlaku lagi saat game dimulai.</string>
     <string name="perf_fixes">Perbaikan sesi</string>
     <string name="perf_sysmem">Turnip: rendering sysmem</string>
     <string name="perf_sysmem_hint">Berlaku untuk klien Steam dan gim. Diperlukan pada Adreno 710/720/722.</string>

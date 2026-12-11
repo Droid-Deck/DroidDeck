@@ -633,6 +633,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Tắt</string>
     <string name="perf_gpuclock">Giữ GPU ở xung nhịp cao nhất</string>
+    <string name="perf_menu_fan_off">Tắt quạt trên menu của DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space bật quạt mỗi khi DroidDeck đang mở. Tùy chọn này giữ quạt tắt ở màn hình chính và menu Steam. Cài đặt quạt của Game Space sẽ áp dụng lại khi trò chơi bắt đầu.</string>
     <string name="perf_fixes">Các bản sửa phiên</string>
     <string name="perf_sysmem">Turnip: render sysmem</string>
     <string name="perf_sysmem_hint">Áp dụng cho ứng dụng Steam và trò chơi. Bắt buộc trên Adreno 710/720/722.</string>

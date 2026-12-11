@@ -132,7 +132,16 @@ object PowerManager {
     /** The game with focus inside a Steam session, as the session screen sees it; null on the Steam menu. */
     fun setSteamGame(id: String?) {
         steamGame = id
+        appContext?.let { GameSpaceFan.update(it, gameRunning()) }
     }
+
+    fun syncGameSpaceFan(context: Context) {
+        GameSpaceFan.update(context, gameRunning())
+    }
+
+    /** Steam's menus count as between games; any other session is treated as a game. */
+    private fun gameRunning(): Boolean =
+        SessionState.running && (SessionState.mode != SessionService.MODE_STEAM || steamGame != null)
 
     private fun currentGame(): String? =
         if (SessionState.mode == SessionService.MODE_RUN) SessionState.gameId else steamGame
@@ -159,6 +168,7 @@ object PowerManager {
     /** Puts everything back before the session goes; waits a few seconds at most for the device service. */
     fun onSessionStop(context: Context) {
         steamGame = null
+        GameSpaceFan.update(context, gameRunning = false)
         stepTask?.cancel(false)
         frameTask?.cancel(false)
         stepTask = null
@@ -331,6 +341,7 @@ object PowerManager {
 
     private fun step() {
         val context = appContext ?: return
+        GameSpaceFan.update(context, gameRunning())
         val activeGame = currentGame()
         if (activeGame != game) {
             if (saved != null) restore(context, endPause = false)

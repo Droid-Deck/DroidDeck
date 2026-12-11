@@ -637,6 +637,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Dezactivat</string>
     <string name="perf_gpuclock">Fixează GPU-ul la frecvența maximă</string>
+    <string name="perf_menu_fan_off">Ventilator oprit în meniurile DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space pornește ventilatorul cât timp DroidDeck este deschis. Opțiunea îl ține oprit pe ecranul principal și în meniurile Steam. Setarea de ventilator din Game Space se aplică din nou când începe un joc.</string>
     <string name="perf_fixes">Remedieri de sesiune</string>
     <string name="perf_sysmem">Turnip: randare sysmem</string>
     <string name="perf_sysmem_hint">Se aplică clientului Steam și jocurilor. Necesară pe Adreno 710/720/722.</string>

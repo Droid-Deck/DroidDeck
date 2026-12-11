@@ -635,6 +635,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Ki</string>
     <string name="perf_gpuclock">A GPU legmagasabb órajelen tartása</string>
+    <string name="perf_menu_fan_off">Ventilátor kikapcsolva a DroidDeck menüiben</string>
+    <string name="perf_menu_fan_off_hint">A Game Space járatja a ventilátort, amíg a DroidDeck nyitva van. Ez kikapcsolva tartja a kezdőképernyőn és a Steam menüiben. Amint elindul egy játék, ismét a Game Space ventilátorbeállítása érvényes.</string>
     <string name="perf_fixes">Munkamenet-javítások</string>
     <string name="perf_sysmem">Turnip: sysmem renderelés</string>
     <string name="perf_sysmem_hint">A Steam kliensre és a játékokra vonatkozik. Adreno 710/720/722-n szükséges.</string>

@@ -77,6 +77,7 @@ internal object SettingsIndex {
         s(SettingsSection.PERFORMANCE, R.string.perf_noglerror),
         s(SettingsSection.PERFORMANCE, R.string.perf_gsrealtime, "gamescope"),
         s(SettingsSection.PERFORMANCE, R.string.perf_gpuclock, "gpu", "clock", "max"),
+        s(SettingsSection.PERFORMANCE, R.string.perf_menu_fan_off, "fan", "noise", "redmagic", "game space", "cooling"),
         s(SettingsSection.PERFORMANCE, R.string.perf_steam_ui_lite, "blur", "animations", "big picture", "slow", "mali"),
         s(SettingsSection.PERFORMANCE, R.string.perf_steam_download_pause, "downloads", "big picture", "slow", "lag"),
         s(SettingsSection.PERFORMANCE, R.string.shader_prep_title, "shader", "precompile", "pre-compile", "fossilize", "cache", "stutter"),

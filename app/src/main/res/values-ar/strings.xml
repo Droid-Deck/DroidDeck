@@ -643,6 +643,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">إيقاف</string>
     <string name="perf_gpuclock">تثبيت GPU على أعلى تردد له</string>
+    <string name="perf_menu_fan_off">إيقاف المروحة في قوائم DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">يشغّل Game Space المروحة كلما كان DroidDeck مفتوحًا. يُبقيها هذا الخيار متوقفة في الشاشة الرئيسية وقوائم Steam. يعود إعداد المروحة في Game Space للعمل عند بدء لعبة.</string>
     <string name="perf_fixes">إصلاحات الجلسة</string>
     <string name="perf_sysmem">Turnip: التصيير عبر sysmem</string>
     <string name="perf_sysmem_hint">ينطبق على عميل Steam والألعاب. مطلوب على Adreno 710/720/722.</string>
