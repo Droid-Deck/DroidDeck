@@ -108,9 +108,9 @@ class DroidDeckHudHost(context: Context) {
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (!running || !polling) return
+            val added = feed.poll(System.nanoTime())
             reconcileGameActivity()
-            if (feed.poll(System.nanoTime())) view?.onFrames()
-            reconcileGameActivity()
+            if (added && view?.visibility == View.VISIBLE) view?.onFrames()
             Choreographer.getInstance().postFrameCallback(this)
         }
     }
@@ -154,7 +154,11 @@ class DroidDeckHudHost(context: Context) {
             SessionPrefs.setDroidDeckHudPosition(context, hud.x, hud.y)
             glideFrom(hud, fromX, fromY)
         }
-        hud.setOnSizeCycledListener { size -> DroidDeckHudConfig.set(context, "hudSize", size); onConfigChanged?.invoke() }
+        hud.setOnSizeCycledListener { size ->
+            if (running && hud.visibility == View.VISIBLE) visibleRows = hud.enabledRows
+            DroidDeckHudConfig.set(context, "hudSize", size)
+            onConfigChanged?.invoke()
+        }
         hud.setOnDockChangedListener { token -> setDock(hud, DroidDeckHudDock.from(token)) }
         hud.setOnHoldListener { rawX, rawY -> collapseAt(hud, rawX, rawY) }
         hud.setOnScaledListener { percent ->
@@ -184,6 +188,7 @@ class DroidDeckHudHost(context: Context) {
         snaps = config["hudSnap"] != "0"
         if (!snaps) anchorX = Float.NaN
         view?.applyConfig(DroidDeckHudConfig.encode(config))
+        if (running && view?.visibility == View.VISIBLE) visibleRows = view?.enabledRows.orEmpty()
     }
 
     fun refresh() {
@@ -200,7 +205,7 @@ class DroidDeckHudHost(context: Context) {
 
     fun stop() {
         running = false
-        showing = false
+        visibleRows = emptyList()
         polling = false
         Choreographer.getInstance().removeFrameCallback(frameCallback)
         WaylandCompositor.clearGameListener(listener)
@@ -232,7 +237,7 @@ class DroidDeckHudHost(context: Context) {
         val gameActive = isGameActive()
         val show = !hidden && !backgrounded && (!onlyDuringGame || gameActive)
         view?.visibility = if (show) View.VISIBLE else View.GONE
-        showing = show
+        visibleRows = if (show) view?.enabledRows.orEmpty() else emptyList()
         lastVisibilityGameActive = gameActive
         val shouldPoll = !hidden && !backgrounded && (show || onlyDuringGame)
         if (shouldPoll != polling) {
@@ -249,9 +254,14 @@ class DroidDeckHudHost(context: Context) {
         val file = File(dir, "HUD-diagnostics-$stamp.txt")
         val metrics = HudMetrics(context)
         metrics.setMangoReadings(MangoReadings(File(context.filesDir, "session"), LinuxRuntime.rootDir(context)))
-        metrics.snapshot()
-        Thread.sleep(500)
-        val mango = metrics.snapshot()
+        diagnostics.incrementAndGet()
+        val mango = try {
+            metrics.snapshot()
+            Thread.sleep(500)
+            metrics.snapshot()
+        } finally {
+            diagnostics.decrementAndGet()
+        }
         fun shown(value: Any?, unit: String) = if (value == null) "none" else "$value$unit"
         val readers = com.droiddeck.launcher.session.GpuStatsComponent.readerStatus()
         file.writeText(metrics.also { it.setMangoReadings(null) }.buildDiagnosticsReport(context) + "\n== As the HUD shows them (MangoHud's sources) ==\n" +
@@ -276,21 +286,27 @@ class DroidDeckHudHost(context: Context) {
         if (feed.engine.isNotBlank() && !feed.steamFocused) engine = feed.engine
         hud.setEngineLabel(engine)
         if (gpuName.isNotBlank()) hud.setGpuModel(gpuName)
-        val feedResolution = if (feed.outputWidth > 0 && feed.outputHeight > 0) buildString {
-            append(feed.outputWidth).append('x').append(feed.outputHeight)
-            if (feed.refreshMilliHz > 0) append(" @ ").append((feed.refreshMilliHz + 499) / 1000).append("Hz")
-        } else ""
-        hud.setResolution(feedResolution.ifBlank { sessionResolution() })
-        val pid = feed.pid
-        if (pid > 0 && pid != protonPid) {
-            protonPid = pid
-            proton = protonName(pid) ?: proton
+        val rows = hud.enabledRows
+        if ("showResolution" in rows) {
+            hud.setResolution(if (feed.outputWidth > 0 && feed.outputHeight > 0) buildString {
+                append(feed.outputWidth).append('x').append(feed.outputHeight)
+                if (feed.refreshMilliHz > 0) append(" @ ").append((feed.refreshMilliHz + 499) / 1000).append("Hz")
+            } else sessionResolution())
         }
-        hud.setWineVersion(proton)
-        hud.setUpscale(com.droiddeck.launcher.session.UpscaleComponent.status(context)?.takeIf { it.active }?.let {
-            it.backendTag + " " + (it.ms?.let { ms -> String.format(java.util.Locale.ROOT, "%.1f", ms) } ?: "—") + "ms"
-        })
-        hud.setPresentedFps(presentedFps())
+        if ("showProton" in rows) {
+            val pid = feed.pid
+            if (pid > 0 && pid != protonPid) {
+                protonPid = pid
+                proton = protonName(pid) ?: proton
+            }
+            hud.setWineVersion(proton)
+        }
+        if ("showUpscale" in rows) {
+            hud.setUpscale(com.droiddeck.launcher.session.UpscaleComponent.status(context)?.takeIf { it.active }?.let {
+                it.backendTag + " " + (it.ms?.let { ms -> String.format(java.util.Locale.ROOT, "%.1f", ms) } ?: "—") + "ms"
+            })
+        }
+        if ("showFPS" in rows) hud.setPresentedFps(presentedFps())
     }
 
     private fun presentedFps(): Float {
@@ -592,8 +608,10 @@ class DroidDeckHudHost(context: Context) {
         private const val EXPAND_FADE = 0.5f
         private val EASE = PathInterpolator(0.2f, 0.8f, 0.2f, 1f)
 
-        @Volatile @JvmStatic var showing = false
+        @Volatile internal var visibleRows: List<String> = emptyList()
             private set
+        private val diagnostics = java.util.concurrent.atomic.AtomicInteger()
+        internal val collectingDiagnostics get() = diagnostics.get() > 0
 
         internal fun cleanGpuName(name: String): String = name.replace("(TM)", "").replace(Regex("\\s+"), " ").trim()
 

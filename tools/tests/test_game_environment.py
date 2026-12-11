@@ -2443,6 +2443,33 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertEqual(calls, [{0, 1, 2}])
         self.assertEqual(MODULE["parse_cores"]("0,2-7"), {0, 2, 3, 4, 5, 6, 7})
 
+    def test_game_launch_keeps_parked_cores_without_overriding_pins(self):
+        every = set(range(8))
+        inherited = set(range(7))
+        speeds = {i: 1024 if i == 7 else 500 for i in every}
+        command = ["/missing/proton", "waitforexitandrun", "/game/Bomb Rush Cyberfunk.exe"]
+        for overrides, allowed, expected, check in [
+            ({}, every, "8:7,0,1,2,3,4,5,6", True),
+            ({}, {0, 1, 2, 3}, "4:0,1,2,3", True),
+            ({}, None, "7:0,1,2,3,4,5,6", True),
+            ({"DD_GAME_CPUS": "0-6"}, every, "7:0,1,2,3,4,5,6", False),
+            ({"DROIDDECK_GAME_CORES": "0-6"}, every, "7:0,1,2,3,4,5,6", False),
+            ({"PROTON_CPU_TOPOLOGY": "1:2"}, every, "1:2", False),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, every, None, False),
+        ]:
+            env = {"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/1353230", **overrides}
+            read = mock.Mock(return_value=allowed)
+            helpers = {"online_cores": lambda: every, "core_speeds": lambda cores: speeds, "allowed_cores": read}
+            with mock.patch.dict(MODULE["cpu_topology"].__globals__, helpers), \
+                    mock.patch.object(os, "sched_getaffinity", return_value=inherited, create=True):
+                MODULE["cpu_topology"](env, command)
+                self.assertEqual(env.get("PROTON_CPU_TOPOLOGY"), expected)
+                self.assertEqual(read.called, check)
+
+    def test_allowed_cores_reads_current_thread(self):
+        with mock.patch("builtins.open", mock.mock_open(read_data="Name:\tpython\nCpus_allowed_list:\t0-4,6-7\n")):
+            self.assertEqual(MODULE["allowed_cores"](), {0, 1, 2, 3, 4, 6, 7})
+
     def test_windows_games_see_only_the_cores_they_are_pinned_to(self):
         os_mod = MODULE["os"]
         online = {"online_cores": lambda: {0, 1, 2, 3, 4, 5, 6, 7}}

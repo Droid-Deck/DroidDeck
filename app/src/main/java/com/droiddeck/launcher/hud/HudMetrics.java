@@ -793,7 +793,11 @@ public class HudMetrics {
     }
 
     public Snapshot snapshot() {
-        if (mango != null) return mangoSnapshot(mango);
+        return snapshot(null);
+    }
+
+    Snapshot snapshot(List<String> rows) {
+        if (mango != null) return mangoSnapshot(mango, rows);
         Integer cpu = getCpuUsagePercent();
         Integer gpu = getGpuUsagePercent();
         int[] perCoreClk = getPerCoreClockMhz();
@@ -827,19 +831,28 @@ public class HudMetrics {
             net == null ? null : net[0], net == null ? null : net[1]);
     }
 
-    private Snapshot mangoSnapshot(MangoReadings m) {
-        MangoReadings.Cpu cpu = m.cpu();
-        MangoReadings.Memory mem = m.memory();
-        long used = mem != null ? mem.getUsedBytes() : 0L;
-        long total = mem != null ? mem.getTotalBytes() : 0L;
+    private Battery mangoBattery(MangoReadings m) {
         Battery android = collectBattery();
         MangoReadings.Battery bat = m.battery();
-        Battery battery = bat == null ? android : new Battery(bat.getWatts(), bat.getCharging(),
+        return bat == null ? android : new Battery(bat.getWatts(), bat.getCharging(),
             bat.getPercent() != null ? bat.getPercent() : android.percent, android.tempC, bat.getRuntimeText());
-        long[] net = readNetRateBps();
-        int[] perCoreClk = getPerCoreClockMhz();
-        return new Snapshot(cpu != null ? cpu.getPercent() : null, m.gpuPercent(), fastestCoreMhz(perCoreClk), m.gpuClockMhz(),
-            m.cpuTempC(), m.gpuTempC(), used, total, total > 0 ? used * 100f / total : 0f, m.vramBytes(), battery,
+    }
+
+    private Snapshot mangoSnapshot(MangoReadings m, List<String> rows) {
+        boolean all = rows == null;
+        boolean cores = all || rows.contains("showPerCore");
+        MangoReadings.Cpu cpu = cores || rows.contains("showCPUUsage") ? m.cpu() : null;
+        MangoReadings.Memory mem = all || rows.contains("showRAM") || rows.contains("showSwap") ? m.memory() : null;
+        long used = mem != null ? mem.getUsedBytes() : 0L;
+        long total = mem != null ? mem.getTotalBytes() : 0L;
+        Battery battery = all || rows.contains("showBattery") || rows.contains("showBatteryTime")
+            || rows.contains("showBatteryTemp") || rows.contains("showPower") ? mangoBattery(m) : new Battery(0f, false);
+        long[] net = all || rows.contains("showNet") ? readNetRateBps() : null;
+        int[] perCoreClk = cores ? getPerCoreClockMhz() : new int[0];
+        return new Snapshot(cpu != null ? cpu.getPercent() : null, all || rows.contains("showGPULoad") ? m.gpuPercent() : null,
+            fastestCoreMhz(perCoreClk), all ? m.gpuClockMhz() : null,
+            all || rows.contains("showTemp") ? m.cpuTempC() : null, all || rows.contains("showGpuTemp") ? m.gpuTempC() : null,
+            used, total, total > 0 ? used * 100f / total : 0f, all || rows.contains("showVram") ? m.vramBytes() : null, battery,
             cpu != null ? cpu.getPerCore() : new int[0], perCoreClk,
             mem != null && mem.getSwapTotalBytes() > 0 ? mem.getSwapUsedBytes() : null,
             mem != null && mem.getSwapTotalBytes() > 0 ? mem.getSwapTotalBytes() : null,

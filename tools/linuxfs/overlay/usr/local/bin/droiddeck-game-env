@@ -784,6 +784,18 @@ def proton_cpu_limit(command, env):
     return int(value) if value.isdigit() else value
 
 
+def allowed_cores():
+    # On the Thor sched_getaffinity also excludes temporarily parked cores.
+    try:
+        with open("/proc/thread-self/status") as status:
+            for line in status:
+                if line.startswith("Cpus_allowed_list:"):
+                    return parse_cores(line.split(":", 1)[1].strip())
+    except OSError:
+        pass
+    return None
+
+
 def cpu_topology(env, command=()):
     if "PROTON_CPU_TOPOLOGY" in env:
         return
@@ -800,6 +812,10 @@ def cpu_topology(env, command=()):
     except OSError:
         return
     online = online_cores()
+    if not picked and len(command) > 1 and command[1] == "waitforexitandrun":
+        allowed = allowed_cores()
+        if allowed and allowed <= online:
+            cores = sorted(allowed)
     if not cores or cores[-1] >= len(online):
         return
     picked = picked and not set(cores) >= online
