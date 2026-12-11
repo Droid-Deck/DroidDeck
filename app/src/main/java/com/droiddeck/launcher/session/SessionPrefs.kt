@@ -2068,10 +2068,39 @@ object SessionPrefs {
     }
 
     private const val GAME_UPSCALER_OVERRIDES_KEY = "upscaler.gameOverrides"
+    private const val STEAM_SHORTCUT_FLAG = 0x02000000uL
+    private const val STEAM_SHORTCUT_APP_ID_BIT = 0x80000000uL
+
+    /**
+     * A game added to the library goes by two ids: its 32-bit shortcut app id (`profileKey`, which a session started
+     * without Steam carries) and the 64-bit id Steam runs it by (`gameIdString`, `appId shl 32 or 0x02000000`, which a
+     * Steam session and the overlay's game list carry). Returns the other one, or null for an id that is not a shortcut's.
+     */
+    private fun shortcutGameIdAlias(gameId: String): String? {
+        val id = gameId.toULongOrNull()?.takeIf { it.toString() == gameId } ?: return null
+        val high = id shr 32
+        val low = id and 0xFFFFFFFFuL
+        return when {
+            high == 0uL && low and STEAM_SHORTCUT_APP_ID_BIT != 0uL -> ((low shl 32) or STEAM_SHORTCUT_FLAG).toString()
+            low == STEAM_SHORTCUT_FLAG && high and STEAM_SHORTCUT_APP_ID_BIT != 0uL -> high.toString()
+            else -> null
+        }
+    }
+
+    /** The game's own id first, then its other id, so an override set under either applies to both. */
+    private fun gameUpscalerKeys(gameId: String): List<String> = listOfNotNull(gameId, shortcutGameIdAlias(gameId))
 
     private fun gameUpscalerOverrides(context: Context): JSONObject = runCatching {
         JSONObject(prefs(context).getString(GAME_UPSCALER_OVERRIDES_KEY, null) ?: "{}")
     }.getOrDefault(JSONObject())
+
+    private fun storedGameUpscaler(context: Context, gameId: String): Int? {
+        val keys = gameUpscalerKeys(gameId)
+        val overrides = gameUpscalerOverrides(context)
+        return keys.firstNotNullOfOrNull { key ->
+            overrides.takeIf { it.has(key) }?.optInt(key, -1)?.takeIf { it >= 0 }?.let(::canonicalUpscaler)
+        } ?: keys.firstNotNullOfOrNull { legacyScreenEffectsUpscaler(context, "game:$it") }
+    }
 
     private fun legacyScreenEffectsUpscaler(context: Context, profileId: String): Int? =
         runCatching {
@@ -2097,33 +2126,31 @@ object SessionPrefs {
         }.apply()
     }
 
-    fun hasGameUpscalerOverride(context: Context, gameId: String): Boolean {
-        if (gameId.isBlank()) return false
-        val stored = gameUpscalerOverrides(context)
-        return (stored.has(gameId) && stored.optInt(gameId, -1) >= 0) ||
-            legacyScreenEffectsUpscaler(context, "game:$gameId") != null
-    }
+    fun hasGameUpscalerOverride(context: Context, gameId: String): Boolean =
+        gameId.isNotBlank() && storedGameUpscaler(context, gameId) != null
 
     fun setGameUpscaler(context: Context, gameId: String, mode: Int) {
         if (gameId.isBlank()) return
         val overrides = gameUpscalerOverrides(context)
         overrides.put(gameId, canonicalUpscaler(mode))
+        shortcutGameIdAlias(gameId)?.let(overrides::remove)
         prefs(context).edit().putString(GAME_UPSCALER_OVERRIDES_KEY, overrides.toString()).apply()
-        clearLegacyScreenEffectsUpscaler(context, "game:$gameId")
+        gameUpscalerKeys(gameId).forEach { clearLegacyScreenEffectsUpscaler(context, "game:$it") }
     }
 
     fun clearGameUpscaler(context: Context, gameId: String) {
         if (gameId.isBlank()) return
         val sessionPrefs = prefs(context)
         val overrides = gameUpscalerOverrides(context)
-        if (overrides.has(gameId)) {
-            overrides.remove(gameId)
+        val keys = gameUpscalerKeys(gameId)
+        if (keys.any(overrides::has)) {
+            keys.forEach(overrides::remove)
             sessionPrefs.edit().apply {
                 if (overrides.length() == 0) remove(GAME_UPSCALER_OVERRIDES_KEY)
                 else putString(GAME_UPSCALER_OVERRIDES_KEY, overrides.toString())
             }.apply()
         }
-        clearLegacyScreenEffectsUpscaler(context, "game:$gameId")
+        keys.forEach { clearLegacyScreenEffectsUpscaler(context, "game:$it") }
     }
 
     fun hasScreenEffectsUpscalerOverride(context: Context, profileId: String?): Boolean {
@@ -2137,12 +2164,7 @@ object SessionPrefs {
     fun screenEffectsUpscaler(context: Context, profileId: String?): Int {
         if (profileId.isNullOrBlank()) return upscaler(context)
         if (profileId.startsWith("game:")) {
-            val gameId = profileId.removePrefix("game:")
-            val overrides = gameUpscalerOverrides(context)
-            if (overrides.has(gameId)) {
-                val stored = overrides.optInt(gameId, -1)
-                if (stored >= 0) return canonicalUpscaler(stored)
-            }
+            return storedGameUpscaler(context, profileId.removePrefix("game:")) ?: upscaler(context)
         }
         return legacyScreenEffectsUpscaler(context, profileId) ?: upscaler(context)
     }
