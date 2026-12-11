@@ -8,16 +8,13 @@ trap 'rm -rf -- "$scratch"' EXIT
 
 # Termux's build uses Android EGL/GLES without a DRM render node.
 package=virglrenderer-android_1.3.0-1_aarch64.deb
-base=https://packages.termux.dev/apt/termux-main/pool/main/v/virglrenderer-android
-cloudflare_base=https://packages-cf.termux.dev/apt/termux-main/pool/main/v/virglrenderer-android
-mirror_base=https://mirrors.qlu.edu.cn/termux/apt/termux-main/pool/main/v/virglrenderer-android
+# Versioned artifact URL; the pinned digest below rejects changed or substituted packages.
+base=https://mirrors.qlu.edu.cn/termux/apt/termux-main/pool/main/v/virglrenderer-android
+fallback_base=https://mirrors.krnk.org/apt/termux/termux-main/pool/main/v/virglrenderer-android
 digest=f1a7297bc0edf701b2955fcc9ba679707e092e1b78d9f1d620ba9e4567aa0c5b
 if ! curl -fsSL --retry 2 --retry-all-errors --connect-timeout 20 -o "$scratch/virgl.deb" "$base/$package"; then
-    echo "Primary Termux endpoint failed; retrying the official Cloudflare endpoint." >&2
-    if ! curl -fsSL --retry 2 --retry-all-errors --connect-timeout 20 -o "$scratch/virgl.deb" "$cloudflare_base/$package"; then
-        echo "Cloudflare endpoint failed; retrying the QLU Termux mirror." >&2
-        curl -fsSL --retry 2 --retry-all-errors --connect-timeout 20 -o "$scratch/virgl.deb" "$mirror_base/$package"
-    fi
+    echo "Primary mirror failed; retrying the secondary Termux mirror." >&2
+    curl -fsSL --retry 2 --retry-all-errors --connect-timeout 20 -o "$scratch/virgl.deb" "$fallback_base/$package"
 fi
 printf '%s  %s\n' "$digest" "$scratch/virgl.deb" | sha256sum -c -
 dpkg-deb -x "$scratch/virgl.deb" "$scratch"
