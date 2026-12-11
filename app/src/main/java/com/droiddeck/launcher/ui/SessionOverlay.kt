@@ -180,6 +180,7 @@ import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.session.FullscreenMode
+import com.droiddeck.launcher.session.SessionDisplay
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.input.PC_KEY_GROUP_IDS
@@ -1893,12 +1894,16 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
             a.secondScreenDisplays.map { it.id to it.label }, a.selectedSecondScreenDisplay,
             chipModifier = track("second-screen-display"), onPick = a.onSecondScreenDisplay)
         a.monitorSize?.let { monitor ->
+            val choices = SessionDisplay.resolutionOptions(monitor).filterNot(SessionDisplay::isFollow)
+            val applied = SessionDisplay.resolveChoice(monitor, a.monitorResolution)
+            // The inherited phone choice may be a preset folded into "screen", a follow or a custom size.
+            val selected = choices.firstOrNull { SessionDisplay.resolveChoice(monitor, it) == applied } ?: a.monitorResolution
             ChoiceRow(host, "monitor-resolution", stringResource(R.string.monitor_resolution), null,
-                com.droiddeck.launcher.session.SessionDisplay.resolutionOptions(monitor).filterNot(com.droiddeck.launcher.session.SessionDisplay::isFollow).map {
-                    val size = com.droiddeck.launcher.session.SessionDisplay.resolveChoice(monitor, it)
-                    it to if (it == com.droiddeck.launcher.session.SessionDisplay.MATCH_SCREEN) stringResource(R.string.display_match_screen, size.first, size.second)
+                (choices + selected).distinct().map {
+                    val size = SessionDisplay.resolveChoice(monitor, it)
+                    it to if (it == SessionDisplay.MATCH_SCREEN) stringResource(R.string.display_match_screen, size.first, size.second)
                         else "${size.first}×${size.second}"
-                }, a.monitorResolution, chipModifier = track("monitor-resolution"), onPick = a.onMonitorResolution)
+                }, selected, chipModifier = track("monitor-resolution"), onPick = a.onMonitorResolution)
         }
     }
 }
