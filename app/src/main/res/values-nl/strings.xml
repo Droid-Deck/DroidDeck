@@ -635,6 +635,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Uit</string>
     <string name="perf_gpuclock">GPU op hoogste kloksnelheid houden</string>
+    <string name="perf_menu_fan_off">Ventilator uit in de menu\'s van DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space laat de ventilator draaien zolang DroidDeck open is. Hiermee blijft hij uit op het startscherm en in de menu\'s van Steam. Zodra een game start, geldt de ventilatorinstelling van Game Space weer.</string>
     <string name="perf_fixes">Sessiefixes</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
     <string name="perf_sysmem_hint">Geldt voor de Steam-client en games. Vereist op Adreno 710/720/722.</string>
@@ -1847,6 +1849,8 @@
     <string name="theme_gradient_detail">Je eigen primaire en secundaire kleur, doorlopend op knoppen en accenten.</string>
     <string name="theme_gradient_primary">Primair</string>
     <string name="theme_gradient_secondary">Secundair</string>
+    <string name="theme_gradient_system">Kleuren van Android gebruiken</string>
+    <string name="theme_gradient_system_hint">Beide kleuren volgen je achtergrond en de kleurinstellingen van Android.</string>
     <string name="theme_color_hue">Tint</string>
     <string name="theme_color_saturation">Verzadiging</string>
     <string name="theme_color_brightness">Helderheid</string>

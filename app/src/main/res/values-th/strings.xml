@@ -633,6 +633,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">ปิด</string>
     <string name="perf_gpuclock">ตรึง GPU ไว้ที่ความเร็วสัญญาณนาฬิกาสูงสุด</string>
+    <string name="perf_menu_fan_off">ปิดพัดลมในเมนูของ DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space เปิดพัดลมทุกครั้งที่ DroidDeck เปิดอยู่ ตัวเลือกนี้จะปิดพัดลมไว้ที่หน้าจอหลักและเมนูของ Steam การตั้งค่าพัดลมของ Game Space จะกลับมาใช้เมื่อเริ่มเกม</string>
     <string name="perf_fixes">การแก้ไขเซสชัน</string>
     <string name="perf_sysmem">Turnip: การเรนเดอร์ sysmem</string>
     <string name="perf_sysmem_hint">ใช้กับไคลเอนต์ Steam และเกม จำเป็นสำหรับ Adreno 710/720/722</string>
@@ -1829,6 +1831,8 @@
     <string name="theme_gradient_detail">สีหลักและสีรองที่คุณเลือกเอง ผสมกันบนปุ่มและส่วนที่เน้น</string>
     <string name="theme_gradient_primary">สีหลัก</string>
     <string name="theme_gradient_secondary">สีรอง</string>
+    <string name="theme_gradient_system">ใช้สีของ Android</string>
+    <string name="theme_gradient_system_hint">ทั้งสองสีเปลี่ยนตามวอลเปเปอร์และการตั้งค่าสีของ Android</string>
     <string name="theme_color_hue">เฉดสี</string>
     <string name="theme_color_saturation">ความอิ่มตัว</string>
     <string name="theme_color_brightness">ความสว่าง</string>
