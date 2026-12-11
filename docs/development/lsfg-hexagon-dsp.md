@@ -22,9 +22,9 @@ The switch is greyed out when the NPU can't be used:
 DroidDeck checks by opening a session on the NPU while the switch is on screen.
 There is no list of chips to keep up to date.
 
-Tier 2 (below) is experimental and off. To try it, run
-`adb shell setprop debug.droiddeck.lsfg.tier2 1`. It applies from the next time
-frame generation is turned on, and a reboot turns it off again. When frame
+Tier 2 (below) is on by default. To turn it off, run
+`adb shell setprop debug.droiddeck.lsfg.tier2 0`. It applies from the next time
+frame generation is turned on, and a reboot turns Tier 2 on again. When frame
 generation starts, the log says `Tier 2 off` or `Tier 2 on`.
 
 ## How it works
@@ -33,7 +33,7 @@ The NPU path has two tiers. Under either tier, if the NPU has no answer for a
 frame, that frame is shown without generated ones; motion estimation never falls
 back to the GPU.
 
-### Tier 2 (all of it on the NPU, off by default)
+### Tier 2 (all of it on the NPU)
 
 When it is turned on, linear RGBA8 display buffers and persistent DMA-BUF
 mapping are available, and post-upscaling is not active:
@@ -54,8 +54,8 @@ mapping are available, and post-upscaling is not active:
    SurfaceFlinger (`SDE | Pipe-1`) with no second Vulkan command buffer,
    submission, fence, or SDM inline rotator (`IWE`) pass.
 
-Tier 2 remains off by default (`debug.droiddeck.lsfg.tier2=1` enables it) while
-it collects broader soak testing. Previously, presenting landscape linear RGBA8
+Tier 2 is on by default (`debug.droiddeck.lsfg.tier2=0` turns it off).
+Previously, presenting landscape linear RGBA8
 Tier 2 buffers on the Thor's native-portrait 120 Hz display forced Qualcomm's
 SDM HWC through its inline rotator (`IWE`), which serialized linear rotation
 and capped display scanout at ~62 fps outdoors (107 fps in menus). In a test
@@ -136,8 +136,8 @@ until the next session.
 
 ### Tier 1 (GPU mipmaps and generate, DSP motion estimation)
 
-Tier 1 is what runs by default. It also runs when Tier 2 is on but the budget or
-a refused map keeps it off, and when post-upscaling is active:
+Tier 1 runs when Tier 2 is turned off. It also runs when Tier 2 is on but the
+budget or a refused map keeps it off, and when post-upscaling is active:
 
 1. The GPU composes directly into the queued NPU input image when no effects
    run, builds the seven linear mipmap levels, and hands them over via
@@ -253,7 +253,6 @@ build where it does. Same scene, no frame limit, flow scale 100 %:
 
 ## Known limits
 
-- Tier 2 is experimental and off by default (see How it works).
 - On a Thor as sold, turn the FPS counter off in games that fill the GPU. With it
   on, about 45 frames a second reach the screen. The main cause is the Thor's
   `debug.sf.latch_unsignaled=1` setting.

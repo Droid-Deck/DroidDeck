@@ -289,8 +289,8 @@ static struct frame frame_sized(int t2_w, int t2_h, int w, int h) {
 
 static struct frame frame(int w, int h) { return frame_sized(w, h, w, h); }
 
-/* debug.droiddeck.lsfg.tier2 is read when frame generation is turned on: "1" tries Tier 2, anything else leaves it
- * off. */
+/* debug.droiddeck.lsfg.tier2 is read when frame generation is turned on: "0" turns Tier 2 off, anything else (not set
+ * included) tries it. */
 static void start(int multiplier, const char *property) {
     g_vk.GetDeviceProcAddr = device_proc;
     g_vk.GetPhysicalDeviceMemoryProperties = memory_properties;
@@ -327,7 +327,7 @@ static void assert_tier1_frame(struct frame f, int multiplier, int lent) {
 
 /* A size the check refuses, frame after frame, with Tier 1 running behind it. */
 static int refused(void) {
-    start(3, "1");
+    start(3, NULL);
 
     /* The first frame: the check starts the engine, configures it and builds the chain, and is refused. Tier 1 then
      * makes its ring and shows that frame as it is, as it does on its first frame without Tier 2. */
@@ -335,7 +335,7 @@ static int refused(void) {
     assert(!f.tier2 && !f.lent && f.gens == 0);
     assert(f.check.start == 1 && f.check.configure == 1 && f.check.prepare == 1 && f.check.rebuilt == 1);
     assert(f.check.t2_asked == 1 && f.check.lines == 2 && said("engine ready"));
-    assert(said("Tier 2 on (experimental, debug.droiddeck.lsfg.tier2=1)"));
+    assert(said("Tier 2 on (debug.droiddeck.lsfg.tier2=0 turns it off)"));
     assert(eng_mult == 3 && f.tier1.images == 2 && f.tier1.rebuilt == 0 && f.tier1.configure == 0);
     assert(g_ring_n == 2 && g_ring_w == 1920 && g_ring_h == 1080);
     assert(f.tier1.lines == 2 && said("armed") && said("catches up at 1920x1080"));
@@ -406,14 +406,14 @@ static int refused(void) {
     return 0;
 }
 
-/* Tier 2 off, and the property that turns it on, read only when frame generation is turned on. */
+/* Tier 2 off, and the property that turns it off, read only when frame generation is turned on. */
 static int off(void) {
-    start(3, NULL);
+    start(3, "0");
 
     /* Off: the check asks the engine nothing and says so once; Tier 1 starts the engine and does all of it. */
     struct frame f = frame(1280, 720);
     assert(!f.tier2 && f.check.engine == 0 && f.check.lines == 1);
-    assert(said("Tier 2 off (experimental: debug.droiddeck.lsfg.tier2=1 tries it from the next time"));
+    assert(said("Tier 2 off (debug.droiddeck.lsfg.tier2=0; anything else turns it on from the next time"));
     assert(f.tier1.start == 1 && f.tier1.prepare == 1 && f.tier1.images == 2 && f.gens == 0);
     f = frame(1280, 720);
     assert(f.gens == 2 && f.lent && f.check.engine == 0 && f.check.lines == 0);
@@ -436,32 +436,36 @@ static int off(void) {
     f = frame(1280, 720);
     assert(f.check.engine == 0 && f.tier1.configure == 1 && eng_mult == 2 && !f.lent && g_ring_n == 1 && images_alive == 1);
 
-    /* The property set while frame generation runs changes nothing until it is turned on again. */
-    prop = "1";
+    /* The property cleared while frame generation runs changes nothing until it is turned on again. */
+    prop = NULL;
     for (int i = 0; i < 4; i++) {
         f = frame(1280, 720);
         assert(!f.tier2 && f.check.engine == 0 && f.check.lines == 0);
     }
 
-    /* Turned on again with the property at 1: admitted on the next frame, said once. */
-    rearm(2, "1");
+    /* Turned on again with the property not set: admitted on the next frame, said once. */
+    rearm(2, NULL);
     f = frame(1280, 720);
-    assert(f.tier2 && f.check.lines == 1 && said("Tier 2 on (experimental, debug.droiddeck.lsfg.tier2=1)"));
+    assert(f.tier2 && f.check.lines == 1 && said("Tier 2 on (debug.droiddeck.lsfg.tier2=0 turns it off)"));
     f = frame(1280, 720);
     assert(f.tier2 && f.check.lines == 0);
 
-    /* Cleared while it runs: still on. Turned on again with the property cleared, or at any other value: off. */
-    prop = NULL;
+    /* Set to 0 while it runs: still on. Turned on again with it at 0: off. Empty or any other value: on. */
+    prop = "0";
     f = frame(1280, 720);
     assert(f.tier2 && f.check.lines == 0);
     vkp_framegen_queue_drop();
     rearm(2, "0");
     f = frame(1280, 720);
-    assert(!f.tier2 && f.check.engine == 0 && f.check.lines == 1 && said("Tier 2 off (experimental"));
+    assert(!f.tier2 && f.check.engine == 0 && f.check.lines == 1 && said("Tier 2 off (debug.droiddeck.lsfg.tier2=0;"));
     vkp_framegen_queue_drop();
     rearm(2, "");
     f = frame(1280, 720);
-    assert(!f.tier2 && f.check.engine == 0 && f.check.lines == 1 && said("Tier 2 off (experimental"));
+    assert(f.tier2 && f.check.lines == 1);
+    vkp_framegen_queue_drop();
+    rearm(2, "1");
+    f = frame(1280, 720);
+    assert(f.tier2 && f.check.lines == 1);
     return 0;
 }
 
@@ -469,7 +473,7 @@ static int off(void) {
  * Tier 1's picture, a refused check and Tier 1 rebuild it in turn on every frame, and no frame is generated: the
  * presenter has to name the same size for both. Without the check (Tier 2 off) Tier 1 is alone and generates. */
 static int two_sizes(void) {
-    start(2, "1");
+    start(2, NULL);
     admit_w = admit_h = 0;
     struct frame f = frame_sized(1920, 1080, 2560, 1440);
     struct counts check = {0}, tier1 = {0};
@@ -483,7 +487,7 @@ static int two_sizes(void) {
     print_counts("refused check at another size", check, FRAMES);
     print_counts("tier 1 behind it", tier1, FRAMES);
 
-    rearm(2, NULL);
+    rearm(2, "0");
     f = frame_sized(1920, 1080, 2560, 1440);
     assert(f.check.engine == 0 && f.gens == 1 && f.tier1.rebuilt == 0);
     check = (struct counts){0}; tier1 = (struct counts){0};
@@ -509,7 +513,7 @@ static int presenter_size(void) {
     assert(vkp_pass_t2_size(2560, 1440, &draw, 1, &t2_w, &t2_h));
     printf("tier 2 asked at: %dx%d\n", t2_w, t2_h);
     fflush(stdout);
-    start(2, "1");
+    start(2, NULL);
     admit_w = admit_h = 0;
     struct frame f = frame_sized(t2_w, t2_h, 2560, 1440);
     f = frame_sized(t2_w, t2_h, 2560, 1440);

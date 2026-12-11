@@ -27,7 +27,7 @@ static _Atomic int   g_model = 3;
 static _Atomic int   g_preset = 3;
 static _Atomic int   g_cfg_dirty = 1;
 static _Atomic int   g_lsfg_npu;
-/* Tier 2 (all of LSFG on the NPU) is experimental and off unless debug.droiddeck.lsfg.tier2 is 1 when frame generation
+/* Tier 2 (all of LSFG on the NPU) is on unless debug.droiddeck.lsfg.tier2 is 0 when frame generation
  * is turned on. Off, the Tier 2 check answers no before it builds or asks anything, and a change of the multiplier
  * (g_cfg_dirty) is left to Tier 1. */
 static _Atomic int   g_t2_on, g_t2_said;
@@ -176,7 +176,7 @@ void vkp_framegen_set_armed(int armed, int multiplier, int target_fps) {
     if (atomic_exchange(&g_target, target_fps) != target_fps) atomic_store(&g_cfg_dirty, 1);
     if (armed && !atomic_load(&g_armed)) {
         char v[PROP_VALUE_MAX] = "";
-        atomic_store(&g_t2_on, __system_property_get("debug.droiddeck.lsfg.tier2", v) > 0 && strcmp(v, "1") == 0);
+        atomic_store(&g_t2_on, !(__system_property_get("debug.droiddeck.lsfg.tier2", v) > 0 && strcmp(v, "0") == 0));
         atomic_store(&g_t2_said, 0);
     }
     atomic_store(&g_armed, armed ? 1 : 0);
@@ -791,11 +791,11 @@ int vkp_framegen_t2_supported(int w, int h) {
     /* Before anything that builds or asks: off, Tier 1 alone runs, as if this were never called. */
     if (!atomic_load(&g_t2_on)) {
         if (!atomic_exchange(&g_t2_said, 1))
-            FGLOG("LSFG Native: Tier 2 off (experimental: debug.droiddeck.lsfg.tier2=1 tries it from the next time "
+            FGLOG("LSFG Native: Tier 2 off (debug.droiddeck.lsfg.tier2=0; anything else turns it on from the next time "
                   "frame generation is turned on)");
         return 0;
     }
-    if (!atomic_exchange(&g_t2_said, 1)) FGLOG("LSFG Native: Tier 2 on (experimental, debug.droiddeck.lsfg.tier2=1)");
+    if (!atomic_exchange(&g_t2_said, 1)) FGLOG("LSFG Native: Tier 2 on (debug.droiddeck.lsfg.tier2=0 turns it off)");
     if (!ensure_engine(kind)) return 0;
     if (atomic_exchange(&g_cfg_dirty, 0) && !sync_engine_config(atomic_load(&g_mult)))
         atomic_store(&g_cfg_dirty, 1);
