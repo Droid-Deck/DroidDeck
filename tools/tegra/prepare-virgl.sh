@@ -8,14 +8,9 @@ trap 'rm -rf -- "$scratch"' EXIT
 
 # Termux's build uses Android EGL/GLES without a DRM render node.
 package=virglrenderer-android_1.3.0-1_aarch64.deb
-# Prefer the versioned DroidDeck assets release; retain the Termux package as fallback.
-base=https://github.com/koubry02/DroidDeck-assets/releases/download/assets-20261201
-fallback_base=https://packages.termux.dev/apt/termux-main/pool/main/v/virglrenderer-android
+base=https://github.com/Droid-Deck/DroidDeck/releases/download/tegra-virgl-1.3.0-1
 digest=f1a7297bc0edf701b2955fcc9ba679707e092e1b78d9f1d620ba9e4567aa0c5b
-if ! curl -fsSL --retry 2 --retry-all-errors --connect-timeout 20 -o "$scratch/virgl.deb" "$base/$package"; then
-    echo "DroidDeck assets release unavailable; retrying the official Termux repository." >&2
-    curl -fsSL --retry 2 --retry-all-errors --connect-timeout 20 -o "$scratch/virgl.deb" "$fallback_base/$package"
-fi
+curl -fsSL --retry 2 --retry-all-errors --connect-timeout 20 -o "$scratch/virgl.deb" "$base/$package"
 printf '%s  %s\n' "$digest" "$scratch/virgl.deb" | sha256sum -c -
 dpkg-deb -x "$scratch/virgl.deb" "$scratch"
 prefix="$scratch/data/data/com.termux/files/usr"
