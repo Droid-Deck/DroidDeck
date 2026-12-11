@@ -107,6 +107,20 @@ int main(int argc, char **argv) {
   kill(child, SIGKILL);
   waitpid(child, NULL, 0);
 
+  int live = memfd_create("probe-live", MFD_ALLOW_SEALING);
+  if (ftruncate(live, SIZE) != 0) return 7;
+  if (fcntl(live, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != 0) return 8;
+  fchmod(live, 0);
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", live);
+  report("live-region", open(path, O_RDONLY | O_CLOEXEC), live);
+
+  int frozen = memfd_create("probe-frozen", MFD_ALLOW_SEALING);
+  if (write(frozen, data, SIZE) != SIZE) return 9;
+  if (fcntl(frozen, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL) != 0) return 10;
+  fchmod(frozen, 0);
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", frozen);
+  report("frozen-region", open(path, O_RDONLY | O_CLOEXEC), frozen);
+
   int plain = open(argv[1], O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (write(plain, "x", 1) != 1) return 4;
   fchmod(plain, 0);
@@ -241,6 +255,21 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
                 self.assertEqual("1", unwritable)
                 self.assertEqual("1", fixed)
                 self.assertEqual("/memfd:probe-module", name)
+
+    def test_a_region_sealed_to_stay_writable_is_refused_as_the_kernel_refuses_it(self):
+        self.assertEqual(["err", str(errno.EACCES)], self.bare["live-region"])
+        self.assertEqual(["err", str(errno.EACCES)], self.hooked["live-region"])
+        self.assertEqual(["err", str(errno.EACCES)], self.hooked_chmod_refused["live-region"])
+
+    def test_a_region_sealed_against_writes_still_gets_a_copy(self):
+        want = self.hooked["want"][0]
+        status, total, seals, name, cloexec, offset, mode, unwritable, fixed = self.hooked["frozen-region"]
+        self.assertEqual("ok", status)
+        self.assertEqual(want, total)
+        self.assertEqual(str(0x1 | 0x2 | 0x4 | 0x8), seals)
+        self.assertEqual("/memfd:probe-frozen", name)
+        self.assertEqual("1", unwritable)
+        self.assertEqual("1", fixed)
 
     def test_close_on_exec_follows_the_open_flags(self):
         self.assertEqual("0", self.hooked["keep-cloexec-off"][4])

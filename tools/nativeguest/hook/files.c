@@ -284,7 +284,7 @@ static int copy_of_memfd(int src, int flags) {
     struct stat st;
     if (call_orig_syscall(SYS_fstat, (unsigned long)src, (unsigned long)&st, 0, 0, 0, 0) != 0 || !S_ISREG(st.st_mode)) return -1;
     long seals = call_orig_syscall(SYS_fcntl, (unsigned long)src, F_GET_SEALS, 0, 0, 0, 0);
-    if (seals < 0) return -1;
+    if (seals < 0 || ((seals & F_SEAL_SEAL) && !(seals & F_SEAL_WRITE))) return -1;
     unsigned long mfd_flags = MFD_ALLOW_SEALING | ((flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
     long copy = -1;
     if (st.st_mode & 0111) copy = call_orig_syscall(SYS_memfd_create, (unsigned long)name, mfd_flags | MFD_EXEC, 0, 0, 0, 0);
