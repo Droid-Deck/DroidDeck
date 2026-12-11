@@ -309,6 +309,7 @@ void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb) {}
 void vkp_framegen_t2_forget_fd(int fd) {}
 int vkp_framegen_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, int w, int h) { return 0; }
 int vkp_framegen_t2_supported(int w, int h) { return 0; }
+void vkp_framegen_t2_set_rot(int rot) {}
 int vkp_framegen_t2_take(int make_room, fge_t2_done *out) { return 0; }
 int vkp_effects_light_upscaler(void) { return 0; }
 
