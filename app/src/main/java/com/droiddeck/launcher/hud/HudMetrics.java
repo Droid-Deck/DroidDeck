@@ -734,7 +734,7 @@ public class HudMetrics {
         return v;
     }
 
-    private static String formatGiB(long bytes) {
+    static String formatGiB(long bytes) {
         return String.format(Locale.US, "%.1fGiB", bytes / (1024.0 * 1024.0 * 1024.0));
     }
 
@@ -841,13 +841,24 @@ public class HudMetrics {
     private Snapshot mangoSnapshot(MangoReadings m, List<String> rows) {
         boolean all = rows == null;
         boolean cores = all || rows.contains("showPerCore");
-        MangoReadings.Cpu cpu = cores || rows.contains("showCPUUsage") ? m.cpu() : null;
+        boolean wantCpu = cores || rows.contains("showCPUUsage");
+        if (!wantCpu) m.pauseCpu();
+        if (!cores) lastTimeInState.clear();
+        MangoReadings.Cpu cpu = wantCpu ? m.cpu() : null;
         MangoReadings.Memory mem = all || rows.contains("showRAM") || rows.contains("showSwap") ? m.memory() : null;
         long used = mem != null ? mem.getUsedBytes() : 0L;
         long total = mem != null ? mem.getTotalBytes() : 0L;
-        Battery battery = all || rows.contains("showBattery") || rows.contains("showBatteryTime")
-            || rows.contains("showBatteryTemp") || rows.contains("showPower") ? mangoBattery(m) : new Battery(0f, false);
-        long[] net = all || rows.contains("showNet") ? readNetRateBps() : null;
+        boolean wantBattery = all || rows.contains("showBattery") || rows.contains("showBatteryTime")
+            || rows.contains("showBatteryTemp") || rows.contains("showPower");
+        if (!wantBattery) {
+            batteryRuntimeEstimator.reset();
+            lastBatteryDischarging = null;
+            m.pauseBattery();
+        }
+        Battery battery = wantBattery ? mangoBattery(m) : new Battery(0f, false);
+        boolean wantNet = all || rows.contains("showNet");
+        if (!wantNet) lastNetWallMs = 0;
+        long[] net = wantNet ? readNetRateBps() : null;
         int[] perCoreClk = cores ? getPerCoreClockMhz() : new int[0];
         return new Snapshot(cpu != null ? cpu.getPercent() : null, all || rows.contains("showGPULoad") ? m.gpuPercent() : null,
             fastestCoreMhz(perCoreClk), all ? m.gpuClockMhz() : null,

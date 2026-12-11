@@ -24,7 +24,7 @@ class GpuMemComponent(private val file: File, private val root: File) : SessionP
             while (running) {
                 try { Thread.sleep(PERIOD_MS) } catch (e: InterruptedException) { break }
                 if (running && ("showVram" in DroidDeckHudHost.visibleRows || BottomHudPresence.showing ||
-                        DroidDeckHudHost.collectingDiagnostics || OverlayShown.check(root))) sample()?.let { write(it) }
+                        OverlayShown.check(root))) sample()?.let { write(it) }
             }
         }, "gpu-mem").apply { isDaemon = true; start() }
     }
@@ -36,7 +36,7 @@ class GpuMemComponent(private val file: File, private val root: File) : SessionP
         file.delete()
     }
 
-    private fun sample(): Long? {
+    internal fun sample(): Long? {
         readLong("$KGSL_ROOT/page_alloc")?.let { source = "$KGSL_ROOT/page_alloc"; return it }
         val pids = sessionPids()
         var perProcess = 0L

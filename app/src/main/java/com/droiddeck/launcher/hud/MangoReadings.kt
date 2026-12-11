@@ -17,6 +17,18 @@ internal class MangoReadings(private val sessionDir: File, private val rootDir: 
 
     private val cpuTimes = HashMap<String, LongArray>()
     private val cpuPercents = HashMap<String, Int>()
+    private var primeCpu = false
+
+    fun pauseCpu() {
+        cpuTimes.clear()
+        cpuPercents.clear()
+        primeCpu = true
+    }
+
+    fun pauseBattery() {
+        batteryRuntimeEstimator.reset()
+        lastBatteryDischarging = null
+    }
 
     @JvmOverloads
     fun cpu(stat: File = statFile()): Cpu? {
@@ -30,6 +42,10 @@ internal class MangoReadings(private val sessionDir: File, private val rootDir: 
             val values = LongArray(10) { parts[it + 1].toLongOrNull() ?: 0L }
             val percent = cpuPercent(parts[0], values)
             if (parts[0] == "cpu") total = percent else cores.add(percent)
+        }
+        if (primeCpu && total != null) {
+            primeCpu = false
+            return null
         }
         return total?.let { Cpu(it, cores.toIntArray()) }
     }

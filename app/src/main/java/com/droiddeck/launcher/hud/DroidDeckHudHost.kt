@@ -264,10 +264,15 @@ class DroidDeckHudHost(context: Context) {
         }
         fun shown(value: Any?, unit: String) = if (value == null) "none" else "$value$unit"
         val readers = com.droiddeck.launcher.session.GpuStatsComponent.readerStatus()
+        val vram = mango.vramText() ?: run {
+            val root = LinuxRuntime.rootDir(context)
+            com.droiddeck.launcher.session.GpuMemComponent(File(root, MangoReadings.VRAM_FILE), root)
+                .sample()?.let { HudMetrics.formatGiB(it) }
+        }
         file.writeText(metrics.also { it.setMangoReadings(null) }.buildDiagnosticsReport(context) + "\n== As the HUD shows them (MangoHud's sources) ==\n" +
             "CPU ${shown(mango.cpuPercent, "%")} ${shown(mango.cpuTempC, "°C")}, GPU ${shown(mango.gpuPercent, "%")} " +
             "${shown(mango.gpuClockMhz, "MHz")} ${shown(mango.gpuTempC, "°C")}, " +
-            "RAM ${mango.ramUsedText()}/${mango.ramTotalText()}, VRAM ${mango.vramText()}, battery ${mango.battery.percent}% " +
+            "RAM ${mango.ramUsedText()}/${mango.ramTotalText()}, VRAM $vram, battery ${mango.battery.percent}% " +
             "${mango.battery.watts}W charging=${mango.battery.charging}\n" +
             "GPU feeds: ${com.droiddeck.launcher.session.GpuStatsComponent.sources.ifEmpty { "none (no session, or kgsl absent)" }}\n" +
             (if (readers.isNotEmpty()) "GPU readers without root: $readers\n" else "") +

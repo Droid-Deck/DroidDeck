@@ -27,6 +27,18 @@ class MangoReadingsTest {
         assertArrayEquals(intArrayOf(((300 + 165 + 10 + 100) * 100f / (300 + 165 + 10 + 100 + 150)).toInt(), ((100 + 65) * 100f / (100 + 65 + 550)).toInt()), cpu.perCore)
     }
 
+    @Test fun resumedCpuSkipsTheGapAndUsesOnlyTheNewInterval() {
+        val stat = File(tmp.root, "stat")
+        val m = readings()
+        stat.writeText("cpu  100 0 0 100 0 0 0 0 0 0\n")
+        m.cpu(stat)
+        m.pauseCpu()
+        stat.writeText("cpu  900 0 0 100 0 0 0 0 0 0\n")
+        assertNull(m.cpu(stat))
+        stat.writeText("cpu  925 0 0 175 0 0 0 0 0 0\n")
+        assertEquals(25, m.cpu(stat)!!.percent)
+    }
+
     @Test fun anUnchangedCounterKeepsTheLastLoad() {
         val stat = File(tmp.root, "stat")
         val m = readings()
@@ -59,6 +71,15 @@ class MangoReadingsTest {
         assertEquals(0f, charging.watts, 0f)
         assertEquals("Charging", charging.runtimeText)
         assertTrue(charging.charging)
+    }
+
+    @Test fun resumedBatteryDropsEstimatesFromBeforeTheGap() {
+        val m = readings()
+        battery("Discharging", 2_000_000, 3_000_000, 4_000_000, 1_000_000)
+        assertEquals("2 hrs", m.battery()!!.runtimeText)
+        m.pauseBattery()
+        battery("Discharging", 2_000_000, 3_000_000, 2_000_000, 500_000)
+        assertEquals("4 hrs", m.battery()!!.runtimeText)
     }
 
     @Test fun dualBatteryRuntimeSumsBothPacksAndBothCurrents() {
