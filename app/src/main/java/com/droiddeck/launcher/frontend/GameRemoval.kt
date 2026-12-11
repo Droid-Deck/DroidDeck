@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.frontend
 
+import com.droiddeck.launcher.storage.SteamStorage
 import com.droiddeck.launcher.stores.InstalledStoreGame
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreGameSidecar
@@ -31,11 +32,24 @@ object GameRemoval {
     }
 
     fun delete(target: SteamFiles): Boolean {
-        StoreInstalls.deleteTree(target.dir)
-        if (target.dir.exists()) return false
+        if (!sharedInstallDir(target.manifest, target.dir.name)) {
+            StoreInstalls.deleteTree(target.dir)
+            if (target.dir.exists()) return false
+        }
         target.partial?.let { StoreInstalls.deleteTree(it) }
         target.manifest.delete()
         return !target.manifest.exists()
+    }
+
+    internal fun sharedInstallDir(manifest: File, installDir: String): Boolean {
+        val apps = manifest.parentFile ?: return true
+        val others = apps.listFiles { f ->
+            f.name.startsWith("appmanifest_") && f.name.endsWith(".acf") && f.name != manifest.name
+        } ?: return true
+        return others.any { f ->
+            val parsed = runCatching { SteamStorage.parseManifest(f, f.readText()) }.getOrNull()
+            parsed?.installDir?.equals(installDir, ignoreCase = true) ?: true
+        }
     }
 
     fun storeGame(game: Library.SteamGame): InstalledStoreGame? {
