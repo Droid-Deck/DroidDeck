@@ -93,7 +93,10 @@ class SecondScreenPresentation(
     init {
         setCancelable(false)
         setCanceledOnTouchOutside(false)
-        setOnDismissListener { closeTerminal() }
+        setOnDismissListener {
+            closePanel()
+            closeTerminal()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
