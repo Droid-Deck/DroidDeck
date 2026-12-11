@@ -320,8 +320,9 @@ object ProtonExtras {
     // leaves them for this.
     private val REPLACED = setOf(OWN, BIONIC, ANTICHEAT)
 
-    /** A family with older builds that an install left in place, which [tidy] removes. */
-    fun untidy(context: Context): Tool? = tools.firstOrNull { it.id in REPLACED && installedAll(context, it).size > 1 }
+    /** The older builds an install left in place, which [tidy] removes. */
+    fun untidy(context: Context): Set<String> =
+        tools.filter { it.id in REPLACED }.flatMapTo(HashSet()) { installedAll(context, it).dropLast(1) }
 
     fun tidy(context: Context) {
         cleanRemoved(toolsDir(context))

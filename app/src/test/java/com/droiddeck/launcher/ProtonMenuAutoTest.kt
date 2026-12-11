@@ -55,6 +55,7 @@ class ProtonMenuAutoTest {
         SessionState.running = false
         SessionState.phase = SessionPhase.IDLE
         SessionState.stopRequested = false
+        ProtonMenu.tidyLeft = emptySet()
         LaunchOrigin.take()
         LaunchOrigin.flooding = null
         val latest = JSONObject()
@@ -87,6 +88,7 @@ class ProtonMenuAutoTest {
         SessionState.phase = SessionPhase.IDLE
         SessionState.stopRequested = false
         SessionSnapshots.hostDir(activity).deleteRecursively()
+        ProtonMenu.tidyLeft = emptySet()
         LaunchOrigin.take()
         LaunchOrigin.flooding = null
     }
@@ -237,6 +239,27 @@ class ProtonMenuAutoTest {
         waitUntil { menu.protonBusyId == null && !older.exists() }
         assertEquals(listOf("DroidDeck-Proton-11-12"), ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
         assertTrue(attempts.isEmpty())
+    }
+
+    @Test fun aTidyThatCannotFinishDoesNotHoldBackUpdatesOrRepeat() {
+        val older = install("DroidDeck-Proton-11-11.2")
+        File(older, "user_settings.py").writeText("mine")
+        // carrying the settings over fails: the older build is kept
+        java.nio.file.Files.createSymbolicLink(File(install("DroidDeck-Proton-11-12"), "user_settings.py").toPath(),
+            File(root, "missing/dir/user_settings.py").toPath())
+        install("GE-Proton11-11")
+        menu.installer = { tool, _ -> attempts.add(tool.id); "failed" }
+        menu.ensureAutoUpdates()
+        waitUntil { menu.protonBusyId == null && attempts.isNotEmpty() }
+        assertTrue(older.isDirectory)
+        assertEquals(setOf("DroidDeck-Proton-11-11.2"), ProtonMenu.tidyLeft)
+        assertEquals(listOf("ge"), attempts)
+        attempts.clear()
+        // the same builds are not tidied again on the next call
+        menu.ensureAutoUpdates()
+        assertNotEquals(ProtonExtras.OWN, menu.protonBusyId)
+        waitUntil { menu.protonBusyId == null }
+        assertTrue(older.isDirectory)
     }
 
     @Test fun aFinishedInstallStartsTheComponentCheckAndAFailedOneDoesNot() {
