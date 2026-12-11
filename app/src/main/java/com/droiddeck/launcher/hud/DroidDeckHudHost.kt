@@ -253,11 +253,19 @@ class DroidDeckHudHost(context: Context) {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         val file = File(dir, "HUD-diagnostics-$stamp.txt")
         val metrics = HudMetrics(context)
-        metrics.setMangoReadings(MangoReadings(File(context.filesDir, "session"), LinuxRuntime.rootDir(context)))
+        val readings = MangoReadings(File(context.filesDir, "session"), LinuxRuntime.rootDir(context))
+        metrics.setMangoReadings(readings)
         diagnostics.incrementAndGet()
         val mango = try {
             metrics.snapshot()
             Thread.sleep(500)
+            // A paused GPU counter needs two producer ticks to report a delta.
+            if (com.droiddeck.launcher.session.GpuStatsComponent.sources.isNotEmpty()) {
+                for (attempt in 1..4) {
+                    if (readings.gpuPercent() != null) break
+                    Thread.sleep(250)
+                }
+            }
             metrics.snapshot()
         } finally {
             diagnostics.decrementAndGet()
