@@ -1830,6 +1830,8 @@
     <string name="theme_gradient_detail">你自行選擇的主色與輔色，在按鈕與強調處以漸層呈現。</string>
     <string name="theme_gradient_primary">主色</string>
     <string name="theme_gradient_secondary">輔色</string>
+    <string name="theme_gradient_system">使用 Android 的顏色</string>
+    <string name="theme_gradient_system_hint">兩種顏色都會跟隨你的桌布和 Android 的顏色設定。</string>
     <string name="theme_color_hue">色相</string>
     <string name="theme_color_saturation">飽和度</string>
     <string name="theme_color_brightness">亮度</string>

@@ -1849,6 +1849,8 @@
     <string name="theme_gradient_detail">Saját elsődleges és másodlagos színed, átmenettel a gombokon és a kiemeléseken.</string>
     <string name="theme_gradient_primary">Elsődleges</string>
     <string name="theme_gradient_secondary">Másodlagos</string>
+    <string name="theme_gradient_system">Az Android színeinek használata</string>
+    <string name="theme_gradient_system_hint">Mindkét szín a háttérképedet és az Android színbeállításait követi.</string>
     <string name="theme_color_hue">Színárnyalat</string>
     <string name="theme_color_saturation">Telítettség</string>
     <string name="theme_color_brightness">Fényerő</string>

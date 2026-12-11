@@ -1849,6 +1849,8 @@
     <string name="theme_gradient_detail">Je eigen primaire en secundaire kleur, doorlopend op knoppen en accenten.</string>
     <string name="theme_gradient_primary">Primair</string>
     <string name="theme_gradient_secondary">Secundair</string>
+    <string name="theme_gradient_system">Kleuren van Android gebruiken</string>
+    <string name="theme_gradient_system_hint">Beide kleuren volgen je achtergrond en de kleurinstellingen van Android.</string>
     <string name="theme_color_hue">Tint</string>
     <string name="theme_color_saturation">Verzadiging</string>
     <string name="theme_color_brightness">Helderheid</string>

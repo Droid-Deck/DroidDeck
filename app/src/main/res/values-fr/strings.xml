@@ -1867,6 +1867,8 @@
     <string name="theme_gradient_detail">Vos propres couleurs primaire et secondaire, fondues sur les boutons et les éléments en surbrillance.</string>
     <string name="theme_gradient_primary">Primaire</string>
     <string name="theme_gradient_secondary">Secondaire</string>
+    <string name="theme_gradient_system">Utiliser les couleurs d’Android</string>
+    <string name="theme_gradient_system_hint">Les deux couleurs suivent votre fond d’écran et les réglages de couleur d’Android.</string>
     <string name="theme_color_hue">Teinte</string>
     <string name="theme_color_saturation">Saturation</string>
     <string name="theme_color_brightness">Luminosité</string>

@@ -1908,6 +1908,8 @@
     <string name="theme_gradient_detail">你自己选择的主色和辅色，在按钮和高亮处渐变呈现。</string>
     <string name="theme_gradient_primary">主色</string>
     <string name="theme_gradient_secondary">辅色</string>
+    <string name="theme_gradient_system">使用 Android 的颜色</string>
+    <string name="theme_gradient_system_hint">两种颜色都会跟随你的壁纸和 Android 的颜色设置。</string>
     <string name="theme_color_hue">色相</string>
     <string name="theme_color_saturation">饱和度</string>
     <string name="theme_color_brightness">亮度</string>

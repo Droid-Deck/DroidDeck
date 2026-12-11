@@ -1841,6 +1841,8 @@
     <string name="theme_gradient_detail">Eigene Primär- und Sekundärfarbe, als Verlauf auf Schaltflächen und Hervorhebungen.</string>
     <string name="theme_gradient_primary">Primär</string>
     <string name="theme_gradient_secondary">Sekundär</string>
+    <string name="theme_gradient_system">Farben von Android verwenden</string>
+    <string name="theme_gradient_system_hint">Beide Farben richten sich nach dem Hintergrundbild und den Farbeinstellungen von Android.</string>
     <string name="theme_color_hue">Farbton</string>
     <string name="theme_color_saturation">Sättigung</string>
     <string name="theme_color_brightness">Helligkeit</string>

@@ -1859,6 +1859,8 @@
     <string name="theme_gradient_detail">As suas próprias cores primária e secundária, combinadas nos botões e destaques.</string>
     <string name="theme_gradient_primary">Primária</string>
     <string name="theme_gradient_secondary">Secundária</string>
+    <string name="theme_gradient_system">Usar as cores do Android</string>
+    <string name="theme_gradient_system_hint">Ambas as cores seguem o seu fundo e as definições de cor do Android.</string>
     <string name="theme_color_hue">Matiz</string>
     <string name="theme_color_saturation">Saturação</string>
     <string name="theme_color_brightness">Brilho</string>
