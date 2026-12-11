@@ -1000,7 +1000,7 @@ object SessionPrefs {
      * Steam sessions can be saved to storage and resumed later (SessionSnapshots). It routes the session's
      * Vulkan through the snapshot shim and its Wayland through a relay, so it takes effect at the next start.
      */
-    fun sessionSnapshots(context: Context): Boolean = prefs(context).getBoolean("sessionSnapshots", true)
+    fun sessionSnapshots(context: Context): Boolean = prefs(context).getBoolean("sessionSnapshots", false)
 
     fun setSessionSnapshots(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("sessionSnapshots", on).apply()
