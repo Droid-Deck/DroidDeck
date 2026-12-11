@@ -197,6 +197,20 @@ class SessionTouchRoutingTest {
         }
     }
 
+    @Test fun reloadingDockPreferencesAfterEditingTheDeckPanelKeepsMainScreen() {
+        fun screen() = ReflectionHelpers.getField<MutableState<Boolean>>(activity, "unfoldedControlsSecondScreen\$delegate").value
+        fun layout() = ReflectionHelpers.getField<MutableState<UnfoldedLayout>>(activity, "unfoldedLayout\$delegate").value
+        invoke("readPrefs")
+        assertEquals(false, screen())
+        assertEquals(UnfoldedLayout.GAMEPAD, layout())
+
+        SessionPrefs.setDeckPanel(activity, DeckPanel.GRIPS)
+        invoke("readPrefs")
+        assertEquals(false, screen())
+        assertEquals(UnfoldedLayout.GAMEPAD, layout())
+        assertEquals(DeckPanel.GRIPS, SessionPrefs.deckPanel(activity))
+    }
+
     private fun chooseSecondScreen(second: Boolean) = ReflectionHelpers.callInstanceMethod<Unit>(activity, "chooseUnfoldedControlsSecondScreen",
         ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, second))
 

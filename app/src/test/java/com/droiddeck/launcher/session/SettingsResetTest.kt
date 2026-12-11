@@ -44,7 +44,7 @@ class SettingsResetTest {
         assertTrue(SessionPrefs.unfoldedControlsWithController(app))
         assertEquals(UnfoldedLayout.GAMEPAD, SessionPrefs.unfoldedLayout(app))
         SessionPrefs.setDeckPanel(app, DeckPanel.RIGHT)
-        assertEquals(UnfoldedLayout.RIGHT, SessionPrefs.unfoldedLayout(app))
+        assertEquals(UnfoldedLayout.GAMEPAD, SessionPrefs.unfoldedLayout(app))
         SessionPrefs.setUnfoldedControlsSecondScreen(app, false)
         SessionPrefs.setUnfoldedLayout(app, UnfoldedLayout.STEAM_CONTROLLER)
         assertEquals(UnfoldedLayout.STEAM_CONTROLLER, SessionPrefs.unfoldedLayout(app))
@@ -120,6 +120,25 @@ class SettingsResetTest {
             SessionPrefs.setUnfoldedControlsSecondScreen(app, false)
             assertFalse(SessionPrefs.unfoldedControlsSecondScreen(app))
             assertEquals(UnfoldedLayout.GRIPS, SessionPrefs.unfoldedLayout(app))
+        }
+    }
+
+    @Test fun aDeckPanelEditBeforeTheFirstDockReadPreservesTheInitialDockPreferences() {
+        for ((legacy, explicitScreen) in listOf(null to null, DeckPanel.GRIPS to null, DeckPanel.GRIPS to false,
+            null to true)) {
+            session.edit().clear().apply {
+                legacy?.let { putString("deckPanel", it.id) }
+                explicitScreen?.let { putBoolean("unfoldedControlsSecondScreen", it) }
+            }.commit()
+            SessionPrefs.setDeckPanel(app, DeckPanel.RIGHT)
+
+            val layout = if (legacy == null) UnfoldedLayout.GAMEPAD else UnfoldedLayout.GRIPS
+            val second = explicitScreen ?: (legacy != null)
+            assertEquals(layout.id, session.getString("unfoldedLayout", null))
+            assertTrue(session.contains("unfoldedControlsSecondScreen"))
+            assertEquals(second, SessionPrefs.unfoldedControlsSecondScreen(app))
+            assertEquals(layout, SessionPrefs.unfoldedLayout(app))
+            assertEquals(DeckPanel.RIGHT, SessionPrefs.deckPanel(app))
         }
     }
 
