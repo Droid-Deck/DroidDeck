@@ -2113,6 +2113,7 @@
     <string name="swap_screens_unavailable">Dolny ekran jest teraz zajęty</string>
     <string name="swap_game_screen_group">Ekran gry</string>
     <string name="swap_game_screen">Wyświetl grę na</string>
+    <string name="monitor_resolution">Rozdzielczość monitora</string>
     <string name="swap_game_screen_top">Górny ekran</string>
     <string name="swap_game_screen_bottom">Dolny ekran</string>
     <string name="bottom_page_downloads">Pobieranie</string>

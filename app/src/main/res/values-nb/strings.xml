@@ -2063,6 +2063,7 @@
     <string name="swap_screens_unavailable">Bunnskjermen er ikke ledig akkurat nå</string>
     <string name="swap_game_screen_group">Spillskjerm</string>
     <string name="swap_game_screen">Vis spillet på</string>
+    <string name="monitor_resolution">Skjermoppløsning</string>
     <string name="swap_game_screen_top">Toppskjermen</string>
     <string name="swap_game_screen_bottom">Bunnskjermen</string>
     <string name="bottom_page_downloads">Nedlastinger</string>

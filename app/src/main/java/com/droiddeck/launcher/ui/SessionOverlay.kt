@@ -317,6 +317,9 @@ class DrawerActions(
     val gameSwapAvailable: Boolean = false,
     val gameSwapBuiltIn: Boolean = true,
     val onGameOnBottom: (Boolean) -> Unit = {},
+    val monitorSize: Pair<Int, Int>? = null,
+    val monitorResolution: String = "",
+    val onMonitorResolution: (String) -> Unit = {},
     val sessionPanelsAvailable: Boolean = false,
     val desktopAvailable: Boolean = false,
     val secondScreenDisplays: List<SecondScreenDisplay>,
@@ -1889,6 +1892,14 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
         if (choosesDisplay) ChoiceRow(host, "second-screen-display", stringResource(R.string.drawer_page_display), null,
             a.secondScreenDisplays.map { it.id to it.label }, a.selectedSecondScreenDisplay,
             chipModifier = track("second-screen-display"), onPick = a.onSecondScreenDisplay)
+        a.monitorSize?.let { monitor ->
+            ChoiceRow(host, "monitor-resolution", stringResource(R.string.monitor_resolution), null,
+                com.droiddeck.launcher.session.SessionDisplay.resolutionOptions(monitor).filterNot(com.droiddeck.launcher.session.SessionDisplay::isFollow).map {
+                    val size = com.droiddeck.launcher.session.SessionDisplay.resolveChoice(monitor, it)
+                    it to if (it == com.droiddeck.launcher.session.SessionDisplay.MATCH_SCREEN) stringResource(R.string.display_match_screen, size.first, size.second)
+                        else "${size.first}×${size.second}"
+                }, a.monitorResolution, chipModifier = track("monitor-resolution"), onPick = a.onMonitorResolution)
+        }
     }
 }
 /** A launcher program (emulator, Proton run, Flatpak) keys the gestures of every game it runs; only a Steam app id is one game. */

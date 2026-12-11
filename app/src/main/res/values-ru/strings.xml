@@ -2114,6 +2114,7 @@
     <string name="swap_screens_unavailable">Нижний экран сейчас занят</string>
     <string name="swap_game_screen_group">Экран игры</string>
     <string name="swap_game_screen">Где показывать игру</string>
+    <string name="monitor_resolution">Разрешение монитора</string>
     <string name="swap_game_screen_top">Верхний экран</string>
     <string name="swap_game_screen_bottom">Нижний экран</string>
     <string name="bottom_page_downloads">Загрузки</string>
