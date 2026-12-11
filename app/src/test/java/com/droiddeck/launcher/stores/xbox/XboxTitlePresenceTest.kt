@@ -613,6 +613,78 @@ class XboxTitlePresenceTest {
         }
     }
 
+    @Test fun bridgeKeepsAcceptLoopAliveAndClosesSocketWhenClientThreadStartFails() {
+        val attempts = AtomicInteger(0)
+        val presence = XboxTitlePresence(
+            current = { true },
+            request = { _, _, _, _, _ -> XboxTitlePresence.HttpResult(200) },
+            watchdogIntervalMs = 0L,
+        )
+        val bridge = XboxPresenceBridge(
+            titleId = "123",
+            current = { true },
+            presence = presence,
+            startClient = { task ->
+                if (attempts.incrementAndGet() == 1) throw OutOfMemoryError("thread limit")
+                Thread(task, "xbox-presence-client").apply { isDaemon = true }.start()
+            },
+        )
+        try {
+            Socket("127.0.0.1", bridge.port).use { dropped ->
+                dropped.soTimeout = 2_000
+                val reply = runCatching { dropped.getInputStream().read() }.getOrElse { e ->
+                    if (e is java.net.SocketException) -1 else throw e
+                }
+                assertEquals(-1, reply)
+            }
+            assertEquals(XboxPresenceBridge.S_OK, sendNxsi(bridge.port, bridge.key, listOf("presence-ready")))
+        } finally {
+            bridge.stopAndAwait()
+        }
+    }
+
+    @Test fun bridgeKeepsReadinessDuringTemporaryCredentialOutageWhileGatingPublishOnActive() {
+        val state = java.util.concurrent.atomic.AtomicReference(XboxTitlePresence.Lifecycle.UNAVAILABLE)
+        val methods = Collections.synchronizedList(ArrayList<String>())
+        val presence = XboxTitlePresence(
+            lifecycle = { state.get() },
+            request = { _, method, _, _, _ ->
+                methods.add(method)
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+        )
+        val bridge = XboxPresenceBridge("123", { state.get() != XboxTitlePresence.Lifecycle.REVOKED }, presence)
+        try {
+            assertEquals(XboxPresenceBridge.S_OK, sendNxsi(bridge.port, bridge.key, listOf("presence-ready")))
+            assertEquals(
+                XboxPresenceBridge.E_ACCESSDENIED,
+                sendNxsi(bridge.port, bridge.key, listOf("presence", "42", "123", auth, postSig, removeSig)),
+            )
+            assertEquals(emptyList<String>(), methods)
+
+            state.set(XboxTitlePresence.Lifecycle.ACTIVE)
+            assertEquals(XboxPresenceBridge.S_OK, sendNxsi(bridge.port, bridge.key, listOf("presence-ready")))
+            assertEquals(
+                XboxPresenceBridge.S_OK,
+                sendNxsi(bridge.port, bridge.key, listOf("presence", "42", "123", auth, postSig, removeSig)),
+            )
+            assertTrue(presence.awaitIdle())
+            assertEquals(listOf("POST"), methods)
+
+            state.set(XboxTitlePresence.Lifecycle.REVOKED)
+            assertEquals(XboxPresenceBridge.E_ACCESSDENIED, sendNxsi(bridge.port, bridge.key, listOf("presence-ready")))
+            assertEquals(
+                XboxPresenceBridge.E_ACCESSDENIED,
+                sendNxsi(bridge.port, bridge.key, listOf("presence", "42", "123", auth, postSig, removeSig)),
+            )
+        } finally {
+            bridge.stopAndAwait()
+        }
+        assertEquals(listOf("POST", "DELETE"), methods)
+    }
+
     private fun sendNxsi(port: Int, key: String, fields: List<String>): Int {
         val body = XboxPresenceBridge.encodeFields(fields)
         val frame = ByteArrayOutputStream(72 + body.size)
