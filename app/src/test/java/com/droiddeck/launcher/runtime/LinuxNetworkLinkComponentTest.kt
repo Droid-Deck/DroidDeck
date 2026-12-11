@@ -55,14 +55,16 @@ class LinuxNetworkLinkComponentTest {
     private fun gateways(properties: LinkProperties?, capabilities: NetworkCapabilities?) =
         LinuxNetworkLinkComponent.gateways(properties, capabilities).map { it.hostAddress }
 
-    @Test fun stopDoesNotWaitForTheNetworkWriteLock() {
+    @Test fun stopWaitsForTheNetworkWriteLockAndPreventsPublishing() {
         val component = LinuxNetworkLinkComponent(ApplicationProvider.getApplicationContext<Context>(), temporary.root)
         val writeLock = ReflectionHelpers.getStaticField<Any>(LinuxNetworkLinkComponent::class.java, "networkWriteLock")
         val executor = Executors.newSingleThreadExecutor()
         try {
-            synchronized(writeLock) {
-                executor.submit { component.stop() }.get(5, TimeUnit.SECONDS)
+            val stopped = synchronized(writeLock) {
+                executor.submit { component.stop() }.also { assertFalse(it.isDone) }
             }
+            stopped.get(5, TimeUnit.SECONDS)
+            assertTrue(stopped.isDone)
         } finally {
             executor.shutdownNow()
         }
