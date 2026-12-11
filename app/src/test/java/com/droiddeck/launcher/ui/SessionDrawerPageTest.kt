@@ -8,7 +8,7 @@ class SessionDrawerPageTest {
         val pages = sessionDrawerPages(hasAgent = false)
         assertEquals(DrawerPages.arrange(emptyList()).strip(), pages.strip())
         assertEquals(
-            listOf(SessionDrawerPage.CONTROLLER, SessionDrawerPage.HUD, SessionDrawerPage.FRAMEGEN,
+            listOf(SessionDrawerPage.CONTROLLER, SessionDrawerPage.HUD, SessionDrawerPage.POWER, SessionDrawerPage.FRAMEGEN,
                 SessionDrawerPage.DISPLAY, SessionDrawerPage.EFFECTS, SessionDrawerPage.GAMES,
                 SessionDrawerPage.SESSION, SessionDrawerPage.MORE),
             pages.strip(),
@@ -46,7 +46,7 @@ class SessionDrawerPageTest {
         val saved = listOf("CONTROLLER", "HUD", "VR", "FRAMEGEN", "DISPLAY", "EFFECTS",
             "GAMES", "SESSION", "MORE", "ACHIEVEMENTS", "AGENT")
         val out = DrawerPages.arrange(saved)
-        assertEquals(saved, out.map { it.name })
+        assertEquals(saved.take(2) + "POWER" + saved.drop(2), out.map { it.name })
         assertEquals(SessionDrawerPage.VR, out.tabFor(SessionDrawerPage.VR))
     }
 

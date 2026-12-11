@@ -20,7 +20,10 @@
 
 # Driving the app and device
 
-- Do it yourself with `tools/droiddeckctl` (see `docs/agent-control.md`) instead of asking the user: `cdp eval` for Steam's UI (`SteamClient.Apps.TerminateApp('<appid>', false)` quits a game, including on a Remote Play host), `input`, `quit`, `displays`, `screenshot --display <id>`.
+- Do it yourself with `tools/droiddeckctl` (see `docs/agent-control.md`) instead of asking the user: `cdp eval` for Steam's UI (`SteamClient.Apps.TerminateApp('<appid>', false)` quits a game, including on a Remote Play host), `input`, `quit`, `displays`, `screenshot --display <id|bottom>`.
+- With several devices connected, pick one with `--serial <serial or model>` (`--serial Retroid`); `droiddeckctl devices` lists them.
+- Change settings with `droiddeckctl settings set "<label>" <value>` (it opens the page or drawer page that holds the setting and runs the app's own code), not by tapping through pages or `prefs set`. `drawer open|close|page <page>` drives the in-game menu; `steam status|online|offline` covers Steam offline mode, sign-in and cloud sync.
+- Wait on state, not `sleep`: `ui wait <tag>`, `wait frames --count N`, `wait screen-change`, `--wait-change` on `input`/`android`. Reach the bottom screen with `ui click`/`ui tap` or `android tap|key --display bottom`, and DroidDeck itself with `app front|restart`.
 - A stream has started only when the session state reads `Streaming`. `SteamClient.Apps.StreamGame` alone can leave Steam on its menu, so open the game page and press Stream.
 - Test controller navigation with `tools/droiddeckctl input gamepad ...`, a real uinput pad. `adb shell input keyevent DPAD_*` does not arrive as a joystick event and hides d-pad/stick bugs.
 - A release-signed build installs over a release-signed install with `adb install -r`. Don't back up, uninstall or clear data to update. Scope `pm` and permission resets to `com.droiddeck.launcher`, never the whole device.

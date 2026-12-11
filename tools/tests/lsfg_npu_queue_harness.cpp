@@ -10,9 +10,11 @@
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -34,6 +36,15 @@ static int supported = 1, supportedAsked, canQueue = 1, settles, lastFence;
 static int copyImageCalls, toBufferCalls, forgotImages;
 static int shaderModulesCreated, computeDispatches;
 static uintptr_t nextVkHandle = 0x100;
+/* What the host and the worker logged: the budget case reads it. */
+static std::mutex logLock;
+static std::vector<std::string> logLines;
+static int said(const char* part) {
+    std::lock_guard<std::mutex> hold(logLock);
+    int n = 0;
+    for (const std::string& line : logLines) n += line.find(part) != std::string::npos;
+    return n;
+}
 static std::vector<VkImage> forgotList;
 /* The host's clock (the build renames its clock_gettime to this one): a paused test machine is no pause of the game. */
 static double clockMs = 1000;
@@ -59,7 +70,15 @@ VkFence vkp_pass_queue(void) {
     return (VkFence)(uintptr_t)f;
 }
 void vkp_effects_forget_image(VkImage img) { forgotImages++; forgotList.push_back(img); }
-void droiddeck_log(const char*, const char*, ...) {}
+void droiddeck_log(const char*, const char* fmt, ...) {
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    std::lock_guard<std::mutex> hold(logLock);
+    logLines.emplace_back(line);
+}
 }
 static VkResult waitFences(VkDevice, uint32_t, const VkFence* f, VkBool32, uint64_t ns) {
     const int i = (int)(uintptr_t)*f;
@@ -517,8 +536,10 @@ static void t1_direct() {
     // Prime queueMade_ with frame 0 (first frame builds queue).
     assert(frame());
     gpu(1);
-    usleep(500);
-    take(false);
+    // Take frame 0 before the loop, so that each queueOut below returns the frame queued just before it. A fixed sleep
+    // here let frame 0 come out inside the loop when the worker ran late (9 of 12 runs under CPU load).
+    for (int w = 0; w < 10000 && out.size() < in.size(); w++) { take(false); usleep(500); }
+    assert(out.size() == in.size());
     // Now queueMade_ is true and service is connected -> queuedImage returns next Queued(k)!
     copyImageCalls = 0;
     chain.queuedGenCalls = 0;
@@ -530,7 +551,7 @@ static void t1_direct() {
         assert(host.queueFrame(VK_NULL_HANDLE, qimg, n, planned, true, 3, ++serial));
         in.push_back(n);
         gpu(1);
-        for (int w = 0; w < 200 && !host.queueReady(false); w++) usleep(500);
+        for (int w = 0; w < 10000 && !host.queueReady(false); w++) usleep(500);
         VkExtent2D pe{};
         uint32_t pngen = 99;
         assert(host.queuePeek(false, &pe, &pngen) && pe.width == extent.width && pe.height == extent.height);
@@ -927,7 +948,8 @@ static void tier2_budget() {
 
     // 4-HVX (Snapdragon 8 Gen 2): 1080p x2 @ 120 Hz and x3 @ 120 Hz stay on Tier 1, while 1080p x2 @ 60 Hz
     // (20.8 ms <= 26.7 ms), 720p x2/x3 @ 120 Hz (9.9 / 18.6 ms), and 540p up to x4 @ 120 Hz use Tier 2;
-    // 720p x4 @ 120 Hz (27.3 ms > 26.7 ms) stays on Tier 1.
+    // 720p x4 @ 120 Hz (27.3 ms > 26.7 ms) stays on Tier 1. Where a size's costs are above the per-call floors
+    // (9.08 ms a frame call, 7.58 ms a further call), the estimate and its refusal line are what they were.
     advertiseThreads = 4;
     host.detach();
     flowAt80(e1080);
@@ -936,6 +958,7 @@ static void tier2_budget() {
     assert(!host.t2Supported(e1080));
     host.configureBudget(2, 0, 120.0f);
     assert(!host.t2Supported(e1080));
+    assert(said("Tier 2 DSP estimate 20.8 ms exceeds 13.3 ms frame budget (1920x1080 x2 @ 120 Hz, 4 HVX); using Tier 1") == 1);
     host.configureBudget(2, 0, 60.0f);
     assert(host.t2Supported(e1080));
     host.configureBudget(2, 60, 120.0f);   // target cap 60 fps on 120 Hz panel fits Tier 2 at 1080p
@@ -958,14 +981,35 @@ static void tier2_budget() {
     assert(host.t2Supported(e720));
     host.configureBudget(4, 0, 120.0f);
     assert(!host.t2Supported(e720));
+    assert(said("Tier 2 DSP estimate 27.3 ms exceeds 26.7 ms frame budget (1280x720 x4 @ 120 Hz, 4 HVX); using Tier 1") == 1);
 
+    // 540p: both calls at their floors, 9.08 + (x - 2) * 7.58 ms, in landscape and in portrait.
     host.detach();
     flowAt80(e540);
     host.ensure(&chain, e540, shaders, VK_FORMAT_R8G8B8A8_UNORM);
-    host.configureBudget(3, 0, 120.0f);   // 10.9 ms against 20.0 ms
+    host.configureBudget(3, 0, 120.0f);   // 16.7 ms against 20.0 ms
     assert(host.t2Supported(e540));
-    host.configureBudget(4, 0, 120.0f);   // 15.9 ms against 26.7 ms
+    host.configureBudget(4, 0, 120.0f);   // 24.2 ms against 26.7 ms (23.8 to 25.1 ms measured on the Thor)
     assert(host.t2Supported(e540));
+    host.setT2Rot(1);
+    assert(host.t2Supported(e540));
+    // ... which a 144 Hz panel's x4 has no room for (22.2 ms): the costs alone said 15.9 ms (16.7 portrait)
+    host.configureBudget(4, 0, 144.0f);
+    assert(!host.t2Supported(e540));
+    assert(said("Tier 2 DSP estimate 24.2 ms exceeds 22.2 ms frame budget (960x540 x4 @ 144 Hz, 4 HVX, portrait rot); using Tier 1") == 1);
+    host.setT2Rot(0);
+    assert(!host.t2Supported(e540));
+    assert(said("Tier 2 DSP estimate 24.2 ms exceeds 22.2 ms frame budget (960x540 x4 @ 144 Hz, 4 HVX); using Tier 1") == 1);
+    // A 2-HVX DSP's costs at 540p are above the floors, which are not scaled by the thread count: x3 @ 120 Hz is
+    // 21.3 ms of 20.0 with the floors and without them.
+    advertiseThreads = 2;
+    host.detach();
+    flowAt80(e540);
+    host.ensure(&chain, e540, shaders, VK_FORMAT_R8G8B8A8_UNORM);
+    host.configureBudget(3, 0, 120.0f);
+    assert(!host.t2Supported(e540));
+    assert(said("Tier 2 DSP estimate 21.3 ms exceeds 20.0 ms frame budget (960x540 x3 @ 120 Hz, 2 HVX); using Tier 1") == 1);
+    advertiseThreads = 4;
 
     // 6-HVX (Snapdragon 8 Gen 3 / 8 Elite): 720p x3 @ 120 Hz and 1080p x2 @ 60/90 Hz use Tier 2;
     // 1080p x2/x3 @ 120 Hz stay Tier 1.

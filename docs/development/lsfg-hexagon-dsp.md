@@ -31,9 +31,9 @@ The switch is greyed out when the NPU can't be used:
 DroidDeck checks by opening a session on the NPU while the switch is on screen.
 There is no list of chips to keep up to date.
 
-Tier 2 (below) is experimental and off. To try it, run
-`adb shell setprop debug.droiddeck.lsfg.tier2 1`. It applies from the next time
-frame generation is turned on, and a reboot turns it off again. When frame
+Tier 2 (below) is on by default. To turn it off, run
+`adb shell setprop debug.droiddeck.lsfg.tier2 0`. It applies from the next time
+frame generation is turned on, and a reboot turns Tier 2 on again. When frame
 generation starts, the log says `Tier 2 off` or `Tier 2 on`.
 
 ## How it works
@@ -42,7 +42,7 @@ The NPU path has two tiers. Under either tier, if the NPU has no answer for a
 frame, that frame is shown without generated ones; motion estimation never falls
 back to the GPU.
 
-### Tier 2 (all of it on the NPU, off by default)
+### Tier 2 (all of it on the NPU)
 
 When it is turned on, linear RGBA8 display buffers and persistent DMA-BUF
 mapping are available, and post-upscaling is not active:
@@ -63,8 +63,8 @@ mapping are available, and post-upscaling is not active:
    SurfaceFlinger (`SDE | Pipe-1`) with no second Vulkan command buffer,
    submission, fence, or SDM inline rotator (`IWE`) pass.
 
-Tier 2 remains off by default (`debug.droiddeck.lsfg.tier2=1` enables it) while
-it collects broader soak testing. Previously, presenting landscape linear RGBA8
+Tier 2 is on by default (`debug.droiddeck.lsfg.tier2=0` turns it off).
+Previously, presenting landscape linear RGBA8
 Tier 2 buffers on the Thor's native-portrait 120 Hz display forced Qualcomm's
 SDM HWC through its inline rotator (`IWE`), which serialized linear rotation
 and capped display scanout at ~62 fps outdoors (107 fps in menus). In a test
@@ -100,11 +100,36 @@ at 1920x1080 with flow at 100 %:
 | Portrait pre-rotation (90°/270° panel) | 0.75 ms per output frame (`ngen + 1` frames) |
 | Cache work | 0.36 ms a frame, 0.18 ms more for each generated frame after the first |
 | HUD hold (BacterIA), when enabled | 5.3 ms plus 1.2 ms for each generated frame after the first (scaled by game pixels and 4 / HVX threads) |
+| Floor of a call | 9.08 ms for the frame's call, 7.58 ms for each further generated frame's (not scaled) |
 
 The mipmaps, generated frames, portrait pre-rotation, and BacterIA scale with
-the game's pixels, and all but the cache work with 4 / the HVX threads. At
-DroidDeck's flow scale of 80 % on a Thor (4 HVX threads) at 120 Hz (or 60 Hz
-where noted), showing landscape / portrait estimates:
+the game's pixels, and all but the cache work with 4 / the HVX threads.
+
+The NPU does a game frame in one call for the frame (mipmaps, flow, the first
+generated frame) and one more call for each further generated frame, and below
+1280x720 a call takes longer than its steps. Timed in the app on the Thor at
+960x540, the frame's call takes 8.6 to 9.1 ms and a further one 7.6 to 8.0 ms,
+where the steps above come to 6.3 and 5.2 ms; at 1280x720 they take 10.4 to
+11.3 and 8.9 to 9.9 ms against 10.6 and 9.1, the higher ones as the DSP warms
+(near 11.2 and 9.8 once steady). So the estimate of each call is the larger of
+its steps and a floor, fitted to that call's time at the DSP's MAX corner at
+960x540 and 1152x648 (the same weight each; 1152x648 is one launch). At
+960x540 the frame call's floor is up to 0.5 ms over the calls timed and the
+further call's up to 0.4 ms under them: a game frame at `x4` was timed at 23.8
+to 25.1 ms, against 24.2 estimated. Under 960x540 the calls take less than the
+floors (5.4 to 5.5 and 4.2 ms at 768x432, where the steps come to 4.3 and
+3.4). The floors were measured with 4 HVX threads on a portrait panel with
+flow at 80 % of the picture (768x432 at 960x540), the scale DroidDeck asks
+LSFG for; they are not scaled by the thread count, are the same in landscape
+and do not move with the flow's size. A floor can only raise the estimate. No
+size above 1280x720 has been timed in the app, and the estimate there is the
+steps alone.
+
+The HUD hold's time is added to each call after its floor: at 960x540, where
+the floors hold, it added 1.2 to 1.4 ms a game frame on the Thor (below).
+
+At DroidDeck's flow scale of 80 % on a Thor (4 HVX threads) at 120 Hz (or
+60 Hz where noted), showing landscape / portrait estimates:
 
 | Game size | Multiplier | Refresh | HUD off (land / port) | HUD on (land / port) | Budget | Tier (off / on) |
 |---|---|---|---|---|---|---|
@@ -113,16 +138,17 @@ where noted), showing landscape / portrait estimates:
 | 1280x720 | x2 | 120 Hz | 9.9 / 10.6 ms | 12.3 / 12.9 ms | 13.3 ms | 2 / 2 |
 | 1280x720 | x3 | 120 Hz | 18.6 / 19.6 ms | 21.5 / 22.5 ms | 20.0 ms | 2 / 1 |
 | 1280x720 | x4 | 120 Hz | 27.3 / 28.6 ms | 30.8 / 32.1 ms | 26.7 ms | 1 / 1 |
-| 960x540 | x3 | 120 Hz | 10.9 / 11.4 ms | 12.5 / 13.0 ms | 20.0 ms | 2 / 2 |
-| 960x540 | x4 | 120 Hz | 15.9 / 16.6 ms | 17.8 / 18.5 ms | 26.7 ms | 2 / 2 |
+| 1152x648 | x3 | 120 Hz | 16.7 / 16.7 ms | 19.0 / 19.0 ms | 20.0 ms | 2 / 2 |
+| 1152x648 | x4 | 120 Hz | 24.2 / 24.2 ms | 27.0 / 27.0 ms | 26.7 ms | 2 / 1 |
+| 960x540 | x3 | 120 Hz | 16.7 / 16.7 ms | 18.3 / 18.3 ms | 20.0 ms | 2 / 2 |
+| 960x540 | x4 | 120 Hz | 24.2 / 24.2 ms | 26.2 / 26.2 ms | 26.7 ms | 2 / 2 |
 
-The estimate scales with the game's pixels, and the time measured on the Thor
-shrinks less than that, so the estimate is low at small sizes. In portrait at
-960x540, Tier 2 took 16.4 to 16.8 ms of NPU time a game frame at `x3` without
-the HUD hold and 17.6 to 18.2 ms with it (the table's 11.4 and 13.0 ms), and
-24.0 to 24.6 ms at `x4` without it and 25.4 to 26.0 ms with it (16.6 and
-18.5 ms). At
-1152x648 `x3` with the HUD hold it took 19.8 ms (18.4 ms by the same sum). At
+In portrait at 960x540, Tier 2 took 16.4 to 16.8 ms of NPU time a game frame
+at `x3` without the HUD hold and 17.6 to 18.2 ms with it (the table's 16.7 and
+18.3 ms), and 24.0 to 24.6 ms at `x4` without it and 25.4 to 26.0 ms with it
+(24.2 and 26.2 ms). At 1152x648 `x3` with the HUD hold it took 19.8 ms (the
+table's 19.0 ms). At 1152x648 `x4` with the HUD hold the estimate is 0.3 ms
+over the budget, so Tier 1 runs there; that case hasn't been timed. At
 1280x720 `x2` with the HUD hold it took 12.4 to 13.0 ms, as the table says
 (12.9 ms). The DSP's clock vote was on auto in these runs and sat at its MAX
 and TURBO corners.
@@ -151,8 +177,8 @@ until the next session.
 
 ### Tier 1 (GPU mipmaps and generate, DSP motion estimation)
 
-Tier 1 is what runs by default. It also runs when Tier 2 is on but the budget or
-a refused map keeps it off, and when post-upscaling is active:
+Tier 1 runs when Tier 2 is turned off. It also runs when Tier 2 is on but the
+budget or a refused map keeps it off, and when post-upscaling is active:
 
 1. The GPU composes directly into the queued NPU input image when no effects
    run, builds the seven linear mipmap levels, and hands them over via
@@ -318,7 +344,6 @@ build where it does. Same scene, no frame limit, flow scale 100 %:
 
 ## Known limits
 
-- Tier 2 is experimental and off by default (see How it works).
 - On a Thor as sold, turn the FPS counter off in games that fill the GPU. With it
   on, about 45 frames a second reach the screen. The main cause is the Thor's
   `debug.sf.latch_unsignaled=1` setting.

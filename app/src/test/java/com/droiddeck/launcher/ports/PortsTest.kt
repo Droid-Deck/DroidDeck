@@ -360,6 +360,7 @@ class PortsTest {
         fun need(text: String) = PortCatalog.DataNeed("d", "Game files", text, PortCatalog.Delivery.SHARED_FOLDER, null, null, true)
         // CyPort's fork build runs both stores (PortCatalog.withForkOverrides), so its page offers either.
         assertNull(PortCatalog.storeOnly(sonic.copy(id = "cyport"), null))
+        assertNull(PortCatalog.storeOnly(sonic.copy(id = "cyport"), need("Cyberpunk 2077 for Mac, GOG version 2.3.1.")))
         val cyport = PortCatalog.withForkOverrides(listOf(sonic.copy(id = "cyport"), sonic)).first()
         assertEquals(listOf("xXJSONDeruloXx/cyport-android"), cyport.apks.map { it.repo })
         assertEquals("com.cyport.android", cyport.apks.single().pkg)
@@ -375,6 +376,8 @@ class PortsTest {
         assertNull(PortCatalog.storeOnly(sonic, need("Use the Steam version or GOG.")))
         assertNull(PortCatalog.storeOnly(sonic, need("Use the GOG release or the Steam one.")))
         assertNull(PortCatalog.storeOnly(sonic, need("Copy the game folder.")))
+        assertNull(PortCatalog.storeOnly(sonic, need("GOG version 2.3.1; the Steam Mac version 2.5.0 also works.")))
+        assertEquals(Store.STEAM, PortCatalog.storeOnly(sonic, need("Use the Steam Linux build.")))
     }
 
     @Test fun recompsJobsSayWhatTheyDoInDownloads() {
@@ -584,5 +587,16 @@ class PortsTest {
         assertEquals(byName.reversed(), visiblePorts(rows, "", PortFilter.ALL, com.droiddeck.launcher.ui.PortSort.TITLE_DESC).map { it.port.name.lowercase() })
         val popular = visiblePorts(rows, "", PortFilter.ALL, com.droiddeck.launcher.ui.PortSort.POPULAR).map { it.port.downloads }
         assertEquals(popular.sortedDescending(), popular)
+    }
+
+    @Test fun yourGamesAreTheOnesStillToSetUp() {
+        val all = ports()
+        val owned = listOf(PortMatch.Found(PortMatch.Copy(Store.STEAM, "1", "Balatro", null, null), PortMatch.How.TITLE))
+        val rows = listOf(
+            PortRow(all[1], owned, PortApk.Installed("com.example.balatro", "1.0", null, null)),
+            PortRow(all[2], owned, null),
+        )
+        assertEquals(listOf(all[2].id), visiblePorts(rows, "", PortFilter.YOURS).map { it.port.id })
+        assertEquals(listOf(all[1].id), visiblePorts(rows, "", PortFilter.INSTALLED).map { it.port.id })
     }
 }

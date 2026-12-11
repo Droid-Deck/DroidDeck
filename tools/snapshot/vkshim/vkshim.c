@@ -678,6 +678,7 @@ static void add_child_handle(uint64_t parent, uint64_t child) {
   for (size_t i = 0; i < p->nmade; i++) {
     if (child >= p->made[i].addr && child < p->made[i].addr + p->made[i].size) {
       hput(child, p, (uint32_t)i);
+      p->children++;
       return;
     }
   }
@@ -948,6 +949,20 @@ VKAPI_ATTR void VKAPI_CALL shim_vkDestroyDescriptorSetLayout(VkDevice device, Vk
   if (!keep) gen_vkDestroyDescriptorSetLayout(device, layout, a);
 }
 
+static void children_died(struct shim_rec *r) {
+  for (size_t i = 0; r->children && i < hcap; i++) {
+    if (htab[i].rec != r || !htab[i].handle) continue;
+    struct obj_state *st = state_get(htab[i].handle, 0);
+    if (st) {
+      cb_clear(st);
+      free(st->saved);
+      memset(st, 0, sizeof(*st));
+    }
+    htab[i].rec = NULL;
+    r->children--;
+  }
+}
+
 // One handle of a record died. The record goes when none of its handles lives.
 static void handle_died(uint64_t h) {
   struct hent *e = hget(h);
@@ -972,6 +987,7 @@ static void handle_died(uint64_t h) {
   for (size_t i = 0; i < r->nmade; i++)
     if (r->made[i].live && r->made[i].handle) return;
   if (r->cmd == SHIM_vkEnumeratePhysicalDevices) return;
+  children_died(r);
   rec_unlink(r);
   rec_free(r);
 }

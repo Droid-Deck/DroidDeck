@@ -1195,9 +1195,26 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
     // 0.36 ms of cache work a frame call and 0.18 ms a further call. When BacterIA HUD hold is on (and supported
     // by the engine), add 5.3 ms for pool + micro-CNN + first fused blend and 1.2 ms per additional generated
     // frame (scaled by pixels and 4 / threads; measured +2.35 / +2.99 / +3.37 ms at 720p x2/x3/x4 on 4 HVX).
+    //
+    // A game frame is one frame call (mipmaps, flow, the first generation, the rotated real frame) and one further
+    // call for each generation after the first, and below 1280x720 a call takes longer than its costs. Timed in
+    // the app, a frame call takes 8.6 to 9.1 ms at 960x540 and a further call 7.6 to 8.0 ms, where the costs above
+    // come to 6.3 and 5.2 ms; at 1280x720 they take 10.4 to 11.3 and 8.9 to 9.9 ms against 10.6 and 9.1, higher as
+    // the DSP warms. So each call's estimate is the larger of its costs and a floor, fitted to that call's time at
+    // the MAX corner at 960x540 and 1152x648 (the same weight each; 1152x648 is one launch). At 960x540 the frame
+    // call's floor is up to 0.5 ms over the calls timed and the further call's up to 0.4 ms under them: a game
+    // frame at x4 took 23.8 to 25.1 ms, against 24.2 estimated. Under 960x540 the calls take less than the floors
+    // (5.4 to 5.5 and 4.2 ms at 768x432). The floors were measured with 4 HVX threads, on a portrait panel, with
+    // flow at 80 % of the picture (768x432 at 960x540), the scale DroidDeck asks LSFG for: they are not scaled by
+    // the thread count, are the same without the rotation and do not move with the flow's size. A floor can only
+    // raise the estimate. Nothing above 1280x720 was timed in the app; the estimate there is the costs alone.
+    // The HUD hold's time goes on top of a call's floor: at 960x540, where the floors hold, it added 1.2 to
+    // 1.4 ms a game frame on the Thor.
     // At DroidDeck's 80 % flow scale this gives 20.8 ms (22.3 portrait) at 1080p x2 (fits 60 Hz, not 120 Hz),
-    // 9.9 ms (10.6 portrait) at 720p x2, 18.6 ms (19.6 portrait) at 720p x3, and 5.9 / 10.9 / 15.9 ms
-    // (6.6 / 11.4 / 16.6 portrait) at 540p x2/x3/x4.
+    // 9.9 ms (10.6 portrait) at 720p x2, 18.6 ms (19.6 portrait) at 720p x3, and, both calls at their floors,
+    // 9.1 / 16.7 / 24.2 ms at 540p x2/x3/x4 (landscape and portrait). With the HUD hold: 26.1 (27.6), 12.3 (12.9),
+    // 21.5 (22.5), and 10.4 / 18.3 / 26.2 ms.
+    const double kFrameCallFloorMs = 9.08, kFurtherCallFloorMs = 7.58;
     const int threads = std::max(lsfg_npu_pipe_threads(g_pipe), 1);
     const uint32_t ngen = budgetMult_ >= 2
         ? std::min<uint32_t>(budgetMult_ - 1, (uint32_t)LSFG_NPU_GENS)
@@ -1214,13 +1231,17 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
     const double flowScale = flowPx / ref;
     const double thrScale = 4.0 / (double)threads;
     const int rotActive = t2OutRot_ ? 1 : 0;
-    const double rotMs = rotActive ? (double)(ngen + 1) * 0.75 * pxScale * thrScale : 0.0;
+    const double rotOutMs = rotActive ? 0.75 * pxScale * thrScale : 0.0;   // an output frame
     const bool bacActive = hudHold_ && lsfg_npu_pipe_bac_ok(g_pipe) &&
                            ((extent.width & 3u) == 0u) && ((extent.height & 3u) == 0u);
-    const double bacMs = bacActive ? (5.3 + (double)(ngen - 1) * 1.2) * pxScale * thrScale : 0.0;
-    const double estMs = (1.5 * pxScale + 8.5 * std::pow(flowScale, 0.8) + (double)ngen * 13.0 * pxScale
-                          + (double)(ngen - 1) * 6.2 * pxScale) * thrScale
-                         + rotMs + bacMs + 0.36 + (double)(ngen - 1) * 0.18;
+    const double bacFrameMs = bacActive ? 5.3 * pxScale * thrScale : 0.0;
+    const double bacFurtherMs = bacActive ? 1.2 * pxScale * thrScale : 0.0;
+    const double frameCallMs = std::max(
+        (1.5 * pxScale + 8.5 * std::pow(flowScale, 0.8) + 13.0 * pxScale) * thrScale + 2.0 * rotOutMs + 0.36,
+        kFrameCallFloorMs) + bacFrameMs;
+    const double furtherCallMs = std::max((13.0 + 6.2) * pxScale * thrScale + rotOutMs + 0.18, kFurtherCallFloorMs)
+                                 + bacFurtherMs;
+    const double estMs = frameCallMs + (double)(ngen - 1) * furtherCallMs;
     const double budgetMs = (1000.0 * (double)(ngen + 1) / (double)hz) * 0.80;
     if (estMs > budgetMs) {
         const int hzInt = (int)(hz + 0.5f);
