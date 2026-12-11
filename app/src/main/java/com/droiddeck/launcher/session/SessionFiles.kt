@@ -282,6 +282,11 @@ object SessionFiles {
             "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_gpuload.so" to "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_gpuload.so",
             "usr/local/lib/droiddeck-gpuload/VK_LAYER_DROIDDECK_gpu_load.json" to "usr/share/vulkan/implicit_layer.d/droiddeck_gpu_load.json",
         )
+        // The in-game upscaler's layer for PRoot games (UpscaleComponent; off unless DROIDDECK_UPSCALE=1).
+        val upscaleLayer = listOf(
+            "usr/local/lib/droiddeck-upscale-layer/libVkLayer_droiddeck_upscale.so" to "usr/local/lib/droiddeck-upscale-layer/libVkLayer_droiddeck_upscale.so",
+            "usr/local/lib/droiddeck-upscale-layer/VK_LAYER_DROIDDECK_upscale.json" to "usr/share/vulkan/implicit_layer.d/droiddeck_upscale.json",
+        )
         val shaderReplay = (listOf(ShaderPrecompManager.REPLAY) +
             listOf("LICENSE", "LICENSE.miniz", "LICENSE.rapidjson", "LICENSE.volk").map { "usr/local/share/doc/droiddeck-fossilize/$it" })
             .map { it to it }
@@ -313,7 +318,7 @@ object SessionFiles {
             "usr/local/lib/droiddeck-snapshot/libvkshim.so" to "usr/local/lib/droiddeck-snapshot/libvkshim.so",
             "usr/local/lib/droiddeck-snapshot/vkshim_icd.json" to "usr/local/lib/droiddeck-snapshot/vkshim_icd.json",
             LSE_EMU to LSE_EMU,
-        ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + vr + gpuLoad + fexPreloads + shaderReplay).filter { (asset, _) -> bundled(context, asset) }
+        ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + vr + gpuLoad + upscaleLayer + fexPreloads + shaderReplay).filter { (asset, _) -> bundled(context, asset) }
         val all = (if (DesktopCatalog.desktopInstalled(root)) files + DESKTOP_FILES else files) + optional
         val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
         for ((asset, relative) in all) {
