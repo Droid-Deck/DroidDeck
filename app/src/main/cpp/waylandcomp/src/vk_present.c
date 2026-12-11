@@ -3070,6 +3070,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     if (!(pass && fx)) release_external_client_draws(cmd, draws, n);
     int ngen = 0;
     int history_staged = 0;
+    int timing_submitted = 0;
     VkImage gens[VKP_FG_MAX_GENERATIONS] = {VK_NULL_HANDLE};
     VkImage result = scene_img;
     int rw = input_w, rh = input_h;
@@ -3122,7 +3123,10 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         if (post_upscale)
             screen = vkp_effects_run_generated(cmd, screen, rw, rh, upscale_w, upscale_h,
                                                0, &screen_w, &screen_h);
-        if (!screen) { if (history_staged) zfg_discard_history_update(); return -1; }
+        if (!screen) {
+            if (history_staged) { vkp_framegen_timing_aborted(); zfg_discard_history_update(); }
+            return -1;
+        }
         record_screen_blit(cmd, screen, screen_w, screen_h, scene_w, scene_h, img, blit_filter, cb);
     }
     g_vk.EndCommandBuffer(cmd);
@@ -3139,6 +3143,9 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                  * acquire may have reported real device loss. Neither permits
                  * a completion-marker submit or another fence wait. */
                 if (g_dev_state != 1) {
+                    /* A failed acquire for a generated present terminates this
+                     * frame's timing interval even if no history update was staged. */
+                    vkp_framegen_timing_aborted();
                     if (history_staged) zfg_discard_history_update();
                     return -1;
                 }
@@ -3155,7 +3162,11 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             if (post_upscale)
                 screen = vkp_effects_run_generated(ck, screen, rw, rh, upscale_w, upscale_h,
                                                    k, &screen_w, &screen_h);
-            if (!screen) { if (history_staged) zfg_discard_history_update(); return -1; }
+            if (!screen) {
+                if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
+                if (history_staged) zfg_discard_history_update();
+                return -1;
+            }
             record_screen_blit(ck, screen, screen_w, screen_h, scene_w, scene_h, img, blit_filter, cb);
             g_vk.EndCommandBuffer(ck);
         }
@@ -3166,6 +3177,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         if (img >= g_rnd_count || !g_rnds[img]) {
             droiddeck_log("error", "present: image index %u exceeds semaphore count %u",
                           img, g_rnd_count);
+            if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
             if (history_staged) zfg_discard_history_update();
             destroy_swapchain();
             return -1;
@@ -3175,6 +3187,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                            .pCommandBuffers = &g_cmds[k], .signalSemaphoreCount = 1, .pSignalSemaphores = &g_rnds[img]};
         VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, last ? g_fence : VK_NULL_HANDLE);
         if (qr != VK_SUCCESS) {
+            if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
             if (history_staged) zfg_discard_history_update();
             if (qr == VK_ERROR_DEVICE_LOST) device_lost("submit");
             else LOGE("present: submit %d/%d failed (%d)", k + 1, presents, (int)qr);
@@ -3183,6 +3196,8 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         }
         fence_submitted = last;
         if (k == 0 && history_staged) {
+            vkp_framegen_timing_submitted();
+            timing_submitted = 1;
             zfg_commit_history_update();
             history_staged = 0;
         }
@@ -3194,6 +3209,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         perf_add(&g_perf.present_ns, &g_perf.present_max_ns, &g_perf.presents, perf_now() - t_pres);
         if (k < ngen) presented_gen++;
         if (pr == VK_ERROR_DEVICE_LOST) {
+            if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
             if (history_staged) zfg_discard_history_update();
             device_lost("present");
             return -1;
@@ -3204,6 +3220,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO};
         VkResult marker = g_vk.QueueSubmit(g_queue, 1, &si, g_fence);
         if (marker != VK_SUCCESS) {
+            if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
             if (history_staged) zfg_discard_history_update();
             if (marker == VK_ERROR_DEVICE_LOST) device_lost("frame completion submit");
             else quarantine_pending_work(marker, "frame completion submit");
@@ -3215,12 +3232,18 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         }
     }
     VkResult fr = timed_wait(g_fence, UINT64_MAX);
+    if (timing_submitted && fr == VK_SUCCESS) {
+        vkp_framegen_timing_completed();
+        timing_submitted = 0;
+    }
     if (fr == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) {
+        if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
         if (history_staged) zfg_discard_history_update();
         device_lost("present");
         return -1;
     }
     if (fr != VK_SUCCESS) {
+        if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
         if (history_staged) zfg_discard_history_update();
         return -1;
     }
@@ -3827,7 +3850,10 @@ int vkp_pass_t2_size(int scene_w, int scene_h, const struct vkp_draw *draws, int
     int ow = input_w, oh = input_h;
     if (fx) {
         if (!vkp_effects_sharpening()) { ow = scene_w; oh = scene_h; }
-        else { ow = mapped_w > 0 ? mapped_w : input_w; oh = mapped_h > 0 ? mapped_h : input_h; }
+        /* An upscaling filter alone runs no chain on a picture it would not enlarge: that picture stays at its input size. */
+        else if (vkp_effects_postprocessing() || mapped_w > input_w || mapped_h > input_h) {
+            ow = mapped_w > 0 ? mapped_w : input_w; oh = mapped_h > 0 ? mapped_h : input_h;
+        }
         if (ow > 4096) ow = 4096;
         if (oh > 4096) oh = 4096;
     }
@@ -4249,20 +4275,21 @@ static int pass_fail(VkCommandBuffer cmd, int from_queue) {
 
 static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp_image *const *dsts, int n,
                        int wait_fd) {
-    if (!g_pass.active) { zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
+    if (!g_pass.active) { vkp_framegen_timing_aborted(); zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
     g_pass.active = 0;
     const int from_queue = g_pass.from_queue;
     g_pass.from_queue = 0;
     const int direct_gens = g_pass.direct_gens;
-    if (g_dev_state != 1) { g_pass.direct_gens = 0; zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
+    if (g_dev_state != 1) { g_pass.direct_gens = 0; vkp_framegen_timing_aborted(); zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
     VkCommandBuffer cmd = g_cmds[0];
     for (int i = 0; i < n; i++) {
         if (dsts[i] && dsts[i]->blit_dst) continue;
         if (wait_fd >= 0) close(wait_fd);
+        vkp_framegen_timing_aborted();
         return pass_fail(cmd, from_queue);
     }
     const int gpu_wait = take_wait_fd(wait_fd);
-    if (gpu_wait < 0) return pass_fail(cmd, from_queue);
+    if (gpu_wait < 0) { vkp_framegen_timing_aborted(); return pass_fail(cmd, from_queue); }
     const int post_upscale = g_pass.post_upscale && src_layout == VK_IMAGE_LAYOUT_GENERAL;
     for (int i = 0; i < n; i++) {
         struct vkp_image *dst = dsts[i];
@@ -4274,7 +4301,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         if (post_upscale)
             src = vkp_effects_run_generated(cmd, src, g_pass.rw, g_pass.rh, g_pass.ow, g_pass.oh,
                                             from_queue && src == g_pass.result ? VKP_FX_QUEUED_SLOT : i, &sw, &sh);
-        if (!src) { g_pass.direct_gens = 0; zfg_discard_history_update(); return -1; }
+        if (!src) { g_pass.direct_gens = 0; vkp_framegen_timing_aborted(); zfg_discard_history_update(); return -1; }
         VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                             .srcOffsets = {{0, 0, 0}, {sw, sh, 1}},
                             .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
@@ -4297,15 +4324,18 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
     g_vk.ResetFences(g_dev, 1, &g_fence);
     VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, g_fence);
     if (qr != VK_SUCCESS) {
+        vkp_framegen_timing_aborted();
         zfg_discard_history_update();
         if (qr == VK_ERROR_DEVICE_LOST) device_lost("layer pass");
         else LOGE("layer: effects pass submit failed (%d)", (int)qr);
         return -1;
     }
+    vkp_framegen_timing_submitted();
     zfg_commit_history_update();
     VkResult fr = timed_wait(g_fence, 1000000000ULL);
-    if (fr == VK_ERROR_DEVICE_LOST) { device_lost("layer pass"); return -1; }
-    if (fr != VK_SUCCESS) { LOGE("layer: effects pass fence wait -> %s", vk_result_name(fr)); return -1; }
+    if (fr == VK_ERROR_DEVICE_LOST) { vkp_framegen_timing_aborted(); device_lost("layer pass"); return -1; }
+    if (fr != VK_SUCCESS) { vkp_framegen_timing_aborted(); LOGE("layer: effects pass fence wait -> %s", vk_result_name(fr)); return -1; }
+    vkp_framegen_timing_completed();
     if (post_upscale) vkp_effects_release_generated_sources();
     vkp_framegen_completed();
     return 0;
@@ -4325,6 +4355,7 @@ int vkp_pass_copy_generated(struct vkp_image *const *dsts, int n, struct vkp_ima
 }
 
 void vkp_pass_abort(void) {
+    vkp_framegen_timing_aborted();
     zfg_discard_history_update();
     if (!g_pass.active) return;
     const int from_queue = g_pass.from_queue;

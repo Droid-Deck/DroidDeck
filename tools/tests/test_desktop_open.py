@@ -608,6 +608,37 @@ class ProtonRunTest(Temp):
         (self.tmp / "state.json").write_text('{"default": "droiddeck-proton-11-arm64"}')
         self.assertEqual(RUN["choose_tool"]("70", {}, available), ("droiddeck-proton-11-arm64", "the default ARM64 Proton"))
 
+    def own_tool(self, folder, name, x86_64=False):
+        folder = "Steam/compatibilitytools.d/%s" % folder
+        self.write("%s/compatibilitytool.vdf" % folder, TOOL_VDF % (name, name, "windows"))
+        self.write("%s/toolmanifest.vdf" % folder, '"manifest"\n{\n  "commandline" "/proton %verb%"\n}\n')
+        self.write("%s/proton" % folder, b"#!/bin/sh\n", 0o755)
+        if x86_64:
+            self.write("%s/files/lib/wine/x86_64-unix/ntdll.so" % folder, b"")
+
+    def test_a_removed_build_is_replaced_by_the_newest_of_its_own_kind(self):
+        # A Bionic update removed r192: its stale picks must not move games to the x86-64 build, whose version ties
+        # with the ARM64 one and sorts after it.
+        self.own_tool("DroidDeck-Bionic-14.1-r104", "DroidDeck-Bionic-14.1-r104-Proton")
+        self.own_tool("DroidDeck-Bionic-14.1-r223", "DroidDeck-Bionic-14.1-r223-Proton")
+        self.own_tool("DroidDeck-Proton 11-14.5", "DroidDeck-Proton-11-14.5")
+        self.own_tool("DroidDeck-Proton 11-14.5 x86-64", "DroidDeck-Proton-11-14.5-x86_64", x86_64=True)
+        available = RUN["tools"](str(self.root))
+        self.assertEqual(RUN["choose_tool"]("70", {"70": "DroidDeck-Bionic-14.1-r192-Proton"}, available),
+                         ("DroidDeck-Bionic-14.1-r223-Proton",
+                          "Steam's choice for this title, replacing the removed DroidDeck-Bionic-14.1-r192-Proton"))
+        self.assertEqual(RUN["choose_tool"]("70", {"0": "DroidDeck-Bionic-14.1-r192-Proton"}, available)[0],
+                         "DroidDeck-Bionic-14.1-r223-Proton")
+        self.assertEqual(RUN["choose_tool"]("70", {"0": "DroidDeck-Proton-11-14.4"}, available)[0], "DroidDeck-Proton-11-14.5")
+        self.assertEqual(RUN["choose_tool"]("70", {"0": "DroidDeck-Proton-11-14.4-x86_64"}, available)[0],
+                         "DroidDeck-Proton-11-14.5-x86_64")
+        (self.tmp / "state.json").write_text('{"default": "DroidDeck-Bionic-14.1-r192-Proton"}')
+        self.assertEqual(RUN["choose_tool"]("70", {}, available), ("DroidDeck-Bionic-14.1-r223-Proton",
+                         "the default, replacing the removed DroidDeck-Bionic-14.1-r192-Proton"))
+        self.assertEqual(RUN["newest_of"]("own", available), "DroidDeck-Proton-11-14.5")
+        self.assertEqual(RUN["newest_of"]("x86_64", available), "DroidDeck-Proton-11-14.5-x86_64")
+        self.assertEqual(RUN["newest_of"]("bionic", available), "DroidDeck-Bionic-14.1-r223-Proton")
+
     def test_a_steam_games_program_uses_its_prefix(self):
         program = self.game("413150", "Stardew Valley", "Stardew Valley.exe")
         target = RUN["locate"](str(program), str(self.root))

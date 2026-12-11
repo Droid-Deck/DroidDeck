@@ -10,6 +10,9 @@ void fge_device_ready(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysica
     (void)gipa; (void)inst; (void)pd; (void)dev; (void)queue; (void)qfam; (void)features_enabled;
 }
 void fge_device_lost(void) {}
+void fge_timing_submitted(void) {}
+void fge_timing_completed(void) {}
+void fge_timing_aborted(void) {}
 void zfg_discard_history_update(void) {}
 void zfg_commit_history_update(void) {}
 int fge_caps_ok(int kind) { (void)kind; return 0; }
@@ -19,9 +22,10 @@ int fge_engine_available(int kind) { (void)kind; return 0; }
 int fge_start(int kind, const char *cache_path) { (void)kind; (void)cache_path; return -1; }
 void fge_stop(void) {}
 int fge_unavailable(void) { return 1; }
-void fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz, int model,
-                   int perf_preset) {
+int fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz, int model,
+                  int perf_preset) {
     (void)multiplier; (void)target_fps; (void)flow_scale; (void)refresh_hz; (void)model; (void)perf_preset;
+    return 0;
 }
 int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) { (void)w; (void)h; (void)fmt; return 0; }
 uint32_t fge_plan(uint32_t capacity, uint64_t source_frames, float presented_rate) {
@@ -72,6 +76,7 @@ uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer cmd, const VkImage *images, cons
 void fge_lsfg_npu_queue_drop(void) {}
 int fge_lsfg_npu_answer_fd(void) { return -1; }
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) { (void)cb; }
+void fge_lsfg_npu_t2_set_rot(int rot) { (void)rot; }
 int fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h) { (void)w; (void)h; return 0; }
 int fge_lsfg_npu_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, uint32_t w, uint32_t h,
                            uint32_t planned, uint32_t serial) {

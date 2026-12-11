@@ -18,13 +18,16 @@ struct ScratchState {
     VkBuffer gmUbo[ddfg::FrameGen::kGmSlots]{};
     VkDeviceMemory gmUboMem[ddfg::FrameGen::kGmSlots]{};
     void* gmUboPtr[ddfg::FrameGen::kGmSlots]{};
-    VkDescriptorSet sLumaCurr = VK_NULL_HANDLE, sLumaPrev = VK_NULL_HANDLE;
-    std::vector<VkDescriptorSet> sDownA, sDownB, sFlow;
+    VkDescriptorSet sLuma[2]{};
+    std::vector<VkDescriptorSet> sDown[2];
+    std::vector<VkDescriptorSet> sFlow[2], sFlowRaw[2];
     VkDescriptorSet sExpand[ddfg::FrameGen::kGmSlots]{};
-    VkDescriptorSet sFlowReg0 = VK_NULL_HANDLE, sFlowRegAB = VK_NULL_HANDLE, sFlowRegBA = VK_NULL_HANDLE;
+    VkDescriptorSet sExpandRegA[ddfg::FrameGen::kGmSlots]{};
+    VkDescriptorSet sExpandRegB[ddfg::FrameGen::kGmSlots]{};
+    VkDescriptorSet sFlowReg0[2]{}, sFlowRegAB[2]{}, sFlowRegBA[2]{};
     VkDescriptorSet sSynth[ddfg::FrameGen::kSynthSlots]{};
-    VkDescriptorSet sGmReduce[ddfg::FrameGen::kGmSlots]{};
-    std::vector<VkDescriptorSet> sGmPrewarp[ddfg::FrameGen::kGmSlots];
+    VkDescriptorSet sGmReduce[2][ddfg::FrameGen::kGmSlots]{};
+    std::vector<VkDescriptorSet> sGmPrewarp[2][ddfg::FrameGen::kGmSlots];
     VkExtent2D builtFor{0,0};
     uint64_t builtGeneration = 0;
     bool built = false;
@@ -148,7 +151,7 @@ bool FrameGen::init(const DeviceDispatch* dd, const InstanceDispatch* id,
     VkDescriptorPoolSize sizes[] = {
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 128},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16},
     };
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -183,7 +186,7 @@ bool FrameGen::init(const DeviceDispatch* dd, const InstanceDispatch* id,
     if (!makePipe(pGmReduce_,  embedded::OF3_GM_REDUCE,  unused)) return false;
     if (!makePipe(pGmPrewarp_, embedded::OF3_GM_PREWARP, unused)) return false;
     if (!makePipe(pFlowReg_,  embedded::OF3_FLOWREG, unused)) return false;
-    if (!makePipe(pSynth_,    embedded::DDFG_SYNTH, unused)) return false;
+    if (!makePipe(pSynth_,    embedded::DDFG_SYNTH_FALLBACK, unused)) return false;
     if (!makeGmBuffers()) { DDFG_LOGE("framegen: GM SSBO alloc failed - C1 disabled"); }
     DDFG_LOGI("framegen init ok (queueFamily=%u, 10 pipelines, model=%d, C1 gm=%d, C2 flow_reg=%d iters=%d)",
              queueFamily_, cfg_.model, cfg_.gmMode, cfg_.frMode, cfg_.frIters);
@@ -209,6 +212,7 @@ bool FrameGen::onResize(VkExtent2D extent, VkFormat  , bool force) {
 
     ready_ = false;
     ++imageGeneration_;
+    invalidatePyramids();
     for (auto& i : pyrA_) destroyImage(i); pyrA_.clear();
     for (auto& i : pyrB_) destroyImage(i); pyrB_.clear();
     for (auto& i : pyrAs_) destroyImage(i); pyrAs_.clear();
@@ -304,6 +308,7 @@ bool FrameGen::destroy() {
     }
 
     ready_ = false;
+    invalidatePyramids();
     if (descPool_) dd_->DestroyDescriptorPool(device_, descPool_, nullptr);
     descPool_ = VK_NULL_HANDLE;
     releaseScratch();
@@ -355,6 +360,7 @@ void FrameGen::abandon() {
     }
     gmBuffersReady_ = false;
     ready_ = false;
+    invalidatePyramids();
     completionUnknown_ = false;
     deviceLost_ = false;
 }

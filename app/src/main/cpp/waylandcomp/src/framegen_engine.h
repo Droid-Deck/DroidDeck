@@ -23,7 +23,7 @@ int fge_engine_available(int kind);
 int fge_start(int kind, const char *cache_path);
 void fge_stop(void);
 int fge_unavailable(void);
-void fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz,
+int fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz,
                    int model, int perf_preset);
 int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt);
 uint32_t fge_plan(uint32_t capacity, uint64_t source_frames, float presented_rate);
@@ -32,6 +32,9 @@ void fge_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
 void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
                   uint32_t w, uint32_t h);
 void fge_forget_targets(void);
+void fge_timing_submitted(void);
+void fge_timing_completed(void);
+void fge_timing_aborted(void);
 void fge_set_layer_timing(int layer);
 /* The phases the pacer chose for the next pair's generated frames (engines that can take any phase). */
 void fge_set_phases(const float *phases, uint32_t count);
@@ -79,13 +82,16 @@ typedef struct fge_t2_callbacks {
 typedef struct fge_t2_done {
     uint32_t w, h;
     int ngen;                         /* 0..VKP_FG_MAX_GENERATIONS generated linear AHBs finished by DSP */
+    int out_rot;                      /* 0=landscape, 1=90 CW portrait (h x w), 3=270 CW portrait (h x w) */
     int real_ready;                   /* 1 when the real input GPU fence completed; 0 if input wait failed */
     fge_t2_buf gen[3];                /* finished generated display AHBs (cache-flushed by DSP) */
     fge_t2_buf real;                  /* the real linear input AHB (finished by GPU detile blit) */
+    fge_t2_buf real_rot;              /* pre-rotated real display AHB (slot_id >= 0 when out_rot != 0) */
 } fge_t2_done;
 #endif
 
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb);
+void fge_lsfg_npu_t2_set_rot(int rot);
 int  fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h);
 int  fge_lsfg_npu_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, uint32_t w, uint32_t h,
                             uint32_t planned, uint32_t serial);

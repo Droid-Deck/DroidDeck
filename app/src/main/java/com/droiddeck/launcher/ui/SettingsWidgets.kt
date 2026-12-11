@@ -776,9 +776,9 @@ fun MultiRow(
 }
 
 @Composable
-fun ActionRow(label: String, hint: String?, button: String, onClick: () -> Unit, progress: Float? = null, modifier: Modifier = Modifier, sideBySide: Boolean = false) {
+fun ActionRow(label: String, hint: String?, button: String, onClick: () -> Unit, progress: Float? = null, modifier: Modifier = Modifier, sideBySide: Boolean = false, fill: Float? = null, enabled: Boolean = true) {
     SettingsRow(label, hint, sideBySide = sideBySide) {
-        SecondaryButton(button, compact = sideBySide, modifier = modifier, progress = progress, onClick = onClick)
+        SecondaryButton(button, enabled = enabled, compact = sideBySide, modifier = modifier, progress = progress, fillLevel = fill, onClick = onClick)
     }
 }
 

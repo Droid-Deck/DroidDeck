@@ -12,6 +12,7 @@
 #include <string.h>
 #include <time.h>
 #include <android/log.h>
+#include <sys/system_properties.h>
 
 void droiddeck_log(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 uint64_t droiddeck_game_frames(void);
@@ -23,9 +24,14 @@ static _Atomic int   g_armed;
 static _Atomic int   g_mult = 2;
 static _Atomic int   g_target;
 static _Atomic int   g_model = 3;
-static _Atomic int   g_preset = 2;
+static _Atomic int   g_preset = 3;
 static _Atomic int   g_cfg_dirty = 1;
 static _Atomic int   g_lsfg_npu;
+/* Tier 2 (all of LSFG on the NPU) is on unless debug.droiddeck.lsfg.tier2 is 0 when frame generation
+ * is turned on. Off, the Tier 2 check answers no before it builds or asks anything, and a change of the multiplier
+ * (g_cfg_dirty) is left to Tier 1. */
+static _Atomic int   g_t2_on, g_t2_said;
+static _Atomic int   g_t2_rot;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
 static float g_flow = 0.8f, g_refresh_hz;
 static char *g_cache_path;
@@ -119,6 +125,7 @@ static int g_out_gens;
 static int64_t g_out_planned[VKP_FG_MAX_GENERATIONS + 1];
 static int64_t g_completion_issue;
 static int g_paced_route = 1;
+static int g_run_pending;
 
 void vkp_framegen_set_pacer(int on) {
     if (atomic_exchange(&g_pacer_on, on ? 1 : 0) != (on ? 1 : 0)) {
@@ -145,6 +152,10 @@ void vkp_framegen_completed(void) {
     g_completion_issue = 0;
 }
 
+void vkp_framegen_timing_submitted(void) { fge_timing_submitted(); }
+void vkp_framegen_timing_completed(void) { g_run_pending = 0; fge_timing_completed(); }
+void vkp_framegen_timing_aborted(void) { g_run_pending = 0; fge_timing_aborted(); }
+
 void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns) { fge_pacer_shown(planned_ns, shown_ns); }
 
 
@@ -163,6 +174,11 @@ void vkp_framegen_set_armed(int armed, int multiplier, int target_fps) {
     if (multiplier > VKP_FG_MAX_GENERATIONS + 1) multiplier = VKP_FG_MAX_GENERATIONS + 1;
     if (atomic_exchange(&g_mult, multiplier) != multiplier) atomic_store(&g_cfg_dirty, 1);
     if (atomic_exchange(&g_target, target_fps) != target_fps) atomic_store(&g_cfg_dirty, 1);
+    if (armed && !atomic_load(&g_armed)) {
+        char v[PROP_VALUE_MAX] = "";
+        atomic_store(&g_t2_on, !(__system_property_get("debug.droiddeck.lsfg.tier2", v) > 0 && strcmp(v, "0") == 0));
+        atomic_store(&g_t2_said, 0);
+    }
     atomic_store(&g_armed, armed ? 1 : 0);
     LOGD("framegen: set_armed(%d, x%d, target %d fps)", armed, multiplier, target_fps);
 }
@@ -227,7 +243,7 @@ void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
 
 void vkp_framegen_set_ddfg_tuning(int model, int perf_preset) {
     atomic_store(&g_model, model == 3 ? 3 : 4);
-    atomic_store(&g_preset, perf_preset < 0 ? 0 : perf_preset > 2 ? 2 : perf_preset);
+    atomic_store(&g_preset, perf_preset < 0 ? 0 : perf_preset > 3 ? 3 : perf_preset);
     atomic_store(&g_cfg_dirty, 1);
 }
 
@@ -287,6 +303,7 @@ void vkp_framegen_device_ready(VkDevice dev, VkQueue queue, uint32_t qfam, int f
     atomic_store(&g_caps_zero_ok, fge_caps_ok(VKP_FG_ENGINE_ZEROFG));
     atomic_store(&g_dev_lost, 0);
     g_submitted_since_ready = 0;
+    g_run_pending = 0;
     g_generated_at_ready = g_total_generated;
     atomic_store(&g_dev_ready,
         vk.CreateImage && vk.CreateImageView && vk.CmdPipelineBarrier);
@@ -329,6 +346,7 @@ void vkp_framegen_device_lost(void) {
     g_built_w = g_built_h = 0;
     g_built_fmt = VK_FORMAT_UNDEFINED;
     g_planned = 0;
+    g_run_pending = 0;
     g_t2_active = 0;
     g_direct_lent_img = VK_NULL_HANDLE;
     memset(&vk, 0, sizeof(vk));
@@ -463,6 +481,7 @@ static int ensure_engine(int kind) {
     g_engine_ok = 1; g_engine_kind = kind; g_engine_cache_gen = cache_gen;
     atomic_store(&g_cfg_dirty, 1);
     g_built_w = g_built_h = 0;
+    g_run_pending = 0;
     FGLOG("%s engine ready (%s)", fge_engine_name(kind), fge_build_info());
     return 1;
 }
@@ -507,7 +526,7 @@ static void log_generating(int w, int h, VkFormat fmt) {
           fmt == VK_FORMAT_R16G16B16A16_SFLOAT ? ", FP16: the HDR picture" : "");
 }
 
-static void sync_engine_config(int mult) {
+static int sync_engine_config(int mult) {
     float flow, hz;
     char *dsp_dir, *params_dir;
     pthread_mutex_lock(&g_lock);
@@ -515,15 +534,20 @@ static void sync_engine_config(int mult) {
     dsp_dir = g_npu_dsp_dir ? strdup(g_npu_dsp_dir) : NULL;
     params_dir = g_npu_params_dir ? strdup(g_npu_params_dir) : NULL;
     pthread_mutex_unlock(&g_lock);
-    fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
-                  atomic_load(&g_model), atomic_load(&g_preset));
+    const int configured = fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
+                                         atomic_load(&g_model), atomic_load(&g_preset));
     fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu), dsp_dir, params_dir);
     free(dsp_dir);
     free(params_dir);
+    return configured;
 }
 
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
                      VkFormat fmt, VkImage gens[VKP_FG_MAX_GENERATIONS]) {
+    if (g_run_pending) {
+        fge_timing_aborted();
+        g_run_pending = 0;
+    }
     ++g_run_serial;
     int kind = atomic_load(&g_kind);
     int armed = atomic_load(&g_armed);
@@ -647,6 +671,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         for (uint32_t g = 0; g < n_gen; g++) gens[g] = g_ring[g].img;
     } else {
         fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen);
+        g_run_pending = 1;
         for (uint32_t g = 0; g < n_gen; g++) {
             fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h);
             gens[g] = g_ring[g].img;
@@ -689,6 +714,9 @@ VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) {
         w <= 0 || h <= 0 || atomic_load(&g_cfg_dirty) ||
         g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != fmt)
         return VK_NULL_HANDLE;
+    /* A lent frame keeps the generation ring at its size, and the Tier 2 check may already have taken the
+     * multiplier change (g_cfg_dirty) above: lend nothing until a drawn frame has grown the ring to the multiplier. */
+    if (g_ring_n < (uint32_t)vkp_framegen_extra_images()) return VK_NULL_HANDLE;
     VkImage img = fge_lsfg_npu_queued_image((uint32_t)w, (uint32_t)h, fmt);
     if (img != VK_NULL_HANDLE) g_direct_lent_img = img;
     return img;
@@ -746,6 +774,12 @@ void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb) {
     fge_lsfg_npu_set_t2_callbacks(cb);
 }
 
+void vkp_framegen_t2_set_rot(int rot) {
+    const int r = (rot == 1 || rot == 3) ? rot : 0;
+    atomic_store(&g_t2_rot, r);
+    if (atomic_load(&g_t2_on) && g_engine_ok) fge_lsfg_npu_t2_set_rot(r);
+}
+
 int vkp_framegen_t2_supported(int w, int h) {
     g_direct_lent_img = VK_NULL_HANDLE;
     if (!vkp_queue_supported()) return 0;
@@ -754,8 +788,17 @@ int vkp_framegen_t2_supported(int w, int h) {
     if (!armed || !engine_usable() || kind != VKP_FG_ENGINE_LSFG ||
         !atomic_load(&g_lsfg_npu) || w <= 0 || h <= 0)
         return 0;
+    /* Before anything that builds or asks: off, Tier 1 alone runs, as if this were never called. */
+    if (!atomic_load(&g_t2_on)) {
+        if (!atomic_exchange(&g_t2_said, 1))
+            FGLOG("LSFG Native: Tier 2 off (debug.droiddeck.lsfg.tier2=0; anything else turns it on from the next time "
+                  "frame generation is turned on)");
+        return 0;
+    }
+    if (!atomic_exchange(&g_t2_said, 1)) FGLOG("LSFG Native: Tier 2 on (debug.droiddeck.lsfg.tier2=0 turns it off)");
     if (!ensure_engine(kind)) return 0;
-    if (atomic_exchange(&g_cfg_dirty, 0)) sync_engine_config(atomic_load(&g_mult));
+    if (atomic_exchange(&g_cfg_dirty, 0) && !sync_engine_config(atomic_load(&g_mult)))
+        atomic_store(&g_cfg_dirty, 1);
     if (g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != VK_FORMAT_R8G8B8A8_UNORM) {
         if (!fge_prepare((uint32_t)w, (uint32_t)h, VK_FORMAT_R8G8B8A8_UNORM)) {
             if (vkp_completion_unknown()) return 0;
@@ -770,6 +813,7 @@ int vkp_framegen_t2_supported(int w, int h) {
         g_built_fmt = VK_FORMAT_R8G8B8A8_UNORM;
         g_generating_logged = 0;
     }
+    fge_lsfg_npu_t2_set_rot(atomic_load(&g_t2_rot));
     return fge_lsfg_npu_t2_supported((uint32_t)w, (uint32_t)h);
 }
 

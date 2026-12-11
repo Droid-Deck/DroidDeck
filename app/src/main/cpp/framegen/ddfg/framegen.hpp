@@ -17,14 +17,19 @@ public:
 
     bool init(const DeviceDispatch* dd, const InstanceDispatch* id,
               VkPhysicalDevice phys, VkDevice dev, uint32_t queueFamily, VkQueue queue);
-    void configure(const Config& c);
+    bool configure(const Config& c);
     bool onResize(VkExtent2D extent, VkFormat colorFormat, bool force = false);
-    void record(VkCommandBuffer cmd, VkImageView prevView, VkImageView currView,
+    bool record(VkCommandBuffer cmd, VkImageView prevView, VkImageView currView,
                 VkImageView outView, float alpha, uint32_t gmSlot = 0,
-                uint32_t synthSlot = 0, bool reuseFlow = false);
+                uint32_t synthSlot = 0, bool reuseFlow = false,
+                uint64_t prevFrameId = 0, uint64_t currFrameId = 0);
+    void commitRecorded();
+    void discardRecorded();
+    void invalidatePyramids();
     bool destroy();
     void abandon();
     bool valid() const { return device_ != VK_NULL_HANDLE && ready_; }
+    bool terminalFailure() const { return completionUnknown_ || deviceLost_; }
     const Config& config() const { return cfg_; }
 
     struct Img { VkImage image = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE;
@@ -124,6 +129,12 @@ private:
     bool   gmEngaged_      = false;
     float  gmLastTransPx_  = 0.0f;
     unsigned long long gmFrames_ = 0;
+
+    uint64_t pyrFrameId_[2]{0, 0};
+    bool     pyrPending_ = false;
+    int      pyrPendingCurrBank_ = 0;
+    uint64_t pyrPendingCurrId_ = 0;
+    uint64_t pyrPendingPrevId_ = 0;
 };
 
 }
