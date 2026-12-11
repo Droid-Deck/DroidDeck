@@ -41,6 +41,8 @@ bool g_zero_supported = false, g_zero_enabled = false;
 zerofg::InlinePacer g_pacer;
 zerofg::InlineReadiness g_readiness;
 std::mutex g_pacer_mutex;
+uint32_t g_pacer_last_skipped;
+int g_pacer_last_held;
 
 std::unique_ptr<lsfg::Engine> g_lsfg;
 std::unique_ptr<ddfg::Engine> g_ddfg;
@@ -72,8 +74,8 @@ fge_t2_buf toFgeT2Buf(const lsfg_npu_t2_buf &b) {
 
 int t2AcquireTrampoline(void *, uint32_t w, uint32_t h, int want, lsfg_npu_t2_buf *out) {
     if (!g_has_t2_cb || !g_t2_cb.acquire_out || want <= 0) return 0;
-    if (want > LSFG_NPU_GENS) want = LSFG_NPU_GENS;
-    fge_t2_buf tmp[LSFG_NPU_GENS]{};
+    if (want > LSFG_NPU_GENS + 1) want = LSFG_NPU_GENS + 1;
+    fge_t2_buf tmp[LSFG_NPU_GENS + 1]{};
     int got = g_t2_cb.acquire_out(g_t2_cb.ctx, w, h, want, tmp);
     if (got < 0) got = 0;
     if (got > want) got = want;
@@ -83,8 +85,8 @@ int t2AcquireTrampoline(void *, uint32_t w, uint32_t h, int want, lsfg_npu_t2_bu
 
 void t2AbortTrampoline(void *, const lsfg_npu_t2_buf *out, int n) {
     if (!g_has_t2_cb || !g_t2_cb.abort_out || !out || n <= 0) return;
-    if (n > LSFG_NPU_GENS) n = LSFG_NPU_GENS;
-    fge_t2_buf tmp[LSFG_NPU_GENS]{};
+    if (n > LSFG_NPU_GENS + 1) n = LSFG_NPU_GENS + 1;
+    fge_t2_buf tmp[LSFG_NPU_GENS + 1]{};
     for (int i = 0; i < n; i++) tmp[i] = toFgeT2Buf(out[i]);
     g_t2_cb.abort_out(g_t2_cb.ctx, tmp, n);
 }
@@ -290,7 +292,7 @@ int fge_start(int kind, const char *cache_path) {
             return -1;
         }
         g_kind = 2;
-        std::snprintf(g_build, sizeof(g_build), "ZeroFG ReallyZero, Vulkan 1.3 Compat");
+        std::snprintf(g_build, sizeof(g_build), "ZeroFG ReallyZero, Vulkan 1.3 %s", zfg_backend_name());
         return 0;
     }
     if (kind == 1) {
@@ -421,7 +423,15 @@ uint32_t fge_pacer_plan(uint32_t multiplier, int64_t period_ns, int64_t vsync_ns
         present_ns[i] = static_cast<int64_t>(plan.outputs[i].present_ns);
         phases[i] = plan.outputs[i].phase;
     }
+    g_pacer_last_skipped = plan.skipped;
+    g_pacer_last_held = plan.held ? 1 : 0;
     return plan.count;
+}
+
+void fge_pacer_last(uint32_t *skipped, int *held) {
+    std::lock_guard<std::mutex> lock(g_pacer_mutex);
+    *skipped = g_pacer_last_skipped;
+    *held = g_pacer_last_held;
 }
 
 void fge_pacer_completed(int64_t issue_ns, int64_t done_ns) {
@@ -525,6 +535,10 @@ void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) {
     applyT2CallbacksToLsfg();
 }
 
+void fge_lsfg_npu_t2_set_rot(int rot) {
+    if (g_kind == 0 && g_lsfg) g_lsfg->npu().setT2Rot(rot);
+}
+
 int fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h) {
     return fge_lsfg_npu_active() && g_lsfg->npu().t2Supported(VkExtent2D{w, h}) ? 1 : 0;
 }
@@ -545,8 +559,10 @@ int fge_lsfg_npu_t2_take(int make_room, fge_t2_done *out) {
         out->w = done.extent.width;
         out->h = done.extent.height;
         out->ngen = done.ngen;
+        out->out_rot = done.outRot;
         out->real_ready = done.realReady ? 1 : 0;
         out->real = toFgeT2Buf(done.real);
+        out->real_rot = toFgeT2Buf(done.realRot);
         for (int g = 0; g < done.ngen && g < 3; g++) out->gen[g] = toFgeT2Buf(done.gen[g]);
     }
     return 1;
@@ -563,6 +579,10 @@ void fge_idle(void) { if (g_kind == 0 && g_lsfg) g_lsfg->idle(); }
 const char *fge_engine_name(int kind) {
     return kind == 2 ? "ZeroFG" : kind == 1 ? "DD-FG Native" : "LSFG Native";
 }
-const char *fge_build_info(void) { return g_build; }
+const char *fge_build_info(void) {
+    /* ZeroFG can move from Auto to Compat after start (a failed Resize), so its label is read when shown. */
+    if (g_kind == 2) std::snprintf(g_build, sizeof(g_build), "ZeroFG ReallyZero, Vulkan 1.3 %s", zfg_backend_name());
+    return g_build;
+}
 
 }

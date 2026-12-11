@@ -53,6 +53,8 @@ pub struct AppPlan {
     /// The app ships a Linux build (`common.oslist`). The client installs it, not these Windows
     /// depots, unless the game is mapped to a Proton; the caller checks that mapping.
     pub linux_build: bool,
+    /// `common.osarch` names arm64: on an arm64 device the client runs that Linux build natively.
+    pub linux_arm64: bool,
     pub depots: Vec<PlannedDepot>,
     pub shared_refs: Vec<SharedRef>,
     pub shared: Vec<SharedDepot>,
@@ -78,6 +80,7 @@ impl AppPlan {
             "buildId": self.build_id,
             "language": self.language,
             "linuxBuild": self.linux_build,
+            "linuxArm64": self.linux_arm64,
             "downloadBytes": self.download_bytes(),
             "installBytes": self.install_bytes(),
             "depots": self.depots.iter().map(|d| json!({
@@ -317,6 +320,10 @@ pub fn plan_app_for(
         linux_build: str_at(appinfo, &["common", "oslist"])
             .split(',')
             .any(|os| os.trim().eq_ignore_ascii_case("linux")),
+        linux_arm64: {
+            let arch = str_at(appinfo, &["common", "osarch"]).to_ascii_lowercase();
+            arch.contains("arm64") || arch.contains("aarch64")
+        },
         ..Default::default()
     };
     if plan.install_dir.is_empty() {
@@ -744,7 +751,14 @@ pub mod tests {
             r#""appinfo" { "common" { "oslist" "windows,linux" } "config" { "installdir" "X" } "depots" {
                 "1" { "config" { "oslist" "windows" } "manifests" { "public" { "gid" "1" "size" "1" } } } } }"#,
         );
-        assert!(plan_app(1, &info, &HashSet::new(), None, "english").unwrap().linux_build);
+        let plan = plan_app(1, &info, &HashSet::new(), None, "english").unwrap();
+        assert!(plan.linux_build);
+        assert!(!plan.linux_arm64);
+        let arm = parse(
+            r#""appinfo" { "common" { "oslist" "windows,linux" "osarch" "arm64" } "config" { "installdir" "X" } "depots" {
+                "1" { "config" { "oslist" "windows" } "manifests" { "public" { "gid" "1" "size" "1" } } } } }"#,
+        );
+        assert!(plan_app(1, &arm, &HashSet::new(), None, "english").unwrap().linux_arm64);
     }
 
     /// Shaped like Cyberpunk 2077's (1091500): Windows and macOS depots, a language pack per OS, and an
