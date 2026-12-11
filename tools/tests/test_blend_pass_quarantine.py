@@ -3,13 +3,18 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.tests.test_framegen_queue import HEADERS, SRC
-from tools.tests.test_vk_terminal_callers import vulkan_include
+# From the root as tools.tests.<name>, or with this folder on the path (CI, direct runs, another `tools` package).
+try:
+    from tools.tests.test_framegen_queue import HEADERS, SRC
+    from tools.tests.test_vk_terminal_callers import vulkan_include
+except ModuleNotFoundError as e:
+    if e.name not in ('tools', 'tools.tests'):
+        raise
+    from test_framegen_queue import HEADERS, SRC
+    from test_vk_terminal_callers import vulkan_include
 
 HARNESS = r'''
 #include "blend_pass.c"
