@@ -119,6 +119,9 @@ object StorageScan {
 
     fun measure(file: File): Long = Walker().measure(file)
 
+    /** Null when [dir] cannot be listed, so an unreadable or ejected card is not taken for an empty folder. */
+    fun measureFolder(dir: File): Long? = if (dir.list() == null) null else measure(dir)
+
     fun sizeKey(manifest: SteamStorage.Manifest) = "${manifest.file.path}|${manifest.file.lastModified()}"
 
     /** [known] holds the game and workshop bytes of removable-storage games already measured, by [sizeKey]. */

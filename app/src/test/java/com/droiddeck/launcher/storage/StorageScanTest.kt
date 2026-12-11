@@ -39,6 +39,11 @@ class StorageScanTest {
         assertEquals(4096L, second.game)
     }
 
+    @Test fun aFolderThatCannotBeListedIsNotMeasuredAsEmpty() {
+        assertEquals(null, StorageScan.measureFolder(File(tmp.root, "ejected")))
+        assertTrue(StorageScan.measureFolder(tmp.newFolder("empty")) != null)
+    }
+
     private fun manifest(id: Int, dir: String) = "\"appid\" \"$id\"\n\"StateFlags\" \"4\"\n\"installdir\" \"$dir\"\n"
 
     @Test fun eachClientsLeftoversAreCheckedAgainstItsOwnGames() {

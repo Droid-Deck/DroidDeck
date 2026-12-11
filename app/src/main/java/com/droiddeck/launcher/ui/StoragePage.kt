@@ -657,7 +657,8 @@ private fun GamesView(report: StorageReport, sessionRunning: Boolean, a: FrontEn
         else -> report.games
     }
     val max = report.games.maxOfOrNull { it.total }?.coerceAtLeast(1) ?: 1
-    SubHeader(stringResource(R.string.storage_games), stringResource(R.string.storage_games_with_data, gb(report.games.sumOf { it.total })), onBack)
+    val measured = gb(report.games.sumOf { it.total }) + if (report.games.all { it.sized }) "" else "+"
+    SubHeader(stringResource(R.string.storage_games), stringResource(R.string.storage_games_with_data, measured), onBack)
     Box(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
         SheetChips(listOf(stringResource(R.string.storage_sort_largest), stringResource(R.string.storage_sort_least_played), stringResource(R.string.storage_sort_sd)), sort, null) { sort = it }
     }
@@ -1001,7 +1002,7 @@ private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onBack:
     var confirmKept by remember { mutableStateOf<KeptPrefix?>(null) }
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var confirmBulk by remember { mutableStateOf(false) }
-    val games = report.games.filter { it.data >= ONE_MB || it.prefixDir != null }.sortedByDescending { it.data }
+    val games = report.games.filter { it.data >= ONE_MB || it.prefixDir != null || !it.sized }.sortedByDescending { it.data }
     val leftovers = report.leftovers.sortedByDescending { it.bytes }
     val safe = leftovers.filter { it.safe }
     val unsure = leftovers.filter { !it.safe }
@@ -1035,7 +1036,7 @@ private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onBack:
         games.forEachIndexed { i, g ->
             val key = gameKey(g)
             ItemRow(
-                gameName(g), stringResource(R.string.storage_data_parts, gb(g.prefix), gb(g.shaders), if (g.sized) gb(g.workshop) else "…"), g.data, i == games.lastIndex,
+                gameName(g), stringResource(R.string.storage_data_parts, gb(g.prefix), gb(g.shaders), if (g.sized) gb(g.workshop) else "…"), if (g.sized) g.data else -1, i == games.lastIndex,
                 selected = key in picked, selectable = !busy && (g.prefixDir != null || g.shaders > 0), onSelect = { toggle(key) }, stack = true,
                 action = {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

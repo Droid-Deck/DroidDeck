@@ -61,20 +61,32 @@ object StorageState {
         }, "storage-store-sizes").start()
     }
 
+    /** Game bytes, workshop bytes and when they were measured, by [StorageScan.sizeKey]. */
     private val cardSizes = java.util.concurrent.ConcurrentHashMap<String, LongArray>()
+    private val cardFailures = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var measuringCards = false
+
+    // The manifest does not change when files inside the install folder do, so a size is measured again once it is old.
+    private fun cardSizeWanted(key: String, now: Long): Boolean =
+        key !in cardFailures && cardSizes[key].let { it == null || now - it[2] >= FRESH_MS }
 
     private fun measureCardGames() {
         val current = report ?: return
         if (measuringCards) return
-        val wanted = current.games.mapNotNull { g -> g.sizeKey?.takeIf { !g.sized && !cardSizes.containsKey(it) }?.let { it to g } }
+        val now = System.currentTimeMillis()
+        val wanted = current.games.mapNotNull { g -> g.sizeKey?.takeIf { cardSizeWanted(it, now) }?.let { it to g } }
         if (wanted.isEmpty()) return
         measuringCards = true
         Thread({
             val started = android.os.SystemClock.elapsedRealtime()
-            fun size(dir: java.io.File?) = dir?.let { runCatching { StorageScan.measure(it) }.getOrDefault(0L) } ?: 0L
             for ((key, g) in wanted) {
-                cardSizes[key] = longArrayOf(size(g.gameDir), size(g.workshopDir))
+                val game = g.gameDir.let { if (it == null) 0L else StorageScan.measureFolder(it) }
+                val workshop = g.workshopDir.let { if (it == null) 0L else StorageScan.measureFolder(it) }
+                if (game == null || workshop == null) {
+                    cardFailures.add(key)
+                    continue
+                }
+                cardSizes[key] = longArrayOf(game, workshop, System.currentTimeMillis())
                 main.post { fillCardSizes() }
             }
             Log.i(TAG, "measured ${wanted.size} Steam games on removable storage in ${android.os.SystemClock.elapsedRealtime() - started} ms")
@@ -87,13 +99,12 @@ object StorageState {
 
     private fun fillCardSizes() {
         val current = report ?: return
-        if (current.games.none { !it.sized && measured(it) != null }) return
-        report = current.withGames(current.games.map { g ->
-            if (g.sized) g else measured(g)?.let { g.withSizes(it[0], it[1]) } ?: g
-        }.sortedByDescending { it.total })
+        val games = current.games.map { g ->
+            g.sizeKey?.let { cardSizes[it] }?.takeIf { it[0] != g.game || it[1] != g.workshop }?.let { g.withSizes(it[0], it[1]) } ?: g
+        }
+        if (games.indices.all { games[it] === current.games[it] }) return
+        report = current.withGames(games.sortedByDescending { it.total })
     }
-
-    private fun measured(g: GameUsage): LongArray? = g.sizeKey?.let { cardSizes[it] }
 
     private fun scan(app: Context): StorageReport = StorageScan.scan(app, cardSizes)
 
@@ -113,6 +124,7 @@ object StorageState {
         measureStoreGames(app)
         val cards = result.games.mapNotNullTo(HashSet()) { it.sizeKey }
         cardSizes.keys.retainAll(cards)
+        cardFailures.clear()
         fillCardSizes()
         measureCardGames()
     }
