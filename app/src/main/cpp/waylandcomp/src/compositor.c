@@ -3289,6 +3289,8 @@ static void render_scene(void) {
         static int fell_back;
         vkp_apply_window_request();
         sc_layer_hide_overlay();
+        /* The HDR pass waits for the GPU and is never queued, so it has no generation budget: not the one route 0 left. */
+        if (framegen) vkp_framegen_set_room(0.0f);
         const int generated = framegen ? sc_layer_present_generated(dl.d, dl.n, &hs.hf, w, h, 1, hs.color) : 0;
         if (framegen) g_framegen_layer = generated >= 0;
         if (generated > 0 && g_framegen_layer_said != 3) {

@@ -149,6 +149,21 @@ int main(void) {
         self.assertEqual((at40, at60, menu, at30), (120, 120, 200, 90))
         self.assertTrue(118 <= after_menu <= 126 and 118 <= at45 <= 126, (after_menu, at45))
 
+    def test_each_route_that_generates_on_the_layer_sets_its_own_budget(self):
+        # A source check: render_scene needs the whole compositor. The budget is kept between frames, so a route that
+        # generates frames on the game's layer without setting it would use the one the last route left.
+        text = (SRC / 'compositor.c').read_text()
+        start = text.index('static void render_scene(void) {')
+        scene = text[start:text.index('\n}\n', start)]
+        calls = []
+        for opener, budget in (('if (hdr_route == 1) {', 'vkp_framegen_set_room(0.0f)'),
+                               ('} else if (hdr_route == 0 || hdr_route == 3) {', 'vkp_framegen_set_room(')):
+            begin = scene.index(opener)
+            call = scene.index('sc_layer_present_generated(', begin)
+            calls.append(call)
+            self.assertIn(budget, scene[begin:call], opener)
+        self.assertEqual(scene.count('sc_layer_present_generated('), len(calls))
+
 
 if __name__ == '__main__':
     unittest.main()
