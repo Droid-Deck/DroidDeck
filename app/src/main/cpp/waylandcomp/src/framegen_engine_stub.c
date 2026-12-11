@@ -76,6 +76,8 @@ uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer cmd, const VkImage *images, cons
 void fge_lsfg_npu_queue_drop(void) {}
 int fge_lsfg_npu_answer_fd(void) { return -1; }
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) { (void)cb; }
+void fge_lsfg_npu_set_hud_hold(int on) { (void)on; }
+void fge_lsfg_npu_t2_set_rot(int rot) { (void)rot; }
 int fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h) { (void)w; (void)h; return 0; }
 int fge_lsfg_npu_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, uint32_t w, uint32_t h,
                            uint32_t planned, uint32_t serial) {

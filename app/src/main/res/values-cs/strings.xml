@@ -62,6 +62,8 @@
     <string name="lsfg_npu_unavailable">Aplikace nemohou používat NPU tohoto zařízení</string>
     <string name="lsfg_npu_dll">Tato verze Lossless Scaling s NPU nefunguje</string>
     <string name="lsfg_npu_failed">Modul NPU se nespustil</string>
+    <string name="lsfg_npu_hud_hold_title">Uchování HUD (BacterIA)</string>
+    <string name="lsfg_npu_hud_hold_hint">Chrání statické prvky HUD před zkreslením pomocí neuronového modelu BacterIA na NPU.</string>
     <string name="hud_fg_unsupported">%1$s: nepodporováno</string>
     <string name="hud_fg_failed">%1$s: chyba enginu</string>
     <string name="hud_fg_needs_lossless">%1$s: vyžaduje Lossless Scaling</string>

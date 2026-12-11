@@ -62,6 +62,8 @@
     <string name="lsfg_npu_unavailable">Aplikasi tidak boleh menggunakan NPU peranti ini</string>
     <string name="lsfg_npu_dll">Versi Lossless Scaling ini tidak berfungsi dengan NPU</string>
     <string name="lsfg_npu_failed">Enjin NPU tidak bermula</string>
+    <string name="lsfg_npu_hud_hold_title">Tahan HUD (BacterIA)</string>
+    <string name="lsfg_npu_hud_hold_hint">Melindungi elemen HUD statik daripada herotan menggunakan model neural BacterIA pada NPU.</string>
     <string name="hud_fg_unsupported">%1$s: tidak disokong</string>
     <string name="hud_fg_failed">%1$s: enjin gagal</string>
     <string name="hud_fg_needs_lossless">%1$s: memerlukan Lossless Scaling</string>

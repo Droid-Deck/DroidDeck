@@ -13,6 +13,7 @@ void vkp_framegen_set_engine(int kind);
 void vkp_framegen_set_armed(int armed, int multiplier, int target_fps);
 void vkp_framegen_set_lsfg_cache_path(const char *path);
 void vkp_framegen_set_lsfg_npu(int on, const char *dsp_dir, const char *params_dir);
+void vkp_framegen_set_lsfg_npu_hud_hold(int on);
 /* 1 with LSFG's motion estimation on the NPU. */
 int vkp_framegen_lsfg_npu(void);
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz);
@@ -96,14 +97,17 @@ typedef struct fge_t2_callbacks {
 typedef struct fge_t2_done {
     uint32_t w, h;
     int ngen;                         /* 0..VKP_FG_MAX_GENERATIONS generated linear AHBs finished by DSP */
+    int out_rot;                      /* 0=landscape, 1=90 CW portrait (h x w), 3=270 CW portrait (h x w) */
     int real_ready;                   /* 1 when the real input GPU fence completed; 0 if input wait failed */
     fge_t2_buf gen[3];                /* finished generated display AHBs (cache-flushed by DSP) */
     fge_t2_buf real;                  /* the real linear input AHB (finished by GPU detile blit) */
+    fge_t2_buf real_rot;              /* pre-rotated real display AHB (slot_id >= 0 when out_rot != 0) */
 } fge_t2_done;
 #endif
 #endif
 
 void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb);
+void vkp_framegen_t2_set_rot(int rot);
 int  vkp_framegen_t2_supported(int w, int h);
 int  vkp_framegen_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, int w, int h);
 int  vkp_framegen_t2_take(int make_room, fge_t2_done *out);

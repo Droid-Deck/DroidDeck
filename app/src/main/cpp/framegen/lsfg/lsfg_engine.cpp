@@ -330,6 +330,7 @@ float Engine::sourceRate() const { return pacer_.Stats().source_rate; }
 
 void Engine::forgetTargets() {
     if (chain_) chain_->ForgetTargets();
+    npu_.forgetTargets();
 }
 
 void Engine::reset() {

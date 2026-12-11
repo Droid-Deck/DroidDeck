@@ -62,6 +62,8 @@
     <string name="lsfg_npu_unavailable">Apps kan ikke bruge denne enheds NPU</string>
     <string name="lsfg_npu_dll">Denne version af Lossless Scaling virker ikke med NPU\'en</string>
     <string name="lsfg_npu_failed">NPU-motoren startede ikke</string>
+    <string name="lsfg_npu_hud_hold_title">HUD-fastholdelse (BacterIA)</string>
+    <string name="lsfg_npu_hud_hold_hint">Beskytter statiske HUD-elementer mod forvrængning med den neurale BacterIA-model på NPU\'en.</string>
     <string name="hud_fg_unsupported">%1$s: ikke understøttet</string>
     <string name="hud_fg_failed">%1$s: motoren fejlede</string>
     <string name="hud_fg_needs_lossless">%1$s: kræver Lossless Scaling</string>

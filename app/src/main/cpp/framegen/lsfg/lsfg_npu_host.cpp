@@ -4,9 +4,11 @@
 
 #include <fcntl.h>
 #include <sys/eventfd.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
@@ -90,6 +92,15 @@ int waitInputs(void*, uint64_t token, int ms) {
 void answered(void*) {
     const uint64_t one = 1;
     (void)!write(g_answerFd, &one, sizeof one);
+}
+
+// The file an fd names (each DMA-BUF is its own inode): false when the fd is closed.
+bool fileOf(int fd, uint64_t* dev, uint64_t* ino) {
+    struct stat st{};
+    if (fd < 0 || fstat(fd, &st) != 0) return false;
+    *dev = (uint64_t)st.st_dev;
+    *ino = (uint64_t)st.st_ino;
+    return true;
 }
 
 bool engage() {
@@ -219,6 +230,14 @@ void NpuHost::configureBudget(uint32_t multiplier, uint32_t targetRate, float re
 }
 
 bool NpuHost::enabled() const { return on_ && vkd.CmdCopyImageToBuffer && vkd.CmdCopyBufferToImage; }
+
+void NpuHost::setHudHold(bool on) {
+    if (hudHold_ != on) {
+        hudHold_ = on;
+        NLOG("LSFG Native: BacterIA HUD hold %s", on ? "on" : "off");
+    }
+    if (g_pipe) lsfg_npu_pipe_set_bacteria(g_pipe, on ? 1 : 0);
+}
 
 VkExtent2D NpuHost::fit(VkExtent2D extent, VkExtent2D asked) const {
     const bool same = fit_.width && fitFor_.width == extent.width && fitFor_.height == extent.height
@@ -417,12 +436,110 @@ bool NpuHost::attach(LsfgChain* chain, VkExtent2D extent) {
     }
     x_.mip_direct = 0;
     x_.mot_direct = 0;
+    x_.bac_in = nullptr;
+    x_.bac_out = nullptr;
+    x_.bac_w = 0;
+    x_.bac_h = 0;
+    x_.bac_on = 0;
+    x_.bac_reset = 0;
+    bacTried_ = false;
+    bacWasOn_ = false;
+    bacSkipLogged_ = false;
     for (int g = 0; g < LSFG_NPU_GENS; g++)
         for (int i = 0; i < LSFG_NPU_IMAGES; i++)
             x_.mot[g][i] = reinterpret_cast<uint16_t*>(out_.map + motOff_[g][i]);
     chain_ = chain;
     extent_ = extent;
+    if (g_pipe) lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
     return true;
+}
+
+bool NpuHost::bacFitsService() {
+    if (!g_pipe || !lsfg_npu_pipe_bac_ok(g_pipe)) return false;
+    const lsfg_npu_msg* L = lsfg_npu_pipe_layout(g_pipe);
+    if (!L || L->t2[1] <= 0 || L->t2[2] <= 0 || L->t2[3] <= 0) return false;
+    const uint64_t cap = (uint64_t)L->t2[3];
+    if (LsfgBacteriaVk::formatSupported(extent_, format_, cap)) {
+        const uint64_t inB = LsfgBacteriaVk::packedInputBytes(extent_);
+        const uint64_t outB = (uint64_t)(extent_.width >> 2) * (uint64_t)(extent_.height >> 2);
+        if ((uint64_t)L->t2[1] + inB <= L->mem_size && (uint64_t)L->t2[2] + outB <= L->mem_size)
+            return true;
+    }
+    if (!bacSkipLogged_) {
+        bacSkipLogged_ = true;
+        const uint64_t need = (extent_.width >= 4 && extent_.height >= 4 &&
+                               (extent_.width & 3u) == 0 && (extent_.height & 3u) == 0)
+                              ? LsfgBacteriaVk::packedInputBytes(extent_) : 0;
+        NLOG("LSFG Native: BacterIA HUD hold skipped for %ux%u (fmt %u, needs %llu B, service capacity %d B)",
+             extent_.width, extent_.height, (unsigned)format_, (unsigned long long)need, L->t2[3]);
+    }
+    return false;
+}
+
+bool NpuHost::ensureBacNonQueued() {
+    if (bacVk_.nonQueueReady()) return true;
+    if (!device_ || !chain_) return false;
+    const lsfg_npu_msg* L = g_pipe ? lsfg_npu_pipe_layout(g_pipe) : nullptr;
+    const uint64_t cap = (L && L->t2[3] > 0) ? (uint64_t)L->t2[3] : 0;
+    if (!bacVk_.ready()) {
+        if (bacTried_) return false;
+        bacTried_ = true;
+        if (!bacVk_.init(*device_, extent_, format_, cap)) return false;
+    }
+    const VkDeviceSize bi = LsfgBacteriaVk::packBufferBytes(extent_);
+    const VkDeviceSize bo = LsfgBacteriaVk::w4BufferBytes(extent_);
+    if (!makeMem(bacIn_, bi, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) ||
+        !makeMem(bacOut_, bo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
+        freeMem(bacIn_);
+        freeMem(bacOut_);
+        return false;
+    }
+    bacVk_.bindNonQueued(*chain_, bacIn_.buffer, bacOut_.buffer);
+    x_.bac_in = bacIn_.map;
+    x_.bac_out = bacOut_.map;
+    x_.bac_w = extent_.width;
+    x_.bac_h = extent_.height;
+    return bacVk_.nonQueueReady();
+}
+
+bool NpuHost::ensureBacQueued() {
+    if (bacVk_.queueReady()) return true;
+    if (!device_ || !chain_ || !queueMade_) return false;
+    const lsfg_npu_msg* L = g_pipe ? lsfg_npu_pipe_layout(g_pipe) : nullptr;
+    const uint64_t cap = (L && L->t2[3] > 0) ? (uint64_t)L->t2[3] : 0;
+    if (!bacVk_.ready()) {
+        if (bacTried_) return false;
+        bacTried_ = true;
+        if (!bacVk_.init(*device_, extent_, format_, cap)) return false;
+    }
+    const VkDeviceSize bi = LsfgBacteriaVk::packBufferBytes(extent_);
+    const VkDeviceSize bo = LsfgBacteriaVk::w4BufferBytes(extent_);
+    VkBuffer inBufs[kFlights]{}, outBufs[kFlights]{};
+    bool ok = true;
+    for (uint64_t k = 0; k < kFlights && ok; k++) {
+        Flight& f = flight_[k];
+        ok = makeMem(f.bacIn, bi, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) &&
+             makeMem(f.bacOut, bo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        if (ok) {
+            inBufs[k] = f.bacIn.buffer;
+            outBufs[k] = f.bacOut.buffer;
+            f.x.bac_in = f.bacIn.map;
+            f.x.bac_out = f.bacOut.map;
+            f.x.bac_w = extent_.width;
+            f.x.bac_h = extent_.height;
+        }
+    }
+    if (!ok) {
+        for (Flight& f : flight_) {
+            freeMem(f.bacIn);
+            freeMem(f.bacOut);
+            f.x.bac_in = nullptr;
+            f.x.bac_out = nullptr;
+        }
+        return false;
+    }
+    bacVk_.bindQueued(*chain_, inBufs, outBufs);
+    return bacVk_.queueReady();
 }
 
 // Asks for the engine of this chain's flow size. Only with no frame inside it.
@@ -433,6 +550,7 @@ bool NpuHost::engineReady() {
         && lsfg_npu_pipe_start(g_pipe);
     setOpen(ready);
     if (ready) {
+        lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
         const int mfd = lsfg_npu_pipe_mem_fd(g_pipe);
         const uint64_t connId = lsfg_npu_pipe_conn_id(g_pipe);
         const lsfg_npu_msg* L = lsfg_npu_pipe_layout(g_pipe);
@@ -479,19 +597,29 @@ bool NpuHost::detach() {
     }
     if (!done) {
         // Left to the device's own teardown.
-        in_ = out_ = Mem{};
+        in_ = out_ = bacIn_ = bacOut_ = Mem{};
         rpcMem_ = RpcmemImport{};
-        for (Flight& f : flight_) f.in = f.out = Mem{};
+        for (Flight& f : flight_) f.in = f.out = f.bacIn = f.bacOut = Mem{};
+        bacVk_.abandon();
+    } else {
+        bacVk_.destroy();
     }
     freeRpcmem();
     freeMem(in_);
     freeMem(out_);
+    freeMem(bacIn_);
+    freeMem(bacOut_);
     if (done && queueMade_ && chain_) chain_->DropQueue();
     if (queueMade_)
         for (Flight& f : flight_) {
             freeMem(f.in);
             freeMem(f.out);
+            freeMem(f.bacIn);
+            freeMem(f.bacOut);
         }
+    bacTried_ = false;
+    bacWasOn_ = false;
+    bacSkipLogged_ = false;
     queueMade_ = queueRefused_ = false;
     chain_ = nullptr;
     refused_ = nullptr;
@@ -676,12 +804,20 @@ bool NpuHost::makeQueue() {
         for (int g = 0; g < LSFG_NPU_GENS; g++)
             for (int i = 0; i < LSFG_NPU_IMAGES; i++)
                 f.x.mot[g][i] = reinterpret_cast<uint16_t*>(f.out.map + motOff_[g][i]);
+        f.x.bac_in = nullptr;
+        f.x.bac_out = nullptr;
+        f.x.bac_w = 0;
+        f.x.bac_h = 0;
+        f.x.bac_on = 0;
+        f.x.bac_reset = 0;
     }
     if (!ok) {
         chain_->DropQueue();
         for (Flight& f : flight_) {
             freeMem(f.in);
             freeMem(f.out);
+            freeMem(f.bacIn);
+            freeMem(f.bacOut);
         }
     }
     queueMade_ = ok;
@@ -723,6 +859,7 @@ bool NpuHost::queueFrame(VkCommandBuffer cmd, VkImage source, uint64_t count, ui
     const bool going = queueOut_ != queueIn_;
     const bool follows = queuedLast_ && serial == lastSerial_ + 1;
     queuedLast_ = false;
+    t2EndHistory("a Tier 1 frame came between");
     if (!queues() || !vkp_pass_can_queue() || queueFull()) return false;
     planned = std::min({planned, capacity, genCap(), (uint32_t)LSFG_NPU_GENS});
     const bool asked = planned >= 1 && warm;
@@ -755,9 +892,12 @@ bool NpuHost::queueFrame(VkCommandBuffer cmd, VkImage source, uint64_t count, ui
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
     }
     picture.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
+    if (g_pipe) lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
+    const bool bacOn = service && hudHold_ && bacFitsService() && ensureBacQueued();
     if (service) {
         chain_->DispatchQueued(cmd, k);
         readMips(cmd, (int)k);
+        if (bacOn) bacVk_.dispatchPackQueued(cmd, (size_t)k, follows && queueIn_ > 0);
     }
     const VkFence done = vkp_pass_queue();
     if (done == VK_NULL_HANDLE) return true;   // the recording is closed: this frame is not shown
@@ -769,6 +909,9 @@ bool NpuHost::queueFrame(VkCommandBuffer cmd, VkImage source, uint64_t count, ui
     f.asked = asked && service;
     f.bare = !service;
     f.sentMs = nowMs();
+    f.x.bac_on = bacOn ? 1 : 0;
+    f.x.bac_reset = (bacOn && (!bacWasOn_ || !follows)) ? 1 : 0;
+    bacWasOn_ = bacOn;
     queueIn_++;
     queueFeed();
     queuedLast_ = true;
@@ -825,9 +968,11 @@ uint32_t NpuHost::queueOut(VkCommandBuffer cmd, const VkImage* images, const VkI
     picture.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
     uint32_t gn = ok && f.asked && a.sets > 0 ? (uint32_t)a.sets : 0;
     if (gn > capacity) gn = 0;
+    const bool bacBlend = a.bac_ok && hudHold_ && bacVk_.queueReady();
     for (uint32_t g = 0; g < gn; g++) {
         writeMotion(cmd, g, f.out.buffer);
         chain_->DispatchGenerateQueued(*device_, cmd, (size_t)k, gn, g, images[g], views[g], extent_);
+        if (bacBlend) bacVk_.dispatchBlendQueued(cmd, (size_t)k, images[g], views[g]);
     }
     if (posted) {
         lsfg_npu_pipe_account(p, &a, (int)gn, joinMs);
@@ -876,6 +1021,7 @@ void NpuHost::queueDrop(const char* why) {
 uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uint32_t planned, bool warm,
                         bool target, const VkImage* images, const VkImageView* views, uint32_t capacity,
                         uint32_t serial) {
+    t2EndHistory("a Tier 1 frame came between");
     lsfg_npu_pipe* p = g_pipe;
     if (!p) return 0;
     queueDrop("a frame could not be queued");
@@ -914,6 +1060,7 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
         inside_ = false;
         uint32_t gn = ok && keep && insideAsked_ && a.sets > 0 ? (uint32_t)a.sets : 0;
         if (gn > capacity) gn = 0;
+        const bool bacBlend = a.bac_ok && hudHold_ && bacVk_.nonQueueReady();
         for (uint32_t g = 0; g < gn; g++) {
             if (gn == 1 && a.mot_direct && rpcMem_.ok && lsfg_npu_pipe_layout(p)) {
                 writeMotionDirect(cmd, rpcMem_.buffer, lsfg_npu_pipe_layout(p));
@@ -922,6 +1069,7 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
             }
             chain_->SetTarget(*device_, gn, g, g, views[g]);
             chain_->DispatchGenerate(cmd, count - 1, gn, g, g, images[g], extent_);
+            if (bacBlend) bacVk_.dispatchBlendNonQueued(cmd, count - 1, images[g], views[g]);
         }
         lsfg_npu_pipe_account(p, &a, (int)gn, joinMs);
         if (lsfg_npu_pipe_frames(p) >= 120) lsfg_npu_pipe_log(p, kOverlappedLog);
@@ -951,6 +1099,11 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
     if (in) {
         chain_->DispatchMipmaps(cmd, count);
         readMips(cmd);
+        const bool bacOn = hudHold_ && bacFitsService() && ensureBacNonQueued();
+        if (bacOn) bacVk_.dispatchPackNonQueued(cmd, count, consecutive);
+        x_.bac_on = bacOn ? 1 : 0;
+        x_.bac_reset = (bacOn && (!bacWasOn_ || !consecutive)) ? 1 : 0;
+        bacWasOn_ = bacOn;
         pending_ = true;
         pendingCount_ = count;
         pendingNg_ = planned >= 1 ? (int)planned : 1;
@@ -999,19 +1152,52 @@ void NpuHost::setT2Callbacks(const lsfg_npu_t2_cb* cb) {
     if (lsfg_npu_pipe* p = pipe()) lsfg_npu_pipe_t2_set_cb(p, cb);
 }
 
+void NpuHost::setT2Rot(int rot) {
+    t2OutRot_ = (rot == 1 || rot == 3) ? rot : 0;
+    if (g_pipe) lsfg_npu_pipe_t2_set_rot(g_pipe, t2OutRot_);
+}
+
 bool NpuHost::t2Supported(VkExtent2D extent) {
     if (!enabled() || !chain_ || !device_ || !vkd.WaitForFences) return false;
     if (extent_.width != extent.width || extent_.height != extent.height) return false;
-    if (!t2Cb_.acquire_out || t2Refused_ || t2Failed_ || failed_) return false;
+    if (!t2Cb_.acquire_out || t2Failed_ || failed_) return false;
     if (t2CooldownUntilMs_ > 0.0 && nowMs() < t2CooldownUntilMs_) return false;
     if (!g_pipe) return false;
+    // A refused AHB map turns Tier 2 off for a while, not for the process: a new READY (a new engine session,
+    // or this host's first) starts clean, and inside one session Tier 2 is tried again once the cooldown runs out,
+    // up to kT2MaxRefusals refusals.
+    const uint64_t connId = lsfg_npu_pipe_conn_id(g_pipe);
+    if (connId != 0 && connId != t2ConnId_) {
+        t2ConnId_ = connId;
+        t2Refused_ = false;
+        t2MapRefusals_ = 0;
+        t2RefusedUntilMs_ = 0.0;
+        lsfg_npu_pipe_t2_clear_refused(g_pipe);
+    }
+    if (!t2Refused_ && lsfg_npu_pipe_t2_refused(g_pipe)) t2NoteRefusal();   // its answer was joined where none is read
+    if (t2Refused_) {
+        if (t2MapRefusals_ >= kT2MaxRefusals || nowMs() < t2RefusedUntilMs_) return false;
+        t2Refused_ = false;
+        lsfg_npu_pipe_t2_clear_refused(g_pipe);
+        NLOG("LSFG Native: trying Tier 2 again after a refused AHB map");
+    }
     if (!lsfg_npu_pipe_connected(g_pipe)) {
         if (inside_ || queueOut_ != queueIn_ || t2Out_ != t2In_) return false;
         if (!engineReady()) return false;
     }
     if (!lsfg_npu_pipe_t2_ok(g_pipe)) return false;
-    // Gate Tier 2 on estimated DSP frame time (measured on 4-HVX Hexagon V73 @ 1080p:
-    // 3.4 ms mipmaps + 5.3 ms flow + 19.6 ms/gen + 4.5 ms/extra delta, scaled by pixels and HVX threads).
+    lsfg_npu_pipe_t2_set_rot(g_pipe, t2OutRot_);
+    lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
+    // Gate Tier 2 on the estimated DSP time of one game frame. Per-stage costs on a 4-HVX Hexagon V73 at
+    // 1920x1080 with flow at 100 %: mipmaps 1.5 ms (0.85 ms at 1:1, 1.34 ms scaled), flow 8.5 ms (about flow
+    // pixels^0.8), 13.0 ms a generation (11.4-12.1 ms measured), 6.2 ms more a further generation, 0.75 ms per
+    // output frame when pre-rotating for a portrait panel (ngen + 1 outputs: generated + rotated real), plus
+    // 0.36 ms of cache work a frame call and 0.18 ms a further call. When BacterIA HUD hold is on (and supported
+    // by the engine), add 5.3 ms for pool + micro-CNN + first fused blend and 1.2 ms per additional generated
+    // frame (scaled by pixels and 4 / threads; measured +2.35 / +2.99 / +3.37 ms at 720p x2/x3/x4 on 4 HVX).
+    // At DroidDeck's 80 % flow scale this gives 20.8 ms (22.3 portrait) at 1080p x2 (fits 60 Hz, not 120 Hz),
+    // 9.9 ms (10.6 portrait) at 720p x2, 18.6 ms (19.6 portrait) at 720p x3, and 5.9 / 10.9 / 15.9 ms
+    // (6.6 / 11.4 / 16.6 portrait) at 540p x2/x3/x4.
     const int threads = std::max(lsfg_npu_pipe_threads(g_pipe), 1);
     const uint32_t ngen = budgetMult_ >= 2
         ? std::min<uint32_t>(budgetMult_ - 1, (uint32_t)LSFG_NPU_GENS)
@@ -1019,20 +1205,38 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
     const float hz = (budgetTarget_ > 0 && (budgetRefreshHz_ <= 0.0f || (float)budgetTarget_ < budgetRefreshHz_))
         ? (float)budgetTarget_
         : (budgetRefreshHz_ > 0.0f ? budgetRefreshHz_ : 60.0f);
-    const double pxScale = ((double)extent.width * (double)extent.height) / (1920.0 * 1080.0);
+    const double ref = 1920.0 * 1080.0;
+    const double pxScale = ((double)extent.width * (double)extent.height) / ref;
+    // The flow stage runs at the flow size this host asks the service for (the chain's finest flow level, set at
+    // attach); the chain's own size, the high side, only if that is somehow unset.
+    const double flowPx = x_.w[0] && x_.h[0] ? (double)x_.w[0] * (double)x_.h[0]
+                                             : (double)extent.width * (double)extent.height;
+    const double flowScale = flowPx / ref;
     const double thrScale = 4.0 / (double)threads;
-    const double estMs = (3.4 + 5.3 + (double)ngen * 19.6 + (double)(ngen - 1) * 4.5) * pxScale * thrScale;
+    const int rotActive = t2OutRot_ ? 1 : 0;
+    const double rotMs = rotActive ? (double)(ngen + 1) * 0.75 * pxScale * thrScale : 0.0;
+    const bool bacActive = hudHold_ && lsfg_npu_pipe_bac_ok(g_pipe) &&
+                           ((extent.width & 3u) == 0u) && ((extent.height & 3u) == 0u);
+    const double bacMs = bacActive ? (5.3 + (double)(ngen - 1) * 1.2) * pxScale * thrScale : 0.0;
+    const double estMs = (1.5 * pxScale + 8.5 * std::pow(flowScale, 0.8) + (double)ngen * 13.0 * pxScale
+                          + (double)(ngen - 1) * 6.2 * pxScale) * thrScale
+                         + rotMs + bacMs + 0.36 + (double)(ngen - 1) * 0.18;
     const double budgetMs = (1000.0 * (double)(ngen + 1) / (double)hz) * 0.80;
     if (estMs > budgetMs) {
         const int hzInt = (int)(hz + 0.5f);
+        const int bacFlag = bacActive ? 1 : 0;
         if (t2BudgetLoggedExt_.width != extent.width || t2BudgetLoggedExt_.height != extent.height ||
-            t2BudgetLoggedNgen_ != ngen || t2BudgetLoggedHz_ != hzInt || t2BudgetLoggedThreads_ != threads) {
+            t2BudgetLoggedNgen_ != ngen || t2BudgetLoggedHz_ != hzInt || t2BudgetLoggedThreads_ != threads ||
+            t2BudgetLoggedRot_ != rotActive || t2BudgetLoggedHudHold_ != bacFlag) {
             t2BudgetLoggedExt_ = extent;
             t2BudgetLoggedNgen_ = ngen;
             t2BudgetLoggedHz_ = hzInt;
             t2BudgetLoggedThreads_ = threads;
-            NLOG("LSFG Native: Tier 2 DSP estimate %.1f ms exceeds %.1f ms frame budget (%ux%u x%u @ %d Hz, %d HVX); using Tier 1",
-                 estMs, budgetMs, extent.width, extent.height, ngen + 1, hzInt, threads);
+            t2BudgetLoggedRot_ = rotActive;
+            t2BudgetLoggedHudHold_ = bacFlag;
+            NLOG("LSFG Native: Tier 2 DSP estimate %.1f ms exceeds %.1f ms frame budget (%ux%u x%u @ %d Hz, %d HVX%s%s); using Tier 1",
+                 estMs, budgetMs, extent.width, extent.height, ngen + 1, hzInt, threads,
+                 rotActive ? ", portrait rot" : "", bacActive ? ", HUD hold" : "");
         }
         return false;
     }
@@ -1042,9 +1246,17 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
 void NpuHost::t2Feed() {
     for (; t2Posted_ < t2In_; t2Posted_++) {
         const uint64_t k = t2Posted_ % kFlights;
-        const T2Flight& f = t2Flight_[k];
+        T2Flight& f = t2Flight_[k];
         if (f.bare) continue;
         if (!lsfg_npu_pipe_room(g_pipe)) return;
+        // Sent only while its fds still name the files they named when it was handed over.
+        uint64_t dev = 0, ino = 0;
+        if (!fileOf(f.in.fd, &dev, &ino) || dev != f.inFile.dev || ino != f.inFile.ino) {
+            f.bare = true;
+            continue;
+        }
+        if (f.hasPrev && (!fileOf(f.prev.fd, &dev, &ino) || dev != f.prevFile.dev || ino != f.prevFile.ino))
+            f.hasPrev = false;
         const uint64_t tok = g_t2InputsDone[k] != VK_NULL_HANDLE ? (kFlights + k + 1) : 0;
         if (!lsfg_npu_pipe_t2_post(g_pipe, tok, f.number, f.hasPrev ? &f.prev : nullptr, &f.in,
                                    f.extent.width, f.extent.height, kInputsMs, kDeadlineMs, f.generations)) {
@@ -1061,21 +1273,48 @@ void NpuHost::t2Bare() {
 
 bool NpuHost::t2Submit(const lsfg_npu_t2_buf* in, VkFence gpuFence, VkExtent2D extent, uint32_t planned,
                        uint32_t serial) {
-    if (!in || in->fd < 0 || in->stride < extent.width * 4u || (uint64_t)in->stride * extent.height > in->size)
+    uint64_t inDev = 0, inIno = 0;
+    if (!in || in->fd < 0 || in->stride < extent.width * 4u || (uint64_t)in->stride * extent.height > in->size ||
+        !fileOf(in->fd, &inDev, &inIno))
         return false;
     if (!t2Supported(extent) || t2Full()) return false;
+    if (g_pipe) lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
+    bacWasOn_ = false;
     if (queueOut_ != queueIn_) queueDrop("switching to Tier 2");
+    queuedLast_ = false;   // the next queued Tier 1 frame does not follow the last one
     if (inside_) { skip_ += 2; quiesce(); }
     g_device = device_->Handle();
-    const bool follows = t2Last_ && serial == lastSerial_ + 1;
-    if (!follows || (t2In_ && nowMs() - t2Flight_[(t2In_ - 1) % kFlights].sentMs > kStaleMs)) skip_ += 2;
+    // The last Tier 2 frame is this one's previous frame only if it came just before it, not long ago, at this size,
+    // and its buffer is still the file it was. Otherwise the engine's history starts again.
+    const T2Flight* last = t2In_ ? &t2Flight_[(t2In_ - 1) % kFlights] : nullptr;
+    const bool next = last && serial == lastSerial_ + 1;
+    const char* why = t2Last_ ? nullptr : t2Break_;
+    if (next && t2Last_) {
+        uint64_t dev = 0, ino = 0;
+        if (nowMs() - last->sentMs > kStaleMs)
+            why = "the last one is more than 250 ms old";
+        else if (last->extent.width != extent.width || last->extent.height != extent.height)
+            why = "the size changed";
+        else if (!fileOf(last->in.fd, &dev, &ino) || dev != last->inFile.dev || ino != last->inFile.ino)
+            why = "its buffer was freed";
+    }
+    const bool hasPrev = next && t2Last_ && !why;
+    if (next && why && (++t2Restarts_ <= 5 || t2Restarts_ % 100 == 0))
+        NLOG("LSFG Native: a Tier 2 frame without its previous frame (%s): the engine's history starts again (%llu so far)",
+             why, (unsigned long long)t2Restarts_);
+    t2Break_ = nullptr;
+    if (!hasPrev) skip_ += 2;
     lastSerial_ = serial;
     planned = std::min({planned, genCap(), (uint32_t)LSFG_NPU_GENS});
     const uint64_t k = t2In_ % kFlights;
     T2Flight& f = t2Flight_[k];
     f.in = *in;
-    f.hasPrev = follows && t2In_ > 0;
-    if (f.hasPrev) f.prev = t2Flight_[(t2In_ - 1) % kFlights].in;
+    f.inFile = FileId{inDev, inIno};
+    f.hasPrev = hasPrev;
+    if (hasPrev) {
+        f.prev = last->in;
+        f.prevFile = last->inFile;
+    }
     f.number = t2Count_++ + skip_;
     f.generations = (int)planned;
     f.bare = false;
@@ -1101,10 +1340,7 @@ bool NpuHost::t2Take(bool makeRoom, T2Done* out) {
         const bool ok = arrived && !t2Failed_;
         t2Owed_--;
         if (a.map_failed) {
-            if (!t2Refused_) {
-                t2Refused_ = true;
-                NLOG("LSFG Native: Tier 2 AHB DMA-BUF map refused by FastRPC/gralloc; falling back to Tier 1");
-            }
+            if (!t2Refused_) t2NoteRefusal();
             t2Bare();
         } else if (!ok) {
             if (a.map_timed_out) {
@@ -1123,16 +1359,22 @@ bool NpuHost::t2Take(bool makeRoom, T2Done* out) {
             t2CooldownUntilMs_ = 0.0;
         }
         const bool handGen = out != nullptr && ok && !a.map_failed && a.ngen > 0;
+        const bool handRealRot = out != nullptr && ok && !a.map_failed && a.out_rot != 0 && a.real_rot.slot_id >= 0;
         if (out) {
             *out = T2Done{};
             out->extent = f.extent;
             out->real = f.in;
             out->realReady = a.input_ok != 0;
+            out->outRot = handRealRot ? a.out_rot : 0;
+            out->realRot = handRealRot ? a.real_rot : lsfg_npu_t2_buf{-1, 0, 0, -1, nullptr};
             out->ngen = handGen ? std::min(a.ngen, (int)LSFG_NPU_GENS) : 0;
             for (int g = 0; g < out->ngen; g++) out->gen[g] = a.gen[g];
         }
         if (!handGen && a.ngen > 0 && t2Cb_.abort_out) {
             t2Cb_.abort_out(t2Cb_.ctx, a.gen, a.ngen);
+        }
+        if (!handRealRot && a.real_rot.slot_id >= 0 && t2Cb_.abort_out) {
+            t2Cb_.abort_out(t2Cb_.ctx, &a.real_rot, 1);
         }
     } else {
         bool ready = true;
@@ -1162,12 +1404,23 @@ void NpuHost::t2ForgetFd(int fd) {
     if (g_pipe && fd >= 0) lsfg_npu_pipe_t2_forget_fd(g_pipe, fd);
 }
 
+// The next Tier 2 frame has no previous frame: the last frame was not a Tier 2 one, or Tier 2 was let go. The flag goes
+// even with nothing on its way, or a Tier 2 frame after Tier 1 frames would take a buffer from before them.
+void NpuHost::t2EndHistory(const char* why) {
+    if (!t2Last_) return;
+    t2Last_ = false;
+    t2Break_ = why;
+}
+
 void NpuHost::t2Drop() {
+    t2EndHistory("Tier 2 was let go");
     if (t2Out_ == t2In_ && t2Owed_ == 0) return;
     for (; t2Owed_ > 0; t2Owed_--) {
         lsfg_npu_t2_answer a{};
         lsfg_npu_pipe_t2_join(g_pipe, &a);
+        if (a.map_failed && !t2Refused_) t2NoteRefusal();
         if (a.ngen > 0 && t2Cb_.abort_out) t2Cb_.abort_out(t2Cb_.ctx, a.gen, a.ngen);
+        if (a.real_rot.slot_id >= 0 && t2Cb_.abort_out) t2Cb_.abort_out(t2Cb_.ctx, &a.real_rot, 1);
     }
     if (t2Failed_) {
         t2Failed_ = false;
@@ -1175,8 +1428,23 @@ void NpuHost::t2Drop() {
         lsfg_npu_pipe_drop(g_pipe, "Tier 2 late or failed", 1);
     }
     t2Posted_ = t2Out_ = t2In_;
-    t2Last_ = false;
     skip_ += 2;
+}
+
+// A Tier 2 buffer map was refused: Tier 1 for 30 s, then 60, then 90, and after kT2MaxRefusals refusals in one engine
+// session Tier 1 until the next READY (each retry is a tier switch that gives up the frames in flight).
+void NpuHost::t2NoteRefusal() {
+    t2Refused_ = true;
+    t2MapRefusals_++;
+    if (t2MapRefusals_ >= kT2MaxRefusals) {
+        NLOG("LSFG Native: Tier 2 AHB DMA-BUF map refused %d times in this engine session; Tier 1 until the next one",
+             t2MapRefusals_);
+        return;
+    }
+    const double waitMs = 30000.0 * (double)t2MapRefusals_;
+    t2RefusedUntilMs_ = nowMs() + waitMs;
+    NLOG("LSFG Native: Tier 2 AHB DMA-BUF map refused by FastRPC/gralloc (%d in this engine session); "
+         "using Tier 1 for %.0f s", t2MapRefusals_, waitMs / 1000.0);
 }
 
 }  // namespace lsfg
