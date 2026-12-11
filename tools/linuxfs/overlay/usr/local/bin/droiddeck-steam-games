@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import runpy
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -137,12 +138,23 @@ def method(obj, slot, result, *args):
     return C.CFUNCTYPE(result, C.c_void_p, *args)(table[slot])
 
 
-def client_library(steam_root):
-    source = os.environ.get("DD_STEAMCLIENT_FROM")
+SDK_DEADLINE = 240
+
+
+def client_library(steam_root, env=os.environ):
+    if env.get("DD_STEAMCLIENT"):
+        return Path(env["DD_STEAMCLIENT"])
+    source = env.get("DD_STEAMCLIENT_FROM")
     if not source:
         return Path(steam_root) / "steamrtarm64/steamclient.so"
-    found = subprocess.run(shlex.split(source), capture_output=True, text=True, timeout=240)
-    folder = found.stdout.strip()
+    with subprocess.Popen(shlex.split(source), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          text=True, env=env, start_new_session=True) as found:
+        try:
+            folder = found.communicate(timeout=SDK_DEADLINE)[0].strip()
+        except subprocess.TimeoutExpired:
+            os.killpg(found.pid, signal.SIGKILL)
+            found.communicate()
+            folder = ""
     if found.returncode != 0 or not folder:
         raise RuntimeError("No Steam library of the running client's build")
     return Path(folder) / "steamclient.so"
@@ -274,7 +286,8 @@ def watch(steam_root, listing):
         elif candidates and (key != probed or now >= next_probe):
             probed, next_probe = key, now + 300
             try:
-                probe_env = dict(os.environ, HOME=os.environ["DD_STEAM_IPC_HOME"]) if os.environ.get("DD_STEAM_IPC_HOME") else None
+                probe_env = dict(os.environ, HOME=os.environ["DD_STEAM_IPC_HOME"]) if os.environ.get("DD_STEAM_IPC_HOME") else dict(os.environ)
+                probe_env["DD_STEAMCLIENT"] = str(client_library(steam_root, probe_env))
                 result = subprocess.run([sys.executable, __file__, "probe", steam_root,
                                          *map(str, sorted(set(candidates.values())))],
                                         capture_output=True, text=True, timeout=15, env=probe_env)
@@ -294,7 +307,7 @@ def watch(steam_root, listing):
                     pending = unimported(steam_root, snapshot, candidates)
                     account = snapshot["account"]
                     status = "matched %d/%d games; %d owned" % (len(candidates), len(games), sum(snapshot["owned"].values()))
-            except (OSError, ValueError, KeyError, StopIteration, subprocess.TimeoutExpired) as error:
+            except (OSError, ValueError, KeyError, StopIteration, RuntimeError, subprocess.TimeoutExpired) as error:
                 status = "ownership check unavailable: " + str(error)
                 failures += 1
                 next_probe = now + min(300, 30 * 2 ** failures)

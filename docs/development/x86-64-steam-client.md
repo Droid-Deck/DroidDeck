@@ -598,10 +598,12 @@ alone would then read as an installed client.
   x86 client through an arm64 `steamclient.so` of the x86 client's own build: a library of another build
   sends calls the client does not know (`Unknown IPC call` in its console log) and the caller crashes.
   `droiddeck-steam-x64 --arm-sdk` prints the folder that holds it: the arm64 client's `linuxarm64` when
-  both clients are the same build, otherwise `~/.droiddeck-x64/arm64-sdk/linuxarm64`, filled once per
-  build with the 17 MB SDK part of the arm64 channel that carries that build. The arm64 client itself
-  is left on its channel. The probe and the watcher ask for it before each check
-  (`DD_STEAMCLIENT_FROM`) and skip the check when there is none. Games run with `HOME=/root` and load
+  both clients are the same build, otherwise `~/.droiddeck-x64/arm64-sdk/<build>`, filled once per
+  build with the 17 MB SDK part of the arm64 channel that carries that build and moved into place
+  whole, so two fetches never mix builds. A fetch that ends after the x86 client changed build offers
+  nothing, and folders of older builds are removed. The arm64 client itself is left on its channel. The
+  watcher asks for it before each check (`DD_STEAMCLIENT_FROM`, up to 240 s, then the whole fetch is
+  stopped), hands the result to the probe, and skips the check when there is none. Games run with `HOME=/root` and load
   `~/.steam/sdk{64,32,arm64}/steamclient.so`, so an x86-64 session points `sdk64` and `sdk32` at the x86
   client's `linux64` and `linux32` and `sdkarm64` at that matched folder (`droiddeck-x64-arm-proton` checks
   it again before an ARM64 Proton game starts), and an arm64 session points all three back at its own

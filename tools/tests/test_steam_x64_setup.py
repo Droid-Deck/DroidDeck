@@ -109,7 +109,7 @@ curl() { cp "$2" "$4"; }
         self.assertFalse(part.exists())
 
 
-    def arm_sdk(self, client_build, channels, arm_build="", broken=False):
+    def arm_sdk(self, client_build, channels, arm_build="", broken=False, next_build="", race=""):
         steam = self.home / "x64/Steam"
         (steam / "package").mkdir(parents=True, exist_ok=True)
         (steam / "package/steam_client_steamdeck_publicbeta_steamrt64.manifest").write_text(
@@ -128,12 +128,12 @@ curl() { cp "$2" "$4"; }
                 f'"linuxarm64"\n{{\n\t"version" "{build}"\n\t"bins_sdk_linuxarm64_linuxarm64"\n\t{{\n'
                 f'\t\t"file" "{part.name}"\n\t\t"sha2" "{digest}"\n\t}}\n}}\n')
         helpers = '''
-curl() { echo "$6" >> "$FETCHED"; cp "$6" "$8"; }
+curl() { echo "$6" >> "$FETCHED"; cp "$6" "$8"; case "$6" in *.zip) [ -z "${NEXT_BUILD:-}" ] || sed -i "s/[0-9][0-9]*/$NEXT_BUILD/" "$STEAM_X64/package/steam_client_steamdeck_publicbeta_steamrt64.manifest"; [ -z "${RACE:-}" ] || { mkdir -p "$X64_HOME/arm64-sdk/$RACE"; echo first > "$X64_HOME/arm64-sdk/$RACE/marker"; echo "sdk $RACE" > "$X64_HOME/arm64-sdk/$RACE/steamclient.so"; };; esac; }
 droiddeck-steam-install() { echo "$ARM_BUILD"; }
 '''
         env = dict(os.environ, CDN=str(cdn), STEAM_X64=str(steam), X64_HOME=str(self.home / "x64"),
                    ARM_STEAM=str(arm), X64_CHANNEL="steamdeck_publicbeta", ARM_BUILD=arm_build,
-                   FETCHED=str(self.home / "fetched"))
+                   FETCHED=str(self.home / "fetched"), NEXT_BUILD=next_build, RACE=race)
         script = "\n".join((helpers, CLIENT_BUILD, ARM_SDK, "x64_arm_sdk"))
         return subprocess.run(["bash", "-eu", "-c", script], env=env, capture_output=True, text=True, timeout=10)
 
@@ -142,7 +142,7 @@ droiddeck-steam-install() { echo "$ARM_BUILD"; }
         result = self.arm_sdk("42", channels, arm_build="40")
         self.assertEqual(0, result.returncode, result.stderr)
         folder = Path(result.stdout.strip())
-        self.assertEqual(self.home / "x64/arm64-sdk/linuxarm64", folder)
+        self.assertEqual(self.home / "x64/arm64-sdk/42", folder)
         self.assertEqual("sdk 42", (folder / "steamclient.so").read_text())
         self.assertEqual("arm client", (self.home / "arm/Steam/linuxarm64/steamclient.so").read_text())
         self.assertEqual([], list((self.home / "x64/arm64-sdk").glob("fetch.*")))
@@ -156,6 +156,20 @@ droiddeck-steam-install() { echo "$ARM_BUILD"; }
         result = self.arm_sdk("43", {"": "43"})
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("sdk 43", (Path(result.stdout.strip()) / "steamclient.so").read_text())
+        self.assertEqual(["43"], sorted(p.name for p in (self.home / "x64/arm64-sdk").iterdir()))
+
+    def test_arm_sdk_fetched_while_the_client_changed_build_is_not_offered(self):
+        result = self.arm_sdk("42", {"publicbeta": "42"}, next_build="43")
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("", result.stdout)
+        self.assertEqual("sdk 42", (self.home / "x64/arm64-sdk/42/steamclient.so").read_text())
+
+    def test_arm_sdk_published_by_another_fetch_meanwhile_is_kept_whole(self):
+        result = self.arm_sdk("42", {"publicbeta": "42"}, race="42")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(str(self.home / "x64/arm64-sdk/42"), result.stdout.strip())
+        self.assertEqual(["marker", "steamclient.so"], sorted(p.name for p in (self.home / "x64/arm64-sdk/42").iterdir()))
+        self.assertEqual([], list((self.home / "x64/arm64-sdk").glob("fetch.*")))
 
     def test_arm_sdk_is_the_arm64_client_when_both_clients_are_one_build(self):
         result = self.arm_sdk("42", {}, arm_build="42")
@@ -172,7 +186,7 @@ droiddeck-steam-install() { echo "$ARM_BUILD"; }
         result = self.arm_sdk("42", {"publicbeta": "42"}, broken=True)
         self.assertEqual(1, result.returncode)
         self.assertEqual("", result.stdout)
-        self.assertFalse((self.home / "x64/arm64-sdk/linuxarm64/steamclient.so").exists())
+        self.assertFalse((self.home / "x64/arm64-sdk/42").exists())
 
 if __name__ == "__main__":
     unittest.main()

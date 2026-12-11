@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import runpy
 import tempfile
+import time
 import unittest
 import zlib
 from unittest.mock import Mock, patch
@@ -896,6 +897,13 @@ class SteamProbeTest(unittest.TestCase):
         library.CreateInterface.assert_called_once_with(b'SteamClient020', None)
 
 
+def gone(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except FileNotFoundError:
+        return True
+
+
 class ClientLibraryTest(unittest.TestCase):
     def test_the_selected_client_supplies_its_own_library(self):
         with patch.dict(os.environ, clear=False) as env:
@@ -905,6 +913,24 @@ class ClientLibraryTest(unittest.TestCase):
     def test_another_client_is_reached_through_the_library_its_build_names(self):
         with patch.dict(os.environ, {"DD_STEAMCLIENT_FROM": "echo /matched/linuxarm64"}):
             self.assertEqual(Path("/matched/linuxarm64/steamclient.so"), imports.client_library("/steam"))
+
+    def test_a_library_resolved_by_the_watcher_is_used_as_given(self):
+        with patch.dict(os.environ, {"DD_STEAMCLIENT": "/given/steamclient.so", "DD_STEAMCLIENT_FROM": "false"}):
+            self.assertEqual(Path("/given/steamclient.so"), imports.client_library("/steam"))
+
+    def test_a_selection_past_its_deadline_is_stopped_with_everything_it_started(self):
+        with tempfile.TemporaryDirectory() as work:
+            pid = Path(work) / "pid"
+            source = f"sh -c 'sleep 30 & echo $! > {pid}; wait'"
+            with patch.dict(os.environ, {"DD_STEAMCLIENT_FROM": source}), patch.object(imports, "SDK_DEADLINE", 1):
+                with self.assertRaises(RuntimeError):
+                    imports.client_library("/steam")
+            child = int(pid.read_text())
+            for _ in range(50):
+                if gone(child):
+                    break
+                time.sleep(0.1)
+            self.assertTrue(gone(child))
 
     def test_no_library_is_loaded_when_none_matches_the_running_client(self):
         for source in ("false", "true"):

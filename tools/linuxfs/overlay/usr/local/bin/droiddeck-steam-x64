@@ -54,7 +54,7 @@ x64_build() {
 }
 
 x64_arm_sdk() (
-  local build arm_build sdk=$X64_HOME/arm64-sdk branch work file sum
+  local build arm_build sdk=$X64_HOME/arm64-sdk branch work file sum old
   build=$(x64_build)
   [ -n "$build" ] || exit 1
   arm_build=$(XDG_DATA_HOME=${ARM_STEAM%/Steam} droiddeck-steam-install --build 2>/dev/null || true)
@@ -62,11 +62,11 @@ x64_arm_sdk() (
     echo "$ARM_STEAM/linuxarm64"
     exit 0
   fi
-  if [ "$(cat "$sdk/build" 2>/dev/null || true)" = "$build" ] && [ -f "$sdk/linuxarm64/steamclient.so" ]; then
-    echo "$sdk/linuxarm64"
+  if [ -f "$sdk/$build/steamclient.so" ]; then
+    echo "$sdk/$build"
     exit 0
   fi
-  mkdir -p "$sdk/linuxarm64" || exit 1
+  mkdir -p "$sdk" || exit 1
   work=$(mktemp -d "$sdk/fetch.XXXXXX") || exit 1
   trap 'rm -rf "$work"' EXIT
   for branch in "$X64_CHANNEL" publicbeta steamdeck_stable ""; do
@@ -82,10 +82,12 @@ x64_arm_sdk() (
     sha256sum -c --status <<< "$sum  $work/sdk.zip" || exit 1
     unzip -qo "$work/sdk.zip" 'linuxarm64/*' -d "$work" || exit 1
     [ -f "$work/linuxarm64/steamclient.so" ] || exit 1
-    rm -f "$sdk/build"
-    mv -f "$work"/linuxarm64/* "$sdk/linuxarm64/" || exit 1
-    echo "$build" > "$sdk/build"
-    echo "$sdk/linuxarm64"
+    mv -T "$work/linuxarm64" "$sdk/$build" 2>/dev/null || [ -f "$sdk/$build/steamclient.so" ] || exit 1
+    [ "$(x64_build)" = "$build" ] || exit 1
+    for old in "$sdk"/[0-9]*; do
+      [ -d "$old" ] && [ "${old##*/}" != "$build" ] && rm -rf -- "$old"
+    done
+    echo "$sdk/$build"
     exit 0
   done
   exit 1
