@@ -100,7 +100,12 @@ static long path_statx(int dirfd, const char *path, int flags, unsigned int mask
   return next_statx(dirfd, path, flags, mask, out);
 }
 
+void bl_inputudev_note_dlopen(const char *path, void *handle, void *(*open)(const char *, int))
+    __attribute__((weak, visibility("hidden")));
+
 void *dlopen(const char *filename, int flags) {
+  void *handle;
+
   if (!real_dlopen) {
     real_dlopen = (void *(*)(const char *, int))dlsym(RTLD_NEXT, "dlopen");
   }
@@ -109,7 +114,9 @@ void *dlopen(const char *filename, int flags) {
   if (basename && strcmp(basename, "vrclient.so") == 0) {
     flags &= ~RTLD_DEEPBIND;
   }
-  return real_dlopen(filename, flags);
+  handle = real_dlopen != NULL ? real_dlopen(filename, flags) : NULL;
+  if (handle != NULL && bl_inputudev_note_dlopen != NULL) bl_inputudev_note_dlopen(filename, handle, real_dlopen);
+  return handle;
 }
 
 int dd_fsync_syscall(long number, const long *args, long *ret) __attribute__((visibility("hidden")));
@@ -133,7 +140,7 @@ static struct robust_list_head *thread_robust_head(void) {
     if ((uintptr_t)candidate & (sizeof(void *) - 1)) {
       continue;
     }
-    if (process_vm_readv(getpid(), &local, 1, &remote, 1, 0) != (ssize_t)sizeof(copy)) {
+    if (process_vm_readv(gettid(), &local, 1, &remote, 1, 0) != (ssize_t)sizeof(copy)) {
       continue;
     }
     uintptr_t entry = (uintptr_t)copy.list.next;
@@ -354,6 +361,8 @@ int dd_openat2(int dirfd, const char *path, void *how, size_t size) {
 
 int dd_writewatch_syscall(long number, const long *args, long (*real)(long, ...), long *rc) __attribute__((visibility("hidden")));
 int dd_clock_syscall(long number, const long *args, long (*real)(long, ...), long *ret) __attribute__((visibility("hidden")));
+// Weak: this file is also built without the pid map (the vrclient loader, the tests of single preloads).
+int dd_pid_syscall(long number, const long *args, long *ret) __attribute__((weak, visibility("hidden")));
 
 long syscall(long number, ...) {
   va_list ap;
@@ -374,6 +383,9 @@ long syscall(long number, ...) {
     return 0;
   }
   long handled;
+  if (dd_pid_syscall && dd_pid_syscall(number, args, &handled)) {
+    return handled;
+  }
   if (dd_fsync_syscall(number, args, &handled)) {
     return handled;
   }

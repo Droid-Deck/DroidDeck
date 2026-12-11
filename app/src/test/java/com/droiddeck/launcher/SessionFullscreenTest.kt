@@ -35,8 +35,12 @@ class SessionFullscreenTest {
 
     @Test fun cutoutPolicyMatchesTheLauncherFullscreenState() {
         assertEquals(
-            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES,
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS,
             sessionDisplayCutoutMode(fullscreen = true),
+        )
+        assertEquals(
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES,
+            sessionDisplayCutoutMode(fullscreen = true, sdk = 29),
         )
         assertEquals(
             WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT,

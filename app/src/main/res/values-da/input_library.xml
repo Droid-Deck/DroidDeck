@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Rediger på skærmen</string>
     <string name="input_saved_layouts">Gemte layouts…</string>
     <string name="input_saved_layouts_hint">Vælg et layout, eller opret dit eget</string>
-    <string name="input_second_screen_enable">Vælg Profilbetjening i sekundærskærmens sessionsmenu. Valgene Profil og Sekundær skærm i controllermenuen bestemmer, hvilken betjening der vises.</string>
     <string name="input_assign_actions">Knaphandlinger</string>
     <string name="input_shared_with">Delt med %1$s. Ændringer gælder også for disse profiler.</string>
     <string name="input_reuse">Genbrug indstillinger</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profil</string>
     <string name="input_mouse_gestures">Musetouchpadbevægelser</string>
     <string name="input_mouse_gestures_hint">Når tildelt musemarkøren: tryk for at klikke, hold for at trække, og rul med to fingre.</string>
-    <string name="input_quick_override_hint">%1$s har en tilsidesættelse af hurtigmenuen. Vælg Auto for at bruge dens standardprofil og alle tre gemte dele.</string>
     <string name="input_route_local">DroidDeck-input</string>
     <string name="input_axis_action_hint" formatted="false">Holdes, mens styrepinden flyttes i en vilkårlig retning: tryk over 55 %, slip under 35 %. Brug Retningstaster til at tildele hver retning separat. DroidDeck-kommandoer kører én gang pr. udsving. Stikklikket konfigureres separat.</string>
     <string name="input_contact_action_hint">Holdes, mens du rører touchpadden; slippes, når du løfter fingeren. DroidDeck-kommandoer kører én gang pr. berøring. Touchpadklikket konfigureres separat.</string>
@@ -103,7 +101,6 @@
     <string name="input_shortcut_back_modes">Tilbage · to gange i Steam, én gang på skrivebordet</string>
     <string name="input_shortcut_hold_hint">I Steam-tilstand. Hvis du holder Tilbage, åbnes hurtigadgang også.</string>
     <string name="input_restore_shortcut">Gendan standard</string>
-    <string name="input_second_mode_hint">Dit panelvalg huskes. Skrivebord åbner et andet arbejdsområde; det skifter ikke sessionen eller dens inputprofil.</string>
     <string name="input_virtual_controller">Virtuel controller</string>
     <string name="input_virtual_controller_hint">Den controllertype, som Steam eller spillet ser.</string>
     <string name="input_touchscreen">Berøringsskærm</string>

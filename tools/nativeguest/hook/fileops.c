@@ -323,10 +323,25 @@ int inotify_add_watch(int fd, const char *pathname, uint32_t mask) {
     char buf[PATH_MAX];
     const char *target = rewrite_path(pathname, buf, sizeof(buf));
     if (!orig_inotify_add_watch) return -1;
+    unsigned restores = __atomic_load_n(&g_watch_restores, __ATOMIC_ACQUIRE);
     int wd = orig_inotify_add_watch(fd, target, mask);
     if (wd < 0 && errno == ENOENT && (mask & IN_ONLYDIR)) {
         ensure_dir_exists(target);
         wd = orig_inotify_add_watch(fd, target, mask);
+    }
+    while (wd > 0) {
+        unsigned mine = watch_noted(fd, wd, mask, target);
+        unsigned now = __atomic_load_n(&g_watch_restores, __ATOMIC_ACQUIRE);
+        if (now == restores) break;
+        // A restore came after the kernel added the watch, maybe before it was noted and so not replayed:
+        // added again on the restored instance, which gives the replayed watch's number if it was. Not when
+        // another thread changed or removed the watch since: the replay carried that, the later state.
+        restores = now;
+        // a record that could not be made (no memory) is repaired too: the replay had nothing of it
+        if (mine && watch_seq_of(fd, wd) != mine) break;
+        int again = orig_inotify_add_watch(fd, target, mask & ~IN_MASK_CREATE);
+        if (again != wd) watch_forget(fd, wd);
+        wd = again;
     }
     return wd;
 }
@@ -418,6 +433,14 @@ int renameat2(int olddirfd, const char *oldpath, int newdirfd, const char *newpa
     return ret;
 }
 
+static ssize_t copy_readlink_result(char *buf, size_t bufsiz, const char *out, ssize_t ret) {
+    if (ret <= 0 || out == buf) return ret;
+    size_t n = (size_t)ret < bufsiz ? (size_t)ret : bufsiz;
+    memcpy(buf, out, n);
+    if (n < bufsiz) buf[n] = '\0';
+    return (ssize_t)n;
+}
+
 // Hook readlink
 ssize_t readlink(const char *pathname, char *buf, size_t bufsiz) {
     if (is_proc_self_exe(pathname)) {
@@ -431,19 +454,23 @@ ssize_t readlink(const char *pathname, char *buf, size_t bufsiz) {
     if (!orig_readlink) orig_readlink = (ssize_t (*)(const char *, char *, size_t))dlsym(RTLD_NEXT, "readlink");
     char pbuf[PATH_MAX];
     const char *target = rewrite_path(pathname, pbuf, sizeof(pbuf));
-    ssize_t ret = orig_readlink ? orig_readlink(target, buf, bufsiz) : -1;
+    char whole[PATH_MAX];
+    char *out = bufsiz && bufsiz < sizeof(whole) ? whole : buf;
+    size_t outsiz = out == whole ? sizeof(whole) : bufsiz;
+    ssize_t ret = orig_readlink ? orig_readlink(target, out, outsiz) : -1;
     if (ret < 0 && errno == ENOENT) {
         char alt[PATH_MAX];
         const char *retry = usrmerge_retry_path(target, alt, sizeof(alt));
-        if (retry) ret = orig_readlink(retry, buf, bufsiz);
+        if (retry) ret = orig_readlink(retry, out, outsiz);
     }
-    return postprocess_readlink(pathname, buf, ret, bufsiz);
+    return copy_readlink_result(buf, bufsiz, out, postprocess_readlink(pathname, out, ret, outsiz));
 }
 
 // Hook readlinkat
 ssize_t readlinkat(int dirfd, const char *pathname, char *buf, size_t bufsiz) {
     static ssize_t (*orig_readlinkat)(int, const char *, char *, size_t) = NULL;
     if (!orig_readlinkat) orig_readlinkat = (ssize_t (*)(int, const char *, char *, size_t))dlsym(RTLD_NEXT, "readlinkat");
+    const char *given = pathname;
     DDNATV_AT_REMAP(dirfd, pathname);
     // after the remap: "proc/self/exe" relative to a descriptor for "/" is /proc/self/exe as well
     {
@@ -459,13 +486,16 @@ ssize_t readlinkat(int dirfd, const char *pathname, char *buf, size_t bufsiz) {
     }
     char pbuf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? rewrite_path(pathname, pbuf, sizeof(pbuf)) : pathname;
-    ssize_t ret = orig_readlinkat ? orig_readlinkat(dirfd, target, buf, bufsiz) : -1;
+    char whole[PATH_MAX];
+    char *out = bufsiz && bufsiz < sizeof(whole) ? whole : buf;
+    size_t outsiz = out == whole ? sizeof(whole) : bufsiz;
+    ssize_t ret = orig_readlinkat ? orig_readlinkat(dirfd, target, out, outsiz) : -1;
     if (ret < 0 && errno == ENOENT && pathname && pathname[0] == '/') {
         char alt[PATH_MAX];
         const char *retry = usrmerge_retry_path(target, alt, sizeof(alt));
-        if (retry) ret = orig_readlinkat(dirfd, retry, buf, bufsiz);
+        if (retry) ret = orig_readlinkat(dirfd, retry, out, outsiz);
     }
-    return postprocess_readlink(pathname, buf, ret, bufsiz);
+    return copy_readlink_result(buf, bufsiz, out, postprocess_named_readlink(pathname, pathname == given ? pathname : NULL, out, ret, outsiz));
 }
 
 // Fortified readlink variants used by dpkg / update-alternatives
@@ -492,7 +522,7 @@ int is_selinux_enabled(void) { return 0; }
 ssize_t getxattr(const char *path, const char *name, void *value, size_t size) {
     static ssize_t (*orig_getxattr)(const char *, const char *, void *, size_t) = NULL;
     if (!orig_getxattr) orig_getxattr = (ssize_t (*)(const char *, const char *, void *, size_t))dlsym(RTLD_NEXT, "getxattr");
-    if (is_selinux_xattr(name)) {
+    if (is_selinux_xattr(name) || (name && strcmp(name, "security.capability") == 0)) {
         errno = ENODATA;
         return -1;
     }
@@ -503,7 +533,7 @@ ssize_t getxattr(const char *path, const char *name, void *value, size_t size) {
 ssize_t lgetxattr(const char *path, const char *name, void *value, size_t size) {
     static ssize_t (*orig_lgetxattr)(const char *, const char *, void *, size_t) = NULL;
     if (!orig_lgetxattr) orig_lgetxattr = (ssize_t (*)(const char *, const char *, void *, size_t))dlsym(RTLD_NEXT, "lgetxattr");
-    if (is_selinux_xattr(name)) {
+    if (is_selinux_xattr(name) || (name && strcmp(name, "security.capability") == 0)) {
         errno = ENODATA;
         return -1;
     }
@@ -530,7 +560,7 @@ ssize_t llistxattr(const char *path, char *list, size_t size) {
 ssize_t fgetxattr(int fd, const char *name, void *value, size_t size) {
     static ssize_t (*orig_fgetxattr)(int, const char *, void *, size_t) = NULL;
     if (!orig_fgetxattr) orig_fgetxattr = (ssize_t (*)(int, const char *, void *, size_t))dlsym(RTLD_NEXT, "fgetxattr");
-    if (is_selinux_xattr(name)) {
+    if (is_selinux_xattr(name) || (name && strcmp(name, "security.capability") == 0)) {
         errno = ENODATA;
         return -1;
     }
@@ -545,6 +575,7 @@ ssize_t flistxattr(int fd, char *list, size_t size) {
 }
 
 int setxattr(const char *path, const char *name, const void *value, size_t size, int flags) {
+    if (name && strcmp(name, "security.capability") == 0) return 0;
     static int (*orig_setxattr)(const char *, const char *, const void *, size_t, int) = NULL;
     if (!orig_setxattr) orig_setxattr = (int (*)(const char *, const char *, const void *, size_t, int))dlsym(RTLD_NEXT, "setxattr");
     char pbuf[PATH_MAX];
@@ -552,6 +583,7 @@ int setxattr(const char *path, const char *name, const void *value, size_t size,
 }
 
 int lsetxattr(const char *path, const char *name, const void *value, size_t size, int flags) {
+    if (name && strcmp(name, "security.capability") == 0) return 0;
     static int (*orig_lsetxattr)(const char *, const char *, const void *, size_t, int) = NULL;
     if (!orig_lsetxattr) orig_lsetxattr = (int (*)(const char *, const char *, const void *, size_t, int))dlsym(RTLD_NEXT, "lsetxattr");
     char pbuf[PATH_MAX];
@@ -559,6 +591,7 @@ int lsetxattr(const char *path, const char *name, const void *value, size_t size
 }
 
 int removexattr(const char *path, const char *name) {
+    if (name && strcmp(name, "security.capability") == 0) return 0;
     static int (*orig_removexattr)(const char *, const char *) = NULL;
     if (!orig_removexattr) orig_removexattr = (int (*)(const char *, const char *))dlsym(RTLD_NEXT, "removexattr");
     char pbuf[PATH_MAX];
@@ -566,10 +599,25 @@ int removexattr(const char *path, const char *name) {
 }
 
 int lremovexattr(const char *path, const char *name) {
+    if (name && strcmp(name, "security.capability") == 0) return 0;
     static int (*orig_lremovexattr)(const char *, const char *) = NULL;
     if (!orig_lremovexattr) orig_lremovexattr = (int (*)(const char *, const char *))dlsym(RTLD_NEXT, "lremovexattr");
     char pbuf[PATH_MAX];
     return orig_lremovexattr ? orig_lremovexattr(rewrite_path(path, pbuf, sizeof(pbuf)), name) : -1;
+}
+
+int fsetxattr(int fd, const char *name, const void *value, size_t size, int flags) {
+    static int (*orig)(int, const char *, const void *, size_t, int) = NULL;
+    if (name && strcmp(name, "security.capability") == 0) return 0;
+    if (!orig) orig = dlsym(RTLD_NEXT, "fsetxattr");
+    return orig ? orig(fd, name, value, size, flags) : -1;
+}
+
+int fremovexattr(int fd, const char *name) {
+    static int (*orig)(int, const char *) = NULL;
+    if (name && strcmp(name, "security.capability") == 0) return 0;
+    if (!orig) orig = dlsym(RTLD_NEXT, "fremovexattr");
+    return orig ? orig(fd, name) : -1;
 }
 
 // Hook symlink
@@ -708,10 +756,8 @@ char *getcwd(char *buf, size_t size) {
     static char *(*orig_getcwd)(char *, size_t) = NULL;
     if (!orig_getcwd) orig_getcwd = (char *(*)(char *, size_t))dlsym(RTLD_NEXT, "getcwd");
     char *res = orig_getcwd ? orig_getcwd(buf, size) : NULL;
-    if (res) {
-        size_t len = strlen(res);
-        guest_path_of_mount_source(res, len, buf ? size : len + 1, NULL);
-    }
+    if (res && !buf) return guest_path_of_allocated_mount_source(res);
+    if (res) guest_path_of_mount_source(res, strlen(res), size, NULL);
     return res;
 }
 
@@ -747,7 +793,7 @@ char *realpath(const char *path, char *resolved_path) {
     char pbuf[PATH_MAX];
     const char *target = rewrite_path(path, pbuf, sizeof(pbuf));
     char *res = orig_realpath ? orig_realpath(target, resolved_path) : NULL;
-    if (res && g_ddnatv_root[0] != '\0') {
+    if (res && g_ddnatv_root[0] != '\0' && !is_rootfs_real_path(path)) {
         size_t rlen = g_ddnatv_root_len;
         if (strncmp(res, g_ddnatv_root, rlen) == 0 && (res[rlen] == '/' || res[rlen] == '\0')) {
             size_t rem_len = strlen(res + rlen);
@@ -759,7 +805,8 @@ char *realpath(const char *path, char *resolved_path) {
             }
         }
     }
-    if (res) guest_path_of_mount_source(res, strlen(res), resolved_path ? PATH_MAX : strlen(res) + 1, NULL);
+    if (res && !resolved_path) return guest_path_of_allocated_mount_source(res);
+    if (res) guest_path_of_mount_source(res, strlen(res), PATH_MAX, NULL);
     return res;
 }
 

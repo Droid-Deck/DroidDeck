@@ -1,15 +1,19 @@
 package com.droiddeck.launcher
 
 import android.app.Application
+import com.droiddeck.launcher.npu.NpuUpscalerService
 import com.droiddeck.launcher.runtime.BwrapSpawner
 import com.droiddeck.launcher.session.CrashHandler
 import com.droiddeck.launcher.session.EnhancedSessionLogShare
 import com.droiddeck.launcher.session.GpuClockPin
+import com.droiddeck.launcher.session.UpscaleNpuPrepService
 
 class App : Application() {
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(com.droiddeck.launcher.core.AppLanguage.wrap(base))
         val process = if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName() else packageName
+        if (process == packageName + NpuUpscalerService.PROCESS_SUFFIX ||
+            process == packageName + UpscaleNpuPrepService.PROCESS_SUFFIX) return
         com.droiddeck.launcher.lab.LabOverlay.load(this, process == packageName)
     }
 
@@ -20,14 +24,21 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val process = if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName()
+            else (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager)
+                .runningAppProcesses?.firstOrNull { it.pid == android.os.Process.myPid() }?.processName
+        if (process == packageName + NpuUpscalerService.PROCESS_SUFFIX ||
+            process == packageName + UpscaleNpuPrepService.PROCESS_SUFFIX) return
+        if (android.os.Build.VERSION.SDK_INT >= 28 &&
+            com.droiddeck.launcher.runtime.GuestWorker.isWorkerProcess(this, process)) return
+        if (android.os.Build.VERSION.SDK_INT >= 28 && Application.getProcessName() == packageName)
+            com.droiddeck.launcher.runtime.GuestWorkers.attach(this)
         com.droiddeck.launcher.runtime.NativeGuest.init(this)
+        com.droiddeck.launcher.session.Onboarding.attach(this)
         Thread({ runCatching { EnhancedSessionLogShare.cleanupAbandonedStages(this) } }, "diagnostic-stage-cleanup").start()
         com.droiddeck.launcher.ui.Themes.loadGradient(this)
         com.droiddeck.launcher.ui.BuildWatermark.install(this)
         HomeApp.trackRecents(this)
-        val process = if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName()
-            else (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager)
-                .runningAppProcesses?.firstOrNull { it.pid == android.os.Process.myPid() }?.processName
         if (process == "$packageName:xboxlogin") {
             if (android.os.Build.VERSION.SDK_INT >= 28) android.webkit.WebView.setDataDirectorySuffix("xbox")
             return
@@ -46,6 +57,7 @@ class App : Application() {
         com.droiddeck.launcher.input.ShortcutsRelay.Holder.install(this)
         com.droiddeck.launcher.agent.AgentHost.refresh(this)
         com.droiddeck.launcher.ui.NavTabs.load(this)
+        com.droiddeck.launcher.ui.DrawerPages.load(this)
         com.droiddeck.launcher.ui.DeveloperTools.load(this)
         com.droiddeck.launcher.ui.AgentPet.install(this)
         if (com.droiddeck.launcher.agent.AgentTab.visible) com.droiddeck.launcher.lab.LabNotice.openOnInstall = "agent"
@@ -53,7 +65,7 @@ class App : Application() {
         com.droiddeck.launcher.session.QuestExperimental.initialize(this)
         com.droiddeck.launcher.session.SessionPrefs.applyNtsyncDefault(this)
         com.droiddeck.launcher.session.SessionPrefs.settleGpuDriverMode(this)
-        com.droiddeck.launcher.session.SessionPrefs.settleStoresTabOrder(this, com.droiddeck.launcher.stores.Store.entries.map { it.id })
+        com.droiddeck.launcher.session.SessionPrefs.settleStoresTabOrder(this, com.droiddeck.launcher.stores.Store.tabbed.map { it.id })
         com.droiddeck.launcher.update.AppUpdates.init(this)
         com.droiddeck.launcher.update.UpdateWatch.sync(this, com.droiddeck.launcher.update.AppUpdates.follow(this, null))
         com.droiddeck.launcher.core.DownloadSource.init(this)
@@ -78,6 +90,7 @@ class App : Application() {
         com.droiddeck.launcher.stores.ea.EaBackend.app = this
         com.droiddeck.launcher.stores.StoresState.register(com.droiddeck.launcher.stores.ea.EaBackend)
         com.droiddeck.launcher.stores.StoresState.register(com.droiddeck.launcher.stores.rockstar.RockstarBackend)
+        com.droiddeck.launcher.stores.StoresState.register(com.droiddeck.launcher.stores.steam.SteamBackend)
     }
 
     private fun prefetchAddonPacks() {
@@ -96,6 +109,8 @@ class App : Application() {
                     com.droiddeck.launcher.session.SessionFiles.ensureUbisoftService(app)
                 if (com.droiddeck.launcher.stores.StoreAccounts.signedInAs(app, com.droiddeck.launcher.stores.Store.ROCKSTAR) != null)
                     com.droiddeck.launcher.session.SessionFiles.ensureRockstarService(app)
+                if (com.droiddeck.launcher.stores.StoreAccounts.signedInAs(app, com.droiddeck.launcher.stores.Store.EPIC) != null)
+                    com.droiddeck.launcher.session.SessionFiles.ensureEpicParent(app)
                 com.droiddeck.launcher.handtracking.HandTracking.load(app)
             }.onFailure { android.util.Log.w("App", "add-on pack prefetch failed", it) }
         }, "addon-packs").start()

@@ -54,7 +54,6 @@
     <string name="input_edit_layout">स्क्रीन पर संपादित करें</string>
     <string name="input_saved_layouts">सहेजे गए लेआउट…</string>
     <string name="input_saved_layouts_hint">लेआउट चुनें या अपना बनाएँ</string>
-    <string name="input_second_screen_enable">दूसरी स्क्रीन के सत्र मेनू में प्रोफ़ाइल नियंत्रण चुनें। कंट्रोलर मेनू में प्रोफ़ाइल और दूसरी स्क्रीन चयनकर्ता तय करते हैं कि कौन से नियंत्रण दिखें।</string>
     <string name="input_assign_actions">बटन क्रियाएँ</string>
     <string name="input_shared_with">%1$s के साथ साझा। संपादन उन प्रोफ़ाइल पर भी लागू होते हैं।</string>
     <string name="input_reuse">सेटिंग्स पुनः उपयोग करें</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">प्रोफ़ाइल</string>
     <string name="input_mouse_gestures">माउस टचपैड इशारे</string>
     <string name="input_mouse_gestures_hint">माउस पॉइंटर पर असाइन होने पर: क्लिक के लिए टैप करें, खींचने के लिए दबाए रखें, और दो उँगलियों से स्क्रॉल करें।</string>
-    <string name="input_quick_override_hint">%1$s में क्विक-मेन्यू ओवरराइड है। वहाँ Auto चुनें ताकि उसका डिफ़ॉल्ट प्रोफ़ाइल और तीनों सहेजे भाग उपयोग हों।</string>
     <string name="input_route_local">DroidDeck इनपुट</string>
     <string name="input_axis_action_hint" formatted="false">स्टिक को किसी भी दिशा में हिलाने पर दबा रहता है: 55% से ऊपर दबाएँ, 35% से नीचे छोड़ें। प्रत्येक दिशा अलग असाइन करने के लिए दिशा कुंजियाँ उपयोग करें। DroidDeck क्रियाएँ प्रति झुकाव एक बार चलती हैं। स्टिक क्लिक अलग से सेट होता है।</string>
     <string name="input_contact_action_hint">टचपैड छूने पर दबा रहता है; उँगली उठाने पर छूटता है। DroidDeck क्रियाएँ प्रति स्पर्श एक बार चलती हैं। टचपैड क्लिक अलग से सेट होता है।</string>
@@ -103,7 +101,6 @@
     <string name="input_shortcut_back_modes">वापस · Steam में दो बार, डेस्कटॉप में एक बार</string>
     <string name="input_shortcut_hold_hint">Steam मोड में। वापस दबाए रखने से क्विक एक्सेस भी खुलता है।</string>
     <string name="input_restore_shortcut">डिफ़ॉल्ट पर पुनर्स्थापित करें</string>
-    <string name="input_second_mode_hint">आपका पैनल चयन याद रखा जाता है। डेस्कटॉप दूसरा कार्यक्षेत्र खोलता है; यह सत्र या उसका इनपुट प्रोफ़ाइल नहीं बदलता।</string>
     <string name="input_virtual_controller">वर्चुअल कंट्रोलर</string>
     <string name="input_virtual_controller_hint">Steam या गेम द्वारा देखा जाने वाला कंट्रोलर प्रकार।</string>
     <string name="input_touchscreen">टचस्क्रीन</string>

@@ -71,7 +71,10 @@ class StorageReport(
     val kept: List<KeptPrefix>,
     val leftoversChecked: Boolean,
     val storeGames: List<StoreGameUsage> = emptyList(),
+    val systemCaches: List<SystemCacheUsage> = emptyList(),
+    val checkouts: List<CheckoutUsage> = emptyList(),
 ) {
+    val systemCacheBytes: Long get() = systemCaches.sumOf { it.bytes }
     val otherPrefixes: Long get() = kept.sumOf { it.bytes }
     val droiddeck: Long get() = buckets.values.sum()
     val installedShaders: Long get() = games.sumOf { it.shaders }
@@ -242,15 +245,29 @@ object StorageScan {
                 .mapNotNull { f -> SteamStorage.leftoverId(f.name)?.takeIf { it !in everyId && f.isDirectory }?.let { it to f } }.toMap()
             val caches = File(lib.data, "steamapps/shadercache").listFiles().orEmpty()
                 .mapNotNull { f -> SteamStorage.leftoverId(f.name)?.takeIf { it !in everyId && f.isDirectory }?.let { it to f } }.toMap()
-            for (id in (prefixes.keys + caches.keys).sorted()) {
+            val ids = (prefixes.keys + caches.keys).sorted()
+            val safeById = HashMap<Int, Boolean>(ids.size)
+            val unsafeIds = ArrayList<Int>()
+            for (id in ids) {
+                val prefix = prefixes[id]
+                val safe = prefix == null || SteamStorage.isStubPrefix(prefix)
+                safeById[id] = safe
+                if (!safe) unsafeIds.add(id)
+            }
+            val infos = if (unsafeIds.isEmpty()) emptyMap() else runCatching {
+                com.droiddeck.launcher.frontend.SteamAppInfo.infos(
+                    context,
+                    unsafeIds,
+                    File(if (lib.x64) x64Root ?: steamRoot else steamRoot, "appcache/appinfo.vdf"),
+                )
+            }.getOrDefault(emptyMap())
+            for (id in ids) {
                 val prefix = prefixes[id]
                 val cache = caches[id]
                 val prefixBytes = prefix?.let { walker.measure(it) } ?: 0
                 val bytes = prefixBytes + (cache?.let { walker.measure(it) } ?: 0)
-                val safe = prefix == null || SteamStorage.isStubPrefix(prefix)
-                val name = if (safe) null else runCatching {
-                    com.droiddeck.launcher.frontend.SteamAppInfo.info(context, id, File(if (lib.x64) x64Root ?: steamRoot else steamRoot, "appcache/appinfo.vdf"))?.name
-                }.getOrNull()?.ifEmpty { null }
+                val safe = safeById.getValue(id)
+                val name = if (safe) null else infos[id]?.name?.ifEmpty { null }
                 leftovers.add(Leftover(id.toLong(), prefix, cache, bytes, safe, name = name, prefixBytes = prefixBytes))
             }
         }
@@ -358,6 +375,9 @@ object StorageScan {
         val stores = m(File(rootfs, "root/Games"))
         val flatpak = m(File(rootfs, "root/.local/share/flatpak"))
         val rootfsBytes = m(rootfs)
+        val systemCaches = SystemCaches.find(rootfs, clientRoots, System.currentTimeMillis())
+            .map { (kind, found) -> SystemCacheUsage(kind, found, found.sumOf { walker.measure(it) }) }.filter { it.bytes > 0 }
+        val checkouts = SystemCaches.checkouts(rootfs).map { CheckoutUsage(it, walker.measure(it)) }.sortedByDescending { it.bytes }
         val privateBytes = privateRoots.sumOf { m(it) }
         val system = rootfsBytes - installs - inApps("compatdata") - inApps("shadercache") - workshop -
             compatTools - stores - flatpak
@@ -381,7 +401,7 @@ object StorageScan {
             ),
             prefixes, shaders, workshop, flatpak,
             games.sortedByDescending { it.total }, tools.values.toList(), leftovers, logs, logBytes,
-            components, flatpakApps, flatpakRuntimes, kept, everyLibraryRead, storeGames,
+            components, flatpakApps, flatpakRuntimes, kept, everyLibraryRead, storeGames, systemCaches, checkouts,
         )
     }
 }

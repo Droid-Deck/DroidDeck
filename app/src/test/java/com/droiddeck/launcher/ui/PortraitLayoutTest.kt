@@ -139,7 +139,7 @@ class PortraitLayoutTest {
 
     private fun state(home: Boolean = false, running: String? = null) = FrontEndState(
         installed = "r9", ready = true, available = null, busy = false, stage = "", percent = -1,
-        desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "",
+        desktopInstalled = true, offlineAccount = null, frameGenLabel = "",
         romsDir = null, logsEnabled = false, steamGames = emptyList(), emulators = emptyList(), running = running,
         isHomeApp = home,
     )
@@ -150,9 +150,9 @@ class PortraitLayoutTest {
         onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
         onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
-        onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
-        onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
-        onWirelessAdbPair = { _, _, _, _ -> }, onWirelessAdbApply = { _, _, _, _ -> },
+        onProtons = {}, onComponents = {}, onPerformance = {},
+        onRoms = {}, onFiles = {}, onLogs = {},
+        
         onSetPhantomProcessLimit = { _, _ -> },
     )
 }

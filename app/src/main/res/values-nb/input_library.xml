@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Rediger på skjermen</string>
     <string name="input_saved_layouts">Lagrede oppsett…</string>
     <string name="input_saved_layouts_hint">Velg et oppsett eller lag ditt eget</string>
-    <string name="input_second_screen_enable">Velg Profilkontroller i øktmenyen på sekundærskjermen. Profil- og Sekundærskjerm-valgene i kontrollermenyen bestemmer hvilke kontroller som vises.</string>
     <string name="input_assign_actions">Knapphandlinger</string>
     <string name="input_shared_with">Delt med %1$s. Endringer gjelder også disse profilene.</string>
     <string name="input_reuse">Bruk innstillinger på nytt</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profil</string>
     <string name="input_mouse_gestures">Musestyreflatebevegelser</string>
     <string name="input_mouse_gestures_hint">Når tilordnet musepekeren: trykk for å klikke, hold for å dra, og rull med to fingre.</string>
-    <string name="input_quick_override_hint">%1$s har en overstyring av hurtigmenyen. Velg Auto der for å bruke standardprofilen og alle tre lagrede delene.</string>
     <string name="input_route_local">DroidDeck-inndata</string>
     <string name="input_axis_action_hint" formatted="false">Holdes mens stikka flyttes i en hvilken som helst retning: trykk over 55 %, slipp under 35 %. Bruk Retningstaster for å tildele hver retning separat. DroidDeck-kommandoer kjøres én gang per utslag. Stikkklikket konfigureres separat.</string>
     <string name="input_contact_action_hint">Holdes mens du berører styreflaten; slippes når du løfter fingeren. DroidDeck-kommandoer kjøres én gang per berøring. Styreflateklikket konfigureres separat.</string>
@@ -103,7 +101,6 @@
     <string name="input_shortcut_back_modes">Tilbake · to ganger i Steam, én gang på skrivebordet</string>
     <string name="input_shortcut_hold_hint">I Steam-modus. Å holde Tilbake åpner også hurtigtilgang.</string>
     <string name="input_restore_shortcut">Tilbakestill til standard</string>
-    <string name="input_second_mode_hint">Panelvalget ditt huskes. Skrivebord åpner et andre arbeidsområde; det bytter ikke økten eller inndataprofilen.</string>
     <string name="input_virtual_controller">Virtuell kontroller</string>
     <string name="input_virtual_controller_hint">Kontrollertypen som Steam eller spillet ser.</string>
     <string name="input_touchscreen">Berøringsskjerm</string>

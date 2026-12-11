@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Muokkaa näytöllä</string>
     <string name="input_saved_layouts">Tallennetut asettelut…</string>
     <string name="input_saved_layouts_hint">Valitse asettelu tai luo oma</string>
-    <string name="input_second_screen_enable">Valitse Profiilin ohjaimet toissijaisen näytön istuntovalikosta. Ohjainvalikon Profiili- ja Toissijainen näyttö -valinnat määräävät näytettävät ohjaimet.</string>
     <string name="input_assign_actions">Painikkeiden toiminnot</string>
     <string name="input_shared_with">Jaettu kohteen %1$s kanssa. Muutokset koskevat myös näitä profiileja.</string>
     <string name="input_reuse">Käytä asetuksia uudelleen</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profiili</string>
     <string name="input_mouse_gestures">Hiiren kosketuslevyn eleet</string>
     <string name="input_mouse_gestures_hint">Kun määritetty hiiren osoittimelle: napauta klikataksesi, pidä painettuna vetääksesi ja vieritä kahdella sormella.</string>
-    <string name="input_quick_override_hint">Kohteella %1$s on pikavalikon ohitus. Valitse Automaattinen käyttääksesi sen oletusprofiilia ja kaikkia kolmea tallennettua osaa.</string>
     <string name="input_route_local">DroidDeck-syöte</string>
     <string name="input_axis_action_hint" formatted="false">Pidetään, kun tikkua liikutetaan mihin tahansa suuntaan: painetaan yli 55 %:ssa, vapautetaan alle 35 %:ssa. Määritä jokainen suunta erikseen Suuntanäppäimillä. DroidDeck-komennot suoritetaan kerran poikkeamaa kohti. Tikun napsautus määritetään erikseen.</string>
     <string name="input_contact_action_hint">Pidetään kosketuslevyn kosketuksen ajan; vapautetaan, kun nostat sormen. DroidDeck-komennot suoritetaan kerran kosketusta kohti. Kosketuslevyn napsautus määritetään erikseen.</string>
@@ -103,7 +101,6 @@
     <string name="input_shortcut_back_modes">Takaisin · kahdesti Steamissa, kerran työpöydällä</string>
     <string name="input_shortcut_hold_hint">Steam-tilassa. Takaisin-painikkeen pitäminen avaa myös pikakäytön.</string>
     <string name="input_restore_shortcut">Palauta oletukset</string>
-    <string name="input_second_mode_hint">Paneelivalintasi muistetaan. Työpöytä avaa toisen työtilan; se ei vaihda istuntoa tai sen syöttöprofiilia.</string>
     <string name="input_virtual_controller">Virtuaaliohjain</string>
     <string name="input_virtual_controller_hint">Ohjaintyyppi, jonka Steam tai peli näkee.</string>
     <string name="input_touchscreen">Kosketusnäyttö</string>

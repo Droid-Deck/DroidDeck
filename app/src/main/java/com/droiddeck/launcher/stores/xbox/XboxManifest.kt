@@ -21,8 +21,9 @@ internal object XboxManifest {
         val files = folder.listFiles().orEmpty()
         val config = files.filter { it.name.equals(GAME_CONFIG, true) && it.isFile }
         val legacy = files.filter { it.name.equals(APPX_MANIFEST, true) && it.isFile }
-        require(config.size + legacy.size == 1) { "Missing or ambiguous game manifest." }
-        val manifest = (config + legacy).single()
+        val manifests = config.ifEmpty { legacy }
+        require(manifests.size == 1) { "Missing or ambiguous game manifest." }
+        val manifest = manifests.single()
         val rootTag = if (config.isEmpty()) "Package" else "Game"
         require(manifest.length() <= 1_048_576)
         val parser = android.util.Xml.newPullParser().apply { setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false) }
@@ -79,6 +80,10 @@ internal object XboxManifest {
             dependencies.singleOrNull().orEmpty(), ids, entries, entry.singleOrNull().orEmpty(), behavior.singleOrNull().orEmpty())
     }
 
+    /** Microsoft's original Xbox releases for PC, which run its emulator. */
+    fun backCompat(folder: File): Boolean =
+        runCatching { read(folder).name.startsWith(XboxCatalog.BACK_COMPAT_IDENTITY, ignoreCase = true) }.getOrDefault(false)
+
     /**
      * A full trust package starts its executable directly. Anything else is activated
      * through the Windows app model, which this runtime has no host for, so starting
@@ -93,17 +98,16 @@ internal object XboxManifest {
     }
 
     fun executable(folder: File): String {
-        for (path in read(folder).executables) {
+        val listed = read(folder).executables
+        for (path in listed) {
             require(!path.startsWith('/') && !path.contains(':') && path.split('/').none { it == ".." || it.isEmpty() })
-            var file = folder
-            for (part in path.split('/')) {
-                val matches = file.listFiles().orEmpty().filter { it.name.equals(part, true) }
-                require(matches.size == 1) { "Missing or ambiguous Xbox launch path." }
-                file = matches.single()
-            }
+            val file = path.split('/').fold<String, File?>(folder) { dir, part ->
+                dir?.listFiles().orEmpty().filter { it.name.equals(part, true) }.singleOrNull()
+            } ?: continue
             require(file.canonicalPath.startsWith(folder.canonicalPath + File.separator))
             if (file.isFile) return forwarded(folder, file) ?: file.relativeTo(folder).invariantSeparatorsPath
         }
+        require(listed.isEmpty()) { "Missing or ambiguous Xbox launch path." }
         error("The Xbox package has no supported PC launch executable.")
     }
 

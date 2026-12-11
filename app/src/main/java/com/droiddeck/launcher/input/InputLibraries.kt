@@ -10,7 +10,12 @@ import org.json.JSONObject
 import java.util.UUID
 
 object InputLibraries {
-    private const val VERSION = 14
+    // 15 and 16 belong to the reverted controller redesign; see redesignVersions.
+    private const val VERSION = 18
+    private val redesignVersions = 15..16
+    private const val KIT_DPAD = "kit:dpad"
+    private const val KEYBOARD = "builtin:keyboard"
+    private const val REDESIGN_BACKUP = "library-before-controller-revert"
     private const val KEY = "library"
     private const val RECOVERY = "library-recovery."
     const val OVERLAY = "builtin.overlay"
@@ -23,16 +28,26 @@ object InputLibraries {
     fun read(context: Context): InputLibrary {
         val p = prefs(context)
         val raw = p.getString(KEY, null)
-        val decoded = raw?.let(::decode)
+        val decoded = raw?.let { decode(it, context) }
         if (raw != null && decoded == null) return scopeLayouts(upgradeStockLayouts(upgradeOverlay(context, migrate(context))))
         var library = decoded ?: scopeLayouts(upgradeStockLayouts(upgradeOverlay(context, migrate(context))))
         val version = raw?.let { JSONObject(it).getInt("version") } ?: 0
+        if (version > VERSION) return library
+        if (version in redesignVersions && raw != null) {
+            val encoded = encode(library)
+            if (encoded.length > 2_000_000) return library
+            if (!commitWithBackup(p, raw, REDESIGN_BACKUP, encoded)) {
+                android.util.Log.e("InputLibraries", "Could not save the restored input library")
+                return library
+            }
+        }
         if (version < 5) library = scopeLayouts(upgradeStockLayouts(upgradeOverlay(context, library)))
         if (version < 11) library = neutralStockLayouts(library)
         if (version < 10) library = restyleGamepads(context, library)
         if (version < 12) library = barStockLayouts(library)
         if (version < 13) library = LegacyScreenKeyMigration.pin(library)
         if (version < 14) library = deckGamepadSurfaces(context, library)
+        if (version < 18) library = recordGamepadFrames(context, library)
         if (version < 6 || !p.contains(LegacyScreenKeyMigration.BACKUP)) {
             val legacy = LegacyScreenKeyMigration.snapshot(context)
             if (legacy != null) {
@@ -75,18 +90,30 @@ object InputLibraries {
     fun update(context: Context, change: (InputLibrary) -> InputLibrary): InputLibrary {
         val p = prefs(context)
         val stored = p.getString(KEY, null)
-        val invalid = stored != null && decode(stored) == null
-        require(!invalid || runCatching { JSONObject(stored!!).getInt("version") }.getOrNull()?.let { it <= VERSION } != false) {
-            "The saved input library cannot be edited by this version."
-        }
+        val storedVersion = stored?.let { runCatching { JSONObject(it).getInt("version") }.getOrNull() }
+        val invalid = stored != null && decode(stored, context) == null
         val updated = change(read(context)).validate()
-        if (invalid) {
+        val backupKey = when {
+            invalid || (storedVersion != null && storedVersion > VERSION) -> RECOVERY + UUID.nameUUIDFromBytes(stored!!.toByteArray(Charsets.UTF_8))
+            stored != null && p.getString(KEY, null) == stored && storedVersion != null && storedVersion in redesignVersions -> REDESIGN_BACKUP
+            else -> null
+        }
+        if (backupKey != null) {
             val encoded = encode(updated)
             require(encoded.length <= 2_000_000) { "The input library is too large to save." }
-            check(p.edit().putString(RECOVERY + UUID.nameUUIDFromBytes(stored!!.toByteArray(Charsets.UTF_8)), stored)
-                .putString(KEY, encoded).commit()) { "Could not save the input library and its recovery copy." }
+            check(commitWithBackup(p, requireNotNull(stored), backupKey, encoded)) {
+                "Could not save the input library and its recovery copy."
+            }
         } else write(context, updated)
         return updated
+    }
+
+    private fun commitWithBackup(prefs: android.content.SharedPreferences, raw: String, backupKey: String, encoded: String): Boolean {
+        val previousBackup = prefs.getString(backupKey, null)
+        if (prefs.edit().putString(backupKey, raw).putString(KEY, encoded).commit()) return true
+        // SharedPreferences updates its in-memory values even when the disk write fails.
+        prefs.edit().putString(KEY, raw).putString(backupKey, previousBackup).apply()
+        return false
     }
 
     private fun write(context: Context, library: InputLibrary) {
@@ -129,7 +156,13 @@ object InputLibraries {
         update(context) { library ->
             library.copy(layouts = library.layouts.map { layout ->
                 if (layout.id != layoutId || !layout.editable) layout
-                else layout.copy(elements = layout.elements.map { if (it.kind == InputElementKind.STICK) it.copy(floating = on, hideWhenIdle = on) else it })
+                else {
+                    fun updateSticks(elements: List<InputSurfaceElement>) = elements.map {
+                        if (it.kind == InputElementKind.STICK) it.copy(floating = on, hideWhenIdle = it.hideStickAtRest, adaptiveCapture = on)
+                        else it
+                    }
+                    layout.copy(elements = updateSticks(layout.elements), rotated = updateSticks(layout.rotated))
+                }
             })
         }
     }.onSuccess { ControllerPrefs.setAdaptiveSticks(context, on) }.isSuccess
@@ -167,7 +200,17 @@ object InputLibraries {
                 else -> emptyList()
             }
             if (size.size != 2 || size.any { it <= 0 }) layout
-            else layout.copy(elements = LegacyGamepadLayout(surfaceContext, size[0], size[1]).restyle(layout.elements))
+            else layout.copy(elements = LegacyGamepadLayout(surfaceContext, size[0], size[1]).restyle(layout.elements),
+                frameWidth = layout.frameWidth.takeIf { it > 0 } ?: size[0], frameHeight = layout.frameHeight.takeIf { it > 0 } ?: size[1])
+        })
+    }
+
+    private fun recordGamepadFrames(context: Context, library: InputLibrary): InputLibrary {
+        val metrics = primaryDisplay(context).second
+        return library.copy(layouts = library.layouts.map { layout ->
+            if (layout.frameWidth > 0 || !layout.overlay) layout
+            else OnScreenLayout.generatedSize(context, layout, metrics.widthPixels, metrics.heightPixels)
+                ?.let { (w, h) -> layout.copy(frameWidth = w, frameHeight = h) } ?: layout
         })
     }
 
@@ -179,7 +222,8 @@ object InputLibraries {
         val style = InputSurfaceStyle(settings.tint, settings.opacity)
         val replacements = library.layouts.filter { it.template == InputLayoutTemplate.OVERLAY }.associate { old ->
             old.id to old.copy(name = "Gamepad", elements = elements, template = InputLayoutTemplate.CUSTOM, style = style,
-                aspect = (metrics.widthPixels.coerceAtLeast(1).toFloat() / metrics.heightPixels.coerceAtLeast(1)).coerceIn(.05f, 20f))
+                aspect = (metrics.widthPixels.coerceAtLeast(1).toFloat() / metrics.heightPixels.coerceAtLeast(1)).coerceIn(.05f, 20f),
+                frameWidth = metrics.widthPixels.coerceAtLeast(1), frameHeight = metrics.heightPixels.coerceAtLeast(1))
         }
         var result = library.copy(layouts = library.layouts.map { replacements[it.id] ?: it })
         val migrated = mutableMapOf<Pair<String, String>, String>()
@@ -208,7 +252,8 @@ object InputLibraries {
             if (size[0] == metrics.widthPixels && size[1] == metrics.heightPixels) continue
             val id = "migrated.$key"
             if (result.layouts.none { it.id == id }) result = result.withLayout(SavedInputLayout(id, "Gamepad ${size[0]} × ${size[1]}",
-                LegacyGamepadLayout(surfaceContext, size[0], size[1]).elements(), style = style, aspect = (size[0].toFloat() / size[1]).coerceIn(.05f, 20f)))
+                LegacyGamepadLayout(surfaceContext, size[0], size[1]).elements(), style = style, aspect = (size[0].toFloat() / size[1]).coerceIn(.05f, 20f),
+                frameWidth = size[0], frameHeight = size[1]))
         }
         return result.validate()
     }
@@ -297,17 +342,32 @@ object InputLibraries {
         layout.copy(screen = screen)
     })
 
+    private fun encodeElements(list: List<InputSurfaceElement>) = JSONArray().also { elements ->
+        for (e in list) elements.put(JSONObject().put("id", e.id).put("kind", e.kind.name)
+            .put("control", e.control.id).put("name", e.name).put("x", e.x.toDouble()).put("y", e.y.toDouble())
+            .put("width", e.width.toDouble()).put("height", e.height.toDouble()).put("floating", e.floating).put("hideWhenIdle", e.hideWhenIdle).put("mouseGestures", e.mouseGestures).put("toggle", e.toggle).put("icon", e.icon).put("image", e.image)
+            .put("elementOpacity", e.opacity.toDouble()).put("buttonShape", e.buttonShape.name).put("showLabel", e.showLabel).put("alwaysShown", e.alwaysShown)
+            .put("adaptiveCapture", e.adaptiveCapture))
+    }
+
+    private fun decodeElements(array: JSONArray) = array.objects(64).map { e ->
+        InputSurfaceElement(requireNotNull(InputControl.fromId(e.getString("control"))), e.getDouble("x").toFloat(),
+            e.getDouble("y").toFloat(), e.getDouble("width").toFloat(), e.getDouble("height").toFloat(),
+            e.getString("id"), InputElementKind.valueOf(e.getString("kind")), e.getString("name"),
+            e.optBoolean("floating", true), e.optBoolean("hideWhenIdle", false), e.optBoolean("mouseGestures", false), e.optBoolean("toggle", false), e.optInt("icon", 0), e.optString("image", ""),
+            e.optDouble("elementOpacity", 1.0).toFloat(), InputButtonShape.valueOf(e.optString("buttonShape", InputButtonShape.ROUNDED.name)), e.optBoolean("showLabel", true), e.optBoolean("alwaysShown", false),
+            if (e.isNull("adaptiveCapture")) null else e.optBoolean("adaptiveCapture", false))
+    }
+
     internal fun encode(library: InputLibrary): String {
         val layouts = JSONArray()
         for (layout in library.layouts) {
-            val elements = JSONArray()
-            for (e in layout.elements) elements.put(JSONObject().put("id", e.id).put("kind", e.kind.name)
-                .put("control", e.control.id).put("name", e.name).put("x", e.x.toDouble()).put("y", e.y.toDouble())
-                .put("width", e.width.toDouble()).put("height", e.height.toDouble()).put("floating", e.floating).put("hideWhenIdle", e.hideWhenIdle).put("mouseGestures", e.mouseGestures).put("toggle", e.toggle).put("icon", e.icon).put("image", e.image)
-                .put("elementOpacity", e.opacity.toDouble()).put("buttonShape", e.buttonShape.name).put("showLabel", e.showLabel).put("alwaysShown", e.alwaysShown))
-            layouts.put(JSONObject().put("id", layout.id).put("name", layout.name).put("template", layout.template.name).put("elements", elements)
+            val encoded = JSONObject().put("id", layout.id).put("name", layout.name).put("template", layout.template.name).put("elements", encodeElements(layout.elements))
+            if (layout.rotated.isNotEmpty()) encoded.put("rotated", encodeElements(layout.rotated)).put("rotatedAspect", layout.rotatedAspect.toDouble()).put("rotatedScale", layout.rotatedScale.toDouble())
+            layouts.put(encoded
                 .put("tint", layout.style.tint ?: JSONObject.NULL).put("opacity", layout.style.opacity).put("screen", layout.screen.name).put("aspect", layout.aspect.toDouble()).put("scale", layout.scale.toDouble())
-                .put("hidden", JSONArray(layout.style.hidden.map { it.name }.sorted())).put("origin", layout.origin ?: JSONObject.NULL))
+                .put("hidden", JSONArray(layout.style.hidden.map { it.name }.sorted())).put("origin", layout.origin ?: JSONObject.NULL)
+                .apply { if (layout.frameWidth > 0 && layout.frameHeight > 0) put("frameWidth", layout.frameWidth).put("frameHeight", layout.frameHeight) })
         }
         val bindings = JSONArray()
         for (b in library.bindings) {
@@ -332,26 +392,38 @@ object InputLibraries {
             selection.parts.forEach { (role, id) -> parts.put(role.name, id) }
             selections.put(mode, JSONObject().put("profile", selection.profile).put("parts", parts).put("profileSelected", selection.profileSelected))
         }
+        val games = JSONObject()
+        for ((key, game) in library.games) {
+            val parts = JSONObject()
+            game.parts.forEach { (role, part) -> parts.put(role.name, JSONObject().put("bindings", part.bindings).put("layout", part.layout)) }
+            games.put(key, JSONObject().put("name", game.name).put("profile", game.profile ?: JSONObject.NULL).put("parts", parts))
+        }
         return JSONObject().put("selections", selections).put("version", VERSION).put("selected", library.selected).put("steam", library.steam).put("desktop", library.desktop)
-            .put("profiles", profiles).put("layouts", layouts).put("bindings", bindings).toString()
+            .put("profiles", profiles).put("layouts", layouts).put("bindings", bindings).put("games", games).toString()
     }
 
-    internal fun decode(raw: String): InputLibrary? = runCatching {
+    internal fun decode(raw: String, context: Context? = null): InputLibrary? = runCatching {
         require(raw.length <= 2_000_000)
-        val doc = JSONObject(raw); require(doc.getInt("version") in 2..VERSION)
+        val doc = JSONObject(raw)
+        val version = doc.getInt("version")
+        val restore = context != null && version in redesignVersions
+        require(version in 2..VERSION || restore || version > VERSION)
+        val generated = mutableSetOf<String>()
         val layouts = doc.getJSONArray("layouts").objects(256).map { layout ->
-            val elements = layout.getJSONArray("elements").objects(64).map { e ->
-                InputSurfaceElement(requireNotNull(InputControl.fromId(e.getString("control"))), e.getDouble("x").toFloat(),
-                    e.getDouble("y").toFloat(), e.getDouble("width").toFloat(), e.getDouble("height").toFloat(),
-                    e.getString("id"), InputElementKind.valueOf(e.getString("kind")), e.getString("name"),
-                    e.optBoolean("floating", true), e.optBoolean("hideWhenIdle", false), e.optBoolean("mouseGestures", false), e.optBoolean("toggle", false), e.optInt("icon", 0), e.optString("image", ""),
-                    e.optDouble("elementOpacity", 1.0).toFloat(), InputButtonShape.valueOf(e.optString("buttonShape", InputButtonShape.ROUNDED.name)), e.optBoolean("showLabel", true), e.optBoolean("alwaysShown", false))
-            }
-            SavedInputLayout(layout.getString("id"), layout.getString("name"), elements, InputLayoutTemplate.valueOf(layout.getString("template")),
+            val stored = decodeElements(layout.getJSONArray("elements"))
+            val id = layout.getString("id")
+            val origin = layout.optionalString("origin")
+            val followsGamepad = restore && !layout.optBoolean("kitless") &&
+                (id == OVERLAY || origin == OVERLAY) &&
+                stored.none { it.id.startsWith("legacy:") || it.id == KIT_DPAD || it.id == KEYBOARD }
+            if (followsGamepad) generated += id
+            SavedInputLayout(id, layout.getString("name"), if (restore) stored.map { it.bounded() } else stored, InputLayoutTemplate.valueOf(layout.getString("template")),
                 InputSurfaceStyle(if (!layout.has("tint")) ControllerPrefs.STEAM_BLUE else if (layout.isNull("tint")) null else layout.getInt("tint"), layout.optInt("opacity", 100),
                     layout.optJSONArray("hidden")?.let { hidden -> (0 until hidden.length()).map { InputCommand.valueOf(hidden.getString(it)) }.toSet() }.orEmpty()),
-                InputLayoutScreen.valueOf(layout.optString("screen", InputLayoutScreen.BOTH.name)), layout.optDouble("aspect", 0.0).toFloat(), layout.optionalString("origin"),
-                    layout.optDouble("scale", 1.0).toFloat())
+                InputLayoutScreen.valueOf(layout.optString("screen", InputLayoutScreen.BOTH.name)), layout.optDouble("aspect", 0.0).toFloat(), origin,
+                    layout.optDouble("scale", 1.0).toFloat(), layout.optJSONArray("rotated")?.let(::decodeElements).orEmpty(),
+                    layout.optDouble("rotatedAspect", 0.0).toFloat(), layout.optDouble("rotatedScale", layout.optDouble("scale", 1.0)).toFloat(),
+                    layout.optInt("frameWidth", 0).coerceIn(0, 16384), layout.optInt("frameHeight", 0).coerceIn(0, 16384))
         }
         val bindings = doc.getJSONArray("bindings").objects(512).map { b ->
             val controls = b.getJSONObject("controls").actions(28).mapKeys { requireNotNull(InputControl.fromId(it.key)) }
@@ -378,8 +450,50 @@ object InputLibraries {
                     value.optBoolean("profileSelected", profile != InputProfiles.AUTO || parts.length() == 0))
             }
         }.orEmpty()
-        InputLibrary(profiles, layouts, bindings, doc.getString("selected"), doc.getString("steam"), doc.getString("desktop"), selections).validate()
+        val games = doc.optJSONObject("games")?.let { saved ->
+            require(saved.length() <= 512)
+            saved.keys().asSequence().associateWith { key ->
+                val game = saved.getJSONObject(key)
+                val parts = game.getJSONObject("parts")
+                GameInput(game.getString("name"), game.optionalString("profile"), parts.keys().asSequence().associate { role ->
+                    val part = parts.getJSONObject(role); InputRole.valueOf(role) to InputPart(part.getString("bindings"), part.optionalString("layout"))
+                })
+            }
+        }.orEmpty()
+        val library = InputLibrary(profiles, layouts, bindings, doc.getString("selected"), doc.getString("steam"), doc.getString("desktop"), selections, games)
+        (if (restore) restoreGamepads(requireNotNull(context), library, generated) else library).validate()
     }.getOrNull()
+
+    private fun restoreGamepads(context: Context, library: InputLibrary, generated: Set<String>): InputLibrary {
+        val (display, metrics) = primaryDisplay(context)
+        val height = metrics.heightPixels.coerceAtLeast(1)
+        val layouts = library.layouts.map { layout ->
+            if (layout.id !in generated) return@map layout
+            val width = if (layout.aspect > 0f) (layout.aspect * height).toInt().coerceAtLeast(1)
+                else metrics.widthPixels.coerceAtLeast(1)
+            val gamepad = LegacyGamepadLayout(display, width, height, scale = layout.scale).elements()
+            layout.copy(elements = gamepad.take(64 - layout.elements.size) + layout.elements,
+                aspect = (width.toFloat() / height).coerceIn(.05f, 20f))
+        }
+        val byId = layouts.associateBy { it.id }
+        val bindings = library.bindings.map { preset ->
+            val layout = byId[preset.layoutId] ?: return@map preset
+            val elements = layout.elements.associateBy { it.id }
+            val defaults = layout.elements.mapNotNull { element ->
+                val action = when (element.id) {
+                    KEYBOARD -> InputAction.Command(InputCommand.KEYBOARD)
+                    KIT_DPAD -> InputAction.Native()
+                    else -> return@mapNotNull null
+                }
+                element.id to action
+            }.toMap()
+            preset.copy(
+                elements = defaults + preset.elements.filter { (id, action) -> elements[id]?.let { action.validFor(it) } == true },
+                clicks = preset.clicks.filter { (id, action) -> elements[id]?.hasClick == true && action.validForClick() },
+            )
+        }
+        return library.copy(layouts = layouts, bindings = bindings)
+    }
 
     private fun JSONArray.objects(limit: Int): List<JSONObject> {
         require(length() <= limit)

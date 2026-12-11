@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -22,7 +23,7 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from adb_device import DeviceResolutionError, resolve_serial
+from adb_device import DeviceResolutionError, devices as adb_devices, resolve_serial
 from proot_profile import report as proot_profile_report
 
 
@@ -31,6 +32,7 @@ AUTHORITY = f"content://{PACKAGE}.agent"
 PACKAGE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
 STEAM_CLIENT_APP = 769
 REQUEST_CAP = 256 * 1024
+APP_START_SECONDS = 20
 
 
 class ControlError(RuntimeError):
@@ -105,10 +107,20 @@ def receiver_call(adb: str, serial: str, method: str, arg: str | None, request: 
     # Its receiver is registered by the running app; a broadcast does not start the app the way `content call` does
     running = run_adb(adb, serial, "shell", f"pidof {PACKAGE}", timeout=30)
     if not running.stdout.decode(errors="replace").strip():
-        raise ControlError(f"{PACKAGE} is not running and this shell has no `content` command to start it; open DroidDeck once", "APP_NOT_RUNNING")
+        # Opening the launcher is what a person would do; the receiver is registered once the app runs
+        print(f"{PACKAGE} is not running; opening it", file=sys.stderr)
+        run_adb(adb, serial, "shell", "am", "start", "-W", "-n", f"{PACKAGE}/com.droiddeck.launcher.FrontEndActivity", timeout=60)
+        deadline = time.monotonic() + APP_START_SECONDS
+        while not run_adb(adb, serial, "shell", f"pidof {PACKAGE}", timeout=30).stdout.decode(errors="replace").strip():
+            if time.monotonic() > deadline:
+                raise ControlError(f"{PACKAGE} is not running and did not start; this shell has no `content` command "
+                                   "to start it", "APP_NOT_RUNNING")
+            time.sleep(0.5)
+        time.sleep(2)
     call_id = uuid.uuid4().hex[:16]
     remote = f"/sdcard/Android/data/{PACKAGE}/files/agent-calls/{call_id}.json"
-    command = ["shell", "am", "broadcast", "-a", f"{PACKAGE}.AGENT_CALL", "-p", PACKAGE,
+    # By component: release variants rename the package but not the receiver's intent action.
+    command = ["shell", "am", "broadcast", "-n", f"{PACKAGE}/com.droiddeck.launcher.agent.AgentCallReceiver",
                "--es", "method", method, "--es", "id", call_id]
     if arg is not None:
         command += ["--es", "arg", shlex.quote(arg)]
@@ -151,6 +163,31 @@ def checked(response: dict, default_code: str) -> dict:
         error = response.get("error", {})
         raise ControlError(error.get("message", default_code), error.get("code", default_code))
     return response
+
+
+def find_game(adb: str, serial: str, wanted: str) -> dict:
+    games = checked(provider_call(adb, serial, "library", request={}), "LIBRARY_FAILED").get("games") or []
+    exact = [g for g in games if g.get("id") == wanted]
+    if exact:
+        return exact[0]
+    named = [g for g in games if wanted.casefold() in str(g.get("name", "")).casefold()]
+    if len(named) == 1:
+        return named[0]
+    if not named:
+        raise ControlError(f"No library game matches {wanted!r}; list them with library", "GAME_NOT_FOUND")
+    names = ", ".join(f"{g.get('name')} ({g.get('id')})" for g in named[:10])
+    raise ControlError(f"{wanted!r} matches {len(named)} games: {names}", "GAME_AMBIGUOUS")
+
+
+def open_game_link(adb: str, serial: str, game_id: str) -> None:
+    if not game_id.isdigit():
+        raise ControlError(f"Library id {game_id!r} is not a number", "INVALID_GAME_ID")
+    result = run_adb(adb, serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+                     "-d", f"droiddeck://game/{game_id}", "-n", f"{PACKAGE}/com.droiddeck.launcher.FrontEndActivity",
+                     timeout=60)
+    output = (result.stdout + result.stderr).decode(errors="replace")
+    if result.returncode != 0 or "error" in output.lower():
+        raise ControlError(output.strip() or "The game link did not open", "ACTIVITY_START_FAILED")
 
 
 def start_agent_activity(adb: str, serial: str, request: dict) -> None:
@@ -286,6 +323,30 @@ def displays(adb: str, serial: str) -> list[dict]:
     return out
 
 
+DISPLAY_NAMES = {"main": "main", "top": "main", "primary": "main", "default": "main",
+                 "bottom": "second", "second": "second", "secondary": "second", "external": "second"}
+
+
+def display_arg(value: str) -> int | str:
+    if value.lstrip("-").isdigit():
+        return int(value)
+    if value.lower() in DISPLAY_NAMES:
+        return DISPLAY_NAMES[value.lower()]
+    raise argparse.ArgumentTypeError("--display takes a display id (see displays) or main, top, bottom, second")
+
+
+def logical_display(adb: str, serial: str, display: int | str | None) -> int | None:
+    """A display id from an id or a name: main/top is display 0, second/bottom the first other display."""
+    if display is None or isinstance(display, int):
+        return display
+    if display == "main":
+        return 0
+    others = [d["display"] for d in displays(adb, serial) if d["display"] != 0]
+    if not others:
+        raise ControlError("This device has only one display", "NO_SUCH_DISPLAY")
+    return min(others)
+
+
 def physical_display(adb: str, serial: str, logical: int | None) -> str | None:
     if logical is None:
         found = displays(adb, serial)
@@ -299,17 +360,28 @@ def physical_display(adb: str, serial: str, logical: int | None) -> str | None:
     raise ControlError(f"No display {logical}; see `droiddeckctl displays`", "NO_SUCH_DISPLAY")
 
 
-def screenshot(adb: str, serial: str, path: str, display: int | None) -> dict:
-    destination = Path(path).expanduser().resolve()
-    physical = physical_display(adb, serial, display)
+def default_capture_path(display: int | None, suffix: str = ".png") -> str:
+    stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
+    name = f"screenshot-{stamp}" + (f"-d{display}" if display is not None else "") + suffix
+    return str(Path(tempfile.gettempdir()) / "droiddeckctl" / name)
+
+
+def capture_png(adb: str, serial: str, display: int | None, physical: str | None = None) -> bytes:
+    physical = physical or physical_display(adb, serial, display)
     command = ["exec-out", "screencap", "-p"] + (["-d", physical] if physical else [])
     result = run_adb(adb, serial, *command, timeout=30)
     if result.returncode != 0 or not result.stdout.startswith(b"\x89PNG"):
         detail = result.stderr.decode(errors="replace").strip()
         raise ControlError(detail or "screencap failed", "SCREENSHOT_FAILED")
+    return result.stdout
+
+
+def screenshot(adb: str, serial: str, path: str | None, display: int | None) -> dict:
+    destination = Path(path or default_capture_path(display)).expanduser().resolve()
+    data = capture_png(adb, serial, display)
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(result.stdout)
+        destination.write_bytes(data)
     except OSError as exc:
         raise ControlError(str(exc), "FILE_IO") from exc
     return {"ok": True, "command": "screenshot", "path": str(destination), "display": display}
@@ -336,19 +408,22 @@ def record(adb: str, serial: str, path: str, seconds: float, display: int | None
     return {"ok": True, "command": "record", "path": str(destination), "seconds": seconds, "display": display}
 
 
-def pacing_summary(text: str, package: str = PACKAGE) -> dict:
+def pacing_summary(text: str, package: str = PACKAGE, layer: str | None = None) -> dict:
     text = text.replace("\r\n", "\n")
     records = {"game": [], "surface": []}
     for part in re.split(r"^displayRefreshRate = ", text, flags=re.M)[1:]:
         rate = re.match(r"(\d+)", part)
-        layer = re.search(r"^layerName = (.*)$", part, re.M)
+        layer_name = re.search(r"^layerName = (.*)$", part, re.M)
         frames = re.search(r"^totalFrames = (\d+)", part, re.M)
         hist = re.search(r"^present2present histogram is as below:\n(.*)", part, re.M)
-        if not (rate and layer and frames and hist):
+        if not (rate and layer_name and frames and hist):
             continue
-        name = layer.group(1)
-        kind = ("game" if "droiddeck_wayland_game" in name
-                else "surface" if f"SurfaceView[{package}/" in name else None)
+        name = layer_name.group(1)
+        if layer is not None:
+            kind = "game" if layer.casefold() in name.casefold() else None
+        else:
+            kind = ("game" if "droiddeck_wayland_game" in name
+                    else "surface" if f"SurfaceView[{package}/" in name else None)
         if kind and int(frames.group(1)):
             bins = {int(ms): int(n) for ms, n in re.findall(r"(\d+)ms=(\d+)", hist.group(1)) if int(n)}
             records[kind].append((re.sub(r"#\d+$", "", name.strip()), int(frames.group(1)), bins, int(rate.group(1))))
@@ -374,7 +449,7 @@ def pacing_summary(text: str, package: str = PACKAGE) -> dict:
     }
 
 
-def pacing(adb: str, serial: str, seconds: float) -> dict:
+def pacing(adb: str, serial: str, seconds: float, layer: str | None = None) -> dict:
     seconds = max(1.0, min(600.0, seconds))
     timestats = ("shell", "dumpsys", "SurfaceFlinger", "--timestats")
     try:
@@ -387,10 +462,10 @@ def pacing(adb: str, serial: str, seconds: float) -> dict:
     try:
         time.sleep(seconds)
         dump = run_adb(adb, serial, *timestats, "-dump", timeout=60)
+        elapsed = time.monotonic() - started
     except ControlError as exc:
         raise ControlError(str(exc), "PACING_FAILED") from exc
     finally:
-        elapsed = time.monotonic() - started
         try:
             disabled = run_adb(adb, serial, *timestats, "-disable").returncode == 0
         except ControlError:
@@ -399,8 +474,11 @@ def pacing(adb: str, serial: str, seconds: float) -> dict:
         raise ControlError(dump.stderr.decode(errors="replace").strip() or "timestats dump failed", "PACING_FAILED")
     if not disabled:
         raise ControlError("could not turn SurfaceFlinger timestats off", "PACING_FAILED")
-    summary = pacing_summary(dump.stdout.decode(errors="replace"))
+    summary = pacing_summary(dump.stdout.decode(errors="replace"), layer=layer)
     if not summary["layers"] or not summary["frames"]:
+        if layer is not None:
+            raise ControlError(f"No layer containing {layer!r} drew during the capture; list layers with "
+                               "`adb shell dumpsys SurfaceFlinger --list`", "NO_FRAMES")
         raise ControlError("No DroidDeck layer drew during the capture: is a session on screen?", "NO_FRAMES")
     summary["fpsOnScreen"] = round(summary["frames"] / elapsed, 1)
     return {"ok": True, "command": "pacing", "seconds": round(elapsed, 1), **summary}
@@ -574,7 +652,7 @@ def unpack_logs(archive: Path, destination: Path, session_id: str) -> None:
 def require_commands(adb: str, serial: str) -> dict:
     access = checked(provider_call(adb, serial, "access"), "ACCESS_FAILED")
     if access.get("commands") is not True:
-        raise ControlError("Debugging tools are off: turn on Setup > Developer > Debugging tools on the device",
+        raise ControlError("droiddeckctl is off: turn on Setup > Developer > droiddeckctl on the device",
                            "AGENT_COMMANDS_DISABLED")
     return access
 
@@ -725,13 +803,16 @@ def uinput_commands(samples: list[dict], tool: str, viewport: dict) -> list[dict
         return {"code": code, "info": {"value": 0, "minimum": low, "maximum": high, "fuzz": 0, "flat": 0, "resolution": 0}}
 
     commands = [
-        {"id": 1, "command": "register", "name": "DroidDeck agent pen", "bus": "virtual", "configuration": [
+        # The bus comes after the codes: a `uinput` without the virtual bus fails on it with no "Error reading in
+        # object", while symbolic codes read first produce that message and send the script round again as numbers.
+        {"id": 1, "command": "register", "name": "DroidDeck agent pen", "configuration": [
             {"type": "UI_SET_EVBIT", "data": ["EV_KEY", "EV_ABS"]},
             {"type": "UI_SET_KEYBIT", "data": ["BTN_TOOL_PEN", "BTN_TOOL_RUBBER", "BTN_TOUCH", "BTN_STYLUS", "BTN_STYLUS2"]},
             {"type": "UI_SET_ABSBIT", "data": ["ABS_X", "ABS_Y", "ABS_PRESSURE", "ABS_DISTANCE", "ABS_TILT_X", "ABS_TILT_Y"]},
             {"type": "UI_SET_PROPBIT", "data": ["INPUT_PROP_DIRECT"]},
         ], "abs_info": [axis("ABS_X", 0, width - 1), axis("ABS_Y", 0, height - 1), axis("ABS_PRESSURE", 0, UINPUT_PRESSURE),
-                        axis("ABS_DISTANCE", 0, UINPUT_DISTANCE), axis("ABS_TILT_X", -90, 90), axis("ABS_TILT_Y", -90, 90)]},
+                        axis("ABS_DISTANCE", 0, UINPUT_DISTANCE), axis("ABS_TILT_X", -90, 90), axis("ABS_TILT_Y", -90, 90)],
+         "bus": "virtual"},
         {"id": 1, "command": "delay", "duration": UINPUT_REGISTER_MS},
     ]
     sent = {tool_key: 0, "BTN_TOUCH": 0, "BTN_STYLUS": 0, "BTN_STYLUS2": 0}
@@ -767,29 +848,158 @@ def uinput_commands(samples: list[dict], tool: str, viewport: dict) -> list[dict
                        {"id": 1, "command": "sync", "syncToken": UINPUT_SYNC}]
 
 
-def pen_uinput(adb: str, serial: str, samples: list[dict], tool: str) -> dict:
+def uinput_check(adb: str, serial: str) -> int:
+    """Checks the device can inject through `uinput` and returns its SDK level."""
     probe = run_adb(adb, serial, "shell",
-                    "command -v uinput >/dev/null 2>&1 || echo no-uinput; [ -w /dev/uinput ] || echo no-dev-uinput")
+                    "command -v uinput >/dev/null 2>&1 || echo no-uinput; [ -w /dev/uinput ] || echo no-dev-uinput; "
+                    "echo sdk=$(getprop ro.build.version.sdk)")
     if probe.returncode != 0:
         raise ControlError((probe.stdout + probe.stderr).decode(errors="replace").strip() or "adb shell failed", "ADB_FAILED")
-    missing = probe.stdout.decode(errors="replace").split()
-    if "no-uinput" in missing:
+    words = probe.stdout.decode(errors="replace").split()
+    if "no-uinput" in words:
         raise ControlError("This device's shell has no `uinput` command", "UINPUT_UNAVAILABLE")
-    if "no-dev-uinput" in missing:
+    if "no-dev-uinput" in words:
         raise ControlError("The ADB shell cannot write /dev/uinput on this device", "UINPUT_UNAVAILABLE")
+    sdk = next((w[4:] for w in words if w.startswith("sdk=")), "")
+    return int(sdk) if sdk.isdigit() else UINPUT_NAMED_SDK
+
+
+# Android 14 QPR2 taught `uinput` symbolic event names, the `sync` command and the virtual bus. Earlier versions stop at
+# the register line with "Error reading in object" before any device exists, so their scripts carry Linux's numeric
+# codes, register on the USB bus and end without `sync`. SDK 34 covers both sides of QPR2, so it is tried named first.
+UINPUT_NAMED_SDK = 34
+UINPUT_REJECTED = "Error reading in object"
+UINPUT_CODES = {
+    "EV_SYN": 0, "EV_KEY": 1, "EV_ABS": 3, "SYN_REPORT": 0, "INPUT_PROP_DIRECT": 1,
+    "BTN_SOUTH": 304, "BTN_EAST": 305, "BTN_NORTH": 307, "BTN_WEST": 308, "BTN_TL": 310, "BTN_TR": 311,
+    "BTN_SELECT": 314, "BTN_START": 315, "BTN_MODE": 316, "BTN_THUMBL": 317, "BTN_THUMBR": 318,
+    "BTN_TOOL_PEN": 320, "BTN_TOOL_RUBBER": 321, "BTN_TOUCH": 330, "BTN_STYLUS": 331, "BTN_STYLUS2": 332,
+    "ABS_X": 0, "ABS_Y": 1, "ABS_RX": 3, "ABS_RY": 4, "ABS_HAT0X": 16, "ABS_HAT0Y": 17,
+    "ABS_PRESSURE": 24, "ABS_DISTANCE": 25, "ABS_TILT_X": 26, "ABS_TILT_Y": 27,
+}
+UINPUT_CONFIG_CODES = {"UI_SET_EVBIT": 100, "UI_SET_KEYBIT": 101, "UI_SET_ABSBIT": 103, "UI_SET_PROPBIT": 110}
+
+
+def uinput_script(commands: list[dict], legacy: bool) -> str:
+    """The `uinput -` input: as written, or for [legacy] `uinput` numeric, on the USB bus and without `sync`."""
+    if legacy:
+        def code(value):
+            return UINPUT_CODES[value] if isinstance(value, str) else value
+
+        numeric = []
+        for command in commands:
+            if command["command"] == "sync":
+                continue
+            command = dict(command)
+            if command["command"] == "register":
+                if command.get("bus") == "virtual":
+                    command["bus"] = "usb"
+                command["configuration"] = [{"type": UINPUT_CONFIG_CODES[c["type"]], "data": [code(d) for d in c["data"]]}
+                                            for c in command["configuration"]]
+                command["abs_info"] = [dict(a, code=code(a["code"])) for a in command.get("abs_info", [])]
+            elif command["command"] == "inject":
+                command["events"] = [code(e) for e in command["events"]]
+            numeric.append(command)
+        commands = numeric
+    return "".join(json.dumps(command) + "\n" for command in commands)
+
+
+def uinput_finished(result: subprocess.CompletedProcess, token: str, legacy: bool) -> bool:
+    """Whether `uinput` ran the whole script: by its sync token, or for [legacy] `uinput` by a clean exit."""
+    out = result.stdout.decode(errors="replace")
+    if not legacy:
+        return token in out
+    text = out + (result.stderr or b"").decode(errors="replace")
+    return result.returncode == 0 and "Error" not in text and "Exception" not in text
+
+
+def uinput_run(adb: str, serial: str, sdk: int, commands: list[dict], token: str,
+               timeout: float) -> tuple[subprocess.CompletedProcess, bool]:
+    """Runs [commands] through `uinput -` in the form the device reads; returns the result and whether it finished."""
+    legacy = sdk < UINPUT_NAMED_SDK
+    result = run_adb(adb, serial, "shell", "uinput", "-", stdin=uinput_script(commands, legacy).encode(), timeout=timeout)
+    out = result.stdout.decode(errors="replace")
+    if not legacy and UINPUT_REJECTED in out and token not in out:
+        legacy = True
+        result = run_adb(adb, serial, "shell", "uinput", "-", stdin=uinput_script(commands, legacy).encode(), timeout=timeout)
+    return result, uinput_finished(result, token, legacy)
+
+
+def pen_uinput(adb: str, serial: str, samples: list[dict], tool: str) -> dict:
+    sdk = uinput_check(adb, serial)
     viewport = input_viewport(run_adb(adb, serial, "shell", "dumpsys", "input").stdout.decode(errors="replace"))
-    script = "".join(json.dumps(command) + "\n" for command in uinput_commands(samples, tool, viewport))
     started = time.monotonic()
-    result = run_adb(adb, serial, "shell", "uinput", "-", stdin=script.encode(),
-                     timeout=(UINPUT_REGISTER_MS + samples[-1]["t"] + UINPUT_TAIL_MS) / 1000 + 30)
+    result, finished = uinput_run(adb, serial, sdk, uinput_commands(samples, tool, viewport), UINPUT_SYNC,
+                                  (UINPUT_REGISTER_MS + samples[-1]["t"] + UINPUT_TAIL_MS) / 1000 + 30)
     elapsed = round((time.monotonic() - started) * 1000)
-    if UINPUT_SYNC not in result.stdout.decode(errors="replace"):
+    if not finished:
         detail = (result.stderr or result.stdout).decode(errors="replace").strip()[-400:]
         raise ControlError(f"uinput stopped before the end of the gesture (exit {result.returncode})"
                            + (f": {detail}" if detail else "") + "; `adb logcat -s UINPUT UinputDevice` tells why",
                            "UINPUT_FAILED")
     return {"ok": True, "command": "input", "type": "pen", "samples": len(samples), "ms": elapsed,
             "viewport": {key: viewport[key] for key in ("display", "rotation", "size")}}
+
+
+GAMEPAD_NAME = "DroidDeck test pad"
+GAMEPAD_SYNC = "droiddeckctl-gamepad-done"
+GAMEPAD_BUTTONS = {"a": "BTN_SOUTH", "b": "BTN_EAST", "x": "BTN_NORTH", "y": "BTN_WEST", "lb": "BTN_TL", "rb": "BTN_TR",
+                   "select": "BTN_SELECT", "start": "BTN_START", "guide": "BTN_MODE", "l3": "BTN_THUMBL", "r3": "BTN_THUMBR"}
+GAMEPAD_DPAD = {"up": ("ABS_HAT0Y", -1), "down": ("ABS_HAT0Y", 1), "left": ("ABS_HAT0X", -1), "right": ("ABS_HAT0X", 1)}
+GAMEPAD_MAX_PRESSES = 200
+GAMEPAD_DPAD_MIN_GAP_MS = 20
+
+
+def gamepad_commands(buttons: list[str], hold: int, gap: int) -> list[dict]:
+    def axis(code: str, low: int, high: int) -> dict:
+        return {"code": code, "info": {"value": 0, "minimum": low, "maximum": high, "fuzz": 0, "flat": 0, "resolution": 0}}
+
+    unknown = [name for name in buttons if name not in GAMEPAD_BUTTONS and name not in GAMEPAD_DPAD]
+    if unknown:
+        raise ControlError(f"Unknown gamepad button {unknown[0]!r}; use "
+                           f"{', '.join(list(GAMEPAD_BUTTONS) + list(GAMEPAD_DPAD))}", "INVALID_INPUT")
+    if not 1 <= len(buttons) <= GAMEPAD_MAX_PRESSES:
+        raise ControlError(f"Press between 1 and {GAMEPAD_MAX_PRESSES} buttons", "INVALID_INPUT")
+    if not 10 <= hold <= 5000 or not 0 <= gap <= 5000:
+        raise ControlError("--hold must be 10..5000 ms and --gap 0..5000 ms", "INVALID_INPUT")
+    commands: list[dict] = [
+        {"id": 1, "command": "register", "name": GAMEPAD_NAME, "bus": "usb", "vid": 0x045E, "pid": 0x028E,
+         "configuration": [
+             {"type": "UI_SET_EVBIT", "data": ["EV_KEY", "EV_ABS"]},
+             {"type": "UI_SET_KEYBIT", "data": sorted(GAMEPAD_BUTTONS.values())},
+             {"type": "UI_SET_ABSBIT", "data": ["ABS_X", "ABS_Y", "ABS_RX", "ABS_RY", "ABS_HAT0X", "ABS_HAT0Y"]},
+         ],
+         "abs_info": [axis("ABS_X", -32768, 32767), axis("ABS_Y", -32768, 32767), axis("ABS_RX", -32768, 32767),
+                      axis("ABS_RY", -32768, 32767), axis("ABS_HAT0X", -1, 1), axis("ABS_HAT0Y", -1, 1)]},
+        {"id": 1, "command": "delay", "duration": UINPUT_REGISTER_MS},
+    ]
+    for name in buttons:
+        code, down, up = (GAMEPAD_BUTTONS[name], 1, 0) if name in GAMEPAD_BUTTONS else \
+            (GAMEPAD_DPAD[name][0], GAMEPAD_DPAD[name][1], 0)
+        kind = "EV_KEY" if name in GAMEPAD_BUTTONS else "EV_ABS"
+        commands += [{"id": 1, "command": "inject", "events": [kind, code, down, "EV_SYN", "SYN_REPORT", 0]},
+                     {"id": 1, "command": "delay", "duration": hold},
+                     {"id": 1, "command": "inject", "events": [kind, code, up, "EV_SYN", "SYN_REPORT", 0]}]
+        pause = gap if name in GAMEPAD_BUTTONS else max(gap, GAMEPAD_DPAD_MIN_GAP_MS)
+        if pause > 0:
+            commands.append({"id": 1, "command": "delay", "duration": pause})
+    return commands + [{"id": 1, "command": "delay", "duration": UINPUT_TAIL_MS},
+                       {"id": 1, "command": "sync", "syncToken": GAMEPAD_SYNC}]
+
+
+def gamepad_uinput(adb: str, serial: str, buttons: list[str], hold: int, gap: int) -> dict:
+    commands = gamepad_commands(buttons, hold, gap)
+    sdk = uinput_check(adb, serial)
+    started = time.monotonic()
+    result, finished = uinput_run(adb, serial, sdk, commands, GAMEPAD_SYNC,
+                                  (UINPUT_REGISTER_MS + len(buttons) * (hold + gap) + UINPUT_TAIL_MS) / 1000 + 30)
+    elapsed = round((time.monotonic() - started) * 1000)
+    if not finished:
+        detail = (result.stderr or result.stdout).decode(errors="replace").strip()[-400:]
+        raise ControlError(f"uinput stopped before the last button (exit {result.returncode})"
+                           + (f": {detail}" if detail else "") + "; `adb logcat -s UINPUT UinputDevice` tells why",
+                           "UINPUT_FAILED")
+    return {"ok": True, "command": "input", "type": "gamepad", "buttons": buttons, "ms": elapsed}
 
 
 def xr_ppm_to_png(data: bytes, linear: bool = False) -> bytes:
@@ -882,6 +1092,367 @@ def xr_capture(adb: str, serial: str, destination: Path, timeout: float) -> dict
             'scope': 'App eye textures before headset compositor reprojection; excludes Meta system overlays'}
 
 
+FRONT_END = "com.droiddeck.launcher.FrontEndActivity"
+
+
+def screen_digest(adb: str, serial: str, physical: str | None) -> str:
+    command = ["exec-out", "screencap"] + (["-d", physical] if physical else [])
+    result = run_adb(adb, serial, *command, timeout=30)
+    if result.returncode != 0 or not result.stdout:
+        raise ControlError(result.stderr.decode(errors="replace").strip() or "screencap failed", "SCREENSHOT_FAILED")
+    return hashlib.sha1(result.stdout).hexdigest()
+
+
+def wait_screen_change(adb: str, serial: str, display: int | None, timeout: float,
+                       baseline: str | None = None, physical: str | None = None) -> dict:
+    """Until the display's pixels differ from baseline (or from now)."""
+    physical = physical or physical_display(adb, serial, display)
+    started = time.monotonic()
+    first = baseline or screen_digest(adb, serial, physical)
+    while True:
+        current = screen_digest(adb, serial, physical)
+        if current != first:
+            return {"ok": True, "command": "wait", "changed": True, "display": display,
+                    "waitedSeconds": round(time.monotonic() - started, 2)}
+        if time.monotonic() - started >= timeout:
+            raise ControlError(f"The screen did not change within {timeout:g} s", "TIMEOUT")
+        wait_sleep(0.3)
+
+
+def with_screen_change(adb: str, serial: str, args: argparse.Namespace, act) -> dict:
+    """Run act(); with --wait-change, also report whether the screen changed afterwards."""
+    if not getattr(args, "wait_change", False):
+        return act()
+    display = logical_display(adb, serial, getattr(args, "watch_display", None))
+    physical = physical_display(adb, serial, display)
+    before = screen_digest(adb, serial, physical)
+    response = act()
+    try:
+        change = wait_screen_change(adb, serial, display, args.change_timeout, before, physical)
+        response["screenChanged"] = True
+        response["changeSeconds"] = change["waitedSeconds"]
+    except ControlError as exc:
+        # The input already reached the device: keep its result so a caller does not retry it.
+        if exc.code == "TIMEOUT":
+            response["screenChanged"] = False
+        else:
+            response["screenChanged"] = None
+            response["observationError"] = {"code": exc.code, "message": str(exc)}
+    return response
+
+
+def wait_frames(adb: str, serial: str, count: int, timeout: float, layer: str | None) -> dict:
+    """Until the session's game layer (or any layer containing `layer`) has put `count` frames on screen."""
+    timestats = ("shell", "dumpsys", "SurfaceFlinger", "--timestats")
+    if run_adb(adb, serial, *timestats, "-clear", "-enable").returncode != 0:
+        raise ControlError("could not enable SurfaceFlinger timestats", "PACING_FAILED")
+    started = time.monotonic()
+    frames = 0
+    try:
+        while True:
+            dump = run_adb(adb, serial, *timestats, "-dump", timeout=60)
+            summary = pacing_summary(dump.stdout.decode(errors="replace"), layer=layer)
+            frames = summary["frames"]
+            if frames >= count:
+                elapsed = time.monotonic() - started
+                return {"ok": True, "command": "wait", "frames": frames, "layers": summary["layers"],
+                        "waitedSeconds": round(elapsed, 1)}
+            if time.monotonic() - started >= timeout:
+                raise ControlError(f"Only {frames} of {count} frames reached the screen within {timeout:g} s", "TIMEOUT")
+            wait_sleep(1.0)
+    finally:
+        run_adb(adb, serial, *timestats, "-disable")
+
+
+def ui_dump(adb: str, serial: str, everything: bool = False) -> dict:
+    return checked(provider_call(adb, serial, "ui", request={"op": "dump", "all": everything}), "UI_FAILED")
+
+
+def ui_matches(dump: dict, tag: str | None, match: str | None, display: int | None = None,
+               prefix: bool = False) -> list[dict]:
+    found = []
+    for window in dump.get("windows") or []:
+        if display is not None and window.get("display") != display:
+            continue
+        for node in window.get("nodes") or []:
+            node_tag = node.get("tag") or ""
+            if tag is not None:
+                hit = node_tag.startswith(tag) if prefix else node_tag == tag
+            elif match is not None:
+                text = " ".join(str(node.get(k, "")) for k in ("text", "description", "editableText"))
+                hit = match.casefold() in text.casefold()
+            else:
+                hit = True
+            if hit:
+                found.append(dict(node, display=window.get("display"), window=window.get("window")))
+    return found
+
+
+def filter_dump(dump: dict, args: argparse.Namespace, display: int | None) -> dict:
+    tag = getattr(args, "tag", None)
+    match = getattr(args, "match", None)
+    if tag is None and match is None and display is None and not getattr(args, "compact", False):
+        return dump
+    nodes = ui_matches(dump, tag, match, display, prefix=True)
+    if getattr(args, "compact", False):
+        keep = ("tag", "text", "description", "state", "toggle", "selected", "disabled", "display", "bounds")
+        nodes = [{k: n[k] for k in keep if k in n} for n in nodes]
+    return {"ok": True, "command": "ui", "nodes": nodes, "count": len(nodes)}
+
+
+def ui_tap(adb: str, serial: str, args: argparse.Namespace) -> dict:
+    """A real touch at the middle of a node, on whichever display shows it."""
+    found = ui_matches(ui_dump(adb, serial), args.tag if not args.match else None, args.match)
+    if len(found) <= args.index:
+        what = f"text {args.match!r}" if args.match else f"tag {args.tag!r}"
+        raise ControlError(f"No node with {what} ({len(found)} found)", "NO_SUCH_NODE")
+    node = found[args.index]
+    left, top, right, bottom = node["bounds"]
+    x, y = (left + right) // 2, (top + bottom) // 2
+    display = node.get("display")
+    android_input(adb, serial, display, "tap", str(x), str(y))
+    return {"ok": True, "command": "ui", "op": "tap", "matches": len(found), "node": node, "point": [x, y]}
+
+
+def ui_wait(adb: str, serial: str, args: argparse.Namespace) -> dict:
+    started = time.monotonic()
+    while True:
+        found = ui_matches(ui_dump(adb, serial), args.tag if not args.match else None, args.match)
+        if bool(found) != args.gone:
+            return {"ok": True, "command": "ui", "op": "wait", "found": len(found), "nodes": found[:5],
+                    "waitedSeconds": round(time.monotonic() - started, 2)}
+        if time.monotonic() - started >= args.timeout:
+            what = f"text {args.match!r}" if args.match else f"tag {args.tag!r}"
+            raise ControlError(f"Timed out waiting for {what} to {'go' if args.gone else 'appear'}", "TIMEOUT")
+        wait_sleep(0.4)
+
+
+def android_input(adb: str, serial: str, display: int | None, *command: str) -> None:
+    prefix = ["input"] + (["-d", str(display)] if display is not None else [])
+    result = run_adb(adb, serial, "shell", *prefix, *command, timeout=30)
+    output = (result.stdout + result.stderr).decode(errors="replace").strip()
+    if result.returncode != 0 or "Error" in output or "Exception" in output:
+        raise ControlError(output or "adb input failed", "INPUT_FAILED")
+
+
+def android_key(name: str) -> str:
+    key = name.strip().upper()
+    if key.isdigit():
+        return key
+    return key if key.startswith("KEYCODE_") else "KEYCODE_" + key
+
+
+def app_control(adb: str, serial: str, op: str) -> dict:
+    def front() -> None:
+        result = run_adb(adb, serial, "shell", "am", "start", "-W", "-n", f"{PACKAGE}/{FRONT_END}", timeout=60)
+        output = (result.stdout + result.stderr).decode(errors="replace")
+        if result.returncode != 0 or "Error" in output:
+            raise ControlError(output.strip() or "The launcher did not open", "ACTIVITY_START_FAILED")
+
+    if op in ("stop", "restart"):
+        run_adb(adb, serial, "shell", "am", "force-stop", PACKAGE)
+    if op in ("front", "start", "restart"):
+        front()
+    if op == "home":
+        run_adb(adb, serial, "shell", "input", "keyevent", "KEYCODE_HOME")
+    pid = run_adb(adb, serial, "shell", "pidof", PACKAGE).stdout.decode(errors="replace").strip()
+    resumed = run_adb(adb, serial, "shell", "dumpsys activity activities | grep -E 'topResumedActivity|ResumedActivity:' | head -3")
+    top = resumed.stdout.decode(errors="replace").strip().splitlines()
+    return {"ok": True, "command": "app", "op": op, "running": bool(pid), "pid": int(pid.split()[0]) if pid else None,
+            "resumed": [line.strip() for line in top]}
+
+
+PREF_TYPES = {bool: "bool", int: "int", float: "float", str: "string"}
+
+
+def infer_pref_type(existing, value: str | None, known: bool, stored: str | None = None) -> str:
+    """The type to store a preference as: the type it already has, else what the value looks like."""
+    if known and stored in ("bool", "int", "long", "float", "string"):
+        return stored
+    if known and existing is not None:
+        if isinstance(existing, bool):
+            return "bool"
+        if isinstance(existing, (int, float)):
+            # An older provider sends bare JSON numbers: a Long 5000 and a Float 1.0 look like an Int.
+            raise ControlError("This app version does not report preference types; pass --type int, long or float",
+                               "INVALID_ARGUMENTS")
+        return PREF_TYPES.get(type(existing), "string")
+    if value is not None and value.lower() in ("true", "false"):
+        return "bool"
+    return "string"
+
+
+def prefs_set(adb: str, serial: str, args: argparse.Namespace) -> dict:
+    kind = args.type
+    inferred = None
+    if kind is None:
+        current = checked(provider_call(adb, serial, "prefs", request={"op": "get", "file": args.file}), "PREFS_FAILED")
+        values = current.get("values") or {}
+        kind = infer_pref_type(values.get(args.key), args.value, args.key in values,
+                               (current.get("types") or {}).get(args.key))
+        inferred = kind
+        if kind == "bool":
+            args.value = args.value.lower() if args.value else args.value
+    if kind != "remove" and args.value is None:
+        raise ControlError("prefs set needs a value (or --type remove)", "INVALID_ARGUMENTS")
+    request = {"op": "set", "file": args.file, "key": args.key, "type": kind, "value": args.value}
+    response = checked(provider_call(adb, serial, "prefs", request=request), "PREFS_FAILED")
+    if inferred:
+        response["typeInferred"] = inferred
+    return response
+
+
+def drawer(adb: str, serial: str, op: str, page: str | None = None) -> dict:
+    request = {"op": op}
+    if page:
+        request["page"] = page
+    response = checked(provider_call(adb, serial, "drawer", request=request), "DRAWER_FAILED")
+    if op != "state":
+        wait_sleep(0.35)
+    return response
+
+
+def settings_request(adb: str, serial: str, request: dict) -> dict:
+    return provider_call(adb, serial, "settings", request=request, timeout=40)
+
+
+def setting_control(adb: str, serial: str, label: str | None, tag: str | None, value: str | None,
+                    navigate: bool = True) -> dict:
+    """Read or set a setting by its label or tag, opening the settings page or drawer page that holds it."""
+    request = {"op": "get" if value is None else "set"}
+    if tag:
+        request["tag"] = tag
+    else:
+        request["label"] = label
+    if value is not None:
+        request["value"] = value
+    response = settings_request(adb, serial, request)
+    if (response.get("error") or {}).get("code") != "NO_SUCH_SETTING" or not navigate:
+        return checked(response, "SETTINGS_FAILED")
+    entries = []
+    if label:
+        listed = checked(settings_request(adb, serial, {"op": "list", "query": label}), "SETTINGS_FAILED")
+        entries = listed.get("settings") or []
+        exact = [e for e in entries if str(e.get("title", "")).casefold() == label.casefold()]
+        entries = exact or entries
+    tried = []
+    if entries and entries[0].get("opens"):
+        settings_open(adb, serial, entries[0]["title"])
+        tried.append("settings: " + " > ".join(entries[0].get("path") or []))
+        for _ in range(10):
+            response = settings_request(adb, serial, request)
+            if (response.get("error") or {}).get("code") != "NO_SUCH_SETTING":
+                return checked(response, "SETTINGS_FAILED")
+            wait_sleep(0.4)
+    elif entries and entries[0].get("place") == "sheet":
+        # The Steam page's options sheet (swipe up); the Desktop page has the same sheet
+        app_control(adb, serial, "front")
+        page = "rail-desktop" if (entries[0].get("path") or [""])[1:2] == ["Desktop"] else "rail-steam"
+        for step in (page, "sheet-open"):
+            provider_call(adb, serial, "ui", request={"op": "click", "tag": step, "index": 0})
+            wait_sleep(0.6)
+        tried.append("the Steam page's options sheet")
+        for _ in range(6):
+            response = settings_request(adb, serial, request)
+            if (response.get("error") or {}).get("code") != "NO_SUCH_SETTING":
+                return checked(response, "SETTINGS_FAILED")
+            wait_sleep(0.4)
+    elif not entries or any(e.get("place") == "drawer" for e in entries) or tag:
+        state = provider_call(adb, serial, "drawer", request={"op": "state"})
+        if state.get("ok"):
+            groups = {(e.get("path") or ["", ""])[1].casefold() for e in entries if e.get("place") == "drawer"}
+            pages = sorted(state.get("pages") or [], key=lambda name: name.casefold() not in groups)
+            for page in pages:
+                drawer(adb, serial, "page", page)
+                tried.append(f"drawer page {page}")
+                for expand in (False, True):
+                    if expand and not expand_drawer_sections(adb, serial, groups):
+                        break
+                    response = settings_request(adb, serial, request)
+                    if (response.get("error") or {}).get("code") != "NO_SUCH_SETTING":
+                        response = checked(response, "SETTINGS_FAILED")
+                        response["drawerPage"] = page
+                        return response
+            if not state.get("open"):
+                drawer(adb, serial, "close")
+    where = "; ".join(" > ".join(e.get("path") or []) for e in entries[:5])
+    detail = f" (looked in {', '.join(tried)})" if tried else ""
+    hint = f"; it lives in {where}" if where else ""
+    raise ControlError(f"Could not find the setting {label or tag!r} on screen{detail}{hint}", "NO_SUCH_SETTING")
+
+
+def expand_drawer_sections(adb: str, serial: str, groups: set[str]) -> bool:
+    """Expand the drawer page's collapsed sections named after the setting's group (all of them when none is)."""
+    sections = [n for n in ui_matches(ui_dump(adb, serial), "drawer-section-", None, prefix=True)
+                if n.get("state") == "Collapsed"]
+    named = [n for n in sections if str(n.get("description", "")).casefold() in groups]
+    opened = False
+    for node in named or sections:
+        response = provider_call(adb, serial, "ui", request={"op": "click", "tag": node["tag"], "index": 0})
+        opened = opened or bool(response.get("ok"))
+    if opened:
+        wait_sleep(0.4)
+    return opened
+
+
+def settings_open(adb: str, serial: str, query: str) -> dict:
+    listed = checked(settings_request(adb, serial, {"op": "list", "query": query}), "SETTINGS_FAILED")
+    entries = [e for e in listed.get("settings") or [] if e.get("opens")]
+    if not entries:
+        raise ControlError(f"No settings page holds {query!r}; try `settings list {query}`", "NOT_IN_SETTINGS")
+    entry = next((e for e in entries if str(e.get("title", "")).casefold() == query.casefold()), entries[0])
+    command = ["shell", "am", "start", "-W", "-n", f"{PACKAGE}/{FRONT_END}"]
+    if entry.get("section"):
+        command += ["-a", "android.intent.action.VIEW", "-d", f"droiddeck://settings/{entry['section']}"]
+    run_adb(adb, serial, *command, timeout=60)
+    response = checked(settings_request(adb, serial, {"op": "open", "query": entry["title"]}), "SETTINGS_FAILED")
+    wait_sleep(0.8)
+    return response
+
+
+STEAM_STATE = re.compile(r"^\[([^\]]+)\] \[(Logged On|Logged Off|Logging On|Logging Off|Connecting|Connected)\b")
+STEAM_TIME = re.compile(r"^\[([^\]]+)\]")
+
+
+def steam_summary(response: dict) -> dict:
+    """What Steam's own logs say: signed in or not, and whether cloud sync ran or was skipped."""
+    connection = response.get("connectionLog") or []
+    cloud = response.get("cloudLog") or []
+    signed = None
+    for line in reversed(connection):
+        found = STEAM_STATE.match(line)
+        if found:
+            signed = {"state": found.group(2), "at": found.group(1)}
+            break
+    last_ok = next((STEAM_TIME.match(l).group(1) for l in reversed(cloud)
+                    if "Successfully synced" in l and STEAM_TIME.match(l)), None)
+    last_fail = next((l for l in reversed(cloud) if "Failed sync" in l), None)
+    fail_at = STEAM_TIME.match(last_fail).group(1) if last_fail and STEAM_TIME.match(last_fail) else None
+    blocked = bool(last_fail and (last_ok is None or (fail_at or "") > last_ok))
+    warnings = []
+    if response.get("wantsOfflineMode"):
+        warnings.append("Steam is set to start offline (loginusers.vdf WantsOfflineMode=1): it does not sign in "
+                        "and skips cloud sync. `droiddeckctl steam online` (or auto) clears it.")
+    if response.get("steamRunning") is False:
+        warnings.append("Steam is not running: sign-in and cloud lines are from its last run.")
+    if blocked and "login=false" in last_fail:
+        warnings.append("The last cloud sync was skipped because Steam was not signed in (login=false).")
+    elif blocked:
+        warnings.append("The last cloud sync failed: " + last_fail)
+    return {
+        "signIn": signed,
+        "signedIn": signed["state"] == "Logged On" if signed else None,
+        "cloud": {"lastSuccess": last_ok, "lastFailure": last_fail, "failing": blocked},
+        "warnings": warnings,
+    }
+
+
+def steam(adb: str, serial: str, op: str) -> dict:
+    request = {"op": "status"} if op == "status" else {"op": "set", "mode": {"online": "off", "offline": "on", "auto": "auto"}[op]}
+    response = checked(provider_call(adb, serial, "steam", request=request), "STEAM_FAILED")
+    return {**response, **steam_summary(response)}
+
+
 def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
     command = args.command
     if command == 'xr-frame':
@@ -901,6 +1472,10 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
                 request["steamUrl"] = args.url
             if args.steamvr:
                 request["steamVr"] = True
+            if args.restore:
+                request["restore"] = True
+                if args.slot:
+                    request["slot"] = args.slot
         if args.reuse:
             current = get_state(adb, serial)["session"]
             wanted = {"steam": "steam", "desktop": "lxqt"}[args.mode]
@@ -934,8 +1509,27 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         if args.phase == "game":
             return add_serial(wait_until(adb, serial, "a game to have focus",
                                          lambda s: focused(s, None), args.timeout, 0.5), serial)
+        if args.phase == "frames":
+            return add_serial(wait_frames(adb, serial, args.count, args.timeout, args.layer), serial)
+        if args.phase == "screen-change":
+            display = logical_display(adb, serial, args.display)
+            return add_serial(wait_screen_change(adb, serial, display, args.timeout), serial)
         phases = {"ready": "READY", "idle": "IDLE", "failed": "FAILED"}
         return add_serial(wait_for_phase(adb, serial, phases[args.phase], args.timeout), serial)
+
+    if command == "save":
+        saves = (get_state(adb, serial)["session"].get("snapshot") or {}).get("saves", 0)
+        checked(provider_call(adb, serial, "save"), "SAVE_FAILED")
+        state = wait_for_phase(adb, serial, "IDLE", args.timeout)
+        # the session ends whether the save worked or not: the app says which (builds that report it)
+        snapshot = get_state(adb, serial)["session"].get("snapshot")
+        if snapshot is None:
+            return add_serial(wait_for_artifacts(adb, serial, state, args.artifact_timeout), serial)
+        if snapshot.get("saves", 0) <= saves:
+            raise ControlError("The session ended without finishing a save", "SAVE_FAILED")
+        if snapshot.get("lastFailure"):
+            raise ControlError("Saving the session failed: %s" % snapshot["lastFailure"], "SAVE_FAILED")
+        return add_serial(wait_for_artifacts(adb, serial, state, args.artifact_timeout), serial)
 
     if command == "stop":
         current = get_state(adb, serial)
@@ -949,6 +1543,17 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         return add_serial(checked(provider_call(adb, serial, "resume"), "RESUME_FAILED"), serial)
 
     if command == "launch":
+        if (args.app_id is None) == (args.game is None):
+            raise ControlError("launch takes a Steam app id or --game, not both", "INVALID_ARGUMENTS")
+        if args.game is not None:
+            game = find_game(adb, serial, args.game)
+            open_game_link(adb, serial, game["id"])
+            response = {"ok": True, "command": "launch", "game": game}
+            if args.wait:
+                state = wait_until(adb, serial, f"{game['name']} to have focus",
+                                   lambda s: focused(s, None), args.timeout, 0.5)
+                response["focus"] = state["session"].get("focus")
+            return add_serial(response, serial)
         response = checked(provider_call(adb, serial, "launch", request={"appId": str(args.app_id)}), "LAUNCH_FAILED")
         if args.wait:
             state = wait_until(adb, serial, f"app {args.app_id} to have focus",
@@ -957,9 +1562,32 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         return add_serial(response, serial)
 
     if command == "quit":
-        response = provider_call(adb, serial, "quit", request={"appId": args.app_id, "timeout": args.timeout},
+        app_id = args.app_id
+        if app_id is None:
+            current = (get_state(adb, serial)["session"].get("focus") or {}).get("focusedApp")
+            if current in (None, 0, STEAM_CLIENT_APP):
+                raise ControlError("No game has focus; name the app id to quit", "NO_FOCUSED_GAME")
+            app_id = current
+        response = provider_call(adb, serial, "quit", request={"appId": app_id, "timeout": args.timeout},
                                  timeout=args.timeout + 40)
         return add_serial(checked(response, "QUIT_FAILED"), serial)
+
+    if command == "library":
+        request = {"query": args.query or "", "source": args.source or ""}
+        return add_serial(checked(provider_call(adb, serial, "library", request=request), "LIBRARY_FAILED"), serial)
+
+    if command == "xodus":
+        argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
+        if not argv:
+            raise ControlError("xodus needs its arguments after --", "INVALID_ARGUMENTS")
+        response = provider_call(adb, serial, "xodus", request={"args": argv, "timeout": args.timeout},
+                                 timeout=args.timeout + 30)
+        return add_serial(checked(response, "XODUS_FAILED"), serial)
+
+    if command == "cloud":
+        request = {"direction": args.direction, "store": args.store, "id": args.game_id, "force": args.force}
+        response = provider_call(adb, serial, "cloud", request=request, timeout=args.timeout)
+        return add_serial(checked(response, "CLOUD_FAILED"), serial)
 
     if command == "focus":
         return add_serial(checked(provider_call(adb, serial, "focus", timeout=40), "FOCUS_FAILED"), serial)
@@ -1022,12 +1650,63 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
     if command == "input":
         if args.input_type == "pen":
             return add_serial(pen_uinput(adb, serial, pen_samples(args), args.tool), serial)
-        return add_serial(checked(provider_call(adb, serial, "input", request=input_request(args), timeout=60),
-                                  "INPUT_FAILED"), serial)
+        if args.input_type == "gamepad":
+            return add_serial(with_screen_change(adb, serial, args, lambda: gamepad_uinput(
+                adb, serial, args.buttons, args.hold, args.gap)), serial)
+        return add_serial(with_screen_change(adb, serial, args, lambda: checked(provider_call(
+            adb, serial, "input", request=input_request(args), timeout=60), "INPUT_FAILED")), serial)
+
+    if command == "android":
+        display = logical_display(adb, serial, args.display)
+        if args.android_op == "tap":
+            parts = ["tap", str(round(args.x)), str(round(args.y))]
+        elif args.android_op == "swipe":
+            parts = ["swipe", *(str(round(v)) for v in (args.x, args.y, args.x2, args.y2)), str(args.duration)]
+        elif args.android_op == "key":
+            parts = ["keyevent", *(android_key(k) for k in args.keys)]
+        else:
+            parts = ["text", args.text.replace(" ", "%s")]
+
+        def act() -> dict:
+            android_input(adb, serial, display, *parts)
+            return {"ok": True, "command": "android", "op": args.android_op, "display": display}
+        if args.wait_change and args.watch_display is None:
+            args.watch_display = display
+        return add_serial(with_screen_change(adb, serial, args, act), serial)
+
+    if command == "app":
+        return add_serial(app_control(adb, serial, args.app_op), serial)
+
+    if command == "drawer":
+        op = args.drawer_op or "state"
+        if op == "page" and not args.page:
+            raise ControlError("drawer page needs a page name; `drawer` lists them", "INVALID_ARGUMENTS")
+        return add_serial(drawer(adb, serial, op, args.page), serial)
+
+    if command == "settings":
+        if args.settings_op == "list":
+            return add_serial(checked(settings_request(adb, serial, {"op": "list", "query": " ".join(args.query)}),
+                                      "SETTINGS_FAILED"), serial)
+        if args.settings_op == "open":
+            return add_serial(settings_open(adb, serial, " ".join(args.query)), serial)
+        if not args.label and not args.tag:
+            raise ControlError("Name the setting by its label or --tag", "INVALID_ARGUMENTS")
+        value = getattr(args, "value", None)
+        return add_serial(setting_control(adb, serial, args.label, args.tag, value, not args.here), serial)
+
+    if command == "steam":
+        return add_serial(steam(adb, serial, args.steam_op or "status"), serial)
 
     if command == "ui":
+        if args.ui_op != "dump" and not args.tag and not args.match:
+            raise ControlError(f"ui {args.ui_op} needs a test tag or --match", "INVALID_ARGUMENTS")
+        if args.ui_op == "tap":
+            return add_serial(ui_tap(adb, serial, args), serial)
+        if args.ui_op == "wait":
+            return add_serial(ui_wait(adb, serial, args), serial)
         if args.ui_op == "dump":
-            request = {"op": "dump", "all": args.all}
+            display = logical_display(adb, serial, args.display)
+            return add_serial(filter_dump(ui_dump(adb, serial, args.all), args, display), serial)
         else:
             request = {"op": args.ui_op, "index": args.index}
             if args.match:
@@ -1068,10 +1747,15 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
 
     if command == "prefs":
         if args.prefs_op == "set":
-            request = {"op": "set", "file": args.file, "key": args.key, "type": args.type, "value": args.value}
-        else:
-            request = {"op": "get", "file": args.file}
-        return add_serial(checked(provider_call(adb, serial, "prefs", request=request), "PREFS_FAILED"), serial)
+            return add_serial(prefs_set(adb, serial, args), serial)
+        response = checked(provider_call(adb, serial, "prefs", request={"op": "get", "file": args.file}), "PREFS_FAILED")
+        if args.keys:
+            values = response.get("values") or {}
+            response["values"] = {k: values.get(k) for k in args.keys}
+            if isinstance(response.get("types"), dict):
+                response["types"] = {k: response["types"][k] for k in args.keys if k in response["types"]}
+            response["missing"] = [k for k in args.keys if k not in values]
+        return add_serial(response, serial)
 
     if command == "access":
         return add_serial(checked(provider_call(adb, serial, "access"), "ACCESS_FAILED"), serial)
@@ -1167,13 +1851,18 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         return add_serial({"ok": True, "command": "logs", "sessionId": session["id"], "path": str(destination)}, serial)
 
     if command == "screenshot":
-        return add_serial(screenshot(adb, serial, args.path, args.display), serial)
+        if args.path and args.out and args.path != args.out:
+            raise ControlError("Give the screenshot path once, as PATH or --out", "INVALID_ARGUMENTS")
+        display = logical_display(adb, serial, args.display)
+        return add_serial(screenshot(adb, serial, args.out or args.path, display), serial)
 
     if command == "record":
-        return add_serial(record(adb, serial, args.path, args.seconds, args.display), serial)
+        display = logical_display(adb, serial, args.display)
+        path = args.out or args.path or default_capture_path(display, ".mp4").replace("screenshot-", "record-")
+        return add_serial(record(adb, serial, path, args.seconds, display), serial)
 
     if command == "pacing":
-        return add_serial(pacing(adb, serial, args.seconds), serial)
+        return add_serial(pacing(adb, serial, args.seconds, args.layer), serial)
 
     if command == "thermal":
         return add_serial(thermal(adb, serial), serial)
@@ -1181,9 +1870,15 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
     if command == "wake":
         run_adb(adb, serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
         run_adb(adb, serial, "shell", "wm", "dismiss-keyguard")
+        if args.stay_on is not None:
+            run_adb(adb, serial, "shell", "svc", "power", "stayon", "true" if args.stay_on == "on" else "false")
+        stay_setting = run_adb(adb, serial, "shell", "settings", "get", "global", "stay_on_while_plugged_in")
+        stay_value = stay_setting.stdout.decode(errors="replace").strip()
         power = run_adb(adb, serial, "shell", "dumpsys", "power").stdout.decode(errors="replace")
         awake = re.search(r"mWakefulness=(\w+)", power)
-        return add_serial({"ok": True, "command": "wake", "wakefulness": awake.group(1) if awake else None}, serial)
+        return add_serial({"ok": True, "command": "wake", "wakefulness": awake.group(1) if awake else None,
+                           "stayOnWhilePowered": stay_value not in ("", "0", "null") if stay_value.isdigit() else None},
+                          serial)
 
     if command == "displays":
         return add_serial({"ok": True, "command": "displays", "displays": displays(adb, serial)}, serial)
@@ -1191,11 +1886,36 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
     raise ControlError(f"Unknown command: {command}", "UNKNOWN_COMMAND")
 
 
+EPILOG = """\
+hands-off recipes:
+  droiddeckctl devices                                  which devices are connected (pick one with --serial Retroid)
+  droiddeckctl settings set "Frame limit" 30            change a setting through its own control
+  droiddeckctl settings list offline                    find a setting and where it lives
+  droiddeckctl drawer open hud                          open the in-game drawer on a page
+  droiddeckctl steam status                             signed in? cloud sync running? offline mode?
+  droiddeckctl ui wait play-steam && droiddeckctl ui click play-steam
+  droiddeckctl ui tap --match "Second screen"           a real touch on whichever display shows it
+  droiddeckctl android key BACK --display bottom        Android keys and touches on any display
+  droiddeckctl input gamepad a --wait-change            press A and report whether the screen changed
+  droiddeckctl wait frames --count 300                  wait until a game has drawn 300 frames
+  droiddeckctl screenshot --display bottom              prints the saved path
+"""
+
+
+def add_change_arguments(op: argparse.ArgumentParser) -> None:
+    op.add_argument("--wait-change", action="store_true", help="afterwards, wait for the screen to change and report it")
+    op.add_argument("--change-timeout", type=float, default=3.0, help="with --wait-change: seconds to wait")
+    op.add_argument("--watch-display", type=display_arg, help="with --wait-change: the display to watch")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--adb", help="adb executable (defaults to ADB, PATH, or the Android SDK)")
-    parser.add_argument("--serial", help="ADB serial; defaults to ADB_SERIAL or ANDROID_SERIAL")
+    parser.add_argument("--serial", help="ADB serial, or part of a model name such as Retroid; defaults to ADB_SERIAL "
+                                         "or ANDROID_SERIAL, else the only connected device (see devices)")
     commands = parser.add_subparsers(dest="command", required=True)
+
+    commands.add_parser("devices", help="connected devices, each once with every ADB transport that reaches it")
 
     state = commands.add_parser("state", help="print machine-readable session state")
     state.add_argument("--json", action="store_true", help="accepted for explicit machine-readable usage")
@@ -1205,6 +1925,9 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--ui", choices=["bigpicture", "desktop"], default="bigpicture")
     start.add_argument("--steamvr", action="store_true", help="start SteamVR with the session (VITURE glasses)")
     start.add_argument("--url", help="steam:// URL to pass to the client")
+    start.add_argument("--restore", action="store_true",
+                       help="restore a frozen Steam session instead of starting a new one")
+    start.add_argument("--slot", help="with --restore: which frozen session (state lists session.snapshot.slots); the newest by default")
     start.add_argument("--wait", action="store_true", help="wait for READY after starting")
     start.add_argument("--reuse", action="store_true", help="keep a running session of this mode instead of failing")
     start.add_argument("--timeout", type=float, default=90)
@@ -1213,25 +1936,49 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("program")
     run.add_argument("arguments", nargs=argparse.REMAINDER)
 
-    wait = commands.add_parser("wait", help="wait for a session phase, for a game to have focus, or for the battery to cool")
-    wait.add_argument("phase", choices=["ready", "idle", "failed", "focused", "game", "cool"])
+    wait = commands.add_parser("wait", help="wait for a session phase, a game to have focus, frames on screen, "
+                                            "the screen to change, or the battery to cool")
+    wait.add_argument("phase", choices=["ready", "idle", "failed", "focused", "game", "frames", "screen-change", "cool"])
     wait.add_argument("app_id", nargs="?", type=int, help="with focused: the Steam app id")
     wait.add_argument("--below", type=float, help="with cool: the battery temperature to get under, in °C")
+    wait.add_argument("--count", type=int, default=120, help="with frames: how many frames must reach the screen")
+    wait.add_argument("--layer", help="with frames: a SurfaceFlinger layer name substring (default the session's game layer)")
+    wait.add_argument("--display", type=display_arg, help="with screen-change: display id or main/bottom")
     wait.add_argument("--timeout", type=float, default=90)
 
     stop = commands.add_parser("stop", help="stop the session and wait for IDLE")
     stop.add_argument("--timeout", type=float, default=90)
     stop.add_argument("--artifact-timeout", type=float, default=300)
+    save = commands.add_parser("save", help="save the Steam session to storage, end it and wait for IDLE "
+                                            "(start steam --restore brings it back)")
+    save.add_argument("--timeout", type=float, default=600)
+    save.add_argument("--artifact-timeout", type=float, default=300)
     commands.add_parser("resume", help="resume a suspended session")
 
-    launch = commands.add_parser("launch", help="launch a Steam game in the running Steam session")
-    launch.add_argument("app_id", type=int)
+    launch = commands.add_parser("launch", help="launch a Steam game in the running Steam session, or any library game with --game")
+    launch.add_argument("app_id", type=int, nargs="?")
+    launch.add_argument("--game", help="a library game id or a unique part of its name (store and added games too)")
     launch.add_argument("--wait", action="store_true", help="wait until the game has focus")
     launch.add_argument("--timeout", type=float, default=180)
 
-    quit_ = commands.add_parser("quit", help="quit a running game (through the client, then signals)")
-    quit_.add_argument("app_id", type=int)
+    quit_ = commands.add_parser("quit", help="quit a running game (through the client, then signals); the focused one by default")
+    quit_.add_argument("app_id", type=int, nargs="?")
     quit_.add_argument("--timeout", type=float, default=15)
+
+    library = commands.add_parser("library", help="the library games the front end lists, with the ids launch --game takes")
+    library.add_argument("--query", help="only games whose name contains this")
+    library.add_argument("--source", help="only games from this source, e.g. steam, xbox, ea, ubisoft, gog, epic")
+
+    xodus = commands.add_parser("xodus", help="run the Xbox backend with the app's credentials (debugging tools)")
+    xodus.add_argument("--timeout", type=float, default=120)
+    xodus.add_argument("argv", nargs=argparse.REMAINDER)
+
+    cloud = commands.add_parser("cloud", help="sync a store game's cloud saves now (debugging tools)")
+    cloud.add_argument("direction", choices=["down", "up"])
+    cloud.add_argument("store", help="gog, epic, ea or ubisoft")
+    cloud.add_argument("game_id", help="the store's id for the game, as its install record names it")
+    cloud.add_argument("--force", action="store_true", help="take this side even over conflicts")
+    cloud.add_argument("--timeout", type=float, default=300)
 
     commands.add_parser("focus", help="gamescope's focus and every Xwayland server's windows, fresh")
 
@@ -1260,7 +2007,12 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--no-await", action="store_true", help="do not await a returned promise")
     evaluate.add_argument("--timeout", type=float, default=15)
 
-    inp = commands.add_parser("input", help="keys, text, touch and pad input into the session")
+    inp = commands.add_parser(
+        "input", help="input into the running session (the guest sees it; Android does not): keys, text, touch, "
+                      "the guest's virtual pad, or a real uinput gamepad",
+        description="key/text/tap/swipe/pad/stick/trigger go straight to the session's compositor, so only the "
+                    "Linux guest sees them. gamepad creates a real uinput controller that Android (and so DroidDeck's "
+                    "own menus) sees too. For Android-level touches and keys on any display use `android`.")
     kinds = inp.add_subparsers(dest="input_type", required=True)
     key = kinds.add_parser("key", help="a key by name (ENTER, ESC, A, F1...) or evdev code")
     key.add_argument("key")
@@ -1280,10 +2032,18 @@ def build_parser() -> argparse.ArgumentParser:
         swipe.add_argument(name, type=float)
     swipe.add_argument("--space", choices=["output", "fraction"], default="output")
     swipe.add_argument("--duration", type=int, default=300)
-    pad = kinds.add_parser("pad", help="a virtual pad button (a, b, x, y, lb, rb, start, select, guide, qam, up...)")
+    pad = kinds.add_parser("pad", help="a button on the guest's virtual pad (a, b, x, y, lb, rb, start, select, guide, "
+                                       "qam, up...): Steam and games see it, DroidDeck's menus do not")
     pad.add_argument("button")
     pad.add_argument("--action", choices=["tap", "down", "up"], default="tap")
     pad.add_argument("--hold", type=int, default=120)
+    gamepad = kinds.add_parser(
+        "gamepad", help="press buttons on a real uinput gamepad that Android sees as a physical controller, "
+                        "so DroidDeck's menus and drawer react too (needs adb root or a uinput-capable shell)")
+    gamepad.add_argument("buttons", nargs="+", metavar="BUTTON",
+                         help="a b x y lb rb select start guide l3 r3 up down left right, pressed in order")
+    gamepad.add_argument("--hold", type=int, default=120, help="ms each button stays down")
+    gamepad.add_argument("--gap", type=int, default=400, help="ms between buttons (a d-pad press always waits at least 20 ms)")
     stick = kinds.add_parser("stick", help="hold a stick at x, y (-1..1)")
     stick.add_argument("stick", choices=["left", "right"])
     stick.add_argument("x", type=float)
@@ -1293,6 +2053,8 @@ def build_parser() -> argparse.ArgumentParser:
     trigger.add_argument("trigger", choices=["left", "right"])
     trigger.add_argument("value", type=float, nargs="?", default=1.0)
     trigger.add_argument("--hold", type=int, default=200)
+    for op in (key, text, tap, swipe, pad, stick, trigger, gamepad):
+        add_change_arguments(op)
     pen = kinds.add_parser("pen", help="a virtual pen at fractions of the screen as shown")
     pen_ops = pen.add_subparsers(dest="pen_op", required=True)
     pen_hover = pen_ops.add_parser("hover", help="come near at X Y, glide to --to X2 Y2 and leave")
@@ -1324,17 +2086,75 @@ def build_parser() -> argparse.ArgumentParser:
         op.add_argument("--distance", type=int, default=0, help="while hovering, in device units 0..255")
         op.add_argument("--rate", type=float, default=120, help="samples per second")
 
-    ui = commands.add_parser("ui", help="the app's own UI: dump nodes, click or type by test tag")
+    ui = commands.add_parser("ui", help="the app's own UI on every display: dump, click, tap, type or wait by test tag or text")
     ui_ops = ui.add_subparsers(dest="ui_op", required=True)
     dump = ui_ops.add_parser("dump", help="tagged, labelled and clickable nodes of every app window")
     dump.add_argument("--all", action="store_true", help="every node")
-    for name in ("click", "set-text"):
-        op = ui_ops.add_parser(name)
+    dump.add_argument("--tag", help="only nodes whose tag starts with this, e.g. drawer-tab-")
+    dump.add_argument("--match", help="only nodes whose text or description contains this")
+    dump.add_argument("--display", type=display_arg, help="only windows on this display (id or main/bottom)")
+    dump.add_argument("--compact", action="store_true", help="a flat list of tag, text, state and bounds")
+    helps = {"click": "run a node's click action (works off screen and in the drawer)",
+             "set-text": "type into a text field",
+             "tap": "a real touch at the node's middle, on its display (for nodes without a click action)",
+             "wait": "wait until a node appears (or with --gone, disappears)"}
+    for name in ("click", "set-text", "tap", "wait"):
+        op = ui_ops.add_parser(name, help=helps[name])
         op.add_argument("tag", nargs="?", help="test tag, e.g. rail-steam")
         op.add_argument("--match", help="instead of a tag: text or description containing this")
         op.add_argument("--index", type=int, default=0, help="which match, in tree order")
         if name == "set-text":
             op.add_argument("--text", required=True)
+        if name == "wait":
+            op.add_argument("--gone", action="store_true")
+            op.add_argument("--timeout", type=float, default=20)
+
+    android = commands.add_parser(
+        "android", help="Android-level touch, keys and text on any display (DroidDeck's menus, the bottom screen, "
+                        "system dialogs), like adb shell input -d")
+    android_ops = android.add_subparsers(dest="android_op", required=True)
+    a_tap = android_ops.add_parser("tap", help="touch X Y in the display's pixels")
+    a_tap.add_argument("x", type=float)
+    a_tap.add_argument("y", type=float)
+    a_swipe = android_ops.add_parser("swipe", help="drag from X Y to X2 Y2")
+    for name in ("x", "y", "x2", "y2"):
+        a_swipe.add_argument(name, type=float)
+    a_swipe.add_argument("--duration", type=int, default=300)
+    a_key = android_ops.add_parser("key", help="key events by name (BACK, HOME, DPAD_DOWN, BUTTON_A, ENTER) or code")
+    a_key.add_argument("keys", nargs="+")
+    a_text = android_ops.add_parser("text", help="type into the focused Android text field")
+    a_text.add_argument("text")
+    for op in (a_tap, a_swipe, a_key, a_text):
+        op.add_argument("--display", type=display_arg, help="display id or main/top/bottom/second (default the main display)")
+        add_change_arguments(op)
+
+    app = commands.add_parser("app", help="bring DroidDeck to the front, stop or restart it, or go home")
+    app.add_argument("app_op", choices=["front", "stop", "restart", "home", "status"])
+
+    drawer_cmd = commands.add_parser("drawer", help="the session drawer (in-game menu): state, open, close, or turn to a page")
+    drawer_cmd.add_argument("drawer_op", nargs="?", choices=["state", "open", "close", "page"], default="state")
+    drawer_cmd.add_argument("page", nargs="?", help="with page or open: controller, hud, framegen, display, effects, "
+                                                    "games, vr, session, more, achievements, agent")
+
+    settings = commands.add_parser("settings", aliases=["setting"],
+                                   help="find, open, read and change settings by their label, as a person would")
+    settings.set_defaults(command="settings")
+    settings_ops = settings.add_subparsers(dest="settings_op", required=True)
+    s_list = settings_ops.add_parser("list", help="settings (all, or those matching search words) and where they live")
+    s_list.add_argument("query", nargs="*")
+    s_open = settings_ops.add_parser("open", help="open the settings page that holds a setting and scroll to it")
+    s_open.add_argument("query", nargs="+")
+    s_get = settings_ops.add_parser("get", help="a setting's current value (switch, choice or slider)")
+    s_set = settings_ops.add_parser("set", help="change a setting through its own control, so the app's side effects run "
+                                                "(debugging tools)")
+    for op in (s_get, s_set):
+        op.add_argument("label", nargs="?", help="the setting's label as shown, e.g. 'Frame limit'")
+        op.add_argument("--tag", help="instead of a label: the control's test tag, e.g. setting-fpsLimit")
+        op.add_argument("--here", action="store_true", help="only look on screen; do not open pages or the drawer")
+    s_set.add_argument("value", help="on/off for switches, an option's label for choices, a number for sliders")
+
+    steam_cmd = commands.add_parser("steam", help="Steam offline mode, sign-in and cloud sync from Steam's logs (debugging tools)")
+    steam_cmd.add_argument("steam_op", nargs="?", choices=["status", "online", "offline", "auto"], default="status")
 
     profile = commands.add_parser("proot-profile", help="profile PRoot syscall handlers in the next session, or rank a saved log")
     profile_ops = profile.add_subparsers(dest="profile_op", required=True)
@@ -1363,11 +2183,13 @@ def build_parser() -> argparse.ArgumentParser:
     prefs_ops = prefs.add_subparsers(dest="prefs_op", required=True)
     prefs_get = prefs_ops.add_parser("get")
     prefs_get.add_argument("file", help="preferences file, e.g. session")
-    prefs_set = prefs_ops.add_parser("set")
+    prefs_get.add_argument("keys", nargs="*", help="only these keys")
+    prefs_set = prefs_ops.add_parser("set", help="write one raw preference; prefer `settings set`, which runs the app's side effects")
     prefs_set.add_argument("file")
     prefs_set.add_argument("key")
     prefs_set.add_argument("value", nargs="?")
-    prefs_set.add_argument("--type", choices=["bool", "int", "long", "float", "string", "remove"], default="string")
+    prefs_set.add_argument("--type", choices=["bool", "int", "long", "float", "string", "remove"],
+                           help="default: the key's current type, else bool for true/false and string otherwise")
 
     commands.add_parser("access", help="whether debugging tools are enabled on the device")
 
@@ -1403,33 +2225,39 @@ def build_parser() -> argparse.ArgumentParser:
     logs.add_argument("destination", nargs="?")
     logs.add_argument("--timeout", type=float, default=90)
 
-    shot = commands.add_parser("screenshot", help="save a device screenshot")
-    shot.add_argument("path")
-    shot.add_argument("--display", type=int, help="logical display id (see displays); default the default display")
+    shot = commands.add_parser("screenshot", help="save a device screenshot (prints its path)")
+    shot.add_argument("path", nargs="?", help="where to save it; default a new file in the temp directory")
+    shot.add_argument("-o", "--out", help="the same as PATH")
+    shot.add_argument("--display", type=display_arg, help="display id (see displays) or main/top/bottom/second")
 
     xr = commands.add_parser('xr-frame', help='capture both submitted XR eyes and pose metadata')
     xr.add_argument('path', help='output directory for left.png, right.png and capture.json')
     xr.add_argument('--timeout', type=float, default=15)
 
-    rec = commands.add_parser("record", help="record the screen to an mp4")
-    rec.add_argument("path")
+    rec = commands.add_parser("record", help="record the screen to an mp4 (prints its path)")
+    rec.add_argument("path", nargs="?")
+    rec.add_argument("-o", "--out")
     rec.add_argument("--seconds", type=float, default=10)
-    rec.add_argument("--display", type=int)
+    rec.add_argument("--display", type=display_arg)
 
     pace = commands.add_parser("pacing", help="frames that reached the screen and their intervals (SurfaceFlinger)")
     pace.add_argument("--seconds", type=float, default=30)
+    pace.add_argument("--layer", help="any SurfaceFlinger layer whose name contains this (default DroidDeck's game layer)")
 
     commands.add_parser("thermal", help="battery temperature, thermal status and CPU frequency caps")
     commands.add_parser("displays", help="the device's displays and their capture ids")
-    commands.add_parser("wake", help="wake the device and dismiss the keyguard")
+    wake = commands.add_parser("wake", help="wake the device and dismiss the keyguard")
+    wake.add_argument("--stay-on", choices=["on", "off"], help="keep the screen on while powered (svc power stayon)")
     return parser
 
 
-EXIT_ADB = {"ADB_NOT_FOUND", "ADB_FAILED", "INVALID_PROVIDER_RESPONSE", "UINPUT_UNAVAILABLE", "NO_VIEWPORT", "UINPUT_FAILED"}
+EXIT_ADB = {"ADB_NOT_FOUND", "ADB_FAILED", "INVALID_PROVIDER_RESPONSE", "UINPUT_UNAVAILABLE", "NO_VIEWPORT", "UINPUT_FAILED",
+            "DEVICE_RESOLUTION_FAILED"}
 EXIT_SESSION = {
     "SESSION_ACTIVE", "NO_ACTIVE_SESSION", "SESSION_NOT_SUSPENDED", "SESSION_FAILED", "GUEST_EXIT",
     "GUEST_START_FAILED", "RUNTIME_INSTALL_FAILED", "DESKTOP_INSTALL_FAILED", "ACTIVITY_START_FAILED",
     "NO_STEAM_SESSION", "SESSION_NOT_READY", "AGENT_UNAVAILABLE", "LAUNCH_REJECTED", "NO_PAD", "NO_FRAMES",
+    "NO_SESSION_WINDOW",
 }
 EXIT_TIMEOUT = {"TIMEOUT", "ARTIFACT_TIMEOUT"}
 EXIT_FILE = {"NO_SESSION_LOGS", "LOG_PULL_FAILED", "LOG_CLEANUP_FAILED", "SCREENSHOT_FAILED", "FILE_IO", "RECORD_FAILED", "PUSH_FAILED",
@@ -1470,6 +2298,9 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0
         adb = adb_path(args.adb)
+        if args.command == "devices":
+            print(json.dumps({"ok": True, "command": "devices", "devices": adb_devices(adb)}, indent=2, sort_keys=True))
+            return 0
         serial = resolve_serial(adb, args.serial, log=True)
         result = execute(args, adb, serial)
         print(json.dumps(result, indent=2, sort_keys=True))

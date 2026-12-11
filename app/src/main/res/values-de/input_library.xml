@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Auf dem Bildschirm bearbeiten</string>
     <string name="input_saved_layouts">Gespeicherte Layouts…</string>
     <string name="input_saved_layouts_hint">Wählen Sie ein Layout oder erstellen Sie ein eigenes</string>
-    <string name="input_second_screen_enable">Wählen Sie Profilsteuerung im Sitzungsmenü des Zweitbildschirms. Die Auswahl von Profil und Zweitbildschirm im Controller-Menü bestimmt die angezeigte Steuerung.</string>
     <string name="input_assign_actions">Tastenaktionen</string>
     <string name="input_shared_with">Geteilt mit %1$s. Änderungen gelten auch für diese Profile.</string>
     <string name="input_reuse">Einstellungen wiederverwenden</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profil</string>
     <string name="input_mouse_gestures">Maus-Touchpad-Gesten</string>
     <string name="input_mouse_gestures_hint">Wenn dem Mauszeiger zugewiesen: Tippen zum Klicken, Halten zum Ziehen, mit zwei Fingern scrollen.</string>
-    <string name="input_quick_override_hint">%1$s hat eine Schnellmenü-Überschreibung. Wähle dort Auto, um sein Standardprofil und alle drei gespeicherten Teile zu verwenden.</string>
     <string name="input_route_local">DroidDeck Input</string>
     <string name="input_axis_action_hint" formatted="false">Gehalten, während der Stick in eine beliebige Richtung bewegt wird: drücken über 55 %, loslassen unter 35 %. Mit Richtungstasten jede Richtung einzeln zuweisen. DroidDeck-Aktionen laufen einmal pro Ausschlag. Der Stick-Klick wird separat konfiguriert.</string>
     <string name="input_contact_action_hint">Gehalten, während das Touchpad berührt wird; losgelassen beim Abheben des Fingers. DroidDeck-Aktionen laufen einmal pro Berührung. Der Touchpad-Klick wird separat konfiguriert.</string>
@@ -103,7 +101,6 @@
     <string name="input_shortcut_back_modes">Zurück · zweimal in Steam, einmal im Desktop</string>
     <string name="input_shortcut_hold_hint">Im Steam-Modus. Halten von Zurück öffnet auch den Schnellzugriff.</string>
     <string name="input_restore_shortcut">Auf Standard zurücksetzen</string>
-    <string name="input_second_mode_hint">Ihre Panel-Auswahl wird gespeichert. Desktop öffnet einen zweiten Arbeitsbereich; es wechselt weder die Sitzung noch ihr Eingabeprofil.</string>
     <string name="input_virtual_controller">Virtueller Controller</string>
     <string name="input_virtual_controller_hint">Der von Steam oder dem Spiel erkannte Controller-Typ.</string>
     <string name="input_touchscreen">Touchscreen</string>

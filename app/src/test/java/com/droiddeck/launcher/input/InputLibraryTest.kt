@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.input
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import android.graphics.Rect
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
@@ -17,6 +20,25 @@ class InputLibraryTest {
     private val prefs get() = context.getSharedPreferences("input-profiles", Context.MODE_PRIVATE)
     @Before fun reset() {
         for (name in listOf("input-profiles", "input-surfaces", "controller")) context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
+    @Test fun longDirectRunPathsCanSaveDistinctGameProfiles() {
+        val oldKey = "program:" + "x".repeat(120)
+        val common = "program:/games/" + "é".repeat(130)
+        val first = boundedInputGameKey("$common/one.exe")
+        val second = boundedInputGameKey("$common/two.exe")
+        assertEquals(oldKey, boundedInputGameKey(oldKey))
+        assertEquals("game:42", boundedInputGameKey("game:42"))
+        assertEquals("42", boundedInputGameKey("42"))
+        assertEquals(first, boundedInputGameKey("$common/one.exe"))
+        assertTrue(first.length <= 128)
+        assertNotEquals(first, second)
+        val library = InputLibraries.read(context)
+            .withGameProfile(first, "First", InputProfile.GAME)
+            .withGameProfile(second, "Second", InputProfile.DESKTOP).validate()
+        assertEquals(InputProfile.GAME, library.activeId(false, first))
+        assertEquals(InputProfile.DESKTOP, library.activeId(false, second))
+        assertTrue(library.games.keys.containsAll(listOf(first, second)))
     }
 
     @Test fun freshLibraryHasTheMainGamepadAndTheStockLowerScreenLayouts() {
@@ -46,6 +68,101 @@ class InputLibraryTest {
         for (layout in InputStockLayouts.layouts()) assertTrue(layout.elements.none { it.id.startsWith("command:") })
         assertTrue(game.elements.filter { it.kind == InputElementKind.TRACKPAD }.all { it.y == .02f })
         assertEquals(library, InputLibraries.decode(InputLibraries.encode(library)))
+    }
+
+    @Test fun reopeningARedesignLibraryRestoresTheGamepadAndKeepsCustomBindings() {
+        val original = InputLibraries.read(context)
+        val overlay = original.activeLayout(false, InputRole.PRIMARY)!!
+        val custom = InputSurfaceElement(InputControl.A, .98f, .2f, .02f, .02f, id = "extra")
+        val preset = original.preset(original.profile("game").binding(InputRole.PRIMARY))
+        val saved = original.copy(
+            layouts = original.layouts.map { if (it.id == overlay.id) it.copy(elements = listOf(custom), aspect = 0f) else it },
+            bindings = original.bindings.map {
+                if (it.id == preset.id) it.copy(elements = it.elements + mapOf("extra" to InputAction.Keys(listOf(29)),
+                    "legacy:a" to InputAction.Keys(listOf(30)))) else it
+            },
+        )
+        for (version in 15..16) {
+            val raw = JSONObject(InputLibraries.encode(saved)).put("version", version).toString()
+            prefs.edit().putString("library", raw).commit()
+
+            val restored = InputLibraries.read(context)
+            val layout = restored.activeLayout(false, InputRole.PRIMARY)!!
+            assertTrue(layout.elements.any { it.id == "legacy:a" })
+            assertEquals(custom.bounded(), layout.elements.single { it.id == "extra" })
+            assertEquals(InputAction.Keys(listOf(30)), restored.preset(preset.id).elements["legacy:a"])
+            assertEquals(InputAction.Keys(listOf(29)), restored.preset(preset.id).elements["extra"])
+            assertEquals(raw, prefs.getString("library-before-controller-revert", null))
+            assertEquals(restored, InputLibraries.read(context))
+            assertEquals(restored, InputLibraries.update(context) { it })
+            assertFalse(InputLibraries.hasLibraryRecovery(context))
+        }
+    }
+
+    @Test fun failedRollbackBackupLeavesTheLayoutUsableAndRetriesLater() {
+        val original = InputLibraries.read(context)
+        val raw = JSONObject(InputLibraries.encode(original)).put("version", 16).toString()
+        val backup = "library-before-controller-revert"
+        prefs.edit().putString("library", raw).putString(backup, "previous backup").commit()
+
+        assertEquals(original, InputLibraries.read(contextWithFailedCommits()))
+        assertEquals(raw, prefs.getString("library", null))
+        assertEquals("previous backup", prefs.getString(backup, null))
+
+        assertEquals(original, InputLibraries.read(context))
+        assertEquals(18, JSONObject(prefs.getString("library", null)!!).getInt("version"))
+        assertEquals(raw, prefs.getString(backup, null))
+    }
+
+    @Test fun failedRecoveryRestoresBothValuesAndTheNextEditRetriesRecovery() {
+        val raw = "unreadable library"
+        val backup = "library-recovery." + java.util.UUID.nameUUIDFromBytes(raw.toByteArray(Charsets.UTF_8))
+        prefs.edit().putString("library", raw).putString(backup, "previous backup").commit()
+        val failing = contextWithFailedCommits()
+
+        repeat(2) {
+            assertThrows(IllegalStateException::class.java) { InputLibraries.update(failing) { it } }
+            assertEquals(raw, prefs.getString("library", null))
+            assertEquals("previous backup", prefs.getString(backup, null))
+        }
+        InputLibraries.update(context) { it }
+        assertEquals(raw, prefs.getString(backup, null))
+        assertNotNull(InputLibraries.decode(prefs.getString("library", null)!!))
+    }
+
+    private fun contextWithFailedCommits(): Context = object : ContextWrapper(context) {
+        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+            val original = super.getSharedPreferences(name, mode)
+            if (name != "input-profiles") return original
+            return object : SharedPreferences by original {
+                override fun edit(): SharedPreferences.Editor {
+                    val editor = original.edit()
+                    return object : SharedPreferences.Editor by editor {
+                        override fun putString(key: String, value: String?): SharedPreferences.Editor {
+                            editor.putString(key, value)
+                            return this
+                        }
+
+                        override fun commit(): Boolean {
+                            editor.apply()
+                            return false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun revertingKeepsIntentionallyEmptyGamepadsEmpty() {
+        val original = InputLibraries.read(context)
+        val doc = JSONObject(InputLibraries.encode(original)).put("version", 16)
+        val layouts = doc.getJSONArray("layouts")
+        val overlay = (0 until layouts.length()).map(layouts::getJSONObject)
+            .single { it.getString("id") == InputLibraries.OVERLAY }
+        overlay.put("kitless", true).put("elements", org.json.JSONArray())
+        prefs.edit().putString("library", doc.toString()).commit()
+
+        assertTrue(InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY)!!.elements.isEmpty())
     }
 
     @Test fun legacyLowerScreenBindingsKeepTheirOriginalControlsWithoutSavedGeometry() {
@@ -184,8 +301,39 @@ class InputLibraryTest {
         val future = org.json.JSONObject(InputLibraries.encode(InputLibraries.read(context))).put("version", 999).toString()
         prefs.edit().putString("library", future).commit()
         InputLibraries.read(context)
-        assertThrows(IllegalArgumentException::class.java) { InputLibraries.update(context) { it.copy(selected = "desktop") } }
         assertEquals(future, prefs.getString("library", null))
+        InputLibraries.update(context) { it.copy(selected = "desktop") }
+        assertEquals(listOf(future), prefs.all.filterKeys { it.startsWith("library-recovery.") }.values.toList())
+        assertEquals("desktop", InputLibraries.read(context).selected)
+    }
+
+    @Test fun aNewerLibraryIsReadAsSavedAndKeptInARecoveryCopyWhenEdited() {
+        val fresh = InputLibraries.read(context)
+        val saved = fresh.duplicateProfile("game", "Mine", "mine", sharePhysical = false).copy(selected = "mine")
+        val newer = JSONObject(InputLibraries.encode(saved)).put("version", 19)
+            .put("future", JSONObject().put("steam:1", JSONObject().put("name", "Game"))).toString()
+        prefs.edit().clear().putString("library", newer).commit()
+
+        repeat(2) { assertEquals(saved, InputLibraries.read(context)) }
+        assertEquals(newer, prefs.getString("library", null))
+        assertFalse(InputLibraries.hasLibraryRecovery(context))
+
+        val updated = InputLibraries.update(context) { it.copy(selected = "game") }
+        assertEquals(saved.copy(selected = "game"), updated)
+        assertEquals(updated, InputLibraries.read(context))
+        assertEquals(listOf(newer), prefs.all.filterKeys { it.startsWith("library-recovery.") }.values.toList())
+        assertEquals(18, JSONObject(prefs.getString("library", null)!!).getInt("version"))
+    }
+
+    @Test fun anUnreadableNewerLibraryIsKeptInARecoveryCopyWhenEdited() {
+        val newer = JSONObject().put("version", 19).put("layouts", JSONObject()).toString()
+        prefs.edit().putString("library", newer).commit()
+
+        InputLibraries.read(context)
+        assertEquals(newer, prefs.getString("library", null))
+        InputLibraries.update(context) { it.copy(selected = "desktop") }
+        assertEquals(listOf(newer), prefs.all.filterKeys { it.startsWith("library-recovery.") }.values.toList())
+        assertEquals("desktop", InputLibraries.read(context).selected)
     }
 
     @Test fun unreadableLibrariesKeepStableEditorReferencesUntilAnEditPreservesRecoveryData() {
@@ -332,23 +480,55 @@ class InputLibraryTest {
         assertTrue(left.width > left.height * 800f / 1200f && right.width > right.height * 800f / 1200f)
     }
 
+    @Test fun theFreshOverlayShowsBothSticksAtRestInEitherOrientation() {
+        val overlay = InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY)!!
+        assertFalse(ControllerPrefs.read(context).adaptiveSticks)
+        assertEquals(false, overlay.adaptiveSticks)
+        for ((width, height) in listOf(1080 to 1920, 1920 to 1080)) {
+            val sticks = OnScreenLayout.elements(context, overlay, width, height, Rect())
+                .filter { it.kind == InputElementKind.STICK }
+            assertEquals(setOf(InputControl.LS, InputControl.RS), sticks.map { it.control }.toSet())
+            assertTrue(sticks.none { it.floating || it.hideWhenIdle })
+        }
+    }
+
+    @Test fun anExistingAdaptivePreferenceStillAppliesWhenImportingAnOverlay() {
+        ControllerPrefs.setAdaptiveSticks(context, true)
+        val overlay = InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY)!!
+        assertEquals(true, overlay.adaptiveSticks)
+    }
+
+    @Test fun legacyLayoutOpacitySurvivesAndGlobalOpacityClampsIndependently() {
+        ControllerPrefs.setOpacity(context, 60)
+        val layout = InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY)!!
+        assertEquals(60, layout.style.opacity)
+        assertEquals(100, ControllerPrefs.read(context).onScreenOpacity)
+        for ((requested, expected) in listOf(0 to 10, 45 to 45, 101 to 100)) {
+            ControllerPrefs.setOnScreenOpacity(context, requested)
+            assertEquals(expected, ControllerPrefs.read(context).onScreenOpacity)
+            assertEquals(60, ControllerPrefs.read(context).opacity)
+            assertEquals(layout, InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY))
+        }
+    }
+
     @Test fun adaptiveSticksToggleChangesOnlyTheSticksOfThatLayout() {
         val library = InputLibraries.read(context)
         val overlay = library.layouts.single { it.id == InputLibraries.OVERLAY }
-        assertEquals(true, overlay.adaptiveSticks)
-        InputLibraries.setAdaptiveSticks(context, overlay.id, false)
-        val off = InputLibraries.read(context)
-        val changed = off.layouts.single { it.id == overlay.id }
-        assertEquals(false, changed.adaptiveSticks)
-        assertFalse(ControllerPrefs.read(context).adaptiveSticks)
-        assertEquals(overlay.elements.filter { it.kind != InputElementKind.STICK }, changed.elements.filter { it.kind != InputElementKind.STICK })
-        assertEquals(library.layouts.filter { it.id != overlay.id }, off.layouts.filter { it.id != overlay.id })
-        assertNull(off.layouts.single { it.id == InputLibraries.DECK }.adaptiveSticks)
+        assertEquals(false, overlay.adaptiveSticks)
         assertTrue(InputLibraries.setAdaptiveSticks(context, overlay.id, true))
-        assertEquals(true, InputLibraries.read(context).layouts.single { it.id == overlay.id }.adaptiveSticks)
-        prefs.edit().putString("library", JSONObject().put("version", 99).toString()).commit()
-        assertFalse(InputLibraries.setAdaptiveSticks(context, overlay.id, false))
+        val enabled = InputLibraries.read(context)
+        val changed = enabled.layouts.single { it.id == overlay.id }
+        assertEquals(true, changed.adaptiveSticks)
+        assertTrue(changed.elements.filter { it.kind == InputElementKind.STICK }.all { !it.hideStickAtRest && it.adaptiveCapture == true })
         assertTrue(ControllerPrefs.read(context).adaptiveSticks)
+        assertEquals(overlay.elements.filter { it.kind != InputElementKind.STICK }, changed.elements.filter { it.kind != InputElementKind.STICK })
+        assertEquals(library.layouts.filter { it.id != overlay.id }, enabled.layouts.filter { it.id != overlay.id })
+        assertNull(enabled.layouts.single { it.id == InputLibraries.DECK }.adaptiveSticks)
+        assertTrue(InputLibraries.setAdaptiveSticks(context, overlay.id, false))
+        assertEquals(false, InputLibraries.read(context).layouts.single { it.id == overlay.id }.adaptiveSticks)
+        prefs.edit().putString("library", "{broken").commit()
+        assertFalse(InputLibraries.setAdaptiveSticks(contextWithFailedCommits(), overlay.id, true))
+        assertFalse(ControllerPrefs.read(context).adaptiveSticks)
     }
 
     @Test fun savedGamepadsFromTheFirstUnifiedBuildGetTheRoundLookOnce() {
@@ -598,22 +778,22 @@ class InputLibraryTest {
         for (desktop in listOf(false, true)) for (panel in listOf(null, InputStockLayouts.TRACKPAD) + DeckPanel.entries.map { it.bindings }) {
             val shown = library.panelLayout(desktop, panel)!!.elements
             assertTrue(shown.isNotEmpty())
-            assertFalse(library.compileActive(desktop, panel).showsMouseButton(InputRole.SECONDARY, shown, library.compileStock(desktop, panel)))
+            assertFalse(library.compileActive(desktop, panel).showsLeftMouseButton(InputRole.SECONDARY, shown, library.compileStock(desktop, panel)))
         }
     }
 
-    @Test fun userBoundSecondScreenMouseButtonIsDetected() {
+    @Test fun userBoundSecondScreenLeftMouseButtonIsDetected() {
         val stock = InputLibraries.read(context)
         val grips = DeckPanel.GRIPS.bindings
         val button = stock.panelLayout(false, grips)!!.elements.first { it.control.dimensions == 1 }
         val bound = stock.withPreset(stock.preset(grips).copy(elements = mapOf(button.id to InputAction.MouseButton(272))))
         for (desktop in listOf(false, true)) {
-            assertTrue(bound.compileActive(desktop, grips).showsMouseButton(InputRole.SECONDARY, listOf(button), bound.compileStock(desktop, grips)))
-            assertFalse(bound.compileActive(desktop, grips).showsMouseButton(InputRole.PRIMARY, listOf(button), bound.compileStock(desktop, grips)))
+            assertTrue(bound.compileActive(desktop, grips).showsLeftMouseButton(InputRole.SECONDARY, listOf(button), bound.compileStock(desktop, grips)))
+            assertFalse(bound.compileActive(desktop, grips).showsLeftMouseButton(InputRole.PRIMARY, listOf(button), bound.compileStock(desktop, grips)))
         }
         val pad = stock.panelLayout(true, InputStockLayouts.TRACKPAD)!!.elements.single()
         val rebound = stock.withPreset(stock.preset(InputStockLayouts.TRACKPAD).let { it.copy(clicks = it.clicks + (pad.id to InputAction.MouseButton(273))) })
-        assertTrue(rebound.compileActive(true).showsMouseButton(InputRole.SECONDARY, listOf(pad), rebound.compileStock(true)))
+        assertFalse(rebound.compileActive(true).showsLeftMouseButton(InputRole.SECONDARY, listOf(pad), rebound.compileStock(true)))
     }
 
     @Test fun copiedStockPanelsKeepTapsClickingUntilAMouseButtonIsAdded() {
@@ -624,13 +804,20 @@ class InputLibraryTest {
             val layout = copied.activeLayout(desktop, InputRole.SECONDARY)!!
             assertNotEquals(source.id, layout.id)
             assertEquals(source.id, layout.origin)
-            assertFalse(copied.compileActive(desktop).showsMouseButton(InputRole.SECONDARY, layout.elements, copied.compileStock(desktop)))
+            assertFalse(copied.compileActive(desktop).showsLeftMouseButton(InputRole.SECONDARY, layout.elements, copied.compileStock(desktop)))
             val added = InputSurfaceElement(InputControl.A, .4f, .4f, .1f, .1f, id = "custom:added")
             val grown = copied.withLayout(layout.copy(elements = layout.elements + added))
             val bindings = grown.activePart(desktop, InputRole.SECONDARY).bindings
             val bound = grown.withPreset(grown.preset(bindings).let { it.copy(elements = it.elements + (added.id to InputAction.MouseButton(272))) })
-            assertTrue(bound.compileActive(desktop).showsMouseButton(InputRole.SECONDARY, layout.elements + added, bound.compileStock(desktop)))
-            assertFalse(bound.compileActive(desktop).showsMouseButton(InputRole.SECONDARY, layout.elements, bound.compileStock(desktop)))
+            assertTrue(bound.compileActive(desktop).showsLeftMouseButton(InputRole.SECONDARY, layout.elements + added, bound.compileStock(desktop)))
+            assertFalse(bound.compileActive(desktop).showsLeftMouseButton(InputRole.SECONDARY, layout.elements, bound.compileStock(desktop)))
         }
+    }
+
+    @Test fun aPickThatNamesTheProfilesOwnPartIsNotAMix() {
+        val library = InputLibraries.read(context).duplicateProfile("game", "Other", "other")
+        val own = library.profile("game").binding(InputRole.PRIMARY)
+        assertFalse(library.selectPart(false, InputRole.PRIMARY, own).mixed(false))
+        assertTrue(library.selectPart(false, InputRole.PRIMARY, library.profile("other").binding(InputRole.PRIMARY)).mixed(false))
     }
 }

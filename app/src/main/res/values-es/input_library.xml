@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Editar en pantalla</string>
     <string name="input_saved_layouts">Diseños guardados…</string>
     <string name="input_saved_layouts_hint">Elige un diseño o crea el tuyo</string>
-    <string name="input_second_screen_enable">Elige Controles de perfil en el menú de sesión de la pantalla secundaria. Los selectores de Perfil y Pantalla secundaria del menú del mando eligen los controles que se muestran.</string>
     <string name="input_assign_actions">Acciones de botones</string>
     <string name="input_shared_with">Compartido con %1$s. Las ediciones también se aplican a esos perfiles.</string>
     <string name="input_reuse">Reutilizar ajustes</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Perfil</string>
     <string name="input_mouse_gestures">Gestos del panel táctil del ratón</string>
     <string name="input_mouse_gestures_hint">Si se asigna al puntero del ratón: toca para hacer clic, mantén para arrastrar y desplaza con dos dedos.</string>
-    <string name="input_quick_override_hint">%1$s tiene una anulación del menú rápido. Selecciona Auto allí para usar su perfil predeterminado y sus tres partes guardadas.</string>
     <string name="input_route_local">Entrada de DroidDeck</string>
     <string name="input_axis_action_hint" formatted="false">Se mantiene mientras el stick se mueve en cualquier dirección: se pulsa por encima del 55 %, se suelta por debajo del 35 %. Usa Teclas de dirección para asignar cada dirección por separado. Los comandos de DroidDeck se ejecutan una vez por desvío. El clic del stick se configura aparte.</string>
     <string name="input_contact_action_hint">Se mantiene mientras se toca el panel táctil; se suelta al levantar el dedo. Los comandos de DroidDeck se ejecutan una vez por toque. El clic del panel se configura aparte.</string>
@@ -103,7 +101,6 @@
     <string name="input_shortcut_back_modes">Atrás · dos veces en Steam, una en escritorio</string>
     <string name="input_shortcut_hold_hint">En modo Steam. Mantener Atrás también abre el acceso rápido.</string>
     <string name="input_restore_shortcut">Restaurar valores predeterminados</string>
-    <string name="input_second_mode_hint">Tu elección de panel se recuerda. Escritorio abre un segundo espacio de trabajo; no cambia la sesión ni su perfil de entrada.</string>
     <string name="input_virtual_controller">Mando virtual</string>
     <string name="input_virtual_controller_hint">El tipo de mando que ven Steam o el juego.</string>
     <string name="input_touchscreen">Pantalla táctil</string>

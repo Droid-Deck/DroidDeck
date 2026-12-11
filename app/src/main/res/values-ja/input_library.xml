@@ -21,7 +21,6 @@
     <string name="input_edit_layout">画面上で編集</string>
     <string name="input_saved_layouts">保存済みレイアウト…</string>
     <string name="input_saved_layouts_hint">レイアウトを選択するか、新規作成します</string>
-    <string name="input_second_screen_enable">セカンド画面のセッションメニューでプロファイルコントロールを選択します。コントローラーメニューのプロファイルとセカンド画面の選択で表示するコントロールを決めます。</string>
     <string name="input_assign_actions">ボタンのアクション</string>
     <string name="input_shared_with">%1$s と共有中。編集はそれらのプロファイルにも適用されます。</string>
     <string name="input_reuse">設定を再利用</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">プロファイル</string>
     <string name="input_mouse_gestures">マウスタッチパッドのジェスチャー</string>
     <string name="input_mouse_gestures_hint">マウスポインターに割り当てた場合: タップでクリック、長押しでドラッグ、2 本指でスクロールします。</string>
-    <string name="input_quick_override_hint">%1$s にはクイックメニューの上書きがあります。[自動] を選ぶと既定のプロファイルと保存済みの 3 つのパーツを使用します。</string>
     <string name="input_route_local">DroidDeck 入力</string>
     <string name="input_axis_action_hint" formatted="false">スティックをどの方向に動かしている間も保持されます: 55% を超えると押下、35% を下回ると解放。方向キーで各方向を個別に割り当てます。DroidDeck コマンドは 1 回の傾きにつき 1 回実行されます。スティックのクリックは別に設定します。</string>
     <string name="input_contact_action_hint">タッチパッドに触れている間保持され、指を離すと解放されます。DroidDeck コマンドは 1 回のタッチにつき 1 回実行されます。タッチパッドのクリックは別に設定します。</string>
@@ -103,7 +101,6 @@
     <string name="input_shortcut_back_modes">戻る · Steam では 2 回、デスクトップでは 1 回</string>
     <string name="input_shortcut_hold_hint">Steam モード時。戻るを長押しするとクイックアクセスも開きます。</string>
     <string name="input_restore_shortcut">既定に戻す</string>
-    <string name="input_second_mode_hint">パネルの選択は記憶されます。デスクトップは 2 つ目のワークスペースを開くだけで、セッションやその入力プロファイルを切り替えません。</string>
     <string name="input_virtual_controller">仮想コントローラー</string>
     <string name="input_virtual_controller_hint">Steam またはゲームが認識するコントローラーの種類。</string>
     <string name="input_touchscreen">タッチスクリーン</string>

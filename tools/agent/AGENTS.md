@@ -21,10 +21,18 @@ from what tripped agents up on real devices.
 
 - `guest` runs one program, not a shell line: `droiddeckctl guest -- sh -c '...'` for pipes,
   `$(...)` or `DISPLAY=:0 xprop ...`. Its answer is JSON; the output is in `stdout.text`.
-- `screenshot` takes the path as an argument (`screenshot /tmp/top.png --display 0`); on a
-  dual-screen device see `droiddeckctl displays`. `prefs get` takes a file (`prefs get session`).
-- `input` drives a game session that has drawn a frame. For the launcher's own screens use
-  `adb -s $ADB_SERIAL shell input keyevent KEYCODE_BACK` and similar.
+- `screenshot` prints the path it saved (`screenshot -o /tmp/top.png --display bottom`; the display
+  is an id from `droiddeckctl displays` or `main`/`bottom`). `prefs get` takes a file and optional
+  keys (`prefs get session orientation`).
+- Change a setting with `droiddeckctl settings set "<label>" <value>` (on/off, an option's label, or
+  a number); it opens the page or drawer page that holds it. `settings list <words>` finds labels.
+  `drawer open|close|page <page>` drives the in-game menu; `steam status` says whether Steam is
+  signed in, offline, or skipping cloud sync, and `steam online` turns offline mode off.
+- `input` drives a game session that has drawn a frame; only the guest sees it. For the launcher's
+  own screens use `droiddeckctl ui click <tag>` (`ui dump --compact` lists tags), or
+  `droiddeckctl android key BACK` / `android tap X Y --display bottom`.
+- Wait on state, not sleeps: `ui wait <tag>`, `wait frames --count 300` (a game past loading),
+  `wait screen-change`, or `--wait-change` on `input`/`android` to see whether a press did anything.
 - `droiddeck-scenario` replays a scripted test through `droiddeckctl` (`--help` for the format).
 - Never kill by a command-line pattern (`pkill -f`, `pgrep -f` piped to `kill`): your own command
   line holds the user's message, so the pattern matches you. End a game with `droiddeckctl quit`,
@@ -44,8 +52,10 @@ from what tripped agents up on real devices.
   running makes Steam show "Game already running" and `launch` time out.
 - Session scripts are APK assets, copied into the rootfs at every session start over any local
   edit. A Lab build (`dd-lab-build`, see `docs/lab-builds.md`) carries app code and resources only:
-  session scripts, native code and assets need a new APK, such as the pull request's CI test build
-  (DroidDeck > Updates > Test builds).
+  session scripts, native code, assets and `AndroidManifest.xml` need a new APK, such as the pull
+  request's CI test build (DroidDeck > Updates > Test builds). `dd-lab-build` refuses changes to the
+  manifest, native code, Gradle files and a few startup classes, but builds session script and asset
+  changes without them. To try the rest of a branch, build a copy without those changes.
 
 ## Changing DroidDeck
 
@@ -56,10 +66,17 @@ The source is checked out at `/root/DroidDeck` once the Agent tab's build tools 
 - `dd-lab-build` builds the checkout as a Lab build and restarts DroidDeck on it. DroidDeck runs the
   build in a process of its own and shows its progress; `dd-lab-build` follows its log. Run it in
   the background and keep checking, so the user can talk to you meanwhile. The restart ends your
-  process, and the conversation continues on the new build.
+  process; DroidDeck starts you again on the new build, in the same conversation, so tell the user
+  what you will check then instead of asking them to message you.
+- To try a change, commit it and go straight to `dd-lab-build`: it compiles the app, so a Gradle
+  compile first only adds time. It refuses changes since the installed build (`apkCommit` in
+  `droiddeckctl state`) that need a new APK. For a branch from a newer `origin/main`, cherry-pick
+  its commits onto a branch from `apkCommit` and build that.
 - Python tests run from the repository root: `python3 -m unittest tools.tests.test_x`. Some fail on
   the device on `origin/main` too; run them on a worktree of `origin/main` before blaming a change.
-- Gradle unit tests rarely run on the device. Leave them to CI and say so rather than retrying.
+- Gradle runs on the device once the build tools are set up, but slowly: run the test classes that cover
+  your change, and leave full suites and native builds to CI. `PreviewRenderTest` cannot run here
+  (Robolectric's native graphics has no aarch64 Linux build).
 - If `git push` asks for credentials, run `gh auth setup-git` once.
 - Commits and pull requests you make are the user's own: no co-author line, AI credit or
   generated-by note.

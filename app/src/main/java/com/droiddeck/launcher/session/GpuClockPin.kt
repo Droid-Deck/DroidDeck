@@ -14,26 +14,62 @@ object GpuClockPin {
     @Volatile
     private var pinned = false
 
-    private val supported: Boolean by lazy { File(KGSL_NODE).exists() }
+    @Volatile
+    var failed = false
+        private set
+
+    var supported: Boolean = File(KGSL_NODE).exists()
+        internal set
+
+    internal var turbo: (Boolean) -> Unit = { WaylandCompositor.nativeSetGpuTurbo(it) }
+
+    private var live = false
+
+    @Volatile
+    private var boosted = false
+
+    private fun wanted(context: Context) = boosted || SessionPrefs.gpuClockPin(context)
+
+    fun boost(on: Boolean): Boolean {
+        if (boosted == on) return false
+        boosted = on
+        return true
+    }
 
     @Synchronized
     fun start(context: Context): String {
-        if (!SessionPrefs.gpuClockPin(context)) return "gpu clock: governed"
+        live = true
+        return hold(context)
+    }
+
+    private fun hold(context: Context): String {
+        failed = false
+        if (!wanted(context)) return "gpu clock: governed"
         if (!supported) return "gpu clock: no $KGSL_NODE, left governed"
         return try {
             File(context.filesDir, MARKER).createNewFile()
-            WaylandCompositor.nativeSetGpuTurbo(true)
+            turbo(true)
             pinned = true
             "gpu clock: held at its top"
         } catch (t: Throwable) {
             File(context.filesDir, MARKER).delete()
             Log.w(TAG, "pin", t)
+            failed = true
             "gpu clock: pin failed"
         }
     }
 
     @Synchronized
+    fun sync(context: Context): String? {
+        if (!live) return null
+        if (!wanted(context) && pinned) clear(context)
+        return hold(context)
+    }
+
+    @Synchronized
     fun stop(context: Context) {
+        live = false
+        boosted = false
         if (pinned) clear(context)
     }
 
@@ -45,7 +81,7 @@ object GpuClockPin {
     private fun clear(context: Context) {
         if (supported) {
             try {
-                WaylandCompositor.nativeSetGpuTurbo(false)
+                turbo(false)
             } catch (t: Throwable) {
                 Log.w(TAG, "clear", t)
             }
