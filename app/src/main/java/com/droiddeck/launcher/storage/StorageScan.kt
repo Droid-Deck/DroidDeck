@@ -97,7 +97,10 @@ class StorageReport(
 }
 
 object StorageScan {
-    private class Walker(private val list: (File) -> Array<String>? = { it.list() }) {
+    private class Walker(
+        private val list: (File) -> Array<String>? = { it.list() },
+        private val vanished: (File) -> Boolean = ::vanished,
+    ) {
         private val seen = HashSet<Long>()
         val known = HashMap<String, Long>()
         /** Something other than an entry vanishing mid-walk could not be read, so the total is short. */
@@ -118,7 +121,7 @@ object StorageScan {
             var total = st.st_blocks * 512
             if (OsConstants.S_ISDIR(st.st_mode)) {
                 val names = list(file)
-                if (names == null && file.exists()) failed = true
+                if (names == null && !vanished(file)) failed = true
                 names?.forEach { total += size(File(file, it)) }
             }
             return total
@@ -132,9 +135,19 @@ object StorageScan {
     fun measure(file: File): Long = Walker().measure(file)
 
     /** Null when [dir] or anything in it could not be read, so an unreadable or ejected card is not taken for a smaller folder. */
-    fun measureFolder(dir: File, list: (File) -> Array<String>? = { it.list() }): Long? {
+    // File.exists() is also false when the check itself fails, so only ENOENT counts as gone.
+    private fun vanished(file: File): Boolean = try {
+        Os.lstat(file.path)
+        false
+    } catch (e: android.system.ErrnoException) {
+        e.errno == OsConstants.ENOENT
+    }
+
+    fun measureFolder(
+        dir: File, list: (File) -> Array<String>? = { it.list() }, vanished: (File) -> Boolean = ::vanished,
+    ): Long? {
         if (list(dir) == null) return null
-        val walker = Walker(list)
+        val walker = Walker(list, vanished)
         val total = walker.measure(dir)
         return if (walker.failed || list(dir) == null) null else total
     }

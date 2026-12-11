@@ -48,8 +48,16 @@ class StorageScanTest {
         val game = tmp.newFolder("Game")
         val nested = File(game, "data").apply { mkdirs() }
         File(nested, "pak.bin").writeBytes(ByteArray(8192))
-        assertEquals(null, StorageScan.measureFolder(game) { if (it == nested) null else it.list() })
+        assertEquals(null, StorageScan.measureFolder(game, list = { if (it == nested) null else it.list() }))
         assertTrue(StorageScan.measureFolder(game) != null)
+    }
+
+    @Test fun onlyASubfolderThatIsGoneMayBeSkipped() {
+        val game = tmp.newFolder("Game")
+        val nested = File(game, "data").apply { mkdirs() }
+        val unlisted = { f: File -> if (f == nested) null else f.list() }
+        assertEquals(null, StorageScan.measureFolder(game, unlisted) { false })
+        assertTrue(StorageScan.measureFolder(game, unlisted) { it == nested } != null)
     }
 
     private fun manifest(id: Int, dir: String) = "\"appid\" \"$id\"\n\"StateFlags\" \"4\"\n\"installdir\" \"$dir\"\n"
