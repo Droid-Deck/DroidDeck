@@ -99,13 +99,18 @@ object MemoryLog {
             "droiddeck ${split.droiddeckKb / 1024}, android ${MemoryReadout.androidKb(device, split) / 1024}, " +
             "gpu ${split.gpuKb?.div(1024) ?: "?"} MB"
 
+    fun start() = start(
+        sample = { MemoryReadout.device()?.let { android.util.Log.i(TAG, line(it, MemoryReadout.split())) } },
+        awaitNextTick = { Thread.sleep(PERIOD_MS) },
+    )
+
     @Synchronized
-    fun start() {
+    internal fun start(sample: () -> Unit, awaitNextTick: () -> Unit) {
         if (thread != null) return
         thread = Thread({
             while (!Thread.currentThread().isInterrupted) {
-                runCatching { MemoryReadout.device()?.let { android.util.Log.i(TAG, line(it, MemoryReadout.split())) } }
-                try { Thread.sleep(PERIOD_MS) } catch (e: InterruptedException) { break }
+                if (!SessionState.suspended) runCatching(sample)
+                try { awaitNextTick() } catch (e: InterruptedException) { break }
             }
         }, "memory-log").apply { isDaemon = true; start() }
     }

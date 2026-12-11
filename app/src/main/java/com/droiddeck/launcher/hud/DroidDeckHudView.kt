@@ -114,6 +114,7 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var gpuModel = ""
     private var gpuSpoofName = ""
     private var wineVersion = ""
+    private var upscaleText = ""
     private var graphicsWrapper = ""
     private var dxvkVersion = ""
     private var vkd3dVersion = ""
@@ -283,6 +284,8 @@ class DroidDeckHudView(context: Context) : View(context) {
     fun setEngineLabel(s: String?) { if ((s ?: "") != engineLabel) { engineLabel = s ?: ""; post { rebuildAndInvalidate() } } }
     fun setGpuModel(s: String?) { if ((s ?: "") != gpuModel) { gpuModel = s ?: ""; post { rebuildAndInvalidate() } } }
     fun setWineVersion(s: String?) { if ((s ?: "") != wineVersion) { wineVersion = s ?: ""; post { rebuildAndInvalidate() } } }
+    /** The in-game upscaler's backend and its time per frame (empty: not running). */
+    fun setUpscale(s: String?) { if ((s ?: "") != upscaleText) { upscaleText = s ?: ""; post { rebuildAndInvalidate() } } }
 
     fun setResolution(s: String?) { resolution = s ?: "" }
 
@@ -788,6 +791,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         "showHdr" -> "HDR" to colHdr
         "showResolution" -> "RES" to colDim
         "showProton" -> "PROTON" to colVram
+        "showUpscale" -> "UPSCALE" to colFps
         "showSession" -> "TIME" to colDim
         else -> key.removePrefix("show") to colDim
     }
@@ -825,6 +829,7 @@ class DroidDeckHudView(context: Context) : View(context) {
             "showHdr" -> if (showHdrLine()) hdrValue(valuePx) else listOf(Span("off", colDim, valuePx))
             "showResolution" -> listOf(Span(resolutionString(), colValue, valuePx))
             "showProton" -> listOf(Span(wineVersion.ifBlank { "—" }, colVram, valuePx))
+            "showUpscale" -> listOf(Span(upscaleText.ifBlank { "—" }, colValue, valuePx))
             "showSession" -> listOf(Span(elapsedString(), colValue, valuePx))
             else -> listOf(Span("—", colDim, valuePx))
         }

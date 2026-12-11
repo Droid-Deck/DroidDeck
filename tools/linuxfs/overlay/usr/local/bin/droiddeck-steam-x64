@@ -51,7 +51,16 @@ x64_client_parts() {
     /^\t"/ && NF >= 3 && $4 == "" { block = $2 }
     $2 == "file" { file[block] = $4 }
     $2 == "sha2" { sha[block] = $4 }
-    END { for (b in file) if (b ~ /_all$/ || b ~ /_steamrt64$/) print b, file[b], sha[b] }
+    $2 == "zipvz" { packed[block] = $4 }
+    $2 == "sha2vz" { packed_sha[block] = $4 }
+    END {
+      for (b in file) {
+        if (b ~ /_all$/ || b ~ /_steamrt64$/) {
+          if (packed[b]) print b, packed[b], packed_sha[b]
+          else print b, file[b], sha[b]
+        }
+      }
+    }
   ' "$1" | sort
 }
 
@@ -59,45 +68,6 @@ x64_build() {
   local chan
   chan=$(cat "$STEAM_X64/package/beta" 2>/dev/null || echo "$X64_CHANNEL")
   awk -F'"' '$2 == "version" { print $4; exit }' "$STEAM_X64/package/steam_client_${chan}_steamrt64.manifest" 2>/dev/null || true
-}
-
-x64_sync_client() {
-  local chan cur version work total i block file sum old
-  chan=$(cat "$STEAM_X64/package/beta" 2>/dev/null || echo "$X64_CHANNEL")
-  old=$STEAM_X64/package/steam_client_${chan}_steamrt64.manifest
-  cur=$(awk -F'"' '$2 == "version" { print $4; exit }' "$old" 2>/dev/null || true)
-  work=$(mktemp -d)
-  if ! curl -fsSL "$CDN/steam_client_${chan}_steamrt64" -o "$work/manifest"; then
-    rm -rf "$work"; return 0
-  fi
-  version=$(awk -F'"' '$2 == "version" { print $4; exit }' "$work/manifest")
-  if [ -z "$version" ] || [ "$version" = "$cur" ]; then
-    rm -rf "$work"; return 0
-  fi
-  x64_client_parts "$work/manifest" > "$work/parts"
-  if [ -f "$old" ]; then
-    x64_client_parts "$old" | awk '{ print $3 }' > "$work/have"
-    grep -vwF -f "$work/have" "$work/parts" > "$work/todo" || true
-  else
-    cp "$work/parts" "$work/todo"
-  fi
-  total=$(grep -c . "$work/todo" || true)
-  step "updating the x86-64 Steam client to $version (was ${cur:-none}, $total part(s))"
-  i=0
-  while read -r block file sum; do
-    i=$((i + 1))
-    step "downloading Steam: $block ($i/$total)"
-    if ! curl -fsSL "$CDN/$file" -o "$work/$file" || ! echo "$sum  $work/$file" | sha256sum -c --quiet; then
-      step "could not update the x86-64 client; it updates itself"
-      rm -rf "$work"; return 0
-    fi
-    unzip -qo "$work/$file" -d "$STEAM_X64"
-    rm -f "$work/$file"
-  done < "$work/todo"
-  cp -f "$work/manifest" "$old"
-  echo "$version" > "$STEAM_X64/package/droiddeck-installed"
-  chmod +x "$STEAM_X64/steam.sh" "$STEAM_X64/steamrt64/steam" "$STEAM_X64/ubuntu12_32/steam" 2>/dev/null || true
-  rm -rf "$work"
 }
 
 x64_map_direct() {
@@ -357,26 +327,72 @@ x64_fetch() {
   return "$rc"
 }
 
+x64_prepare_rootfs() {
+  local archive=$X64_HOME/rootfs.sqsh checksum rc
+  if [ -f "$ROOTFS/.droiddeck-complete" ] && [ -x "$ROOTFS/usr/bin/bash" ] &&
+     [ -s "$ROOTFS/usr/lib/x86_64-linux-gnu/libc.so.6" ]; then
+    return 0
+  fi
+  rm -rf "$ROOTFS"
+  checksum="$ROOTFS_SHA256  $archive"
+  if [ ! -f "$archive" ] || ! sha256sum -c --status <<< "$checksum"; then
+    x64_fetch "$ROOTFS_URL" "$archive" "downloading FEX's Ubuntu 24.04 x86 rootfs" || {
+      rc=$?
+      [ "$rc" = 22 ] && [ -s "$archive" ] || { step "rootfs download failed (curl $rc)"; return 1; }
+    }
+    if ! sha256sum -c --status <<< "$checksum"; then
+      rm -f "$archive"; step "rootfs download did not match its checksum; try again"; return 1
+    fi
+  fi
+  step "unpacking the rootfs"
+  if ! /usr/local/bin/unsquashfs -no-xattrs -no-progress -d "$ROOTFS" "$archive" >>"$LOG" 2>&1 ||
+     [ ! -x "$ROOTFS/usr/bin/bash" ] || [ ! -s "$ROOTFS/usr/lib/x86_64-linux-gnu/libc.so.6" ] ||
+     ! touch "$ROOTFS/.droiddeck-complete"; then
+    rm -rf "$ROOTFS"
+    step "rootfs unpack failed; check free storage or see $LOG"
+    return 1
+  fi
+  rm -f "$archive"
+}
+
+x64_install_client() (
+  local work version total i block file sum part
+  local package=$STEAM_X64/package
+  step "downloading the x86-64 Steam client ($MANIFEST)"
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  curl -fsSL "$CDN/$MANIFEST" -o "$work/manifest"
+  version=$(awk -F'"' '$2 == "version" { print $4; exit }' "$work/manifest")
+  x64_client_parts "$work/manifest" > "$work/parts"
+  [ -s "$work/parts" ] || { step "no client components in $MANIFEST"; exit 1; }
+  mkdir -p "$package"
+  rm -f "$package/$MANIFEST.installed" "$package/droiddeck-installed"
+  total=$(grep -c . "$work/parts")
+  i=0
+  while read -r block file sum; do
+    i=$((i + 1))
+    part=$package/$file
+    if [ -f "$part" ] && sha256sum -c --status <<< "$sum  $part"; then continue; fi
+    step "client: $block ($i/$total)"
+    curl -fsSL "$CDN/$file" -o "$work/$file"
+    sha256sum -c --quiet <<< "$sum  $work/$file"
+    mv -f "$work/$file" "$part"
+  done < "$work/parts"
+  step "applying the x86-64 Steam client"
+  python3 "${DD_STEAM_PREAPPLY:-/usr/local/bin/droiddeck-steam-preapply}" "$package" "$STEAM_X64" "$work/manifest" "$MANIFEST"
+  cp -f "$work/manifest" "$package/$MANIFEST.manifest"
+  rm -f "$package/$MANIFEST"
+  echo "$X64_CHANNEL" > "$package/beta"
+  echo "$version" > "$package/droiddeck-installed"
+  while read -r _ file _; do rm -f "$package/$file"; done < "$work/parts"
+  chmod +x "$STEAM_X64/steam.sh" "$STEAM_X64/steamrt64/steam" "$STEAM_X64/ubuntu12_32/steam" 2>/dev/null || true
+)
+
 x64_prepare() {
 fex_ready || { step "FEX could not be installed; see $LOG"; exit 1; }
 step "FEX ready ($FEX_NOW, $FEX_FROM)"
 mkdir -p "$STEAM_X64" && : > "$STEAM_X64/.steam-enable-steamrt64-client"
-
-if [ ! -f "$ROOTFS/.droiddeck-complete" ]; then
-  x64_fetch "$ROOTFS_URL" "$X64_HOME/rootfs.sqsh" "downloading FEX's Ubuntu 24.04 x86 rootfs" || {
-    rc=$?
-    [ "$rc" = 22 ] && [ -s "$X64_HOME/rootfs.sqsh" ] || { step "rootfs download failed (curl $rc)"; exit 1; }
-  }
-  if ! echo "$ROOTFS_SHA256  $X64_HOME/rootfs.sqsh" | sha256sum -c --quiet >/dev/null 2>&1; then
-    rm -f "$X64_HOME/rootfs.sqsh"; step "rootfs download did not match its checksum; try again"; exit 1
-  fi
-  step "unpacking the rootfs"
-  rm -rf "$ROOTFS"
-  /usr/local/bin/unsquashfs -no-xattrs -no-progress -ignore-errors -d "$ROOTFS" "$X64_HOME/rootfs.sqsh" >>"$LOG" 2>&1 || true
-  [ -x "$ROOTFS/usr/bin/bash" ] || { step "rootfs unpack failed (no usr/bin/bash); see $LOG"; exit 1; }
-  rm -f "$X64_HOME/rootfs.sqsh"
-  touch "$ROOTFS/.droiddeck-complete"
-fi
+x64_prepare_rootfs
 echo "== x86-64 rootfs: $(sed -n 's|.*/download/\([^/]*\)/.*|\1|p' <<<"$ROOTFS_URL") (sha256 ${ROOTFS_SHA256:0:12})" >&2
 : > "$ROOTFS/etc/ld.so.preload"
 for lib in libddsession libfakeinput; do
@@ -408,37 +424,11 @@ if [ -n "$x64_repair" ]; then
   rm -f "$STEAM_X64/package/droiddeck-installed" "$STEAM_X64/.crash" "$STEAM_X64/steam.pid" \
     "$STEAM_X64"/package/steam_client_*.installed
 fi
-if [ ! -x "$STEAM_X64/steamrt64/steam" ] || [ ! -f "$STEAM_X64/package/droiddeck-installed" ]; then
-  step "downloading the x86-64 Steam client ($MANIFEST)"
-  work=$(mktemp -d)
-  curl -fsSL "$CDN/$MANIFEST" -o "$work/manifest"
-  version=$(awk -F'"' '$2 == "version" { print $4; exit }' "$work/manifest")
-  awk -F'"' '
-    /^\t"/ && NF >= 3 && $4 == "" { block = $2 }
-    $2 == "file" { file[block] = $4 }
-    $2 == "sha2" { sha[block] = $4 }
-    END { for (b in file) if (b ~ /_all$/ || b ~ /_steamrt64$/) print b, file[b], sha[b] }
-  ' "$work/manifest" | sort > "$work/parts"
-  [ -s "$work/parts" ] || { step "no client components in $MANIFEST"; exit 1; }
-  mkdir -p "$STEAM_X64/package"
-  total=$(grep -c . "$work/parts")
-  i=0
-  while read -r block file sum; do
-    i=$((i + 1))
-    step "client: $block ($i/$total)"
-    curl -fsSL "$CDN/$file" -o "$work/$file"
-    echo "$sum  $work/$file" | sha256sum -c --quiet
-    unzip -qo "$work/$file" -d "$STEAM_X64"
-    rm -f "$work/$file"
-  done < "$work/parts"
-  cp -f "$work/manifest" "$STEAM_X64/package/$MANIFEST.manifest"
-  rm -rf "$work"
-  echo "$X64_CHANNEL" > "$STEAM_X64/package/beta"
-  echo "$version" > "$STEAM_X64/package/droiddeck-installed"
-  chmod +x "$STEAM_X64/steam.sh" "$STEAM_X64/steamrt64/steam" "$STEAM_X64/ubuntu12_32/steam" 2>/dev/null || true
+if [ ! -x "$STEAM_X64/steamrt64/steam" ] || [ ! -f "$STEAM_X64/package/$MANIFEST.installed" ] ||
+   [ ! -f "$STEAM_X64/package/droiddeck-installed" ]; then
+  x64_install_client
 fi
 [ -n "$x64_repair" ] && printf 'tracked\nrepaired\n' > "$unconfirmed"
-x64_sync_client
 scout=$STEAM_X64/ubuntu12_32
 if [ -f "$scout/steam-runtime.tar.xz" ] &&
    { [ ! -x "$scout/steam-runtime/run.sh" ] ||

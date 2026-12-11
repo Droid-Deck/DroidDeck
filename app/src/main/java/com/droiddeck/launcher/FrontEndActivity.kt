@@ -2163,7 +2163,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun playSteamVr() {
         val tracking = com.droiddeck.launcher.glasses.Glasses.settings.value
-        if (!com.droiddeck.launcher.glasses.Glasses.state.value.usesSpatialControllers(tracking) &&
+        if (com.droiddeck.launcher.xr.XrPlatform.current(this) == com.droiddeck.xr.XrPlatform.NONE &&
+            !com.droiddeck.launcher.glasses.Glasses.state.value.usesSpatialControllers(tracking) &&
             com.droiddeck.launcher.handtracking.HandTracking.wanted(this)) placementCheck = true
         else startSteamSession(steamVr = true)
     }
@@ -3011,8 +3012,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 backHold = backHold,
                 backActionsInverted = backActionsInverted,
                 directAudio = if (mode == SessionService.MODE_STEAM) directAudio else null,
-                picturePositionLandscape = picturePositionLandscape.takeIf { mode == SessionService.MODE_STEAM },
-                picturePositionPortrait = picturePositionPortrait.takeIf { mode == SessionService.MODE_STEAM },
+                picturePositionLandscape = picturePositionLandscape.takeIf { mode == SessionService.MODE_STEAM || mode == SessionService.MODE_DESKTOP },
+                picturePositionPortrait = picturePositionPortrait.takeIf { mode == SessionService.MODE_STEAM || mode == SessionService.MODE_DESKTOP },
                 integerScaling = if (mode == SessionService.MODE_STEAM) integerScaling else null,
                 stretch16x9 = if (mode == SessionService.MODE_STEAM) stretch16x9 else null,
                 avoidNotch = if (mode == SessionService.MODE_STEAM) avoidNotch else null,

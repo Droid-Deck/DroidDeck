@@ -874,7 +874,6 @@ case $mode in
       droiddeck-steam-install || steam_setup_failed $?
       step "checking the x86-64 Steam client (FEX, experimental; the first run downloads ~2 GB)"
       DD_X64_REPAIR=$_dd_x64_repair droiddeck-steam-x64 --prepare || steam_setup_failed $?
-      droiddeck-steam-install --sync "$(droiddeck-steam-x64 --build)" || step "no arm64 web helper of the x86-64 client's build; the x86-64 client keeps its own web helper"
       step "x86-64 Steam client ready"
       steam_root=${DD_X64_HOME:-$HOME/.droiddeck-x64}/.local/share/Steam
       steam_client=(droiddeck-steam-x64 --exec)

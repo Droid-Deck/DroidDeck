@@ -245,15 +245,29 @@ object StorageScan {
                 .mapNotNull { f -> SteamStorage.leftoverId(f.name)?.takeIf { it !in everyId && f.isDirectory }?.let { it to f } }.toMap()
             val caches = File(lib.data, "steamapps/shadercache").listFiles().orEmpty()
                 .mapNotNull { f -> SteamStorage.leftoverId(f.name)?.takeIf { it !in everyId && f.isDirectory }?.let { it to f } }.toMap()
-            for (id in (prefixes.keys + caches.keys).sorted()) {
+            val ids = (prefixes.keys + caches.keys).sorted()
+            val safeById = HashMap<Int, Boolean>(ids.size)
+            val unsafeIds = ArrayList<Int>()
+            for (id in ids) {
+                val prefix = prefixes[id]
+                val safe = prefix == null || SteamStorage.isStubPrefix(prefix)
+                safeById[id] = safe
+                if (!safe) unsafeIds.add(id)
+            }
+            val infos = if (unsafeIds.isEmpty()) emptyMap() else runCatching {
+                com.droiddeck.launcher.frontend.SteamAppInfo.infos(
+                    context,
+                    unsafeIds,
+                    File(if (lib.x64) x64Root ?: steamRoot else steamRoot, "appcache/appinfo.vdf"),
+                )
+            }.getOrDefault(emptyMap())
+            for (id in ids) {
                 val prefix = prefixes[id]
                 val cache = caches[id]
                 val prefixBytes = prefix?.let { walker.measure(it) } ?: 0
                 val bytes = prefixBytes + (cache?.let { walker.measure(it) } ?: 0)
-                val safe = prefix == null || SteamStorage.isStubPrefix(prefix)
-                val name = if (safe) null else runCatching {
-                    com.droiddeck.launcher.frontend.SteamAppInfo.info(context, id, File(if (lib.x64) x64Root ?: steamRoot else steamRoot, "appcache/appinfo.vdf"))?.name
-                }.getOrNull()?.ifEmpty { null }
+                val safe = safeById.getValue(id)
+                val name = if (safe) null else infos[id]?.name?.ifEmpty { null }
                 leftovers.add(Leftover(id.toLong(), prefix, cache, bytes, safe, name = name, prefixBytes = prefixBytes))
             }
         }
