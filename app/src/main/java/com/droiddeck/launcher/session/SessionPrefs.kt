@@ -2372,9 +2372,9 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("unfoldedControlsWithController", enabled).apply()
     }
 
-    fun unfoldedControlsSecondScreen(context: Context): Boolean = with(prefs(context)) {
-        getBoolean("unfoldedControlsSecondScreen", UnfoldedLayout.from(getString("unfoldedLayout", null)) != UnfoldedLayout.GAMEPAD)
-    }
+    fun unfoldedControlsSecondScreen(context: Context): Boolean = prefs(context).getBoolean(
+        "unfoldedControlsSecondScreen", unfoldedLayout(context) != UnfoldedLayout.GAMEPAD,
+    )
 
     fun setUnfoldedControlsSecondScreen(context: Context, second: Boolean) {
         prefs(context).edit().putBoolean("unfoldedControlsSecondScreen", second).apply()

@@ -45,6 +45,7 @@ class SettingsResetTest {
         assertEquals(UnfoldedLayout.GAMEPAD, SessionPrefs.unfoldedLayout(app))
         SessionPrefs.setDeckPanel(app, DeckPanel.RIGHT)
         assertEquals(UnfoldedLayout.RIGHT, SessionPrefs.unfoldedLayout(app))
+        SessionPrefs.setUnfoldedControlsSecondScreen(app, false)
         SessionPrefs.setUnfoldedLayout(app, UnfoldedLayout.STEAM_CONTROLLER)
         assertEquals(UnfoldedLayout.STEAM_CONTROLLER, SessionPrefs.unfoldedLayout(app))
         assertFalse(SessionPrefs.unfoldedControlsSecondScreen(app))
@@ -105,6 +106,21 @@ class SettingsResetTest {
         assertEquals(AppUiPrefs.DEFAULT_SCALE, AppUiPrefs.scale(app))
         assertEquals(FrameGen.Mode.OFF.engine, FrameGen.engine(app))
         assertFalse(prefs("steam_touch").contains("gyro"))
+    }
+
+    @Test fun anUnsetDockScreenFollowsTheMigratedLayoutButAnExplicitMainScreenWins() {
+        assertFalse(SessionPrefs.unfoldedControlsSecondScreen(app))
+        for (legacy in listOf(
+            mapOf("deckPanel" to DeckPanel.GRIPS.id),
+            mapOf("unfoldedControlsPanel" to "deck-controls", "unfoldedDeckPanel" to DeckPanel.GRIPS.id),
+        )) {
+            session.edit().clear().apply { legacy.forEach { (key, id) -> putString(key, id) } }.commit()
+            assertEquals(UnfoldedLayout.GRIPS, SessionPrefs.unfoldedLayout(app))
+            assertTrue(SessionPrefs.unfoldedControlsSecondScreen(app))
+            SessionPrefs.setUnfoldedControlsSecondScreen(app, false)
+            assertFalse(SessionPrefs.unfoldedControlsSecondScreen(app))
+            assertEquals(UnfoldedLayout.GRIPS, SessionPrefs.unfoldedLayout(app))
+        }
     }
 
     @Test fun penSettingsKeepOnlyKnownValues() {

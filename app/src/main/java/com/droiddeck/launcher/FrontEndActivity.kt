@@ -2430,6 +2430,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         if (settingsMode == SessionService.MODE_STEAM) refreshFoundSteamLibraries()
         settingsMode?.let { mode ->
+            loadDockPreferences()
             hdrOn = SessionPrefs.hdr(this, mode)
             if (mode == SessionService.MODE_STEAM) loadPicturePositions()
         }
@@ -3429,13 +3430,17 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         picturePositionPortrait = SessionPrefs.picturePosition(this, portrait = true)
     }
 
-    private fun loadModeSettings(mode: String) {
-        pipAutoEnter = SessionPrefs.pipAutoEnter(this)
+    private fun loadDockPreferences() {
         unfoldedControls = SessionPrefs.unfoldedControls(this)
         unfoldedControlsPercent = SessionPrefs.unfoldedControlsPercent(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
         unfoldedControlsSecondScreen = SessionPrefs.unfoldedControlsSecondScreen(this)
         unfoldedLayout = SessionPrefs.unfoldedLayout(this)
+    }
+
+    private fun loadModeSettings(mode: String) {
+        pipAutoEnter = SessionPrefs.pipAutoEnter(this)
+        loadDockPreferences()
         loadResolutions(mode)
         fexPreset = SessionPrefs.fexPreset(this)
         forceSsbs = SessionPrefs.forceSsbs(this)
