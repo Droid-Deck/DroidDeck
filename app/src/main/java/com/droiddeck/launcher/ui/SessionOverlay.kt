@@ -1061,7 +1061,8 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
                 // What the compositor runs: a profile picked in the menu, or the game selected in Steam, need not be it.
                 a.liveFrameGen,
                 // SteamVR runs the Cardboard pass too, and so does every glasses picture but a flat one in 2D mode.
-                // Which of them is on is not read here, so neither order is named while glasses are plugged in.
+                // Which of them is on is not read here, so "after" is not named while glasses are plugged in.
+                // "Before" still is where Auto picks it: that line is true with or without the pass.
                 afterMayBeUnavailable = a.effects.any || a.cardboard.enabled || a.glassesPresent ||
                     a.steamVr == SteamVr.Status.RUNNING,
                 appliesToLiveOutput = a.screenEffectsAppliesToLiveOutput,
