@@ -43,7 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -296,13 +296,16 @@ internal fun GameDetail(
                     if (frozen != null && !s.shortcutPicker) CompositionLocalProvider(LocalPillButtons provides true) {
                         PrimaryButton(
                             stringResource(R.string.frozen_thaw_game, title), enabled = !s.sessionRunning && !s.busy, main = true,
-                            icon = Icons.Outlined.AcUnit, modifier = Modifier.testTag("thaw-game"),
+                            icon = Icons.Outlined.Restore, modifier = Modifier.testTag("thaw-game"),
                             onClick = { a.onThawSlot(frozen.id) },
                         )
                     }
                     Column {
-                        CompositionLocalProvider(LocalPillButtons provides true, LocalGradientOutline provides true) {
-                            GameActions(store, id, game, item, installed, s, a, Modifier.focusRequester(lead), compactMenu = stacked, inStore = inStore, part = ActionPart.LEAD)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            CompositionLocalProvider(LocalPillButtons provides true, LocalGradientOutline provides true) {
+                                GameActions(store, id, game, item, installed, s, a, Modifier.focusRequester(lead), compactMenu = stacked, inStore = inStore, part = ActionPart.LEAD)
+                            }
+                            ShaderPrepProgress(game, Modifier.weight(1f))
                         }
                         Spacer(Modifier.height(LeadGap - ActionGap))
                         GameCapsule(scores) { GameActions(store, id, game, item, installed, s, a, Modifier, compactMenu = stacked, inStore = inStore, part = ActionPart.REST) }
@@ -696,6 +699,8 @@ internal fun GameActions(
                 XboxStreamButton(game.storeId.orEmpty(), game.name)
                 XboxLibraryButton(game.storeId.orEmpty(), item)
             }
+            if (!s.shortcutPicker && !cloud) AndroidPortButton(store, id, game?.name ?: item?.title ?: installed?.sidecar?.title,
+                game?.takeIf { it.source == Library.SOURCE_STEAM }?.appId)
             BusyChip(s)
         }
     }

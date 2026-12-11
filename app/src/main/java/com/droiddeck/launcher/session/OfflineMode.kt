@@ -43,6 +43,11 @@ object OfflineMode {
         return PERSONA.find(text)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }.orEmpty()
     }
 
+    fun steamWantsOffline(context: Context): Boolean? = steamWants(context, LinuxRuntime.rootDir(context))
+
+    fun steamLogDir(context: Context): File =
+        File(activeLoginUsers(context, LinuxRuntime.rootDir(context)).parentFile?.parentFile, "logs")
+
     private fun steamWants(context: Context, root: File): Boolean? {
         val file = activeLoginUsers(context, root)
         val lines = try {

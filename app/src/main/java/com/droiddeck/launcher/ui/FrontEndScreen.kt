@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.input.InputMode
@@ -242,6 +243,7 @@ class FrontEndActions(
     val onResume: () -> Unit,
     val onThawSlot: (String) -> Unit = {},
     val onDiscardSlot: (String) -> Unit = {},
+    val onSessionSnapshots: (Boolean) -> Unit = {},
     val onSteamSettings: () -> Unit,
     val onDesktopSettings: () -> Unit,
     val modeSheet: @Composable (mode: String, tab: String, extras: SheetExtras) -> Unit = { _, _, _ -> },
@@ -401,6 +403,12 @@ internal fun Modifier.shine(trigger: Boolean, strength: Float = 0.22f): Modifier
     }
 }
 
+private class RailTurn(var bottom: Boolean) {
+    var focused: String? = null
+    var page: Pair<String, String?>? = null
+    var shown: Pair<String, String?>? = null
+}
+
 internal class FrontFocus {
     val rail = HashMap<String, FocusRequester>()
     val primary = FocusRequester()
@@ -485,7 +493,12 @@ fun FrontEndScreen(s: FrontEndState, a: FrontEndActions, page: (@Composable () -
     val frontFocus = remember { FrontFocus() }
     androidx.compose.runtime.SideEffect { RunningBuild.channel = s.updates.follow.channel }
     val textInput = androidx.compose.ui.platform.LocalTextInputService.current
-    val bottomTextInput = remember(textInput) { textInput?.let { androidx.compose.ui.text.input.TextInputService(BottomScreenTextInput(it)) } }
+    val focusManager = LocalFocusManager.current
+    val bottomTextInput = remember(textInput, focusManager) {
+        textInput?.let {
+            androidx.compose.ui.text.input.TextInputService(BottomScreenTextInput(it) { focusManager.clearFocus() })
+        }
+    }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
@@ -739,6 +752,31 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             .onFocusChanged { anyFocused = it.hasFocus },
     ) {
         val bottomNavigation = maxHeight > maxWidth
+        val railTurn = remember { RailTurn(bottomNavigation) }
+        if (railTurn.bottom != bottomNavigation) {
+            railTurn.bottom = bottomNavigation
+            railTurn.focused = frontFocus.focusedRail
+            railTurn.page = railTurn.shown
+        }
+        val pageIdentity = selected to s.pageKey
+        val pageIdentityNow = androidx.compose.runtime.rememberUpdatedState(pageIdentity)
+        val processSettingsPageNow = androidx.compose.runtime.rememberUpdatedState(processSettingsPageVisible)
+        androidx.compose.runtime.SideEffect { railTurn.shown = pageIdentity }
+        LaunchedEffect(bottomNavigation) {
+            val key = railTurn.focused ?: return@LaunchedEffect
+            railTurn.focused = null
+            val pageAtTurn = railTurn.page
+            repeat(30) {
+                withFrameNanos { }
+                // Focusing a tab opens it, so a page opened since the turn keeps its place.
+                if (processSettingsPageNow.value || pageIdentityNow.value != pageAtTurn || RailRequest.key != null ||
+                    inputModeManager.inputMode != InputMode.Keyboard
+                ) return@LaunchedEffect
+                if (anyFocused && frontFocus.focusedRail == key) return@LaunchedEffect
+                runCatching { frontFocus.railFor(key).requestFocus() }
+                if (anyFocused && frontFocus.focusedRail == key) return@LaunchedEffect
+            }
+        }
         LaunchedEffect(processSettingsPageVisible) {
             if (processSettingsPageVisible) return@LaunchedEffect
             snapshotFlow { window.isWindowFocused }.first { it }

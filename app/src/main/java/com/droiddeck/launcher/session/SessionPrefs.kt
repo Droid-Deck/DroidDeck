@@ -857,6 +857,7 @@ object SessionPrefs {
         prefs(context).edit().putString("osc", mode).apply()
     }
 
+
     fun oscRearButtons(context: Context): Boolean = prefs(context).getBoolean("oscRearButtons", false)
     fun setOscRearButtons(context: Context, shown: Boolean) { prefs(context).edit().putBoolean("oscRearButtons", shown).apply() }
 
@@ -1191,6 +1192,12 @@ object SessionPrefs {
 
     fun setGpuClockPin(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("gpuClockPin", on).apply()
+    }
+
+    fun shaderPrepManual(context: Context): Boolean = prefs(context).getBoolean("shaderPrepManual", false)
+
+    fun setShaderPrepManual(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("shaderPrepManual", on).apply()
     }
 
     fun gameThreadHints(context: Context): Boolean = prefs(context).getBoolean("gameThreadHints", true)
@@ -1867,6 +1874,12 @@ object SessionPrefs {
 
     fun setGradientColors(context: Context, primary: Int, secondary: Int) {
         prefs(context).edit().putInt("gradientPrimary", primary).putInt("gradientSecondary", secondary).apply()
+    }
+
+    fun gradientFromSystem(context: Context): Boolean = prefs(context).getBoolean("gradientFromSystem", false)
+
+    fun setGradientFromSystem(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("gradientFromSystem", on).apply()
     }
 
     fun customThemeColors(context: Context): com.droiddeck.launcher.ui.CustomThemeColors =

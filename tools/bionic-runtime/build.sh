@@ -30,6 +30,10 @@ ADAPTER_JSON_SHA256=5448fd64f15fa13ca3c805967c2b4788eb5f86d29a2d2755e15498130cde
 # fixes (Banners-Turnip fix/fastgl-zink-readback e07e94d0, run 44232301491); Bannerlator's copy is the 7cda7850 build.
 FASTGL_URL=https://github.com/The412Banner/Banners-Turnip/releases/download/fastgl-x11egl-mesa-d8cfbe8-r1
 FFMPEG8_SHA256=34ca9076b6b69bc96ee0d53fcb7b9d0d8df869b9f1255dd686bf89cc590b1b08   # ffmpeg8.tzst
+# GnuTLS 3.8.9 with aarch64 acceleration (Bannerlator tools/gnutls-accel): the imagefs copy is a Termux build without it,
+# and its CBC code aborts the game when Wine's bcrypt gives no IV (every A Plague Tale: Requiem save load).
+GNUTLS_COMMIT=f56f75cb6beca9dbfa165b87313d723ea4e462ed                              # The412Banner/Bannerlator
+GNUTLS_SHA256=da74237147c68996712a394645e4a1362577ba5ac5be9ae9c26858a918df97cd   # gnutls-accel.tzst (libgnutls.so 22817f98)
 GAMESCOPE_TAG=3.16.29
 GAMESCOPE_COMMIT=8f212644c46460549035971ab914421180f61a7c
 GAMESCOPE_PATCHES="0117-wsi-cache-present-bypass-check.patch 0119-wsi-default-images-under-limiter.patch"
@@ -100,6 +104,7 @@ fetch "$ADAPTER_URL/libvulkan_wrapper.so" "$ADAPTER_SHA256" "$PACK/adapter/libvu
 fetch "$ADAPTER_URL/adapter.json" "$ADAPTER_JSON_SHA256" "$PACK/adapter/adapter.json"
 echo "== Bannerlator assets (pinned): FFmpeg 8"
 fetch "$BL_ASSETS/ffmpeg8.tzst" "$FFMPEG8_SHA256" "$WORK/ffmpeg8.tzst"
+fetch "https://raw.githubusercontent.com/The412Banner/Bannerlator/$GNUTLS_COMMIT/app/src/main/assets/gnutls-accel.tzst" "$GNUTLS_SHA256" "$WORK/gnutls-accel.tzst"
 
 echo "== D7VK ddraw.dll (DroidDeck-Proton 11-12.8 release, that file only)"
 mkdir -p "$PACK/d7vk"
@@ -132,6 +137,7 @@ copy_lib() { # name: copies the file and every link on the way to it, as links (
   [[ -e "$PACK/lib/$(basename "$src")" ]] || cp "$src" "$PACK/lib/"
 }
 grep -v -e '^#' -e '^$' "$HERE/runtime-libs.txt" | while read -r name; do copy_lib "$name"; done
+rm -f "$PACK/lib/libgnutls.so" && tar --zstd -xf "$WORK/gnutls-accel.tzst" -C "$PACK/lib"   # over the imagefs copy
 [[ -e "$PACK/lib/libSDL2-2.0.so.0" ]] || ln -s libSDL2-2.0.so "$PACK/lib/libSDL2-2.0.so.0"
 mkdir -p "$PACK/lib/gstreamer-1.0"
 grep -v -e '^#' -e '^$' "$HERE/gst-plugins.txt" | while read -r p; do cp "$IMG/gstreamer-1.0/libgst$p.so" "$PACK/lib/gstreamer-1.0/"; done
@@ -201,6 +207,7 @@ cp "$HERE/NOTICE" "$PACK/NOTICE"
   echo "droiddeck-bionic-runtime $REV ($(date -u +%Y-%m-%dT%H:%M:%SZ), Android API $API, NDK $(basename "$NDK"))"
   echo "imagefs $IMAGEFS_URL sha256 $IMAGEFS_SHA256"
   echo "bannerlator $BL_COMMIT (ffmpeg8.tzst)"
+  echo "gnutls bannerlator $GNUTLS_COMMIT (gnutls-accel.tzst: GnuTLS 3.8.9 with aarch64 acceleration)"
   echo "fastgl $FASTGL_URL (egl/: Mesa EGL + GLX + Zink, Mesa main d8cfbe82766)"
   echo "adapter $ADAPTER_URL (libvulkan_wrapper.so sha256 $ADAPTER_SHA256)"
   echo "layer $LAYER_URL sha256 $LAYER_SHA256 (not packed)"
@@ -218,6 +225,7 @@ NAME="DroidDeck-Bionic-$LAYER_VERSION-r${BUILD_NUMBER:-0}"
 T="$WORK/tool/$NAME"
 mkdir -p "$T/files" "$T/bionic"
 tar --zstd -xf "$WORK/layer.wcp" -C "$T/files" bin lib share prefixPack.txz
+python3 "$HERE/ntdll-47bit.py" "$T/files/lib/wine/aarch64-unix/ntdll.so"
 mkdir -p "$WORK/pfx" && tar -xJf "$T/files/prefixPack.txz" -C "$WORK/pfx" && rm "$T/files/prefixPack.txz"
 mv "$WORK/pfx/.wine" "$T/files/default_pfx"
 # No drives in the template: its links point into Winlator, and a Z: -> / link here once let DroidDeck's tool delete

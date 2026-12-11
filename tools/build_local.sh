@@ -274,7 +274,7 @@ else
     fi
 
     vr_out="${linuxfs_dir}/usr/local/lib/droiddeck-vr"
-    vr_key=$(inputs_hash "${image_id} ${ndk_version} ${VK_INCLUDE:-}" tools/vr app/src/main/cpp/waylandcomp/generated/xdg-shell-protocol.c)
+    vr_key=$(inputs_hash "${image_id} ${ndk_version} ${VK_INCLUDE:-}" tools/vr xr-core/src/main/cpp app/src/main/cpp/waylandcomp/generated/xdg-shell-protocol.c)
     if ! restore_step vr "${vr_key}" "${vr_out}"; then
         DROIDDECK_BUILD_IMAGE="${image_name}" "${repo_root}/tools/vr/build.sh" "${vr_out}"
         save_step vr "${vr_key}" "${vr_out}"
@@ -473,6 +473,8 @@ if [[ "${ci_components}" != 1 ]]; then
         "${bundle_dir}/modules/arm64/module-aaudio-sink.so"
     install -m755 "${sink_output}/module-directaudio-native-sink.so" \
         "${bundle_dir}/modules/arm64/module-directaudio-native-sink.so"
+    install -m755 "${sink_output}/module-null-sink.so" \
+        "${bundle_dir}/modules/arm64/module-null-sink.so"
     tar -cf - -C "${bundle_dir}" . | zstd -19 -T0 -c > "${staging_dir}/pulseaudio.tzst"
     mkdir -p "${repo_root}/app/build/prepared-assets"
     mv "${staging_dir}/pulseaudio.tzst" "${repo_root}/app/build/prepared-assets/pulseaudio.tzst"
@@ -513,6 +515,13 @@ if [[ "${ci_components}" != 1 ]]; then
     if ! restore_step comet "${comet_key}" "${comet_out}"; then
         DROIDDECK_BUILD_IMAGE="${image_name}" bash tools/comet/build-local.sh
         save_step comet "${comet_key}" "${comet_out}"
+    fi
+    # The NPU library is pinned by its hash (tools/lsfg-npu/release.env), so the image does not change it.
+    lsfg_npu_out="${repo_root}/app/build/prepared-assets/lsfg-npu"
+    lsfg_npu_key=$(inputs_hash "clang-18" tools/lsfg-npu tools/components/recipes/lsfg-npu.sh)
+    if ! restore_step lsfg-npu "${lsfg_npu_key}" "${lsfg_npu_out}"; then
+        DROIDDECK_BUILD_IMAGE="${image_name}" bash tools/lsfg-npu/build-local.sh
+        save_step lsfg-npu "${lsfg_npu_key}" "${lsfg_npu_out}"
     fi
 fi
 if [[ "${DROIDDECK_SKIP_RUST:-0}" != 1 ]]; then
@@ -558,7 +567,8 @@ unzip -p "${apk}" assets/pulseaudio.tzst | zstd -dc | tar -xf - -C "${audio_chec
 for audio_file in \
     pactl \
     modules/arm64/module-aaudio-sink.so \
-    modules/arm64/module-directaudio-native-sink.so; do
+    modules/arm64/module-directaudio-native-sink.so \
+    modules/arm64/module-null-sink.so; do
     if [[ ! -f "${audio_check}/${audio_file}" ]]; then
         echo "APK audio bundle is missing ${audio_file}." >&2
         exit 1

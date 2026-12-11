@@ -186,6 +186,12 @@ int vkp_effects_postprocessing(void) {
     return effect_count(&g_cur) > 0;
 }
 
+int vkp_effects_linear_pass(void) {
+    vkp_effects_sync();
+    /* The menu's Linear is mode 0 (canonicalUpscaler folds 1 into it). */
+    return (g_cur.scaling == 0 || g_cur.scaling == 1) && effect_count(&g_cur) == 0;
+}
+
 VkFilter vkp_effects_blit_filter(void) {
     vkp_effects_sync();
     return g_cur.scaling == 2 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
@@ -239,11 +245,12 @@ static VkDescriptorPool g_dpool;
 static VkSampler g_sampler;
 enum { P_SGSR, P_SGSR_HQ, P_NIS, P_EASU, P_RCAS, P_CAS, P_COLOR, P_FXAA, P_FXAA_TOON, P_SMAA_EDGE, P_SMAA_WEIGHTS, P_SMAA_BLEND, P_TOON, P_TOON_COLOR, P_HDR, P_NTSC, P_CRT, P_DEBAND, P_NIS_LUMA, P_COUNT };
 static VkPipeline g_pipe[P_COUNT];
+struct fx_scene { VkImage img; VkImageView view; VkDescriptorSet ds; int w, h; };
 struct fx_context {
     struct fx_target targets[2], mid, nissrc;
-    struct { VkImage img; VkImageView view; VkDescriptorSet ds; int w, h; } scene;
+    struct fx_scene scene;
 };
-#define FX_CONTEXTS (VKP_FG_MAX_GENERATIONS + 2)
+#define FX_CONTEXTS (VKP_FX_QUEUED_SLOT + 2)
 static struct fx_context g_contexts[FX_CONTEXTS];
 static int g_context;
 #define g_t (g_contexts[g_context].targets)
@@ -267,6 +274,8 @@ static VkBuffer g_coef_buf;
 static VkDeviceMemory g_coef_mem;
 
 #define g_scene (g_contexts[g_context].scene)
+/* Queued frames come round in a ring of pictures. Their views are kept: the GPU may still use them. */
+static struct fx_scene g_queued[VKP_QUEUE_FRAMES];
 
 void vkp_effects_bind_device(VkDevice dev, VkPhysicalDevice pd,
                              const VkPhysicalDeviceMemoryProperties *memprops) {
@@ -303,6 +312,8 @@ static VkImageView make_view(VkImage img, VkFormat fmt) {
 }
 
 static void target_destroy(struct fx_target *t) {
+    if (t->img) vkp_queue_settle();
+    if (vkp_completion_unknown()) return;
     if (t->img) blendp_forget_image(t->img);
     if (t->ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &t->ds);
     if (t->fb) g_vk.DestroyFramebuffer(g_dev, t->fb, NULL);
@@ -322,9 +333,12 @@ static int target_ensure_format(struct fx_target *t, int w, int h,
                                 VkFormat format, VkRenderPass render_pass) {
     if (t->img && t->w == w && t->h == h) return 0;
     target_destroy(t);
+    if (t->img || vkp_completion_unknown()) return -1;
+    /* The overlay draws and cardboard view the chain's result as 8-bit RGBA, so the HDR formats need the
+     * flag. An 8-bit RGBA image needs no other view, and without the flag the driver can keep it compressed. */
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                             /* SMAA's own images need no views in other formats, and the GPU is faster without the flag. */
-                            .flags = render_pass == g_rp ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
+                            .flags = render_pass == g_rp && format != FX_FORMAT ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
                             .imageType = VK_IMAGE_TYPE_2D, .format = format, .extent = {(uint32_t)w, (uint32_t)h, 1}, .mipLevels = 1,
                             .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
                             .usage = usage,
@@ -363,10 +377,31 @@ static int target_ensure(struct fx_target *t, int w, int h,
     return target_ensure_format(t, w, h, usage, what, g_fx_fmt, g_rp);
 }
 
-static void scene_release(void) {
-    if (g_scene.ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &g_scene.ds);
-    if (g_scene.view) g_vk.DestroyImageView(g_dev, g_scene.view, NULL);
-    memset(&g_scene, 0, sizeof(g_scene));
+static void scene_free(struct fx_scene *s) {
+    if (s->view) vkp_queue_settle();
+    if (vkp_completion_unknown()) return;
+    if (s->ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &s->ds);
+    if (s->view) g_vk.DestroyImageView(g_dev, s->view, NULL);
+    memset(s, 0, sizeof(*s));
+}
+
+static void scene_release(void) { scene_free(&g_scene); }
+
+static void queued_release(void) {
+    for (int i = 0; i < VKP_QUEUE_FRAMES; i++) scene_free(&g_queued[i]);
+}
+
+static void queued_scene(VkImage img) {
+    struct fx_scene *kept = NULL;
+    if (!g_scene.view || g_scene.img == img) return;
+    for (int i = 0; i < VKP_QUEUE_FRAMES; i++) {
+        if (g_queued[i].img == img) { kept = &g_queued[i]; break; }
+        if (!kept && !g_queued[i].view) kept = &g_queued[i];
+    }
+    if (!kept) return;
+    const struct fx_scene last = g_scene;
+    g_scene = *kept;
+    *kept = last;
 }
 
 void vkp_effects_forget_image(VkImage img) {
@@ -374,6 +409,8 @@ void vkp_effects_forget_image(VkImage img) {
     for (g_context = 0; g_context < FX_CONTEXTS; g_context++)
         if (img && g_scene.img == img) scene_release();
     g_context = saved;
+    for (int i = 0; i < VKP_QUEUE_FRAMES; i++)
+        if (img && g_queued[i].img == img) scene_free(&g_queued[i]);
 }
 
 VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt) {
@@ -398,6 +435,7 @@ VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat 
     if (g_scene.img != img || g_scene.view == VK_NULL_HANDLE ||
         g_scene.w != w || g_scene.h != h) {
         scene_release();
+        if (vkp_completion_unknown()) { g_context = saved; return VK_NULL_HANDLE; }
         VkImageView view = make_view(img, fmt);
         if (!view) {
             g_context = saved;
@@ -422,6 +460,7 @@ void vkp_effects_release_generated_sources(void) {
 static int scene_ensure(VkImage img, int w, int h) {
     if (g_scene.img == img && g_scene.w == w && g_scene.h == h && g_scene.ds) return 0;
     scene_release();
+    if (g_scene.view || vkp_completion_unknown()) return -1;
     if (!(g_scene.view = make_view(img, g_scene_fmt))) return -1;
     if (!(g_scene.ds = alloc_ds(g_scene.view))) { scene_release(); return -1; }
     g_scene.img = img; g_scene.w = w; g_scene.h = h;
@@ -531,6 +570,7 @@ fail:
 
 static void smaa_tables_destroy(void) {
     target_destroy(&g_smaa_area); target_destroy(&g_smaa_search);
+    if (vkp_completion_unknown()) return;
     if (g_smaa_buf) g_vk.DestroyBuffer(g_dev, g_smaa_buf, NULL);
     if (g_smaa_mem) g_vk.FreeMemory(g_dev, g_smaa_mem, NULL);
     g_smaa_buf = VK_NULL_HANDLE; g_smaa_mem = VK_NULL_HANDLE;
@@ -571,6 +611,8 @@ static int upscale_half_set(void) {
 
 static void objects_destroy(void) {
     if (!g_dev) return;
+    vkp_queue_settle();
+    if (vkp_completion_unknown()) return;
     int saved = g_context;
     for (g_context = 0; g_context < FX_CONTEXTS; g_context++) {
         scene_release();
@@ -578,8 +620,10 @@ static void objects_destroy(void) {
         target_destroy(&g_nissrc);
     }
     g_context = saved;
+    queued_release();
     target_destroy(&g_smaa_edges); target_destroy(&g_smaa_weights);
     smaa_tables_destroy();
+    if (vkp_completion_unknown()) return;
     for (int i = 0; i < P_COUNT; i++) { if (g_pipe[i]) g_vk.DestroyPipeline(g_dev, g_pipe[i], NULL); g_pipe[i] = VK_NULL_HANDLE; }
     if (g_dpool) g_vk.DestroyDescriptorPool(g_dev, g_dpool, NULL);
     if (g_pl) g_vk.DestroyPipelineLayout(g_dev, g_pl, NULL);
@@ -602,6 +646,7 @@ void vkp_effects_set_formats(VkFormat scene_fmt, VkFormat target_fmt, int scene_
     g_scene_is_pq = scene_is_pq != 0;
     if (target_fmt != g_fx_fmt) {
         if (g_ready) objects_destroy();
+        if (vkp_completion_unknown()) return;
         g_fx_fmt = target_fmt;
         g_scene_fmt = scene_fmt;
         if (g_dev)
@@ -615,6 +660,8 @@ void vkp_effects_set_formats(VkFormat scene_fmt, VkFormat target_fmt, int scene_
         int saved = g_context;
         for (g_context = 0; g_context < FX_CONTEXTS; g_context++) scene_release();
         g_context = saved;
+        queued_release();
+        if (vkp_completion_unknown()) return;
         g_scene_fmt = scene_fmt;
     }
 }
@@ -668,9 +715,9 @@ static int objects_ensure(void) {
     VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 3, .pSetLayouts = set_layouts,
                                       .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
     if (g_vk.CreatePipelineLayout(g_dev, &pli, NULL, &g_pl) != VK_SUCCESS) goto fail;
-    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FX_CONTEXTS * 5 + 4};
+    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FX_CONTEXTS * 5 + 4 + VKP_QUEUE_FRAMES};
     VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                                      .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = FX_CONTEXTS * 5 + 4,
+                                      .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = FX_CONTEXTS * 5 + 4 + VKP_QUEUE_FRAMES,
                                       .poolSizeCount = 1, .pPoolSizes = &ps};
     if (g_vk.CreateDescriptorPool(g_dev, &dpi, NULL, &g_dpool) != VK_SUCCESS) goto fail;
 
@@ -844,6 +891,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
                            int out_w, int out_h, int *res_w, int *res_h,
                            VkImageLayout input_layout, const struct fx_settings *frozen,
                            struct fx_source_state *source_state) {
+    if (vkp_completion_unknown()) return VK_NULL_HANDLE;
     struct fx_settings snapshot;
     const struct fx_settings *s;
     if (frozen) {
@@ -894,6 +942,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
              target_ensure_format(&g_smaa_weights, cw, ch, FX_SCRATCH_USAGE,
                                   "SMAA weights", FX_FORMAT, g_smaa_weights_rp) != 0 ||
              smaa_tables_ensure() != 0)) {
+            if (vkp_completion_unknown()) return VK_NULL_HANDLE;
             droiddeck_log("error", "effects: SMAA scratch allocation failed; falling back to FXAA");
             snapshot.aa_mode = 1;
             s = &snapshot;
@@ -926,6 +975,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
                 int nis_pipe = P_NIS;
                 if (spatial == 7 && g_nis_fast &&
                     target_ensure(&g_nissrc, scene_w, scene_h, FX_SCRATCH_USAGE, "NIS luma") != 0) {
+                    if (vkp_completion_unknown()) return VK_NULL_HANDLE;
                     /* nis3 needs the prepass image; without it this frame takes SGSR from the scene
                      * instead of dropping every effect */
                     static int warned;
@@ -1078,6 +1128,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
         return scene;
     }
 
+    if (vkp_completion_unknown()) return VK_NULL_HANDLE;
     if (source_state) *source_state = (struct fx_source_state){VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT};
     barrier(cmd, scene, input_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -1092,7 +1143,13 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, NULL, NULL);
 }
 
+int vkp_effects_light_upscaler(void) {
+    vkp_effects_sync();
+    return g_cur.scaling == 3 || g_cur.scaling == 8;
+}
+
 int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
+    if (vkp_completion_unknown()) return 0;
     vkp_effects_sync();
     pthread_mutex_lock(&g_lock);
     g_generated_settings = g_cur;
@@ -1121,14 +1178,17 @@ VkImage vkp_effects_run_before_generated(VkCommandBuffer cmd, VkImage scene, int
 
 VkImage vkp_effects_run_generated(VkCommandBuffer cmd, VkImage scene, int scene_w, int scene_h,
                                   int out_w, int out_h, int slot, int *res_w, int *res_h) {
-    if (slot < 0 || slot > VKP_FG_MAX_GENERATIONS) {
+    if (vkp_completion_unknown()) return VK_NULL_HANDLE;
+    if (slot < 0 || slot > VKP_FX_QUEUED_SLOT) {
         *res_w = scene_w; *res_h = scene_h;
         return scene;
     }
     g_context = slot + 1;
+    if (slot == VKP_FX_QUEUED_SLOT) queued_scene(scene);
     struct fx_source_state source_state = {0};
     VkImage result = effects_run(cmd, scene, scene_w, scene_h, out_w, out_h, res_w, res_h,
                                  VK_IMAGE_LAYOUT_GENERAL, &g_generated_settings, &source_state);
+    if (!result) { g_context = 0; return VK_NULL_HANDLE; }
     if (result != scene) {
         barrier(cmd, result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
                 VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
