@@ -1,0 +1,156 @@
+package com.droiddeck.launcher.companion
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class CompanionPackageTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val isaac = """{
+        "format": 1, "id": "isaac-duo", "name": "Isaac Duo", "version": "0.1.0", "author": "Kyss007",
+        "games": [{ "steam": 250900 }], "page": "page/index.html",
+        "link": { "listen": "tcp://127.0.0.1:19832", "framing": "lines" },
+        "install": {
+            "files": [{ "from": "game/mods/isaacduo", "to": "mods/isaacduo" }],
+            "exe": { "replace": "isaac-ng.exe", "with": "REPENTOGONLauncher/REPENTOGONLauncher.exe" },
+            "args": ["--luadebug", "--stealth-mode"]
+        },
+        "permissions": ["commands", "game-files:read"]
+    }"""
+
+    private fun manifest(change: JSONObject.() -> Unit) = JSONObject(isaac).apply(change).toString()
+
+    @Test
+    fun parsesAPackage() {
+        val m = CompanionManifest.parse(isaac)
+        assertEquals("isaac-duo", m.id)
+        assertEquals(listOf(250900L), m.steamApps)
+        assertEquals(CompanionManifest.Link(true, CompanionManifest.Transport.TCP, 19832, "/", CompanionManifest.Framing.LINES), m.link)
+        assertEquals(listOf("--luadebug", "--stealth-mode"), m.install.args)
+        assertTrue(m.install.changesLaunch)
+        val launch = m.launchJson()
+        assertEquals("REPENTOGONLauncher/REPENTOGONLauncher.exe", launch.getJSONObject("exe").getString("with"))
+        assertEquals(2, launch.getJSONArray("args").length())
+    }
+
+    @Test
+    fun refusesWhatCouldLeaveThePackageOrTheDevice() {
+        val bad = listOf(
+            manifest { put("format", 2) },
+            manifest { put("id", "Isaac Duo") },
+            manifest { put("page", "../index.html") },
+            manifest { put("page", "page/app.js") },
+            manifest { put("permissions", org.json.JSONArray(listOf("network"))) },
+            manifest { put("link", JSONObject().put("listen", "tcp://0.0.0.0:19832")) },
+            manifest { put("link", JSONObject().put("connect", "http://127.0.0.1:19832")) },
+            manifest { put("link", JSONObject().put("listen", "tcp://127.0.0.1:80")) },
+            manifest { getJSONObject("install").getJSONArray("files").getJSONObject(0).put("to", "../../evil") },
+            manifest { getJSONObject("install").getJSONArray("files").getJSONObject(0).put("from", "page") },
+            manifest { getJSONObject("install").getJSONObject("exe").put("replace", "bin/isaac-ng.exe") },
+            manifest { getJSONObject("install").getJSONObject("exe").put("with", "C:/Windows/evil.exe") },
+            manifest { getJSONObject("install").put("args", org.json.JSONArray(listOf("a\nb"))) },
+            manifest { getJSONObject("install").put("downloads", org.json.JSONArray().put(JSONObject().put("url", "http://x/y.zip").put("sha256", "0".repeat(64)).put("to", "x"))) },
+            manifest { getJSONObject("install").put("downloads", org.json.JSONArray().put(JSONObject().put("url", "https://x/y.zip").put("to", "x"))) },
+        )
+        for (text in bad) assertThrows(text, Exception::class.java) { CompanionManifest.parse(text) }
+    }
+
+    @Test
+    fun importLiftsATopFolderAndRefusesZipSlip() {
+        val target = File(tmp.root, "pkg")
+        CompanionStore.unzip(zip("isaac-duo/companion.json" to isaac, "isaac-duo/page/index.html" to "<p>"), target)
+        assertTrue(File(target, "companion.json").isFile)
+        assertTrue(File(target, "page/index.html").isFile)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            CompanionStore.unzip(zip("companion.json" to isaac, "../outside.txt" to "x"), File(tmp.root, "slip"))
+        }
+        assertFalse(File(tmp.root, "outside.txt").exists())
+        assertThrows(IllegalArgumentException::class.java) { CompanionStore.unzip(zip("readme.txt" to "x"), File(tmp.root, "none")) }
+    }
+
+    @Test
+    fun gameFilesGoInAndComeOutWithTheGameAsItWas() {
+        val pkgDir = tmp.newFolder("package")
+        File(pkgDir, "game/mods/isaacduo/ds").mkdirs()
+        File(pkgDir, "game/mods/isaacduo/main.lua").writeText("mod")
+        File(pkgDir, "game/mods/isaacduo/ds/net.lua").writeText("net")
+        val launcherZip = zip("REPENTOGONLauncher.exe" to "launcher", "launcher-data.bin" to "data").readBytes()
+        val sha = MessageDigest.getInstance("SHA-256").digest(launcherZip).joinToString("") { "%02x".format(it) }
+        val pkg = CompanionStore.Installed(CompanionManifest.parse(manifest {
+            getJSONObject("install").put("downloads", org.json.JSONArray().put(JSONObject()
+                .put("url", "https://example.invalid/REPENTOGONLauncher.zip").put("sha256", sha)
+                .put("to", "REPENTOGONLauncher").put("unzip", true).put("ifMissing", "REPENTOGONLauncher/REPENTOGONLauncher.exe")))
+        }), pkgDir)
+        val game = tmp.newFolder("Isaac")
+        File(game, "mods/isaacduo").mkdirs()
+        File(game, "mods/isaacduo/main.lua").writeText("players own copy")
+        File(game, "isaac-ng.exe").writeText("game")
+        val state = tmp.newFolder("state")
+        var fetched = 0
+
+        CompanionGameFiles.apply(pkg, game, state, "250900", tmp.newFolder("downloads")) { _, out -> fetched++; out.writeBytes(launcherZip) }
+        assertEquals(1, fetched)
+        assertEquals("mod", File(game, "mods/isaacduo/main.lua").readText())
+        assertEquals("net", File(game, "mods/isaacduo/ds/net.lua").readText())
+        assertEquals("launcher", File(game, "REPENTOGONLauncher/REPENTOGONLauncher.exe").readText())
+
+        CompanionGameFiles.remove(game, state, "250900")
+        assertEquals("players own copy", File(game, "mods/isaacduo/main.lua").readText())
+        assertFalse(File(game, "mods/isaacduo/ds").exists())
+        assertFalse(File(game, "REPENTOGONLauncher").exists())
+        assertEquals("game", File(game, "isaac-ng.exe").readText())
+        assertEquals(0, state.listFiles()!!.size)
+    }
+
+    @Test
+    fun aDownloadThatDoesNotMatchItsHashIsRefused() {
+        val pkg = CompanionStore.Installed(CompanionManifest.parse(manifest {
+            getJSONObject("install").remove("files")
+            getJSONObject("install").put("downloads", org.json.JSONArray().put(JSONObject()
+                .put("url", "https://example.invalid/x.zip").put("sha256", "0".repeat(64)).put("to", "x")))
+        }), tmp.newFolder("package"))
+        val game = tmp.newFolder("game")
+        assertThrows(IllegalStateException::class.java) {
+            CompanionGameFiles.apply(pkg, game, tmp.newFolder("state"), "1", tmp.newFolder("downloads")) { _, out -> out.writeText("tampered") }
+        }
+        assertFalse(File(game, "x").exists())
+    }
+
+    @Test
+    fun linesAreSplitAndOversizedOnesDropped() {
+        val lines = ArrayList<String>()
+        val big = "x".repeat(CompanionBridge.MAX_LINE + 10)
+        CompanionBridge.readLines(ByteArrayInputStream("HELLO\t2\r\nMODE\tgame\n$big\nTIME\t5\npartial".toByteArray())) { lines += it }
+        assertEquals(listOf("HELLO\t2", "MODE\tgame", "TIME\t5"), lines)
+    }
+
+    private fun zip(vararg entries: Pair<String, String>): ByteArrayInputStream {
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { out ->
+            for ((name, text) in entries) {
+                out.putNextEntry(ZipEntry(name))
+                out.write(text.toByteArray())
+                out.closeEntry()
+            }
+        }
+        return ByteArrayInputStream(bytes.toByteArray())
+    }
+}

@@ -411,6 +411,38 @@ def skip_red_launcher(command):
     return command
 
 
+def companion_launch(command, app_id, home=None):
+    """The exe swap, arguments and environment of the game's enabled companion package (written by the app)."""
+    path = Path(home or Path.home()) / ".config/droiddeck/companions.json"
+    try:
+        with path.open(encoding="utf-8") as source:
+            entry = json.load(source).get("games", {}).get(str(app_id))
+    except FileNotFoundError:
+        return command, {}
+    except (OSError, ValueError, AttributeError) as error:
+        print("droiddeck-game-env: companion settings unreadable (%s)" % error, file=sys.stderr)
+        return command, {}
+    if not isinstance(entry, dict):
+        return command, {}
+    command = list(command)
+    name = entry.get("id", "companion")
+    swap = entry.get("exe")
+    if isinstance(swap, dict) and len(command) > 2 and \
+            os.path.basename(command[2]).lower() == str(swap.get("replace", "")).lower():
+        parts = str(swap.get("with", "")).split("/")
+        target = os.path.join(os.path.dirname(command[2]), *parts)
+        if parts and all(part not in ("", ".", "..") for part in parts) and os.path.isfile(target):
+            command[2] = target
+            print("droiddeck-game-env: %s starts %s" % (name, "/".join(parts)), file=sys.stderr)
+        else:
+            print("droiddeck-game-env: %s: %s is missing; starting the game itself" % (name, "/".join(parts)), file=sys.stderr)
+    args = [arg for arg in entry.get("args", []) if isinstance(arg, str) and arg]
+    env = {key: value for key, value in entry.get("env", {}).items() if isinstance(key, str) and isinstance(value, str)}
+    if args:
+        print("droiddeck-game-env: %s adds %s" % (name, " ".join(args)), file=sys.stderr)
+    return command + args, env
+
+
 DQM4_MESH_DETAIL = {"r.SkeletalMeshLODBias": "-4", "r.SkeletalMeshLODRadiusScale": "0.25"}
 
 
@@ -2260,6 +2292,7 @@ def main():
         fixes = {}
         if waiting:
             command = skip_red_launcher(command)
+            command, companion_env = companion_launch(command, app_id)
             if len(command) > 2:
                 death_stranding_allocator(app_id, command[2])
                 dragon_quest_monsters_4_mesh_detail(command[2], effective_env)
@@ -2271,6 +2304,9 @@ def main():
             for note in notes:
                 print("droiddeck-game-env: " + note, file=sys.stderr)
             command += extra
+            for key, value in companion_env.items():
+                own = fixes.get(key)
+                fixes[key] = own + ";" + value if key == "WINEDLLOVERRIDES" and own else value
             if components:
                 own = fixes.get("WINEDLLOVERRIDES")
                 fixes["WINEDLLOVERRIDES"] = components + ";" + own if own else components

@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Tune
 import androidx.lifecycle.setViewTreeLifecycleOwner
@@ -446,8 +447,13 @@ class SecondScreenPresentation(
                 MirrorOptions.open.value = !MirrorOptions.open.value
             }) + extras)
             SecondScreenMode.IN_GAME_STATS, SecondScreenMode.DOWNLOADS, SecondScreenMode.SCREENSHOTS,
+            SecondScreenMode.COMPANION -> model(listOf(BarExtra(context.getString(R.string.companion_packages), vector = Icons.Outlined.Extension,
+                active = CompanionUi.libraryOpen.value, tag = "bottom-companion-packages") {
+                brightnessOpen.value = false
+                CompanionUi.libraryOpen.value = !CompanionUi.libraryOpen.value
+            }) + extras)
             SecondScreenMode.CHAT_VOICE, SecondScreenMode.CUSTOM_CONTROLS, SecondScreenMode.GUIDES,
-            SecondScreenMode.COMPANION, SecondScreenMode.ART -> model(extras)
+            SecondScreenMode.ART -> model(extras)
             SecondScreenMode.TERMINAL -> model(listOf(BarExtra(context.getString(R.string.drawer_keyboard), icon = R.drawable.ic_bottom_keyboard,
                 tag = "bottom-keyboard") { terminalPanel?.showKeyboard() }) + extras)
             else -> null

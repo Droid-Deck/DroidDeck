@@ -69,10 +69,15 @@ internal fun CompanionPanel(runningGame: () -> String?) {
             delay(GAME_POLL_MS)
         }
     }
-    when (companionFor(appId)) {
-        StardewCompanion.APP_ID -> StardewLive()
-        RpgCompanion.SKYRIM_SE, RpgCompanion.FALLOUT_4 -> RpgLive(appId!!)
-        else -> PanelNote(stringResource(R.string.bottom_companion_none))
+    val context = LocalContext.current
+    val revision = com.droiddeck.launcher.companion.CompanionStore.revision.intValue
+    val pkg = remember(appId, revision) { appId?.let { com.droiddeck.launcher.companion.CompanionStore.enabledFor(context, it) } }
+    when {
+        CompanionUi.libraryOpen.value -> CompanionLibraryPanel(appId)
+        pkg != null -> androidx.compose.runtime.key(pkg.manifest.id, pkg.manifest.version, revision) { CompanionWebPage(pkg, appId!!) }
+        companionFor(appId) == StardewCompanion.APP_ID -> StardewLive()
+        companionFor(appId) != null -> RpgLive(appId!!)
+        else -> CompanionLibraryPanel(appId)
     }
 }
 

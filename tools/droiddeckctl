@@ -1745,6 +1745,43 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         return add_serial(checked(provider_call(adb, serial, "override", request={"name": args.name}),
                                   "OVERRIDE_FAILED"), serial)
 
+    if command == "companion":
+        op = args.companion_op or "list"
+        if op == "push":
+            access = require_commands(adb, serial)
+            source = Path(args.path).expanduser()
+            with tempfile.TemporaryDirectory() as tmp:
+                if source.is_dir():
+                    if not (source / "companion.json").is_file():
+                        raise ControlError(f"{source} has no companion.json", "FILE_IO")
+                    archive = Path(tmp) / "package.ddcompanion"
+                    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
+                        for file in sorted(source.rglob("*")):
+                            if file.is_file() and not any(part.startswith(".") for part in file.relative_to(source).parts):
+                                out.write(file, file.relative_to(source).as_posix())
+                elif source.is_file():
+                    archive = source
+                else:
+                    raise ControlError(f"No such file or folder: {source}", "FILE_IO")
+                name = "companion-push.ddcompanion"
+                inbox = access["inbox"]
+                run_adb(adb, serial, "shell", "mkdir", "-p", inbox)
+                pushed = run_adb(adb, serial, "push", str(archive), f"{inbox}/{name}", timeout=300)
+                if pushed.returncode != 0:
+                    raise ControlError(pushed.stderr.decode(errors="replace").strip() or "adb push failed", "PUSH_FAILED")
+            request = {"op": "import", "name": name}
+            if args.app:
+                request["appId"] = args.app
+        elif op == "enable":
+            request = {"op": "enable", "id": args.id, "appId": args.app}
+        elif op == "disable":
+            request = {"op": "disable", "appId": args.app}
+        elif op == "remove":
+            request = {"op": "remove", "id": args.id}
+        else:
+            request = {"op": "list"}
+        return add_serial(checked(provider_call(adb, serial, "companion", request=request, timeout=300), "COMPANION_FAILED"), serial)
+
     if command == "prefs":
         if args.prefs_op == "set":
             return add_serial(prefs_set(adb, serial, args), serial)
@@ -2178,6 +2215,20 @@ def build_parser() -> argparse.ArgumentParser:
     override = commands.add_parser("override", help="override a program or libddfastpath.so for the next session (debugging tools)")
     override.add_argument("name", help="the program name, e.g. gamescope")
     override.add_argument("path", help="the local file to push")
+
+    companion = commands.add_parser("companion", help="bottom-screen companion packages (debugging tools)")
+    companion_ops = companion.add_subparsers(dest="companion_op")
+    companion_ops.add_parser("list")
+    companion_push = companion_ops.add_parser("push", help="install a package folder or .ddcompanion zip, replacing the same id")
+    companion_push.add_argument("path")
+    companion_push.add_argument("--app", type=int, help="also turn it on for this Steam app id")
+    companion_enable = companion_ops.add_parser("enable")
+    companion_enable.add_argument("id")
+    companion_enable.add_argument("app", type=int)
+    companion_disable = companion_ops.add_parser("disable")
+    companion_disable.add_argument("app", type=int)
+    companion_remove = companion_ops.add_parser("remove")
+    companion_remove.add_argument("id")
 
     prefs = commands.add_parser("prefs", help="the app's preferences (debugging tools)")
     prefs_ops = prefs.add_subparsers(dest="prefs_op", required=True)
