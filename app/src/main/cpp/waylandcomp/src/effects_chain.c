@@ -328,9 +328,11 @@ static int target_ensure_format(struct fx_target *t, int w, int h,
     if (t->img && t->w == w && t->h == h) return 0;
     target_destroy(t);
     if (t->img || vkp_completion_unknown()) return -1;
+    /* The overlay draws and cardboard view the chain's result as 8-bit RGBA, so the HDR formats need the
+     * flag. An 8-bit RGBA image needs no other view, and without the flag the driver can keep it compressed. */
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                             /* SMAA's own images need no views in other formats, and the GPU is faster without the flag. */
-                            .flags = render_pass == g_rp ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
+                            .flags = render_pass == g_rp && format != FX_FORMAT ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
                             .imageType = VK_IMAGE_TYPE_2D, .format = format, .extent = {(uint32_t)w, (uint32_t)h, 1}, .mipLevels = 1,
                             .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
                             .usage = usage,
