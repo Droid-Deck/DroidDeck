@@ -359,6 +359,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var desktopKeyboardButton: com.droiddeck.launcher.input.DesktopKeyboardButton? = null
     private var lastUserPressMs = 0L
     private var topTakenBackAt = 0L
+    private var topResumed = true
+    private val topBackRetry = Runnable { takeTopBack() }
     private var pressDownX = 0f
     private var pressDownY = 0f
     private var pressTravel = 0f
@@ -7070,17 +7072,28 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
-        if (isTopResumedActivity || !resumed || pipUi || !SessionState.running ||
+        topResumed = isTopResumedActivity
+        uiHandler.removeCallbacks(topBackRetry)
+        takeTopBack()
+    }
+
+    private fun takeTopBack() {
+        if (topResumed || !resumed || pipUi || !SessionState.running ||
             com.droiddeck.launcher.ui.SessionTyping.focused) return
-        val now = SystemClock.uptimeMillis()
-        if (now - topTakenBackAt < 250L || !com.droiddeck.launcher.core.MemoryStall.now()) return
-        topTakenBackAt = now
+        val wait = topTakenBackAt + 250L - SystemClock.uptimeMillis()
+        if (wait > 0) {
+            uiHandler.postDelayed(topBackRetry, wait)
+            return
+        }
+        if (!com.droiddeck.launcher.core.MemoryStall.now()) return
+        topTakenBackAt = SystemClock.uptimeMillis()
         com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
     }
 
     override fun onPause() {
         SessionState.freezeScreen = null
         uiHandler.removeCallbacks(questSteamVrRequest)
+        uiHandler.removeCallbacks(topBackRetry)
         departureCleanup()
         super.onPause()
     }
