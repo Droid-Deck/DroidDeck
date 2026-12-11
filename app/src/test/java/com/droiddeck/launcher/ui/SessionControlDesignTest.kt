@@ -235,6 +235,36 @@ class SessionControlDesignTest {
     }
 
     @Test
+    fun npuHudHoldAppearsOnlyWhenLsfgNpuIsOn() {
+        val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = false))
+        compose.setContent {
+            DroidDeckTheme {
+                Box(Modifier.width(300.dp)) {
+                    FrameGenMenu(
+                        mode = mode.value,
+                        lossless = Lossless.State(owned = true, ready = true),
+                        onPick = { mode.value = it },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("setting-lsfg-npu").assertExists()
+        compose.onNodeWithTag("setting-lsfg-npu-hud-hold").assertDoesNotExist()
+
+        mode.value = mode.value.copy(npu = true, npuHudHold = true)
+        compose.onNodeWithTag("setting-lsfg-npu-hud-hold").assertExists()
+        compose.onNodeWithText("HUD hold (BacterIA)").assertExists()
+
+        // Picking another multiplier preserves both npu and npuHudHold.
+        compose.onNodeWithText("3×").performTouchInput { click() }
+        assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, 3, npu = true, npuHudHold = true), mode.value)
+
+        // Turning NPU off hides HUD hold again.
+        mode.value = mode.value.copy(npu = false)
+        compose.onNodeWithTag("setting-lsfg-npu-hud-hold").assertDoesNotExist()
+    }
+
+    @Test
     fun zoomStepsBy25PercentAndDpadCanLeaveIt() {
         val value = mutableStateOf(1f)
         val changes = mutableListOf<Float>()

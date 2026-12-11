@@ -535,6 +535,10 @@ void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) {
     applyT2CallbacksToLsfg();
 }
 
+void fge_lsfg_npu_set_hud_hold(int on) {
+    if (g_kind == 0 && g_lsfg) g_lsfg->npu().setHudHold(on != 0);
+}
+
 void fge_lsfg_npu_t2_set_rot(int rot) {
     if (g_kind == 0 && g_lsfg) g_lsfg->npu().setT2Rot(rot);
 }

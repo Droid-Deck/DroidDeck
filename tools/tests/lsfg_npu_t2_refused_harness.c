@@ -110,6 +110,7 @@ uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer c, const VkImage *i, const VkIma
 void fge_lsfg_npu_queue_drop(void) { n.engine++; n.t2_other++; }
 int fge_lsfg_npu_answer_fd(void) { n.engine++; return -1; }
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) { (void)cb; n.engine++; n.t2_other++; }
+void fge_lsfg_npu_set_hud_hold(int on) { (void)on; n.engine++; }
 void fge_lsfg_npu_t2_set_rot(int rot) { n.engine++; n.t2_rot++; eng_rot = rot; }
 /* The engine's own check asks for a chain of this size, and for the rotation to have been said first. */
 int fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h) {

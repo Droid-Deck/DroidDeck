@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">ऐप्स इस डिवाइस के NPU का उपयोग नहीं कर सकते</string>
     <string name="lsfg_npu_dll">Lossless Scaling का यह संस्करण NPU के साथ काम नहीं करता</string>
     <string name="lsfg_npu_failed">NPU इंजन शुरू नहीं हुआ</string>
+    <string name="lsfg_npu_hud_hold_title">HUD होल्ड (BacterIA)</string>
+    <string name="lsfg_npu_hud_hold_hint">NPU पर BacterIA न्यूरल मॉडल का उपयोग करके स्थिर HUD तत्वों को विकृत होने से बचाता है।</string>
     <string name="hud_fg_unsupported">%1$s: असमर्थित</string>
     <string name="hud_fg_failed">%1$s: इंजन विफल</string>
     <string name="hud_fg_needs_lossless">%1$s: को Lossless Scaling चाहिए</string>

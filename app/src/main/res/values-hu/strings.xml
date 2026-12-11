@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">Az alkalmazások nem használhatják az eszköz NPU-ját</string>
     <string name="lsfg_npu_dll">A Lossless Scaling ezen verziója nem működik az NPU-val</string>
     <string name="lsfg_npu_failed">Az NPU-motor nem indult el</string>
+    <string name="lsfg_npu_hud_hold_title">HUD rögzítése (BacterIA)</string>
+    <string name="lsfg_npu_hud_hold_hint">Megvédi a statikus HUD-elemeket a torzulástól az NPU-n futó BacterIA neurális modellel.</string>
     <string name="hud_fg_unsupported">%1$s: nem támogatott</string>
     <string name="hud_fg_failed">%1$s: a motor hibát jelzett</string>
     <string name="hud_fg_needs_lossless">%1$s: a Lossless Scaling szükséges</string>

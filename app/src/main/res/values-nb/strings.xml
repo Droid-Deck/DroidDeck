@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">Apper kan ikke bruke NPU-en på denne enheten</string>
     <string name="lsfg_npu_dll">Denne versjonen av Lossless Scaling fungerer ikke med NPU-en</string>
     <string name="lsfg_npu_failed">NPU-motoren startet ikke</string>
+    <string name="lsfg_npu_hud_hold_title">HUD-holding (BacterIA)</string>
+    <string name="lsfg_npu_hud_hold_hint">Beskytter statiske HUD-elementer mot forvrengning med den nevrale BacterIA-modellen på NPU-en.</string>
     <string name="hud_fg_unsupported">%1$s: ikke støttet</string>
     <string name="hud_fg_failed">%1$s: motoren feilet</string>
     <string name="hud_fg_needs_lossless">%1$s: krever Lossless Scaling</string>

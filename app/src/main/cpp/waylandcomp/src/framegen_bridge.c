@@ -27,6 +27,7 @@ static _Atomic int   g_model = 3;
 static _Atomic int   g_preset = 3;
 static _Atomic int   g_cfg_dirty = 1;
 static _Atomic int   g_lsfg_npu;
+static _Atomic int   g_lsfg_npu_hud_hold;
 /* Tier 2 (all of LSFG on the NPU) is on unless debug.droiddeck.lsfg.tier2 is 0 when frame generation
  * is turned on. Off, the Tier 2 check answers no before it builds or asks anything, and a change of the multiplier
  * (g_cfg_dirty) is left to Tier 1. */
@@ -229,6 +230,11 @@ void vkp_framegen_set_lsfg_npu(int on, const char *dsp_dir, const char *params_d
     pthread_mutex_unlock(&g_lock);
     on = on ? 1 : 0;
     if (atomic_exchange(&g_lsfg_npu, on) != on || changed) atomic_store(&g_cfg_dirty, 1);
+}
+
+void vkp_framegen_set_lsfg_npu_hud_hold(int on) {
+    on = on ? 1 : 0;
+    if (atomic_exchange(&g_lsfg_npu_hud_hold, on) != on) atomic_store(&g_cfg_dirty, 1);
 }
 
 int vkp_framegen_lsfg_npu(void) {
@@ -541,6 +547,7 @@ static int sync_engine_config(int mult) {
     const int configured = fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
                                          atomic_load(&g_model), atomic_load(&g_preset));
     fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu), dsp_dir, params_dir);
+    fge_lsfg_npu_set_hud_hold(atomic_load(&g_lsfg_npu) && atomic_load(&g_lsfg_npu_hud_hold));
     free(dsp_dir);
     free(params_dir);
     return configured;

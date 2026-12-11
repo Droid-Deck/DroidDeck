@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">Uygulamalar bu cihazın NPU\'sunu kullanamıyor</string>
     <string name="lsfg_npu_dll">Lossless Scaling\'in bu sürümü NPU ile çalışmıyor</string>
     <string name="lsfg_npu_failed">NPU motoru başlatılamadı</string>
+    <string name="lsfg_npu_hud_hold_title">HUD sabitleme (BacterIA)</string>
+    <string name="lsfg_npu_hud_hold_hint">NPU üzerindeki BacterIA sinir ağı modelini kullanarak sabit HUD öğelerini bozulmadan korur.</string>
     <string name="hud_fg_unsupported">%1$s: desteklenmiyor</string>
     <string name="hud_fg_failed">%1$s: motor hatası</string>
     <string name="hud_fg_needs_lossless">%1$s: Lossless Scaling gerekli</string>

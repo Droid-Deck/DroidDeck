@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">Οι εφαρμογές δεν μπορούν να χρησιμοποιήσουν την NPU αυτής της συσκευής</string>
     <string name="lsfg_npu_dll">Αυτή η έκδοση του Lossless Scaling δεν λειτουργεί με την NPU</string>
     <string name="lsfg_npu_failed">Η μηχανή της NPU δεν ξεκίνησε</string>
+    <string name="lsfg_npu_hud_hold_title">Σταθεροποίηση HUD (BacterIA)</string>
+    <string name="lsfg_npu_hud_hold_hint">Προστατεύει τα στατικά στοιχεία του HUD από παραμόρφωση με το νευρωνικό μοντέλο BacterIA στην NPU.</string>
     <string name="hud_fg_unsupported">%1$s: μη υποστηριζόμενο</string>
     <string name="hud_fg_failed">%1$s: αποτυχία μηχανής</string>
     <string name="hud_fg_needs_lossless">%1$s: απαιτεί το Lossless Scaling</string>

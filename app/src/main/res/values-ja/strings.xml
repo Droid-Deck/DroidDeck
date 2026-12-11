@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">このデバイスのNPUはアプリから使用できません</string>
     <string name="lsfg_npu_dll">このバージョンのLossless ScalingはNPUに対応していません</string>
     <string name="lsfg_npu_failed">NPUエンジンを起動できませんでした</string>
+    <string name="lsfg_npu_hud_hold_title">HUD固定 (BacterIA)</string>
+    <string name="lsfg_npu_hud_hold_hint">NPU上のBacterIAニューラルモデルで静止したHUD要素の歪みを防ぎます。</string>
     <string name="hud_fg_unsupported">%1$s：サポート外</string>
     <string name="hud_fg_failed">%1$s：エンジンエラー</string>
     <string name="hud_fg_needs_lossless">%1$s：Lossless Scalingが必要です</string>

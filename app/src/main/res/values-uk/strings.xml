@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">Застосунки не можуть використовувати NPU цього пристрою</string>
     <string name="lsfg_npu_dll">Ця версія Lossless Scaling не працює з NPU</string>
     <string name="lsfg_npu_failed">Рушій NPU не запустився</string>
+    <string name="lsfg_npu_hud_hold_title">Фіксація HUD (BacterIA)</string>
+    <string name="lsfg_npu_hud_hold_hint">Захищає статичні елементи HUD від спотворень за допомогою нейромережевої моделі BacterIA на NPU.</string>
     <string name="hud_fg_unsupported">%1$s: не підтримується</string>
     <string name="hud_fg_failed">%1$s: збій рушія</string>
     <string name="hud_fg_needs_lossless">%1$s: потрібен Lossless Scaling</string>

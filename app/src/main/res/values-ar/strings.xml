@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">لا يمكن للتطبيقات استخدام وحدة NPU في هذا الجهاز</string>
     <string name="lsfg_npu_dll">هذا الإصدار من Lossless Scaling لا يعمل مع وحدة NPU</string>
     <string name="lsfg_npu_failed">لم يبدأ محرك وحدة NPU</string>
+    <string name="lsfg_npu_hud_hold_title">تثبيت واجهة HUD (BacterIA)</string>
+    <string name="lsfg_npu_hud_hold_hint">يحمي عناصر HUD الثابتة من التشوّه باستخدام نموذج BacterIA العصبي على وحدة NPU.</string>
     <string name="hud_fg_unsupported">%1$s: غير مدعوم</string>
     <string name="hud_fg_failed">%1$s: فشل المحرك</string>
     <string name="hud_fg_needs_lossless">%1$s: يتطلب Lossless Scaling</string>

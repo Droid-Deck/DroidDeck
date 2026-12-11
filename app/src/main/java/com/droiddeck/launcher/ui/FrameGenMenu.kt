@@ -68,7 +68,9 @@ internal fun FrameGenMenu(
     sessionHost: MenuHost? = null,
 ) {
     val pickMode = onPick
-    @Suppress("NAME_SHADOWING") val onPick: (FrameGen.Mode) -> Unit = { pickMode(it.copy(npu = mode.npu)) }
+    @Suppress("NAME_SHADOWING") val onPick: (FrameGen.Mode) -> Unit = {
+        pickMode(it.copy(npu = mode.npu, npuHudHold = mode.npuHudHold))
+    }
     val sessionEngineAnchor = remember { FocusRequester() }
     val need = stringResource(R.string.lsfg_needs_steam)
     val selectedEngine = mode.engine.takeIf { it != FrameGen.ENGINE_OFF }
@@ -89,7 +91,7 @@ internal fun FrameGenMenu(
         }
         Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp)) {
             options.forEachIndexed { index, option ->
-                val selected = mode.copy(npu = false) == option ||
+                val selected = mode.copy(npu = false, npuHudHold = false) == option ||
                     (option.engine == FrameGen.ENGINE_OFF && selectedEngine == null)
                 val enabled = option.engine != FrameGen.ENGINE_LSFG || lossless.ready || selected
                 val pick = { onPick(option) }
@@ -316,6 +318,15 @@ private fun LsfgNpuRow(mode: FrameGen.Mode, onPick: (FrameGen.Mode) -> Unit, liv
             mode.npu, enabled = reason == null || mode.npu, label = title,
             modifier = Modifier.testTag("setting-lsfg-npu"),
         ) { on -> onPick(mode.copy(npu = on)) }
+    }
+    if (mode.npu) {
+        val hudTitle = stringResource(R.string.lsfg_npu_hud_hold_title)
+        SettingsRow(hudTitle, stringResource(R.string.lsfg_npu_hud_hold_hint)) {
+            ToggleSwitch(
+                mode.npuHudHold, enabled = reason == null || mode.npuHudHold, label = hudTitle,
+                modifier = Modifier.testTag("setting-lsfg-npu-hud-hold"),
+            ) { on -> onPick(mode.copy(npuHudHold = on)) }
+        }
     }
 }
 
