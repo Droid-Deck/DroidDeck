@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Fri, 11 Dec 2026 12:00:00 -0500
+Subject: [PATCH] DiskCache: store from guest memory on Windows, copy
+ fault-safely on Linux
+
+0021 copies a block's whole guest span with FaultSafeRead before handing
+it to DiskCache::Store, so an unreadable page skips the store instead of
+faulting. FaultSafeRead is a plain memcpy on Windows, where the same copy
+reads the gaps between decoded extents that 0039 keeps the compiler away
+from (pages a protector holds PAGE_NOACCESS until it decrypts them), and
+faults with the compilation locks held. On Windows hand Store the guest
+span directly again; 0039 copies only the decoded extents from it.
+---
+ FEXCore/Source/Interface/Core/Core.cpp | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index 324b52c1a..5b2173a57 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -1056,9 +1056,16 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+       if (DebugData && DebugData->Relocations) {
+         Relocations = *DebugData->Relocations;
+       }
++#ifdef _WIN32
++      std::span<const uint8_t> GuestCode = {reinterpret_cast<const uint8_t*>(StartAddr), Length};
++      const bool GuestCodeReadable = true;
++#else
+       fextl::vector<uint8_t> GuestCodeCopy(Length);
+-      if (FEXCore::Utils::FaultSafeRead::Copy(GuestCodeCopy.data(), reinterpret_cast<const void*>(StartAddr), Length)) {
+-        std::span<const uint8_t> GuestCode = GuestCodeCopy;
++      const bool GuestCodeReadable =
++        FEXCore::Utils::FaultSafeRead::Copy(GuestCodeCopy.data(), reinterpret_cast<const void*>(StartAddr), Length);
++      std::span<const uint8_t> GuestCode = GuestCodeCopy;
++#endif
++      if (GuestCodeReadable) {
+         const Frontend::Decoder::DecodedBlockInformation* BlockInfo =
+           NeedsAddGuestCodeRanges ? Thread->FrontendDecoder->GetDecodedBlockInfo() : nullptr;
+         DiskCache.Store(Thread, Region, GuestRIP, *DiskCacheGuestCodeKey, GuestCode, CompiledCode, Relocations, BlockInfo);
