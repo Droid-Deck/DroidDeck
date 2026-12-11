@@ -67,6 +67,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.files.AllFilesAccess
+import com.droiddeck.launcher.files.AllFilesAccessDialog
 import com.droiddeck.launcher.files.StorageRoot
 import com.droiddeck.launcher.files.StorageRoots
 import com.droiddeck.launcher.stores.formatBytes
@@ -132,7 +133,16 @@ internal fun ExePickerDialog(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    val accessMissing = remember(resumed) { AllFilesAccess.missing() }
+    val accessMissing = remember(dir, resumed) { dir?.let { AllFilesAccess.mayHideFilesIn(it.path) } == true }
+    var accessAsked by remember { mutableStateOf(false) }
+    var accessPrompt by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(accessMissing) {
+        if (accessMissing && !accessAsked) {
+            accessAsked = true
+            accessPrompt = volume?.label
+        }
+    }
+    accessPrompt?.let { label -> AllFilesAccessDialog(label, onOpened = { accessPrompt = null }, onCancel = { accessPrompt = null }) }
     val listing = remember(dir, showHidden, resumed) { dir?.let { pickListing(it, kind, showHidden) } }
     var locked by remember { mutableStateOf<Dp?>(null) }
     AppDialog(

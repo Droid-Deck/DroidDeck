@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.ui
 
+import android.app.AppOpsManager
 import android.os.Environment
+import android.os.Process
 import android.provider.Settings
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,23 +31,53 @@ class ExePickerAccessTest {
             File(this, "game.exe").writeText("x")
         }
 
+    private fun allFilesAccess(granted: Boolean) {
+        ShadowEnvironment.addExternalDir(Environment.getExternalStorageDirectory().path)
+        val mode = if (granted) AppOpsManager.MODE_ALLOWED else AppOpsManager.MODE_ERRORED
+        shadowOf(ctx.getSystemService(AppOpsManager::class.java)).setMode("android:manage_external_storage", Process.myUid(), ctx.packageName, mode)
+    }
+
     private fun showPicker(start: File) {
         compose.setContent { ExePickerDialog("Add", start = start, onPick = {}, onDismiss = {}) }
         compose.waitForIdle()
     }
 
-    @Test fun withoutAllFilesAccessThePickerOffersToOpenTheSetting() {
-        ShadowEnvironment.setIsExternalStorageManager(false)
+    @Test fun withoutAllFilesAccessThePickerAsksOnceAndOpensTheSetting() {
+        allFilesAccess(false)
         showPicker(gameFolder())
+        compose.onNodeWithText(ctx.getString(R.string.upd_open_settings)).performClick()
+        compose.waitForIdle()
+        assertEquals(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, shadowOf(ctx).nextStartedActivity?.action)
+        compose.onNodeWithText(ctx.getString(R.string.upd_open_settings)).assertDoesNotExist()
+    }
+
+    @Test fun afterCancellingThePromptTheAccessRowStillOpensTheSetting() {
+        allFilesAccess(false)
+        showPicker(gameFolder())
+        compose.onNodeWithText(ctx.getString(R.string.common_cancel)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(ctx.getString(R.string.upd_open_settings)).assertDoesNotExist()
         compose.onNodeWithText(allowRow).performClick()
         compose.waitForIdle()
         assertEquals(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, shadowOf(ctx).nextStartedActivity?.action)
     }
 
+    @Test fun appOwnFoldersNeedNoAccessPrompt() {
+        allFilesAccess(false)
+        val own = File(Environment.getExternalStorageDirectory(), "Android/data/${ctx.packageName}/Game").apply {
+            mkdirs()
+            File(this, "game.exe").writeText("x")
+        }
+        showPicker(own)
+        compose.onNodeWithText(ctx.getString(R.string.upd_open_settings)).assertDoesNotExist()
+        compose.onNodeWithText(allowRow).assertDoesNotExist()
+    }
+
     @Test fun withAllFilesAccessThePickerListsTheExeWithoutTheAccessRow() {
-        ShadowEnvironment.setIsExternalStorageManager(true)
+        allFilesAccess(true)
         showPicker(gameFolder())
         compose.onNodeWithText("game.exe").assertExists()
         compose.onNodeWithText(allowRow).assertDoesNotExist()
+        compose.onNodeWithText(ctx.getString(R.string.upd_open_settings)).assertDoesNotExist()
     }
 }
