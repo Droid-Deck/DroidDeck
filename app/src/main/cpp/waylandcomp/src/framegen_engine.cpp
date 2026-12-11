@@ -356,12 +356,14 @@ int fge_unavailable(void) {
     return g_lsfg && g_lsfg->unavailable() ? 1 : 0;
 }
 
-void fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz,
-                   int model, int perf_preset) {
+int fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz,
+                  int model, int perf_preset) {
     if (multiplier < 2) multiplier = 2;
-    if (g_kind == 2) { zfg_configure(multiplier, refresh_hz); return; }
-    if (g_kind == 1 && g_ddfg) g_ddfg->configure(multiplier, model, perf_preset, flow_scale);
-    else if (g_lsfg) g_lsfg->configure(multiplier, target_fps, flow_scale, refresh_hz);
+    if (g_kind == 2) { zfg_configure(multiplier, refresh_hz); return 1; }
+    if (g_kind == 1) return g_ddfg && g_ddfg->configure(multiplier, target_fps, refresh_hz, model, perf_preset, flow_scale) ? 1 : 0;
+    if (!g_lsfg) return 0;
+    g_lsfg->configure(multiplier, target_fps, flow_scale, refresh_hz);
+    return 1;
 }
 
 int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) {
@@ -442,6 +444,18 @@ void fge_pacer_reset(void) {
 void fge_forget_targets(void) {
     if (g_kind == 2) { zfg_forget_targets(); return; }
     if (g_lsfg) g_lsfg->forgetTargets();
+}
+
+void fge_timing_submitted(void) {
+    if (g_kind == 1 && g_ddfg) g_ddfg->timingSubmitted();
+}
+
+void fge_timing_completed(void) {
+    if (g_kind == 1 && g_ddfg) g_ddfg->timingCompleted();
+}
+
+void fge_timing_aborted(void) {
+    if (g_kind == 1 && g_ddfg) g_ddfg->timingAborted();
 }
 
 void fge_telemetry(float *accepted, float *source_rate, float *thermal) {

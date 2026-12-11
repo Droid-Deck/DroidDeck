@@ -28,6 +28,7 @@ object ShaderPrecompManager {
     internal const val CACHE_DIR = "mesa_shader_cache_sf"
     internal const val STAMP_FILE = "droiddeck-shaders-prepared"
     internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
+    internal const val PARTIAL_EXIT = 75
     private const val GUARD_MS = 3_000L
     private const val RETRY_MS = 15_000L
     private const val SHORTCUT_FLAG = 0x02000000L
@@ -116,6 +117,8 @@ object ShaderPrecompManager {
         )
 
     internal fun threads(cpus: Int = Runtime.getRuntime().availableProcessors()): Int = (cpus / 2).coerceIn(1, 4)
+
+    internal fun replayFailed(rc: Int): Boolean = rc != 0 && rc != PARTIAL_EXIT
 
     internal fun replayCommand(env: Map<String, String>, archives: List<String>, threads: Int): List<String> =
         listOf("/usr/bin/env") + env.toSortedMap().map { (k, v) -> "$k=$v" } +
@@ -432,9 +435,11 @@ object ShaderPrecompManager {
                 }
                 knownBytes = otherBytes + dirBytes(cache)
                 if (cancelled.get()) break
-                if (rc == 0) writeStamp(game.shaderDir, game.stamp) else {
+                if (rc == 0) writeStamp(game.shaderDir, game.stamp) else if (replayFailed(rc)) {
                     failures.add(game.name)
                     Log.w(TAG, "${game.name}: replay exited $rc: $last")
+                } else {
+                    Log.i(TAG, "${game.name}: a replay worker died, the next preparation finishes its pipelines")
                 }
             }
         } catch (e: Exception) {

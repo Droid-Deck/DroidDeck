@@ -21,10 +21,18 @@ from what tripped agents up on real devices.
 
 - `guest` runs one program, not a shell line: `droiddeckctl guest -- sh -c '...'` for pipes,
   `$(...)` or `DISPLAY=:0 xprop ...`. Its answer is JSON; the output is in `stdout.text`.
-- `screenshot` takes the path as an argument (`screenshot /tmp/top.png --display 0`); on a
-  dual-screen device see `droiddeckctl displays`. `prefs get` takes a file (`prefs get session`).
-- `input` drives a game session that has drawn a frame. For the launcher's own screens use
-  `adb -s $ADB_SERIAL shell input keyevent KEYCODE_BACK` and similar.
+- `screenshot` prints the path it saved (`screenshot -o /tmp/top.png --display bottom`; the display
+  is an id from `droiddeckctl displays` or `main`/`bottom`). `prefs get` takes a file and optional
+  keys (`prefs get session orientation`).
+- Change a setting with `droiddeckctl settings set "<label>" <value>` (on/off, an option's label, or
+  a number); it opens the page or drawer page that holds it. `settings list <words>` finds labels.
+  `drawer open|close|page <page>` drives the in-game menu; `steam status` says whether Steam is
+  signed in, offline, or skipping cloud sync, and `steam online` turns offline mode off.
+- `input` drives a game session that has drawn a frame; only the guest sees it. For the launcher's
+  own screens use `droiddeckctl ui click <tag>` (`ui dump --compact` lists tags), or
+  `droiddeckctl android key BACK` / `android tap X Y --display bottom`.
+- Wait on state, not sleeps: `ui wait <tag>`, `wait frames --count 300` (a game past loading),
+  `wait screen-change`, or `--wait-change` on `input`/`android` to see whether a press did anything.
 - `droiddeck-scenario` replays a scripted test through `droiddeckctl` (`--help` for the format).
 - Never kill by a command-line pattern (`pkill -f`, `pgrep -f` piped to `kill`): your own command
   line holds the user's message, so the pattern matches you. End a game with `droiddeckctl quit`,
