@@ -3446,7 +3446,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             return if (steamScreenShown()) vrOutputSize(flat) else flat
         }
         if (width <= 0 || height <= 0 || isInPictureInPictureMode) return null
-        if (bottomGame != null) monitorResolution?.let { return com.droiddeck.launcher.session.SessionDisplay.resolveChoice(width to height, it, shape = SessionPrefs.SHAPE_EXACT) }
+        if (bottomGame != null) monitorResolution?.let { return com.droiddeck.launcher.session.SessionDisplay.resolveChoice(width to height, it, portrait = height > width, shape = SessionPrefs.SHAPE_EXACT) }
         if (bottomGame != null) return when {
             SessionState.followScreen ->
                 com.droiddeck.launcher.session.SessionDisplay.followSize(width, height, false, SessionState.followScale)
