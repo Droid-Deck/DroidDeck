@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG adaptacyjne %1$d</string>
+    <string name="frame_gen_adaptive">Adaptacyjny</string>
     <string name="lsfg_needs_steam">Wymaga Lossless Scaling ze Steam</string>
     <string name="lsfg_problem_failed">Nie udało się przygotować shaderów LSFG z pliku Lossless.dll</string>
     <string name="lsfg_npu_title">Użyj NPU</string>
