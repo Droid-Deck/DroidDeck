@@ -1041,6 +1041,14 @@ static int dev_init_once(void) {
                    vk_result_name(dr));
         dci.pNext = NULL;
         fg_features = NULL;
+        /* The first refusal may have been the feature set's rather than the priority's: ask for the
+         * priority again without it. */
+        if (global_priority_ext && !qci.pNext) {
+            global_priority_state = "high";
+            qci.pNext = &global_priority;
+            dci.enabledExtensionCount = ++n_dev_exts;
+            adrenotools_set_context_priority(VKP_KGSL_PRIORITY);
+        }
         dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
         /* The priority may be what this driver refuses once the feature set is gone. */
         if (qci.pNext && (dr == VK_ERROR_NOT_PERMITTED_KHR || dr == VK_ERROR_INITIALIZATION_FAILED)) {
