@@ -4061,6 +4061,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             else getString(R.string.session_end_bridge_killed, getString(R.string.report_problem)), evenOnSuccess = true)
     }
 
+    @Synchronized
     private fun recordFexKernelRejection(log: File?) {
         if (fexKernelRejectedInSession || log == null || !log.isFile) return
         try {
