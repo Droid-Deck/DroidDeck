@@ -1,0 +1,137 @@
+--- a/directaudio-relay.c
++++ b/directaudio-relay.c
+@@ -73,6 +73,9 @@
+ static const char *g_mic_control;
+ static int g_mic_enabled = 1;
+ static pthread_mutex_t g_mic_operations = PTHREAD_MUTEX_INITIALIZER;
++static const char *g_output_control;
++static int g_output_enabled = 1;
++static pthread_mutex_t g_output_operations = PTHREAD_MUTEX_INITIALIZER;
+ 
+ static void rlog(const char *fmt, ...)
+ {
+@@ -495,8 +498,11 @@
+            AAudioStream_getPerformanceMode(aq), c->share, AAudioStream_getSharingMode(aq),
+            c->out->target_frames);
+ 
+-    r = AAudioStream_requestStart(aq);
+-    if (r != AAUDIO_OK) { AAudioStream_close(aq); return r; }
++    if (__atomic_load_n(&g_output_enabled, __ATOMIC_ACQUIRE))
++    {
++        r = AAudioStream_requestStart(aq);
++        if (r != AAUDIO_OK) { AAudioStream_close(aq); return r; }
++    }
+ 
+     __atomic_store_n(&c->last_cb_ns, now_ns(), __ATOMIC_SEQ_CST);
+     c->wd_last_tick_ns = 0;
+@@ -517,6 +523,7 @@
+         __atomic_store_n(&c->reopen_redo, 0, __ATOMIC_SEQ_CST);
+         if (c->dead) break;
+ 
++        pthread_mutex_lock(&g_output_operations);
+         if (open_output(c, &neu) == AAUDIO_OK)
+         {
+             pthread_mutex_lock(&c->lock);
+@@ -532,6 +539,7 @@
+             AAudioStream_close(old);
+             RLOG("[%d] reopened output", c->pid);
+         }
++        pthread_mutex_unlock(&g_output_operations);
+ 
+         if (__atomic_load_n(&c->reopen_redo, __ATOMIC_SEQ_CST)) { usleep(20000); continue; }
+         __atomic_store_n(&c->reopen_running, 0, __ATOMIC_SEQ_CST);
+@@ -570,6 +578,7 @@
+ 
+     if (!c->watchdog) return;
+     if (!__atomic_load_n(&c->aq, __ATOMIC_SEQ_CST)) return;
++    if (!__atomic_load_n(&g_output_enabled, __ATOMIC_ACQUIRE)) return;
+ 
+     prev_tick = c->wd_last_tick_ns;
+     c->wd_last_tick_ns = now;
+@@ -882,6 +891,39 @@
+     REVENT("mic enabled=%d", enabled);
+ }
+ 
++static void output_control_update(void)
++{
++    FILE *f;
++    int enabled;
++    struct client *c;
++    if (!g_output_control) return;
++    f = fopen(g_output_control, "r");
++    enabled = !f || fgetc(f) != '0';
++    if (f) fclose(f);
++    if (enabled == __atomic_load_n(&g_output_enabled, __ATOMIC_ACQUIRE)) return;
++    pthread_mutex_lock(&g_output_operations);
++    __atomic_store_n(&g_output_enabled, enabled, __ATOMIC_RELEASE);
++    pthread_mutex_lock(&g_clients_lock);
++    for (c = g_clients; c; c = c->next)
++    {
++        AAudioStream *aq;
++        if (c->dead) continue;
++        pthread_mutex_lock(&c->lock);
++        aq = c->aq;
++        if (aq && enabled)
++        {
++            c->wd_last_tick_ns = 0;
++            __atomic_store_n(&c->last_cb_ns, now_ns(), __ATOMIC_SEQ_CST);
++            if (AAudioStream_requestStart(aq) != AAUDIO_OK) request_reopen(c, "restart failed");
++        }
++        else if (aq) AAudioStream_requestStop(aq);
++        pthread_mutex_unlock(&c->lock);
++    }
++    pthread_mutex_unlock(&g_clients_lock);
++    pthread_mutex_unlock(&g_output_operations);
++    REVENT("output enabled=%d", enabled);
++}
++
+ static void *mic_reopen_thread(void *unused)
+ {
+     (void)unused;
+@@ -1385,7 +1427,9 @@
+         }
+         c->out_fd = given[0];
+         if (ngiven > 1) close(given[1]);
++        pthread_mutex_lock(&g_output_operations);
+         r = open_output(c, &c->aq);
++        pthread_mutex_unlock(&g_output_operations);
+         if (r != AAUDIO_OK)
+         {
+             REVENT("[%d] output open failed on resume: %d", c->pid, r);
+@@ -1407,7 +1451,9 @@
+         goto reply;
+     }
+     keep_hello(c->out_fd, c->out->cap_frames, &h);
++    pthread_mutex_lock(&g_output_operations);
+     r = open_output(c, &c->aq);
++    pthread_mutex_unlock(&g_output_operations);
+     if (r != AAUDIO_OK)
+     {
+         REVENT("[%d] output open failed: %d", c->pid, r);
+@@ -1478,6 +1524,7 @@
+ 
+         nanosleep(&iv, NULL);
+         mic_control_update();
++        output_control_update();
+         if (++tick % 10) continue;
+ 
+         if (g_rt_path[0])
+@@ -1525,8 +1572,9 @@
+         if (!strcmp(argv[i], "--socket") && i + 1 < argc) path = argv[++i];
+         else if (!strcmp(argv[i], "--mic-fifo") && i + 1 < argc) fifo_path = argv[++i];
+         else if (!strcmp(argv[i], "--mic-control") && i + 1 < argc) g_mic_control = argv[++i];
++        else if (!strcmp(argv[i], "--output-control") && i + 1 < argc) g_output_control = argv[++i];
+         else if (!strcmp(argv[i], "--log")) g_verbose = 1;
+-        else { fprintf(stderr, "usage: directaudio-relay --socket <path> [--mic-fifo <path>] [--mic-control <path>] [--log]\n"); return 2; }
++        else { fprintf(stderr, "usage: directaudio-relay --socket <path> [--mic-fifo <path>] [--mic-control <path>] [--output-control <path>] [--log]\n"); return 2; }
+     }
+     if (!path)
+     {
+@@ -1554,6 +1602,7 @@
+ 
+     mic_control_update();
+     REVENT("mic enabled=%d", __atomic_load_n(&g_mic_enabled, __ATOMIC_ACQUIRE));
++    output_control_update();
+     if (pthread_create(&th, NULL, housekeeping_thread, NULL) == 0) pthread_detach(th);
+     if (fifo_path && fifo_setup(fifo_path) != 0)
+         REVENT("mic-fifo: disabled");
