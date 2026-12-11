@@ -4461,7 +4461,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun dockDrawer(): Boolean {
         if (pipUi || !started || glassesScreen != null || bottomGame != null || !::displayManager.isInitialized) return false
         val target = com.droiddeck.launcher.input.DualScreen.sessionDisplay(this, displayManager, shownOnDisplayId) ?: return false
-        if (secondScreenDisplays.none { it.id == target.displayId }) return false
+        // An external monitor has no touch, so a menu docked there leaves the phone with no way to reach it.
+        if (secondScreenDisplays.none { it.id == target.displayId } || !com.droiddeck.launcher.input.DualScreen.builtIn(target)) return false
         val shown = secondScreenPresentation?.display?.displayId
         return shown == null || shown == target.displayId
     }
