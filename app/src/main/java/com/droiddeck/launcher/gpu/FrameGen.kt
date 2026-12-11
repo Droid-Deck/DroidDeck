@@ -121,7 +121,8 @@ object FrameGen {
             restart()
             return
         }
-        activity.startService(Intent(activity, SessionService::class.java).setAction(SessionService.ACTION_STOP))
+        // The session's own stop: with no session running it cancels a runtime install or a start still on its way.
+        SessionService.stop(activity)
         Thread({
             val deadline = SystemClock.elapsedRealtime() + 15_000
             while (!sessionEnded() && SystemClock.elapsedRealtime() < deadline)
@@ -135,9 +136,11 @@ object FrameGen {
     }
 
     /** No session, no startup and no teardown left: FAILED alone can come from a late startup failure in the middle
-     *  of a stop. */
+     *  of a stop. A snapshot save outlives the session's teardown (it is cleared once the save is in place or has
+     *  failed), and ending the process inside it could lose both the new save and the slot it replaces. */
     private fun sessionEnded() =
-        !SessionState.running && !SessionState.busy && SessionState.phase in SESSION_ENDED
+        !SessionState.running && !SessionState.busy && !SessionState.savingSnapshot &&
+            SessionState.phase in SESSION_ENDED
 
     private val SESSION_ENDED = setOf(SessionPhase.IDLE, SessionPhase.FAILED)
 

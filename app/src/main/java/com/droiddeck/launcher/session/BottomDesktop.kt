@@ -318,9 +318,20 @@ object BottomDesktop {
         guestPid = 0
         val (width, height) = outputSize
         service?.let { send(it, Message.obtain(null, Comp.MSG_NEW_GUEST)) }
+        // Counted from here until the guest is handed over: registered with the session, or stopped late with its
+        // teardown finished. The session's stop cannot see a guest still starting (pid 0), and ending the process
+        // in between (FrameGen's restart) would leave that guest running.
+        SessionState.workStarted()
+        val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val finish = { if (settled.compareAndSet(false, true)) SessionState.workFinished() }
+        val stopCounted = { pid: Int ->
+            if (settled.compareAndSet(false, true) && !SessionService.stopTerminalProcessCounted(context, pid))
+                SessionState.workFinished()
+        }
         Thread({
             if (!DesktopCatalog.desktopInstalled(current.root)) {
                 Log.e(TAG, "the desktop package is not installed")
+                finish()
                 main.post { if (generation == guestGeneration) { guestPid = -1; setState(State.FAILED) } }
                 return@Thread
             }
@@ -360,18 +371,19 @@ object BottomDesktop {
             }, null, File(dir, "proot.log"))
             main.post {
                 if (generation != guestGeneration || launch !== current) {
-                    if (pid > 1) SessionService.stopTerminalProcess(context, pid)
+                    if (pid > 1) stopCounted(pid) else finish()
                     if (generation == guestGeneration) guestPid = -1
                     return@post
                 }
                 if (pid <= 1) {
+                    finish()
                     guestPid = -1
                     Log.e(TAG, "the desktop's guest did not start")
                     setState(State.FAILED)
                     return@post
                 }
                 if (SessionState.suspended || SessionState.suspending) {
-                    SessionService.stopTerminalProcess(context, pid)
+                    stopCounted(pid)
                     guestPid = -1
                     guestGeneration++
                     setState(State.OFF)
@@ -379,6 +391,7 @@ object BottomDesktop {
                 }
                 guestPid = pid
                 SessionService.registerTerminalProcess(context, pid)
+                finish()
                 Log.i(TAG, "desktop guest pid $pid at ${width}x$height")
             }
         }, "bottom-desktop-start").start()
