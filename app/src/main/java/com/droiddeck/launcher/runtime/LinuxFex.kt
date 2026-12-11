@@ -25,7 +25,26 @@ object LinuxFex {
 
     fun installed(context: Context): Boolean =
         FileUtils.readString(File(LinuxRuntime.rootDir(context), STATUS))
-            ?.let { runCatching { JSONObject(it).optString("fex").takeIf(String::isNotEmpty)?.let(::File)?.isFile == true }.getOrNull() } == true
+            ?.let { runCatching {
+                val guestPath = JSONObject(it).optString("fex").takeIf(String::isNotEmpty) ?: return@runCatching false
+                val binds = LinuxRuntime.lastBinds(context).mapNotNull { spec ->
+                    val separator = spec.indexOf(':')
+                    if (separator < 0) null else {
+                        val host = File(spec.substring(0, separator))
+                        val guest = spec.substring(separator + 1)
+                        if (guest.startsWith("/")) guest to host else null
+                    }
+                }.sortedByDescending { it.first.length }
+                val bind = binds.firstOrNull { (guest, _) ->
+                    guestPath == guest || guestPath.startsWith(guest.trimEnd('/') + "/")
+                }
+                val binary = if (bind != null) {
+                    File(bind.second, guestPath.removePrefix(bind.first).trimStart('/'))
+                } else {
+                    File(LinuxRuntime.rootDir(context), guestPath.trimStart('/'))
+                }
+                binary.isFile
+            }.getOrNull() } == true
 
     fun mode(dir: File): String = FileUtils.readString(File(dir, MODE_FILE))?.trim()?.takeIf { it in MODES } ?: AUTO
 
