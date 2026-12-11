@@ -12,6 +12,7 @@
 #include <string.h>
 #include <time.h>
 #include <android/log.h>
+#include <sys/system_properties.h>
 
 void droiddeck_log(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 uint64_t droiddeck_game_frames(void);
@@ -26,6 +27,11 @@ static _Atomic int   g_model = 3;
 static _Atomic int   g_preset = 3;
 static _Atomic int   g_cfg_dirty = 1;
 static _Atomic int   g_lsfg_npu;
+/* Tier 2 (all of LSFG on the NPU) is on unless debug.droiddeck.lsfg.tier2 is 0 when frame generation
+ * is turned on. Off, the Tier 2 check answers no before it builds or asks anything, and a change of the multiplier
+ * (g_cfg_dirty) is left to Tier 1. */
+static _Atomic int   g_t2_on, g_t2_said;
+static _Atomic int   g_t2_rot;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
 static float g_flow = 0.8f, g_refresh_hz;
 static char *g_cache_path;
@@ -168,6 +174,11 @@ void vkp_framegen_set_armed(int armed, int multiplier, int target_fps) {
     if (multiplier > VKP_FG_MAX_GENERATIONS + 1) multiplier = VKP_FG_MAX_GENERATIONS + 1;
     if (atomic_exchange(&g_mult, multiplier) != multiplier) atomic_store(&g_cfg_dirty, 1);
     if (atomic_exchange(&g_target, target_fps) != target_fps) atomic_store(&g_cfg_dirty, 1);
+    if (armed && !atomic_load(&g_armed)) {
+        char v[PROP_VALUE_MAX] = "";
+        atomic_store(&g_t2_on, !(__system_property_get("debug.droiddeck.lsfg.tier2", v) > 0 && strcmp(v, "0") == 0));
+        atomic_store(&g_t2_said, 0);
+    }
     atomic_store(&g_armed, armed ? 1 : 0);
     LOGD("framegen: set_armed(%d, x%d, target %d fps)", armed, multiplier, target_fps);
 }
@@ -703,6 +714,9 @@ VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) {
         w <= 0 || h <= 0 || atomic_load(&g_cfg_dirty) ||
         g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != fmt)
         return VK_NULL_HANDLE;
+    /* A lent frame keeps the generation ring at its size, and the Tier 2 check may already have taken the
+     * multiplier change (g_cfg_dirty) above: lend nothing until a drawn frame has grown the ring to the multiplier. */
+    if (g_ring_n < (uint32_t)vkp_framegen_extra_images()) return VK_NULL_HANDLE;
     VkImage img = fge_lsfg_npu_queued_image((uint32_t)w, (uint32_t)h, fmt);
     if (img != VK_NULL_HANDLE) g_direct_lent_img = img;
     return img;
@@ -760,6 +774,12 @@ void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb) {
     fge_lsfg_npu_set_t2_callbacks(cb);
 }
 
+void vkp_framegen_t2_set_rot(int rot) {
+    const int r = (rot == 1 || rot == 3) ? rot : 0;
+    atomic_store(&g_t2_rot, r);
+    if (atomic_load(&g_t2_on) && g_engine_ok) fge_lsfg_npu_t2_set_rot(r);
+}
+
 int vkp_framegen_t2_supported(int w, int h) {
     g_direct_lent_img = VK_NULL_HANDLE;
     if (!vkp_queue_supported()) return 0;
@@ -768,6 +788,14 @@ int vkp_framegen_t2_supported(int w, int h) {
     if (!armed || !engine_usable() || kind != VKP_FG_ENGINE_LSFG ||
         !atomic_load(&g_lsfg_npu) || w <= 0 || h <= 0)
         return 0;
+    /* Before anything that builds or asks: off, Tier 1 alone runs, as if this were never called. */
+    if (!atomic_load(&g_t2_on)) {
+        if (!atomic_exchange(&g_t2_said, 1))
+            FGLOG("LSFG Native: Tier 2 off (debug.droiddeck.lsfg.tier2=0; anything else turns it on from the next time "
+                  "frame generation is turned on)");
+        return 0;
+    }
+    if (!atomic_exchange(&g_t2_said, 1)) FGLOG("LSFG Native: Tier 2 on (debug.droiddeck.lsfg.tier2=0 turns it off)");
     if (!ensure_engine(kind)) return 0;
     if (atomic_exchange(&g_cfg_dirty, 0) && !sync_engine_config(atomic_load(&g_mult)))
         atomic_store(&g_cfg_dirty, 1);
@@ -785,6 +813,7 @@ int vkp_framegen_t2_supported(int w, int h) {
         g_built_fmt = VK_FORMAT_R8G8B8A8_UNORM;
         g_generating_logged = 0;
     }
+    fge_lsfg_npu_t2_set_rot(atomic_load(&g_t2_rot));
     return fge_lsfg_npu_t2_supported((uint32_t)w, (uint32_t)h);
 }
 

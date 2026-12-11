@@ -635,6 +635,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">बंद</string>
     <string name="perf_gpuclock">GPU को उसकी टॉप क्लॉक पर बनाए रखें</string>
+    <string name="perf_menu_fan_off">DroidDeck के मेनू पर फ़ैन बंद</string>
+    <string name="perf_menu_fan_off_hint">DroidDeck खुला रहने पर Game Space फ़ैन चलाता है। यह विकल्प होम स्क्रीन और Steam के मेनू पर उसे बंद रखता है। गेम शुरू होते ही Game Space की फ़ैन सेटिंग फिर से लागू होती है।</string>
     <string name="perf_fixes">सेशन फ़िक्स</string>
     <string name="perf_sysmem">Turnip: sysmem रेंडरिंग</string>
     <string name="perf_sysmem_hint">Steam क्लाइंट और गेम पर लागू। Adreno 710/720/722 पर ज़रूरी।</string>
@@ -1847,6 +1849,8 @@
     <string name="theme_gradient_detail">आपके अपने प्राथमिक और द्वितीयक रंग, बटनों और हाइलाइट पर मिश्रित।</string>
     <string name="theme_gradient_primary">प्राथमिक</string>
     <string name="theme_gradient_secondary">द्वितीयक</string>
+    <string name="theme_gradient_system">Android के रंग इस्तेमाल करें</string>
+    <string name="theme_gradient_system_hint">दोनों रंग आपके वॉलपेपर और Android की रंग सेटिंग के अनुसार बदलते हैं।</string>
     <string name="theme_color_hue">रंगत</string>
     <string name="theme_color_saturation">संतृप्ति</string>
     <string name="theme_color_brightness">चमक</string>

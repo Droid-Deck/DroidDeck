@@ -635,6 +635,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Pois</string>
     <string name="perf_gpuclock">Pidä GPU huippukellotaajuudessaan</string>
+    <string name="perf_menu_fan_off">Tuuletin pois DroidDeckin valikoissa</string>
+    <string name="perf_menu_fan_off_hint">Game Space pitää tuulettimen käynnissä aina, kun DroidDeck on auki. Tämä pitää sen pois päältä aloitusnäytössä ja Steamin valikoissa. Game Spacen tuuletinasetus on taas käytössä, kun peli alkaa.</string>
     <string name="perf_fixes">Istunnon korjaukset</string>
     <string name="perf_sysmem">Turnip: sysmem-renderöinti</string>
     <string name="perf_sysmem_hint">Koskee Steam-asiakasohjelmaa ja pelejä. Pakollinen Adreno 710/720/722:lla.</string>
@@ -1847,6 +1849,8 @@
     <string name="theme_gradient_detail">Omat ensisijainen ja toissijainen värisi, sulautettuina painikkeisiin ja korostuksiin.</string>
     <string name="theme_gradient_primary">Ensisijainen</string>
     <string name="theme_gradient_secondary">Toissijainen</string>
+    <string name="theme_gradient_system">Käytä Androidin värejä</string>
+    <string name="theme_gradient_system_hint">Molemmat värit seuraavat taustakuvaasi ja Androidin väriasetuksia.</string>
     <string name="theme_color_hue">Sävy</string>
     <string name="theme_color_saturation">Kylläisyys</string>
     <string name="theme_color_brightness">Kirkkaus</string>

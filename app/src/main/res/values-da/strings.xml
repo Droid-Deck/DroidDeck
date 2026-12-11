@@ -635,6 +635,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Fra</string>
     <string name="perf_gpuclock">Hold GPU’en på dens højeste clock</string>
+    <string name="perf_menu_fan_off">Blæser slukket i DroidDecks menuer</string>
+    <string name="perf_menu_fan_off_hint">Game Space kører blæseren, når DroidDeck er åben. Dette holder den slukket på startskærmen og i Steams menuer. Game Spaces blæserindstilling gælder igen, når et spil starter.</string>
     <string name="perf_fixes">Sessionsrettelser</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
     <string name="perf_sysmem_hint">Gælder Steam-klienten og spil. Påkrævet på Adreno 710/720/722.</string>
@@ -1847,6 +1849,8 @@
     <string name="theme_gradient_detail">Dine egne primære og sekundære farver, blandet på knapper og fremhævninger.</string>
     <string name="theme_gradient_primary">Primær</string>
     <string name="theme_gradient_secondary">Sekundær</string>
+    <string name="theme_gradient_system">Brug Androids farver</string>
+    <string name="theme_gradient_system_hint">Begge farver følger dit baggrundsbillede og Androids farveindstillinger.</string>
     <string name="theme_color_hue">Farvetone</string>
     <string name="theme_color_saturation">Mætning</string>
     <string name="theme_color_brightness">Lysstyrke</string>

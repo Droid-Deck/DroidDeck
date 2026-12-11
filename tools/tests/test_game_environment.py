@@ -3383,6 +3383,36 @@ class ProtonDefaultTest(unittest.TestCase):
             finally:
                 globals_["native_targets"] = original_native_targets
 
+    def test_a_default_request_moves_a_native_choice_onto_the_default_proton(self):
+        app = "774361"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "Steam" / "config" / "config.vdf"
+            config.parent.mkdir(parents=True)
+            config.write_text(config_text([("0", self.TOOL)]))
+            (root / "games.json").write_text(json.dumps({"version": 1, "games": {app: None}}))
+            (root / "state.json").write_text(json.dumps({
+                "default": self.TOOL,
+                "tools": self.CATALOG,
+                "auto": {},
+                "native_choices": [app],
+                "games_applied": {},
+            }))
+
+            globals_ = COMPAT["register_default"].__globals__
+            original_native_targets = globals_["native_targets"]
+            globals_["native_targets"] = lambda _root, wanted: {app: COMPAT["NATIVE_CHOICE"]} if app in wanted else {}
+            try:
+                for _ in range(2):
+                    COMPAT["register_default"](str(config), [app], catalog=self.CATALOG, directory=tmp)
+                    self.assertEqual(mapping_of(config.read_text()), {"0": self.TOOL, app: self.TOOL})
+                    state = json.loads((root / "state.json").read_text())
+                    self.assertEqual(state["auto"], {app: self.TOOL})
+                    self.assertEqual(state["native_choices"], [])
+                self.assertEqual(json.loads((root / "games.json").read_text())["games"], {})
+            finally:
+                globals_["native_targets"] = original_native_targets
+
     def test_shortcuts_scanner_keeps_native_choice_for_unrelated_app_list(self):
         app, added_shortcut = "452280", "3537741571"
         with tempfile.TemporaryDirectory() as tmp:
