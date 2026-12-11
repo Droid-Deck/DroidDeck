@@ -3,9 +3,11 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.tests.test_vk_terminal_callers import vulkan_include
 
 LSFG = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/framegen/lsfg'
