@@ -4319,7 +4319,7 @@
     <string name="display_upscale_order_after">Po generowaniu klatek</string>
     <string name="display_upscale_order_auto_after">Auto skaluje obecnie po generowaniu klatek (przed nim, dopóki obraz gry jest w HDR).</string>
     <string name="display_upscale_order_auto_before">Auto skaluje obecnie przed generowaniem klatek.</string>
-    <string name="display_upscale_order_rule_after">Przy domyślnym filtrze i domyślnym generowaniu klatek Auto skaluje po generowaniu klatek, a przed nim, gdy włączony jest efekt ekranowy, obraz gry jest w HDR albo włączony jest widok VR lub okularów.</string>
+    <string name="display_upscale_order_rule_after">Przy domyślnym filtrze i domyślnym generowaniu klatek Auto skaluje po generowaniu klatek, a przed nim, gdy włączony jest efekt ekranowy, obraz gry jest w HDR albo włączony jest widok VR, 3D obok siebie lub wirtualnego ekranu.</string>
     <string name="display_upscale_order_rule_before">Przy domyślnym filtrze i domyślnym generowaniu klatek Auto skaluje przed generowaniem klatek.</string>
-    <string name="display_upscale_order_note">„Przed” skaluje każdą klatkę gry raz, przed generowaniem klatek. „Po” uruchamia generowanie klatek w rozdzielczości gry i skaluje każdą klatkę wyjściową. Ignorowane, gdy aktywne są efekty ekranowe postprocessingu, obraz gry jest w HDR albo włączony jest widok VR lub okularów.</string>
+    <string name="display_upscale_order_note">„Przed” skaluje każdą klatkę gry raz, przed generowaniem klatek. „Po” uruchamia generowanie klatek w rozdzielczości gry i skaluje każdą klatkę wyjściową. Ignorowane, gdy aktywne są efekty ekranowe postprocessingu, obraz gry jest w HDR albo włączony jest widok VR, 3D obok siebie lub wirtualnego ekranu.</string>
 </resources>

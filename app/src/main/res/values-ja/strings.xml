@@ -4209,7 +4209,7 @@
     <string name="display_upscale_order_after">フレーム生成の後</string>
     <string name="display_upscale_order_auto_after">「自動」は現在、フレーム生成の後にアップスケールしています（ゲームの映像がHDRの間はフレーム生成の前）。</string>
     <string name="display_upscale_order_auto_before">「自動」は現在、フレーム生成の前にアップスケールしています。</string>
-    <string name="display_upscale_order_rule_after">デフォルトのフィルターとフレーム生成では、「自動」はフレーム生成の後にアップスケールします。画面エフェクトがオンのとき、ゲームの映像がHDRのとき、VRまたはグラスの表示がオンのときは、フレーム生成の前にアップスケールします。</string>
+    <string name="display_upscale_order_rule_after">デフォルトのフィルターとフレーム生成では、「自動」はフレーム生成の後にアップスケールします。画面エフェクトがオンのとき、ゲームの映像がHDRのとき、VR、サイドバイサイド3D、または仮想スクリーンの表示がオンのときは、フレーム生成の前にアップスケールします。</string>
     <string name="display_upscale_order_rule_before">デフォルトのフィルターとフレーム生成では、「自動」はフレーム生成の前にアップスケールします。</string>
-    <string name="display_upscale_order_note">「フレーム生成の前」は、ゲームの各フレームを1回アップスケールしてからフレーム生成を行います。「フレーム生成の後」は、ゲームの解像度でフレーム生成を実行し、出力される各フレームをアップスケールします。ポストプロセスの画面エフェクトが有効なとき、ゲームの映像がHDRのとき、VRまたはグラスの表示がオンのときは無視されます。</string>
+    <string name="display_upscale_order_note">「フレーム生成の前」は、ゲームの各フレームを1回アップスケールしてからフレーム生成を行います。「フレーム生成の後」は、ゲームの解像度でフレーム生成を実行し、出力される各フレームをアップスケールします。ポストプロセスの画面エフェクトが有効なとき、ゲームの映像がHDRのとき、VR、サイドバイサイド3D、または仮想スクリーンの表示がオンのときは無視されます。</string>
 </resources>

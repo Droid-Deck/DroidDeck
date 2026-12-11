@@ -1060,7 +1060,8 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
                 a.upscaler,
                 // What the compositor runs: a profile picked in the menu, or the game selected in Steam, need not be it.
                 a.liveFrameGen,
-                // SteamVR and a glasses picture run the Cardboard pass too.
+                // SteamVR runs the Cardboard pass too, and so does every glasses picture but a flat one in 2D mode.
+                // Which of them is on is not read here, so neither order is named while glasses are plugged in.
                 afterMayBeUnavailable = a.effects.any || a.cardboard.enabled || a.glassesPresent ||
                     a.steamVr == SteamVr.Status.RUNNING,
                 appliesToLiveOutput = a.screenEffectsAppliesToLiveOutput,

@@ -4239,7 +4239,7 @@
     <string name="display_upscale_order_after">Kare oluşturmadan sonra</string>
     <string name="display_upscale_order_auto_after">Otomatik seçeneği şu anda kare oluşturmadan sonra ölçekliyor (oyun görüntüsü HDR olduğu sürece kare oluşturmadan önce).</string>
     <string name="display_upscale_order_auto_before">Otomatik seçeneği şu anda kare oluşturmadan önce ölçekliyor.</string>
-    <string name="display_upscale_order_rule_after">Varsayılan filtre ve varsayılan kare oluşturma ile Otomatik seçeneği kare oluşturmadan sonra ölçekler; bir ekran efekti açıkken, oyun görüntüsü HDR iken veya bir VR ya da gözlük görünümü açıkken ise kare oluşturmadan önce ölçekler.</string>
+    <string name="display_upscale_order_rule_after">Varsayılan filtre ve varsayılan kare oluşturma ile Otomatik seçeneği kare oluşturmadan sonra ölçekler; bir ekran efekti açıkken, oyun görüntüsü HDR iken veya bir VR, yan yana 3D ya da sanal ekran görünümü açıkken ise kare oluşturmadan önce ölçekler.</string>
     <string name="display_upscale_order_rule_before">Varsayılan filtre ve varsayılan kare oluşturma ile Otomatik seçeneği kare oluşturmadan önce ölçekler.</string>
-    <string name="display_upscale_order_note">Önce: her oyun karesini kare oluşturmadan önce bir kez ölçekler. Sonra: kare oluşturmayı oyun çözünürlüğünde çalıştırır ve her çıkış karesini ölçekler. Son işlem ekran efektleri etkinken, oyun görüntüsü HDR iken veya bir VR ya da gözlük görünümü açıkken yok sayılır.</string>
+    <string name="display_upscale_order_note">Önce: her oyun karesini kare oluşturmadan önce bir kez ölçekler. Sonra: kare oluşturmayı oyun çözünürlüğünde çalıştırır ve her çıkış karesini ölçekler. Son işlem ekran efektleri etkinken, oyun görüntüsü HDR iken veya bir VR, yan yana 3D ya da sanal ekran görünümü açıkken yok sayılır.</string>
 </resources>

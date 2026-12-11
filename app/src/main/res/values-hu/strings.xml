@@ -4239,7 +4239,7 @@
     <string name="display_upscale_order_after">Képkocka-generálás után</string>
     <string name="display_upscale_order_auto_after">Az Automatikus jelenleg a képkocka-generálás után skáláz fel (előtte, amíg a játék képe HDR).</string>
     <string name="display_upscale_order_auto_before">Az Automatikus jelenleg a képkocka-generálás előtt skáláz fel.</string>
-    <string name="display_upscale_order_rule_after">Az alapértelmezett szűrővel és képkocka-generálással az Automatikus a képkocka-generálás után skáláz fel, előtte pedig akkor, ha be van kapcsolva egy képernyőeffekt, a játék képe HDR, vagy aktív egy VR- vagy szemüvegnézet.</string>
+    <string name="display_upscale_order_rule_after">Az alapértelmezett szűrővel és képkocka-generálással az Automatikus a képkocka-generálás után skáláz fel, előtte pedig akkor, ha be van kapcsolva egy képernyőeffekt, a játék képe HDR, vagy aktív egy VR-, egymás melletti 3D- vagy virtuális képernyős nézet.</string>
     <string name="display_upscale_order_rule_before">Az alapértelmezett szűrővel és képkocka-generálással az Automatikus a képkocka-generálás előtt skáláz fel.</string>
-    <string name="display_upscale_order_note">Előtt: a játék minden képkockáját egyszer skálázza fel, a képkocka-generálás előtt. Után: a képkocka-generálást a játék felbontásán futtatja, és minden kimeneti képkockát felskáláz. A beállítás figyelmen kívül marad, ha utófeldolgozó képernyőeffektek aktívak, a játék képe HDR, vagy aktív egy VR- vagy szemüvegnézet.</string>
+    <string name="display_upscale_order_note">Előtt: a játék minden képkockáját egyszer skálázza fel, a képkocka-generálás előtt. Után: a képkocka-generálást a játék felbontásán futtatja, és minden kimeneti képkockát felskáláz. A beállítás figyelmen kívül marad, ha utófeldolgozó képernyőeffektek aktívak, a játék képe HDR, vagy aktív egy VR-, egymás melletti 3D- vagy virtuális képernyős nézet.</string>
 </resources>

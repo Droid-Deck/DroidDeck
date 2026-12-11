@@ -4239,7 +4239,7 @@
     <string name="display_upscale_order_after">Kehysten generoinnin jälkeen</string>
     <string name="display_upscale_order_auto_after">Automaattinen-asetus skaalaa tällä hetkellä kehysten generoinnin jälkeen (ennen sitä niin kauan kuin pelin kuva on HDR).</string>
     <string name="display_upscale_order_auto_before">Automaattinen-asetus skaalaa tällä hetkellä ennen kehysten generointia.</string>
-    <string name="display_upscale_order_rule_after">Oletusasetusten suodattimella ja kehysten generoinnilla Automaattinen-asetus skaalaa kehysten generoinnin jälkeen, ja ennen sitä, kun jokin näyttötehoste on päällä, pelin kuva on HDR tai VR-näkymä tai lasien näkymä on päällä.</string>
+    <string name="display_upscale_order_rule_after">Oletusasetusten suodattimella ja kehysten generoinnilla Automaattinen-asetus skaalaa kehysten generoinnin jälkeen, ja ennen sitä, kun jokin näyttötehoste on päällä, pelin kuva on HDR tai VR-näkymä, rinnakkais-3D-näkymä tai virtuaalisen näytön näkymä on päällä.</string>
     <string name="display_upscale_order_rule_before">Oletusasetusten suodattimella ja kehysten generoinnilla Automaattinen-asetus skaalaa ennen kehysten generointia.</string>
-    <string name="display_upscale_order_note">Ennen: skaalaa jokaisen pelin kehyksen kerran ennen kehysten generointia. Jälkeen: suorittaa kehysten generoinnin pelin resoluutiolla ja skaalaa jokaisen lähtökehyksen. Asetus ohitetaan, kun jälkikäsittelyn näyttötehosteet ovat käytössä, pelin kuva on HDR tai VR-näkymä tai lasien näkymä on päällä.</string>
+    <string name="display_upscale_order_note">Ennen: skaalaa jokaisen pelin kehyksen kerran ennen kehysten generointia. Jälkeen: suorittaa kehysten generoinnin pelin resoluutiolla ja skaalaa jokaisen lähtökehyksen. Asetus ohitetaan, kun jälkikäsittelyn näyttötehosteet ovat käytössä, pelin kuva on HDR tai VR-näkymä, rinnakkais-3D-näkymä tai virtuaalisen näytön näkymä on päällä.</string>
 </resources>

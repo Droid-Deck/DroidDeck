@@ -239,7 +239,7 @@ class SessionDisplayTest {
         assertEquals(R.string.display_upscale_order_rule_after, SessionPrefs.autoUpscaleOrderRule(3, lsfgNpu))
         assertEquals(R.string.display_upscale_order_rule_after, SessionPrefs.autoUpscaleOrderRule(4, ddfgNpu))
         // The in-game menu's lines name the order in use, which the dialog cannot know: effects, a game's own
-        // filter and frame generation, HDR, and a VR or glasses view are all outside it.
+        // filter and frame generation, HDR, and a VR, side-by-side 3D or virtual screen view are all outside it.
         val inUse = setOf(R.string.display_upscale_order_auto_after, R.string.display_upscale_order_auto_before)
         for (filter in listOf(3, 4, 5, 7, 8)) for (mode in listOf(lsfgGpu, lsfgNpu, ddfgNpu)) {
             assertFalse(SessionPrefs.autoUpscaleOrderRule(filter, mode) in inUse)

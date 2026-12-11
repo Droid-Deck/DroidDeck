@@ -4207,7 +4207,7 @@
     <string name="display_upscale_order_after">幀生成後</string>
     <string name="display_upscale_order_auto_after">「自動」目前在幀生成後放大（遊戲畫面為 HDR 時改為在幀生成前）。</string>
     <string name="display_upscale_order_auto_before">「自動」目前在幀生成前放大。</string>
-    <string name="display_upscale_order_rule_after">使用預設的濾鏡和幀生成時，「自動」會在幀生成後放大；開啟畫面效果、遊戲畫面為 HDR，或畫面顯示在 VR 或眼鏡上時，則在幀生成前放大。</string>
+    <string name="display_upscale_order_rule_after">使用預設的濾鏡和幀生成時，「自動」會在幀生成後放大；開啟畫面效果、遊戲畫面為 HDR，或畫面以 VR、左右並排 3D 或虛擬螢幕方式顯示時，則在幀生成前放大。</string>
     <string name="display_upscale_order_rule_before">使用預設的濾鏡和幀生成時，「自動」會在幀生成前放大。</string>
-    <string name="display_upscale_order_note">「幀生成前」會在幀生成之前將每個遊戲幀放大一次。「幀生成後」會以遊戲解像度運行幀生成，再放大每個輸出幀。後處理畫面效果生效、遊戲畫面為 HDR，或畫面顯示在 VR 或眼鏡上時，此設定會被忽略。</string>
+    <string name="display_upscale_order_note">「幀生成前」會在幀生成之前將每個遊戲幀放大一次。「幀生成後」會以遊戲解像度運行幀生成，再放大每個輸出幀。後處理畫面效果生效、遊戲畫面為 HDR，或畫面以 VR、左右並排 3D 或虛擬螢幕方式顯示時，此設定會被忽略。</string>
 </resources>
