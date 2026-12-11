@@ -43,9 +43,10 @@ int fge_start(int kind, const char *cache_path) {
 }
 void fge_stop(void) { n.engine++; eng_started = 0; }
 int fge_unavailable(void) { n.engine++; return 0; }
-void fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz, int model, int preset) {
+int fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz, int model, int preset) {
     (void)target_fps; (void)flow_scale; (void)refresh_hz; (void)model; (void)preset;
     n.engine++; n.configure++; eng_mult = multiplier;
+    return 1;
 }
 int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) {
     assert(eng_started && fmt == RGBA8);
@@ -64,6 +65,9 @@ void fge_generate(VkCommandBuffer c, uint32_t g, uint32_t k, VkImage i, VkImageV
     (void)c; (void)g; (void)k; (void)i; (void)v; (void)w; (void)h; assert(!"the NPU path does not draw here");
 }
 void fge_forget_targets(void) { n.engine++; n.forget++; }
+void fge_timing_submitted(void) { n.engine++; }
+void fge_timing_completed(void) { n.engine++; }
+void fge_timing_aborted(void) { n.engine++; }
 void fge_set_layer_timing(int layer) { (void)layer; n.engine++; }
 void fge_set_phases(const float *phases, uint32_t count) { (void)phases; (void)count; n.engine++; }
 float fge_phase(uint32_t index, uint32_t count) { (void)index; (void)count; n.engine++; return 0.5f; }
