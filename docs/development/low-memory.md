@@ -265,6 +265,12 @@ device:
 - The app and its workers are at 0 while the session's activity is the top one. With the second
   screen's own launcher focused they are at 50 (a visible activity with a foreground service that
   was on top), inside the range the critical event kills. An app cannot keep 0 without the focus.
+- The event's first victims include that launcher (100). Android restarts it on its screen and it
+  takes the focus about 0.5 s later, which drops the session to 50 and gets it killed about 0.3 s
+  after that. While the session runs and memory stalls (PSI `full` avg10 of 0.5 or more), the
+  session's activity therefore moves its task back to the front whenever it loses the focus, at
+  most once every 250 ms. It does not while the session is in picture-in-picture or the session's
+  typing window holds the focus, and leaves the focus alone when memory does not stall.
 
 What a game does to the zone, measured with a probe that takes GPU memory through the same ioctl:
 
@@ -283,4 +289,7 @@ Before an object larger than 12 MB it takes 192 MB (or the object's size) in 2 M
 320 MB/s, gives them back and waits 150 ms (the driver frees on a worker), so the object and those
 after it find the zone free. It does not do that with less than 1.5 GB available. It is on only in a
 session with snapshots on (`DD_SNAPSHOTS=1`); any other session allocates as it always did.
-`DD_KGSL_PACE=0` turns it off there too.
+`DD_KGSL_PACE=0` turns it off there too. The Steam client, its webhelper, Gamescope and Xwayland are
+not paced while they draw: they allocate on the thread that draws, so emptying ahead of one Big Picture
+hero image held the next frame for about 850 ms (AYN Thor, 1080p: 1-2 presses in 20, none with pacing
+off). A thaw's rebuild of their GPU memory runs on vkshim's control thread and is still paced.

@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG adaptív %1$d</string>
+    <string name="frame_gen_adaptive">Adaptív</string>
     <string name="lsfg_needs_steam">A Lossless Scaling szükséges a Steamen</string>
     <string name="lsfg_problem_failed">Az LSFG nem tudta előkészíteni a shadereket a Lossless.dll fájlból</string>
     <string name="lsfg_npu_title">NPU használata</string>
@@ -635,6 +636,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Ki</string>
     <string name="perf_gpuclock">A GPU legmagasabb órajelen tartása</string>
+    <string name="perf_menu_fan_off">Ventilátor kikapcsolva a DroidDeck menüiben</string>
+    <string name="perf_menu_fan_off_hint">A Game Space járatja a ventilátort, amíg a DroidDeck nyitva van. Ez kikapcsolva tartja a kezdőképernyőn és a Steam menüiben. Amint elindul egy játék, ismét a Game Space ventilátorbeállítása érvényes.</string>
     <string name="perf_fixes">Munkamenet-javítások</string>
     <string name="perf_sysmem">Turnip: sysmem renderelés</string>
     <string name="perf_sysmem_hint">A Steam kliensre és a játékokra vonatkozik. Adreno 710/720/722-n szükséges.</string>
@@ -1847,6 +1850,8 @@
     <string name="theme_gradient_detail">Saját elsődleges és másodlagos színed, átmenettel a gombokon és a kiemeléseken.</string>
     <string name="theme_gradient_primary">Elsődleges</string>
     <string name="theme_gradient_secondary">Másodlagos</string>
+    <string name="theme_gradient_system">Az Android színeinek használata</string>
+    <string name="theme_gradient_system_hint">Mindkét szín a háttérképedet és az Android színbeállításait követi.</string>
     <string name="theme_color_hue">Színárnyalat</string>
     <string name="theme_color_saturation">Telítettség</string>
     <string name="theme_color_brightness">Fényerő</string>

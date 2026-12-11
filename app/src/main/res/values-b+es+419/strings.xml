@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG adaptativo %1$d</string>
+    <string name="frame_gen_adaptive">Adaptativo</string>
     <string name="lsfg_needs_steam">Requiere Lossless Scaling en Steam</string>
     <string name="lsfg_problem_failed">LSFG no pudo preparar sus shaders desde Lossless.dll</string>
     <string name="lsfg_npu_title">Usar la NPU</string>
@@ -637,6 +638,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Desactivado</string>
     <string name="perf_gpuclock">Mantener la GPU a su reloj máximo</string>
+    <string name="perf_menu_fan_off">Ventilador apagado en los menús de DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space enciende el ventilador siempre que DroidDeck está abierto. Esto lo mantiene apagado en la pantalla de inicio y los menús de Steam. La configuración del ventilador de Game Space vuelve a aplicarse cuando empieza un juego.</string>
     <string name="perf_fixes">Correcciones de sesión</string>
     <string name="perf_sysmem">Turnip: renderizado sysmem</string>
     <string name="perf_sysmem_hint">Se aplica al cliente de Steam y a los juegos. Obligatorio en Adreno 710/720/722.</string>
@@ -1936,6 +1939,8 @@
     <string name="theme_gradient_detail">Tus propios colores primario y secundario, combinados en botones y resaltados.</string>
     <string name="theme_gradient_primary">Primario</string>
     <string name="theme_gradient_secondary">Secundario</string>
+    <string name="theme_gradient_system">Usar los colores de Android</string>
+    <string name="theme_gradient_system_hint">Ambos colores siguen tu fondo de pantalla y los ajustes de color de Android.</string>
     <string name="theme_color_hue">Tono</string>
     <string name="theme_color_saturation">Saturación</string>
     <string name="theme_color_brightness">Brillo</string>

@@ -133,17 +133,7 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
     LaunchedEffect(Unit) { StorageState.refresh(ctx); AgentStorage.measure(ctx) }
     LaunchedEffect(s.sessionRunning) { if (!s.sessionRunning) StorageState.refresh(ctx, force = report != null) }
     if (summary == null) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(Shape14).background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, LocalPalette.current.line, Shape14).padding(18.dp),
-        ) {
-            CircularProgressIndicator(strokeWidth = 3.dp, modifier = Modifier.size(28.dp), color = LocalPalette.current.signal)
-            Column {
-                Text(stringResource(R.string.storage_measuring), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                Text(stringResource(R.string.storage_measuring_hint), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        Measuring()
         return
     }
     if (cleanup && report != null) CleanUpDialog(report, s.sessionRunning) { cleanup = false }
@@ -154,8 +144,12 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
         runCatching { top.bringIntoView() }
     }
     Box(Modifier.fillMaxWidth().height(1.dp).bringIntoViewRequester(top))
-    // Until this run's scan lands, the saved overview shows; a section opened meanwhile appears once it does.
-    if (report == null) Overview(summary, s.sessionRunning, onCleanUp = { cleanup = true }, onOpen = { view = it })
+    // Until this run's scan lands, the overview shows the saved summary and an opened section waits under its own header.
+    val waiting = SECTIONS[view]?.takeIf { report == null }
+    if (waiting != null) {
+        SubHeader(stringResource(waiting), null, onBack = { view = "overview" })
+        Measuring()
+    } else if (report == null) Overview(summary, s.sessionRunning, onCleanUp = { cleanup = true }, onOpen = { view = it })
     else when (view) {
         "games" -> GamesView(report, s.sessionRunning, a) { view = "overview" }
         "data" -> GameDataView(report, s.sessionRunning) { view = "overview" }
@@ -165,6 +159,27 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
         "tools" -> ToolsView(report, s.sessionRunning) { view = "overview" }
         "system" -> SystemView(report, s.sessionRunning) { view = "overview" }
         else -> Overview(summary, s.sessionRunning, onCleanUp = { cleanup = true }, onOpen = { view = it })
+    }
+}
+
+private val SECTIONS = mapOf(
+    "games" to R.string.storage_games, "data" to R.string.storage_game_data, "components" to R.string.storage_components,
+    "desktop" to R.string.storage_desktop, "stores" to R.string.storage_stores, "tools" to R.string.storage_tools,
+    "system" to R.string.storage_system,
+)
+
+@Composable
+private fun Measuring() {
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(Shape14).background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, LocalPalette.current.line, Shape14).padding(18.dp),
+    ) {
+        CircularProgressIndicator(strokeWidth = 3.dp, modifier = Modifier.size(28.dp), color = LocalPalette.current.signal)
+        Column {
+            Text(stringResource(R.string.storage_measuring), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+            Text(stringResource(R.string.storage_measuring_hint), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -616,7 +631,7 @@ private fun ToggleRow(title: String, detail: String, bytes: Long, on: Boolean, m
 }
 
 @Composable
-private fun SubHeader(title: String, detail: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
+private fun SubHeader(title: String, detail: String?, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
     Row(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp).controllerBack(onBack),
@@ -624,7 +639,7 @@ private fun SubHeader(title: String, detail: String, onBack: () -> Unit, trailin
         BackLink(stringResource(R.string.storage_back), compact = true, onClick = onBack)
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(detail, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail != null) Text(detail, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing()
     }
@@ -642,7 +657,8 @@ private fun GamesView(report: StorageReport, sessionRunning: Boolean, a: FrontEn
         else -> report.games
     }
     val max = report.games.maxOfOrNull { it.total }?.coerceAtLeast(1) ?: 1
-    SubHeader(stringResource(R.string.storage_games), stringResource(R.string.storage_games_with_data, gb(report.games.sumOf { it.total })), onBack)
+    val measured = gb(report.games.sumOf { it.total }) + if (report.games.all { it.sized }) "" else "+"
+    SubHeader(stringResource(R.string.storage_games), stringResource(R.string.storage_games_with_data, measured), onBack)
     Box(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
         SheetChips(listOf(stringResource(R.string.storage_sort_largest), stringResource(R.string.storage_sort_least_played), stringResource(R.string.storage_sort_sd)), sort, null) { sort = it }
     }
@@ -663,7 +679,7 @@ private fun GamesView(report: StorageReport, sessionRunning: Boolean, a: FrontEn
                     Text(gameName(g), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         listOfNotNull(
-                            stringResource(R.string.storage_game_parts, gb(g.game), gb(g.data)).takeIf { narrow },
+                            stringResource(R.string.storage_game_parts, gameSize(g), gb(g.data)).takeIf { narrow },
                             g.library.takeIf { !g.internal },
                             if (g.lastPlayed > 0) stringResource(R.string.storage_played, DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(g.lastPlayed * 1000))) else stringResource(R.string.storage_never_played),
                         ).joinToString(" · "),
@@ -672,17 +688,17 @@ private fun GamesView(report: StorageReport, sessionRunning: Boolean, a: FrontEn
                 }
                 if (!narrow) Column(Modifier.weight(1f)) {
                     Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF0A0C0F))) {
-                        listOf(g.game to BucketColors.getValue(Bucket.GAMES), g.prefix to BucketColors.getValue(Bucket.GAME_DATA), (g.shaders + g.workshop) to Color(0xFFC5B8FF))
+                        listOf(g.game to BucketColors.getValue(Bucket.GAMES), g.prefix to BucketColors.getValue(Bucket.GAME_DATA), (g.shaders + g.workshop.coerceAtLeast(0)) to Color(0xFFC5B8FF))
                             .forEach { (v, c) -> if (v > 0) Box(Modifier.weight(v.toFloat() / max).fillMaxHeight().background(c)) }
                         val rest = max - g.total
                         if (rest > 0) Spacer(Modifier.weight(rest.toFloat() / max))
                     }
                     Text(
-                        stringResource(R.string.storage_game_parts, gb(g.game), gb(g.data)),
+                        stringResource(R.string.storage_game_parts, gameSize(g), gb(g.data)),
                         fontSize = 11.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp), maxLines = 1,
                     )
                 }
-                Text(gb(g.total), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, modifier = Modifier.widthIn(min = 72.dp))
+                Text(if (g.sized) gb(g.total) else "…", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, modifier = Modifier.widthIn(min = 72.dp))
                 SecondaryButton(stringResource(R.string.storage_uninstall), compact = true, enabled = !sessionRunning) { confirm = g }
             }
             }
@@ -705,7 +721,7 @@ private fun GamesView(report: StorageReport, sessionRunning: Boolean, a: FrontEn
         ) else AlertDialog(
             onDismissRequest = { confirm = null },
             title = { Text(stringResource(R.string.storage_uninstall_title, gameName(g))) },
-            text = { Text(stringResource(R.string.storage_uninstall_body, gb(g.game)), fontSize = 14.sp) },
+            text = { Text(stringResource(R.string.storage_uninstall_body, gameSize(g)), fontSize = 14.sp) },
             confirmButton = { FocusText(stringResource(R.string.storage_open_steam), pal.signal) { confirm = null; a.onSteamUrl("steam://uninstall/${g.appId}") } },
             dismissButton = {
                 val cancel = remember { FocusRequester() }
@@ -715,6 +731,8 @@ private fun GamesView(report: StorageReport, sessionRunning: Boolean, a: FrontEn
         )
     }
 }
+
+private fun gameSize(g: GameUsage): String = if (g.sized) gb(g.game) else "…"
 
 @Composable
 private fun gameName(g: GameUsage): String = if (g.x64) stringResource(R.string.storage_game_x64, g.name) else g.name
@@ -984,7 +1002,7 @@ private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onBack:
     var confirmKept by remember { mutableStateOf<KeptPrefix?>(null) }
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var confirmBulk by remember { mutableStateOf(false) }
-    val games = report.games.filter { it.data >= ONE_MB || it.prefixDir != null }.sortedByDescending { it.data }
+    val games = report.games.filter { it.data >= ONE_MB || it.prefixDir != null || !it.sized || gameKey(it) in picked }.sortedByDescending { it.data }
     val leftovers = report.leftovers.sortedByDescending { it.bytes }
     val safe = leftovers.filter { it.safe }
     val unsure = leftovers.filter { !it.safe }
@@ -1012,13 +1030,13 @@ private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onBack:
     }
     ActionStatus()
     if (sessionRunning) { Note(stringResource(R.string.storage_session_running)); Spacer(Modifier.height(4.dp)) }
-    SectionTitle(stringResource(R.string.storage_data_installed), gb(games.sumOf { it.data }))
+    SectionTitle(stringResource(R.string.storage_data_installed), gb(games.sumOf { it.data }) + if (games.all { it.sized }) "" else "+")
     ListCard {
         if (games.isEmpty()) Text(stringResource(R.string.storage_no_games), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
         games.forEachIndexed { i, g ->
             val key = gameKey(g)
             ItemRow(
-                gameName(g), stringResource(R.string.storage_data_parts, gb(g.prefix), gb(g.shaders), gb(g.workshop)), g.data, i == games.lastIndex,
+                gameName(g), stringResource(R.string.storage_data_parts, gb(g.prefix), gb(g.shaders), if (g.sized) gb(g.workshop) else "…"), if (g.sized) g.data else -1, i == games.lastIndex,
                 selected = key in picked, selectable = !busy && (g.prefixDir != null || g.shaders > 0), onSelect = { toggle(key) }, stack = true,
                 action = {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

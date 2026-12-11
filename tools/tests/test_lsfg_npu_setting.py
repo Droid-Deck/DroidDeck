@@ -190,6 +190,16 @@ class LsfgNpuSettingTest(unittest.TestCase):
             self.assertLess(configure, run.index('fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu)'))
             self.assertLess(run.index('fge_configure_lsfg_npu('), run.index('fge_prepare('))
 
+    def test_tier2_is_on_unless_turned_off_and_off_asks_nothing(self):
+        text = SOURCE.read_text()
+        self.assertRegex(text, r'static _Atomic int\s+g_t2_on, g_t2_said;')
+        armed = function(text, 'vkp_framegen_set_armed')
+        self.assertIn('!(__system_property_get("debug.droiddeck.lsfg.tier2", v) > 0 && strcmp(v, "0") == 0)', armed)
+        check = function(text, 'vkp_framegen_t2_supported')
+        off = check.index('if (!atomic_load(&g_t2_on))')
+        for later in ('ensure_engine(', 'atomic_exchange(&g_cfg_dirty, 0)', 'fge_lsfg_npu_t2_supported('):
+            self.assertLess(off, check.index(later), later)
+
     def test_tier2_submit_keeps_engine_history_fresh(self):
         engine = (HOST.parent / 'lsfg_engine.cpp').read_text()
         fn = function(engine, 'Engine::npuT2Submit')

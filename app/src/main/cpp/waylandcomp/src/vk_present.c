@@ -1909,6 +1909,11 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
                                           uint32_t stride, uint32_t offset, int as_blit_dst) {
     if (modifier == MOD_INVALID || w <= 0 || h <= 0) return NULL;
     if (dev_init() != 0) return NULL;
+    if (as_blit_dst && !vkp_dmabuf_layout_describable(g_drm_modifiers, modifier)) {
+        LOGE("layer: the driver has no VK_EXT_image_drm_format_modifier to lay out the %s %dx%d dma-buf",
+             vkp_modifier_name(modifier), w, h);
+        return NULL;
+    }
 
     const VkFormat format = drm_to_vk(drm_format);
     const int padded_target = as_blit_dst &&
@@ -3865,7 +3870,10 @@ int vkp_pass_t2_size(int scene_w, int scene_h, const struct vkp_draw *draws, int
     int ow = input_w, oh = input_h;
     if (fx) {
         if (!vkp_effects_sharpening()) { ow = scene_w; oh = scene_h; }
-        else { ow = mapped_w > 0 ? mapped_w : input_w; oh = mapped_h > 0 ? mapped_h : input_h; }
+        /* An upscaling filter alone runs no chain on a picture it would not enlarge: that picture stays at its input size. */
+        else if (vkp_effects_postprocessing() || mapped_w > input_w || mapped_h > input_h) {
+            ow = mapped_w > 0 ? mapped_w : input_w; oh = mapped_h > 0 ? mapped_h : input_h;
+        }
         if (ow > 4096) ow = 4096;
         if (oh > 4096) oh = 4096;
     }

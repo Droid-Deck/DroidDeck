@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptif %1$d</string>
+    <string name="frame_gen_adaptive">Adaptif</string>
     <string name="lsfg_needs_steam">Memerlukan Lossless Scaling di Steam</string>
     <string name="lsfg_problem_failed">LSFG tidak dapat menyiapkan shader-nya dari Lossless.dll</string>
     <string name="lsfg_npu_title">Gunakan NPU</string>
@@ -633,6 +634,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Nonaktif</string>
     <string name="perf_gpuclock">Pertahankan GPU pada clock tertingginya</string>
+    <string name="perf_menu_fan_off">Kipas mati di menu DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space menyalakan kipas setiap kali DroidDeck terbuka. Opsi ini membuatnya tetap mati di layar utama dan menu Steam. Setelan kipas Game Space berlaku lagi saat game dimulai.</string>
     <string name="perf_fixes">Perbaikan sesi</string>
     <string name="perf_sysmem">Turnip: rendering sysmem</string>
     <string name="perf_sysmem_hint">Berlaku untuk klien Steam dan gim. Diperlukan pada Adreno 710/720/722.</string>
@@ -1829,6 +1832,8 @@
     <string name="theme_gradient_detail">Warna primer dan sekunder pilihan Anda, dipadukan pada tombol dan sorotan.</string>
     <string name="theme_gradient_primary">Primer</string>
     <string name="theme_gradient_secondary">Sekunder</string>
+    <string name="theme_gradient_system">Gunakan warna Android</string>
+    <string name="theme_gradient_system_hint">Kedua warna mengikuti wallpaper Anda dan setelan warna Android.</string>
     <string name="theme_color_hue">Rona</string>
     <string name="theme_color_saturation">Saturasi</string>
     <string name="theme_color_brightness">Kecerahan</string>

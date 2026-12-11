@@ -358,6 +358,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var keyboard: KeyboardHost? = null
     private var desktopKeyboardButton: com.droiddeck.launcher.input.DesktopKeyboardButton? = null
     private var lastUserPressMs = 0L
+    private var topTakenBackAt = 0L
+    private var topResumed = true
+    private val topBackRetry = Runnable { takeTopBack() }
     private var pressDownX = 0f
     private var pressDownY = 0f
     private var pressTravel = 0f
@@ -4038,8 +4041,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         EndHint(getString(R.string.session_end_present_fault, it), evenOnSuccess = true)
     }
 
-    private fun sessionExitHint(status: Int): EndHint? = if (status == 0) presentationFaultHint()
-        else runtimeDamageHint() ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
+    private fun sessionExitHint(status: Int): EndHint? = if (status == 0) bridgeKilledHint() ?: presentationFaultHint()
+        else runtimeDamageHint() ?: bridgeKilledHint() ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
+
+    /** The bridge server killed by the system while the session ran (MaliBridge#18): the game ended with it,
+     *  so say why instead of closing as if it had ended by itself. */
+    private fun bridgeKilledHint(): EndHint? {
+        val killed = com.droiddeck.launcher.gpu.VkBridgeComponent.killedDuringSession() ?: return null
+        return EndHint(if (killed.lowMemory) getString(R.string.session_end_bridge_low_memory)
+            else getString(R.string.session_end_bridge_killed, getString(R.string.report_problem)), evenOnSuccess = true)
+    }
 
     private fun sessionEndHint(log: File?): EndHint? {
         presentationFaultHint()?.let { return it }
@@ -7059,9 +7070,30 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         SessionPrefs.sessionPrefs(this).registerOnSharedPreferenceChangeListener(cardboardPrefListener)
     }
 
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        topResumed = isTopResumedActivity
+        uiHandler.removeCallbacks(topBackRetry)
+        takeTopBack()
+    }
+
+    private fun takeTopBack() {
+        if (topResumed || !resumed || pipUi || !SessionState.running ||
+            com.droiddeck.launcher.ui.SessionTyping.focused) return
+        val wait = topTakenBackAt + 250L - SystemClock.uptimeMillis()
+        if (wait > 0) {
+            uiHandler.postDelayed(topBackRetry, wait)
+            return
+        }
+        if (!com.droiddeck.launcher.core.MemoryStall.now()) return
+        topTakenBackAt = SystemClock.uptimeMillis()
+        com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
+    }
+
     override fun onPause() {
         SessionState.freezeScreen = null
         uiHandler.removeCallbacks(questSteamVrRequest)
+        uiHandler.removeCallbacks(topBackRetry)
         departureCleanup()
         super.onPause()
     }

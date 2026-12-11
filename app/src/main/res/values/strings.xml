@@ -82,6 +82,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptive %1$d</string>
+    <string name="frame_gen_adaptive">Adaptive</string>
     <string name="lsfg_needs_steam">Needs Lossless Scaling on Steam</string>
     <string name="lsfg_problem_failed">LSFG could not prepare its shaders from Lossless.dll</string>
     <string name="lsfg_npu_title">Use the NPU</string>
@@ -698,6 +699,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Off</string>
     <string name="perf_gpuclock">Hold the GPU at its top clock</string>
+    <string name="perf_menu_fan_off">Fan off on DroidDeck\'s menus</string>
+    <string name="perf_menu_fan_off_hint">Game Space runs the fan whenever DroidDeck is open. This keeps it off on the home screen and Steam\'s menus. Game Space\'s fan setting applies again once a game starts.</string>
     <string name="perf_fixes">Session fixes</string>
     <string name="perf_sysmem">Turnip: sysmem rendering</string>
     <string name="perf_sysmem_hint">Applies to the Steam client and games. Required on Adreno 710/720/722.</string>
@@ -2154,6 +2157,8 @@
     <string name="theme_gradient_detail">Your own primary and secondary colors, blended on buttons and highlights.</string>
     <string name="theme_gradient_primary">Primary</string>
     <string name="theme_gradient_secondary">Secondary</string>
+    <string name="theme_gradient_system">Use Android\'s colors</string>
+    <string name="theme_gradient_system_hint">Both colors follow your wallpaper and Android\'s color settings.</string>
     <string name="theme_color_hue">Hue</string>
     <string name="theme_color_saturation">Saturation</string>
     <string name="theme_color_brightness">Brightness</string>
@@ -4281,6 +4286,8 @@
     <string name="setup_bridge_safe_on_detail">Most compatible. Recommended for a new device.</string>
     <string name="setup_bridge_safe_off_detail">Faster where this GPU passed its checks.</string>
     <string name="session_end_steam_sigill">Steam stopped with an illegal instruction (SIGILL). This can be a CPU instruction compatibility problem or a client crash. Share the logs with your device details.</string>
+    <string name="session_end_bridge_low_memory">Android closed the game because the device ran low on memory. Close other apps, or lower the game\'s texture quality or resolution, then try again.</string>
+    <string name="session_end_bridge_killed">Android stopped MaliBridge\'s graphics server while the game was running, so the game closed. If it keeps happening, tap %1$s.</string>
     <string name="session_end_steam_try_x64">You can try Steam settings → Steam client → x86-64 (experimental). It needs an additional download and may run more slowly.</string>
     <string name="session_end_vulkan_device">The Linux graphics driver could not find a usable Vulkan device. Check that the selected Linux GPU driver supports this GPU.</string>
     <string name="session_end_gpu_unsupported">This session cannot start because this GPU has no compatible Linux Vulkan driver in the current setup. Adreno Turnip drivers cannot enable support for MediaTek/Mali GPUs.</string>
@@ -4814,6 +4821,20 @@
     <string name="ports_allow">Allow</string>
     <string name="ports_change">Change</string>
     <string name="ports_copy_again">Copy again</string>
+    <string name="ports_move">Move game files</string>
+    <string name="ports_move_size">Move game files (%1$s)</string>
+    <string name="ports_move_again">Move again</string>
+    <string name="ports_job_move">%1$s game files (move)</string>
+    <string name="ports_move_failed">The move failed: %1$s. Files already moved are in the new folder; move again to finish.</string>
+    <string name="ports_move_close_steam">Close Steam first: the game is moved out of its Steam library.</string>
+    <string name="ports_move_store_busy">%1$s is downloading or updating. Move it once that finishes.</string>
+    <string name="ports_how">Copy or move</string>
+    <string name="ports_how_copy">Copy</string>
+    <string name="ports_how_copy_detail">The installed game stays as it is</string>
+    <string name="ports_how_move">Move</string>
+    <string name="ports_how_move_store">Takes the files out of the installed game, so they don\'t take space twice, then uninstalls what is left of it from %1$s</string>
+    <string name="ports_how_move_folder">Takes the files out of the chosen folder, so they don\'t take space twice</string>
+    <string name="ports_check_files_busy_move">Moving your game files</string>
     <string name="ports_uninstall_row">Uninstall the app</string>
     <string name="ports_library_button_state">Android port · %1$s</string>
     <string name="ports_check_installs">Let DroidDeck install apps</string>
