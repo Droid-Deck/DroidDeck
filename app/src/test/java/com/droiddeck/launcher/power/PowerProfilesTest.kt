@@ -29,9 +29,8 @@ class PowerProfilesTest {
     }
 
     @Test fun sleepIsTheLowestStepAndAQuietFanOnlyWhereThereIsAFan() {
-        assertEquals(0, PowerProfiles.sleep(true).budget)
-        assertEquals(PowerMode.CUSTOM, PowerProfiles.sleep(true).mode)
-        assertEquals(FanMode.QUIET, PowerProfiles.sleep(true).fan)
-        assertEquals(FanMode.STOCK, PowerProfiles.sleep(false).fan)
+        assertEquals(0, PowerProfiles.SLEEP.budget)
+        assertEquals(PowerMode.CUSTOM, PowerProfiles.SLEEP.mode)
+        assertEquals(FanMode.STOCK, PowerProfiles.SLEEP.fan)
     }
 }

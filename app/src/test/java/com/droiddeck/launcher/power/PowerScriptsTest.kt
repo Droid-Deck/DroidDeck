@@ -117,4 +117,34 @@ class PowerScriptsTest {
         val watch = PowerScripts.watchdog(emptyList(), 7, "/m", "/f.sh", "/w", launch = false)
         assertEquals(listOf(": > /f.sh.new", "mv -f /f.sh.new /f.sh"), watch)
     }
+
+    @Test fun aRestoreIsConfirmedOnlyWhenCeilingsGovernorsAndModesReadBack() {
+        val max0 = PowerNodes.scalingMax(0)
+        val gov0 = PowerNodes.governor(0)
+        val saved = Saved(
+            Limits(mapOf(0 to ClusterLimit(300000, 900000)), GpuLimit(2, 0)),
+            mapOf(max0 to "644", gov0 to "644", PowerNodes.GPU_MAX_LEVEL to "440"),
+            null,
+            governors = mapOf(0 to "walt"),
+        )
+        val expected = PowerScripts.expected(hw, saved)
+        val values = mapOf(max0 to "900000", PowerNodes.GPU_MAX_LEVEL to "0", gov0 to "walt\n")
+        val modes = mapOf(max0 to "644", gov0 to "644", PowerNodes.GPU_MAX_LEVEL to "440")
+        assertEquals(emptyList<String>(), PowerScripts.mismatches(expected, values, modes))
+        // The echo failed but the chmod after it worked: the value gives it away.
+        assertEquals(listOf(max0), PowerScripts.mismatches(expected, values + (max0 to "600000"), modes))
+        // A node left locked, or one that could not be read at all.
+        assertEquals(listOf("$max0 (mode)"), PowerScripts.mismatches(expected, values, modes + (max0 to "444")))
+        assertEquals(listOf(gov0), PowerScripts.mismatches(expected, values + (gov0 to null), modes))
+        // After another tool took the limits, only the governor is ours to check.
+        val governorsOnly = PowerScripts.expected(hw, saved, limits = false)
+        assertEquals(mapOf(gov0 to "walt"), governorsOnly.first)
+        assertEquals(mapOf(gov0 to "644"), governorsOnly.second)
+    }
+
+    @Test fun aManualFanIsHandedBackAsTheDevicesSmartProfile() {
+        assertEquals("4", PowerFan.handBackMode(FanSaved("6", "25000")))
+        assertEquals("1", PowerFan.handBackMode(FanSaved("1", null)))
+        assertEquals("5", PowerFan.handBackMode(FanSaved("5", null)))
+    }
 }
