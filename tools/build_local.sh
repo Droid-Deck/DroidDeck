@@ -243,12 +243,6 @@ else
             put tools/linuxfs/desktop/firefox-droiddeck.js \
                 "$d/usr/lib/firefox/defaults/pref/droiddeck.js"
 
-            . tools/linuxfs/lse-emu.env
-            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o liblse_emu.so "$LSE_EMU_URL"
-            echo "${LSE_EMU_SHA256}  liblse_emu.so" | sha256sum -c -
-            put liblse_emu.so "$d/usr/local/lib/droiddeck-tegra/liblse_emu.so"
-            put tools/linuxfs/licenses/lse-emu-NOTICE "$d/usr/local/share/licenses/droiddeck-tegra/NOTICE"
-            rm liblse_emu.so
             bash tools/tegra/prepare-virgl.sh app/src/main/jniLibs/arm64-v8a "$d/usr/local/share/licenses/droiddeck-tegra"
             READELF=aarch64-linux-gnu-readelf bash tools/linuxfs/check-preloads.sh "$d"
         '
