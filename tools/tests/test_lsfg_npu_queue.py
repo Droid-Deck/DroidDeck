@@ -216,6 +216,9 @@ class LsfgNpuQueueTest(unittest.TestCase):
     def test_hud_hold_tier2_flag_and_budget_gate(self):
         self.check('hud_hold_t2')
 
+    def test_hud_hold_tier2_unoffered_asks_no_bacteria_work(self):
+        self.check('hud_hold_t2_unoffered')
+
 
 if __name__ == '__main__':
     unittest.main()

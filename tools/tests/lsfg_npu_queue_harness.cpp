@@ -159,7 +159,7 @@ struct lsfg_npu {
 static std::atomic<int> failNext, opened, openable{1};
 static std::atomic<int> advertiseF16{0}, advertiseTier2{0}, advertiseBacteria{0}, refuseT2Map{0}, timeoutT2Map{0}, goneT2Map{0}, advertiseThreads{4};
 static std::atomic<int> t2Maps{0}, t2Unmaps{0}, t2Runs{0}, nextT2Slot{1};
-static std::atomic<int> bacT1Calls{0}, bacT1Resets{0}, t2LastFlags{0};
+static std::atomic<int> bacT1Calls{0}, bacT1Resets{0}, t2LastFlags{0}, t2FlagsSeen{0};
 static std::vector<uint32_t> numbers;   // the frames' numbers as the service was told them
 static uint32_t history;
 extern "C" {
@@ -235,6 +235,7 @@ int lsfg_npu_t2_send(lsfg_npu* n, uint32_t plan, uint32_t frame, uint32_t ts, co
     n->ts = ts;
     t2Runs++;
     t2LastFlags = t2[0];
+    t2FlagsSeen |= t2[0];   // every call of a frame: its frame call and its further ones
     t2LastOutRot = t2[13];
     if (plan == LSFG_NPU_PLAN_AGAIN) {
         t2AgainRealRotSlot = t2[14];
@@ -1201,6 +1202,41 @@ static void hud_hold_t2() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
+/* A service that offers Tier 2 but not BacterIA (its slot 0 did not map). With the HUD hold on, no call of a frame asks
+ * for BacterIA work, and the budget leaves the hold's cost out: dispatch and budget go by the same offer. */
+static void hud_hold_t2_unoffered() {
+    advertiseF16 = 1;
+    advertiseTier2 = 1;
+    advertiseBacteria = 0;
+    advertiseThreads = 4;
+    T2Pool pool{};
+    for (int i = 0; i < 4; i++) pool.outFds[i] = ownFile();
+    lsfg_npu_t2_cb cb{&pool, mockAcquire, mockAbort};
+    host.setT2Callbacks(&cb);
+    host.setHudHold(true);
+    assert(host.t2Supported(extent));
+
+    int fds[3];
+    for (int& fd : fds) fd = ownFile();
+    t2Frame(fds[0]);
+    t2Frame(fds[1]);
+    t2FlagsSeen = 0;
+    assert(t2Frame(fds[2]) == 2);
+    assert((t2FlagsSeen.load() & TFG_DO_GENERATE) != 0);
+    assert((t2FlagsSeen.load() & TFG_DO_BACTERIA) == 0);
+
+    // The budget agrees: 1280x720 x3 at 120 Hz on 4 HVX is 18.6 ms without the hold, under 20.0 (21.5 with it).
+    const VkExtent2D e720{1280, 720};
+    host.detach();
+    flowAt80(e720);
+    host.ensure(&chain, e720, shaders, VK_FORMAT_R8G8B8A8_UNORM);
+    host.configureBudget(3, 0, 120.0f);
+    assert(host.t2Supported(e720));
+
+    for (int fd : fds) close(fd);
+    for (int i = 0; i < 4; i++) close(pool.outFds[i]);
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     const std::string name = argv[1];
@@ -1246,6 +1282,7 @@ int main(int argc, char** argv) {
     else if (name == "tier2_budget") tier2_budget();
     else if (name == "hud_hold_t1") hud_hold_t1();
     else if (name == "hud_hold_t2") hud_hold_t2();
+    else if (name == "hud_hold_t2_unoffered") hud_hold_t2_unoffered();
     else return 2;
     return 0;
 }
