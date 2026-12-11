@@ -81,7 +81,7 @@ internal object XboxRuntime {
                 val report: (String) -> Unit = { line -> StoresState.logLine("Xbox: $line") }
                 runCatching {
                     val presence = XboxTitlePresence(lifecycle = lifecycle, suspended = { SessionState.suspended }, report = report)
-                    XboxPresenceBridge(titleId, { lifecycle() == XboxTitlePresence.Lifecycle.ACTIVE }, presence)
+                    XboxPresenceBridge(titleId, { lifecycle() != XboxTitlePresence.Lifecycle.REVOKED }, presence)
                 }.onFailure { error ->
                     runCatching {
                         StoresState.logLine("Xbox: title presence unavailable (${error.javaClass.simpleName})")

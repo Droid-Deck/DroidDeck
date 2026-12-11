@@ -18,6 +18,9 @@ internal class XboxPresenceBridge(
     private val current: () -> Boolean,
     private val presence: XboxTitlePresence,
     private val frameTimeoutMs: Long = SOCKET_TIMEOUT_MS.toLong(),
+    private val startClient: (Runnable) -> Unit = { task ->
+        Thread(task, "xbox-presence-client").apply { isDaemon = true }.start()
+    },
 ) : Closeable {
     val key: String = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     private val expectedKey = key.toByteArray(Charsets.US_ASCII)
@@ -56,7 +59,12 @@ internal class XboxPresenceBridge(
                 runCatching { socket.close() }
                 continue
             }
-            Thread({ handle(socket) }, "xbox-presence-client").apply { isDaemon = true }.start()
+            try {
+                startClient(Runnable { handle(socket) })
+            } catch (_: Throwable) {
+                synchronized(clients) { clients.remove(socket) }
+                runCatching { socket.close() }
+            }
         }
     }
 
