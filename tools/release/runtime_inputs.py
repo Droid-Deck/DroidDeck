@@ -115,6 +115,7 @@ def required():
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-xclipse/' + name for name in
               ['libVkLayer_droiddeck_xclipse.so', 'VkLayer_droiddeck_xclipse.json']]
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-lse/liblse_emu.so']
+    paths += ['assets/linuxfs/usr/local/lib/droiddeck-tegra/liblse_emu.so']
     paths += ['assets/linuxfs/usr/local/' + name for name in
               ['bin/ddsnap', 'bin/ddwlrelay', 'lib/droiddeck-snapshot/libvkshim.so']]
     paths += ['assets/linuxfs/usr/local/bin/droiddeck-fossilize-replay']
