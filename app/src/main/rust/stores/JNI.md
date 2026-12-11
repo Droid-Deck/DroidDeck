@@ -377,7 +377,7 @@ What `nativeStart` would install for `appId` with `language` (Steam's language n
 
 ```json
 {"ok":true,"appId":291550,"name":"Brawlhalla","installDir":"Brawlhalla","buildId":26465982,
- "language":"english","linuxBuild":false,"downloadBytes":…,"installBytes":1594368732,
+ "language":"english","linuxBuild":false,"linuxArm64":false,"downloadBytes":…,"installBytes":1594368732,
  "depots":[{"depotId":291551,"manifestId":"4224536525702420323","size":1565156559,"dlcAppId":0}],
  "shared":[{"depotId":228988,"fromAppId":228980,"manifestId":"6645201662696499616","size":29212173}]}
 ```
@@ -398,7 +398,9 @@ the account does not own yet is planned without asking for its license. `linuxBu
 when `common.oslist` lists `linux`: the client then installs the Linux build unless the game is
 mapped to a Proton, so the caller checks that mapping before installing. On the arm64 client the app
 puts an unmapped game on the default Proton (a per-game request the guest writes into the mapping
-before the client starts); a game mapped to a Linux tool is refused.
+before the client starts); a game mapped to a Linux tool, one whose pending per-game pick names a
+Proton the guest does not list, and one whose `linuxArm64` is true (`common.osarch` names arm64, so
+the client runs that Linux build natively) without a Proton mapping or pick are refused.
 
 ### `nativeStart`
 

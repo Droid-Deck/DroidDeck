@@ -52,8 +52,11 @@ object ProtonDefault {
         return tool.valve to tool.dir
     }
 
-    internal fun runnable(state: State, proton: ComponentsManager.Proton): Boolean =
-        state.tools.isEmpty() || state.tools.any { it.valve == proton.valve && it.dir == proton.dir.name }
+    internal fun runnable(state: State, proton: ComponentsManager.Proton): Boolean = listed(state, GameChoice(proton.valve, proton.dir.name))
+
+    /** The guest resolves a pick against the tools it lists; before it has listed any, nothing counts as missing. */
+    internal fun listed(state: State, choice: GameChoice): Boolean =
+        state.tools.isEmpty() || state.tools.any { it.valve == choice.valve && it.dir == choice.dir }
 
     private fun read(file: File): String? = runCatching { file.readText() }.getOrNull()
 

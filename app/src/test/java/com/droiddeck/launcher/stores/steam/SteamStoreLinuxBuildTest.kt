@@ -4,6 +4,7 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.session.ProtonDefault
 import com.droiddeck.launcher.stores.steam.SteamStore.LinuxBuildRoute
+import com.droiddeck.launcher.stores.steam.SteamStore.PendingPick
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -38,25 +39,39 @@ class SteamStoreLinuxBuildTest {
         )
     }
 
+    private fun route(mapping: String?, pick: PendingPick = PendingPick.NONE, arm64Client: Boolean = true, arm64Build: Boolean = false) =
+        SteamStore.linuxBuildRoute(mapping, pick, arm64Client, arm64Build)
+
     @Test
     fun anUnmappedGameOnTheArm64ClientGoesOnTheDefaultProton() {
-        assertEquals(LinuxBuildRoute.DEFAULT_PROTON, SteamStore.linuxBuildRoute(null, requested = false, arm64 = true))
-        assertEquals(LinuxBuildRoute.DEFAULT_PROTON, SteamStore.linuxBuildRoute("", requested = false, arm64 = true))
+        assertEquals(LinuxBuildRoute.DEFAULT_PROTON, route(null))
+        assertEquals(LinuxBuildRoute.DEFAULT_PROTON, route(""))
     }
 
     @Test
     fun anyProtonMappingOrRequestKeepsTheWindowsBuild() {
-        assertEquals(LinuxBuildRoute.PROTON, SteamStore.linuxBuildRoute("DroidDeck-Proton-11-14.5", requested = false, arm64 = true))
-        assertEquals(LinuxBuildRoute.PROTON, SteamStore.linuxBuildRoute("DroidDeck-Bionic-14.1-r223-Proton", requested = false, arm64 = true))
-        assertEquals(LinuxBuildRoute.PROTON, SteamStore.linuxBuildRoute("proton_experimental", requested = false, arm64 = false))
-        assertEquals(LinuxBuildRoute.PROTON, SteamStore.linuxBuildRoute("droiddeck-fex", requested = true, arm64 = true))
+        assertEquals(LinuxBuildRoute.PROTON, route("DroidDeck-Proton-11-14.5"))
+        assertEquals(LinuxBuildRoute.PROTON, route("DroidDeck-Bionic-14.1-r223-Proton"))
+        assertEquals(LinuxBuildRoute.PROTON, route("proton_experimental", arm64Client = false))
+        assertEquals(LinuxBuildRoute.PROTON, route("droiddeck-fex", PendingPick.LISTED))
+        assertEquals(LinuxBuildRoute.PROTON, route(null, PendingPick.DEFAULT))
+        assertEquals(LinuxBuildRoute.PROTON, route("GE-Proton11-7", PendingPick.UNLISTED))
+        assertEquals(LinuxBuildRoute.PROTON, route("proton_experimental", arm64Build = true))
     }
 
     @Test
     fun aLinuxToolOrTheX8664ClientStillRefuses() {
-        assertEquals(LinuxBuildRoute.REFUSE, SteamStore.linuxBuildRoute("droiddeck-fex", requested = false, arm64 = true))
-        assertEquals(LinuxBuildRoute.REFUSE, SteamStore.linuxBuildRoute(null, requested = false, arm64 = false))
-        assertEquals(LinuxBuildRoute.REFUSE, SteamStore.linuxBuildRoute(null, requested = true, arm64 = false))
+        assertEquals(LinuxBuildRoute.REFUSE, route("droiddeck-fex"))
+        assertEquals(LinuxBuildRoute.REFUSE, route(null, arm64Client = false))
+        assertEquals(LinuxBuildRoute.REFUSE, route(null, PendingPick.DEFAULT, arm64Client = false))
+    }
+
+    @Test
+    fun anUnlistedPickOrANativeArm64LinuxBuildIsRefused() {
+        assertEquals(LinuxBuildRoute.REFUSE, route(null, PendingPick.UNLISTED))
+        assertEquals(LinuxBuildRoute.REFUSE, route(null, arm64Build = true))
+        assertEquals(LinuxBuildRoute.REFUSE, route(null, PendingPick.DEFAULT, arm64Build = true))
+        assertEquals(LinuxBuildRoute.PROTON, route(null, PendingPick.LISTED, arm64Build = true))
     }
 
     @Test
@@ -91,6 +106,7 @@ class SteamStoreLinuxBuildTest {
         SteamStore.keepWindowsBuild(context, 774361, linuxBuild, library)
         SteamStore.keepWindowsBuild(context, 606150, linuxBuild, library)
         SteamStore.keepWindowsBuild(context, 1790600, SteamStore.Plan("SparkingZERO", 1L, 1L, "1", linuxBuild = false), library)
+        SteamStore.keepWindowsBuild(context, 1280930, SteamStore.Plan("Native", 1L, 1L, "1", linuxBuild = true, linuxArm64 = true), library)
 
         assertFalse(games.exists())
     }

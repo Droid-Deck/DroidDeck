@@ -46,6 +46,9 @@ class ProtonDefaultTest {
         assertTrue(ProtonDefault.runnable(parsed, proton("GE-Proton11-7", false)))
         assertFalse(ProtonDefault.runnable(parsed, proton("Proton Experimental", true)))
         assertTrue(ProtonDefault.runnable(ProtonDefault.parseState(null), proton("Proton Experimental", true)))
+        assertTrue(ProtonDefault.listed(parsed, ProtonDefault.GameChoice(true, "Proton 11.0 (ARM64)")))
+        assertFalse(ProtonDefault.listed(parsed, ProtonDefault.GameChoice(false, "Proton 11.0 (ARM64)")))
+        assertFalse(ProtonDefault.listed(parsed, ProtonDefault.GameChoice(false, "GE-Proton10-1")))
     }
 
     @Test
