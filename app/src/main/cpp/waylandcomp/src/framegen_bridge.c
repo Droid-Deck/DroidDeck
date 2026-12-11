@@ -119,6 +119,7 @@ static int g_out_gens;
 static int64_t g_out_planned[VKP_FG_MAX_GENERATIONS + 1];
 static int64_t g_completion_issue;
 static int g_paced_route = 1;
+static int g_run_pending;
 
 void vkp_framegen_set_pacer(int on) {
     if (atomic_exchange(&g_pacer_on, on ? 1 : 0) != (on ? 1 : 0)) {
@@ -146,8 +147,8 @@ void vkp_framegen_completed(void) {
 }
 
 void vkp_framegen_timing_submitted(void) { fge_timing_submitted(); }
-void vkp_framegen_timing_completed(void) { fge_timing_completed(); }
-void vkp_framegen_timing_aborted(void) { fge_timing_aborted(); }
+void vkp_framegen_timing_completed(void) { g_run_pending = 0; fge_timing_completed(); }
+void vkp_framegen_timing_aborted(void) { g_run_pending = 0; fge_timing_aborted(); }
 
 void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns) { fge_pacer_shown(planned_ns, shown_ns); }
 
@@ -291,6 +292,7 @@ void vkp_framegen_device_ready(VkDevice dev, VkQueue queue, uint32_t qfam, int f
     atomic_store(&g_caps_zero_ok, fge_caps_ok(VKP_FG_ENGINE_ZEROFG));
     atomic_store(&g_dev_lost, 0);
     g_submitted_since_ready = 0;
+    g_run_pending = 0;
     g_generated_at_ready = g_total_generated;
     atomic_store(&g_dev_ready,
         vk.CreateImage && vk.CreateImageView && vk.CmdPipelineBarrier);
@@ -333,6 +335,7 @@ void vkp_framegen_device_lost(void) {
     g_built_w = g_built_h = 0;
     g_built_fmt = VK_FORMAT_UNDEFINED;
     g_planned = 0;
+    g_run_pending = 0;
     g_t2_active = 0;
     g_direct_lent_img = VK_NULL_HANDLE;
     memset(&vk, 0, sizeof(vk));
@@ -467,6 +470,7 @@ static int ensure_engine(int kind) {
     g_engine_ok = 1; g_engine_kind = kind; g_engine_cache_gen = cache_gen;
     atomic_store(&g_cfg_dirty, 1);
     g_built_w = g_built_h = 0;
+    g_run_pending = 0;
     FGLOG("%s engine ready (%s)", fge_engine_name(kind), fge_build_info());
     return 1;
 }
@@ -529,6 +533,10 @@ static int sync_engine_config(int mult) {
 
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
                      VkFormat fmt, VkImage gens[VKP_FG_MAX_GENERATIONS]) {
+    if (g_run_pending) {
+        fge_timing_aborted();
+        g_run_pending = 0;
+    }
     ++g_run_serial;
     int kind = atomic_load(&g_kind);
     int armed = atomic_load(&g_armed);
@@ -652,6 +660,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         for (uint32_t g = 0; g < n_gen; g++) gens[g] = g_ring[g].img;
     } else {
         fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen);
+        g_run_pending = 1;
         for (uint32_t g = 0; g < n_gen; g++) {
             fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h);
             gens[g] = g_ring[g].img;
