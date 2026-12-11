@@ -21,6 +21,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import com.droiddeck.launcher.input.UnfoldedLayout
 import android.widget.EditText
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -2430,6 +2431,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         if (settingsMode == SessionService.MODE_STEAM) refreshFoundSteamLibraries()
         settingsMode?.let { mode ->
+            loadDockPreferences()
             hdrOn = SessionPrefs.hdr(this, mode)
             if (mode == SessionService.MODE_STEAM) loadPicturePositions()
         }
@@ -2999,7 +3001,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 pipSupported = com.droiddeck.launcher.session.SessionPipController.supported(this),
                 pipAutoEnter = pipAutoEnter,
                 unfoldedControls = if (mode == SessionService.MODE_STEAM) unfoldedControls else null,
+                unfoldedControlsPercent = unfoldedControlsPercent,
                 unfoldedControlsWithController = unfoldedControlsWithController,
+                unfoldedControlsSecondScreen = unfoldedControlsSecondScreen,
+                unfoldedLayout = unfoldedLayout,
+                unfoldedDeckAvailable = SessionState.running && SessionState.mode == mode && SessionState.deckPad,
                 oscMode = if (mode == SessionService.MODE_STEAM) oscMode else null,
                 backHold = backHold,
                 backActionsInverted = backActionsInverted,
@@ -3070,10 +3076,22 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     steamDownloadsInBackground = enabled
                 },
                 onPipAutoEnter = { on -> SessionPrefs.setPipAutoEnter(this, on); pipAutoEnter = on },
-                onUnfoldedControls = { on -> SessionPrefs.setUnfoldedControls(this, on); unfoldedControls = on },
-                onUnfoldedControlsWithController = { on ->
-                    SessionPrefs.setUnfoldedControlsWithController(this, on); unfoldedControlsWithController = on
+                onUnfoldedControlsSecondScreen = { second ->
+                    SessionPrefs.setUnfoldedControlsSecondScreen(this, second)
+                    unfoldedControlsSecondScreen = second
                 },
+                onUnfoldedLayout = { layout ->
+                    SessionPrefs.setUnfoldedLayout(this, layout)
+                    unfoldedLayout = layout
+                },
+                onUnfoldedControlsPercent = { percent ->
+                    SessionPrefs.setUnfoldedControlsPercent(this, percent); unfoldedControlsPercent = percent
+                },
+                onUnfoldedControlsWithController = { on ->
+                    SessionPrefs.setUnfoldedControlsWithController(this, on)
+                    unfoldedControlsWithController = on
+                },
+                onUnfoldedControls = { on -> SessionPrefs.setUnfoldedControls(this, on); unfoldedControls = on },
                 onOsc = { o -> SessionPrefs.setOscMode(this, o); oscMode = o },
                 onInputSettings = { showPerformance = false; showComponents = false; showMapping = true },
                 onBackHold = { on -> SessionPrefs.setBackHold(this, on); backHold = on },
@@ -3384,7 +3402,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private var pipAutoEnter by mutableStateOf(false)
     private var unfoldedControls by mutableStateOf(false)
+    private var unfoldedControlsPercent by mutableIntStateOf(0)
     private var unfoldedControlsWithController by mutableStateOf(false)
+    private var unfoldedControlsSecondScreen by mutableStateOf(false)
+    private var unfoldedLayout by mutableStateOf(UnfoldedLayout.GAMEPAD)
     private var shaderPrecacheGeneration = 0
 
     private fun loadShaderPrecache(mode: String) {
@@ -3410,10 +3431,17 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         picturePositionPortrait = SessionPrefs.picturePosition(this, portrait = true)
     }
 
+    private fun loadDockPreferences() {
+        unfoldedControls = SessionPrefs.unfoldedControls(this)
+        unfoldedControlsPercent = SessionPrefs.unfoldedControlsPercent(this)
+        unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
+        unfoldedControlsSecondScreen = SessionPrefs.unfoldedControlsSecondScreen(this)
+        unfoldedLayout = SessionPrefs.unfoldedLayout(this)
+    }
+
     private fun loadModeSettings(mode: String) {
         pipAutoEnter = SessionPrefs.pipAutoEnter(this)
-        unfoldedControls = SessionPrefs.unfoldedControls(this)
-        unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
+        loadDockPreferences()
         loadResolutions(mode)
         fexPreset = SessionPrefs.fexPreset(this)
         forceSsbs = SessionPrefs.forceSsbs(this)

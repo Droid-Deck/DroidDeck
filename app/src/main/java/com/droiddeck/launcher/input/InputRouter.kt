@@ -2,6 +2,18 @@ package com.droiddeck.launcher.input
 
 import kotlin.math.abs
 
+enum class InputCommandOrigin {
+    ACTIVITY, EXTERNAL, CONTROLLER;
+
+    companion object {
+        internal fun defaultFor(role: InputRole) = when (role) {
+            InputRole.PRIMARY -> ACTIVITY
+            InputRole.SECONDARY -> EXTERNAL
+            InputRole.PHYSICAL -> CONTROLLER
+        }
+    }
+}
+
 interface InputOutput {
     fun key(code: Int, down: Boolean)
     fun button(code: Int, down: Boolean)
@@ -9,7 +21,7 @@ interface InputOutput {
     fun scroll(steps: Int)
     fun scrollHorizontal(steps: Int) {}
     fun command(command: InputCommand)
-    fun command(command: InputCommand, role: InputRole) = command(command)
+    fun command(command: InputCommand, origin: InputCommandOrigin) = command(command)
     fun requestMotion()
 }
 
@@ -58,7 +70,10 @@ class InputRouter(private val output: InputOutput) {
     fun pad(role: InputRole, retained: PadState? = null): PadSource = PadSource(role, retained).also { pads.add(it) }
 
     @Synchronized
-    fun channel(role: InputRole, control: InputControl, fixedAction: InputAction? = null, element: InputSurfaceElement? = null, elementClick: Boolean = false): Channel = Channel(role, control, fixedAction, element, elementClick).also {
+    fun channel(role: InputRole, control: InputControl, fixedAction: InputAction? = null,
+        element: InputSurfaceElement? = null, elementClick: Boolean = false,
+        commandOrigin: InputCommandOrigin = InputCommandOrigin.defaultFor(role),
+    ): Channel = Channel(role, control, fixedAction, element, elementClick, commandOrigin).also {
         channels.add(it)
         it.configure(it.actionFrom(profile))
     }
@@ -120,7 +135,10 @@ class InputRouter(private val output: InputOutput) {
         if ((was == 0) != (buttons[at] == 0)) output.button(code, down)
     }
 
-    inner class Channel internal constructor(val role: InputRole, val control: InputControl, private val fixedAction: InputAction?, private val element: InputSurfaceElement?, private val elementClick: Boolean) {
+    inner class Channel internal constructor(val role: InputRole, val control: InputControl,
+        private val fixedAction: InputAction?, private val element: InputSurfaceElement?,
+        private val elementClick: Boolean, private val commandOrigin: InputCommandOrigin,
+    ) {
         var action: InputAction = InputAction.Native()
             private set
         internal var x = 0f
@@ -234,7 +252,7 @@ class InputRouter(private val output: InputOutput) {
                         when (a) {
                             is InputAction.Keys -> if (down) a.codes.forEach { key(it, true) } else a.codes.asReversed().forEach { key(it, false) }
                             is InputAction.MouseButton -> button(a.code, down)
-                            is InputAction.Command -> if (!down) output.command(a.command, role)
+                            is InputAction.Command -> if (!down) output.command(a.command, commandOrigin)
                             else -> Unit
                         }
                     }

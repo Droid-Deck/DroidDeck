@@ -11,6 +11,7 @@ import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.input.SecondScreenMode
+import com.droiddeck.launcher.input.UnfoldedLayout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -2361,10 +2362,7 @@ object SessionPrefs {
         SessionDisplay.unfoldedControlsWanted(
             enabled = unfoldedControls(context),
             foldable = SessionDisplay.foldable(context),
-            controllerConnected = com.droiddeck.launcher.input.PadBridge.anyControllerConnected() ||
-                com.droiddeck.launcher.input.SteamControllerBle.connected,
-            keepWithController = unfoldedControlsWithController(context),
-            gamepadAvailable = mode == SessionService.MODE_STEAM && builtinPad(context),
+            gamepadAvailable = SessionDisplay.controlsBelowSupported(mode) && (mode != SessionService.MODE_STEAM || builtinPad(context)),
             pip = pip, width = width, height = height,
             smallestWidthDp = context.resources.configuration.smallestScreenWidthDp,
         )
@@ -2380,6 +2378,43 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("unfoldedControlsWithController", enabled).apply()
     }
 
+    private const val UNFOLDED_LAYOUT = "unfoldedLayout"
+    private const val UNFOLDED_SECOND_SCREEN = "unfoldedControlsSecondScreen"
+
+    @Synchronized
+    private fun dockPrefs(context: Context) = prefs(context).also { store ->
+        val savedLayout = store.getString(UNFOLDED_LAYOUT, null)
+        val screenSaved = store.contains(UNFOLDED_SECOND_SCREEN)
+        if (savedLayout != null && screenSaved) return@also
+
+        val layout = UnfoldedLayout.from(savedLayout ?: store.getString("unfoldedControlsPanel", null)
+            ?.let { if (it == SecondScreenMode.DECK_CONTROLS.id) store.getString("unfoldedDeckPanel", "both") else it }
+            ?: store.getString("deckPanel", null))
+        store.edit().apply {
+            if (savedLayout == null) putString(UNFOLDED_LAYOUT, layout.id)
+            if (!screenSaved) putBoolean(UNFOLDED_SECOND_SCREEN, layout != UnfoldedLayout.GAMEPAD)
+        }.apply()
+    }
+
+    fun unfoldedControlsSecondScreen(context: Context): Boolean = dockPrefs(context).getBoolean(UNFOLDED_SECOND_SCREEN, false)
+
+    fun setUnfoldedControlsSecondScreen(context: Context, second: Boolean) {
+        dockPrefs(context).edit().putBoolean(UNFOLDED_SECOND_SCREEN, second).apply()
+    }
+
+    fun unfoldedLayout(context: Context): UnfoldedLayout = UnfoldedLayout.from(dockPrefs(context).getString(UNFOLDED_LAYOUT, null))
+
+    fun setUnfoldedLayout(context: Context, layout: UnfoldedLayout) {
+        dockPrefs(context).edit().putString(UNFOLDED_LAYOUT, layout.id).apply()
+    }
+
+    fun unfoldedControlsPercent(context: Context): Int = prefs(context).getInt("unfoldedControlsPercent", 0)
+        .takeIf { it in SessionDisplay.UNFOLDED_CONTROLS_SHARES } ?: 0
+
+    fun setUnfoldedControlsPercent(context: Context, percent: Int) {
+        prefs(context).edit().putInt("unfoldedControlsPercent", percent).apply()
+    }
+
     const val SURFACE_STICK = "stick"
     const val SURFACE_TRACKPAD = "trackpad"
 
@@ -2391,7 +2426,8 @@ object SessionPrefs {
         com.droiddeck.launcher.input.DeckPanel.from(prefs(context).getString("deckPanel", null))
 
     fun setDeckPanel(context: Context, panel: com.droiddeck.launcher.input.DeckPanel) {
-        prefs(context).edit().putString("deckPanel", panel.id).apply()
+        // Snapshot the old Deck panel before replacing the last legacy dock layout source.
+        dockPrefs(context).edit().putString("deckPanel", panel.id).apply()
     }
 
     fun suspendPolicy(context: Context, mode: String): String =

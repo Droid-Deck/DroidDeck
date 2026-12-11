@@ -30,7 +30,7 @@ class RedMagicAirTriggersTest {
         override fun pointer(dx: Float, dy: Float) {}
         override fun scroll(steps: Int) {}
         override fun command(command: InputCommand) { events += command.name }
-        override fun command(command: InputCommand, role: InputRole) { events += "${command.name}:$role" }
+        override fun command(command: InputCommand, origin: InputCommandOrigin) { events += "${command.name}:$origin" }
         override fun requestMotion() {}
     })
     private val context = RuntimeEnvironment.getApplication()
@@ -338,7 +338,7 @@ class RedMagicAirTriggersTest {
         up(AirTrigger.LEFT)
         assertEquals(emptyList<String>(), events)
         down(AirTrigger.LEFT); up(AirTrigger.LEFT)
-        assertEquals(listOf("KEYBOARD:PRIMARY"), events)
+        assertEquals(listOf("KEYBOARD:ACTIVITY"), events)
     }
 
     @Test fun aToggleLatchedWhileItsButtonWasHiddenIsHandedToTheShownButton() {

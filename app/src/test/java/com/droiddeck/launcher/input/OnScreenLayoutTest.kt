@@ -27,6 +27,86 @@ class OnScreenLayoutTest {
 
     private fun px(e: InputSurfaceElement, w: Int, h: Int) = floatArrayOf(e.x * w, e.y * h, e.width * w, e.height * h)
 
+    @Test fun dockedGamepadKeepsTheNormalOverlayForEachController() {
+        val (w, h) = 2180 to 1960
+        val dockHeight = 730
+        val safe = Rect(8, 0, 16, 14)
+        val dock = OnScreenLayout.Dock(false, false, overlayFrame = w to h)
+        for (type in listOf(SessionPrefs.CONTROLLER_DECK, SessionPrefs.CONTROLLER_XBOX360, SessionPrefs.CONTROLLER_DUALSENSE)) {
+            SessionPrefs.setSteamController(context, type)
+            val layout = gamepad()
+            fun place(height: Int, frame: Rect, dock: OnScreenLayout.Dock?, optional: Boolean) =
+                OnScreenLayout.elements(context, layout, w, height, frame, dock = dock, rearButtons = optional, trackpads = optional)
+            for (optional in listOf(false, true)) {
+                val overlay = place(h, Rect(), null, optional)
+                val placed = place(dockHeight, safe, dock, optional)
+                assertEquals(overlay.map { it.id }, placed.map { it.id })
+                assertInside(placed, w, dockHeight, safe)
+                for ((source, target) in overlay.zip(placed)) {
+                    assertEquals(source.kind, target.kind)
+                    assertEquals(source.buttonShape, target.buttonShape)
+                    assertEquals(source.width * w / (source.height * h), target.width * w / (target.height * dockHeight), .002f)
+                }
+                assertTrue(placed.at(InputControl.RS).kind == InputElementKind.STICK)
+            }
+        }
+    }
+
+    @Test fun dockedGamepadUsesThePerGameLayoutAndBinding() {
+        val (w, h) = 1080 to 1920
+        val saved = SavedInputLayout("configured", "Configured", aspect = w.toFloat() / h, elements = listOf(
+            InputSurfaceElement(InputControl.A, .10f, .25f, .06f, .035f, id = "custom-a"),
+            InputSurfaceElement(InputControl.B, .45f, .82f, .06f, .035f, id = "custom-b"),
+        ))
+        val game = "620"
+        val library = InputLibraries.read(context).withLayout(saved).chooseLayout(InputProfile.GAME, InputRole.PRIMARY, saved.id)
+            .withGamePart(false, game, "Portal 2", InputRole.PRIMARY)
+        val gameLayout = library.activeLayout(false, InputRole.PRIMARY, game)!!
+        val part = library.preset(library.activePart(false, InputRole.PRIMARY, game).bindings)
+        val remap = InputAction.Keys(listOf(18))
+        val edited = library.withLayout(gameLayout.copy(elements = gameLayout.elements.map {
+            if (it.id == "custom-a") it.copy(x = .70f) else it
+        })).withPreset(part.copy(elements = part.elements + ("custom-a" to remap)))
+        val placed = OnScreenLayout.elements(context, edited.activeLayout(false, InputRole.PRIMARY, game), w, 480, Rect(),
+            dock = OnScreenLayout.Dock(true, false, overlayFrame = w to h))
+        assertEquals(listOf("custom-a", "custom-b"), placed.map { it.id })
+        assertTrue(placed[0].x > placed[1].x && placed[0].y < placed[1].y)
+        assertInside(placed, w, 480)
+        assertEquals(remap, edited.compileActive(false, game = game).elementAction(InputRole.PRIMARY, placed[0].id, placed[0].control))
+        assertNotEquals(remap, edited.compileActive(false).elementAction(InputRole.PRIMARY, placed[0].id, placed[0].control))
+    }
+
+    @Test fun fixedDeckGamepadHasTwoSticksAndTwoCenterTrackpads() {
+        for ((w, h) in listOf(2180 to 600, 1080 to 900, 2180 to 300)) {
+            val placed = OnScreenLayout.fixedDeckGamepad(w, h)
+            val left = placed.at(InputControl.LEFT_PAD)
+            val right = placed.at(InputControl.RIGHT_PAD)
+            val ls = placed.at(InputControl.LS)
+            val rs = placed.at(InputControl.RS)
+            assertInside(placed, w, h)
+            assertEquals(InputElementKind.STICK, ls.kind)
+            assertEquals(InputElementKind.STICK, rs.kind)
+            assertTrue(ls.x < left.x && left.x + left.width < right.x && right.x < rs.x)
+            assertEquals(left.y, right.y, .001f)
+            assertSquare(left, w, h)
+            assertSquare(right, w, h)
+        }
+    }
+
+    @Test fun dockActionsFindAFreeSpaceNearTheShoulders() {
+        val elements = listOf(InputSurfaceElement(InputControl.LB, .18f, .10f, .10f, .10f))
+        assertEquals(452 to 66, OnScreenLayout.dockActionsPosition(elements, 1000, 600, Rect(), 96, 48, 8))
+        val blocked = elements + InputSurfaceElement(InputControl.A, .43f, .08f, .14f, .15f)
+        val (x, y) = requireNotNull(OnScreenLayout.dockActionsPosition(blocked, 1000, 600, Rect(), 96, 48, 8))
+        assertTrue(x + 96 <= 430 || x >= 570 || y + 48 <= 48 || y >= 138)
+    }
+
+    @Test fun dockActionsReportWhenNoPositionFits() {
+        val full = InputSurfaceElement(InputControl.A, 0f, 0f, 1f, 1f, id = "full")
+        assertNull(OnScreenLayout.dockActionsPosition(listOf(full), 1000, 600, Rect(), 96, 48, 8))
+        assertNull(OnScreenLayout.dockActionsPosition(emptyList(), 120, 80, Rect(20, 0, 20, 0), 96, 48, 8))
+    }
+
     private val shortcuts = setOf(InputControl.SELECT, InputControl.START, InputControl.GUIDE, InputControl.QAM)
 
     private fun assertOnlyShortcutPositionsChanged(before: List<InputSurfaceElement>, after: List<InputSurfaceElement>) {

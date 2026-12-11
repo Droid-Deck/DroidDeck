@@ -15,7 +15,9 @@ object OnScreenLayout {
         layout?.overlay == true &&
             (controller == SessionPrefs.CONTROLLER_DECK || controller == SessionPrefs.CONTROLLER_STEAM)
 
-    data class Dock(val portrait: Boolean, val grips: Boolean, val left: InputControl = InputControl.LS, val right: InputControl = InputControl.RS) {
+    data class Dock(val portrait: Boolean, val grips: Boolean, val left: InputControl = InputControl.LS, val right: InputControl = InputControl.RS,
+        val overlayFrame: Pair<Int, Int>? = null,
+    ) {
         companion object {
             fun deck(portrait: Boolean, gamepad: SavedInputLayout?): Dock {
                 fun side(right: Boolean) = gamepad?.elements?.firstOrNull {
@@ -28,6 +30,32 @@ object OnScreenLayout {
         }
     }
 
+    internal fun dockActionsPosition(elements: List<InputSurfaceElement>, width: Int, height: Int,
+        safe: Rect, actionsWidth: Int, actionsHeight: Int, gap: Int,
+    ): Pair<Int, Int>? {
+        val minX = safe.left
+        val maxX = width - safe.right - actionsWidth
+        val minY = safe.top
+        val maxY = height - safe.bottom - actionsHeight
+        if (maxX < minX || maxY < minY) return null
+        val centerX = ((width - actionsWidth) / 2).coerceIn(minX, maxX)
+        val shoulder = elements.firstOrNull { isGamepad(it) && it.control in setOf(InputControl.LB, InputControl.RB, InputControl.LT, InputControl.RT) }
+        val rowY = (shoulder?.let { ((it.y + it.height / 2f) * height).roundToInt() - actionsHeight / 2 }
+            ?: (minY + gap)).coerceIn(minY, maxY)
+        val occupied = elements.map {
+            Rect((it.x * width).roundToInt() - gap, (it.y * height).roundToInt() - gap,
+                ((it.x + it.width) * width).roundToInt() + gap, ((it.y + it.height) * height).roundToInt() + gap)
+        }
+        val xs = (listOf(centerX, minX, maxX) + occupied.flatMap { listOf(it.left - actionsWidth, it.right) })
+            .filter { it in minX..maxX }.sortedBy { abs(it - centerX) }
+        val ys = (listOf(rowY, minY, maxY) + occupied.flatMap { listOf(it.top - actionsHeight, it.bottom) })
+            .filter { it in minY..maxY }.sortedBy { abs(it - rowY) }
+        for (y in ys) for (x in xs) {
+            if (occupied.none { it.intersects(x, y, x + actionsWidth, y + actionsHeight) }) return x to y
+        }
+        return null
+    }
+
     private const val TOLERANCE = .01f
     private const val KEYBOARD_ID = "builtin:keyboard"
     private val REAR = setOf(InputControl.L4, InputControl.L5, InputControl.R4, InputControl.R5)
@@ -36,10 +64,64 @@ object OnScreenLayout {
     fun elements(context: Context, saved: SavedInputLayout?, width: Int, height: Int, safe: Rect,
         buttonsOnly: Boolean = false, dock: Dock? = null, rearButtons: Boolean? = null,
         trackpads: Boolean? = null): List<InputSurfaceElement> {
-        val placed = placeElements(context, saved, width, height, safe, buttonsOnly, dock, rearButtons, trackpads)
+        val frame = dock?.overlayFrame
+        val placed = if (frame != null && width > 0 && height > 0 && saved != null) {
+            val (frameWidth, frameHeight) = frame
+            val overlay = placeElements(context, saved, frameWidth, frameHeight, Rect(), buttonsOnly, null, rearButtons, trackpads)
+            fitOverlayInDock(saved.style.shown(overlay), frameWidth, frameHeight, width, height, safe)
+        } else placeElements(context, saved, width, height, safe, buttonsOnly, dock, rearButtons, trackpads)
         // Docked sticks stay visible and only pick up touches inside their own bounds.
         return if (dock == null) placed else placed.map {
             if (it.kind == InputElementKind.STICK) it.copy(hideWhenIdle = false, adaptiveCapture = false) else it
+        }
+    }
+
+    internal fun fixedDeckGamepad(width: Int, height: Int): List<InputSurfaceElement> {
+        if (width <= 0 || height <= 0) return emptyList()
+        fun box(control: InputControl, x: Int, y: Int, w: Int, h: Int = w,
+            shape: InputButtonShape = InputButtonShape.ROUNDED) = InputSurfaceElement(control,
+            (x - w / 2f) / 1000, (y - h / 2f) / 400, w / 1000f, h / 400f,
+            floating = false, buttonShape = shape)
+        fun round(control: InputControl, x: Int, y: Int, size: Int = 36) = box(control, x, y, size, shape = InputButtonShape.CIRCLE)
+        fun shoulder(control: InputControl, x: Int) = box(control, x, 46, 104, 36, InputButtonShape.PILL)
+        return fitOverlayInDock(listOf(
+            shoulder(InputControl.LT, 80), shoulder(InputControl.LB, 198),
+            shoulder(InputControl.RB, 802), shoulder(InputControl.RT, 920),
+            box(InputControl.SELECT, 438, 66, 60, 32, InputButtonShape.PILL),
+            box(InputControl.START, 562, 66, 60, 32, InputButtonShape.PILL),
+            round(InputControl.LS, 237, 286, 136), round(InputControl.RS, 763, 286, 136),
+            round(InputControl.UP, 142, 123), round(InputControl.LEFT, 105, 160),
+            round(InputControl.RIGHT, 179, 160), round(InputControl.DOWN, 142, 197),
+            round(InputControl.Y, 858, 123), round(InputControl.X, 821, 160),
+            round(InputControl.B, 895, 160), round(InputControl.A, 858, 197),
+            box(InputControl.LEFT_PAD, 419, 206, 140), box(InputControl.RIGHT_PAD, 581, 206, 140),
+        ), 1000, 400, width, height, Rect())
+    }
+
+    // Compress the spacing to fit the strip, but scale each control uniformly so sticks stay round.
+    private fun fitOverlayInDock(elements: List<InputSurfaceElement>, frameWidth: Int, frameHeight: Int,
+        width: Int, height: Int, safe: Rect,
+    ): List<InputSurfaceElement> {
+        if (elements.isEmpty()) return elements
+        val left = elements.minOf { it.x }
+        val right = elements.maxOf { it.x + it.width }
+        val top = elements.minOf { it.y }
+        val bottom = elements.maxOf { it.y + it.height }
+        val spanX = (max(1f, right) - min(0f, left)).coerceAtLeast(.001f)
+        val spanY = (bottom - top).coerceAtLeast(.001f)
+        val w = (width - safe.left - safe.right).coerceAtLeast(0).toFloat()
+        val h = (height - safe.top - safe.bottom).coerceAtLeast(0).toFloat()
+        val sx = w / spanX
+        val sy = min(h / spanY, frameHeight.toFloat())
+        val scale = min(sx / frameWidth, sy / frameHeight)
+        val x0 = safe.left - min(0f, left) * sx
+        val y0 = safe.top + (h - spanY * sy) / 2f - top * sy
+        return elements.map { e ->
+            val ew = e.width * frameWidth * scale
+            val eh = e.height * frameHeight * scale
+            e.copy(x = (x0 + (e.x + e.width / 2f) * sx - ew / 2f) / width,
+                y = (y0 + (e.y + e.height / 2f) * sy - eh / 2f) / height,
+                width = ew / width, height = eh / height)
         }
     }
 

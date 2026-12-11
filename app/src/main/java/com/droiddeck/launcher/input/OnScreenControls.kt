@@ -25,6 +25,14 @@ class OnScreenControls(context: Context, pad: PadBridge?, val dock: OnScreenLayo
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Placement, List<InputSurfaceElement>>) = size > PLACEMENT_CACHE
     }
     private val quickToggle = QuickToggle(context)
+    private var dockActions: View? = null
+    private var dockActionsPosition = 0 to 0
+    private var separateActions = false
+
+    internal fun addDockActions(actions: View) {
+        dockActions = actions
+        addView(actions, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+    }
     var isButtonsOnly = false
         private set
     var isQuickHidden = false
@@ -75,24 +83,26 @@ class OnScreenControls(context: Context, pad: PadBridge?, val dock: OnScreenLayo
     private data class Placement(val layout: SavedInputLayout?, val width: Int, val height: Int, val safe: Rect, val buttonsOnly: Boolean,
         val kit: PadKit?, val optional: Pair<Boolean?, Boolean?>)
 
-    private fun placed(): List<InputSurfaceElement> {
+    private fun visibleElements(width: Int, height: Int, insets: Rect): List<InputSurfaceElement> {
         val optional = OnScreenLayout.optionalControls(context)
-        val key = Placement(layout, viewWidth, viewHeight, Rect(safe), isButtonsOnly, PadKit.forOverlay(context, layout), optional)
-        return placements.getOrPut(key) {
-            OnScreenLayout.elements(context, layout, viewWidth, viewHeight, safe, isButtonsOnly, dock,
+        val key = Placement(layout, width, height, Rect(insets), isButtonsOnly, PadKit.forOverlay(context, layout), optional)
+        val elements = placements.getOrPut(key) {
+            OnScreenLayout.elements(context, layout, width, height, insets, isButtonsOnly, dock,
                 rearButtons = optional.first, trackpads = optional.second)
+        }
+        return when {
+            isPinnedOnly -> elements.filter { it.alwaysShown }
+            isQuickHidden -> elements.filter { it.id == "builtin:keyboard" || it.alwaysShown }
+            else -> elements
         }
     }
 
     private fun render() {
-        val elements = placed()
-        surface.updateCustomLayout(when {
-            isPinnedOnly -> elements.filter { it.alwaysShown }
-            isQuickHidden -> elements.filter { it.id == "builtin:keyboard" || it.alwaysShown }
-            else -> elements
-        })
+        val insets = if (separateActions) Rect(safe.left, safe.top, safe.right, 0) else safe
+        surface.updateCustomLayout(visibleElements(viewWidth, viewHeight, insets))
         quickToggle.visibility = if (isButtonsOnly || isPinnedOnly || layout == null || dock != null) GONE else VISIBLE
         refreshAppearance()
+        if (dockActions != null) requestLayout()
     }
 
     private fun refreshAppearance() {
@@ -105,19 +115,52 @@ class OnScreenControls(context: Context, pad: PadBridge?, val dock: OnScreenLayo
     }
 
     fun takesTouchAt(x: Float, y: Float) = surface.takesTouchAt(x, y) ||
-        quickToggle.visibility == VISIBLE && x >= quickToggle.left && x < quickToggle.right && y >= quickToggle.top && y < quickToggle.bottom
+        hits(quickToggle, x, y) || dockActions?.let { hits(it, x, y) } == true
+
+    private fun hits(view: View, x: Float, y: Float): Boolean =
+        view.visibility == VISIBLE && x >= view.left && x < view.right && y >= view.top && y < view.bottom
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        val actions = dockActions ?: return
+        val (x, y) = dockActionsPosition
+        actions.layout(x, y, x + actions.measuredWidth, y + actions.measuredHeight)
+    }
     fun releaseAll() = surface.releaseInputs()
     fun reload() { releaseAll(); placements.clear(); render() }
 
+    private fun resizeSurface(width: Int, height: Int, separate: Boolean = false) {
+        if (width == viewWidth && height == viewHeight && separate == separateActions) return
+        viewWidth = width
+        viewHeight = height
+        separateActions = separate
+        render()
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val w = MeasureSpec.getSize(widthMeasureSpec)
-        val h = MeasureSpec.getSize(heightMeasureSpec)
-        if (w != viewWidth || h != viewHeight) {
-            viewWidth = w
-            viewHeight = h
-            render()
+        val actions = dockActions
+        if (actions == null) {
+            resizeSurface(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            return
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val w = measuredWidth
+        val h = measuredHeight
+        val safeWidth = (w - safe.left - safe.right).coerceAtLeast(0)
+        val safeHeight = (h - safe.top - safe.bottom).coerceAtLeast(0)
+        actions.measure(MeasureSpec.makeMeasureSpec(safeWidth, MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(safeHeight, MeasureSpec.AT_MOST))
+        val gap = (4 * resources.displayMetrics.density).toInt()
+        val elements = visibleElements(w, h, safe)
+        val shown = layout?.style?.shown(elements) ?: elements
+        val inline = OnScreenLayout.dockActionsPosition(shown, w, h, safe,
+            actions.measuredWidth, actions.measuredHeight, gap)
+        val rowTop = (h - safe.bottom - actions.measuredHeight).coerceAtLeast(0)
+        dockActionsPosition = inline ?: (safe.left + (safeWidth - actions.measuredWidth) / 2 to rowTop)
+        resizeSurface(w, if (inline != null) h else (rowTop - gap).coerceAtLeast(0), separate = inline == null)
+        surface.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(viewHeight, MeasureSpec.EXACTLY))
     }
 
     override fun onDetachedFromWindow() { releaseAll(); super.onDetachedFromWindow() }

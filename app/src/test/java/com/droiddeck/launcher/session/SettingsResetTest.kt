@@ -3,6 +3,8 @@ package com.droiddeck.launcher.session
 import android.content.Context
 import com.droiddeck.launcher.core.AppUiPrefs
 import com.droiddeck.launcher.gpu.FrameGen
+import com.droiddeck.launcher.input.DeckPanel
+import com.droiddeck.launcher.input.UnfoldedLayout
 import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.InputAction
 import com.droiddeck.launcher.input.InputControl
@@ -37,7 +39,21 @@ class SettingsResetTest {
         SessionPrefs.setPenSetting(app, "pen", SessionPrefs.PEN_TOUCH)
         SessionPrefs.setPenSetting(app, "penButton", SessionPrefs.PEN_BUTTON_OFF)
         SessionPrefs.setPenSeen(app)
+        assertFalse(SessionPrefs.unfoldedControlsWithController(app))
         SessionPrefs.setUnfoldedControlsWithController(app, true)
+        assertTrue(SessionPrefs.unfoldedControlsWithController(app))
+        assertEquals(UnfoldedLayout.GAMEPAD, SessionPrefs.unfoldedLayout(app))
+        SessionPrefs.setDeckPanel(app, DeckPanel.RIGHT)
+        assertEquals(UnfoldedLayout.GAMEPAD, SessionPrefs.unfoldedLayout(app))
+        SessionPrefs.setUnfoldedControlsSecondScreen(app, false)
+        SessionPrefs.setUnfoldedLayout(app, UnfoldedLayout.STEAM_CONTROLLER)
+        assertEquals(UnfoldedLayout.STEAM_CONTROLLER, SessionPrefs.unfoldedLayout(app))
+        assertFalse(SessionPrefs.unfoldedControlsSecondScreen(app))
+        SessionPrefs.setUnfoldedControlsSecondScreen(app, true)
+        assertTrue(SessionPrefs.unfoldedControlsSecondScreen(app))
+        assertEquals(DeckPanel.RIGHT, SessionPrefs.deckPanel(app))
+        SessionPrefs.setUnfoldedControlsPercent(app, 40)
+        assertEquals(40, SessionPrefs.unfoldedControlsPercent(app))
         SessionPrefs.setNoXalia(app, false)
         session.edit().putInt("fpsLimit.steam", 30).commit()
         SessionPrefs.setHdr(app, SessionService.MODE_DESKTOP, true)
@@ -63,7 +79,12 @@ class SettingsResetTest {
         assertEquals(500, SessionPrefs.backDoubleTapMs(app))
         assertEquals(SessionPrefs.Pen(), SessionPrefs.pen(app))
         assertTrue(SessionPrefs.penSeen(app))
+        assertFalse(session.contains("unfoldedControlsWithController"))
         assertFalse(SessionPrefs.unfoldedControlsWithController(app))
+        assertEquals(UnfoldedLayout.GAMEPAD, SessionPrefs.unfoldedLayout(app))
+        assertEquals(DeckPanel.RIGHT, SessionPrefs.deckPanel(app))
+        assertFalse(SessionPrefs.unfoldedControlsSecondScreen(app))
+        assertEquals(0, SessionPrefs.unfoldedControlsPercent(app))
         assertTrue(SessionPrefs.noXalia(app))
         assertFalse(session.contains("fpsLimit.steam"))
         assertFalse(SessionPrefs.hdr(app, SessionService.MODE_DESKTOP))
@@ -85,6 +106,40 @@ class SettingsResetTest {
         assertEquals(AppUiPrefs.DEFAULT_SCALE, AppUiPrefs.scale(app))
         assertEquals(FrameGen.Mode.OFF.engine, FrameGen.engine(app))
         assertFalse(prefs("steam_touch").contains("gyro"))
+    }
+
+    @Test fun anUnsetDockScreenFollowsTheMigratedLayoutButAnExplicitMainScreenWins() {
+        assertFalse(SessionPrefs.unfoldedControlsSecondScreen(app))
+        for (legacy in listOf(
+            mapOf("deckPanel" to DeckPanel.GRIPS.id),
+            mapOf("unfoldedControlsPanel" to "deck-controls", "unfoldedDeckPanel" to DeckPanel.GRIPS.id),
+        )) {
+            session.edit().clear().apply { legacy.forEach { (key, id) -> putString(key, id) } }.commit()
+            assertEquals(UnfoldedLayout.GRIPS, SessionPrefs.unfoldedLayout(app))
+            assertTrue(SessionPrefs.unfoldedControlsSecondScreen(app))
+            SessionPrefs.setUnfoldedControlsSecondScreen(app, false)
+            assertFalse(SessionPrefs.unfoldedControlsSecondScreen(app))
+            assertEquals(UnfoldedLayout.GRIPS, SessionPrefs.unfoldedLayout(app))
+        }
+    }
+
+    @Test fun aDeckPanelEditBeforeTheFirstDockReadPreservesTheInitialDockPreferences() {
+        for ((legacy, explicitScreen) in listOf(null to null, DeckPanel.GRIPS to null, DeckPanel.GRIPS to false,
+            null to true)) {
+            session.edit().clear().apply {
+                legacy?.let { putString("deckPanel", it.id) }
+                explicitScreen?.let { putBoolean("unfoldedControlsSecondScreen", it) }
+            }.commit()
+            SessionPrefs.setDeckPanel(app, DeckPanel.RIGHT)
+
+            val layout = if (legacy == null) UnfoldedLayout.GAMEPAD else UnfoldedLayout.GRIPS
+            val second = explicitScreen ?: (legacy != null)
+            assertEquals(layout.id, session.getString("unfoldedLayout", null))
+            assertTrue(session.contains("unfoldedControlsSecondScreen"))
+            assertEquals(second, SessionPrefs.unfoldedControlsSecondScreen(app))
+            assertEquals(layout, SessionPrefs.unfoldedLayout(app))
+            assertEquals(DeckPanel.RIGHT, SessionPrefs.deckPanel(app))
+        }
     }
 
     @Test fun menuFanOffComesBackOn() {

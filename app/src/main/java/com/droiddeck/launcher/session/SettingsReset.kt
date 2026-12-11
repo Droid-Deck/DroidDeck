@@ -6,6 +6,7 @@ import com.droiddeck.launcher.core.DownloadSource
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.InputProfiles
+import com.droiddeck.launcher.input.UnfoldedLayout
 import com.droiddeck.launcher.runtime.LinuxRuntime
 
 object SettingsReset {
@@ -17,7 +18,7 @@ object SettingsReset {
         "soundtracksIngame", "gameStoresSpeedTier", "gameStoresParallel", "storesOpenTab", "storesShowMature",
         "storesInstallLanguage",
         "hud", "hudDeck", "hudFps", "hudBattery", "hudGraph", "hudColor", "hudOpacity", "__KEEP_droidDeckHud__", "__KEEP_droidDeckHudPos__", "backHold", "dockedMenuController", "backActionsInverted", "backDoubleTapMs", "touch", "pen", "penButton", "osc", "shape", "steamController",
-        "gamepadLeft", "gamepadRight", "pipAutoEnter", "unfoldedControls", "unfoldedControlsWithController",
+        "gamepadLeft", "gamepadRight", "pipAutoEnter", "unfoldedControls", "unfoldedControlsWithController", "unfoldedControlsPercent", "unfoldedLayout", "unfoldedControlsSecondScreen", "unfoldedControlsPanel", "unfoldedDeckPanel",
         "stretch16x9", "avoidNotch", "picturePosition", "picturePosition.portrait", "picturePosition.landscape", "integerScaling", "railLabels", "developerTools", "navTabOrder", "navTabShelved", "navTabHidden", "drawerPageOrder", "drawerPageHidden", "drawerSections", "pcKeyboardSize", "pcKeyboardOpacity", "pcKeyboardHiddenKeys",
         "gpuDriverMode", "androidDriver", "linuxDriver", "linuxDriver.steam", "linuxDriver.desktop",
         "tuSysmem", "glThread", "noGlError", "zinkLazy", "mangoapp", "gpuClockPin", "gamescopeRealtime", "producerAcquireFences", "paceCores",
@@ -42,7 +43,10 @@ object SettingsReset {
         if (!SessionPrefs.setGameDebugLogsEnabled(context, false)) return false
         var ok = true
         val session = context.getSharedPreferences("session", Context.MODE_PRIVATE)
-        session.edit().apply { session.all.keys.filter { isSessionSetting(it) }.forEach { remove(it) } }.commit()
+        session.edit().apply {
+            session.all.keys.filter { isSessionSetting(it) }.forEach { remove(it) }
+            putString("unfoldedLayout", UnfoldedLayout.GAMEPAD.id)
+        }.commit()
         BuildWatermarkSetting.setEnabled(context, true)
         com.droiddeck.launcher.power.GameSpaceFan.setEnabled(context, true)
         ControllerPrefs.resetAll(context)

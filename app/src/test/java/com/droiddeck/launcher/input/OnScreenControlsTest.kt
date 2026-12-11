@@ -35,6 +35,32 @@ class OnScreenControlsTest {
         target.layout(0, 0, 1000, 600)
     }
 
+    @Test fun dockActionsReserveASeparateRowOnlyWhenTheLayoutIsFull() {
+        val docked = OnScreenControls(context, null, OnScreenLayout.Dock(false, false, overlayFrame = 1000 to 600))
+        val actions = object : View(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                setMeasuredDimension(resolveSize(96, widthMeasureSpec), resolveSize(48, heightMeasureSpec))
+            }
+        }
+        val full = InputSurfaceElement(InputControl.A, 0f, 0f, 1f, 1f, id = "full")
+        val layout = SavedInputLayout("full", "Full", listOf(full), aspect = ASPECT)
+        docked.addDockActions(actions)
+        docked.updateLayout(layout)
+        measure(docked)
+        assertTrue("surface height: ${docked.inputSurface.height}", docked.inputSurface.height in 1 until 600)
+        assertTrue(docked.inputSurface.bottom <= actions.top)
+        assertEquals(48, actions.height)
+        assertTrue(actions.bottom <= 600)
+        assertTrue(docked.inputSurface.takesTouchAt(500f, docked.inputSurface.height / 2f))
+        assertFalse(docked.inputSurface.takesTouchAt(500f, actions.top.toFloat()))
+
+        docked.updateLayout(layout.copy(elements = listOf(full.copy(width = .25f, height = .25f))))
+        measure(docked)
+        assertEquals(600, docked.inputSurface.height)
+        assertEquals(452, actions.left)
+        assertTrue(actions.top < 48)
+    }
+
     @Test fun independentFingersHoldStickAndButtonAndCancelReleasesBoth() {
         touch(MotionEvent.ACTION_DOWN, 3 to (200f to 300f))
         touch(MotionEvent.ACTION_MOVE, 3 to (245f to 300f))
