@@ -13,13 +13,14 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+import xml.etree.ElementTree as ElementTree
 
 GAME_PREFIX = "DROIDDECK_GAME_"
-GAME_SPLIT_KEYS = ("TU_DEBUG", "MESA_NO_ERROR")
+GAME_SPLIT_KEYS = ("TU_DEBUG", "MESA_NO_ERROR", "DROIDDECK_GAME_FRAME_ACQUIRE")
 CHROMIUM_FILES = {"chrome-sandbox", "chrome_100_percent.pak", "v8_context_snapshot.bin"}
 SYNC_KEYS = ("DD_SYNC", "DD_SYNC_FALLBACK", "DD_FSYNC_FIRST", "DD_SYNC_MIN_NOFILE", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "PROTON_NO_NTSYNC", "WINEESYNC")
 SEED_REDISTS = "/usr/local/bin/droiddeck-seed-redists"
-PACK_KEYS = ("WINESERVER", "DD_SYNC_PACK", "WINEESYNC", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC")
+PACK_KEYS = ("WINESERVER", "DD_SYNC_PACK", "WINEESYNC", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "DD_SEMPOOL")
 GAME_DEBUG = runpy.run_path(str(Path(__file__).with_name("droiddeck-game-debug")))
 game_debug_channels = GAME_DEBUG["game_debug_channels"]
 apply_game_debug_logs = GAME_DEBUG["apply_game_debug_logs"]
@@ -66,6 +67,93 @@ DOTNET_FEX = {
     "FEX_HALFBARRIERTSOENABLED": "1",
     "FEX_X87REDUCEDPRECISION": "0",
 }
+STABILITY_FEX = dict(DOTNET_FEX, FEX_MULTIBLOCK="0")
+# Microsoft's original Xbox releases for PC run its emulator (Emu.exe). The switches turn on fixes in the builds of
+# DroidDeck-Bionic's Wine, FEX and VKD3D-Proton made for it, each off by default: Wine delivers the Windows 11 special
+# APCs the emulator interrupts its CPU threads with; FEX keeps the x87 state across those interrupts, checks for one in
+# a loop that branches back into its own block, and maps an image without a lock order that deadlocks; Wine gives the
+# boot video's types a display aperture and reports a 0 timer resolution (DXVK's vblank wait otherwise spins a core);
+# VKD3D-Proton presents frames DXVK drew through D3D11On12 and maps the packed 4:2:2 video formats. FEX keeps
+# DOTNET_FEX (the emulator's menu is .NET) without vector and memcpy TSO and with reduced x87 precision: on an
+# Adreno 750 the emulator's menus ran at ~58 fps instead of ~35.
+XBOX_BACK_COMPAT_IDENTITY = "xbox360backwardcompatibil"
+XBOX_BACK_COMPAT_ENV = dict(
+    DOTNET_FEX,
+    FEX_VECTORTSOENABLED="0",
+    FEX_MEMCPYSETTSOENABLED="0",
+    FEX_X87REDUCEDPRECISION="1",
+    WINE_SPECIAL_APC_INTERRUPT="1",
+    FEX_SYNCX87CONTEXT="1",
+    FEX_LOOPSUSPENDCHECK="1",
+    FEX_SAFEIMAGEMAP="1",
+    WINE_MF_DISPLAY_APERTURE="1",
+    WINE_PRECISE_SLEEP="1",
+    VKD3D_INTEROP_PRESENT="1",
+    VKD3D_PACKED_422="1",
+)
+PSPC_SDK_FILES = {"install_pspc_sdk_runtime.bat", "pspcsdkruntimeinstaller.msi", "pspcsdkruntimemanager.msi"}
+# Setup loader offset-table IDs, as innoextract's known_setup_loader_versions lists them. Loaders
+# from 5.1.5 keep the table in a resource; older ones also put "Inno" at file offset 0x30.
+INNO_LOADER_IDS = (b"rDlPtS", b"nS5W7dT\x83\xaa\x1b\x0fj")
+INNO_RESOURCE_LIMIT = 4 << 20
+
+
+def is_inno_setup(path):
+    try:
+        with open(path, "rb") as exe:
+            head = exe.read(4096)
+            if head[:2] != b"MZ":
+                return False
+            if head[0x30:0x34] == b"Inno":
+                return True
+            pe = int.from_bytes(head[0x3C:0x40], "little")
+            if head[pe:pe + 4] != b"PE\0\0" or int.from_bytes(head[pe + 4:pe + 6], "little") != 0x14C:
+                return False
+            count = int.from_bytes(head[pe + 6:pe + 8], "little")
+            table = pe + 24 + int.from_bytes(head[pe + 20:pe + 22], "little")
+            for entry in range(table, table + 40 * count, 40):
+                if head[entry:entry + 8].rstrip(b"\0") == b".rsrc":
+                    exe.seek(int.from_bytes(head[entry + 20:entry + 24], "little"))
+                    size = int.from_bytes(head[entry + 16:entry + 20], "little")
+                    resources = exe.read(min(size, INNO_RESOURCE_LIMIT))
+                    return any(marker in resources for marker in INNO_LOADER_IDS)
+    except OSError:
+        pass
+    return False
+
+
+STORE_LAUNCHER = ".droiddeck-launch.bat"
+STORE_SIDECAR = ".droiddeck-store.json"
+
+
+def store_game_exe(exe):
+    if os.path.basename(exe).lower() != STORE_LAUNCHER:
+        return exe
+    folder = os.path.dirname(exe)
+    try:
+        with open(os.path.join(folder, STORE_SIDECAR), encoding="utf-8") as source:
+            sidecar = json.load(source)
+    except (OSError, ValueError):
+        return exe
+    target = sidecar.get("exe") if isinstance(sidecar, dict) else None
+    if not isinstance(target, str) or not target.strip() or "\0" in target:
+        return exe
+    normalized = target.replace("\\", "/")
+    if ":" in normalized or normalized.startswith("/") or ".." in normalized.split("/"):
+        return exe
+    relative = os.path.normpath(normalized)
+    if os.path.isabs(relative) or relative in (".", "..") or relative.startswith(".." + os.sep):
+        return exe
+    candidate = os.path.join(folder, relative)
+    if not os.path.isfile(candidate):
+        return exe
+    root = os.path.realpath(folder)
+    try:
+        if os.path.commonpath((root, os.path.realpath(candidate))) != root:
+            return exe
+    except ValueError:
+        return exe
+    return candidate
 
 
 def game_files(exe):
@@ -86,14 +174,50 @@ def game_files(exe):
     return names
 
 
+def unreal_binary_files(exe):
+    project = os.path.splitext(os.path.basename(exe))[0]
+    try:
+        with os.scandir(os.path.join(os.path.dirname(exe), project, "Binaries", "Win64")) as folder:
+            return {entry.name.lower() for entry in folder}
+    except OSError:
+        return set()
+
+
+def xbox_identity(exe):
+    """The identity name in the MicrosoftGame.config of the Xbox package the executable is in, or ""."""
+    folder = os.path.dirname(exe)
+    for _ in range(4):
+        # The Xbox store accepts the file name in any case (XboxManifest.read).
+        name = "MicrosoftGame.config"
+        if not os.path.isfile(os.path.join(folder, name)):
+            try:
+                name = next((entry for entry in sorted(os.listdir(folder)) if entry.lower() == "microsoftgame.config"), name)
+            except OSError:
+                pass
+        try:
+            with open(os.path.join(folder, name), "rb") as source:
+                root = ElementTree.fromstring(source.read(1 << 20))
+        except (OSError, ElementTree.ParseError):
+            root = None
+        if root is not None:
+            return next((node.get("Name", "") for node in root.iter() if node.tag.rsplit("}", 1)[-1] == "Identity"), "")
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            break
+        folder = parent
+    return ""
+
+
 class Game:
 
     def __init__(self, exe, args, app_id=""):
+        exe = store_game_exe(exe)
         self.exe = exe
         self.args = args
         self.app_id = app_id
         self.stem = os.path.splitext(os.path.basename(exe))[0].lower()
         self.files = game_files(exe)
+        self.xbox_back_compat = os.path.isabs(exe) and xbox_identity(exe).lower().startswith(XBOX_BACK_COMPAT_IDENTITY)
 
     def has_arg(self, name):
         return any(a == name or a.startswith(name + "=") for a in self.args)
@@ -113,8 +237,14 @@ def is_godot(game):
 
 @fix
 def dotnet_memory_ordering(game):
-    if "coreclr.dll" in game.files:
+    if "coreclr.dll" in game.files and not game.xbox_back_compat:
         return DOTNET_FEX, [], ".NET runtime: FEX with full TSO"
+
+
+@fix
+def xbox_back_compat(game):
+    if game.xbox_back_compat:
+        return XBOX_BACK_COMPAT_ENV, [], "Original Xbox game: emulator fixes on, FEX with load/store TSO and reduced x87 precision"
 
 
 @fix
@@ -186,9 +316,21 @@ def arkham_city_x87(game):
 
 
 @fix
+def playstation_pc_sdk_x87(game):
+    if PSPC_SDK_FILES & (game.files | unreal_binary_files(game.exe)):
+        return {"FEX_X87REDUCEDPRECISION": "0"}, [], "PlayStation PC SDK: FEX with full x87 precision"
+
+
+@fix
 def split_second_x87_fip(game):
     if game.app_id == "297860" or game.stem == "splitsecond":
         return {"FEX_JITFEATURES": "enablex87fip"}, [], "Split/Second: FEX x87 FIP emulation on (its SecuROM stops with error 8016 without it)"
+
+
+@fix
+def inno_setup_stability(game):
+    if is_inno_setup(game.exe):
+        return STABILITY_FEX, [], "Inno Setup installer: FEX Stability settings (under Performance + TSO the 32-bit setup stub corrupts its own paths)"
 
 
 @fix
@@ -233,6 +375,25 @@ def names_module(overrides, names):
     return False
 
 
+def mono_runtime(exe):
+    exe = store_game_exe(exe)
+    folder = os.path.dirname(exe)
+    data = os.path.join(folder, os.path.splitext(os.path.basename(exe))[0] + "_Data")
+    candidates = [os.path.join(base, "MonoBleedingEdge", "EmbedRuntime", name)
+                  for base in (folder, data) for name in ("mono-2.0-bdwgc.dll", "mono-2.0-sgen.dll")]
+    candidates += [os.path.join(data, "Mono", "mono.dll"), os.path.join(data, "Mono", "EmbedRuntime", "mono.dll")]
+    return any(os.path.isfile(path) for path in candidates)
+
+
+def mono_code_tracking(exe, env):
+    # Mono rewrites a call site in its generated code after the first call. Without code tracking FEX never sees
+    # those writes, and FEX's Mono support needs it too, so calls kept going through Mono's trampolines: in
+    # ULTRAKILL that was about half of the main thread's emulated time. A preset's "none" gains Mono nothing.
+    if env.get("FEX_SMCCHECKS", "").strip().lower() == "none" and mono_runtime(exe):
+        env["FEX_SMCCHECKS"] = "mtrack"
+        return "Mono: FEX tracks code changes (FEX_SMCCHECKS=mtrack instead of none)"
+
+
 def keyboard_helper_off(env):
     if env.get("SteamDeck") == "1" or names_module(env.get("WINEDLLOVERRIDES"), {"tabtip.exe"}):
         return None
@@ -273,7 +434,7 @@ def with_system_settings(text, settings):
 
 # The game ignores -ini: overrides and deletes a writable Engine.ini after reading it, so this runs at every launch.
 def dragon_quest_monsters_4_mesh_detail(exe, env):
-    project = Path(exe).stem.split("-", 1)[0]
+    project = Path(store_game_exe(exe)).stem.split("-", 1)[0]
     if not project.lower().startswith("dragonquestmonsters4"):
         return
     prefix = Path(env.get("STEAM_COMPAT_DATA_PATH", "/nonexistent")) / "pfx"
@@ -398,7 +559,7 @@ def zomboid_rewrite(node):
 def project_zomboid_jvm(command):
     if len(command) <= 2:
         return
-    exe = Path(command[2])
+    exe = Path(store_game_exe(command[2]))
     if not exe.stem.lower().startswith("projectzomboid"):
         return
     settings = exe.with_suffix(".json")
@@ -721,12 +882,15 @@ def apply_config(env, config, app_id, fixes=None):
 
 
 def render_path_defaults(command, env):
-    if len(command) < 3 or command[1] != "waitforexitandrun" or Path(command[2]).name.lower() != "spintires.exe":
+    if len(command) < 3 or command[1] != "waitforexitandrun":
+        return None
+    exe = Path(store_game_exe(command[2]))
+    if exe.name.lower() != "spintires.exe":
         return None
     own = env.get("DXVK_CONFIG", "")
     if re.search(r"(?:^|;)\s*dxvk\.tilerMode\s*=", own) or env.get("DXVK_CONFIG_FILE"):
         return None
-    if Path("dxvk.conf").is_file() or Path(command[2]).with_name("dxvk.conf").is_file():
+    if Path("dxvk.conf").is_file() or exe.with_name("dxvk.conf").is_file():
         return None
     driver = env.get("VK_DRIVER_FILES", env.get("VK_ICD_FILENAMES", ""))
     if Path(driver).parent.name != "DD-Turnip_v0.4.0":
@@ -1005,6 +1169,415 @@ def directaudio_settings(env):
         if name.startswith("AUDIO_DIRECT_"):
             env["BANNER_" + name] = value
     return env
+
+
+# The in-game upscaler (tools/upscale, ported from Winlator-NeuralScale, GPL-3.0): bridge DLLs stand in for the
+# game's DLSS / FidelityFX / FSR 2/3 / XeSS DLLs and hand each frame to VK_LAYER_DROIDDECK_upscale. The app keeps
+# the game's choice in DROIDDECK_UPSCALE_MODE (fsr, dlss, native) and DROIDDECK_UPSCALE_ENGINE/_SHARPNESS/_NPU_SYNC.
+UPSCALE_ROOT = "/usr/local/lib/droiddeck-upscale"
+UPSCALE_RUN = "/run/droiddeck-hud/upscale"
+UPSCALE_MODES = ("fsr", "dlss", "native")
+UPSCALE_ENGINES = ("fsr4_1_lite_gpu", "fsr4_1_full_gpu", "xess3_gpu", "fsr3_gpu", "sgsr2_gpu", "fsr4_1_full_npu",
+                   "fsr4_1_lite_npu")
+# fsr4_0_npu: saved before full FSR 4.1 replaced FSR 4.0 on the NPU.
+UPSCALE_ENGINE_ALIASES = {"fsr4_0_npu": "fsr4_1_full_npu"}
+UPSCALE_NPU_FALLBACK = {"fsr4_1_full_npu": "fsr4_1_full_gpu", "fsr4_1_lite_npu": "fsr4_1_lite_gpu"}
+UPSCALE_FSR_DLLS = ("libxess", "ffx_fsr3upscaler_x64", "ffx_fsr2_api_x64", "amd_fidelityfx_vk", "amd_fidelityfx_dx12",
+                    "amd_fidelityfx_upscaler_vk", "amd_fidelityfx_upscaler_dx12", "amd_fidelityfx_loader_dx12")
+UPSCALE_DLSS_DLLS = ("nvngx", "_nvngx", "nvngx_dlss", "nvapi64")
+UPSCALE_XESS = "wl_xess_official.dll"
+NV_SIGNATURE_OVERRIDE = "{41FCC608-8496-4DEF-B43E-7D9BD675A6FF}"
+# CurrentControlSet is a link to ControlSet001 in Wine's registry, so only ControlSet001 is written.
+NGX_KEYS = ("Software\\NVIDIA Corporation\\Global\\NGXCore",
+            "System\\ControlSet001\\Services\\nvlddmkm\\NGXCore")
+NGX_SIGNATURE_KEYS = ("Software\\NVIDIA Corporation\\Global",
+                      "System\\ControlSet001\\Services\\nvlddmkm")
+
+
+def upscale_registry(prefix):
+    """NVIDIA's NGX core location and its signature override, which DLSS games read to load nvngx.dll (DLSS mode only)."""
+    path = os.path.join(prefix, "pfx", "system.reg")
+    if not os.path.isfile(path):
+        return False
+    with open(path, encoding="utf-8", errors="replace") as reg:
+        text = reg.read()
+    # Section names in Wine's registry files double their backslashes.
+    present = {line[1:line.find("]")].replace("\\\\", "\\").lower()
+               for line in text.splitlines() if line.startswith("[") and "]" in line}
+    stamp = int(time_now())
+    added = []
+    for key in NGX_KEYS:
+        if key.lower() not in present:
+            added.append("[%s] %d\n\"Enable\"=dword:00000001\n\"FullPath\"=\"C:\\\\windows\\\\system32\"\n"
+                         "\"NGXPath\"=\"C:\\\\windows\\\\system32\"\n" % (key.replace("\\", "\\\\"), stamp))
+    for key in NGX_SIGNATURE_KEYS:
+        if key.lower() not in present:
+            added.append("[%s] %d\n\"%s\"=hex:01\n" % (key.replace("\\", "\\\\"), stamp, NV_SIGNATURE_OVERRIDE))
+    if not added:
+        return False
+    with open(path, "a", encoding="utf-8") as reg:
+        reg.write("\n" + "\n".join(added))
+    return True
+
+
+def time_now():
+    import time
+    return time.time()
+
+
+def upscale_same_file(source, target):
+    """True when target is a file with source's bytes."""
+    if not (os.path.isfile(target) and os.path.isfile(source)) or os.path.getsize(target) != os.path.getsize(source):
+        return False
+    with open(source, "rb") as a, open(target, "rb") as b:
+        return a.read() == b.read()
+
+
+def upscale_link(source, target, hard_link=True):
+    """target = source's bytes: a hard link when both are on one file system (and hard_link), else a copy. Kept when
+    equal."""
+    if upscale_same_file(source, target):
+        return
+    staged = target + ".droiddeck-tmp"
+    if os.path.lexists(staged):
+        os.unlink(staged)
+    try:
+        if not hard_link:
+            raise OSError("copy wanted")
+        os.link(source, staged)
+    except OSError:
+        with open(source, "rb") as src, open(staged, "wb") as dst:
+            while True:
+                chunk = src.read(1 << 20)
+                if not chunk:
+                    break
+                dst.write(chunk)
+    os.replace(staged, target)
+
+
+# DLSS games load nvapi64.dll and NGX's core from system32 only (NGXCore FullPath is C:\windows\system32), which
+# the bridge folder on WINEDLLPATH does not answer. Wine copies the bridges there only when a prefix is created with
+# the upscaler already on; Bright Memory: Infinite's prefix predates it: "Failed to initialize NVAPI", then NGX
+# "failed to load C:\windows\system32\_nvngx.dll". With these four in system32 NGX reports "DLSS supported 1".
+UPSCALE_NGX_FILES = ("nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll")
+UPSCALE_NGX_SAVED = ".droiddeck-saved"
+UPSCALE_NGX_RECORD = ".droiddeck-upscale-ngx"
+
+
+def upscale_file_digest(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def upscale_ngx_files(prefix, bridges, dlss):
+    """DLSS mode: the bridge's NVAPI and NGX DLLs as files in the prefix's system32, each copy's SHA-256 kept in
+    pfx/.droiddeck-upscale-ngx. Other modes: our copies go (the recorded ones, also after a newer bridge pack, or
+    ones equal to the staged bridge), so a game taken out of DLSS mode no longer sees the NVIDIA stand-in (other
+    files there, and ours something else replaced since, are left alone)."""
+    system32 = os.path.join(prefix, "pfx", "drive_c", "windows", "system32")
+    if not os.path.isdir(system32):
+        return False
+    record = os.path.join(prefix, "pfx", UPSCALE_NGX_RECORD)
+    try:
+        with open(record) as f:
+            owned = dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line)
+    except (OSError, ValueError):
+        owned = {}
+    before = dict(owned)
+    for name in UPSCALE_NGX_FILES:
+        source = os.path.join(bridges, "x86_64-windows", name)
+        target = os.path.join(system32, name)
+        saved = target + UPSCALE_NGX_SAVED
+        if dlss:
+            if os.path.isfile(source):
+                # Someone else's file there (e.g. Proton's dxvk-nvapi nvapi64.dll) is kept aside and comes back when
+                # the game leaves DLSS mode.
+                recorded = owned.get(name)
+                if (os.path.isfile(target) and not upscale_same_file(source, target)
+                        and not (recorded and upscale_file_digest(target) == recorded)):
+                    os.replace(target, saved)
+                # A copy, not a hard link: something writing over the prefix's nvapi64.dll in place must not change
+                # DroidDeck's staged bridge.
+                upscale_link(source, target, hard_link=False)
+                owned[name] = upscale_file_digest(target)
+            continue
+        recorded = owned.pop(name, None)
+        if not os.path.isfile(target):
+            # Our copy never landed (e.g. the disk filled up after the original was set aside): put the original back.
+            if os.path.isfile(saved) and not os.path.lexists(target):
+                os.replace(saved, target)
+            continue
+        if (recorded and upscale_file_digest(target) == recorded) or upscale_same_file(source, target):
+            os.unlink(target)
+            if os.path.isfile(saved):
+                os.replace(saved, target)
+    if owned != before:
+        if owned:
+            staged = record + ".%d" % os.getpid()
+            with open(staged, "w") as f:
+                f.write("".join("%s=%s\n" % item for item in sorted(owned.items())))
+            os.replace(staged, record)
+        else:
+            os.unlink(record)
+    return True
+
+
+def upscale_xess(prefix, data):
+    """Intel's XeSS runtime beside the bridge: libxess.dll loads wl_xess_official.dll from system32. A hard link
+    when the prefix is on the same file system as the data, else a copy."""
+    source = os.path.join(data, "xess", UPSCALE_XESS)
+    if not os.path.isfile(source):
+        return "XeSS runtime not downloaded"
+    upscale_link(source, os.path.join(prefix, "pfx", "drive_c", "windows", "system32", UPSCALE_XESS))
+    return None
+
+
+def upscale_control(engine, sharpness, npu_sync, run=None):
+    """The live switch file the layer polls, written from this game's settings at every launch: a file left by the
+    previous game (or the in-game menu) would otherwise win over them."""
+    run = run or UPSCALE_RUN
+    os.makedirs(run, exist_ok=True)
+    staged = os.path.join(run, "ctrl.%d" % os.getpid())
+    with open(staged, "w") as f:
+        f.write("enabled=1\nbackend=%s\nsharpness=%.2f\nnpu_sync=%d\n" % (engine, sharpness / 100.0, 1 if npu_sync else 0))
+    os.replace(staged, os.path.join(run, "ctrl"))
+
+
+# Auto mode (nothing stored, or "auto"; ported from Bannerlator b9c9800c): the upscaler goes on at launch when the game
+# folder has the DLLs the bridges replace; DLSS mode (NVIDIA spoof) only with DLSS files. The scan looks in the EXE
+# folder a few levels down (Unity keeps plugins in <Game>_Data/Plugins) and, for Unreal games, in <Game>/Plugins and
+# <root>/Engine/Plugins; it skips data-only folders and stops after 800 folders or 1.5 s (SD card, network drive).
+UPSCALE_SCAN_DLSS = ("nvngx_dlss.dll",)
+UPSCALE_SCAN_XESS = ("libxess.dll",)
+UPSCALE_SCAN_FSR = ("ffx_fsr3upscaler_x64.dll", "ffx_fsr2_api_x64.dll", "amd_fidelityfx_vk.dll", "amd_fidelityfx_dx12.dll",
+                    "amd_fidelityfx_upscaler_vk.dll", "amd_fidelityfx_upscaler_dx12.dll", "amd_fidelityfx_loader_dx12.dll")
+UPSCALE_SCAN_SKIP = ("content", "resources", "source", "shaders", "intermediate", "config", "saved", "paks", "movies",
+                     "localization", "docs", "cache", "archive", "streamingassets", "videos", "audio", "sound", "music")
+UPSCALE_SCAN_EXE_DEPTH = 3
+UPSCALE_SCAN_PLUGIN_DEPTH = 7
+UPSCALE_SCAN_MAX_DIRS = 800
+UPSCALE_SCAN_BUDGET = 1.5
+
+
+def upscale_scan_roots(exe_dir):
+    """(folder, depth) pairs to look in for a game whose EXE is in exe_dir."""
+    roots = [(exe_dir, UPSCALE_SCAN_EXE_DEPTH)]
+
+    def unreal(game):
+        roots.append((os.path.join(game, "Plugins"), UPSCALE_SCAN_PLUGIN_DEPTH))
+        roots.append((os.path.join(os.path.dirname(game), "Engine", "Plugins"), UPSCALE_SCAN_PLUGIN_DEPTH))
+
+    binaries = os.path.dirname(exe_dir)
+    if os.path.basename(exe_dir).lower() == "win64" and os.path.basename(binaries).lower() == "binaries":
+        unreal(os.path.dirname(binaries))
+    else:
+        # An Unreal game started through the small EXE in its root: <root>/<Game>/Binaries/Win64 next to it.
+        try:
+            children = sorted(os.listdir(exe_dir))
+        except OSError:
+            children = []
+        for name in children:
+            game = os.path.join(exe_dir, name)
+            if os.path.isdir(os.path.join(game, "Binaries", "Win64")) and os.path.isdir(os.path.join(game, "Content")):
+                unreal(game)
+    return roots
+
+
+def upscale_scan(exe):
+    """The upscaler DLLs (lower-case names) the game of exe ships, as a sorted list. Never raises."""
+    if not exe:
+        return []
+    exe_dir = exe if os.path.isdir(exe) else os.path.dirname(exe)
+    if not os.path.isdir(exe_dir):
+        return []
+    wanted = set(UPSCALE_SCAN_DLSS + UPSCALE_SCAN_XESS + UPSCALE_SCAN_FSR)
+    found = set()
+    seen = {}  # folder -> the most levels below it that were looked at
+    dirs = 0
+    deadline = time_now() + UPSCALE_SCAN_BUDGET
+    try:
+        for root, max_depth in upscale_scan_roots(exe_dir):
+            queue = [(root, 0)]
+            while queue:
+                if dirs >= UPSCALE_SCAN_MAX_DIRS or time_now() > deadline:
+                    return sorted(found)
+                folder, depth = queue.pop(0)
+                key = os.path.realpath(folder)
+                if seen.get(key, -1) >= max_depth - depth:
+                    continue
+                seen[key] = max_depth - depth
+                dirs += 1
+                try:
+                    entries = list(os.scandir(folder))
+                except OSError:
+                    continue
+                for entry in entries:
+                    name = entry.name.lower()
+                    try:
+                        is_dir = entry.is_dir()
+                    except OSError:
+                        continue
+                    if is_dir:
+                        if depth < max_depth and name not in UPSCALE_SCAN_SKIP:
+                            queue.append((entry.path, depth + 1))
+                    elif name in wanted:
+                        found.add(name)
+    except Exception:
+        pass
+    return sorted(found)
+
+
+def upscale_scan_record(app_id, files, on, run=None, xess=False):
+    """UPSCALE_RUN/game for the app's in-game menu: which game, the upscaler DLLs it has, whether it runs with it and
+    whether Intel's XeSS runtime is in the system32 of the prefix it started from."""
+    if not app_id:
+        return
+    run = run or UPSCALE_RUN
+    try:
+        os.makedirs(run, exist_ok=True)
+        staged = os.path.join(run, "game.%d" % os.getpid())
+        with open(staged, "w") as f:
+            f.write("app=%s\nfiles=%s\nupscaler=%d\nxess=%d\n" % (app_id, ",".join(files), 1 if on else 0, 1 if xess else 0))
+        os.replace(staged, os.path.join(run, "game"))
+    except OSError:
+        pass
+
+
+def upscale_npu_now(env):
+    """NPU engines can run: the app said so at session start, or the NPU was switched on since (FastRPC is there now)."""
+    if env.get("DROIDDECK_UPSCALE_NPU") == "1":
+        return True
+    return bool(env.get("DROIDDECK_UPSCALE_HTP_ARCH")) and any(
+        os.path.exists(node) for node in ("/dev/fastrpc-cdsp", "/dev/fastrpc-cdsp-secure", "/dev/adsprpc-smd"))
+
+
+def upscale_settings(env, prefix, exe=None, app_id=None):
+    """The game's upscaler choice -> DLL overrides, bridge folder, layer switch and the files the layer reads."""
+    # The prefix the game really starts in: a game profile applied after the caller read it may have changed it.
+    prefix = (env.get("STEAM_COMPAT_DATA_PATH") or "").rstrip("/") or prefix
+    stored = (env.get("DROIDDECK_UPSCALE_MODE") or "").strip().lower()
+    # Opt-in: nothing stored is off; Auto (on when the game folder has upscaler DLLs) only when picked.
+    auto = stored == "auto"
+    files = upscale_scan(exe) if exe else []
+    if auto:
+        mode = ("dlss" if any(f in UPSCALE_SCAN_DLSS for f in files) else "fsr") if files else None
+    else:
+        mode = stored if stored in UPSCALE_MODES else None
+    bridges = UPSCALE_ROOT + "/bridges"
+    data = UPSCALE_ROOT + "/data"
+    installed = os.path.isfile(os.path.join(bridges, "x86_64-windows", "libxess.dll"))
+    auto_note = None
+    if auto and exe:
+        auto_note = ("in-game upscaler auto: the game has %s%s" % (", ".join(files), "" if mode == "dlss" else " (no DLSS files: no NVIDIA spoof)")
+                     if files else "in-game upscaler auto: off (no DLSS / XeSS / FSR files in the game folder)")
+    if mode is None or not installed:
+        upscale_scan_record(app_id, files, False)
+        if prefix:
+            try:
+                upscale_ngx_files(prefix, bridges, False)
+            except OSError:
+                pass
+        if mode is None:
+            return env, [auto_note] if auto_note else []
+        if auto:
+            return env, ["in-game upscaler auto: the game has %s but the upscaler files are not installed; launched without it"
+                         % ", ".join(files)]
+        return env, ["in-game upscaler chosen but its bridge pack is not installed; launched without it"]
+    notes = [auto_note] if auto_note else []
+    result = dict(env)
+    engine = (env.get("DROIDDECK_UPSCALE_ENGINE") or "").strip().lower()
+    engine = UPSCALE_ENGINE_ALIASES.get(engine, engine)
+    if engine not in UPSCALE_ENGINES:
+        engine = "fsr4_1_lite_gpu"
+    if engine in UPSCALE_NPU_FALLBACK:
+        if not upscale_npu_now(env):
+            notes.append("no usable NPU on this device: %s runs as %s" % (engine, UPSCALE_NPU_FALLBACK[engine]))
+            engine = UPSCALE_NPU_FALLBACK[engine]
+        elif env.get("DROIDDECK_UPSCALE_NPU") != "1":
+            result["DROIDDECK_UPSCALE_NPU"] = "1"
+            notes.append("NPU switched on since the session started: %s runs on it" % engine)
+    try:
+        sharpness = min(100, max(0, int(env.get("DROIDDECK_UPSCALE_SHARPNESS") or "55")))
+    except ValueError:
+        sharpness = 55
+    result["DROIDDECK_UPSCALE"] = "1"
+    result["DROIDDECK_UPSCALE_DIR"] = data + "/fsr4"
+    result["DROIDDECK_UPSCALE_BACKEND"] = engine
+    result["DROIDDECK_UPSCALE_ENGINE"] = engine
+    result["DROIDDECK_UPSCALE_SHARPNESS"] = "%.2f" % (sharpness / 100.0)
+    result["DROIDDECK_UPSCALE_NPU_SYNC"] = "sync" if env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1" else "async"
+    result["DROIDDECK_UPSCALE_PRESET"] = "auto"
+    result["DROIDDECK_UPSCALE_POWER"] = env.get("DROIDDECK_UPSCALE_POWER") or "balanced"
+    result["DROIDDECK_UPSCALE_CTRL_FILE"] = UPSCALE_RUN + "/ctrl"
+    result["DROIDDECK_UPSCALE_STATUS_FILE"] = UPSCALE_RUN + "/status"
+    result["DROIDDECK_UPSCALE_NATIVELIB_DIR"] = data + "/jni"
+    result["DROIDDECK_UPSCALE_VRAM_OVERRIDE"] = "0"
+    result["ADSP_LIBRARY_PATH"] = data + "/fsr4/adsp;/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp;/system/lib/rfsa/adsp"
+    own = result.get("WINEDLLPATH")
+    result["WINEDLLPATH"] = bridges + (":" + own if own else "")
+    overrides = ["%s=b,n" % name for name in UPSCALE_FSR_DLLS] + ["wl_xess_official=n"]
+    dxvk = None
+    if mode == "dlss":
+        overrides += ["%s=b,n" % name for name in UPSCALE_DLSS_DLLS]
+        result["DROIDDECK_UPSCALE_SPOOF_DLSS"] = "1"
+        result["DROIDDECK_UPSCALE_GPU_SPOOF"] = "rtx"
+        result["PROTON_ENABLE_NVAPI"] = "1"
+        result["DXVK_ENABLE_NVAPI"] = "1"
+        result["WINE_HIDE_NVIDIA_GPU"] = "0"
+        dxvk = 'dxgi.hideNvidiaGpu = False; dxgi.customVendorId = 10de; dxgi.customDeviceId = 1f08; dxgi.customDeviceDesc = "NVIDIA GeForce RTX 2060"'
+        # NGX rejects the bridge DLLs without the signature fix; on unless this game switched it off ("0").
+        result["DROIDDECK_UPSCALE_SIGFIX"] = "0" if env.get("DROIDDECK_UPSCALE_SIGFIX") == "0" else "1"
+        try:
+            if prefix and upscale_registry(prefix):
+                notes.append("NVIDIA NGX registry entries added to the prefix (DLSS mode)")
+        except OSError as error:
+            notes.append("NGX registry entries not written (%s)" % error)
+        try:
+            if prefix:
+                upscale_ngx_files(prefix, bridges, True)
+        except OSError as error:
+            notes.append("NVAPI/NGX DLLs not placed in system32 (%s)" % error)
+    elif mode == "native":
+        result["DROIDDECK_UPSCALE_SPOOF_DLSS"] = "0"
+        result["DROIDDECK_UPSCALE_GPU_SPOOF"] = "rdna4"
+        result.setdefault("VKD3D_SHADER_MODEL", "6_8")
+        dxvk = 'dxgi.customVendorId = 1002; dxgi.customDeviceId = 7550; dxgi.customDeviceDesc = "AMD Radeon RX 9070 XT"'
+    else:
+        result["DROIDDECK_UPSCALE_SPOOF_DLSS"] = "0"
+        result["DROIDDECK_UPSCALE_GPU_SPOOF"] = "off"
+    if prefix and mode != "dlss":
+        try:
+            upscale_ngx_files(prefix, bridges, False)
+        except OSError:
+            pass
+    if dxvk:
+        current = result.get("DXVK_CONFIG", "").strip().rstrip(";").strip()
+        result["DXVK_CONFIG"] = current + "; " + dxvk if current else dxvk
+    own = result.get("WINEDLLOVERRIDES")
+    result["WINEDLLOVERRIDES"] = (own + ";" if own else "") + ";".join(overrides)
+    # Intel's runtime goes into every upscaler game once it is downloaded, so XeSS 3 also works when it is
+    # picked in the in-game menu; a game started on XeSS 3 without it falls back to FSR.
+    xess_placed = False
+    if prefix and (engine == "xess3_gpu" or os.path.isfile(os.path.join(data, "xess", UPSCALE_XESS))):
+        try:
+            problem = upscale_xess(prefix, data)
+            # Recorded only when system32 now holds this runtime: an older copy left by a failed replace does not count.
+            xess_placed = not problem and upscale_same_file(
+                os.path.join(data, "xess", UPSCALE_XESS), os.path.join(prefix, "pfx", "drive_c", "windows", "system32", UPSCALE_XESS))
+        except OSError as error:
+            problem = str(error)
+        if problem and engine == "xess3_gpu":
+            notes.append("XeSS: %s; the layer falls back to FSR" % problem)
+    upscale_scan_record(app_id, files, True, xess=xess_placed)
+    try:
+        upscale_control(engine, sharpness, env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1")
+    except OSError as error:
+        notes.append("upscaler control file not written (%s)" % error)
+    notes.append("in-game upscaler: mode %s, engine %s, sharpness %d%%" % (mode, engine, sharpness))
+    return result, notes
 
 
 DIRT_GAMES = {"dirt3_game": "dirt3", "showdown": "dirtshowdown", "showdown_avx": "dirtshowdown"}
@@ -1290,7 +1863,7 @@ def dirt_ws2_wanted(command, env):
     prefix = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
     if len(command) < 3 or not prefix or not os.path.isfile(DIRT_WS2):
         return None
-    game = DIRT_GAMES.get(os.path.splitext(os.path.basename(command[2]))[0].lower())
+    game = DIRT_GAMES.get(os.path.splitext(os.path.basename(store_game_exe(command[2])))[0].lower())
     if not game or not dirt_telemetry_on(prefix, game) or proton_has_dirt_fix(command[0]):
         return None
     return prefix if os.path.lexists(prefix_ws2(prefix)) else None
@@ -1347,7 +1920,7 @@ def ego_core_plan(command, env):
     count = windows_core_count(env)
     if not count or len(command) < 3:
         return None
-    folder = Path(command[2]).parent
+    folder = Path(store_game_exe(command[2])).parent
     path = folder / EGO_RESTRICTIONS
     try:
         raw = path.read_bytes()
@@ -1438,6 +2011,8 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
         ubisoft_composition_off(launch[0], launch_env)
     launch, launch_env = system_graphics_launch(launch, launch_env)
+    if len(launch) > 1 and launch[1] == "waitforexitandrun":
+        record_replay_env(launch_env)
     if after or diagnostic_app_id is not None or output is not None:
         process = subprocess.Popen(launch, env=launch_env, stderr=output)
         if diagnostic_app_id is not None:
@@ -1463,6 +2038,33 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
             record_install_scripts(digest, launch_env)
         return code
     return os.execvpe(launch[0], launch, launch_env)
+
+
+REPLAY_ENV_FILE = "droiddeck-replay.env"
+REPLAY_ENV_KEYS = ("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
+REPLAY_ENV_PREFIXES = ("TU_", "FD_", "IR3_", "MESA_")
+
+
+def replay_env(env):
+    return {key: value for key, value in env.items()
+            if (key in REPLAY_ENV_KEYS or key.startswith(REPLAY_ENV_PREFIXES)) and "\n" not in value}
+
+
+def record_replay_env(env):
+    shader_dir = env.get("STEAM_COMPAT_SHADER_PATH", "")
+    if not shader_dir.startswith("/") or env.get("DROIDDECK_POWERVR_RUNTIME") or not os.path.isdir(shader_dir):
+        return
+    text = "".join("%s=%s\n" % item for item in sorted(replay_env(env).items()))
+    path = os.path.join(shader_dir, REPLAY_ENV_FILE)
+    staged = path + ".tmp"
+    try:
+        if os.path.islink(path) or os.path.islink(staged):
+            return
+        with open(staged, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.replace(staged, path)
+    except OSError as error:
+        print("droiddeck-game-env: shader replay settings not saved (%s)" % error, file=sys.stderr)
 
 
 class SystemGraphicsError(ValueError):
@@ -1513,6 +2115,16 @@ def system_graphics_launch(command, env):
     return [str(wrapper), *command], result
 
 
+AUDIO_STREAMS_PROBE = (
+    'folder=$1; launch=$2; shift 2; n=0; '
+    'for t in "$@"; do '
+    'while [ "$n" -lt "$t" ]; do kill -0 "$launch" 2>/dev/null || exit 0; sleep 1; n=$((n + 1)); done; '
+    'kill -0 "$launch" 2>/dev/null || exit 0; '
+    '{ echo "== $(date +%T)"; pactl list sink-inputs 2>&1 | head -80; } >> "$folder/audio-streams.txt"; '
+    'done'
+)
+
+
 def game_logs(command, env, app_id, now=None):
     """Detailed graphics logs for one game launch, in the session's log folder: Proton's own log,
     DXVK's and vkd3d-proton's, and the Vulkan driver's startup messages. The app turns this on
@@ -1558,8 +2170,7 @@ def game_logs(command, env, app_id, now=None):
         pass
     # Whether the game's sound reaches PulseAudio: the streams 20 s and 60 s in, without waiting.
     try:
-        subprocess.Popen(["sh", "-c", 'for t in 20 40; do sleep $t; { echo "== $(date +%T)"; '
-                          'pactl list sink-inputs 2>&1 | head -80; } >> "$1/audio-streams.txt"; done', "audio", str(folder)],
+        subprocess.Popen(["sh", "-c", AUDIO_STREAMS_PROBE, "audio", str(folder), str(os.getpid()), "20", "60"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
     except OSError:
@@ -1672,20 +2283,38 @@ def main():
                 if "vblank_mode" in config.get("shared", {}):
                     fixes.pop("vblank_mode", None)
                 env = apply_config(env, launch_config, app_id, fixes)
+            note = mono_code_tracking(command[2], env) if len(command) > 2 else None
+            if note:
+                print("droiddeck-game-env: " + note, file=sys.stderr)
             note = keyboard_helper_off(env)
             if note:
                 print("droiddeck-game-env: " + note, file=sys.stderr)
         else:
+            # An installer started with the run verb gets the same Stability settings as one started with
+            # waitforexitandrun; explicit game settings still win over them in apply_config.
+            installer = {}
+            if len(command) > 2 and command[1] == "run" and is_inno_setup(command[2]):
+                installer = dict(STABILITY_FEX)
+                print("droiddeck-game-env: Inno Setup installer: FEX Stability settings", file=sys.stderr)
             path = Path.home() / ".config/droiddeck/game-environment.json"
             try:
                 with path.open(encoding="utf-8") as source:
                     config = json.load(source)
-                env = apply_config(env, sync_config(config, app_id), app_id)
+                synced = sync_config(config, app_id)
+                if installer:
+                    # A FEX preset chosen for the game itself still wins, as on every other launch path.
+                    game = config.get("games", {}).get(app_id, {})
+                    synced["games"][app_id].update({k: v for k, v in game.items() if k in STABILITY_FEX})
+                env = apply_config(env, synced, app_id, installer)
             except FileNotFoundError:
-                pass
+                env = dict(env, **installer)
             except (OSError, ValueError, TypeError, AttributeError):
+                env = dict(env, **installer)
                 print("droiddeck-game-env: invalid configuration; using inherited environment", file=sys.stderr)
         if waiting:
+            env, upscale_notes = upscale_settings(env, prefix_path, store_game_exe(command[2]) if len(command) > 2 else None, app_id)
+            for note in upscale_notes:
+                print("droiddeck-game-env: " + note, file=sys.stderr)
             before_debug = env
             env = apply_game_debug_logs(env, config, debug_dir)
             if env is not before_debug:
@@ -1748,6 +2377,8 @@ def main():
                 except OSError as undo:
                     print("droiddeck-game-env: DiRT telemetry fix: prefix ws2_32 not put back (%s); Wine uses its own copy "
                           "and the next launch puts the file back" % undo, file=sys.stderr)
+    if len(command) > 1 and command[1] == "waitforexitandrun":
+        GAME_DEBUG["cap_proton_log"](env)
     sync = load_sync()
     launch, launch_env = select_sync(command, env, sync)
     if launch[0] != command[0]:

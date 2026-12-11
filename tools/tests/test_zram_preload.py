@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import platform
 import signal
 import shutil
 import subprocess
@@ -29,6 +30,7 @@ PROGRAM = r"""
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 static const char *ctl;
@@ -220,6 +222,45 @@ static void *writer(void *arg) {
   return NULL;
 }
 
+static volatile unsigned char dispatch_selector;
+static int dispatch_traps, dispatch_done, dispatch_ready;
+static long dispatch_result = -1;
+
+static void dispatch_trap(int sig, siginfo_t *info, void *context) {
+  (void)sig;
+  (void)info;
+  __atomic_add_fetch(&dispatch_traps, 1, __ATOMIC_RELAXED);
+#ifdef __x86_64__
+  ((ucontext_t *)context)->uc_mcontext.gregs[REG_RAX] = -ENOSYS;
+#endif
+}
+
+static void *dispatch_signaller(void *arg) {
+  (void)arg;
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, SIGURG);
+  pthread_sigmask(SIG_BLOCK, &set, NULL);
+  char ack[256], text[32];
+  snprintf(ack, sizeof(ack), "%s.trim.%d", ctl, getpid());
+  unlink(ack);
+  FILE *f = fopen(ctl, "w");
+  if (!f) exit(3);
+  fprintf(f, "2 %ld\n", 1L << 30);
+  fclose(f);
+  while (!__atomic_load_n(&dispatch_ready, __ATOMIC_ACQUIRE)) usleep(1000);
+  kill(getpid(), SIGURG);
+  for (int i = 0; i < 1200 && dispatch_result < 0; i++) {
+    f = fopen(ack, "r");
+    char *line = f ? fgets(text, sizeof(text), f) : NULL;
+    if (f) fclose(f);
+    if (line) dispatch_result = atol(text);
+    else usleep(10000);
+  }
+  __atomic_store_n(&dispatch_done, 1, __ATOMIC_RELEASE);
+  return NULL;
+}
+
 int main(int argc, char **argv) {
   ctl = argv[1];
   size = strtoul(argv[2], NULL, 0) << 20;
@@ -391,6 +432,38 @@ int main(int argc, char **argv) {
       for (int i = 0; i < 2; i++) pthread_join(t[i], NULL);
       printf("filtered_trim %ld\n", trim('2', 1L << 30));
       return 0;
+    } else if (!strcmp(argv[4], "dispatch")) {
+      stop = 1;
+      for (int i = 0; i < 2; i++) pthread_join(t[i], NULL);
+      struct sigaction trap;
+      memset(&trap, 0, sizeof(trap));
+      trap.sa_sigaction = dispatch_trap;
+      trap.sa_flags = SA_SIGINFO;
+      sigemptyset(&trap.sa_mask);
+      sigaction(SIGSYS, &trap, NULL);
+      errno = 0;
+      printf("prctlerr %d\n", prctl(-1, 0, 0, 0, 0) == -1 && errno == EINVAL);
+      if (prctl(59, 1, (unsigned long)sa.sa_restorer, 16, &dispatch_selector)) {
+        printf("dispatch 0\n");
+        return 0;
+      }
+      printf("dispatch 1\n");
+      fflush(stdout);
+      pthread_t signaller;
+      pthread_create(&signaller, NULL, dispatch_signaller, NULL);
+      dispatch_selector = 1;
+      __atomic_store_n(&dispatch_ready, 1, __ATOMIC_RELEASE);
+      while (!__atomic_load_n(&dispatch_done, __ATOMIC_ACQUIRE)) {
+      }
+      char name[16] = {0};
+      int named = prctl(PR_GET_NAME, name, 0, 0, 0) == 0 && name[0] != 0;
+      dispatch_selector = 0;
+      prctl(59, 0, 0, 0, 0);
+      pthread_join(signaller, NULL);
+      printf("traps %d\n", __atomic_load_n(&dispatch_traps, __ATOMIC_RELAXED));
+      printf("trimmed %d\n", dispatch_result >= 0);
+      printf("named %d\n", named);
+      return 0;
     } else if (!strcmp(argv[4], "burst")) {
       send_request('0');
       usleep(10000);
@@ -481,6 +554,79 @@ def swap_total_kb():
             return int(line.split()[1])
     return 0
 
+
+CROSS_THREAD = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/prctl.h>
+#include <errno.h>
+#include <string.h>
+#include <unistd.h>
+
+#ifndef PR_SET_SYSCALL_USER_DISPATCH
+#define PR_SET_SYSCALL_USER_DISPATCH 59
+#endif
+
+extern void *__libc_malloc(size_t);
+extern void *__libc_calloc(size_t, size_t);
+extern void *__libc_realloc(void *, size_t);
+
+static int watching;
+static pid_t victim;
+static int allocations;
+
+static void count(void) {
+  if (__atomic_load_n(&watching, __ATOMIC_ACQUIRE) && gettid() == __atomic_load_n(&victim, __ATOMIC_RELAXED)) __atomic_add_fetch(&allocations, 1, __ATOMIC_RELAXED);
+}
+
+void *malloc(size_t n) { count(); return __libc_malloc(n); }
+void *calloc(size_t a, size_t b) { count(); return __libc_calloc(a, b); }
+void *realloc(void *p, size_t n) { count(); return __libc_realloc(p, n); }
+
+static void *idle(void *arg) {
+  (void)arg;
+  sigset_t none;
+  sigemptyset(&none);
+  __atomic_store_n(&victim, gettid(), __ATOMIC_RELAXED);
+  __atomic_store_n(&watching, 1, __ATOMIC_RELEASE);
+  sigsuspend(&none);
+  __atomic_store_n(&watching, 0, __ATOMIC_RELEASE);
+  return NULL;
+}
+
+int main(int argc, char **argv) {
+  sigset_t urg;
+  sigemptyset(&urg);
+  sigaddset(&urg, SIGURG);
+  pthread_sigmask(SIG_BLOCK, &urg, NULL);
+  void *lib = dlopen(argv[1], RTLD_LAZY);
+  if (lib == NULL) { puts(dlerror()); return 1; }
+  int (*control)(int, ...) = (int (*)(int, ...))dlsym(lib, "prctl");
+  volatile char selector = 0;
+  if (argc > 2) {
+    pthread_key_t key, last = 0;
+    while (pthread_key_create(&key, NULL) == 0) last = key;
+    int r = control(PR_SET_SYSCALL_USER_DISPATCH, 1, 0, 0, &selector);
+    printf("refused %d %s\n", r, r != 0 && errno == EAGAIN ? "again" : "other");
+    pthread_key_delete(last);
+    printf("retried %d\n", control(PR_SET_SYSCALL_USER_DISPATCH, 1, 0, 0, &selector));
+    return 0;
+  }
+  if (control(PR_SET_SYSCALL_USER_DISPATCH, 1, 0, 0, &selector) != 0) { puts("nodispatch"); return 0; }
+  pthread_t thread;
+  pthread_create(&thread, NULL, idle, NULL);
+  while (!__atomic_load_n(&watching, __ATOMIC_ACQUIRE)) usleep(1000);
+  if (write(2, "signal\n", 7) != 7) return 1;
+  kill(getpid(), SIGURG);
+  pthread_join(thread, NULL);
+  printf("allocations %d\n", allocations);
+  return 0;
+}
+"""
 
 @unittest.skipUnless(shutil.which("cc"), "needs a C compiler")
 class ZramPreloadTest(unittest.TestCase):
@@ -689,6 +835,49 @@ class ZramPreloadTest(unittest.TestCase):
     def test_worker_acknowledges_back_to_back_requests(self):
         out = self.run_program(None, 48, 0, "burst")
         self.assertEqual([1], out["burstack"])
+
+    @unittest.skipUnless(platform.machine() == "x86_64", "selector check is x86-64 only")
+    def test_requests_are_served_while_syscall_user_dispatch_blocks(self):
+        out = self.run_program(None, 8, 0, "dispatch")
+        self.assertEqual([1], out["prctlerr"])
+        if out["dispatch"] != [1]:
+            self.skipTest("kernel lacks syscall user dispatch")
+        self.assertEqual([0], out["traps"], out)
+        self.assertEqual([1], out["trimmed"], out)
+        self.assertEqual([1], out["named"], out)
+
+    def test_a_signal_on_another_thread_allocates_nothing_after_dispatch_was_armed(self):
+        source = self.dir / "crossthread.c"
+        program = self.dir / "crossthread"
+        source.write_text(CROSS_THREAD)
+        subprocess.run(["cc", "-O2", "-pthread", "-o", str(program), str(source), "-ldl"], check=True)
+        environment = dict(os.environ, GLIBC_TUNABLES="glibc.rtld.optional_static_tls=0", LD_DEBUG="bindings")
+        for name in ("LD_PRELOAD", "LD_BIND_NOW"):
+            environment.pop(name, None)
+        result = subprocess.run([str(program), str(self.lib)], env=environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        if result.stdout.strip() == "nodispatch":
+            self.skipTest("kernel lacks syscall user dispatch")
+        self.assertEqual("allocations 0", result.stdout.strip())
+        after = result.stderr.split("signal\n", 1)[1]
+        self.assertNotIn("pthread_getspecific", after)
+        refused = subprocess.run([str(program), str(self.lib), "exhaust"], env=environment, capture_output=True,
+                                 text=True, timeout=60)
+        self.assertEqual("refused -1 again\nretried 0", refused.stdout.strip())
+
+    def test_loads_at_runtime_without_spare_static_tls(self):
+        loader = self.dir / "loader"
+        source = self.dir / "loader.c"
+        source.write_text("#include <dlfcn.h>\n#include <stdio.h>\n"
+                          "int main(int c, char **v) { (void)c; void *h = dlopen(v[1], RTLD_NOW);"
+                          " puts(h ? \"loaded\" : dlerror()); return h == NULL; }\n")
+        subprocess.run(["cc", "-O2", "-o", str(loader), str(source), "-ldl"], check=True)
+        environment = dict(os.environ, GLIBC_TUNABLES="glibc.rtld.optional_static_tls=0")
+        environment.pop("LD_PRELOAD", None)
+        result = subprocess.run([str(loader), str(self.lib)], env=environment, capture_output=True, text=True,
+                                timeout=60)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual("loaded", result.stdout.strip())
 
 
 if __name__ == "__main__":

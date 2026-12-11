@@ -329,16 +329,28 @@ static constexpr int kWatchedFds = 1 << 16;
 static constexpr int kWatchedBits = sizeof(unsigned long) * 8;
 static std::atomic<unsigned long> watched_fds[kWatchedFds / kWatchedBits];
 static std::atomic<bool> watched_beyond{false};
+static std::atomic<int> watched_count{0};
 
 static void watch_fd(int fd) {
   if (fd < 0) return;
-  if (fd >= kWatchedFds) watched_beyond.store(true, std::memory_order_release);
-  else watched_fds[fd / kWatchedBits].fetch_or(1UL << (fd % kWatchedBits), std::memory_order_release);
+  if (fd >= kWatchedFds) {
+    watched_beyond.store(true, std::memory_order_release);
+    return;
+  }
+  const unsigned long bit = 1UL << (fd % kWatchedBits);
+  if (!(watched_fds[fd / kWatchedBits].fetch_or(bit, std::memory_order_acq_rel) & bit))
+    watched_count.fetch_add(1, std::memory_order_acq_rel);
 }
 
 static void unwatch_fd(int fd) {
-  if (fd >= 0 && fd < kWatchedFds)
-    watched_fds[fd / kWatchedBits].fetch_and(~(1UL << (fd % kWatchedBits)), std::memory_order_release);
+  if (fd < 0 || fd >= kWatchedFds) return;
+  const unsigned long bit = 1UL << (fd % kWatchedBits);
+  if (watched_fds[fd / kWatchedBits].fetch_and(~bit, std::memory_order_acq_rel) & bit)
+    watched_count.fetch_sub(1, std::memory_order_acq_rel);
+}
+
+static bool any_watched() {
+  return watched_count.load(std::memory_order_acquire) > 0 || watched_beyond.load(std::memory_order_acquire);
 }
 
 static bool watched(int fd) {
@@ -4130,6 +4142,24 @@ EXPORT ssize_t read(int fd, void *buf, size_t count) {
   return read_input(fd, buf, count);
 }
 
+// glibc's fortify failure; bionic (DroidDeck-Bionic preloads this library into its Wine processes) has no
+// __chk_fail, and a library naming it there cannot be loaded, which stops every Wine program from starting.
+#if defined(__BIONIC__)
+[[noreturn]] static void fakeinput_chk_fail(void) { abort(); }
+#else
+extern "C" [[noreturn]] void __chk_fail(void);
+[[noreturn]] static void fakeinput_chk_fail(void) { __chk_fail(); }
+#endif
+
+/* Programs built with _FORTIFY_SOURCE (Flatpak runtimes among them) call these instead of read, poll
+ * and ppoll, and glibc's versions go straight to the kernel. */
+EXPORT ssize_t __read_chk(int fd, void *buf, size_t count, size_t buflen) {
+  static auto next_read_chk = reinterpret_cast<ssize_t (*)(int, void *, size_t, size_t)>(dlsym(RTLD_NEXT, "__read_chk"));
+  if (count > buflen) fakeinput_chk_fail();
+  if (next_read_chk && !is_fake_input_fd(fd)) return next_read_chk(fd, buf, count, buflen);
+  return read_input(fd, buf, count);
+}
+
 EXPORT ssize_t readv(int fd, const struct iovec *iov, int iovcnt) {
   if (!is_fake_input_fd(fd)) return syscall(SYS_readv, fd, iov, iovcnt);
   if (iovcnt < 0 || iovcnt > IOV_MAX) {
@@ -4251,7 +4281,7 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
   const auto my_poll = next_symbol<decltype(&::poll)>(Next::poll);
   const auto my_ppoll = next_symbol<decltype(&::ppoll)>(Next::ppoll);
 
-  nfds_t first = 0;
+  nfds_t first = any_watched() ? 0 : nfds;
   while (first < nfds && !watched(fds[first].fd)) first++;
   bool has_fake_fds = false;
   std::vector<struct pollfd> real_fds;
@@ -4354,12 +4384,12 @@ EXPORT int poll(struct pollfd *fds, nfds_t nfds, int timeout) {
 EXPORT int ppoll(struct pollfd *fds, nfds_t nfds,
                  const struct timespec *timeout, const sigset_t *sigmask) {
   const auto my_ppoll = next_symbol<decltype(&::ppoll)>(Next::ppoll);
-  if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000L)) {
-    errno = EINVAL;
-    return -1;
-  }
-  for (nfds_t i = 0; i < nfds; ++i) {
+  for (nfds_t i = 0; any_watched() && i < nfds; ++i) {
     if (!is_fake_input_fd(fds[i].fd)) continue;
+    if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000L)) {
+      errno = EINVAL;
+      return -1;
+    }
     if (!sigmask)
       return poll_fake(fds, nfds, static_cast<int>(timespec_to_ms(timeout)), nullptr);
     sigset_t all_signals, original_mask;
@@ -4378,9 +4408,22 @@ EXPORT int ppoll(struct pollfd *fds, nfds_t nfds,
   return my_ppoll(fds, nfds, timeout, sigmask);
 }
 
+EXPORT int __poll_chk(struct pollfd *fds, nfds_t nfds, int timeout, size_t fdslen) {
+  if (fdslen / sizeof(*fds) < nfds) fakeinput_chk_fail();
+  return poll(fds, nfds, timeout);
+}
+
+EXPORT int __ppoll_chk(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout,
+                       const sigset_t *sigmask, size_t fdslen) {
+  if (fdslen / sizeof(*fds) < nfds) fakeinput_chk_fail();
+  return ppoll(fds, nfds, timeout, sigmask);
+}
+
 EXPORT int select(int nfds, fd_set *readfds, fd_set *writefds,
                   fd_set *exceptfds, struct timeval *timeout) {
   const auto my_select = next_symbol<decltype(&::select)>(Next::select);
+  if (!any_watched())
+    return my_select ? my_select(nfds, readfds, writefds, exceptfds, timeout) : -1;
 
   fd_set original_readfds;
   fd_set original_writefds;

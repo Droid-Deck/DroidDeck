@@ -50,7 +50,7 @@ if ! command -v docker >/dev/null 2>&1; then
     echo "Docker is required to cross-compile the glibc ARM64 preload libraries." >&2
     exit 1
 fi
-for tool in curl tar zstd shasum unzip python3 go; do
+for tool in curl tar zstd shasum unzip python3 go rpm2cpio cpio; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
         echo "${tool} is required to build the CI-equivalent APK." >&2
         exit 1
@@ -200,7 +200,7 @@ else
             mkdir -p "$d"
             put() { mkdir -p "$(dirname "$2")" && cat "$1" > "$2"; }
             aarch64-linux-gnu-g++ -shared -fPIC -O2 -Wall -Wno-attributes -Wno-nonnull-compare \
-                -pthread -std=c++17 -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL \
+                -pthread -std=c++17 -fno-exceptions -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL \
                 -o "$d/libfakeinput.so" app/src/main/cpp/fakeinput_steam.cpp -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/libfakeinput.so"
             aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wall -pthread \
@@ -225,6 +225,9 @@ else
             external/MaliBridge/scripts/build-client-linux.sh "$d" aarch64-linux-gnu-gcc
             aarch64-linux-gnu-gcc -O2 -Wall -o "$d/usr/local/bin/droiddeck-glprobe" tools/venus/glprobe.c -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-glprobe"
+            bash tools/linuxfs/lse-emu/build.sh "$d"
+            bash tools/snapshot/build.sh "$d"
+            bash tools/fossilize/build.sh "$d"
             aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$d/usr/local/bin/droiddeck-clipboard" tools/linuxfs/clipboard/clipboard.c -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-clipboard"
             for script in tools/linuxfs/overlay/usr/local/bin/droiddeck-* tools/linuxfs/overlay/usr/local/bin/steam-compatibility; do
@@ -243,7 +246,8 @@ else
             READELF=aarch64-linux-gnu-readelf bash tools/linuxfs/check-preloads.sh "$d"
         '
 
-    x86_key=$(inputs_hash bullseye tools/linuxfs/build-x86-preloads.sh tools/linuxfs/preload tools/linuxfs/fex \
+    . "${repo_root}/tools/linuxfs/debian-image.env"
+    x86_key=$(inputs_hash "$DEBIAN_IMAGE" tools/linuxfs/build-x86-preloads.sh tools/linuxfs/preload tools/linuxfs/fex \
         app/src/main/cpp/fakeinput_steam.cpp)
     x86_stage="${staging_dir}/x86-preloads"
     if restore_step x86-preloads "${x86_key}" "${linuxfs_dir}"; then :; else
@@ -256,7 +260,7 @@ else
             x86_cross=1
         fi
         docker run --rm --platform "${x86_platform}" -e X86_CROSS="${x86_cross}" -e X86_PACKAGES="${x86_packages}" \
-            -v "${repo_root}:/src" -v "${git_common}:${git_common}" -w /src public.ecr.aws/docker/library/debian:bullseye bash -c '
+            -v "${repo_root}:/src" -v "${git_common}:${git_common}" -w /src "$DEBIAN_IMAGE" bash -c '
                 set -euo pipefail
                 printf "deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n" > /etc/apt/sources.list
                 apt-get -o Acquire::Check-Valid-Until=false update -qq
@@ -270,7 +274,7 @@ else
     fi
 
     vr_out="${linuxfs_dir}/usr/local/lib/droiddeck-vr"
-    vr_key=$(inputs_hash "${image_id} ${ndk_version} ${VK_INCLUDE:-}" tools/vr app/src/main/cpp/waylandcomp/generated/xdg-shell-protocol.c)
+    vr_key=$(inputs_hash "${image_id} ${ndk_version} ${VK_INCLUDE:-}" tools/vr xr-core/src/main/cpp app/src/main/cpp/waylandcomp/generated/xdg-shell-protocol.c)
     if ! restore_step vr "${vr_key}" "${vr_out}"; then
         DROIDDECK_BUILD_IMAGE="${image_name}" "${repo_root}/tools/vr/build.sh" "${vr_out}"
         save_step vr "${vr_key}" "${vr_out}"
@@ -469,6 +473,8 @@ if [[ "${ci_components}" != 1 ]]; then
         "${bundle_dir}/modules/arm64/module-aaudio-sink.so"
     install -m755 "${sink_output}/module-directaudio-native-sink.so" \
         "${bundle_dir}/modules/arm64/module-directaudio-native-sink.so"
+    install -m755 "${sink_output}/module-null-sink.so" \
+        "${bundle_dir}/modules/arm64/module-null-sink.so"
     tar -cf - -C "${bundle_dir}" . | zstd -19 -T0 -c > "${staging_dir}/pulseaudio.tzst"
     mkdir -p "${repo_root}/app/build/prepared-assets"
     mv "${staging_dir}/pulseaudio.tzst" "${repo_root}/app/build/prepared-assets/pulseaudio.tzst"
@@ -510,6 +516,13 @@ if [[ "${ci_components}" != 1 ]]; then
         DROIDDECK_BUILD_IMAGE="${image_name}" bash tools/comet/build-local.sh
         save_step comet "${comet_key}" "${comet_out}"
     fi
+    # The NPU library is pinned by its hash (tools/lsfg-npu/release.env), so the image does not change it.
+    lsfg_npu_out="${repo_root}/app/build/prepared-assets/lsfg-npu"
+    lsfg_npu_key=$(inputs_hash "clang-18" tools/lsfg-npu tools/components/recipes/lsfg-npu.sh)
+    if ! restore_step lsfg-npu "${lsfg_npu_key}" "${lsfg_npu_out}"; then
+        DROIDDECK_BUILD_IMAGE="${image_name}" bash tools/lsfg-npu/build-local.sh
+        save_step lsfg-npu "${lsfg_npu_key}" "${lsfg_npu_out}"
+    fi
 fi
 if [[ "${DROIDDECK_SKIP_RUST:-0}" != 1 ]]; then
     upc_out="${linuxfs_dir}/usr/local/lib/droiddeck-ubisoft"
@@ -540,6 +553,8 @@ if [[ "${DROIDDECK_SKIP_RUST:-0}" != 1 ]]; then
 fi
 python3 tools/powervr/fetch.py
 bash tools/packs/build.sh app/build/packs
+mkdir -p "${cache_dir}/ime"
+python3 "${repo_root}/tools/ime/prepare.py" --packages "${cache_dir}/ime" --download --output "${linuxfs_dir}"
 python3 tools/release/runtime_inputs.py record
 ./gradlew "${gradle_task}" --console=plain -PndkVersion="${ndk_version}" ${gradle_rust_arg}
 python3 tools/release/check_session_assets.py "app/build/outputs/apk/${build_variant}/app-${build_variant}.apk"
@@ -552,7 +567,8 @@ unzip -p "${apk}" assets/pulseaudio.tzst | zstd -dc | tar -xf - -C "${audio_chec
 for audio_file in \
     pactl \
     modules/arm64/module-aaudio-sink.so \
-    modules/arm64/module-directaudio-native-sink.so; do
+    modules/arm64/module-directaudio-native-sink.so \
+    modules/arm64/module-null-sink.so; do
     if [[ ! -f "${audio_check}/${audio_file}" ]]; then
         echo "APK audio bundle is missing ${audio_file}." >&2
         exit 1

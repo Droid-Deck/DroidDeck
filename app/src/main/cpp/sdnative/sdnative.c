@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <limits.h>
 #include <linux/futex.h>
@@ -26,4 +27,17 @@ Java_com_droiddeck_launcher_session_ThreadSignals_tgkill(JNIEnv *env, jclass cla
     (void)env;
     (void)clazz;
     return syscall(SYS_tgkill, tgid, tid, signal) == 0 ? 0 : errno;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_session_PageCacheNative_fadviseDontNeed(JNIEnv *env, jclass clazz, jstring path) {
+    (void)clazz;
+    const char *chars = (*env)->GetStringUTFChars(env, path, NULL);
+    if (!chars) return ENOMEM;
+    int fd = open(chars, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    (*env)->ReleaseStringUTFChars(env, path, chars);
+    if (fd < 0) return errno;
+    int rc = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    close(fd);
+    return rc;
 }
