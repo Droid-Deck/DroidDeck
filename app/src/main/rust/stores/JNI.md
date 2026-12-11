@@ -396,7 +396,9 @@ shared depots (they are not checked against what is already installed here). Err
 `no installable Windows depot`, `linux_build` (no Windows depot, and the game has a Linux build). A free app
 the account does not own yet is planned without asking for its license. `linuxBuild` is true
 when `common.oslist` lists `linux`: the client then installs the Linux build unless the game is
-mapped to a Proton, so the caller checks that mapping before installing.
+mapped to a Proton, so the caller checks that mapping before installing. On the arm64 client the app
+puts an unmapped game on the default Proton (a per-game request the guest writes into the mapping
+before the client starts); a game mapped to a Linux tool is refused.
 
 ### `nativeStart`
 

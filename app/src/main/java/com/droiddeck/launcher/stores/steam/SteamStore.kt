@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.annotation.StringRes
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.session.ProtonDefault
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.storage.SteamStorage
 import com.droiddeck.launcher.stores.CatalogItem
@@ -218,14 +219,35 @@ internal object SteamStore {
             if (isSignInError(error)) signInFailed(context, error)
             Plan.of(answer)?.also { plans[appId] = language to it } ?: return null to answer
         }
-        if (plan.linuxBuild && !protonMapped(context, appId)) return null to SteamEngine.failure(LINUX_BUILD)
+        if (plan.linuxBuild && linuxBuildRoute(context, appId) == LinuxBuildRoute.REFUSE) return null to SteamEngine.failure(LINUX_BUILD)
         return plan to JSONObject().put("ok", true)
     }
 
-    /** The engine installs the Windows depots; a game with a Linux build gets those from the client only when it is mapped to a Proton. */
-    private fun protonMapped(context: Context, appId: Int): Boolean {
-        val config = runCatching { File(SteamClient.root(context), "config/config.vdf").readText() }.getOrNull() ?: return false
-        return SteamStorage.compatMappings(config)[appId.toString()]?.contains("proton", ignoreCase = true) == true
+    internal enum class LinuxBuildRoute { PROTON, DEFAULT_PROTON, REFUSE }
+
+    /**
+     * The engine installs the Windows depots; a game with a Linux build gets those from the client only when it is mapped
+     * to a Proton. The arm64 client's mappings are written from the app's per-game requests before the client starts.
+     */
+    internal fun linuxBuildRoute(mapping: String?, requested: Boolean, arm64: Boolean): LinuxBuildRoute = when {
+        mapping?.contains("proton", ignoreCase = true) == true -> LinuxBuildRoute.PROTON
+        !arm64 -> LinuxBuildRoute.REFUSE
+        requested -> LinuxBuildRoute.PROTON
+        mapping.isNullOrEmpty() -> LinuxBuildRoute.DEFAULT_PROTON
+        else -> LinuxBuildRoute.REFUSE
+    }
+
+    private fun linuxBuildRoute(context: Context, appId: Int): LinuxBuildRoute {
+        val config = runCatching { File(SteamClient.root(context), "config/config.vdf").readText() }.getOrNull()
+        val mapping = config?.let { SteamStorage.compatMappings(it)[appId.toString()] }
+        val arm64 = SteamClient.activeArch(context) != SteamClient.X86_64
+        return linuxBuildRoute(mapping, arm64 && ProtonDefault.hasGameRequest(context, appId.toString()), arm64)
+    }
+
+    internal fun keepWindowsBuild(context: Context, appId: Int, plan: Plan) {
+        if (!plan.linuxBuild || linuxBuildRoute(context, appId) != LinuxBuildRoute.DEFAULT_PROTON) return
+        ProtonDefault.requestGame(context, appId.toString(), null)
+        StoresState.logLine("Steam: $appId also has a Linux build; it goes on the default Proton for the Windows build")
     }
 
     internal fun plannedBytes(context: Context, item: CatalogItem): Long =
