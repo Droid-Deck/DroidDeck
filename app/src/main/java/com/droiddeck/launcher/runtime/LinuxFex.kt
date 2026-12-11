@@ -29,7 +29,9 @@ object LinuxFex {
                 val guestPath = JSONObject(it).optString("fex").takeIf(String::isNotEmpty) ?: return@runCatching false
                 val binds = LinuxRuntime.lastBinds(context).mapNotNull { spec ->
                     val separator = spec.indexOf(':')
-                    if (separator < 0) null else {
+                    if (separator < 0) {
+                        if (spec.startsWith("/")) spec to File(spec) else null
+                    } else {
                         val host = File(spec.substring(0, separator))
                         val guest = spec.substring(separator + 1)
                         if (guest.startsWith("/")) guest to host else null
