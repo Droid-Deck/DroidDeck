@@ -95,8 +95,10 @@ object FrameGen {
     fun gpuPriorityEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("gpu_priority", false)
 
+    /** Written with commit(), not apply(): "Restart now" exits the process right after the switch, and a background
+     *  write could be lost with it. */
     fun setGpuPriority(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("gpu_priority", enabled).apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("gpu_priority", enabled).commit()
     }
 
     /** True when the switch differs from what the compositor's live device was created with, so only a restart
