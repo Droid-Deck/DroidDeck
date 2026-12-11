@@ -3,8 +3,11 @@ package com.droiddeck.launcher.storage
 import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -14,6 +17,29 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class StorageScanTest {
     private val app get() = RuntimeEnvironment.getApplication()
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun gamesOnRemovableStorageWaitForTheirOwnMeasurement() {
+        val card = tmp.newFolder("Card")
+        File(card, "steamapps/common/Example/data.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(8192)) }
+        File(card, "steamapps/appmanifest_10.acf").writeText(manifest(10, "Example"))
+        val arm = SessionPrefs.steamRoot(app, "arm64")
+        File(arm, "steamapps/common/Inside/data.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(8192)) }
+        File(arm, "steamapps/appmanifest_20.acf").writeText(manifest(20, "Inside"))
+        SessionPrefs.setGameStorage(app, card.path, "Card")
+
+        val first = StorageScan.scan(app).games.associateBy { it.appId }
+        assertFalse(first.getValue(10).sized)
+        assertEquals(File(card, "steamapps/common/Example"), first.getValue(10).gameDir)
+        assertTrue(first.getValue(20).sized)
+        assertEquals(null, first.getValue(20).sizeKey)
+
+        val second = StorageScan.scan(app, mapOf(first.getValue(10).sizeKey!! to longArrayOf(4096, 0))).games.single { it.appId == 10 }
+        assertTrue(second.sized)
+        assertEquals(4096L, second.game)
+    }
+
+    private fun manifest(id: Int, dir: String) = "\"appid\" \"$id\"\n\"StateFlags\" \"4\"\n\"installdir\" \"$dir\"\n"
 
     @Test fun eachClientsLeftoversAreCheckedAgainstItsOwnGames() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
