@@ -2356,9 +2356,6 @@ object SessionPrefs {
         SessionDisplay.unfoldedControlsWanted(
             enabled = unfoldedControls(context),
             foldable = SessionDisplay.foldable(context),
-            controllerConnected = com.droiddeck.launcher.input.PadBridge.anyControllerConnected() ||
-                com.droiddeck.launcher.input.SteamControllerBle.connected,
-            keepWithController = unfoldedControlsWithController(context),
             gamepadAvailable = SessionDisplay.controlsBelowSupported(mode) && (mode != SessionService.MODE_STEAM || builtinPad(context)),
             pip = pip, width = width, height = height,
             smallestWidthDp = context.resources.configuration.smallestScreenWidthDp,
@@ -2375,12 +2372,23 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("unfoldedControlsWithController", enabled).apply()
     }
 
+    fun unfoldedControlsSecondScreen(context: Context): Boolean = with(prefs(context)) {
+        getBoolean("unfoldedControlsSecondScreen", UnfoldedLayout.from(getString("unfoldedLayout", null)) != UnfoldedLayout.GAMEPAD)
+    }
+
+    fun setUnfoldedControlsSecondScreen(context: Context, second: Boolean) {
+        prefs(context).edit().putBoolean("unfoldedControlsSecondScreen", second).apply()
+    }
+
     fun unfoldedLayout(context: Context): UnfoldedLayout = with(prefs(context)) {
-        UnfoldedLayout.from(getString("unfoldedLayout", null) ?: getString("deckPanel", null))
+        UnfoldedLayout.from(getString("unfoldedLayout", null) ?: getString("unfoldedControlsPanel", null)
+            ?.let { if (it == SecondScreenMode.DECK_CONTROLS.id) getString("unfoldedDeckPanel", "both") else it }
+            ?: getString("deckPanel", null))
     }
 
     fun setUnfoldedLayout(context: Context, layout: UnfoldedLayout) {
-        prefs(context).edit().putString("unfoldedLayout", layout.id).apply()
+        prefs(context).edit().putBoolean("unfoldedControlsSecondScreen", unfoldedControlsSecondScreen(context))
+            .putString("unfoldedLayout", layout.id).apply()
     }
 
     fun unfoldedControlsPercent(context: Context): Int = prefs(context).getInt("unfoldedControlsPercent", 0)

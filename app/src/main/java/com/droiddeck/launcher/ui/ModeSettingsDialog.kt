@@ -104,6 +104,7 @@ class ModeSettings(
     val unfoldedControls: Boolean? = null,
     val unfoldedControlsPercent: Int = 0,
     val unfoldedControlsWithController: Boolean = false,
+    val unfoldedControlsSecondScreen: Boolean = false,
     val unfoldedLayout: UnfoldedLayout = UnfoldedLayout.GAMEPAD,
     val unfoldedDeckAvailable: Boolean = false,
     val startupSession: String = SessionPrefs.STARTUP_OFF,
@@ -172,6 +173,7 @@ class ModeSettingsActions(
     val onUnfoldedControls: (Boolean) -> Unit = {},
     val onUnfoldedControlsPercent: (Int) -> Unit = {},
     val onUnfoldedControlsWithController: (Boolean) -> Unit = {},
+    val onUnfoldedControlsSecondScreen: (Boolean) -> Unit = {},
     val onUnfoldedLayout: (UnfoldedLayout) -> Unit = {},
     val onStartupSession: (String) -> Unit = {},
     val onBootMovie: (String) -> Unit = {},
@@ -378,6 +380,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             )
             if (steam && s.unfoldedControls == true) {
                 UnfoldedControlsHeightRow(s.unfoldedControlsPercent, onChange = a.onUnfoldedControlsPercent)
+                UnfoldedControlsScreenRow(host, s.unfoldedControlsSecondScreen, onPick = a.onUnfoldedControlsSecondScreen)
                 UnfoldedControlsLayoutRow(host, s.unfoldedLayout,
                     deckPad = s.unfoldedDeckAvailable, onPick = a.onUnfoldedLayout)
                 UnfoldedControlsWithControllerRow(host, s.unfoldedControlsWithController, onChange = a.onUnfoldedControlsWithController)
@@ -776,21 +779,28 @@ internal fun PicturePositionRow(
 }
 
 @Composable
+internal fun UnfoldedControlsScreenRow(host: MenuHost, second: Boolean, modifier: Modifier = Modifier, onPick: (Boolean) -> Unit) {
+    ChoiceRow(host, "unfolded-controls-screen", stringResource(R.string.unfolded_controls_screen), null,
+        listOf(false to stringResource(R.string.input_primary), true to stringResource(R.string.input_secondary)),
+        second, chipModifier = modifier, onPick = onPick)
+}
+
+@Composable
 internal fun UnfoldedControlsLayoutRow(host: MenuHost, layout: UnfoldedLayout, deckPad: Boolean,
     modifier: Modifier = Modifier, onPick: (UnfoldedLayout) -> Unit,
 ) {
-    val layouts = UnfoldedLayout.entries.filter { it.available(deckPad) == it }
+    val layouts = UnfoldedLayout.entries.filter { it.forSecondScreen(deckPad) == it }
     ChoiceRow(host, "unfolded-controls-layout", stringResource(R.string.ctrl_layout),
         stringResource(R.string.unfolded_controls_layout_hint), layouts.map { it to stringResource(it.label) },
-        layout.available(deckPad), chipModifier = modifier, onPick = onPick)
+        layout.forSecondScreen(deckPad), chipModifier = modifier, onPick = onPick)
 }
 
 @Composable
 internal fun UnfoldedControlsWithControllerRow(
     host: MenuHost, checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit,
 ) {
-    ToggleRow(host, "unfolded-controls-with-controller", stringResource(R.string.unfolded_controls_with_controller),
-        stringResource(R.string.unfolded_controls_with_controller_hint), checked, chipModifier = modifier, onChange = onChange)
+    ToggleRow(host, "unfolded-controls-with-controller", stringResource(R.string.unfolded_controls_keep_screen),
+        stringResource(R.string.unfolded_controls_keep_screen_hint), checked, chipModifier = modifier, onChange = onChange)
 }
 
 @Composable

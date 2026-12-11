@@ -3001,6 +3001,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 unfoldedControls = if (mode == SessionService.MODE_STEAM) unfoldedControls else null,
                 unfoldedControlsPercent = unfoldedControlsPercent,
                 unfoldedControlsWithController = unfoldedControlsWithController,
+                unfoldedControlsSecondScreen = unfoldedControlsSecondScreen,
                 unfoldedLayout = unfoldedLayout,
                 unfoldedDeckAvailable = SessionState.running && SessionState.mode == mode && SessionState.deckPad,
                 oscMode = if (mode == SessionService.MODE_STEAM) oscMode else null,
@@ -3073,6 +3074,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     steamDownloadsInBackground = enabled
                 },
                 onPipAutoEnter = { on -> SessionPrefs.setPipAutoEnter(this, on); pipAutoEnter = on },
+                onUnfoldedControlsSecondScreen = { second ->
+                    SessionPrefs.setUnfoldedControlsSecondScreen(this, second)
+                    unfoldedControlsSecondScreen = second
+                },
                 onUnfoldedLayout = { layout ->
                     SessionPrefs.setUnfoldedLayout(this, layout)
                     unfoldedLayout = layout
@@ -3397,6 +3402,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var unfoldedControls by mutableStateOf(false)
     private var unfoldedControlsPercent by mutableIntStateOf(0)
     private var unfoldedControlsWithController by mutableStateOf(false)
+    private var unfoldedControlsSecondScreen by mutableStateOf(false)
     private var unfoldedLayout by mutableStateOf(UnfoldedLayout.GAMEPAD)
     private var shaderPrecacheGeneration = 0
 
@@ -3428,6 +3434,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         unfoldedControls = SessionPrefs.unfoldedControls(this)
         unfoldedControlsPercent = SessionPrefs.unfoldedControlsPercent(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
+        unfoldedControlsSecondScreen = SessionPrefs.unfoldedControlsSecondScreen(this)
         unfoldedLayout = SessionPrefs.unfoldedLayout(this)
         loadResolutions(mode)
         fexPreset = SessionPrefs.fexPreset(this)

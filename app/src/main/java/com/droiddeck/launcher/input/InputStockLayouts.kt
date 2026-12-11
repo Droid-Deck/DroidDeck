@@ -21,9 +21,16 @@ enum class UnfoldedLayout(val id: String, @StringRes val label: Int, val deck: D
     GRIPS("grips", R.string.deck_tab_grips, DeckPanel.GRIPS),
     LEFT("left", R.string.deck_tab_left, DeckPanel.LEFT),
     RIGHT("right", R.string.deck_tab_right, DeckPanel.RIGHT),
-    BOTH("both", R.string.deck_tab_both, DeckPanel.BOTH);
+    BOTH("both", R.string.deck_tab_both, DeckPanel.BOTH),
+    PROFILE_CONTROLS("custom-controls", R.string.input_profile_controls_mode),
+    KEYBOARD_TRACKPAD("keyboard-trackpad", R.string.second_mode_keyboard_trackpad);
 
-    fun available(deckAvailable: Boolean): UnfoldedLayout = if (deckAvailable || deck == null) this else GAMEPAD
+    fun forSecondScreen(deckAvailable: Boolean): UnfoldedLayout = when {
+        this == GAMEPAD || (!deckAvailable && deck != null) -> PROFILE_CONTROLS
+        else -> this
+    }
+
+    internal val bindings: String? get() = if (this == KEYBOARD_TRACKPAD) InputStockLayouts.TRACKPAD else deck?.bindings
 
     companion object {
         fun from(id: String?): UnfoldedLayout = entries.firstOrNull { it.id == id } ?: GAMEPAD

@@ -192,6 +192,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var unfoldedControls by mutableStateOf(false)
     private var unfoldedControlsPercent by mutableIntStateOf(0)
     private var unfoldedControlsWithController by mutableStateOf(false)
+    private var unfoldedControlsSecondScreen by mutableStateOf(false)
+    private var unfoldedControllerConnected by mutableStateOf(false)
+    private val usingUnfoldedSecondScreen get() = SessionDisplay.unfoldedUsesSecondScreen(
+        unfoldedControlsSecondScreen, unfoldedControllerConnected, unfoldedControlsWithController,
+    )
     private var unfoldedLayout by mutableStateOf(UnfoldedLayout.GAMEPAD)
     private var unfoldedDeckAvailable by mutableStateOf(false)
     private var adaptiveSticks by mutableStateOf<Boolean?>(null)
@@ -2161,6 +2166,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onUnfoldedControlsWithController = ::chooseUnfoldedControlsWithController,
             unfoldedControlsPercent = unfoldedControlsPercent,
             unfoldedControlsWithController = unfoldedControlsWithController,
+            unfoldedControlsSecondScreen = unfoldedControlsSecondScreen,
+            onUnfoldedControlsSecondScreen = ::chooseUnfoldedControlsSecondScreen,
             unfoldedLayout = unfoldedLayout,
             unfoldedDeckAvailable = unfoldedDeckAvailable,
             onUnfoldedLayout = ::chooseUnfoldedLayout,
@@ -3039,11 +3046,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         unfoldedControls = SessionPrefs.unfoldedControls(this)
         unfoldedControlsPercent = SessionPrefs.unfoldedControlsPercent(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
-        val previousEffective = effectiveUnfoldedLayout()
+        unfoldedControlsSecondScreen = SessionPrefs.unfoldedControlsSecondScreen(this)
+        val previousEffective = secondaryUnfoldedLayout()
         val previousLayout = unfoldedLayout
         unfoldedLayout = SessionPrefs.unfoldedLayout(this)
         unfoldedDeckAvailable = SessionState.deckPad
-        if (previousEffective != effectiveUnfoldedLayout() || previousLayout != unfoldedLayout) refreshUnfoldedPresetProfile()
+        if (previousEffective != secondaryUnfoldedLayout() || previousLayout != unfoldedLayout) refreshUnfoldedPresetProfile()
         picturePosition = SessionPrefs.picturePosition(this, picturePortrait())
         integerScaling = SessionPrefs.integerScaling(this)
         avoidNotch = SessionPrefs.avoidNotch(this)
@@ -5468,12 +5476,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             (role == null && keys.any { it.action is InputAction.MouseButton })
     }
 
-    private fun effectiveUnfoldedLayout() = unfoldedLayout.available(unfoldedDeckAvailable)
+    private fun secondaryUnfoldedLayout() = unfoldedLayout.forSecondScreen(unfoldedDeckAvailable)
+
+    private fun effectiveUnfoldedLayout() = if (usingUnfoldedSecondScreen) secondaryUnfoldedLayout() else UnfoldedLayout.GAMEPAD
 
     private fun refreshUnfoldedPresetProfile(library: InputLibrary = InputLibraries.read(this),
         desktop: Boolean = loadingMode() == SessionService.MODE_DESKTOP, game: String? = inputGameKey(),
     ) {
-        val preset = effectiveUnfoldedLayout().deck?.bindings
+        val preset = secondaryUnfoldedLayout().bindings
         unfoldedPresetLayout = library.panelLayout(desktop, preset, game)
         unfoldedPresetBindings = library.compileActive(desktop, preset, game).also { unfoldedProfileUsesPointer = it.usesPointer(InputRole.SECONDARY) }
         unfoldedPresetStock = library.compileStock(desktop, preset, game)
@@ -5499,6 +5509,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun chooseUnfoldedControlsWithController(on: Boolean) {
         SessionPrefs.setUnfoldedControlsWithController(this, on)
         unfoldedControlsWithController = on
+        applyUnfoldedControls()
+    }
+
+    private fun chooseUnfoldedControlsSecondScreen(second: Boolean) {
+        SessionPrefs.setUnfoldedControlsSecondScreen(this, second)
+        unfoldedControlsSecondScreen = second
         applyUnfoldedControls()
     }
 
@@ -5533,6 +5549,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val width = rootContentWidth()
         val height = rootContentHeight()
         val wanted = controlsBelowWanted()
+        unfoldedControllerConnected = controllerConnected() || SteamControllerBle.connected
         val outputAspect = if (!wanted || SessionState.followScreen) 0f
             else outputSize().let { it.first.toFloat() / it.second.coerceAtLeast(1) }
         val gameHeight = if (wanted) {
@@ -5586,9 +5603,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun showUnfoldedControls(column: android.widget.LinearLayout, main: OnScreenControls) {
+        val selected = usingUnfoldedSecondScreen
+        if (selected && unfoldedPresetBindings == null) refreshUnfoldedPresetProfile()
         val layout = unfoldedPresetLayout
         val bindings = unfoldedPresetBindings
-        val selected = effectiveUnfoldedLayout().deck != null
         column.getChildAt(column.childCount - 1).visibility = if (selected) View.VISIBLE else View.GONE
         if (selected && main.visibility == View.VISIBLE) main.releaseAll()
         main.visibility = if (selected) View.GONE else View.VISIBLE
@@ -5615,6 +5633,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun unfoldedKeys(): View = com.droiddeck.launcher.ui.padKeysView(
         this, SessionState.mode == SessionService.MODE_STEAM, { releasePads(); drawerOpen = true }, ::tapSteamButton, ::tapQam,
+        onClose = { chooseUnfoldedControls(false) },
+        keyboard = { (::togglePcKeyboard).takeIf { effectiveUnfoldedLayout() == UnfoldedLayout.KEYBOARD_TRACKPAD } },
     )
 
     private fun bottomKeyboardPresentation(): SecondScreenPresentation? {

@@ -74,7 +74,7 @@ class SessionSecondScreenTest {
     }
 
     @Test fun theLayoutPickerKeepsTheDeckOptionsAndAddsSteamController() {
-        var layout by androidx.compose.runtime.mutableStateOf(UnfoldedLayout.GAMEPAD)
+        var layout by androidx.compose.runtime.mutableStateOf(UnfoldedLayout.PROFILE_CONTROLS)
         var percent by androidx.compose.runtime.mutableIntStateOf(0)
         val host = MenuHost()
         compose.setContent { DroidDeckTheme {
@@ -92,10 +92,11 @@ class SessionSecondScreenTest {
             assertEquals(UnfoldedLayout.STEAM_CONTROLLER, layout)
         }
         assertEquals(listOf(R.string.deck_tab_gamepad, R.string.unfolded_steam_controller, R.string.deck_tab_grips,
-            R.string.deck_tab_left, R.string.deck_tab_right, R.string.deck_tab_both), UnfoldedLayout.entries.map { it.label })
+            R.string.deck_tab_left, R.string.deck_tab_right, R.string.deck_tab_both, R.string.input_profile_controls_mode,
+            R.string.second_mode_keyboard_trackpad), UnfoldedLayout.entries.map { it.label })
     }
 
-    @Test fun unavailableDeckLayoutsFallBackToGamepadWithoutChangingTheSavedSelection() {
+    @Test fun unavailableDeckLayoutsFallBackToProfileControlsWithoutChangingTheSavedSelection() {
         val saved = UnfoldedLayout.STEAM_CONTROLLER
         var selected = saved
         val host = MenuHost()
@@ -104,7 +105,8 @@ class SessionSecondScreenTest {
         } }
         compose.onNodeWithTag("setting-unfolded-controls-layout").performClick()
         compose.onNodeWithText(context.getString(R.string.unfolded_steam_controller)).assertDoesNotExist()
-        compose.onNode(hasText(context.getString(R.string.deck_tab_gamepad)) and isSelected()).assertExists()
+        compose.onNode(hasText(context.getString(R.string.input_profile_controls_mode)) and isSelected()).assertExists()
+        compose.onNodeWithText(context.getString(R.string.second_mode_keyboard_trackpad)).assertExists()
         compose.runOnIdle { assertEquals(saved, selected) }
     }
 

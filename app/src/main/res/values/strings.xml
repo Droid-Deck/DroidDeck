@@ -1874,7 +1874,10 @@
     <string name="pip_auto">Automatically enter PiP</string>
     <string name="unfolded_controls">Controls below the game</string>
     <string name="unfolded_controls_hint">In portrait or on an unfolded screen, place a landscape game above the touch controls.</string>
-    <string name="unfolded_controls_layout_hint">Gamepad follows your on-screen touch layout, including per-game changes.</string>
+    <string name="unfolded_controls_screen">Screen</string>
+    <string name="unfolded_controls_layout_hint">Layout for the Second screen. Main screen uses your on-screen touch layout.</string>
+    <string name="unfolded_controls_keep_screen">Keep screen with a controller</string>
+    <string name="unfolded_controls_keep_screen_hint">When off, connecting a controller temporarily switches the dock to the Second screen layout.</string>
     <string name="unfolded_steam_controller">Steam controller</string>
     <string name="unfolded_controls_height">Controls height</string>
     <string name="unfolded_controls_height_hint">Share of the window reserved for the controls. Auto sizes the game area to fit the picture.</string>

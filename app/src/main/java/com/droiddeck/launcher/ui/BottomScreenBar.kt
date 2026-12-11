@@ -356,17 +356,29 @@ internal fun deckPanelTabs(context: Context, selected: DeckPanel, onSelect: (Dec
 
 internal fun padKeysView(
     context: Context, steam: Boolean, onMenu: () -> Unit, onSteam: () -> Unit, onQam: () -> Unit,
+    onClose: () -> Unit, keyboard: () -> (() -> Unit)?,
 ): ComposeView = ComposeView(context).apply {
-    setContent { DroidDeckTheme { PadKeys(steam, onMenu, onSteam, onQam) } }
+    setContent { DroidDeckTheme { PadKeys(steam, onMenu, onSteam, onQam, onClose, keyboard()) } }
 }
 
 @Composable
-internal fun PadKeys(steam: Boolean, onMenu: () -> Unit, onSteam: () -> Unit, onQam: () -> Unit) {
+internal fun PadKeys(
+    steam: Boolean, onMenu: () -> Unit, onSteam: () -> Unit, onQam: () -> Unit,
+    onClose: () -> Unit, onKeyboard: (() -> Unit)? = null,
+) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = if (steam) Arrangement.SpaceBetween else Arrangement.Center,
+        Modifier.fillMaxWidth().blockTouches().horizontalScroll(rememberScrollState())
+            .padding(horizontal = BAR_PAD, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(BAR_GAP, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        BarButton(stringResource(R.string.common_close), Modifier.testTag("inline-dock-close"),
+            vector = Icons.Outlined.Close, onClick = onClose)
         if (steam) BarActions(null, false, onSteam, null)
+        onKeyboard?.let {
+            BarButton(stringResource(R.string.second_show_keyboard), Modifier.testTag("unfolded-keyboard"),
+                icon = R.drawable.ic_bottom_keyboard, onClick = it)
+        }
         BarActions(onMenu, false, null, null)
         if (steam) BarActions(null, false, null, onQam)
     }

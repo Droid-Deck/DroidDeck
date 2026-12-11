@@ -441,10 +441,12 @@ class DrawerActions(
     val onUnfoldedControls: (Boolean) -> Unit = {},
     val unfoldedControlsPercent: Int = 0,
     val unfoldedControlsWithController: Boolean = false,
+    val unfoldedControlsSecondScreen: Boolean = false,
     val unfoldedLayout: UnfoldedLayout = UnfoldedLayout.GAMEPAD,
     val unfoldedDeckAvailable: Boolean = false,
     val onUnfoldedControlsPercent: (Int) -> Unit = {},
     val onUnfoldedControlsWithController: (Boolean) -> Unit = {},
+    val onUnfoldedControlsSecondScreen: (Boolean) -> Unit = {},
     val onUnfoldedLayout: (UnfoldedLayout) -> Unit = {},
     val onShareLogs: () -> Unit,
     val onStop: () -> Unit,
@@ -873,6 +875,8 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             chipModifier = track("unfolded-controls"), onChange = a.onUnfoldedControls)
         if (a.unfoldedControls == true) {
             UnfoldedControlsHeightRow(a.unfoldedControlsPercent, track("unfolded-controls-height"), a.onUnfoldedControlsPercent)
+            UnfoldedControlsScreenRow(host, a.unfoldedControlsSecondScreen,
+                track("unfolded-controls-screen"), a.onUnfoldedControlsSecondScreen)
             UnfoldedControlsLayoutRow(host, a.unfoldedLayout,
                 a.unfoldedDeckAvailable, track("unfolded-controls-layout"), a.onUnfoldedLayout)
             UnfoldedControlsWithControllerRow(host, a.unfoldedControlsWithController,
