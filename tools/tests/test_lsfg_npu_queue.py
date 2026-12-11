@@ -185,11 +185,20 @@ class LsfgNpuQueueTest(unittest.TestCase):
     def test_tier2_submit_take_and_forget_fd(self):
         self.check('tier2')
 
+    def test_tier2_portrait_prerotation_and_drop_cleanup(self):
+        self.check('tier2_rot')
+
     def test_tier2_refused_map_falls_back_cleanly_to_tier1(self):
         self.check('tier2_fallback')
 
     def test_tier2_dsp_frame_budget_gates_by_resolution_and_threads(self):
         self.check('tier2_budget')
+
+    def test_tier2_takes_its_previous_frame_only_from_the_frame_just_before(self):
+        self.check('tier2_history')
+
+    def test_tier2_map_refusals_count_per_engine_session(self):
+        self.check('tier2_refusals')
 
 
 if __name__ == '__main__':

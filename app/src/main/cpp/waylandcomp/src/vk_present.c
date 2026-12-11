@@ -3850,7 +3850,10 @@ int vkp_pass_t2_size(int scene_w, int scene_h, const struct vkp_draw *draws, int
     int ow = input_w, oh = input_h;
     if (fx) {
         if (!vkp_effects_sharpening()) { ow = scene_w; oh = scene_h; }
-        else { ow = mapped_w > 0 ? mapped_w : input_w; oh = mapped_h > 0 ? mapped_h : input_h; }
+        /* An upscaling filter alone runs no chain on a picture it would not enlarge: that picture stays at its input size. */
+        else if (vkp_effects_postprocessing() || mapped_w > input_w || mapped_h > input_h) {
+            ow = mapped_w > 0 ? mapped_w : input_w; oh = mapped_h > 0 ? mapped_h : input_h;
+        }
         if (ow > 4096) ow = 4096;
         if (oh > 4096) oh = 4096;
     }
