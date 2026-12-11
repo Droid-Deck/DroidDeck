@@ -370,20 +370,28 @@ object PortsState {
         }
     }
 
+    // [move]: the files leave [source] as they arrive, and the store install they came from (if any) is uninstalled.
     fun copyData(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: PortData.Shape,
-                 named: List<String> = emptyList()) {
+                 named: List<String> = emptyList(), move: Boolean = false) {
         val app = context.applicationContext
         // A ZIP is written beside the folder it is named after, so it holds that file, not the folder.
         val writes = if (shape == PortData.Shape.ZIP) PortData.Plan(source, target, shape).zipFile else target
-        enqueue(app, port, JobKind.DATA, app.getString(R.string.ports_job_copy, port.game.ifBlank { port.name }), 0, listOf(writes, source)) {
+        val label = app.getString(if (move) R.string.ports_job_move else R.string.ports_job_copy, port.game.ifBlank { port.name })
+        enqueue(app, port, JobKind.DATA, label, 0, listOf(writes, source)) {
             object : DownloadQueue.DownloadJob {
                 private val stop = AtomicBoolean(false)
 
                 override fun run(handle: DownloadQueue.JobHandle): String? {
                     handle.stage(DownloadStage.MANIFEST)
+                    var origin: Origin? = null
                     val out = try {
+                        origin = if (move) originOf(app, source) else null
+                        origin?.let { o ->
+                            if (o.steam && com.droiddeck.launcher.stores.steam.SteamClient.clientMayRun()) throw Refused(app.getString(R.string.ports_move_close_steam))
+                            if (DownloadQueue.isActive(o.key)) throw Refused(app.getString(R.string.ports_move_store_busy, o.title))
+                        }
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
-                        val plan = PortData.plan(port, need, source, target, shape, named, record)
+                        val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
                         PortData.copy(plan, { stop.get() || handle.isCancelled }) { p -> handle.progress(p.done, p.total, p.file) }
                     } catch (e: InterruptedException) {
                         finish(port.id, null, app)
@@ -392,12 +400,17 @@ object PortsState {
                         val message = when (e) {
                             is PortData.MissingFile -> app.getString(R.string.ports_missing_file, e.name)
                             is PortData.Overlap -> app.getString(R.string.ports_overlap)
-                            else -> app.getString(R.string.ports_copy_failed, e.message ?: e.toString())
+                            is Refused -> e.message!!
+                            else -> app.getString(if (move) R.string.ports_move_failed else R.string.ports_copy_failed, e.message ?: e.toString())
                         }
                         finish(port.id, message, app)
                         throw IllegalStateException(message)
                     }
                     markDelivered(app, port, need, out.absolutePath)
+                    origin?.let { o ->
+                        Log.i(TAG, "moved ${o.title} into ${out.path}; uninstalling what is left of it")
+                        main.post { o.remove(app) }
+                    }
                     finish(port.id, null, app)
                     return out.absolutePath
                 }
@@ -405,6 +418,38 @@ object PortsState {
                 override fun cancel(deleteFiles: Boolean) { stop.set(true) }
             }
         }
+    }
+
+    private class Refused(message: String) : Exception(message)
+
+    // The store install a move empties: [keep] stays in it for the store's own uninstall, which [remove] runs.
+    private class Origin(val key: String, val title: String, val keep: Set<String>, val steam: Boolean, val remove: (Context) -> Unit)
+
+    private fun originOf(app: Context, source: File): Origin? {
+        fun canonical(f: File) = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+        val path = canonical(source)
+        StoresState.installed.firstOrNull { canonical(it.folder) == path }?.let { g ->
+            return Origin(g.key, g.sidecar.title, setOf(com.droiddeck.launcher.stores.StoreGameSidecar.FILE_NAME), steam = false) { c ->
+                StoresState.uninstall(c, g) { StoresState.notifyLibraryChanged(c); refresh(c, offline = true) }
+            }
+        }
+        val steam = runCatching {
+            com.droiddeck.launcher.stores.steam.SteamLibraryFolders.installed(com.droiddeck.launcher.stores.steam.SteamClient.libraries(app))
+        }.getOrNull().orEmpty()
+        for ((appId, game) in steam) {
+            val dir = game.installDir ?: continue
+            val folder = File(game.library.host, "steamapps/common/$dir")
+            if (canonical(folder) != path) continue
+            val manifest = File(game.library.host, "steamapps/appmanifest_$appId.acf")
+            return Origin(com.droiddeck.launcher.stores.steam.SteamStore.key(appId), game.name, emptySet(), steam = true) { c ->
+                com.droiddeck.launcher.stores.steam.SteamStore.uninstall(c, appId, manifest, fallback = {
+                    com.droiddeck.launcher.stores.StoreInstalls.deleteTree(folder)
+                    manifest.delete()
+                    !folder.exists() && !manifest.exists()
+                }) { StoresState.notifyLibraryChanged(c); refresh(c, offline = true) }
+            }
+        }
+        return null
     }
 
     // The game's files straight from Steam into [target]: the build for [os] on [branch], no install and copy.
