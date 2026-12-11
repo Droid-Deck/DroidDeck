@@ -470,16 +470,17 @@ object UpscaleComponent {
     }
 
     /**
-     * Fetches what the games' upscaler settings need, at session start. Games with nothing stored are on Auto
-     * ([GameUpscaler.Mode.AUTO]), so the core files and the bridge DLLs are always fetched. Then the NPU graph caches
-     * are linked and, when a game uses an NPU engine, built in their own process ([UpscaleNpuCache]).
+     * Fetches what the games' upscaler settings need, at session start; nothing while no game has the upscaler on (it is
+     * opt-in). Then the NPU graph caches are linked and, when a game uses an NPU engine, built in their own process
+     * ([UpscaleNpuCache]).
      */
     fun prepare(context: Context) {
         val config = runCatching { GameEnvironmentStore.read(context) }.getOrNull() ?: return
-        val choices = config.games.keys.mapNotNull { GameUpscaler.choice(config, it) } + GameUpscaler.Choice(GameUpscaler.Mode.AUTO)
+        val choices = config.games.keys.mapNotNull { GameUpscaler.choice(config, it) }
         // Runs on the session-start thread, before the game copies the DLLs: ensure() returns at once when DLLs are
         // staged, so a newer pack or local copy is staged here.
         if (bridgesReady(context)) runCatching { stageBridges(context) }.onFailure { Log.w(TAG, "upscaler DLLs not refreshed", it) }
+        if (choices.isEmpty()) return
         val npu = npuArch() != null
         val wantNpu = npu && choices.any { it.engine.npu }
         ensure(context, choices.flatMap { groups(it.engine, npu) }.toSet()) { ok ->

@@ -585,7 +585,6 @@
     <string name="game_upscaler_files_failed">Failed: %1$s</string>
     <string name="game_upscaler_auto">Auto</string>
     <string name="game_upscaler_mode">Mode</string>
-    <string name="game_upscaler_npu_off">NPU switched off</string>
     <string name="game_upscaler_waiting">Waiting for the game</string>
     <string name="game_upscaler_npu_prep">Prepare NPU</string>
     <string name="game_upscaler_npu_prep_running">Preparing NPU: %1$s…</string>

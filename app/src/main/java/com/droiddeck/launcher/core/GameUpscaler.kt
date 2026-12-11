@@ -38,7 +38,7 @@ object GameUpscaler {
         }
     }
 
-    /** Stored for a game the player switched off; nothing stored means [Mode.AUTO]. */
+    /** Stored for a game the player switched off. Nothing stored is off too: the upscaler is opt-in per game. */
     const val OFF = "off"
 
     /** What runs in the game's upscaler's place. Ids are the layer's backend names (fsr4_layer.c parse_backend_str). */
@@ -79,7 +79,7 @@ object GameUpscaler {
         if (scope.isEmpty()) return null
         val entries = config.games[scope].orEmpty()
         val stored = entries[MODE]?.trim()?.lowercase().orEmpty()
-        val mode = if (stored.isEmpty()) Mode.AUTO else Mode.byId(stored) ?: return null
+        val mode = Mode.byId(stored) ?: return null
         return Choice(
             mode = mode,
             engine = Engine.byId(entries[ENGINE]) ?: DEFAULT_ENGINE,
@@ -89,10 +89,9 @@ object GameUpscaler {
         )
     }
 
-    /** Off is stored as [OFF]; Auto with every default stores nothing (the unset default). */
+    /** Off is stored as [OFF] (the in-game menu keeps a game the player switched off); every mode is stored. */
     fun entries(choice: Choice?): Map<String, String> = when {
         choice == null -> mapOf(MODE to OFF)
-        choice == Choice(Mode.AUTO) -> emptyMap()
         else -> buildMap {
             put(MODE, choice.mode.id)
             put(ENGINE, choice.engine.id)

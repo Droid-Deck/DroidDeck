@@ -1459,7 +1459,8 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
     # The prefix the game really starts in: a game profile applied after the caller read it may have changed it.
     prefix = (env.get("STEAM_COMPAT_DATA_PATH") or "").rstrip("/") or prefix
     stored = (env.get("DROIDDECK_UPSCALE_MODE") or "").strip().lower()
-    auto = stored in ("", "auto")
+    # Opt-in: nothing stored is off; Auto (on when the game folder has upscaler DLLs) only when picked.
+    auto = stored == "auto"
     files = upscale_scan(exe) if exe else []
     if auto:
         mode = ("dlss" if any(f in UPSCALE_SCAN_DLSS for f in files) else "fsr") if files else None

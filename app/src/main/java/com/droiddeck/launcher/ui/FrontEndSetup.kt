@@ -1176,7 +1176,6 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val upscale = current?.let { com.droiddeck.launcher.core.GameUpscaler.choice(it, scope) }
     // Checked again each time this menu opens: the NPU can be switched on while the app runs (Odin 3 Portal).
     val npuHere = remember(host.open == key) { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
-    val npuOff = remember(host.open == key) { com.droiddeck.launcher.session.UpscaleComponent.npuOffArch() != null }
     val npuPrep = if (upscale != null && upscale.engine.npu && npuHere) rememberNpuPrep() else null
     val upFiles by com.droiddeck.launcher.session.UpscaleComponent.state.collectAsState()
     val modeLabels = mapOf(
@@ -1309,12 +1308,9 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         }
     }
     AnchoredMenu(host.open == upEngineKey, onDismiss = { if (host.open == upEngineKey) host.open = null }, title = stringResource(R.string.game_upscaler_engine)) { first ->
-        val npuOffLabel = stringResource(R.string.game_upscaler_npu_off)
-        // A chip whose NPU is switched off lists the NPU engines greyed out with why (Odin 3 Portal at stock).
-        com.droiddeck.launcher.core.GameUpscaler.Engine.entries.filter { !it.npu || npuHere || npuOff }.forEachIndexed { index, engine ->
-            val offHere = engine.npu && !npuHere
-            MenuItem(engineLabels.getValue(engine), checked = upscale?.engine == engine, enabled = ready && upscale != null && !offHere,
-                detail = if (offHere) npuOffLabel else null,
+        // NPU engines are listed only where the NPU works (not on chips without one or with it switched off).
+        com.droiddeck.launcher.core.GameUpscaler.Engine.entries.filter { !it.npu || npuHere }.forEachIndexed { index, engine ->
+            MenuItem(engineLabels.getValue(engine), checked = upscale?.engine == engine, enabled = ready && upscale != null,
                 focusRequester = if (index == 0) first else null) {
                 host.open = key
                 upscale?.let { pickUpscale(it.copy(engine = engine)) }

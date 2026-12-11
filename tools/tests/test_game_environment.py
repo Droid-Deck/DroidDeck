@@ -53,9 +53,17 @@ class UpscalerSettingsTest(unittest.TestCase):
             path.write_bytes(b"MZ")
         return str(exe_dir / "Game-Win64-Shipping.exe")
 
+    def test_nothing_stored_leaves_the_upscaler_off_even_with_upscaler_files(self):
+        exe = self.game("Plugins/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll", "Binaries/Win64/libxess.dll")
+        env = {"WINEDLLOVERRIDES": "dxgi=n"}
+        result, notes = MODULE["upscale_settings"](env, None, exe, "42")
+        self.assertEqual(env, result)
+        self.assertEqual([], notes)
+        self.assertEqual("app=42\nfiles=libxess.dll,nvngx_dlss.dll\nupscaler=0\nxess=0\n", Path(self.run, "game").read_text())
+
     def test_auto_turns_dlss_mode_on_for_a_game_with_dlss_files(self):
         exe = self.game("Plugins/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll", "Binaries/Win64/libxess.dll")
-        env, notes = MODULE["upscale_settings"]({}, None, exe, "42")
+        env, notes = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "auto"}, None, exe, "42")
         self.assertEqual("1", env["DROIDDECK_UPSCALE"])
         self.assertEqual("rtx", env["DROIDDECK_UPSCALE_GPU_SPOOF"])
         self.assertTrue(any("auto: the game has libxess.dll, nvngx_dlss.dll" in n for n in notes))
@@ -70,7 +78,7 @@ class UpscalerSettingsTest(unittest.TestCase):
 
     def test_auto_leaves_a_game_without_upscaler_files_alone(self):
         exe = self.game("Binaries/Win64/steam_api64.dll")
-        env = {"WINEDLLOVERRIDES": "dxgi=n"}
+        env = {"WINEDLLOVERRIDES": "dxgi=n", "DROIDDECK_UPSCALE_MODE": "auto"}
         result, notes = MODULE["upscale_settings"](env, None, exe, "42")
         self.assertEqual(env, result)
         self.assertTrue(any("auto: off" in n for n in notes))
@@ -97,7 +105,7 @@ class UpscalerSettingsTest(unittest.TestCase):
     def test_auto_without_the_bridge_pack_says_why(self):
         exe = self.game("Binaries/Win64/libxess.dll")
         os.unlink(os.path.join(self.root, "bridges/x86_64-windows/libxess.dll"))
-        env = {}
+        env = {"DROIDDECK_UPSCALE_MODE": "auto"}
         result, notes = MODULE["upscale_settings"](env, None, exe, "42")
         self.assertEqual(env, result)
         self.assertTrue(any("not installed" in n for n in notes))

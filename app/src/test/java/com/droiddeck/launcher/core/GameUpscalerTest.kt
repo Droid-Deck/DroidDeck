@@ -8,8 +8,8 @@ class GameUpscalerTest {
         val choice = GameUpscaler.Choice(GameUpscaler.Mode.DLSS, GameUpscaler.Engine.XESS, 70, npuSync = true, signatureFix = true)
         val config = GameUpscaler.withChoice(GameEnvironment.Config(), "42", choice)
         assertEquals(choice, GameUpscaler.choice(config, "42"))
-        // Nothing stored: Auto.
-        assertEquals(GameUpscaler.Choice(GameUpscaler.Mode.AUTO), GameUpscaler.choice(config, "43"))
+        // Nothing stored: off (the upscaler is opt-in).
+        assertNull(GameUpscaler.choice(config, "43"))
     }
 
     @Test fun offIsStoredAndKeepsTheOtherEntries() {
@@ -20,10 +20,12 @@ class GameUpscalerTest {
         assertNull(GameUpscaler.choice(off, "42"))
     }
 
-    @Test fun autoWithDefaultsStoresNothingAndKeepsChosenEngines() {
+    @Test fun autoIsStoredLikeEveryModeAndKeepsChosenEngines() {
         val start = GameEnvironment.Config().withEntries("42", mapOf("FEX_MULTIBLOCK" to "0", GameUpscaler.MODE to "dlss"))
         val auto = GameUpscaler.withChoice(start, "42", GameUpscaler.Choice(GameUpscaler.Mode.AUTO))
-        assertEquals(mapOf("FEX_MULTIBLOCK" to "0"), auto.games["42"])
+        assertEquals("auto", auto.games["42"]?.get(GameUpscaler.MODE))
+        assertEquals("0", auto.games["42"]?.get("FEX_MULTIBLOCK"))
+        assertEquals(GameUpscaler.Choice(GameUpscaler.Mode.AUTO), GameUpscaler.choice(auto, "42"))
         val npu = GameUpscaler.Choice(GameUpscaler.Mode.AUTO, GameUpscaler.Engine.FSR4_LITE_NPU, signatureFix = false)
         val entries = GameUpscaler.entries(npu)
         assertEquals("auto", entries[GameUpscaler.MODE])

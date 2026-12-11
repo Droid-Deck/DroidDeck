@@ -2006,9 +2006,10 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
         }
     }
     val active = status?.active == true
-    // A stored choice other than Auto, Off included (choice == null), keeps the group up so it can be changed back.
-    val switchedOn = choice?.let { it.mode != com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO } ?: true
-    if (!active && !waiting && !switchedOn && !hasFiles) return
+    // Opt-in: shown for a game with a stored choice (Off included, so it can be changed back), one whose folder has
+    // upscaler DLLs (to switch it on for the next launch), or one the layer runs in.
+    val picked = stored.games[scope]?.containsKey(com.droiddeck.launcher.core.GameUpscaler.MODE) == true
+    if (!active && !waiting && !picked && !hasFiles) return
     val current = choice
     val modes: List<Pair<com.droiddeck.launcher.core.GameUpscaler.Mode?, String>> = listOf(
         com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO to stringResource(R.string.game_upscaler_auto),
@@ -2044,14 +2045,13 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
                 // the next launch, which gets the runtime fetched here. Nothing is written when that engine is unknown.
                 if (!com.droiddeck.launcher.session.UpscaleComponent.xessPlaced(context))
                     engine = com.droiddeck.launcher.session.UpscaleComponent.liveEngine(context)
-                com.droiddeck.launcher.session.UpscaleComponent.ensure(context,
-                    com.droiddeck.launcher.session.UpscaleComponent.groups(com.droiddeck.launcher.core.GameUpscaler.Engine.XESS, npuHere))
             }
-            // An NPU engine also needs its files and prepared graphs, as when it is picked before the game (FrontEndSetup).
-            if (next != null && live.engine.npu && npuHere)
+            // Switching on fetches what the engine needs (upscaler files, Intel's runtime, NPU files and graphs), as when it
+            // is picked before the game (FrontEndSetup); a game started with the upscaler off gets it at its next launch.
+            if (next != null)
                 com.droiddeck.launcher.session.UpscaleComponent.ensure(context,
                     com.droiddeck.launcher.session.UpscaleComponent.groups(live.engine, npuHere)) { ok ->
-                    if (ok) com.droiddeck.launcher.session.UpscaleNpuCache.afterFiles(context, prep = true)
+                    if (ok && live.engine.npu && npuHere) com.droiddeck.launcher.session.UpscaleNpuCache.afterFiles(context, prep = true)
                 }
             // The control file belongs to the game started last (droiddeck-game-env writes it at each launch): another
             // game's profile is only saved.
