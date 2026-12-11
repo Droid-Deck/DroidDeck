@@ -2459,6 +2459,7 @@ class SessionService : Service() {
                     if (success) {
                         SessionState.suspended = true
                         SessionState.resumeFailed = false
+                        runCatching { com.droiddeck.launcher.power.PowerManager.onSuspendChanged(this, true) }
                         SessionEvents.transition(SessionPhase.SUSPENDED, "session.suspended")
                         releaseLocks()
                         refreshNotification()
@@ -2489,6 +2490,7 @@ class SessionService : Service() {
                     if (success) {
                         SessionState.suspended = false
                         SessionState.resumeFailed = false
+                        runCatching { com.droiddeck.launcher.power.PowerManager.onSuspendChanged(this, false) }
                         SessionEvents.transition(SessionEvents.resumePhase(), "session.resumed")
                         refreshNotification()
                     } else {
