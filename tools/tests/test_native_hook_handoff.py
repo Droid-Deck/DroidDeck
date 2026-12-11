@@ -2117,7 +2117,7 @@ class NativeHookHandoffTest(unittest.TestCase):
     def worker_pid_after_cleared_exec(self, worker):
         # a worker's program that execs another with an empty environment, as the session's env -i does
         if self.child_status != "3":
-            self.skipTest("an aarch64 program here cannot exec another without binfmt_misc")
+            self.skipTest("a child here cannot exec an aarch64 program (no binfmt_misc)")
         tmp = Path(self.tmp.name)
         cleared = self.root / "bin/cleared"
         probe = self.root / "bin/workerpid"
@@ -2134,8 +2134,9 @@ class NativeHookHandoffTest(unittest.TestCase):
         if worker:
             settings += " -E DDH_WORKER_PID=$$" if self.prefix else " DDH_WORKER_PID=$$"
         runner = " ".join(self.prefix) + " " + settings if self.prefix else "env " + settings
+        inherited = {k: v for k, v in os.environ.items() if k != "DDH_WORKER_PID"}
         out = subprocess.run(["sh", "-c", "echo $$; exec %s %s %s" % (runner, cleared, probe)],
-                             capture_output=True, text=True, timeout=60)
+                             capture_output=True, text=True, timeout=60, env=inherited)
         shell, _, seen = out.stdout.partition("\n")
         return shell, seen.strip(), out
 
