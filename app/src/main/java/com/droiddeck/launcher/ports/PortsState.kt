@@ -421,7 +421,7 @@ object PortsState {
                         throw IllegalStateException(message)
                     }
                     markDelivered(app, port, need, out.absolutePath)
-                    origin?.let { o ->
+                    origin?.takeIf { it.exact }?.let { o ->
                         Log.i(TAG, "moved ${o.title} into ${out.path}; uninstalling what is left of it")
                         main.post { o.remove(app) }
                     }
@@ -436,14 +436,18 @@ object PortsState {
 
     private class Refused(message: String) : Exception(message)
 
-    // The store install a move empties: [keep] stays in it for the store's own uninstall, which [remove] runs.
-    private class Origin(val key: String, val title: String, val keep: Set<String>, val steam: Boolean, val remove: (Context) -> Unit)
+    // The store install a move takes files from: the install itself, or a folder inside it. Either way the move is
+    // guarded like the install; only a move of the whole install ([exact]) uninstalls the rest ([remove]), keeping
+    // [keep] in it for that uninstall.
+    private class Origin(val key: String, val title: String, val keep: Set<String>, val steam: Boolean, val exact: Boolean, val remove: (Context) -> Unit)
 
     private fun originOf(app: Context, source: File): Origin? {
         fun canonical(f: File) = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
         val path = canonical(source)
-        StoresState.installed.firstOrNull { canonical(it.folder) == path }?.let { g ->
-            return Origin(g.key, g.sidecar.title, setOf(com.droiddeck.launcher.stores.StoreGameSidecar.FILE_NAME), steam = false) { c ->
+        fun within(folder: File): Boolean? = canonical(folder).let { f -> if (path == f) true else if (path.startsWith("$f/")) false else null }
+        StoresState.installed.firstNotNullOfOrNull { g -> within(g.folder)?.let { g to it } }?.let { (g, exact) ->
+            val keep = if (exact) setOf(com.droiddeck.launcher.stores.StoreGameSidecar.FILE_NAME) else emptySet()
+            return Origin(g.key, g.sidecar.title, keep, steam = false, exact = exact) { c ->
                 StoresState.uninstall(c, g) { StoresState.notifyLibraryChanged(c); refresh(c, offline = true) }
             }
         }
@@ -453,9 +457,9 @@ object PortsState {
         for ((appId, game) in steam) {
             val dir = game.installDir ?: continue
             val folder = File(game.library.host, "steamapps/common/$dir")
-            if (canonical(folder) != path) continue
+            val exact = within(folder) ?: continue
             val manifest = File(game.library.host, "steamapps/appmanifest_$appId.acf")
-            return Origin(com.droiddeck.launcher.stores.steam.SteamStore.key(appId), game.name, emptySet(), steam = true) { c ->
+            return Origin(com.droiddeck.launcher.stores.steam.SteamStore.key(appId), game.name, emptySet(), steam = true, exact = exact) { c ->
                 com.droiddeck.launcher.stores.steam.SteamStore.uninstall(c, appId, manifest, fallback = {
                     com.droiddeck.launcher.stores.StoreInstalls.deleteTree(folder)
                     manifest.delete()
