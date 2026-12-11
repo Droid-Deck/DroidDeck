@@ -633,6 +633,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Mati</string>
     <string name="perf_gpuclock">Kekalkan GPU pada kelajuan tertinggi</string>
+    <string name="perf_menu_fan_off">Kipas dimatikan pada menu DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space menghidupkan kipas setiap kali DroidDeck dibuka. Pilihan ini memastikan kipas kekal mati pada skrin utama dan menu Steam. Tetapan kipas Game Space digunakan semula apabila permainan bermula.</string>
     <string name="perf_fixes">Pembetulan sesi</string>
     <string name="perf_sysmem">Turnip: rendering sysmem</string>
     <string name="perf_sysmem_hint">Terpakai pada klien Steam dan permainan. Diperlukan pada Adreno 710/720/722.</string>
@@ -1829,6 +1831,8 @@
     <string name="theme_gradient_detail">Warna utama dan sekunder pilihan anda, diadun pada butang dan sorotan.</string>
     <string name="theme_gradient_primary">Utama</string>
     <string name="theme_gradient_secondary">Sekunder</string>
+    <string name="theme_gradient_system">Guna warna Android</string>
+    <string name="theme_gradient_system_hint">Kedua-dua warna mengikut kertas dinding anda dan tetapan warna Android.</string>
     <string name="theme_color_hue">Rona</string>
     <string name="theme_color_saturation">Ketepuan</string>
     <string name="theme_color_brightness">Kecerahan</string>

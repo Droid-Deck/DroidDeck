@@ -48,6 +48,7 @@ object SettingsReset {
             putString("unfoldedLayout", UnfoldedLayout.GAMEPAD.id)
         }.commit()
         BuildWatermarkSetting.setEnabled(context, true)
+        com.droiddeck.launcher.power.GameSpaceFan.setEnabled(context, true)
         ControllerPrefs.resetAll(context)
         InputProfiles.resetAll(context)
         context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit().clear().commit()

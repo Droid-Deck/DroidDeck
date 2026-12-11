@@ -375,6 +375,37 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun aSavedSessionKeepsOlderBuildsUntilItIsGone() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        tools.deleteRecursively()
+        installTool(tools, "DroidDeck-Proton 11-11.4")
+        installTool(tools, "DroidDeck-Proton 11-11.5")
+        installTool(tools, "DroidDeck-Bionic-12.8-r3")
+        installTool(tools, "DroidDeck-Bionic-12.8-r5")
+        val slot = File(SessionSnapshots.hostDir(context), "fA").apply {
+            mkdirs()
+            File(this, "set").writeText("saved")
+            File(this, "meta.json").writeText(JSONObject().put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT).put("savedAt", 1L).toString())
+        }
+        try {
+            assertTrue(ProtonExtras.heldBySave(context))
+            ProtonExtras.tidy(context)
+            assertEquals(listOf("DroidDeck-Proton 11-11.4", "DroidDeck-Proton 11-11.5"), ProtonExtras.installedAll(context, tool("droiddeck")))
+            assertEquals(listOf("DroidDeck-Bionic-12.8-r3", "DroidDeck-Bionic-12.8-r5"), ProtonExtras.installedAll(context, tool("bionic")))
+            assertEquals(setOf("DroidDeck-Proton 11-11.4", "DroidDeck-Bionic-12.8-r3"), ProtonExtras.untidy(context))
+        } finally {
+            slot.deleteRecursively()
+        }
+        assertFalse(ProtonExtras.heldBySave(context))
+        ProtonExtras.tidy(context)
+        assertEquals(listOf("DroidDeck-Proton 11-11.5"), ProtonExtras.installedAll(context, tool("droiddeck")))
+        // a Bionic update made while the session was saved is tidied as well
+        assertEquals(listOf("DroidDeck-Bionic-12.8-r5"), ProtonExtras.installedAll(context, tool("bionic")))
+        assertTrue(ProtonExtras.untidy(context).isEmpty())
+    }
+
+    @Test
     fun droidDeckProtonIsFetchedWhenMissingUnlessTheUserRemovedIt() {
         val context = RuntimeEnvironment.getApplication()
         val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")

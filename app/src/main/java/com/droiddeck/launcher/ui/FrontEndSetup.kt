@@ -475,7 +475,7 @@ internal fun SetupPanel(
                                 }
                                 LauncherTabLayoutRow(launcherTabLayout, host)
                                 if (s.theme == Themes.INNER_GAMER) RgbSpeedRow()
-                                if (s.theme == Themes.GRADIENT) GradientColorRows()
+                                if (s.theme == Themes.GRADIENT) GradientColorRows(host)
                                 if (s.theme == Themes.CUSTOM) CustomColorRows()
                                 if (s.theme == Themes.TRUE_BLACK) HighlightColorRow()
                                 if (frostRow) {
@@ -1520,8 +1520,15 @@ private fun HighlightColorRow() {
 }
 
 @Composable
-private fun GradientColorRows() {
+private fun GradientColorRows(host: MenuHost) {
     val ctx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    if (Themes.systemColors != null) {
+        ToggleRow(
+            host, "gradient-system", stringResource(R.string.theme_gradient_system), stringResource(R.string.theme_gradient_system_hint),
+            Themes.gradientFromSystem,
+        ) { Themes.setGradientFromSystem(ctx, it) }
+        if (Themes.gradientFromSystem) return
+    }
     val (primary, secondary) = Themes.gradientColors
     var picking by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val primaryLabel = stringResource(R.string.theme_gradient_primary)

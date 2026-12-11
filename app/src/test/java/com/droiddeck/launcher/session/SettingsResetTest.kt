@@ -142,6 +142,12 @@ class SettingsResetTest {
         }
     }
 
+    @Test fun menuFanOffComesBackOn() {
+        com.droiddeck.launcher.power.GameSpaceFan.setEnabled(app, false)
+        assertTrue(SettingsReset.resetAll(app, gameProfiles = false))
+        assertTrue(com.droiddeck.launcher.power.GameSpaceFan.enabled(app))
+    }
+
     @Test fun penSettingsKeepOnlyKnownValues() {
         val settings = mapOf(
             "pen" to listOf(SessionPrefs.PEN_MOUSE, SessionPrefs.PEN_TOUCH),
