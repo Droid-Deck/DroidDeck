@@ -302,7 +302,7 @@ object SessionFiles {
             "usr/local/share/vulkan/implicit_layer.d/VkLayer_droiddeck_mali_compat.json",
         ).map { it to it }
         val tegra = if (com.droiddeck.launcher.core.DeviceSupport.switchTegra()) {
-            listOf("usr/local/lib/droiddeck-tegra/liblse_emu.so", "usr/local/share/licenses/droiddeck-tegra/NOTICE").map { it to it }
+            emptyList<Pair<String, String>>()
         } else emptyList()
         val optional = (arrayOf(
             "usr/local/bin/gamescope" to "usr/local/bin/gamescope",
