@@ -132,6 +132,7 @@ internal object SettingsIndex {
         s(SettingsSection.LAUNCHER, R.string.setup_page_swipe, "gesture"),
         s(SettingsSection.LAUNCHER, R.string.setup_controller_haptics, "vibration", "rumble"),
         s(SettingsSection.LAUNCHER, R.string.setup_dual_screen_launcher, "thor", "second screen", "bottom screen"),
+        s(SettingsSection.LAUNCHER, R.string.setup_android_app_display, "android apps", "primary screen", "secondary screen", "ask", "launch"),
         s(SettingsSection.LAUNCHER, R.string.setup_low_storage_warning),
         s(SettingsSection.LAUNCHER, R.string.mode_sgdb_key, "artwork", "steamgriddb"),
         s(SettingsSection.LAUNCHER, R.string.setup_download_source, "mirror", "china"),

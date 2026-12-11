@@ -964,6 +964,9 @@
     <string name="setup_home_game_space_first">गेम जोड़ें में DroidDeck को शामिल करें पर सेट करें</string>
     <string name="setup_orientation">ओरिएंटेशन</string>
     <string name="setup_launcher_orientation">लॉन्चर ओरिएंटेशन</string>
+    <string name="setup_android_app_display">Android ऐप की स्क्रीन</string>
+    <string name="setup_android_app_display_hint">सेकेंडरी स्क्रीन उपलब्ध न होने पर प्राइमरी स्क्रीन का इस्तेमाल होता है।</string>
+    <string name="setup_android_app_display_ask">पूछें</string>
     <string name="setup_launcher_orientation_auto">डिवाइस रोटेशन के अनुसार</string>
     <string name="setup_orientation_portrait">पोर्ट्रेट</string>
     <string name="setup_session_orientation">सेशन ओरिएंटेशन</string>

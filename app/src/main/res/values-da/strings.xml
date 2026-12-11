@@ -964,6 +964,9 @@
     <string name="setup_home_game_space_first">I Tilføj spil skal du sætte DroidDeck til Medtag</string>
     <string name="setup_orientation">Retning</string>
     <string name="setup_launcher_orientation">Launcherens retning</string>
+    <string name="setup_android_app_display">Skærm til Android-apps</string>
+    <string name="setup_android_app_display_hint">Bruger den primære skærm, hvis der ikke er en sekundær skærm tilgængelig.</string>
+    <string name="setup_android_app_display_ask">Spørg</string>
     <string name="setup_launcher_orientation_auto">Følg enhedens rotation</string>
     <string name="setup_orientation_portrait">Stående</string>
     <string name="setup_session_orientation">Sessionens retning</string>

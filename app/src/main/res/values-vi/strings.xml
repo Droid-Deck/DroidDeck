@@ -961,6 +961,9 @@
     <string name="setup_home_game_space_first">Trong Thêm trò chơi, đặt DroidDeck thành Bao gồm</string>
     <string name="setup_orientation">Hướng màn hình</string>
     <string name="setup_launcher_orientation">Hướng màn hình launcher</string>
+    <string name="setup_android_app_display">Màn hình ứng dụng Android</string>
+    <string name="setup_android_app_display_hint">Dùng màn hình chính nếu không có màn hình phụ.</string>
+    <string name="setup_android_app_display_ask">Hỏi</string>
     <string name="setup_launcher_orientation_auto">Theo hướng xoay thiết bị</string>
     <string name="setup_orientation_portrait">Dọc</string>
     <string name="setup_session_orientation">Hướng màn hình phiên</string>

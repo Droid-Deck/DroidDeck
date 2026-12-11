@@ -34,6 +34,21 @@ private fun Launcher(tab: String, games: List<com.droiddeck.launcher.frontend.Li
 @DroidDeckPreviews @Composable private fun SettingsPreview() = Launcher("setup")
 @DroidDeckPreviews @Composable private fun RuntimeMissingPreview() = Launcher("setup", ready = false)
 
+@Composable
+private fun AndroidAppDisplaySetting(open: Boolean = false) = PreviewHost {
+    val host = androidx.compose.runtime.remember(open) {
+        MenuHost().apply { if (open) this.open = "android-app-display" }
+    }
+    Column(Modifier.padding(24.dp)) {
+        SettingsGroup(androidx.compose.ui.res.stringResource(R.string.setup_group_display)) {
+            AndroidAppDisplayRow(host)
+        }
+    }
+}
+
+@DroidDeckPreviews @Composable private fun AndroidAppDisplayPreview() = AndroidAppDisplaySetting()
+@DroidDeckPreviews @Composable private fun AndroidAppDisplayOptionsPreview() = AndroidAppDisplaySetting(open = true)
+
 /** [content] over a stand-in wallpaper as the frost shows it, with see-through [cards] or solid ones. */
 @Composable
 private fun Frosted(transparency: Int = FROST_WALLPAPER_DEFAULT, cards: Boolean = false, cardTransparency: Int = FROST_DEFAULT, content: @Composable () -> Unit) =
@@ -179,6 +194,8 @@ internal val previewCases: List<PreviewCase> = portsPreviewCases + listOf(
     PreviewCase("stores", storesLoaded) { Launcher("stores") },
     PreviewCase("downloads") { Launcher("downloads") },
     PreviewCase("settings") { Launcher("setup") },
+    PreviewCase("android-app-display") { AndroidAppDisplaySetting() },
+    PreviewCase("android-app-display-options") { AndroidAppDisplaySetting(open = true) },
     PreviewCase("runtime-missing") { Launcher("setup", ready = false) },
     PreviewCase("frosted-steam-tab") { FrostedLauncher("steam") },
     PreviewCase("frosted-library", storesLoaded) { FrostedLauncher("games") },

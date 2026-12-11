@@ -961,6 +961,9 @@
     <string name="setup_home_game_space_first">ในเพิ่มเกม ให้ตั้ง DroidDeck เป็นรวม</string>
     <string name="setup_orientation">การวางแนว</string>
     <string name="setup_launcher_orientation">การวางแนวของตัวเปิดใช้</string>
+    <string name="setup_android_app_display">หน้าจอแอป Android</string>
+    <string name="setup_android_app_display_hint">ใช้หน้าจอหลักหากไม่มีหน้าจอที่สองพร้อมใช้งาน</string>
+    <string name="setup_android_app_display_ask">ถาม</string>
     <string name="setup_launcher_orientation_auto">หมุนตามอุปกรณ์</string>
     <string name="setup_orientation_portrait">แนวตั้ง</string>
     <string name="setup_session_orientation">การวางแนวของเซสชัน</string>

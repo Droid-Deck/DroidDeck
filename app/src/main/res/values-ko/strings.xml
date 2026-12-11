@@ -961,6 +961,9 @@
     <string name="setup_home_game_space_first">게임 추가에서 DroidDeck을 포함으로 설정하세요</string>
     <string name="setup_orientation">화면 방향</string>
     <string name="setup_launcher_orientation">런처 방향</string>
+    <string name="setup_android_app_display">Android 앱 화면</string>
+    <string name="setup_android_app_display_hint">보조 화면을 사용할 수 없으면 메인 화면을 사용합니다.</string>
+    <string name="setup_android_app_display_ask">묻기</string>
     <string name="setup_launcher_orientation_auto">기기 회전 따르기</string>
     <string name="setup_orientation_portrait">세로</string>
     <string name="setup_session_orientation">세션 방향</string>

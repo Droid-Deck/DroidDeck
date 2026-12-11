@@ -970,6 +970,9 @@
     <string name="setup_home_game_space_first">V Přidat hry nastavte DroidDeck na Zahrnout</string>
     <string name="setup_orientation">Orientace</string>
     <string name="setup_launcher_orientation">Orientace launcheru</string>
+    <string name="setup_android_app_display">Obrazovka aplikací pro Android</string>
+    <string name="setup_android_app_display_hint">Pokud není k dispozici druhá obrazovka, použije se hlavní obrazovka.</string>
+    <string name="setup_android_app_display_ask">Zeptat se</string>
     <string name="setup_launcher_orientation_auto">Podle otočení zařízení</string>
     <string name="setup_orientation_portrait">Na výšku</string>
     <string name="setup_session_orientation">Orientace relace</string>

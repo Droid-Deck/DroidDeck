@@ -956,6 +956,9 @@
     <string name="setup_home_game_space_first">Oyun Ekle bölümünde DroidDeck\'i Dahil Et olarak ayarlayın</string>
     <string name="setup_orientation">Yön</string>
     <string name="setup_launcher_orientation">Başlatıcı yönü</string>
+    <string name="setup_android_app_display">Android uygulamalarının ekranı</string>
+    <string name="setup_android_app_display_hint">İkincil ekran kullanılamıyorsa birincil ekranı kullanır.</string>
+    <string name="setup_android_app_display_ask">Sor</string>
     <string name="setup_launcher_orientation_auto">Cihaz dönüşünü izle</string>
     <string name="setup_orientation_portrait">Dikey</string>
     <string name="setup_session_orientation">Oturum yönü</string>

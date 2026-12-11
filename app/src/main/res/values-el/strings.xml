@@ -964,6 +964,9 @@
     <string name="setup_home_game_space_first">Στην Προσθήκη παιχνιδιών, ορίστε το DroidDeck σε Συμπερίληψη</string>
     <string name="setup_orientation">Προσανατολισμός</string>
     <string name="setup_launcher_orientation">Προσανατολισμός launcher</string>
+    <string name="setup_android_app_display">Οθόνη εφαρμογών Android</string>
+    <string name="setup_android_app_display_hint">Χρησιμοποιεί την κύρια οθόνη αν δεν υπάρχει διαθέσιμη δευτερεύουσα οθόνη.</string>
+    <string name="setup_android_app_display_ask">Να γίνεται ερώτηση</string>
     <string name="setup_launcher_orientation_auto">Ακολουθεί την περιστροφή της συσκευής</string>
     <string name="setup_orientation_portrait">Κατακόρυφος</string>
     <string name="setup_session_orientation">Προσανατολισμός συνεδρίας</string>

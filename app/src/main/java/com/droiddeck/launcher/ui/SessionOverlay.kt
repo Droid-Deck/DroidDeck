@@ -741,7 +741,11 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.VR -> DrawerVrPage(host, a, glasses, glassesSettings, track)
                         SessionDrawerPage.SESSION -> DrawerSessionPage(host, a, track) { app ->
                             host.open = null
-                            if (a.secondScreenDisplays.isEmpty()) a.onLaunchAndroidApp(app, null) else appToChooseDisplay = app
+                            launchAndroidAppOnDisplay(
+                                drawerContext, a.secondScreenDisplays.firstOrNull { it.id == a.selectedSecondScreenDisplay }
+                                    ?: a.secondScreenDisplays.firstOrNull(),
+                                onLaunch = { a.onLaunchAndroidApp(app, it) }, onAsk = { appToChooseDisplay = app },
+                            )
                         }
                         SessionDrawerPage.MORE -> DrawerMorePage(host, pages.inMore(), a, { host.open = null; onPageChange(it) }, { host.open = null; managing = true }, track)
                         SessionDrawerPage.ACHIEVEMENTS -> a.achievementsGame?.let { DrawerAchievementsPage(it, a.achievementsTitle, track) }
