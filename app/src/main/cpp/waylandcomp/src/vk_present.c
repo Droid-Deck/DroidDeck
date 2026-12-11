@@ -372,7 +372,7 @@ static void reset_sync(void) {
 }
 
 static void destroy_present_semaphores(void) {
-    if (g_dev && g_vk.DestroySemaphore) {
+    if (g_dev && g_vk.DestroySemaphore && g_rnds) {
         for (uint32_t i = 0; i < g_rnd_count; i++)
             if (g_rnds[i]) g_vk.DestroySemaphore(g_dev, g_rnds[i], NULL);
     }
@@ -1167,9 +1167,9 @@ static void release_lost_device(void) {
 
     for (int i = 0; i < MAX_PRESENTS; i++) {
         if (g_acqs[i]) g_vk.DestroySemaphore(g_dev, g_acqs[i], NULL);
-        if (g_rnds[i]) g_vk.DestroySemaphore(g_dev, g_rnds[i], NULL);
-        g_acqs[i] = g_rnds[i] = VK_NULL_HANDLE;
+        g_acqs[i] = VK_NULL_HANDLE;
     }
+    destroy_present_semaphores();
     if (g_wait_sem) g_vk.DestroySemaphore(g_dev, g_wait_sem, NULL);
     g_wait_sem = VK_NULL_HANDLE;
     for (int i = 0; i < FLIGHTS; i++) {
