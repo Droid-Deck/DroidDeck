@@ -52,6 +52,16 @@ class StorageScanTest {
         assertTrue(StorageScan.measureFolder(game) != null)
     }
 
+    @Test fun onlyNoSuchFileCountsAsVanished() {
+        val dir = File("data")
+        fun failing(errno: Int): (String) -> Unit = { throw android.system.ErrnoException("lstat", errno) }
+        assertTrue(android.system.OsConstants.ENOENT != android.system.OsConstants.EIO)
+        assertTrue(StorageScan.vanished(dir, failing(android.system.OsConstants.ENOENT)))
+        assertFalse(StorageScan.vanished(dir, failing(android.system.OsConstants.EIO)))
+        assertFalse(StorageScan.vanished(dir, failing(android.system.OsConstants.EACCES)))
+        assertFalse(StorageScan.vanished(dir) {})
+    }
+
     @Test fun onlyASubfolderThatIsGoneMayBeSkipped() {
         val game = tmp.newFolder("Game")
         val nested = File(game, "data").apply { mkdirs() }

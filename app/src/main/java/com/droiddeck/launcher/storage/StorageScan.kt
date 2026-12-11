@@ -136,8 +136,8 @@ object StorageScan {
 
     /** Null when [dir] or anything in it could not be read, so an unreadable or ejected card is not taken for a smaller folder. */
     // File.exists() is also false when the check itself fails, so only ENOENT counts as gone.
-    private fun vanished(file: File): Boolean = try {
-        Os.lstat(file.path)
+    internal fun vanished(file: File, lstat: (String) -> Unit = { Os.lstat(it) }): Boolean = try {
+        lstat(file.path)
         false
     } catch (e: android.system.ErrnoException) {
         e.errno == OsConstants.ENOENT
