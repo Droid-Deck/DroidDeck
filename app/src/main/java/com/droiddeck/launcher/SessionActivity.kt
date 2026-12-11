@@ -4044,13 +4044,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (log == null || !log.isFile) return null
         return try {
             var fexMissing = false
-            val fexKernelRejected = java.io.RandomAccessFile(log, "r").use { f ->
-                var rejected = false
-                while (true) {
-                    val line = f.readLine() ?: break
-                    if (line.contains(FEX_KERNEL_REJECTED)) rejected = true
-                }
-                rejected
+            val fexKernelRejected = log.bufferedReader(Charsets.ISO_8859_1).useLines { lines ->
+                lines.any { it.contains(FEX_KERNEL_REJECTED) }
             }
             val size = log.length()
             val text = java.io.RandomAccessFile(log, "r").use { f ->
