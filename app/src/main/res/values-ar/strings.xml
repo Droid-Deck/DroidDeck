@@ -2254,7 +2254,6 @@
     <string name="bottom_guides_empty">لا توجد أدلة Steam لهذه اللعبة بعد.</string>
     <string name="bottom_guides_failed">تعذّر تحميل أدلة Steam. عد عندما تكون متصلًا.</string>
     <string name="bottom_page_companion">المرافق</string>
-    <string name="bottom_companion_none">لا توجد صفحة مرافقة لهذه اللعبة بعد. توجد واحدة للعبة Stardew Valley.</string>
     <string name="bottom_companion_stardew_missing">ثبّت تعديل الشاشة المزدوجة للعبة Stardew Valley عبر SMAPI لترى مزرعتك هنا.</string>
     <string name="bottom_companion_title_screen">حمّل حفظًا لترى مزرعتك هنا.</string>
     <string name="bottom_companion_energy">الطاقة</string>
@@ -2270,6 +2269,18 @@
     <string name="bottom_companion_caps">الأغطية</string>
     <string name="bottom_companion_rads">الإشعاع</string>
     <string name="bottom_companion_favorites">المفضلة</string>
+    <string name="companion_packages">الحزم</string>
+    <string name="companion_for_game">لهذه اللعبة</string>
+    <string name="companion_none_for_game">لا توجد حزم مرافقة لهذه اللعبة بعد</string>
+    <string name="companion_import">استيراد</string>
+    <string name="companion_import_empty">ضع ملفات .ddcompanion هنا لاستيرادها</string>
+    <string name="companion_import_action">استيراد</string>
+    <string name="companion_imported">تم استيراد %1$s %2$s</string>
+    <string name="companion_installed">المثبّتة</string>
+    <string name="companion_remove">إزالة</string>
+    <string name="companion_game_files">ملفات اللعبة</string>
+    <string name="companion_restart_game">أعد تشغيل اللعبة لتطبيق تغييرات التشغيل الخاصة بها</string>
+    <string name="companion_port_busy">يستخدم تطبيق آخر المنفذ %1$d، لذا لا يمكن للعبة الوصول إلى هذه الصفحة</string>
     <string name="bottom_page_mirror">المرآة</string>
     <string name="bottom_mirror_pick">اسحب فوق جزء اللعبة الذي تريد عرضه هنا، مثل الخريطة المصغّرة.</string>
     <string name="bottom_mirror_save">احفظ المنطقة</string>

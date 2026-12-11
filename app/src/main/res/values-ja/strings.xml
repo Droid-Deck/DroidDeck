@@ -2130,7 +2130,6 @@
     <string name="bottom_guides_empty">このゲームの Steam ガイドはまだありません。</string>
     <string name="bottom_guides_failed">Steam ガイドを読み込めませんでした。オンラインになってから再度お試しください。</string>
     <string name="bottom_page_companion">コンパニオン</string>
-    <string name="bottom_companion_none">このゲームのコンパニオンページはまだありません。Stardew Valley には対応しています。</string>
     <string name="bottom_companion_stardew_missing">農場をここに表示するには、SMAPI 用の Stardew Valley デュアルスクリーン MOD をインストールしてください。</string>
     <string name="bottom_companion_title_screen">セーブデータを読み込むと、ここに農場が表示されます。</string>
     <string name="bottom_companion_energy">スタミナ</string>
@@ -2146,6 +2145,18 @@
     <string name="bottom_companion_caps">キャップ</string>
     <string name="bottom_companion_rads">放射線</string>
     <string name="bottom_companion_favorites">お気に入り</string>
+    <string name="companion_packages">パッケージ</string>
+    <string name="companion_for_game">このゲーム用</string>
+    <string name="companion_none_for_game">このゲーム用のコンパニオンパッケージはまだありません</string>
+    <string name="companion_import">インポート</string>
+    <string name="companion_import_empty">.ddcompanion ファイルをここに置くとインポートできます</string>
+    <string name="companion_import_action">インポート</string>
+    <string name="companion_imported">%1$s %2$s をインポートしました</string>
+    <string name="companion_installed">インストール済み</string>
+    <string name="companion_remove">削除</string>
+    <string name="companion_game_files">ゲームファイル</string>
+    <string name="companion_restart_game">起動設定の変更を適用するにはゲームを再起動してください</string>
+    <string name="companion_port_busy">別のアプリがポート %1$d を使用しているため、ゲームからこのページに接続できません</string>
     <string name="bottom_page_mirror">ミラー</string>
     <string name="bottom_mirror_pick">ミニマップなど、ここに表示したいゲーム画面の部分をドラッグで選びます。</string>
     <string name="bottom_mirror_save">範囲を保存</string>

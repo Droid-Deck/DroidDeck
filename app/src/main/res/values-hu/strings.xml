@@ -2154,7 +2154,6 @@
     <string name="bottom_guides_empty">Ehhez a játékhoz még nincs Steam-útmutató.</string>
     <string name="bottom_guides_failed">Nem sikerült betölteni a Steam-útmutatókat. Próbáld újra, ha online vagy.</string>
     <string name="bottom_page_companion">Társ</string>
-    <string name="bottom_companion_none">Ehhez a játékhoz még nincs társoldal. A Stardew Valley-hez van.</string>
     <string name="bottom_companion_stardew_missing">Telepítsd a Stardew Valley kétképernyős modját (SMAPI), hogy itt lásd a farmodat.</string>
     <string name="bottom_companion_title_screen">Tölts be egy mentést, hogy itt lásd a farmodat.</string>
     <string name="bottom_companion_energy">Energia</string>
@@ -2170,6 +2169,18 @@
     <string name="bottom_companion_caps">Kupakok</string>
     <string name="bottom_companion_rads">Sugárzás</string>
     <string name="bottom_companion_favorites">Kedvencek</string>
+    <string name="companion_packages">Csomagok</string>
+    <string name="companion_for_game">Ehhez a játékhoz</string>
+    <string name="companion_none_for_game">Ehhez a játékhoz még nincsenek társcsomagok</string>
+    <string name="companion_import">Importálás</string>
+    <string name="companion_import_empty">Tedd ide a .ddcompanion fájlokat az importálásukhoz</string>
+    <string name="companion_import_action">Importálás</string>
+    <string name="companion_imported">%1$s %2$s importálva</string>
+    <string name="companion_installed">Telepítve</string>
+    <string name="companion_remove">Eltávolítás</string>
+    <string name="companion_game_files">játékfájlok</string>
+    <string name="companion_restart_game">Indítsd újra a játékot az indítási módosítások alkalmazásához</string>
+    <string name="companion_port_busy">A(z) %1$d portot egy másik alkalmazás használja, ezért a játék nem éri el ezt az oldalt</string>
     <string name="bottom_page_mirror">Tükör</string>
     <string name="bottom_mirror_pick">Húzd át a játék azon részét, amelyet itt szeretnél látni, például a minitérképet.</string>
     <string name="bottom_mirror_save">Terület mentése</string>

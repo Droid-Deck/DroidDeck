@@ -2154,7 +2154,6 @@
     <string name="bottom_guides_empty">Det finnes ingen Steam-guider for dette spillet ennå.</string>
     <string name="bottom_guides_failed">Kunne ikke laste Steam-guider. Prøv igjen når du er på nett.</string>
     <string name="bottom_page_companion">Følgesvenn</string>
-    <string name="bottom_companion_none">Det finnes ingen følgesvennside for dette spillet ennå. Stardew Valley har en.</string>
     <string name="bottom_companion_stardew_missing">Installer Stardew Valleys tosjermsmod for SMAPI for å se gården din her.</string>
     <string name="bottom_companion_title_screen">Last inn en lagring for å se gården din her.</string>
     <string name="bottom_companion_energy">Energi</string>
@@ -2170,6 +2169,18 @@
     <string name="bottom_companion_caps">Korker</string>
     <string name="bottom_companion_rads">Stråling</string>
     <string name="bottom_companion_favorites">Favoritter</string>
+    <string name="companion_packages">Pakker</string>
+    <string name="companion_for_game">For dette spillet</string>
+    <string name="companion_none_for_game">Ingen følgesvennpakker for dette spillet ennå</string>
+    <string name="companion_import">Importer</string>
+    <string name="companion_import_empty">Legg .ddcompanion-filer her for å importere dem</string>
+    <string name="companion_import_action">Importer</string>
+    <string name="companion_imported">%1$s %2$s importert</string>
+    <string name="companion_installed">Installert</string>
+    <string name="companion_remove">Fjern</string>
+    <string name="companion_game_files">spillfiler</string>
+    <string name="companion_restart_game">Start spillet på nytt for å ta i bruk oppstartsendringene</string>
+    <string name="companion_port_busy">En annen app bruker port %1$d, så spillet kan ikke nå denne siden</string>
     <string name="bottom_page_mirror">Speil</string>
     <string name="bottom_mirror_pick">Dra over den delen av spillet som skal vises her, for eksempel minikartet.</string>
     <string name="bottom_mirror_save">Lagre område</string>

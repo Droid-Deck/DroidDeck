@@ -2130,7 +2130,6 @@
     <string name="bottom_guides_empty">ยังไม่มีคู่มือ Steam สำหรับเกมนี้</string>
     <string name="bottom_guides_failed">โหลดคู่มือ Steam ไม่ได้ ลองอีกครั้งเมื่อออนไลน์</string>
     <string name="bottom_page_companion">คู่หู</string>
-    <string name="bottom_companion_none">ยังไม่มีหน้าคู่หูสำหรับเกมนี้ Stardew Valley มีแล้ว</string>
     <string name="bottom_companion_stardew_missing">ติดตั้งม็อดจอคู่ของ Stardew Valley สำหรับ SMAPI เพื่อดูฟาร์มของคุณที่นี่</string>
     <string name="bottom_companion_title_screen">โหลดเซฟเพื่อดูฟาร์มของคุณที่นี่</string>
     <string name="bottom_companion_energy">พลังงาน</string>
@@ -2146,6 +2145,18 @@
     <string name="bottom_companion_caps">ฝาขวด</string>
     <string name="bottom_companion_rads">รังสี</string>
     <string name="bottom_companion_favorites">รายการโปรด</string>
+    <string name="companion_packages">แพ็กเกจ</string>
+    <string name="companion_for_game">สำหรับเกมนี้</string>
+    <string name="companion_none_for_game">ยังไม่มีแพ็กเกจคู่หูสำหรับเกมนี้</string>
+    <string name="companion_import">นำเข้า</string>
+    <string name="companion_import_empty">วางไฟล์ .ddcompanion ไว้ที่นี่เพื่อนำเข้า</string>
+    <string name="companion_import_action">นำเข้า</string>
+    <string name="companion_imported">นำเข้า %1$s %2$s แล้ว</string>
+    <string name="companion_installed">ติดตั้งแล้ว</string>
+    <string name="companion_remove">ลบ</string>
+    <string name="companion_game_files">ไฟล์เกม</string>
+    <string name="companion_restart_game">รีสตาร์ทเกมเพื่อใช้การเปลี่ยนแปลงการเปิดเกม</string>
+    <string name="companion_port_busy">มีแอปอื่นใช้พอร์ต %1$d อยู่ เกมจึงเข้าถึงหน้านี้ไม่ได้</string>
     <string name="bottom_page_mirror">กระจก</string>
     <string name="bottom_mirror_pick">ลากครอบส่วนของเกมที่ต้องการแสดงที่นี่ เช่น มินิแมป</string>
     <string name="bottom_mirror_save">บันทึกพื้นที่</string>

@@ -2154,7 +2154,6 @@
     <string name="bottom_guides_empty">इस गेम के लिए अभी कोई Steam गाइड नहीं है।</string>
     <string name="bottom_guides_failed">Steam गाइड लोड नहीं हो सके। ऑनलाइन होने पर फिर देखें।</string>
     <string name="bottom_page_companion">साथी</string>
-    <string name="bottom_companion_none">इस गेम के लिए अभी कोई साथी पेज नहीं है। Stardew Valley के लिए है।</string>
     <string name="bottom_companion_stardew_missing">अपना फ़ार्म यहाँ देखने के लिए SMAPI के लिए Stardew Valley का डुअल-स्क्रीन मॉड इंस्टॉल करें।</string>
     <string name="bottom_companion_title_screen">अपना फ़ार्म यहाँ देखने के लिए कोई सेव लोड करें।</string>
     <string name="bottom_companion_energy">ऊर्जा</string>
@@ -2170,6 +2169,18 @@
     <string name="bottom_companion_caps">कैप्स</string>
     <string name="bottom_companion_rads">रेडिएशन</string>
     <string name="bottom_companion_favorites">पसंदीदा</string>
+    <string name="companion_packages">पैकेज</string>
+    <string name="companion_for_game">इस गेम के लिए</string>
+    <string name="companion_none_for_game">इस गेम के लिए अभी कोई साथी पैकेज नहीं है</string>
+    <string name="companion_import">इंपोर्ट करें</string>
+    <string name="companion_import_empty">इंपोर्ट करने के लिए .ddcompanion फ़ाइलें यहाँ रखें</string>
+    <string name="companion_import_action">इंपोर्ट करें</string>
+    <string name="companion_imported">%1$s %2$s इंपोर्ट हो गया</string>
+    <string name="companion_installed">इंस्टॉल किए गए</string>
+    <string name="companion_remove">हटाएं</string>
+    <string name="companion_game_files">गेम फ़ाइलें</string>
+    <string name="companion_restart_game">लॉन्च से जुड़े बदलाव लागू करने के लिए गेम को रीस्टार्ट करें</string>
+    <string name="companion_port_busy">पोर्ट %1$d को कोई दूसरा ऐप इस्तेमाल कर रहा है, इसलिए गेम इस पेज तक नहीं पहुँच सकता</string>
     <string name="bottom_page_mirror">मिरर</string>
     <string name="bottom_mirror_pick">गेम का वह हिस्सा चुनने के लिए खींचें जो यहाँ दिखे, जैसे मिनीमैप।</string>
     <string name="bottom_mirror_save">क्षेत्र सहेजें</string>

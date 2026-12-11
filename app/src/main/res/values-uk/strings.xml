@@ -2204,7 +2204,6 @@
     <string name="bottom_guides_empty">Для цієї гри ще немає посібників Steam.</string>
     <string name="bottom_guides_failed">Не вдалося завантажити посібники Steam. Спробуйте знову, коли будете онлайн.</string>
     <string name="bottom_page_companion">Компаньйон</string>
-    <string name="bottom_companion_none">Для цієї гри ще немає сторінки-компаньйона. Для Stardew Valley є.</string>
     <string name="bottom_companion_stardew_missing">Встановіть мод двох екранів для Stardew Valley (SMAPI), щоб бачити тут свою ферму.</string>
     <string name="bottom_companion_title_screen">Завантажте збереження, щоб побачити тут свою ферму.</string>
     <string name="bottom_companion_energy">Енергія</string>
@@ -2220,6 +2219,18 @@
     <string name="bottom_companion_caps">Кришки</string>
     <string name="bottom_companion_rads">Радіація</string>
     <string name="bottom_companion_favorites">Вибране</string>
+    <string name="companion_packages">Пакети</string>
+    <string name="companion_for_game">Для цієї гри</string>
+    <string name="companion_none_for_game">Для цієї гри ще немає пакетів-компаньйонів</string>
+    <string name="companion_import">Імпорт</string>
+    <string name="companion_import_empty">Покладіть сюди файли .ddcompanion, щоб імпортувати їх</string>
+    <string name="companion_import_action">Імпорт</string>
+    <string name="companion_imported">%1$s %2$s імпортовано</string>
+    <string name="companion_installed">Встановлені</string>
+    <string name="companion_remove">Видалити</string>
+    <string name="companion_game_files">файли гри</string>
+    <string name="companion_restart_game">Перезапустіть гру, щоб застосувати зміни запуску</string>
+    <string name="companion_port_busy">Порт %1$d використовує інший застосунок, тому гра не може дістатися цієї сторінки</string>
     <string name="bottom_page_mirror">Дзеркало</string>
     <string name="bottom_mirror_pick">Проведіть по частині гри, яку треба показувати тут, наприклад по мінікарті.</string>
     <string name="bottom_mirror_save">Зберегти область</string>

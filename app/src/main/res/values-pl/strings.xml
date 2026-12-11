@@ -2204,7 +2204,6 @@
     <string name="bottom_guides_empty">Ta gra nie ma jeszcze poradników na Steam.</string>
     <string name="bottom_guides_failed">Nie udało się wczytać poradników ze Steam. Spróbuj ponownie, gdy będziesz online.</string>
     <string name="bottom_page_companion">Towarzysz</string>
-    <string name="bottom_companion_none">Ta gra nie ma jeszcze strony towarzysza. Stardew Valley ma.</string>
     <string name="bottom_companion_stardew_missing">Zainstaluj mod dwóch ekranów do Stardew Valley (SMAPI), aby widzieć tu swoją farmę.</string>
     <string name="bottom_companion_title_screen">Wczytaj zapis, aby zobaczyć tu swoją farmę.</string>
     <string name="bottom_companion_energy">Energia</string>
@@ -2220,6 +2219,18 @@
     <string name="bottom_companion_caps">Kapsle</string>
     <string name="bottom_companion_rads">Promieniowanie</string>
     <string name="bottom_companion_favorites">Ulubione</string>
+    <string name="companion_packages">Pakiety</string>
+    <string name="companion_for_game">Dla tej gry</string>
+    <string name="companion_none_for_game">Brak jeszcze pakietów towarzysza dla tej gry</string>
+    <string name="companion_import">Importuj</string>
+    <string name="companion_import_empty">Umieść tu pliki .ddcompanion, aby je zaimportować</string>
+    <string name="companion_import_action">Importuj</string>
+    <string name="companion_imported">Zaimportowano %1$s %2$s</string>
+    <string name="companion_installed">Zainstalowane</string>
+    <string name="companion_remove">Usuń</string>
+    <string name="companion_game_files">pliki gry</string>
+    <string name="companion_restart_game">Uruchom grę ponownie, aby zastosować zmiany uruchamiania</string>
+    <string name="companion_port_busy">Port %1$d jest używany przez inną aplikację, więc gra nie może połączyć się z tą stroną</string>
     <string name="bottom_page_mirror">Lustro</string>
     <string name="bottom_mirror_pick">Przeciągnij po fragmencie gry, który ma się tu wyświetlać, np. minimapie.</string>
     <string name="bottom_mirror_save">Zapisz obszar</string>

@@ -2154,7 +2154,6 @@
     <string name="bottom_guides_empty">Der er endnu ingen Steam-guides til dette spil.</string>
     <string name="bottom_guides_failed">Kunne ikke hente Steam-guides. Prøv igen, når du er online.</string>
     <string name="bottom_page_companion">Ledsager</string>
-    <string name="bottom_companion_none">Der er endnu ingen ledsagerside til dette spil. Stardew Valley har en.</string>
     <string name="bottom_companion_stardew_missing">Installer Stardew Valleys dobbeltskærms-mod til SMAPI for at se din gård her.</string>
     <string name="bottom_companion_title_screen">Indlæs et gemt spil for at se din gård her.</string>
     <string name="bottom_companion_energy">Energi</string>
@@ -2170,6 +2169,18 @@
     <string name="bottom_companion_caps">Kapsler</string>
     <string name="bottom_companion_rads">Stråling</string>
     <string name="bottom_companion_favorites">Favoritter</string>
+    <string name="companion_packages">Pakker</string>
+    <string name="companion_for_game">Til dette spil</string>
+    <string name="companion_none_for_game">Der er endnu ingen ledsagerpakker til dette spil</string>
+    <string name="companion_import">Importér</string>
+    <string name="companion_import_empty">Læg .ddcompanion-filer her for at importere dem</string>
+    <string name="companion_import_action">Importér</string>
+    <string name="companion_imported">%1$s %2$s importeret</string>
+    <string name="companion_installed">Installeret</string>
+    <string name="companion_remove">Fjern</string>
+    <string name="companion_game_files">spilfiler</string>
+    <string name="companion_restart_game">Genstart spillet for at anvende dets startændringer</string>
+    <string name="companion_port_busy">En anden app bruger port %1$d, så spillet kan ikke nå denne side</string>
     <string name="bottom_page_mirror">Spejl</string>
     <string name="bottom_mirror_pick">Træk hen over den del af spillet, der skal vises her, f.eks. minikortet.</string>
     <string name="bottom_mirror_save">Gem område</string>

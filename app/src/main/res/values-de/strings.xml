@@ -2146,7 +2146,6 @@
     <string name="bottom_guides_empty">Für dieses Spiel gibt es noch keine Steam-Anleitungen.</string>
     <string name="bottom_guides_failed">Steam-Anleitungen konnten nicht geladen werden. Versuche es erneut, sobald du online bist.</string>
     <string name="bottom_page_companion">Begleiter</string>
-    <string name="bottom_companion_none">Für dieses Spiel gibt es noch keine Begleitseite. Stardew Valley hat eine.</string>
     <string name="bottom_companion_stardew_missing">Installiere die Dual-Screen-Mod für Stardew Valley (SMAPI), um hier deinen Hof zu sehen.</string>
     <string name="bottom_companion_title_screen">Lade einen Spielstand, um hier deinen Hof zu sehen.</string>
     <string name="bottom_companion_energy">Energie</string>
@@ -2162,6 +2161,18 @@
     <string name="bottom_companion_caps">Kronkorken</string>
     <string name="bottom_companion_rads">Strahlung</string>
     <string name="bottom_companion_favorites">Favoriten</string>
+    <string name="companion_packages">Pakete</string>
+    <string name="companion_for_game">Für dieses Spiel</string>
+    <string name="companion_none_for_game">Für dieses Spiel gibt es noch keine Begleitpakete</string>
+    <string name="companion_import">Importieren</string>
+    <string name="companion_import_empty">Lege .ddcompanion-Dateien hier ab, um sie zu importieren</string>
+    <string name="companion_import_action">Importieren</string>
+    <string name="companion_imported">%1$s %2$s importiert</string>
+    <string name="companion_installed">Installiert</string>
+    <string name="companion_remove">Entfernen</string>
+    <string name="companion_game_files">Spieldateien</string>
+    <string name="companion_restart_game">Starte das Spiel neu, um seine Startänderungen zu übernehmen</string>
+    <string name="companion_port_busy">Eine andere App verwendet Port %1$d, daher kann das Spiel diese Seite nicht erreichen</string>
     <string name="bottom_page_mirror">Spiegel</string>
     <string name="bottom_mirror_pick">Ziehe über den Teil des Spiels, der hier erscheinen soll, etwa die Minikarte.</string>
     <string name="bottom_mirror_save">Bereich speichern</string>

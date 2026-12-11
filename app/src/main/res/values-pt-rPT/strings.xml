@@ -2185,7 +2185,6 @@
     <string name="bottom_guides_empty">Ainda não há guias Steam para este jogo.</string>
     <string name="bottom_guides_failed">Não foi possível carregar os guias Steam. Tente novamente quando estiver online.</string>
     <string name="bottom_page_companion">Companheiro</string>
-    <string name="bottom_companion_none">Este jogo ainda não tem página de companheiro. Stardew Valley tem.</string>
     <string name="bottom_companion_stardew_missing">Instale o mod de ecrã duplo do Stardew Valley para SMAPI para ver aqui a sua quinta.</string>
     <string name="bottom_companion_title_screen">Carregue um jogo guardado para ver aqui a sua quinta.</string>
     <string name="bottom_companion_energy">Energia</string>
@@ -2201,6 +2200,18 @@
     <string name="bottom_companion_caps">Caricas</string>
     <string name="bottom_companion_rads">Radiação</string>
     <string name="bottom_companion_favorites">Favoritos</string>
+    <string name="companion_packages">Pacotes</string>
+    <string name="companion_for_game">Para este jogo</string>
+    <string name="companion_none_for_game">Ainda não há pacotes de companheiro para este jogo</string>
+    <string name="companion_import">Importar</string>
+    <string name="companion_import_empty">Coloque ficheiros .ddcompanion aqui para os importar</string>
+    <string name="companion_import_action">Importar</string>
+    <string name="companion_imported">%1$s %2$s importado</string>
+    <string name="companion_installed">Instalados</string>
+    <string name="companion_remove">Remover</string>
+    <string name="companion_game_files">ficheiros do jogo</string>
+    <string name="companion_restart_game">Reinicie o jogo para aplicar as alterações de arranque</string>
+    <string name="companion_port_busy">Outra aplicação está a usar a porta %1$d, por isso o jogo não consegue aceder a esta página</string>
     <string name="bottom_page_mirror">Espelho</string>
     <string name="bottom_mirror_pick">Arraste sobre a parte do jogo que deve aparecer aqui, como o minimapa.</string>
     <string name="bottom_mirror_save">Guardar região</string>

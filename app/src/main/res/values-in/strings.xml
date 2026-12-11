@@ -2130,7 +2130,6 @@
     <string name="bottom_guides_empty">Belum ada panduan Steam untuk game ini.</string>
     <string name="bottom_guides_failed">Tidak dapat memuat panduan Steam. Coba lagi saat Anda online.</string>
     <string name="bottom_page_companion">Pendamping</string>
-    <string name="bottom_companion_none">Belum ada halaman pendamping untuk game ini. Stardew Valley sudah punya.</string>
     <string name="bottom_companion_stardew_missing">Pasang mod layar ganda Stardew Valley untuk SMAPI agar pertanian Anda tampil di sini.</string>
     <string name="bottom_companion_title_screen">Muat simpanan untuk melihat pertanian Anda di sini.</string>
     <string name="bottom_companion_energy">Energi</string>
@@ -2146,6 +2145,18 @@
     <string name="bottom_companion_caps">Tutup botol</string>
     <string name="bottom_companion_rads">Radiasi</string>
     <string name="bottom_companion_favorites">Favorit</string>
+    <string name="companion_packages">Paket</string>
+    <string name="companion_for_game">Untuk game ini</string>
+    <string name="companion_none_for_game">Belum ada paket pendamping untuk game ini</string>
+    <string name="companion_import">Impor</string>
+    <string name="companion_import_empty">Taruh file .ddcompanion di sini untuk mengimpornya</string>
+    <string name="companion_import_action">Impor</string>
+    <string name="companion_imported">%1$s %2$s diimpor</string>
+    <string name="companion_installed">Terinstal</string>
+    <string name="companion_remove">Hapus</string>
+    <string name="companion_game_files">file game</string>
+    <string name="companion_restart_game">Mulai ulang game untuk menerapkan perubahan peluncurannya</string>
+    <string name="companion_port_busy">Aplikasi lain sedang menggunakan port %1$d, jadi game tidak dapat menjangkau halaman ini</string>
     <string name="bottom_page_mirror">Cermin</string>
     <string name="bottom_mirror_pick">Seret di atas bagian game yang ingin ditampilkan di sini, seperti peta mini.</string>
     <string name="bottom_mirror_save">Simpan area</string>
