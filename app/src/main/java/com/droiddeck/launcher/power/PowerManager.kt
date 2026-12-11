@@ -136,7 +136,7 @@ object PowerManager {
     }
 
     fun syncGameSpaceFan(context: Context) {
-        GameSpaceFan.update(context, gameRunning())
+        GameSpaceFan.update(context, gameRunning(), now = true)
     }
 
     /** Steam's menus count as between games; any other session is treated as a game. */
@@ -168,7 +168,7 @@ object PowerManager {
     /** Puts everything back before the session goes; waits a few seconds at most for the device service. */
     fun onSessionStop(context: Context) {
         steamGame = null
-        GameSpaceFan.update(context, gameRunning = false)
+        GameSpaceFan.update(context, gameRunning = false, now = true)
         stepTask?.cancel(false)
         frameTask?.cancel(false)
         stepTask = null

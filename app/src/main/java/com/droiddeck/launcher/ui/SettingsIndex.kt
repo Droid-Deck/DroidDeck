@@ -40,7 +40,13 @@ internal class SettingsEntry(
     val developer: Boolean = false,
     val tab: String? = null,
     val frost: Boolean = false,
+    val gameSpaceFan: Boolean = false,
 ) {
+    /** Settings that only some devices or choices draw: [frost] is whether the frosted launcher is on. */
+    fun shown(frost: Boolean): Boolean =
+        (!developer || DeveloperTools.on) && (!this.frost || frost) &&
+            (!gameSpaceFan || com.droiddeck.launcher.power.GameSpaceFan.listed)
+
     val within: Int? get() = section?.title ?: tab?.let { railLabelIcon(it).first } ?: group
 
     fun path(context: Context): List<String> =
@@ -77,7 +83,10 @@ internal object SettingsIndex {
         s(SettingsSection.PERFORMANCE, R.string.perf_noglerror),
         s(SettingsSection.PERFORMANCE, R.string.perf_gsrealtime, "gamescope"),
         s(SettingsSection.PERFORMANCE, R.string.perf_gpuclock, "gpu", "clock", "max"),
-        s(SettingsSection.PERFORMANCE, R.string.perf_menu_fan_off, "fan", "noise", "redmagic", "game space", "cooling"),
+        SettingsEntry(
+            SettingsPlace.SETTINGS, R.string.perf_menu_fan_off, section = SettingsSection.PERFORMANCE,
+            words = listOf("fan", "noise", "redmagic", "game space", "cooling"), gameSpaceFan = true,
+        ),
         s(SettingsSection.PERFORMANCE, R.string.perf_steam_ui_lite, "blur", "animations", "big picture", "slow", "mali"),
         s(SettingsSection.PERFORMANCE, R.string.perf_steam_download_pause, "downloads", "big picture", "slow", "lag"),
         s(SettingsSection.PERFORMANCE, R.string.shader_prep_title, "shader", "precompile", "pre-compile", "fossilize", "cache", "stutter"),
@@ -162,5 +171,5 @@ internal object SettingsIndex {
     )
 
     fun search(context: Context, query: String, frost: Boolean = false): List<SettingsEntry> =
-        entries.filter { (!it.developer || DeveloperTools.on) && (!it.frost || frost) && it.matches(context, query) }
+        entries.filter { it.shown(frost) && it.matches(context, query) }
 }
