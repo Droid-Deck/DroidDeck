@@ -1894,13 +1894,14 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
             a.secondScreenDisplays.map { it.id to it.label }, a.selectedSecondScreenDisplay,
             chipModifier = track("second-screen-display"), onPick = a.onSecondScreenDisplay)
         a.monitorSize?.let { monitor ->
+            val portrait = monitor.second > monitor.first
             val choices = SessionDisplay.resolutionOptions(monitor, SessionPrefs.SHAPE_EXACT).filterNot(SessionDisplay::isFollow)
-            val applied = SessionDisplay.resolveChoice(monitor, a.monitorResolution, shape = SessionPrefs.SHAPE_EXACT)
+            val applied = SessionDisplay.resolveChoice(monitor, a.monitorResolution, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT)
             // The inherited phone choice may be a preset folded into "screen", a follow or a custom size.
-            val selected = choices.firstOrNull { SessionDisplay.resolveChoice(monitor, it, shape = SessionPrefs.SHAPE_EXACT) == applied } ?: a.monitorResolution
+            val selected = choices.firstOrNull { SessionDisplay.resolveChoice(monitor, it, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT) == applied } ?: a.monitorResolution
             ChoiceRow(host, "monitor-resolution", stringResource(R.string.monitor_resolution), null,
                 (choices + selected).distinct().map {
-                    val size = SessionDisplay.resolveChoice(monitor, it, portrait = monitor.second > monitor.first, shape = SessionPrefs.SHAPE_EXACT)
+                    val size = SessionDisplay.resolveChoice(monitor, it, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT)
                     it to if (it == SessionDisplay.MATCH_SCREEN) stringResource(R.string.display_match_screen, size.first, size.second)
                         else "${size.first}×${size.second}"
                 }, selected, chipModifier = track("monitor-resolution"), onPick = a.onMonitorResolution)
