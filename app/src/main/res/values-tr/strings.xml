@@ -637,6 +637,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Kapalı</string>
     <string name="perf_gpuclock">GPU\'yu en yüksek saat hızında tut</string>
+    <string name="perf_menu_fan_off">DroidDeck menülerinde fan kapalı</string>
+    <string name="perf_menu_fan_off_hint">Game Space, DroidDeck açık olduğu sürece fanı çalıştırır. Bu seçenek fanı ana ekranda ve Steam menülerinde kapalı tutar. Bir oyun başladığında Game Space fan ayarı yeniden geçerli olur.</string>
     <string name="perf_fixes">Oturum düzeltmeleri</string>
     <string name="perf_sysmem">Turnip: sysmem işleme</string>
     <string name="perf_sysmem_hint">Steam istemcisi ve oyunlar için geçerlidir. Adreno 710/720/722\'de gereklidir.</string>
@@ -1841,6 +1843,8 @@
     <string name="theme_gradient_detail">Kendi birincil ve ikincil renklerin, düğmelerde ve vurgularda harmanlanır.</string>
     <string name="theme_gradient_primary">Birincil</string>
     <string name="theme_gradient_secondary">İkincil</string>
+    <string name="theme_gradient_system">Android renklerini kullan</string>
+    <string name="theme_gradient_system_hint">İki renk de duvar kâğıdına ve Android renk ayarlarına uyar.</string>
     <string name="theme_color_hue">Ton</string>
     <string name="theme_color_saturation">Doygunluk</string>
     <string name="theme_color_brightness">Parlaklık</string>

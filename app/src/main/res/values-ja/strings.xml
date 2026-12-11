@@ -635,6 +635,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">オフ</string>
     <string name="perf_gpuclock">GPUを最高クロックに保つ</string>
+    <string name="perf_menu_fan_off">DroidDeckのメニューではファンを止める</string>
+    <string name="perf_menu_fan_off_hint">Game SpaceはDroidDeckが開いている間ファンを回します。この設定でホーム画面とSteamのメニューではファンが止まります。ゲームが始まるとGame Spaceのファン設定に戻ります。</string>
     <string name="perf_fixes">セッション修正</string>
     <string name="perf_sysmem">Turnip：sysmemレンダリング</string>
     <string name="perf_sysmem_hint">Steamクライアントとゲームに適用。Adreno 710/720/722では必須です。</string>
@@ -1831,6 +1833,8 @@
     <string name="theme_gradient_detail">自分で選んだプライマリとセカンダリの色を、ボタンやハイライトにグラデーションで使います。</string>
     <string name="theme_gradient_primary">プライマリ</string>
     <string name="theme_gradient_secondary">セカンダリ</string>
+    <string name="theme_gradient_system">Androidの色を使う</string>
+    <string name="theme_gradient_system_hint">どちらの色も、壁紙とAndroidの色の設定に合わせて変わります。</string>
     <string name="theme_color_hue">色相</string>
     <string name="theme_color_saturation">彩度</string>
     <string name="theme_color_brightness">明度</string>

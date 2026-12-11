@@ -641,6 +641,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Выкл.</string>
     <string name="perf_gpuclock">Поддерживать максимальную частоту GPU</string>
+    <string name="perf_menu_fan_off">Вентилятор выключен в меню DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space включает вентилятор, пока открыт DroidDeck. Этот параметр оставляет его выключенным на главном экране и в меню Steam. Когда начинается игра, снова действует настройка вентилятора Game Space.</string>
     <string name="perf_fixes">Исправления сессии</string>
     <string name="perf_sysmem">Turnip: рендеринг sysmem</string>
     <string name="perf_sysmem_hint">Применяется к клиенту Steam и играм. Требуется на Adreno 710/720/722.</string>
@@ -1888,6 +1890,8 @@
     <string name="theme_gradient_detail">Ваши основной и дополнительный цвета, плавно переходящие на кнопках и выделениях.</string>
     <string name="theme_gradient_primary">Основной</string>
     <string name="theme_gradient_secondary">Дополнительный</string>
+    <string name="theme_gradient_system">Использовать цвета Android</string>
+    <string name="theme_gradient_system_hint">Оба цвета зависят от ваших обоев и настроек цвета Android.</string>
     <string name="theme_color_hue">Оттенок</string>
     <string name="theme_color_saturation">Насыщенность</string>
     <string name="theme_color_brightness">Яркость</string>

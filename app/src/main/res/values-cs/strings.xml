@@ -641,6 +641,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Vypnuto</string>
     <string name="perf_gpuclock">Udržet GPU na nejvyšších taktech</string>
+    <string name="perf_menu_fan_off">Ventilátor vypnutý v nabídkách DroidDecku</string>
+    <string name="perf_menu_fan_off_hint">Game Space spouští ventilátor, kdykoli je DroidDeck otevřený. Tato volba ho nechá vypnutý na domovské obrazovce a v nabídkách Steamu. Nastavení ventilátoru v Game Space platí znovu, jakmile začne hra.</string>
     <string name="perf_fixes">Opravy relace</string>
     <string name="perf_sysmem">Turnip: vykreslování sysmem</string>
     <string name="perf_sysmem_hint">Platí pro klienta Steam i hry. Vyžadováno na Adreno 710/720/722.</string>
@@ -1887,6 +1889,8 @@
     <string name="theme_gradient_detail">Vaše vlastní primární a sekundární barva, prolnuté na tlačítkách a zvýrazněních.</string>
     <string name="theme_gradient_primary">Primární</string>
     <string name="theme_gradient_secondary">Sekundární</string>
+    <string name="theme_gradient_system">Použít barvy Androidu</string>
+    <string name="theme_gradient_system_hint">Obě barvy se řídí vaší tapetou a nastavením barev v Androidu.</string>
     <string name="theme_color_hue">Odstín</string>
     <string name="theme_color_saturation">Sytost</string>
     <string name="theme_color_brightness">Jas</string>

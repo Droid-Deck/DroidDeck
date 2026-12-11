@@ -637,6 +637,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Ανενεργό</string>
     <string name="perf_gpuclock">Διατήρηση της GPU στη μέγιστη συχνότητά της</string>
+    <string name="perf_menu_fan_off">Ανεμιστήρας κλειστός στα μενού του DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Το Game Space ενεργοποιεί τον ανεμιστήρα όσο το DroidDeck είναι ανοιχτό. Αυτό τον κρατά κλειστό στην αρχική οθόνη και στα μενού του Steam. Η ρύθμιση ανεμιστήρα του Game Space ισχύει ξανά μόλις ξεκινήσει ένα παιχνίδι.</string>
     <string name="perf_fixes">Διορθώσεις συνεδρίας</string>
     <string name="perf_sysmem">Turnip: απόδοση sysmem</string>
     <string name="perf_sysmem_hint">Ισχύει για το πρόγραμμα-πελάτη Steam και τα παιχνίδια. Απαιτείται σε Adreno 710/720/722.</string>
@@ -1849,6 +1851,8 @@
     <string name="theme_gradient_detail">Δικά σας πρωτεύον και δευτερεύον χρώμα, σε μίξη στα κουμπιά και τις επισημάνσεις.</string>
     <string name="theme_gradient_primary">Πρωτεύον</string>
     <string name="theme_gradient_secondary">Δευτερεύον</string>
+    <string name="theme_gradient_system">Χρήση των χρωμάτων του Android</string>
+    <string name="theme_gradient_system_hint">Και τα δύο χρώματα ακολουθούν την ταπετσαρία σας και τις ρυθμίσεις χρωμάτων του Android.</string>
     <string name="theme_color_hue">Απόχρωση</string>
     <string name="theme_color_saturation">Κορεσμός</string>
     <string name="theme_color_brightness">Φωτεινότητα</string>
