@@ -316,10 +316,16 @@ object ProtonExtras {
         if (from.isFile && !to.exists()) from.copyTo(to)
     }
 
+    // The families an install replaces the older builds of (installNow); an update made while a session was saved
+    // leaves them for this.
+    private val REPLACED = setOf(OWN, BIONIC, ANTICHEAT)
+
+    /** A family with older builds that an install left in place, which [tidy] removes. */
+    fun untidy(context: Context): Tool? = tools.firstOrNull { it.id in REPLACED && installedAll(context, it).size > 1 }
+
     fun tidy(context: Context) {
         cleanRemoved(toolsDir(context))
-        val tool = tools.firstOrNull { it.id == OWN } ?: return
-        if (installedAll(context, tool).size > 1) replaceOlder(context, tool)
+        for (tool in tools.filter { it.id in REPLACED }) if (installedAll(context, tool).size > 1) replaceOlder(context, tool)
     }
 
     fun awaitReplacement(timeoutMs: Long) {
@@ -471,7 +477,7 @@ object ProtonExtras {
                 archive.delete()
                 unqueue(context, tool)
                 record(context, tool, placed, asset.tag)
-                if (tool.id == OWN || tool.id == BIONIC || tool.id == ANTICHEAT) replaceOlder(context, tool)
+                if (tool.id in REPLACED) replaceOlder(context, tool)
                 // SessionService fetches these in the background once startup reaches the service.
                 // The optional network fetch should not hold the startup worker or its install lock.
                 if (!startingSession && EsyncPacks.enabled(context)) {

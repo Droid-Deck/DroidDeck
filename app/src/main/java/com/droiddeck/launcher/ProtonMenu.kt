@@ -218,12 +218,12 @@ internal class ProtonMenu(
             !LinuxRuntime.isInstalled(activity) || !AutoComponents.online(activity) || ProtonExtras.heldBySave(activity)) return
         val firstInstall = !ProtonExtras.declined(activity) && ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == ProtonExtras.OWN }).isEmpty()
         if (if (firstInstall) AutoComponents.firstRunHeldBack(activity) else AutoComponents.unfavourable(activity)) return
-        if (ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == ProtonExtras.OWN }).size > 1) {
-            protonBusyId = ProtonExtras.OWN
+        ProtonExtras.untidy(activity)?.let { untidy ->
+            protonBusyId = untidy.id
             protonProblem = null
             Thread({
                 ProtonExtras.tidy(activity)
-                val tidied = ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == ProtonExtras.OWN }).size <= 1
+                val tidied = ProtonExtras.untidy(activity) == null
                 ui.post {
                     protonBusyId = null
                     refreshProtons()

@@ -381,6 +381,8 @@ class ProtonExtrasTest {
         tools.deleteRecursively()
         installTool(tools, "DroidDeck-Proton 11-11.4")
         installTool(tools, "DroidDeck-Proton 11-11.5")
+        installTool(tools, "DroidDeck-Bionic-12.8-r3")
+        installTool(tools, "DroidDeck-Bionic-12.8-r5")
         val slot = File(SessionSnapshots.hostDir(context), "fA").apply {
             mkdirs()
             File(this, "set").writeText("saved")
@@ -390,12 +392,17 @@ class ProtonExtrasTest {
             assertTrue(ProtonExtras.heldBySave(context))
             ProtonExtras.tidy(context)
             assertEquals(listOf("DroidDeck-Proton 11-11.4", "DroidDeck-Proton 11-11.5"), ProtonExtras.installedAll(context, tool("droiddeck")))
+            assertEquals(listOf("DroidDeck-Bionic-12.8-r3", "DroidDeck-Bionic-12.8-r5"), ProtonExtras.installedAll(context, tool("bionic")))
+            assertEquals("droiddeck", ProtonExtras.untidy(context)?.id)
         } finally {
             slot.deleteRecursively()
         }
         assertFalse(ProtonExtras.heldBySave(context))
         ProtonExtras.tidy(context)
         assertEquals(listOf("DroidDeck-Proton 11-11.5"), ProtonExtras.installedAll(context, tool("droiddeck")))
+        // a Bionic update made while the session was saved is tidied as well
+        assertEquals(listOf("DroidDeck-Bionic-12.8-r5"), ProtonExtras.installedAll(context, tool("bionic")))
+        assertNull(ProtonExtras.untidy(context))
     }
 
     @Test
