@@ -3,7 +3,9 @@ package com.droiddeck.launcher.ui
 import android.content.ComponentName
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ComposeView
@@ -63,5 +65,19 @@ class GatedComposeViewTest {
         assertEquals(held, seen)
         gate.covered = false
         pumpUntil { seen >= held + 3 }
+    }
+
+    @Test fun closingAGatedComposeViewShutsItsRecomposerDown() {
+        val context = RuntimeEnvironment.getApplication()
+        shadowOf(context.packageManager).addActivityIfNotPresent(ComponentName(context, ComponentActivity::class.java))
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        val view = ComposeView(activity)
+        val gate = view.gateComposition(activity.lifecycle, covered = true)
+        view.setContent { LaunchedEffect(Unit) { while (true) delay(10) } }
+        activity.setContentView(view)
+        pump(50)
+        view.closeGated(gate)
+        pumpUntil { gate.recomposer?.currentState?.value == Recomposer.State.ShutDown }
+        assertTrue(activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
 }

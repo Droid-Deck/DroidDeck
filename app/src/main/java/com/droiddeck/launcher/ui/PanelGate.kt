@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.ui
 
+import androidx.compose.runtime.Recomposer
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.compositionContext
@@ -14,6 +15,7 @@ internal class PanelGate(private val inner: CoroutineDispatcher, covered: Boolea
     private val held = ArrayDeque<Pair<CoroutineContext, Runnable>>()
     private var closed = covered
     private var retired = false
+    var recomposer: Recomposer? = null
 
     var covered: Boolean
         get() = synchronized(held) { closed }
@@ -46,6 +48,14 @@ internal class PanelGate(private val inner: CoroutineDispatcher, covered: Boolea
 internal fun ComposeView.gateComposition(lifecycle: Lifecycle, covered: Boolean): PanelGate {
     val ui = AndroidUiDispatcher.Main
     val gate = PanelGate(ui[ContinuationInterceptor] as CoroutineDispatcher, covered)
-    compositionContext = createLifecycleAwareWindowRecomposer(ui + gate, lifecycle)
+    val recomposer = createLifecycleAwareWindowRecomposer(ui + gate, lifecycle)
+    gate.recomposer = recomposer
+    compositionContext = recomposer
     return gate
+}
+
+internal fun ComposeView.closeGated(gate: PanelGate?) {
+    gate?.retire()
+    disposeComposition()
+    gate?.recomposer?.cancel()
 }

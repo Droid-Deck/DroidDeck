@@ -468,9 +468,8 @@ class SecondScreenPresentation(
     }
 
     private fun closePanel() {
-        panelGate?.retire()
+        panelView?.closeGated(panelGate)
         panelGate = null
-        panelView?.disposeComposition()
         panelView = null
     }
 
