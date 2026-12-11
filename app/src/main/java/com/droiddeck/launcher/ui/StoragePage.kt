@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -520,6 +521,12 @@ private fun BucketCard(
 }
 
 @Composable
+private fun Modifier.storageDialogWidth(): Modifier {
+    val screen = LocalConfiguration.current.screenWidthDp.dp
+    return width(maxOf(screen * 0.62f, minOf(420.dp, screen - 32.dp)).coerceAtMost(760.dp))
+}
+
+@Composable
 private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -531,7 +538,7 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     AlertDialog(
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier.fillMaxWidth(0.62f).widthIn(min = 420.dp, max = 760.dp),
+        modifier = Modifier.storageDialogWidth(),
         onDismissRequest = { if (!StorageState.cleaning) onDismiss() },
         title = { Text(stringResource(R.string.storage_clean_up_title)) },
         text = {
@@ -1152,7 +1159,7 @@ private fun BulkRemoveDialog(
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     AlertDialog(
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier.fillMaxWidth(0.62f).widthIn(min = 420.dp, max = 760.dp),
+        modifier = Modifier.storageDialogWidth(),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.storage_remove_selected, gb(total))) },
         text = {
