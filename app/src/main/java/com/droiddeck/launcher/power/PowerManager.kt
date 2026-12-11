@@ -551,8 +551,8 @@ object PowerManager {
     private fun checkForeignOwnership(context: Context, hw: Hardware, w: PowerWriter): Boolean {
         val read = HardwareProbe.ceilings(fs, hw)
         if (read != null) ui.current = ui.current?.let { merge(it, read) } ?: read
-        val last = applied
-        if (read != null && last != null && !ownedCeilings(read, last)) {
+        val expected = applied ?: saved?.limits
+        if (read != null && expected != null && !ownedCeilings(read, expected)) {
             ui.paused = PowerPause.SOMETHING_ELSE
             ownershipLost = true
             // The limits are the other tool's now: the watchdog and the next start keep only what DroidDeck still
@@ -751,28 +751,28 @@ object PowerManager {
         val cpu = baseline.cpu.toMutableMap()
         var anyApplied = false
         for ((p, l) in wanted.cpu) {
-            val observed = read.cpu[p]?.maxKhz
-            if (observed == l.maxKhz) {
-                cpu[p] = l
-                uncertainCpu.remove(p)
-                uncertainFloorCpu.remove(p)
-                if (l != baseline.cpu[p]) anyApplied = true
-            } else if (observed == baseline.cpu[p]?.maxKhz) {
-                uncertainCpu.remove(p)
-                if (l.minKhz != baseline.cpu[p]?.minKhz) uncertainFloorCpu.add(p)
+            if (l.minKhz != baseline.cpu[p]?.minKhz) uncertainFloorCpu.add(p)
+            when (read.cpu[p]?.maxKhz) {
+                null -> uncertainCpu.getOrPut(p) { HashSet() }.add(l.maxKhz)
+                l.maxKhz -> {
+                    cpu[p] = (baseline.cpu[p] ?: l).copy(maxKhz = l.maxKhz)
+                    uncertainCpu.remove(p)
+                    if (l.maxKhz != baseline.cpu[p]?.maxKhz) anyApplied = true
+                }
+                baseline.cpu[p]?.maxKhz -> uncertainCpu.remove(p)
             }
         }
         var gpu = baseline.gpu
         wanted.gpu?.let { g ->
-            val observed = read.gpu?.maxLevel
-            if (observed == g.maxLevel) {
-                gpu = g
-                uncertainGpu.clear()
-                uncertainFloorGpu = false
-                if (g != baseline.gpu) anyApplied = true
-            } else if (observed == baseline.gpu?.maxLevel) {
-                uncertainGpu.clear()
-                if (g.minLevel != baseline.gpu?.minLevel) uncertainFloorGpu = true
+            if (g.minLevel != baseline.gpu?.minLevel) uncertainFloorGpu = true
+            when (read.gpu?.maxLevel) {
+                null -> uncertainGpu.add(g.maxLevel)
+                g.maxLevel -> {
+                    gpu = (baseline.gpu ?: g).copy(maxLevel = g.maxLevel)
+                    uncertainGpu.clear()
+                    if (g.maxLevel != baseline.gpu?.maxLevel) anyApplied = true
+                }
+                baseline.gpu?.maxLevel -> uncertainGpu.clear()
             }
         }
         if (anyApplied || applied != null) {
@@ -950,8 +950,9 @@ object PowerManager {
         a.gpu?.maxLevel == b.gpu?.maxLevel && a.cpu.all { (p, l) -> b.cpu[p]?.maxKhz == l.maxKhz }
 
     private fun ownedCeilings(read: Limits, last: Limits): Boolean {
-        val gpuOk = read.gpu?.maxLevel == last.gpu?.maxLevel ||
-            (read.gpu != null && read.gpu.maxLevel in uncertainGpu)
+        val gpuOk = read.gpu == null ||
+            read.gpu.maxLevel == last.gpu?.maxLevel ||
+            read.gpu.maxLevel in uncertainGpu
         val cpuOk = read.cpu.all { (p, l) ->
             last.cpu[p]?.maxKhz == l.maxKhz || l.maxKhz in uncertainCpu[p].orEmpty()
         }

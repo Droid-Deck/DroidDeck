@@ -246,15 +246,23 @@ class PowerManagerPollingTest {
     @Test
     fun wakeFromSuspendedSleepRestoresEvenWhenPausedAfterRefusedWrites() {
         val context = RuntimeEnvironment.getApplication()
-        val hw = Hardware(listOf(Cluster(0, "0-3", listOf(500_000, 1_200_000, 2_000_000))), null, emptyList())
-        var curMax = 2_000_000
+        val hw = Hardware(
+            listOf(
+                Cluster(0, "0-3", listOf(500_000, 1_200_000, 2_000_000)),
+                Cluster(4, "4-7", listOf(500_000, 1_200_000, 2_000_000)),
+            ),
+            null,
+            emptyList(),
+        )
+        val curMax = mutableMapOf(0 to 2_000_000, 4 to 2_000_000)
         var screenOn = false
-        var failLimitWrite = true
+        var failCluster4Write = true
         val scripts = mutableListOf<String>()
         val fakeFs = object : SysFs {
             override fun read(path: String): String? = when (path) {
-                PowerNodes.scalingMax(0) -> curMax.toString()
-                PowerNodes.scalingMin(0) -> "500000"
+                PowerNodes.scalingMax(0) -> curMax.getValue(0).toString()
+                PowerNodes.scalingMax(4) -> curMax.getValue(4).toString()
+                PowerNodes.scalingMin(0), PowerNodes.scalingMin(4) -> "500000"
                 else -> null
             }
             override fun list(path: String): List<String> = emptyList()
@@ -264,14 +272,15 @@ class PowerManagerPollingTest {
             override fun exec(command: String): String? = ""
             override fun run(script: String): Boolean {
                 scripts += script
-                if (PowerNodes.scalingMax(0) in script) {
-                    val value = Regex("echo (\\d+) > ${Regex.escape(PowerNodes.scalingMax(0))}").find(script)
-                        ?.groupValues?.get(1)?.toIntOrNull()
-                    if (failLimitWrite && value == 500_000) {
-                        curMax = 1_200_000
-                        return true
+                for (policy in listOf(0, 4)) {
+                    val node = PowerNodes.scalingMax(policy)
+                    if (node in script) {
+                        val value = Regex("echo (\\d+) > ${Regex.escape(node)}").find(script)
+                            ?.groupValues?.get(1)?.toIntOrNull()
+                        if (value != null && !(failCluster4Write && policy == 4 && value == 500_000)) {
+                            curMax[policy] = value
+                        }
                     }
-                    if (value != null) curMax = value
                 }
                 return true
             }
@@ -293,7 +302,8 @@ class PowerManagerPollingTest {
         PowerManager.step()
         PowerManager.step()
         assertEquals(PowerPause.REFUSED, PowerManager.ui.paused)
-        assertEquals(1_200_000, curMax)
+        assertEquals(500_000, curMax[0])
+        assertEquals(2_000_000, curMax[4])
 
         // While paused and display still off, no further limit writes occur.
         scripts.clear()
@@ -301,10 +311,11 @@ class PowerManagerPollingTest {
         assertTrue(scripts.isEmpty())
 
         // On wake, cleanup still restores the saved ceiling and clears sleep state while preserving pause.
-        failLimitWrite = false
+        failCluster4Write = false
         screenOn = true
         PowerManager.step()
-        assertEquals(2_000_000, curMax)
+        assertEquals(2_000_000, curMax[0])
+        assertEquals(2_000_000, curMax[4])
         assertEquals(PowerPause.REFUSED, PowerManager.ui.paused)
         assertFalse(PowerManager.ui.asleep)
         assertFalse(PowerManager.ui.active)
@@ -647,5 +658,156 @@ class PowerManagerPollingTest {
         assertEquals(2_000_000, curMax[0])
         assertEquals(2_000_000, curMax[4])
         assertNull(PowerStore.snapshot(context))
+    }
+
+    @Test
+    fun refusedSleepWithoutConfirmedApplyStillDetectsForeignChangeOnPausedWake() {
+        val context = RuntimeEnvironment.getApplication()
+        val hw = Hardware(listOf(Cluster(0, "0-3", listOf(500_000, 1_200_000, 2_000_000))), null, emptyList())
+        var curMax = 2_000_000
+        var screenOn = false
+        val scripts = mutableListOf<String>()
+        val fakeFs = object : SysFs {
+            override fun read(path: String): String? = when (path) {
+                PowerNodes.scalingMax(0) -> curMax.toString()
+                PowerNodes.scalingMin(0) -> "500000"
+                else -> null
+            }
+            override fun list(path: String): List<String> = emptyList()
+        }
+        val fakeWriter = object : PowerWriter {
+            override val access = PowerAccess.ROOT
+            override fun exec(command: String): String? = ""
+            override fun run(script: String): Boolean {
+                scripts += script
+                return true
+            }
+            override fun readMany(paths: List<String>, op: String): Map<String, String?> =
+                paths.associateWith { "644" }
+        }
+
+        PowerManager.appContext = context
+        PowerManager.fs = fakeFs
+        PowerManager.writer = fakeWriter
+        PowerManager.ui.hardware = hw
+        PowerManager.ui.sleep = true
+        PowerManager.ui.paused = null
+        PowerManager.ui.foreignPending = false
+        PowerManager.screenOnOverride = { screenOn }
+        SessionState.suspended = true
+
+        // Three refused sleep writes leave hardware at saved 2_000_000 and applied == null.
+        PowerManager.step()
+        PowerManager.step()
+        PowerManager.step()
+        assertEquals(PowerPause.REFUSED, PowerManager.ui.paused)
+
+        // Another tuner changes the ceiling to 1_200_000 while paused.
+        curMax = 1_200_000
+        scripts.clear()
+        screenOn = true
+        PowerManager.step()
+
+        assertEquals(PowerPause.SOMETHING_ELSE, PowerManager.ui.paused)
+        assertEquals(1_200_000, curMax)
+        assertFalse(scripts.any { "echo 2000000 >" in it })
+        assertNull(PowerStore.snapshot(context))
+    }
+
+    @Test
+    fun unreadableGpuCeilingOnSessionStopStillRestoresLimitsAndFailedGpuFloorChangeIsRetried() {
+        val context = RuntimeEnvironment.getApplication()
+        val hw = Hardware(
+            listOf(Cluster(0, "0-3", listOf(500_000, 1_200_000, 2_000_000))),
+            Gpu(listOf(300_000_000L, 500_000_000L, 700_000_000L)),
+            emptyList(),
+        )
+        var curCpuMax = 2_000_000
+        var curGpuMax = 0
+        var curGpuMin = 2
+        var failGpuRead = false
+        var failWrite = false
+        val scripts = mutableListOf<String>()
+        val fakeFs = object : SysFs {
+            override fun read(path: String): String? = when (path) {
+                PowerNodes.scalingMax(0) -> curCpuMax.toString()
+                PowerNodes.scalingMin(0) -> "500000"
+                PowerNodes.GPU_MAX_LEVEL -> if (failGpuRead) null else curGpuMax.toString()
+                PowerNodes.GPU_MIN_LEVEL -> curGpuMin.toString()
+                else -> null
+            }
+            override fun list(path: String): List<String> = emptyList()
+        }
+        val fakeWriter = object : PowerWriter {
+            override val access = PowerAccess.ROOT
+            override fun exec(command: String): String? = ""
+            override fun run(script: String): Boolean {
+                scripts += script
+                if (failWrite) return false
+                Regex("echo (\\d+) > ${Regex.escape(PowerNodes.scalingMax(0))}").find(script)
+                    ?.groupValues?.get(1)?.toIntOrNull()?.let { curCpuMax = it }
+                Regex("echo (\\d+) > ${Regex.escape(PowerNodes.GPU_MAX_LEVEL)}").find(script)
+                    ?.groupValues?.get(1)?.toIntOrNull()?.let { curGpuMax = it }
+                Regex("echo (\\d+) > ${Regex.escape(PowerNodes.GPU_MIN_LEVEL)}").find(script)
+                    ?.groupValues?.get(1)?.toIntOrNull()?.let { curGpuMin = it }
+                return true
+            }
+            override fun readMany(paths: List<String>, op: String): Map<String, String?> =
+                paths.associateWith { "644" }
+        }
+
+        // Case 1: unreadable GPU ceiling on session stop must not discard saved CPU/GPU limits.
+        PowerManager.appContext = context
+        PowerManager.fs = fakeFs
+        PowerManager.writer = fakeWriter
+        PowerManager.ui.hardware = hw
+        PowerManager.ui.sleep = true
+        PowerManager.ui.paused = null
+        PowerManager.ui.foreignPending = false
+        PowerManager.screenOnOverride = { false }
+        SessionState.suspended = true
+
+        PowerManager.step()
+        assertEquals(500_000, curCpuMax)
+        assertEquals(2, curGpuMax)
+
+        failGpuRead = true
+        PowerManager.onSessionStop(context)
+        assertEquals(2_000_000, curCpuMax)
+        assertEquals(0, curGpuMax)
+        assertNull(PowerStore.snapshot(context))
+
+        // Case 2: failed command changing GPU minLevel (2 -> 1) while maxLevel stays 0 must retry minLevel.
+        failGpuRead = false
+        curCpuMax = 2_000_000
+        curGpuMax = 0
+        curGpuMin = 2
+        PowerManager.appContext = context
+        PowerManager.fs = fakeFs
+        PowerManager.writer = fakeWriter
+        PowerManager.ui.hardware = hw
+        PowerManager.ui.sleep = false
+        PowerManager.ui.menus = false
+        PowerManager.ui.paused = null
+        PowerManager.screenOnOverride = { true }
+        SessionState.suspended = false
+        SessionState.mode = com.droiddeck.launcher.session.SessionService.MODE_STEAM
+        // Use a custom game profile with gpuMin = 1 (level 1), gpuMax = 2 (level 0).
+        PowerManager.setSteamGame("12345")
+        val cfg = PowerConfig(enabled = true, mode = PowerMode.CUSTOM, budget = 100, gpuMin = 1)
+        PowerStore.save(context, "12345", cfg, perGame = true)
+        PowerManager.ui.config = cfg
+
+        failWrite = true
+        PowerManager.step()
+        assertEquals(2, curGpuMin)
+
+        failWrite = false
+        scripts.clear()
+        PowerManager.step()
+        assertTrue(scripts.any { "${PowerNodes.GPU_MIN_LEVEL}" in it })
+        assertEquals(1, curGpuMin)
+        PowerManager.setSteamGame(null)
+        PowerStore.forgetGame(context, "12345")
     }
 }
