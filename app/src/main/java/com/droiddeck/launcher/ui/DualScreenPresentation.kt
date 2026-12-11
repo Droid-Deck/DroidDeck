@@ -21,7 +21,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.droiddeck.launcher.core.AppUiPrefs
 
 internal class DualScreenPresentation(
-    private val host: ComponentActivity,
+    val host: ComponentActivity,
     display: Display,
 ) : Presentation(host, display) {
     private var content: ComposeView? = null

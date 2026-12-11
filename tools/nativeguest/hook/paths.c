@@ -353,6 +353,11 @@ static const char *guest_path_of_host_dir(const char *dir, char *out, size_t siz
     return NULL;
 }
 
+__attribute__((visibility("default"))) const char *ddnatv_guest_path(const char *host, char *out, size_t size) {
+    if (!host || !out || size == 0 || strlen(host) >= size) return NULL;
+    return guest_path_of_host_dir(host, out, size);
+}
+
 static int join_into_bind(const char *dir, const char *target, const char *rest, char *out, size_t size) {
     char guest_dir_buf[PATH_MAX];
     const char *guest_dir = guest_path_of_host_dir(dir, guest_dir_buf, sizeof(guest_dir_buf));
