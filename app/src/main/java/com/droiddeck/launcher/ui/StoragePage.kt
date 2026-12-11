@@ -1002,7 +1002,7 @@ private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onBack:
     var confirmKept by remember { mutableStateOf<KeptPrefix?>(null) }
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var confirmBulk by remember { mutableStateOf(false) }
-    val games = report.games.filter { it.data >= ONE_MB || it.prefixDir != null || !it.sized }.sortedByDescending { it.data }
+    val games = report.games.filter { it.data >= ONE_MB || it.prefixDir != null || !it.sized || gameKey(it) in picked }.sortedByDescending { it.data }
     val leftovers = report.leftovers.sortedByDescending { it.bytes }
     val safe = leftovers.filter { it.safe }
     val unsure = leftovers.filter { !it.safe }
@@ -1030,7 +1030,7 @@ private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onBack:
     }
     ActionStatus()
     if (sessionRunning) { Note(stringResource(R.string.storage_session_running)); Spacer(Modifier.height(4.dp)) }
-    SectionTitle(stringResource(R.string.storage_data_installed), gb(games.sumOf { it.data }))
+    SectionTitle(stringResource(R.string.storage_data_installed), gb(games.sumOf { it.data }) + if (games.all { it.sized }) "" else "+")
     ListCard {
         if (games.isEmpty()) Text(stringResource(R.string.storage_no_games), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
         games.forEachIndexed { i, g ->

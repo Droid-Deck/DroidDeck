@@ -63,27 +63,31 @@ object StorageState {
 
     /** Game bytes, workshop bytes and when they were measured, by [StorageScan.sizeKey]. */
     private val cardSizes = java.util.concurrent.ConcurrentHashMap<String, LongArray>()
-    private val cardFailures = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** The report generation in which a card folder could not be read; the next report tries it again. */
+    private val cardFailures = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private var cardGeneration = 0
+    private var cardsPublishedAt = 0L
     private var measuringCards = false
 
-    // The manifest does not change when files inside the install folder do, so a size is measured again once it is old.
-    private fun cardSizeWanted(key: String, now: Long): Boolean =
-        key !in cardFailures && cardSizes[key].let { it == null || now - it[2] >= FRESH_MS }
+    // The manifest does not change when files inside the install folder do, so each report measures sizes that were
+    // already old when it was published again, once.
+    private fun cardSizeWanted(key: String): Boolean =
+        cardFailures[key] != cardGeneration && cardSizes[key].let { it == null || it[2] <= cardsPublishedAt - FRESH_MS }
 
     private fun measureCardGames() {
         val current = report ?: return
         if (measuringCards) return
-        val now = System.currentTimeMillis()
-        val wanted = current.games.mapNotNull { g -> g.sizeKey?.takeIf { cardSizeWanted(it, now) }?.let { it to g } }
+        val wanted = current.games.mapNotNull { g -> g.sizeKey?.takeIf { cardSizeWanted(it) }?.let { it to g } }
         if (wanted.isEmpty()) return
         measuringCards = true
+        val generation = cardGeneration
         Thread({
             val started = android.os.SystemClock.elapsedRealtime()
             for ((key, g) in wanted) {
                 val game = g.gameDir.let { if (it == null) 0L else StorageScan.measureFolder(it) }
                 val workshop = g.workshopDir.let { if (it == null) 0L else StorageScan.measureFolder(it) }
                 if (game == null || workshop == null) {
-                    cardFailures.add(key)
+                    cardFailures[key] = generation
                     continue
                 }
                 cardSizes[key] = longArrayOf(game, workshop, System.currentTimeMillis())
@@ -124,7 +128,9 @@ object StorageState {
         measureStoreGames(app)
         val cards = result.games.mapNotNullTo(HashSet()) { it.sizeKey }
         cardSizes.keys.retainAll(cards)
-        cardFailures.clear()
+        cardFailures.keys.retainAll(cards)
+        cardGeneration++
+        cardsPublishedAt = System.currentTimeMillis()
         fillCardSizes()
         measureCardGames()
     }
