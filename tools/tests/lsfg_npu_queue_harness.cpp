@@ -474,8 +474,10 @@ static void t1_direct() {
     // Prime queueMade_ with frame 0 (first frame builds queue).
     assert(frame());
     gpu(1);
-    usleep(500);
-    take(false);
+    // Take frame 0 before the loop, so that each queueOut below returns the frame queued just before it. A fixed sleep
+    // here let frame 0 come out inside the loop when the worker ran late (9 of 12 runs under CPU load).
+    for (int w = 0; w < 10000 && out.size() < in.size(); w++) { take(false); usleep(500); }
+    assert(out.size() == in.size());
     // Now queueMade_ is true and service is connected -> queuedImage returns next Queued(k)!
     copyImageCalls = 0;
     chain.queuedGenCalls = 0;
@@ -487,7 +489,7 @@ static void t1_direct() {
         assert(host.queueFrame(VK_NULL_HANDLE, qimg, n, planned, true, 3, ++serial));
         in.push_back(n);
         gpu(1);
-        for (int w = 0; w < 200 && !host.queueReady(false); w++) usleep(500);
+        for (int w = 0; w < 10000 && !host.queueReady(false); w++) usleep(500);
         VkExtent2D pe{};
         uint32_t pngen = 99;
         assert(host.queuePeek(false, &pe, &pngen) && pe.width == extent.width && pe.height == extent.height);
