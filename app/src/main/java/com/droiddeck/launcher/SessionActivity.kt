@@ -377,6 +377,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
     private var watching = true
+    @Volatile private var fexKernelRejectedInSession = false
+    private var fexKernelLogPath: String? = null
+    private var fexKernelLogOffset = 0L
+    private var fexKernelLogTail = ""
     private lateinit var touchpad: TouchpadGestures
     private lateinit var directTouchHold: DirectTouchHold
     private lateinit var twoFingerGestures: com.droiddeck.launcher.input.TwoFingerGestures
@@ -3886,6 +3890,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val poll = object : Runnable {
             override fun run() {
                 if (!watching) return
+                recordFexKernelRejection(SessionState.logFile)
                 if (::pip.isInitialized) pip.refresh()
                 if (SessionState.stopRequested && !SessionState.running && !installingRuntime &&
                     SessionState.phase != SessionPhase.STOPPING) {
@@ -3912,6 +3917,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun onSessionEnded(status: Int) {
+        recordFexKernelRejection(SessionState.logFile)
         ended = true
         runOnUiThread { refreshAirTriggers() }
         ++steamVrRequestGeneration
@@ -4055,14 +4061,40 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             else getString(R.string.session_end_bridge_killed, getString(R.string.report_problem)), evenOnSuccess = true)
     }
 
+    private fun recordFexKernelRejection(log: File?) {
+        if (fexKernelRejectedInSession || log == null || !log.isFile) return
+        try {
+            val path = log.absolutePath
+            if (fexKernelLogPath != path || log.length() < fexKernelLogOffset) {
+                fexKernelLogPath = path
+                fexKernelLogOffset = 0L
+                fexKernelLogTail = ""
+            }
+            java.io.RandomAccessFile(log, "r").use { file ->
+                file.seek(fexKernelLogOffset)
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val count = file.read(buffer)
+                    if (count <= 0) break
+                    val text = fexKernelLogTail + String(buffer, 0, count, Charsets.ISO_8859_1)
+                    if (text.contains(FEX_KERNEL_REJECTED)) {
+                        fexKernelRejectedInSession = true
+                        break
+                    }
+                    fexKernelLogTail = text.takeLast(FEX_KERNEL_REJECTED.length - 1)
+                }
+                fexKernelLogOffset = file.filePointer
+            }
+        } catch (_: Exception) {
+            // Keep the session exit path independent of log read failures.
+        }
+    }
+
     private fun sessionEndHint(log: File?): EndHint? {
         presentationFaultHint()?.let { return it }
         if (log == null || !log.isFile) return null
         return try {
             var fexMissing = false
-            val fexKernelRejected = log.bufferedReader(Charsets.ISO_8859_1).useLines { lines ->
-                lines.any { it.contains(FEX_KERNEL_REJECTED) }
-            }
             val size = log.length()
             val text = java.io.RandomAccessFile(log, "r").use { f ->
                 val start = maxOf(0L, size - 512L * 1024)
@@ -4077,7 +4109,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val steamSetup = com.droiddeck.launcher.session.SteamClientSetupFailure.find(text.lineSequence())
             val launchFailure = com.droiddeck.launcher.session.SessionLaunchFailure.find(text.lineSequence())
             val fexKernel by lazy {
-                if (fexKernelRejected || com.droiddeck.launcher.session.FexHost.kernelHidesCpuFeatures())
+                if (fexKernelRejectedInSession || com.droiddeck.launcher.session.FexHost.kernelHidesCpuFeatures())
                     getString(R.string.session_end_fex_kernel, System.getProperty("os.version").orEmpty())
                 else null
             }
@@ -4100,7 +4132,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     family != com.droiddeck.launcher.gpu.GpuInfo.Family.POWERVR && !family.mali
                 val message = getString(R.string.session_end_vulkan_device)
                 EndHint(if (adreno) message else "${gpu.name} (${family.label(gpu.name)})\n$message")
-            } else if (fexKernelRejected) {
+            } else if (fexKernelRejectedInSession) {
                 EndHint(fexKernel ?: getString(R.string.session_end_fex_missing, getString(R.string.session_end_program)), evenOnSuccess = true)
             } else if (fexMissing && !(com.droiddeck.launcher.runtime.LinuxFex.installed(this) && com.droiddeck.launcher.runtime.LinuxFex.ready(this))) {
                 val what = com.droiddeck.launcher.frontend.Library.nameForProgram(SessionState.program) ?: getString(R.string.session_end_program)
