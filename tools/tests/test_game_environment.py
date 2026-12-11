@@ -1081,6 +1081,14 @@ class GameDebugLoggingTest(unittest.TestCase):
         self.assertLessEqual(len(MODULE["game_debug_channels"](oversized, other)), 8192)
         self.assertTrue(MODULE["game_debug_channels"](oversized, other).endswith("+loaddll,+mscoree"))
 
+    def test_class_qualified_seh_and_unwind_selectors_replace_the_forced_trace_channels(self):
+        formatted = MODULE["game_debug_channels"]("warn+seh,warn+unwind,+relay")
+        self.assertEqual(formatted, "warn+seh,warn+unwind,+relay," +
+                         "+timestamp,+pid,+tid,+threadname,+debugstr,+loaddll,+mscoree")
+        self.assertEqual(MODULE["game_debug_channels"](formatted, "1"), formatted)
+        self.assertIn("+seh", MODULE["game_debug_channels"]("warn+seh,+seh").split(","))
+        self.assertIn("+unwind", MODULE["game_debug_channels"]("warn+seh"))
+
     def test_game_debug_logs_require_opt_in_and_a_real_session_log_directory(self):
         env = {"PROTON_LOG": "user", "CUSTOM": "keep"}
         for config in ({}, {"version": 1}, {"version": 1, "gameDebugLogs": False},
