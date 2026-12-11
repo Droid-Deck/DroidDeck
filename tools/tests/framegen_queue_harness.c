@@ -8,6 +8,7 @@ struct vkp_image *test_image(uintptr_t image, int dmabuf);
 void present_setup(void);
 void layer_setup(void);
 int layer_pool(void);
+int layer_busy(void);
 
 #ifdef PART_PRESENT
 #include "vk_present.c"
@@ -42,6 +43,8 @@ void present_setup(void) {
 #include <time.h>
 int test_clock(clockid_t id, struct timespec *t);
 #define clock_gettime test_clock
+int test_dup(int fd);
+#define dup test_dup
 #include "sc_layer.c"
 
 ASurfaceTransaction *display_begin(void);
@@ -94,6 +97,12 @@ void layer_setup(void) {
     }
 }
 int layer_pool(void) { return layer_of(SC_LAYER_GAME)->pool_n; }
+int layer_busy(void) {
+    const struct layer *l = layer_of(SC_LAYER_GAME);
+    int n = 0;
+    for (int i = 0; i < POOL_MAX; i++) n += i != l->cur_slot && l->slots[i].busy;
+    return n;
+}
 
 #else
 #include "vk_loader.h"
@@ -122,7 +131,8 @@ static struct { int signalled, pending; } fences[HANDLES];
 static struct { int signalled, pending, imported, fd; } sems[HANDLES];
 static struct { uintptr_t cmd, fence, sem; } subs[SUBMITS];
 static int next_cmd = 1, next_fence = 1, next_sem = 1, submitted, completed;
-static int blocked, idles, exports, fail_export, fail_submit;
+static int blocked, idles, exports, fail_export, fail_submit, fail_dup;
+int test_dup(int fd) { return fail_dup ? -1 : dup(fd); }
 static int tags[IMAGES], last_use[IMAGES];    /* what an image holds, and the submission that used it last */
 static struct { uintptr_t cmd; uintptr_t image; } uses[64];
 static int nuses;
@@ -492,6 +502,26 @@ static void direct(void) {
     assert(submitted == 50 && blocked == 50 && exports == 0 && vkp_queue_mark() == 0 && sc_layer_queue_fd() < 0);
 }
 
+/* Discarded frames whose fence cannot be copied for their pictures: the pictures stay taken while the GPU may still write
+ * them, and are free again once it has finished. */
+static void no_copy(void) {
+    for (int i = 0; i < 40; i++) { frame(); between(3); }
+    frame(); frame();
+    assert(sc_layer_queue_fd() >= 0);
+    fail_dup = 1;
+    sc_layer_hide();
+    fail_dup = 0;
+    for (int i = 0; i < 8; i++) refresh();   /* the display gives back all it holds */
+    const int parked = layer_busy();
+    assert(sc_layer_queue_fd() < 0 && parked == 2 * (generations + 1));   /* both frames' pictures */
+    sc_layer_hide();
+    assert(layer_busy() == parked && layer_pool() == 16);
+    finish(SUBMITS);
+    engine_on = 0;
+    sc_layer_hide();
+    assert(layer_busy() == 0 && layer_pool() == 8);
+}
+
 /* A client's picture is marked until the GPU has read it. */
 static void marks(void) {
     frame();
@@ -553,6 +583,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "zerofg")) { zerofg_pass = 1; off_queued(); }
     else if (!strcmp(name, "direct")) direct();
+    else if (!strcmp(name, "no-copy")) no_copy();
     else if (!strcmp(name, "marks")) marks();
     else if (!strcmp(name, "uneven")) uneven();
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);

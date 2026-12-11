@@ -527,6 +527,11 @@ static void retire_sc(struct layer *l) {
     l->ds_applied = -1; l->md_applied = 0; l->hr_applied = -1.0f;
 }
 
+/* Slots of discarded queued frames (the game layer's) that could not have a copy of the frame's fence: parked with the fence
+ * itself, they stay taken until it signals. Each entry holds taken slots of its own, so there are never more than the pool. */
+static struct parked { int fd, n, idx[VKP_FG_MAX_GENERATIONS + 1]; } g_parked[POOL_MAX];
+static int g_parked_n;
+
 static void drain_and_free_pools(void) {
     int64_t deadline = now_ns() + 300000000LL;
     for (;;) {
@@ -545,6 +550,14 @@ static void drain_and_free_pools(void) {
             droiddeck_log("layer", "pool drain deferred for %s (%s)", l->name,
                           pending ? "SurfaceControl callbacks are pending" : "SurfaceControl retirement is deferred");
             continue;
+        }
+        if (i == SC_LAYER_GAME) {
+            for (int k = 0; k < g_parked_n; k++) {
+                struct pollfd p = {.fd = g_parked[k].fd, .events = POLLIN};
+                poll(&p, 1, 100);
+                close(g_parked[k].fd);
+            }
+            g_parked_n = 0;
         }
         for (int j = 0; j < POOL_MAX; j++) {
             struct slot *s = &l->slots[j];
@@ -733,9 +746,23 @@ static void slot_keep_fence(struct slot *s, int fd) {
     pthread_mutex_unlock(&g_lock);
 }
 
+/* Frees the parked slots whose fence has signalled. */
+static void parked_release(void) {
+    for (int k = 0; k < g_parked_n;) {
+        struct parked *p = &g_parked[k];
+        if (!fence_signalled(p->fd)) { k++; continue; }
+        pthread_mutex_lock(&g_lock);
+        for (int i = 0; i < p->n; i++) g_layers[SC_LAYER_GAME].slots[p->idx[i]].busy = 0;
+        pthread_mutex_unlock(&g_lock);
+        close(p->fd);
+        *p = g_parked[--g_parked_n];
+    }
+}
+
 static int take_free_slot(struct layer *l, int w, int h, uint32_t fmt, int *wait_fd) {
     int idx = -1, pending = -1, fd = -1;
     *wait_fd = -1;
+    if (g_parked_n) parked_release();
     g_alloc_failed = 0;
     pthread_mutex_lock(&g_lock);
     for (int i = 0; i < l->pool_n; i++) {
@@ -1301,14 +1328,17 @@ static int g_queue_w, g_queue_h;
 #define QUEUE_RESERVE 5
 
 static void queued_discard(struct layer *l, const struct queued *q) {
-    /* The GPU may still be writing them: the slots carry its fence on. */
+    /* The GPU may still be writing them: the slots carry its fence on. A slot that cannot have a copy of it is parked with
+     * the fence itself until it signals. */
+    struct parked p = {.fd = q->fd};
     for (int i = 0; i <= q->m; i++) {
         const int at = i < q->m ? i : VKP_FG_MAX_GENERATIONS, fd = dup(q->fd);
-        if (fd >= 0) slot_keep_fence(&l->slots[q->idx[at]], fd);
-        else if (fence_wait(q->fd, 1000) <= 0) continue;   /* nothing to tell by when it is free: it stays taken */
+        if (fd < 0) { p.idx[p.n++] = q->idx[at]; continue; }
+        slot_keep_fence(&l->slots[q->idx[at]], fd);
         slots_idle(l, q->idx, at, at + 1);
     }
-    close(q->fd);
+    if (p.n && g_parked_n < POOL_MAX) g_parked[g_parked_n++] = p;
+    else close(q->fd);
 }
 
 static struct queued queued_pop(void) {
@@ -1338,6 +1368,7 @@ static void queued_next(struct layer *l, int wait_ms) {
 }
 
 static void pool_shrink(struct layer *l) {
+    if (g_parked_n) parked_release();
     if (l->pool_n <= POOL_GAME || vkp_framegen_queues()) return;
     for (int i = POOL_GAME; i < l->pool_n; i++) {
         struct slot *s = &l->slots[i];
