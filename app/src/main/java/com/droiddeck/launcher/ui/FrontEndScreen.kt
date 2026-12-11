@@ -402,6 +402,8 @@ internal fun Modifier.shine(trigger: Boolean, strength: Float = 0.22f): Modifier
     }
 }
 
+internal val LocalRailPage = androidx.compose.runtime.compositionLocalOf { false }
+
 internal class FrontFocus {
     val rail = HashMap<String, FocusRequester>()
     val primary = FocusRequester()
@@ -608,8 +610,11 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             }
         }
     }
+    var railComponents by remember { mutableStateOf(false) }
+    LaunchedEffect(s.pageKey) { if (s.pageKey != "components") railComponents = false }
+    val railPage = railComponents && s.pageKey == "components"
     val pageBack = { if (!Hops.back(a.onPageBack)) a.onPageBack() }
-    BackHandler(enabled = !processSettingsPageVisible && s.pageKey != null && page != null) { pageBack() }
+    BackHandler(enabled = !processSettingsPageVisible && s.pageKey != null && page != null && !railPage) { pageBack() }
     LaunchedEffect(s.pageKey, selected) { Hops.forget(s.pageKey ?: selected) }
     BackHandler(enabled = !processSettingsPageVisible && s.pageKey == null && Hops.origin?.page == selected) {
         val rail = Hops.origin?.rail ?: return@BackHandler
@@ -657,7 +662,11 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
     val railSelectionNow = androidx.compose.runtime.rememberUpdatedState(railSelection)
     var railPicks by remember { mutableStateOf(0) }
     val showRailPage: (String, Boolean) -> Unit = { key, focusContent ->
-        if (key == "components") a.onComponents(focusContent)
+        if (key == "components") {
+            railComponents = true
+            if (focusContent) ComponentsEntry.asks++
+            a.onComponents(focusContent)
+        }
         else {
             if (s.pageKey != null) a.onPageBack()
             Hops.origin = null
@@ -850,7 +859,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             MainTabSteps.handler = handler
             onDispose { if (MainTabSteps.handler === handler) MainTabSteps.handler = null }
         }
-        CompositionLocalProvider(LocalShowSection provides { key -> selected = key }) {
+        CompositionLocalProvider(LocalShowSection provides { key -> selected = key }, LocalRailPage provides railPage) {
         val swipeContext = androidx.compose.ui.platform.LocalContext.current
         remember { com.droiddeck.launcher.core.AppUiPrefs.pageSwipe(swipeContext).also { PageSwipe.on = it } }
         val agentKeyboardOpen = openTab == "agent" && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
@@ -951,7 +960,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             )
         }
     }
-    val hasBackTarget = backToMore || (s.pageKey != null && page != null) ||
+    val hasBackTarget = backToMore || (s.pageKey != null && page != null && !railPage) ||
         (s.pageKey == null && Hops.origin?.page == selected) ||
         ((s.pageKey == null || page == null) &&
             (selected.startsWith("emu:") || selected.startsWith("rom:") || selected.startsWith("user:") || selected == "store"))
