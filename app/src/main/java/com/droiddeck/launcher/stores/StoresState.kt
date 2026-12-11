@@ -325,18 +325,23 @@ object StoresState {
         val app = context.applicationContext
         val key = "${game.sidecar.store.id}:${game.sidecar.id}"
         uninstalling[key] = 0f
-        background("stores-uninstall", onFailure = { main.post { uninstalling.remove(key); onDone() } }) {
-            if (!com.droiddeck.launcher.stores.download.DownloadQueue.stopForRemoval(app, key)) {
-                logLine("kept \"${game.sidecar.title}\": its download or update is still running")
-                main.post { uninstalling.remove(key); onDone() }
-                return@background
+        try {
+            background("stores-uninstall", onFailure = { main.post { uninstalling.remove(key); onDone() } }) {
+                if (!com.droiddeck.launcher.stores.download.DownloadQueue.stopForRemoval(app, key)) {
+                    logLine("kept \"${game.sidecar.title}\": its download or update is still running")
+                    main.post { uninstalling.remove(key); onDone() }
+                    return@background
+                }
+                try {
+                    StoreInstalls.awaitDiscard(game.folder)
+                    uninstallHeld(app, game, key, onDone)
+                } finally {
+                    com.droiddeck.launcher.stores.download.DownloadQueue.releaseRemoval(key)
+                }
             }
-            try {
-                StoreInstalls.awaitDiscard(game.folder)
-                uninstallHeld(app, game, key, onDone)
-            } finally {
-                com.droiddeck.launcher.stores.download.DownloadQueue.releaseRemoval(key)
-            }
+        } catch (t: Throwable) {
+            uninstalling.remove(key)
+            throw t
         }
     }
 
@@ -354,7 +359,10 @@ object StoresState {
                 if (game.sidecar.store == Store.GAMEJOLT) com.droiddeck.launcher.stores.gamejolt.GameJoltUpdates.applied(app, key)
             }
         })
-        main.post(onDone)
+        main.post {
+            uninstalling.remove(key)
+            onDone()
+        }
     }
 
     @Volatile var libraryListener: (() -> Unit)? = null
@@ -387,15 +395,17 @@ object StoresState {
 
     internal fun post(block: () -> Unit) = main.post(block)
 
+    internal var workerStarter: (name: String, block: () -> Unit) -> Unit = { name, block -> Thread(block, name).start() }
+
     private fun background(name: String, onFailure: () -> Unit = {}, block: () -> Unit) {
-        Thread({
+        workerStarter(name) {
             try {
                 block()
             } catch (e: Throwable) {
                 Log.w(TAG, "$name failed", e)
                 runCatching(onFailure)
             }
-        }, name).start()
+        }
     }
 }
 

@@ -133,29 +133,37 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
     LaunchedEffect(Unit) { StorageState.refresh(ctx); AgentStorage.measure(ctx) }
     LaunchedEffect(s.sessionRunning) { if (!s.sessionRunning) StorageState.refresh(ctx, force = report != null) }
     if (summary == null) {
+        val scanError = StorageState.scanError
         Row(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(Shape14).background(MaterialTheme.colorScheme.surface)
                 .border(1.dp, LocalPalette.current.line, Shape14).padding(18.dp),
         ) {
-            CircularProgressIndicator(strokeWidth = 3.dp, modifier = Modifier.size(28.dp), color = LocalPalette.current.signal)
-            Column {
-                Text(stringResource(R.string.storage_measuring), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                Text(stringResource(R.string.storage_measuring_hint), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!StorageState.scanning && scanError != null) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.storage_failed, scanError), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+                }
+                SecondaryButton(stringResource(R.string.store_try_again), compact = true) { StorageState.refresh(ctx, force = true) }
+            } else {
+                CircularProgressIndicator(strokeWidth = 3.dp, modifier = Modifier.size(28.dp), color = LocalPalette.current.signal)
+                Column {
+                    Text(stringResource(R.string.storage_measuring), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+                    Text(stringResource(R.string.storage_measuring_hint), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
         return
     }
     if (cleanup && report != null) CleanUpDialog(report, s.sessionRunning) { cleanup = false }
+    val shownView = if (report == null) "overview" else view
     val top = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-    LaunchedEffect(view) {
+    LaunchedEffect(shownView) {
         StorageState.lastFreed = null
         StorageState.lastError = null
         runCatching { top.bringIntoView() }
     }
     Box(Modifier.fillMaxWidth().height(1.dp).bringIntoViewRequester(top))
-    // Until this run's scan lands, the saved overview shows; a section opened meanwhile appears once it does.
-    if (report == null) Overview(summary, s.sessionRunning, onCleanUp = { cleanup = true }, onOpen = { view = it })
+    if (report == null) Overview(summary, s.sessionRunning, ready = false, onCleanUp = { cleanup = true }, onRetry = { StorageState.refresh(ctx, force = true) }, onOpen = null)
     else when (view) {
         "games" -> GamesView(report, s.sessionRunning, a) { view = "overview" }
         "data" -> GameDataView(report, s.sessionRunning) { view = "overview" }
@@ -164,7 +172,7 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
         "stores" -> StoreGamesView(report, s.sessionRunning) { view = "overview" }
         "tools" -> ToolsView(report, s.sessionRunning) { view = "overview" }
         "system" -> SystemView(report, s.sessionRunning) { view = "overview" }
-        else -> Overview(summary, s.sessionRunning, onCleanUp = { cleanup = true }, onOpen = { view = it })
+        else -> Overview(summary, s.sessionRunning, ready = true, onCleanUp = { cleanup = true }, onRetry = { StorageState.refresh(ctx, force = true) }, onOpen = { view = it })
     }
 }
 
@@ -301,11 +309,14 @@ private fun DefaultStorageGroup() {
 }
 
 @Composable
-private fun Overview(report: StorageSummary, sessionRunning: Boolean, onCleanUp: () -> Unit, onOpen: (String) -> Unit) {
+private fun Overview(
+    report: StorageSummary, sessionRunning: Boolean, ready: Boolean,
+    onCleanUp: () -> Unit, onRetry: () -> Unit, onOpen: ((String) -> Unit)?,
+) {
     val narrowPane = LocalNarrowPane.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val wide = !narrowPane && maxWidth >= WIDE_OVERVIEW
-        Column { OverviewContent(report, sessionRunning, wide, onCleanUp, onOpen) }
+        Column { OverviewContent(report, sessionRunning, wide, ready, onCleanUp, onRetry, onOpen) }
     }
 }
 
@@ -314,13 +325,26 @@ private val NARROW_ROW = 640.dp
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OverviewContent(report: StorageSummary, sessionRunning: Boolean, wide: Boolean, onCleanUp: () -> Unit, onOpen: (String) -> Unit) {
+private fun OverviewContent(
+    report: StorageSummary, sessionRunning: Boolean, wide: Boolean, ready: Boolean,
+    onCleanUp: () -> Unit, onRetry: () -> Unit, onOpen: ((String) -> Unit)?,
+) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val used = report.total - report.free
     val safe = report.safe
     val low = report.free < StorageState.LOW_SPACE_BYTES
+    val scanError = StorageState.scanError
     ActionStatus()
+    if (!ready && !StorageState.scanning && scanError != null) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(Shape14).background(colors.surface).border(1.dp, pal.line, Shape14).padding(12.dp),
+        ) {
+            Text(stringResource(R.string.storage_failed, scanError), fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
+            SecondaryButton(stringResource(R.string.store_try_again), compact = true, onClick = onRetry)
+        }
+    }
     val summary = Modifier.fillMaxWidth().padding(top = 8.dp).clip(Shape14).background(colors.surface).border(1.dp, pal.line, Shape14)
         .padding(horizontal = 18.dp, vertical = 14.dp)
     val usage: @Composable (Modifier) -> Unit = { m -> Column(m) {
@@ -345,7 +369,13 @@ private fun OverviewContent(report: StorageSummary, sessionRunning: Boolean, wid
         Text(stringResource(R.string.storage_safe_now), fontSize = 13.sp, color = colors.onSurfaceVariant)
         Text(gb(safe), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = if (safe > 0) pal.good else colors.onBackground)
         Text(stringResource(R.string.storage_safe_hint), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
-        PrimaryButton(stringResource(R.string.storage_clean_up), enabled = !sessionRunning && !StorageState.busy && StorageState.report != null, compact = true, onClick = onCleanUp)
+        PrimaryButton(stringResource(R.string.storage_clean_up), enabled = !sessionRunning && !StorageState.busy && ready, compact = true, onClick = onCleanUp)
+        if (!ready && StorageState.scanning) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(12.dp), color = pal.signal)
+                Text(stringResource(R.string.storage_rescanning), fontSize = 12.sp, color = colors.onSurfaceVariant)
+            }
+        }
     } }
     if (wide) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp), modifier = summary) {
         usage(Modifier.weight(1f))
@@ -364,46 +394,47 @@ private fun OverviewContent(report: StorageSummary, sessionRunning: Boolean, wid
     SharedStorageGroup()
     SectionTitle(stringResource(R.string.storage_where), null)
     val unused = report.unusedTools
+    val openTile: (String) -> (() -> Unit)? = { dest -> onOpen?.let { open -> { open(dest) } } }
     val tiles = listOf<@Composable (Modifier) -> Unit>(
         { m ->
             BucketCard(Bucket.GAMES, Icons.Outlined.VideogameAsset, stringResource(R.string.storage_games),
                 pluralStringResource(R.plurals.storage_games_installed, report.games, report.games) +
                     if (report.gamesOnSd > 0) " · " + pluralStringResource(R.plurals.storage_games_on_sd, report.gamesOnSd, report.gamesOnSd) else "",
-                report.buckets.getValue(Bucket.GAMES), m) { onOpen("games") }
+                report.buckets.getValue(Bucket.GAMES), m, onClick = openTile("games"))
         },
         { m ->
             BucketCard(Bucket.GAME_DATA, Icons.Outlined.SaveAlt, stringResource(R.string.storage_game_data),
                 stringResource(R.string.storage_game_data_hint, gb(report.prefixes), gb(report.workshop), gb(report.shaders)),
-                report.buckets.getValue(Bucket.GAME_DATA), m) { onOpen("data") }
+                report.buckets.getValue(Bucket.GAME_DATA), m, onClick = openTile("data"))
         },
         { m ->
             BucketCard(Bucket.TOOLS, Icons.Outlined.Layers, stringResource(R.string.storage_tools),
                 if (unused > 0) stringResource(R.string.storage_tools_unused, gb(unused)) else pluralStringResource(R.plurals.storage_tools_count, report.tools, report.tools),
-                report.buckets.getValue(Bucket.TOOLS), m, attention = unused > 0) { onOpen("tools") }
+                report.buckets.getValue(Bucket.TOOLS), m, attention = unused > 0, onClick = openTile("tools"))
         },
         { m ->
             val unusedComponents = report.unusedComponents
             BucketCard(Bucket.COMPONENTS, Icons.Outlined.Extension, stringResource(R.string.storage_components),
                 if (unusedComponents > 0) stringResource(R.string.storage_tools_unused, gb(unusedComponents))
                 else pluralStringResource(R.plurals.storage_components_count, report.components, report.components),
-                report.buckets.getValue(Bucket.COMPONENTS), m, attention = unusedComponents > 0) { onOpen("components") }
+                report.buckets.getValue(Bucket.COMPONENTS), m, attention = unusedComponents > 0, onClick = openTile("components"))
         },
         { m ->
             BucketCard(Bucket.STORES, Icons.Outlined.ShoppingBag, stringResource(R.string.storage_stores),
                 pluralStringResource(R.plurals.storage_games_installed, report.storeGames, report.storeGames),
-                report.buckets.getValue(Bucket.STORES), m) { onOpen("stores") }
+                report.buckets.getValue(Bucket.STORES), m, onClick = openTile("stores"))
         },
         { m ->
             BucketCard(Bucket.DESKTOP, Icons.Outlined.Monitor, stringResource(R.string.storage_desktop),
                 pluralStringResource(R.plurals.storage_desktop_apps, report.flatpakApps, report.flatpakApps) +
                     " · " + stringResource(R.string.storage_desktop_shared, gb(report.flatpakShared)),
-                report.buckets.getValue(Bucket.DESKTOP), m) { onOpen("desktop") }
+                report.buckets.getValue(Bucket.DESKTOP), m, onClick = openTile("desktop"))
         },
         { m ->
             val clearable = report.systemClearable + agentBytes().sumOf { it.second }
             BucketCard(Bucket.SYSTEM, Icons.Outlined.Storage, stringResource(R.string.storage_system),
                 if (clearable >= ONE_MB) stringResource(R.string.storage_system_clearable, gb(clearable)) else stringResource(R.string.storage_system_hint),
-                report.buckets.getValue(Bucket.SYSTEM), m) { onOpen("system") }
+                report.buckets.getValue(Bucket.SYSTEM), m, onClick = openTile("system"))
         },
         { m ->
             BucketCard(Bucket.DROIDDECK, Icons.Outlined.Folder, stringResource(R.string.storage_app_data),
