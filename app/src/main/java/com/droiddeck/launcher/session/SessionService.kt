@@ -225,9 +225,21 @@ class SessionService : Service() {
             }
             ACTION_STOP_AUXILIARY -> {
                 val pid = intent.getIntExtra(EXTRA_AUXILIARY_PID, -1)
-                if (pid > 1) {
-                    val started = synchronized(auxiliaryProcessesLock) { auxiliaryProcesses.remove(pid) } ?: readStat(pid)?.second
-                    if (started != null) Thread({ teardown(pid, started) }, "auxiliary-stop-$pid").start()
+                // A counted stop carries work its sender counted in SessionState: it ends when the teardown has.
+                val counted = intent.getBooleanExtra(EXTRA_AUXILIARY_COUNTED, false)
+                val started = if (pid > 1) {
+                    synchronized(auxiliaryProcessesLock) { auxiliaryProcesses.remove(pid) } ?: readStat(pid)?.second
+                } else null
+                if (started != null) {
+                    Thread({
+                        try {
+                            teardown(pid, started)
+                        } finally {
+                            if (counted) SessionState.workFinished()
+                        }
+                    }, "auxiliary-stop-$pid").start()
+                } else if (counted) {
+                    SessionState.workFinished()
                 }
                 return START_NOT_STICKY
             }
@@ -507,10 +519,15 @@ class SessionService : Service() {
             resolvedGameId?.let { watchGameExit(it, gen, ++gameExitWatchToken) }
         }
         acquireLocks()
+        SessionState.workStarted()
         Thread({
-            OrphanReaper.reap("session starting")
-            ProtonExtras.awaitReplacement(120_000)
-            runSession(gen, launchSteamUrl, frontendSteamGame)
+            try {
+                OrphanReaper.reap("session starting")
+                ProtonExtras.awaitReplacement(120_000)
+                runSession(gen, launchSteamUrl, frontendSteamGame)
+            } finally {
+                SessionState.workFinished()
+            }
         }, "session-start").start()
         return START_NOT_STICKY
     }
@@ -1019,6 +1036,11 @@ class SessionService : Service() {
         val line = command.joinToString(" ") {
             it.replace("\\", "\\\\").replace(" ", "\\ ")
         }
+        if (!stillStarting()) {
+            Log.i(TAG, "session stopped before its guest was launched; stopping the ${started.size} components")
+            abandonStart(gen, sessionDir, started)
+            return
+        }
         watchLaunchRequests(sessionRoot)
         watchSyncWanted(root)
         EsyncPacks.fetchInBackground(this, root)
@@ -1059,14 +1081,21 @@ class SessionService : Service() {
             // every Vulkan client with a device loss, and the logs of a session stopped by hand read like a crash.
             val stopLast = abandonStart(gen, sessionDir, started, bridgeLater = true)
             val workers = ownWorkers
-            if (pid > 1) {
-                Thread({
+            // Counted until it is done: this sweep outlives the startup that launched the guest.
+            SessionState.workStarted()
+            if (pid > 1) Thread({
+                try {
                     teardown(pid, workerSession = workers)
                     stopLast.forEach { runCatching { it.stop() } }
-                }, "session-teardown").start()
-            } else {
+                } finally {
+                    SessionState.workFinished()
+                }
+            }, "session-teardown").start()
+            else try {
                 com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
                 stopLast.forEach { runCatching { it.stop() } }
+            } finally {
+                SessionState.workFinished()
             }
             return
         }
@@ -2648,6 +2677,8 @@ class SessionService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             } finally {
+                // Also when a newer session started meanwhile: this stop's own sweep is over either way.
+                SessionState.workFinished()
                 afterStopped()
             }
         }
@@ -2716,6 +2747,7 @@ class SessionService : Service() {
             SessionEvents.record("guest.exited", mapOf("status" to status))
             SessionEvents.transition(SessionPhase.STOPPING, "session.stopping", mapOf("status" to status))
             SessionState.running = false
+            SessionState.workStarted()
             val ended = SessionPaths.take()
             if (ended != null) SessionArtifacts.collectionStarted(ended)
             ended to SessionState.steamClientArch
@@ -3086,6 +3118,7 @@ class SessionService : Service() {
         private const val ACTION_STOP_AUXILIARY = "com.droiddeck.launcher.STOP_AUXILIARY"
         private const val ACTION_AUXILIARY_EXITED = "com.droiddeck.launcher.AUXILIARY_EXITED"
         private const val EXTRA_AUXILIARY_PID = "auxiliaryPid"
+        private const val EXTRA_AUXILIARY_COUNTED = "auxiliaryCounted"
         private val STRAGGLERS = listOf("droiddeck-session", "gamescope", "Xwayland", "steamrtarm64",
             "steamwebhelper", "linuxfs/opt/android-host/proot", "/libproot.so", "pulseaudio/libpulseaudio.so")
         private const val GRACE_MS = 1200L
@@ -3257,6 +3290,18 @@ class SessionService : Service() {
                     .putExtra(EXTRA_AUXILIARY_PID, pid),
             )
         }
+
+        /** [stopTerminalProcess] for a process whose start the caller counted with [SessionState.workStarted]: the
+         *  service ends that work once the teardown has finished. False when the request did not reach the service,
+         *  so the caller ends the work itself. */
+        fun stopTerminalProcessCounted(context: Context, pid: Int): Boolean = runCatching {
+            context.startService(
+                Intent(context, SessionService::class.java)
+                    .setAction(ACTION_STOP_AUXILIARY)
+                    .putExtra(EXTRA_AUXILIARY_PID, pid)
+                    .putExtra(EXTRA_AUXILIARY_COUNTED, true),
+            ) != null
+        }.getOrDefault(false)
 
         fun registerTerminalProcess(context: Context, pid: Int) {
             if (pid > 1) context.startService(

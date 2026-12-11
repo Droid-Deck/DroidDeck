@@ -120,6 +120,8 @@ void vkp_framegen_completed(void) {}
 void vkp_framegen_timing_submitted(void) { record_timing(TIMING_SUBMITTED); }
 void vkp_framegen_timing_completed(void) { record_timing(TIMING_COMPLETED); }
 void vkp_framegen_timing_aborted(void) { record_timing(TIMING_ABORTED); }
+void adrenotools_set_context_priority(uint32_t priority) { (void)priority; }
+uint32_t adrenotools_context_priority_raised(void) { return 0; }
 void zfg_discard_history_update(void) {}
 void zfg_commit_history_update(void) {}
 int vkp_framegen_lsfg_npu(void) { return 0; }
