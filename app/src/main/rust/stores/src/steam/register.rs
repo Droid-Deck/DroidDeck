@@ -653,36 +653,53 @@ pub fn shared_depot_in_use(manifests: &[KVNode], depot_id: u32) -> bool {
 /// Is `install_dir` used (or possibly used, due to a missing/invalid `installdir`) by any of
 /// these manifests?
 pub fn install_dir_in_use(manifests: &[KVNode], install_dir: &str) -> bool {
-    let want = install_dir.trim();
+    let want = install_dir.trim().to_lowercase();
     manifests.iter().any(|acf| match kv::get_str(acf, "installdir") {
         Some(dir) if is_plain_name(&dir) && is_plain_name(dir.trim()) => {
-            dir.trim().eq_ignore_ascii_case(want)
+            dir.trim().to_lowercase() == want
         }
         _ => true,
     })
 }
 
-fn matching_common_dirs(game_library: &LibraryRoot, install_dir: &str) -> Vec<PathBuf> {
+fn matching_common_dirs(
+    game_library: &LibraryRoot,
+    install_dir: &str,
+) -> Result<Vec<PathBuf>, String> {
     let exact = game_library.common_dir(install_dir);
-    let want = install_dir.trim();
+    let want = install_dir.trim().to_lowercase();
     let common = game_library.steamapps().join("common");
-    let Ok(entries) = fs::read_dir(&common) else {
-        return if exact.exists() { vec![exact] } else { Vec::new() };
+    let entries = match fs::read_dir(&common) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(if exact.exists() { vec![exact] } else { Vec::new() });
+        }
+        Err(err) => return Err(format!("read '{}': {err}", common.display())),
     };
-    let mut dirs: Vec<PathBuf> = entries
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.trim().eq_ignore_ascii_case(want))
-        })
-        .map(|entry| entry.path())
-        .collect();
+    let mut dirs = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|err| format!("read '{}': {err}", common.display()))?;
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if name.trim().to_lowercase() != want {
+            continue;
+        }
+        let is_exact = name == install_dir;
+        let is_dir = is_exact
+            || entry
+                .file_type()
+                .map_err(|err| format!("stat '{}': {err}", entry.path().display()))?
+                .is_dir();
+        if is_dir {
+            dirs.push(entry.path());
+        }
+    }
     if dirs.is_empty() && exact.exists() {
         dirs.push(exact);
     }
-    dirs
+    Ok(dirs)
 }
 
 /// Serializes uninstalls so concurrent removals of apps sharing an `installdir` cannot both keep it.
@@ -725,7 +742,7 @@ pub fn uninstall(
     let keep_game_dir =
         !same_lib_complete || install_dir_in_use(&same_lib_others, &install_dir);
     if !keep_game_dir {
-        for game_dir in matching_common_dirs(game_library, &install_dir) {
+        for game_dir in matching_common_dirs(game_library, &install_dir)? {
             if game_dir.exists() {
                 fs::remove_dir_all(&game_dir)
                     .map_err(|err| format!("remove '{}': {err}", game_dir.display()))?;
@@ -1409,6 +1426,37 @@ mod tests {
         uninstall(291550, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
         assert!(!sd_dir.exists());
         assert!(internal_dir.join("Brawlhalla.exe").exists());
+        let _ = fs::remove_dir_all(&fx.base);
+    }
+
+    #[test]
+    fn unicode_case_shared_installdir_and_regular_file_alias_are_preserved() {
+        let fx = Fixture::new("unicode_and_file_alias");
+        let a = BRAWLHALLA_ACF
+            .replace("291550", "91")
+            .replace("\"installdir\"\t\t\"Brawlhalla\"", "\"installdir\"\t\t\"ÄGame\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        let b = BRAWLHALLA_ACF
+            .replace("291550", "92")
+            .replace("\"installdir\"\t\t\"Brawlhalla\"", "\"installdir\"\t\t\"ägame\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        fs::write(fx.sd.acf_path(91), a).unwrap();
+        fs::write(fx.sd.acf_path(92), b).unwrap();
+        let game_dir = fx.sd.common_dir("ÄGame");
+        fs::create_dir_all(&game_dir).unwrap();
+        fs::write(game_dir.join("game.bin"), b"x").unwrap();
+        let alias_file = fx.sd.steamapps().join("common").join(" ägame");
+        fs::write(&alias_file, b"keep").unwrap();
+
+        uninstall(91, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!fx.sd.acf_path(91).exists());
+        assert!(game_dir.join("game.bin").exists());
+        assert!(alias_file.is_file());
+
+        uninstall(92, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!fx.sd.acf_path(92).exists());
+        assert!(!game_dir.exists());
+        assert!(alias_file.is_file());
         let _ = fs::remove_dir_all(&fx.base);
     }
 }

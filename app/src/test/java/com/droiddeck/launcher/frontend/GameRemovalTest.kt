@@ -67,4 +67,24 @@ class GameRemovalTest {
         assertFalse(m3.exists())
         assertFalse(gameDir.exists())
     }
+
+    @Test
+    fun deleteSkipsNonDirectoryAliasFileAndHonorsUnicodeCase() {
+        val steamapps = temp.newFolder("steamapps3")
+        val gameDir = File(steamapps, "common/ÄGame").apply { mkdirs() }
+        val exe = File(gameDir, "game.bin").apply { writeText("x") }
+        val aliasFile = File(steamapps, "common/ ägame").apply { writeText("keep") }
+        val m1 = File(steamapps, "appmanifest_91.acf").apply { writeText(acf(91, "A", "ÄGame")) }
+        val m2 = File(steamapps, "appmanifest_92.acf").apply { writeText(acf(92, "B", "ägame")) }
+
+        assertTrue(GameRemoval.delete(GameRemoval.SteamFiles(gameDir, m1, null)))
+        assertFalse(m1.exists())
+        assertTrue(exe.isFile)
+        assertTrue(aliasFile.isFile)
+
+        assertTrue(GameRemoval.delete(GameRemoval.SteamFiles(gameDir, m2, null)))
+        assertFalse(m2.exists())
+        assertFalse(gameDir.exists())
+        assertTrue(aliasFile.isFile)
+    }
 }

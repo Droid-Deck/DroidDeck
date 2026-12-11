@@ -36,7 +36,8 @@ object GameRemoval {
     fun delete(target: SteamFiles): Boolean {
         synchronized(deleteLock) {
             if (!sharedInstallDir(target.manifest, target.dir.name)) {
-                for (dir in matchingDirs(target.dir)) {
+                val dirs = matchingDirs(target.dir) ?: return false
+                for (dir in dirs) {
                     StoreInstalls.deleteTree(dir)
                     if (dir.exists()) return false
                 }
@@ -47,10 +48,14 @@ object GameRemoval {
         }
     }
 
-    private fun matchingDirs(targetDir: File): List<File> {
+    private fun matchingDirs(targetDir: File): List<File>? {
         val parent = targetDir.parentFile ?: return if (targetDir.exists()) listOf(targetDir) else emptyList()
+        if (!parent.exists()) return if (targetDir.exists()) listOf(targetDir) else emptyList()
         val want = targetDir.name.trim()
-        val matches = parent.listFiles { f -> f.name.trim().equals(want, ignoreCase = true) }.orEmpty().toList()
+        val entries = parent.listFiles() ?: return null
+        val matches = entries.filter { f ->
+            f.name.trim().equals(want, ignoreCase = true) && (f.name == targetDir.name || f.isDirectory)
+        }
         return if (matches.isNotEmpty()) matches else if (targetDir.exists()) listOf(targetDir) else emptyList()
     }
 
