@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptativo %1$d</string>
     <string name="lsfg_needs_steam">Requer o Lossless Scaling no Steam</string>
     <string name="lsfg_problem_failed">O LSFG não conseguiu preparar os shaders a partir do Lossless.dll</string>
+    <string name="lsfg_npu_title">Utilizar a NPU</string>
+    <string name="lsfg_npu_hint">Passa o cálculo de movimento do LSFG da GPU para a NPU. Acrescenta um fotograma de atraso.</string>
+    <string name="lsfg_npu_checking">A verificar a NPU</string>
+    <string name="lsfg_npu_unavailable">As aplicações não podem utilizar a NPU deste dispositivo</string>
+    <string name="lsfg_npu_dll">Esta versão do Lossless Scaling não funciona com a NPU</string>
+    <string name="lsfg_npu_failed">O motor da NPU não arrancou</string>
     <string name="hud_fg_unsupported">%1$s: não suportado</string>
     <string name="hud_fg_failed">%1$s: falha do motor</string>
     <string name="hud_fg_needs_lossless">%1$s: requer Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Toque</string>
     <string name="mode_pen_button">Botão lateral</string>
     <string name="mode_osc">Controlos no ecrã</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Em Automático, os controlos aparecem quando não há nenhum comando ligado.</string>
     <string name="osc_steam_touch">Controlos táteis do Steam (beta)</string>
     <string name="osc_style_next_session">Os controlos táteis do Steam começam na próxima sessão do Steam</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">Automático: pausa e retoma ao voltar a ser apresentada. Nativo: prepara primeiro o Steam para a suspensão. Manual: aguarda por Retomar. Nunca: continua em execução.</string>
     <string name="mode_background_downloads">Manter transferências ativas</string>
     <string name="mode_background_downloads_hint">Adia a suspensão em segundo plano enquanto o Steam está a transferir.</string>
+    <string name="session_snapshots">Estados guardados</string>
+    <string name="session_snapshots_hint">Adiciona Guardar estado e sair ao menu da sessão. A sessão inteira, com o jogo, aguarda em Estados guardados até a carregar, mesmo após reiniciar. Aplica-se no próximo arranque.</string>
+    <string name="drawer_save_quit">Guardar estado e sair</string>
+    <string name="snapshot_saving">A guardar estado…</string>
+    <string name="snapshot_freezing">A guardar estado…</string>
+    <string name="snapshot_frozen">Estado guardado</string>
+    <string name="snapshot_thawing">A carregar estado…</string>
+    <string name="frozen_session">Estados guardados</string>
+    <string name="frozen_thaw">Carregar estado</string>
+    <string name="frozen_thaw_game">Carregar estado de %1$s</string>
+    <string name="frozen_discard">Descartar</string>
+    <string name="frozen_detail">Guardado %1$s · %2$s</string>
+    <string name="frozen_empty">Ainda não há estados guardados. Guarde o estado a partir do menu de uma sessão e ele aguarda aqui até o carregar ou descartar. Uma atualização da aplicação descarta os estados guardados.</string>
+    <string name="frozen_busy">Pare a sessão em execução para carregar este estado.</string>
+    <string name="snapshot_save_failed">Não foi possível guardar a sessão: %1$s</string>
     <string name="mode_suspend_note">Automático: pausa em segundo plano e retoma ao voltar a ser apresentada. Manual: aguarda por Retomar. Nunca: continua em execução.</string>
     <string name="mode_startup">Arranque</string>
     <string name="mode_startup_session">Abrir ao iniciar</string>
@@ -601,6 +621,11 @@
     <string name="perf_pace_cores">Poupar energia em jogos estáveis</string>
     <string name="perf_pace_cores_hint">Executa um jogo nos núcleos mais lentos enquanto mantém uma taxa de fotogramas estável, e devolve-o aos núcleos habituais quando fica para trás.</string>
     <string name="perf_client_ui">Interface do cliente</string>
+    <string name="perf_steam_ui">Interface do Steam</string>
+    <string name="perf_steam_ui_lite">Interface do Steam mais leve</string>
+    <string name="perf_steam_ui_lite_hint">Desliga o desfoque e as animações decorativas longas do Steam, que tornam o Big Picture lento quando o Steam desenha sem a GPU (a maioria dos dispositivos Mali). Automático desliga-as nesse caso. Aplica-se ao iniciar o Steam.</string>
+    <string name="perf_steam_download_pause">Pausar transferências enquanto usa os comandos</string>
+    <string name="perf_steam_download_pause_hint">As transferências do Steam fazem pausa quando prime um botão e continuam 30 segundos após a última pressão de um botão, para o Big Picture responder com fluidez. Não com a página Transferências aberta. Automático fá-lo quando o Steam desenha sem a GPU. Aplica-se ao iniciar o Steam.</string>
     <string name="perf_glthread">GL multithread</string>
     <string name="perf_glthread_hint">Pode fazer os menus do Steam responder mais depressa.</string>
     <string name="perf_zink">Zink: descritores diferidos</string>
@@ -612,6 +637,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Desativado</string>
     <string name="perf_gpuclock">Manter a GPU na frequência máxima</string>
+    <string name="perf_menu_fan_off">Ventoinha desligada nos menus do DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">O Game Space liga a ventoinha sempre que o DroidDeck está aberto. Esta opção mantém-na desligada no ecrã inicial e nos menus do Steam. A definição de ventoinha do Game Space volta a aplicar-se quando um jogo começa.</string>
     <string name="perf_fixes">Correções da sessão</string>
     <string name="perf_sysmem">Turnip: renderização em sysmem</string>
     <string name="perf_sysmem_hint">Aplica-se ao cliente Steam e aos jogos. Obrigatório no Adreno 710/720/722.</string>
@@ -1832,6 +1859,8 @@
     <string name="theme_gradient_detail">As suas próprias cores primária e secundária, combinadas nos botões e destaques.</string>
     <string name="theme_gradient_primary">Primária</string>
     <string name="theme_gradient_secondary">Secundária</string>
+    <string name="theme_gradient_system">Usar as cores do Android</string>
+    <string name="theme_gradient_system_hint">Ambas as cores seguem o seu fundo e as definições de cor do Android.</string>
     <string name="theme_color_hue">Matiz</string>
     <string name="theme_color_saturation">Saturação</string>
     <string name="theme_color_brightness">Brilho</string>
@@ -1877,7 +1906,6 @@
     <string name="game_sync_err_steam_library">A biblioteca do Steam não está disponível</string>
     <string name="game_sync_err_previous_sd">A biblioteca anterior do cartão SD não está disponível</string>
     <string name="game_sync_err_game_storage">O armazenamento de jogos não está disponível</string>
-    <string name="game_sync_err_added_games">A pasta de jogos adicionados não está disponível</string>
     <string name="game_sync_err_manifests">Os manifestos do Steam não estão disponíveis</string>
     <string name="content_system_many">Vários sistemas</string>
     <string name="fm_drive_internal">Interno</string>
@@ -2471,7 +2499,6 @@
     <string name="cmgr_powervr_dxvk_managed">O DXVK é fornecido pelo runtime PowerVR do sistema. Outros pacotes DXVK podem ser armazenados, mas não são aplicados com este controlador.</string>
     <string name="gpuinfo_supported">Suportada</string>
     <string name="gpuinfo_experimental">Experimental: os controladores são versões de teste</string>
-    <string name="gpuinfo_a850_experimental">Suporte experimental para Adreno 850: requer controladores de ecrã e de jogos experimentais compatíveis; não verificado neste dispositivo</string>
     <string name="gpuinfo_below_tested">Abaixo do hardware testado (Adreno 725 e mais recentes): pode não funcionar</string>
     <string name="gpuinfo_unsupported">Não suportada: não está disponível um backend gráfico compatível para esta GPU</string>
     <string name="gpuinfo_bridge">Corre através da ponte Mali, com o controlador Vulkan do próprio telemóvel</string>
@@ -4241,4 +4268,13 @@
     <string name="theme_custom_rgb">Modo RGB</string>
     <string name="theme_custom_rgb_hint">Percorre as cores principal e de destaque por todo o arco-íris.</string>
     <string name="theme_custom_rgb_locked">Controlado pelo modo RGB enquanto estiver ativado.</string>
+    <string name="shader_prep_title">Preparar shaders</string>
+    <string name="shader_prep_complete">Concluído</string>
+    <string name="shader_prep_waiting">A aguardar</string>
+    <string name="shader_prep_failed">Falhou: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Preparar manualmente</string>
+    <string name="shader_prep_start">Preparar</string>
+    <string name="shader_prep_preparing">A preparar shaders</string>
+    <string name="shader_prep_clear">Limpar cache de shaders</string>
 </resources>

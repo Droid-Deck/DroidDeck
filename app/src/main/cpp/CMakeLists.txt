@@ -8,6 +8,10 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-z,max-page-size=16384
 
 add_subdirectory(adrenotools)
 
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    add_subdirectory(npu)
+endif()
+
 add_subdirectory(thirdparty/dxbc)
 
 # Pin ZeroFG to a fixed revision instead of vendoring thousands of generated shader lines.
@@ -41,6 +45,8 @@ message(STATUS "dd-fg chain: win-fg ${DDFG_UPSTREAM} (src ${DDFG_CHAIN_HASH})")
 
 add_subdirectory(waylandcomp)
 add_subdirectory(questxr)
+add_subdirectory(../../../../tools/upscale/layer upscale_layer)
+add_subdirectory(androidxr)
 add_library(sdnative SHARED sdnative/sdnative.c)
 target_link_libraries(sdnative log)
 

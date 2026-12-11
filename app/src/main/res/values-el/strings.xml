@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG προσαρμοστικό %1$d</string>
     <string name="lsfg_needs_steam">Απαιτεί το Lossless Scaling στο Steam</string>
     <string name="lsfg_problem_failed">Το LSFG δεν μπόρεσε να προετοιμάσει τα shaders του από το Lossless.dll</string>
+    <string name="lsfg_npu_title">Χρήση της NPU</string>
+    <string name="lsfg_npu_hint">Μεταφέρει τον υπολογισμό κίνησης του LSFG από τη GPU στην NPU. Προσθέτει καθυστέρηση ενός καρέ.</string>
+    <string name="lsfg_npu_checking">Έλεγχος της NPU</string>
+    <string name="lsfg_npu_unavailable">Οι εφαρμογές δεν μπορούν να χρησιμοποιήσουν την NPU αυτής της συσκευής</string>
+    <string name="lsfg_npu_dll">Αυτή η έκδοση του Lossless Scaling δεν λειτουργεί με την NPU</string>
+    <string name="lsfg_npu_failed">Η μηχανή της NPU δεν ξεκίνησε</string>
     <string name="hud_fg_unsupported">%1$s: μη υποστηριζόμενο</string>
     <string name="hud_fg_failed">%1$s: αποτυχία μηχανής</string>
     <string name="hud_fg_needs_lossless">%1$s: απαιτεί το Lossless Scaling</string>
@@ -283,7 +289,6 @@
     <string name="mode_pen_touch">Αφή</string>
     <string name="mode_pen_button">Πλαϊνό κουμπί</string>
     <string name="mode_osc">Χειριστήρια στην οθόνη</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Το Αυτόματο εμφανίζει τα χειριστήρια όταν δεν είναι συνδεδεμένο χειριστήριο.</string>
     <string name="osc_steam_touch">Αφή Steam (beta)</string>
     <string name="osc_style_next_session">Τα χειριστήρια αφής του Steam ξεκινούν από την επόμενη συνεδρία Steam</string>
@@ -317,6 +322,21 @@
     <string name="mode_suspend_steam_note">Το Αυτόματο θέτει σε παύση και συνεχίζει όταν εμφανίζεται. Το Εγγενής προετοιμάζει πρώτα το Steam για αδρανοποίηση. Το Μη αυτόματο περιμένει το Συνέχιση. Το Ποτέ συνεχίζει να εκτελείται.</string>
     <string name="mode_background_downloads">Διατήρηση των λήψεων σε εξέλιξη</string>
     <string name="mode_background_downloads_hint">Καθυστερεί την αναστολή παρασκηνίου όσο το Steam κάνει ενεργά λήψη.</string>
+    <string name="session_snapshots">Αποθηκευμένες καταστάσεις</string>
+    <string name="session_snapshots_hint">Προσθέτει το «Αποθήκευση κατάστασης και έξοδος» στο μενού της συνεδρίας. Ολόκληρη η συνεδρία, μαζί με το παιχνίδι, περιμένει στις «Αποθηκευμένες καταστάσεις» μέχρι να τη φορτώσεις, ακόμη και μετά από επανεκκίνηση. Ισχύει από την επόμενη έναρξη.</string>
+    <string name="drawer_save_quit">Αποθήκευση κατάστασης και έξοδος</string>
+    <string name="snapshot_saving">Αποθήκευση κατάστασης…</string>
+    <string name="snapshot_freezing">Αποθήκευση κατάστασης…</string>
+    <string name="snapshot_frozen">Η κατάσταση αποθηκεύτηκε</string>
+    <string name="snapshot_thawing">Φόρτωση κατάστασης…</string>
+    <string name="frozen_session">Αποθηκευμένες καταστάσεις</string>
+    <string name="frozen_thaw">Φόρτωση κατάστασης</string>
+    <string name="frozen_thaw_game">Φόρτωση κατάστασης %1$s</string>
+    <string name="frozen_discard">Απόρριψη</string>
+    <string name="frozen_detail">Αποθηκεύτηκε %1$s · %2$s</string>
+    <string name="frozen_empty">Δεν υπάρχουν ακόμη αποθηκευμένες καταστάσεις. Αποθηκεύστε την κατάσταση από το μενού μιας συνεδρίας και θα περιμένει εδώ μέχρι να τη φορτώσετε ή να την απορρίψετε. Μια ενημέρωση της εφαρμογής απορρίπτει τις αποθηκευμένες καταστάσεις.</string>
+    <string name="frozen_busy">Σταματήστε την ενεργή συνεδρία για να φορτώσετε αυτήν την κατάσταση.</string>
+    <string name="snapshot_save_failed">Δεν ήταν δυνατή η αποθήκευση της συνεδρίας: %1$s</string>
     <string name="mode_suspend_note">Το Αυτόματο θέτει σε παύση στο παρασκήνιο και συνεχίζει όταν εμφανίζεται. Το Μη αυτόματο περιμένει το Συνέχιση. Το Ποτέ συνεχίζει να εκτελείται.</string>
     <string name="mode_startup">Εκκίνηση</string>
     <string name="mode_startup_session">Άνοιγμα κατά την εκκίνηση</string>
@@ -599,6 +619,11 @@
     <string name="perf_pace_cores">Εξοικονόμηση ενέργειας σε σταθερά παιχνίδια</string>
     <string name="perf_pace_cores_hint">Τρέχει το παιχνίδι στους πιο αργούς πυρήνες όσο κρατά σταθερό ρυθμό καρέ, και το επιστρέφει στους συνήθεις πυρήνες του όταν μένει πίσω.</string>
     <string name="perf_client_ui">Διεπαφή πελάτη</string>
+    <string name="perf_steam_ui">Περιβάλλον Steam</string>
+    <string name="perf_steam_ui_lite">Ελαφρύτερο περιβάλλον Steam</string>
+    <string name="perf_steam_ui_lite_hint">Απενεργοποιεί το θόλωμα και τα μεγάλα διακοσμητικά κινούμενα εφέ του Steam, που επιβραδύνουν το Big Picture όταν το Steam σχεδιάζει χωρίς GPU (οι περισσότερες συσκευές Mali). Η επιλογή Αυτόματο τα απενεργοποιεί εκεί. Ισχύει με την εκκίνηση του Steam.</string>
+    <string name="perf_steam_download_pause">Παύση λήψεων όσο χρησιμοποιείτε τα χειριστήρια</string>
+    <string name="perf_steam_download_pause_hint">Οι λήψεις του Steam σταματούν προσωρινά όταν πατάτε ένα κουμπί και συνεχίζουν 30 δευτερόλεπτα μετά το τελευταίο πάτημα, ώστε το Big Picture να ανταποκρίνεται. Όχι όσο είναι ανοιχτή η σελίδα Λήψεις. Η επιλογή Αυτόματο το κάνει όταν το Steam σχεδιάζει χωρίς GPU. Ισχύει με την εκκίνηση του Steam.</string>
     <string name="perf_glthread">Νηματοποιημένο GL</string>
     <string name="perf_glthread_hint">Μπορεί να κάνει τα μενού του Steam πιο αποκρίσιμα.</string>
     <string name="perf_zink">Zink: καθυστερημένοι περιγραφείς</string>
@@ -610,6 +635,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Ανενεργό</string>
     <string name="perf_gpuclock">Διατήρηση της GPU στη μέγιστη συχνότητά της</string>
+    <string name="perf_menu_fan_off">Ανεμιστήρας κλειστός στα μενού του DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Το Game Space ενεργοποιεί τον ανεμιστήρα όσο το DroidDeck είναι ανοιχτό. Αυτό τον κρατά κλειστό στην αρχική οθόνη και στα μενού του Steam. Η ρύθμιση ανεμιστήρα του Game Space ισχύει ξανά μόλις ξεκινήσει ένα παιχνίδι.</string>
     <string name="perf_fixes">Διορθώσεις συνεδρίας</string>
     <string name="perf_sysmem">Turnip: απόδοση sysmem</string>
     <string name="perf_sysmem_hint">Ισχύει για το πρόγραμμα-πελάτη Steam και τα παιχνίδια. Απαιτείται σε Adreno 710/720/722.</string>
@@ -1822,6 +1849,8 @@
     <string name="theme_gradient_detail">Δικά σας πρωτεύον και δευτερεύον χρώμα, σε μίξη στα κουμπιά και τις επισημάνσεις.</string>
     <string name="theme_gradient_primary">Πρωτεύον</string>
     <string name="theme_gradient_secondary">Δευτερεύον</string>
+    <string name="theme_gradient_system">Χρήση των χρωμάτων του Android</string>
+    <string name="theme_gradient_system_hint">Και τα δύο χρώματα ακολουθούν την ταπετσαρία σας και τις ρυθμίσεις χρωμάτων του Android.</string>
     <string name="theme_color_hue">Απόχρωση</string>
     <string name="theme_color_saturation">Κορεσμός</string>
     <string name="theme_color_brightness">Φωτεινότητα</string>
@@ -1852,7 +1881,6 @@
     <string name="game_sync_err_steam_library">Η βιβλιοθήκη Steam δεν είναι διαθέσιμη</string>
     <string name="game_sync_err_previous_sd">Η προηγούμενη βιβλιοθήκη SD δεν είναι διαθέσιμη</string>
     <string name="game_sync_err_game_storage">Ο χώρος αποθήκευσης παιχνιδιών δεν είναι διαθέσιμος</string>
-    <string name="game_sync_err_added_games">Ο φάκελος προστιθέμενων παιχνιδιών δεν είναι διαθέσιμος</string>
     <string name="game_sync_err_manifests">Τα manifest του Steam δεν είναι διαθέσιμα</string>
     <string name="content_system_many">Πολλά συστήματα</string>
     <string name="fm_drive_internal">Εσωτερική</string>
@@ -2439,7 +2467,6 @@
     <string name="cmgr_powervr_dxvk_managed">Το DXVK παρέχεται από το περιβάλλον εκτέλεσης PowerVR του συστήματος. Άλλα πακέτα DXVK μπορούν να αποθηκευτούν, αλλά δεν εφαρμόζονται με αυτόν τον οδηγό.</string>
     <string name="gpuinfo_supported">Υποστηρίζεται</string>
     <string name="gpuinfo_experimental">Πειραματικό: τα προγράμματα οδήγησής του είναι δοκιμαστικές εκδόσεις</string>
-    <string name="gpuinfo_a850_experimental">Πειραματική υποστήριξη Adreno 850: απαιτεί συμβατά πειραματικά προγράμματα οδήγησης οθόνης και παιχνιδιών· δεν έχει επαληθευτεί σε αυτή τη συσκευή</string>
     <string name="gpuinfo_below_tested">Κάτω από το δοκιμασμένο υλικό (Adreno 725 και νεότερα): ίσως να μην εκτελεστεί</string>
     <string name="gpuinfo_unsupported">Δεν υποστηρίζεται: δεν υπάρχει συμβατό υποσύστημα γραφικών για αυτήν την GPU</string>
     <string name="gpuinfo_bridge">Λειτουργεί μέσω της γέφυρας Mali, πάνω στον ενσωματωμένο οδηγό Vulkan του τηλεφώνου</string>
@@ -4202,4 +4229,13 @@
     <string name="theme_custom_rgb">Λειτουργία RGB</string>
     <string name="theme_custom_rgb_hint">Εναλλάσσει το βασικό χρώμα και το χρώμα επισήμανσης σε όλο το ουράνιο τόξο.</string>
     <string name="theme_custom_rgb_locked">Ελέγχεται από τη λειτουργία RGB όταν είναι ενεργή.</string>
+    <string name="shader_prep_title">Προετοιμασία shader</string>
+    <string name="shader_prep_complete">Ολοκληρώθηκε</string>
+    <string name="shader_prep_waiting">Σε αναμονή</string>
+    <string name="shader_prep_failed">Απέτυχε: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">Χειροκίνητη προετοιμασία</string>
+    <string name="shader_prep_start">Προετοιμασία</string>
+    <string name="shader_prep_preparing">Προετοιμασία shader</string>
+    <string name="shader_prep_clear">Διαγραφή κρυφής μνήμης shader</string>
 </resources>

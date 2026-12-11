@@ -20,6 +20,36 @@ fi
 mode=${1:-desktop}
 shift || true
 
+# Session snapshots: the guest's Wayland clients reach the app's compositor through ddwlrelay, which
+# can rebuild their connections on the compositor of a later session the snapshot is restored into.
+if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -z "${DD_RELAY_DISPLAY:-}" ] \
+   && [ -n "${WAYLAND_DISPLAY:-}" ] && [ ! -x /usr/local/bin/ddwlrelay ]; then
+  echo "== wayland: ddwlrelay is not usable; this session cannot be frozen"
+  [ -n "${DD_DEBUG_DIR:-}" ] && : > "$DD_DEBUG_DIR/wlrelay-failed"
+elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -z "${DD_RELAY_DISPLAY:-}" ] \
+   && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  export DD_RELAY_DISPLAY=droiddeck-relay-0
+  rm -f "${XDG_RUNTIME_DIR:-/tmp}/$DD_RELAY_DISPLAY"
+  # its own log: it outlives this session's, and goes on writing there in a session it is restored into
+  _dd_relay_log=${DD_DEBUG_DIR:-${XDG_RUNTIME_DIR:-/tmp}}/ddwlrelay.log
+  if [ -n "${DD_SPAWN:-}" ] && [ -x /usr/local/bin/droiddeck-spawn ]; then
+    /usr/local/bin/droiddeck-spawn -- /usr/local/bin/ddwlrelay "$DD_RELAY_DISPLAY" "$WAYLAND_DISPLAY" >/dev/null 2>>"$_dd_relay_log"
+  else
+    /usr/local/bin/ddwlrelay "$DD_RELAY_DISPLAY" "$WAYLAND_DISPLAY" 2>>"$_dd_relay_log" &
+  fi
+  unset _dd_relay_log
+  for _dd_i in $(seq 1 50); do [ -S "${XDG_RUNTIME_DIR:-/tmp}/$DD_RELAY_DISPLAY" ] && break; sleep 0.02; done
+  if [ -S "${XDG_RUNTIME_DIR:-/tmp}/$DD_RELAY_DISPLAY" ]; then
+    echo "== wayland: clients reach the compositor through ddwlrelay ($DD_RELAY_DISPLAY)"
+    export WAYLAND_DISPLAY=$DD_RELAY_DISPLAY
+  else
+    echo "== wayland: ddwlrelay did not start; this session cannot be frozen"
+    # the app refuses to freeze the session: a thaw could not reconnect its windows
+    [ -n "${DD_DEBUG_DIR:-}" ] && : > "$DD_DEBUG_DIR/wlrelay-failed"
+  fi
+  unset _dd_i
+fi
+
 # Steam and its helpers share one session bus per session; an existing desktop bus is inherited.
 if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
   exec dbus-run-session -- "$0" "$mode" "$@"
@@ -410,6 +440,39 @@ if [ "${DD_VKBRIDGE:-0}" = 1 ]; then
   fi
   unset dd_vkb_icd dd_vkb_missing
 fi
+# Session snapshots: every Vulkan program loads the snapshot shim, which loads the session's driver
+# and can rebuild its objects after a restore. The Mali bridge keeps its state in the app instead.
+dd_shim_icd=/usr/local/lib/droiddeck-snapshot/vkshim_icd.json
+if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "${DD_VKBRIDGE:-0}" != 1 ] && [ -r "$dd_shim_icd" ] \
+   && [ ! -r /usr/local/lib/droiddeck-snapshot/libvkshim.so ]; then
+  echo "== vulkan driver: snapshots on, but the snapshot shim library is missing; GPU state cannot be saved"
+  [ -n "${DD_DEBUG_DIR:-}" ] && : > "$DD_DEBUG_DIR/vkshim-failed"
+elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -n "${DD_VKSHIM_DRIVER:-}" ] && [ -r "$dd_shim_icd" ]; then
+  # this script again inside gamescope: the driver choice above put the driver itself back
+  export VK_DRIVER_FILES=$dd_shim_icd VK_ICD_FILENAMES=$dd_shim_icd
+elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "${DD_VKBRIDGE:-0}" != 1 ] && [ -r "$dd_shim_icd" ]; then
+  dd_icd=${VK_ICD_FILENAMES:-}
+  dd_icd=${dd_icd%%:*}
+  dd_icd_lib=$(sed -n 's/.*"library_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$dd_icd" 2>/dev/null | head -1 | sed 's|\\/|/|g')
+  # a bare name is for the loader's library search, as the shim's dlopen does with it
+  case $dd_icd_lib in
+    /*|'') dd_icd_bare= ;;
+    */*) dd_icd_bare= ; dd_icd_lib="$(dirname "$dd_icd")/$dd_icd_lib" ;;
+    *) dd_icd_bare=1 ;;
+  esac
+  if [ -n "$dd_icd" ] && [ -r "$dd_icd" ] && [ -n "$dd_icd_lib" ] && { [ -n "$dd_icd_bare" ] || [ -r "$dd_icd_lib" ]; }; then
+    # Mesa's shader cache database keeps a lock in memory that a restored process would find held.
+    export DD_VKSHIM_DRIVER=$dd_icd_lib VK_DRIVER_FILES=$dd_shim_icd VK_ICD_FILENAMES=$dd_shim_icd MESA_DISK_CACHE_DATABASE=0
+    export DD_VKSHIM_STAGE=/var/lib/droiddeck-snapshots/vk
+    [ -z "${DD_VKSHIM_LOG:-}" ] && [ -n "${DD_DEBUG_DIR:-}" ] && export DD_VKSHIM_LOG="$DD_DEBUG_DIR/vkshim.log"
+    echo "== vulkan driver: through the snapshot shim ($dd_icd_lib)"
+  else
+    echo "== vulkan driver: snapshots on, but the driver behind ${dd_icd:-no manifest} was not found; GPU state cannot be saved"
+    [ -n "${DD_DEBUG_DIR:-}" ] && : > "$DD_DEBUG_DIR/vkshim-failed"
+  fi
+  unset dd_icd dd_icd_lib dd_icd_bare
+fi
+unset dd_shim_icd
 if [ "${DD_VENUS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && command -v vulkaninfo >/dev/null 2>&1; then
   if dd_vn_info=$(timeout 30 vulkaninfo 2>/dev/null); then
     case $(printf '%s\n' "$dd_vn_info" | grep -m1 'nullDescriptor') in
@@ -805,7 +868,6 @@ case $mode in
       _dd_x64_repair=0
       [ -e "$HOME/.dd-steam-repair" ] && _dd_x64_repair=1
       droiddeck-steam-install || steam_setup_failed $?
-      droiddeck-steam-install --sync steamdeck_publicbeta || step "could not update the arm64 client's parts; the x86-64 client keeps its own web helper"
       step "checking the x86-64 Steam client (FEX, experimental; the first run downloads ~2 GB)"
       DD_X64_REPAIR=$_dd_x64_repair droiddeck-steam-x64 --prepare || steam_setup_failed $?
       step "x86-64 Steam client ready"
@@ -873,18 +935,23 @@ case $mode in
     if [ "${DD_ZRAM:-0}" = 1 ]; then
       step "zRAM compression: on"
       _dd_job_zram() {
+        dd_proc_name() {
+          _args=() _fex=0 _name=
+          mapfile -d '' -t _args 2>/dev/null < "$1/cmdline" || true
+          [ "${#_args[@]}" -gt 0 ] || return 1
+          _name=${_args[0]}
+          if [ "${#_args[@]}" -gt 1 ]; then
+            case ${_name##*/} in FEX|FEXInterpreter) _name=${_args[1]} _fex=1 ;; esac
+          fi
+        }
         dd_zram_scan() {
-          _dd_game=0 _dd_pids=() _dd_others=() _dd_apps=
-          local _d _c _args _name _a _id _fex _lower _bnet=() _bnet_game=0
+          _dd_game=0 _dd_pids=() _dd_client=() _dd_others=() _dd_apps=
+          local _d _c _args _name _a _id _fex _lower _p _bnet=() _bnet_game=0 _rest=()
+          unset _dd_image
+          declare -gA _dd_image=()
           for _d in /proc/[0-9]*; do
             [ "${_d##*/}" != "$BASHPID" ] || continue
-            _args=()
-            mapfile -d '' -t _args 2>/dev/null < "$_d/cmdline" || true
-            [ "${#_args[@]}" -gt 0 ] || continue
-            _name=${_args[0]} _fex=0
-            if [ "${#_args[@]}" -gt 1 ]; then
-              case ${_name##*/} in FEX|FEXInterpreter) _name=${_args[1]} _fex=1 ;; esac
-            fi
+            dd_proc_name "$_d" || continue
             case ${_name##*/} in
               reaper)
                 for _a in "${_args[@]}"; do
@@ -905,8 +972,10 @@ case $mode in
                 elif [[ $_lower == [a-z]:[\\/]'program files (x86)'[\\/]battle.net[\\/]* ||
                         $_lower == [a-z]:[\\/]programdata[\\/]battle.net[\\/]* ]]; then
                   _bnet+=("${_d##*/}")
+                  _dd_image[${_d##*/}]=$_lower
                 else
                   _dd_others+=("${_d##*/}")
+                  [[ $_lower != [a-z]:[\\/]* || $_lower == [a-z]:[\\/]windows[\\/]* ]] || _dd_image[${_d##*/}]=$_lower
                   if [[ $_lower == [a-z]:[\\/]* ]]; then
                     case ${_lower##*[\\/]} in
                       agent.exe|conhost.exe|explorer.exe|lsass.exe|plugplay.exe|rpcss.exe|services.exe|start.exe|\
@@ -924,9 +993,68 @@ case $mode in
           done
           if [ "$_bnet_game" = 1 ]; then
             _dd_pids+=("${_bnet[@]}")
+            for _p in "${_bnet[@]}"; do
+              unset "_dd_image[$_p]"
+            done
           else
             _dd_others+=("${_bnet[@]}")
           fi
+          _dd_client=("${_dd_pids[@]}")
+          dd_game_windows
+          [ "${#_dd_front[@]}" -gt 0 ] || return 0
+          for _p in "${_dd_others[@]}"; do
+            if dd_behind_game "$_p"; then
+              _dd_pids+=("$_p")
+            else
+              _rest+=("$_p")
+            fi
+          done
+          _dd_others=("${_rest[@]}")
+        }
+        dd_behind_game() {
+          [ "$_dd_blind" = 0 ] && [ "${#_dd_front[@]}" -gt 0 ] && [ -n "${_dd_image[$1]:-}" ] && [ -z "${_dd_front[$1]:-}" ] && [ -z "${_dd_front[${_dd_image[$1]}]:-}" ]
+        }
+        dd_trim_group() {
+          local _p
+          _dd_added=()
+          _dd_group=("${_dd_pids[@]}")
+          [ "${#_dd_pids[@]}" -gt "${#_dd_client[@]}" ] || return 0
+          dd_game_windows
+          _dd_group=("${_dd_client[@]}")
+          [ "${#_dd_front[@]}" -gt 0 ] || return 0
+          for _p in "${_dd_pids[@]:${#_dd_client[@]}}"; do
+            dd_behind_game "$_p" || continue
+            _dd_group+=("$_p")
+            _dd_added[$_p]=1
+          done
+        }
+        dd_game_windows() {
+          local _json _focused= _p _re='"window":([0-9]+),"appId":([0-9]+),"pid":([0-9]+)' _args _name _fex _lower
+          unset _dd_front
+          declare -gA _dd_front=()
+          _dd_blind=0
+          [ "$_dd_game" = 1 ] && [ -n "${DD_LAUNCH_DIR:-}" ] && [ -r "$DD_LAUNCH_DIR/agent/focus.json" ] || return 0
+          _json=$(< "$DD_LAUNCH_DIR/agent/focus.json")
+          [[ $_json =~ \"focusedWindow\":([0-9]+) ]] && _focused=${BASH_REMATCH[1]}
+          case $_json in *'"focusableWindows":['*) ;; *) return 0 ;; esac
+          _json=${_json#*'"focusableWindows":['}
+          _json=${_json%%]*}
+          while [[ $_json =~ $_re ]]; do
+            if [ -z "$_focused" ] || [ "${BASH_REMATCH[1]}" = "$_focused" ]; then
+              case " $_dd_apps " in *" ${BASH_REMATCH[2]} "*) _dd_front[${BASH_REMATCH[3]}]=1 ;; esac
+            fi
+            _json=${_json#*"${BASH_REMATCH[0]}"}
+          done
+          for _p in "${!_dd_front[@]}"; do
+            if [ -n "${_dd_image[$_p]:-}" ]; then
+              _dd_front[${_dd_image[$_p]}]=1
+            elif dd_proc_name "/proc/$_p"; then
+              _lower=${_name,,}
+              [[ $_lower != [a-z]:[\\/]* || $_lower == [a-z]:[\\/]windows[\\/]* ]] || _dd_front[$_lower]=1
+            else
+              _dd_blind=1
+            fi
+          done
         }
         dd_zram_usage() {
           local _p _k _v _u _resident _anonymous _rss=0 _anon=0 _swap=0
@@ -967,7 +1095,7 @@ case $mode in
             _total=$((_total + _size)) _room=$((_room + _size - _used))
           done 2>/dev/null < /proc/swaps
           [ "$_listed" = 1 ] || _total=$_swap_total _room=$_swap_free
-          _dd_swap_room=$((_total / 8))
+          _dd_swap_room=$((_total / 5 * 2))
           [ "$_dd_swap_room" -ge $((128 * 1024)) ] || _dd_swap_room=$((128 * 1024))
           _dd_swap_room=$((_room - _dd_swap_room))
           _dd_saving=600
@@ -1042,16 +1170,25 @@ case $mode in
             [ -n "${_dd_preloaded[$_dd_key]:-}" ] ||
               grep -q -m1 '/libddsession\.so$' "/proc/$_p/maps" 2>/dev/null || continue
             _known[$_dd_key]=1
-            dd_zram_usage "$_p" > /dev/null
-            _dd_session+=("$_dd_anon $_p")
+            _dd_session+=("$_p")
           done
           _dd_preloaded=()
           for _p in "${!_known[@]}"; do
             _dd_preloaded[$_p]=1
           done
-          [ "${#_dd_session[@]}" -gt 0 ] || return 0
-          mapfile -t _dd_session < <(printf '%s\n' "${_dd_session[@]}" | sort -rn)
-          _dd_session=("${_dd_session[@]#* }")
+          dd_largest_first "${_dd_session[@]}"
+          _dd_session=("${_dd_sorted[@]}")
+        }
+        dd_largest_first() {
+          local _p _list=()
+          _dd_sorted=()
+          for _p in "$@"; do
+            dd_zram_usage "$_p" > /dev/null
+            _list+=("$_dd_anon $_p")
+          done
+          [ "${#_list[@]}" -gt 0 ] || return 0
+          mapfile -t _dd_sorted < <(printf '%s\n' "${_list[@]}" | sort -s -k1,1rn)
+          _dd_sorted=("${_dd_sorted[@]#* }")
         }
         dd_memory_relieved() {
           local _k _v _u
@@ -1079,6 +1216,10 @@ case $mode in
             [ "${_dd_deaf[$_k]:-0}" -le "$SECONDS" ] || continue
             dd_zram_usage "$_p" > /dev/null
             [ "$_dd_anon" -ge 8192 ] || continue
+            if [ -n "${_dd_added[$_p]:-}" ]; then
+              dd_game_windows
+              dd_behind_game "$_p" || continue
+            fi
             printf %s - > "/tmp/.dd-zram.trim.$_p"
             _acks+=("/tmp/.dd-zram.trim.$_p")
             printf '%s %s\n' "$_mode" "$_left" > /tmp/.dd-zram
@@ -1129,7 +1270,10 @@ case $mode in
             [ "$_budget" -le "$_all" ] || _budget=$_all
             [ "$_budget" -le "$_dd_swap_room" ] || _budget=$_dd_swap_room
             _dd_goal=$((_dd_available + _dd_need))
-            dd_zram_trim "$_mode" "$_budget" "${_dd_pids[@]}"
+            dd_trim_group
+            dd_largest_first "${_dd_group[@]}"
+            dd_zram_trim "$_mode" "$_budget" "${_dd_sorted[@]}"
+            _dd_added=()
             _gain=$((_dd_trimmed * _dd_saving / 1000))
             _dd_swap_room=$((_dd_swap_room - _dd_trimmed)) _all=$((_all - _dd_trimmed))
             [ "$_cap" -le "$_all" ] || _cap=$_all
@@ -1163,10 +1307,10 @@ case $mode in
           _dd_note_client=0 _dd_note_session=0 _dd_noted_at=$SECONDS
         }
         dd_client_readback() {
-          [ "$_dd_client_out" -gt 0 ] && [ "${#_dd_pids[@]}" -gt 0 ] || return 0
+          [ "$_dd_client_out" -gt 0 ] && [ "${#_dd_client[@]}" -gt 0 ] || return 0
           [ "$_dd_game" = 0 ] || { [ -n "$_dd_away" ] && [ $((SECONDS - _dd_away)) -ge 5 ]; } || return 0
           [ $((SECONDS - _dd_trim_at)) -ge 30 ] || return 0
-          dd_zram_usage "${_dd_pids[@]}" > /dev/null
+          dd_zram_usage "${_dd_client[@]}" > /dev/null
           if [ "$_dd_swap" -lt $((16 * 1024)) ]; then
             _dd_client_out=0
             return 0
@@ -1174,7 +1318,7 @@ case $mode in
           [ $((_dd_available - _dd_swap)) -ge $((_dd_target + _dd_floor)) ] || return 0
           step "memory: available $((_dd_available / 1024)) MB, reading $((_dd_swap / 1024)) MB of the client back"
           printf 0 > /tmp/.dd-zram || return 0
-          kill -URG "${_dd_pids[@]}" 2>/dev/null || return 0
+          kill -URG "${_dd_client[@]}" 2>/dev/null || return 0
           _dd_freed=$((_dd_freed - _dd_swap * _dd_saving / 1000))
           _dd_client_out=0 _dd_back_at=$SECONDS
         }
@@ -1211,7 +1355,8 @@ case $mode in
           dd_memory_note
           [ "$_dd_need" -gt 0 ] || dd_client_readback
         }
-        declare -A _dd_deaf=() _dd_preloaded=()
+        declare -A _dd_deaf=() _dd_preloaded=() _dd_added=()
+        _dd_blind=0
         _dd_scan_at=-5 _dd_session_at=-1 _dd_session=() _dd_focus=1 _dd_away=
         _dd_page_kb=$(($(getconf PAGESIZE 2>/dev/null || echo 4096) / 1024)) _dd_returned=0 _dd_polls=0 _dd_pass_at=0 _dd_goal=0
         _dd_sample_at= _dd_freed=0 _dd_client_out=0 _dd_note_client=0 _dd_note_session=0

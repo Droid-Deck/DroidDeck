@@ -20,9 +20,16 @@ class GameUsage(
     val appId: Int, val name: String, val art: File?, val library: String, val internal: Boolean, val lastPlayed: Long,
     val game: Long, val prefix: Long, val shaders: Long, val workshop: Long, val shaderDirs: List<File>,
     val x64: Boolean = false, val prefixDir: File? = null,
+    val gameDir: File? = null, val workshopDir: File? = null, val sizeKey: String? = null,
 ) {
-    val data: Long get() = prefix + shaders + workshop
-    val total: Long get() = game + data
+    /** False while the install folder on removable storage is still being measured: [game] and [workshop] are then -1. */
+    val sized: Boolean get() = game >= 0
+    val data: Long get() = prefix + shaders + workshop.coerceAtLeast(0)
+    val total: Long get() = game.coerceAtLeast(0) + data
+
+    fun withSizes(game: Long, workshop: Long) = GameUsage(
+        appId, name, art, library, internal, lastPlayed, game, prefix, shaders, workshop, shaderDirs, x64, prefixDir, gameDir, workshopDir, sizeKey,
+    )
 }
 
 enum class ToolState { IN_USE, REQUIRED, UNUSED }
@@ -74,6 +81,11 @@ class StorageReport(
     val systemCaches: List<SystemCacheUsage> = emptyList(),
     val checkouts: List<CheckoutUsage> = emptyList(),
 ) {
+    fun withGames(games: List<GameUsage>) = StorageReport(
+        at, total, free, buckets, prefixes, shaders, workshop, flatpak, games, tools, leftovers, logs, logBytes,
+        components, flatpakApps, flatpakRuntimes, kept, leftoversChecked, storeGames, systemCaches, checkouts,
+    )
+
     val systemCacheBytes: Long get() = systemCaches.sumOf { it.bytes }
     val otherPrefixes: Long get() = kept.sumOf { it.bytes }
     val droiddeck: Long get() = buckets.values.sum()
@@ -85,18 +97,33 @@ class StorageReport(
 }
 
 object StorageScan {
-    private class Walker {
+    private class Walker(
+        private val list: (File) -> Array<String>? = { it.list() },
+        private val vanished: (File) -> Boolean = ::vanished,
+    ) {
         private val seen = HashSet<Long>()
         val known = HashMap<String, Long>()
+        /** Something other than an entry vanishing mid-walk could not be read, so the total is short. */
+        var failed = false
+            private set
 
         fun size(file: File): Long {
             known[file.path]?.let { return it }
-            val st = try { Os.lstat(file.path) } catch (e: Exception) { return 0 }
+            val st = try {
+                Os.lstat(file.path)
+            } catch (e: Exception) {
+                if ((e as? android.system.ErrnoException)?.errno != OsConstants.ENOENT) failed = true
+                return 0
+            }
             if (st.st_nlink > 1 && !OsConstants.S_ISDIR(st.st_mode)) {
                 if (!seen.add(st.st_ino xor (st.st_dev shl 40))) return 0
             }
             var total = st.st_blocks * 512
-            if (OsConstants.S_ISDIR(st.st_mode)) file.list()?.forEach { total += size(File(file, it)) }
+            if (OsConstants.S_ISDIR(st.st_mode)) {
+                val names = list(file)
+                if (names == null && !vanished(file)) failed = true
+                names?.forEach { total += size(File(file, it)) }
+            }
             return total
         }
 
@@ -107,7 +134,28 @@ object StorageScan {
 
     fun measure(file: File): Long = Walker().measure(file)
 
-    fun scan(context: Context): StorageReport {
+    /** Null when [dir] or anything in it could not be read, so an unreadable or ejected card is not taken for a smaller folder. */
+    // File.exists() is also false when the check itself fails, so only ENOENT counts as gone.
+    internal fun vanished(file: File, lstat: (String) -> Unit = { Os.lstat(it) }): Boolean = try {
+        lstat(file.path)
+        false
+    } catch (e: android.system.ErrnoException) {
+        e.errno == OsConstants.ENOENT
+    }
+
+    fun measureFolder(
+        dir: File, list: (File) -> Array<String>? = { it.list() }, vanished: (File) -> Boolean = ::vanished,
+    ): Long? {
+        if (list(dir) == null) return null
+        val walker = Walker(list, vanished)
+        val total = walker.measure(dir)
+        return if (walker.failed || list(dir) == null) null else total
+    }
+
+    fun sizeKey(manifest: SteamStorage.Manifest) = "${manifest.file.path}|${manifest.file.lastModified()}"
+
+    /** [known] holds the game and workshop bytes of removable-storage games already measured, by [sizeKey]. */
+    fun scan(context: Context, known: Map<String, LongArray> = emptyMap()): StorageReport {
         val phases = ArrayList<String>()
         var mark = android.os.SystemClock.elapsedRealtime()
         fun phase(name: String) {
@@ -127,8 +175,11 @@ object StorageScan {
             (arch == "x86_64") to runCatching { Library.steamGames(context, arch = arch) }.getOrDefault(emptyList()).associateBy { it.appId }
         }
 
+        val appData = canonical(files.parentFile ?: files) + File.separator
         class Lib(val root: File, val label: String, val internal: Boolean, val data: File, val listing: SteamStorage.Listing?, val x64: Boolean) {
             val manifests: List<SteamStorage.Manifest>? get() = listing?.manifests
+            // Shared and removable storage go through FUSE, where walking a game's folder takes tens of seconds.
+            val slow = !canonical(root).startsWith(appData)
         }
         phase("steam games")
         val libs = clients.flatMap { arch ->
@@ -200,18 +251,22 @@ object StorageScan {
                     continue
                 }
                 if (!m.installed) continue
-                val gameBytes = dir?.let { File(lib.root, "steamapps/common/$it") }?.takeIf { it.isDirectory }?.let { walker.measure(it) } ?: 0
+                val gameDir = dir?.let { File(lib.root, "steamapps/common/$it") }?.takeIf { it.isDirectory }
+                val workshopDir = File(lib.root, "steamapps/workshop/content/${m.appId}").takeIf { it.isDirectory }
+                val sizeKey = if (lib.slow) sizeKey(m) else null
+                val measured = sizeKey?.let { known[it] }
+                val gameBytes = if (sizeKey == null) gameDir?.let { walker.measure(it) } ?: 0 else measured?.get(0) ?: -1
+                val workshop = if (sizeKey == null) workshopDir?.let { walker.measure(it) } ?: 0 else measured?.get(1) ?: -1
                 val compatRoot = File(lib.data, "steamapps/compatdata").takeIf { it.isDirectory } ?: File(lib.root, "steamapps/compatdata")
                 val prefixDir = File(compatRoot, m.appId.toString()).takeIf { it.isDirectory }
                 val prefix = prefixDir?.let { walker.measure(it) } ?: 0
                 val shaderDirs = ((listOf(lib) + libs.filter { it !== lib && it.x64 == lib.x64 }).map { it.data } + libraryDataRoots)
                     .map { File(it, "steamapps/shadercache/${m.appId}") }.filter { it.isDirectory }.distinctBy { canonical(it) }
                 val shaders = shaderDirs.filter { countedShaders.add(canonical(it)) }.sumOf { walker.measure(it) }
-                val workshop = File(lib.root, "steamapps/workshop/content/${m.appId}").takeIf { it.isDirectory }?.let { walker.measure(it) } ?: 0
-                val known = art[lib.x64]?.get(m.appId)
+                val listed = art[lib.x64]?.get(m.appId)
                 games.add(GameUsage(
-                    m.appId, known?.name ?: m.name, known?.art, lib.label, lib.internal, m.lastPlayed,
-                    gameBytes, prefix, shaders, workshop, shaderDirs, lib.x64, prefixDir,
+                    m.appId, listed?.name ?: m.name, listed?.art, lib.label, lib.internal, m.lastPlayed,
+                    gameBytes, prefix, shaders, workshop, shaderDirs, lib.x64, prefixDir, gameDir, workshopDir, sizeKey,
                 ))
             }
         }
@@ -245,15 +300,29 @@ object StorageScan {
                 .mapNotNull { f -> SteamStorage.leftoverId(f.name)?.takeIf { it !in everyId && f.isDirectory }?.let { it to f } }.toMap()
             val caches = File(lib.data, "steamapps/shadercache").listFiles().orEmpty()
                 .mapNotNull { f -> SteamStorage.leftoverId(f.name)?.takeIf { it !in everyId && f.isDirectory }?.let { it to f } }.toMap()
-            for (id in (prefixes.keys + caches.keys).sorted()) {
+            val ids = (prefixes.keys + caches.keys).sorted()
+            val safeById = HashMap<Int, Boolean>(ids.size)
+            val unsafeIds = ArrayList<Int>()
+            for (id in ids) {
+                val prefix = prefixes[id]
+                val safe = prefix == null || SteamStorage.isStubPrefix(prefix)
+                safeById[id] = safe
+                if (!safe) unsafeIds.add(id)
+            }
+            val infos = if (unsafeIds.isEmpty()) emptyMap() else runCatching {
+                com.droiddeck.launcher.frontend.SteamAppInfo.infos(
+                    context,
+                    unsafeIds,
+                    File(if (lib.x64) x64Root ?: steamRoot else steamRoot, "appcache/appinfo.vdf"),
+                )
+            }.getOrDefault(emptyMap())
+            for (id in ids) {
                 val prefix = prefixes[id]
                 val cache = caches[id]
                 val prefixBytes = prefix?.let { walker.measure(it) } ?: 0
                 val bytes = prefixBytes + (cache?.let { walker.measure(it) } ?: 0)
-                val safe = prefix == null || SteamStorage.isStubPrefix(prefix)
-                val name = if (safe) null else runCatching {
-                    com.droiddeck.launcher.frontend.SteamAppInfo.info(context, id, File(if (lib.x64) x64Root ?: steamRoot else steamRoot, "appcache/appinfo.vdf"))?.name
-                }.getOrNull()?.ifEmpty { null }
+                val safe = safeById.getValue(id)
+                val name = if (safe) null else infos[id]?.name?.ifEmpty { null }
                 leftovers.add(Leftover(id.toLong(), prefix, cache, bytes, safe, name = name, prefixBytes = prefixBytes))
             }
         }

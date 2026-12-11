@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import com.droiddeck.launcher.input.InputLibraries
 import com.droiddeck.launcher.core.GameEnvironment
 
 object GameProfileManager {
@@ -23,6 +24,14 @@ object GameProfileManager {
         clear("texture filtering") { SessionPrefs.clearGameTextureFiltering(context, scope) }
         clear("Windows components") { WinComponents.setPicks(context, scope, emptyList()) }
         clear("bottom screen") { SessionPrefs.clearGameBottomScreen(context, scope) }
+        clear("controls") {
+            val keys = listOf(scope, "game:$scope")
+            if (InputLibraries.read(context).games.keys.any { it in keys }) {
+                InputLibraries.update(context) { library ->
+                    keys.fold(library) { current, key -> current.resetGame(key) }
+                }
+            }
+        }
         clear("guides") {
             SteamGuides.clear(context, scope)
             GuideLibrary.clear(context, scope)

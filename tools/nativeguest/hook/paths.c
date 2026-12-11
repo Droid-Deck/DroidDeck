@@ -353,6 +353,11 @@ static const char *guest_path_of_host_dir(const char *dir, char *out, size_t siz
     return NULL;
 }
 
+__attribute__((visibility("default"))) const char *ddnatv_guest_path(const char *host, char *out, size_t size) {
+    if (!host || !out || size == 0 || strlen(host) >= size) return NULL;
+    return guest_path_of_host_dir(host, out, size);
+}
+
 static int join_into_bind(const char *dir, const char *target, const char *rest, char *out, size_t size) {
     char guest_dir_buf[PATH_MAX];
     const char *guest_dir = guest_path_of_host_dir(dir, guest_dir_buf, sizeof(guest_dir_buf));
@@ -705,7 +710,7 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
     }
 
 #ifndef DDNATV_HOST_TEST
-    if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && path[6] >= '1' && path[6] <= '9') {
+    if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && (path[6] == '.' || (path[6] >= '1' && path[6] <= '9'))) {
         const char *other = proc_root_host(path, buffer, bufsize, 0, 0);
         if (other) return other;
     }
