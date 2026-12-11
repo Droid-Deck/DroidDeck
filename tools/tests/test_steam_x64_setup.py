@@ -123,6 +123,9 @@ curl() { cp "$2" "$4"; }
         for channel, build in channels.items():
             part = cdn / f"sdk_{build}.zip"
             with zipfile.ZipFile(part, "w") as archive:
+                folder = zipfile.ZipInfo("linuxarm64/", date_time=(2020, 1, 1, 0, 0, 0))
+                folder.external_attr = 0o40755 << 16 | 0x10
+                archive.writestr(folder, "")
                 archive.writestr("linuxarm64/steamclient.so", f"sdk {build}")
             digest = "0" * 64 if broken else hashlib.sha256(part.read_bytes()).hexdigest()
             (cdn / f"steam_client_{channel + '_' if channel else ''}linuxarm64").write_text(
@@ -158,6 +161,14 @@ droiddeck-steam-install() { echo "$ARM_BUILD"; }
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("sdk 43", (Path(result.stdout.strip()) / "steamclient.so").read_text())
         self.assertEqual(["42", "43"], sorted(p.name for p in (self.home / "x64/arm64-sdk").iterdir()))
+
+    def test_arm_sdk_folder_reused_by_the_client_is_kept(self):
+        self.arm_sdk("42", {"publicbeta": "42"})
+        root = self.home / "x64/arm64-sdk"
+        os.utime(root / "42", (time.time() - 2 * 86400, time.time() - 2 * 86400))
+        self.assertEqual(0, self.arm_sdk("42", {"publicbeta": "42"}).returncode)
+        self.assertEqual(0, self.arm_sdk("43", {"": "43"}).returncode)
+        self.assertEqual(["42", "43"], sorted(p.name for p in root.iterdir()))
 
     def test_arm_sdk_folders_left_over_from_earlier_builds_and_fetches_are_removed(self):
         self.arm_sdk("42", {"publicbeta": "42"})

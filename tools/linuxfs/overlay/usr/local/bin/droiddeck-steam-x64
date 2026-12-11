@@ -63,6 +63,7 @@ x64_arm_sdk() (
     exit 0
   fi
   if [ -f "$sdk/$build/steamclient.so" ]; then
+    touch "$sdk/$build" 2>/dev/null || true
     echo "$sdk/$build"
     exit 0
   fi
@@ -83,6 +84,7 @@ x64_arm_sdk() (
     sha256sum -c --status <<< "$sum  $work/sdk.zip" || exit 1
     unzip -qo "$work/sdk.zip" 'linuxarm64/*' -d "$work" || exit 1
     [ -f "$work/linuxarm64/steamclient.so" ] || exit 1
+    touch "$work/linuxarm64" || exit 1
     mv -T "$work/linuxarm64" "$sdk/$build" 2>/dev/null || [ -f "$sdk/$build/steamclient.so" ] || exit 1
     [ "$(x64_build)" = "$build" ] || exit 1
     find "$sdk" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' ! -name "$build" -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || true
