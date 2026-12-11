@@ -133,7 +133,9 @@ internal fun ExePickerDialog(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    val accessMissing = remember(dir, resumed) { dir?.let { AllFilesAccess.mayHideFilesIn(it.path) } == true }
+    val accessMissing = remember(dir, resumed) {
+        dir?.let { AllFilesAccess.mayHideFilesIn(it.path) } == true && !(kind == PickKind.IMAGE && AgentPhotos.access(ctx) == AgentPhotos.Access.ALL)
+    }
     var accessAsked by remember { mutableStateOf(false) }
     var accessPrompt by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(accessMissing) {

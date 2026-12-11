@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.ui
 
+import android.Manifest
 import android.app.AppOpsManager
 import android.os.Environment
 import android.os.Process
@@ -37,9 +38,24 @@ class ExePickerAccessTest {
         shadowOf(ctx.getSystemService(AppOpsManager::class.java)).setMode("android:manage_external_storage", Process.myUid(), ctx.packageName, mode)
     }
 
-    private fun showPicker(start: File) {
-        compose.setContent { ExePickerDialog("Add", start = start, onPick = {}, onDismiss = {}) }
+    private fun showPicker(start: File, kind: PickKind = PickKind.EXE) {
+        compose.setContent { ExePickerDialog("Add", kind = kind, start = start, onPick = {}, onDismiss = {}) }
         compose.waitForIdle()
+    }
+
+    @Test fun theImagePickerNeedsNoAllFilesAccessOnceImagesAreReadable() {
+        allFilesAccess(false)
+        shadowOf(ctx).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES)
+        showPicker(gameFolder(), PickKind.IMAGE)
+        compose.onNodeWithText(ctx.getString(R.string.upd_open_settings)).assertDoesNotExist()
+        compose.onNodeWithText(allowRow).assertDoesNotExist()
+    }
+
+    @Test fun theImagePickerStillAsksWhenImagesAreNotReadable() {
+        allFilesAccess(false)
+        shadowOf(ctx).denyPermissions(Manifest.permission.READ_MEDIA_IMAGES)
+        showPicker(gameFolder(), PickKind.IMAGE)
+        compose.onNodeWithText(ctx.getString(R.string.upd_open_settings)).assertExists()
     }
 
     @Test fun withoutAllFilesAccessThePickerAsksOnceAndOpensTheSetting() {
