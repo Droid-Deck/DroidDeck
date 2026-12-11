@@ -7,6 +7,7 @@ import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreInstalls
 import com.droiddeck.launcher.stores.StoresState
 import java.io.File
+import java.util.Locale
 
 object GameRemoval {
     enum class Kind { STORE, SHORTCUT, LAUNCHER }
@@ -35,7 +36,7 @@ object GameRemoval {
 
     fun delete(target: SteamFiles): Boolean {
         synchronized(deleteLock) {
-            if (!sharedInstallDir(target.manifest, target.dir.name)) {
+            if (!sharedInstallDir(target.manifest, target.dir)) {
                 val dirs = matchingDirs(target.dir) ?: return false
                 for (dir in dirs) {
                     StoreInstalls.deleteTree(dir)
@@ -48,26 +49,55 @@ object GameRemoval {
         }
     }
 
+    private fun foldCase(name: String): String = name.trim().lowercase(Locale.ROOT).uppercase(Locale.ROOT)
+
     private fun matchingDirs(targetDir: File): List<File>? {
         val parent = targetDir.parentFile ?: return if (targetDir.exists()) listOf(targetDir) else emptyList()
         if (!parent.exists()) return if (targetDir.exists()) listOf(targetDir) else emptyList()
-        val want = targetDir.name.trim()
+        val want = foldCase(targetDir.name)
         val entries = parent.listFiles() ?: return null
         val matches = entries.filter { f ->
-            f.name.trim().equals(want, ignoreCase = true) && (f.name == targetDir.name || f.isDirectory)
+            foldCase(f.name) == want && (f.name == targetDir.name || f.isDirectory)
         }
         return if (matches.isNotEmpty()) matches else if (targetDir.exists()) listOf(targetDir) else emptyList()
     }
 
-    internal fun sharedInstallDir(manifest: File, installDir: String): Boolean {
+    internal fun sharedInstallDir(manifest: File, targetDir: File): Boolean {
         val apps = manifest.parentFile ?: return true
-        val want = installDir.trim()
+        val targetNamespace = targetDir.parentFile?.name ?: return true
+        val want = foldCase(targetDir.name)
         val others = apps.listFiles { f ->
             f.name.startsWith("appmanifest_") && f.name.endsWith(".acf") && f.name != manifest.name
         } ?: return true
         return others.any { f ->
-            val parsed = runCatching { SteamStorage.parseManifest(f, f.readText()) }.getOrNull()
-            parsed?.installDir?.trim()?.equals(want, ignoreCase = true) ?: true
+            val dir = runCatching { SteamStorage.parseManifest(f, f.readText()) }.getOrNull()?.installDir
+                ?: return@any true
+            if (foldCase(dir) != want) return@any false
+            val ns = siblingNamespace(apps, dir)
+            ns == null || ns == targetNamespace
+        }
+    }
+
+    private fun siblingNamespace(apps: File, installDir: String): String? {
+        val exactCommon = hasDirEntry(File(apps, "common"), installDir, exactOnly = true)
+        val exactMusic = hasDirEntry(File(apps, "music"), installDir, exactOnly = true)
+        if (exactCommon != exactMusic) return if (exactCommon) "common" else "music"
+        if (exactCommon) return "common"
+        val aliasCommon = hasDirEntry(File(apps, "common"), installDir, exactOnly = false)
+        val aliasMusic = hasDirEntry(File(apps, "music"), installDir, exactOnly = false)
+        return when {
+            aliasCommon && !aliasMusic -> "common"
+            aliasMusic && !aliasCommon -> "music"
+            aliasCommon -> "common"
+            else -> null
+        }
+    }
+
+    private fun hasDirEntry(parent: File, installDir: String, exactOnly: Boolean): Boolean {
+        val entries = parent.listFiles() ?: return false
+        val want = foldCase(installDir)
+        return entries.any { f ->
+            f.isDirectory && if (exactOnly) f.name == installDir else foldCase(f.name) == want
         }
     }
 

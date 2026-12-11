@@ -87,4 +87,43 @@ class GameRemovalTest {
         assertFalse(gameDir.exists())
         assertTrue(aliasFile.isFile)
     }
+
+    @Test
+    fun deleteTreatsCommonAndMusicNamespacesSeparatelyInBothOrders() {
+        // Order 1: remove soundtrack first, then game.
+        val apps1 = temp.newFolder("steamapps_ns1")
+        val music1 = File(apps1, "music/ÄGame").apply { mkdirs() }
+        val common1 = File(apps1, "common/ägame").apply { mkdirs() }
+        File(music1, "track.mp3").writeText("m")
+        File(common1, "game.bin").writeText("g")
+        val ost1 = File(apps1, "appmanifest_201.acf").apply { writeText(acf(201, "OST", "ÄGame")) }
+        val game1 = File(apps1, "appmanifest_202.acf").apply { writeText(acf(202, "Game", "ägame")) }
+
+        assertTrue(GameRemoval.delete(GameRemoval.SteamFiles(music1, ost1, null)))
+        assertFalse(ost1.exists())
+        assertFalse(music1.exists())
+        assertTrue(File(common1, "game.bin").isFile)
+
+        assertTrue(GameRemoval.delete(GameRemoval.SteamFiles(common1, game1, null)))
+        assertFalse(game1.exists())
+        assertFalse(common1.exists())
+
+        // Order 2: remove game first, then soundtrack.
+        val apps2 = temp.newFolder("steamapps_ns2")
+        val music2 = File(apps2, "music/ÄGame").apply { mkdirs() }
+        val common2 = File(apps2, "common/ägame").apply { mkdirs() }
+        File(music2, "track.mp3").writeText("m")
+        File(common2, "game.bin").writeText("g")
+        val ost2 = File(apps2, "appmanifest_203.acf").apply { writeText(acf(203, "OST", "ÄGame")) }
+        val game2 = File(apps2, "appmanifest_204.acf").apply { writeText(acf(204, "Game", "ägame")) }
+
+        assertTrue(GameRemoval.delete(GameRemoval.SteamFiles(common2, game2, null)))
+        assertFalse(game2.exists())
+        assertFalse(common2.exists())
+        assertTrue(File(music2, "track.mp3").isFile)
+
+        assertTrue(GameRemoval.delete(GameRemoval.SteamFiles(music2, ost2, null)))
+        assertFalse(ost2.exists())
+        assertFalse(music2.exists())
+    }
 }

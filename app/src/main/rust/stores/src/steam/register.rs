@@ -650,13 +650,21 @@ pub fn shared_depot_in_use(manifests: &[KVNode], depot_id: u32) -> bool {
     })
 }
 
+fn fold_case(name: &str) -> String {
+    name.trim()
+        .chars()
+        .flat_map(char::to_lowercase)
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
 /// Is `install_dir` used (or possibly used, due to a missing/invalid `installdir`) by any of
 /// these manifests?
 pub fn install_dir_in_use(manifests: &[KVNode], install_dir: &str) -> bool {
-    let want = install_dir.trim().to_lowercase();
+    let want = fold_case(install_dir);
     manifests.iter().any(|acf| match kv::get_str(acf, "installdir") {
         Some(dir) if is_plain_name(&dir) && is_plain_name(dir.trim()) => {
-            dir.trim().to_lowercase() == want
+            fold_case(&dir) == want
         }
         _ => true,
     })
@@ -667,7 +675,7 @@ fn matching_common_dirs(
     install_dir: &str,
 ) -> Result<Vec<PathBuf>, String> {
     let exact = game_library.common_dir(install_dir);
-    let want = install_dir.trim().to_lowercase();
+    let want = fold_case(install_dir);
     let common = game_library.steamapps().join("common");
     let entries = match fs::read_dir(&common) {
         Ok(entries) => entries,
@@ -683,7 +691,7 @@ fn matching_common_dirs(
         let Some(name) = file_name.to_str() else {
             continue;
         };
-        if name.trim().to_lowercase() != want {
+        if fold_case(name) != want {
             continue;
         }
         let is_exact = name == install_dir;
@@ -1457,6 +1465,29 @@ mod tests {
         assert!(!fx.sd.acf_path(92).exists());
         assert!(!game_dir.exists());
         assert!(alias_file.is_file());
+
+        // Greek final/medial sigma pair ("ΟΣ" vs "οσ") must fold identically.
+        let sigma_a = BRAWLHALLA_ACF
+            .replace("291550", "93")
+            .replace("\"installdir\"\t\t\"Brawlhalla\"", "\"installdir\"\t\t\"ΟΣ\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        let sigma_b = BRAWLHALLA_ACF
+            .replace("291550", "94")
+            .replace("\"installdir\"\t\t\"Brawlhalla\"", "\"installdir\"\t\t\"οσ\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        fs::write(fx.sd.acf_path(93), sigma_a).unwrap();
+        fs::write(fx.sd.acf_path(94), sigma_b).unwrap();
+        let sigma_dir = fx.sd.common_dir("ΟΣ");
+        fs::create_dir_all(&sigma_dir).unwrap();
+        fs::write(sigma_dir.join("game.bin"), b"s").unwrap();
+
+        uninstall(93, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!fx.sd.acf_path(93).exists());
+        assert!(sigma_dir.join("game.bin").exists());
+
+        uninstall(94, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!fx.sd.acf_path(94).exists());
+        assert!(!sigma_dir.exists());
         let _ = fs::remove_dir_all(&fx.base);
     }
 }
