@@ -2114,6 +2114,42 @@ class NativeHookHandoffTest(unittest.TestCase):
         out = subprocess.run(["sh", "-c", "exec %s %s" % (runner, probe)], capture_output=True, text=True, timeout=60)
         return out.stdout.strip()
 
+    def worker_pid_after_cleared_exec(self, worker):
+        # a worker's program that execs another with an empty environment, as the session's env -i does
+        if self.child_status != "3":
+            self.skipTest("a child here cannot exec an aarch64 program (no binfmt_misc)")
+        tmp = Path(self.tmp.name)
+        cleared = self.root / "bin/cleared"
+        probe = self.root / "bin/workerpid"
+        if not cleared.exists():
+            (tmp / "cleared.c").write_text('#include <unistd.h>\nint main(int c, char **v) { char *e[] = {0}; '
+                                           'execve(v[1], v + 1, e); return 127; }\n')
+            subprocess.run([self.cc, "-O1", "-o", str(cleared), str(tmp / "cleared.c")], check=True)
+            (tmp / "workerpid.c").write_text('#include <stdio.h>\n#include <stdlib.h>\nint main(void) { '
+                                             'const char *w = getenv("DDH_WORKER_PID"); printf("%s", w ? w : "-"); return 0; }\n')
+            subprocess.run([self.cc, "-O1", "-o", str(probe), str(tmp / "workerpid.c")], check=True)
+        env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root)}
+        settings = " ".join("-E %s=%s" % item for item in env.items()) if self.prefix else \
+            " ".join("%s=%s" % item for item in env.items())
+        if worker:
+            settings += " -E DDH_WORKER_PID=$$" if self.prefix else " DDH_WORKER_PID=$$"
+        runner = " ".join(self.prefix) + " " + settings if self.prefix else "env " + settings
+        inherited = {k: v for k, v in os.environ.items() if k != "DDH_WORKER_PID"}
+        out = subprocess.run(["sh", "-c", "echo $$; exec %s %s %s" % (runner, cleared, probe)],
+                             capture_output=True, text=True, timeout=60, env=inherited)
+        shell, _, seen = out.stdout.partition("\n")
+        return shell, seen.strip(), out
+
+    def test_a_program_started_with_a_cleared_environment_still_knows_the_worker(self):
+        # without it the program keeps the worker's binder fds, and one that outlives the worker's
+        # program keeps the system from seeing the worker end
+        shell, seen, out = self.worker_pid_after_cleared_exec(worker=True)
+        self.assertEqual(shell, seen, out.stdout + out.stderr)
+
+    def test_no_worker_is_named_to_programs_outside_one(self):
+        _, seen, out = self.worker_pid_after_cleared_exec(worker=False)
+        self.assertEqual("-", seen, out.stdout + out.stderr)
+
     def test_a_handed_off_programs_parent_is_the_process_that_forked_it(self):
         forker = subprocess.Popen(["sleep", "60"])
         self.addCleanup(forker.wait)

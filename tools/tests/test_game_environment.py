@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import runpy
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from unittest import mock
 import unittest
 from unittest.mock import patch
@@ -22,6 +24,311 @@ MODULE = runpy.run_path(str(BIN / "droiddeck-game-env"))
 COMPAT = runpy.run_path(str(BIN / "steam-compatibility"))
 STATE = tempfile.TemporaryDirectory()
 COMPAT["main"].__globals__["COMPAT_DIR"] = STATE.name
+
+
+class UpscalerSettingsTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        Path(self.root, "bridges/x86_64-windows").mkdir(parents=True)
+        Path(self.root, "bridges/x86_64-windows/libxess.dll").write_bytes(b"MZ")
+        self.run = os.path.join(self.root, "run")
+        self.patch = patch.dict(MODULE["upscale_settings"].__globals__, {"UPSCALE_ROOT": self.root, "UPSCALE_RUN": self.run})
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        shutil.rmtree(self.root)
+
+    def test_off_leaves_the_environment_alone(self):
+        env = {"DROIDDECK_UPSCALE_MODE": "off", "WINEDLLOVERRIDES": "dxgi=n"}
+        self.assertEqual((env, []), MODULE["upscale_settings"](env, None))
+
+    def game(self, *files):
+        exe_dir = Path(self.root, "library", "game", "Binaries", "Win64")
+        exe_dir.mkdir(parents=True, exist_ok=True)
+        (exe_dir / "Game-Win64-Shipping.exe").write_bytes(b"MZ")
+        for rel in files:
+            path = Path(self.root, "library", "game", rel)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"MZ")
+        return str(exe_dir / "Game-Win64-Shipping.exe")
+
+    def test_nothing_stored_leaves_the_upscaler_off_even_with_upscaler_files(self):
+        exe = self.game("Plugins/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll", "Binaries/Win64/libxess.dll")
+        env = {"WINEDLLOVERRIDES": "dxgi=n"}
+        result, notes = MODULE["upscale_settings"](env, None, exe, "42")
+        self.assertEqual(env, result)
+        self.assertEqual([], notes)
+        self.assertEqual("app=42\nfiles=libxess.dll,nvngx_dlss.dll\nupscaler=0\nxess=0\n", Path(self.run, "game").read_text())
+
+    def test_auto_turns_dlss_mode_on_for_a_game_with_dlss_files(self):
+        exe = self.game("Plugins/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll", "Binaries/Win64/libxess.dll")
+        env, notes = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "auto"}, None, exe, "42")
+        self.assertEqual("1", env["DROIDDECK_UPSCALE"])
+        self.assertEqual("rtx", env["DROIDDECK_UPSCALE_GPU_SPOOF"])
+        self.assertTrue(any("auto: the game has libxess.dll, nvngx_dlss.dll" in n for n in notes))
+        self.assertEqual("app=42\nfiles=libxess.dll,nvngx_dlss.dll\nupscaler=1\nxess=0\n", Path(self.run, "game").read_text())
+
+    def test_auto_without_dlss_files_runs_fsr_mode_without_the_nvidia_spoof(self):
+        exe = self.game("Binaries/Win64/ffx_fsr2_api_x64.dll")
+        env, notes = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "auto"}, None, exe, "42")
+        self.assertEqual("off", env["DROIDDECK_UPSCALE_GPU_SPOOF"])
+        self.assertNotIn("nvapi64", env["WINEDLLOVERRIDES"])
+        self.assertTrue(any("no NVIDIA spoof" in n for n in notes))
+
+    def test_auto_leaves_a_game_without_upscaler_files_alone(self):
+        exe = self.game("Binaries/Win64/steam_api64.dll")
+        env = {"WINEDLLOVERRIDES": "dxgi=n", "DROIDDECK_UPSCALE_MODE": "auto"}
+        result, notes = MODULE["upscale_settings"](env, None, exe, "42")
+        self.assertEqual(env, result)
+        self.assertTrue(any("auto: off" in n for n in notes))
+        self.assertEqual("app=42\nfiles=\nupscaler=0\nxess=0\n", Path(self.run, "game").read_text())
+
+    def test_off_still_records_the_files_for_the_in_game_menu(self):
+        exe = self.game("Binaries/Win64/nvngx_dlss.dll")
+        env = {"DROIDDECK_UPSCALE_MODE": "off"}
+        self.assertEqual((env, []), MODULE["upscale_settings"](env, None, exe, "42"))
+        self.assertEqual("app=42\nfiles=nvngx_dlss.dll\nupscaler=0\nxess=0\n", Path(self.run, "game").read_text())
+
+    def test_auto_finds_unreal_plugins_from_the_root_launcher(self):
+        self.game("Plugins/Runtime/Nvidia/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll")
+        Path(self.root, "library", "game", "Content").mkdir()
+        Path(self.root, "library", "Game.exe").write_bytes(b"MZ")
+        self.assertEqual(["nvngx_dlss.dll"], MODULE["upscale_scan"](os.path.join(self.root, "library", "Game.exe")))
+
+    def test_auto_skips_data_folders_and_stops_at_the_folder_cap(self):
+        exe = self.game("Content/Movies/nvngx_dlss.dll")
+        self.assertEqual([], MODULE["upscale_scan"](exe))
+        with patch.dict(MODULE["upscale_scan"].__globals__, {"UPSCALE_SCAN_MAX_DIRS": 1}):
+            self.assertEqual([], MODULE["upscale_scan"](self.game("Binaries/Win64/x/libxess.dll")))
+
+    def test_auto_without_the_bridge_pack_says_why(self):
+        exe = self.game("Binaries/Win64/libxess.dll")
+        os.unlink(os.path.join(self.root, "bridges/x86_64-windows/libxess.dll"))
+        env = {"DROIDDECK_UPSCALE_MODE": "auto"}
+        result, notes = MODULE["upscale_settings"](env, None, exe, "42")
+        self.assertEqual(env, result)
+        self.assertTrue(any("not installed" in n for n in notes))
+
+    def test_an_npu_switched_on_after_the_session_started_runs_npu_engines(self):
+        env = {"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_lite_npu",
+               "DROIDDECK_UPSCALE_NPU": "0", "DROIDDECK_UPSCALE_HTP_ARCH": "v79"}
+        with patch.object(MODULE["upscale_settings"].__globals__["os"].path, "exists", return_value=True):
+            result, _ = MODULE["upscale_settings"](env, None)
+        self.assertEqual("fsr4_1_lite_npu", result["DROIDDECK_UPSCALE_BACKEND"])
+        self.assertEqual("1", result["DROIDDECK_UPSCALE_NPU"])
+        with patch.object(MODULE["upscale_settings"].__globals__["os"].path, "exists", return_value=False):
+            result, _ = MODULE["upscale_settings"](env, None)
+        self.assertEqual("fsr4_1_lite_gpu", result["DROIDDECK_UPSCALE_BACKEND"])
+
+    def test_fsr_mode_overrides_the_upscaler_dlls_without_spoofing(self):
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "WINEDLLOVERRIDES": "dxgi=n"}, None)
+        self.assertEqual("1", env["DROIDDECK_UPSCALE"])
+        self.assertTrue(env["WINEDLLOVERRIDES"].startswith("dxgi=n;libxess=b,n;"))
+        self.assertNotIn("nvapi64", env["WINEDLLOVERRIDES"])
+        self.assertNotIn("DXVK_CONFIG", env)
+        self.assertEqual(self.root + "/bridges", env["WINEDLLPATH"])
+        self.assertEqual("off", env["DROIDDECK_UPSCALE_GPU_SPOOF"])
+
+    def test_dlss_mode_spoofs_an_nvidia_gpu(self):
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss", "DXVK_CONFIG": "a = 1"}, None)
+        self.assertIn("nvngx=b,n", env["WINEDLLOVERRIDES"])
+        self.assertIn("nvapi64=b,n", env["WINEDLLOVERRIDES"])
+        self.assertEqual("1", env["PROTON_ENABLE_NVAPI"])
+        self.assertTrue(env["DXVK_CONFIG"].startswith("a = 1; dxgi.hideNvidiaGpu = False; dxgi.customVendorId = 10de"))
+
+    def test_upscale_old_fsr4_npu_runs_full_fsr4_and_sgsr2_passes(self):
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_0_npu",
+                                             "DROIDDECK_UPSCALE_NPU": "1"}, None)
+        self.assertEqual("fsr4_1_full_npu", env["DROIDDECK_UPSCALE_BACKEND"])
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_full_npu"}, None)
+        self.assertEqual("fsr4_1_full_gpu", env["DROIDDECK_UPSCALE_BACKEND"])
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "sgsr2_gpu"}, None)
+        self.assertEqual("sgsr2_gpu", env["DROIDDECK_UPSCALE_BACKEND"])
+
+    def test_npu_engines_fall_back_to_the_gpu_without_an_npu(self):
+        env, notes = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_lite_npu"}, None)
+        self.assertEqual("fsr4_1_lite_gpu", env["DROIDDECK_UPSCALE_BACKEND"])
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_lite_npu",
+                                             "DROIDDECK_UPSCALE_NPU": "1"}, None)
+        self.assertEqual("fsr4_1_lite_npu", env["DROIDDECK_UPSCALE_BACKEND"])
+
+    def test_without_the_bridge_pack_the_game_starts_without_the_upscaler(self):
+        os.unlink(os.path.join(self.root, "bridges/x86_64-windows/libxess.dll"))
+        env = {"DROIDDECK_UPSCALE_MODE": "fsr"}
+        result, notes = MODULE["upscale_settings"](env, None)
+        self.assertEqual(env, result)
+        self.assertTrue(notes)
+
+    def test_the_control_file_follows_this_games_settings(self):
+        Path(self.run).mkdir()
+        Path(self.run, "ctrl").write_text("enabled=0\nbackend=fsr4_1_lite_gpu\nsharpness=0.55\nnpu_sync=0\n")
+        _, notes = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "xess3_gpu",
+                                               "DROIDDECK_UPSCALE_SHARPNESS": "40"}, None)
+        self.assertEqual("enabled=1\nbackend=xess3_gpu\nsharpness=0.40\nnpu_sync=0\n", Path(self.run, "ctrl").read_text())
+        self.assertFalse([n for n in notes if "control file" in n])
+
+    def test_the_xess_runtime_goes_into_any_upscaler_game_once_downloaded(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        Path(prefix, "pfx/drive_c/windows/system32").mkdir(parents=True)
+        source = Path(self.root, "data/xess", MODULE["UPSCALE_XESS"])
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"MZ-xess")
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_lite_gpu"}, prefix, None, "42")
+        target = Path(prefix, "pfx/drive_c/windows/system32", MODULE["UPSCALE_XESS"])
+        self.assertEqual(b"MZ-xess", target.read_bytes())
+        self.assertEqual(source.stat().st_ino, target.stat().st_ino)
+        self.assertEqual("app=42\nfiles=\nupscaler=1\nxess=1\n", Path(self.run, "game").read_text())
+
+    def test_the_xess_runtime_goes_into_the_prefix_the_launch_environment_names(self):
+        stale, actual = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, stale, True)
+        self.addCleanup(shutil.rmtree, actual, True)
+        for prefix in (stale, actual):
+            Path(prefix, "pfx/drive_c/windows/system32").mkdir(parents=True)
+        source = Path(self.root, "data/xess", MODULE["UPSCALE_XESS"])
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"MZ-xess")
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "xess3_gpu",
+                                    "STEAM_COMPAT_DATA_PATH": actual + "/"}, stale, None, "42")
+        self.assertEqual(b"MZ-xess", Path(actual, "pfx/drive_c/windows/system32", MODULE["UPSCALE_XESS"]).read_bytes())
+        self.assertFalse(Path(stale, "pfx/drive_c/windows/system32", MODULE["UPSCALE_XESS"]).exists())
+        self.assertEqual("app=42\nfiles=\nupscaler=1\nxess=1\n", Path(self.run, "game").read_text())
+
+    def test_a_failed_xess_replace_is_not_recorded_as_placed(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        system32 = Path(prefix, "pfx/drive_c/windows/system32")
+        system32.mkdir(parents=True)
+        Path(system32, MODULE["UPSCALE_XESS"]).write_bytes(b"MZ-old")
+        source = Path(self.root, "data/xess", MODULE["UPSCALE_XESS"])
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"MZ-xess")
+        def failing_link(*_args, **_kwargs):
+            raise OSError("read-only")
+        scope = MODULE["upscale_settings"].__globals__
+        self.addCleanup(scope.__setitem__, "upscale_link", scope["upscale_link"])
+        scope["upscale_link"] = failing_link
+        _, notes = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "xess3_gpu"}, prefix, None, "42")
+        self.assertEqual("app=42\nfiles=\nupscaler=1\nxess=0\n", Path(self.run, "game").read_text())
+        self.assertTrue([n for n in notes if n.startswith("XeSS: read-only")])
+
+    def test_dlss_mode_turns_the_signature_fix_on_unless_switched_off(self):
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, None)
+        self.assertEqual("1", env["DROIDDECK_UPSCALE_SIGFIX"])
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss", "DROIDDECK_UPSCALE_SIGFIX": "0"}, None)
+        self.assertEqual("0", env["DROIDDECK_UPSCALE_SIGFIX"])
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr"}, None)
+        self.assertNotIn("DROIDDECK_UPSCALE_SIGFIX", env)
+    def test_dlss_mode_puts_nvapi_and_ngx_in_system32_and_other_modes_take_ours_out(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        system32 = Path(prefix, "pfx/drive_c/windows/system32")
+        system32.mkdir(parents=True)
+        for name in ("nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll"):
+            Path(self.root, "bridges/x86_64-windows", name).write_bytes(b"MZ-v1-" + name.encode())
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        self.assertEqual(b"MZ-v1-nvapi64.dll", (system32 / "nvapi64.dll").read_bytes())
+        self.assertEqual(b"MZ-v1-_nvngx.dll", (system32 / "_nvngx.dll").read_bytes())
+        Path(self.root, "bridges/x86_64-windows/_nvngx.dll").unlink()
+        Path(self.root, "bridges/x86_64-windows/_nvngx.dll").write_bytes(b"MZ-v2-_nvngx.dll")
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        self.assertEqual(b"MZ-v2-_nvngx.dll", (system32 / "_nvngx.dll").read_bytes())
+        self.assertEqual("rtx", env["DROIDDECK_UPSCALE_GPU_SPOOF"])
+        (system32 / "nvngx.dll").write_bytes(b"someone else's nvngx")
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr"}, prefix)
+        self.assertEqual("off", env["DROIDDECK_UPSCALE_GPU_SPOOF"])
+        self.assertFalse((system32 / "nvapi64.dll").exists())
+        self.assertFalse((system32 / "_nvngx.dll").exists())
+        self.assertEqual(b"someone else's nvngx", (system32 / "nvngx.dll").read_bytes())
+
+
+    def test_a_foreign_nvapi_is_kept_aside_in_dlss_mode_and_back_after_it(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        system32 = Path(prefix, "pfx/drive_c/windows/system32")
+        system32.mkdir(parents=True)
+        (system32 / "nvapi64.dll").write_bytes(b"MZ-dxvk-nvapi")
+        for name in ("nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll"):
+            Path(self.root, "bridges/x86_64-windows", name).write_bytes(b"MZ-v1-" + name.encode())
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        self.assertEqual(b"MZ-v1-nvapi64.dll", (system32 / "nvapi64.dll").read_bytes())
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        self.assertEqual(b"MZ-dxvk-nvapi", (system32 / ("nvapi64.dll" + MODULE["UPSCALE_NGX_SAVED"])).read_bytes())
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr"}, prefix)
+        self.assertEqual(b"MZ-dxvk-nvapi", (system32 / "nvapi64.dll").read_bytes())
+        self.assertFalse((system32 / ("nvapi64.dll" + MODULE["UPSCALE_NGX_SAVED"])).exists())
+        self.assertFalse((system32 / "_nvngx.dll").exists())
+
+    def test_a_set_aside_nvapi_comes_back_when_our_copy_never_landed(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        system32 = Path(prefix, "pfx/drive_c/windows/system32")
+        system32.mkdir(parents=True)
+        (system32 / ("nvapi64.dll" + MODULE["UPSCALE_NGX_SAVED"])).write_bytes(b"MZ-dxvk-nvapi")
+        Path(self.root, "bridges/x86_64-windows", "nvapi64.dll").write_bytes(b"MZ-v1-nvapi64.dll")
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr"}, prefix)
+        self.assertEqual(b"MZ-dxvk-nvapi", (system32 / "nvapi64.dll").read_bytes())
+        self.assertFalse((system32 / ("nvapi64.dll" + MODULE["UPSCALE_NGX_SAVED"])).exists())
+
+    def test_our_ngx_copies_go_after_a_newer_bridge_pack_but_replaced_ones_stay(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        system32 = Path(prefix, "pfx/drive_c/windows/system32")
+        system32.mkdir(parents=True)
+        for name in ("nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll"):
+            Path(self.root, "bridges/x86_64-windows", name).write_bytes(b"MZ-v1-" + name.encode())
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        self.assertTrue(Path(prefix, "pfx", MODULE["UPSCALE_NGX_RECORD"]).is_file())
+        for name in ("nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll"):
+            Path(self.root, "bridges/x86_64-windows", name).write_bytes(b"MZ-v2-" + name.encode())
+        (system32 / "nvngx.dll").write_bytes(b"someone else's nvngx")
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr"}, prefix)
+        self.assertEqual(["nvngx.dll"], sorted(p.name for p in system32.iterdir()))
+        self.assertFalse(Path(prefix, "pfx", MODULE["UPSCALE_NGX_RECORD"]).exists())
+
+    def test_off_takes_our_nvapi_and_ngx_copies_out_too(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        system32 = Path(prefix, "pfx/drive_c/windows/system32")
+        system32.mkdir(parents=True)
+        for name in ("nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll"):
+            Path(self.root, "bridges/x86_64-windows", name).write_bytes(b"MZ-" + name.encode())
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        self.assertTrue((system32 / "nvapi64.dll").exists())
+        env = {"DROIDDECK_UPSCALE_MODE": "off"}
+        self.assertEqual((env, []), MODULE["upscale_settings"](env, prefix))
+        self.assertEqual([], sorted(p.name for p in system32.iterdir()))
+
+    def test_a_game_started_on_xess_without_the_runtime_says_so(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        Path(prefix, "pfx/drive_c/windows/system32").mkdir(parents=True)
+        _, notes = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "xess3_gpu"}, prefix)
+        self.assertTrue([n for n in notes if "XeSS runtime not downloaded" in n])
+
+    def test_the_app_stages_every_dll_the_bridge_build_makes(self):
+        repo = Path(__file__).resolve().parents[2]
+        build = (repo / "tools/upscale/bridges/build.sh").read_text()
+        built = set(re.search(r"names=\(([^)]*)\)", build).group(1).split())
+        kotlin = (repo / "app/src/main/java/com/droiddeck/launcher/session/UpscaleComponent.kt").read_text()
+        staged = set(re.findall(r'"([A-Za-z0-9_]+\.dll)"', kotlin[kotlin.index("BRIDGE_NAMES"):kotlin.index("BRIDGE_FILES")]))
+        self.assertEqual(built, staged)
+
+    def test_ngx_registry_entries_are_added_once(self):
+        prefix = tempfile.mkdtemp()
+        try:
+            Path(prefix, "pfx").mkdir()
+            Path(prefix, "pfx/system.reg").write_text("WINE REGISTRY Version 2\n\n[Software\\\\Wine] 1\n")
+            self.assertTrue(MODULE["upscale_registry"](prefix))
+            self.assertFalse(MODULE["upscale_registry"](prefix))
+            text = Path(prefix, "pfx/system.reg").read_text()
+            self.assertIn("[Software\\\\NVIDIA Corporation\\\\Global\\\\NGXCore]", text)
+            self.assertIn('"FullPath"="C:\\\\windows\\\\system32"', text)
+            self.assertNotIn("CurrentControlSet", text)
+        finally:
+            shutil.rmtree(prefix)
 
 
 class ProducerAcquireGameEnvironmentTest(unittest.TestCase):
@@ -511,6 +818,43 @@ class EgoCorePlanTest(unittest.TestCase):
                                     env=env, text=True, capture_output=True, check=True)
         self.assertEqual(result.stdout.strip(), "2", result.stderr)
         self.assertIn("added a copy of its 4-core plan", result.stderr)
+
+
+class ReplayEnvRecordTest(unittest.TestCase):
+    def launch(self, shader, command=None, **extra):
+        env = {"STEAM_COMPAT_SHADER_PATH": str(shader), "TU_DEBUG": "sysmem", "MESA_SHADER_CACHE_DIR": str(shader),
+               "VK_DRIVER_FILES": "/drivers/icd.json", "WINEDEBUG": "-all", "SteamAppId": "42", **extra}
+        with mock.patch("os.execvpe") as execute:
+            MODULE["start_process"](command or ["/proton", "waitforexitandrun", "game.exe"], env, None)
+        return env, execute
+
+    def test_game_launch_records_only_driver_and_cache_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, execute = self.launch(Path(tmp))
+            self.assertEqual((Path(tmp) / "droiddeck-replay.env").read_text(),
+                             "MESA_SHADER_CACHE_DIR=%s\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/drivers/icd.json\n" % tmp)
+            self.assertEqual(execute.call_args.args[2], env)
+
+    def test_other_calls_powervr_and_missing_folders_record_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.launch(Path(tmp), ["/proton", "run", "setup.exe"])
+            self.assertFalse((Path(tmp) / "droiddeck-replay.env").exists())
+            self.launch(Path(tmp) / "missing")
+            self.assertFalse((Path(tmp) / "missing").exists())
+            with mock.patch.dict(MODULE["record_replay_env"].__globals__,
+                                 {"system_graphics_launch": lambda command, env: (command, env)}):
+                self.launch(Path(tmp), DROIDDECK_POWERVR_RUNTIME="/runtime")
+            self.assertFalse((Path(tmp) / "droiddeck-replay.env").exists())
+
+    def test_a_linked_settings_file_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            target.write_text("kept")
+            shader = Path(tmp) / "shader"
+            shader.mkdir()
+            (shader / "droiddeck-replay.env").symlink_to(target)
+            self.launch(shader)
+            self.assertEqual(target.read_text(), "kept")
 
 
 class SystemGraphicsLaunchTest(unittest.TestCase):
@@ -2338,6 +2682,30 @@ class GameEnvironmentTest(unittest.TestCase):
             performance["games"] = {"3405340": {"FEX_TSOENABLED": "0"}}
             self.assertEqual(MODULE["apply_config"]({}, performance, "3405340", env)["FEX_TSOENABLED"], "0")
 
+    def test_mono_games_keep_fex_code_tracking_over_the_preset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def game(*names):
+                for name in names:
+                    (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(tmp) / name).touch()
+                return str(Path(tmp) / names[0])
+
+            current = game("ULTRAKILL/ULTRAKILL.exe", "ULTRAKILL/UnityPlayer.dll",
+                           "ULTRAKILL/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll")
+            legacy = game("Old/Old.exe", "Old/Old_Data/Mono/mono.dll")
+            store = game("Store/.droiddeck-launch.bat", "Store/Bin/Old.exe", "Store/Bin/Old_Data/Mono/mono.dll")
+            (Path(tmp) / "Store/.droiddeck-store.json").write_text('{"exe": "Bin\\\\Old.exe"}')
+            il2cpp = game("Crab Game/Crab Game.exe", "Crab Game/UnityPlayer.dll", "Crab Game/GameAssembly.dll")
+            for exe in (current, legacy, store):
+                env = {"FEX_SMCCHECKS": "none", "FEX_TSOENABLED": "0"}
+                self.assertTrue(MODULE["mono_code_tracking"](exe, env), exe)
+                self.assertEqual(env, {"FEX_SMCCHECKS": "mtrack", "FEX_TSOENABLED": "0"})
+            for exe, value in ((il2cpp, "none"), (current, "full"), (current, None)):
+                env = {} if value is None else {"FEX_SMCCHECKS": value}
+                before = dict(env)
+                self.assertIsNone(MODULE["mono_code_tracking"](exe, env))
+                self.assertEqual(env, before)
+
     def test_a_new_fix_only_needs_registering(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "Game.exe").touch()
@@ -2498,6 +2866,65 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertNotEqual(first["PROTON_LOG_DIR"], second["PROTON_LOG_DIR"])
             self.assertIn("exe: first.exe", (Path(first["PROTON_LOG_DIR"]) / "launch.txt").read_text())
             self.assertIn("exe: second.exe", (Path(second["PROTON_LOG_DIR"]) / "launch.txt").read_text())
+
+    def test_audio_probe_watches_this_launch(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("subprocess.Popen") as popen:
+            env = {"DD_GAME_LOGS": "1", "DD_DEBUG_DIR": tmp}
+            result = MODULE["game_logs"](["/proton", "waitforexitandrun", "game.exe"], env, "42", now=0)
+            self.assertEqual(popen.call_args.args[0], [
+                "sh", "-c", MODULE["AUDIO_STREAMS_PROBE"], "audio", result["PROTON_LOG_DIR"], str(os.getpid()), "20", "60",
+            ])
+
+    def test_audio_probe_ends_with_the_game_and_keeps_its_samples_while_it_runs(self):
+        probe = ["sh", "-c", MODULE["AUDIO_STREAMS_PROBE"], "audio"]
+
+        def samples(folder):
+            path = Path(folder) / "audio-streams.txt"
+            return sum(line.startswith("== ") for line in path.read_text().splitlines()) if path.exists() else 0
+
+        with tempfile.TemporaryDirectory() as tmp:
+            game = subprocess.Popen(["sleep", "60"])
+            try:
+                subprocess.run(probe + [tmp, str(game.pid), "1", "2"], timeout=15, check=True)
+                self.assertEqual(samples(tmp), 2)
+            finally:
+                game.kill()
+                game.wait()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            game = subprocess.Popen(["sleep", "60"])
+            running = subprocess.Popen(probe + [tmp, str(game.pid), "1", "600"])
+            try:
+                deadline = time.monotonic() + 15
+                while samples(tmp) < 1 and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                self.assertEqual(samples(tmp), 1)
+                game.kill()
+                game.wait()
+                self.assertEqual(running.wait(timeout=10), 0)
+                self.assertEqual(samples(tmp), 1)
+            finally:
+                game.kill()
+                game.wait()
+                running.kill()
+                running.wait()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ended = subprocess.Popen(["true"])
+            ended.wait()
+            subprocess.run(probe + [tmp, str(ended.pid), "20", "60"], timeout=10, check=True)
+            self.assertEqual(samples(tmp), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            game = subprocess.Popen(["sleep", "0.5"])
+            running = subprocess.Popen(probe + [tmp, str(game.pid), "1"])
+            try:
+                game.wait()
+                self.assertEqual(running.wait(timeout=10), 0)
+                self.assertEqual(samples(tmp), 0)
+            finally:
+                running.kill()
+                running.wait()
 
     def test_open_driver_pairs_report_the_drivers_own_vkd3d_caps(self):
         apply = MODULE["apply_config"]
@@ -2953,6 +3380,36 @@ class ProtonDefaultTest(unittest.TestCase):
                 state = json.loads((root / "state.json").read_text())
                 self.assertEqual(state["auto"], {})
                 self.assertEqual(state["native_choices"], [app])
+            finally:
+                globals_["native_targets"] = original_native_targets
+
+    def test_a_default_request_moves_a_native_choice_onto_the_default_proton(self):
+        app = "774361"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "Steam" / "config" / "config.vdf"
+            config.parent.mkdir(parents=True)
+            config.write_text(config_text([("0", self.TOOL)]))
+            (root / "games.json").write_text(json.dumps({"version": 1, "games": {app: None}}))
+            (root / "state.json").write_text(json.dumps({
+                "default": self.TOOL,
+                "tools": self.CATALOG,
+                "auto": {},
+                "native_choices": [app],
+                "games_applied": {},
+            }))
+
+            globals_ = COMPAT["register_default"].__globals__
+            original_native_targets = globals_["native_targets"]
+            globals_["native_targets"] = lambda _root, wanted: {app: COMPAT["NATIVE_CHOICE"]} if app in wanted else {}
+            try:
+                for _ in range(2):
+                    COMPAT["register_default"](str(config), [app], catalog=self.CATALOG, directory=tmp)
+                    self.assertEqual(mapping_of(config.read_text()), {"0": self.TOOL, app: self.TOOL})
+                    state = json.loads((root / "state.json").read_text())
+                    self.assertEqual(state["auto"], {app: self.TOOL})
+                    self.assertEqual(state["native_choices"], [])
+                self.assertEqual(json.loads((root / "games.json").read_text())["games"], {})
             finally:
                 globals_["native_targets"] = original_native_targets
 

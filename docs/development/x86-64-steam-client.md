@@ -31,16 +31,15 @@ arm64 client down first.
 
 - The first run downloads FEX (release `FEX_TAG` in Droid-Deck/DroidDeck-Components, sha256-pinned), FEX's Ubuntu 24.04 x86
   rootfs (about 525 MB, 1.5 GB unpacked, sha256-pinned; the same repository's copy of FEX-Emu's 2026-08-11 image) and the client (about 600 MB) from Valve's CDN,
-  part by part with sha256 checks. A part-done rootfs download resumes; a finished one answers 416,
-  which is not a failure. `unsquashfs -no-xattrs -ignore-errors`: ownership and xattrs mean nothing in
-  the guest, and device nodes cannot be made and are not needed (FEX passes `/dev` through).
+  part by part with sha256 checks. An interrupted rootfs download resumes. A failed unpack removes the
+  partial rootfs and keeps the verified archive for retry.
 - Channel `steamdeck_publicbeta`, the `-clientbeta` the session starts it with. `package/beta` must
   match `-clientbeta` before every start, or the client loops on rc 42 (its restart request, which the
   standalone launcher honours up to five times, as `steam.sh` does).
-- Before each start `x64_sync_client` brings the client to Valve's current build, downloading only the
-  changed parts (9 of 28 on a device). If that fails, the client updates itself.
+- Setup applies the downloaded packages and writes Steam's installed manifest, so the first launch
+  can use that build directly. The x86-64 client applies its own later updates.
 - The client is the `steamrt64` platform (`steamrt64/steam`, the manifest it checks for updates), so
-  the install, the sync and the web-helper build check read `steam_client_<channel>_steamrt64`. The
+  the install and the web-helper build check read `steam_client_<channel>_steamrt64`. The
   `ubuntu12` manifest lags it (device: 1792108788 against 1792192922): an install from it was always
   one build behind the arm64 client, so the arm64 web helper was never used, and the client updated
   itself in place at its first start (506 MB) after the helper had already been chosen.
@@ -115,10 +114,15 @@ The client's web helper draws its whole UI. There are two:
 - **The arm64 client's helper** (`droiddeck-x64-arm-webhelper`), used when both clients are the same
   Steam build (unless `DD_X64_X86_WEBHELPER=1`). FEX hands the arm64 program to the CPU, so it runs
   natively with the session's preloads (KGSL poll fix, fast path) and the arm64 session's GPU
-  settings. It talks to the client over IPC, and a helper of another build never comes up: the client
-  restarted it every 10 s (device: 1790721607 against 1790904859). The session therefore updates the
-  arm64 client's parts on the same channel first (`droiddeck-steam-install --sync
-  steamdeck_publicbeta`). With this helper the client itself gets the GPU: it shows every Big Picture
+  settings. FEX starts it with a raw `execve`/`execveat` system call, so the native runtime's hook
+  maps those two calls through its own `execve`, as it does the path calls; unmapped, the kernel got
+  the guest path and x86 code could start no arm64 program at all (the helper, the `arm64/env`
+  launcher of an arm64 Proton). It talks to the client over IPC, and a helper of another build never
+  comes up: the client restarted it every 10 s (device: 1790721607 against 1790904859). Valve's channels
+  can carry different builds per architecture. The x86-64 client uses its own helper whenever the
+  installed builds differ. `droiddeck-steam-install --build`
+  reports the arm64 build from the newest record in `package/` (the client's own manifest after it
+  updated itself, or the installer's). With this helper the client itself gets the GPU: it shows every Big Picture
   frame the helper draws, and in software (llvmpipe under FEX) that held the UI at about 20 fps
   (`DD_X64_CLIENT_SOFTWARE=1` keeps it in software). Device: 144 fps menus.
 - **The client's own x86 helper on the GPU** (`droiddeck-x64-webhelper`), otherwise: ANGLE's GL
@@ -559,9 +563,9 @@ alone would then read as an installed client.
 
 ## Session integration, restarts and mapping
 
-- With `DD_STEAM_CLIENT_ARCH=x86_64`, `droiddeck-session` updates the arm64 client's parts
-  (`droiddeck-steam-install`, then `--sync steamdeck_publicbeta`), runs `droiddeck-steam-x64 --prepare`
-  and starts the client with `droiddeck-steam-x64 --exec`. Steps only for the arm64 client (library
+- With `DD_STEAM_CLIENT_ARCH=x86_64`, `droiddeck-session` checks the arm64 client's parts
+  (`droiddeck-steam-install`), runs `droiddeck-steam-x64 --prepare` and starts the client with
+  `droiddeck-steam-x64 --exec`. Steps only for the arm64 client (library
   registration, the ARM64 Proton fetch, the live compat helper) are skipped; added games,
   `steam-compatibility --x64`, UI scale and redistributables run for the x86 client.
 - **Deck mode.** With `-steamos3` the client's SteamOS audio manager passed libpulse the NULL
@@ -571,6 +575,13 @@ alone would then read as an installed client.
   as cancelled and ignores its unref and cancel. The session passes `-steamdeck -steamos3` unless
   `DD_X64_DECK=0`. Switch to Desktop is expected to need no change (an x86 shell under FEX runs
   `steamos-session-select`); the full switch has not been tested on a device.
+- **Privately loaded libraries.** Client 1796257707 loads GTK2 and its libX11 with `RTLD_LOCAL`, so
+  `dlsym(RTLD_NEXT)` in a session preload finds no libX11. The `XChangeProperty` hook in
+  `preload/xmode.c` then dropped every request, GDK waited forever for the property change of its
+  server-time probe, and the client's main thread (which also serves the UI's websocket) never
+  returned: the session stayed on "Waiting for Steam's first frame" with either web helper.
+  `preload/realsym.c` falls back to the library already loaded under its soname
+  (`RTLD_NOLOAD`), for the X11 hooks and the SDL hooks in `preload/vdec.c`.
 - **Process names.** Under FEX a process's argv[0] is FEX and the program is its first argument. The
   session's game detection, CPU pinning and the zRAM watcher read that argument. Steam pins itself and
   its web helper to a few cores, so the session's CPU set is applied again every 5 s.

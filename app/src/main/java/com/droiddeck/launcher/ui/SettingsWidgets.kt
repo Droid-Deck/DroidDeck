@@ -575,9 +575,10 @@ fun <T> ChoiceRow(
     chipModifier: Modifier = Modifier,
     hintLines: Int? = null,
     stacked: Boolean = false,
+    sideBySide: Boolean = false,
     onPick: (T) -> Unit,
 ) {
-    SettingsRow(label, hint, highlighted = host.open == key, hintLines = hintLines, stacked = stacked) {
+    SettingsRow(label, hint, highlighted = host.open == key, hintLines = hintLines, stacked = stacked, sideBySide = sideBySide) {
         ChoiceChip(host, key, label, options, selected, enabled, note, chipModifier, onPick)
     }
 }
@@ -752,6 +753,7 @@ fun ValueSlider(
 fun MultiRow(
     host: MenuHost, key: String, label: String, hint: String?,
     items: List<Pair<Int, String>>, selected: Set<Int>, enabled: Boolean = true, note: String? = null,
+    sideBySide: Boolean = false,
     onToggle: (Int, Boolean) -> Unit,
 ) {
     val open = host.open == key
@@ -760,7 +762,7 @@ fun MultiRow(
         selected.isEmpty() -> stringResource(R.string.widgets_none)
         else -> stringResource(R.string.widgets_n_of_m, selected.size, items.size)
     }
-    SettingsRow(label, hint, highlighted = open) {
+    SettingsRow(label, hint, highlighted = open, sideBySide = sideBySide) {
         Box {
             ValueChip(summary, open, enabled) { host.open = if (open) null else key }
             AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = label, note = note) { firstItemFocus ->
@@ -774,9 +776,9 @@ fun MultiRow(
 }
 
 @Composable
-fun ActionRow(label: String, hint: String?, button: String, onClick: () -> Unit, progress: Float? = null, modifier: Modifier = Modifier, sideBySide: Boolean = false) {
+fun ActionRow(label: String, hint: String?, button: String, onClick: () -> Unit, progress: Float? = null, modifier: Modifier = Modifier, sideBySide: Boolean = false, fill: Float? = null, enabled: Boolean = true) {
     SettingsRow(label, hint, sideBySide = sideBySide) {
-        SecondaryButton(button, compact = sideBySide, modifier = modifier, progress = progress, onClick = onClick)
+        SecondaryButton(button, enabled = enabled, compact = sideBySide, modifier = modifier, progress = progress, fillLevel = fill, onClick = onClick)
     }
 }
 

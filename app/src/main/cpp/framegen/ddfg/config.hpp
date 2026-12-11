@@ -112,7 +112,7 @@ struct Config {
         if (model < 3) model = 3; if (model > 4) model = 4;
         if (multiplier < 2) multiplier = 2; if (multiplier > 4) multiplier = 4;
         if (extraImages < 0) extraImages = 0; if (extraImages > 8) extraImages = 8;
-        if (perfPreset < 0 || perfPreset > 2) perfPreset = 1;
+        if (perfPreset < 0 || perfPreset > 3) perfPreset = 1;
         if (gmMode < 0) gmMode = 0; if (gmMode > 2) gmMode = 2;
         if (frMode < 0) frMode = 0; if (frMode > 2) frMode = 2;
         if (frIters < 0) frIters = 0; if (frIters > 16) frIters = 16;
