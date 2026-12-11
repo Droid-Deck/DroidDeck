@@ -2030,11 +2030,34 @@ object SessionPrefs {
         return runCatching { ScreenEffects.decode(JSONObject(text)) }.getOrDefault(ScreenEffects.OFF)
     }
 
+    /** The same added game's profile under its other id (`game:<32-bit>` and `game:<64-bit>`), or null. */
+    fun screenEffectsProfileAlias(profileId: String?): String? =
+        profileId?.takeIf { it.startsWith("game:") }?.removePrefix("game:")?.let(::shortcutGameIdAlias)?.let { "game:$it" }
+
+    fun sameScreenEffectsProfile(a: String?, b: String?): Boolean =
+        a == b || (b != null && screenEffectsProfileAlias(a) == b)
+
+    /** Game ids in their order, with an added game's second id left out when its first is already there. */
+    fun distinctScreenEffectsGameIds(ids: Collection<String>): List<String> {
+        val kept = linkedSetOf<String>()
+        ids.forEach { id ->
+            val other = screenEffectsProfileAlias("game:$id")?.removePrefix("game:")
+            if (other == null || other !in kept) kept.add(id)
+        }
+        return kept.toList()
+    }
+
+    private fun screenEffectsProfileIdsFor(profileId: String): List<String> =
+        listOfNotNull(profileId, screenEffectsProfileAlias(profileId))
+
     fun screenEffects(context: Context, profileId: String?): ScreenEffects {
         if (profileId.isNullOrBlank()) return screenEffects(context)
         val storedProfiles = prefs(context).getString(SCREEN_EFFECTS_PROFILES_KEY, null)
         val profile = storedProfiles?.let { raw ->
-            runCatching { JSONObject(raw).optJSONObject(profileId) }.getOrNull()
+            runCatching {
+                val profiles = JSONObject(raw)
+                screenEffectsProfileIdsFor(profileId).firstNotNullOfOrNull(profiles::optJSONObject)
+            }.getOrNull()
         }
         return profile?.let {
             runCatching { ScreenEffects.decode(it) }.getOrDefault(ScreenEffects.OFF)
@@ -2055,14 +2078,14 @@ object SessionPrefs {
             JSONObject(sessionPrefs.getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
         }.getOrDefault(JSONObject())
         val encoded = effects.encode()
-        profiles.optJSONObject(profileId)?.let { savedProfile ->
-            if (savedProfile.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY)) {
-                encoded.put(
-                    SCREEN_EFFECTS_PROFILE_UPSCALER_KEY,
-                    savedProfile.optInt(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY),
-                )
-            }
+        val ids = screenEffectsProfileIdsFor(profileId)
+        ids.mapNotNull(profiles::optJSONObject).firstOrNull { it.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY) }?.let { savedProfile ->
+            encoded.put(
+                SCREEN_EFFECTS_PROFILE_UPSCALER_KEY,
+                savedProfile.optInt(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY),
+            )
         }
+        ids.drop(1).forEach(profiles::remove)
         profiles.put(profileId, encoded)
         sessionPrefs.edit().putString(SCREEN_EFFECTS_PROFILES_KEY, profiles.toString()).apply()
     }
@@ -2201,7 +2224,8 @@ object SessionPrefs {
 
     fun hasScreenEffectsOverride(context: Context, profileId: String?): Boolean {
         if (profileId.isNullOrBlank()) return prefs(context).contains("screenEffects")
-        return profileId in screenEffectsProfileIds(context)
+        val saved = screenEffectsProfileIds(context)
+        return screenEffectsProfileIdsFor(profileId).any { it in saved }
     }
 
     fun resetScreenEffectsProfile(context: Context, profileId: String?) {
@@ -2210,13 +2234,14 @@ object SessionPrefs {
 
     fun deleteScreenEffectsProfile(context: Context, profileId: String?) {
         if (profileId.isNullOrBlank()) return
+        if (profileId.startsWith("game:")) clearGameUpscaler(context, profileId.removePrefix("game:"))
         val sessionPrefs = prefs(context)
         val profiles = runCatching {
             JSONObject(sessionPrefs.getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
         }.getOrElse { JSONObject() }
-        if (profileId.startsWith("game:")) clearGameUpscaler(context, profileId.removePrefix("game:"))
-        if (!profiles.has(profileId)) return
-        profiles.remove(profileId)
+        val ids = screenEffectsProfileIdsFor(profileId)
+        if (ids.none(profiles::has)) return
+        ids.forEach(profiles::remove)
         sessionPrefs.edit().apply {
             if (profiles.length() == 0) remove(SCREEN_EFFECTS_PROFILES_KEY)
             else putString(SCREEN_EFFECTS_PROFILES_KEY, profiles.toString())

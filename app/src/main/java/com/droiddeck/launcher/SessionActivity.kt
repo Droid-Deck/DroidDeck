@@ -2810,11 +2810,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         currentScreenEffectsProfileId()?.takeIf { it.startsWith("game:") }
             ?.removePrefix("game:")?.toULongOrNull()?.let { ids.add(it.toString()) }
+        // An added game's two ids are one profile: list it once, under the library's id when it has one.
+        val listed = SessionPrefs.distinctScreenEffectsGameIds(ids)
 
         return buildList {
             add(SCREEN_EFFECTS_TARGET_AUTO to getString(R.string.screen_effects_target_auto))
             add(SCREEN_EFFECTS_TARGET_GLOBAL to getString(R.string.frame_gen_scope_global))
-            ids.sortedBy { installed[it]?.lowercase() ?: it }.forEach { id ->
+            listed.sortedBy { installed[it]?.lowercase() ?: it }.forEach { id ->
                 add("game:$id" to (installed[id] ?: getString(R.string.game_env_profile, id)))
             }
         }
@@ -2824,7 +2826,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (target == SCREEN_EFFECTS_TARGET_AUTO) return true
         val selectedProfileId = screenEffectsProfileIdForTarget(target)
         val activeProfileId = currentScreenEffectsProfileId()
-        if (selectedProfileId == activeProfileId) return true
+        if (SessionPrefs.sameScreenEffectsProfile(selectedProfileId, activeProfileId)) return true
         return selectedProfileId == null &&
             (activeProfileId == null ||
                 !SessionPrefs.hasScreenEffectsUpscalerOverride(this, activeProfileId))
@@ -2834,7 +2836,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (target == SCREEN_EFFECTS_TARGET_AUTO) return true
         val selectedProfileId = screenEffectsProfileIdForTarget(target)
         val activeProfileId = currentScreenEffectsProfileId()
-        if (selectedProfileId == activeProfileId) return true
+        if (SessionPrefs.sameScreenEffectsProfile(selectedProfileId, activeProfileId)) return true
         return selectedProfileId == null &&
             (activeProfileId == null || !SessionPrefs.hasScreenEffectsOverride(this, activeProfileId))
     }
