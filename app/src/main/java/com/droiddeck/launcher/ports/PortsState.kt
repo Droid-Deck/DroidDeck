@@ -382,6 +382,16 @@ object PortsState {
                 private val stop = AtomicBoolean(false)
 
                 override fun run(handle: DownloadQueue.JobHandle): String? {
+                    var reserved: String? = null
+                    try {
+                        return transfer(handle) { reserved = it }
+                    } finally {
+                        // The uninstall that follows a move waits for this before it takes the same reservation.
+                        reserved?.let { DownloadQueue.releaseRemoval(it) }
+                    }
+                }
+
+                private fun transfer(handle: DownloadQueue.JobHandle, reserve: (String) -> Unit): String? {
                     handle.stage(DownloadStage.MANIFEST)
                     var origin: Origin? = null
                     val out = try {
@@ -389,6 +399,10 @@ object PortsState {
                         origin?.let { o ->
                             if (o.steam && com.droiddeck.launcher.stores.steam.SteamClient.clientMayRun()) throw Refused(app.getString(R.string.ports_move_close_steam))
                             if (DownloadQueue.isActive(o.key)) throw Refused(app.getString(R.string.ports_move_store_busy, o.title))
+                            // Held for the whole move, as an uninstall holds it, so the store starts no download, update
+                            // or repair of the game while its files are being taken.
+                            if (!DownloadQueue.stopForRemoval(app, o.key)) throw Refused(app.getString(R.string.ports_move_store_busy, o.title))
+                            reserve(o.key)
                         }
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
                         val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
