@@ -2037,6 +2037,14 @@ object SessionPrefs {
     fun sameScreenEffectsProfile(a: String?, b: String?): Boolean =
         a == b || (b != null && screenEffectsProfileAlias(a) == b)
 
+    /**
+     * The profile a menu entry stands for in a session running [sessionProfileId]: the session's own id when the entry
+     * is the same added game under its other id, else the entry's own. Selecting that entry then shows what the session
+     * runs and changes nothing live; a save, Reset or Delete under either id covers both.
+     */
+    fun screenEffectsProfileForEntry(entryProfileId: String, sessionProfileId: String?): String =
+        sessionProfileId?.takeIf { sameScreenEffectsProfile(entryProfileId, it) } ?: entryProfileId
+
     /** Game ids in their order, with an added game's second id left out when its first is already there. */
     fun distinctScreenEffectsGameIds(ids: Collection<String>): List<String> {
         val kept = linkedSetOf<String>()

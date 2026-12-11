@@ -152,6 +152,27 @@ class SessionPrefsUpscalerTest {
         assertEquals(SessionPrefs.upscaler(context), SessionPrefs.screenEffectsUpscaler(context, steamProfile))
     }
 
+    @Test fun aFilterSetUnderEitherIdOutranksALegacyFilterUnderTheOther() {
+        // A game's legacy per-profile filter predates the per-game overrides, which replaced it for game profiles,
+        // so an override under either id is the newer choice.
+        SessionPrefs.setUpscaler(context, 3)
+        val legacyWithoutSteam = JSONObject().put(noSteamProfile!!, JSONObject().put("upscaler", 6))
+        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit()
+            .putString("screenEffects.profiles", legacyWithoutSteam.toString()).commit()
+        storeOverrides(JSONObject().put(steamId, 2))
+
+        assertEquals(2, SessionPrefs.screenEffectsUpscaler(context, noSteamProfile))
+        assertEquals(2, SessionPrefs.screenEffectsUpscaler(context, steamProfile))
+
+        val legacyWithSteam = JSONObject().put(steamProfile!!, JSONObject().put("upscaler", 6))
+        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit()
+            .putString("screenEffects.profiles", legacyWithSteam.toString()).commit()
+        storeOverrides(JSONObject().put(NoSteamLaunch.scope(addedGame)!!, 8))
+
+        assertEquals(8, SessionPrefs.screenEffectsUpscaler(context, noSteamProfile))
+        assertEquals(8, SessionPrefs.screenEffectsUpscaler(context, steamProfile))
+    }
+
     @Test fun theEpicLaunchersTwoIdsShareOneOverride() {
         SessionPrefs.setUpscaler(context, 4)
         storeOverrides(JSONObject().put(EpicClient.gameId(EpicClient.shortcutAppId), 7))

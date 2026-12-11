@@ -94,6 +94,24 @@ class SessionPrefsGameScreenEffectsTest {
         assertEquals(6, SessionPrefs.screenEffectsUpscaler(context, steamProfile))
     }
 
+    @Test fun twoEntriesSavedBeforeThePairingKeepTheSessionsOwnUntilTheMenuSavesOne() {
+        // Saved in both kinds of session before the two ids were paired: each id still reads its own entry first.
+        storeProfiles(JSONObject().put(noSteamProfile, saturated.encode()).put(steamProfile, sharpened.encode()))
+        assertEquals(saturated, SessionPrefs.screenEffects(context, noSteamProfile))
+        assertEquals(sharpened, SessionPrefs.screenEffects(context, steamProfile))
+
+        // Without Steam the menu lists the game under its library id, and that entry stands for the session's profile:
+        // selecting it shows what the session runs.
+        val entryProfile = SessionPrefs.screenEffectsProfileForEntry(steamProfile, noSteamProfile)
+        assertEquals(noSteamProfile, entryProfile)
+        assertEquals(saturated, SessionPrefs.screenEffects(context, entryProfile))
+
+        val edited = ScreenEffects(cas = true, casLevel = 40, saturation = 150)
+        SessionPrefs.setScreenEffects(context, entryProfile, edited)
+        assertEquals(setOf(noSteamProfile), SessionPrefs.screenEffectsProfileIds(context))
+        assertEquals(edited, SessionPrefs.screenEffects(context, steamProfile))
+    }
+
     @Test fun onlyAShortcutsTwoIdsShareEffects() {
         val steamApp = "game:413150"
         val steamAppShortcutShape = "game:${(413150L shl 32) or 0x02000000L}"

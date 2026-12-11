@@ -2795,7 +2795,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun screenEffectsProfileIdForTarget(target: String): String? = when (target) {
         SCREEN_EFFECTS_TARGET_AUTO -> currentScreenEffectsProfileId()
         SCREEN_EFFECTS_TARGET_GLOBAL -> null
-        else -> target
+        else -> SessionPrefs.screenEffectsProfileForEntry(target, currentScreenEffectsProfileId())
     }
 
     private fun screenEffectsTargetOptions(): List<Pair<String, String>> {

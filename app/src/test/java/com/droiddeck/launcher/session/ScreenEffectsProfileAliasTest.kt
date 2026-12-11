@@ -39,4 +39,21 @@ class ScreenEffectsProfileAliasTest {
         )
         assertEquals(listOf(shortcut), SessionPrefs.distinctScreenEffectsGameIds(listOf(shortcut, steamId)))
     }
+
+    @Test fun theRunningGamesEntryStandsForTheSessionsOwnProfile() {
+        // Without Steam the menu lists the game under its library id; that entry is the session's profile.
+        assertEquals("game:$shortcut", SessionPrefs.screenEffectsProfileForEntry("game:$steamId", "game:$shortcut"))
+        assertEquals("game:$steamId", SessionPrefs.screenEffectsProfileForEntry("game:$shortcut", "game:$steamId"))
+        assertEquals("game:$steamId", SessionPrefs.screenEffectsProfileForEntry("game:$steamId", "game:$steamId"))
+    }
+
+    @Test fun otherEntriesStandForTheirOwnProfiles() {
+        assertEquals("game:$steamId", SessionPrefs.screenEffectsProfileForEntry("game:$steamId", null))
+        assertEquals("game:413150", SessionPrefs.screenEffectsProfileForEntry("game:413150", "game:$shortcut"))
+        assertEquals("game:$steamId", SessionPrefs.screenEffectsProfileForEntry("game:$steamId", "game:413150"))
+        assertEquals(
+            "program:$steamId",
+            SessionPrefs.screenEffectsProfileForEntry("program:$steamId", "program:$shortcut"),
+        )
+    }
 }
