@@ -1866,9 +1866,17 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
             (root / ".droiddeck-epic-args").write_bytes(b"-epicapp=Fig -windowed\r\n")
             self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350")[1], ["-d3d9"])
+            (root / ".droiddeck-epic-args").write_bytes(b'-epicusername="Some -d3d11" -windowed\r\n')
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350")[1], ["-d3d9"])
+            self.assertEqual((root / ".droiddeck-epic-args").read_bytes(), b'-epicusername="Some -d3d11" -windowed\r\n')
             (root / ".droiddeck-epic-args").write_bytes(b'-epicusername="Some One" -d3d11\r\n')
             self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
             self.assertEqual((root / ".droiddeck-epic-args").read_bytes(), b'-epicusername="Some One" -d3d11\r\n')
+            (root / ".droiddeck-epic-args").write_bytes(b'-epicusername="Some One" "-d3d11"\r\n')
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+            self.assertEqual((root / ".droiddeck-epic-args").read_bytes(), b'-epicusername="Some One" "-d3d11"\r\n')
+            (root / ".droiddeck-epic-args").write_bytes(b"-epicusername=O'Brien -d3d11\r\n")
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
 
     def test_store_launcher_resolves_the_game_executable_from_the_sidecar(self):
         with tempfile.TemporaryDirectory() as tmp:

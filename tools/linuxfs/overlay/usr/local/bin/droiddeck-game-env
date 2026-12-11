@@ -6,7 +6,6 @@ import os
 import platform
 import re
 import runpy
-import shlex
 import signal
 import stat
 import struct
@@ -163,6 +162,22 @@ def store_game_exe(exe):
     return candidate
 
 
+def split_cmd_args(line):
+    args, token, in_quotes = [], [], False
+    for ch in line:
+        if ch == '"':
+            in_quotes = not in_quotes
+        elif ch.isspace() and not in_quotes:
+            if token:
+                args.append("".join(token))
+                token = []
+        else:
+            token.append(ch)
+    if token:
+        args.append("".join(token))
+    return args
+
+
 def store_game_args(exe):
     sidecar = store_sidecar(exe)
     if not sidecar:
@@ -175,10 +190,7 @@ def store_game_args(exe):
                     line = source.readline().strip()
             except OSError:
                 return []
-            try:
-                return [arg.strip('"') for arg in shlex.split(line, posix=False)]
-            except ValueError:
-                return [arg.strip('"') for arg in line.split()]
+            return split_cmd_args(line)
     raw = sidecar.get("args")
     return [arg for arg in raw if isinstance(arg, str)] if isinstance(raw, list) else []
 
