@@ -828,6 +828,26 @@ static int has_ext(VkExtensionProperties *e, uint32_t n, const char *name) {
     return 0;
 }
 
+static VkResult create_device(const VkDeviceCreateInfo *dci, VkDeviceQueueCreateInfo *qci, int *high_priority) {
+    VkDeviceQueueGlobalPriorityCreateInfoEXT gp = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
+        .globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT};
+    qci->pNext = *high_priority ? &gp : NULL;
+    VkResult dr = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
+    if (dr != VK_SUCCESS && *high_priority) {
+        qci->pNext = NULL;
+        const VkResult plain = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
+        if (plain == VK_SUCCESS) {
+            droiddeck_log("gpu", "the driver refused a high-priority compositor queue (%s); using the default priority",
+                          vk_result_name(dr));
+            *high_priority = 0;
+        }
+        dr = plain;
+    }
+    qci->pNext = NULL;
+    return dr;
+}
+
 static int is_proprietary(VkDriverId id) {
     return id == VK_DRIVER_ID_ARM_PROPRIETARY || id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ||
            id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY || id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY ||
@@ -949,7 +969,7 @@ static int dev_init_once(void) {
 
     static const char *const import_exts[4] = {"VK_KHR_external_memory_fd", "VK_EXT_external_memory_dma_buf",
                                                "VK_EXT_image_drm_format_modifier", "VK_KHR_image_format_list"};
-    const char *dev_exts[9] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    const char *dev_exts[10] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     uint32_t n_dev_exts = 1;
     uint32_t ne = 0;
     g_vk.EnumerateDeviceExtensionProperties(g_pd, NULL, &ne, NULL);
@@ -990,6 +1010,11 @@ static int dev_init_once(void) {
         dev_exts[n_dev_exts++] = VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME;
         dev_exts[n_dev_exts++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
     }
+    const char *priority_ext = has_ext(exts, ne, "VK_KHR_global_priority") ? "VK_KHR_global_priority"
+                             : has_ext(exts, ne, VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME) ? VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+                             : NULL;
+    if (priority_ext) dev_exts[n_dev_exts++] = priority_ext;
+    int high_priority = priority_ext != NULL;
     free(exts);
 
     float prio = 1.0f;
@@ -999,13 +1024,13 @@ static int dev_init_once(void) {
     VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = fg_features,
                               .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
                               .enabledExtensionCount = n_dev_exts, .ppEnabledExtensionNames = dev_exts};
-    VkResult dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
+    VkResult dr = create_device(&dci, &qci, &high_priority);
     if (dr != VK_SUCCESS && fg_features) {
         droiddeck_log("framegen", "the driver refused the LSFG feature set (%s); device created without it",
                    vk_result_name(dr));
         dci.pNext = NULL;
         fg_features = NULL;
-        dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
+        dr = create_device(&dci, &qci, &high_priority);
     }
     if (dr != VK_SUCCESS) {
         LOGE("present: vkCreateDevice failed"); g_dev_state = -1;
@@ -1013,6 +1038,7 @@ static int dev_init_once(void) {
         return -1;
     }
     vk_loader_load_device(g_dev);
+    if (high_priority) droiddeck_log("gpu", "compositor queue runs at high GPU priority");
     log_display_driver();
     g_vk.GetDeviceQueue(g_dev, g_qfam, 0, &g_queue);
     vkp_gpu_busy_device(g_pd, g_dev, g_qfam);
