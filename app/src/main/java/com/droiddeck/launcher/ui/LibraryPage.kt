@@ -597,7 +597,7 @@ private fun LibraryEmpty(s: FrontEndState, a: FrontEndActions, modifier: Modifie
             PageHeader(stringResource(R.string.rail_games)) {
                 if (s.steamGamesX64) ClientTag()
                 if (!s.shortcutPicker) {
-                    AddGameButton { GamesDialogState.adding = true }
+                    if (com.droiddeck.launcher.core.Features.current.customGames) AddGameButton { GamesDialogState.adding = true }
                     ManageStoresChip()
                 }
             }
@@ -608,7 +608,7 @@ private fun LibraryEmpty(s: FrontEndState, a: FrontEndActions, modifier: Modifie
                 PrimaryButton(stringResource(R.string.games_play_steam), enabled = !s.busy, main = true, icon = Icons.Filled.PlayArrow, modifier = Modifier.padding(top = 12.dp).testTag("play-steam"), onClick = a.onPlay)
             }
         }
-        Box(Modifier.padding(top = 12.dp)) { GameFileFolderActions(s, a, labeled = true) }
+        if (com.droiddeck.launcher.core.Features.current.customGames) Box(Modifier.padding(top = 12.dp)) { GameFileFolderActions(s, a, labeled = true) }
     }
 }
 
@@ -902,10 +902,10 @@ private fun LibraryHeader(
         if (collections != null) CollectionsButton(collections)
         SortButton(s, a)
         ViewButton(s, a)
-        if (!soundMode) GameFileFolderActions(s, a)
+        if (!soundMode && com.droiddeck.launcher.core.Features.current.customGames) GameFileFolderActions(s, a)
         // No sign-out in a preview: it would sign the real account out.
         Store.byId(source)?.takeIf { !soundMode && DevPreview.library == LibraryPreview.OFF && StoresState.isSignedIn(it) }?.let { StoreAccountButton(it) }
-        if (!s.shortcutPicker && (soundMode || (source == Library.ADDED && total > 0))) AddGameButton { if (soundMode) onAddSoundtrack() else GamesDialogState.adding = true }
+        if (!s.shortcutPicker && (soundMode || (com.droiddeck.launcher.core.Features.current.customGames && source == Library.ADDED && total > 0))) AddGameButton { if (soundMode) onAddSoundtrack() else GamesDialogState.adding = true }
     }
     if (s.steamGamesX64 && narrow) Box(Modifier.padding(top = 4.dp)) { ClientTag() }
 }
@@ -1021,7 +1021,7 @@ private fun StoreAccountButton(store: Store) {
 @Composable
 private fun CustomGamesCard(height: androidx.compose.ui.unit.Dp, art: List<Any>) {
     HeroWallCard(stringResource(R.string.library_custom_games), art, sourceColours(Library.ADDED), height, Modifier.testTag("library-custom-empty")) {
-        PrimaryButton(stringResource(R.string.games_add), main = true, large = true, icon = Icons.Filled.Add, modifier = Modifier.testTag("library-custom-add")) {
+        if (com.droiddeck.launcher.core.Features.current.customGames) PrimaryButton(stringResource(R.string.games_add), main = true, large = true, icon = Icons.Filled.Add, modifier = Modifier.testTag("library-custom-add")) {
             GamesDialogState.adding = true
         }
     }

@@ -143,7 +143,7 @@ internal object AgentPet {
     }
 
     fun install(app: Application) {
-        enabled = AgentHost.prefs(app).getBoolean(KEY, false)
+        enabled = com.droiddeck.launcher.core.Features.current.agent && AgentHost.prefs(app).getBoolean(KEY, false)
         allowed = PetWindows.allowed(app)
         val scope = MainScope()
         scope.launch {

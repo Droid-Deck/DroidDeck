@@ -18,6 +18,10 @@ object SteamIntegration {
     private const val SHORTCUTS_ASSET = "shortcuts.apk"
     enum class Feature { WIFI, BRIGHTNESS, HOME, SHORTCUTS, BLUETOOTH }
 
+    /** The rows this build shows: the shortcuts helper is a bundled APK, which Play builds do not install. */
+    val offered: List<Feature>
+        get() = Feature.entries.filter { it != Feature.SHORTCUTS || Features.current.bundledApkInstall }
+
     data class State(
         val wifi: Boolean = false,
         val locationPermission: Boolean = false,

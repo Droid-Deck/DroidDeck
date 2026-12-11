@@ -36,6 +36,7 @@ class UpdateWatch : JobService() {
         private const val INTERVAL_MS = 60 * 60 * 1000L
 
         fun sync(context: Context, follow: AppUpdates.Follow, current: AppUpdates.Release? = null) {
+            if (!com.droiddeck.launcher.core.Features.current.selfUpdate) return
             val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
             if (follow.channel != AppUpdates.Channel.TEST) {
                 scheduler.cancel(JOB_ID)

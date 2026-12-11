@@ -309,6 +309,7 @@ object AppUpdates {
     }
 
     fun refresh(context: Context): Catalog {
+        if (!com.droiddeck.launcher.core.Features.current.selfUpdate) throw IOException("Updates come from Google Play")
         val checkedAt = System.currentTimeMillis()
         val published = JSONObject(get(context, "$CATALOG_URL?checked=$checkedAt"))
         val catalog = try {

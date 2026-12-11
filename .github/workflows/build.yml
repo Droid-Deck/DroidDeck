@@ -25,6 +25,10 @@ on:
         description: Rebuild preloads instead of reusing the approved binary snapshot
         type: boolean
         default: false
+      play_bundle:
+        description: Also build the Google Play bundle (bundlePlay) and upload it as droiddeck-play-bundle
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -714,6 +718,36 @@ jobs:
           ./gradlew assembleRelease --console=plain -PndkVersion="$NDK_VERSION" 2>&1 | tee /tmp/build.log
           python3 tools/release/check_session_assets.py app/build/outputs/apk/release/app-release.apk
           python3 tools/release/runtime_inputs.py apk app/build/outputs/apk/release/app-release.apk
+
+      # The upload key is optional: without PLAY_UPLOAD_KEYSTORE_B64 the bundle is unsigned and can only be inspected.
+      - name: Build the Google Play bundle
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.play_bundle }}
+        env:
+          DROIDDECK_BUILD_LABEL: ${{ steps.build-label.outputs.label }}
+          PLAY_UPLOAD_KEYSTORE_B64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_B64 }}
+          DROIDDECK_PLAY_STORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_STORE_PASSWORD }}
+          DROIDDECK_PLAY_KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -n "${PLAY_UPLOAD_KEYSTORE_B64:-}" ]; then
+            echo "$PLAY_UPLOAD_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/play-upload.jks"
+            export DROIDDECK_PLAY_UPLOAD_KEYSTORE="$RUNNER_TEMP/play-upload.jks"
+          fi
+          ./gradlew :app:bundlePlay --console=plain -PndkVersion="$NDK_VERSION"
+          manifest=$(find app/build/intermediates/merged_manifests/play -name AndroidManifest.xml | head -1)
+          bundle=$(find app/build/outputs/bundle/play -name '*.aab' | head -1)
+          python3 tools/release/check_play_bundle.py "$manifest" "$bundle"
+          rm -f "$RUNNER_TEMP/play-upload.jks"
+      - name: Upload the Google Play bundle
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.play_bundle }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: droiddeck-play-bundle
+          path: app/build/outputs/bundle/play/*.aab
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          overwrite: true
 
       - name: Check the store engines' library
         run: |
