@@ -65,6 +65,12 @@ internal fun FrameGenMenu(
     var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
     var gpuPriority by remember { mutableStateOf(FrameGen.gpuPriorityEnabled(context)) }
     var priorityNeedsRestart by remember { mutableStateOf(FrameGen.gpuPriorityNeedsRestart(context)) }
+    // The menu can open while the compositor is still creating its device, which reads the switch on its way: the
+    // comparison means something only once that device is live, so it is made again then.
+    LaunchedEffect(Unit) {
+        while (!FrameGen.gpuPriorityDeviceLive()) delay(250)
+        priorityNeedsRestart = FrameGen.gpuPriorityNeedsRestart(context)
+    }
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
     if (legacyButtons) {

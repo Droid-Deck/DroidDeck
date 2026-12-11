@@ -102,9 +102,15 @@ object FrameGen {
     /** True when the switch differs from what the compositor's live device was created with, so only a restart
      *  applies it. False before the first device: that one reads the switch as it is. */
     fun gpuPriorityNeedsRestart(context: Context): Boolean {
-        val live = runCatching { WaylandCompositor.nativeCompositorGpuPriorityLive() }.getOrDefault(-1)
+        val live = gpuPriorityLive()
         return live >= 0 && (live == 1) != gpuPriorityEnabled(context)
     }
+
+    /** Whether the compositor's device exists yet (gpuPriorityNeedsRestart is false before it). */
+    fun gpuPriorityDeviceLive(): Boolean = gpuPriorityLive() >= 0
+
+    private fun gpuPriorityLive(): Int =
+        runCatching { WaylandCompositor.nativeCompositorGpuPriorityLive() }.getOrDefault(-1)
 
     /** Restarts DroidDeck so the compositor creates its device again. A running session ends first through its own stop
      *  (the notification's), so Steam, wine and proot are swept before the process goes; the menu says so. If the stop
