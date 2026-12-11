@@ -116,6 +116,9 @@ class FramegenQueueTest(unittest.TestCase):
     def test_a_pass_sent_the_direct_way_is_waited_for(self):
         self.check('direct')
 
+    def test_an_hdr_picture_on_the_layer_is_waited_for(self):
+        self.check('hdr')
+
     def test_pictures_without_a_copy_of_their_fence_stay_taken_until_it_signals(self):
         self.check('no-copy')
 

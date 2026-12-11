@@ -2044,7 +2044,9 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     }
     vkp_framegen_queue_drop();
     t2_in_clear_npu_refs();
-    if (composed && vkp_framegen_queues()) {
+    /* Only a pass that goes to the queue needs the larger pool. One that is waited for (an HDR picture, or a frame of another
+     * engine) leaves the pool as it is. */
+    if (vkp_pass_gpu_queued()) {
         pthread_mutex_lock(&g_lock);
         l->pool_n = POOL_MAX;
         pthread_mutex_unlock(&g_lock);

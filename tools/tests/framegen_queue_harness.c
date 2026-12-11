@@ -232,6 +232,19 @@ static VkResult reset_fence(VkDevice d, uint32_t n, const VkFence *f) {
 static VkResult idle(VkDevice d) { idles++; finish(SUBMITS); return VK_SUCCESS; }
 static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a) { assert(last_use[(uintptr_t)i] <= completed); }
 static void free_memory(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *a) {}
+/* The presenter's own images (the HDR pass makes one to compose in). */
+static int next_image = 700;
+static VkResult create_image(VkDevice d, const VkImageCreateInfo *i, const VkAllocationCallbacks *a, VkImage *img) {
+    assert(next_image < LAYER);
+    *img = (VkImage)(uintptr_t)next_image++;
+    return VK_SUCCESS;
+}
+static void image_needs(VkDevice d, VkImage i, VkMemoryRequirements *r) { *r = (VkMemoryRequirements){1, 1, 1}; }
+static VkResult alloc_memory(VkDevice d, const VkMemoryAllocateInfo *i, const VkAllocationCallbacks *a, VkDeviceMemory *m) {
+    *m = (VkDeviceMemory)(uintptr_t)1;
+    return VK_SUCCESS;
+}
+static VkResult bind_memory(VkDevice d, VkImage i, VkDeviceMemory m, VkDeviceSize o) { return VK_SUCCESS; }
 
 /* ---------- the display ---------- */
 static int shown[4096], nshown, pending_slot;
@@ -347,7 +360,14 @@ void vkp_gpu_busy_device_lost(void) {}
 void hdrc_bind_device(VkDevice d, const VkPhysicalDeviceMemoryProperties *m) {}
 void hdrc_destroy(void) {}
 void hdrc_forget_image(VkImage i) {}
-int hdrc_encode(VkCommandBuffer c, VkImage a, VkImage b, VkFormat f, int w, int h, const struct hdrc_params *p) { return -1; }
+static int hdr_encodes;
+int hdrc_encode(VkCommandBuffer c, VkImage a, VkImage b, VkFormat f, int w, int h, const struct hdrc_params *p) {
+    if (!hdr_encodes) return -1;
+    record(c);
+    uses[nuses].cmd = (uintptr_t)c; uses[nuses++].image = (uintptr_t)a;
+    uses[nuses].cmd = (uintptr_t)c; uses[nuses++].image = (uintptr_t)b;
+    return 0;
+}
 void blendp_bind_device(VkDevice d) {}
 void blendp_destroy(void) {}
 void blendp_forget_image(VkImage i) {}
@@ -486,11 +506,11 @@ static void off(void) {
     assert(vkp_queue_mark() == 0 && vkp_queue_passed(0) && sc_layer_queue_fd() < 0);
 }
 
-/* Frames recorded with another engine are waited for even while LSFG's queue is on. */
+/* Frames recorded with another engine are waited for even while LSFG's queue is on, and they don't need its larger pool. */
 static void off_queued(void) {
     for (int i = 0; i < 50; i++) { frame(); between(0); vkp_queue_settle(); }
     assert(submitted == 50 && blocked == 50 && exports == 0 && nshown == 150 && in_order() == 50);
-    assert(sc_layer_queue_fd() < 0);
+    assert(sc_layer_queue_fd() < 0 && layer_pool() == 8);
 }
 
 /* A pass the compositor sent the direct way is waited for, even when LSFG's queue came on after it chose that route: a direct
@@ -503,6 +523,22 @@ static void direct(void) {
         vkp_queue_settle();
     }
     assert(submitted == 50 && blocked == 50 && exports == 0 && vkp_queue_mark() == 0 && sc_layer_queue_fd() < 0);
+}
+
+/* A composed HDR picture on the game's layer is waited for even while LSFG's queue is on, and it doesn't need the queue's
+ * larger pool. */
+static void hdr(void) {
+    static const unsigned char is_hdr[1] = {1};
+    const struct vkp_hdr_frame hf = {.is_hdr = is_hdr, .peak_nits = 1000.0f, .tonemap = 1};
+    hdr_encodes = 1;
+    for (int i = 0; i < 50; i++) {
+        frame_number++;
+        assert(sc_layer_present_generated(&draw, 1, &hf, 64, 64, 1, NULL) >= 0);
+        between(0);
+        vkp_queue_settle();
+    }
+    assert(submitted == 50 && blocked == 50 && exports == 0 && nshown == 150 && in_order() == 50);
+    assert(vkp_queue_mark() == 0 && sc_layer_queue_fd() < 0 && layer_pool() == 8);
 }
 
 /* Discarded frames whose fence cannot be copied for their pictures: the pictures stay taken while the GPU may still write
@@ -569,7 +605,8 @@ int main(int argc, char **argv) {
         .GetDeviceProcAddr = proc, .ResetCommandBuffer = reset_cmd, .BeginCommandBuffer = begin_cmd, .EndCommandBuffer = end_cmd,
         .CmdPipelineBarrier = barrier, .CmdClearColorImage = clear, .CmdBlitImage = blit, .QueueSubmit = submit,
         .WaitForFences = wait_fences, .ResetFences = reset_fence, .DeviceWaitIdle = idle, .DestroyImage = destroy_image,
-        .FreeMemory = free_memory};
+        .FreeMemory = free_memory, .CreateImage = create_image, .GetImageMemoryRequirements = image_needs,
+        .AllocateMemory = alloc_memory, .BindImageMemory = bind_memory};
     present_setup();
     layer_setup();
     draw = (struct vkp_draw){test_image(GAME, 1), 0, 0, 64, 64, 0, 0, 64, 64, 0};
@@ -586,6 +623,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "zerofg")) { zerofg_pass = 1; off_queued(); }
     else if (!strcmp(name, "direct")) direct();
+    else if (!strcmp(name, "hdr")) hdr();
     else if (!strcmp(name, "no-copy")) no_copy();
     else if (!strcmp(name, "marks")) marks();
     else if (!strcmp(name, "uneven")) uneven();

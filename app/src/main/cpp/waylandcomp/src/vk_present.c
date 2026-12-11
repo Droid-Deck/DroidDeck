@@ -4037,6 +4037,8 @@ int vkp_pass_take_finished(void) {
     return fd;
 }
 
+int vkp_pass_gpu_queued(void) { return g_pass.gpu_queued; }
+
 static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
     const int gpu = g_pass.gpu_queued;
     g_pass.gpu_queued = 0;

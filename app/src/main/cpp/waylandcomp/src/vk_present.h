@@ -149,6 +149,8 @@ int vkp_pass_t2_size(int scene_w, int scene_h, const struct vkp_draw *draws, int
 int vkp_pass_begin_generate_t2(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
                                struct vkp_image *linear_dst, int *rw, int *rh, VkFence *out_fence);
 int vkp_pass_take_finished(void);
+/* 1: the generated pass just begun goes to the GPU without a wait (LSFG's queue on the GPU); 0: it is waited for. */
+int vkp_pass_gpu_queued(void);
 
 /* Frames sent to the GPU without a wait (framegen_bridge.h). settle waits for all of them before something they may use is
  * destroyed, and does nothing when there are none. mark is the last client picture one of them may still be reading (0:
