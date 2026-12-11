@@ -15,6 +15,8 @@ MAX_TEXT = 65536
 CANCELLABLE = 1 << 31
 CLIENT_TIMEOUT = 2.0
 PROBE_TIMEOUT = 0.5
+INPUT_METHOD_TIMEOUT = 1.0
+INPUT_METHOD_COMMIT_TIMEOUT = 5.0
 FOCUS_PROPERTY = b'GAMESCOPE_KEYBOARD_FOCUS_DISPLAY'
 ANY_PROPERTY_TYPE = 0
 PROPERTY_WORDS = 1024
@@ -339,7 +341,8 @@ def read_request(connection):
 
 def answer(connection, accepted):
     try:
-        connection.sendall(b'\x01' if accepted else b'\x00')
+        if accepted is not None:
+            connection.sendall(b'\x01' if accepted else b'\x00')
         connection.shutdown(socket.SHUT_WR)
     except OSError:
         return
@@ -364,9 +367,37 @@ def _cancellation_probe(connection):
     return lambda: bool(poller.poll(0))
 
 
-def deliver(bridge, text, cancelled=None):
+def commit_to_input_method(path, text, cancelled=None):
+    data = text.encode('utf-8')
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        client.settimeout(INPUT_METHOD_TIMEOUT)
+        try:
+            client.connect(path)
+            if cancelled is not None and cancelled():
+                return False
+            client.sendall(struct.pack('>I', len(data)) + data)
+        except OSError:
+            return False
+        client.settimeout(INPUT_METHOD_COMMIT_TIMEOUT)
+        try:
+            ack = client.recv(1)
+        except OSError:
+            return None
+        return {b'\x01': True, b'\x00': False}.get(ack)
+    finally:
+        client.close()
+
+
+def deliver(bridge, text, cancelled=None, input_method=None):
     if cancelled is not None and cancelled():
         return False
+    if input_method:
+        committed = commit_to_input_method(input_method, text, cancelled)
+        if committed is not False:
+            return committed
+        if cancelled is not None and cancelled():
+            return False
     target = bridge.target_display()
     if target is None:
         return False
@@ -376,7 +407,7 @@ def deliver(bridge, text, cancelled=None):
     return bridge.type_text(state, text, cancelled)
 
 
-def serve_connection(connection, bridge):
+def serve_connection(connection, bridge, input_method=None):
     connection.settimeout(CLIENT_TIMEOUT)
     request = read_request(connection)
     accepted = False
@@ -384,7 +415,7 @@ def serve_connection(connection, bridge):
         text, cancellable = request
         cancelled = _cancellation_probe(connection) if cancellable else None
         try:
-            accepted = deliver(bridge, text, cancelled)
+            accepted = deliver(bridge, text, cancelled, input_method)
         except Exception:
             accepted = False
     answer(connection, accepted)
@@ -412,7 +443,7 @@ def _release(path, owned):
             pass
 
 
-def serve(path, bridge):
+def serve(path, bridge, input_method=None):
     if not _remove_stale(path):
         print("droiddeck-text-input: refusing to replace %s" % path, file=sys.stderr)
         return 1
@@ -438,7 +469,7 @@ def serve(path, bridge):
                     break
                 continue
             try:
-                serve_connection(connection, bridge)
+                serve_connection(connection, bridge, input_method)
             finally:
                 connection.close()
     finally:
@@ -492,8 +523,9 @@ def _adopt_parent_death():
 
 
 def main(argv):
-    if len(argv) != 2 or not argv[1]:
+    if len(argv) not in (2, 3) or not argv[1]:
         return 2
+    input_method = argv[2] if len(argv) == 3 else None
     if not _adopt_parent_death():
         return 0
     os.umask(0o077)
@@ -501,7 +533,7 @@ def main(argv):
         signal.signal(getattr(signal, name), _stop)
     bridge = XBridge()
     try:
-        return serve(argv[1], bridge)
+        return serve(argv[1], bridge, input_method)
     finally:
         bridge.close()
 

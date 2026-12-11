@@ -27,7 +27,6 @@ import com.droiddeck.launcher.input.DeckPanel
 import com.droiddeck.launcher.input.DualScreen
 import com.droiddeck.launcher.input.KeyboardHost
 import com.droiddeck.launcher.input.PadBridge
-import com.droiddeck.launcher.wayland.WaylandCompositor
 import com.droiddeck.launcher.input.SecondScreenMode
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.session.BottomDesktop
@@ -486,7 +485,7 @@ class SecondScreenPresentation(
                 handled
             },
             sendText = { text ->
-                WaylandCompositor.textInputCommit(text)
+                sessionActivity.sendImeText(text)
                 if (fieldKeyboard && text == "\r") root.post { closeFieldKeyboard() }
             },
         )
