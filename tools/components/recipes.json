@@ -8,6 +8,8 @@
       "tools/linuxfs/desktop",
       "tools/linuxfs/licenses",
       "tools/linuxfs/uruntime.env",
+      "tools/linuxfs/lse-emu.env",
+      "tools/tegra",
       "tools/linuxfs/unwrap-dwarfs.sh",
       "tools/gamescope/release.env",
       "tools/wlroots/release.env",
@@ -25,6 +27,10 @@
     ],
     "outputs": [
       "app/src/main/assets/linuxfs/usr/local/bin/gamescope",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-tegra/liblse_emu.so",
+      "app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_vtest.so",
+      "app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_virgl.so",
+      "app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_epoxy.so",
       "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-vr/droiddeck/bin/linuxarm64/driver_droiddeck.so",
       "app/src/main/assets/linuxfs/usr/local/share/droiddeck/ime-files.json",
       "app/src/main/assets/linuxfs/usr/local/share/droiddeck/ibus.profile",
@@ -41,6 +47,7 @@
       "g++-aarch64-linux-gnu",
       "libvulkan1",
       "mesa-vulkan-drivers",
+      "patchelf",
       "rpm2cpio",
       "cpio"
     ]
