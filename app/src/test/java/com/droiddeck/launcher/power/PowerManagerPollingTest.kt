@@ -24,7 +24,14 @@ class PowerManagerPollingTest {
     fun tearDown() {
         SessionState.suspended = false
         PowerManager.ui.sleep = false
+        PowerManager.screenOnOverride = null
         PowerManager.onSessionStop(RuntimeEnvironment.getApplication())
+        PowerManager.writer = null
+        PowerManager.fs = RealSysFs
+        PowerManager.ui.hardware = null
+        PowerManager.ui.paused = null
+        PowerManager.ui.foreignPending = false
+        PowerStore.setSnapshot(RuntimeEnvironment.getApplication(), null)
     }
 
     @Test
@@ -118,5 +125,120 @@ class PowerManagerPollingTest {
         PowerManager.onSessionStop(context)
         assertFalse(PowerManager.hasStepTask())
         assertFalse(PowerManager.hasFrameTask())
+    }
+
+    @Test
+    fun failedSleepWriteRetriesUntilRefusedAndSuccessfulSleepSkipsRedundantChecks() {
+        val context = RuntimeEnvironment.getApplication()
+        val hw = Hardware(listOf(Cluster(0, "0-3", listOf(500_000, 1_200_000, 2_000_000))), null, emptyList())
+        var curMax = 2_000_000
+        var acceptWrites = false
+        var ceilingReads = 0
+        val fakeFs = object : SysFs {
+            override fun read(path: String): String? = when (path) {
+                PowerNodes.scalingMax(0) -> { ceilingReads++; curMax.toString() }
+                PowerNodes.scalingMin(0) -> "500000"
+                else -> null
+            }
+            override fun list(path: String): List<String> = emptyList()
+        }
+        val fakeWriter = object : PowerWriter {
+            override val access = PowerAccess.ROOT
+            override fun exec(command: String): String? = ""
+            override fun run(script: String): Boolean {
+                if (acceptWrites && "500000" in script) curMax = 500_000
+                return acceptWrites
+            }
+            override fun readMany(paths: List<String>, op: String): Map<String, String?> =
+                paths.associateWith { "644" }
+        }
+
+        PowerManager.appContext = context
+        PowerManager.fs = fakeFs
+        PowerManager.writer = fakeWriter
+        PowerManager.ui.hardware = hw
+        PowerManager.ui.sleep = true
+        PowerManager.ui.paused = null
+        PowerManager.ui.foreignPending = false
+        PowerManager.screenOnOverride = { false }
+        SessionState.suspended = true
+
+        // Three failed sleep limit writes must keep retrying until PowerPause.REFUSED.
+        PowerManager.step()
+        assertNull(PowerManager.ui.paused)
+        PowerManager.step()
+        assertNull(PowerManager.ui.paused)
+        PowerManager.step()
+        assertEquals(PowerPause.REFUSED, PowerManager.ui.paused)
+
+        // Reset and verify a successful sleep write suppresses redundant polling while display stays off.
+        acceptWrites = true
+        PowerManager.onSessionStop(context)
+        PowerManager.appContext = context
+        PowerManager.fs = fakeFs
+        PowerManager.writer = fakeWriter
+        PowerManager.ui.hardware = hw
+        PowerManager.ui.sleep = true
+        PowerManager.ui.paused = null
+        PowerManager.step()
+        assertEquals(500_000, curMax)
+        val readsAfterApply = ceilingReads
+        PowerManager.step()
+        assertEquals(readsAfterApply, ceilingReads)
+    }
+
+    @Test
+    fun wakeFromSuspendedSleepDetectsForeignCeilingChangeAndSkipsRestore() {
+        val context = RuntimeEnvironment.getApplication()
+        val hw = Hardware(listOf(Cluster(0, "0-3", listOf(500_000, 1_200_000, 2_000_000))), null, emptyList())
+        var curMax = 2_000_000
+        var screenOn = false
+        val scripts = mutableListOf<String>()
+        val fakeFs = object : SysFs {
+            override fun read(path: String): String? = when (path) {
+                PowerNodes.scalingMax(0) -> curMax.toString()
+                PowerNodes.scalingMin(0) -> "500000"
+                else -> null
+            }
+            override fun list(path: String): List<String> = emptyList()
+        }
+        val fakeWriter = object : PowerWriter {
+            override val access = PowerAccess.ROOT
+            override fun exec(command: String): String? = ""
+            override fun run(script: String): Boolean {
+                scripts += script
+                if (PowerNodes.scalingMax(0) in script) {
+                    Regex("echo (\\d+) > ${Regex.escape(PowerNodes.scalingMax(0))}").find(script)
+                        ?.groupValues?.get(1)?.toIntOrNull()?.let { curMax = it }
+                }
+                return true
+            }
+            override fun readMany(paths: List<String>, op: String): Map<String, String?> =
+                paths.associateWith { "644" }
+        }
+
+        PowerManager.appContext = context
+        PowerManager.fs = fakeFs
+        PowerManager.writer = fakeWriter
+        PowerManager.ui.hardware = hw
+        PowerManager.ui.sleep = true
+        PowerManager.ui.paused = null
+        PowerManager.ui.foreignPending = false
+        PowerManager.screenOnOverride = { screenOn }
+        SessionState.suspended = true
+
+        PowerManager.step()
+        assertEquals(500_000, curMax)
+
+        // Another tuner changes the ceiling while the display is off.
+        curMax = 1_200_000
+        scripts.clear()
+        screenOn = true
+        PowerManager.step()
+
+        assertEquals(PowerPause.SOMETHING_ELSE, PowerManager.ui.paused)
+        assertEquals(1_200_000, curMax)
+        assertFalse(scripts.any { "echo 2000000 >" in it })
+        assertNull(PowerStore.snapshot(context))
     }
 }

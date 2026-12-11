@@ -96,15 +96,17 @@ object PowerManager {
     @Volatile private var needAutoFrames = false
     @Volatile private var stepTask: ScheduledFuture<*>? = null
     @Volatile private var frameTask: ScheduledFuture<*>? = null
-    @Volatile private var appContext: Context? = null
+    @Volatile internal var appContext: Context? = null
     @Volatile private var steamGame: String? = null
     private var lastScene = PowerScene.NONE
+    private var sleepApplied = false
     private var ownershipLost = false
     @Volatile private var targetListener: (Int) -> Unit = {}
     @Volatile private var decision: ForeignChoice? = null
 
-    private var writer: PowerWriter? = null
-    private var fs: SysFs = RealSysFs
+    internal var writer: PowerWriter? = null
+    internal var fs: SysFs = RealSysFs
+    internal var screenOnOverride: ((Context) -> Boolean)? = null
     private var fanInfo: FanInfo? = null
     private var sensors: PowerSensors? = null
 
@@ -215,6 +217,7 @@ object PowerManager {
         synchronized(scheduleLock) {
             sessionActive = true
             needAutoFrames = false
+            sleepApplied = false
             stepTask?.cancel(false)
             frameTask?.cancel(false)
             stepTask = null
@@ -423,6 +426,7 @@ object PowerManager {
 
     /** Any display that is on counts, so a game shown on an external display is not put to sleep with the phone. */
     private fun screenOn(context: Context): Boolean {
+        screenOnOverride?.let { return it(context) }
         if (context.getSystemService(android.os.PowerManager::class.java)?.isInteractive != false) return true
         val displays = context.getSystemService(android.hardware.display.DisplayManager::class.java)?.displays.orEmpty()
         return displays.any { it.state == android.view.Display.STATE_ON }
@@ -439,7 +443,7 @@ object PowerManager {
         while (buckets.size > (4 * SECOND_MS / TICK_MS).toInt()) buckets.pollFirst()
     }
 
-    private fun step() {
+    internal fun step() {
         val context = appContext ?: return
         val suspended = SessionState.suspended
         if (suspended) {
@@ -453,6 +457,8 @@ object PowerManager {
             val screenOn = screenOn(context)
             if (screenOn) {
                 if (lastScene == PowerScene.SLEEP) {
+                    sleepApplied = false
+                    checkForeignOwnership(context, hw, w)
                     if (saved != null) restore(context, endPause = false)
                     lastScene = PowerScene.NONE
                     ui.asleep = false
@@ -460,7 +466,7 @@ object PowerManager {
                 }
                 return
             }
-            if (lastScene == PowerScene.SLEEP && ui.active) return
+            if (lastScene == PowerScene.SLEEP && sleepApplied) return
         } else {
             GameSpaceFan.update(context, gameRunning())
         }
@@ -476,6 +482,7 @@ object PowerManager {
         if (scene != lastScene) {
             Log.i(TAG, "scene $lastScene -> $scene")
             lastScene = scene
+            if (scene != PowerScene.SLEEP) sleepApplied = false
         }
         ui.onMenus = scene == PowerScene.MENUS
         ui.asleep = scene == PowerScene.SLEEP
@@ -507,6 +514,28 @@ object PowerManager {
             return
         }
         if (ui.paused != null) return
+        if (checkForeignOwnership(context, hw, w)) return
+        if (saved == null && !begin(context, hw, w)) return
+        val key = "${config.mode}.${config.bias}.${config.targetFps}.$game.$scene"
+        if (key != configKey) {
+            configKey = key
+            governor = null
+            fanApplied = Int.MIN_VALUE
+            if (config.mode == PowerMode.AUTO && scene == PowerScene.GAME) targetListener(config.targetFps) else targetListener(0)
+        }
+        val wanted = when (config.mode) {
+            PowerMode.AUTO -> auto(context, hw, config)
+            PowerMode.CUSTOM -> custom(hw, config)
+        }
+        val limitsApplied = applyLimits(hw, w, wanted)
+        applyGovernor(context, hw, w, if (config.mode == PowerMode.CUSTOM) config.governor else null)
+        applyDeviceMode(context, w, config.performanceMode)
+        applyFan(context, w, config)
+        sleepApplied = scene == PowerScene.SLEEP && limitsApplied
+        ui.active = true
+    }
+
+    private fun checkForeignOwnership(context: Context, hw: Hardware, w: PowerWriter): Boolean {
         val read = HardwareProbe.ceilings(fs, hw)
         if (read != null) ui.current = ui.current?.let { merge(it, read) } ?: read
         val last = applied
@@ -522,25 +551,9 @@ object PowerManager {
                 watch(hw, w, owned, launch = false)
             }
             Log.w(TAG, "a limit was changed by something else; stopped writing and left the limits to it")
-            return
+            return true
         }
-        if (saved == null && !begin(context, hw, w)) return
-        val key = "${config.mode}.${config.bias}.${config.targetFps}.$game.$scene"
-        if (key != configKey) {
-            configKey = key
-            governor = null
-            fanApplied = Int.MIN_VALUE
-            if (config.mode == PowerMode.AUTO && scene == PowerScene.GAME) targetListener(config.targetFps) else targetListener(0)
-        }
-        val wanted = when (config.mode) {
-            PowerMode.AUTO -> auto(context, hw, config)
-            PowerMode.CUSTOM -> custom(hw, config)
-        }
-        applyLimits(hw, w, wanted)
-        applyGovernor(context, hw, w, if (config.mode == PowerMode.CUSTOM) config.governor else null)
-        applyDeviceMode(context, w, config.performanceMode)
-        applyFan(context, w, config)
-        ui.active = true
+        return false
     }
 
     /** Records everything that is about to change. False when it could not be read, and then nothing is written. */
@@ -674,9 +687,9 @@ object PowerManager {
         return AutoSample(fps, late, pressure, ui.live.socC ?: 0.0, ui.live.batteryC)
     }
 
-    private fun applyLimits(hw: Hardware, w: PowerWriter, wanted: Limits) {
-        if (wanted == applied) return
-        val before = saved ?: return
+    private fun applyLimits(hw: Hardware, w: PowerWriter, wanted: Limits): Boolean {
+        if (wanted == applied) return true
+        val before = saved ?: return false
         val ok = w.run(PowerScripts.limits(hw, wanted, applied ?: before.limits, before.modes).joinToString("\n"))
         val read = HardwareProbe.ceilings(fs, hw)
         if (!ok || read == null || !sameCeilings(read, wanted)) {
@@ -685,11 +698,12 @@ object PowerManager {
                 ui.paused = PowerPause.REFUSED
                 Log.w(TAG, "the limits were not accepted; stopped writing")
             }
-            return
+            return false
         }
         refused = 0
         applied = wanted
         ui.current = ui.current?.let { merge(it, read) } ?: read
+        return true
     }
 
     private fun applyGovernor(context: Context, hw: Hardware, w: PowerWriter, wanted: String?) {
@@ -778,6 +792,7 @@ object PowerManager {
         } else if (before != null) ok = false
         val wasActive = before != null
         ownershipLost = false
+        sleepApplied = false
         // A pause lasts until the user resumes, the session ends or the user changes the decision; a game change keeps it.
         if (endPause) ui.paused = null
         appliedDeviceMode = null
