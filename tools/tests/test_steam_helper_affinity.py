@@ -11,9 +11,15 @@ WRAPPER = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/d
 
 
 class SteamHelperAffinityTest(unittest.TestCase):
-    def launch(self, status, form="helper", configured=True):
+    def launch(self, status, form="helper", configured=True, capacities=None):
         with tempfile.TemporaryDirectory(prefix="droiddeck-helper-") as temporary:
             root = Path(temporary)
+            cpus = root / "cpu"
+            cpus.mkdir()
+            for index, capacity in enumerate(capacities or []):
+                (cpus / f"cpu{index}").mkdir()
+                if capacity is not None:
+                    (cpus / f"cpu{index}/cpu_capacity").write_text(f"{capacity}\n", newline="\n")
             helper = root / "steamwebhelper"
             helper.write_text(f"#!{sys.executable}\n" +
                               'import json, os, sys\n'
@@ -27,7 +33,8 @@ class SteamHelperAffinityTest(unittest.TestCase):
                             f'sys.exit({status})\n')
             real.chmod(0o755)
             wrapper = root / "taskset"
-            wrapper.write_text(WRAPPER.read_text().replace("/usr/bin/taskset", shlex.quote(str(real))))
+            wrapper.write_text(WRAPPER.read_text().replace("/usr/bin/taskset", shlex.quote(str(real)))
+                               .replace("/sys/devices/system/cpu", shlex.quote(cpus.as_posix())))
             helper_path = helper
             if form == "alias":
                 helper_path = root / "helper symlink"
@@ -75,6 +82,20 @@ class SteamHelperAffinityTest(unittest.TestCase):
         result, _, starts, args = self.launch(1, "alias")
         self.assertEqual(result.returncode, 23)
         self.assertEqual(starts, [args[2:]])
+
+    def test_helper_runs_on_the_cores_above_the_smallest(self):
+        # Snapdragon 8 Gen 2: CPUs 0-2 little, 3-6 big, 7 prime; Valve's 0x7c would take CPU 2 and skip 7.
+        result, trace, starts, args = self.launch(0, capacities=[280, 280, 280, 855, 855, 855, 855, 1024])
+        self.assertEqual(result.returncode, 23)
+        self.assertEqual(starts, [args[2:]])
+        self.assertEqual(trace[0][:2], ["-p", "0xf8"])
+
+    def test_uniform_or_unreadable_capacity_keeps_valves_mask(self):
+        for capacities in ([1024] * 8, [280, None, 855], []):
+            with self.subTest(capacities=capacities):
+                result, trace, _, _ = self.launch(0, capacities=capacities)
+                self.assertEqual(result.returncode, 23)
+                self.assertEqual(trace[0][:2], ["-p", "0x7c"])
 
     def test_other_taskset_forms_and_targets_pass_through(self):
         for form, configured in [("other", True), ("query", True), ("invalid", True),

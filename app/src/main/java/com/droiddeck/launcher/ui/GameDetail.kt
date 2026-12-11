@@ -43,7 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -296,7 +296,7 @@ internal fun GameDetail(
                     if (frozen != null && !s.shortcutPicker) CompositionLocalProvider(LocalPillButtons provides true) {
                         PrimaryButton(
                             stringResource(R.string.frozen_thaw_game, title), enabled = !s.sessionRunning && !s.busy, main = true,
-                            icon = Icons.Outlined.AcUnit, modifier = Modifier.testTag("thaw-game"),
+                            icon = Icons.Outlined.Restore, modifier = Modifier.testTag("thaw-game"),
                             onClick = { a.onThawSlot(frozen.id) },
                         )
                     }
