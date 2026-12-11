@@ -200,7 +200,12 @@ The bar of the Companion panel gets a Packages button. The panel lists the packa
 
 ### Measured on the Thor (2026-12-11)
 
-The Isaac page with isaacDuo's unchanged Lua mod protocol (played by a mock client inside the guest) drew live state and sent `use_active` and `use_pocket` back. The WebView's renderer process held 16 MiB of its own memory (111 MiB resident, the rest shared WebView library pages). The installed WebView is Chromium 109, so pages must not rely on newer web features.
+The Isaac page with isaacDuo's unchanged Lua mod protocol (played by a mock client inside the guest) drew live state and sent `use_active` and `use_pocket` back.
+
+![The Isaac Duo page in the Companion panel](evidence/companion-package-isaac-page-thor-2026-12-11.png)
+![The package list over a running game](evidence/companion-package-list-thor-2026-12-11.png)
+
+ The WebView's renderer process held 16 MiB of its own memory (111 MiB resident, the rest shared WebView library pages). The installed WebView is Chromium 109, so pages must not rely on newer web features.
 
 ### Not done yet
 
