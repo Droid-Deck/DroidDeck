@@ -80,11 +80,20 @@ static void sleep_us(uint64_t us) {
     sleep_until(now_ns() + us * 1000ull);
 }
 
+/* The client and compositors allocate on the thread that draws: emptying ahead of one hero image held a
+ * Big Picture frame for about 850 ms (1-2 presses in 20 at 1080p), and their growth is small and bounded. */
+static int draws_the_ui(void) {
+    static const char *const names[] = {"steamwebhelper", "steam", "gamescope", "Xwayland"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (strcmp(program_invocation_short_name, names[i]) == 0) return 1;
+    return 0;
+}
+
 static int enabled(void) {
     if (state == 0) {
         // only in a session that can be frozen, where a thaw writes its memory back at once; others allocate as before
         const char *on = getenv("DD_SNAPSHOTS"), *v = getenv("DD_KGSL_PACE");
-        state = on == NULL || on[0] != '1' || (v != NULL && v[0] == '0') ? -1 : 1;
+        state = on == NULL || on[0] != '1' || (v != NULL && v[0] == '0') || draws_the_ui() ? -1 : 1;
     }
     return state > 0;
 }
