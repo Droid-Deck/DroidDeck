@@ -961,6 +961,9 @@
     <string name="setup_home_game_space_first">Di Tambahkan Game, setel DroidDeck ke Sertakan</string>
     <string name="setup_orientation">Orientasi</string>
     <string name="setup_launcher_orientation">Orientasi peluncur</string>
+    <string name="setup_android_app_display">Layar aplikasi Android</string>
+    <string name="setup_android_app_display_hint">Menggunakan layar utama jika layar sekunder tidak tersedia.</string>
+    <string name="setup_android_app_display_ask">Tanya</string>
     <string name="setup_launcher_orientation_auto">Ikuti rotasi perangkat</string>
     <string name="setup_orientation_portrait">Potret</string>
     <string name="setup_session_orientation">Orientasi sesi</string>

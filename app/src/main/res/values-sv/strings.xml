@@ -964,6 +964,9 @@
     <string name="setup_home_game_space_first">Under Lägg till spel ställer du DroidDeck på Inkludera</string>
     <string name="setup_orientation">Orientering</string>
     <string name="setup_launcher_orientation">Launcherns orientering</string>
+    <string name="setup_android_app_display">Skärm för Android-appar</string>
+    <string name="setup_android_app_display_hint">Använder den primära skärmen om ingen sekundär skärm är tillgänglig.</string>
+    <string name="setup_android_app_display_ask">Fråga</string>
     <string name="setup_launcher_orientation_auto">Följ enhetens rotation</string>
     <string name="setup_orientation_portrait">Stående</string>
     <string name="setup_session_orientation">Sessionens orientering</string>

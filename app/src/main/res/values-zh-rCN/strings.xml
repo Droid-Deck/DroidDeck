@@ -961,6 +961,9 @@
     <string name="setup_home_game_space_first">请在“添加游戏”中将 DroidDeck 设为“包含”</string>
     <string name="setup_orientation">屏幕方向</string>
     <string name="setup_launcher_orientation">启动器方向</string>
+    <string name="setup_android_app_display">Android 应用屏幕</string>
+    <string name="setup_android_app_display_hint">没有可用的副屏幕时使用主屏幕。</string>
+    <string name="setup_android_app_display_ask">询问</string>
     <string name="setup_launcher_orientation_auto">跟随设备旋转</string>
     <string name="setup_orientation_portrait">竖屏</string>
     <string name="setup_session_orientation">会话方向</string>

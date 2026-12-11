@@ -964,6 +964,9 @@
     <string name="setup_home_game_space_first">Zet DroidDeck bij Games toevoegen op Opnemen</string>
     <string name="setup_orientation">Oriëntatie</string>
     <string name="setup_launcher_orientation">Oriëntatie van launcher</string>
+    <string name="setup_android_app_display">Scherm voor Android-apps</string>
+    <string name="setup_android_app_display_hint">Gebruikt het hoofdscherm als er geen tweede scherm beschikbaar is.</string>
+    <string name="setup_android_app_display_ask">Vragen</string>
     <string name="setup_launcher_orientation_auto">Apparaatrotatie volgen</string>
     <string name="setup_orientation_portrait">Staand</string>
     <string name="setup_session_orientation">Oriëntatie van sessie</string>

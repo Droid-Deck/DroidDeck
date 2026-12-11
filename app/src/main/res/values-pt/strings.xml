@@ -966,6 +966,9 @@
     <string name="setup_home_game_space_first">Em Adicionar jogos, defina o DroidDeck como Incluir</string>
     <string name="setup_orientation">Orientação</string>
     <string name="setup_launcher_orientation">Orientação do launcher</string>
+    <string name="setup_android_app_display">Tela dos apps Android</string>
+    <string name="setup_android_app_display_hint">Usa a tela principal se nenhuma tela secundária estiver disponível.</string>
+    <string name="setup_android_app_display_ask">Perguntar</string>
     <string name="setup_launcher_orientation_auto">Seguir a rotação do dispositivo</string>
     <string name="setup_orientation_portrait">Retrato</string>
     <string name="setup_session_orientation">Orientação da sessão</string>

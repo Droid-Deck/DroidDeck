@@ -964,6 +964,9 @@
     <string name="setup_home_game_space_first">Aseta Lisää pelejä -kohdassa DroidDeck tilaan Sisällytä</string>
     <string name="setup_orientation">Suunta</string>
     <string name="setup_launcher_orientation">Käynnistimen suunta</string>
+    <string name="setup_android_app_display">Android-sovellusten näyttö</string>
+    <string name="setup_android_app_display_hint">Käyttää ensisijaista näyttöä, jos toista näyttöä ei ole saatavilla.</string>
+    <string name="setup_android_app_display_ask">Kysy</string>
     <string name="setup_launcher_orientation_auto">Seuraa laitteen kiertoa</string>
     <string name="setup_orientation_portrait">Pystysuunta</string>
     <string name="setup_session_orientation">Istunnon suunta</string>
