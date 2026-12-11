@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import runpy
+import shlex
 import tempfile
 import time
 import unittest
@@ -905,10 +906,15 @@ def gone(pid):
 
 
 class ClientLibraryTest(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("DD_STEAMCLIENT", None)
+        os.environ.pop("DD_STEAMCLIENT_FROM", None)
+
     def test_the_selected_client_supplies_its_own_library(self):
-        with patch.dict(os.environ, clear=False) as env:
-            env.pop("DD_STEAMCLIENT_FROM", None)
-            self.assertEqual(Path("/steam/steamrtarm64/steamclient.so"), imports.client_library("/steam"))
+        self.assertEqual(Path("/steam/steamrtarm64/steamclient.so"), imports.client_library("/steam"))
 
     def test_another_client_is_reached_through_the_library_its_build_names(self):
         with patch.dict(os.environ, {"DD_STEAMCLIENT_FROM": "echo /matched/linuxarm64"}):
@@ -921,7 +927,7 @@ class ClientLibraryTest(unittest.TestCase):
     def test_a_selection_past_its_deadline_is_stopped_with_everything_it_started(self):
         with tempfile.TemporaryDirectory() as work:
             pid = Path(work) / "pid"
-            source = f"sh -c 'sleep 30 & echo $! > {pid}; wait'"
+            source = f"""sh -c 'sleep 30 & echo $! > "$1"; wait' sh {shlex.quote(str(pid))}"""
             with patch.dict(os.environ, {"DD_STEAMCLIENT_FROM": source}), patch.object(imports, "SDK_DEADLINE", 1):
                 with self.assertRaises(RuntimeError):
                     imports.client_library("/steam")
