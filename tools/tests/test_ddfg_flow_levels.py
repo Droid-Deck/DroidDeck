@@ -256,6 +256,7 @@ uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer c, const VkImage *i, const VkIma
 void fge_lsfg_npu_queue_drop(void) {}
 int fge_lsfg_npu_answer_fd(void) { return -1; }
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) { (void)cb; }
+void fge_lsfg_npu_t2_set_rot(int rot) { (void)rot; }
 int fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h) { (void)w; (void)h; return 0; }
 int fge_lsfg_npu_t2_submit(const fge_t2_buf *in, VkFence f, uint32_t w, uint32_t h,
                            uint32_t planned, uint32_t serial) {
@@ -382,6 +383,11 @@ int main(void) {
             )
             (folder / "android/native_window.h").write_text("typedef struct ANativeWindow ANativeWindow;\n")
             (folder / "android/hardware_buffer.h").write_text("typedef struct AHardwareBuffer AHardwareBuffer;\n")
+            (folder / "sys").mkdir()
+            (folder / "sys/system_properties.h").write_text(
+                "#define PROP_VALUE_MAX 92\n"
+                "static inline int __system_property_get(const char *name, char *value) { (void)name; value[0] = 0; return 0; }\n"
+            )
             (folder / "harness.c").write_text(harness)
             binary = folder / "bridge_test"
             build = subprocess.run([
