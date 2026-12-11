@@ -243,6 +243,7 @@ else
             put tools/linuxfs/desktop/firefox-droiddeck.js \
                 "$d/usr/lib/firefox/defaults/pref/droiddeck.js"
 
+            bash tools/tegra/prepare-virgl.sh app/src/main/jniLibs/arm64-v8a "$d/usr/local/share/licenses/droiddeck-tegra"
             READELF=aarch64-linux-gnu-readelf bash tools/linuxfs/check-preloads.sh "$d"
         '
 
