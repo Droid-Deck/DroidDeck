@@ -265,6 +265,12 @@ device:
 - The app and its workers are at 0 while the session's activity is the top one. With the second
   screen's own launcher focused they are at 50 (a visible activity with a foreground service that
   was on top), inside the range the critical event kills. An app cannot keep 0 without the focus.
+- The event's first victims include that launcher (100). Android restarts it on its screen and it
+  takes the focus about 0.5 s later, which drops the session to 50 and gets it killed about 0.3 s
+  after that. While the session runs and memory stalls (PSI `full` avg10 of 0.5 or more), the
+  session's activity therefore moves its task back to the front whenever it loses the focus, at
+  most once every 250 ms. It does not while the session is in picture-in-picture or the session's
+  typing window holds the focus, and leaves the focus alone when memory does not stall.
 
 What a game does to the zone, measured with a probe that takes GPU memory through the same ioctl:
 
