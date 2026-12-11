@@ -44,6 +44,14 @@ class StorageScanTest {
         assertTrue(StorageScan.measureFolder(tmp.newFolder("empty")) != null)
     }
 
+    @Test fun aSubfolderThatCannotBeListedFailsTheMeasurementUntilItCanBe() {
+        val game = tmp.newFolder("Game")
+        val nested = File(game, "data").apply { mkdirs() }
+        File(nested, "pak.bin").writeBytes(ByteArray(8192))
+        assertEquals(null, StorageScan.measureFolder(game) { if (it == nested) null else it.list() })
+        assertTrue(StorageScan.measureFolder(game) != null)
+    }
+
     private fun manifest(id: Int, dir: String) = "\"appid\" \"$id\"\n\"StateFlags\" \"4\"\n\"installdir\" \"$dir\"\n"
 
     @Test fun eachClientsLeftoversAreCheckedAgainstItsOwnGames() {

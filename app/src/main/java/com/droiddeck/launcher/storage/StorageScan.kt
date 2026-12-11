@@ -97,18 +97,30 @@ class StorageReport(
 }
 
 object StorageScan {
-    private class Walker {
+    private class Walker(private val list: (File) -> Array<String>? = { it.list() }) {
         private val seen = HashSet<Long>()
         val known = HashMap<String, Long>()
+        /** Something other than an entry vanishing mid-walk could not be read, so the total is short. */
+        var failed = false
+            private set
 
         fun size(file: File): Long {
             known[file.path]?.let { return it }
-            val st = try { Os.lstat(file.path) } catch (e: Exception) { return 0 }
+            val st = try {
+                Os.lstat(file.path)
+            } catch (e: Exception) {
+                if ((e as? android.system.ErrnoException)?.errno != OsConstants.ENOENT) failed = true
+                return 0
+            }
             if (st.st_nlink > 1 && !OsConstants.S_ISDIR(st.st_mode)) {
                 if (!seen.add(st.st_ino xor (st.st_dev shl 40))) return 0
             }
             var total = st.st_blocks * 512
-            if (OsConstants.S_ISDIR(st.st_mode)) file.list()?.forEach { total += size(File(file, it)) }
+            if (OsConstants.S_ISDIR(st.st_mode)) {
+                val names = list(file)
+                if (names == null && file.exists()) failed = true
+                names?.forEach { total += size(File(file, it)) }
+            }
             return total
         }
 
@@ -119,8 +131,13 @@ object StorageScan {
 
     fun measure(file: File): Long = Walker().measure(file)
 
-    /** Null when [dir] cannot be listed, so an unreadable or ejected card is not taken for an empty folder. */
-    fun measureFolder(dir: File): Long? = if (dir.list() == null) null else measure(dir)
+    /** Null when [dir] or anything in it could not be read, so an unreadable or ejected card is not taken for a smaller folder. */
+    fun measureFolder(dir: File, list: (File) -> Array<String>? = { it.list() }): Long? {
+        if (list(dir) == null) return null
+        val walker = Walker(list)
+        val total = walker.measure(dir)
+        return if (walker.failed || list(dir) == null) null else total
+    }
 
     fun sizeKey(manifest: SteamStorage.Manifest) = "${manifest.file.path}|${manifest.file.lastModified()}"
 
