@@ -74,6 +74,11 @@ static int poll(struct pollfd *p, unsigned n, int timeout) {
 }
 static int fcntl(int fd, int cmd, int arg) { (void)cmd; (void)arg; dup_of[next_dup] = fd; return next_dup++; }
 static int close(int fd) { closed[fd]++; return 0; }
+struct dd_frame_acquire { int fd_plus_one; };
+static void dd_frame_acquire_clear(struct dd_frame_acquire *f) {
+    if (f->fd_plus_one) close(f->fd_plus_one - 1);
+    f->fd_plus_one = 0;
+}
 
 struct wl_event_source { int fd; int (*fd_cb)(int, uint32_t, void *); int (*timer_cb)(void *); void *data; int armed_ms, removed; };
 struct wl_event_loop;
@@ -121,6 +126,7 @@ struct surface {
     struct wl_resource *resource, *xdg_toplevel;
     int toplevel_committed;
     struct wl_resource *pending_buffer;
+    struct dd_frame_acquire pending_frame_acquire;
     struct wl_listener pending_buffer_destroy;
     int pending_attach, pending_src_set, pending_dst_set, pending_opaque_set;
     float pending_src[4];
@@ -146,6 +152,7 @@ FUNCTIONS
 
 static void surface_state_apply(struct surface *s, struct surface_state *st) {
     (void)s;
+    dd_frame_acquire_clear(&st->frame_acquire);
     applies++;
     applied_attach = st->attach;
     applied_buffer = st->attach ? st->buffer : NULL;

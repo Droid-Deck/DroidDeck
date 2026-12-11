@@ -16,6 +16,7 @@ struct VkTable {
     PFN_vkGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties;
     PFN_vkGetPhysicalDeviceSurfaceSupportKHR GetPhysicalDeviceSurfaceSupportKHR;
     PFN_vkGetPhysicalDeviceFormatProperties GetPhysicalDeviceFormatProperties;
+    PFN_vkGetPhysicalDeviceImageFormatProperties GetPhysicalDeviceImageFormatProperties;
     PFN_vkGetPhysicalDeviceFeatures2 GetPhysicalDeviceFeatures2;
     PFN_vkCreateDevice CreateDevice;
     PFN_vkDestroySurfaceKHR DestroySurfaceKHR;
@@ -54,6 +55,7 @@ struct VkTable {
     PFN_vkBindImageMemory BindImageMemory;
     PFN_vkGetBufferMemoryRequirements GetBufferMemoryRequirements;
     PFN_vkGetImageMemoryRequirements GetImageMemoryRequirements;
+    PFN_vkGetImageSubresourceLayout GetImageSubresourceLayout;
     PFN_vkCreateDescriptorSetLayout CreateDescriptorSetLayout;
     PFN_vkDestroyDescriptorSetLayout DestroyDescriptorSetLayout;
     PFN_vkCreateDescriptorPool CreateDescriptorPool;
@@ -92,6 +94,7 @@ struct VkTable {
     PFN_vkCmdClearColorImage CmdClearColorImage;
     PFN_vkResetDescriptorPool ResetDescriptorPool;
     PFN_vkCmdCopyBufferToImage CmdCopyBufferToImage;
+    PFN_vkCmdCopyImageToBuffer CmdCopyImageToBuffer;
     PFN_vkCreateSampler CreateSampler;
     PFN_vkDestroySampler DestroySampler;
     PFN_vkCreateSemaphore CreateSemaphore;
@@ -103,4 +106,5 @@ struct VkTable {
     PFN_vkGetFenceStatus GetFenceStatus;
 
     PFN_vkGetAndroidHardwareBufferPropertiesANDROID GetAndroidHardwareBufferPropertiesANDROID;
+    PFN_vkGetMemoryFdPropertiesKHR GetMemoryFdPropertiesKHR;
 };

@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.annotation.StringRes
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.session.ProtonDefault
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.storage.SteamStorage
 import com.droiddeck.launcher.stores.CatalogItem
@@ -17,6 +18,7 @@ import com.droiddeck.launcher.stores.StoreAccounts
 import com.droiddeck.launcher.stores.StoreBackend
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import com.droiddeck.launcher.stores.StoreInstalls
+import com.droiddeck.launcher.stores.StoreLibraryCache
 import com.droiddeck.launcher.stores.StoreSizes
 import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.download.DownloadEntry
@@ -29,6 +31,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Games land in the active client's own libraries, registered as the client does, and only while no session can run the client. */
 internal object SteamStore {
@@ -43,12 +46,17 @@ internal object SteamStore {
     /** InvalidPassword, AccessDenied, AccountNotFound, Revoked, Expired, AccountLogonDenied. */
     private val REFUSALS = setOf(5, 15, 18, 26, 27, 63)
 
-    class Plan(val installDir: String, val downloadBytes: Long, val installBytes: Long, val buildId: String, val linuxBuild: Boolean) {
+    class Plan(
+        val installDir: String, val downloadBytes: Long, val installBytes: Long, val buildId: String, val linuxBuild: Boolean,
+        val linuxArm64: Boolean = false,
+    ) {
         companion object {
             fun of(json: JSONObject): Plan? {
                 if (!json.optBoolean("ok")) return null
                 val dir = json.optString("installDir").takeIf { SteamStore.validDir(it) } ?: return null
-                return Plan(dir, json.optLong("downloadBytes"), json.optLong("installBytes"), json.optString("buildId"), json.optBoolean("linuxBuild"))
+                return Plan(dir, json.optLong("downloadBytes"), json.optLong("installBytes"), json.optString("buildId"), json.optBoolean("linuxBuild"),
+                    json.optBoolean("linuxArm64"),
+                )
             }
         }
     }
@@ -59,6 +67,13 @@ internal object SteamStore {
     private val plans = ConcurrentHashMap<Int, Pair<String, Plan>>()
     private val work = Executors.newSingleThreadExecutor { r -> Thread(r, "steam-store") }
     @Volatile private var rejectedThisRun: String? = null
+    /** Bumped when the account changes, so a library fetched for the previous one is neither shown nor cached. */
+    private val accountGeneration = AtomicInteger()
+
+    internal fun forgetLibrary(context: Context) {
+        accountGeneration.incrementAndGet()
+        StoreLibraryCache.clear(context, Store.STEAM)
+    }
 
     fun key(appId: Int): String = "${Store.STEAM.id}:$appId"
 
@@ -115,6 +130,7 @@ internal object SteamStore {
         else StoreAccounts.write(context, Store.STEAM, JSONObject().put("display_name", saved.name).put("steam_id", saved.id))
         plans.clear()
         SteamEngine.forget()
+        forgetLibrary(context)
         StoresState.post {
             StoresState.library.remove(Store.STEAM)
             StoresState.problems.remove(Store.STEAM)
@@ -130,6 +146,7 @@ internal object SteamStore {
         rejectedThisRun = print
         if (error in SIGNED_OUT) prefs(context).edit().putString("rejected", print).apply()
         StoreAccounts.clear(context, Store.STEAM)
+        forgetLibrary(context)
         StoresState.logLine("Steam: the saved sign-in was not accepted ($error)")
         StoresState.post {
             StoresState.accounts.remove(Store.STEAM)
@@ -151,25 +168,33 @@ internal object SteamStore {
         val app = context.applicationContext
         if (force) plans.clear()
         work.execute {
+            val gen = accountGeneration.get()
+            // The engine signs in to Steam before it lists the games, which takes seconds; the last list shows meanwhile.
+            StoreLibraryCache.load(app, Store.STEAM)?.let { cached ->
+                post(gen) { if (StoresState.library[Store.STEAM] == null) StoresState.library[Store.STEAM] = cached }
+            }
             val answer = SteamEngine.library(app)
             if (!answer.optBoolean("ok")) {
                 val error = answer.optString("error")
                 if (isSignInError(error)) signInFailed(app, error)
-                else StoresState.post {
+                else post(gen) {
                     StoresState.problems[Store.STEAM] = errorText(app, answer)
-                    StoresState.library[Store.STEAM] = emptyList()
+                    if (StoresState.library[Store.STEAM] == null) StoresState.library[Store.STEAM] = emptyList()
                 }
                 return@execute
             }
             val art = runCatching { Library.steamLibraryArt(app).toMap() }.getOrDefault(emptyMap())
             val items = items(answer.optJSONArray("games"), art)
             StoresState.logLine("Steam: library has ${items.size} games")
-            StoresState.post {
+            post(gen) {
                 StoresState.problems.remove(Store.STEAM)
                 StoresState.library[Store.STEAM] = items
             }
+            StoreLibraryCache.save(app, Store.STEAM, items) { accountGeneration.get() == gen }
         }
     }
+
+    private fun post(gen: Int, block: () -> Unit) = StoresState.post { if (accountGeneration.get() == gen) block() }
 
     private fun items(games: JSONArray?, art: Map<Int, File>): List<CatalogItem> {
         val out = ArrayList<CatalogItem>()
@@ -199,14 +224,54 @@ internal object SteamStore {
             if (isSignInError(error)) signInFailed(context, error)
             Plan.of(answer)?.also { plans[appId] = language to it } ?: return null to answer
         }
-        if (plan.linuxBuild && !protonMapped(context, appId)) return null to SteamEngine.failure(LINUX_BUILD)
+        if (plan.linuxBuild && linuxBuildRoute(context, appId, plan) == LinuxBuildRoute.REFUSE) return null to SteamEngine.failure(LINUX_BUILD)
         return plan to JSONObject().put("ok", true)
     }
 
-    /** The engine installs the Windows depots; a game with a Linux build gets those from the client only when it is mapped to a Proton. */
-    private fun protonMapped(context: Context, appId: Int): Boolean {
-        val config = runCatching { File(SteamClient.root(context), "config/config.vdf").readText() }.getOrNull() ?: return false
-        return SteamStorage.compatMappings(config)[appId.toString()]?.contains("proton", ignoreCase = true) == true
+    internal enum class LinuxBuildRoute { PROTON, DEFAULT_PROTON, REFUSE }
+
+    /** A per-game request the guest has not applied yet: none, follow the default, or a Proton it lists or does not. */
+    internal enum class PendingPick { NONE, DEFAULT, LISTED, UNLISTED }
+
+    /**
+     * The engine installs the Windows depots; a game with a Linux build gets those from the client only when it is mapped
+     * to a Proton. The arm64 client's mappings are written from the app's per-game requests before the client starts, but
+     * a pick of a Proton the guest does not list stays pending and maps nothing, and the guest drops a follow-the-default
+     * mapping from a game whose Linux build runs natively on arm64.
+     */
+    internal fun linuxBuildRoute(mapping: String?, pick: PendingPick, arm64Client: Boolean, arm64Build: Boolean): LinuxBuildRoute = when {
+        mapping?.contains("proton", ignoreCase = true) == true -> LinuxBuildRoute.PROTON
+        !arm64Client || pick == PendingPick.UNLISTED -> LinuxBuildRoute.REFUSE
+        pick == PendingPick.LISTED -> LinuxBuildRoute.PROTON
+        arm64Build -> LinuxBuildRoute.REFUSE
+        pick == PendingPick.DEFAULT -> LinuxBuildRoute.PROTON
+        mapping.isNullOrEmpty() -> LinuxBuildRoute.DEFAULT_PROTON
+        else -> LinuxBuildRoute.REFUSE
+    }
+
+    private fun linuxBuildRoute(context: Context, appId: Int, plan: Plan): LinuxBuildRoute {
+        val config = runCatching { File(SteamClient.root(context), "config/config.vdf").readText() }.getOrNull()
+        val mapping = config?.let { SteamStorage.compatMappings(it)[appId.toString()] }
+        val arm64 = SteamClient.activeArch(context) != SteamClient.X86_64
+        return linuxBuildRoute(mapping, if (arm64) pendingPick(context, appId.toString()) else PendingPick.NONE, arm64, plan.linuxArm64)
+    }
+
+    private fun pendingPick(context: Context, scope: String): PendingPick {
+        if (!ProtonDefault.hasGameRequest(context, scope)) return PendingPick.NONE
+        val choice = ProtonDefault.gameChoice(context, scope) ?: return PendingPick.DEFAULT
+        return if (ProtonDefault.listed(ProtonDefault.state(context), choice)) PendingPick.LISTED else PendingPick.UNLISTED
+    }
+
+    internal fun keepWindowsBuild(context: Context, appId: Int, plan: Plan, library: File) {
+        if (!plan.linuxBuild || installedIn(library, appId) || linuxBuildRoute(context, appId, plan) != LinuxBuildRoute.DEFAULT_PROTON) return
+        if (!ProtonDefault.requestDefaultIfAbsent(context, appId.toString())) return
+        StoresState.logLine("Steam: $appId also has a Linux build; it goes on the default Proton for the Windows build")
+    }
+
+    /** The engine writes no files over an installed build (already installed or left to the client to update), whatever its platform. */
+    private fun installedIn(library: File, appId: Int): Boolean {
+        val acf = File(library, "steamapps/appmanifest_$appId.acf")
+        return acf.isFile && runCatching { SteamStorage.parseManifest(acf, acf.readText())?.installed }.getOrNull() == true
     }
 
     internal fun plannedBytes(context: Context, item: CatalogItem): Long =
@@ -379,7 +444,10 @@ internal object SteamBackend : StoreBackend {
         StoresState.logLine("Steam: sign in from the Steam client")
     }
 
-    override fun signOut(context: Context) = SteamEngine.forget()
+    override fun signOut(context: Context) {
+        SteamEngine.forget()
+        SteamStore.forgetLibrary(context)
+    }
 
     override fun syncLibrary(context: Context, force: Boolean) = SteamStore.syncLibrary(context, force)
 
