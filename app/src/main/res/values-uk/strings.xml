@@ -639,6 +639,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Вимк.</string>
     <string name="perf_gpuclock">Тримати GPU на максимальній частоті</string>
+    <string name="perf_menu_fan_off">Вентилятор вимкнено в меню DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space вмикає вентилятор, поки відкрито DroidDeck. Цей параметр тримає його вимкненим на головному екрані та в меню Steam. Коли починається гра, знову діє налаштування вентилятора Game Space.</string>
     <string name="perf_fixes">Виправлення сеансу</string>
     <string name="perf_sysmem">Turnip: рендеринг через sysmem</string>
     <string name="perf_sysmem_hint">Застосовується до клієнта Steam та ігор. Потрібно для Adreno 710/720/722.</string>

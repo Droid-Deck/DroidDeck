@@ -633,6 +633,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">끄기</string>
     <string name="perf_gpuclock">GPU를 최고 클럭으로 유지</string>
+    <string name="perf_menu_fan_off">DroidDeck 메뉴에서 팬 끄기</string>
+    <string name="perf_menu_fan_off_hint">Game Space는 DroidDeck이 열려 있으면 팬을 돌립니다. 이 옵션은 홈 화면과 Steam 메뉴에서 팬을 꺼 둡니다. 게임이 시작되면 Game Space의 팬 설정이 다시 적용됩니다.</string>
     <string name="perf_fixes">세션 수정</string>
     <string name="perf_sysmem">Turnip: sysmem 렌더링</string>
     <string name="perf_sysmem_hint">Steam 클라이언트와 게임에 적용됩니다. Adreno 710/720/722에 필수입니다.</string>

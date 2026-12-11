@@ -635,6 +635,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Av</string>
     <string name="perf_gpuclock">Hold GPU-en på toppfrekvens</string>
+    <string name="perf_menu_fan_off">Vifte av i DroidDecks menyer</string>
+    <string name="perf_menu_fan_off_hint">Game Space kjører viften når DroidDeck er åpen. Dette holder den av på startskjermen og i Steams menyer. Viftevalget i Game Space gjelder igjen når et spill starter.</string>
     <string name="perf_fixes">Sesjonsfikser</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
     <string name="perf_sysmem_hint">Gjelder Steam-klienten og spill. Påkrevd på Adreno 710/720/722.</string>
