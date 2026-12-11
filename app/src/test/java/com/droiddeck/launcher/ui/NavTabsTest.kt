@@ -170,6 +170,7 @@ class NavTabsTest {
 
     @Test fun storageAndSyncJoinMoreForUsersWithASavedLayout() {
         ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit()
+            .putInt("navTabLayout", 2)
             .putString("navTabOrder", "steam,games,soundtracks,stores,desktop,agent,components,android-apps,setup,updates")
             .putString("navTabShelved", "soundtracks").commit()
         NavTabs.load(ctx)

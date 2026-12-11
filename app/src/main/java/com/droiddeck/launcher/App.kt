@@ -6,12 +6,14 @@ import com.droiddeck.launcher.runtime.BwrapSpawner
 import com.droiddeck.launcher.session.CrashHandler
 import com.droiddeck.launcher.session.EnhancedSessionLogShare
 import com.droiddeck.launcher.session.GpuClockPin
+import com.droiddeck.launcher.session.UpscaleNpuPrepService
 
 class App : Application() {
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(com.droiddeck.launcher.core.AppLanguage.wrap(base))
         val process = if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName() else packageName
-        if (process == packageName + NpuUpscalerService.PROCESS_SUFFIX) return
+        if (process == packageName + NpuUpscalerService.PROCESS_SUFFIX ||
+            process == packageName + UpscaleNpuPrepService.PROCESS_SUFFIX) return
         com.droiddeck.launcher.lab.LabOverlay.load(this, process == packageName)
     }
 
@@ -22,11 +24,13 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        if (android.os.Build.VERSION.SDK_INT >= 28) {
-            val process = Application.getProcessName()
-            if (process == packageName + NpuUpscalerService.PROCESS_SUFFIX ||
-                com.droiddeck.launcher.runtime.GuestWorker.isWorkerProcess(this, process)) return
-        }
+        val process = if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName()
+            else (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager)
+                .runningAppProcesses?.firstOrNull { it.pid == android.os.Process.myPid() }?.processName
+        if (process == packageName + NpuUpscalerService.PROCESS_SUFFIX ||
+            process == packageName + UpscaleNpuPrepService.PROCESS_SUFFIX) return
+        if (android.os.Build.VERSION.SDK_INT >= 28 &&
+            com.droiddeck.launcher.runtime.GuestWorker.isWorkerProcess(this, process)) return
         if (android.os.Build.VERSION.SDK_INT >= 28 && Application.getProcessName() == packageName)
             com.droiddeck.launcher.runtime.GuestWorkers.attach(this)
         com.droiddeck.launcher.runtime.NativeGuest.init(this)
@@ -35,9 +39,6 @@ class App : Application() {
         com.droiddeck.launcher.ui.Themes.loadGradient(this)
         com.droiddeck.launcher.ui.BuildWatermark.install(this)
         HomeApp.trackRecents(this)
-        val process = if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName()
-            else (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager)
-                .runningAppProcesses?.firstOrNull { it.pid == android.os.Process.myPid() }?.processName
         if (process == "$packageName:xboxlogin") {
             if (android.os.Build.VERSION.SDK_INT >= 28) android.webkit.WebView.setDataDirectorySuffix("xbox")
             return
