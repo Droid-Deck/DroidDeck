@@ -246,7 +246,7 @@ internal object SteamStore {
 
     internal fun keepWindowsBuild(context: Context, appId: Int, plan: Plan, library: File) {
         if (!plan.linuxBuild || installedIn(library, appId) || linuxBuildRoute(context, appId) != LinuxBuildRoute.DEFAULT_PROTON) return
-        ProtonDefault.requestGame(context, appId.toString(), null)
+        if (!ProtonDefault.requestDefaultIfAbsent(context, appId.toString())) return
         StoresState.logLine("Steam: $appId also has a Linux build; it goes on the default Proton for the Windows build")
     }
 

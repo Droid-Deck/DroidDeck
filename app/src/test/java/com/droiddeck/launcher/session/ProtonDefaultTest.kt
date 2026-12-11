@@ -213,4 +213,21 @@ class ProtonDefaultTest {
         ProtonDefault.moveDefault(context, setOf("DroidDeck-Bionic-12.8-r29"), "DroidDeck-Bionic-12.8-r31")
         assertEquals(before, File(d, "request.json").readText())
     }
+
+    @Test
+    fun aDefaultRequestNeverReplacesAPick() {
+        val context = RuntimeEnvironment.getApplication()
+        val file = File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-compat/games.json")
+        file.parentFile?.deleteRecursively()
+
+        assertTrue(ProtonDefault.requestDefaultIfAbsent(context, "774361"))
+        assertFalse(ProtonDefault.requestDefaultIfAbsent(context, "774361"))
+        assertTrue(ProtonDefault.hasGameRequest(context, "774361"))
+        assertNull(ProtonDefault.gameChoice(context, "774361"))
+
+        file.parentFile?.deleteRecursively()
+        ProtonDefault.requestGame(context, "1280930", proton("GE-Proton11-7", false))
+        assertFalse(ProtonDefault.requestDefaultIfAbsent(context, "1280930"))
+        assertEquals(ProtonDefault.GameChoice(false, "GE-Proton11-7"), ProtonDefault.gameChoice(context, "1280930"))
+    }
 }

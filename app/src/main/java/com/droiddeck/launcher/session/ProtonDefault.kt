@@ -192,6 +192,18 @@ object ProtonDefault {
         }
     }
 
+    /** Writes a follow-the-default request only when the game has none, so a pick saved meanwhile is kept. */
+    @Synchronized
+    fun requestDefaultIfAbsent(context: Context, scope: String): Boolean {
+        require(GameEnvironment.validScope(scope))
+        val d = dir(context)
+        val choices = parseGames(read(File(d, GAMES))).toMutableMap()
+        if (scope in choices) return false
+        choices[scope] = null
+        writeGames(d, choices)
+        return true
+    }
+
     @Synchronized
     fun requestGame(context: Context, scope: String, proton: ComponentsManager.Proton?): Outcome {
         require(GameEnvironment.validScope(scope))
