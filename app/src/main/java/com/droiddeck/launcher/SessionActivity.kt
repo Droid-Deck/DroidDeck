@@ -1265,11 +1265,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
             }
 
-            val activeEffectsProfileId = currentScreenEffectsProfileId()
             val effectsEditorTarget = if (drawerOpen) screenEffectsTarget else null
-            val effectsEditorProfileId = activeEffectsProfileId.takeIf {
-                effectsEditorTarget == SCREEN_EFFECTS_TARGET_AUTO
-            }
+            val effectsEditorProfileId = screenEffectsEditorProfileId(effectsEditorTarget)
             androidx.compose.runtime.LaunchedEffect(effectsEditorTarget, effectsEditorProfileId) {
                 when (effectsEditorTarget) {
                     SCREEN_EFFECTS_TARGET_AUTO -> syncActiveScreenEffectsProfile()
@@ -1644,9 +1641,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     @androidx.compose.runtime.Composable
     override fun XrMenuContent() {
-        val activeEffectsProfileId = currentScreenEffectsProfileId()
         val effectsEditorTarget = if (drawerOpen) screenEffectsTarget else null
-        val effectsEditorProfileId = activeEffectsProfileId.takeIf { effectsEditorTarget == SCREEN_EFFECTS_TARGET_AUTO }
+        val effectsEditorProfileId = screenEffectsEditorProfileId(effectsEditorTarget)
         androidx.compose.runtime.LaunchedEffect(effectsEditorTarget, effectsEditorProfileId) {
             when (effectsEditorTarget) {
                 SCREEN_EFFECTS_TARGET_AUTO -> syncActiveScreenEffectsProfile()
@@ -2335,6 +2331,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     effects = e
                     e.push(upscaler)
                 }
+            } else if (effectsEditorTarget != null &&
+                screenEffectsProfileIdForTarget(editorTarget) != effectsEditorProfileId) {
+                // The entry now stands for another profile than the one these controls show (the running game's other
+                // id came or went): reload them instead of saving what they showed.
+                Log.w(TAG, "Screen effects entry changed profile while editing; discarding stale edit")
+                syncScreenEffectsTarget(editorTarget)
             } else {
                 val profileId = screenEffectsProfileIdForTarget(editorTarget)
                 SessionPrefs.setScreenEffects(this@SessionActivity, profileId, e)
@@ -2791,6 +2793,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         WaylandCompositor.nativeSetUpscaler(activeUpscaler)
         activeEffects.push(activeUpscaler)
     }
+
+    /**
+     * The profile an effects editor showing [target] stands for, and so its key: the session's for Auto, none for
+     * Global, and for a game entry its own or, when it is the running game under its other id, the session's. That
+     * last one changes while the editor is open when focus detection publishes or drops the running game.
+     */
+    private fun screenEffectsEditorProfileId(target: String?): String? = target?.let(::screenEffectsProfileIdForTarget)
 
     private fun screenEffectsProfileIdForTarget(target: String): String? = when (target) {
         SCREEN_EFFECTS_TARGET_AUTO -> currentScreenEffectsProfileId()
@@ -5205,12 +5214,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         },
         menu = {
             DroidDeckTheme {
-                val activeEffectsProfileId = currentScreenEffectsProfileId()
                 val effectsEditorTarget =
                     if (drawerOpen || drawerPinned) screenEffectsTarget else null
-                val effectsEditorProfileId = activeEffectsProfileId.takeIf {
-                    effectsEditorTarget == SCREEN_EFFECTS_TARGET_AUTO
-                }
+                val effectsEditorProfileId = screenEffectsEditorProfileId(effectsEditorTarget)
                 androidx.compose.runtime.LaunchedEffect(effectsEditorTarget, effectsEditorProfileId) {
                     when (effectsEditorTarget) {
                         SCREEN_EFFECTS_TARGET_AUTO -> syncActiveScreenEffectsProfile()
