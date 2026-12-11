@@ -25,6 +25,7 @@ int layer_t2_in_refs(int idx);
 int layer_t2_in_sf_busy(int idx);
 int layer_t2_out_busy_count(void);
 int layer_waiting(void);
+int layer_queue_reserve(void);
 struct vkp_draw;
 int present_render(int w, int h, const struct vkp_draw *draw);
 int present_quarantined(void);
@@ -243,6 +244,7 @@ int layer_t2_out_busy_count(void) {
     return n;
 }
 int layer_waiting(void) { return layer_of(SC_LAYER_GAME)->pending_callbacks; }
+int layer_queue_reserve(void) { return QUEUE_RESERVE; }
 
 #else
 #include "vk_loader.h"
@@ -1186,20 +1188,32 @@ static const int *plain_schedule(int gens, int gap) {
     return NULL;
 }
 
-/* A game frame every `gap` refreshes with `gens` generated images (x4 and x3 at 30 fps, x2 at 60), on a display that
-   reports a picture `delay` refreshes after its refresh. One frame `late` refreshes late, or with `extra` one game frame
-   more a refresh after another (frames one and three refreshes apart, as seen on the device when a stretch began),
-   leaves the queue deeper than the rule allows. A frame that leaves an image out shows its other pictures back to back
-   and the next frame starts exactly one refresh before its even step, whichever sets that start: the even cadence
-   (after a late frame) or the picture before it (after the extra frame). A take one frame later finds one present
-   fewer waiting; after one or two such frames the rule stops and every frame is on its plain schedule again. */
+/* A game frame every `gap` refreshes with `gens` generated images (x4 and x3 at 30 fps, x3 at 40, x2 at 60), on a
+   display that reports a picture `delay` refreshes after its refresh. One frame `late` refreshes late with the next one
+   on time, or with `extra` one game frame more a refresh after another (frames one and three refreshes apart, as seen
+   on the device when a stretch began), can leave the queue deeper than the rule allows. While it is, a frame leaves an
+   image out, shows its other pictures back to back, and the next frame starts exactly one refresh before its even step,
+   whichever sets that start: the even cadence (after a late frame) or the picture before it (after the extra frame).
+   From the deepest such frame on, a take a step later finds fewer waiting: one fewer where each refresh shows a picture
+   (x4 at 30 fps, x3 at 40, x2 at 60), one or two fewer at x3 and 30 fps; before the deepest, at report delays of 3 and
+   4, it can find as many, or more. With every such frame's earlier start used, how many frames leave an image out
+   depends on the report delay: steady + rise - QUEUE_RESERVE (sc_layer.c), or none, where steady is `waiting` at a take
+   with the frames on time and rise is `late` (`late` * 3 / 4, rounded down, at x3 and 30 fps) or, for the extra frame,
+   a frame's pictures. After the last of them every frame is on its plain schedule again. */
 static void cut(int t2, int gens, int gap, int delay, int late, int extra) {
     const int *at = plain_schedule(gens, gap);
     timed = delay;
     play(t2, gens, gap, 40, 5, late, extra ? 10 : -1);
     in_order();
     assert(close_presents == 0);
-    int cuts = 0, last = 0;
+    /* The queue with the frames on time: `waiting` at the take of frame 4, before any frame is late or extra. */
+    int steady = -1;
+    for (int i = 0; i < nshown && steady < 0; i++)
+        if (shown[i] / 10 == 4) steady = shown_waiting[i];
+    assert(steady >= 0);
+    const int rise = extra ? gens + 1 : late * (gens + 1) / gap;
+    const int past = steady + rise - layer_queue_reserve(), want = past > 0 ? past : 0;
+    int cuts = 0, last = 0, at_cut[64], deepest = 0;
     for (int i = 0, j; i < nshown; i = j) {
         j = frame_end(i);
         if (j - i == gens + 1) continue;
@@ -1207,11 +1221,20 @@ static void cut(int t2, int gens, int gap, int delay, int late, int extra) {
         for (int k = 0; k < gens - 1; k++) assert(shown[i + k] % 10 == k + 1);
         for (int k = 1; k < gens; k++) assert(refresh_of(i + k) == refresh_of(i) + k);
         assert(j < nshown && refresh_of(j) == refresh_of(i) + gap - 1);
-        if (shown_asked[j] - shown_asked[i] == gap * PERIOD) assert(shown_waiting[j] == shown_waiting[i] - 1);
-        cuts++;
+        assert(cuts < 64);
+        if (!cuts || shown_waiting[i] >= shown_waiting[at_cut[deepest]]) deepest = cuts;
+        at_cut[cuts++] = i;
         last = j;
     }
-    assert(cuts >= 1 && cuts <= 2);
+    assert(cuts == want);
+    for (int c = deepest; c < cuts; c++) {
+        const int i = at_cut[c], j = frame_end(i);
+        if (shown_asked[j] - shown_asked[i] != gap * PERIOD) continue;
+        const int most = gens + 1 == gap ? 1 : 2;   /* one fewer, or at x3 and 30 fps one or two */
+        assert(shown_waiting[j] < shown_waiting[i] && shown_waiting[j] >= shown_waiting[i] - most);
+    }
+    if (!cuts)   /* nothing left out: from frame 14, well after the late or extra frame */
+        while (last < nshown && shown[last] / 10 < 14) last++;
     int plain = 0;
     for (int i = last, j; i < nshown; i = j) {
         j = frame_end(i);
