@@ -34,7 +34,7 @@ class SteamHelperAffinityTest(unittest.TestCase):
             real.chmod(0o755)
             wrapper = root / "taskset"
             wrapper.write_text(WRAPPER.read_text().replace("/usr/bin/taskset", shlex.quote(str(real)))
-                               .replace("/sys/devices/system/cpu", cpus.as_posix()))
+                               .replace("/sys/devices/system/cpu", shlex.quote(cpus.as_posix())))
             helper_path = helper
             if form == "alias":
                 helper_path = root / "helper symlink"

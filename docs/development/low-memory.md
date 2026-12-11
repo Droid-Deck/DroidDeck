@@ -284,5 +284,6 @@ Before an object larger than 12 MB it takes 192 MB (or the object's size) in 2 M
 after it find the zone free. It does not do that with less than 1.5 GB available. It is on only in a
 session with snapshots on (`DD_SNAPSHOTS=1`); any other session allocates as it always did.
 `DD_KGSL_PACE=0` turns it off there too. The Steam client, its webhelper, Gamescope and Xwayland are
-never paced: they allocate on the thread that draws, so emptying ahead of one Big Picture hero image
-held the next frame for about 850 ms (AYN Thor, 1080p: 1-2 presses in 20, none with pacing off).
+not paced while they draw: they allocate on the thread that draws, so emptying ahead of one Big Picture
+hero image held the next frame for about 850 ms (AYN Thor, 1080p: 1-2 presses in 20, none with pacing
+off). A thaw's rebuild of their GPU memory runs on vkshim's control thread and is still paced.

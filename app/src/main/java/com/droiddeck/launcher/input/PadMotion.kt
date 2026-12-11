@@ -67,12 +67,19 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) :
         val period = if (inSteamUi()) MENU_SAMPLING_US else SAMPLING_US
         if (wanted && (!reading || period != samplingUs)) {
             if (reading) sensors?.unregisterListener(this)
-            reading = true
-            samplingUs = period
             turnAt = 0L
-            gyroscope?.let { sensors?.registerListener(this, it, period, handler) }
-            accelerometer?.let { sensors?.registerListener(this, it, period, handler) }
-            Log.i(TAG, "pad motion: reading at ${1_000_000 / period} Hz")
+            val registered = listOfNotNull(gyroscope, accelerometer).all { sensors?.registerListener(this, it, period, handler) == true }
+            if (registered) {
+                reading = true
+                samplingUs = period
+                Log.i(TAG, "pad motion: reading at ${1_000_000 / period} Hz")
+            } else {
+                // a half-registered pair stays off, so the next poll registers both again
+                sensors?.unregisterListener(this)
+                reading = false
+                still()
+                Log.w(TAG, "pad motion: could not read at ${1_000_000 / period} Hz; retrying")
+            }
         } else if (reading && idlePolls >= 2) {
             reading = false
             sensors?.unregisterListener(this)
