@@ -68,8 +68,8 @@ cat() {
         self.assertFalse(self.client_pinned('Z:\\games\\SlimeRancher.exe', auto='1'))
 
     def test_steam_reaper_detection_is_limited_to_game_launches(self):
-        function = re.search(r'^steam_reaper_target\\(\\) \\{\\n.*?^\\}\\n', SESSION.read_text(), re.M | re.S).group(0)
-        script = function + '\\nsteam_reaper_target "$1" "$2"\\n'
+        function = re.search(r'^steam_reaper_target\(\) \{\n.*?^\}\n', SESSION.read_text(), re.M | re.S).group(0)
+        script = function + '\nsteam_reaper_target "$1" "$2"\n'
         def matches(executable, arg):
             result = subprocess.run(['bash', '-c', script, '_', executable, arg],
                                     capture_output=True, text=True, timeout=10)
@@ -79,17 +79,17 @@ cat() {
         self.assertFalse(matches('/usr/bin/steam', 'SteamLaunch'))
 
     def test_process_descendant_walk_handles_comm_with_spaces_and_parentheses(self):
-        function = re.search(r'^proc_parent_pid\\(\\) \\{\\n.*?^\\}\\n', SESSION.read_text(), re.M | re.S).group(0)
-        descendant = re.search(r'^process_descends_from\\(\\) \\{\\n.*?^\\}\\n', SESSION.read_text(), re.M | re.S).group(0)
+        function = re.search(r'^proc_parent_pid\(\) \{\n.*?^\}\n', SESSION.read_text(), re.M | re.S).group(0)
+        descendant = re.search(r'^process_descends_from\(\) \{\n.*?^\}\n', SESSION.read_text(), re.M | re.S).group(0)
         with tempfile.TemporaryDirectory() as root:
             proc = Path(root)
             for pid in (101, 102, 103, 104):
                 (proc / str(pid)).mkdir()
-            (proc / '101/stat').write_text('101 (steam reaper (SteamLaunch)) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 123\\n')
-            (proc / '102/stat').write_text('102 (game wrapper) S 101 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 124\\n')
-            (proc / '103/stat').write_text('103 (native game) S 102 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 125\\n')
-            (proc / '104/stat').write_text('104 (unrelated) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 126\\n')
-            script = 'DD_PROC_ROOT="$1"; export DD_PROC_ROOT\\n' + function + descendant + '\\nprocess_descends_from "$2" 101\\n'
+            (proc / '101/stat').write_text('101 (steam reaper (SteamLaunch)) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 123\n')
+            (proc / '102/stat').write_text('102 (game wrapper) S 101 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 124\n')
+            (proc / '103/stat').write_text('103 (native game) S 102 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 125\n')
+            (proc / '104/stat').write_text('104 (unrelated) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 126\n')
+            script = 'DD_PROC_ROOT="$1"; export DD_PROC_ROOT\n' + function + descendant + '\nprocess_descends_from "$2" 101\n'
             yes = subprocess.run(['bash', '-c', script, '_', root, '103'], capture_output=True, text=True, timeout=10)
             no = subprocess.run(['bash', '-c', script, '_', root, '104'], capture_output=True, text=True, timeout=10)
             self.assertEqual(0, yes.returncode, yes.stderr)
