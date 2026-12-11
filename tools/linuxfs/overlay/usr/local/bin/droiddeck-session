@@ -870,9 +870,12 @@ case $mode in
       droiddeck-steam-install || steam_setup_failed $?
       step "checking the x86-64 Steam client (FEX, experimental; the first run downloads ~2 GB)"
       DD_X64_REPAIR=$_dd_x64_repair droiddeck-steam-x64 --prepare || steam_setup_failed $?
-      droiddeck-steam-install --sync "$(droiddeck-steam-x64 --build)" || step "no arm64 web helper of the x86-64 client's build; the x86-64 client keeps its own web helper"
       step "x86-64 Steam client ready"
       steam_root=${DD_X64_HOME:-$HOME/.droiddeck-x64}/.local/share/Steam
+      mkdir -p "$HOME/.steam"
+      ln -sfn "$steam_root/linux64" "$HOME/.steam/sdk64"
+      ln -sfn "$steam_root/linux32" "$HOME/.steam/sdk32"
+      _dd_sdk=$(droiddeck-steam-x64 --arm-sdk 2>/dev/null) && ln -sfn "$_dd_sdk" "$HOME/.steam/sdkarm64"
       steam_client=(droiddeck-steam-x64 --exec)
       if [ "${DD_X64_X86_WEBHELPER:-0}" = 1 ] &&
          ! droiddeck-steam-x64 --webhelper-gpu; then
@@ -883,6 +886,10 @@ case $mode in
       droiddeck-steam-install || steam_setup_failed $?
       step "Steam client ready"
       steam_root=$XDG_DATA_HOME/Steam
+      mkdir -p "$HOME/.steam"
+      ln -sfn "$steam_root/linux64" "$HOME/.steam/sdk64"
+      ln -sfn "$steam_root/linux32" "$HOME/.steam/sdk32"
+      ln -sfn "$steam_root/linuxarm64" "$HOME/.steam/sdkarm64"
       if [ -f "${DD_X64_HOME:-$HOME/.droiddeck-x64}/.local/share/Steam/local.vdf" ]; then
         droiddeck-steam-x64 --sync-login || true
         droiddeck-steam-x64 --share || true
@@ -1819,7 +1826,7 @@ case $mode in
       if [ "$steam_x64" = 0 ]; then
         droiddeck-steam-games watch "$steam_root" "$DD_ADDED_GAMES" &
       else
-        DD_STEAMCLIENT=$XDG_DATA_HOME/Steam/steamrtarm64/steamclient.so \
+        DD_STEAMCLIENT_FROM="droiddeck-steam-x64 --arm-sdk" \
           DD_STEAM_SHUTDOWN="droiddeck-steam-x64 --exec -shutdown" \
           droiddeck-steam-games watch "$steam_root" "$DD_ADDED_GAMES" &
       fi
@@ -2099,7 +2106,7 @@ case $mode in
             lossless_left=0
           elif ! pgrep -x wineserver >/dev/null 2>&1; then
             (
-              if [ "$steam_x64" = 1 ]; then export DD_STEAMCLIENT=$XDG_DATA_HOME/Steam/steamrtarm64/steamclient.so; fi
+              if [ "$steam_x64" = 1 ]; then export DD_STEAMCLIENT_FROM="droiddeck-steam-x64 --arm-sdk"; fi
               answer=$(droiddeck-steam-games probe "$steam_root" 993090 2>/dev/null) || exit 0
               case $answer in
                 *'"993090": true'*) mkdir -p "${lossless_owned%/*}" && : > "$lossless_owned" && echo "== Lossless Scaling: owned" ;;

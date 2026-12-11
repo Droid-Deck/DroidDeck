@@ -329,6 +329,9 @@ jobs:
       - name: Build the DiRT 3 / DiRT Showdown ws2_32 stand-in
         run: python3 tools/components/prepare.py dirt-ws2
 
+      - name: Build the DLSS / FSR / XeSS upscale bridges
+        run: python3 tools/components/prepare.py upscale-bridges
+
       - name: Build the shader pipeline replayer
         run: python3 tools/components/prepare.py fossilize
 
