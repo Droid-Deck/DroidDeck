@@ -6,12 +6,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -30,6 +33,15 @@ static std::atomic<int> signalled[kPlaces + 1], waiting[kPlaces + 1];
 static uint64_t sent, finished;
 static int supported = 1, supportedAsked, canQueue = 1, settles, lastFence;
 static int copyImageCalls, toBufferCalls, forgotImages;
+/* What the host and the worker logged: the budget case reads it. */
+static std::mutex logLock;
+static std::vector<std::string> logLines;
+static int said(const char* part) {
+    std::lock_guard<std::mutex> hold(logLock);
+    int n = 0;
+    for (const std::string& line : logLines) n += line.find(part) != std::string::npos;
+    return n;
+}
 static std::vector<VkImage> forgotList;
 /* The host's clock (the build renames its clock_gettime to this one): a paused test machine is no pause of the game. */
 static double clockMs = 1000;
@@ -55,7 +67,15 @@ VkFence vkp_pass_queue(void) {
     return (VkFence)(uintptr_t)f;
 }
 void vkp_effects_forget_image(VkImage img) { forgotImages++; forgotList.push_back(img); }
-void droiddeck_log(const char*, const char*, ...) {}
+void droiddeck_log(const char*, const char* fmt, ...) {
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    std::lock_guard<std::mutex> hold(logLock);
+    logLines.emplace_back(line);
+}
 }
 static VkResult waitFences(VkDevice, uint32_t, const VkFence* f, VkBool32, uint64_t ns) {
     const int i = (int)(uintptr_t)*f;
@@ -136,8 +156,14 @@ void lsfg_npu_offer(const lsfg_npu*, uint32_t* w, uint32_t* h) { *w = *h = 0; }
 const lsfg_npu_msg* lsfg_npu_layout(const lsfg_npu* n) { return &n->layout; }
 uint8_t* lsfg_npu_mem(const lsfg_npu* n) { return n->mem; }
 int lsfg_npu_mem_fd(const lsfg_npu*) { return -1; }
+static std::atomic<uint64_t> mappedFiles[512];   // the inodes of the files the service was asked to map, in order
+static std::atomic<int> mappedN{0};
 int lsfg_npu_t2_map(lsfg_npu*, int fd, size_t size, int) {
     assert(fd >= 0 && size > 0);
+    struct stat st{};
+    assert(fstat(fd, &st) == 0);
+    const int i = mappedN++;
+    if (i < 512) mappedFiles[i] = (uint64_t)st.st_ino;
     if (goneT2Map.exchange(0)) return -2;
     if (timeoutT2Map.exchange(0)) return -1;
     if (refuseT2Map) return 0;
@@ -149,13 +175,17 @@ int lsfg_npu_t2_unmap(lsfg_npu*, int slot, int) {
     t2Unmaps++;
     return 1;
 }
+static std::atomic<int> t2LastOutRot{0}, t2LastRealRotSlot{-1}, t2AgainRealRotSlot{0};
 int lsfg_npu_t2_send(lsfg_npu* n, uint32_t plan, uint32_t frame, uint32_t ts, const int32_t t2[16], uint32_t, uint32_t) {
     n->ts = ts;
     t2Runs++;
+    t2LastOutRot = t2[13];
     if (plan == LSFG_NPU_PLAN_AGAIN) {
+        t2AgainRealRotSlot = t2[14];
         n->t2_last_gen = 1;
         return 1;
     }
+    t2LastRealRotSlot = t2[14];
     assert(numbers.empty() || frame > numbers.back());
     history = !numbers.empty() && frame == numbers.back() + 1 ? history + 1 : 1;
     numbers.push_back(frame);
@@ -444,8 +474,10 @@ static void t1_direct() {
     // Prime queueMade_ with frame 0 (first frame builds queue).
     assert(frame());
     gpu(1);
-    usleep(500);
-    take(false);
+    // Take frame 0 before the loop, so that each queueOut below returns the frame queued just before it. A fixed sleep
+    // here let frame 0 come out inside the loop when the worker ran late (9 of 12 runs under CPU load).
+    for (int w = 0; w < 10000 && out.size() < in.size(); w++) { take(false); usleep(500); }
+    assert(out.size() == in.size());
     // Now queueMade_ is true and service is connected -> queuedImage returns next Queued(k)!
     copyImageCalls = 0;
     chain.queuedGenCalls = 0;
@@ -457,7 +489,7 @@ static void t1_direct() {
         assert(host.queueFrame(VK_NULL_HANDLE, qimg, n, planned, true, 3, ++serial));
         in.push_back(n);
         gpu(1);
-        for (int w = 0; w < 200 && !host.queueReady(false); w++) usleep(500);
+        for (int w = 0; w < 10000 && !host.queueReady(false); w++) usleep(500);
         VkExtent2D pe{};
         uint32_t pngen = 99;
         assert(host.queuePeek(false, &pe, &pngen) && pe.width == extent.width && pe.height == extent.height);
@@ -500,9 +532,14 @@ struct T2Pool {
     int outFds[4];
     int nextOut;
     int acquired, aborted;
+    uint32_t lastW, lastH;
+    int lastWant;
 };
 static int mockAcquire(void* ctx, uint32_t w, uint32_t h, int want, lsfg_npu_t2_buf* out) {
     auto* pool = static_cast<T2Pool*>(ctx);
+    pool->lastW = w;
+    pool->lastH = h;
+    pool->lastWant = want;
     for (int i = 0; i < want; i++) {
         out[i] = {};
         out[i].fd = pool->outFds[(pool->nextOut++) % 4];
@@ -552,6 +589,50 @@ static void tier2() {
     for (int i = 0; i < 4; i++) host.t2ForgetFd(pool.outFds[i]);
     for (int w = 0; w < 200 && t2Unmaps < t2Maps; w++) usleep(1000);
     assert(t2Unmaps == t2Maps);
+    for (int i = 0; i < 6; i++) close(inFds[i]);
+    for (int i = 0; i < 4; i++) close(pool.outFds[i]);
+}
+
+/* Tier 2 pre-rotation: portrait (h x w) outputs, real_rot slot on warm-up and steady-state, cleared on AGAIN, aborted on drop. */
+static void tier2_rot() {
+    advertiseF16 = 1;
+    advertiseTier2 = 1;
+    T2Pool pool{};
+    for (int i = 0; i < 4; i++) { pool.outFds[i] = open("/dev/null", O_RDONLY | O_CLOEXEC); assert(pool.outFds[i] >= 0); }
+    lsfg_npu_t2_cb cb{&pool, mockAcquire, mockAbort};
+    host.setT2Callbacks(&cb);
+    host.setT2Rot(1);
+    assert(host.t2Supported(extent));
+
+    int inFds[6];
+    for (int i = 0; i < 6; i++) { inFds[i] = open("/dev/null", O_RDONLY | O_CLOEXEC); assert(inFds[i] >= 0); }
+    for (int i = 0; i < 6; i++) {
+        lsfg_npu_t2_buf inBuf{inFds[i % 6], extent.width * 4, extent.width * extent.height * 4, i % 6, (void*)(uintptr_t)(0x4000 + i)};
+        const VkFence f = vkp_pass_queue();
+        clockMs += 16;
+        assert(host.t2Submit(&inBuf, f, extent, 2, ++serial));
+        gpu(1);
+        NpuHost::T2Done done{};
+        for (int w = 0; w < 400 && !host.t2Take(false, &done); w++) usleep(500);
+        assert(done.realReady && done.outRot == 1 && done.realRot.slot_id >= 0);
+        assert(pool.lastW == extent.height && pool.lastH == extent.width);
+        assert(t2LastOutRot == 1 && t2LastRealRotSlot >= 1);
+        if (i < 2) {
+            assert(done.ngen == 0 && pool.lastWant == 1 && done.realRot.slot_id == 0);
+        } else {
+            assert(done.ngen == 2 && pool.lastWant == 3 && done.realRot.slot_id == 2);
+            assert(t2AgainRealRotSlot == -1);
+        }
+    }
+    // Verify t2Drop aborts both generated slots and realRot.
+    lsfg_npu_t2_buf inBuf{inFds[0], extent.width * 4, extent.width * extent.height * 4, 0, (void*)(uintptr_t)0x4099};
+    const int beforeAbort = pool.aborted;
+    clockMs += 16;
+    assert(host.t2Submit(&inBuf, vkp_pass_queue(), extent, 2, ++serial));
+    gpu(1);
+    host.t2Drop();
+    assert(pool.aborted == beforeAbort + 3);
+    host.setT2Rot(0);
     for (int i = 0; i < 6; i++) close(inFds[i]);
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
@@ -634,7 +715,158 @@ static void tier2_fallback() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
-/* Tier 2 DSP frame-budget gate: 4-HVX vs 6-HVX across 1080p/720p, x2/x3, 60/90/120 Hz. */
+/* A file of its own, as each DMA-BUF is. */
+static int ownFile() {
+    char path[] = "/tmp/droiddeck-t2-XXXXXX";
+    const int fd = mkstemp(path);
+    assert(fd >= 0);
+    unlink(path);
+    return fd;
+}
+static uint64_t inodeOf(int fd) {
+    struct stat st{};
+    assert(fstat(fd, &st) == 0);
+    return (uint64_t)st.st_ino;
+}
+/* The service was asked to map this file since the `from`th map (a freed file's inode number can come back). */
+static bool mappedSince(int from, uint64_t ino) {
+    const int n = std::min(mappedN.load(), 512);
+    for (int i = from; i < n; i++)
+        if (mappedFiles[i] == ino) return true;
+    return false;
+}
+/* One Tier 2 frame in the buffer `fd`, handed over and taken back. Returns its generated frames. */
+static int t2Frame(int fd) {
+    lsfg_npu_t2_buf b{};
+    b.fd = fd;
+    b.stride = extent.width * 4;
+    b.size = extent.width * extent.height * 4;
+    b.handle = (void*)(uintptr_t)(0x4000 + fd);
+    const VkFence f = vkp_pass_queue();
+    clockMs += 16;
+    count++;   // a game frame, as Tier 1's frames count them
+    assert(host.t2Submit(&b, f, extent, 2, ++serial));
+    gpu(1);
+    NpuHost::T2Done done{};
+    for (int w = 0; w < 400 && !host.t2Take(false, &done); w++) usleep(500);
+    assert(done.real.handle == b.handle && done.realReady);
+    return done.ngen;
+}
+/* The compositor frees the buffer behind `fd` (it forgets the fd first) and the number then names another file, as a
+ * sync fence's would. Returns that file's inode. */
+static uint64_t freeAndReuse(int fd) {
+    host.t2ForgetFd(fd);
+    const int other = ownFile();
+    const uint64_t ino = inodeOf(other);
+    assert(dup2(other, fd) == fd);
+    close(other);
+    return ino;
+}
+
+/* Tier 2 takes its previous frame only from the Tier 2 frame just before it. On a device, after Tier 1 frames, a Tier 2
+ * frame sent the number of a buffer freed in between, by then another file, and its map was refused. */
+static void tier2_history() {
+    advertiseF16 = 1;
+    advertiseTier2 = 1;
+    T2Pool pool{};
+    for (int i = 0; i < 4; i++) pool.outFds[i] = ownFile();
+    lsfg_npu_t2_cb cb{&pool, mockAcquire, mockAbort};
+    host.setT2Callbacks(&cb);
+    assert(host.t2Supported(extent));
+    int fds[4];
+    for (int& fd : fds) fd = ownFile();
+
+    // Three Tier 2 frames build the history: the third generates.
+    t2Frame(fds[0]);
+    t2Frame(fds[1]);
+    assert(t2Frame(fds[2]) == 2);
+
+    // The last Tier 2 frame's buffer is freed before the next: that one has no previous frame, and the freed buffer's
+    // number is not sent.
+    const uint64_t other1 = freeAndReuse(fds[2]);
+    int from = mappedN;
+    assert(t2Frame(fds[3]) == 0);
+    assert(!mappedSince(from, other1));
+    t2Frame(fds[0]);
+    assert(t2Frame(fds[1]) == 2);   // the history builds again
+
+    // The same with a Tier 1 frame between (the order a launch with frame generation already on produces).
+    run(1);
+    const uint64_t other2 = freeAndReuse(fds[1]);
+    from = mappedN;
+    assert(t2Frame(fds[0]) == 0);
+    assert(!mappedSince(from, other2));
+    t2Frame(fds[3]);
+    assert(t2Frame(fds[0]) == 2);
+
+    for (int fd : fds) close(fd);
+    for (int i = 0; i < 4; i++) close(pool.outFds[i]);
+}
+
+/* One Tier 2 frame in a buffer the engine has not mapped yet, whose map is refused. */
+static void t2RefusedFrame() {
+    const int fd = ownFile();
+    refuseT2Map = 1;
+    assert(t2Frame(fd) == 0);
+    refuseT2Map = 0;
+    assert(!host.t2Supported(extent));
+    host.t2ForgetFd(fd);
+    close(fd);
+}
+
+/* A refused map gives Tier 1 for 30 s, then 60, then 90, with good Tier 2 frames between them, and after four refusals
+ * in one engine session Tier 1 until the next session, which starts clean. */
+static void tier2_refusals() {
+    advertiseF16 = 1;
+    advertiseTier2 = 1;
+    T2Pool pool{};
+    for (int i = 0; i < 4; i++) pool.outFds[i] = ownFile();
+    lsfg_npu_t2_cb cb{&pool, mockAcquire, mockAbort};
+    host.setT2Callbacks(&cb);
+    int fds[3];
+    for (int& fd : fds) fd = ownFile();
+
+    for (int n = 1; n <= 3; n++) {
+        assert(host.t2Supported(extent));
+        for (int fd : fds) t2Frame(fd);
+        t2RefusedFrame();
+        clockMs += 30000.0 * n - 1000;
+        assert(!host.t2Supported(extent));
+        clockMs += 2000;
+    }
+    assert(host.t2Supported(extent));
+    for (int fd : fds) t2Frame(fd);
+    t2RefusedFrame();
+    clockMs += 600000;
+    assert(!host.t2Supported(extent));
+
+    // A new engine session: Tier 2 again, and its first refusal waits 30 s.
+    const int before = opened;
+    failNext = 1;
+    run(5);
+    drain();
+    usleep(3100000);   // the worker asks for the engine again after three seconds
+    run(10);
+    drain();
+    assert(opened == before + 1);
+    assert(host.t2Supported(extent));
+    t2RefusedFrame();
+    clockMs += 31000;
+    assert(host.t2Supported(extent));
+
+    for (int fd : fds) close(fd);
+    for (int i = 0; i < 4; i++) close(pool.outFds[i]);
+}
+
+/* The chain's flow levels (and the motion images that go with them) as DroidDeck makes them, at its 80 % flow scale. */
+static void flowAt80(VkExtent2D e) {
+    const uint32_t w = e.width * 4 / 5, h = e.height * 4 / 5;
+    for (auto& set : chain.flow)
+        for (uint32_t i = 0; i < 7; i++) set[i].extent = {std::max(1u, w >> i), std::max(1u, h >> i)};
+    for (auto& m : chain.motion) m.extent = {((w + 1) / 2 + 1) / 2, ((h + 1) / 2 + 1) / 2};
+}
+
+/* Tier 2 DSP frame-budget gate: 2-, 4- and 6-HVX across 1080p/720p/540p, x2/x3/x4, 60/90/120 Hz, flow at 80 %. */
 static void tier2_budget() {
     advertiseF16 = 1;
     advertiseTier2 = 1;
@@ -642,47 +874,98 @@ static void tier2_budget() {
     lsfg_npu_t2_cb cb{&pool, mockAcquire, mockAbort};
     host.setT2Callbacks(&cb);
 
-    const VkExtent2D e1080{1920, 1080}, e720{1280, 720};
+    const VkExtent2D e1080{1920, 1080}, e720{1280, 720}, e540{960, 540};
 
-    // 2-HVX DSP: thread count must NOT be clamped up to 4; 720p x2 @ 120 Hz exceeds budget (~25 ms > 13.3 ms).
+    // 2-HVX DSP: thread count must NOT be clamped up to 4; 720p x2 @ 120 Hz exceeds budget (19.5 ms > 13.3 ms).
     advertiseThreads = 2;
     host.detach();
+    flowAt80(e720);
     host.ensure(&chain, e720, shaders, VK_FORMAT_R8G8B8A8_UNORM);
     host.configureBudget(2, 0, 120.0f);
     assert(!host.t2Supported(e720));
 
-    // 4-HVX (Snapdragon 8 Gen 2): 1080p stays on Tier 1 (leaves thermal headroom); 720p x2 @ 60/120 Hz use Tier 2.
+    // 4-HVX (Snapdragon 8 Gen 2): 1080p x2 @ 120 Hz and x3 @ 120 Hz stay on Tier 1, while 1080p x2 @ 60 Hz
+    // (20.8 ms <= 26.7 ms), 720p x2/x3 @ 120 Hz (9.9 / 18.6 ms), and 540p up to x4 @ 120 Hz use Tier 2;
+    // 720p x4 @ 120 Hz (27.3 ms > 26.7 ms) stays on Tier 1. Where a size's costs are above the per-call floors
+    // (9.08 ms a frame call, 7.58 ms a further call), the estimate and its refusal line are what they were.
     advertiseThreads = 4;
     host.detach();
+    flowAt80(e1080);
     host.ensure(&chain, e1080, shaders, VK_FORMAT_R8G8B8A8_UNORM);
     host.configureBudget(3, 0, 120.0f);
     assert(!host.t2Supported(e1080));
     host.configureBudget(2, 0, 120.0f);
     assert(!host.t2Supported(e1080));
+    assert(said("Tier 2 DSP estimate 20.8 ms exceeds 13.3 ms frame budget (1920x1080 x2 @ 120 Hz, 4 HVX); using Tier 1") == 1);
     host.configureBudget(2, 0, 60.0f);
-    assert(!host.t2Supported(e1080));
+    assert(host.t2Supported(e1080));
+    host.configureBudget(2, 60, 120.0f);   // target cap 60 fps on 120 Hz panel fits Tier 2 at 1080p
+    assert(host.t2Supported(e1080));
 
     host.detach();
+    flowAt80(e720);
     host.ensure(&chain, e720, shaders, VK_FORMAT_R8G8B8A8_UNORM);
     host.configureBudget(2, 0, 120.0f);
     assert(host.t2Supported(e720));
-    host.configureBudget(2, 60, 120.0f);   // target cap 60 fps on 120 Hz panel fits Tier 2
-    assert(host.t2Supported(e720));
     host.configureBudget(3, 0, 120.0f);
+    assert(host.t2Supported(e720));
+    // Portrait pre-rotation adds ~1.0 ms at 720p x3: still fits 120 Hz (19.6 <= 20.0 ms), but exceeds a tight 124 Hz
+    // budget (19.35 ms) where landscape (18.6 ms) fits.
+    host.setT2Rot(1);
+    assert(host.t2Supported(e720));
+    host.configureBudget(3, 0, 124.0f);
     assert(!host.t2Supported(e720));
+    host.setT2Rot(0);
+    assert(host.t2Supported(e720));
+    host.configureBudget(4, 0, 120.0f);
+    assert(!host.t2Supported(e720));
+    assert(said("Tier 2 DSP estimate 27.3 ms exceeds 26.7 ms frame budget (1280x720 x4 @ 120 Hz, 4 HVX); using Tier 1") == 1);
 
-    // 6-HVX (Snapdragon 8 Gen 3 / 8 Elite): 720p x3 @ 120 Hz and 1080p x2 @ 60 Hz use Tier 2; 1080p x3 @ 120 Hz stays Tier 1.
+    // 540p: both calls at their floors, 9.08 + (x - 2) * 7.58 ms, in landscape and in portrait.
+    host.detach();
+    flowAt80(e540);
+    host.ensure(&chain, e540, shaders, VK_FORMAT_R8G8B8A8_UNORM);
+    host.configureBudget(3, 0, 120.0f);   // 16.7 ms against 20.0 ms
+    assert(host.t2Supported(e540));
+    host.configureBudget(4, 0, 120.0f);   // 24.2 ms against 26.7 ms (23.8 to 25.1 ms measured on the Thor)
+    assert(host.t2Supported(e540));
+    host.setT2Rot(1);
+    assert(host.t2Supported(e540));
+    // ... which a 144 Hz panel's x4 has no room for (22.2 ms): the costs alone said 15.9 ms (16.7 portrait)
+    host.configureBudget(4, 0, 144.0f);
+    assert(!host.t2Supported(e540));
+    assert(said("Tier 2 DSP estimate 24.2 ms exceeds 22.2 ms frame budget (960x540 x4 @ 144 Hz, 4 HVX, portrait rot); using Tier 1") == 1);
+    host.setT2Rot(0);
+    assert(!host.t2Supported(e540));
+    assert(said("Tier 2 DSP estimate 24.2 ms exceeds 22.2 ms frame budget (960x540 x4 @ 144 Hz, 4 HVX); using Tier 1") == 1);
+    // A 2-HVX DSP's costs at 540p are above the floors, which are not scaled by the thread count: x3 @ 120 Hz is
+    // 21.3 ms of 20.0 with the floors and without them.
+    advertiseThreads = 2;
+    host.detach();
+    flowAt80(e540);
+    host.ensure(&chain, e540, shaders, VK_FORMAT_R8G8B8A8_UNORM);
+    host.configureBudget(3, 0, 120.0f);
+    assert(!host.t2Supported(e540));
+    assert(said("Tier 2 DSP estimate 21.3 ms exceeds 20.0 ms frame budget (960x540 x3 @ 120 Hz, 2 HVX); using Tier 1") == 1);
+    advertiseThreads = 4;
+
+    // 6-HVX (Snapdragon 8 Gen 3 / 8 Elite): 720p x3 @ 120 Hz and 1080p x2 @ 60/90 Hz use Tier 2;
+    // 1080p x2/x3 @ 120 Hz stay Tier 1.
     advertiseThreads = 6;
     host.detach();
+    flowAt80(e720);
     host.ensure(&chain, e720, shaders, VK_FORMAT_R8G8B8A8_UNORM);
     host.configureBudget(3, 0, 120.0f);
     assert(host.t2Supported(e720));
 
     host.detach();
+    flowAt80(e1080);
     host.ensure(&chain, e1080, shaders, VK_FORMAT_R8G8B8A8_UNORM);
     host.configureBudget(2, 0, 60.0f);
     assert(host.t2Supported(e1080));
     host.configureBudget(2, 0, 90.0f);
+    assert(host.t2Supported(e1080));
+    host.configureBudget(2, 0, 120.0f);
     assert(!host.t2Supported(e1080));
     host.configureBudget(3, 0, 120.0f);
     assert(!host.t2Supported(e1080));
@@ -717,7 +1000,10 @@ int main(int argc, char** argv) {
     else if (name == "t1_direct") t1_direct();
     else if (name == "linear_mips") linear_mips();
     else if (name == "tier2") tier2();
+    else if (name == "tier2_rot") tier2_rot();
     else if (name == "tier2_fallback") tier2_fallback();
+    else if (name == "tier2_history") tier2_history();
+    else if (name == "tier2_refusals") tier2_refusals();
     else if (name == "tier2_budget") tier2_budget();
     else return 2;
     return 0;
