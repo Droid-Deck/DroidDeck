@@ -101,6 +101,9 @@
         <uses-native-library android:name="libcdsprpc.so" android:required="false" />
         <service android:name="com.droiddeck.launcher.npu.NpuUpscalerService"
             android:exported="false" android:process=":npu" />
+        <!-- In-game upscaler: builds the NPU graph caches before a game needs them, in its own process (session.UpscaleNpuCache). -->
+        <service android:name=".session.UpscaleNpuPrepService"
+            android:exported="false" android:process=":upscale_prep" />
         <service android:name=".glasses.LumaRgbCaptureService" android:exported="false"
             android:process=":rgb_diagnostic" />
         <service android:name=".wallpaper.SteamWallService"
