@@ -21,6 +21,7 @@ class SteamStoreLinuxBuildTest {
     private val root get() = LinuxRuntime.rootDir(context)
     private val config get() = File(root, "root/.local/share/Steam/config/config.vdf")
     private val games get() = File(root, "root/.local/share/droiddeck-compat/games.json")
+    private val library get() = File(root, "root/.local/share/Steam")
     private val linuxBuild = SteamStore.Plan("Blasphemous", 1L, 1L, "1", linuxBuild = true)
 
     @Before
@@ -62,12 +63,12 @@ class SteamStoreLinuxBuildTest {
     fun installingAnUnmappedGameRequestsTheDefaultProtonOnce() {
         mapped("0" to "DroidDeck-Proton-11-14.5")
 
-        SteamStore.keepWindowsBuild(context, 774361, linuxBuild)
+        SteamStore.keepWindowsBuild(context, 774361, linuxBuild, library)
 
         assertTrue(ProtonDefault.hasGameRequest(context, "774361"))
         assertNull(ProtonDefault.gameChoice(context, "774361"))
         val written = games.readText()
-        SteamStore.keepWindowsBuild(context, 774361, linuxBuild)
+        SteamStore.keepWindowsBuild(context, 774361, linuxBuild, library)
         assertEquals(written, games.readText())
     }
 
@@ -78,7 +79,7 @@ class SteamStoreLinuxBuildTest {
             "GE-Proton11-7", "GE-Proton11-7", File("/x/GE-Proton11-7"), "/x/GE-Proton11-7", "1", false,
         ))
 
-        SteamStore.keepWindowsBuild(context, 774361, linuxBuild)
+        SteamStore.keepWindowsBuild(context, 774361, linuxBuild, library)
 
         assertEquals(ProtonDefault.GameChoice(false, "GE-Proton11-7"), ProtonDefault.gameChoice(context, "774361"))
     }
@@ -87,10 +88,24 @@ class SteamStoreLinuxBuildTest {
     fun aMappedOrWindowsOnlyGameWritesNoRequest() {
         mapped("0" to "DroidDeck-Proton-11-14.5", "774361" to "DroidDeck-Bionic-14.1-r223-Proton", "606150" to "droiddeck-fex")
 
-        SteamStore.keepWindowsBuild(context, 774361, linuxBuild)
-        SteamStore.keepWindowsBuild(context, 606150, linuxBuild)
-        SteamStore.keepWindowsBuild(context, 1790600, SteamStore.Plan("SparkingZERO", 1L, 1L, "1", linuxBuild = false))
+        SteamStore.keepWindowsBuild(context, 774361, linuxBuild, library)
+        SteamStore.keepWindowsBuild(context, 606150, linuxBuild, library)
+        SteamStore.keepWindowsBuild(context, 1790600, SteamStore.Plan("SparkingZERO", 1L, 1L, "1", linuxBuild = false), library)
 
         assertFalse(games.exists())
+    }
+
+    @Test
+    fun anInstalledBuildGetsNoRequestButAStartedDownloadDoes() {
+        mapped("0" to "DroidDeck-Proton-11-14.5")
+        val apps = File(library, "steamapps").apply { mkdirs() }
+        File(apps, "appmanifest_774361.acf").writeText("\"AppState\"\n{\n\t\"appid\"\t\t\"774361\"\n\t\"StateFlags\"\t\t\"6\"\n}\n")
+        File(apps, "appmanifest_1280930.acf").writeText("\"AppState\"\n{\n\t\"appid\"\t\t\"1280930\"\n\t\"StateFlags\"\t\t\"1026\"\n}\n")
+
+        SteamStore.keepWindowsBuild(context, 774361, linuxBuild, library)
+        SteamStore.keepWindowsBuild(context, 1280930, linuxBuild, library)
+
+        assertFalse(ProtonDefault.hasGameRequest(context, "774361"))
+        assertTrue(ProtonDefault.hasGameRequest(context, "1280930"))
     }
 }

@@ -244,10 +244,16 @@ internal object SteamStore {
         return linuxBuildRoute(mapping, arm64 && ProtonDefault.hasGameRequest(context, appId.toString()), arm64)
     }
 
-    internal fun keepWindowsBuild(context: Context, appId: Int, plan: Plan) {
-        if (!plan.linuxBuild || linuxBuildRoute(context, appId) != LinuxBuildRoute.DEFAULT_PROTON) return
+    internal fun keepWindowsBuild(context: Context, appId: Int, plan: Plan, library: File) {
+        if (!plan.linuxBuild || installedIn(library, appId) || linuxBuildRoute(context, appId) != LinuxBuildRoute.DEFAULT_PROTON) return
         ProtonDefault.requestGame(context, appId.toString(), null)
         StoresState.logLine("Steam: $appId also has a Linux build; it goes on the default Proton for the Windows build")
+    }
+
+    /** The engine writes no files over an installed build (already installed or left to the client to update), whatever its platform. */
+    private fun installedIn(library: File, appId: Int): Boolean {
+        val acf = File(library, "steamapps/appmanifest_$appId.acf")
+        return acf.isFile && runCatching { SteamStorage.parseManifest(acf, acf.readText())?.installed }.getOrNull() == true
     }
 
     internal fun plannedBytes(context: Context, item: CatalogItem): Long =
