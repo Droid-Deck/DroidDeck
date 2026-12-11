@@ -358,6 +358,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var keyboard: KeyboardHost? = null
     private var desktopKeyboardButton: com.droiddeck.launcher.input.DesktopKeyboardButton? = null
     private var lastUserPressMs = 0L
+    private var topTakenBackAt = 0L
     private var pressDownX = 0f
     private var pressDownY = 0f
     private var pressTravel = 0f
@@ -7065,6 +7066,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::pip.isInitialized) pip.resumed()
         if (CompositorHost.isStarted) applyFrameGen()
         SessionPrefs.sessionPrefs(this).registerOnSharedPreferenceChangeListener(cardboardPrefListener)
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (isTopResumedActivity || !resumed || pipUi || !SessionState.running ||
+            com.droiddeck.launcher.ui.SessionTyping.focused) return
+        val now = SystemClock.uptimeMillis()
+        if (now - topTakenBackAt < 250L || !com.droiddeck.launcher.core.MemoryStall.now()) return
+        topTakenBackAt = now
+        com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
     }
 
     override fun onPause() {
