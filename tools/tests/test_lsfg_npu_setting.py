@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_vk_pending_completion import function
+from tools.tests.test_vk_pending_completion import function
 
 SOURCE = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/waylandcomp/src/framegen_bridge.c'
 HOST = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/framegen/lsfg/lsfg_npu_host.cpp'

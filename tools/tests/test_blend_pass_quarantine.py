@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
-from test_framegen_queue import HEADERS, SRC
-from test_vk_terminal_callers import vulkan_include
+from tools.tests.test_framegen_queue import HEADERS, SRC
+from tools.tests.test_vk_terminal_callers import vulkan_include
 
 HARNESS = r'''
 #include "blend_pass.c"

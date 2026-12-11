@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_vk_terminal_callers import vulkan_include
+from tools.tests.test_vk_terminal_callers import vulkan_include
 
 LSFG = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/framegen/lsfg'
 

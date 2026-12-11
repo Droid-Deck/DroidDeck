@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_vk_pending_completion import function
+from tools.tests.test_vk_pending_completion import function
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'app/src/main/cpp/waylandcomp/src/vk_present.c'
