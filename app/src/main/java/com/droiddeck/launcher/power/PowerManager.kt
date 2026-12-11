@@ -115,8 +115,11 @@ object PowerManager {
     private var bounds: Limits? = null
     private var saved: Saved? = null
     private var applied: Limits? = null
-    private val attemptedCpu = HashMap<Int, MutableSet<Int>>()
-    private val attemptedGpu = HashSet<Int>()
+    private var unverifiedWrite = false
+    private val uncertainCpu = HashMap<Int, MutableSet<Int>>()
+    private val uncertainGpu = HashSet<Int>()
+    private val uncertainFloorCpu = HashSet<Int>()
+    private var uncertainFloorGpu = false
     private var touchedFan = false
     private var appliedGovernor: String? = null
     private var appliedDeviceMode: Int? = null
@@ -582,8 +585,7 @@ object PowerManager {
         bounds = if (decision == ForeignChoice.TAKE_OVER) hw.stock() else before
         governor = null
         applied = null
-        attemptedCpu.clear()
-        attemptedGpu.clear()
+        clearUncertainWrites()
         touchedFan = false
         watch(hw, w, snapshot)
         pauseOwnBoosts(context)
@@ -700,14 +702,18 @@ object PowerManager {
     }
 
     private fun applyLimits(hw: Hardware, w: PowerWriter, wanted: Limits): Boolean {
-        if (wanted == applied && attemptedCpu.isEmpty() && attemptedGpu.isEmpty()) return true
+        if (wanted == applied && !unverifiedWrite) return true
         val before = saved ?: return false
-        val baseline = if (attemptedCpu.isNotEmpty() || attemptedGpu.isNotEmpty()) Limits(emptyMap(), null) else applied ?: before.limits
-        val ok = w.run(PowerScripts.limits(hw, wanted, baseline, before.modes).joinToString("\n"))
+        val baseline = applied ?: before.limits
+        val scriptBaseline = if (uncertainFloorCpu.isEmpty() && !uncertainFloorGpu) baseline else Limits(
+            baseline.cpu.filterKeys { it !in uncertainFloorCpu },
+            if (uncertainFloorGpu) null else baseline.gpu,
+        )
+        val ok = w.run(PowerScripts.limits(hw, wanted, scriptBaseline, before.modes).joinToString("\n"))
         val read = HardwareProbe.ceilings(fs, hw)
         if (!ok || read == null || !sameCeilings(read, wanted)) {
-            wanted.cpu.forEach { (p, l) -> attemptedCpu.getOrPut(p) { HashSet() }.add(l.maxKhz) }
-            wanted.gpu?.let { attemptedGpu.add(it.maxLevel) }
+            unverifiedWrite = true
+            reconcileFailedWrite(wanted, baseline, read)
             refused++
             if (refused >= REFUSED_LIMIT) {
                 ui.paused = PowerPause.REFUSED
@@ -716,11 +722,62 @@ object PowerManager {
             return false
         }
         refused = 0
-        attemptedCpu.clear()
-        attemptedGpu.clear()
+        clearUncertainWrites()
         applied = wanted
         ui.current = ui.current?.let { merge(it, read) } ?: read
         return true
+    }
+
+    private fun clearUncertainWrites() {
+        unverifiedWrite = false
+        uncertainCpu.clear()
+        uncertainGpu.clear()
+        uncertainFloorCpu.clear()
+        uncertainFloorGpu = false
+    }
+
+    private fun reconcileFailedWrite(wanted: Limits, baseline: Limits, read: Limits?) {
+        if (read == null) {
+            wanted.cpu.forEach { (p, l) ->
+                uncertainCpu.getOrPut(p) { HashSet() }.add(l.maxKhz)
+                if (l.minKhz != baseline.cpu[p]?.minKhz) uncertainFloorCpu.add(p)
+            }
+            wanted.gpu?.let { g ->
+                uncertainGpu.add(g.maxLevel)
+                if (g.minLevel != baseline.gpu?.minLevel) uncertainFloorGpu = true
+            }
+            return
+        }
+        val cpu = baseline.cpu.toMutableMap()
+        var anyApplied = false
+        for ((p, l) in wanted.cpu) {
+            val observed = read.cpu[p]?.maxKhz
+            if (observed == l.maxKhz) {
+                cpu[p] = l
+                uncertainCpu.remove(p)
+                uncertainFloorCpu.remove(p)
+                if (l != baseline.cpu[p]) anyApplied = true
+            } else if (observed == baseline.cpu[p]?.maxKhz) {
+                uncertainCpu.remove(p)
+                if (l.minKhz != baseline.cpu[p]?.minKhz) uncertainFloorCpu.add(p)
+            }
+        }
+        var gpu = baseline.gpu
+        wanted.gpu?.let { g ->
+            val observed = read.gpu?.maxLevel
+            if (observed == g.maxLevel) {
+                gpu = g
+                uncertainGpu.clear()
+                uncertainFloorGpu = false
+                if (g != baseline.gpu) anyApplied = true
+            } else if (observed == baseline.gpu?.maxLevel) {
+                uncertainGpu.clear()
+                if (g.minLevel != baseline.gpu?.minLevel) uncertainFloorGpu = true
+            }
+        }
+        if (anyApplied || applied != null) {
+            applied = Limits(cpu, gpu)
+        }
     }
 
     private fun applyGovernor(context: Context, hw: Hardware, w: PowerWriter, wanted: String?) {
@@ -817,8 +874,7 @@ object PowerManager {
         appliedGovernor = null
         saved = null
         applied = null
-        attemptedCpu.clear()
-        attemptedGpu.clear()
+        clearUncertainWrites()
         governor = null
         touchedFan = false
         fanApplied = -1
@@ -895,9 +951,9 @@ object PowerManager {
 
     private fun ownedCeilings(read: Limits, last: Limits): Boolean {
         val gpuOk = read.gpu?.maxLevel == last.gpu?.maxLevel ||
-            (read.gpu != null && read.gpu.maxLevel in attemptedGpu)
+            (read.gpu != null && read.gpu.maxLevel in uncertainGpu)
         val cpuOk = read.cpu.all { (p, l) ->
-            last.cpu[p]?.maxKhz == l.maxKhz || l.maxKhz in attemptedCpu[p].orEmpty()
+            last.cpu[p]?.maxKhz == l.maxKhz || l.maxKhz in uncertainCpu[p].orEmpty()
         }
         return gpuOk && cpuOk
     }

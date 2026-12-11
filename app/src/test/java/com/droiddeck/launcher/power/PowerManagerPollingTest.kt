@@ -483,4 +483,169 @@ class PowerManagerPollingTest {
         assertFalse(scripts.any { "echo 2000000 >" in it })
         assertNull(PowerStore.snapshot(context))
     }
+
+    @Test
+    fun refusedWriteWithCompleteReadbackDoesNotClaimOwnershipAndRetryPreservesUnchangedFloors() {
+        val context = RuntimeEnvironment.getApplication()
+        val hw = Hardware(
+            listOf(
+                Cluster(0, "0-3", listOf(500_000, 1_200_000, 2_000_000)),
+                Cluster(4, "4-7", listOf(500_000, 1_200_000, 2_000_000)),
+            ),
+            null,
+            emptyList(),
+        )
+        val curMax = mutableMapOf(0 to 2_000_000, 4 to 2_000_000)
+        var screenOn = true
+        var rejectSleepWrites = false
+        val scripts = mutableListOf<String>()
+        val fakeFs = object : SysFs {
+            override fun read(path: String): String? = when (path) {
+                PowerNodes.scalingMax(0) -> curMax.getValue(0).toString()
+                PowerNodes.scalingMax(4) -> curMax.getValue(4).toString()
+                PowerNodes.scalingMin(0), PowerNodes.scalingMin(4) -> "500000"
+                else -> null
+            }
+            override fun list(path: String): List<String> = emptyList()
+        }
+        val fakeWriter = object : PowerWriter {
+            override val access = PowerAccess.ROOT
+            override fun exec(command: String): String? = ""
+            override fun run(script: String): Boolean {
+                scripts += script
+                for (policy in listOf(0, 4)) {
+                    val node = PowerNodes.scalingMax(policy)
+                    if (node in script) {
+                        val value = Regex("echo (\\d+) > ${Regex.escape(node)}").find(script)
+                            ?.groupValues?.get(1)?.toIntOrNull()
+                        if (value != null && !(rejectSleepWrites && value == 500_000)) {
+                            curMax[policy] = value
+                        }
+                    }
+                }
+                return true
+            }
+            override fun readMany(paths: List<String>, op: String): Map<String, String?> =
+                paths.associateWith { "644" }
+        }
+
+        PowerManager.appContext = context
+        PowerManager.fs = fakeFs
+        PowerManager.writer = fakeWriter
+        PowerManager.ui.hardware = hw
+        PowerManager.ui.sleep = true
+        PowerManager.ui.menus = true
+        PowerManager.ui.paused = null
+        PowerManager.ui.foreignPending = false
+        PowerManager.screenOnOverride = { screenOn }
+        SessionState.mode = com.droiddeck.launcher.session.SessionService.MODE_STEAM
+        SessionState.suspended = false
+
+        // Confirmed apply at [1_200_000, 1_200_000].
+        PowerManager.step()
+        assertEquals(1_200_000, curMax[0])
+        assertEquals(1_200_000, curMax[4])
+
+        // Sleep write [500_000, 500_000] is completely refused (readback still shows [1_200_000, 1_200_000]).
+        rejectSleepWrites = true
+        screenOn = false
+        SessionState.suspended = true
+        PowerManager.step()
+        assertEquals(1_200_000, curMax[0])
+        assertEquals(1_200_000, curMax[4])
+
+        // Retry of ceiling write must not touch or lock unchanged scaling_min_freq floors.
+        scripts.clear()
+        PowerManager.step()
+        assertFalse(scripts.any { PowerNodes.scalingMin(0) in it || PowerNodes.scalingMin(4) in it })
+
+        // Another tuner later writes 500_000 on CPU0: must be detected as foreign, not claimed by the refused write.
+        curMax[0] = 500_000
+        scripts.clear()
+        rejectSleepWrites = false
+        screenOn = true
+        PowerManager.step()
+        assertEquals(PowerPause.SOMETHING_ELSE, PowerManager.ui.paused)
+        assertEquals(500_000, curMax[0])
+        assertFalse(scripts.any { "echo 2000000 >" in it })
+        assertNull(PowerStore.snapshot(context))
+    }
+
+    @Test
+    fun partialWriteWithFailedReadbackStillTreatsAttemptedCeilingAsOwnedOnStop() {
+        val context = RuntimeEnvironment.getApplication()
+        val hw = Hardware(
+            listOf(
+                Cluster(0, "0-3", listOf(500_000, 1_200_000, 2_000_000)),
+                Cluster(4, "4-7", listOf(500_000, 1_200_000, 2_000_000)),
+            ),
+            null,
+            emptyList(),
+        )
+        val curMax = mutableMapOf(0 to 2_000_000, 4 to 2_000_000)
+        var screenOn = true
+        var failReadback = false
+        var rejectCluster4Sleep = false
+        val fakeFs = object : SysFs {
+            override fun read(path: String): String? = when (path) {
+                PowerNodes.scalingMax(0) -> if (failReadback) null else curMax.getValue(0).toString()
+                PowerNodes.scalingMax(4) -> if (failReadback) null else curMax.getValue(4).toString()
+                PowerNodes.scalingMin(0), PowerNodes.scalingMin(4) -> "500000"
+                else -> null
+            }
+            override fun list(path: String): List<String> = emptyList()
+        }
+        val fakeWriter = object : PowerWriter {
+            override val access = PowerAccess.ROOT
+            override fun exec(command: String): String? = ""
+            override fun run(script: String): Boolean {
+                for (policy in listOf(0, 4)) {
+                    val node = PowerNodes.scalingMax(policy)
+                    if (node in script) {
+                        val value = Regex("echo (\\d+) > ${Regex.escape(node)}").find(script)
+                            ?.groupValues?.get(1)?.toIntOrNull()
+                        if (value != null && !(rejectCluster4Sleep && policy == 4 && value == 500_000)) {
+                            curMax[policy] = value
+                        }
+                    }
+                }
+                return true
+            }
+            override fun readMany(paths: List<String>, op: String): Map<String, String?> =
+                paths.associateWith { "644" }
+        }
+
+        PowerManager.appContext = context
+        PowerManager.fs = fakeFs
+        PowerManager.writer = fakeWriter
+        PowerManager.ui.hardware = hw
+        PowerManager.ui.sleep = true
+        PowerManager.ui.menus = true
+        PowerManager.ui.paused = null
+        PowerManager.ui.foreignPending = false
+        PowerManager.screenOnOverride = { screenOn }
+        SessionState.mode = com.droiddeck.launcher.session.SessionService.MODE_STEAM
+        SessionState.suspended = false
+
+        PowerManager.step()
+        assertEquals(1_200_000, curMax[0])
+        assertEquals(1_200_000, curMax[4])
+
+        // Partial write occurs while readback returns null (uncertain outcome).
+        rejectCluster4Sleep = true
+        failReadback = true
+        screenOn = false
+        SessionState.suspended = true
+        PowerManager.step()
+        assertEquals(500_000, curMax[0])
+        assertEquals(1_200_000, curMax[4])
+
+        // Readback recovers on session stop: partial attempted ceiling is owned and both clusters restore.
+        failReadback = false
+        rejectCluster4Sleep = false
+        PowerManager.onSessionStop(context)
+        assertEquals(2_000_000, curMax[0])
+        assertEquals(2_000_000, curMax[4])
+        assertNull(PowerStore.snapshot(context))
+    }
 }
