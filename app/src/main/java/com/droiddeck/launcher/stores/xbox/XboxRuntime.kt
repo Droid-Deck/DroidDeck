@@ -60,8 +60,46 @@ internal object XboxRuntime {
             Thread(result, "xbox-launch-view").start()
             val view = result.get(90, java.util.concurrent.TimeUnit.SECONDS)
             check(renew(app, id, token) && synchronized(state) { generation == current }) { "Xbox launch was cancelled" }
+            val titleId = runCatching { XboxManifest.read(game.first).titleId }.getOrDefault("")
+            val presenceBridge = if (titleId.isNotEmpty()) {
+                val lifecycle = {
+                    val live = synchronized(state) { generation == current } &&
+                        launches.valid(token, id, account, session, SessionState.suspended) &&
+                        SessionState.running &&
+                        SessionState.sessionId == session
+                    if (!live) {
+                        XboxTitlePresence.Lifecycle.REVOKED
+                    } else {
+                        val signedIn = StoreAccounts.signedInAs(app, Store.XBOX)
+                        when {
+                            signedIn == account -> XboxTitlePresence.Lifecycle.ACTIVE
+                            StoreAccounts.isUnavailable(Store.XBOX) -> XboxTitlePresence.Lifecycle.UNAVAILABLE
+                            else -> XboxTitlePresence.Lifecycle.REVOKED
+                        }
+                    }
+                }
+                val report: (String) -> Unit = { line -> StoresState.logLine("Xbox: $line") }
+                runCatching {
+                    val presence = XboxTitlePresence(lifecycle = lifecycle, suspended = { SessionState.suspended }, report = report)
+                    XboxPresenceBridge(titleId, { lifecycle() != XboxTitlePresence.Lifecycle.REVOKED }, presence)
+                }.onFailure { error ->
+                    runCatching {
+                        StoresState.logLine("Xbox: title presence unavailable (${error.javaClass.simpleName})")
+                    }
+                }.getOrNull()
+            } else null
+            if (presenceBridge != null && !launches.attach(token, presenceBridge)) {
+                presenceBridge.close()
+                error("Xbox launch was cancelled")
+            }
             return JSONObject().put("ok", true).put("socket", socket.path).put("lease", token)
                 .put("exe", view.getString("exe")).put("playfab", view.opt("playfab")).put("mountRoot", view.opt("mountRoot"))
+                .apply {
+                    if (presenceBridge != null) {
+                        put("presencePort", presenceBridge.port)
+                        put("presenceKey", presenceBridge.key)
+                    }
+                }
         } catch (e: Exception) { released(token); throw e }
     }
 
