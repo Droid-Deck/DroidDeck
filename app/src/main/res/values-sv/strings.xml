@@ -3914,6 +3914,7 @@
     <string name="stores_owned_in_library">Ägda spel i Bibliotek</string>
     <string name="library_filter_added">Tillagda</string>
     <string name="library_filter">Filter</string>
+    <string name="library_random">Slumpmässigt spel</string>
     <string name="library_filter_installed">Endast installerade</string>
     <string name="library_filter_all_owned">Alla ägda spel</string>
     <string name="library_no_installed_matches">Inga installerade spel matchar filtren.</string>

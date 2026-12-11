@@ -3914,6 +3914,7 @@
     <string name="stores_owned_in_library">Притежавани игри в Библиотека</string>
     <string name="library_filter_added">Добавени</string>
     <string name="library_filter">Филтър</string>
+    <string name="library_random">Случайна игра</string>
     <string name="library_filter_installed">Само инсталирани</string>
     <string name="library_filter_all_owned">Всички притежавани игри</string>
     <string name="library_no_installed_matches">Няма инсталирани игри, отговарящи на тези филтри.</string>

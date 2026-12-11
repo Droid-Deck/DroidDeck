@@ -3914,6 +3914,7 @@
     <string name="stores_owned_in_library">Saját játékok a könyvtárban</string>
     <string name="library_filter_added">Hozzáadott</string>
     <string name="library_filter">Szűrő</string>
+    <string name="library_random">Véletlenszerű játék</string>
     <string name="library_filter_installed">Csak telepítettek</string>
     <string name="library_filter_all_owned">Összes birtokolt játék</string>
     <string name="library_no_installed_matches">Egyetlen telepített játék sem felel meg ezeknek a szűrőknek.</string>

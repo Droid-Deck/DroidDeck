@@ -4070,6 +4070,7 @@
     <string name="stores_owned_in_library">الألعاب المملوكة في المكتبة</string>
     <string name="library_filter_added">مُضافة</string>
     <string name="library_filter">تصفية</string>
+    <string name="library_random">لعبة عشوائية</string>
     <string name="library_filter_installed">المثبَّتة فقط</string>
     <string name="library_filter_all_owned">كل الألعاب المملوكة</string>
     <string name="library_no_installed_matches">لا توجد ألعاب مثبَّتة تطابق عوامل التصفية هذه.</string>

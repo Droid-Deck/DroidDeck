@@ -3993,6 +3993,7 @@
     <string name="stores_owned_in_library">Ваши игры в библиотеке</string>
     <string name="library_filter_added">Добавленные</string>
     <string name="library_filter">Фильтр</string>
+    <string name="library_random">Случайная игра</string>
     <string name="library_filter_installed">Только установленные</string>
     <string name="library_filter_all_owned">Все ваши игры</string>
     <string name="library_no_installed_matches">Нет установленных игр, подходящих под эти фильтры.</string>

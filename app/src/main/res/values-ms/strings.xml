@@ -3885,6 +3885,7 @@
     <string name="stores_owned_in_library">Permainan dimiliki dalam Pustaka</string>
     <string name="library_filter_added">Ditambah</string>
     <string name="library_filter">Penapis</string>
+    <string name="library_random">Permainan rawak</string>
     <string name="library_filter_installed">Dipasang sahaja</string>
     <string name="library_filter_all_owned">Semua permainan dimiliki</string>
     <string name="library_no_installed_matches">Tiada permainan dipasang yang sepadan dengan penapis ini.</string>

@@ -3885,6 +3885,7 @@
     <string name="stores_owned_in_library">เกมที่เป็นเจ้าของในไลบรารี</string>
     <string name="library_filter_added">ที่เพิ่มเอง</string>
     <string name="library_filter">ตัวกรอง</string>
+    <string name="library_random">สุ่มเกม</string>
     <string name="library_filter_installed">เฉพาะที่ติดตั้ง</string>
     <string name="library_filter_all_owned">เกมทั้งหมดที่เป็นเจ้าของ</string>
     <string name="library_no_installed_matches">ไม่มีเกมที่ติดตั้งไว้ตรงกับตัวกรองเหล่านี้</string>

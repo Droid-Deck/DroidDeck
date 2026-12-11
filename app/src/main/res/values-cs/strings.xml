@@ -3992,6 +3992,7 @@
     <string name="stores_owned_in_library">Vlastněné hry v knihovně</string>
     <string name="library_filter_added">Přidané</string>
     <string name="library_filter">Filtr</string>
+    <string name="library_random">Náhodná hra</string>
     <string name="library_filter_installed">Jen nainstalované</string>
     <string name="library_filter_all_owned">Všechny vlastněné hry</string>
     <string name="library_no_installed_matches">Těmto filtrům neodpovídají žádné nainstalované hry.</string>

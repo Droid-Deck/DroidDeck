@@ -3914,6 +3914,7 @@
     <string name="stores_owned_in_library">लाइब्रेरी में आपके गेम</string>
     <string name="library_filter_added">जोड़े गए</string>
     <string name="library_filter">फ़िल्टर</string>
+    <string name="library_random">रैंडम गेम</string>
     <string name="library_filter_installed">सिर्फ़ इंस्टॉल किए</string>
     <string name="library_filter_all_owned">आपके सभी गेम</string>
     <string name="library_no_installed_matches">इन फ़िल्टर से कोई इंस्टॉल किया गेम मेल नहीं खाता।</string>

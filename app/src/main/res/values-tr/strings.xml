@@ -3914,6 +3914,7 @@
     <string name="stores_owned_in_library">Kütüphane içindeki oyunlarınız</string>
     <string name="library_filter_added">Eklenenler</string>
     <string name="library_filter">Filtre</string>
+    <string name="library_random">Rastgele oyun</string>
     <string name="library_filter_installed">Yalnızca yüklü</string>
     <string name="library_filter_all_owned">Sahip olunan tüm oyunlar</string>
     <string name="library_no_installed_matches">Bu filtrelere uyan yüklü oyun yok.</string>

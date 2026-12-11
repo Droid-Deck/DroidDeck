@@ -3992,6 +3992,7 @@
     <string name="stores_owned_in_library">Ваші ігри в бібліотеці</string>
     <string name="library_filter_added">Додані</string>
     <string name="library_filter">Фільтр</string>
+    <string name="library_random">Випадкова гра</string>
     <string name="library_filter_installed">Лише встановлені</string>
     <string name="library_filter_all_owned">Усі придбані ігри</string>
     <string name="library_no_installed_matches">Немає встановлених ігор, що відповідають цим фільтрам.</string>
