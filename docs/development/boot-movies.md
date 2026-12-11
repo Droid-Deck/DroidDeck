@@ -35,6 +35,6 @@ plays without sound rather than louder, and plays nothing if that fails too. Cov
 Selecting a movie here sets `bootMovieApplyNext`, so the next session stages the movie as `bigpicture_startup.webm` and
 points both sections at it, over a movie Steam had picked; otherwise a movie picked in Steam is left alone and taken over as
 the choice here without being staged over Steam's own setting. Settings > Boot movie > Installed has a report button that
-writes what Steam and DroidDeck know to `Download/DroidDeck/boot-movie-report.txt`; it only shows while Debugging tools is on.
+writes what Steam and DroidDeck know to `Download/DroidDeck/boot-movie-report.txt`; it only shows while droiddeckctl is on.
 A movie larger than 1920x1080 (4K and the like) is never copied or remuxed as it is: import and staging always convert it
 (the converter scales to at most 1280x720), because such movies have made Steam crash while it starts.

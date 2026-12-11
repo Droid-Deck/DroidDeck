@@ -5,12 +5,14 @@ import android.content.Context
 import android.os.Environment
 import android.util.Log
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.core.CpuFeatures
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.runtime.BwrapSpawner
 import com.droiddeck.launcher.runtime.DesktopCatalog
 import com.droiddeck.launcher.runtime.LegacyNames
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.ProotFastPath
+import org.json.JSONObject
 import java.io.File
 
 object SessionFiles {
@@ -21,6 +23,12 @@ object SessionFiles {
     private const val NO_PAD_SWITCH = "Download/droiddeck-no-pad"
     const val DIRECTAUDIO_DIR = "usr/local/lib/directaudio"
     private const val STAGED_LEDGER = "usr/local/.droiddeck-staged"
+    internal const val LSE_EMU = "usr/local/lib/droiddeck-lse/liblse_emu.so"
+
+    internal fun lsePreload(lacksAtomics: Boolean, staged: Boolean, lseEmu: String? = null): String =
+        if (lacksAtomics && staged && lseEmu != "0") "/$LSE_EMU\n" else ""
+    private const val IME_MANIFEST = "usr/local/share/droiddeck/ime-files.json"
+    private const val IME_DEFAULT_MODE = 420
     val DIRECTAUDIO_SETS = arrayOf("linux-wine11", "linux-wine11-systhread")
 
     internal val DESKTOP_FILES = arrayOf(
@@ -35,6 +43,7 @@ object SessionFiles {
         "usr/local/bin/kwin_wayland_wrapper" to "usr/local/bin/kwin_wayland_wrapper",
         "usr/lib/firefox/defaults/pref/droiddeck.js" to "usr/lib/firefox/defaults/pref/droiddeck.js",
         "etc/xdg/autostart/droiddeck-clipboard.desktop" to "etc/xdg/autostart/droiddeck-clipboard.desktop",
+        "usr/share/applications/droiddeck-return-gaming.desktop" to "usr/share/applications/droiddeck-return-gaming.desktop",
         "etc/xdg/fastfetch/config.jsonc" to "etc/xdg/fastfetch/config.jsonc",
     )
 
@@ -98,10 +107,27 @@ object SessionFiles {
     }
 
     private val STAGE_LOCK = Any()
+    @Volatile private var activeSessionLseEmu: String? = null
 
-    fun stage(context: Context, root: File, startsSession: Boolean = false) = synchronized(STAGE_LOCK) { stageNow(context, root, startsSession) }
+    fun bundled(context: Context, asset: String): Boolean = runCatching {
+        context.assets.list("linuxfs/" + asset.substringBeforeLast('/'))?.contains(asset.substringAfterLast('/')) == true
+    }.getOrDefault(false)
 
-    private fun stageNow(context: Context, root: File, startsSession: Boolean) {
+    fun stage(context: Context, root: File, startsSession: Boolean = false) =
+        stage(context, root, startsSession, lseEmu = null)
+
+    fun stage(context: Context, root: File, startsSession: Boolean, lseEmu: String?) =
+        synchronized(STAGE_LOCK) {
+            val selection = if (startsSession) {
+                activeSessionLseEmu = lseEmu
+                lseEmu
+            } else {
+                lseEmu ?: activeSessionLseEmu
+            }
+            stageNow(context, root, startsSession, selection)
+        }
+
+    private fun stageNow(context: Context, root: File, startsSession: Boolean, lseEmu: String?) {
         if (DesktopCatalog.desktopInstalled(root) && !DesktopCatalog.desktopFromPack(root)) try { DesktopCatalog.cleanLegacy(context) }
         catch (e: Exception) { Log.w(TAG, "LXQt cleanup will retry next session", e) }
         GameEnvironmentStore.publish(context)
@@ -129,7 +155,11 @@ object SessionFiles {
             "usr/local/bin/droiddeck-agent" to "usr/local/bin/droiddeck-agent",
             "usr/local/bin/steam-compatibility" to "usr/local/bin/steam-compatibility",
             "usr/local/bin/droiddeck-clipboard" to "usr/local/bin/droiddeck-clipboard",
+            "usr/local/bin/droiddeck-spawn" to "usr/local/bin/droiddeck-spawn",
+            "usr/local/bin/droiddeck-log-writer" to "usr/local/bin/droiddeck-log-writer",
             "usr/local/bin/droiddeck-desktop-clipboard" to "usr/local/bin/droiddeck-desktop-clipboard",
+            "usr/local/bin/droiddeck-text-input" to "usr/local/bin/droiddeck-text-input",
+            "usr/local/bin/droiddeck-steam-ime" to "usr/local/bin/droiddeck-steam-ime",
             "usr/local/bin/droiddeck-gpu-window" to "usr/local/bin/droiddeck-gpu-window",
             "usr/local/bin/droiddeck-steam-install" to "usr/local/bin/droiddeck-steam-install",
             "usr/local/bin/droiddeck-steam-preapply" to "usr/local/bin/droiddeck-steam-preapply",
@@ -153,6 +183,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-desktop-bookmarks" to "usr/local/bin/droiddeck-desktop-bookmarks",
             "usr/local/bin/droiddeck-downloads" to "usr/local/bin/droiddeck-downloads",
             "usr/local/bin/droiddeck-root" to "usr/local/bin/droiddeck-root",
+            "usr/local/bin/droiddeck-user" to "usr/local/bin/droiddeck-user",
             "usr/local/bin/droiddeck-text" to "usr/local/bin/droiddeck-text",
             "usr/local/bin/droiddeck-snapd" to "usr/local/bin/droiddeck-snapd",
             "usr/local/bin/droiddeck-emulators" to "usr/local/bin/droiddeck-emulators",
@@ -230,9 +261,10 @@ object SessionFiles {
             .map { "usr/local/lib/droiddeck-msitools/$it" } +
             listOf("NOTICE", "GPL-2", "GPL-3", "LGPL-2.1", "7zip-License", "7zip-unRarLicense").map { "usr/local/share/licenses/droiddeck-msitools/$it" }
         val handModels = listOf("left", "right").flatMap { side ->
-            listOf("droiddeck_hand_$side.json", "hand.mtl", "hand.png", "hand_open.obj", "hand_fist.obj", "thumb_index_open.obj",
-                "thumb_index_pinch.obj")
-                .map { "droiddeck/resources/rendermodels/droiddeck_hand_$side/$it" }
+            val name = "droiddeck_hand_$side"
+            listOf("$name.json", "hand.mtl", "hand.png", "hand_open.obj", "hand_fist.obj", "thumb_index_open.obj",
+                "thumb_index_pinch.obj").map { "droiddeck/resources/rendermodels/$name/$it" } +
+                "droiddeck/resources/rendermodels/${name}_xr/${name}_xr.json"
         }
         val vr = (listOf(
             "droiddeck/bin/linuxarm64/driver_droiddeck.so",
@@ -250,6 +282,14 @@ object SessionFiles {
             "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_gpuload.so" to "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_gpuload.so",
             "usr/local/lib/droiddeck-gpuload/VK_LAYER_DROIDDECK_gpu_load.json" to "usr/share/vulkan/implicit_layer.d/droiddeck_gpu_load.json",
         )
+        // The in-game upscaler's layer for PRoot games (UpscaleComponent; off unless DROIDDECK_UPSCALE=1).
+        val upscaleLayer = listOf(
+            "usr/local/lib/droiddeck-upscale-layer/libVkLayer_droiddeck_upscale.so" to "usr/local/lib/droiddeck-upscale-layer/libVkLayer_droiddeck_upscale.so",
+            "usr/local/lib/droiddeck-upscale-layer/VK_LAYER_DROIDDECK_upscale.json" to "usr/share/vulkan/implicit_layer.d/droiddeck_upscale.json",
+        )
+        val shaderReplay = (listOf(ShaderPrecompManager.REPLAY) +
+            listOf("LICENSE", "LICENSE.miniz", "LICENSE.rapidjson", "LICENSE.volk").map { "usr/local/share/doc/droiddeck-fossilize/$it" })
+            .map { it to it }
         val fexPreloads = listOf("x86_64", "i386").flatMap { arch ->
             listOf("libddsession.so", "libfakeinput.so", "libfaultreport.so").map { "$arch/$it" to "usr/local/lib/droiddeck-fex/$arch/$it" }
         } + listOf("libvulkan-thunk.so", "libwebkitinput.so").map { "x86_64/$it" to "usr/local/lib/droiddeck-fex/x86_64/$it" }
@@ -272,10 +312,13 @@ object SessionFiles {
             "usr/local/lib/droiddeck-pipewire.tzst" to "usr/local/lib/droiddeck-pipewire.tzst",
             "usr/local/share/licenses/dwarfs/LICENSE" to "usr/local/share/licenses/dwarfs/LICENSE",
             "usr/local/share/licenses/uruntime/LICENSE" to "usr/local/share/licenses/uruntime/LICENSE",
-        ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + vr + gpuLoad + fexPreloads).filter { (asset, _) ->
-            val dir = asset.substringBeforeLast('/')
-            runCatching { context.assets.list("linuxfs/$dir")?.contains(asset.substringAfterLast('/')) == true }.getOrDefault(false)
-        }
+            // Session snapshots (tools/snapshot): the checkpoint tool, the Wayland relay and the Vulkan shim.
+            "usr/local/bin/ddsnap" to "usr/local/bin/ddsnap",
+            "usr/local/bin/ddwlrelay" to "usr/local/bin/ddwlrelay",
+            "usr/local/lib/droiddeck-snapshot/libvkshim.so" to "usr/local/lib/droiddeck-snapshot/libvkshim.so",
+            "usr/local/lib/droiddeck-snapshot/vkshim_icd.json" to "usr/local/lib/droiddeck-snapshot/vkshim_icd.json",
+            LSE_EMU to LSE_EMU,
+        ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + vr + gpuLoad + upscaleLayer + fexPreloads + shaderReplay).filter { (asset, _) -> bundled(context, asset) }
         val all = (if (DesktopCatalog.desktopInstalled(root)) files + DESKTOP_FILES else files) + optional
         val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
         for ((asset, relative) in all) {
@@ -331,22 +374,25 @@ object SessionFiles {
             if (installed) ledger.staged(key, target) else Log.e(TAG, "DirectAudio $set/$relative NOT staged")
         }
         for (pack in SERVICE_PACKS.keys) stageStoreService(context, root, pack, ledger)
+        stageImeFiles(context, root, ledger)
         ledger.save()
         for (old in arrayOf("aarch64-unix", "aarch64-windows", "i386-windows")) File(root, "$DIRECTAUDIO_DIR/lib/wine/$old").deleteRecursively()
-        val preload = StringBuilder("/usr/local/lib/libddsession.so\n")
+        val preload = StringBuilder(lsePreload(CpuFeatures.lacksAtomics, File(root, LSE_EMU).isFile, lseEmu))
+        preload.append("/usr/local/lib/libddsession.so\n")
         if (!File(Environment.getExternalStorageDirectory(), NO_PAD_SWITCH).exists()) {
             preload.append("/usr/local/lib/libfakeinput.so\n")
         }
-        val nativeUserland = SessionPrefs.nativeUserland(context)
-        if (nativeUserland) com.droiddeck.launcher.runtime.NativeGuest.prepare(context, root)
-        if (ProotFastPath.enabled(context)) {
+        com.droiddeck.launcher.runtime.NativeGuest.prepare(context, root)
+        val native = com.droiddeck.launcher.runtime.NativeGuest.available(root)
+        val nativePreload = preload.toString()
+        if (ProotFastPath.enabled(context, native)) {
             val library = com.droiddeck.launcher.agent.AgentEnv.fastPathLibrary(context)
             preload.append(library + "\n")
             if (startsSession && library != ProotFastPath.LIBRARY) Log.i(TAG, "fast path preload: $library (debugging override)")
         }
         val etc = File(root, "etc").apply { mkdirs() }
         File(etc, "droiddeck").mkdirs()
-        FileUtils.writeString(File(etc, "droiddeck/native-preload"), preload.toString())
+        FileUtils.writeString(File(etc, "droiddeck/native-preload"), nativePreload)
         val staged = File(etc, "ld.so.preload.staged")
         if (!FileUtils.writeString(staged, preload.toString())
             || !staged.renameTo(File(etc, "ld.so.preload"))) {
@@ -357,6 +403,7 @@ object SessionFiles {
             Log.e(TAG, "could not write steam-compatibility-label")
         }
         writeCjkFontConfig(root, etc)
+        writeSessionBusPolicy(etc)
         writeDesktopStrings(context, File(etc, "droiddeck").apply { mkdirs() })
         val droiddeckEtc = File(etc, "droiddeck").apply { mkdirs() }
         val stagedSocket = File(droiddeckEtc, "bwrap-socket.staged")
@@ -414,6 +461,42 @@ object SessionFiles {
         }
         if (force && allDone && allInstalled && startsSession) SessionPrefs.setBootMovieApplyNext(context, false)
         seen?.let { SessionPrefs.setBootMovieSteamSeen(context, it) }
+    }
+
+    private fun stageImeFiles(context: Context, root: File, ledger: StageLedger) {
+        val entries = LinkedHashMap<String, Int>()
+        try {
+            val text = context.assets.open("linuxfs/$IME_MANIFEST").bufferedReader().use { it.readText() }
+            val files = JSONObject(text).getJSONObject("files")
+            for (name in files.keys()) {
+                entries[name] = files.optJSONObject(name)?.optString("mode").orEmpty().toIntOrNull(8) ?: IME_DEFAULT_MODE
+            }
+            entries[IME_MANIFEST] = IME_DEFAULT_MODE
+        } catch (e: Exception) {
+            Log.w(TAG, "the Chinese input payload is not bundled; Steam sessions start without it", e)
+            return
+        }
+        for ((relative, mode) in entries) {
+            val target = File(root, relative)
+            if (ledger.current(relative, target)) continue
+            val staged = File(target.parentFile, target.name + ".staged")
+            var installed = false
+            try {
+                target.parentFile?.mkdirs()
+                context.assets.open("linuxfs/$relative").use { input ->
+                    staged.outputStream().use { output -> FileUtils.copy(input, output) }
+                }
+                installed = staged.setReadable(true, false) &&
+                    staged.setWritable((mode and 0x80) != 0, true) &&
+                    staged.setExecutable((mode and 0x49) != 0, false) &&
+                    staged.renameTo(target)
+            } catch (e: Exception) {
+                Log.w(TAG, "could not stage $relative", e)
+            } finally {
+                if (!installed) staged.delete()
+            }
+            if (installed) ledger.staged(relative, target) else Log.e(TAG, "$relative NOT staged")
+        }
     }
 
     internal fun resetMissingStartupMovie(config: File, force: Boolean): Boolean {
@@ -877,6 +960,24 @@ object SessionFiles {
             staged.delete()
             Log.e(TAG, "could not write desktop strings")
         }
+    }
+
+    /**
+     * A session bus admits only its owner, and with droiddeck-user (the native hook's ordinary
+     * user) a root process and a user's share the bus while the kernel sees one Android uid.
+     */
+    private fun writeSessionBusPolicy(etc: File) {
+        val xml = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <policy context="default">
+    <allow user="*"/>
+  </policy>
+</busconfig>
+"""
+        val conf = File(etc, "dbus-1/session.d/droiddeck-users.conf")
+        conf.parentFile?.mkdirs()
+        if (!FileUtils.writeString(conf, xml)) Log.e(TAG, "could not write the session bus policy")
     }
 
     private fun writeCjkFontConfig(root: File, etc: File) {

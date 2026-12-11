@@ -6,12 +6,16 @@ VK_INCLUDE=$(ls -d "${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-$ANDROID_NDK_
   tools/vr/build.sh --native "$D/usr/local/lib/droiddeck-vr"
 VK_INCLUDE=$(ls -d "${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-$ANDROID_NDK_ROOT}}"/toolchains/llvm/prebuilt/*/sysroot/usr/include | head -1) \
   tools/gpuload/build.sh --native "$D/usr/local/lib/droiddeck-gpuload"
+VK_INCLUDE=$(ls -d "${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-$ANDROID_NDK_ROOT}}"/toolchains/llvm/prebuilt/*/sysroot/usr/include | head -1) \
+  tools/upscale/layer/build-glibc.sh "$D/usr/local/lib/droiddeck-upscale-layer"
 for script in tools/linuxfs/overlay/usr/local/bin/droiddeck-* tools/linuxfs/overlay/usr/local/bin/steam-compatibility; do
   install -Dm644 "$script" "$D/usr/local/bin/$(basename "$script")"
 done
 for f in tools/linuxfs/overlay/usr/bin/* tools/linuxfs/overlay/usr/bin/steamos-polkit-helpers/*; do
   [ -f "$f" ] && install -Dm644 "$f" "$D/${f#tools/linuxfs/overlay/}"
 done
+mkdir -p app/build/ime-packages
+python3 tools/ime/prepare.py --packages app/build/ime-packages --download --output "$D"
 if [ -f tools/gamescope/release.env ]; then
   . tools/gamescope/release.env
   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o gamescope.tzst "https://github.com/${GAMESCOPE_REPO:-${GITHUB_REPOSITORY}}/releases/download/${GAMESCOPE_TAG}/gamescope.tzst"

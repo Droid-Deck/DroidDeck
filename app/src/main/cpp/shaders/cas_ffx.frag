@@ -39,7 +39,7 @@
 //   - Same push constants as cas.frag: ndc, input size, sharpness [0..1].
 //     CasSetup's const1.x = -1 / lerp(8, 5, sharpness) is computed here.
 //   - The input is the effect chain's previous target at the same size, so the
-//     output pixel reads the input pixel 1:1 (texelFetch, edges clamped).
+//     output pixel reads the input pixel 1:1 (texel centres, edges clamped).
 // =============================================================================
 
 // DD_HALF is set for the *_half_frag.h build (gen_shaders.sh): colour and
@@ -64,8 +64,8 @@ layout(location = 0) in  highp vec2 fragTexCoord;
 layout(location = 0) out vec4 outColor;
 
 vec3 CasLoad(ivec2 p) {
-    ivec2 sz = textureSize(InputTexture, 0);
-    return texelFetch(InputTexture, clamp(p, ivec2(0), sz - ivec2(1)), 0).rgb;
+    highp vec2 uv = (vec2(p) + 0.5) / pc.resolution;
+    return textureLod(InputTexture, uv, 0.0).rgb;
 }
 
 float AMin3F1(float x, float y, float z) { return min(x, min(y, z)); }
