@@ -908,7 +908,7 @@ case $mode in
       steam_client=("$steam_root/steamrtarm64/steam")
       if [ "${DD_TEGRA_XWAYLAND:-0}" = 1 ]; then
         steam_client=(env LSE_EMU=1 LSE_EMU_PATCH=1
-          "LD_PRELOAD=/usr/local/lib/droiddeck-tegra/liblse_emu.so${LD_PRELOAD:+:$LD_PRELOAD}" "${steam_client[@]}")
+          "LD_PRELOAD=/usr/local/lib/droiddeck-lse/liblse_emu.so${LD_PRELOAD:+:$LD_PRELOAD}" "${steam_client[@]}")
       fi
       _dd_srt_shim=$HOME/.droiddeck-steamrt-shim
       if droiddeck-steamrt-shim "$steam_root/steamrtarm64" "$_dd_srt_shim"; then
