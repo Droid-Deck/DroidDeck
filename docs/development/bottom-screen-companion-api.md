@@ -103,6 +103,8 @@ A small C header and a C# client file would let SKSE, F4SE, ASI and BepInEx/SMAP
 
 ### Phase 3: pages
 
+Prototyped 2026-12-11 as companion packages, described [below](#companion-packages). The rest of this section is the earlier plan.
+
 - **Declarative pages** in a `.ddpage` zip (`manifest.json` plus assets), modelled on Eden Duo's [package format](https://github.com/igawa6/eden-duo-companions/blob/main/docs/PACKAGE_FORMAT.md) but drawn with DroidDeck's own components:
   - `pages[]` of widgets (`label`, `value`, `bar`, `grid`, `list`, `image`, `map`, `button`) bound to state keys, with `repeat` over arrays;
   - actions `command`, `page` and `input` on tap, hold and swipe;
@@ -119,6 +121,93 @@ A `droiddeck-run-bottom -- <cmd>` command, like Armada's `armada-run-bottom`, th
 ### Phase 5: memory profiles (only if demand)
 
 Per-game JSON pointer profiles, gated on the Steam build id, evaluated on the Android side against the game process, in the style of Eden Duo or LiveSplit's auto-splitters. Strict version gating with a "needs build X" page, as Eden Duo does. Highest maintenance cost; only for popular games without mod support.
+
+## Companion packages
+
+A companion package is a zip (`.ddcompanion`) that runs inside DroidDeck: a web page drawn in the bottom-screen Companion panel, plus the game-side files and launch changes its mod needs. Players never edit Steam launch options or install a separate app. The model follows what made GBA Duo's packs the ones other people actually write: web skills, a browser preview with sample data, and a catalog entry that points at the author's own release.
+
+How other dual-screen projects package companions, researched 2026-12-11:
+
+| | Eden Duo (Switch) | GBA Duo | EmuLnk | DroidDeck |
+| --- | --- | --- | --- | --- |
+| Runs in the host app | Yes | Yes | No (own app) | Yes |
+| Page | JSON widgets at fixed positions | Layout tree + CSS | HTML/JS WebView | HTML/JS WebView |
+| Logic | JSON expressions, native `.so` | Sandboxed Lua | JavaScript | JavaScript |
+| Game data | Memory, per build | Memory from Lua | Memory via patched emulators | A mod in the game, over loopback |
+| Sharing | One repo's releases, file import | `companions.json` index, file import | Repo zip, gallery | File import now; index planned |
+
+### Layout
+
+```
+isaac-duo.ddcompanion
+  companion.json
+  page/       index.html, scripts, styles, assets
+  game/       files copied into the game's folder
+```
+
+A zip whose only top folder holds `companion.json` (a GitHub source archive) is accepted as well.
+
+### `companion.json`
+
+```json
+{
+  "format": 1, "id": "isaac-duo", "name": "Isaac Duo", "version": "0.1.0", "author": "…",
+  "games": [{ "steam": 250900 }],
+  "page": "page/index.html",
+  "link": { "listen": "tcp://127.0.0.1:19832", "framing": "lines" },
+  "install": {
+    "files": [{ "from": "game/mods/isaacduo", "to": "mods/isaacduo" }],
+    "downloads": [{ "url": "https://…/REPENTOGONLauncher.zip", "sha256": "…", "to": "REPENTOGONLauncher", "unzip": true,
+                    "ifMissing": "REPENTOGONLauncher/REPENTOGONLauncher.exe" }],
+    "exe": { "replace": "isaac-ng.exe", "with": "REPENTOGONLauncher/REPENTOGONLauncher.exe" },
+    "args": ["--luadebug", "--stealth-mode"],
+    "env": {}
+  },
+  "permissions": ["commands", "game-files:read"]
+}
+```
+
+- `link` names how DroidDeck reaches the mod, so mods that already exist work unchanged: `listen` (DroidDeck is the server, as isaacDuo's Lua mod expects) or `connect` (the mod is the server, as the Stardew and Skyrim mods are), over `tcp://` with one message per line or `ws://` (connect only for now). Only `127.0.0.1` and ports from 1024 are accepted.
+- `install.files` copy from the package's `game/` folder into the game's install folder. `downloads` are fetched over https and pinned by `sha256`, so packages need not redistribute third-party tools. Every written file is recorded and a game file it replaces is kept aside; turning the package off deletes what it wrote and restores those files.
+- `exe`, `args` and `env` are written to `/root/.config/droiddeck/companions.json` in the guest, which `droiddeck-game-env` applies at launch: the exe is swapped only when the replacement exists inside the game folder, the arguments go after the game's own, and environment values are defaults that the game's explicit settings override. The player's Steam launch options are not touched.
+- `permissions`: `commands` lets the page send messages to the mod; `game-files:read` lets it read the game's folder (art, fonts, data) without Android's all-files access.
+
+Code: [`companion/CompanionManifest.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionManifest.kt), [`CompanionStore.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionStore.kt), [`CompanionGameFiles.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionGameFiles.kt), [`CompanionBridge.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionBridge.kt), [`ui/CompanionWebPage.kt`](../../app/src/main/java/com/droiddeck/launcher/ui/CompanionWebPage.kt), [`ui/CompanionLibraryPanel.kt`](../../app/src/main/java/com/droiddeck/launcher/ui/CompanionLibraryPanel.kt).
+
+### The page
+
+The page loads `<script src="/droiddeck/bridge.js"></script>` and talks to `window.droiddeck`:
+
+| Member | |
+| --- | --- |
+| `info` | `{appId, id, version, gameFiles, commands}` |
+| `onMessage(fn)` | Each message from the mod, as a string |
+| `onStatus(fn)` | `waiting`, `connected` or `port_busy` |
+| `send(text)` | Sends one message to the mod; false without the `commands` permission or a connection |
+| `readGameFile(path)` / `gameFileUrl(path)` | The game's files, read-only, as an `ArrayBuffer` or a URL for `<img>` and `fetch` |
+| `haptic(ms)` | A short vibration |
+
+The page is served from `https://<id>.companion.droiddeck/`: `/page/…` is the package, `/game/…` the game folder (with `game-files:read`), and every other request is refused, so a page cannot reach the network. It never takes the controller; the game keeps it. Messages arrive in batches of at most one per frame. With the device's debugging tools on, the page can be inspected in `chrome://inspect`.
+
+### Players
+
+The bar of the Companion panel gets a Packages button. The panel lists the packages made for the running game with a switch each (its row says what turning it on changes), the files in `Download/DroidDeck/Companions` to import, and the installed packages to remove. A game with a package turned on opens the Companion panel when it takes focus, unless the player picked another panel for that game.
+
+### Authors
+
+- `tools/droiddeckctl companion push <folder or zip> [--app <appid>]` installs a package (replacing the same id) and turns it on; `list`, `enable`, `disable` and `remove` do the rest.
+- A package folder can be previewed in a desktop browser with a stand-in bridge that replays sample lines; see the companions repository's `tools/preview.py`.
+
+### Measured on the Thor (2026-12-11)
+
+The Isaac page with isaacDuo's unchanged Lua mod protocol (played by a mock client inside the guest) drew live state and sent `use_active` and `use_pocket` back. The WebView's renderer process held 16 MiB of its own memory (111 MiB resident, the rest shared WebView library pages). The installed WebView is Chromium 109, so pages must not rely on newer web features.
+
+### Not done yet
+
+- The catalog: a `companions.json` index (entries pointing at the author's tagged release and its `sha256`), browsable from the panel.
+- DroidDeck's own protocol with a per-launch token (phase 2); `link` now passes any loopback client's messages to the page.
+- Turning a package on from the game's page outside a session, and clearing it in the game profile reset.
+- A listening WebSocket link.
 
 ## Open questions
 
