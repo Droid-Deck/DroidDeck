@@ -34,6 +34,7 @@ internal fun InputDisplayContent(host: ComponentActivity, display: Display, onDi
                     setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                     clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                     prepareInputEditor()
+                    decorView.defaultFocusHighlightEnabled = false
                     decorView.setViewTreeLifecycleOwner(host)
                     decorView.setViewTreeViewModelStoreOwner(host)
                     decorView.setViewTreeSavedStateRegistryOwner(host)
@@ -41,6 +42,7 @@ internal fun InputDisplayContent(host: ComponentActivity, display: Display, onDi
                 }
                 // Presentation contexts cannot host TYPE_APPLICATION dialogs on Android 12+.
                 compose = ComposeView(host).also {
+                    it.defaultFocusHighlightEnabled = false
                     it.setParentCompositionContext(parent)
                     it.setContent { CompositionLocalProvider(LocalInputActivity provides host) { currentContent() } }
                     setContentView(it)

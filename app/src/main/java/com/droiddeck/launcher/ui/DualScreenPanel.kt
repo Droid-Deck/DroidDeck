@@ -283,6 +283,7 @@ class DualScreenActivity : ComponentActivity() {
             return
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.decorView.defaultFocusHighlightEnabled = false
         applyImmersiveMode()
         setContent {
             val model = DualScreenPanel.model

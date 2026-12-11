@@ -41,9 +41,13 @@ class BottomDesktopPanel(
     picker: (() -> ScreenPicker?)? = null,
 ) : LinearLayout(context), SurfaceHolder.Callback {
     private lateinit var surfaceView: SurfaceView
-    private val area = FrameLayout(context).apply { clipChildren = true }
+    private val area = FrameLayout(context).apply {
+        clipChildren = true
+        defaultFocusHighlightEnabled = false
+    }
     private val state = mutableStateOf(BottomDesktop.state)
     private val status = ComposeView(context).apply {
+        defaultFocusHighlightEnabled = false
         setContent { DroidDeckTheme { BottomDesktopStatus(state.value, ::startAgain) } }
     }
     private val keyboardHost = KeyboardHost(
@@ -72,6 +76,7 @@ class BottomDesktopPanel(
         setBackgroundColor(Color.BLACK)
         isFocusable = true
         isFocusableInTouchMode = true
+        defaultFocusHighlightEnabled = false
         addView(bar(onClose, onMenu, steamButtons, onSwap, picker), LayoutParams(-1, -2))
         area.addView(keyboardHost)
         addSurface()
@@ -82,7 +87,7 @@ class BottomDesktopPanel(
     }
 
     private fun addSurface() {
-        surfaceView = SurfaceView(context)
+        surfaceView = SurfaceView(context).apply { defaultFocusHighlightEnabled = false }
         surfaceView.holder.addCallback(this)
         @Suppress("ClickableViewAccessibility")
         surfaceView.setOnTouchListener { _, event -> onSurfaceTouch(event) }

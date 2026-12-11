@@ -68,7 +68,11 @@ class XboxCloudPlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideBars()
         watchBars()
-        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        window.decorView.defaultFocusHighlightEnabled = false
+        root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            defaultFocusHighlightEnabled = false
+        }
         setContentView(root)
         val requested = intent.getStringExtra("product").orEmpty()
         art = XboxLaunchArt(this) { diag("cloud player $it") }
@@ -119,6 +123,7 @@ class XboxCloudPlayerActivity : ComponentActivity() {
         view.setBackgroundColor(Color.BLACK)
         view.isFocusable = true
         view.isFocusableInTouchMode = true
+        view.defaultFocusHighlightEnabled = false
         view.addJavascriptInterface(Bridge(), "DDCloud")
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =

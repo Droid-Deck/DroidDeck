@@ -102,8 +102,12 @@ class XboxNativePlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideBars()
         watchBars()
-        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        surfaceView = SurfaceView(this)
+        window.decorView.defaultFocusHighlightEnabled = false
+        root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            defaultFocusHighlightEnabled = false
+        }
+        surfaceView = SurfaceView(this).apply { defaultFocusHighlightEnabled = false }
         root.addView(surfaceView, FrameLayout.LayoutParams(-1, -1))
         art = XboxLaunchArt(this) { log(it) }
         root.addView(art.view(intent.getStringExtra("title").orEmpty()) { cancelLaunch() }, FrameLayout.LayoutParams(-1, -1))
