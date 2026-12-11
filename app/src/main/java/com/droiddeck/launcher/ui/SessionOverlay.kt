@@ -1900,7 +1900,7 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
             val selected = choices.firstOrNull { SessionDisplay.resolveChoice(monitor, it, shape = SessionPrefs.SHAPE_EXACT) == applied } ?: a.monitorResolution
             ChoiceRow(host, "monitor-resolution", stringResource(R.string.monitor_resolution), null,
                 (choices + selected).distinct().map {
-                    val size = SessionDisplay.resolveChoice(monitor, it, shape = SessionPrefs.SHAPE_EXACT)
+                    val size = SessionDisplay.resolveChoice(monitor, it, portrait = monitor.second > monitor.first, shape = SessionPrefs.SHAPE_EXACT)
                     it to if (it == SessionDisplay.MATCH_SCREEN) stringResource(R.string.display_match_screen, size.first, size.second)
                         else "${size.first}×${size.second}"
                 }, selected, chipModifier = track("monitor-resolution"), onPick = a.onMonitorResolution)
