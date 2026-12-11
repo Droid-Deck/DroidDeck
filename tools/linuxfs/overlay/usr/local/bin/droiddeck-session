@@ -627,6 +627,15 @@ proc_parent_pid() {
   printf '%s\\n' "$2"
 }
 
+proc_start_time() {
+  local stat root=${DD_PROC_ROOT:-/proc}
+  IFS= read -r stat < "$root/$1/stat" 2>/dev/null || return 1
+  stat=${stat##*) }
+  set -- $stat
+  [ "$#" -ge 20 ] || return 1
+  printf '%s\\n' "${20}"
+}
+
 process_descends_from() {
   local pid=$1 ancestor=$2 parent depth=0
   while [ "$pid" -gt 1 ] && [ "$depth" -lt 64 ]; do
@@ -660,6 +669,26 @@ restore_steam_game_cpus() {
     for reaper in "${reapers[@]}"; do
       [ "$pid" = "$reaper" ] && continue
       if process_descends_from "$pid" "$reaper"; then
+        taskset -a -cp "$DD_GAME_CPUS" "$pid" >/dev/null 2>&1 || true
+        break
+      fi
+    done
+  done
+  # GuestWorkers hand some exec'd programs off to Android worker processes. Those
+  # processes are not kernel descendants of the Steam reaper; the native hook records
+  # their logical parent/anchor in P<PID> entries. Honor those records, checking start
+  # times before touching a PID so a stale entry cannot affect a reused PID.
+  local groups=${DD_HANDOFF_GROUPS:-/run/droiddeck-handoff-groups} entry start parent anchor pstart astart current
+  for entry in "$groups"/P[0-9]*; do
+    [ -f "$entry" ] || continue
+    pid=${entry##*P}
+    read -r start parent anchor pstart astart < "$entry" || continue
+    [[ $pid =~ ^[0-9]+$ && $start =~ ^[0-9]+$ ]] || continue
+    current=$(proc_start_time "$pid") || continue
+    [ "$current" = "$start" ] || continue
+    for reaper in "${reapers[@]}"; do
+      if { [ "$parent" = "$reaper" ] || process_descends_from "$parent" "$reaper"; } ||
+         { [ "$anchor" = "$reaper" ] || process_descends_from "$anchor" "$reaper"; }; then
         taskset -a -cp "$DD_GAME_CPUS" "$pid" >/dev/null 2>&1 || true
         break
       fi
