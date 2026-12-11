@@ -3127,7 +3127,10 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         if (post_upscale)
             screen = vkp_effects_run_generated(cmd, screen, rw, rh, upscale_w, upscale_h,
                                                0, &screen_w, &screen_h);
-        if (!screen) { if (history_staged) zfg_discard_history_update(); return -1; }
+        if (!screen) {
+            if (history_staged) { vkp_framegen_timing_aborted(); zfg_discard_history_update(); }
+            return -1;
+        }
         record_screen_blit(cmd, screen, screen_w, screen_h, scene_w, scene_h, img, blit_filter, cb);
     }
     g_vk.EndCommandBuffer(cmd);
@@ -3163,7 +3166,11 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             if (post_upscale)
                 screen = vkp_effects_run_generated(ck, screen, rw, rh, upscale_w, upscale_h,
                                                    k, &screen_w, &screen_h);
-            if (!screen) { if (history_staged) zfg_discard_history_update(); return -1; }
+            if (!screen) {
+                if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
+                if (history_staged) zfg_discard_history_update();
+                return -1;
+            }
             record_screen_blit(ck, screen, screen_w, screen_h, scene_w, scene_h, img, blit_filter, cb);
             g_vk.EndCommandBuffer(ck);
         }
@@ -4279,6 +4286,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
     for (int i = 0; i < n; i++) {
         if (dsts[i] && dsts[i]->blit_dst) continue;
         if (wait_fd >= 0) close(wait_fd);
+        vkp_framegen_timing_aborted();
         return pass_fail(cmd, from_queue);
     }
     const int gpu_wait = take_wait_fd(wait_fd);
