@@ -44,4 +44,27 @@ class GameRemovalTest {
         assertFalse(manifest.exists())
         assertTrue(exe.isFile)
     }
+
+    @Test
+    fun deleteKeepsGameDirWhenSiblingManifestOmitsInstallDirOrHasPaddedName() {
+        val steamapps = temp.newFolder("steamapps2")
+        val gameDir = File(steamapps, "common/ Shared").apply { mkdirs() }
+        val exe = File(gameDir, "game.bin").apply { writeText("x") }
+        val m1 = File(steamapps, "appmanifest_81.acf").apply { writeText(acf(81, "A", " Shared ")) }
+        val m2 = File(steamapps, "appmanifest_82.acf").apply { writeText("\"AppState\"\n{\n\t\"appid\"\t\t\"82\"\n}\n") }
+
+        assertTrue(GameRemoval.delete(GameRemoval.SteamFiles(gameDir, m1, null)))
+        assertFalse(m1.exists())
+        assertTrue(exe.isFile)
+
+        m2.writeText(acf(82, "B", " Shared "))
+        val m3 = File(steamapps, "appmanifest_83.acf").apply { writeText(acf(83, "C", " Shared ")) }
+        assertTrue(GameRemoval.delete(GameRemoval.SteamFiles(gameDir, m2, null)))
+        assertFalse(m2.exists())
+        assertTrue(exe.isFile)
+
+        assertTrue(GameRemoval.delete(GameRemoval.SteamFiles(gameDir, m3, null)))
+        assertFalse(m3.exists())
+        assertFalse(gameDir.exists())
+    }
 }

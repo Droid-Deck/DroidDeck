@@ -31,24 +31,38 @@ object GameRemoval {
         return SteamFiles(dir, manifest, File(steamapps, "downloading/${game.appId}"))
     }
 
+    private val deleteLock = Any()
+
     fun delete(target: SteamFiles): Boolean {
-        if (!sharedInstallDir(target.manifest, target.dir.name)) {
-            StoreInstalls.deleteTree(target.dir)
-            if (target.dir.exists()) return false
+        synchronized(deleteLock) {
+            if (!sharedInstallDir(target.manifest, target.dir.name)) {
+                for (dir in matchingDirs(target.dir)) {
+                    StoreInstalls.deleteTree(dir)
+                    if (dir.exists()) return false
+                }
+            }
+            target.partial?.let { StoreInstalls.deleteTree(it) }
+            target.manifest.delete()
+            return !target.manifest.exists()
         }
-        target.partial?.let { StoreInstalls.deleteTree(it) }
-        target.manifest.delete()
-        return !target.manifest.exists()
+    }
+
+    private fun matchingDirs(targetDir: File): List<File> {
+        val parent = targetDir.parentFile ?: return if (targetDir.exists()) listOf(targetDir) else emptyList()
+        val want = targetDir.name.trim()
+        val matches = parent.listFiles { f -> f.name.trim().equals(want, ignoreCase = true) }.orEmpty().toList()
+        return if (matches.isNotEmpty()) matches else if (targetDir.exists()) listOf(targetDir) else emptyList()
     }
 
     internal fun sharedInstallDir(manifest: File, installDir: String): Boolean {
         val apps = manifest.parentFile ?: return true
+        val want = installDir.trim()
         val others = apps.listFiles { f ->
             f.name.startsWith("appmanifest_") && f.name.endsWith(".acf") && f.name != manifest.name
         } ?: return true
         return others.any { f ->
             val parsed = runCatching { SteamStorage.parseManifest(f, f.readText()) }.getOrNull()
-            parsed?.installDir?.equals(installDir, ignoreCase = true) ?: true
+            parsed?.installDir?.trim()?.equals(want, ignoreCase = true) ?: true
         }
     }
 

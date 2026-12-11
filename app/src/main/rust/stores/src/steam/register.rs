@@ -650,13 +650,43 @@ pub fn shared_depot_in_use(manifests: &[KVNode], depot_id: u32) -> bool {
     })
 }
 
-/// Is `install_dir` used by any of these manifests?
+/// Is `install_dir` used (or possibly used, due to a missing/invalid `installdir`) by any of
+/// these manifests?
 pub fn install_dir_in_use(manifests: &[KVNode], install_dir: &str) -> bool {
-    manifests.iter().any(|acf| {
-        kv::get_str(acf, "installdir")
-            .is_some_and(|dir| dir.trim().eq_ignore_ascii_case(install_dir))
+    let want = install_dir.trim();
+    manifests.iter().any(|acf| match kv::get_str(acf, "installdir") {
+        Some(dir) if is_plain_name(&dir) && is_plain_name(dir.trim()) => {
+            dir.trim().eq_ignore_ascii_case(want)
+        }
+        _ => true,
     })
 }
+
+fn matching_common_dirs(game_library: &LibraryRoot, install_dir: &str) -> Vec<PathBuf> {
+    let exact = game_library.common_dir(install_dir);
+    let want = install_dir.trim();
+    let common = game_library.steamapps().join("common");
+    let Ok(entries) = fs::read_dir(&common) else {
+        return if exact.exists() { vec![exact] } else { Vec::new() };
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.trim().eq_ignore_ascii_case(want))
+        })
+        .map(|entry| entry.path())
+        .collect();
+    if dirs.is_empty() && exact.exists() {
+        dirs.push(exact);
+    }
+    dirs
+}
+
+/// Serializes uninstalls so concurrent removals of apps sharing an `installdir` cannot both keep it.
+static UNINSTALL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UninstallReport {
@@ -678,23 +708,29 @@ pub fn uninstall(
     libraries: &[LibraryRoot],
     shared_files: &dyn Fn(u32, u32, u64) -> Option<Vec<String>>,
 ) -> Result<UninstallReport, String> {
+    let _uninstall_guard = UNINSTALL_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let acf_path = game_library.acf_path(app_id);
     let acf = kv::parse_file(&acf_path).ok_or_else(|| "not_installed".to_string())?;
     let install_dir = kv::get_str(&acf, "installdir").unwrap_or_default();
-    if !is_plain_name(&install_dir) {
+    if !is_plain_name(&install_dir) || !is_plain_name(install_dir.trim()) {
         return Err("bad installdir in app manifest".to_string());
     }
     let (same_lib_others, same_lib_complete) = all_app_manifests(
         std::slice::from_ref(game_library),
         std::slice::from_ref(&acf_path),
     );
-    let game_dir = game_library.common_dir(&install_dir);
     // Keep the shared folder when another app in the same library uses it or a manifest could not be read.
     let keep_game_dir =
         !same_lib_complete || install_dir_in_use(&same_lib_others, &install_dir);
-    if !keep_game_dir && game_dir.exists() {
-        fs::remove_dir_all(&game_dir)
-            .map_err(|err| format!("remove '{}': {err}", game_dir.display()))?;
+    if !keep_game_dir {
+        for game_dir in matching_common_dirs(game_library, &install_dir) {
+            if game_dir.exists() {
+                fs::remove_dir_all(&game_dir)
+                    .map_err(|err| format!("remove '{}': {err}", game_dir.display()))?;
+            }
+        }
     }
     if let Some(depots) = acf.child("InstalledDepots") {
         for depot in &depots.children {
@@ -1291,13 +1327,51 @@ mod tests {
         assert!(fx.sd.acf_path(10).exists());
         assert!(game_dir.join("hl.exe").exists());
 
-        let cs_exact = fs::read_to_string(fx.sd.acf_path(10))
-            .unwrap()
-            .replace("\"half-life\"", "\"Half-Life\"");
-        fs::write(fx.sd.acf_path(10), cs_exact).unwrap();
         uninstall(10, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
         assert!(!fx.sd.acf_path(10).exists());
         assert!(!game_dir.exists());
+        let _ = fs::remove_dir_all(&fx.base);
+    }
+
+    #[test]
+    fn missing_or_padded_sibling_installdir_retains_folder() {
+        let fx = Fixture::new("missing_or_padded_installdir");
+        register_brawlhalla(&fx);
+        let game_dir = fx.sd.common_dir("Brawlhalla");
+        fs::create_dir_all(&game_dir).unwrap();
+        fs::write(game_dir.join("Brawlhalla.exe"), b"x").unwrap();
+        fs::write(
+            fx.sd.acf_path(999998),
+            "\"AppState\"\n{\n\t\"appid\"\t\t\"999998\"\n}\n",
+        )
+        .unwrap();
+
+        uninstall(291550, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!fx.sd.acf_path(291550).exists());
+        assert!(game_dir.join("Brawlhalla.exe").exists());
+        fs::remove_file(fx.sd.acf_path(999998)).unwrap();
+
+        let padded_a = BRAWLHALLA_ACF
+            .replace("291550", "81")
+            .replace("\"installdir\"\t\t\"Brawlhalla\"", "\"installdir\"\t\t\" Shared\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        let padded_b = BRAWLHALLA_ACF
+            .replace("291550", "82")
+            .replace("\"installdir\"\t\t\"Brawlhalla\"", "\"installdir\"\t\t\" Shared\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        fs::write(fx.sd.acf_path(81), padded_a).unwrap();
+        fs::write(fx.sd.acf_path(82), padded_b).unwrap();
+        let padded_dir = fx.sd.common_dir(" Shared");
+        fs::create_dir_all(&padded_dir).unwrap();
+        fs::write(padded_dir.join("game.bin"), b"x").unwrap();
+
+        let padded_node = kv::parse_file(&fx.sd.acf_path(82)).unwrap();
+        assert!(install_dir_in_use(std::slice::from_ref(&padded_node), " Shared "));
+
+        uninstall(81, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(padded_dir.join("game.bin").exists());
+        uninstall(82, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!padded_dir.exists());
         let _ = fs::remove_dir_all(&fx.base);
     }
 
