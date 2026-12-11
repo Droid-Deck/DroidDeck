@@ -3653,6 +3653,7 @@
     <string name="glasses_resolution_auto">Автоматическое</string>
     <string name="glasses_resolution_inherit">То же, что и 2D/3D</string>
     <string name="glasses_resolution_hint">Разрешение вывода для каждого глаза.</string>
+    <string name="glasses_resolution_3d_hint">Полный сигнал «бок о бок»; каждый глаз видит одну половину.</string>
     <string name="glasses_refresh_30_hint">Включите функцию «Игра на умных очках», чтобы выбрать собственный режим дисплея 30 Гц.</string>
     <string name="glasses_3dof">Виртуальный экран 3DoF</string>
     <string name="glasses_3dof_hint">Закрепите плоские игры перед собой, чтобы вы могли осматриваться. Включает функцию «Игра на умных очках» без переключения в 3D.</string>

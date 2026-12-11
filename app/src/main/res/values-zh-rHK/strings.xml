@@ -3542,6 +3542,7 @@
     <string name="glasses_resolution_auto">自動</string>
     <string name="glasses_resolution_inherit">與 2D / 3D 相同</string>
     <string name="glasses_resolution_hint">單眼輸出分辨率</string>
+    <string name="glasses_resolution_3d_hint">完整的左右並排訊號，每隻眼睛顯示其中一半。</string>
     <string name="glasses_refresh_30_hint">啟用智慧眼鏡遊戲功能，選擇顯示器的原生 30 Hz 模式。</string>
     <string name="glasses_3dof">3DoF 虛擬螢幕</string>
     <string name="glasses_3dof_hint">將平面遊戲固定在您面前，以便您可以環顧四周。無需切換到 3D 模式即可啟用智慧眼鏡遊戲功能。</string>

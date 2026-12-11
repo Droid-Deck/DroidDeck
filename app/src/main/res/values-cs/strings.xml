@@ -3652,6 +3652,7 @@
     <string name="glasses_resolution_auto">Automatické</string>
     <string name="glasses_resolution_inherit">Stejné jako 2D / 3D</string>
     <string name="glasses_resolution_hint">Výstupní rozlišení pro každé oko.</string>
+    <string name="glasses_resolution_3d_hint">Celý signál vedle sebe; každé oko zobrazuje jednu polovinu.</string>
     <string name="glasses_refresh_30_hint">Povolte Hra na chytrých brýlích pro výběr nativního 30Hz režimu displeje.</string>
     <string name="glasses_3dof">Virtuální obrazovka 3DoF</string>
     <string name="glasses_3dof_hint">Ukotvěte ploché hry před sebe, abyste se mohli rozhlédnout. Povolí Hra na chytrých brýlích bez přepínání do 3D.</string>

@@ -3574,6 +3574,7 @@
     <string name="glasses_resolution_auto">Automatisch</string>
     <string name="glasses_resolution_inherit">Zelfde als 2D / 3D</string>
     <string name="glasses_resolution_hint">Uitvoerresolutie per oog.</string>
+    <string name="glasses_resolution_3d_hint">Volledig zij-aan-zijsignaal; elk oog toont één helft.</string>
     <string name="glasses_refresh_30_hint">Schakel \'Game on smart glasses\' in om de native 30 Hz-modus van het scherm te selecteren.</string>
     <string name="glasses_3dof">3DoF virtueel scherm</string>
     <string name="glasses_3dof_hint">Veranker platte games voor je, zodat je om je heen kunt kijken. Schakelt \'Game on smart glasses\' in zonder over te schakelen naar 3D.</string>

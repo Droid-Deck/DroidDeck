@@ -3627,6 +3627,7 @@
     <string name="glasses_resolution_auto">Automático</string>
     <string name="glasses_resolution_inherit">Igual ao 2D/3D</string>
     <string name="glasses_resolution_hint">Resolução de saída por olho.</string>
+    <string name="glasses_resolution_3d_hint">Sinal lado a lado completo; cada olho mostra uma metade.</string>
     <string name="glasses_refresh_30_hint">Ative a funcionalidade \"Jogar em óculos inteligentes\" para selecionar o modo nativo de 30 Hz do ecrã.</string>
     <string name="glasses_3dof">Ecrã virtual 3DoF</string>
     <string name="glasses_3dof_hint">Ancore jogos planos à sua frente para que possa olhar em redor. Ativa a funcionalidade \"Jogar em óculos inteligentes\" sem alternar para 3D.</string>

@@ -323,12 +323,14 @@ private fun GlassesResolutionRow(host: MenuHost, g: GlassesState, s: GlassesSett
         GlassesDisplayProfile.THREE_D -> R.string.glasses_resolution_3d
         GlassesDisplayProfile.VR -> R.string.glasses_resolution_vr
     }
+    val stereo = profile == GlassesDisplayProfile.THREE_D
     val choices = listOf("" to stringResource(if (profile == GlassesDisplayProfile.VR)
         R.string.glasses_resolution_inherit else R.string.glasses_resolution_auto)) +
-        g.resolutions.map { it.key to "${it.width} × ${it.height}" }
+        g.resolutions.map { it.key to "${if (stereo) it.width * 2 else it.width} × ${it.height}" }
     val saved = GlassesDisplayModes.choice(s, profile)
     val key = "glasses-resolution-${profile.name.lowercase()}"
-    ChoiceRow(host, key, stringResource(label), stringResource(R.string.glasses_resolution_hint), choices,
+    val hint = if (stereo) R.string.glasses_resolution_3d_hint else R.string.glasses_resolution_hint
+    ChoiceRow(host, key, stringResource(label), stringResource(hint), choices,
         saved.takeIf { value -> choices.any { it.first == value } } ?: "",
         enabled = !g.switching3d, chipModifier = track(key)) { Glasses.setResolution(profile, it) }
 }

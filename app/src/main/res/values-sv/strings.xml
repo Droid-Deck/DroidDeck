@@ -3574,6 +3574,7 @@
     <string name="glasses_resolution_auto">Automatisk</string>
     <string name="glasses_resolution_inherit">Samma som 2D/3D</string>
     <string name="glasses_resolution_hint">Utgångsupplösning per öga.</string>
+    <string name="glasses_resolution_3d_hint">Hel sida-vid-sida-signal; varje öga visar ena halvan.</string>
     <string name="glasses_refresh_30_hint">Aktivera Spel på smarta glasögon för att välja skärmens ursprungliga 30 Hz-läge.</string>
     <string name="glasses_3dof">3DoF virtuell skärm</string>
     <string name="glasses_3dof_hint">Förankra platta spel framför dig så att du kan titta dig omkring. Aktiverar Spel på smarta glasögon utan att växla till 3D.</string>

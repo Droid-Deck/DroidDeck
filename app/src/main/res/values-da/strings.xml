@@ -3574,6 +3574,7 @@
     <string name="glasses_resolution_auto">Automatisk</string>
     <string name="glasses_resolution_inherit">Samme som 2D / 3D</string>
     <string name="glasses_resolution_hint">Outputopløsning pr. øje.</string>
+    <string name="glasses_resolution_3d_hint">Fuldt side-om-side-signal; hvert øje viser den ene halvdel.</string>
     <string name="glasses_refresh_30_hint">Aktiver Spil på smartbriller for at vælge skærmens native 30 Hz-tilstand.</string>
     <string name="glasses_3dof">3DoF virtuel skærm</string>
     <string name="glasses_3dof_hint">Forankre flade spil foran dig, så du kan se dig omkring. Aktiverer Spil på smartbriller uden at skifte til 3D.</string>

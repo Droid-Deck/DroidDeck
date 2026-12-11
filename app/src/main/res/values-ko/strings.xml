@@ -3545,6 +3545,7 @@
     <string name="glasses_resolution_auto">자동</string>
     <string name="glasses_resolution_inherit">2D/3D 동일</string>
     <string name="glasses_resolution_hint">눈별 출력 해상도</string>
+    <string name="glasses_resolution_3d_hint">전체 좌우 분할 신호입니다. 각 눈에 절반씩 표시됩니다.</string>
     <string name="glasses_refresh_30_hint">스마트 안경에서 게임 기능을 활성화하여 디스플레이의 기본 30Hz 모드를 선택합니다.</string>
     <string name="glasses_3dof">3DoF 가상 화면</string>
     <string name="glasses_3dof_hint">플랫 게임을 정면에 고정하여 주변을 둘러볼 수 있습니다. 3D 모드로 전환하지 않고도 스마트 안경에서 게임 기능을 활성화할 수 있습니다.</string>

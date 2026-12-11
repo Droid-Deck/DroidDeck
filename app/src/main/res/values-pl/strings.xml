@@ -3652,6 +3652,7 @@
     <string name="glasses_resolution_auto">Automatyczna</string>
     <string name="glasses_resolution_inherit">Tak samo jak 2D/3D</string>
     <string name="glasses_resolution_hint">Rozdzielczość wyjściowa na oko.</string>
+    <string name="glasses_resolution_3d_hint">Pełny sygnał obok siebie; każde oko pokazuje jedną połowę.</string>
     <string name="glasses_refresh_30_hint">Włącz tryb gry na inteligentnych okularach, aby wybrać natywny tryb 30 Hz wyświetlacza.</string>
     <string name="glasses_3dof">Wirtualny ekran 3DoF</string>
     <string name="glasses_3dof_hint">Zakotwicz płaskie gry przed sobą, aby móc się rozglądać. Włącza tryb gry na inteligentnych okularach bez przełączania się na tryb 3D.</string>

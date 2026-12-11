@@ -3574,6 +3574,7 @@
     <string name="glasses_resolution_auto">Automatisch</string>
     <string name="glasses_resolution_inherit">Identisch mit 2D/3D</string>
     <string name="glasses_resolution_hint">Ausgabeauflösung pro Auge.</string>
+    <string name="glasses_resolution_3d_hint">Vollständiges Side-by-Side-Signal; jedes Auge zeigt eine Hälfte.</string>
     <string name="glasses_refresh_30_hint">Aktivieren Sie „Spiel auf Smart Glasses“, um den nativen 30-Hz-Modus des Displays auszuwählen.</string>
     <string name="glasses_3dof">Virtueller 3DoF-Bildschirm</string>
     <string name="glasses_3dof_hint">Verankern Sie flache Spiele vor sich, damit Sie sich umschauen können. Ermöglicht das Spielen auf Smart Glasses, ohne auf 3D umzuschalten.</string>

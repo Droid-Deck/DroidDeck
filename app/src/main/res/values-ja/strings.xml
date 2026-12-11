@@ -3540,6 +3540,7 @@
     <string name="glasses_resolution_auto">自動</string>
     <string name="glasses_resolution_inherit">2D/3Dと同じ</string>
     <string name="glasses_resolution_hint">片目あたりの出力解像度</string>
+    <string name="glasses_resolution_3d_hint">左右並びの信号全体。片目ごとに半分を表示します。</string>
     <string name="glasses_refresh_30_hint">スマートグラスでゲームを有効にすると、ディスプレイのネイティブ30Hzモードが選択されます。</string>
     <string name="glasses_3dof_hint">平面ゲームを目の前に固定して、周囲を見渡せるようにします。3Dに切り替えずにスマートグラスでゲームを有効にします。</string>
     <string name="glasses_quick_actions">クイックアクション</string>

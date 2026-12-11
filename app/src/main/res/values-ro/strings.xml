@@ -3613,6 +3613,7 @@
     <string name="glasses_resolution_auto">Automat</string>
     <string name="glasses_resolution_inherit">La fel ca 2D / 3D</string>
     <string name="glasses_resolution_hint">Rezoluție de ieșire per ochi.</string>
+    <string name="glasses_resolution_3d_hint">Semnal complet unul lângă altul; fiecare ochi afișează o jumătate.</string>
     <string name="glasses_refresh_30_hint">Activează Joc pe ochelari pentru a selecta modul nativ de 30 Hz al afișajului.</string>
     <string name="glasses_3dof">Ecran virtual 3DoF</string>
     <string name="glasses_3dof_hint">Ancorează jocurile 2D în fața ta, astfel încât să poți privi în jur. Activează Joc pe ochelari fără a comuta la 3D.</string>

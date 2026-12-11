@@ -3545,6 +3545,7 @@
     <string name="glasses_resolution_auto">Otomatis</string>
     <string name="glasses_resolution_inherit">Sama seperti 2D / 3D</string>
     <string name="glasses_resolution_hint">Resolusi output per mata.</string>
+    <string name="glasses_resolution_3d_hint">Sinyal berdampingan penuh; setiap mata menampilkan satu setengahnya.</string>
     <string name="glasses_refresh_30_hint">Aktifkan Game pada kacamata pintar untuk memilih mode 30 Hz asli layar.</string>
     <string name="glasses_3dof">Layar virtual 3DoF</string>
     <string name="glasses_3dof_hint">Pasang game datar di depan Anda sehingga Anda dapat melihat sekeliling. Mengaktifkan Game pada kacamata pintar tanpa beralih ke 3D.</string>
