@@ -115,6 +115,8 @@ object PowerManager {
     private var bounds: Limits? = null
     private var saved: Saved? = null
     private var applied: Limits? = null
+    private val attemptedCpu = HashMap<Int, MutableSet<Int>>()
+    private val attemptedGpu = HashSet<Int>()
     private var touchedFan = false
     private var appliedGovernor: String? = null
     private var appliedDeviceMode: Int? = null
@@ -547,7 +549,7 @@ object PowerManager {
         val read = HardwareProbe.ceilings(fs, hw)
         if (read != null) ui.current = ui.current?.let { merge(it, read) } ?: read
         val last = applied
-        if (read != null && last != null && !sameCeilings(read, last)) {
+        if (read != null && last != null && !ownedCeilings(read, last)) {
             ui.paused = PowerPause.SOMETHING_ELSE
             ownershipLost = true
             // The limits are the other tool's now: the watchdog and the next start keep only what DroidDeck still
@@ -580,6 +582,8 @@ object PowerManager {
         bounds = if (decision == ForeignChoice.TAKE_OVER) hw.stock() else before
         governor = null
         applied = null
+        attemptedCpu.clear()
+        attemptedGpu.clear()
         touchedFan = false
         watch(hw, w, snapshot)
         pauseOwnBoosts(context)
@@ -696,11 +700,14 @@ object PowerManager {
     }
 
     private fun applyLimits(hw: Hardware, w: PowerWriter, wanted: Limits): Boolean {
-        if (wanted == applied) return true
+        if (wanted == applied && attemptedCpu.isEmpty() && attemptedGpu.isEmpty()) return true
         val before = saved ?: return false
-        val ok = w.run(PowerScripts.limits(hw, wanted, applied ?: before.limits, before.modes).joinToString("\n"))
+        val baseline = if (attemptedCpu.isNotEmpty() || attemptedGpu.isNotEmpty()) Limits(emptyMap(), null) else applied ?: before.limits
+        val ok = w.run(PowerScripts.limits(hw, wanted, baseline, before.modes).joinToString("\n"))
         val read = HardwareProbe.ceilings(fs, hw)
         if (!ok || read == null || !sameCeilings(read, wanted)) {
+            wanted.cpu.forEach { (p, l) -> attemptedCpu.getOrPut(p) { HashSet() }.add(l.maxKhz) }
+            wanted.gpu?.let { attemptedGpu.add(it.maxLevel) }
             refused++
             if (refused >= REFUSED_LIMIT) {
                 ui.paused = PowerPause.REFUSED
@@ -709,6 +716,8 @@ object PowerManager {
             return false
         }
         refused = 0
+        attemptedCpu.clear()
+        attemptedGpu.clear()
         applied = wanted
         ui.current = ui.current?.let { merge(it, read) } ?: read
         return true
@@ -808,6 +817,8 @@ object PowerManager {
         appliedGovernor = null
         saved = null
         applied = null
+        attemptedCpu.clear()
+        attemptedGpu.clear()
         governor = null
         touchedFan = false
         fanApplied = -1
@@ -881,4 +892,13 @@ object PowerManager {
 
     private fun sameCeilings(a: Limits, b: Limits): Boolean =
         a.gpu?.maxLevel == b.gpu?.maxLevel && a.cpu.all { (p, l) -> b.cpu[p]?.maxKhz == l.maxKhz }
+
+    private fun ownedCeilings(read: Limits, last: Limits): Boolean {
+        val gpuOk = read.gpu?.maxLevel == last.gpu?.maxLevel ||
+            (read.gpu != null && read.gpu.maxLevel in attemptedGpu)
+        val cpuOk = read.cpu.all { (p, l) ->
+            last.cpu[p]?.maxKhz == l.maxKhz || l.maxKhz in attemptedCpu[p].orEmpty()
+        }
+        return gpuOk && cpuOk
+    }
 }
