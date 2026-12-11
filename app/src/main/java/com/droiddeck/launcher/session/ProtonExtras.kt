@@ -283,7 +283,13 @@ object ProtonExtras {
         runCatching { ProtonDefault.keepBionicCurrent(context, tool.prefix, newest) }.onFailure { Log.w(TAG, "bionic default and picks", it) }
     }
 
+    // A saved session's programs have their Proton build's files mapped by path and find them again when it is
+    // thawed (as ComponentsManager.inUse): while one is saved, or a save is putting its slot in place, no build is
+    // replaced or deleted automatically. The next tidy once the saves are gone removes the older builds.
+    fun heldBySave(context: Context): Boolean = SessionState.savingSnapshot || SessionSnapshots.any(context)
+
     private fun replaceOlder(context: Context, tool: Tool) {
+        if (heldBySave(context)) return
         val all = installedAll(context, tool)
         val newest = all.lastOrNull() ?: return
         val older = all.dropLast(1)
@@ -291,7 +297,7 @@ object ProtonExtras {
         replacing = true
         try {
             for (old in older.asReversed()) {
-                if (SessionState.running) break
+                if (SessionState.running || heldBySave(context)) break
                 if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
                 if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
                 if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue

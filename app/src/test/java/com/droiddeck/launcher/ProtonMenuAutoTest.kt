@@ -9,6 +9,7 @@ import com.droiddeck.launcher.frontend.AutoComponents
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.ExperimentalProtons
 import com.droiddeck.launcher.session.ProtonExtras
+import com.droiddeck.launcher.session.SessionSnapshots
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.session.LoadingState
@@ -82,8 +83,10 @@ class ProtonMenuAutoTest {
         AutoComponents.unfavourable = constrained
         AutoComponents.firstRunHeldBack = firstRunHeldBack
         SessionState.running = false
+        SessionState.savingSnapshot = false
         SessionState.phase = SessionPhase.IDLE
         SessionState.stopRequested = false
+        SessionSnapshots.hostDir(activity).deleteRecursively()
         LaunchOrigin.take()
         LaunchOrigin.flooding = null
     }
@@ -202,6 +205,38 @@ class ProtonMenuAutoTest {
         menu.ensureAutoUpdates()
         waitUntil { menu.protonBusyId == null }
         assertEquals(listOf("droiddeck"), attempts)
+    }
+
+    private fun savedSession(id: String) = File(SessionSnapshots.hostDir(activity), id).apply {
+        mkdirs()
+        File(this, "set").writeText("saved")
+        File(this, "meta.json").writeText(JSONObject().put("build", BuildConfig.SOURCE_COMMIT).put("savedAt", 1L).toString())
+    }
+
+    @Test fun aSavedSessionKeepsItsProtonBuildUntilItIsGone() {
+        val older = install("DroidDeck-Proton-11-11.1")
+        menu.installer = { tool, _ -> attempts.add(tool.id); install("${tool.prefix}-11-12"); null }
+        val slot = savedSession("fA")
+        assertTrue(SessionSnapshots.any(activity))
+        menu.ensureAutoUpdates()
+        assertNull(menu.protonBusyId)
+        assertTrue(attempts.isEmpty())
+        // a build installed by hand meanwhile stays beside the saved session's one, and the tidy waits too
+        install("DroidDeck-Proton-11-12")
+        menu.ensureAutoUpdates()
+        assertNull(menu.protonBusyId)
+        assertTrue(older.isDirectory)
+        // the window between the session's end and its slot being in place counts as saved as well
+        slot.deleteRecursively()
+        SessionState.savingSnapshot = true
+        menu.ensureAutoUpdates()
+        assertNull(menu.protonBusyId)
+        assertTrue(older.isDirectory)
+        SessionState.savingSnapshot = false
+        menu.ensureAutoUpdates()
+        waitUntil { menu.protonBusyId == null && !older.exists() }
+        assertEquals(listOf("DroidDeck-Proton-11-12"), ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
+        assertTrue(attempts.isEmpty())
     }
 
     @Test fun aFinishedInstallStartsTheComponentCheckAndAFailedOneDoesNot() {
