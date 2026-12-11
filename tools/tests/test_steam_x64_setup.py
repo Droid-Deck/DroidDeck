@@ -13,6 +13,8 @@ SOURCE = SCRIPT.read_text()
 ROOTFS_SETUP = re.search(r"^x64_prepare_rootfs\(\) \{\n.*?^\}", SOURCE, re.M | re.S).group()
 CLIENT_PARTS = re.search(r"^x64_client_parts\(\) \{\n.*?^\}", SOURCE, re.M | re.S).group()
 CLIENT_INSTALL = re.search(r"^x64_install_client\(\) \(\n.*?^\)", SOURCE, re.M | re.S).group()
+CLIENT_BUILD = re.search(r"^x64_build\(\) \{\n.*?^\}", SOURCE, re.M | re.S).group()
+ARM_SDK = re.search(r"^x64_arm_sdk\(\) \(\n.*?^\)", SOURCE, re.M | re.S).group()
 
 
 class SteamX64SetupTest(unittest.TestCase):
@@ -106,6 +108,71 @@ curl() { cp "$2" "$4"; }
         self.assertEqual("42\n", (package / "droiddeck-installed").read_text())
         self.assertFalse(part.exists())
 
+
+    def arm_sdk(self, client_build, channels, arm_build="", broken=False):
+        steam = self.home / "x64/Steam"
+        (steam / "package").mkdir(parents=True, exist_ok=True)
+        (steam / "package/steam_client_steamdeck_publicbeta_steamrt64.manifest").write_text(
+            f'"steamrt64"\n{{\n\t"version" "{client_build}"\n}}\n')
+        arm = self.home / "arm/Steam"
+        (arm / "linuxarm64").mkdir(parents=True, exist_ok=True)
+        (arm / "linuxarm64/steamclient.so").write_text("arm client")
+        cdn = self.home / "cdn"
+        cdn.mkdir(exist_ok=True)
+        for channel, build in channels.items():
+            part = cdn / f"sdk_{build}.zip"
+            with zipfile.ZipFile(part, "w") as archive:
+                archive.writestr("linuxarm64/steamclient.so", f"sdk {build}")
+            digest = "0" * 64 if broken else hashlib.sha256(part.read_bytes()).hexdigest()
+            (cdn / f"steam_client_{channel + '_' if channel else ''}linuxarm64").write_text(
+                f'"linuxarm64"\n{{\n\t"version" "{build}"\n\t"bins_sdk_linuxarm64_linuxarm64"\n\t{{\n'
+                f'\t\t"file" "{part.name}"\n\t\t"sha2" "{digest}"\n\t}}\n}}\n')
+        helpers = '''
+curl() { echo "$6" >> "$FETCHED"; cp "$6" "$8"; }
+droiddeck-steam-install() { echo "$ARM_BUILD"; }
+'''
+        env = dict(os.environ, CDN=str(cdn), STEAM_X64=str(steam), X64_HOME=str(self.home / "x64"),
+                   ARM_STEAM=str(arm), X64_CHANNEL="steamdeck_publicbeta", ARM_BUILD=arm_build,
+                   FETCHED=str(self.home / "fetched"))
+        script = "\n".join((helpers, CLIENT_BUILD, ARM_SDK, "x64_arm_sdk"))
+        return subprocess.run(["bash", "-eu", "-c", script], env=env, capture_output=True, text=True, timeout=10)
+
+    def test_arm_sdk_of_the_client_build_comes_from_the_channel_that_carries_it(self):
+        channels = {"steamdeck_publicbeta": "41", "publicbeta": "42", "steamdeck_stable": "40", "": "39"}
+        result = self.arm_sdk("42", channels, arm_build="40")
+        self.assertEqual(0, result.returncode, result.stderr)
+        folder = Path(result.stdout.strip())
+        self.assertEqual(self.home / "x64/arm64-sdk/linuxarm64", folder)
+        self.assertEqual("sdk 42", (folder / "steamclient.so").read_text())
+        self.assertEqual("arm client", (self.home / "arm/Steam/linuxarm64/steamclient.so").read_text())
+        self.assertEqual([], list((self.home / "x64/arm64-sdk").glob("fetch.*")))
+        fetched = (self.home / "fetched").read_text()
+        again = self.arm_sdk("42", channels, arm_build="40")
+        self.assertEqual(result.stdout, again.stdout)
+        self.assertEqual(fetched, (self.home / "fetched").read_text())
+
+    def test_arm_sdk_follows_the_client_to_its_next_build(self):
+        self.arm_sdk("42", {"publicbeta": "42"})
+        result = self.arm_sdk("43", {"": "43"})
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("sdk 43", (Path(result.stdout.strip()) / "steamclient.so").read_text())
+
+    def test_arm_sdk_is_the_arm64_client_when_both_clients_are_one_build(self):
+        result = self.arm_sdk("42", {}, arm_build="42")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(str(self.home / "arm/Steam/linuxarm64"), result.stdout.strip())
+        self.assertFalse((self.home / "fetched").exists())
+
+    def test_arm_sdk_of_another_build_is_never_offered(self):
+        result = self.arm_sdk("42", {"steamdeck_publicbeta": "41", "": "40"}, arm_build="40")
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("", result.stdout)
+
+    def test_arm_sdk_that_fails_its_checksum_is_not_installed(self):
+        result = self.arm_sdk("42", {"publicbeta": "42"}, broken=True)
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("", result.stdout)
+        self.assertFalse((self.home / "x64/arm64-sdk/linuxarm64/steamclient.so").exists())
 
 if __name__ == "__main__":
     unittest.main()

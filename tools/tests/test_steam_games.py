@@ -896,5 +896,23 @@ class SteamProbeTest(unittest.TestCase):
         library.CreateInterface.assert_called_once_with(b'SteamClient020', None)
 
 
+class ClientLibraryTest(unittest.TestCase):
+    def test_the_selected_client_supplies_its_own_library(self):
+        with patch.dict(os.environ, clear=False) as env:
+            env.pop("DD_STEAMCLIENT_FROM", None)
+            self.assertEqual(Path("/steam/steamrtarm64/steamclient.so"), imports.client_library("/steam"))
+
+    def test_another_client_is_reached_through_the_library_its_build_names(self):
+        with patch.dict(os.environ, {"DD_STEAMCLIENT_FROM": "echo /matched/linuxarm64"}):
+            self.assertEqual(Path("/matched/linuxarm64/steamclient.so"), imports.client_library("/steam"))
+
+    def test_no_library_is_loaded_when_none_matches_the_running_client(self):
+        for source in ("false", "true"):
+            with patch.dict(os.environ, {"DD_STEAMCLIENT_FROM": source}), patch.object(imports.C, "CDLL") as loaded:
+                with self.assertRaises(RuntimeError):
+                    imports.probe("/steam", [1])
+                loaded.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

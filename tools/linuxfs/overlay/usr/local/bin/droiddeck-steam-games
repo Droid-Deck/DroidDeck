@@ -137,8 +137,19 @@ def method(obj, slot, result, *args):
     return C.CFUNCTYPE(result, C.c_void_p, *args)(table[slot])
 
 
+def client_library(steam_root):
+    source = os.environ.get("DD_STEAMCLIENT_FROM")
+    if not source:
+        return Path(steam_root) / "steamrtarm64/steamclient.so"
+    found = subprocess.run(shlex.split(source), capture_output=True, text=True, timeout=240)
+    folder = found.stdout.strip()
+    if found.returncode != 0 or not folder:
+        raise RuntimeError("No Steam library of the running client's build")
+    return Path(folder) / "steamclient.so"
+
+
 def probe(steam_root, ids):
-    library = C.CDLL(os.environ.get("DD_STEAMCLIENT") or str(Path(steam_root) / "steamrtarm64/steamclient.so"))
+    library = C.CDLL(str(client_library(steam_root)))
     library.CreateInterface.argtypes = [C.c_char_p, C.c_void_p]
     library.CreateInterface.restype = C.c_void_p
     client = library.CreateInterface(b"SteamClient020", None)
