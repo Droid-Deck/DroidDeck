@@ -2049,6 +2049,16 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertEqual(MODULE["engine_fixes"]("/game/FSD-Win64-Shipping.exe", []), ({}, [], []))
         self.assertEqual(MODULE["engine_fixes"]("/game/Other-WinGDK-Shipping.exe", []), ({}, [], []))
 
+    def test_bomb_rush_workers_only_default_for_the_game(self):
+        game = "/game/Bomb Rush Cyberfunk.exe"
+        fixes = MODULE["engine_fixes"]
+        self.assertEqual(fixes(game, [], "1353230")[1], ["-job-worker-count", "1"])
+        self.assertEqual(fixes(game, ["-job-worker-count", "4"], "1353230")[1], [])
+        self.assertEqual(fixes(game, ["-job-worker-count=3"], "1353230")[1], [])
+        self.assertEqual(fixes(game, ["-Job-Worker-Count", "2"], "1353230")[1], [])
+        self.assertEqual(fixes("/game/setup.exe", [], "1353230")[1], [])
+        self.assertEqual(fixes(game, [], "1234")[1], [])
+
     def test_dragons_dogma_2_turns_its_wine_detection_off_unless_the_user_sets_it(self):
         game = "/game/Dragons Dogma 2/DD2.exe"
         env, extra, notes = MODULE["engine_fixes"](game, [], "2054970")

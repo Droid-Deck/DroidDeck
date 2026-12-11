@@ -254,6 +254,14 @@ def unity_memory_ordering(game):
 
 
 @fix
+def bomb_rush_workers(game):
+    if game.app_id != "1353230" or game.stem != "bomb rush cyberfunk":
+        return
+    if not any(arg.partition("=")[0].lower() == "-job-worker-count" for arg in game.args):
+        return {}, ["-job-worker-count", "1"], "Bomb Rush Cyberfunk: one Unity job worker"
+
+
+@fix
 def godot_vulkan(game):
     if is_godot(game) and not game.has_arg("--rendering-driver"):
         return {}, ["--rendering-driver", "vulkan"], "Godot: Vulkan renderer"
