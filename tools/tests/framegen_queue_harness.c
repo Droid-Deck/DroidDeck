@@ -279,6 +279,9 @@ int vkp_framegen_queues(void) { return engine_on && !waits && vkp_queue_supporte
 void vkp_framegen_set_paced_route(int composed) {}
 int vkp_framegen_pass_queues(void) { return !zerofg_pass && vkp_framegen_queues(); }
 void vkp_framegen_presented(int n) {}
+void vkp_framegen_timing_submitted(void) {}
+void vkp_framegen_timing_completed(void) {}
+void vkp_framegen_timing_aborted(void) {}
 /* The NPU route (main's queue for it) is off here: these frames are LSFG's own on the GPU. */
 int vkp_framegen_lsfg_npu(void) { return 0; }
 VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) { return VK_NULL_HANDLE; }
