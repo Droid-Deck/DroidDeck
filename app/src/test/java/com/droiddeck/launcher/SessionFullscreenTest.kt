@@ -81,6 +81,25 @@ class SessionFullscreenTest {
         ))
     }
 
+    @Test fun opticalModeUsesTheExistingOutputRuleAfterTheSafeViewportRule() {
+        assertTrue(useViewportOutputAspect(
+            landscape = true,
+            primaryDisplay = true,
+            inPictureInPicture = false,
+            opticalViewport = false,
+            controlsBelow = false,
+            portraitOutput = false,
+        ))
+        assertFalse(useViewportOutputAspect(
+            landscape = true,
+            primaryDisplay = true,
+            inPictureInPicture = false,
+            opticalViewport = true,
+            controlsBelow = false,
+            portraitOutput = false,
+        ))
+    }
+
     @Test fun specialAndPortraitOutputsKeepTheirExistingResolutionRules() {
         val cases = listOf(
             useViewportOutputAspect(false, true, false, false, false, false),

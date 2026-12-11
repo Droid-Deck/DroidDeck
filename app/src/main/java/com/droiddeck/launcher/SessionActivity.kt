@@ -7446,6 +7446,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         fullscreenSafeInsetsController?.refresh()
         applyGameAlignment()
         applyNotchInset()
+        if (surfaceW > 0 && surfaceH > 0) resizeOutputForWindow(surfaceW, surfaceH)
         if (CompositorHost.isStarted) pushCardboard(e)
         if (e.enabled && !was.enabled) headTracker?.recenter()
         updateHeadTracker()
