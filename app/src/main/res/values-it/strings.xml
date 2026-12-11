@@ -4273,4 +4273,12 @@
     <string name="shader_prep_start">Prepara</string>
     <string name="shader_prep_preparing">Preparazione shader</string>
     <string name="shader_prep_clear">Cancella cache degli shader</string>
+    <string name="display_upscale_order">Ordine di upscaling</string>
+    <string name="display_upscale_order_before">Prima di generare i frame</string>
+    <string name="display_upscale_order_after">Dopo aver generato i frame</string>
+    <string name="display_upscale_order_auto_after">Auto esegue attualmente l\'upscaling dopo la generazione di frame (prima di essa finché l\'immagine del gioco è in HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto esegue attualmente l\'upscaling prima della generazione di frame.</string>
+    <string name="display_upscale_order_rule_after">Con il filtro e la generazione di frame predefiniti, Auto esegue l\'upscaling dopo la generazione di frame, e prima di essa quando è attivo un effetto schermo, l\'immagine del gioco è in HDR o è attiva una visualizzazione VR o su occhiali.</string>
+    <string name="display_upscale_order_rule_before">Con il filtro e la generazione di frame predefiniti, Auto esegue l\'upscaling prima della generazione di frame.</string>
+    <string name="display_upscale_order_note">Prima: esegue l\'upscaling di ogni frame del gioco una sola volta, prima della generazione di frame. Dopo: esegue la generazione di frame alla risoluzione del gioco e l\'upscaling di ogni frame di output. Ignorato quando sono attivi effetti schermo di post-processing, l\'immagine del gioco è in HDR o è attiva una visualizzazione VR o su occhiali.</string>
 </resources>

@@ -4204,4 +4204,12 @@
     <string name="shader_prep_start">เตรียม</string>
     <string name="shader_prep_preparing">กำลังเตรียมเชเดอร์</string>
     <string name="shader_prep_clear">ล้างแคชเชเดอร์</string>
+    <string name="display_upscale_order">ลำดับการขยายภาพ</string>
+    <string name="display_upscale_order_before">ก่อนการสร้างเฟรม</string>
+    <string name="display_upscale_order_after">หลังการสร้างเฟรม</string>
+    <string name="display_upscale_order_auto_after">ตอนนี้ “อัตโนมัติ” ขยายภาพหลังการสร้างเฟรม (และขยายก่อนการสร้างเฟรมตราบใดที่ภาพของเกมเป็น HDR)</string>
+    <string name="display_upscale_order_auto_before">ตอนนี้ “อัตโนมัติ” ขยายภาพก่อนการสร้างเฟรม</string>
+    <string name="display_upscale_order_rule_after">เมื่อใช้ตัวกรองและการสร้างเฟรมตามค่าเริ่มต้น “อัตโนมัติ” จะขยายภาพหลังการสร้างเฟรม และจะขยายก่อนการสร้างเฟรมเมื่อเปิดเอฟเฟกต์หน้าจออยู่ ภาพของเกมเป็น HDR หรือเปิดมุมมอง VR หรือแว่นตาอยู่</string>
+    <string name="display_upscale_order_rule_before">เมื่อใช้ตัวกรองและการสร้างเฟรมตามค่าเริ่มต้น “อัตโนมัติ” จะขยายภาพก่อนการสร้างเฟรม</string>
+    <string name="display_upscale_order_note">ก่อน: ขยายภาพแต่ละเฟรมของเกมหนึ่งครั้งก่อนการสร้างเฟรม หลัง: เรียกใช้การสร้างเฟรมที่ความละเอียดของเกม แล้วขยายภาพแต่ละเฟรมเอาต์พุต การตั้งค่านี้จะถูกข้ามเมื่อเอฟเฟกต์หน้าจอแบบโพสต์โปรเซสซิงทำงานอยู่ ภาพของเกมเป็น HDR หรือเปิดมุมมอง VR หรือแว่นตาอยู่</string>
 </resources>

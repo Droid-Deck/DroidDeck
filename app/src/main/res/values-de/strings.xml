@@ -4234,4 +4234,12 @@
     <string name="shader_prep_start">Vorbereiten</string>
     <string name="shader_prep_preparing">Shader werden vorbereitet</string>
     <string name="shader_prep_clear">Shader-Cache löschen</string>
+    <string name="display_upscale_order">Hochskalierungsreihenfolge</string>
+    <string name="display_upscale_order_before">Vor Frame-Generierung</string>
+    <string name="display_upscale_order_after">Nach Frame-Generierung</string>
+    <string name="display_upscale_order_auto_after">Auto skaliert derzeit nach der Frame-Generierung hoch (davor, solange das Spielbild HDR ist).</string>
+    <string name="display_upscale_order_auto_before">Auto skaliert derzeit vor der Frame-Generierung hoch.</string>
+    <string name="display_upscale_order_rule_after">Mit Filter und Frame-Generierung aus den Standardeinstellungen skaliert Auto nach der Frame-Generierung hoch, und davor, wenn ein Bildschirmeffekt aktiv ist, das Spielbild HDR ist oder eine VR- oder Brillenansicht aktiv ist.</string>
+    <string name="display_upscale_order_rule_before">Mit Filter und Frame-Generierung aus den Standardeinstellungen skaliert Auto vor der Frame-Generierung hoch.</string>
+    <string name="display_upscale_order_note">„Vor“ skaliert jeden Spielframe einmal vor der Frame-Generierung hoch. „Nach“ führt die Frame-Generierung in Spielauflösung aus und skaliert jeden Ausgabeframe hoch. Wird ignoriert, wenn Bildschirmeffekte zur Nachbearbeitung aktiv sind, das Spielbild HDR ist oder eine VR- oder Brillenansicht aktiv ist.</string>
 </resources>

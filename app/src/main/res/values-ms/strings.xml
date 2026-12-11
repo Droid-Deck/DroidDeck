@@ -4204,4 +4204,12 @@
     <string name="shader_prep_start">Sediakan</string>
     <string name="shader_prep_preparing">Menyediakan shader</string>
     <string name="shader_prep_clear">Kosongkan cache shader</string>
+    <string name="display_upscale_order">Susunan peningkatan skala</string>
+    <string name="display_upscale_order_before">Sebelum penjanaan bingkai</string>
+    <string name="display_upscale_order_after">Selepas penjanaan bingkai</string>
+    <string name="display_upscale_order_auto_after">Auto kini meningkatkan skala selepas penjanaan bingkai (dan sebelum penjanaan bingkai selagi gambar permainan ialah HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto kini meningkatkan skala sebelum penjanaan bingkai.</string>
+    <string name="display_upscale_order_rule_after">Dengan penapis dan penjanaan bingkai lalai, Auto meningkatkan skala selepas penjanaan bingkai, dan sebelum penjanaan bingkai apabila kesan skrin dihidupkan, gambar permainan ialah HDR, atau paparan VR atau cermin mata dihidupkan.</string>
+    <string name="display_upscale_order_rule_before">Dengan penapis dan penjanaan bingkai lalai, Auto meningkatkan skala sebelum penjanaan bingkai.</string>
+    <string name="display_upscale_order_note">Sebelum: meningkatkan skala setiap bingkai permainan sekali sebelum penjanaan bingkai. Selepas: menjalankan penjanaan bingkai pada resolusi permainan dan meningkatkan skala setiap bingkai output. Diabaikan apabila kesan skrin pascapemprosesan aktif, gambar permainan ialah HDR, atau paparan VR atau cermin mata dihidupkan.</string>
 </resources>

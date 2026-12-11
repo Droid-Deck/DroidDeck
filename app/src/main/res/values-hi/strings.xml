@@ -4234,4 +4234,12 @@
     <string name="shader_prep_start">तैयार करें</string>
     <string name="shader_prep_preparing">शेडर तैयार हो रहे हैं</string>
     <string name="shader_prep_clear">शेडर कैश हटाएँ</string>
+    <string name="display_upscale_order">अपस्केल क्रम</string>
+    <string name="display_upscale_order_before">फ़्रेम जनरेशन से पहले</string>
+    <string name="display_upscale_order_after">फ़्रेम जनरेशन के बाद</string>
+    <string name="display_upscale_order_auto_after">ऑटो अभी फ़्रेम जनरेशन के बाद अपस्केल कर रहा है (जब तक गेम की तस्वीर HDR है, तब तक उससे पहले)।</string>
+    <string name="display_upscale_order_auto_before">ऑटो अभी फ़्रेम जनरेशन से पहले अपस्केल कर रहा है।</string>
+    <string name="display_upscale_order_rule_after">डिफ़ॉल्ट फ़िल्टर और डिफ़ॉल्ट फ़्रेम जनरेशन के साथ, ऑटो फ़्रेम जनरेशन के बाद अपस्केल करता है, और कोई स्क्रीन इफ़ेक्ट चालू होने पर, गेम की तस्वीर HDR होने पर, या VR या चश्मे का व्यू चालू होने पर उससे पहले।</string>
+    <string name="display_upscale_order_rule_before">डिफ़ॉल्ट फ़िल्टर और डिफ़ॉल्ट फ़्रेम जनरेशन के साथ, ऑटो फ़्रेम जनरेशन से पहले अपस्केल करता है।</string>
+    <string name="display_upscale_order_note">पहले: गेम के हर फ़्रेम को फ़्रेम जनरेशन से पहले एक बार अपस्केल करता है। बाद: फ़्रेम जनरेशन को गेम रिज़ॉल्यूशन पर चलाता है और हर आउटपुट फ़्रेम को अपस्केल करता है। पोस्ट-प्रोसेसिंग स्क्रीन इफ़ेक्ट चालू होने पर, गेम की तस्वीर HDR होने पर, या VR या चश्मे का व्यू चालू होने पर इसे अनदेखा किया जाता है।</string>
 </resources>
