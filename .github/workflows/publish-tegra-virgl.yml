@@ -1,0 +1,41 @@
+name: Publish Tegra VirGL package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download pinned Termux package
+        shell: bash
+        run: |
+          set -euo pipefail
+          package=virglrenderer-android_1.3.0-1_aarch64.deb
+          digest=f1a7297bc0edf701b2955fcc9ba679707e092e1b78d9f1d620ba9e4567aa0c5b
+          urls=(
+            "https://mirrors.ravidwivedi.in/termux/apt/termux-main/pool/main/v/virglrenderer-android/$package"
+            "https://mirrors.qlu.edu.cn/termux/apt/termux-main/pool/main/v/virglrenderer-android/$package"
+          )
+          mkdir -p dist
+          downloaded=false
+          for url in "${urls[@]}"; do
+            if curl -fL --retry 2 --connect-timeout 20 -o "dist/$package" "$url"; then
+              downloaded=true
+              break
+            fi
+          done
+          test "$downloaded" = true
+          printf '%s  %s\n' "$digest" "dist/$package" | sha256sum -c -
+
+      - name: Publish GitHub Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create tegra-virgl-1.3.0-1 dist/virglrenderer-android_1.3.0-1_aarch64.deb \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Tegra VirGL runtime 1.3.0-1" \
+            --notes "Pinned Termux virglrenderer-android package used by the Tegra X1 runtime. SHA-256 verified before publishing."
