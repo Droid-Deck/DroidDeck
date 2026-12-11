@@ -6,6 +6,12 @@
 struct vkp_image;
 struct vkp_image *test_image(uintptr_t image, int dmabuf);
 void test_game_size(struct vkp_image *game, int size);
+void test_game_rect(struct vkp_image *game, int w, int h);
+void present_set_surface_rot(int deg);
+void present_set_zoom(float zoom);
+void present_set_extent(int w, int h);
+void layer_last_geometry(int src[4], int dst[4], int *xform);
+void layer_test_rotate_t2_crop(int out_rot, int t2_w, int t2_h, const int r[8], int rr[8]);
 void test_blittable(struct vkp_image *img, int yes);
 void test_storage_ok(struct vkp_image *img, int yes);
 void present_setup(void);
@@ -36,6 +42,15 @@ struct vkp_image *test_image(uintptr_t image, int dmabuf) {
 }
 
 void test_game_size(struct vkp_image *game, int size) { game->w = game->h = g_scene.w = g_scene.h = size; }
+void test_game_rect(struct vkp_image *game, int w, int h) { game->w = g_scene.w = w; game->h = g_scene.h = h; }
+void present_set_surface_rot(int deg) {
+    g_surface_transform_known = 1;
+    if (deg == 90) g_surface_transform = VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR;
+    else if (deg == 270) g_surface_transform = VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
+    else g_surface_transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+}
+void present_set_zoom(float zoom) { g_zoom = zoom; g_map.valid = 0; }
+void present_set_extent(int w, int h) { g_extent = g_caps_extent = (VkExtent2D){(uint32_t)w, (uint32_t)h}; g_map.valid = 0; }
 void test_blittable(struct vkp_image *img, int yes) { img->blit_dst = yes; }
 void test_storage_ok(struct vkp_image *img, int yes) { img->storage_ok = yes; }
 
@@ -121,7 +136,20 @@ static void set_buffer(ASurfaceTransaction *t, ASurfaceControl *s, AHardwareBuff
 }
 static void set_z(ASurfaceTransaction *t, ASurfaceControl *s, int32_t z) {}
 static void set_visible(ASurfaceTransaction *t, ASurfaceControl *s, int8_t v) {}
-static void set_geometry(ASurfaceTransaction *t, ASurfaceControl *s, const ARect *a, const ARect *b, int32_t r) {}
+static int g_geo_src[4], g_geo_dst[4], g_geo_xform;
+static void set_geometry(ASurfaceTransaction *t, ASurfaceControl *s, const ARect *a, const ARect *b, int32_t r) {
+    if (a) { g_geo_src[0] = a->left; g_geo_src[1] = a->top; g_geo_src[2] = a->right; g_geo_src[3] = a->bottom; }
+    if (b) { g_geo_dst[0] = b->left; g_geo_dst[1] = b->top; g_geo_dst[2] = b->right; g_geo_dst[3] = b->bottom; }
+    g_geo_xform = (int)r;
+}
+void layer_last_geometry(int src[4], int dst[4], int *xform) {
+    memcpy(src, g_geo_src, sizeof(g_geo_src));
+    memcpy(dst, g_geo_dst, sizeof(g_geo_dst));
+    *xform = g_geo_xform;
+}
+void layer_test_rotate_t2_crop(int out_rot, int t2_w, int t2_h, const int r[8], int rr[8]) {
+    rotate_t2_crop(out_rot, t2_w, t2_h, r, rr);
+}
 static void set_parent(ASurfaceTransaction *t, ASurfaceControl *s, ASurfaceControl *p) {}
 static sc_complete_fn on_shown;
 static void shown_adapter(void *ctx, void *stats) { on_shown(ctx, stats); }
@@ -518,6 +546,8 @@ void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb) {
     if (cb) t2_cb = *cb;
     else memset(&t2_cb, 0, sizeof(t2_cb));
 }
+static int t2_rot_cur;
+void vkp_framegen_t2_set_rot(int rot) { t2_rot_cur = (rot == 1 || rot == 3) ? rot : 0; }
 int vkp_framegen_t2_supported(int w, int h) { return t2_on && engine_on && w > 0 && h > 0; }
 int vkp_framegen_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, int w, int h) {
     if (!t2_on || t2_decline_submit || t2_qn >= VKP_QUEUE_FRAMES - 1) return 0;
@@ -544,6 +574,8 @@ int vkp_framegen_t2_take(int make_room, fge_t2_done *out) {
     out->w = (uint32_t)w; out->h = (uint32_t)h;
     out->real_ready = 1;
     out->real = in;
+    out->real_rot.fd = -1;
+    out->real_rot.slot_id = -1;
     if (in.fd >= 0 && in.fd < 1024) t2_fd_tags[in.fd] = n * 10 + 9;
     if (t2_not_ready_next) {
         t2_not_ready_next = 0;
@@ -552,13 +584,27 @@ int vkp_framegen_t2_take(int make_room, fge_t2_done *out) {
         t2_takes++;
         return 1;
     }
-    if (generations > 0 && t2_cb.acquire_out) {
-        fge_t2_buf outs_buf[VKP_FG_MAX_GENERATIONS];
-        const int got = t2_cb.acquire_out(t2_cb.ctx, (uint32_t)w, (uint32_t)h, generations, outs_buf);
+    const int want_total = generations + (t2_rot_cur ? 1 : 0);
+    if (want_total > 0 && t2_cb.acquire_out) {
+        const uint32_t dw = t2_rot_cur ? (uint32_t)h : (uint32_t)w;
+        const uint32_t dh = t2_rot_cur ? (uint32_t)w : (uint32_t)h;
+        fge_t2_buf outs_buf[VKP_FG_MAX_GENERATIONS + 1];
+        const int got = t2_cb.acquire_out(t2_cb.ctx, dw, dh, want_total, outs_buf);
         if (t2_abort_next) {
             t2_abort_next = 0;
             if (got > 0 && t2_cb.abort_out) { t2_cb.abort_out(t2_cb.ctx, outs_buf, got); t2_aborts++; }
             out->ngen = 0;
+        } else if (t2_rot_cur && got > 0) {
+            out->out_rot = t2_rot_cur;
+            out->real_rot = outs_buf[got - 1];
+            if (out->real_rot.fd >= 0 && out->real_rot.fd < 1024)
+                t2_fd_tags[out->real_rot.fd] = n * 10 + 9;
+            out->ngen = got - 1;
+            for (int g = 0; g < out->ngen; g++) {
+                out->gen[g] = outs_buf[g];
+                if (outs_buf[g].fd >= 0 && outs_buf[g].fd < 1024)
+                    t2_fd_tags[outs_buf[g].fd] = n * 10 + g + 1;
+            }
         } else {
             out->ngen = got;
             for (int g = 0; g < got; g++) {
@@ -580,8 +626,9 @@ void vkp_framegen_presented(int n) {}
 int __android_log_print(int p, const char *t, const char *f, ...) { return 0; }
 void droiddeck_log(const char *t, const char *f, ...) {}
 void droiddeck_on_first_frame(void) {}
-int32_t ANativeWindow_getWidth(ANativeWindow *w) { return 64; }
-int32_t ANativeWindow_getHeight(ANativeWindow *w) { return 64; }
+static int win_w = 64, win_h = 64;
+int32_t ANativeWindow_getWidth(ANativeWindow *w) { (void)w; return win_w; }
+int32_t ANativeWindow_getHeight(ANativeWindow *w) { (void)w; return win_h; }
 void ANativeWindow_release(ANativeWindow *w) {}
 int vk_loader_open(const char *a, const char *b, const char *c) { return -1; }
 void vk_loader_close(void) {}
@@ -803,6 +850,80 @@ static void tier2(void) {
     assert(layer_t2_out_busy_count() == 0);
 }
 
+/* Tier 2 portrait pre-rotation preserves mapped source crops (zoom=1, zoom=2, and asymmetric crops for 90/270 deg). */
+static void tier2_rot_crop(void) {
+    /* Asymmetric crop check: distinguishes out_rot=1 (90 CW -> ROT_270) from out_rot=3 (270 CW -> ROT_90). */
+    const int asym[8] = {100, 40, 500, 240, 10, 20, 1910, 1060};
+    int rr[8];
+    layer_test_rotate_t2_crop(1, 1280, 720, asym, rr);
+    assert(rr[0] == 480 && rr[1] == 100 && rr[2] == 680 && rr[3] == 500);
+    assert(rr[4] == 10 && rr[5] == 20 && rr[6] == 1910 && rr[7] == 1060);
+    layer_test_rotate_t2_crop(3, 1280, 720, asym, rr);
+    assert(rr[0] == 40 && rr[1] == 780 && rr[2] == 240 && rr[3] == 1180);
+    assert(rr[4] == 10 && rr[5] == 20 && rr[6] == 1910 && rr[7] == 1060);
+
+    /* End-to-end presenter + display layer check at 1280x720 -> 1920x1080 with zoom=1 and zoom=2 on 90/270 panels. */
+    layer_enable_t2_alloc(1);
+    t2_on = 1;
+    win_w = 1920; win_h = 1080;
+    present_set_extent(1920, 1080);
+    test_game_rect(draw.img, 1280, 720);
+    draw.sw = draw.dw = 1280;
+    draw.sh = draw.dh = 720;
+
+    int src[4], dst[4], xform = -1;
+    const struct { int deg; float zoom; int want_xform; int want_src[4]; } cases[] = {
+        { 90, 1.0f, 7, {  0,   0, 720, 1280}},
+        { 90, 2.0f, 7, {180, 320, 540,  960}},
+        {270, 2.0f, 4, {180, 320, 540,  960}},
+        {270, 1.0f, 4, {  0,   0, 720, 1280}},
+    };
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        present_set_surface_rot(cases[c].deg);
+        present_set_zoom(cases[c].zoom);
+        for (int i = 0; i < 4; i++) {
+            frame_number++;
+            assert(sc_layer_present_generated(&draw, 1, NULL, 1280, 720, 1, NULL) >= 0);
+            for (int e = 0; e < 3; e++) { finish(1); sc_layer_queue_pump(0); refresh(); }
+        }
+        drain();
+        layer_last_geometry(src, dst, &xform);
+        assert(xform == cases[c].want_xform);
+        assert(src[0] == cases[c].want_src[0] && src[1] == cases[c].want_src[1] &&
+               src[2] == cases[c].want_src[2] && src[3] == cases[c].want_src[3]);
+        assert(dst[0] == 0 && dst[1] == 0 && dst[2] == 1920 && dst[3] == 1080);
+        /* 1280x720 -> 1920x1080 is genuinely scaled, so overlay_affordable must reject it. */
+        assert(sc_layer_overlay_affordable() == 0);
+    }
+
+    /* Unscaled 1280x720 -> 1280x720 on 90/270 panels: buffer is rotated 720x1280, but logical source matches
+     * destination so overlay_affordable must allow a separate overlay layer; zoom=2 still counts as scaling. */
+    win_w = 1280; win_h = 720;
+    present_set_extent(1280, 720);
+    const struct { int deg; float zoom; int want_affordable; } ov_cases[] = {
+        { 90, 1.0f, 1},
+        {270, 1.0f, 1},
+        { 90, 2.0f, 0},
+        {270, 2.0f, 0},
+    };
+    for (size_t c = 0; c < sizeof(ov_cases) / sizeof(ov_cases[0]); c++) {
+        present_set_surface_rot(ov_cases[c].deg);
+        present_set_zoom(ov_cases[c].zoom);
+        for (int i = 0; i < 4; i++) {
+            frame_number++;
+            assert(sc_layer_present_generated(&draw, 1, NULL, 1280, 720, 1, NULL) >= 0);
+            for (int e = 0; e < 3; e++) { finish(1); sc_layer_queue_pump(0); refresh(); }
+        }
+        drain();
+        assert(sc_layer_overlay_affordable() == ov_cases[c].want_affordable);
+    }
+    auto_complete = 1;
+    drain_completions_now();
+    sc_layer_window_gone();
+    auto_complete = 0;
+    assert(layer_t2_live_ahbs() == 0);
+}
+
 /* Tier 2 fallback: declining submit or enabling post-upscale falls seamlessly back to Tier 1 without drops or reorder. */
 static void tier2_fallback(void) {
     layer_enable_t2_alloc(1);
@@ -1012,6 +1133,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "upscale")) upscale();
     else if (!strcmp(name, "direct-tier1")) direct_tier1();
     else if (!strcmp(name, "tier2")) tier2();
+    else if (!strcmp(name, "tier2-rot-crop")) tier2_rot_crop();
     else if (!strcmp(name, "tier2-fallback")) tier2_fallback();
     else if (!strcmp(name, "no-engine")) no_engine();
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);
