@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -156,7 +157,18 @@ droiddeck-steam-install() { echo "$ARM_BUILD"; }
         result = self.arm_sdk("43", {"": "43"})
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("sdk 43", (Path(result.stdout.strip()) / "steamclient.so").read_text())
-        self.assertEqual(["43"], sorted(p.name for p in (self.home / "x64/arm64-sdk").iterdir()))
+        self.assertEqual(["42", "43"], sorted(p.name for p in (self.home / "x64/arm64-sdk").iterdir()))
+
+    def test_arm_sdk_folders_left_over_from_earlier_builds_and_fetches_are_removed(self):
+        self.arm_sdk("42", {"publicbeta": "42"})
+        root = self.home / "x64/arm64-sdk"
+        (root / "fetch.stale").mkdir()
+        (root / "fetch.stale/sdk.zip").write_text("partial")
+        for old in (root / "42", root / "fetch.stale"):
+            os.utime(old, (time.time() - 2 * 86400, time.time() - 2 * 86400))
+        result = self.arm_sdk("43", {"": "43"})
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(["43"], sorted(p.name for p in root.iterdir()))
 
     def test_arm_sdk_fetched_while_the_client_changed_build_is_not_offered(self):
         result = self.arm_sdk("42", {"publicbeta": "42"}, next_build="43")

@@ -601,7 +601,8 @@ alone would then read as an installed client.
   both clients are the same build, otherwise `~/.droiddeck-x64/arm64-sdk/<build>`, filled once per
   build with the 17 MB SDK part of the arm64 channel that carries that build and moved into place
   whole, so two fetches never mix builds. A fetch that ends after the x86 client changed build offers
-  nothing, and folders of older builds are removed. The arm64 client itself is left on its channel. The
+  nothing. Folders of other builds are removed once a day old, and fetch folders an hour old, so a
+  fetch never removes one another fetch has just published. The arm64 client itself is left on its channel. The
   watcher asks for it before each check (`DD_STEAMCLIENT_FROM`, up to 240 s, then the whole fetch is
   stopped), hands the result to the probe, and skips the check when there is none. Games run with `HOME=/root` and load
   `~/.steam/sdk{64,32,arm64}/steamclient.so`, so an x86-64 session points `sdk64` and `sdk32` at the x86

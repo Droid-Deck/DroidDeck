@@ -67,6 +67,7 @@ x64_arm_sdk() (
     exit 0
   fi
   mkdir -p "$sdk" || exit 1
+  find "$sdk" -mindepth 1 -maxdepth 1 -type d -name 'fetch.*' -mmin +60 -exec rm -rf -- {} + 2>/dev/null || true
   work=$(mktemp -d "$sdk/fetch.XXXXXX") || exit 1
   trap 'rm -rf "$work"' EXIT
   for branch in "$X64_CHANNEL" publicbeta steamdeck_stable ""; do
@@ -84,9 +85,7 @@ x64_arm_sdk() (
     [ -f "$work/linuxarm64/steamclient.so" ] || exit 1
     mv -T "$work/linuxarm64" "$sdk/$build" 2>/dev/null || [ -f "$sdk/$build/steamclient.so" ] || exit 1
     [ "$(x64_build)" = "$build" ] || exit 1
-    for old in "$sdk"/[0-9]*; do
-      [ -d "$old" ] && [ "${old##*/}" != "$build" ] && rm -rf -- "$old"
-    done
+    find "$sdk" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' ! -name "$build" -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || true
     echo "$sdk/$build"
     exit 0
   done
