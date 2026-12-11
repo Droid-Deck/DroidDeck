@@ -75,6 +75,11 @@ struct DeviceDispatch {
     PFN_vkCmdBindDescriptorSets        CmdBindDescriptorSets = nullptr;
     PFN_vkCmdDispatch                  CmdDispatch = nullptr;
     PFN_vkCmdPipelineBarrier           CmdPipelineBarrier = nullptr;
+    PFN_vkCreateQueryPool              CreateQueryPool = nullptr;
+    PFN_vkDestroyQueryPool             DestroyQueryPool = nullptr;
+    PFN_vkCmdResetQueryPool            CmdResetQueryPool = nullptr;
+    PFN_vkCmdWriteTimestamp            CmdWriteTimestamp = nullptr;
+    PFN_vkGetQueryPoolResults          GetQueryPoolResults = nullptr;
     PFN_vkCmdCopyImage                 CmdCopyImage = nullptr;
     PFN_vkCmdCopyImageToBuffer         CmdCopyImageToBuffer = nullptr;
     PFN_vkCmdBlitImage                 CmdBlitImage = nullptr;

@@ -755,6 +755,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var drawerTextureAnisotropy by mutableStateOf<Int?>(null)
     private var drawerTextureLodBias by mutableStateOf<String?>(null)
     private var lossless by mutableStateOf(Lossless.State.NONE)
+    private val xrHandPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (com.droiddeck.launcher.xr.AndroidXrEntry.readiness(this).canProbe)
+            startActivity(android.content.Intent(this, AndroidXrActivity::class.java))
+    }
     private var frameGen by mutableStateOf(FrameGen.Mode.OFF)
     private var frameGenActiveGameId by mutableStateOf<Long?>(null)
     private var frameGenActiveGameName by mutableStateOf<String?>(null)
@@ -1932,7 +1936,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 com.droiddeck.launcher.glasses.GlassesMenuMirror.recenter()
             },
             steamVr = steamVrStatus,
-            immersiveSteamVr = com.droiddeck.launcher.session.QuestExperimental.isSupported(),
+            immersiveSteamVr = com.droiddeck.launcher.xr.XrPlatform.current(this@SessionActivity) !=
+                com.droiddeck.xr.XrPlatform.NONE,
             onSteamVr = { action -> steamVrAction(action) },
             textureAnisotropy = if (drawerGameProfileId == null) textureAnisotropy else drawerTextureAnisotropy,
             textureLodBias = if (drawerGameProfileId == null) textureLodBias else drawerTextureLodBias,
@@ -7145,6 +7150,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun steamVrAction(action: String) {
         if (action == "start" && com.droiddeck.launcher.session.QuestExperimental.isSupported()) {
             startActivity(android.content.Intent(this, QuestXrActivity::class.java))
+            return
+        }
+        if (action == "start" && com.droiddeck.launcher.xr.XrPlatform.current(this) == com.droiddeck.xr.XrPlatform.ANDROID_XR) {
+            val readiness = com.droiddeck.launcher.xr.AndroidXrEntry.readiness(this)
+            if (readiness.canProbe) {
+                val permission = "android.permission.HAND_TRACKING"
+                if (checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    xrHandPermission.launch(permission)
+                else startActivity(android.content.Intent(this, AndroidXrActivity::class.java))
+            } else {
+                Log.i(TAG, "Android XR launch blocked: $readiness")
+                Toast.makeText(this, R.string.android_xr_not_ready, Toast.LENGTH_LONG).show()
+            }
             return
         }
         val request = ++steamVrRequestGeneration

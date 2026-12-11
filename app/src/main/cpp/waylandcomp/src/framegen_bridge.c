@@ -23,7 +23,7 @@ static _Atomic int   g_armed;
 static _Atomic int   g_mult = 2;
 static _Atomic int   g_target;
 static _Atomic int   g_model = 3;
-static _Atomic int   g_preset = 2;
+static _Atomic int   g_preset = 3;
 static _Atomic int   g_cfg_dirty = 1;
 static _Atomic int   g_lsfg_npu;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
@@ -119,6 +119,7 @@ static int g_out_gens;
 static int64_t g_out_planned[VKP_FG_MAX_GENERATIONS + 1];
 static int64_t g_completion_issue;
 static int g_paced_route = 1;
+static int g_run_pending;
 
 void vkp_framegen_set_pacer(int on) {
     if (atomic_exchange(&g_pacer_on, on ? 1 : 0) != (on ? 1 : 0)) {
@@ -144,6 +145,10 @@ void vkp_framegen_completed(void) {
     fge_pacer_completed(g_completion_issue, now_ns());
     g_completion_issue = 0;
 }
+
+void vkp_framegen_timing_submitted(void) { fge_timing_submitted(); }
+void vkp_framegen_timing_completed(void) { g_run_pending = 0; fge_timing_completed(); }
+void vkp_framegen_timing_aborted(void) { g_run_pending = 0; fge_timing_aborted(); }
 
 void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns) { fge_pacer_shown(planned_ns, shown_ns); }
 
@@ -227,7 +232,7 @@ void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
 
 void vkp_framegen_set_ddfg_tuning(int model, int perf_preset) {
     atomic_store(&g_model, model == 3 ? 3 : 4);
-    atomic_store(&g_preset, perf_preset < 0 ? 0 : perf_preset > 2 ? 2 : perf_preset);
+    atomic_store(&g_preset, perf_preset < 0 ? 0 : perf_preset > 3 ? 3 : perf_preset);
     atomic_store(&g_cfg_dirty, 1);
 }
 
@@ -287,6 +292,7 @@ void vkp_framegen_device_ready(VkDevice dev, VkQueue queue, uint32_t qfam, int f
     atomic_store(&g_caps_zero_ok, fge_caps_ok(VKP_FG_ENGINE_ZEROFG));
     atomic_store(&g_dev_lost, 0);
     g_submitted_since_ready = 0;
+    g_run_pending = 0;
     g_generated_at_ready = g_total_generated;
     atomic_store(&g_dev_ready,
         vk.CreateImage && vk.CreateImageView && vk.CmdPipelineBarrier);
@@ -329,6 +335,7 @@ void vkp_framegen_device_lost(void) {
     g_built_w = g_built_h = 0;
     g_built_fmt = VK_FORMAT_UNDEFINED;
     g_planned = 0;
+    g_run_pending = 0;
     g_t2_active = 0;
     g_direct_lent_img = VK_NULL_HANDLE;
     memset(&vk, 0, sizeof(vk));
@@ -463,6 +470,7 @@ static int ensure_engine(int kind) {
     g_engine_ok = 1; g_engine_kind = kind; g_engine_cache_gen = cache_gen;
     atomic_store(&g_cfg_dirty, 1);
     g_built_w = g_built_h = 0;
+    g_run_pending = 0;
     FGLOG("%s engine ready (%s)", fge_engine_name(kind), fge_build_info());
     return 1;
 }
@@ -507,7 +515,7 @@ static void log_generating(int w, int h, VkFormat fmt) {
           fmt == VK_FORMAT_R16G16B16A16_SFLOAT ? ", FP16: the HDR picture" : "");
 }
 
-static void sync_engine_config(int mult) {
+static int sync_engine_config(int mult) {
     float flow, hz;
     char *dsp_dir, *params_dir;
     pthread_mutex_lock(&g_lock);
@@ -515,15 +523,20 @@ static void sync_engine_config(int mult) {
     dsp_dir = g_npu_dsp_dir ? strdup(g_npu_dsp_dir) : NULL;
     params_dir = g_npu_params_dir ? strdup(g_npu_params_dir) : NULL;
     pthread_mutex_unlock(&g_lock);
-    fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
-                  atomic_load(&g_model), atomic_load(&g_preset));
+    const int configured = fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
+                                         atomic_load(&g_model), atomic_load(&g_preset));
     fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu), dsp_dir, params_dir);
     free(dsp_dir);
     free(params_dir);
+    return configured;
 }
 
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
                      VkFormat fmt, VkImage gens[VKP_FG_MAX_GENERATIONS]) {
+    if (g_run_pending) {
+        fge_timing_aborted();
+        g_run_pending = 0;
+    }
     ++g_run_serial;
     int kind = atomic_load(&g_kind);
     int armed = atomic_load(&g_armed);
@@ -647,6 +660,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         for (uint32_t g = 0; g < n_gen; g++) gens[g] = g_ring[g].img;
     } else {
         fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen);
+        g_run_pending = 1;
         for (uint32_t g = 0; g < n_gen; g++) {
             fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h);
             gens[g] = g_ring[g].img;
@@ -755,7 +769,8 @@ int vkp_framegen_t2_supported(int w, int h) {
         !atomic_load(&g_lsfg_npu) || w <= 0 || h <= 0)
         return 0;
     if (!ensure_engine(kind)) return 0;
-    if (atomic_exchange(&g_cfg_dirty, 0)) sync_engine_config(atomic_load(&g_mult));
+    if (atomic_exchange(&g_cfg_dirty, 0) && !sync_engine_config(atomic_load(&g_mult)))
+        atomic_store(&g_cfg_dirty, 1);
     if (g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != VK_FORMAT_R8G8B8A8_UNORM) {
         if (!fge_prepare((uint32_t)w, (uint32_t)h, VK_FORMAT_R8G8B8A8_UNORM)) {
             if (vkp_completion_unknown()) return 0;
