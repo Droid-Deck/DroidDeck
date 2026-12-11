@@ -36,6 +36,8 @@ void vkp_framegen_set_pacer(int on);
 /* 1 when the layer pass presents the real frame itself after its generated frames (the composed route): only
  * then can the pacer time the whole group. The direct route keeps the layer's own timing. */
 void vkp_framegen_set_paced_route(int composed);
+/* ZeroFG with its pacer on: the pacer only times frames that go through the compositor pass. */
+int vkp_framegen_pacer_needs_pass(void);
 /* Reset pacing history when a planned real-frame pair is aborted before presentation. */
 void vkp_framegen_pacer_abort(void);
 /* Refresh planned for output k of the last run (k == gens: its real frame; 0: use layer timing). */
@@ -96,14 +98,17 @@ typedef struct fge_t2_callbacks {
 typedef struct fge_t2_done {
     uint32_t w, h;
     int ngen;                         /* 0..VKP_FG_MAX_GENERATIONS generated linear AHBs finished by DSP */
+    int out_rot;                      /* 0=landscape, 1=90 CW portrait (h x w), 3=270 CW portrait (h x w) */
     int real_ready;                   /* 1 when the real input GPU fence completed; 0 if input wait failed */
     fge_t2_buf gen[3];                /* finished generated display AHBs (cache-flushed by DSP) */
     fge_t2_buf real;                  /* the real linear input AHB (finished by GPU detile blit) */
+    fge_t2_buf real_rot;              /* pre-rotated real display AHB (slot_id >= 0 when out_rot != 0) */
 } fge_t2_done;
 #endif
 #endif
 
 void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb);
+void vkp_framegen_t2_set_rot(int rot);
 int  vkp_framegen_t2_supported(int w, int h);
 int  vkp_framegen_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, int w, int h);
 int  vkp_framegen_t2_take(int make_room, fge_t2_done *out);
