@@ -62,6 +62,8 @@
     <string name="lsfg_npu_unavailable">Sovellukset eivät voi käyttää tämän laitteen NPU:ta</string>
     <string name="lsfg_npu_dll">Tämä Lossless Scaling -versio ei toimi NPU:n kanssa</string>
     <string name="lsfg_npu_failed">NPU-moottori ei käynnistynyt</string>
+    <string name="lsfg_npu_hud_hold_title">HUD-vakautus (BacterIA)</string>
+    <string name="lsfg_npu_hud_hold_hint">Suojaa staattisia HUD-elementtejä vääristymiseltä NPU:lla ajettavalla BacterIA-neuroverkolla.</string>
     <string name="hud_fg_unsupported">%1$s: ei tuettu</string>
     <string name="hud_fg_failed">%1$s: moottori epäonnistui</string>
     <string name="hud_fg_needs_lossless">%1$s: vaatii Lossless Scalingin</string>

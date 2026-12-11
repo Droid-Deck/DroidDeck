@@ -18,7 +18,7 @@ PREAMBLE = r'''
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
-static _Atomic int g_cfg_dirty, g_lsfg_npu;
+static _Atomic int g_cfg_dirty, g_lsfg_npu, g_lsfg_npu_hud_hold;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 '''
@@ -48,6 +48,16 @@ int main(void) {
     assert(taken() && !atomic_load(&g_lsfg_npu) && !g_npu_dsp_dir && !g_npu_params_dir);
     vkp_framegen_set_lsfg_npu(0, NULL, NULL);
     assert(!taken());
+
+    assert(!atomic_load(&g_lsfg_npu_hud_hold));
+    vkp_framegen_set_lsfg_npu_hud_hold(0);
+    assert(!taken() && !atomic_load(&g_lsfg_npu_hud_hold));
+    vkp_framegen_set_lsfg_npu_hud_hold(5);
+    assert(taken() && atomic_load(&g_lsfg_npu_hud_hold) == 1);
+    vkp_framegen_set_lsfg_npu_hud_hold(1);
+    assert(!taken());
+    vkp_framegen_set_lsfg_npu_hud_hold(0);
+    assert(taken() && !atomic_load(&g_lsfg_npu_hud_hold));
     return 0;
 }
 '''
@@ -145,7 +155,9 @@ class LsfgNpuSettingTest(unittest.TestCase):
         if not compiler:
             self.skipTest('A host C compiler is required')
         source = SOURCE.read_text()
-        code = PREAMBLE + function(source, 'replace_text') + '\n' + function(source, 'vkp_framegen_set_lsfg_npu') + CHECKS
+        code = (PREAMBLE + function(source, 'replace_text') + '\n'
+                + function(source, 'vkp_framegen_set_lsfg_npu') + '\n'
+                + function(source, 'vkp_framegen_set_lsfg_npu_hud_hold') + CHECKS)
         with tempfile.TemporaryDirectory(prefix='droiddeck-lsfg-npu-setting-') as tmp:
             folder = Path(tmp)
             (folder / 'setting.c').write_text(code)
@@ -176,6 +188,8 @@ class LsfgNpuSettingTest(unittest.TestCase):
         if 'sync_engine_config(' in run:
             sync = function(text, 'sync_engine_config')
             self.assertLess(sync.index('fge_configure('), sync.index('fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu)'))
+            self.assertLess(sync.index('fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu)'),
+                            sync.index('fge_lsfg_npu_set_hud_hold(atomic_load(&g_lsfg_npu) && atomic_load(&g_lsfg_npu_hud_hold))'))
             self.assertLess(run.index('atomic_exchange(&g_cfg_dirty, 0)'), run.index('sync_engine_config('))
             self.assertLess(run.index('sync_engine_config('), run.index('fge_prepare('))
         else:

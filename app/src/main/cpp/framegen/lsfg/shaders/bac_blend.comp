@@ -1,0 +1,60 @@
+#version 450
+// SPDX-License-Identifier: MIT
+// BacterIA V2.1 Tier 1 GPU HUD hold blend (in-place post-generate pass on RGBA8 storage image).
+// Attribution: BacterIA HUD-hold formulation Copyright (c) 2026 hy300leosquizz-ctrl (ZeroFG) [MIT].
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std140) uniform Params {
+    uint img_w;
+    uint img_h;
+    uint qw;
+    uint qh;
+} u;
+
+layout(set = 0, binding = 1) uniform sampler u_samp;
+layout(set = 0, binding = 2) uniform texture2D u_prev;
+layout(set = 0, binding = 3) uniform texture2D u_cur;
+layout(set = 0, binding = 4, std430) readonly buffer BacW4 {
+    uint w4[];
+} mask;
+layout(set = 0, binding = 5, rgba8) uniform image2D u_gen;
+
+float w4_at(uint qx, uint qy) {
+    uint idx = qy * u.qw + qx;
+    uint word = mask.w4[idx >> 2u];
+    uint byte_val = (word >> ((idx & 3u) * 8u)) & 255u;
+    return float(byte_val) * (1.0 / 255.0);
+}
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= u.img_w || y >= u.img_h) return;
+
+    float fx_pos = clamp((float(x) - 1.5) * 0.25, 0.0, float(u.qw - 1u));
+    float fy_pos = clamp((float(y) - 1.5) * 0.25, 0.0, float(u.qh - 1u));
+    uint x0 = uint(fx_pos);
+    uint y0 = uint(fy_pos);
+    uint x1 = min(x0 + 1u, u.qw - 1u);
+    uint y1 = min(y0 + 1u, u.qh - 1u);
+    float fx = fx_pos - float(x0);
+    float fy = fy_pos - float(y0);
+
+    float w00 = w4_at(x0, y0);
+    float w10 = w4_at(x1, y0);
+    float w01 = w4_at(x0, y1);
+    float w11 = w4_at(x1, y1);
+    float w = mix(mix(w00, w10, fx), mix(w01, w11, fx), fy);
+    if (w <= 0.0) return;
+
+    vec3 A = texelFetch(sampler2D(u_prev, u_samp), ivec2(x, y), 0).rgb;
+    vec3 B = texelFetch(sampler2D(u_cur,  u_samp), ivec2(x, y), 0).rgb;
+    float d = max(abs(A.r - B.r), max(abs(A.g - B.g), abs(A.b - B.b)));
+    float hold = w * exp(-d * (1.0 / 0.06));
+    if (hold < 0.002) return;
+
+    vec4 gen = imageLoad(u_gen, ivec2(x, y));
+    vec3 out_rgb = mix(gen.rgb, 0.5 * (A + B), hold);
+    imageStore(u_gen, ivec2(x, y), vec4(out_rgb, gen.a));
+}

@@ -474,6 +474,8 @@ public final class WaylandCompositor {
 
     public static native void nativeSetLsfgNpu(boolean on, String dspDir, String paramsDir);
 
+    public static native void nativeSetLsfgNpuHudHold(boolean on);
+
     public static native void nativeSetFrameGenTuning(float flowScale, float refreshHz);
 
     public static native void nativeSetDdFgTuning(int model, int perfPreset);
