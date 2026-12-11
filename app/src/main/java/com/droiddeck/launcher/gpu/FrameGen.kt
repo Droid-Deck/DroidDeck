@@ -1,8 +1,15 @@
 package com.droiddeck.launcher.gpu
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
 import android.util.Log
+import android.widget.Toast
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.session.SessionPhase
+import com.droiddeck.launcher.session.SessionService
+import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.wayland.WaylandCompositor
 
 object FrameGen {
@@ -82,6 +89,66 @@ object FrameGen {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("pacer", enabled).apply()
         WaylandCompositor.nativeSetFrameGenPacer(enabled)
     }
+
+    /** The compositor GPU priority (opt-in, off by default). Read once per app process, when the compositor
+     *  creates its device: a change applies after DroidDeck restarts. */
+    fun gpuPriorityEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("gpu_priority", false)
+
+    fun setGpuPriority(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("gpu_priority", enabled).apply()
+    }
+
+    /** True when the switch differs from what the compositor's live device was created with, so only a restart
+     *  applies it. False before the first device: that one reads the switch as it is. */
+    fun gpuPriorityNeedsRestart(context: Context): Boolean {
+        val live = gpuPriorityLive()
+        return live >= 0 && (live == 1) != gpuPriorityEnabled(context)
+    }
+
+    /** Whether the compositor's device exists yet (gpuPriorityNeedsRestart is false before it). */
+    fun gpuPriorityDeviceLive(): Boolean = gpuPriorityLive() >= 0
+
+    private fun gpuPriorityLive(): Int =
+        runCatching { WaylandCompositor.nativeCompositorGpuPriorityLive() }.getOrDefault(-1)
+
+    /** Restarts DroidDeck so the compositor creates its device again. A running session ends first through its own stop
+     *  (the notification's), so Steam, wine and proot are swept before the process goes; the menu says so. If the stop
+     *  takes longer than 15 s it does not restart (that would cut the sweep) and says to press again once it ended.
+     *  A cloud-save upload the restart interrupts has not cleared its dirty mark (only a finished upload or a final
+     *  skip, such as cloud saves off, clears it), so the next start's recovery retries it. */
+    fun restartToApply(activity: Activity) {
+        val launch = activity.packageManager.getLaunchIntentForPackage(activity.packageName) ?: return
+        val restart = {
+            activity.startActivity(Intent.makeRestartActivityTask(launch.component))
+            Runtime.getRuntime().exit(0)
+        }
+        if (sessionEnded()) {
+            restart()
+            return
+        }
+        // The session's own stop: with no session running it cancels a runtime install or a start still on its way.
+        SessionService.stop(activity)
+        Thread({
+            val deadline = SystemClock.elapsedRealtime() + 15_000
+            while (!sessionEnded() && SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(50)
+            activity.runOnUiThread {
+                // Checked again here: a session started between the wait and this callback must not be cut.
+                if (sessionEnded()) restart()
+                else Toast.makeText(activity, R.string.frame_gen_gpu_priority_restart_wait, Toast.LENGTH_LONG).show()
+            }
+        }, "gpu-priority-restart").start()
+    }
+
+    /** No session, no startup and no teardown left: FAILED alone can come from a late startup failure in the middle
+     *  of a stop. A snapshot save outlives the session's teardown (it is cleared once the save is in place or has
+     *  failed), and ending the process inside it could lose both the new save and the slot it replaces. */
+    private fun sessionEnded() =
+        !SessionState.running && !SessionState.busy && !SessionState.savingSnapshot &&
+            SessionState.phase in SESSION_ENDED
+
+    private val SESSION_ENDED = setOf(SessionPhase.IDLE, SessionPhase.FAILED)
 
     fun clearGlobal(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
