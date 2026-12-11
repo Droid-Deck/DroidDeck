@@ -49,6 +49,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
 import com.droiddeck.launcher.gpu.LsfgNpu
+import com.droiddeck.launcher.session.SessionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -426,13 +427,13 @@ private fun AdaptiveFlow(modifier: Modifier, content: @Composable () -> Unit) {
 private fun AdaptiveControls(mode: FrameGen.Mode, losslessReady: Boolean, onPick: (FrameGen.Mode) -> Unit) {
     val label = stringResource(R.string.frame_gen_adaptive)
     val on = mode.target > 0
-    val hz = LocalView.current.display?.refreshRate ?: 60f
+    val panelHz = LocalView.current.display?.mode?.refreshRate ?: 60f
     val colors = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
         ToggleSwitch(on, enabled = losslessReady || on, label = label, modifier = Modifier.testTag("framegen-adaptive")) { checked ->
             onPick(
-                if (checked) FrameGen.Mode(FrameGen.ENGINE_LSFG, target = adaptiveTarget(hz))
+                if (checked) FrameGen.Mode(FrameGen.ENGINE_LSFG, target = adaptiveTarget(if (SessionState.running) SessionState.refreshHz else panelHz))
                 else FrameGen.Mode(FrameGen.ENGINE_LSFG, multiplier = 2)
             )
         }
@@ -444,7 +445,8 @@ private fun AdaptiveControls(mode: FrameGen.Mode, losslessReady: Boolean, onPick
             targets.map { it to it.toString() }, mode.target,
             modifier = Modifier.width(segment * targets.size + 8.dp).testTag("framegen-adaptive-targets"),
             tabModifier = { Modifier.testTag("framegen-target:$it") },
-        ) { target -> if (losslessReady && target != mode.target) onPick(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = target)) }
+            enabled = losslessReady,
+        ) { target -> if (target != mode.target) onPick(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = target)) }
     }
 }
 

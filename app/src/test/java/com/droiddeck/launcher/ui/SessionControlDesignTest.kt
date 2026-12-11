@@ -180,6 +180,19 @@ class SessionControlDesignTest {
     }
 
     @Test
+    fun adaptiveTargetsAreDisabledWhileLsfgIsNotReadyButTheSwitchStillTurnsItOff() {
+        val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 90))
+        compose.setContent {
+            DroidDeckTheme {
+                FrameGenMenu(mode.value, Lossless.State.NONE, { mode.value = it }, sessionHost = rememberMenuHost())
+            }
+        }
+        compose.onNodeWithTag("framegen-target:60").assertIsNotEnabled()
+        compose.onNodeWithTag("framegen-adaptive").performClick()
+        compose.runOnIdle { assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, 2), mode.value) }
+    }
+
+    @Test
     fun adaptiveTargetsStayInsideANarrowMenuWithLargeText() {
         compose.setContent {
             val density = LocalDensity.current
