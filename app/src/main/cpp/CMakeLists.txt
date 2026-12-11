@@ -20,7 +20,7 @@ set(ZEROFG_VULKAN_HEADERS_DIR "${CMAKE_SYSROOT}/usr/include" CACHE PATH "" FORCE
 set(ZEROFG_PREBUILT_SHADERS ON CACHE STRING "" FORCE)
 FetchContent_Declare(zerofg
     GIT_REPOSITORY https://github.com/hy300leosquizz-ctrl/ZeroFG.git
-    GIT_TAG 9a0616ad3b95710803f2cb458f8530de0b67765d
+    GIT_TAG 1e4b887c535d68d94051a9603026d04f60994e0b
     GIT_PROGRESS TRUE
 )
 FetchContent_MakeAvailable(zerofg)
