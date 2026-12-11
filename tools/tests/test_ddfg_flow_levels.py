@@ -234,6 +234,7 @@ uint32_t fge_pacer_plan(uint32_t m, int64_t p, int64_t v, int64_t i, uint32_t ma
 void fge_pacer_completed(int64_t issue, int64_t done) { (void)issue; (void)done; }
 void fge_pacer_shown(int64_t planned, int64_t shown) { (void)planned; (void)shown; }
 void fge_pacer_reset(void) {}
+void fge_pacer_last(uint32_t *skipped, int *held) { *skipped = 0; *held = 0; }
 void fge_telemetry(float *a, float *s, float *t) { *a = 0; *s = 0; *t = -1; }
 void fge_configure_lsfg_npu(int on, const char *dsp, const char *params) { (void)on; (void)dsp; (void)params; }
 int fge_lsfg_npu_active(void) { return 0; }
