@@ -114,6 +114,18 @@ class FexProcMapsGuestPathsTest(unittest.TestCase):
             cut = before.find(ROOT)
             self.assertEqual(before[:cut] if cut >= 0 else before, after[:cut] if cut >= 0 else after)
 
+    def test_anonymous_names_are_not_paths(self):
+        lines = (
+            f"7000000000-7000100000 rw-p 00000000 00:00 0                          [anon:{ROOT}/usr/lib/x.so]\n"
+            f"7000100000-7000200000 rw-p 00000000 00:00 0                          [anon:a {ROOT}/usr/lib/x.so]\n"
+            "7000200000-7000300000 rw-p 00000000 00:00 0\n"
+        )
+        self.assertEqual(lines, self.rewrite(lines))
+
+    def test_many_lines_without_a_path_stay_fast(self):
+        lines = "7000200000-7000300000 rw-p 00000000 00:00 0\n" * 64000
+        self.assertEqual(lines, self.rewrite(lines))
+
     def test_no_comments_are_added(self):
         self.assertFalse([line for line in added() if line.strip().startswith(("//", "/*"))])
 

@@ -12,8 +12,8 @@ for an executable listed outside the game's folder. Each kept line's
 path now goes through the path hook's ddnatv_guest_path, when the
 process has the hook; lines it does not map are left unchanged.
 ---
- .../EmulatedFiles/EmulatedFiles.cpp           | 27 ++++++++++++++++++-
- 1 file changed, 26 insertions(+), 1 deletion(-)
+ .../EmulatedFiles/EmulatedFiles.cpp           | 31 +++++++++++++++++++++-
+ 1 file changed, 30 insertions(+), 1 deletion(-)
 
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
 index 85f1b3e..40b0de6 100644
@@ -29,7 +29,7 @@ index 85f1b3e..40b0de6 100644
  #include <mutex>
  #include <shared_mutex>
  #include <string_view>
-@@ -826,6 +828,29 @@ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode)
+@@ -826,6 +828,33 @@ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode)
    return Creator->second(CTX, AT_FDCWD, pathname, flags, mode);
  }
  
@@ -41,8 +41,12 @@ index 85f1b3e..40b0de6 100644
 +
 +static void AppendMapsLineWithGuestPath(fextl::string& Out, const fextl::string& In, size_t Pos, size_t End) {
 +  const size_t LineEnd = End > Pos && In[End - 1] == '\n' ? End - 1 : End;
-+  const size_t Name = In.find('/', Pos);
-+  if (Name != fextl::string::npos && Name < LineEnd) {
++  size_t Name = Pos;
++  for (int Field = 0; Field < 5 && Name < LineEnd; ++Field) {
++    while (Name < LineEnd && In[Name] != ' ') ++Name;
++    while (Name < LineEnd && In[Name] == ' ') ++Name;
++  }
++  if (Name < LineEnd && In[Name] == '/') {
 +    const fextl::string HostPath(In, Name, LineEnd - Name);
 +    char Buf[PATH_MAX];
 +    const char* Guest = GuestPathOf(HostPath.c_str(), Buf, sizeof(Buf));
@@ -59,7 +63,7 @@ index 85f1b3e..40b0de6 100644
  int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd, const char* pathname, int32_t flags, mode_t mode) {
    fextl::string In;
    if (!ReadHostFile(pathname, In)) {
-@@ -883,7 +908,7 @@ int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd,
+@@ -883,7 +912,7 @@ int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd,
        }
      }
      if (Keep) {

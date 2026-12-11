@@ -353,8 +353,6 @@ static const char *guest_path_of_host_dir(const char *dir, char *out, size_t siz
     return NULL;
 }
 
-// FEX's emulated /proc/<pid>/maps (tools/fex/patches) names files by these guest paths: Easy
-// Anti-Cheat found no catalogue entry for a game executable listed by its place in the rootfs.
 __attribute__((visibility("default"))) const char *ddnatv_guest_path(const char *host, char *out, size_t size) {
     if (!host || !out || size == 0 || strlen(host) >= size) return NULL;
     return guest_path_of_host_dir(host, out, size);
