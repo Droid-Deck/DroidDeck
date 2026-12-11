@@ -7,6 +7,7 @@
 #ifndef DDNATV_HOST_TEST
 
 static const char *ddnatv_hook_library(char *buf, size_t bufsz);
+static pid_t ddh_worker_pid(void);
 
 static char **clean_env_for_system(char *const envp[]) {
     int count = 0;
@@ -172,6 +173,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
     int has_link_root = 0;
     int has_exec_loader = 0;
     int has_preload_list = 0;
+    int has_worker = 0;
     const char *preload_value = NULL;
     const char *become = NULL;
     while (envp && envp[count]) {
@@ -204,6 +206,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
             else if (strncmp(e, "DDNATV_LINK_ROOT=", 17) == 0) has_link_root = 1;
             else if (strncmp(e, "DDNATV_EXEC=", 12) == 0) has_exec_loader = 1;
             else if (strncmp(e, "DDNATV_BECOME=", 14) == 0) become = e + 14;
+            else if (strncmp(e, "DDH_WORKER_PID=", 15) == 0) has_worker = 1;
             else if (strncmp(e, "DPKG_DEB_THREADS_MAX=", 21) == 0) has_threads_max = 1;
             else if (strncmp(e, "DEBIAN_FRONTEND=", 16) == 0) has_frontend = 1;
             else if (strncmp(e, "DEBCONF_FRONTEND=", 17) == 0) has_debconf_frontend = 1;
@@ -221,7 +224,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
         return NULL;
     }
     const char *host_preload = lse_emu_disabled ? (filtered_host_chain ? filtered_host_chain : "") : g_preload_host;
-    char **new_env = calloc(count + 26, sizeof(char *));
+    char **new_env = calloc(count + 27, sizeof(char *));
     int dst = 0;
     // The user the program runs as (hardlinks.c): this process's, whatever the environment it passes
     // says, unless DDNATV_BECOME asks for one, or the program is set-user-ID root's (the app's files
@@ -405,6 +408,16 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
     // need not look again (it takes a look at /proc/self/fd in each of them, see privileged.c)
     if (!has_nt && g_no_translator) {
         new_env[dst++] = strdup("DDNATV_NT=0");
+    }
+    // A program that clears its environment (the session starts under env -i) would leave its children
+    // unaware of the worker, holding the worker's binder: a child that outlives the worker's program then
+    // keeps the system from seeing the worker end (handoff.c).
+    if (!has_worker && ddh_worker_pid() > 0) {
+        char *str = malloc(32);
+        if (str) {
+            snprintf(str, 32, "DDH_WORKER_PID=%d", (int)ddh_worker_pid());
+            new_env[dst++] = str;
+        }
     }
     if (!has_tunables) {
         new_env[dst++] = strdup("GLIBC_TUNABLES=glibc.pthread.rseq=0");
