@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.input
 
+import android.view.SurfaceView
 import android.view.View
+import android.widget.FrameLayout
+import androidx.compose.runtime.MutableState
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionService
@@ -8,6 +11,7 @@ import com.droiddeck.launcher.session.SessionState
 import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,6 +65,49 @@ class SessionTouchRoutingTest {
             assertEquals(View.GONE, steam.visibility)
             assertEquals(mode, ReflectionHelpers.getField<String>(activity, "routedTouchMode"))
             assertEquals(1.15f, touchpad.sensitivity, 0f)
+        }
+    }
+
+    @Test fun pinnedKeysStayVisibleWhenSwitchingToASeparateDockPreset() {
+        val controls: OnScreenControls = ReflectionHelpers.getField(activity, "onScreenControls")
+        val key = InputSurfaceElement(InputControl.A, .45f, .1f, .1f, .1f, "imported:0", alwaysShown = true)
+        val layout = SavedInputLayout("pinned", "Pinned", listOf(key))
+        field("primaryInputLayout", layout)
+        controls.updateLayout(layout)
+        val surface = SurfaceView(activity)
+        field("surfaceView", surface)
+        field("sessionRoot", FrameLayout(activity).apply {
+            addView(surface, FrameLayout.LayoutParams(-1, -1))
+            addView(controls)
+            layout(0, 0, 800, 1200)
+        })
+        SessionPrefs.setUnfoldedControls(activity, true)
+        SessionPrefs.setUnfoldedControlsWithController(activity, true)
+        val deck: MutableState<Boolean> = ReflectionHelpers.getField(activity, "unfoldedDeckAvailable\$delegate")
+        deck.value = true
+        val followScreen = SessionState.followScreen
+        SessionState.followScreen = true
+        try {
+            invoke("applyUnfoldedControls")
+            val dockState: MutableState<OnScreenControls?> = ReflectionHelpers.getField(activity, "unfoldedPanel\$delegate")
+            val dock = checkNotNull(dockState.value)
+            assertEquals(listOf(key.id), dock.inputSurface.shownElements.map { it.id })
+            assertEquals(View.GONE, controls.visibility)
+
+            fun choose(layout: UnfoldedLayout) = ReflectionHelpers.callInstanceMethod<Unit>(activity, "chooseUnfoldedLayout",
+                ReflectionHelpers.ClassParameter.from(UnfoldedLayout::class.java, layout))
+            for (preset in UnfoldedLayout.entries.filter { it.deck != null }) {
+                choose(preset)
+                assertEquals(preset.name, View.GONE, dock.visibility)
+                assertEquals(preset.name, View.VISIBLE, controls.visibility)
+                assertTrue(controls.isPinnedOnly)
+                assertEquals(listOf(key.id), controls.inputSurface.shownElements.map { it.id })
+            }
+            choose(UnfoldedLayout.GAMEPAD)
+            assertEquals(View.VISIBLE, dock.visibility)
+            assertEquals(View.GONE, controls.visibility)
+        } finally {
+            SessionState.followScreen = followScreen
         }
     }
 

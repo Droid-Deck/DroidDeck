@@ -97,8 +97,14 @@ class OnScreenLayoutTest {
         val elements = listOf(InputSurfaceElement(InputControl.LB, .18f, .10f, .10f, .10f))
         assertEquals(452 to 66, OnScreenLayout.dockActionsPosition(elements, 1000, 600, Rect(), 96, 48, 8))
         val blocked = elements + InputSurfaceElement(InputControl.A, .43f, .08f, .14f, .15f)
-        val (x, y) = OnScreenLayout.dockActionsPosition(blocked, 1000, 600, Rect(), 96, 48, 8)
+        val (x, y) = requireNotNull(OnScreenLayout.dockActionsPosition(blocked, 1000, 600, Rect(), 96, 48, 8))
         assertTrue(x + 96 <= 430 || x >= 570 || y + 48 <= 48 || y >= 138)
+    }
+
+    @Test fun dockActionsReportWhenNoPositionFits() {
+        val full = InputSurfaceElement(InputControl.A, 0f, 0f, 1f, 1f, id = "full")
+        assertNull(OnScreenLayout.dockActionsPosition(listOf(full), 1000, 600, Rect(), 96, 48, 8))
+        assertNull(OnScreenLayout.dockActionsPosition(emptyList(), 120, 80, Rect(20, 0, 20, 0), 96, 48, 8))
     }
 
     private val shortcuts = setOf(InputControl.SELECT, InputControl.START, InputControl.GUIDE, InputControl.QAM)

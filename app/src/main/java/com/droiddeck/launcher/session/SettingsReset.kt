@@ -6,6 +6,7 @@ import com.droiddeck.launcher.core.DownloadSource
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.InputProfiles
+import com.droiddeck.launcher.input.UnfoldedLayout
 import com.droiddeck.launcher.runtime.LinuxRuntime
 
 object SettingsReset {
@@ -42,7 +43,10 @@ object SettingsReset {
         if (!SessionPrefs.setGameDebugLogsEnabled(context, false)) return false
         var ok = true
         val session = context.getSharedPreferences("session", Context.MODE_PRIVATE)
-        session.edit().apply { session.all.keys.filter { isSessionSetting(it) }.forEach { remove(it) } }.commit()
+        session.edit().apply {
+            session.all.keys.filter { isSessionSetting(it) }.forEach { remove(it) }
+            putString("unfoldedLayout", UnfoldedLayout.GAMEPAD.id)
+        }.commit()
         BuildWatermarkSetting.setEnabled(context, true)
         ControllerPrefs.resetAll(context)
         InputProfiles.resetAll(context)

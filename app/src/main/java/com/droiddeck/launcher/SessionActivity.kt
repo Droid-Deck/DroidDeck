@@ -5553,6 +5553,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (!wanted) updateOnScreenControls()
         }
         if (!wanted) return
+        val previousVisibility = panel?.visibility
         if (panel == null) {
             panel = OnScreenControls(this, padBridge, dock).also {
                 it.updateLayout(primaryInputLayout)
@@ -5569,10 +5570,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             sessionRoot.addView(column, sessionRoot.indexOfChild(surfaceView) + 1)
             unfoldedColumn = column
             unfoldedPanel = panel
-            updateOnScreenControls()
         }
         unfoldedColumn?.let { column ->
-            panel?.let { showUnfoldedControls(column, it) }
+            showUnfoldedControls(column, panel)
+            if (panel.visibility != previousVisibility) updateOnScreenControls()
             val controlsHeight = height - gameHeight
             if (column.layoutParams.height != controlsHeight)
                 column.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, controlsHeight, Gravity.BOTTOM)
@@ -6490,8 +6491,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val controls = onScreenControls ?: return
         fun showPinned() {
             controls.setPinnedOnly(true)
+            val dockedKeys = unfoldedPanel?.takeIf { it.visibility == View.VISIBLE && unfoldedColumn?.visibility == View.VISIBLE }
+                ?.inputSurface?.shownElements
             val pinned = controls.hasPinned && !pipUi && !inputSettingsOpen &&
-                unfoldedPanel == null
+                (dockedKeys == null || controls.inputSurface.shownElements.any { key -> dockedKeys.none { it.id == key.id } })
             if (!pinned) controls.releaseAll()
             controls.visibility = if (pinned) View.VISIBLE else View.GONE
         }

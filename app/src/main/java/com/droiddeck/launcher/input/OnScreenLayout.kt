@@ -32,11 +32,12 @@ object OnScreenLayout {
 
     internal fun dockActionsPosition(elements: List<InputSurfaceElement>, width: Int, height: Int,
         safe: Rect, actionsWidth: Int, actionsHeight: Int, gap: Int,
-    ): Pair<Int, Int> {
+    ): Pair<Int, Int>? {
         val minX = safe.left
-        val maxX = (width - safe.right - actionsWidth).coerceAtLeast(minX)
+        val maxX = width - safe.right - actionsWidth
         val minY = safe.top
-        val maxY = (height - safe.bottom - actionsHeight).coerceAtLeast(minY)
+        val maxY = height - safe.bottom - actionsHeight
+        if (maxX < minX || maxY < minY) return null
         val centerX = ((width - actionsWidth) / 2).coerceIn(minX, maxX)
         val shoulder = elements.firstOrNull { isGamepad(it) && it.control in setOf(InputControl.LB, InputControl.RB, InputControl.LT, InputControl.RT) }
         val rowY = (shoulder?.let { ((it.y + it.height / 2f) * height).roundToInt() - actionsHeight / 2 }
@@ -52,7 +53,7 @@ object OnScreenLayout {
         for (y in ys) for (x in xs) {
             if (occupied.none { it.intersects(x, y, x + actionsWidth, y + actionsHeight) }) return x to y
         }
-        return centerX to minY
+        return null
     }
 
     private const val TOLERANCE = .01f
