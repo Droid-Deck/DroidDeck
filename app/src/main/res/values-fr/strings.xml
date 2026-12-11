@@ -3612,6 +3612,7 @@
     <string name="glasses_resolution_auto">Automatique</string>
     <string name="glasses_resolution_inherit">Identique à 2D/3D</string>
     <string name="glasses_resolution_hint">Résolution de sortie par œil.</string>
+    <string name="glasses_resolution_3d_hint">Signal côte à côte complet ; chaque œil en affiche une moitié.</string>
     <string name="glasses_refresh_30_hint">Activer le mode Jeu sur lunettes intelligentes pour sélectionner le mode 30 Hz natif de l\'écran.</string>
     <string name="glasses_3dof">Écran virtuel 3DoF</string>
     <string name="glasses_3dof_hint">Ancrer les jeux plats devant vous pour vous permettre de regarder autour de vous. Active le mode Jeu sur lunettes intelligentes sans passer en 3D.</string>

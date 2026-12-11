@@ -3574,6 +3574,7 @@
     <string name="glasses_resolution_auto">Автоматично</string>
     <string name="glasses_resolution_inherit">Същото като 2D / 3D</string>
     <string name="glasses_resolution_hint">Изходна резолюция за всяко око.</string>
+    <string name="glasses_resolution_3d_hint">Пълен сигнал един до друг; всяко око показва едната половина.</string>
     <string name="glasses_refresh_30_hint">Активирайте „Игра на смарт очила“, за да изберете оригиналния 30 Hz режим на дисплея.</string>
     <string name="glasses_3dof">Виртуален екран с 3DoF</string>
     <string name="glasses_3dof_hint">Закрепете плоските игри пред себе си, за да можете да се оглеждате. Активира „Игра на смарт очила“, без да превключвате на 3D.</string>

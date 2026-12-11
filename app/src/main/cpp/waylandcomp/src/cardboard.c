@@ -28,7 +28,7 @@ static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ?
 
 void cardboard_clamp(struct cardboard_params *p) {
     p->enabled = p->enabled ? 1 : 0;
-    if (p->source < CARDBOARD_SOURCE_SCREEN || p->source > CARDBOARD_SOURCE_FLAT) p->source = CARDBOARD_SOURCE_SCREEN;
+    if (p->source < CARDBOARD_SOURCE_SCREEN || p->source > CARDBOARD_SOURCE_VR) p->source = CARDBOARD_SOURCE_SCREEN;
     p->ipd_m = clampf(p->ipd_m, 0.0f, 0.1f);
     p->screen_dist_m = clampf(p->screen_dist_m, 0.5f, 50.0f);
     p->screen_width_m = clampf(p->screen_width_m, 0.2f, 60.0f);
@@ -39,6 +39,11 @@ void cardboard_clamp(struct cardboard_params *p) {
     p->chroma = clampf(p->chroma, 0.0f, 0.05f);
     p->mono = p->mono ? 1 : 0;
     p->display_hz = clampf(p->display_hz, 0.0f, 240.0f);
+}
+
+int cardboard_resolve_source(int source, int vr_shown) {
+    if (source != CARDBOARD_SOURCE_VR) return source;
+    return vr_shown ? CARDBOARD_SOURCE_SBS : CARDBOARD_SOURCE_FLAT;
 }
 
 void cardboard_push_constants(const struct cardboard_params *p, const float pose[9],
@@ -76,6 +81,7 @@ static volatile int g_changed = 1;
 
 static float g_position[3];
 static int g_live;
+static int g_vr_shown;
 static void shm_publish(int live);
 
 void vkp_cardboard_set(const struct cardboard_params *p) {
@@ -90,6 +96,7 @@ void vkp_cardboard_set(const struct cardboard_params *p) {
     if (was != c.enabled || c.enabled)
         droiddeck_log("cardboard", "%s: %s%s, ipd %.0f mm, screen %.1f m wide at %.1f m, lens k1 %.2f k2 %.2f, fov %.0f, inset %.3f, chroma %.3f",
                       c.enabled ? "on" : "off", c.source == CARDBOARD_SOURCE_SBS ? "side-by-side source" :
+                      c.source == CARDBOARD_SOURCE_VR ? "SteamVR side-by-side once its picture is drawn" :
                       c.source == CARDBOARD_SOURCE_FLAT ? "flat image in both eyes" : "virtual screen",
                       c.mono ? " (one eye)" : "", c.ipd_m * 1000.0f, c.screen_width_m, c.screen_dist_m, c.k1, c.k2, c.fov_deg, c.lens_inset, c.chroma);
 }
@@ -170,9 +177,22 @@ static struct cardboard_params g_cur;
 static float g_cur_pose[9];
 static float g_cur_position[3];
 
+void vkp_cardboard_set_vr_shown(int shown) {
+    shown = shown ? 1 : 0;
+    pthread_mutex_lock(&g_lock);
+    const int changed = g_vr_shown != shown;
+    const int vr = g_set.enabled && g_set.source == CARDBOARD_SOURCE_VR;
+    g_vr_shown = shown;
+    pthread_mutex_unlock(&g_lock);
+    if (changed && vr)
+        droiddeck_log("cardboard", shown ? "SteamVR's picture is drawn: split side by side"
+                                         : "SteamVR's picture is not drawn: the flat picture is shown");
+}
+
 static void snapshot(void) {
     pthread_mutex_lock(&g_lock);
     g_cur = g_set;
+    g_cur.source = cardboard_resolve_source(g_cur.source, g_vr_shown);
     memcpy(g_cur_pose, g_pose, sizeof(g_cur_pose));
     memcpy(g_cur_position, g_position, sizeof(g_cur_position));
     pthread_mutex_unlock(&g_lock);
@@ -187,7 +207,7 @@ int vkp_cardboard_active(void) {
 
 int vkp_cardboard_source(void) {
     pthread_mutex_lock(&g_lock);
-    const int source = g_set.enabled ? g_set.source : CARDBOARD_SOURCE_SCREEN;
+    const int source = g_set.enabled ? cardboard_resolve_source(g_set.source, g_vr_shown) : CARDBOARD_SOURCE_SCREEN;
     pthread_mutex_unlock(&g_lock);
     return source;
 }

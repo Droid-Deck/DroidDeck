@@ -3574,6 +3574,7 @@
     <string name="glasses_resolution_auto">Automatikus</string>
     <string name="glasses_resolution_inherit">Ugyanaz, mint a 2D / 3D</string>
     <string name="glasses_resolution_hint">Kimeneti felbontás szemenként.</string>
+    <string name="glasses_resolution_3d_hint">Teljes egymás melletti jel; mindkét szem az egyik felét mutatja.</string>
     <string name="glasses_refresh_30_hint">Engedélyezze a Játék okosszemüvegen funkciót a kijelző natív 30 Hz-es módjának kiválasztásához.</string>
     <string name="glasses_3dof_hint">Lapos játékok rögzítése előtted, hogy körülnézhess. Engedélyezi a Játék okosszemüvegen funkciót 3D-re váltás nélkül.</string>
     <string name="glasses_screen_app_wide">A szélesség és távolság azonnal frissíti a követett virtuális képernyőt a DroidDeck menükben, játékokban és asztali munkamenetekben.</string>

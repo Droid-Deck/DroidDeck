@@ -3574,6 +3574,7 @@
     <string name="glasses_resolution_auto">Automaattinen</string>
     <string name="glasses_resolution_inherit">Sama kuin 2D / 3D</string>
     <string name="glasses_resolution_hint">Lähtöresoluutio silmää kohden.</string>
+    <string name="glasses_resolution_3d_hint">Koko rinnakkaissignaali; kumpikin silmä näyttää toisen puolikkaan.</string>
     <string name="glasses_refresh_30_hint">Ota käyttöön älylasien pelitoiminto valitaksesi näytön natiivin 30 Hz:n tilan.</string>
     <string name="glasses_3dof">3DoF-virtuaalinäyttö</string>
     <string name="glasses_3dof_hint">Ankkuroi tasaiset pelit eteesi, jotta voit katsella ympärillesi. Mahdollistaa älylasien pelitoiminnon ilman 3D-tilaan vaihtamista.</string>

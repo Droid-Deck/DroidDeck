@@ -3730,6 +3730,7 @@
     <string name="glasses_resolution_auto">تلقائي</string>
     <string name="glasses_resolution_inherit">نفس دقة العرض ثنائي/ثلاثي الأبعاد</string>
     <string name="glasses_resolution_hint">دقة الإخراج لكل عين.</string>
+    <string name="glasses_resolution_3d_hint">إشارة جنبًا إلى جنب كاملة؛ كل عين تعرض نصفها.</string>
     <string name="glasses_refresh_30_hint">تفعيل وضع الألعاب على النظارات الذكية لاختيار وضع 30 هرتز الأصلي للشاشة.</string>
     <string name="glasses_3dof">شاشة افتراضية 3DoF</string>
     <string name="glasses_3dof_hint">تثبيت الألعاب المسطحة أمامك لتتمكن من النظر حولك. يُمكّن هذا الخيار وضع الألعاب على النظارات الذكية دون الحاجة إلى التحويل إلى وضع ثلاثي الأبعاد.</string>

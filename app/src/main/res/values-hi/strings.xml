@@ -3574,6 +3574,7 @@
     <string name="glasses_resolution_auto">ऑटोमैटिक</string>
     <string name="glasses_resolution_inherit">2D / 3D जैसा ही</string>
     <string name="glasses_resolution_hint">हर आंख के लिए आउटपुट रिज़ॉल्यूशन।</string>
+    <string name="glasses_resolution_3d_hint">पूरा साइड-बाय-साइड सिग्नल; हर आंख एक आधा हिस्सा दिखाती है।</string>
     <string name="glasses_refresh_30_hint">डिस्प्ले का नेटिव 30 Hz मोड चुनने के लिए स्मार्ट ग्लास पर गेम चालू करें।</string>
     <string name="glasses_3dof">3DoF वर्चुअल स्क्रीन</string>
     <string name="glasses_3dof_hint">अपने सामने फ्लैट गेम्स को एंकर करें ताकि आप चारों ओर देख सकें। 3D पर स्विच किए बिना स्मार्ट ग्लास पर गेम चालू करता है।</string>

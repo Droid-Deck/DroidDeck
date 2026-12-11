@@ -3545,6 +3545,7 @@
     <string name="glasses_resolution_auto">Automatik</string>
     <string name="glasses_resolution_inherit">Sama seperti 2D / 3D</string>
     <string name="glasses_resolution_hint">Resolusi output setiap mata.</string>
+    <string name="glasses_resolution_3d_hint">Isyarat sebelah-menyebelah penuh; setiap mata memaparkan satu separuh.</string>
     <string name="glasses_refresh_30_hint">Dayakan Permainan pada cermin mata pintar untuk memilih mod 30 Hz natif paparan.</string>
     <string name="glasses_3dof">Skrin maya 3DoF</string>
     <string name="glasses_3dof_hint">Sauhkan permainan rata di hadapan anda supaya anda boleh melihat sekeliling. Mendayakan Permainan pada cermin mata pintar tanpa bertukar kepada 3D.</string>

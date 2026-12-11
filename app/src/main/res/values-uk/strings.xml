@@ -3652,6 +3652,7 @@
     <string name="glasses_resolution_auto">Автоматично</string>
     <string name="glasses_resolution_inherit">Те саме, що 2D / 3D</string>
     <string name="glasses_resolution_hint">Роздільна здатність виходу для кожного ока.</string>
+    <string name="glasses_resolution_3d_hint">Повний сигнал «пліч-о-пліч»; кожне око бачить одну половину.</string>
     <string name="glasses_refresh_30_hint">Увімкніть «Гра на смарт-окулярах», щоб вибрати власний режим дисплея 30 Гц.</string>
     <string name="glasses_3dof">Віртуальний екран 3DoF</string>
     <string name="glasses_3dof_hint">Закріпіть плоскі ігри перед собою, щоб ви могли дивитися навколо. Увімкне «Гра на смарт-окулярах» без перемикання в 3D.</string>

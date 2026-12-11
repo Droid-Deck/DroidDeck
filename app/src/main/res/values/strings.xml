@@ -3582,6 +3582,7 @@
     <string name="glasses_resolution_auto">Automatic</string>
     <string name="glasses_resolution_inherit">Same as 2D / 3D</string>
     <string name="glasses_resolution_hint">Output resolution per eye.</string>
+    <string name="glasses_resolution_3d_hint">Full side-by-side signal; each eye shows one half.</string>
     <string name="glasses_refresh">Refresh rate</string>
     <string name="glasses_refresh_30_hint">Enable Game on glasses to select the display’s native 30 Hz mode.</string>
     <string name="glasses_3d">3D (side-by-side)</string>

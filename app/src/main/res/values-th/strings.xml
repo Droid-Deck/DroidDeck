@@ -3545,6 +3545,7 @@
     <string name="glasses_resolution_auto">อัตโนมัติ</string>
     <string name="glasses_resolution_inherit">เหมือนกับ 2 มิติ / 3 มิติ</string>
     <string name="glasses_resolution_hint">ความละเอียดเอาต์พุตต่อตา</string>
+    <string name="glasses_resolution_3d_hint">สัญญาณแบบเคียงข้างเต็มรูปแบบ แต่ละตาแสดงครึ่งหนึ่ง</string>
     <string name="glasses_refresh_30_hint">เปิดใช้งาน Game on smart glasses เพื่อเลือกโหมด 30 Hz ดั้งเดิมของจอแสดงผล</string>
     <string name="glasses_3dof">หน้าจอเสมือน 3DoF</string>
     <string name="glasses_3dof_hint">ตรึงเกมแบบแบนไว้ข้างหน้าคุณเพื่อให้คุณสามารถมองไปรอบๆ ได้ เปิดใช้งาน Game on smart glasses โดยไม่ต้องเปลี่ยนเป็น 3 มิติ</string>

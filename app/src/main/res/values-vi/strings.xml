@@ -3545,6 +3545,7 @@
     <string name="glasses_resolution_auto">Tự động</string>
     <string name="glasses_resolution_inherit">Giống như 2D / 3D</string>
     <string name="glasses_resolution_hint">Độ phân giải đầu ra cho mỗi mắt.</string>
+    <string name="glasses_resolution_3d_hint">Tín hiệu song song đầy đủ; mỗi mắt hiển thị một nửa.</string>
     <string name="glasses_refresh_30_hint">Bật Chơi game trên kính thông minh để chọn chế độ 30 Hz gốc của màn hình.</string>
     <string name="glasses_3dof">Màn hình ảo 3DoF</string>
     <string name="glasses_3dof_hint">Neo các trò chơi phẳng trước mặt bạn để bạn có thể nhìn xung quanh. Cho phép Chơi game trên kính thông minh mà không cần chuyển sang 3D.</string>

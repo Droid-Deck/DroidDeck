@@ -3574,6 +3574,7 @@
     <string name="glasses_resolution_auto">Otomatik</string>
     <string name="glasses_resolution_inherit">2B / 3B ile aynı</string>
     <string name="glasses_resolution_hint">Göz başına çıktı çözünürlüğü.</string>
+    <string name="glasses_resolution_3d_hint">Tam yan yana sinyal; her göz bir yarısını gösterir.</string>
     <string name="glasses_refresh_30_hint">Ekranın yerel 30 Hz modunu seçmek için Akıllı gözlüklerde Oyun özelliğini etkinleştirin.</string>
     <string name="glasses_3dof">3DoF sanal ekran</string>
     <string name="glasses_3dof_hint">Etrafınıza bakabilmeniz için düz oyunları önünüze sabitleyin. 3B\'ye geçmeden Akıllı gözlüklerde Oyun özelliğini etkinleştirir.</string>

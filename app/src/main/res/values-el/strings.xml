@@ -3574,6 +3574,7 @@
     <string name="glasses_resolution_auto">Αυτόματη</string>
     <string name="glasses_resolution_inherit">Ίδιο με 2D / 3D</string>
     <string name="glasses_resolution_hint">Ανάλυση εξόδου ανά μάτι.</string>
+    <string name="glasses_resolution_3d_hint">Πλήρες σήμα δίπλα-δίπλα· κάθε μάτι δείχνει το ένα μισό.</string>
     <string name="glasses_refresh_30_hint">Ενεργοποιήστε το Παιχνίδι σε έξυπνα γυαλιά για να επιλέξετε την εγγενή λειτουργία 30 Hz της οθόνης.</string>
     <string name="glasses_3dof">Εικονική οθόνη 3DoF</string>
     <string name="glasses_3dof_hint">Αγκυρώστε τα επίπεδα παιχνίδια μπροστά σας, ώστε να μπορείτε να κοιτάτε τριγύρω. Ενεργοποιεί το Παιχνίδι σε έξυπνα γυαλιά χωρίς να μεταβείτε σε 3D.</string>
