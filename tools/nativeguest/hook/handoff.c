@@ -482,6 +482,8 @@ static void ddh_drop_worker_binder(void) {
     g_cloexec_kept_count = 0;
 }
 
+static pid_t ddh_worker_pid(void) { return g_ddh_worker; }
+
 static void ddh_find_worker_binder(void) {
     const char *worker = getenv("DDH_WORKER_PID");
     if (!worker) return;

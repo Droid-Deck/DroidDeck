@@ -186,6 +186,7 @@ struct layer {
     int cur_t2_in_slot;
     void *cur_token;
     ARect geo_src, geo_dst;
+    int geo_transform;
     int geo_valid;
     int alloc_tier;
     unsigned import_failed_fmts;
@@ -521,7 +522,7 @@ static void retire_sc(struct layer *l) {
     l->cur_slot = -1; l->cur_t2_in_slot = -1;
     pthread_mutex_unlock(&g_lock);
     l->sc = NULL; l->win = NULL;
-    l->shown = 0; l->cur_token = NULL; l->geo_valid = 0;
+    l->shown = 0; l->cur_token = NULL; l->geo_valid = 0; l->geo_transform = 0;
     l->fps_applied = -1.0f;
     l->recreate_pending = 0;
     l->ds_applied = -1; l->md_applied = 0; l->hr_applied = -1.0f;
@@ -837,17 +838,33 @@ static void note_game_geometry(const int r[8]) {
     g_game_geo_known = 1;
 }
 
-static void apply_geometry(ASurfaceTransaction *tx, struct layer *l, const int r[8]) {
+static void apply_geometry_xform(ASurfaceTransaction *tx, struct layer *l, const int r[8], int transform) {
     ARect srcR = {r[0], r[1], r[2], r[3]}, dstR = {r[4], r[5], r[6], r[7]};
-    if (l == &g_layers[SC_LAYER_GAME]) note_game_geometry(r);
-    if (!l->geo_valid || memcmp(&srcR, &l->geo_src, sizeof(srcR)) || memcmp(&dstR, &l->geo_dst, sizeof(dstR))) {
-        api.setGeometry(tx, l->sc, &srcR, &dstR, 0  );
-        l->geo_src = srcR; l->geo_dst = dstR; l->geo_valid = 1;
+    if (l == &g_layers[SC_LAYER_GAME]) {
+        if (transform == 4 || transform == 7) {
+            /* Keep logical (post-transform) source dimensions so overlay_affordable
+             * does not mistake a 90/270-degree buffer transform for scaling. */
+            const int logical[8] = {r[1], r[0], r[3], r[2], r[4], r[5], r[6], r[7]};
+            note_game_geometry(logical);
+        } else {
+            note_game_geometry(r);
+        }
+    }
+    if (!l->geo_valid || l->geo_transform != transform ||
+        memcmp(&srcR, &l->geo_src, sizeof(srcR)) || memcmp(&dstR, &l->geo_dst, sizeof(dstR))) {
+        api.setGeometry(tx, l->sc, &srcR, &dstR, transform);
+        l->geo_src = srcR; l->geo_dst = dstR; l->geo_transform = transform; l->geo_valid = 1;
         char cov[96] = "";
         if (l->ds_applied > 0) coverage_text(l, cov, sizeof(cov));
-        droiddeck_log("layer", "%s geometry: buffer %d,%d-%d,%d -> screen %d,%d-%d,%d%s%s%s", l->name,
-                   r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], cov[0] ? " (HDR layer " : "", cov, cov[0] ? ")" : "");
+        droiddeck_log("layer", "%s geometry: buffer %d,%d-%d,%d -> screen %d,%d-%d,%d%s%s%s%s", l->name,
+                   r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7],
+                   transform == 7 ? " (rot270)" : transform == 4 ? " (rot90)" : "",
+                   cov[0] ? " (HDR layer " : "", cov, cov[0] ? ")" : "");
     }
+}
+
+static void apply_geometry(ASurfaceTransaction *tx, struct layer *l, const int r[8]) {
+    apply_geometry_xform(tx, l, r, 0);
 }
 
 static void apply_frame_rate(ASurfaceTransaction *tx, struct layer *l) {
@@ -977,6 +994,7 @@ static ASurfaceControl *swap_sc_begin(struct layer *l) {
     l->sc = fresh;
     l->shown = 0;
     l->geo_valid = 0;
+    l->geo_transform = 0;
     l->fps_applied = -1.0f;
     l->ds_applied = -1; l->md_applied = 0; l->hr_applied = -1.0f;
     droiddeck_log("layer", "composition recovery: %s got a fresh SurfaceControl now that nothing is above "
@@ -992,13 +1010,14 @@ static void rollback_swap_sc(struct layer *l, ASurfaceControl *old, int was_show
     l->shown = was_shown;
     l->recreate_pending = 1;
     l->geo_valid = 0;
+    l->geo_transform = 0;
     l->fps_applied = -1.0f;
     l->ds_applied = ds_applied; l->md_applied = md_applied; l->hr_applied = hr_applied;
     if (fresh) api.release(fresh);
 }
 
-static int present_slot(struct layer *l, int idx, const int r[8], const struct droiddeck_color *color,
-                        int translucent) {
+static int present_slot_xform(struct layer *l, int idx, const int r[8], const struct droiddeck_color *color,
+                              int translucent, int transform) {
     struct slot *s = &l->slots[idx];
     ASurfaceTransaction *tx = api.txCreate();
     if (!tx) {
@@ -1022,7 +1041,7 @@ static int present_slot(struct layer *l, int idx, const int r[8], const struct d
         droiddeck_log("layer", "%s: frame transition skipped because its release callback could not be allocated", l->name);
         return -1;
     }
-    apply_geometry(tx, l, r);
+    apply_geometry_xform(tx, l, r, transform);
     apply_frame_rate(tx, l);
     apply_colour(tx, l, color);
     pthread_mutex_lock(&g_lock);
@@ -1037,6 +1056,11 @@ static int present_slot(struct layer *l, int idx, const int r[8], const struct d
     if (!l->shown) { l->shown = 1; droiddeck_log("layer", "%s: layer shown", l->name); }
     g_stat_layer_frames++;
     return 0;
+}
+
+static int present_slot(struct layer *l, int idx, const int r[8], const struct droiddeck_color *color,
+                        int translucent) {
+    return present_slot_xform(l, idx, r, color, translucent, 0);
 }
 
 static int present_t2_in_slot(struct layer *l, int t2_idx, const int r[8]) {
@@ -1380,6 +1404,7 @@ static void t2_flush_retired(void) {
 }
 
 static int g_t2_live;
+static int g_t2_rot_cur = -1;
 
 static void t2_in_clear_npu_refs(void) {
     pthread_mutex_lock(&g_lock);
@@ -1391,6 +1416,7 @@ static void t2_in_clear_npu_refs(void) {
 
 static void t2_in_release(struct layer *l, int force_all) {
     t2_in_clear_npu_refs();
+    if (force_all) g_t2_rot_cur = -1;
     for (int i = 0; i < T2_IN_RING; i++) {
         AHardwareBuffer *ahb = NULL;
         struct vkp_image *img = NULL;
@@ -1543,7 +1569,7 @@ static int t2_in_take_slot(struct layer *l, int w, int h) {
 static int t2_acquire_out(void *ctx, uint32_t w, uint32_t h, int want, fge_t2_buf *out) {
     struct layer *l = (struct layer *)ctx;
     if (!l || !out || want <= 0 || w == 0 || h == 0) return 0;
-    if (want > VKP_FG_MAX_GENERATIONS) want = VKP_FG_MAX_GENERATIONS;
+    if (want > VKP_FG_MAX_GENERATIONS + 1) want = VKP_FG_MAX_GENERATIONS + 1;
     int got_n = 0;
     for (int k = 0; k < want; k++) {
         int idx = -1, pending = -1, rfd = -1, need_alloc = 0;
@@ -1602,6 +1628,14 @@ static int t2_acquire_out(void *ctx, uint32_t w, uint32_t h, int want, fge_t2_bu
             int old_fd = -1;
             pthread_mutex_lock(&g_lock);
             struct slot *s = &l->slots[idx];
+            /* A buffer the NPU may have mapped is freed by the compositor's thread, which forgets its fd first
+             * (t2_flush_retired). With no room to hand it over, keep it: freed here, its mapping would stay under a
+             * number the next buffer can get. */
+            if (s->ahb && s->linear && s->dmabuf_fd >= 0 && g_t2_retire_n >= T2_RETIRE_MAX) {
+                s->busy = 0;
+                pthread_mutex_unlock(&g_lock);
+                break;
+            }
             old_ahb = s->ahb;
             old_fd = s->linear ? s->dmabuf_fd : -1;
             s->ahb = NULL; s->linear = 0; s->dmabuf_fd = -1;
@@ -1690,23 +1724,63 @@ static void t2_ensure_callbacks(struct layer *l) {
     g_t2_callbacks_set = 1;
 }
 
-static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int real_idx, const int r[8]) {
+static void rotate_t2_crop(int out_rot, int t2_w, int t2_h, const int r[8], int rr[8]) {
+    if (out_rot == 1) {
+        /* 90 CW portrait buffer (t2_h x t2_w): px = t2_h - 1 - y, py = x */
+        rr[0] = t2_h - r[3];
+        rr[1] = r[0];
+        rr[2] = t2_h - r[1];
+        rr[3] = r[2];
+    } else if (out_rot == 3) {
+        /* 270 CW portrait buffer (t2_h x t2_w): px = y, py = t2_w - 1 - x */
+        rr[0] = r[1];
+        rr[1] = t2_w - r[2];
+        rr[2] = r[3];
+        rr[3] = t2_w - r[0];
+    } else {
+        rr[0] = r[0]; rr[1] = r[1]; rr[2] = r[2]; rr[3] = r[3];
+    }
+    rr[4] = r[4]; rr[5] = r[5]; rr[6] = r[6]; rr[7] = r[7];
+}
+
+static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int real_idx,
+                             int real_rot_idx, int out_rot, const int r[8], int t2_w, int t2_h) {
+    const int use_rot = (out_rot == 1 || out_rot == 3) && real_rot_idx >= 0 && real_rot_idx < POOL_MAX;
+    /* ANATIVEWINDOW_TRANSFORM_ROTATE_270 (7) cancels 90 CW pre-rotation on a 90 deg display;
+     * ANATIVEWINDOW_TRANSFORM_ROTATE_90 (4) cancels 270 CW pre-rotation on a 270 deg display,
+     * giving HWC a 0 deg net layer transform so SDM bypasses its inline rotator (IWE). */
+    const int xform = use_rot ? (out_rot == 1 ? 7 : 4) : 0;
+    int rr[8];
+    if (use_rot) rotate_t2_crop(out_rot, t2_w, t2_h, r, rr);
+    else memcpy(rr, r, sizeof(rr));
     g_group_index = 0;
     g_group_frames = m + 1;
     for (int k = 0; k < m; k++) {
         plan_output(k, m);
         if (gen_idx[k] >= 0 && gen_idx[k] < POOL_MAX &&
-            present_slot(l, gen_idx[k], r, NULL, 0) == 0)
+            present_slot_xform(l, gen_idx[k], rr, NULL, 0, xform) == 0)
             continue;
         vkp_framegen_pacer_abort();
         for (int j = k; j < m; j++)
             if (gen_idx[j] >= 0 && gen_idx[j] < POOL_MAX) slots_idle(l, gen_idx, j, j + 1);
+        if (use_rot) slots_idle(l, &real_rot_idx, 0, 1);
         g_group_index = 0;
         g_group_frames = 1;
         return -1;
     }
     vkp_framegen_queue_shown(m);
-    if (real_idx >= 0 && real_idx < T2_IN_RING) {
+    if (use_rot) {
+        plan_output(m, m);
+        if (present_slot_xform(l, real_rot_idx, rr, NULL, 0, xform) != 0) {
+            vkp_framegen_pacer_abort();
+            slots_idle(l, &real_rot_idx, 0, 1);
+            g_group_index = 0;
+            g_group_frames = 1;
+            return -1;
+        }
+        l->first_logged = 1;
+        vkp_signal_first_frame();
+    } else if (real_idx >= 0 && real_idx < T2_IN_RING) {
         plan_output(m, m);
         if (present_t2_in_slot(l, real_idx, r) != 0) {
             vkp_framegen_pacer_abort();
@@ -1891,6 +1965,7 @@ void sc_layer_queue_pump(int make_room) {
         int gen_idx[VKP_FG_MAX_GENERATIONS];
         for (int k = 0; k < m; k++) gen_idx[k] = t2.gen[k].slot_id;
         const int real_idx = t2.real.slot_id;
+        const int real_rot_idx = (t2.out_rot == 1 || t2.out_rot == 3) ? t2.real_rot.slot_id : -1;
 
         pthread_mutex_lock(&g_lock);
         if (real_idx >= 0 && real_idx < T2_IN_RING && g_t2_in[real_idx].npu_refs > 0)
@@ -1904,17 +1979,19 @@ void sc_layer_queue_pump(int make_room) {
         if (!mapped || !t2.real_ready) {
             for (int k = 0; k < m; k++)
                 if (gen_idx[k] >= 0 && gen_idx[k] < POOL_MAX) slots_idle(l, gen_idx, k, k + 1);
+            if (real_rot_idx >= 0 && real_rot_idx < POOL_MAX) slots_idle(l, &real_rot_idx, 0, 1);
             continue;
         }
         if (m > 0 && waiting > QUEUE_RESERVE) {
             m--;
             if (gen_idx[m] >= 0 && gen_idx[m] < POOL_MAX) slots_idle(l, gen_idx, m, m + 1);
         } else if (m == 0 && waiting > QUEUE_RESERVE + 2) {
+            if (real_rot_idx >= 0 && real_rot_idx < POOL_MAX) slots_idle(l, &real_rot_idx, 0, 1);
             continue;
         }
         while (g_queued_n) queued_next(l, 100);
         g_showing_queued = 1;
-        show_generated_t2(l, gen_idx, m, real_idx, r);
+        show_generated_t2(l, gen_idx, m, real_idx, real_rot_idx, t2.out_rot, r, (int)t2.w, (int)t2.h);
         g_showing_queued = 0;
     }
 
@@ -1952,8 +2029,23 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     if (!hf && composed && vkp_framegen_lsfg_npu() &&
         vkp_pass_t2_size(scene_w, scene_h, draws, n_draws, &t2_w, &t2_h)) {
         t2_ensure_callbacks(l);
+        const int deg = vkp_surface_rotation_degrees();
+        const int t2_rot = (deg == 90) ? 1 : (deg == 270) ? 3 : 0;
+        vkp_framegen_t2_set_rot(t2_rot);
         if (vkp_framegen_t2_supported(t2_w, t2_h)) {
-            t2_prepare_pool(l, t2_w, t2_h);
+            if (g_t2_rot_cur != t2_rot) {
+                if (g_t2_live) {
+                    vkp_framegen_queue_drop();
+                    t2_in_clear_npu_refs();
+                }
+                g_t2_rot_cur = t2_rot;
+                droiddeck_log("framegen", "LSFG Native: Tier 2 display pre-rotation: %s (panel %d deg)",
+                              t2_rot == 1 ? "90 CW -> bufferTransform ROT_270 (HWC 0 deg, bypasses IWE)"
+                            : t2_rot == 3 ? "270 CW -> bufferTransform ROT_90 (HWC 0 deg, bypasses IWE)"
+                            : "off (landscape)",
+                              deg);
+            }
+            t2_prepare_pool(l, t2_rot ? t2_h : t2_w, t2_rot ? t2_w : t2_h);
             const int in_idx = t2_in_take_slot(l, t2_w, t2_h);
             if (in_idx >= 0) {
                 struct t2_in_slot *in = &g_t2_in[in_idx];
