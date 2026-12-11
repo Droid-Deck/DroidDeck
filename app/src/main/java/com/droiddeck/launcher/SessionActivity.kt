@@ -1268,11 +1268,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
             }
 
-            val activeEffectsProfileId = currentScreenEffectsProfileId()
             val effectsEditorTarget = if (drawerOpen) screenEffectsTarget else null
-            val effectsEditorProfileId = activeEffectsProfileId.takeIf {
-                effectsEditorTarget == SCREEN_EFFECTS_TARGET_AUTO
-            }
+            val effectsEditorProfileId = screenEffectsEditorProfileId(effectsEditorTarget)
             androidx.compose.runtime.LaunchedEffect(effectsEditorTarget, effectsEditorProfileId) {
                 when (effectsEditorTarget) {
                     SCREEN_EFFECTS_TARGET_AUTO -> syncActiveScreenEffectsProfile()
@@ -1647,9 +1644,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     @androidx.compose.runtime.Composable
     override fun XrMenuContent() {
-        val activeEffectsProfileId = currentScreenEffectsProfileId()
         val effectsEditorTarget = if (drawerOpen) screenEffectsTarget else null
-        val effectsEditorProfileId = activeEffectsProfileId.takeIf { effectsEditorTarget == SCREEN_EFFECTS_TARGET_AUTO }
+        val effectsEditorProfileId = screenEffectsEditorProfileId(effectsEditorTarget)
         androidx.compose.runtime.LaunchedEffect(effectsEditorTarget, effectsEditorProfileId) {
             when (effectsEditorTarget) {
                 SCREEN_EFFECTS_TARGET_AUTO -> syncActiveScreenEffectsProfile()
@@ -2338,6 +2334,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     effects = e
                     e.push(upscaler)
                 }
+            } else if (effectsEditorTarget != null &&
+                screenEffectsProfileIdForTarget(editorTarget) != effectsEditorProfileId) {
+                // The entry now stands for another profile than the one these controls show (the running game's other
+                // id came or went): reload them instead of saving what they showed.
+                Log.w(TAG, "Screen effects entry changed profile while editing; discarding stale edit")
+                syncScreenEffectsTarget(editorTarget)
             } else {
                 val profileId = screenEffectsProfileIdForTarget(editorTarget)
                 SessionPrefs.setScreenEffects(this@SessionActivity, profileId, e)
@@ -2795,10 +2797,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         activeEffects.push(activeUpscaler)
     }
 
+    /**
+     * The profile an effects editor showing [target] stands for, and so its key: the session's for Auto, none for
+     * Global, and for a game entry its own or, when it is the running game under its other id, the session's. That
+     * last one changes while the editor is open when focus detection publishes or drops the running game.
+     */
+    private fun screenEffectsEditorProfileId(target: String?): String? = target?.let(::screenEffectsProfileIdForTarget)
+
     private fun screenEffectsProfileIdForTarget(target: String): String? = when (target) {
         SCREEN_EFFECTS_TARGET_AUTO -> currentScreenEffectsProfileId()
         SCREEN_EFFECTS_TARGET_GLOBAL -> null
-        else -> target
+        else -> SessionPrefs.screenEffectsProfileForEntry(target, currentScreenEffectsProfileId())
     }
 
     private fun screenEffectsTargetOptions(): List<Pair<String, String>> {
@@ -2813,11 +2822,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         currentScreenEffectsProfileId()?.takeIf { it.startsWith("game:") }
             ?.removePrefix("game:")?.toULongOrNull()?.let { ids.add(it.toString()) }
+        // An added game's two ids are one profile: list it once, under the library's id when it has one.
+        val listed = SessionPrefs.distinctScreenEffectsGameIds(ids)
 
         return buildList {
             add(SCREEN_EFFECTS_TARGET_AUTO to getString(R.string.screen_effects_target_auto))
             add(SCREEN_EFFECTS_TARGET_GLOBAL to getString(R.string.frame_gen_scope_global))
-            ids.sortedBy { installed[it]?.lowercase() ?: it }.forEach { id ->
+            listed.sortedBy { installed[it]?.lowercase() ?: it }.forEach { id ->
                 add("game:$id" to (installed[id] ?: getString(R.string.game_env_profile, id)))
             }
         }
@@ -2827,7 +2838,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (target == SCREEN_EFFECTS_TARGET_AUTO) return true
         val selectedProfileId = screenEffectsProfileIdForTarget(target)
         val activeProfileId = currentScreenEffectsProfileId()
-        if (selectedProfileId == activeProfileId) return true
+        if (SessionPrefs.sameScreenEffectsProfile(selectedProfileId, activeProfileId)) return true
         return selectedProfileId == null &&
             (activeProfileId == null ||
                 !SessionPrefs.hasScreenEffectsUpscalerOverride(this, activeProfileId))
@@ -2837,7 +2848,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (target == SCREEN_EFFECTS_TARGET_AUTO) return true
         val selectedProfileId = screenEffectsProfileIdForTarget(target)
         val activeProfileId = currentScreenEffectsProfileId()
-        if (selectedProfileId == activeProfileId) return true
+        if (SessionPrefs.sameScreenEffectsProfile(selectedProfileId, activeProfileId)) return true
         return selectedProfileId == null &&
             (activeProfileId == null || !SessionPrefs.hasScreenEffectsOverride(this, activeProfileId))
     }
@@ -5214,12 +5225,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         },
         menu = {
             DroidDeckTheme {
-                val activeEffectsProfileId = currentScreenEffectsProfileId()
                 val effectsEditorTarget =
                     if (drawerOpen || drawerPinned) screenEffectsTarget else null
-                val effectsEditorProfileId = activeEffectsProfileId.takeIf {
-                    effectsEditorTarget == SCREEN_EFFECTS_TARGET_AUTO
-                }
+                val effectsEditorProfileId = screenEffectsEditorProfileId(effectsEditorTarget)
                 androidx.compose.runtime.LaunchedEffect(effectsEditorTarget, effectsEditorProfileId) {
                     when (effectsEditorTarget) {
                         SCREEN_EFFECTS_TARGET_AUTO -> syncActiveScreenEffectsProfile()
