@@ -35,7 +35,7 @@ class InputSurfaceTouchTest {
         override fun pointer(dx: Float, dy: Float) {}
         override fun scroll(steps: Int) {}
         override fun command(command: InputCommand) { events += command.name }
-        override fun command(command: InputCommand, role: InputRole) { events += "${command.name}:$role" }
+        override fun command(command: InputCommand, origin: InputCommandOrigin) { events += "${command.name}:$origin" }
         override fun requestMotion() {}
     })
     private lateinit var view: OnScreenControls
@@ -131,7 +131,7 @@ class InputSurfaceTouchTest {
         assertEquals(emptyList<String>(), events)
         assertTrue(surface.hold(keyboard.id, 0, true))
         assertTrue(surface.hold(keyboard.id, 0, false))
-        assertEquals(listOf("KEYBOARD:PRIMARY"), events)
+        assertEquals(listOf("KEYBOARD:ACTIVITY"), events)
     }
 
     @Test fun steamDeckStylingKeepsTheHeldButtonAndItsHitArea() {
@@ -196,7 +196,7 @@ class InputSurfaceTouchTest {
         touch(MotionEvent.ACTION_DOWN, 1 to (450f to 510f))
         assertTrue(events.isEmpty())
         touch(MotionEvent.ACTION_UP, 1 to (450f to 510f))
-        assertEquals(listOf("KEYBOARD:PRIMARY"), events)
+        assertEquals(listOf("KEYBOARD:ACTIVITY"), events)
     }
 
     @Test fun cancelledDraggedOrDisabledKeyboardShortcutDoesNotOpen() {
@@ -229,7 +229,7 @@ class InputSurfaceTouchTest {
         assertFalse(view.takesTouchAt(800f, 240f))
         touch(MotionEvent.ACTION_DOWN, 1 to (x to y))
         touch(MotionEvent.ACTION_UP, 1 to (x to y))
-        assertEquals(listOf("KEYBOARD:PRIMARY", "KEYBOARD:PRIMARY"), events)
+        assertEquals(listOf("KEYBOARD:ACTIVITY", "KEYBOARD:ACTIVITY"), events)
     }
 
     @Test fun hidingTheViewReleasesLatchedKeys() {

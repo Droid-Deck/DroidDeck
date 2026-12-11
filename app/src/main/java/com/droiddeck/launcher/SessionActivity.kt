@@ -82,6 +82,7 @@ import com.droiddeck.launcher.input.OnScreenLayout
 import com.droiddeck.launcher.input.InputRouter
 import com.droiddeck.launcher.input.InputOutput
 import com.droiddeck.launcher.input.InputCommand
+import com.droiddeck.launcher.input.InputCommandOrigin
 import com.droiddeck.launcher.input.quickButton
 import com.droiddeck.launcher.input.InputProfiles
 import com.droiddeck.launcher.input.InputProfile
@@ -296,13 +297,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         override fun scroll(steps: Int) { sendSceneWheel(steps) }
         override fun scrollHorizontal(steps: Int) { sendSceneWheel(steps, horizontal = true) }
         override fun requestMotion() { inputMotion.request() }
-        override fun command(command: InputCommand) = command(command, InputRole.PHYSICAL)
-        override fun command(command: InputCommand, role: InputRole) {
+        override fun command(command: InputCommand) = command(command, InputCommandOrigin.CONTROLLER)
+        override fun command(command: InputCommand, origin: InputCommandOrigin) {
             uiHandler.post {
                 if (!resumed || isDestroyed || pipUi || SessionState.suspended) return@post
                 when (command) {
                     InputCommand.MENU -> { releasePads(); drawerOpen = true }
-                    InputCommand.KEYBOARD -> if (role == InputRole.PRIMARY || secondScreenPresentation?.showKeyboard() != true) togglePcKeyboard()
+                    InputCommand.KEYBOARD -> if (origin == InputCommandOrigin.ACTIVITY || secondScreenPresentation?.showKeyboard() != true) togglePcKeyboard()
                     InputCommand.STEAM -> tapSteamButton()
                     InputCommand.QUICK_ACCESS -> tapQam()
                     InputCommand.GAME_ZOOM_IN -> {
@@ -5624,7 +5625,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (selected && current?.tag == configuration) return
         current?.let { it.releaseInputs(); column.removeView(it) }
         unfoldedPresetSurface = if (selected) InputSurfaceView(this, padBridge, if (fixedSteamController) emptyList() else layout?.elements.orEmpty(),
-            surfaceStyle = layout?.style ?: InputSurfaceStyle(), bindingProfile = bindings).also {
+            surfaceStyle = layout?.style ?: InputSurfaceStyle(), bindingProfile = bindings,
+            commandOrigin = InputCommandOrigin.ACTIVITY).also {
             it.tag = configuration
             if (fixedSteamController) {
                 it.updateStyle(layout?.style ?: InputSurfaceStyle(), com.droiddeck.launcher.input.PadKit.STEAM_DECK)

@@ -1,23 +1,30 @@
 package com.droiddeck.launcher.input
 
+import android.hardware.display.DisplayManager
+import android.os.Looper
+import android.view.Display
 import android.view.SurfaceView
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import androidx.compose.runtime.MutableState
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.ui.InputSurfaceView
+import com.droiddeck.launcher.ui.SecondScreenPresentation
 import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
@@ -209,6 +216,66 @@ class SessionTouchRoutingTest {
         assertEquals(false, screen())
         assertEquals(UnfoldedLayout.GAMEPAD, layout())
         assertEquals(DeckPanel.GRIPS, SessionPrefs.deckPanel(activity))
+    }
+
+    @Test
+    @Config(shadows = [JoyConPadTest.RecordingWriter::class])
+    fun secondaryBindingsOpenTheKeyboardOnTheDisplayThatOwnsTheControls() {
+        val key = InputSurfaceElement(InputControl.A, .1f, .1f, .2f, .2f, "keyboard-command")
+        val bindings = InputProfile("keyboard-routing", elements = mapOf(
+            InputRole.SECONDARY to mapOf(key.id to InputAction.Command(InputCommand.KEYBOARD)),
+        ))
+        val bridge = PadBridge(directory).apply {
+            setInputRouter(InputRouter(ReflectionHelpers.getField<InputOutput>(activity, "inputOutput")))
+            setInputProfile(bindings)
+        }
+        val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val panel = SecondScreenPresentation(activity, display, {}, {}, {}, pad = bridge)
+        val pcKeyboard = ReflectionHelpers.getField<MutableState<Boolean>>(activity, "pcKeyboardOpen\$delegate")
+        val suspended = SessionState.suspended
+        SessionState.suspended = false
+        try {
+            InputLibraries.update(activity) { library ->
+                val layout = checkNotNull(library.activeLayout(false, InputRole.SECONDARY))
+                library.withLayout(layout.copy(elements = listOf(key)))
+            }
+            panel.show()
+            panel.showMode(SecondScreenMode.CUSTOM_CONTROLS)
+            val external = checkNotNull(panel.controlsView)
+            val externalKeyboard = ReflectionHelpers.getField<KeyboardHost>(panel, "keyboardHost")
+            field("secondScreenPresentation", panel)
+            field("padBridge", bridge)
+            ReflectionHelpers.getField<MutableState<Boolean>>(activity, "resumed\$delegate").value = true
+            ReflectionHelpers.getField<MutableState<Boolean>>(activity, "unfoldedControlsSecondScreen\$delegate").value = true
+            field("unfoldedPresetLayout", SavedInputLayout("inline", "Inline", listOf(key)))
+            field("unfoldedPresetBindings", bindings)
+            val main = OnScreenControls(activity, bridge)
+            val column = LinearLayout(activity).apply { addView(main); addView(View(activity)) }
+            ReflectionHelpers.callInstanceMethod<Unit>(activity, "showUnfoldedControls",
+                ReflectionHelpers.ClassParameter.from(LinearLayout::class.java, column),
+                ReflectionHelpers.ClassParameter.from(OnScreenControls::class.java, main))
+            val inline = ReflectionHelpers.getField<InputSurfaceView>(activity, "unfoldedPresetSurface")
+
+            fun press(surface: InputSurfaceView) {
+                assertEquals(InputRole.SECONDARY, surface.inputRole)
+                assertTrue(surface.hold(key.id, 0, true))
+                assertTrue(surface.hold(key.id, 0, false))
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+
+            press(external)
+            assertFalse(pcKeyboard.value)
+            assertTrue(externalKeyboard.shown)
+            externalKeyboard.hide()
+
+            press(inline)
+            assertTrue(pcKeyboard.value)
+            assertFalse(externalKeyboard.shown)
+        } finally {
+            panel.closeControls()
+            bridge.stop()
+            SessionState.suspended = suspended
+        }
     }
 
     private fun chooseSecondScreen(second: Boolean) = ReflectionHelpers.callInstanceMethod<Unit>(activity, "chooseUnfoldedControlsSecondScreen",

@@ -20,7 +20,7 @@ class InputSurfaceSourceTest {
         override fun pointer(dx: Float, dy: Float) { events += "pointer" }
         override fun scroll(steps: Int) { events += "scroll" }
         override fun command(command: InputCommand) { events += command.name }
-        override fun command(command: InputCommand, role: InputRole) { events += "${command.name}:$role" }
+        override fun command(command: InputCommand, origin: InputCommandOrigin) { events += "${command.name}:$origin" }
         override fun requestMotion() {}
     })
     private val bridge = PadBridge(File(RuntimeEnvironment.getApplication().cacheDir, "element-input"))
@@ -34,7 +34,7 @@ class InputSurfaceSourceTest {
     }
     private fun state() = JoyConPadTest.RecordingWriter.pads[0] ?: PadState()
 
-    @Test fun aCommandCarriesTheRoleOfTheSurfaceThatSentIt() {
+    @Test fun aCommandCarriesTheDisplayOriginOfTheSurfaceThatSentIt() {
         val keyboard = InputAction.Command(InputCommand.KEYBOARD)
         bridge.setInputProfile(InputProfile("test", elements = mapOf(InputRole.PRIMARY to mapOf("builtin:keyboard" to keyboard),
             InputRole.SECONDARY to mapOf("builtin:keyboard" to keyboard))))
@@ -43,7 +43,7 @@ class InputSurfaceSourceTest {
         val secondary = source(element)
         primary.update(1f); primary.update(0f)
         secondary.update(1f); secondary.update(0f)
-        assertEquals(listOf("KEYBOARD:PRIMARY", "KEYBOARD:SECONDARY"), events)
+        assertEquals(listOf("KEYBOARD:ACTIVITY", "KEYBOARD:EXTERNAL"), events)
     }
 
     @Test fun toggleUsesSharedOwnershipAndReleasesOnMenuAndProfileChange() {
