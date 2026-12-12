@@ -905,6 +905,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var runtimeRemovalBlocked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.SessionTheme)
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) SessionState.inputForAllGames = false
         com.droiddeck.launcher.session.xr.XrPanels.setMenuHost(this)

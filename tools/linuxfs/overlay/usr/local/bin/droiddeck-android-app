@@ -1,0 +1,57 @@
+#!/bin/bash
+set -euo pipefail
+
+fail() {
+    printf 'droiddeck-android-app: %s\n' "$1" >&2
+    if [ -n "${DISPLAY:-}" ] && command -v xmessage >/dev/null; then
+        xmessage -center -buttons 'OK:0' -default OK "$1" || true
+    fi
+    exit 1
+}
+
+case "${1:-}" in
+    ''|*[!a-zA-Z0-9_.]*) fail "This shortcut has no valid Android app." ;;
+esac
+package=$1
+export SCRCPY_SERVER_PATH=/usr/share/droiddeck/scrcpy-server.jar
+command -v scrcpy >/dev/null && command -v adb >/dev/null && [ -r "$SCRCPY_SERVER_PATH" ] ||
+    fail "Update the DroidDeck Linux runtime to launch Android apps."
+
+serial=${DD_ANDROID_ADB_SERIAL:-}
+key=${DD_ANDROID_ADB_KEY:-}
+case "$serial" in
+    127.0.0.1:*) ;;
+    *) fail "Pair Wireless debugging in DroidDeck Settings → Diagnostics, then restart Steam." ;;
+esac
+[ -r "$key" ] || fail "Pair Wireless debugging in DroidDeck Settings → Diagnostics, then restart Steam."
+
+# Keep the pairing and server lifetime independent of DroidDeck's Agent ADB connection.
+unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_ADB_SERVER_PORT
+export ADB_VENDOR_KEYS="$key" ADB_SERVER_SOCKET=tcp:5039
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/droiddeck-android-app.lock"
+flock -n 9 || fail "Close the running Android app shortcut first."
+# The ADB server must not inherit the lock.
+adb start-server 9>&- || fail "Could not start the Android connection."
+output=
+cleanup() {
+    adb kill-server 9>&- >/dev/null 2>&1 || true
+    [ -z "$output" ] || rm -f "$output"
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM HUP
+connected() {
+    timeout 8 adb connect "$serial" 9>&- >/dev/null 2>&1 || true
+    [ "$(timeout 3 adb -s "$serial" get-state 9>&- 2>/dev/null || true)" = device ]
+}
+connected || connected ||
+    fail "Android is disconnected. Turn on Wireless debugging, then restart Steam."
+
+output=$(mktemp)
+export SDL_VIDEODRIVER=x11
+# Android plays audio on the handheld. Capturing it here would feed it back into Android again.
+# Skip rebuilding the OpenGL mipmap chain for every mirrored frame.
+scrcpy --serial "$serial" --new-display=1280x720/240 --start-app="$package" \
+    --window-title="Android app" --no-vd-system-decorations --no-clipboard-autosync --no-mouse-hover \
+    --mouse-bind=----:---- --gamepad=uhid --no-audio --no-mipmaps --max-fps=60 9>&- 2>&1 | tee "$output" ||
+    grep -Fq '[server] INFO: DroidDeck Android shortcut ended' "$output" ||
+    fail "The Android app window closed unexpectedly. Try launching it again."

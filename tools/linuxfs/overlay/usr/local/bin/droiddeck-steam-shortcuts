@@ -377,6 +377,13 @@ def main():
     routing = importlib.util.module_from_spec(spec)
     loader.exec_module(routing)
     games, routes = routing.route(steam_root, acct, games)
+    android_apps = os.environ.get("DD_ANDROID_APPS")
+    if android_apps:
+        try:
+            with open(android_apps, encoding="utf-8") as f:
+                games.extend(json.load(f))
+        except (OSError, ValueError) as e:
+            print("droiddeck-steam-shortcuts: Android apps unavailable (%s)" % e)
     wanted, seen = {}, {}
     for game in games:
         if game.get("exe") and game.get("name"):

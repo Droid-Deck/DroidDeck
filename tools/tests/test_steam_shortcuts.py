@@ -46,10 +46,11 @@ class ShortcutsTest(unittest.TestCase):
         path = installed(GUEST + '/' + exe)
         return dict(name=name, exe=path, folder=GUEST, dir=path.rsplit('/', 1)[0], appid=appid, seen=seen)
 
-    def run_writer(self, *games):
+    def run_writer(self, *games, android_apps=None):
         self.listing.write_text(json.dumps(list(games)))
         subprocess.run(['python3', str(BIN / 'droiddeck-steam-shortcuts'), str(self.steam), str(self.listing)],
-                       check=True, capture_output=True)
+                       check=True, capture_output=True,
+                       env={**os.environ, 'DD_ANDROID_APPS': str(android_apps or '')})
         return self.entries()
 
     def entries(self):
@@ -88,6 +89,30 @@ class ShortcutsTest(unittest.TestCase):
         }
         entry, _ = shortcuts.merge(fresh, current, state, 0)
         return entry
+
+    def test_android_app_shortcut_is_added_and_removed_alongside_pc_games(self):
+        android_apps = self.root / 'android-apps.json'
+        android_id = APPID + 1
+        art = {}
+        for slot in ('icon', 'p', 'header', 'hero'):
+            image = self.root / f'{slot}.png'
+            image.write_bytes(slot.encode())
+            art[slot] = str(image)
+        android_apps.write_text(json.dumps([dict(
+            name='Settings', exe='/usr/local/bin/droiddeck-android-app', dir='/usr/local/bin',
+            appid=android_id, launch='com.android.settings', native=True, art=art,
+        )]))
+        game = self.game()
+        entries = self.run_writer(game, android_apps=android_apps)
+        self.assertEqual(set(entries), {APPID, android_id})
+        self.assertEqual(entries[android_id]['LaunchOptions'], 'com.android.settings')
+        self.assertEqual(entries[android_id]['Exe'], '"/usr/local/bin/droiddeck-android-app"')
+        self.assertEqual(entries[android_id]['icon'], art['icon'])
+        for slot, suffix in (('p', 'p'), ('header', ''), ('hero', '_hero')):
+            target = self.config / 'grid' / f'{android_id}{suffix}.png'
+            self.assertEqual(target.read_bytes(), slot.encode())
+        self.assertEqual(set(self.run_writer(game)), {APPID})
+        self.assertFalse(list((self.config / 'grid').glob(f'{android_id}*.png')))
 
     def test_settings_changed_in_steam_survive_its_restart(self):
         self.run_writer(self.game())

@@ -1,4 +1,5 @@
 7zip
+adb
 apt
 base-files
 base-passwd
@@ -222,6 +223,7 @@ python3
 python3-gi
 python3-ibus-1.0
 python3-zstandard
+scrcpy
 sed
 sensible-utils
 strace
