@@ -1,0 +1,43 @@
+# GamePort: Steam's Android builds as apps
+
+The GamePort tab (More → GamePort, key `gameport`) lists the Steam games that ship a native Android build, downloads
+that build from Steam with the player's own account, and installs it as an app of its own.
+
+It follows [GamePort](https://github.com/gameport-project/gameport-app) by moi952, a Quest/Pico app that does the same
+for headsets. Both are GPLv3. DroidDeck reuses the idea and the public catalog, not GamePort's code.
+
+## How it works
+
+1. **Catalog.** `GamePortCatalog` reads `v1/catalog.json` from `gameport-project/gameport-catalog` (cached in
+   `files/gameport/`, revalidated by ETag after 3 hours). Each entry has the Steam app id, `vrMode` (`none`,
+   `supported`, `only`), `installable`, review score, controller support and the size of the download.
+2. **Ownership.** The signed-in Steam library (`StoresState.library[STEAM]`, the same list the Recomps tab matches
+   against). The Install button is enabled only for owned games; Steam would refuse the depots anyway.
+3. **Download.** `SteamExportJob` with `os = "android"`. The Rust planner (`steam/plan.rs`) takes only depots whose
+   `config.oslist` names `android`. An untagged depot is the Windows build's, so it is skipped for Android, and the
+   `osarch` tag (arm64/armv7) is ignored as it is not one of the 32/64-bit tags the planner knows. Nothing is
+   registered with the Steam client.
+4. **Install.** The APKs found in the download are installed in one `PackageInstaller` session; `PortApk` answers the
+   result, as for Recomps. Expansion files (`*.obb`) are moved to `Android/obb/<package>` afterwards.
+5. The job runs in the Downloads queue as a Steam row with origin `gameport:<app id>`.
+
+## What is not done
+
+- **Patching.** GamePort patches each APK: it adds a Steamworks stand-in (`libsteamclient.so`, a fork of the Goldberg
+  emulator) with the account's identity, renames the package, adds VR launch metadata, and signs the result again.
+  A game that calls `SteamAPI_Init()` and quits when it fails (SUPERHOT VR in GamePort's own notes) will not start
+  from this tab until that is added. Games that tolerate the failure (Ancient Dungeon) play unpatched. Re-signing needs
+  an APK signer on the device (apksig), which DroidDeck does not carry yet.
+- **Saves and play time.** GamePort syncs Steam Cloud and counts play time through its shim. Nothing here does.
+- **VR.** Games with `vrMode = only` are listed under *All* but cannot be installed usefully on a handheld.
+- **Updates.** Not checked yet: the catalog has an `updated` date, the installed build has no matching record.
+
+## Tested on the Retroid Pocket Duo
+
+- The catalog lists 303 apps (259 installable): 161 play on a flat screen (`none` or `supported`), 112 are VR only.
+- Steam's account library marks 4 as owned; VRChat's Android depot downloaded from Steam in about 25 s as one 373 MB
+  APK plus `steam_appid.txt`. No OBB, no split APKs.
+- The install session reached Android's own prompt. The Duo's internal storage was 100% full (689 MB free), so Android
+  refused the install ("not enough space") and the tab showed that. Staging therefore goes to the volume with the most
+  room (the SD card), since Android holds a second copy of the APK while it installs.
+- The unpatched app was not run; see *What is not done*.

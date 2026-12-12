@@ -46,6 +46,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.filled.GridView
@@ -202,6 +203,7 @@ internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "soundtracks" -> R.string.rail_music to SoundtrackIcon
     "stores" -> R.string.rail_stores to Icons.Filled.LocalOffer
     PORTS_TAB -> R.string.rail_ports to Icons.Filled.DataObject
+    GAMEPORT_TAB -> R.string.rail_gameport to Icons.Filled.CloudDownload
     "downloads" -> R.string.stores_tab_downloads to Icons.Filled.Download
     "desktop" -> R.string.rail_desktop to Icons.Filled.DesktopWindows
     "components" -> R.string.rail_components to Icons.Filled.Layers

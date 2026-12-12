@@ -26,6 +26,11 @@ object PortApk {
     // cancelled or failed update keeps the old one and stays offered.
     private class Pending(val pkg: String, val portRecord: File, val record: String)
     private val sessions = ConcurrentHashMap<Int, Pending>()
+
+    // For installs that are not a catalog port's (the GamePort tab's): the same answer handling, with the caller's own record.
+    internal fun track(session: Int, pkg: String, portRecord: File, record: String) {
+        sessions[session] = Pending(pkg, portRecord, record)
+    }
     private val PACKAGE = Regex("[A-Za-z][\\w]*(?:\\.[A-Za-z][\\w]*)+")
 
     // OK: signed by a key a fork lists, or (for forks that list none) installed by DroidDeck itself, which is

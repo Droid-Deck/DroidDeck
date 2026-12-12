@@ -225,9 +225,9 @@ private fun FinishedRow(d: DownloadEntry, s: FrontEndState, a: FrontEndActions, 
     ArtStrip(d.cover, d.name) {
         // A Recomps job is labelled as one, and its button opens it in Recomps rather than playing anything.
         StripLabel(d.name, d.origin?.substringBefore(':') ?: d.store.id, if (d.state == DownloadState.INSTALLED) doneLabel(d) else stringResource(R.string.stores_dl_cancelled),
-            Color.White.copy(alpha = 0.72f), label = d.origin?.let { stringResource(R.string.rail_ports) })
+            Color.White.copy(alpha = 0.72f), label = d.origin?.let { originName(it) })
         if (d.state == DownloadState.INSTALLED) Box(Modifier.bloomIn(bloom, GATHER_HOLD_MS + 150)) {
-            if (d.origin != null) RoundAction(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.ports_open_in_recomps), primary = true) { openOrigin(d, show) }
+            if (d.origin != null) RoundAction(Icons.AutoMirrored.Filled.ArrowForward, originOpenLabel(d.origin), primary = true) { openOrigin(d, show) }
             else RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else if (d.key == com.droiddeck.launcher.stores.battlenet.BattleNetClient.DOWNLOAD_KEY) a.onBattleNet() else launchStoreGame(d.store, d.id, s, a) }
         }
     }
@@ -332,7 +332,7 @@ private fun DownloadCard(d: DownloadEntry, s: FrontEndState, a: FrontEndActions)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(d.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (d.origin != null) SourceChip(d.origin.substringBefore(':'), small = true, label = stringResource(R.string.rail_ports)) else SourceChip(d.store.id, small = true)
+                    if (d.origin != null) SourceChip(d.origin.substringBefore(':'), small = true, label = originName(d.origin)) else SourceChip(d.store.id, small = true)
                     val where = listOfNotNull(d.location.takeIf { it.isNotBlank() }, d.diskBytes.takeIf { it > 0 }?.let { formatBytes(it) }).joinToString(" · ")
                     if (where.isNotEmpty()) Text(where, fontSize = 11.sp, color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -387,7 +387,7 @@ private fun DownloadCard(d: DownloadEntry, s: FrontEndState, a: FrontEndActions)
                         CancelAction { DownloadQueue.clear(ctx, d.key) }
                     }
                     DownloadState.INSTALLED -> Box(Modifier.bloomIn(true, 420)) {
-                        if (d.origin != null) RoundAction(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.ports_open_in_recomps), primary = true) { openOrigin(d, show) }
+                        if (d.origin != null) RoundAction(Icons.AutoMirrored.Filled.ArrowForward, originOpenLabel(d.origin), primary = true) { openOrigin(d, show) }
                         else RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else if (d.key == com.droiddeck.launcher.stores.battlenet.BattleNetClient.DOWNLOAD_KEY) a.onBattleNet() else launchStoreGame(d.store, d.id, s, a) }
                     }
                     DownloadState.CANCELLED -> {}
@@ -574,5 +574,12 @@ internal fun downloadsSettingsStep(at: Rect, s: androidx.compose.runtime.State<F
 internal fun openOrigin(d: DownloadEntry, show: (String) -> Unit) {
     val origin = d.origin ?: return
     if (origin.startsWith("recomps:")) PortsView.open = origin.substringAfter(':')
+    if (origin.startsWith("gameport:")) GamePortView.open = origin.substringAfter(':').toIntOrNull()
     show(origin.substringBefore(':'))
 }
+
+@androidx.compose.runtime.Composable
+private fun originName(origin: String) = stringResource(if (origin.startsWith("gameport:")) R.string.rail_gameport else R.string.rail_ports)
+
+@androidx.compose.runtime.Composable
+private fun originOpenLabel(origin: String?) = if (origin?.startsWith("gameport:") == true) stringResource(R.string.gameport_open) else stringResource(R.string.ports_open_in_recomps)

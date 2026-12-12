@@ -320,6 +320,10 @@ private fun Content(
         PortsPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
         return
     }
+    if (selected == GAMEPORT_TAB) {
+        GamePortPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
     if (selected == "android-apps") {
         AndroidAppsPage(s, a, modifier, onAndroidAppClick)
         return
