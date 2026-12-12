@@ -1,5 +1,7 @@
 package com.droiddeck.launcher
 
+import com.droiddeck.launcher.ui.frostGrain
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.fillMaxSize
 import android.Manifest
 import android.app.ActivityOptions
@@ -1429,7 +1431,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             DroidDeckTheme(theme, appScale = appScale, frost = frostChoice) {
             val palette = com.droiddeck.launcher.ui.LocalPalette.current
             val veil = com.droiddeck.launcher.ui.LocalFrost.current
-            val ground = if (frost.prepared) androidx.compose.ui.Modifier.background(veil ?: palette.background) else androidx.compose.ui.Modifier
+            val ground = if (frost.prepared) androidx.compose.ui.Modifier.background(veil ?: palette.background)
+                .then(if (veil != null) androidx.compose.ui.Modifier.frostGrain(palette.background.luminance() > 0.5f) else androidx.compose.ui.Modifier)
+                else androidx.compose.ui.Modifier
             com.droiddeck.launcher.ui.FocusGlideHost(androidx.compose.ui.Modifier.fillMaxSize().then(ground).exposeTestTags()) {
                 if (decky.deckyPendingZip != null) com.droiddeck.launcher.ui.DeckyZipWarningDialog(
                     onConfirm = { decky.confirmPluginZip() }, onCancel = { decky.cancelPluginZip() },
