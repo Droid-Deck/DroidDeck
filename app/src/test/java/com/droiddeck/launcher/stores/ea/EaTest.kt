@@ -639,4 +639,21 @@ class EaTest {
         assertEquals("https://x/y?a=1&b=2", EaCloud.manifestUrl("<sync><manifest>https://x/y?a=1&amp;b=2</manifest></sync>"))
         assertTrue(CloudSaves.supports(Store.EA))
     }
+
+    @Test fun steamFolderFindsGamesInsideAndOutsideTheRootfs() {
+        val dir = Files.createTempDirectory("ea").toFile()
+        val rootfs = File(dir, "linuxfs")
+        val internal = File(rootfs, "root/.local/share/Steam/steamapps/common/Game").apply { mkdirs() }
+        val library = File(dir, "storage/Winlator/Games/steamapps/common/Game").apply { mkdirs() }
+        assertEquals(internal.canonicalFile, EaLaunch.steamFolder(rootfs, internal))
+        assertEquals(library.canonicalFile, EaLaunch.steamFolder(rootfs, library))
+        assertNull(EaLaunch.steamFolder(rootfs, File(dir, "storage/Winlator/Games/steamapps/common/Missing")))
+        assertNull(EaLaunch.steamFolder(rootfs, File(rootfs, "mnt/droiddeck-lib/1/steamapps/common/Game")))
+        assertNull(EaLaunch.steamFolder(rootfs, rootfs))
+        assertNull(EaLaunch.steamFolder(rootfs, null))
+        val link = File(rootfs, "root/escape")
+        Files.createSymbolicLink(link.toPath(), library.toPath())
+        assertNull(EaLaunch.steamFolder(rootfs, link))
+        dir.deleteRecursively()
+    }
 }
