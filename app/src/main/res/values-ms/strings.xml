@@ -2661,6 +2661,7 @@
     <string name="library_display_smaller">Kad lebih kecil</string>
     <string name="library_display_title">Paparkan tajuk</string>
     <string name="library_display_size">Paparkan saiz</string>
+    <string name="library_display_ratings">Paparkan penilaian</string>
     <string name="stores_sort_last_played">Baru dimainkan</string>
     <string name="stores_sort_recently_installed">Baru dipasang</string>
     <string name="stores_sort_title_asc">Tajuk A–Z</string>
@@ -2668,6 +2669,8 @@
     <string name="stores_sort_size_desc">Saiz: terbesar</string>
     <string name="stores_sort_size_asc">Saiz: terkecil</string>
     <string name="stores_sort_release_date">Tarikh keluaran</string>
+    <string name="stores_sort_metacritic">Skor Metacritic</string>
+    <string name="stores_sort_steam_rating">Penilaian Steam</string>
     <string name="stores_view_list">Paparan senarai</string>
     <string name="stores_view_cards">Paparan kad</string>
     <string name="stores_view_capsules">Paparan kulit</string>

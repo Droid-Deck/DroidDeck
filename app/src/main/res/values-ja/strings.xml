@@ -2661,6 +2661,7 @@
     <string name="library_display_smaller">小さいカード</string>
     <string name="library_display_title">タイトルを表示</string>
     <string name="library_display_size">サイズを表示</string>
+    <string name="library_display_ratings">評価を表示</string>
     <string name="stores_sort_last_played">最近プレイ</string>
     <string name="stores_sort_recently_installed">最近インストール</string>
     <string name="stores_sort_title_asc">タイトル A–Z</string>
@@ -2668,6 +2669,8 @@
     <string name="stores_sort_size_desc">サイズ: 大きい順</string>
     <string name="stores_sort_size_asc">サイズ: 小さい順</string>
     <string name="stores_sort_release_date">リリース日</string>
+    <string name="stores_sort_metacritic">Metacritic スコア</string>
+    <string name="stores_sort_steam_rating">Steam の評価</string>
     <string name="stores_view_list">リスト表示</string>
     <string name="stores_view_cards">カード表示</string>
     <string name="stores_view_capsules">パッケージ表示</string>

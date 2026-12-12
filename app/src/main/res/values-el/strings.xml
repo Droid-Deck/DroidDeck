@@ -2686,6 +2686,7 @@
     <string name="library_display_smaller">Μικρότερες κάρτες</string>
     <string name="library_display_title">Εμφάνιση τίτλου</string>
     <string name="library_display_size">Εμφάνιση μεγέθους</string>
+    <string name="library_display_ratings">Εμφάνιση βαθμολογιών</string>
     <string name="stores_sort_last_played">Παίχτηκαν πρόσφατα</string>
     <string name="stores_sort_recently_installed">Εγκαταστήθηκαν πρόσφατα</string>
     <string name="stores_sort_title_asc">Τίτλος Α–Ω</string>
@@ -2693,6 +2694,8 @@
     <string name="stores_sort_size_desc">Μέγεθος: μεγαλύτερο</string>
     <string name="stores_sort_size_asc">Μέγεθος: μικρότερο</string>
     <string name="stores_sort_release_date">Ημερομηνία κυκλοφορίας</string>
+    <string name="stores_sort_metacritic">Βαθμολογία Metacritic</string>
+    <string name="stores_sort_steam_rating">Βαθμολογία Steam</string>
     <string name="stores_view_list">Προβολή λίστας</string>
     <string name="stores_view_cards">Προβολή καρτών</string>
     <string name="stores_view_capsules">Προβολή εξωφύλλων</string>

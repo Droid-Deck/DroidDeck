@@ -3099,6 +3099,7 @@
     <string name="library_display_smaller">Smaller cards</string>
     <string name="library_display_title">Show title</string>
     <string name="library_display_size">Show size</string>
+    <string name="library_display_ratings">Show ratings</string>
     <string name="stores_sort_last_played">Recently played</string>
     <string name="stores_sort_recently_installed">Recently installed</string>
     <string name="stores_sort_title_asc">Title A–Z</string>
@@ -3106,6 +3107,8 @@
     <string name="stores_sort_size_desc">Size: largest</string>
     <string name="stores_sort_size_asc">Size: smallest</string>
     <string name="stores_sort_release_date">Release date</string>
+    <string name="stores_sort_metacritic">Metacritic score</string>
+    <string name="stores_sort_steam_rating">Steam rating</string>
     <string name="stores_view_list">List view</string>
     <string name="stores_view_cards">Card view</string>
     <string name="stores_view_capsules">Capsule view</string>

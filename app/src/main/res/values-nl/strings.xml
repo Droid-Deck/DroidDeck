@@ -2686,6 +2686,7 @@
     <string name="library_display_smaller">Kleinere kaarten</string>
     <string name="library_display_title">Titel tonen</string>
     <string name="library_display_size">Grootte tonen</string>
+    <string name="library_display_ratings">Beoordelingen tonen</string>
     <string name="stores_sort_last_played">Onlangs gespeeld</string>
     <string name="stores_sort_recently_installed">Onlangs geïnstalleerd</string>
     <string name="stores_sort_title_asc">Titel A–Z</string>
@@ -2693,6 +2694,8 @@
     <string name="stores_sort_size_desc">Grootte: grootste</string>
     <string name="stores_sort_size_asc">Grootte: kleinste</string>
     <string name="stores_sort_release_date">Releasedatum</string>
+    <string name="stores_sort_metacritic">Metacritic-score</string>
+    <string name="stores_sort_steam_rating">Steam-beoordeling</string>
     <string name="stores_view_list">Lijstweergave</string>
     <string name="stores_view_cards">Kaartweergave</string>
     <string name="stores_view_capsules">Hoesweergave</string>

@@ -2661,6 +2661,7 @@
     <string name="library_display_smaller">Kartu lebih kecil</string>
     <string name="library_display_title">Tampilkan judul</string>
     <string name="library_display_size">Tampilkan ukuran</string>
+    <string name="library_display_ratings">Tampilkan rating</string>
     <string name="stores_sort_last_played">Baru dimainkan</string>
     <string name="stores_sort_recently_installed">Baru dipasang</string>
     <string name="stores_sort_title_asc">Judul A–Z</string>
@@ -2668,6 +2669,8 @@
     <string name="stores_sort_size_desc">Ukuran: terbesar</string>
     <string name="stores_sort_size_asc">Ukuran: terkecil</string>
     <string name="stores_sort_release_date">Tanggal rilis</string>
+    <string name="stores_sort_metacritic">Skor Metacritic</string>
+    <string name="stores_sort_steam_rating">Rating Steam</string>
     <string name="stores_view_list">Tampilan daftar</string>
     <string name="stores_view_cards">Tampilan kartu</string>
     <string name="stores_view_capsules">Tampilan sampul</string>

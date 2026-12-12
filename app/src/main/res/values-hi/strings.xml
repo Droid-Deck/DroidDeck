@@ -2686,6 +2686,7 @@
     <string name="library_display_smaller">छोटे कार्ड</string>
     <string name="library_display_title">टाइटल दिखाएं</string>
     <string name="library_display_size">साइज़ दिखाएं</string>
+    <string name="library_display_ratings">रेटिंग दिखाएं</string>
     <string name="stores_sort_last_played">हाल में खेले गए</string>
     <string name="stores_sort_recently_installed">हाल में इंस्टॉल किए गए</string>
     <string name="stores_sort_title_asc">शीर्षक A–Z</string>
@@ -2693,6 +2694,8 @@
     <string name="stores_sort_size_desc">आकार: सबसे बड़ा</string>
     <string name="stores_sort_size_asc">आकार: सबसे छोटा</string>
     <string name="stores_sort_release_date">रिलीज़ तिथि</string>
+    <string name="stores_sort_metacritic">Metacritic स्कोर</string>
+    <string name="stores_sort_steam_rating">Steam रेटिंग</string>
     <string name="stores_view_list">सूची दृश्य</string>
     <string name="stores_view_cards">कार्ड दृश्य</string>
     <string name="stores_view_capsules">कवर व्यू</string>

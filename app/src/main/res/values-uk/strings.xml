@@ -2738,6 +2738,7 @@
     <string name="library_display_smaller">Малі картки</string>
     <string name="library_display_title">Показувати назву</string>
     <string name="library_display_size">Показувати розмір</string>
+    <string name="library_display_ratings">Показувати оцінки</string>
     <string name="stores_sort_last_played">Нещодавно запущені</string>
     <string name="stores_sort_recently_installed">Нещодавно встановлені</string>
     <string name="stores_sort_title_asc">Назва А–Я</string>
@@ -2745,6 +2746,8 @@
     <string name="stores_sort_size_desc">Розмір: найбільший</string>
     <string name="stores_sort_size_asc">Розмір: найменший</string>
     <string name="stores_sort_release_date">Дата виходу</string>
+    <string name="stores_sort_metacritic">Оцінка Metacritic</string>
+    <string name="stores_sort_steam_rating">Рейтинг у Steam</string>
     <string name="stores_view_list">Вигляд списком</string>
     <string name="stores_view_cards">Вигляд картками</string>
     <string name="stores_view_capsules">Вигляд обкладинок</string>

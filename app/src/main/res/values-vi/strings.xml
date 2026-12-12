@@ -2661,6 +2661,7 @@
     <string name="library_display_smaller">Thẻ nhỏ hơn</string>
     <string name="library_display_title">Hiện tiêu đề</string>
     <string name="library_display_size">Hiện kích thước</string>
+    <string name="library_display_ratings">Hiện đánh giá</string>
     <string name="stores_sort_last_played">Chơi gần đây</string>
     <string name="stores_sort_recently_installed">Cài gần đây</string>
     <string name="stores_sort_title_asc">Tên A–Z</string>
@@ -2668,6 +2669,8 @@
     <string name="stores_sort_size_desc">Kích thước: lớn nhất</string>
     <string name="stores_sort_size_asc">Kích thước: nhỏ nhất</string>
     <string name="stores_sort_release_date">Ngày phát hành</string>
+    <string name="stores_sort_metacritic">Điểm Metacritic</string>
+    <string name="stores_sort_steam_rating">Đánh giá Steam</string>
     <string name="stores_view_list">Chế độ danh sách</string>
     <string name="stores_view_cards">Chế độ thẻ</string>
     <string name="stores_view_capsules">Chế độ xem bìa</string>

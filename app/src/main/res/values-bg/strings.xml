@@ -2686,6 +2686,7 @@
     <string name="library_display_smaller">По-малки карти</string>
     <string name="library_display_title">Показване на заглавието</string>
     <string name="library_display_size">Показване на размера</string>
+    <string name="library_display_ratings">Показване на оценките</string>
     <string name="stores_sort_last_played">Играни наскоро</string>
     <string name="stores_sort_recently_installed">Инсталирани наскоро</string>
     <string name="stores_sort_title_asc">Заглавие А–Я</string>
@@ -2693,6 +2694,8 @@
     <string name="stores_sort_size_desc">Размер: най-голям</string>
     <string name="stores_sort_size_asc">Размер: най-малък</string>
     <string name="stores_sort_release_date">Дата на издаване</string>
+    <string name="stores_sort_metacritic">Оценка в Metacritic</string>
+    <string name="stores_sort_steam_rating">Оценка в Steam</string>
     <string name="stores_view_list">Изглед на списък</string>
     <string name="stores_view_cards">Изглед с карти</string>
     <string name="stores_view_capsules">Изглед с обложки</string>

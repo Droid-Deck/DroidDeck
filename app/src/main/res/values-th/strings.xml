@@ -2661,6 +2661,7 @@
     <string name="library_display_smaller">การ์ดเล็กลง</string>
     <string name="library_display_title">แสดงชื่อ</string>
     <string name="library_display_size">แสดงขนาด</string>
+    <string name="library_display_ratings">แสดงคะแนน</string>
     <string name="stores_sort_last_played">เล่นล่าสุด</string>
     <string name="stores_sort_recently_installed">เพิ่งติดตั้ง</string>
     <string name="stores_sort_title_asc">ชื่อ A–Z</string>
@@ -2668,6 +2669,8 @@
     <string name="stores_sort_size_desc">ขนาด: ใหญ่สุด</string>
     <string name="stores_sort_size_asc">ขนาด: เล็กสุด</string>
     <string name="stores_sort_release_date">วันวางจำหน่าย</string>
+    <string name="stores_sort_metacritic">คะแนน Metacritic</string>
+    <string name="stores_sort_steam_rating">คะแนน Steam</string>
     <string name="stores_view_list">มุมมองรายการ</string>
     <string name="stores_view_cards">มุมมองการ์ด</string>
     <string name="stores_view_capsules">มุมมองปก</string>

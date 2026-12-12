@@ -2678,6 +2678,7 @@
     <string name="library_display_smaller">Daha küçük kartlar</string>
     <string name="library_display_title">Başlığı göster</string>
     <string name="library_display_size">Boyutu göster</string>
+    <string name="library_display_ratings">Puanları göster</string>
     <string name="stores_sort_last_played">Son oynanan</string>
     <string name="stores_sort_recently_installed">Son yüklenen</string>
     <string name="stores_sort_title_asc">Başlık A–Z</string>
@@ -2685,6 +2686,8 @@
     <string name="stores_sort_size_desc">Boyut: en büyük</string>
     <string name="stores_sort_size_asc">Boyut: en küçük</string>
     <string name="stores_sort_release_date">Çıkış tarihi</string>
+    <string name="stores_sort_metacritic">Metacritic puanı</string>
+    <string name="stores_sort_steam_rating">Steam değerlendirmesi</string>
     <string name="stores_view_list">Liste görünümü</string>
     <string name="stores_view_cards">Kart görünümü</string>
     <string name="stores_view_capsules">Kapak görünümü</string>

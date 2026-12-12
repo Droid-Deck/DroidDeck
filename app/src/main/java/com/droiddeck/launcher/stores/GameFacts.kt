@@ -32,11 +32,24 @@ object GameFacts {
     fun peekMetacritic(title: String): Lookup<Metacritic>? = peek("metacritic", title)
     fun peekHltb(title: String): Lookup<Hltb>? = peek("hltb", title)
 
-    fun metacritic(context: Context, title: String): Metacritic? =
+    private fun readMetacritic(title: String): (JSONObject) -> Metacritic? =
+        { o -> o.optInt("score").takeIf { it > 0 }?.let { Metacritic(it, o.optString("url").ifEmpty { metacriticSearch(title) }) } }
+
+    fun metacritic(context: Context, title: String, steamAppId: Long? = null): Metacritic? =
         remembered(context, "metacritic", title,
-            read = { o -> o.optInt("score").takeIf { it > 0 }?.let { Metacritic(it, o.optString("url").ifEmpty { metacriticSearch(title) }) } },
+            read = readMetacritic(title),
             write = { o, v -> o.put("score", v.score).put("url", v.url) },
-        ) { searchSteamScore(title) }
+        ) { if (steamAppId != null && steamAppId > 0) steamAppScore(steamAppId) else searchSteamScore(title) }
+
+    /** Remembered answers without going to the network: a stale score still counts, a stale miss does not. */
+    fun cachedMetacritic(context: Context, title: String): Lookup<Metacritic>? = cached(context, "metacritic", title, readMetacritic(title))
+
+    private val readSteamApp: (JSONObject) -> Long? = { o -> o.optLong("appid").takeIf { it > 0 } }
+
+    fun steamApp(context: Context, title: String): Long? =
+        remembered(context, "steam-app", title, read = readSteamApp, write = { o, v -> o.put("appid", v) }) { searchSteamApp(title) }
+
+    fun cachedSteamApp(context: Context, title: String): Lookup<Long>? = cached(context, "steam-app", title, readSteamApp)
 
     fun hltb(context: Context, title: String): Hltb? =
         remembered(context, "hltb", title,
@@ -82,6 +95,21 @@ object GameFacts {
         }
     }
 
+    @Suppress("UNCHECKED_CAST")
+    private fun <T : Any> cached(context: Context, kind: String, title: String, read: (JSONObject) -> T?): Lookup<T>? {
+        val k = key(kind, title)
+        val entry = memory[k] as Entry<T>?
+            ?: runCatching { JSONObject(File(context.filesDir, "game-facts/$kind/${fileName(title)}.json").readText()) }.getOrNull()
+                ?.let { o -> Entry(if (o.optBoolean("none")) null else read(o), o.optLong("at")) }
+                ?.also { memory.putIfAbsent(k, it) }
+        return when {
+            entry == null -> null
+            entry.value != null -> Lookup.Found(entry.value)
+            entry.fresh(System.currentTimeMillis()) -> Lookup.None
+            else -> null
+        }
+    }
+
     private sealed interface Fetched<out T> {
         object Failed : Fetched<Nothing>
         class Answer<T>(val value: T?) : Fetched<T>
@@ -91,27 +119,67 @@ object GameFacts {
 
     private fun fileName(title: String) = TitleMatch.normalize(title).take(80).ifEmpty { "_" + title.hashCode().toUInt() }
 
+    // store.steampowered.com answers 429 past roughly 200 requests in five minutes.
+    private const val STORE_SPACING_MS = 1_200L
+    private val storeLock = Any()
+    private var storeNext = 0L
+    private var storeBackoff = 0L
+
+    private fun storeGet(url: String): String? = synchronized(storeLock) {
+        val wait = storeNext - System.currentTimeMillis()
+        if (wait > 0) Thread.sleep(wait)
+        val body = StoreNet.get(url, timeoutMs = TIMEOUT_MS)
+        storeBackoff = if (body == null) (storeBackoff * 2).coerceIn(5_000L, 60_000L) else 0L
+        storeNext = System.currentTimeMillis() + STORE_SPACING_MS + storeBackoff
+        body
+    }
+
+    private val searches = object : LinkedHashMap<String, Pair<List<JSONObject>, Long>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<List<JSONObject>, Long>>?) = size > 32
+    }
+
+    private fun storeSearch(title: String): List<JSONObject>? {
+        val term = TitleMatch.searchTerm(title)
+        val now = System.currentTimeMillis()
+        synchronized(searches) { searches[term]?.takeIf { now - it.second < 10 * 60 * 1000 }?.let { return it.first } }
+        val body = storeGet("https://store.steampowered.com/api/storesearch/?l=english&cc=US&term=${URLEncoder.encode(term, "UTF-8")}") ?: return null
+        val items = runCatching { JSONObject(body).optJSONArray("items") ?: JSONArray() }.getOrNull() ?: return null
+        val apps = (0 until items.length()).mapNotNull { items.optJSONObject(it) }.filter { it.optString("type") == "app" }
+        synchronized(searches) { searches[term] = apps to now }
+        return apps
+    }
+
     private fun searchSteamScore(title: String): Fetched<Metacritic> {
-        val term = URLEncoder.encode(TitleMatch.searchTerm(title), "UTF-8")
-        val body = StoreNet.get("https://store.steampowered.com/api/storesearch/?l=english&cc=US&term=$term", timeoutMs = TIMEOUT_MS)
-            ?: return Fetched.Failed
+        val apps = storeSearch(title) ?: return Fetched.Failed
+        val scored = apps.filter { (it.optString("metascore").toIntOrNull() ?: 0) > 0 }
+        val best = TitleMatch.pick(title, scored) { listOf(it.optString("name")) }
+        val score = best?.optString("metascore")?.toIntOrNull() ?: return Fetched.Answer(null)
+        return Fetched.Answer(Metacritic(score, metacriticPage(best.optLong("id")) ?: metacriticSearch(title)))
+    }
+
+    private fun searchSteamApp(title: String): Fetched<Long> {
+        val apps = storeSearch(title) ?: return Fetched.Failed
+        return Fetched.Answer(TitleMatch.pick(title, apps) { listOf(it.optString("name")) }?.optLong("id")?.takeIf { it > 0 })
+    }
+
+    private fun appMetacritic(appId: Long): Fetched<JSONObject> {
+        if (appId <= 0) return Fetched.Answer(null)
+        val body = storeGet("https://store.steampowered.com/api/appdetails?appids=$appId&filters=metacritic") ?: return Fetched.Failed
         return runCatching {
-            val items = JSONObject(body).optJSONArray("items") ?: JSONArray()
-            val scored = (0 until items.length()).mapNotNull { items.optJSONObject(it) }
-                .filter { it.optString("type") == "app" && (it.optString("metascore").toIntOrNull() ?: 0) > 0 }
-            val best = TitleMatch.pick(title, scored) { listOf(it.optString("name")) }
-            val score = best?.optString("metascore")?.toIntOrNull() ?: return Fetched.Answer(null)
-            Fetched.Answer(Metacritic(score, metacriticPage(best.optLong("id")) ?: metacriticSearch(title)))
+            val app = JSONObject(body).optJSONObject("$appId") ?: return Fetched.Failed
+            Fetched.Answer(app.takeIf { it.optBoolean("success") }?.optJSONObject("data")?.optJSONObject("metacritic"))
         }.getOrElse { Fetched.Failed }
     }
 
-    private fun metacriticPage(appId: Long): String? {
-        if (appId <= 0) return null
-        val body = StoreNet.get("https://store.steampowered.com/api/appdetails?appids=$appId&filters=metacritic", timeoutMs = TIMEOUT_MS) ?: return null
-        return runCatching {
-            JSONObject(body).optJSONObject("$appId")?.optJSONObject("data")?.optJSONObject("metacritic")?.optString("url")
-                ?.substringBefore('?')?.takeIf { it.startsWith("https://") }
-        }.getOrNull()
+    private fun metacriticUrl(o: JSONObject): String? = o.optString("url").substringBefore('?').takeIf { it.startsWith("https://") }
+
+    private fun metacriticPage(appId: Long): String? = (appMetacritic(appId) as? Fetched.Answer)?.value?.let(::metacriticUrl)
+
+    private fun steamAppScore(appId: Long): Fetched<Metacritic> = when (val got = appMetacritic(appId)) {
+        is Fetched.Failed -> Fetched.Failed
+        is Fetched.Answer -> Fetched.Answer(got.value?.let { o ->
+            o.optInt("score").takeIf { it > 0 }?.let { Metacritic(it, metacriticUrl(o) ?: "") }
+        })
     }
 
     private const val HLTB = "https://howlongtobeat.com"
