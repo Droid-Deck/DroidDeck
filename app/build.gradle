@@ -210,6 +210,9 @@ android {
         release {
             minifyEnabled false
             signingConfig signingConfigs.testkey
+            // TEST ONLY (#3611): the test APK installs beside the real DroidDeck instead of over it.
+            applicationIdSuffix '.zfgtest'
+            resValue 'string', 'app_name', 'DroidDeck ZeroFG Test'
         }
     }
 

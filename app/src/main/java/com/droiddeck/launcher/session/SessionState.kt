@@ -47,6 +47,18 @@ object SessionState {
 
     @Volatile
     var running = false
+    /** Work that ending the process would cut short: a session still starting, or one whose Steam, wine and proot are
+     *  still being swept. Counted, since a new session can start while an earlier one is still being swept and the two
+     *  can finish in either order. The phase alone does not say it: a late startup failure can turn STOPPING into
+     *  FAILED mid-sweep. */
+    private val pendingWork = java.util.concurrent.atomic.AtomicInteger()
+    val busy: Boolean get() = pendingWork.get() > 0
+    fun workStarted() {
+        pendingWork.incrementAndGet()
+    }
+    fun workFinished() {
+        pendingWork.updateAndGet { maxOf(0, it - 1) }
+    }
     /** Zoom level retained across activity recreation for the active session. */
     @Volatile
     var gameZoom = 1.0f

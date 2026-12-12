@@ -17,6 +17,12 @@
 #include <adrenotools/driver.h>
 #include <unistd.h>
 
+namespace {
+// Shared with the hooks through HookImplParams (ADRENOTOOLS_DRIVER_CONTEXT_PRIORITY).
+std::atomic<uint32_t> contextPriority{0};
+std::atomic<uint32_t> contextsRaised{0};
+}
+
 void *adrenotools_open_libvulkan(int dlopenFlags, int featureFlags, const char *tmpLibDir, const char *hookLibDir, const char *customDriverDir, const char *customDriverName, const char *fileRedirectDir, void **userMappingHandle) {
     if (!linkernsbypass_load_status()) {
         __android_log_print( ANDROID_LOG_ERROR, "adrenotools", "Could not load linkernsbypass\n");
@@ -96,7 +102,8 @@ void *adrenotools_open_libvulkan(int dlopenFlags, int featureFlags, const char *
         }
     }()};
 
-    initHookParam(new HookImplParams(featureFlags, tmpLibDir, hookLibDir, customDriverDir, customDriverName, fileRedirectDir, importMapping));
+    initHookParam(new HookImplParams(featureFlags, tmpLibDir, hookLibDir, customDriverDir, customDriverName, fileRedirectDir, importMapping,
+                                     &contextPriority, &contextsRaised));
 
     if (!linkernsbypass_namespace_dlopen("libmain_hook.so", RTLD_GLOBAL, hookNs)) {
         __android_log_print( ANDROID_LOG_ERROR, "adrenotools", "Failed to load libvulkan into the isolated namespace\n");
@@ -104,6 +111,14 @@ void *adrenotools_open_libvulkan(int dlopenFlags, int featureFlags, const char *
    }     
 
     return linkernsbypass_namespace_dlopen_unique("/system/lib64/libvulkan.so", tmpLibDir, dlopenFlags, hookNs);
+}
+
+void adrenotools_set_context_priority(uint32_t priority) {
+    contextPriority.store(priority, std::memory_order_release);
+}
+
+uint32_t adrenotools_context_priority_raised(void) {
+    return contextsRaised.load(std::memory_order_acquire);
 }
 
 

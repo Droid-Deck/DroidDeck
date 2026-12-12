@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,6 +77,14 @@ internal fun FrameGenMenu(
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
+    var gpuPriority by remember { mutableStateOf(FrameGen.gpuPriorityEnabled(context)) }
+    var priorityNeedsRestart by remember { mutableStateOf(FrameGen.gpuPriorityNeedsRestart(context)) }
+    // The menu can open while the compositor is still creating its device, which reads the switch on its way: the
+    // comparison means something only once that device is live, so it is made again then.
+    LaunchedEffect(Unit) {
+        while (!FrameGen.gpuPriorityDeviceLive()) delay(250)
+        priorityNeedsRestart = FrameGen.gpuPriorityNeedsRestart(context)
+    }
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
     if (legacyButtons) {
@@ -126,6 +135,8 @@ internal fun FrameGenMenu(
                     Text(stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
                 }
             }
+            // The switch lives in the in-session menu; after the session stops, the launcher's menu offers the restart.
+            if (priorityNeedsRestart) GpuPriorityRestart(sessionHost)
         }
         return
     }
@@ -269,6 +280,36 @@ internal fun FrameGenMenu(
             }
         }
 
+        // Opt-in, and only with frame generation on (it can always be switched off). The compositor keeps one device for
+        // the whole app process, so the hint says the change applies after DroidDeck restarts.
+        val priorityEnabled = selectedEngine != null || gpuPriority
+        val toggleGpuPriority = {
+            val enabled = !gpuPriority
+            if (FrameGen.setGpuPriority(context, enabled)) gpuPriority = enabled
+            else Toast.makeText(context, R.string.frame_gen_gpu_priority_not_saved, Toast.LENGTH_LONG).show()
+            priorityNeedsRestart = FrameGen.gpuPriorityNeedsRestart(context)
+        }
+        OutlinedButton(
+            onClick = toggleGpuPriority,
+            enabled = priorityEnabled,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                .controllerConfirm(enabled = priorityEnabled, onClick = toggleGpuPriority).frameGenFocus(sessionHost),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (gpuPriority) colors.primary.copy(alpha = 0.16f) else colors.surface,
+                contentColor = if (gpuPriority) colors.primary else colors.onSurface,
+            ),
+        ) {
+            Text(stringResource(R.string.frame_gen_gpu_priority) + if (gpuPriority) " ✓" else "")
+        }
+        Text(
+            stringResource(R.string.frame_gen_gpu_priority_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
+        )
+        if (priorityNeedsRestart) GpuPriorityRestart(sessionHost)
+
         if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
 
         if (sessionHost == null && selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
@@ -295,6 +336,31 @@ internal fun FrameGenMenu(
                 Text(if (sessionHost != null) stringResource(R.string.frame_gen_use_global)
                 else stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
             }
+        }
+    }
+}
+
+// The live compositor device still has the other GPU priority: offer the restart, as the display driver does. In a
+// session the button ends it first (the text says so).
+@Composable
+private fun GpuPriorityRestart(sessionHost: MenuHost?) {
+    val context = LocalContext.current
+    Text(
+        stringResource(if (SessionState.running) R.string.frame_gen_gpu_priority_restart_session else R.string.frame_gen_gpu_priority_restart),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
+    )
+    val activity = context.findActivity()
+    if (activity != null) {
+        val restart = { FrameGen.restartToApply(activity) }
+        OutlinedButton(
+            onClick = restart,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                .controllerConfirm(onClick = restart).frameGenFocus(sessionHost),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Text(stringResource(R.string.gpu_restart_now))
         }
     }
 }
