@@ -926,9 +926,15 @@ object SessionPrefs {
 
     fun setFexChoice(context: Context, choice: FexCatalog.Choice) {
         require(choice.mode in FexCatalog.MODES)
-        prefs(context).edit().putString("fexMode", choice.mode).putString("fexPair", choice.pair)
+        val edit = prefs(context).edit()
+        if (choice != fexChoice(context)) {
+            edit.putString("fexChoiceAt", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date()))
+        }
+        edit.putString("fexMode", choice.mode).putString("fexPair", choice.pair)
             .putString("fexMixLinux", choice.linux).putString("fexMixWindows", choice.windows).commit()
     }
+
+    fun fexChoiceAt(context: Context): String = prefs(context).getString("fexChoiceAt", null).orEmpty()
 
     fun settleGpuDriverMode(context: Context) {
         val p = prefs(context)

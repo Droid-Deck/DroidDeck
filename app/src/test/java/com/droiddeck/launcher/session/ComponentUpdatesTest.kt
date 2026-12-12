@@ -308,10 +308,11 @@ class ComponentUpdatesTest {
             fexTrial(context, closes = 1)
             ComponentUpdater.ensure(context, false)
             SessionPrefs.setFexChoice(context, FexCatalog.Choice())
-            ComponentUpdater.ensure(context, false)
             val tool = "/root/.local/share/Steam/compatibilitytools.d/Proton 10.0/proton waitforexitandrun"
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+            val now = System.currentTimeMillis() + 2000
             File(SessionPrefs.steamRoot(context, "x86_64"), "logs/console_log.txt").appendText(
-                "[2026-12-01 10:05:00] Game process added : AppID 440 \"$tool\"\n[2026-12-01 10:05:05] Game process removed: AppID 440 \"$tool\"\n")
+                "[${fmt.format(java.util.Date(now))}] Game process added : AppID 440 \"$tool\"\n[${fmt.format(java.util.Date(now + 5000))}] Game process removed: AppID 440 \"$tool\"\n")
             ComponentUpdater.ensure(context, false)
             val ls = JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux")
             assertEquals("fex-2612-r24", ls.getString("current"))

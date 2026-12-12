@@ -420,16 +420,17 @@ object ComponentUpdater {
         val mark = ls.optString("logMark")
         val runs = fexRuns(ComponentUpdates.launches(x64, mark), ComponentUpdates.launches(arm64, mark))
         val choice = SessionPrefs.fexChoice(context)
-        val chosen = "${choice.mode}/${choice.pair}/${choice.linux}"
-        val judged = ls.optString("choice", chosen) == chosen
-        ls.put("choice", chosen)
+        val choiceAt = SessionPrefs.fexChoiceAt(context)
         if (runs.isNotEmpty()) {
             ls.put("logMark", runs.maxOf { it.start })
-            if (choice.mode != FexCatalog.AUTO || !judged) return
+            if (choice.mode != FexCatalog.AUTO) return
+        }
+        val autoRuns = runs.filter { it.start >= choiceAt }
+        if (autoRuns.isNotEmpty()) {
             val verdict = ComponentUpdates.judge(ComponentUpdates.Trial(
                 ls.optString("current"), ls.optString("previous"), ls.optString("since"),
                 ls.optJSONObject("booted").texts(), ls.optJSONObject("failed").ints(),
-            ), runs)
+            ), autoRuns)
             ls.put("booted", JSONObject(verdict.booted.entries.toList().takeLast(BOOTED_KEPT).associate { it.key to it.value } as Map<*, *>))
             ls.put("failed", JSONObject(verdict.failed as Map<*, *>))
             if (verdict.rollBack) {
