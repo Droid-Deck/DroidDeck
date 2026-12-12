@@ -1375,6 +1375,10 @@
     <string name="setup_frost_card_transparency_hint">Berapa banyak kertas dinding yang kelihatan melalui kad.</string>
     <string name="setup_low_storage_warning">Beri amaran apabila storan rendah</string>
     <string name="setup_low_storage_warning_hint">Tanya sebelum memulakan Steam apabila ruang kosong kurang daripada 10 GB.</string>
+    <string name="setup_discord_presence">Tunjukkan permainan saya di Discord</string>
+    <string name="setup_discord_presence_hint">Status Discord anda menunjukkan apa yang anda mainkan dalam sesi. Memerlukan aplikasi Discord dipasang dan didaftar masuk pada peranti ini.</string>
+    <string name="discord_presence_steam">Dalam Steam</string>
+    <string name="discord_presence_desktop">Di desktop</string>
     <string name="ctrl_layout">Susun atur</string>
     <string name="ctrl_edit">Sunting</string>
     <string name="ctrl_reset">Tetapkan semula</string>

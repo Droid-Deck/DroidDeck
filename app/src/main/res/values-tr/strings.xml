@@ -1373,6 +1373,10 @@
     <string name="setup_frost_card_transparency_hint">Duvar kâğıdının kartların ardından ne kadar göründüğü.</string>
     <string name="setup_low_storage_warning">Depolama azaldığında uyar</string>
     <string name="setup_low_storage_warning_hint">Boş alan 10 GB\'ın altındayken Steam\'i başlatmadan önce sor.</string>
+    <string name="setup_discord_presence">Oyunumu Discord’da göster</string>
+    <string name="setup_discord_presence_hint">Discord durumun bir oturumda ne oynadığını gösterir. Bu cihazda Discord uygulamasının yüklü ve oturumun açık olması gerekir.</string>
+    <string name="discord_presence_steam">Steam’de</string>
+    <string name="discord_presence_desktop">Masaüstünde</string>
     <string name="ctrl_layout">Düzen</string>
     <string name="ctrl_edit">Düzenle</string>
     <string name="ctrl_reset">Sıfırla</string>

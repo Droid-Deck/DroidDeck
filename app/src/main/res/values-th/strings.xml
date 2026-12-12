@@ -1375,6 +1375,10 @@
     <string name="setup_frost_card_transparency_hint">ปริมาณวอลเปเปอร์ที่มองทะลุการ์ดได้</string>
     <string name="setup_low_storage_warning">เตือนเมื่อพื้นที่เก็บข้อมูลเหลือน้อย</string>
     <string name="setup_low_storage_warning_hint">ถามก่อนเริ่ม Steam เมื่อพื้นที่ว่างน้อยกว่า 10 GB</string>
+    <string name="setup_discord_presence">แสดงเกมของฉันบน Discord</string>
+    <string name="setup_discord_presence_hint">สถานะ Discord ของคุณจะแสดงเกมที่คุณเล่นอยู่ในเซสชัน ต้องติดตั้งและลงชื่อเข้าใช้แอป Discord บนอุปกรณ์นี้</string>
+    <string name="discord_presence_steam">อยู่ใน Steam</string>
+    <string name="discord_presence_desktop">อยู่บนเดสก์ท็อป</string>
     <string name="ctrl_layout">การจัดวาง</string>
     <string name="ctrl_edit">แก้ไข</string>
     <string name="ctrl_reset">รีเซ็ต</string>

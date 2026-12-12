@@ -1381,6 +1381,10 @@
     <string name="setup_frost_card_transparency_hint">Колко от тапета се вижда през картите.</string>
     <string name="setup_low_storage_warning">Предупреждение при малко място</string>
     <string name="setup_low_storage_warning_hint">Питай преди стартиране на Steam, когато свободното място е под 10 GB.</string>
+    <string name="setup_discord_presence">Показвай играта ми в Discord</string>
+    <string name="setup_discord_presence_hint">Статусът ви в Discord показва какво играете в сесията. Нужно е приложението Discord да е инсталирано и да сте влезли в него на това устройство.</string>
+    <string name="discord_presence_steam">В Steam</string>
+    <string name="discord_presence_desktop">На работния плот</string>
     <string name="ctrl_layout">Разположение</string>
     <string name="ctrl_edit">Редактиране</string>
     <string name="ctrl_reset">Нулиране</string>

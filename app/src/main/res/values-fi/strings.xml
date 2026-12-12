@@ -1381,6 +1381,10 @@
     <string name="setup_frost_card_transparency_hint">Kuinka paljon taustakuvaa näkyy korttien läpi.</string>
     <string name="setup_low_storage_warning">Varoita, kun tallennustila on vähissä</string>
     <string name="setup_low_storage_warning_hint">Kysy ennen Steamin käynnistämistä, kun vapaata tilaa on alle 10 Gt.</string>
+    <string name="setup_discord_presence">Näytä pelini Discordissa</string>
+    <string name="setup_discord_presence_hint">Discord-tilasi näyttää, mitä pelaat istunnossa. Vaatii Discord-sovelluksen asennettuna ja kirjautuneena tällä laitteella.</string>
+    <string name="discord_presence_steam">Steamissa</string>
+    <string name="discord_presence_desktop">Työpöydällä</string>
     <string name="ctrl_layout">Asettelu</string>
     <string name="ctrl_edit">Muokkaa</string>
     <string name="ctrl_reset">Palauta</string>
