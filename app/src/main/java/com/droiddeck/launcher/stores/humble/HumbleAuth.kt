@@ -50,9 +50,11 @@ internal object HumbleAuth {
     /** Keeps a new sign-in; throws, keeping nothing, when it cannot be stored encrypted. */
     fun save(context: Context, cookies: Map<String, String>, email: String, userAgent: String) {
         synchronized(lock) {
+            val before = account(context)?.optString("username").orEmpty()
             StoreAccounts.write(context.applicationContext, Store.HUMBLE, record(cookies, email, userAgent))
             generation++
             jar = LinkedHashMap(cookies)
+            if (!before.equals(email, ignoreCase = true)) HumbleLibrary.forgetAccount(context.applicationContext)
         }
     }
 

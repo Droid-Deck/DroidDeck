@@ -17,7 +17,8 @@ Cookies a response sets are folded back into the stored set, but only into the s
 (`HumbleAuth.generation` changes on every sign-in and sign-out). The account file is written only when the Android
 Keystore can seal it; Humble has no plaintext fallback. A `401`/`403`, `not_authenticated` from the link action, or a
 `whoami` that answers without a session marks the sign-in expired; no answer at all (offline, a server error) is a failed
-sync, not an expired one. A sync or update check started before a sign-out publishes nothing afterwards.
+sync, not an expired one. A sync or update check started before a sign-out or a new sign-in publishes nothing afterwards, and signing in as
+another account drops the old account's download lists and cached library (`HumbleLibrary.forgetAccount`).
 
 ## Server actions
 
@@ -85,7 +86,8 @@ Linux game is not started through Proton when Steam is off (`NoSteamLaunch`), an
 install is skipped. The live compat reconciler (`droiddeck-steam-compat`) reads the same listing (`DD_ADDED_GAMES`,
 `steam-compatibility.linux_shortcuts`), so it does not move those shortcuts back to Proton while Steam runs. Both keep the
 apps they put on the Linux tool in the compat state (`"linux"`): when an install switches to its Windows build, the
-shortcut returns to the default Proton, while a Linux tool the user picked for another app is left alone. This is the design of [@FX192](https://github.com/FX192)'s itch.io Linux PR
+shortcut returns to the default Proton, while a Linux tool the user picked for another app is left alone. A shortcut the
+running client refuses keeps its record until the client answers for it again. This is the design of [@FX192](https://github.com/FX192)'s itch.io Linux PR
 ([#1589](https://github.com/Droid-Deck/DroidDeck/pull/1589)), applied to any store.
 
 ## Updates

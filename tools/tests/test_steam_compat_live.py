@@ -303,6 +303,19 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(state["linux"], [])
         self.assertEqual(state["auto"].get("3723230429"), TOOL)
 
+    def test_a_refused_linux_shortcut_keeps_its_record_until_steam_answers(self):
+        listing = Path(self.tmp.name) / "added.json"
+        listing.write_text(json.dumps([{"appid": 3723230429, "exe": "/x/W.exe"}]))
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "linux": ["3723230429"]}))
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(listing)}):
+            refused = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": "droiddeck-fex"}, [TOOL, TOOL_11], refused={"3723230429"})
+            state = self.reconcile(refused)
+            self.assertEqual(state["linux"], ["3723230429"])
+            page = FakePage(refused.mapping, [TOOL, TOOL_11])
+            state = self.reconcile(page)
+        self.assertEqual(page.mapping["3723230429"], TOOL)
+        self.assertEqual(state["linux"], [])
+
     def test_without_a_listing_the_linux_record_is_kept(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": "droiddeck-fex"}, [TOOL, TOOL_11])
         (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "linux": ["3723230429"]}))

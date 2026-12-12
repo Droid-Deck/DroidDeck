@@ -47,7 +47,7 @@ internal object HumbleLibrary {
     }
 
     /** Best effort: a cache that cannot be written (storage full) only means those pages are read again. */
-    private fun saveDetails(context: Context, details: Map<String, Cached>, session: Int) = synchronized(lock) {
+    internal fun saveDetails(context: Context, details: Map<String, Cached>, session: Int) = synchronized(lock) {
         if (session != HumbleAuth.generation) return@synchronized
         runCatching { writeDetails(context, details) }.onFailure { StoresState.logLine("Humble: could not keep the download lists: ${it.javaClass.simpleName}") }
     }
@@ -67,6 +67,16 @@ internal object HumbleLibrary {
         synchronized(lock) { detailsFile(context).delete() }
     }
 
+    /**
+     * Drops another account's library after a sign-in replaced it. Called after [HumbleAuth.generation] changed, under the
+     * same locks the writers check it under, so a write of the old account either lands before this or not at all.
+     */
+    fun forgetAccount(context: Context) {
+        clear(context)
+        StoreLibraryCache.clear(context, Store.HUMBLE)
+        StoresState.post { StoresState.library.remove(Store.HUMBLE) }
+    }
+
     fun reset() {
         syncedAt = 0L
     }
@@ -79,6 +89,7 @@ internal object HumbleLibrary {
         try {
             if (!HumbleAuth.signedIn(app)) {
                 StoresState.post {
+                    if (!current()) return@post
                     StoresState.status.remove(Store.HUMBLE)
                     StoresState.problems[Store.HUMBLE] = app.getString(R.string.stores_sync_sign_in)
                 }
@@ -96,17 +107,18 @@ internal object HumbleLibrary {
             val entries = try {
                 HumbleApi.libraryItems(app)
             } catch (e: HumbleApi.SessionExpired) {
-                if (current()) expired(app)
+                expired(app, session)
                 return
             } catch (e: Exception) {
                 StoresState.logLine("Humble: library list failed: ${e.javaClass.simpleName} ${e.message.orEmpty().take(160)}")
                 if (!current()) return
                 val check = HumbleAuth.check(app)
                 if (check.reached && check.email == null) {
-                    expired(app)
+                    expired(app, session)
                     return
                 }
                 StoresState.post {
+                    if (!current()) return@post
                     StoresState.status.remove(Store.HUMBLE)
                     StoresState.problems[Store.HUMBLE] = app.getString(R.string.stores_sync_failed)
                 }
@@ -136,10 +148,12 @@ internal object HumbleLibrary {
         }
     }
 
-    private fun expired(app: Context) {
+    private fun expired(app: Context, session: Int) {
+        if (session != HumbleAuth.generation) return
         StoresState.logLine("Humble: the session has expired")
-        StoresState.markSignInExpired(Store.HUMBLE)
         StoresState.post {
+            if (session != HumbleAuth.generation) return@post
+            StoresState.expired[Store.HUMBLE] = true
             StoresState.status.remove(Store.HUMBLE)
             StoresState.problems[Store.HUMBLE] = app.getString(R.string.stores_sync_sign_in)
         }
@@ -178,7 +192,7 @@ internal object HumbleLibrary {
             pool.shutdownNow()
         }
         saveDetails(app, details, session)
-        if (expired.get() && session == HumbleAuth.generation) expired(app)
+        if (expired.get()) expired(app, session)
     }
 
     /** Refreshes one entry's downloads, for an install or an update check. */
