@@ -128,6 +128,12 @@ What it does, per feature:
   - Pipelines and `vkCmdSetColorBlendEquationEXT` both.
   - Why alpha: output 0's color is the paint, its alpha is the usual coverage. Per-channel coverage collapses to one value; blending stays plain alpha blending, not tinted by the paint.
 
+Limits the layer lowers:
+- `maxBoundDescriptorSets`: at most 8 on ARM's driver (vendor 0x13B5), whatever the driver reports.
+  - The Mali-G715 driver on a Pixel 9 Pro XL accepts a vkd3d-proton pipeline layout of 10 sets and then crashes the render server in `vkCreatePipelineLayout` (`hal::halp::resource_table_layout::init`, fault address `0x900000018`).
+  - The function keeps one 32-bit value per set in an 8-entry stack array. Entries 8 and 9 overwrite the first set layout pointer with `0x0000000900000008`, which `init` then reads.
+  - vkd3d-proton checks `maxBoundDescriptorSets` before it creates a layout (`vkd3d_create_pipeline_layout`), so with 8 it fails that root signature with an error instead.
+
 The SPIR-V version the driver gets:
 - The phone's own driver compiles the guest's SPIR-V, and its compiler is old: on the MT6897
   Mali-G615 (r44p1, "Vulkan 1.3.247") it dies with a null read in `cmpbe_v2_compile_multiple_shaders`
