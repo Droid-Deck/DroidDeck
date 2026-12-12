@@ -2237,13 +2237,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private var systemBarsShown = false
-    // An open step keeps the bars until it closes: its pop-out is placed against where its pill was when it opened.
+    private var touchHeld = false
+
+    // A step's pop-out is placed against where its pill was when it opened, so the bars must not move the
+    // launcher while one is open, nor while a finger is down.
+    private fun stepOpen() = com.droiddeck.launcher.ui.Steps.step != null || com.droiddeck.launcher.ui.StoresMotion.step != null
+
     private val rehideSystemBars = Runnable {
-        if (com.droiddeck.launcher.ui.Steps.step != null || com.droiddeck.launcher.ui.StoresMotion.step != null) {
-            scheduleSystemBarsRehide()
-        } else {
-            applyLauncherFullscreen()
-        }
+        if (touchHeld || stepOpen()) scheduleSystemBarsRehide() else applyLauncherFullscreen()
     }
 
     private fun scheduleSystemBarsRehide() {
@@ -2254,9 +2255,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun watchSystemBars() {
         @Suppress("DEPRECATION")
         window.decorView.setOnSystemUiVisibilityChangeListener { visibility ->
-            systemBarsShown = visibility and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION == 0 &&
+            val shown = visibility and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION == 0 &&
                 launcherFullscreenMode.hidesSystemBars(resources.configuration.orientation)
-            if (systemBarsShown) scheduleSystemBarsRehide()
+            if (shown && !systemBarsShown) {
+                com.droiddeck.launcher.ui.Steps.fold()
+                com.droiddeck.launcher.ui.StoresMotion.fold()
+            }
+            systemBarsShown = shown
+            if (shown) scheduleSystemBarsRehide()
         }
     }
 
@@ -2268,7 +2274,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 com.droiddeck.launcher.ui.ScreenTaps.count++
-                if (systemBarsShown) scheduleSystemBarsRehide()
+                touchHeld = true
                 touchDownX = event.rawX
                 touchDownY = event.rawY
                 touchDragged = false
@@ -2278,6 +2284,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 kotlin.math.hypot(event.rawX - touchDownX, event.rawY - touchDownY) > ViewConfiguration.get(this).scaledTouchSlop
             ) touchDragged = true
             MotionEvent.ACTION_CANCEL -> touchDragged = true
+        }
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            touchHeld = false
+            if (systemBarsShown) scheduleSystemBarsRehide()
         }
         val handled = super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP) leaveTextFieldOnOutsideTap(event)
