@@ -5,6 +5,7 @@ import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
 import com.droiddeck.launcher.core.LogRedactor
+import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.runtime.BattleNet
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import org.json.JSONArray
@@ -25,6 +26,7 @@ import java.nio.channels.SeekableByteChannel
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardOpenOption
@@ -221,7 +223,7 @@ internal object EnhancedSessionLogShare {
             Category.values().map { category ->
                 val budget = budgets.getValue(category)
                 val records = ArrayList<Record>()
-                val selected = candidates.filter { it.category == category }
+                val selected = candidates.filter { it.category == category }.sortedBy(::sharePriority)
                 val zip = File(out, "DroidDeck-${folder.name}-${category.suffix}.zip")
                 ZipOutputStream(zip.outputStream().buffered()).use { archive ->
                     val names = HashSet<String>()
@@ -268,7 +270,7 @@ internal object EnhancedSessionLogShare {
         val out = outputDirectory.apply { deleteRecursively(); mkdirs() }
         val redactionLearningComplete = LogRedactor.learnFromRuntime(LinuxRuntime.rootDir(context))
         val discovery = collect(context, folder, limits.maxDiscoveredFiles, legacy = true)
-        val candidates = discovery.candidates.filter { it.linePrefix == null }
+        val candidates = discovery.candidates.filter { it.linePrefix == null }.sortedBy(::sharePriority)
         if (candidates.isEmpty()) {
             out.deleteRecursively()
             return null
@@ -616,7 +618,8 @@ internal object EnhancedSessionLogShare {
         redactionLearningComplete: Boolean,
     ) {
         val entries = JSONArray()
-        records.take(MAX_MANIFEST_RECORDS).forEach { record ->
+        val (discovery, rest) = records.partition { it.origin == "discovery" }
+        (discovery + rest).take(MAX_MANIFEST_RECORDS).forEach { record ->
             entries.put(JSONObject().apply {
                 put("entry", record.entry)
                 put("origin", record.origin)
@@ -680,6 +683,15 @@ internal object EnhancedSessionLogShare {
                 categoryCounts[category] = (categoryCounts[category] ?: 0) + 1
             }
         }
+        fun addRecentLogs(root: File, entryPrefix: String, origin: String) {
+            val scan = walk(root, remaining(maxFiles, out.size))
+            truncated = truncated || scan.truncated
+            partial = partial || scan.partial
+            val base = root.toPath().toAbsolutePath().normalize()
+            scan.files.asSequence().filter { recent(it) && it.name.endsWith(".log", true) }.forEach { file ->
+                add(file, root, "$entryPrefix/${base.relativize(file.toPath().toAbsolutePath().normalize()).joinToString("/")}", origin)
+            }
+        }
         CRITICAL_SESSION_FILES.forEach { name ->
             File(folder, name).takeIf { it.exists() }?.let { add(it, folder, "${folder.name}/$name", "session-critical") }
         }
@@ -697,15 +709,6 @@ internal object EnhancedSessionLogShare {
                 Category.GAMES, "DROIDDECK_DIAGNOSTICS event=game_",
             )
         }
-        if (SessionPaths.current()?.canonicalFile == folder.canonicalFile && !File(folder, "steam").exists()) {
-            val steam = File(SessionPrefs.activeSteamRoot(context), "logs")
-            val scan = directFiles(steam, remaining(maxFiles, out.size))
-            truncated = truncated || scan.truncated
-            partial = partial || scan.partial
-            scan.files.forEach {
-                add(it, steam, "${folder.name}/steam/${it.name}", "live-steam")
-            }
-        }
         val logs = LinuxRuntime.logDir(context)
         for ((name, root) in listOf(SessionLogShare.STORES_DIR to File(logs, SessionLogShare.STORES_DIR), SessionPaths.TOOLS_DIR to File(logs, SessionPaths.TOOLS_DIR))) {
             val scan = directFiles(root, STORE_LOG_SCAN)
@@ -722,16 +725,7 @@ internal object EnhancedSessionLogShare {
                 add(source.file, source.root, source.entry, "battlenet")
             }
         } else {
-            battleNetRoots(context).forEach { (prefix, root) ->
-                val scan = walk(root, remaining(maxFiles, out.size))
-                truncated = truncated || scan.truncated
-                partial = partial || scan.partial
-                scan.files.asSequence().filter { recent(it) && it.name.endsWith(".log", true) }
-                    .forEach { file ->
-                        val relative = root.toPath().toAbsolutePath().normalize().relativize(file.toPath().toAbsolutePath().normalize()).joinToString("/")
-                        add(file, root, "battlenet/$prefix/$relative", "battlenet")
-                    }
-            }
+            battleNetRoots(context).forEach { (prefix, root) -> addRecentLogs(root, "battlenet/$prefix", "battlenet") }
         }
         val sessionScan = walk(folder, remaining(maxFiles, out.size))
         truncated = truncated || sessionScan.truncated
@@ -742,7 +736,26 @@ internal object EnhancedSessionLogShare {
             if (relative == EnhancedDiagnostics.MANIFEST_FILE) return@forEach
             add(file, folder, "${folder.name}/$relative", "session")
         }
+        val antiCheat = antiCheatRoots(context)
+        partial = partial || antiCheat.partial
+        antiCheat.roots.forEach { (appId, root) -> addRecentLogs(root, "anticheat/$appId", "anticheat") }
+        if (SessionPaths.current()?.canonicalFile == folder.canonicalFile && !File(folder, "steam").exists()) {
+            val steam = File(SessionPrefs.activeSteamRoot(context), "logs")
+            val scan = directFiles(steam, remaining(maxFiles, out.size))
+            truncated = truncated || scan.truncated
+            partial = partial || scan.partial
+            scan.files.forEach {
+                add(it, steam, "${folder.name}/steam/${it.name}", "live-steam")
+            }
+        }
         return CollectionResult(out.values.toList(), truncated, partial)
+    }
+
+    private fun sharePriority(candidate: Candidate): Int = when {
+        candidate.origin == "session-critical" -> 0
+        candidate.origin == "session" && candidate.category == Category.GAMES -> 1
+        candidate.origin == "anticheat" -> 2
+        else -> 3
     }
 
     private fun remaining(maxFiles: Int, found: Int): Int = (maxFiles - found + 1).coerceAtLeast(0)
@@ -815,6 +828,39 @@ internal object EnhancedSessionLogShare {
         }
         return ScanResult(files, truncated, partial)
     }
+
+    private class AntiCheatRoots(val roots: List<Pair<String, File>>, val partial: Boolean)
+
+    private fun antiCheatRoots(context: Context): AntiCheatRoots {
+        var partial = false
+        val seen = HashSet<String>()
+        val dirs = runCatching { Library.compatdataDirs(context) }.getOrElse { partial = true; emptyList() }
+        val roots = dirs.flatMapIndexed { library, compatdata ->
+            val prefixes = compatdata.listFiles() ?: run { partial = true; emptyArray() }
+            prefixes.filter { !Files.isSymbolicLink(it.toPath()) }.mapNotNull { prefix ->
+                val appId = steamAppId(prefix.name) ?: return@mapNotNull null
+                val root = File(prefix, EAC_LOG_DIR)
+                val directory = try {
+                    Files.readAttributes(root.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).isDirectory
+                } catch (_: NoSuchFileException) {
+                    false
+                } catch (_: Exception) {
+                    partial = true
+                    false
+                }
+                if (!directory) return@mapNotNull null
+                val base = "$appId/library${library + 1}"
+                val key = base.takeIf { seen.add(it) } ?: "$base-${prefix.name}".takeIf { seen.add(it) }
+                if (key != null) key to root else { partial = true; null }
+            }
+        }
+        return AntiCheatRoots(roots, partial)
+    }
+
+    private fun steamAppId(name: String): String? =
+        name.takeIf { SIGNED_APP_ID.matches(it) }?.toLongOrNull()
+            ?.takeIf { it in Int.MIN_VALUE.toLong()..0xffffffffL }
+            ?.let { (it and 0xffffffffL).toString() }
 
     private fun battleNetRoots(context: Context): List<Pair<String, File>> {
         val drive = File(BattleNet.prefix(context), "pfx/drive_c")
@@ -922,7 +968,9 @@ internal object EnhancedSessionLogShare {
         val normalized = name.replace('\\', '/').trimStart('/')
         val parts = normalized.split('/')
         if (normalized.isEmpty() || parts.any { it.isEmpty() || it == "." || it == ".." }) return null
-        return parts.joinToString("/") { safeComponent(it) }
+        return parts.mapIndexed { index, part ->
+            if (index == 1 && parts[0] == "anticheat" && APP_ID.matches(part)) part else safeComponent(part)
+        }.joinToString("/")
     }
 
     private fun safeComponent(value: String): String {
@@ -935,30 +983,35 @@ internal object EnhancedSessionLogShare {
 
     private fun category(entry: String): Category {
         val value = entry.lowercase(Locale.US)
-        if (value.startsWith("battlenet/") || value.startsWith("stores/") || value.startsWith("tools/") ||
+        if (value.startsWith("battlenet/") || value.startsWith("anticheat/") || value.startsWith("stores/") || value.startsWith("tools/") || value.startsWith("rpcs3/") ||
             value.contains("droiddeck-esync/") || GAME_LOG.matches(value.substringAfterLast('/')) ||
-            listOf("proton", "wine", "dxvk", "vkd3d", "battle.net", "game-debug").any(value::contains)) return Category.GAMES
+            listOf("proton", "wine", "dxvk", "vkd3d", "battle.net", "game-debug", "bionic").any(value::contains)) return Category.GAMES
         if (listOf("wayland", "gamescope", "xwayland", "vulkan", "gpu", "mesa", "egl", "glx", "drm", "compositor", "frame-trace").any(value::contains)) return Category.GRAPHICS
         return Category.SESSION
     }
 
     private val GAME_LOG = Regex("steam-[0-9]+\\.(log|txt)")
     private val KNOWN_COMPONENTS = setOf(
-        "steam", "graphics", "games", "battlenet", "client", "agent", "setup", "stores", "tools",
+        "steam", "graphics", "games", "battlenet", "anticheat", "anticheatlauncher.log", "client", "agent", "setup", "stores", "tools",
         "droiddeck", "droiddeck-esync", "session.log", "app.log", "wayland.log", "audio.log",
         "device.txt", "network.txt", "events.jsonl", "memory.csv", "capture.json", "crash.log",
         "frame-trace.log", "process-trace.log", "game-lifecycle.log", "launches.log", "tools.tsv", "wanted.tsv", "prefixes.json",
-        "battlenet.log", "spawned.log", "flatpak-install.log", "cef_log.txt", "cef_log.previous.txt",
+        "battlenet.log", "spawned.log", "flatpak-install.log", "cef_log.txt", "cef_log.previous.txt", "droiddeck-bionic.log",
         "console_log.txt", "webhelper_js.txt", "controller_support.txt", "systemperfmanager.txt",
+        "rpcs3", "RPCS3.log",
     )
     private val KNOWN_COMPONENT_PATTERNS = listOf(
         Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{2,}-[a-z0-9-]{1,24}"),
         Regex("steam-[0-9]+\\.(?:log|txt)"),
+        Regex("library[0-9]+(?:--?[0-9]{1,10})?"),
         Regex("(?:battle\\.net-[0-9]+|battle\\.net-setup-[0-9]+|Agent-[0-9]+)\\.log"),
         Regex("(?:Agent\\.[0-9]+|bna_[0-9]+)"),
         Regex("stores-[0-9]{4}-[0-9]{2}-[0-9]{2}\\.log"),
+        Regex("library[0-9]{1,3}"),
         Regex("entry-[0-9a-f]{16}(?:\\.[a-z0-9]{1,8})?"),
     )
+    private val APP_ID = Regex("[0-9]{1,10}")
+    private val SIGNED_APP_ID = Regex("-?[0-9]{1,10}")
     private val SAFE_SUFFIX = Regex("\\.[A-Za-z0-9]{1,8}$")
     private val CRITICAL_SESSION_FILES = listOf(
         "session.log", "app.log", "wayland.log", "audio.log", "device.txt", "network.txt",
@@ -966,6 +1019,7 @@ internal object EnhancedSessionLogShare {
     )
     private const val RECENT_MILLIS = 7L * 24 * 60 * 60 * 1000
     private const val STORE_LOG_SCAN = 512
+    private const val EAC_LOG_DIR = "pfx/drive_c/users/steamuser/AppData/Roaming/EasyAntiCheat"
     private const val COPY_BUFFER_BYTES = 64 * 1024
     private const val TRACE_SCAN_BYTES = 16L * 1024 * 1024
     private const val LEGACY_LOG_MAX_BYTES = 8L * 1024 * 1024

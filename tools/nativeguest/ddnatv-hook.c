@@ -41,6 +41,7 @@
 #include <elf.h>
 #include <sys/sendfile.h>
 #include <sys/mman.h>
+#include <semaphore.h>
 #include <sched.h>
 #include <time.h>
 #include <sys/xattr.h>
@@ -70,17 +71,23 @@
 // the static functions of earlier ones).
 #include "hook/syscalls.c"
 #include "hook/paths.c"
+#include "hook/procpids.c"
 #include "hook/hardlinks.c"
+#include "hook/clockshift.c"
 #include "hook/signals.c"
 #include "hook/setup.c"
 #include "hook/files.c"
+#include "hook/watches.c"
 #include "hook/fileops.c"
 #include "hook/identity.c"
+#include "hook/kept.c"
 #include "hook/privileged.c"
 #include "hook/env.c"
+#include "hook/loader_patch.c"
 #include "hook/exec_probe.c"
 #include "hook/static_programs.c"
 #include "hook/go_programs.c"
+#include "hook/handoff.c"
 #include "hook/exec.c"
 #include "hook/net.c"
 #include "hook/sockets.c"

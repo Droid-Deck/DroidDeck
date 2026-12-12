@@ -67,13 +67,14 @@ object CompositorHost {
         outputHeight: Int,
         refreshHz: Float,
         fpsLimit: Int,
+        layerFpsLimit: Int = fpsLimit,
     ): Boolean {
         WaylandCompositor.nativeSetClockControl(java.io.File(context.filesDir, "${com.droiddeck.launcher.runtime.LinuxRuntime.DIR}/tmp/.dd-clock").path)
         ownVsyncThread = SessionPrefs.vsyncThread(context)
         WaylandCompositor.nativeSetRenderOnCommit(SessionPrefs.renderOnCommit(context))
         blackFrameInsertion = SessionPrefs.blackFrameInsertion(context)
         WaylandCompositor.nativeSetBlackFrameInsertion(blackFrameInsertion)
-        pace(refreshHz, fpsLimit)
+        pace(refreshHz, fpsLimit, layerFpsLimit)
         if (!SessionState.running) WaylandCompositor.nativeSetOutputSize(outputWidth, outputHeight)
         if (started) {
             attached = surface
@@ -84,7 +85,7 @@ object CompositorHost {
         com.droiddeck.launcher.gpu.TpUbwcHint.applyToProcess(context)
         WaylandCompositor.nativeStartWithSurface(
             surface, xdgRuntimeDir, driverPath, libraryName, nativeLibDir,
-            SessionPrefs.androidDriver(context).isEmpty(),
+            SessionPrefs.displayDriverFromAuto(context),
         )
         attached = surface
         started = true
@@ -95,23 +96,23 @@ object CompositorHost {
     private var blackFrameInsertion = false
     private var pictureHolds = 0
 
-    private fun pace(refreshHz: Float, fpsLimit: Int) {
+    private fun pace(refreshHz: Float, fpsLimit: Int, layerFpsLimit: Int) {
         WaylandCompositor.nativeSetFpsLimit(fpsLimit)
-        WaylandCompositor.nativeSetLayerFrameRate(if (fpsLimit > 0 && !blackFrameInsertion) fpsLimit.toFloat() else refreshHz)
+        WaylandCompositor.nativeSetLayerFrameRate(SessionPrefs.layerFrameRate(layerFpsLimit, refreshHz, blackFrameInsertion))
         WaylandCompositor.nativeSetOutputRefreshRate(refreshHz)
         SessionState.refreshHz = refreshHz
     }
 
     @Synchronized
-    fun updatePacing(refreshHz: Float, fpsLimit: Int) {
-        if (started) pace(refreshHz, fpsLimit)
+    fun updatePacing(refreshHz: Float, fpsLimit: Int, layerFpsLimit: Int = fpsLimit) {
+        if (started) pace(refreshHz, fpsLimit, layerFpsLimit)
     }
 
     @Synchronized
-    fun setBlackFrameInsertion(on: Boolean, refreshHz: Float, fpsLimit: Int) {
+    fun setBlackFrameInsertion(on: Boolean, refreshHz: Float, fpsLimit: Int, layerFpsLimit: Int = fpsLimit) {
         blackFrameInsertion = on
         WaylandCompositor.nativeSetBlackFrameInsertion(on)
-        if (started) pace(refreshHz, fpsLimit)
+        if (started) pace(refreshHz, fpsLimit, layerFpsLimit)
     }
 
     /** Presents only pictures until the matching release; false when nothing is strobing. */

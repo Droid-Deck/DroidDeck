@@ -91,7 +91,8 @@ internal class FrameStats {
 
     @Synchronized
     fun graph(out: FloatArray): Long {
-        for (i in 0 until GRAPH_FRAMES) out[i] = graph[(graphHead + i) % GRAPH_FRAMES]
+        graph.copyInto(out, startIndex = graphHead)
+        graph.copyInto(out, destinationOffset = GRAPH_FRAMES - graphHead, endIndex = graphHead)
         return graphFrames
     }
 
@@ -131,9 +132,7 @@ internal class FrameStats {
         synchronized(this) {
             if (cachedLows !== Lows.EMPTY && nowNs - cachedLowsNs < LOWS_RECOMPUTE_NS) return cachedLows
             if (lowsSize < 2) return Lows.EMPTY
-            copy = LongArray(lowsSize)
-            val start = (lowsHead - lowsSize + LOWS_FRAMES) % LOWS_FRAMES
-            for (i in 0 until lowsSize) copy[i] = lowsRing[(start + i) % LOWS_FRAMES]
+            copy = lowsRing.copyOf(lowsSize)
         }
         copy.sort()
         fun at(p: Double): Float {
@@ -183,6 +182,8 @@ internal class GameFrameFeed(
         private set
     @Volatile var steamFocused = false
         private set
+    @Volatile var steamFocusKnown = false
+        private set
     @Volatile var pid = 0
         private set
     @Volatile var outputWidth = 0
@@ -198,10 +199,16 @@ internal class GameFrameFeed(
         val compositorAdded = compositorFrames != seenCompositorFrames
         seenCompositorFrames = compositorFrames
         if (handle == 0L) {
-            if (nowNs < nextOpenNs) return compositorAdded
+            if (nowNs < nextOpenNs) {
+
+                return compositorAdded
+            }
             nextOpenNs = nowNs + REOPEN_NS
             handle = runCatching { HudFrames.nativeOpen(file.path) }.getOrDefault(0L)
-            if (handle == 0L) return compositorAdded
+            if (handle == 0L) {
+
+                return compositorAdded
+            }
             HudFrames.nativePoll(handle, frametimes, times)
         }
         val n = HudFrames.nativePoll(handle, frametimes, times)
@@ -219,6 +226,7 @@ internal class GameFrameFeed(
             fromGamescope = false
         }
         if (n <= 0 && nowNs - maxOf(lastRingFrameNs, nextOpenNs - REOPEN_NS) > STALE_NS) close()
+
         if (nowNs - lastInfoNs >= INFO_NS) {
             lastInfoNs = nowNs
             readInfo()
@@ -250,6 +258,7 @@ internal class GameFrameFeed(
     }
 
     fun close() {
+        fromGamescope = false
         if (handle != 0L) HudFrames.nativeClose(handle)
         handle = 0L
     }
@@ -265,6 +274,7 @@ internal class GameFrameFeed(
         outputHeight = info[2]
         refreshMilliHz = info[3]
         steamFocused = info[4] != 0
+        steamFocusKnown = true
         engine = engineLabel(name)
     }
 

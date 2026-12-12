@@ -240,31 +240,60 @@ static void clear_dns_redirect(int fd) {
 int close(int fd) {
     static int (*orig_close)(int) = NULL;
     if (!orig_close) orig_close = (int (*)(int))dlsym(RTLD_NEXT, "close");
+    uint64_t ticket = kept_close_begin();
     // The ARM translator's memory file (privileged.c): left open, as if it were closed
-    if (g_kept_fd_count > 0 && is_kept_fd(fd)) return 0;
+    if (kept_any() > 0 && is_kept_fd(fd)) {
+        kept_close_end(ticket);
+        return 0;
+    }
     clear_dns_redirect(fd);
     set_chosen_port_fd(fd, 0);
-    return orig_close ? orig_close(fd) : -1;
+    forget_proc_root_fd(fd);
+    int r = orig_close ? orig_close(fd) : -1;
+    int saved = errno;
+    kept_close_end(ticket);
+    errno = saved;
+    return r;
 }
 
 int dup2(int oldfd, int newfd) {
     static int (*orig_dup2)(int, int) = NULL;
     if (!orig_dup2) orig_dup2 = (int (*)(int, int))dlsym(RTLD_NEXT, "dup2");
+    int pidfd_from = -1, locked = 0;
     if (oldfd != newfd) {
+        // the bookkeeping's own locks before the pidfd's: its holder waits on nothing else
         clear_dns_redirect(newfd);
         set_chosen_port_fd(newfd, is_chosen_port_fd(oldfd));
+        locked = ddh_parent_pidfd_lock(newfd);
+        pidfd_from = ddh_parent_pidfd_moves(newfd);
     }
-    return orig_dup2 ? orig_dup2(oldfd, newfd) : -1;
+    int ret = orig_dup2 ? orig_dup2(oldfd, newfd) : -1;
+    ddh_parent_pidfd_settle(pidfd_from, ret >= 0);
+    int saved = errno;
+    ddh_parent_pidfd_unlock(locked);
+    errno = saved;
+    if (ret >= 0) copy_proc_root_fd(oldfd, ret);
+    return ret;
 }
 
 int dup3(int oldfd, int newfd, int flags) {
     static int (*orig_dup3)(int, int, int) = NULL;
     if (!orig_dup3) orig_dup3 = (int (*)(int, int, int))dlsym(RTLD_NEXT, "dup3");
+    int pidfd_from = -1, locked = 0;
     if (oldfd != newfd) {
+        // the bookkeeping's own locks before the pidfd's: its holder waits on nothing else
         clear_dns_redirect(newfd);
         set_chosen_port_fd(newfd, is_chosen_port_fd(oldfd));
+        locked = ddh_parent_pidfd_lock(newfd);
+        pidfd_from = ddh_parent_pidfd_moves(newfd);
     }
-    return orig_dup3 ? orig_dup3(oldfd, newfd, flags) : -1;
+    int ret = orig_dup3 ? orig_dup3(oldfd, newfd, flags) : -1;
+    ddh_parent_pidfd_settle(pidfd_from, ret >= 0);
+    int saved = errno;
+    ddh_parent_pidfd_unlock(locked);
+    errno = saved;
+    if (ret >= 0) copy_proc_root_fd(oldfd, ret);
+    return ret;
 }
 
 static int get_dns_redirect(int fd, struct sockaddr_storage *orig, socklen_t *orig_len) {

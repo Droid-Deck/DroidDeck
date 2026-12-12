@@ -1,7 +1,6 @@
 package com.droiddeck.launcher.agent
 
 import android.content.Context
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -76,7 +75,9 @@ object AgentHost {
         "Never kill by a command-line pattern (pkill -f, pgrep -f piped to kill): your own command line holds the user's message, so the pattern matches you. " +
         "Files the user attaches are listed at the end of their message, under /root/.cache/droiddeck/attachments. " +
         "To have the user pick between options, end your reply with a fenced code block whose language is choices, one short option per line, " +
-        "and end your turn: DroidDeck shows them as buttons and sends the one picked as the next message."
+        "and end your turn: DroidDeck shows them as buttons and sends the one picked as the next message. " +
+        "To show the user an image (a screenshot, a mockup, a chart), put ![what it shows](/absolute/path.png) on a line of its own: " +
+        "DroidDeck draws the file in the chat."
 
     val entries = mutableStateListOf<Entry>()
     val queue = mutableStateListOf<Queued>()
@@ -328,7 +329,7 @@ object AgentHost {
     fun send(context: Context, text: String, files: List<String> = emptyList()) {
         val app = context.applicationContext
         val message = text.trim()
-        if (message.isEmpty() && files.isEmpty()) return
+        if (AgentSetup.signingOut || (message.isEmpty() && files.isEmpty())) return
         cancelResend()
         if (state == State.WORKING) {
             queue += Queued(message, files)
@@ -564,13 +565,12 @@ object AgentHost {
             (if (connectAdb) "adb start-server >/dev/null 2>&1; adb connect \"\$ADB_SERIAL\" >/dev/null 2>&1; " else "") +
                 "cd \"$1\" 2>/dev/null; shift; exec \"$@\"", "sh", workdir,
         )
-        val proot = LinuxRuntime.command(app, null, null, Environment.getExternalStorageDirectory(), null, env + shell + command, fakeRoot)
+        val proot = LinuxRuntime.command(app, null, null, LinuxRuntime.sharedStorage(app), null, env + shell + command, fakeRoot)
         return ProcessBuilder(proot).redirectErrorStream(true).apply {
             environment().apply {
                 remove("LD_PRELOAD"); remove("LD_AUDIT"); remove("LD_LIBRARY_PATH")
                 put("PROOT_LOADER", LinuxRuntime.prootLoader(app).path)
                 put("PROOT_TMP_DIR", LinuxRuntime.prootTempDir(app).path)
-                if (SessionPrefs.prootNoSeccomp(app)) put("PROOT_NO_SECCOMP", "1")
                 LinuxRuntime.prootLibraryPath(app).takeIf { it.isNotEmpty() }?.let { put("LD_LIBRARY_PATH", it) }
             }
         }
