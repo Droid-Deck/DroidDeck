@@ -336,7 +336,7 @@ FRAME_LIMIT_JS = r"""
     service = null;
   }
   if (!service || !settings?.clientSettings || typeof SteamClient.Settings?.SetSetting !== "function") return "unavailable";
-  const self = { timer: null };
+  const self = { timer: null, wanted: null, written: null };
   const write = value => (__SET_SETTING__)(21002, value);
   self.check = async () => {
     let rates;
@@ -349,9 +349,18 @@ FRAME_LIMIT_JS = r"""
     }
     if (!Array.isArray(rates) || rates.length === 0) return;
     const current = settings.clientSettings;
-    if (!current.gamescope_enable_app_target_framerate || rates.includes(current.gamescope_app_target_framerate)) return;
+    const value = current.gamescope_app_target_framerate;
+    if (value !== self.written) {
+      self.wanted = value;
+      self.written = null;
+    }
+    if (!current.gamescope_enable_app_target_framerate) return;
+    const fitting = rates.filter(rate => rate <= self.wanted);
+    const next = fitting.length ? Math.max(...fitting) : Math.min(...rates);
+    if (next === value) return;
     try {
-      await write(Math.max(...rates));
+      await write(next);
+      self.written = next;
     } catch (e) {
     }
   };
