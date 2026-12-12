@@ -2790,6 +2790,7 @@
     <string name="library_display_smaller">بطاقات أصغر</string>
     <string name="library_display_title">إظهار العنوان</string>
     <string name="library_display_size">إظهار الحجم</string>
+    <string name="library_display_ratings">إظهار التقييمات</string>
     <string name="stores_sort_last_played">لُعب مؤخرًا</string>
     <string name="stores_sort_recently_installed">ثُبت مؤخرًا</string>
     <string name="stores_sort_title_asc">العنوان أ–ي</string>
@@ -2797,6 +2798,8 @@
     <string name="stores_sort_size_desc">الحجم: الأكبر</string>
     <string name="stores_sort_size_asc">الحجم: الأصغر</string>
     <string name="stores_sort_release_date">تاريخ الإصدار</string>
+    <string name="stores_sort_metacritic">تقييم Metacritic</string>
+    <string name="stores_sort_steam_rating">تقييم Steam</string>
     <string name="stores_view_list">عرض القائمة</string>
     <string name="stores_view_cards">عرض البطاقات</string>
     <string name="stores_view_capsules">عرض الأغلفة</string>

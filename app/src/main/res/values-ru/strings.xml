@@ -2739,6 +2739,7 @@
     <string name="library_display_smaller">Мелкие карточки</string>
     <string name="library_display_title">Показывать название</string>
     <string name="library_display_size">Показывать размер</string>
+    <string name="library_display_ratings">Показывать оценки</string>
     <string name="stores_sort_last_played">Недавно запущенные</string>
     <string name="stores_sort_recently_installed">Недавно установленные</string>
     <string name="stores_sort_title_asc">Название А–Я</string>
@@ -2746,6 +2747,8 @@
     <string name="stores_sort_size_desc">Размер: по убыванию</string>
     <string name="stores_sort_size_asc">Размер: по возрастанию</string>
     <string name="stores_sort_release_date">Дата выхода</string>
+    <string name="stores_sort_metacritic">Оценка Metacritic</string>
+    <string name="stores_sort_steam_rating">Рейтинг в Steam</string>
     <string name="stores_view_list">Вид списком</string>
     <string name="stores_view_cards">Вид карточками</string>
     <string name="stores_view_capsules">Вид обложек</string>

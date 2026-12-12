@@ -29,6 +29,29 @@ private fun Launcher(tab: String, games: List<com.droiddeck.launcher.frontend.Li
 @DroidDeckPreviews @Composable private fun SteamEmptyPreview() = Launcher("steam", games = emptyList())
 @DroidDeckPreviews @Composable private fun LibraryPreview() = Launcher("games")
 @DroidDeckPreviews @Composable private fun LibraryEmptyPreview() = Launcher("games", games = emptyList())
+@DroidDeckPreviews @Composable private fun LibraryRatingsPreview() = RatedLibrary()
+
+/** The Library sorted by Metacritic score with ratings on the cards; the scores are seeded so nothing is looked up. */
+@Composable
+private fun RatedLibrary() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.remember {
+        com.droiddeck.launcher.session.SessionPrefs.setLibraryShowRatings(context, true)
+        val scores = mapOf(620 to (95 to 98), 1145360 to (93 to 98), 504230 to (92 to 97), 413150 to (89 to 98), 367520 to (87 to 97),
+            2379780 to (90 to 97), 588650 to (89 to 96), 105600 to (83 to 97), 1794680 to (0 to 98), 646570 to (0 to 52))
+        for ((id, s) in scores) {
+            com.droiddeck.launcher.stores.LibraryScores.metacritic["app:$id"] = s.first
+            com.droiddeck.launcher.stores.LibraryScores.steam["app:$id"] = com.droiddeck.launcher.stores.LibraryScores.Reviews(s.second, 10_000)
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            com.droiddeck.launcher.session.SessionPrefs.setLibraryShowRatings(context, false)
+            LibraryDisplay.load(context)
+        }
+    }
+    PreviewHost { FrontEndScreen(sampleState(navigate = "games", storesSort = "metacriticDesc"), sampleActions) }
+}
 @DroidDeckPreviews @Composable private fun StoresPreview() = Launcher("stores")
 @DroidDeckPreviews @Composable private fun DownloadsPreview() = Launcher("downloads")
 @DroidDeckPreviews @Composable private fun SettingsPreview() = Launcher("setup")
@@ -176,6 +199,7 @@ internal val previewCases: List<PreviewCase> = portsPreviewCases + listOf(
     PreviewCase("steam-tab") { Launcher("steam") },
     PreviewCase("library", storesLoaded) { Launcher("games") },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },
+    PreviewCase("library-ratings", storesLoaded) { RatedLibrary() },
     PreviewCase("stores", storesLoaded) { Launcher("stores") },
     PreviewCase("downloads") { Launcher("downloads") },
     PreviewCase("settings") { Launcher("setup") },

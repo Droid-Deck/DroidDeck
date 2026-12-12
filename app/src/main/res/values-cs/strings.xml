@@ -2738,6 +2738,7 @@
     <string name="library_display_smaller">Menší karty</string>
     <string name="library_display_title">Zobrazit název</string>
     <string name="library_display_size">Zobrazit velikost</string>
+    <string name="library_display_ratings">Zobrazit hodnocení</string>
     <string name="stores_sort_last_played">Nedávno hrané</string>
     <string name="stores_sort_recently_installed">Nedávno nainstalované</string>
     <string name="stores_sort_title_asc">Název A–Z</string>
@@ -2745,6 +2746,8 @@
     <string name="stores_sort_size_desc">Velikost: největší</string>
     <string name="stores_sort_size_asc">Velikost: nejmenší</string>
     <string name="stores_sort_release_date">Datum vydání</string>
+    <string name="stores_sort_metacritic">Skóre Metacritic</string>
+    <string name="stores_sort_steam_rating">Hodnocení na Steamu</string>
     <string name="stores_view_list">Zobrazení seznamu</string>
     <string name="stores_view_cards">Zobrazení karet</string>
     <string name="stores_view_capsules">Zobrazení obalů</string>

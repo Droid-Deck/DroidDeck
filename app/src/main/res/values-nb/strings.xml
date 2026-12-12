@@ -2686,6 +2686,7 @@
     <string name="library_display_smaller">Mindre kort</string>
     <string name="library_display_title">Vis tittel</string>
     <string name="library_display_size">Vis størrelse</string>
+    <string name="library_display_ratings">Vis vurderinger</string>
     <string name="stores_sort_last_played">Nylig spilt</string>
     <string name="stores_sort_recently_installed">Nylig installert</string>
     <string name="stores_sort_title_asc">Tittel A–Å</string>
@@ -2693,6 +2694,8 @@
     <string name="stores_sort_size_desc">Størrelse: størst</string>
     <string name="stores_sort_size_asc">Størrelse: minst</string>
     <string name="stores_sort_release_date">Utgivelsesdato</string>
+    <string name="stores_sort_metacritic">Metacritic-poeng</string>
+    <string name="stores_sort_steam_rating">Steam-vurdering</string>
     <string name="stores_view_list">Listevisning</string>
     <string name="stores_view_cards">Kortvisning</string>
     <string name="stores_view_capsules">Omslagsvisning</string>

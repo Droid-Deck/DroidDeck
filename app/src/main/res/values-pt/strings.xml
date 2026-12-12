@@ -2728,6 +2728,7 @@
     <string name="library_display_smaller">Cards menores</string>
     <string name="library_display_title">Mostrar título</string>
     <string name="library_display_size">Mostrar tamanho</string>
+    <string name="library_display_ratings">Mostrar avaliações</string>
     <string name="stores_sort_last_played">Jogados recentemente</string>
     <string name="stores_sort_recently_installed">Instalados recentemente</string>
     <string name="stores_sort_title_asc">Título A–Z</string>
@@ -2735,6 +2736,8 @@
     <string name="stores_sort_size_desc">Tamanho: maior</string>
     <string name="stores_sort_size_asc">Tamanho: menor</string>
     <string name="stores_sort_release_date">Data de lançamento</string>
+    <string name="stores_sort_metacritic">Nota do Metacritic</string>
+    <string name="stores_sort_steam_rating">Avaliação do Steam</string>
     <string name="stores_view_list">Vista de lista</string>
     <string name="stores_view_cards">Vista de cartões</string>
     <string name="stores_view_capsules">Visualização de capas</string>

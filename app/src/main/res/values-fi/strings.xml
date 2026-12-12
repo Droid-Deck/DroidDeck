@@ -2686,6 +2686,7 @@
     <string name="library_display_smaller">Pienemmät kortit</string>
     <string name="library_display_title">Näytä nimi</string>
     <string name="library_display_size">Näytä koko</string>
+    <string name="library_display_ratings">Näytä arviot</string>
     <string name="stores_sort_last_played">Viimeksi pelatut</string>
     <string name="stores_sort_recently_installed">Viimeksi asennetut</string>
     <string name="stores_sort_title_asc">Nimi A–Ö</string>
@@ -2693,6 +2694,8 @@
     <string name="stores_sort_size_desc">Koko: suurin</string>
     <string name="stores_sort_size_asc">Koko: pienin</string>
     <string name="stores_sort_release_date">Julkaisupäivä</string>
+    <string name="stores_sort_metacritic">Metacritic-pisteet</string>
+    <string name="stores_sort_steam_rating">Steam-arvio</string>
     <string name="stores_view_list">Luettelonäkymä</string>
     <string name="stores_view_cards">Korttinäkymä</string>
     <string name="stores_view_capsules">Kansinäkymä</string>
