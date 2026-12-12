@@ -75,7 +75,9 @@ object XboxBackend : StoreBackend {
                 val supported = XboxCatalog.productBatches(entitlements.keys.toList(), market) { batch ->
                     returned.addAndGet(batch.size)
                     batch.mapNotNull { product ->
-                        XboxCatalog.product(product, entitlements, cloud) { reason -> drops[reason] = (drops[reason] ?: 0) + 1 }
+                        XboxCatalog.product(product, entitlements, cloud) { reason ->
+                            synchronized(drops) { drops[reason] = (drops[reason] ?: 0) + 1 }
+                        }
                     }
                 }
                 val games = mergeEditions(supported).sortedBy { it.title.lowercase() }
