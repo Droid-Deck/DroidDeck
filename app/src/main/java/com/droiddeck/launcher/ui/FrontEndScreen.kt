@@ -340,7 +340,7 @@ class FrontEndActions(
     val onSetPhantomProcessLimit: (Boolean, (String?) -> Unit) -> Unit,
     val onCopyPhantomCommand: (Boolean) -> Unit = {},
     val onDismissPhantomGate: () -> Unit = {},
-    val onStartWirelessAdbPairing: (Boolean) -> Unit = {},
+    val onStartWirelessAdbPairing: (Boolean, () -> Unit) -> Unit = { _, started -> started() },
     val onStartPairingGuide: (Int?, Boolean) -> Boolean = { _, _ -> false },
     val onShowPhantomGate: () -> Unit = {},
     val onQueuePlaySteam: () -> Unit = {},
@@ -567,11 +567,14 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         else showDeveloperDisplayChoice = true
     }
     val openDeveloperOptionsOn: (Int?) -> Unit = { displayId ->
-        if (developerChoiceGuided) a.onStartWirelessAdbPairing(guidedLimitEnabled)
         val guided = developerChoiceGuided || developerChoiceToggle
-        if (!guided || !a.onStartPairingGuide(displayId, developerChoiceToggle)) a.onOpenDeveloperOptions(displayId)
-        developerChoiceGuided = false
-        developerChoiceToggle = false
+        val toggleOnly = developerChoiceToggle
+        val open = {
+            if (!guided || !a.onStartPairingGuide(displayId, toggleOnly)) a.onOpenDeveloperOptions(displayId)
+            developerChoiceGuided = false
+            developerChoiceToggle = false
+        }
+        if (developerChoiceGuided) a.onStartWirelessAdbPairing(guidedLimitEnabled, open) else open()
     }
     val requestChildProcessToggle = {
         if (!PhantomProcessLimit.hasDeveloperToggle() || com.droiddeck.launcher.core.GlobalSettings.developerOptionsOn(ctx)) {

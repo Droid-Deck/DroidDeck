@@ -31,7 +31,7 @@ class QueuedLaunchRunner<T : Any>(
     }
 
     private fun attempt(launch: T) {
-        if (destroyed || queue.current(now()) !== launch) return
+        if (destroyed || blocked() || queue.current(now()) !== launch) return
         if (busy()) {
             val again = Runnable { if (!destroyed && queue.launch === launch) poke() }
             retry = again
