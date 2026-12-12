@@ -8,14 +8,18 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.atomic.AtomicLong
+import java.util.function.BooleanSupplier
 
 internal object PageCacheTrim {
     private const val TAG = "PageCacheTrim"
     internal const val MIN_FILE_BYTES = 8L shl 20
     private const val POLL_MS = 3000L
     private const val RESCAN_MS = 120_000L
+    private val generation = AtomicLong()
 
     data class Mem(val freeKb: Long, val fileKb: Long)
+    private class Scan(val at: Long, val files: List<ByteArray>)
 
     fun parse(meminfo: String): Mem? {
         fun field(name: String) = Regex("""(?m)^$name:\s+(\d+) kB""").find(meminfo)?.groupValues?.get(1)?.toLongOrNull()
@@ -31,27 +35,46 @@ internal object PageCacheTrim {
     }
 
     fun start(roots: () -> List<File>, alive: () -> Boolean) {
+        // A new service instance can start while the previous instance is still scanning.
+        val id = generation.incrementAndGet()
+        val active = BooleanSupplier { generation.get() == id && alive() }
         Thread({
             var baseline = 0L
-            var files = emptyList<File>()
-            var scanned = 0L
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            val scans = mutableMapOf<File, Scan>()
             var trims = 0
             var failureLogged = false
-            while (alive()) {
+            while (active.asBoolean) {
                 runCatching {
                     val mem = parse(File("/proc/meminfo").readText())
                     if (mem != null && shouldTrim(mem, baseline)) {
-                        val now = System.currentTimeMillis()
-                        if (now - scanned > RESCAN_MS) {
-                            files = roots().flatMap { root -> bigFiles(root) }
-                            scanned = now
-                        }
                         val began = System.nanoTime()
-                        files.forEach(::drop)
-                        val after = parse(File("/proc/meminfo").readText())
+                        var count = 0
+                        var after: Mem? = mem
+                        // Reclaim local files before paying for a walk through Android's SD card provider.
+                        for (root in roots()) {
+                            if (!active.asBoolean) return@Thread
+                            if (!shouldTrim(after ?: mem, baseline)) break
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            val cached = scans[root]
+                            val files = if (cached != null && now - cached.at < RESCAN_MS) cached.files else {
+                                val found = scan(root, active)
+                                if (!active.asBoolean) return@Thread
+                                val end = android.os.SystemClock.elapsedRealtime()
+                                scans[root] = Scan(end, found)
+                                Log.i(TAG, "scan: ${found.size} files, ${end - now} ms")
+                                found
+                            }
+                            for (path in files) {
+                                if (!active.asBoolean) return@Thread
+                                PageCacheNative.fadviseDontNeed(path)
+                            }
+                            count += files.size
+                            after = parse(File("/proc/meminfo").readText())
+                        }
                         baseline = after?.fileKb ?: mem.fileKb
                         trims++
-                        Log.i(TAG, "trim #$trims: free ${mem.freeKb / 1024} -> ${after?.freeKb?.div(1024)} MB, file cache ${mem.fileKb / 1024} -> ${after?.fileKb?.div(1024)} MB, ${files.size} files, ${(System.nanoTime() - began) / 1_000_000} ms")
+                        Log.i(TAG, "trim #$trims: free ${mem.freeKb / 1024} -> ${after?.freeKb?.div(1024)} MB, file cache ${mem.fileKb / 1024} -> ${after?.fileKb?.div(1024)} MB, $count files, ${(System.nanoTime() - began) / 1_000_000} ms")
                     }
                 }.onFailure {
                     if (!failureLogged) Log.w(TAG, "trim failed: $it")
@@ -90,8 +113,10 @@ internal object PageCacheTrim {
         return out
     }
 
-    private fun drop(file: File) {
-        PageCacheNative.fadviseDontNeed(file.path)
+    private fun scan(root: File, active: BooleanSupplier): List<ByteArray> {
+        val paths = ArrayList<ByteArray>()
+        if (PageCacheNative.collect(root.absolutePath.toByteArray(), MIN_FILE_BYTES, paths, active)) return paths
+        return bigFiles(root).map { it.path.toByteArray() }
     }
 }
 
@@ -100,5 +125,6 @@ internal object PageCacheNative {
         System.loadLibrary("sdnative")
     }
 
-    @JvmStatic external fun fadviseDontNeed(path: String): Int
+    @JvmStatic external fun collect(root: ByteArray, minimum: Long, results: ArrayList<ByteArray>, active: BooleanSupplier): Boolean
+    @JvmStatic external fun fadviseDontNeed(path: ByteArray): Int
 }
