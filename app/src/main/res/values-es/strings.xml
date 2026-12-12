@@ -1388,6 +1388,10 @@
     <string name="setup_frost_card_transparency_hint">Cuánto se ve el fondo de pantalla a través de las tarjetas.</string>
     <string name="setup_low_storage_warning">Avisar cuando queda poco almacenamiento</string>
     <string name="setup_low_storage_warning_hint">Preguntar antes de iniciar Steam cuando el espacio libre es inferior a 10 GB.</string>
+    <string name="setup_discord_presence">Mostrar mi juego en Discord</string>
+    <string name="setup_discord_presence_hint">Tu estado de Discord muestra a qué estás jugando en una sesión. Necesita la app de Discord instalada y con la sesión iniciada en este dispositivo.</string>
+    <string name="discord_presence_steam">En Steam</string>
+    <string name="discord_presence_desktop">En el escritorio</string>
     <string name="ctrl_layout">Disposición</string>
     <string name="ctrl_edit">Editar</string>
     <string name="ctrl_reset">Restablecer</string>
@@ -3904,6 +3908,7 @@
     <string name="sync_not_running">Syncthing no se está ejecutando.</string>
     <string name="session_end_steam_sigill">Steam se detuvo por una instrucción ilegal (SIGILL). Puede ser un problema de compatibilidad con instrucciones de la CPU o un fallo del cliente. Comparte los registros con los datos de tu dispositivo.</string>
     <string name="session_end_steam_try_x64">Puedes probar Ajustes de Steam → Cliente de Steam → x86-64 (experimental). Requiere una descarga adicional y puede ir más lento.</string>
+    <string name="session_end_fex_kernel">Los programas x86 y el cliente de Steam x86-64 se ejecutan mediante FEX, que no puede funcionar porque el kernel de Linux de este dispositivo (%1$s) no expone los registros de identificación de CPU (falta cpuid).</string>
     <string name="session_end_vulkan_device">El controlador gráfico de Linux no ha encontrado un dispositivo Vulkan utilizable. Comprueba que el controlador de GPU de Linux seleccionado sea compatible con esta GPU.</string>
     <string name="session_end_gpu_unsupported">Esta sesión no puede iniciarse porque esta GPU no tiene un controlador Vulkan de Linux compatible en la configuración actual. Los controladores Turnip de Adreno no pueden habilitar la compatibilidad con GPU MediaTek/Mali.</string>
     <string name="setup_group_memory">Memoria</string>
