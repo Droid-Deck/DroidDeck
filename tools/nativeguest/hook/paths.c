@@ -572,6 +572,10 @@ static long raw_read_fd(long fd, char *buf, size_t size) {
 }
 
 static int mount_holds_no_links(const char *src, size_t src_len) {
+    // Android's private data and virtual filesystems support links. Walk them normally
+    // instead of reading the entire mount table in every short-lived guest process.
+    if (is_path_prefix(src, "/data", 5) || is_path_prefix(src, "/proc", 5) ||
+        is_path_prefix(src, "/sys", 4) || is_path_prefix(src, "/dev", 4)) return 0;
     if (src_len == 0 || src_len >= PATH_MAX || strpbrk(src, " \t\n\\")) return 0;
     long fd = raw_open_read(g_mount_table);
     if (fd < 0) return 0;

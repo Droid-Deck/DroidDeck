@@ -55,8 +55,10 @@ if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
   exec dbus-run-session -- "$0" "$mode" "$@"
 fi
 
-# The time from bash's own clock and strftime: no date(1) per step
-step() { local t=${EPOCHREALTIME/,/.}; local f=${t#*.}; TZ=UTC printf '== STEP %(%H:%M:%S)T.%s %s\n' "${t%.*}" "${f:0:3}" "$*"; }
+step() {
+  local LC_NUMERIC=C now=$EPOCHREALTIME
+  TZ=UTC printf '== STEP %(%H:%M:%S)T.%.3s %s\n' "${now%[.,]*}" "${now#*[.,]}" "$*"
+}
 # Starts a long-lived program in its own Android process, which Android does not count against
 # the session's child processes (docs/phantom-processes.md); a normal background job otherwise.
 # Its pid is in $dd_spawned either way, and the ones not started as jobs in $dd_daemons, which
@@ -67,7 +69,7 @@ dd_spawn() {
   if [ "${DD_SPAWN_DAEMONS:-1}" = 1 ] && [ -n "${DD_SPAWN:-}" ] && [ -x /usr/local/bin/droiddeck-spawn ]; then
     local f=${XDG_RUNTIME_DIR:-/tmp}/.dd-spawn.$$ rc=0
     /usr/local/bin/droiddeck-spawn --pid-file "$f" -- "$@" || rc=$?
-    dd_spawned=$(cat "$f" 2>/dev/null)
+    [ ! -r "$f" ] || dd_spawned=$(< "$f")
     rm -f "$f"
     if [ "$rc" = 0 ] && [ -n "$dd_spawned" ]; then
       dd_daemons="$dd_daemons $dd_spawned"
@@ -135,8 +137,10 @@ if [ -n "${DD_LOG:-}" ] && [ -z "${DD_INSIDE:-}" ]; then
   fi
   echo "== droiddeck-session $(date) mode=$mode $*"
   echo "== uid=$(id -u) size=${DD_WIDTH:-?}x${DD_HEIGHT:-?} icd=${VK_ICD_FILENAMES:-none}"
-  echo "== gamescope: $(gamescope --version 2>&1 | head -1) at $(command -v gamescope)"
-  echo "== rootfs: $(cat /.version 2>/dev/null || echo unversioned)"
+  echo "== gamescope: $(gamescope --version 2>&1 | head -1) at $(command -v gamescope)" &
+  rootfs=unversioned
+  [ ! -r /.version ] || rootfs=$(< /.version)
+  echo "== rootfs: $rootfs"
   [ "${LSE_EMU:-}" = 1 ] && echo "== cpu: no LSE atomics (ARMv8.0); liblse_emu.so emulates them (log: ${LSE_EMU_LOG:-off})"
 fi
 
@@ -160,9 +164,9 @@ sync_timezone() {
   if [ "$(readlink /etc/localtime 2>/dev/null)" != "/usr/share/zoneinfo/$zone" ]; then
     ln -sfn "/usr/share/zoneinfo/$zone" /etc/localtime.droiddeck && mv -Tf /etc/localtime.droiddeck /etc/localtime || return 0
   fi
-  [ "$(cat /etc/timezone 2>/dev/null)" = "$zone" ] || printf '%s\n' "$zone" > /etc/timezone
+  [ "$(< /etc/timezone)" = "$zone" ] || printf '%s\n' "$zone" > /etc/timezone
 } 2>/dev/null
-sync_timezone
+[ -n "${DD_INSIDE:-}" ] || sync_timezone
 
 ensure_machine_id() {
   local id=
@@ -180,7 +184,7 @@ write_document_store_service() {
     printf '[D-BUS Service]\nName=org.freedesktop.portal.Documents\nExec=/usr/local/bin/droiddeck-documents\n' \
       > /usr/local/share/dbus-1/services/org.freedesktop.portal.Documents.service
 } 2>/dev/null
-write_document_store_service
+[ -n "${DD_INSIDE:-}" ] || write_document_store_service
 
 write_system_bus_config() {
   mkdir -p /run/dbus /usr/local/share/droiddeck
@@ -568,17 +572,12 @@ fi
 export XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 export XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
-mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
-rm -f "${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-steamvr/active"
-rm -f "${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-remote-play"
-# Inside the compositor it runs beside the steps that follow (it touches only the OpenVR and OpenXR
-# registrations and its own state) and is waited for before the Steam client starts.
-dd_steamvr_pid=
-if [ -n "${DD_INSIDE:-}" ] && [ "$mode" = steam ]; then
-  /usr/local/bin/droiddeck-steamvr unregister >/dev/null 2>&1 &
-  dd_steamvr_pid=$!
-else
-  /usr/local/bin/droiddeck-steamvr unregister >/dev/null 2>&1 || true
+if [ -z "${DD_INSIDE:-}" ]; then
+  mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+  rm -f "${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-steamvr/active" "${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-remote-play"
+  if [ -f "$HOME/.config/openvr/openvrpaths.vrpath" ] || [ -L "$HOME/.config/openxr/1/active_runtime.json" ]; then
+    /usr/local/bin/droiddeck-steamvr unregister >/dev/null 2>&1 || true
+  fi
 fi
 if [ "$mode" = lxqt ] || [ "$mode" = desktop ]; then
   /usr/local/bin/droiddeck-desktop-bookmarks || true
@@ -623,6 +622,65 @@ program_cores() {
 
 if [ -z "${DD_INSIDE:-}" ]; then
   /usr/local/bin/droiddeck-fonts 2>&1 | sed 's/^/[fonts] /'
+fi
+
+install_arm_client() {
+  step "checking the Steam client (first run downloads it, ~1-2 min with nothing on screen)"
+  droiddeck-steam-install || return $?
+  step "Steam client ready"
+}
+
+prepare_arm_client() {
+  local sdk link
+  [ -d "$HOME/.steam" ] || mkdir -p "$HOME/.steam"
+  for sdk in 64 32 arm64; do
+    link=$HOME/.steam/sdk$sdk
+    [ -L "$link" ] && [ "$link" -ef "$steam_root/linux$sdk" ] || ln -sfn "$steam_root/linux$sdk" "$link"
+  done
+  if [ -f "${DD_X64_HOME:-$HOME/.droiddeck-x64}/.local/share/Steam/local.vdf" ]; then
+    droiddeck-steam-x64 --sync-login-share || true
+  fi
+  return 0
+}
+
+prepare_arm_library() {
+  step "registering the app's game library with Steam"
+  droiddeck-steam-library "$steam_root" || true
+  step "setting up the ARM64 Proton compatibility tool"
+  steam-compatibility "$steam_root" || true
+  steam-compatibility "$steam_root" --seed-arm64-tools || true
+  DROIDDECK_SEED_LATER=1 droiddeck-seed-redists "$steam_root" &
+  seed_redists=$!
+  if [ -z "${DD_DESKTOP:-}" ] && [ "${DD_STEAM_UI:-}" != desktop ]; then
+    droiddeck-steam-ui-scale "$steam_root" "${DD_WIDTH:-1280}" "${DD_HEIGHT:-720}" || true
+  fi
+  if [ -n "${DD_ADDED_GAMES:-}" ]; then
+    step "adding the app's own games to the client's library"
+    droiddeck-steam-shortcuts "$steam_root" "$DD_ADDED_GAMES" || true
+  fi
+}
+
+if [ -z "${DD_INSIDE:-}" ]; then
+  unset DD_ARM_SETUP DD_ARM_WORKER
+  if [ "$mode" = steam ] && [ "${DD_TEGRA_XWAYLAND:-0}" != 1 ] && [[ ${DD_GAMESCOPE_BACKEND:-wayland} = @(wayland|sdl) ]]; then
+    steam_root=$XDG_DATA_HOME/Steam
+    if [ -z "${DD_DESKTOP:-}" ] && [ "${DD_STEAM_CLIENT_ARCH:-}" != x86_64 ] && [ -x "$steam_root/steamrtarm64/steam" ] &&
+       [ ! -e "$HOME/.dd-steam-repair" ] && [ ! -s "$HOME/.dd-proton-extra" ] &&
+       [ -f "$steam_root/steamapps/appmanifest_4427310.acf" ] && [ -z "${DD_SHADER_PRECACHE:-}" ] &&
+       [ "${DD_STEAM_UI:-}" != desktop ]; then
+      install_arm_client || steam_setup_failed $?
+      DD_ARM_SETUP=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/dd-arm-setup.XXXXXX") || steam_setup_failed 1
+      (
+        trap 'echo "$?" > "$DD_ARM_SETUP"' EXIT
+        prepare_arm_client || exit $?
+        prepare_arm_library
+        wait "$seed_redists" || true
+      ) &
+      export DD_ARM_WORKER=$! DD_ARM_SETUP
+    fi
+    /usr/local/bin/droiddeck-pipewire start &
+    pipewire_start=$!
+  fi
   device_fonts=/usr/local/share/fonts/android
   if [ -d "$device_fonts" ] && [ -d /etc/fonts/conf.d ] && command -v fc-cache >/dev/null 2>&1; then
     fonts_rules=$(
@@ -635,15 +693,15 @@ if [ -z "${DD_INSIDE:-}" ]; then
       echo '</fontconfig>'
     )
     fonts_conf=/etc/fonts/conf.d/66-droiddeck-device-fonts.conf
-    [ "$fonts_rules" = "$(cat "$fonts_conf" 2>/dev/null)" ] || printf '%s\n' "$fonts_rules" > "$fonts_conf"
+    [ -r "$fonts_conf" ] && [ "$fonts_rules" = "$(< "$fonts_conf")" ] || printf '%s\n' "$fonts_rules" > "$fonts_conf"
     fonts_seen=$(ls -lL "$device_fonts" 2>/dev/null | md5sum)
     fonts_stamp=/var/cache/fontconfig/.droiddeck-android-fonts
-    if [ "$fonts_seen" != "$(cat "$fonts_stamp" 2>/dev/null)" ]; then
+    if [ ! -r "$fonts_stamp" ] || [ "$fonts_seen" != "$(< "$fonts_stamp")" ]; then
       fc-cache -f "${device_fonts%/*}" >/dev/null 2>&1 && printf '%s\n' "$fonts_seen" > "$fonts_stamp"
       echo "== fontconfig: indexed $(ls "$device_fonts" | wc -l) device fonts, zh falls back to $(fc-match -f '%{family[0]}' ':lang=zh-cn' 2>/dev/null)"
     fi
   fi
-  for _ in $(seq 1 100); do
+  for ((_i = 0; _i < 100; _i++)); do
     wayland-info >/dev/null 2>&1 && break
     sleep 0.1
   done
@@ -773,17 +831,20 @@ if [ -z "${DD_INSIDE:-}" ]; then
   fi
   mkdir -p /run/droiddeck-hud && export DROIDDECK_HUD_FRAMES=/run/droiddeck-hud/frames
   export DD_INSIDE=1
-  rm -f "${XDG_RUNTIME_DIR:-/tmp}"/gamescope-limiter-*
   export GAMESCOPE_LIMITER_FILE="${XDG_RUNTIME_DIR:-/tmp}/droiddeck-gamescope-limiter"
-  rm -f "$GAMESCOPE_LIMITER_FILE"
+  rm -f "${XDG_RUNTIME_DIR:-/tmp}"/gamescope-limiter-* "$GAMESCOPE_LIMITER_FILE"
   if [ "$mode" = steam ]; then
-    if /usr/local/bin/droiddeck-pipewire start; then
+    if wait "$pipewire_start"; then
       eval "$(/usr/local/bin/droiddeck-pipewire env)"
     else
       echo "== pipewire: not running; Remote Play and game recording have no picture"
     fi
     run_gamescope "${args[@]}" -- "$0" "$mode" "$@"
     _dd_status=$?
+    if [ -n "${DD_ARM_WORKER:-}" ]; then
+      wait "$DD_ARM_WORKER"
+      rm -f "$DD_ARM_SETUP"
+    fi
     /usr/local/bin/droiddeck-pipewire stop
     exit $_dd_status
   fi
@@ -931,16 +992,10 @@ case $mode in
         steam_cef_gpu=0
       fi
     else
-      step "checking the Steam client (first run downloads it, ~1-2 min with nothing on screen)"
-      droiddeck-steam-install || steam_setup_failed $?
-      step "Steam client ready"
       steam_root=$XDG_DATA_HOME/Steam
-      mkdir -p "$HOME/.steam"
-      ln -sfn "$steam_root/linux64" "$HOME/.steam/sdk64"
-      ln -sfn "$steam_root/linux32" "$HOME/.steam/sdk32"
-      ln -sfn "$steam_root/linuxarm64" "$HOME/.steam/sdkarm64"
-      if [ -f "${DD_X64_HOME:-$HOME/.droiddeck-x64}/.local/share/Steam/local.vdf" ]; then
-        droiddeck-steam-x64 --sync-login-share || true
+      if [ -z "${DD_ARM_WORKER:-}" ]; then
+        install_arm_client || steam_setup_failed $?
+        prepare_arm_client
       fi
       steam_client=("$steam_root/steamrtarm64/steam")
       if [ "${DD_TEGRA_XWAYLAND:-0}" = 1 ] && [ "${LSE_EMU:-1}" != 0 ]; then
@@ -980,6 +1035,27 @@ case $mode in
       if [ "$steam_x64" = 1 ] && [ "$_dd_got_proton" = 1 ]; then
         droiddeck-steam-x64 --prepare || true
       fi
+    fi
+    if command -v dbus-daemon >/dev/null 2>&1 && command -v droiddeck-netmanager >/dev/null 2>&1; then
+      write_system_bus_config
+      dd_spawn dbus-daemon --config-file=/usr/local/share/droiddeck/system-bus.conf --nofork --nopidfile
+      system_bus=$dd_spawned
+      for ((_i = 0; _i < 500; _i++)); do
+        [ -S /run/dbus/system_bus_socket ] && break
+        nap 0.01
+      done
+      if [ -S /run/dbus/system_bus_socket ]; then
+        echo "== network: system bus up, NetworkManager stand-in running"
+        rm -f "$DD_LAUNCH_DIR/steam-sleep-ready"
+        dd_spawn droiddeck-login1 --with-netmanager
+        login_manager=$dd_spawned
+      else
+        echo "== network: the system bus did not come up; the client will show no connection"
+        exit 69
+      fi
+    else
+      echo "== network: no dbus-daemon or netmanager in this runtime; the client will show no connection"
+      exit 69
     fi
     if [ -s "$HOME/.dd-steam-urls" ]; then
       while read -r _dd_url || [ -n "$_dd_url" ]; do
@@ -1444,22 +1520,7 @@ case $mode in
     fi
 
     if [ "$steam_x64" = 0 ]; then
-    step "registering the app's game library with Steam"
-    droiddeck-steam-library "$steam_root" || true
-    step "setting up the ARM64 Proton compatibility tool"
-    steam-compatibility "$steam_root" || true
-    steam-compatibility "$steam_root" --seed-arm64-tools || true
-    if [ -z "${DD_DESKTOP:-}" ] && [ "${DD_STEAM_UI:-}" != desktop ]; then
-      droiddeck-steam-ui-scale "$steam_root" "${DD_WIDTH:-1280}" "${DD_HEIGHT:-720}" || true
-    fi
-    if [ -n "${DD_ADDED_GAMES:-}" ]; then
-      step "adding the app's own games to the client's library"
-      droiddeck-steam-shortcuts "$steam_root" "$DD_ADDED_GAMES" || true
-    fi
-    # beside the steps below: it reads the libraries' install scripts and writes only its own files;
-    # waited for before the client starts
-    DROIDDECK_SEED_LATER=1 droiddeck-seed-redists "$steam_root" &
-    dd_seed_pid=$!
+    [ -n "${DD_ARM_WORKER:-}" ] || prepare_arm_library
     else
     _dd_x64_tool=$(droiddeck-steam-x64 --default-tool)
     if [ -n "$_dd_x64_tool" ]; then
@@ -1473,10 +1534,8 @@ case $mode in
     if [ -z "${DD_DESKTOP:-}" ] && [ "${DD_STEAM_UI:-}" != desktop ]; then
       droiddeck-steam-ui-scale "$steam_root" "${DD_WIDTH:-1280}" "${DD_HEIGHT:-720}" || true
     fi
-    # beside the steps below: it reads the libraries' install scripts and writes only its own files;
-    # waited for before the client starts
     DROIDDECK_SEED_LATER=1 droiddeck-seed-redists "$steam_root" &
-    dd_seed_pid=$!
+    seed_redists=$!
     fi
     if [ -n "${DD_SHADER_PRECACHE:-}" ]; then
       droiddeck-steam-shaders "$DD_SHADER_PRECACHE" "$XDG_DATA_HOME/Steam" \
@@ -1697,46 +1756,25 @@ case $mode in
       echo "== autolaunch $_dd_url"
       set -- "$@" "$_dd_url"
     fi
-    if command -v dbus-daemon >/dev/null 2>&1 && command -v droiddeck-netmanager >/dev/null 2>&1; then
-      write_system_bus_config
-      dd_spawn dbus-daemon --config-file=/usr/local/share/droiddeck/system-bus.conf --nofork --nopidfile
-      system_bus=$dd_spawned
-      for _ in $(seq 1 50); do
-        [ -S /run/dbus/system_bus_socket ] && break
-        sleep 0.1
-      done
-      if [ -S /run/dbus/system_bus_socket ]; then
-        echo "== network: system bus up, NetworkManager stand-in running"
-        rm -f "$DD_LAUNCH_DIR/steam-sleep-ready"
-        dd_spawn droiddeck-login1 --with-netmanager
-        login_manager=$dd_spawned
-        for ((_i = 0; _i < 50; _i++)); do
-          [ -f "$DD_LAUNCH_DIR/steam-sleep-ready" ] && break
-          kill -0 "$login_manager" 2>/dev/null || break
-          nap 0.1
-        done
-        if [ ! -f "$DD_LAUNCH_DIR/steam-sleep-ready" ]; then
-          echo "== sleep: login1 did not start; refusing a client that cannot resume"
-          exit 69
-        fi
-        echo "== sleep: login1 ready, Android session pause/resume available"
-      else
-        echo "== network: the system bus did not come up; the client will show no connection"
-        exit 69
-      fi
-    else
-      echo "== network: no dbus-daemon or netmanager in this runtime; the client will show no connection"
+    for ((_i = 0; _i < 50; _i++)); do
+      [ -f "$DD_LAUNCH_DIR/steam-sleep-ready" ] && break
+      kill -0 "$login_manager" 2>/dev/null || break
+      nap 0.1
+    done
+    if [ ! -f "$DD_LAUNCH_DIR/steam-sleep-ready" ]; then
+      echo "== sleep: login1 did not start; refusing a client that cannot resume"
       exit 69
     fi
+    echo "== sleep: login1 ready, Android session pause/resume available"
     # Without a session bus libdbus autolaunches one under the game; it never exits and Steam's
     # reaper waits on it, so the launch or exit never finishes.
     if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
       _dd_bus=${XDG_RUNTIME_DIR:-/run/droiddeck}/bus
       rm -f "$_dd_bus"
       dd_spawn dbus-daemon --session --address="unix:path=$_dd_bus" --nofork --nopidfile
-      for _ in $(seq 1 50); do
+      for ((_i = 0; _i < 500; _i++)); do
         [ -S "$_dd_bus" ] && break
-        nap 0.1
+        nap 0.01
       done
       if [ -S "$_dd_bus" ]; then
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$_dd_bus"
@@ -1746,6 +1784,16 @@ case $mode in
       fi
     fi
 
+    # Finish registry writes before Steam or its compatibility watcher can launch Wine.
+    if [ -n "${DD_ARM_WORKER:-}" ]; then
+      while [ ! -s "$DD_ARM_SETUP" ] && kill -0 "$DD_ARM_WORKER" 2>/dev/null; do nap 0.01; done
+      read -r setup_status < "$DD_ARM_SETUP" || steam_setup_failed 1
+      [ "$setup_status" = 0 ] || steam_setup_failed "$setup_status"
+      unset DD_ARM_WORKER DD_ARM_SETUP
+    fi
+    if [ -n "${seed_redists:-}" ]; then
+      while kill -0 "$seed_redists" 2>/dev/null; do wait "$seed_redists" 2>/dev/null || true; done
+    fi
     _dd_compat_env=(env -u LD_LIBRARY_PATH -u STEAM_RUNTIME -u STEAM_STEAMRT_RECURSION_GUARD)
     [ "${LD_LIBRARY_PATH+x}" ] && _dd_compat_env+=("LD_LIBRARY_PATH=$LD_LIBRARY_PATH")
     [ "${STEAM_RUNTIME+x}" ] && _dd_compat_env+=("STEAM_RUNTIME=$STEAM_RUNTIME")
@@ -1864,6 +1912,27 @@ case $mode in
     fi
     export STEAMOS_STEAM_SHUTDOWN_SENTINEL="$HOME/.dd-steam-shutdown"
     export STEAMOS_STEAM_REBOOT_SENTINEL="$HOME/.dd-steam-reboot"
+    unset IBUS_ADDRESS
+    ime_ibus_pid=
+    ime_ibus_socket=
+    stop_steam_ime() {
+      if [ -n "$ime_ibus_pid" ]; then
+        kill "$ime_ibus_pid" 2>/dev/null || true
+        wait "$ime_ibus_pid" 2>/dev/null || true
+        ime_ibus_pid=
+      fi
+      [ -S "$ime_ibus_socket" ] && rm -f "$ime_ibus_socket"
+      ime_ibus_socket=
+      unset IBUS_ADDRESS
+    }
+    if [ -x /usr/local/bin/droiddeck-steam-ime ] && [ -x /usr/local/lib/droiddeck-ime/ibus-engine-pinyin ] \
+       && [ -x /usr/bin/ibus-daemon ] && [ -x /usr/bin/ibus ]; then
+      ime_ibus_socket="${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-ibus-$$.sock"
+      IBUS_ADDRESS="unix:path=$ime_ibus_socket" /usr/local/bin/droiddeck-steam-ime &
+      ime_ibus_pid=$!
+    elif [ -x /usr/local/bin/droiddeck-steam-ime ] && [ -x /usr/local/lib/droiddeck-ime/ibus-engine-pinyin ]; then
+      echo "== ime: the installed Linux runtime does not include IBus; Steam starts without pinyin"
+    fi
     if ! pgrep -f 'steamwebhelper|steamrtarm64/steam|steamrt64/steam' >/dev/null 2>&1; then
       _stale=""
       for _f in "$steam_root/.crash" "$steam_root/steam.pid" \
@@ -2211,25 +2280,8 @@ case $mode in
       fi
     fi
     rm -f "$HOME/.dd-restart-game" "$HOME/.dd-restarted-for"
-    unset IBUS_ADDRESS
-    ime_ibus_pid=
-    ime_ibus_socket=
-    stop_steam_ime() {
-      if [ -n "$ime_ibus_pid" ]; then
-        kill "$ime_ibus_pid" 2>/dev/null || true
-        wait "$ime_ibus_pid" 2>/dev/null || true
-        ime_ibus_pid=
-      fi
-      [ -S "$ime_ibus_socket" ] && rm -f "$ime_ibus_socket"
-      ime_ibus_socket=
-      unset IBUS_ADDRESS
-    }
-    if [ -x /usr/local/bin/droiddeck-steam-ime ] && [ -x /usr/local/lib/droiddeck-ime/ibus-engine-pinyin ] \
-       && [ -x /usr/bin/ibus-daemon ] && [ -x /usr/bin/ibus ]; then
-      ime_ibus_socket="${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-ibus-$$.sock"
+    if [ -n "$ime_ibus_pid" ]; then
       export IBUS_ADDRESS="unix:path=$ime_ibus_socket"
-      /usr/local/bin/droiddeck-steam-ime &
-      ime_ibus_pid=$!
       ime_ready=0
       _ime_deadline=$((SECONDS + 5))
       while [ "$SECONDS" -lt "$_ime_deadline" ]; do
@@ -2248,8 +2300,6 @@ case $mode in
         echo "== ime: the pinyin engine did not start at $IBUS_ADDRESS; Steam starts without Chinese input"
         stop_steam_ime
       fi
-    elif [ -x /usr/local/bin/droiddeck-steam-ime ] && [ -x /usr/local/lib/droiddeck-ime/ibus-engine-pinyin ]; then
-      echo "== ime: the installed Linux runtime does not include IBus; Steam starts without pinyin"
     fi
     while :; do
       rm -f "$HOME/.dd-restart-once" "$HOME/.dd-restart-lost"
@@ -2267,14 +2317,6 @@ case $mode in
         else
           droiddeck-steam-language "$HOME" "$DD_STEAM_LANGUAGE" || true
         fi
-      fi
-      if [ -n "${dd_seed_pid:-}" ]; then
-        while kill -0 "$dd_seed_pid" 2>/dev/null; do wait "$dd_seed_pid" 2>/dev/null || true; done
-        dd_seed_pid=
-      fi
-      if [ -n "${dd_steamvr_pid:-}" ]; then
-        while kill -0 "$dd_steamvr_pid" 2>/dev/null; do wait "$dd_steamvr_pid" 2>/dev/null || true; done
-        dd_steamvr_pid=
       fi
       step "starting the Steam client${DD_STEAM_UI:+ ($DD_STEAM_UI UI)}"
       desktop_ui_pid=
