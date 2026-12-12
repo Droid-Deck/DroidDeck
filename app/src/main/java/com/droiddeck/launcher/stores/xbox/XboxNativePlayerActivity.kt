@@ -573,17 +573,18 @@ class XboxNativePlayerActivity : ComponentActivity() {
         menuPage = ""
         val regions = regionNames
         val lsfg = XboxNativeVideo.lsfgReady(this)
+        val fgModes = XboxNativeVideo.modes(lsfg)
         val view = androidx.compose.ui.platform.ComposeView(this)
         view.setContent {
             com.droiddeck.launcher.ui.DroidDeckTheme {
                 var current by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(settings) }
                 val entries = androidx.compose.runtime.remember { List(7) { androidx.compose.ui.focus.FocusRequester() } }
-                val choices = androidx.compose.runtime.remember { List(5) { androidx.compose.ui.focus.FocusRequester() } }
+                val choices = androidx.compose.runtime.remember { List(fgModes.size) { androidx.compose.ui.focus.FocusRequester() } }
                 androidx.compose.runtime.LaunchedEffect(menuPage) {
                     androidx.compose.runtime.withFrameNanos { }
                     runCatching {
                         if (menuPage.isEmpty()) entries[lastMainEntry.coerceIn(0, 6)].requestFocus()
-                        else if (menuPage == "framegen") choices[FG_MODES.indexOf(current.frameGen).coerceIn(0, if (lsfg) 4 else 1)].requestFocus()
+                        else if (menuPage == "framegen") choices[fgModes.indexOf(current.frameGen).coerceIn(0, fgModes.size - 1)].requestFocus()
                     }
                 }
                 val cs = androidx.compose.material3.MaterialTheme.colorScheme
@@ -595,10 +596,7 @@ class XboxNativePlayerActivity : ComponentActivity() {
                     androidx.compose.material3.Text("${intent.getStringExtra("title").orEmpty()} · native",
                         style = androidx.compose.material3.MaterialTheme.typography.titleMedium, color = cs.onSurface,
                         modifier = androidx.compose.ui.Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                    fun fgName(mode: String) = when (mode) {
-                        XboxNativeVideo.FG_DDFG -> "DDFG 2×"; XboxNativeVideo.FG_LSFG -> "LSFG 2×"
-                        XboxNativeVideo.FG_LSFG3 -> "LSFG 3×"; XboxNativeVideo.FG_LSFG4 -> "LSFG 4×"; else -> "Off"
-                    }
+                    fun fgName(mode: String) = XboxNativeVideo.modeName(mode)
                     fun fpsName(s: XboxCloudSettings) = if (s.fpsTarget == 0) "the screen's rate" else "${s.fpsTarget} fps"
                     when (menuPage) {
                         "" -> {
@@ -618,10 +616,11 @@ class XboxNativePlayerActivity : ComponentActivity() {
                         }
                         "framegen" -> {
                             XboxMenuEntry("‹  Back", null) { menuPage = "" }
-                            val modes = if (lsfg) FG_MODES else FG_MODES.take(2)
-                            modes.forEachIndexed { i, mode ->
+                            fgModes.forEachIndexed { i, mode ->
                                 XboxMenuEntry((if (current.frameGen == mode) "✓  " else "") + fgName(mode), when (mode) {
                                     XboxNativeVideo.FG_DDFG -> "DroidDeck's own frame generation (DDFG); doubles the shown frame rate"
+                                    XboxNativeVideo.FG_ZEROFG, XboxNativeVideo.FG_ZEROFG3, XboxNativeVideo.FG_ZEROFG4 ->
+                                        "ZeroFG frame generation, built into DroidDeck; the frame-rate target caps the output"
                                     XboxNativeVideo.FG_LSFG, XboxNativeVideo.FG_LSFG3, XboxNativeVideo.FG_LSFG4 ->
                                         "Lossless Scaling frame generation from the Steam installation; the frame-rate target caps the output"
                                     else -> "Show the stream's own frames only"
@@ -792,7 +791,6 @@ class XboxNativePlayerActivity : ComponentActivity() {
 
     companion object {
         private const val BACKGROUND_GRACE_MS = 45_000L
-        private val FG_MODES = listOf(XboxNativeVideo.FG_OFF, XboxNativeVideo.FG_DDFG, XboxNativeVideo.FG_LSFG, XboxNativeVideo.FG_LSFG3, XboxNativeVideo.FG_LSFG4)
 
         fun supported(): Boolean = Build.VERSION.SDK_INT >= 29
     }

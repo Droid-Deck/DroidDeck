@@ -27,11 +27,18 @@ internal class XboxNativeVideo(private val context: Context, eglBase: EglBase, p
         const val FG_LSFG = "lsfg"
         const val FG_LSFG3 = "lsfg3"
         const val FG_LSFG4 = "lsfg4"
+        const val FG_ZEROFG = "zerofg"
+        const val FG_ZEROFG3 = "zerofg3"
+        const val FG_ZEROFG4 = "zerofg4"
+        val ALL_MODES = listOf(FG_OFF, FG_DDFG, FG_ZEROFG, FG_ZEROFG3, FG_ZEROFG4, FG_LSFG, FG_LSFG3, FG_LSFG4)
         fun isLsfg(mode: String) = mode == FG_LSFG || mode == FG_LSFG3 || mode == FG_LSFG4
-        fun multiplier(mode: String) = when (mode) { FG_LSFG3 -> 3; FG_LSFG4 -> 4; FG_OFF -> 0; else -> 2 }
-        fun modes(lsfg: Boolean) = if (lsfg) listOf(FG_OFF, FG_DDFG, FG_LSFG, FG_LSFG3, FG_LSFG4) else listOf(FG_OFF, FG_DDFG)
+        fun isZeroFg(mode: String) = mode == FG_ZEROFG || mode == FG_ZEROFG3 || mode == FG_ZEROFG4
+        fun multiplier(mode: String) = when (mode) { FG_LSFG3, FG_ZEROFG3 -> 3; FG_LSFG4, FG_ZEROFG4 -> 4; FG_OFF -> 0; else -> 2 }
+        // ZeroFG ships in the app, so it is offered with DDFG; LSFG only once Lossless Scaling is installed.
+        fun modes(lsfg: Boolean) = if (lsfg) ALL_MODES else ALL_MODES.filterNot(::isLsfg)
         fun modeName(mode: String) = when (mode) {
-            FG_DDFG -> "DDFG 2×"; FG_LSFG -> "LSFG 2×"; FG_LSFG3 -> "LSFG 3×"; FG_LSFG4 -> "LSFG 4×"; else -> "Off"
+            FG_DDFG -> "DDFG 2×"; FG_ZEROFG -> "ZeroFG 2×"; FG_ZEROFG3 -> "ZeroFG 3×"; FG_ZEROFG4 -> "ZeroFG 4×"
+            FG_LSFG -> "LSFG 2×"; FG_LSFG3 -> "LSFG 3×"; FG_LSFG4 -> "LSFG 4×"; else -> "Off"
         }
         fun lsfgReady(context: Context) = Lossless.state(context).ready
         private const val SCALE_FIT = 1
@@ -142,6 +149,7 @@ internal class XboxNativeVideo(private val context: Context, eglBase: EglBase, p
         val mode = when {
             frameGen == FG_DDFG -> FrameGen.Mode(FrameGen.ENGINE_DDFG, 2)
             isLsfg(frameGen) -> FrameGen.Mode(FrameGen.ENGINE_LSFG, multiplier(frameGen))
+            isZeroFg(frameGen) -> FrameGen.Mode(FrameGen.ENGINE_ZEROFG, multiplier(frameGen))
             else -> FrameGen.Mode.OFF
         }
         val problem = FrameGen.apply(context, mode, cap)
