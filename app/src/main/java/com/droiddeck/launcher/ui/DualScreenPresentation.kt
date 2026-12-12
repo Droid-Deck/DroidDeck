@@ -81,7 +81,13 @@ internal class DualScreenPresentation(
         if (DualScreenPanel.typingShown) DualScreenPanel.finishTyping()
     }
 
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        PadHints.onTouch(event)
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        PadHints.onKey(event)
         if (DualScreenPanel.typingShown && event.keyCode == KeyEvent.KEYCODE_BUTTON_B) {
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) DualScreenPanel.finishTyping()
             return true
