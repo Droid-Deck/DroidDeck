@@ -79,6 +79,14 @@ class ShaderPrecompManagerTest {
         )
     }
 
+    @Test fun aRunWithADeadWorkerIsNeitherFailedNorStamped() {
+        assertFalse(ShaderPrecompManager.replayFailed(0))
+        assertFalse(ShaderPrecompManager.replayFailed(ShaderPrecompManager.PARTIAL_EXIT))
+        assertTrue(ShaderPrecompManager.replayFailed(1))
+        assertTrue(ShaderPrecompManager.replayFailed(2))
+        assertTrue(ShaderPrecompManager.replayFailed(-1))
+    }
+
     @Test fun progressLinesGivePipelinesDoneAndTotal() {
         assertEquals(340448 to 1028873, ShaderPrecompManager.pipelineCount("Fossilize INFO: Pipelines 340448 / 1028873"))
         assertEquals(0 to 0, ShaderPrecompManager.pipelineCount("Pipelines 0 / 0"))
@@ -118,6 +126,19 @@ class ShaderPrecompManagerTest {
         assertEquals(ShaderPrecompManager.identity(lib), chosen.id)
 
         assertTrue(ShaderPrecompManager.driverFor(null, rootfs, adreno = false).env.isEmpty())
+    }
+
+    @Test fun recordingsAreFoundUnderTheSteamShortcutIdForNonSteamGames() {
+        assertEquals("945360", ShaderPrecompManager.shaderKey(945360, 945360L))
+        assertEquals("2521334988", ShaderPrecompManager.shaderKey(5, (2521334988L shl 32) or 0x02000000L))
+        assertEquals("3021367265", ShaderPrecompManager.shaderKey(3021367265L.toInt(), 3021367265L.toInt().toLong()))
+    }
+
+    @Test fun gamePageOffersPreparationForNonSteamGamesAlwaysAndSteamGamesOnlyInManualMode() {
+        assertTrue(ShaderPrecompManager.offered(steamClientGame = false, manualMode = false))
+        assertTrue(ShaderPrecompManager.offered(steamClientGame = false, manualMode = true))
+        assertTrue(ShaderPrecompManager.offered(steamClientGame = true, manualMode = true))
+        assertFalse(ShaderPrecompManager.offered(steamClientGame = true, manualMode = false))
     }
 
     @Test fun preparationWaitsForAnyRunningProgramButNotAnIdleSteamSession() {
@@ -160,6 +181,29 @@ class ShaderPrecompManagerTest {
         assertEquals("", ShaderPrecompManager.readStamp(other))
         ShaderPrecompManager.writeStamp(other, first)
         assertEquals("keep", outside.readText())
+    }
+
+    @Test fun playingAddsOnlyItsNewRecordingsAndDriverChangesPrepareEverything() {
+        val shader = temp.newFolder("1174180")
+        val foz = File(shader, "fozpipelinesv6").apply { mkdirs() }
+        val steam = File(foz, "steam_pipeline_cache.foz").apply { writeBytes(ByteArray(64)) }
+        val run1 = File(foz, "steamapprun_pipeline_cache.abc.1.foz").apply { writeBytes(byteArrayOf(1)) }
+        val env = mapOf("MESA_DISK_CACHE_SINGLE_FILE" to "1")
+        val a = ShaderPrecompManager.Driver(emptyMap(), "a")
+        val done = ShaderPrecompManager.stamp(a, env, shader, listOf(steam, run1))
+        assertEquals(listOf(steam, run1), ShaderPrecompManager.pendingArchives("", done, shader, listOf(steam, run1)))
+        assertTrue(ShaderPrecompManager.pendingArchives(done, done, shader, listOf(steam, run1)).isEmpty())
+
+        steam.setLastModified(steam.lastModified() + 60_000L)
+        val run2 = File(foz, "steamapprun_pipeline_cache.abc.2.foz").apply { writeBytes(byteArrayOf(2)) }
+        run1.writeBytes(byteArrayOf(1, 3))
+        val now = listOf(steam, run1, run2)
+        assertEquals(listOf(run1, run2), ShaderPrecompManager.pendingArchives(done, ShaderPrecompManager.stamp(a, env, shader, now), shader, now))
+
+        val b = ShaderPrecompManager.Driver(emptyMap(), "b")
+        assertEquals(now, ShaderPrecompManager.pendingArchives(done, ShaderPrecompManager.stamp(b, env, shader, now), shader, now))
+        val tuned = ShaderPrecompManager.stamp(a, env + ("TU_DEBUG" to "x"), shader, now)
+        assertEquals(now, ShaderPrecompManager.pendingArchives(done, tuned, shader, now))
     }
 
     @Test fun gamesWithoutTheirOwnLaunchBorrowTheNewestSingleFileLaunch() {

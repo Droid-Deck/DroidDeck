@@ -6,12 +6,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -22,18 +24,21 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -145,6 +150,77 @@ class SessionControlDesignTest {
                 previous = glide.current
             }
         }
+    }
+
+    @Test
+    fun adaptiveSwitchSwapsMultipliersForTargetsAndZeroPacerOnlyShowsForZeroFg() {
+        val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_LSFG, 3))
+        compose.setContent {
+            DroidDeckTheme {
+                FrameGenMenu(mode.value, Lossless.State(owned = true, ready = true), { mode.value = it }, sessionHost = rememberMenuHost())
+            }
+        }
+        compose.onNodeWithText("3×").assertExists()
+        compose.onNodeWithText("ZeroPacer", substring = true).assertDoesNotExist()
+
+        compose.onNodeWithTag("framegen-adaptive").performClick()
+        compose.runOnIdle { assertTrue(mode.value.target in FrameGen.ADAPTIVE_TARGETS) }
+        compose.onNodeWithText("3×").assertDoesNotExist()
+        compose.onNodeWithTag("framegen-target:90").performClick()
+        compose.runOnIdle { assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 90), mode.value) }
+
+        compose.onNodeWithTag("framegen-adaptive").performClick()
+        compose.runOnIdle { assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, 2), mode.value) }
+        compose.onNodeWithTag("framegen-adaptive-targets").assertDoesNotExist()
+        compose.onNodeWithText("2×").assertExists()
+
+        mode.value = FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 2)
+        compose.onNodeWithText("ZeroPacer", substring = true).assertExists()
+        compose.onNodeWithTag("framegen-adaptive").assertDoesNotExist()
+    }
+
+    @Test
+    fun adaptiveTargetsAreDisabledWhileLsfgIsNotReadyButTheSwitchStillTurnsItOff() {
+        val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 90))
+        compose.setContent {
+            DroidDeckTheme {
+                FrameGenMenu(mode.value, Lossless.State.NONE, { mode.value = it }, sessionHost = rememberMenuHost())
+            }
+        }
+        compose.onNodeWithTag("framegen-target:60").assertIsNotEnabled()
+        compose.onNodeWithTag("framegen-adaptive").performClick()
+        compose.runOnIdle { assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, 2), mode.value) }
+    }
+
+    @Test
+    fun adaptiveTargetsStayInsideANarrowMenuWithLargeText() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.5f)) {
+                DroidDeckTheme {
+                    Box(Modifier.width(300.dp).testTag("narrow-menu")) {
+                        FrameGenMenu(
+                            FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 120), Lossless.State(owned = true, ready = true), {},
+                            sessionHost = rememberMenuHost(),
+                        )
+                    }
+                }
+            }
+        }
+        val menu = compose.onNodeWithTag("narrow-menu").fetchSemanticsNode().boundsInRoot
+        for (tag in listOf("setting-frame-generation-engine", "framegen-adaptive", "framegen-target:60", "framegen-target:90", "framegen-target:120")) {
+            val bounds = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("$tag at $bounds leaves the menu $menu", bounds.left >= menu.left && bounds.right <= menu.right + 0.5f)
+        }
+    }
+
+    @Test
+    fun adaptiveStartsAtTheHighestTargetTheScreenShows() {
+        assertEquals(120, adaptiveTarget(144f))
+        assertEquals(120, adaptiveTarget(120f))
+        assertEquals(90, adaptiveTarget(90f))
+        assertEquals(60, adaptiveTarget(59.94f))
+        assertEquals(60, adaptiveTarget(48f))
     }
 
     @Test
