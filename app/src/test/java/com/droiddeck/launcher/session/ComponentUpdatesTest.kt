@@ -300,6 +300,28 @@ class ComponentUpdatesTest {
         }
     }
 
+    @Test fun closesOnAChosenBuildDoNotCountAgainstTheAutoTrial() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        fexCatalog(context)
+        SessionPrefs.setFexChoice(context, FexCatalog.Choice(FexCatalog.PAIR, pair = "fex-2612-r23"))
+        try {
+            fexTrial(context, closes = 1)
+            ComponentUpdater.ensure(context, false)
+            SessionPrefs.setFexChoice(context, FexCatalog.Choice())
+            ComponentUpdater.ensure(context, false)
+            val tool = "/root/.local/share/Steam/compatibilitytools.d/Proton 10.0/proton waitforexitandrun"
+            File(SessionPrefs.steamRoot(context, "x86_64"), "logs/console_log.txt").appendText(
+                "[2026-12-01 10:05:00] Game process added : AppID 440 \"$tool\"\n[2026-12-01 10:05:05] Game process removed: AppID 440 \"$tool\"\n")
+            ComponentUpdater.ensure(context, false)
+            val ls = JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux")
+            assertEquals("fex-2612-r24", ls.getString("current"))
+            assertFalse(ls.has("bad"))
+            assertEquals(1, ls.getJSONObject("failed").optInt("440"))
+        } finally {
+            SessionPrefs.setFexChoice(context, FexCatalog.Choice())
+        }
+    }
+
     private val fexDll = "files/lib/wine/aarch64-windows/libarm64ecfex.dll"
 
     private fun fexTool(context: Context, dir: String) =
