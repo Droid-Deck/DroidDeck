@@ -1373,6 +1373,10 @@
     <string name="setup_frost_card_transparency_hint">Wie viel vom Hintergrundbild durch die Karten scheint.</string>
     <string name="setup_low_storage_warning">Bei knappem Speicher warnen</string>
     <string name="setup_low_storage_warning_hint">Vor dem Start von Steam nachfragen, wenn weniger als 10 GB frei sind.</string>
+    <string name="setup_discord_presence">Mein Spiel auf Discord zeigen</string>
+    <string name="setup_discord_presence_hint">Dein Discord-Status zeigt, was du in einer Sitzung spielst. Die Discord-App muss auf diesem Gerät installiert und angemeldet sein.</string>
+    <string name="discord_presence_steam">In Steam</string>
+    <string name="discord_presence_desktop">Auf dem Desktop</string>
     <string name="ctrl_layout">Layout</string>
     <string name="ctrl_edit">Bearbeiten</string>
     <string name="ctrl_reset">Zurücksetzen</string>
@@ -3865,6 +3869,7 @@
     <string name="sync_not_running">Syncthing läuft nicht.</string>
     <string name="session_end_steam_sigill">Steam wurde mit einer ungültigen Anweisung (SIGILL) beendet. Das kann ein Kompatibilitätsproblem mit CPU-Befehlen oder ein Absturz des Clients sein. Teile die Logs zusammen mit den Details deines Geräts.</string>
     <string name="session_end_steam_try_x64">Du kannst Steam-Einstellungen → Steam-Client → x86-64 (experimentell) ausprobieren. Das erfordert einen zusätzlichen Download und kann langsamer laufen.</string>
+    <string name="session_end_fex_kernel">x86-Programme und der x86-64-Steam-Client laufen über FEX, das nicht gestartet werden kann, weil der Linux-Kernel dieses Geräts (%1$s) keine CPU-ID-Register bereitstellt (cpuid fehlt).</string>
     <string name="session_end_vulkan_device">Der Linux-Grafiktreiber hat kein nutzbares Vulkan-Gerät gefunden. Prüfe, ob der ausgewählte Linux-GPU-Treiber diese GPU unterstützt.</string>
     <string name="session_end_gpu_unsupported">Diese Sitzung kann nicht starten, weil es für diese GPU in der aktuellen Konfiguration keinen kompatiblen Linux-Vulkan-Treiber gibt. Adreno-Turnip-Treiber können keine Unterstützung für MediaTek/Mali-GPUs aktivieren.</string>
     <string name="setup_group_memory">Arbeitsspeicher</string>
