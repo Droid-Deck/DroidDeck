@@ -565,7 +565,15 @@ export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
 mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
 rm -f "${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-steamvr/active"
 rm -f "${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-remote-play"
-/usr/local/bin/droiddeck-steamvr unregister >/dev/null 2>&1 || true
+# Inside the compositor it runs beside the steps that follow (it touches only the OpenVR and OpenXR
+# registrations and its own state) and is waited for before the Steam client starts.
+dd_steamvr_pid=
+if [ -n "${DD_INSIDE:-}" ] && [ "$mode" = steam ]; then
+  /usr/local/bin/droiddeck-steamvr unregister >/dev/null 2>&1 &
+  dd_steamvr_pid=$!
+else
+  /usr/local/bin/droiddeck-steamvr unregister >/dev/null 2>&1 || true
+fi
 if [ "$mode" = lxqt ] || [ "$mode" = desktop ]; then
   /usr/local/bin/droiddeck-desktop-bookmarks || true
   /usr/local/bin/droiddeck-downloads || true
@@ -896,8 +904,7 @@ case $mode in
       ln -sfn "$steam_root/linux32" "$HOME/.steam/sdk32"
       ln -sfn "$steam_root/linuxarm64" "$HOME/.steam/sdkarm64"
       if [ -f "${DD_X64_HOME:-$HOME/.droiddeck-x64}/.local/share/Steam/local.vdf" ]; then
-        droiddeck-steam-x64 --sync-login || true
-        droiddeck-steam-x64 --share || true
+        droiddeck-steam-x64 --sync-login-share || true
       fi
       steam_client=("$steam_root/steamrtarm64/steam")
       _dd_srt_shim=$HOME/.droiddeck-steamrt-shim
@@ -2191,7 +2198,7 @@ case $mode in
           break
         fi
         kill -0 "$ime_ibus_pid" 2>/dev/null || break
-        nap 0.1
+        nap 0.03
       done
       unset _ime_deadline
       if [ "$ime_ready" = 1 ]; then
@@ -2223,6 +2230,10 @@ case $mode in
       if [ -n "${dd_seed_pid:-}" ]; then
         wait "$dd_seed_pid" 2>/dev/null || true
         dd_seed_pid=
+      fi
+      if [ -n "${dd_steamvr_pid:-}" ]; then
+        wait "$dd_steamvr_pid" 2>/dev/null || true
+        dd_steamvr_pid=
       fi
       step "starting the Steam client${DD_STEAM_UI:+ ($DD_STEAM_UI UI)}"
       desktop_ui_pid=

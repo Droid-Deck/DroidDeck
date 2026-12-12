@@ -162,8 +162,8 @@ start)
     i=0
     while [ ! -S "$socket" ]; do
         i=$((i + 1))
-        [ "$i" -le 50 ] || { echo "droiddeck-pipewire: pipewire did not open $socket" >&2; stop; exit 1; }
-        sleep 0.1
+        [ "$i" -le 250 ] || { echo "droiddeck-pipewire: pipewire did not open $socket" >&2; stop; exit 1; }
+        sleep 0.02
     done
     "$dir/bin/wireplumber" --profile video-only < /dev/null &
     echo $! >> "$state/pids"
