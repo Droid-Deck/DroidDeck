@@ -1395,6 +1395,10 @@
     <string name="setup_frost_card_transparency_hint">Kolik tapety prosvítá kartami.</string>
     <string name="setup_low_storage_warning">Upozornit na nedostatek úložiště</string>
     <string name="setup_low_storage_warning_hint">Zeptat se před spuštěním Steamu, když je volné místo pod 10 GB.</string>
+    <string name="setup_discord_presence">Zobrazovat mou hru na Discordu</string>
+    <string name="setup_discord_presence_hint">Váš stav na Discordu ukazuje, co v relaci hrajete. Vyžaduje aplikaci Discord nainstalovanou a přihlášenou v tomto zařízení.</string>
+    <string name="discord_presence_steam">Ve Steamu</string>
+    <string name="discord_presence_desktop">Na ploše</string>
     <string name="ctrl_layout">Rozložení</string>
     <string name="ctrl_edit">Upravit</string>
     <string name="ctrl_reset">Obnovit</string>

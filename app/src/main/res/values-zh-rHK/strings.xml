@@ -1374,6 +1374,10 @@
     <string name="setup_frost_card_transparency_hint">卡片透出桌布的程度。</string>
     <string name="setup_low_storage_warning">儲存空間不足時提醒</string>
     <string name="setup_low_storage_warning_hint">可用空間少於 10 GB 時，啟動 Steam 前先詢問。</string>
+    <string name="setup_discord_presence">在 Discord 顯示我的遊戲</string>
+    <string name="setup_discord_presence_hint">你的 Discord 狀態會顯示你在工作階段中正在玩的遊戲。需要在此裝置上安裝並登入 Discord 應用程式。</string>
+    <string name="discord_presence_steam">在 Steam 中</string>
+    <string name="discord_presence_desktop">在桌面上</string>
     <string name="ctrl_layout">佈局</string>
     <string name="ctrl_edit">編輯</string>
     <string name="ctrl_reset">重設</string>

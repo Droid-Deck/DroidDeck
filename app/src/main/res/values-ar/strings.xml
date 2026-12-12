@@ -1409,6 +1409,10 @@
     <string name="setup_frost_card_transparency_hint">مقدار ما يظهر من الخلفية عبر البطاقات.</string>
     <string name="setup_low_storage_warning">التحذير عند انخفاض مساحة التخزين</string>
     <string name="setup_low_storage_warning_hint">اسأل قبل تشغيل Steam عندما تكون المساحة الحرة أقل من 10 جيجابايت.</string>
+    <string name="setup_discord_presence">عرض لعبتي على Discord</string>
+    <string name="setup_discord_presence_hint">تعرض حالتك على Discord ما تلعبه أثناء الجلسة. يتطلب تثبيت تطبيق Discord وتسجيل الدخول إليه على هذا الجهاز.</string>
+    <string name="discord_presence_steam">في Steam</string>
+    <string name="discord_presence_desktop">على سطح المكتب</string>
     <string name="ctrl_layout">التخطيط</string>
     <string name="ctrl_edit">تعديل</string>
     <string name="ctrl_reset">إعادة ضبط</string>
