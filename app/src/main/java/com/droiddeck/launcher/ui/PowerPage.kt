@@ -169,7 +169,7 @@ private fun NoAccessGroups(ui: PowerUiState) {
 private fun ForeignGroup(host: MenuHost, ui: PowerUiState, track: (String) -> Modifier) {
     val context = LocalContext.current
     var remember by remember { mutableStateOf(true) }
-    SettingsGroup(stringResource(R.string.power_foreign_title), key = "power-foreign") {
+    SettingsGroup(stringResource(R.string.power_foreign_title), key = "power-foreign", pinnedOpen = ui.foreignPending) {
         if (ui.foreignPending) {
             Text(
                 if (ui.tuners.isEmpty()) stringResource(R.string.power_foreign_intro)
@@ -322,6 +322,9 @@ private fun LiveRow(label: String, value: String) = SettingsRow(label, null) {
     Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
 }
 
+private fun limitsWritable(ui: PowerUiState) =
+    !ui.foreignPending && ui.foreignChoice != ForeignChoice.READ_ONLY && ui.paused == null
+
 @Composable
 private fun CustomGroup(host: MenuHost, ui: PowerUiState, config: PowerConfig, track: (String) -> Modifier, save: (PowerConfig) -> Unit) {
     val hw = ui.hardware ?: return
@@ -330,25 +333,27 @@ private fun CustomGroup(host: MenuHost, ui: PowerUiState, config: PowerConfig, t
         .map { (budget, label) -> budget to stringResource(label) }
     val explicit = config.clusterMax.any { it != null } || config.gpuMax != null
     val preset = if (explicit || presets.none { it.first == config.budget }) -1 else config.budget
+    val live = limitsWritable(ui)
     SettingsGroup(stringResource(R.string.power_custom_title), key = "power-custom") {
         ChoiceRow(
             host, "power-preset", stringResource(R.string.power_preset), stringResource(R.string.power_preset_hint),
-            presets + (-1 to stringResource(R.string.power_preset_custom)), preset, chipModifier = track("power-preset"),
+            presets + (-1 to stringResource(R.string.power_preset_custom)), preset, enabled = live, chipModifier = track("power-preset"),
         ) { if (it >= 0) save(config.copy(budget = it, clusterMax = emptyList(), gpuMax = null)) }
         if (hw.governors.size > 1) ChoiceRow(
             host, "power-governor", stringResource(R.string.power_governor), stringResource(R.string.power_governor_hint),
             listOf<String?>(null).plus(hw.governors).map { it to (it ?: stringResource(R.string.power_governor_default)) },
-            config.governor, chipModifier = track("power-governor"),
+            config.governor, enabled = live, chipModifier = track("power-governor"),
         ) { save(config.copy(governor = it)) }
         SliderRow(
             stringResource(R.string.power_budget), stringResource(R.string.power_budget_hint), config.budget, 0..100, step = 5,
-            format = { "$it%" }, modifier = track("power-budget"),
+            enabled = live, format = { "$it%" }, modifier = track("power-budget"),
         ) { save(config.copy(budget = it, clusterMax = emptyList(), gpuMax = null)) }
         for ((i, c) in hw.clusters.withIndex()) {
             val value = ui.ceilings.getOrNull(i) ?: c.top
             SliderRow(
                 stringResource(R.string.power_cluster_max, i + 1), stringResource(R.string.power_cluster_max_hint, c.cores),
-                value, 0..c.top, format = { labels.clock(c.stepsKhz[it] / 1000, it == c.top) }, modifier = track("power-cmax-$i"),
+                value, 0..c.top, enabled = live, format = { labels.clock(c.stepsKhz[it] / 1000, it == c.top) },
+                modifier = track("power-cmax-$i"),
             ) { v ->
                 val list = MutableList(hw.clusters.size) { config.clusterMax.getOrNull(it) ?: ui.ceilings.getOrNull(it) }
                 list[i] = v
@@ -358,12 +363,12 @@ private fun CustomGroup(host: MenuHost, ui: PowerUiState, config: PowerConfig, t
         hw.gpu?.let { g ->
             val value = ui.ceilings.getOrNull(hw.clusters.size) ?: g.top
             SliderRow(
-                stringResource(R.string.power_gpu_max), null, value, 0..g.top,
+                stringResource(R.string.power_gpu_max), null, value, 0..g.top, enabled = live,
                 format = { labels.clock((g.stepsHz[it] / 1_000_000).toInt(), it == g.top) }, modifier = track("power-gmax"),
             ) { save(config.copy(gpuMax = it)) }
             SliderRow(
                 stringResource(R.string.power_gpu_min), stringResource(R.string.power_gpu_min_hint), config.gpuMin ?: 0, 0..g.top,
-                format = { labels.clock((g.stepsHz[it] / 1_000_000).toInt(), false) }, modifier = track("power-gmin"),
+                enabled = live, format = { labels.clock((g.stepsHz[it] / 1_000_000).toInt(), false) }, modifier = track("power-gmin"),
             ) { save(config.copy(gpuMin = it.takeIf { v -> v > 0 })) }
         }
         if (ui.deviceMode != null) ChoiceRow(
@@ -372,7 +377,7 @@ private fun CustomGroup(host: MenuHost, ui: PowerUiState, config: PowerConfig, t
                 null to stringResource(R.string.power_device_mode_leave), 0 to stringResource(R.string.power_device_mode_0),
                 1 to stringResource(R.string.power_device_mode_1), 2 to stringResource(R.string.power_device_mode_2),
             ),
-            config.performanceMode, chipModifier = track("power-device-mode"),
+            config.performanceMode, enabled = live, chipModifier = track("power-device-mode"),
         ) { save(config.copy(performanceMode = it)) }
     }
 }
