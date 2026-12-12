@@ -286,7 +286,7 @@ static ssize_t sp_send(int fd, const struct iovec *iov, int n) {
   int known = fd == sp_wfd && sp_rfd >= 0;
   if (code == sp_close_req && n == 1 && !sp_u32(req + 4) && !sp_u32(req + 8)) {
     uint32_t handle = sp_u32(req + SP_HDR);
-    int closed = sp_close(handle, known);
+    int closed = sp_close(handle, known && SP_SERVER_EXCLUSIVE_HANDLES);
     if (closed == SP_KEPT || closed == SP_GONE) {
       sp_fake(closed == SP_KEPT ? 0 : SP_INVALID_HANDLE, 0);
       return SP_MSG;
@@ -300,7 +300,7 @@ static ssize_t sp_send(int fd, const struct iovec *iov, int n) {
   struct sp_key key;
   if (code == sp_create_req && sp_create_key(iov, n, &key)) {
     uint32_t handle;
-    if (known && sp_reuse(&key, &handle)) {
+    if (known && SP_SERVER_EXCLUSIVE_HANDLES && sp_reuse(&key, &handle)) {
       sp_fake(0, handle);
       return SP_MSG + SP_OBJATTR;
     }
