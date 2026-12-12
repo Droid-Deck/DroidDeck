@@ -143,7 +143,7 @@ object ShaderPrecompManager {
             if (min >= max) return null
             val nonPrime = speeds.filter { it.second < max }
             val hasMid = nonPrime.any { it.second > min }
-            if (!hasMid && min * 2L < max) return null
+            if (!hasMid && (metric != "cpu_capacity" || min * 2L < max)) return null
             return nonPrime.joinToString(",") { it.first.toString() }.ifEmpty { null }
         }
         return null

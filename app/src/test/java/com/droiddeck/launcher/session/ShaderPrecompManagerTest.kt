@@ -209,9 +209,13 @@ class ShaderPrecompManagerTest {
         assertNull(ShaderPrecompManager.backgroundCpus(
             makeSoc("uniform", List(8) { 1024L }),
         ))
-        // Falls back to cpufreq/cpuinfo_max_freq when cpu_capacity is absent.
+        // Falls back to cpufreq/cpuinfo_max_freq on 3-tier SoCs when cpu_capacity is absent.
         assertEquals("0,1,2,3,4,5,6", ShaderPrecompManager.backgroundCpus(
             makeSoc("freq", listOf(1804800, 1804800, 1804800, 1804800, 2419200, 2419200, 2419200, 2995200), "cpufreq/cpuinfo_max_freq"),
+        ))
+        // Frequency-only 2-tier little+big (e.g. SDM845 1.77 / 2.80 GHz) stays unrestricted.
+        assertNull(ShaderPrecompManager.backgroundCpus(
+            makeSoc("freq-sd845", listOf(1766400, 1766400, 1766400, 1766400, 2803200, 2803200, 2803200, 2803200), "cpufreq/cpuinfo_max_freq"),
         ))
     }
 
