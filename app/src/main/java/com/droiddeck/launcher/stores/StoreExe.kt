@@ -48,23 +48,53 @@ object StoreExe {
 
     private fun is64(file: File): Boolean = runCatching { FileInputStream(file).use { it.skip(4); it.read() == 2 } }.getOrDefault(false)
 
+    /** Whole words of a Linux file name that mark a helper rather than the game (so "Peace" is not "eac"). */
+    private val LINUX_HELPER_WORDS = setOf(
+        "redist", "uninstall", "uninstaller", "unins000", "setup", "installer", "crash", "crashreporter", "crashhandler",
+        "unitycrashhandler32", "unitycrashhandler64", "crashpad", "report", "reporter", "helper", "updater", "launcher",
+        "config", "dotnet", "vcredist", "directx", "eac", "easyanticheat", "battleye", "sandbox", "steamerrorreporter",
+    )
+    private val WORD_SPLIT = Regex("[^a-z0-9]+")
+
+    private fun linuxHelper(lower: String): Boolean = lower.split(WORD_SPLIT).any { it in LINUX_HELPER_WORDS }
+
     private fun linuxCandidate(f: File): Boolean {
         if (!f.isFile || f.name.startsWith(".")) return false
         val lower = f.name.lowercase()
-        return !SHARED_OBJECT.containsMatchIn(lower) && SKIP.none { lower.contains(it) } && isX86Elf(f)
+        return !SHARED_OBJECT.containsMatchIn(lower) && !linuxHelper(lower) && isX86Elf(f)
     }
 
-    /** An x86 or x86-64 ELF executable (type EXEC or DYN), which FEX runs. */
-    internal fun isX86Elf(file: File): Boolean {
-        val head = ByteArray(20)
-        val read = runCatching { FileInputStream(file).use { it.read(head) } }.getOrDefault(-1)
-        if (read < head.size) return false
-        if (head[0] != 0x7F.toByte() || head[1] != 'E'.code.toByte() || head[2] != 'L'.code.toByte() || head[3] != 'F'.code.toByte()) return false
-        if (head[5].toInt() != 1) return false
-        val type = (head[16].toInt() and 0xFF) or ((head[17].toInt() and 0xFF) shl 8)
-        val machine = (head[18].toInt() and 0xFF) or ((head[19].toInt() and 0xFF) shl 8)
-        return (type == 2 || type == 3) && (machine == 0x3E || machine == 0x03)
-    }
+    /**
+     * An x86 or x86-64 ELF program, which FEX runs: type EXEC, or a position-independent executable (type DYN with an
+     * entry point and a program interpreter), not a shared library.
+     */
+    internal fun isX86Elf(file: File): Boolean = runCatching {
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            val head = ByteArray(64)
+            val read = raf.read(head)
+            if (read < 20) return@use false
+            if (head[0] != 0x7F.toByte() || head[1] != 'E'.code.toByte() || head[2] != 'L'.code.toByte() || head[3] != 'F'.code.toByte()) return@use false
+            if (head[5].toInt() != 1) return@use false
+            val wide = head[4].toInt() == 2
+            val b = java.nio.ByteBuffer.wrap(head).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val type = b.getShort(16).toInt() and 0xFFFF
+            val machine = b.getShort(18).toInt() and 0xFFFF
+            if (machine != 0x3E && machine != 0x03) return@use false
+            if (type == 2) return@use true
+            if (type != 3 || read < (if (wide) 64 else 52)) return@use false
+            val entry = if (wide) b.getLong(24) else (b.getInt(24).toLong() and 0xFFFFFFFFL)
+            if (entry == 0L) return@use false
+            val phoff = if (wide) b.getLong(32) else (b.getInt(28).toLong() and 0xFFFFFFFFL)
+            val phentsize = b.getShort(if (wide) 54 else 42).toInt() and 0xFFFF
+            val phnum = b.getShort(if (wide) 56 else 44).toInt() and 0xFFFF
+            if (phentsize < 4 || phnum == 0 || phnum > 256) return@use false
+            val table = ByteArray(phentsize * phnum)
+            raf.seek(phoff)
+            if (raf.read(table) < table.size) return@use false
+            val t = java.nio.ByteBuffer.wrap(table).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            (0 until phnum).any { t.getInt(it * phentsize) == 3 }
+        }
+    }.getOrDefault(false)
 
     private fun collectLinux(dir: File, out: MutableList<File>, depth: Int, root: File = dir) {
         if (depth > 4) return

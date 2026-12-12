@@ -105,7 +105,7 @@ internal object HumbleSetup {
         }
         File(out, "\$PLUGINSDIR").deleteRecursively()
         File(out, "\$TEMP").deleteRecursively()
-        val inner = out.listFiles().orEmpty().filter { !it.name.startsWith("$") }
+        val inner = out.listFiles().orEmpty().toList()
         val single = inner.singleOrNull()?.takeIf { it.isDirectory && it.name.equals("\$INSTDIR", ignoreCase = true) }
         hoist(single ?: out, target)
         out.deleteRecursively()
@@ -165,7 +165,8 @@ internal object HumbleSetup {
                 val cdSize = bb.getInt(i + 12).toLong() and 0xFFFFFFFFL
                 val cdOffset = bb.getInt(i + 16).toLong() and 0xFFFFFFFFL
                 val eocd = length - tail + i
-                if (cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL) return zip64Offset(raf, eocd)
+                zip64Offset(raf, eocd)?.let { return it }
+                if (cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL) return null
                 val start = eocd - cdSize - cdOffset
                 return start.takeIf { it >= 0 }
             }
@@ -243,6 +244,7 @@ internal object HumbleSetup {
                 zip.getInputStream(entry).use { input ->
                     FileOutputStream(dest).use { out ->
                         while (true) {
+                            if (cancelled.get()) return true
                             val n = input.read(buffer)
                             if (n < 0) break
                             out.write(buffer, 0, n)

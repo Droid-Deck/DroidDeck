@@ -9,6 +9,7 @@ import com.droiddeck.launcher.stores.StoreExe
 import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import com.droiddeck.launcher.stores.StoreInstalls
+import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.download.DownloadQueue
 import com.droiddeck.launcher.stores.download.DownloadStage
 import com.droiddeck.launcher.stores.itch.ItchArchives
@@ -37,7 +38,19 @@ internal class HumbleInstaller(
     private val commit = Any()
     private val unpacker = StoreArchiveUnpacker(app, cancelled, "Humble", R.string.stores_gamejolt_archive, R.string.stores_gamejolt_extract_failed, "humble-unrar")
 
+    private var queue: DownloadQueue.JobHandle? = null
+    private var session = 0
+
+    /** Whether the install should stop: its own cancel, or the queue's when the queue cancelled before handing over the job. */
+    private fun stopped(): Boolean {
+        if (queue?.isCancelled == true) cancelled.set(true)
+        return cancelled.get()
+    }
+
     override fun run(handle: DownloadQueue.JobHandle): String? {
+        queue = handle
+        session = HumbleAuth.generation
+        if (stopped()) return null
         if (!HumbleAuth.signedIn(app)) throw IllegalStateException(app.getString(R.string.stores_sync_sign_in))
         val itemId = item.extra[HumbleLibrary.ITEM_ID].orEmpty().ifBlank { throw IllegalStateException(app.getString(R.string.stores_humble_not_owned)) }
         val before = StoreGameSidecar.read(folder)
@@ -61,15 +74,15 @@ internal class HumbleInstaller(
         val exe = try {
             handle.stage(DownloadStage.DOWNLOAD)
             download(itemId, build, archive, handle)
-            if (cancelled.get()) return null
+            if (stopped()) return null
             handle.stage(DownloadStage.INSTALL)
             install(archive, filename, linux, handle, resuming)
         } catch (t: Throwable) {
-            if (!cancelled.get()) dropCaches(scratch)
+            if (!stopped()) dropCaches(scratch)
             throw t
         }
         if (exe == null) {
-            if (cancelled.get()) return null
+            if (stopped()) return null
             dropCaches(scratch)
             throw IllegalStateException(app.getString(if (linux) R.string.stores_humble_no_linux_exe else R.string.stores_humble_no_exe))
         }
@@ -134,13 +147,18 @@ internal class HumbleInstaller(
         }
         val expected = build.file.size
         if (!(expected > 0 && target.length() == expected)) fetch(itemId, build, target, expected, handle)
-        if (cancelled.get()) return
+        if (stopped()) return
+        if (build.file.md5.isBlank() && expected > 0 && target.length() != expected) {
+            target.delete()
+            origin.delete()
+            throw IllegalStateException(app.getString(R.string.stores_humble_download_failed, 0))
+        }
         handle.progress(target.length(), target.length())
         val md5 = build.file.md5.lowercase()
         if (md5.isNotBlank()) {
             handle.stage(DownloadStage.VERIFY)
             val actual = md5(target, handle)
-            if (cancelled.get()) return
+            if (stopped()) return
             if (actual != md5) {
                 target.delete()
                 origin.delete()
@@ -152,12 +170,15 @@ internal class HumbleInstaller(
 
     private fun fetch(itemId: String, build: HumbleBuild, target: File, expected: Long, handle: DownloadQueue.JobHandle) {
         var lastCode = 0
-        for (attempt in 0..2) {
+        for (attempt in 0..3) {
+            if (stopped()) return
             val have = target.length()
+            if (expected > 0 && have == expected) return
             val url = try {
                 HumbleApi.signedUrl(app, itemId, build.variant.key, build.file.web)
             } catch (e: HumbleApi.SessionExpired) {
-                com.droiddeck.launcher.stores.StoresState.markSignInExpired(Store.HUMBLE)
+                val sent = session
+                StoresState.post { if (sent == HumbleAuth.generation) StoresState.expired[Store.HUMBLE] = true }
                 throw IllegalStateException(app.getString(R.string.stores_sync_sign_in))
             } ?: throw IllegalStateException(app.getString(R.string.stores_humble_no_link))
             var conn: HttpURLConnection? = null
@@ -173,25 +194,30 @@ internal class HumbleInstaller(
                 val code = conn.responseCode
                 lastCode = code
                 if (code == 416) {
-                    if (expected > 0 && have == expected) return
                     target.delete()
                     continue
                 }
-                if (code == 403 && attempt < 2) {
+                if (code == 403 && attempt < 3) {
                     handle.log("Humble: the download link was refused, asking for a new one")
                     continue
                 }
                 if (code !in 200..299) throw IllegalStateException(app.getString(R.string.stores_humble_download_failed, code))
-                val append = code == 206 && have > 0
+                val append = code == 206 && have > 0 && rangeStart(conn.getHeaderField("Content-Range")) == have
+                if (code == 206 && !append) {
+                    handle.log("Humble: the server resumed at the wrong place, starting over")
+                    target.delete()
+                    continue
+                }
                 if (have > 0) handle.log(if (append) "Humble: resuming at $have bytes" else "Humble: server ignored the resume, starting over")
                 var done = if (append) have else 0L
-                val total = conn.contentLengthLong.takeIf { it > 0 }?.let { if (append) it + have else it } ?: expected
+                val total = rangeTotal(conn.getHeaderField("Content-Range")).takeIf { append && it > 0 }
+                    ?: conn.contentLengthLong.takeIf { it > 0 }?.let { if (append) it + have else it } ?: expected
                 handle.progress(done, total)
                 val buffer = ByteArray(256 * 1024)
                 conn.inputStream.use { input ->
                     FileOutputStream(target, append).use { out ->
                         while (true) {
-                            if (cancelled.get()) return
+                            if (stopped()) return
                             val read = input.read(buffer)
                             if (read < 0) break
                             out.write(buffer, 0, read)
@@ -200,14 +226,18 @@ internal class HumbleInstaller(
                         }
                     }
                 }
-                if (total > 0 && done < total) {
-                    if (attempt < 2) { handle.log("Humble: the download stopped at $done of $total bytes, resuming"); continue }
-                    throw IllegalStateException(app.getString(R.string.stores_humble_download_failed, code))
+                if (total > 0 && target.length() < total) {
+                    handle.log("Humble: the download stopped at ${target.length()} of $total bytes, resuming")
+                    continue
+                }
+                if (total > 0 && target.length() > total) {
+                    target.delete()
+                    continue
                 }
                 return
             } catch (e: java.io.IOException) {
-                if (cancelled.get()) return
-                if (attempt == 2) throw e
+                if (stopped()) return
+                if (attempt == 3) throw e
                 handle.log("Humble: download interrupted (${e.javaClass.simpleName}), resuming")
             } finally {
                 runCatching { conn?.disconnect() }
@@ -216,6 +246,13 @@ internal class HumbleInstaller(
         throw IllegalStateException(app.getString(R.string.stores_humble_download_failed, lastCode))
     }
 
+    /** The first byte of a `Content-Range: bytes <start>-<end>/<total>` answer, or -1. */
+    internal fun rangeStart(header: String?): Long =
+        header?.trim()?.removePrefix("bytes")?.trim()?.substringBefore('-')?.toLongOrNull() ?: -1L
+
+    /** The whole file's length from a `Content-Range` answer, or -1 when it is missing or `*`. */
+    internal fun rangeTotal(header: String?): Long = header?.substringAfterLast('/', "")?.trim()?.toLongOrNull() ?: -1L
+
     private fun md5(file: File, handle: DownloadQueue.JobHandle): String {
         val digest = MessageDigest.getInstance("MD5")
         val total = file.length()
@@ -223,7 +260,7 @@ internal class HumbleInstaller(
         val buffer = ByteArray(1 shl 20)
         FileInputStream(file).use { input ->
             while (true) {
-                if (cancelled.get()) return ""
+                if (stopped()) return ""
                 val n = input.read(buffer)
                 if (n < 0) break
                 digest.update(buffer, 0, n)
@@ -273,14 +310,14 @@ internal class HumbleInstaller(
         if (resuming) clearPartialInstall()
         val exe = try {
             unpack(archive, filename, linux, handle)
-            if (cancelled.get()) return null
+            if (stopped()) return null
             var picked = pick(linux, filename)
             var passes = 0
-            while (picked.isBlank() && passes < 2 && !cancelled.get()) {
+            while (picked.isBlank() && passes < 2 && !stopped()) {
                 val inner = ItchArchives.inner(work) ?: break
                 handle.log("Humble: no program yet, unpacking ${inner.name}")
                 unpacker.unpack(inner, inner.name, handle)
-                if (cancelled.get()) break
+                if (stopped()) break
                 inner.delete()
                 picked = pick(linux, inner.name)
                 passes++
@@ -296,7 +333,7 @@ internal class HumbleInstaller(
             return null
         }
         if (updating) synchronized(commit) {
-            if (cancelled.get()) {
+            if (stopped()) {
                 ItchStaging.delete(work)
                 return null
             }

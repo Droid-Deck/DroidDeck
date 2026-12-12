@@ -28,9 +28,10 @@ internal object HumbleLibrary {
     const val DOWNLOADS = "downloads"
     const val BUILD = "build"
 
-    private val running = AtomicBoolean(false)
-    private val again = AtomicBoolean(false)
-    private val againForced = AtomicBoolean(false)
+    private val runLock = Any()
+    private var running = false
+    private var pending = false
+    private var pendingForced = false
     @Volatile private var syncedAt = 0L
     private val lock = Any()
 
@@ -57,6 +58,9 @@ internal object HumbleLibrary {
     /** Tests only: runs inside the details lock just before a write, to hold a write in progress. */
     @Volatile internal var beforeWrite: (() -> Unit)? = null
 
+    /** Tests only: runs when an account switch starts dropping the old library, before it takes the details lock. */
+    @Volatile internal var beforeForget: (() -> Unit)? = null
+
     private fun writeDetails(context: Context, details: Map<String, Cached>) {
         beforeWrite?.invoke()
         val o = JSONObject()
@@ -78,6 +82,7 @@ internal object HumbleLibrary {
      * same locks the writers check it under, so a write of the old account either lands before this or not at all.
      */
     fun forgetAccount(context: Context) {
+        beforeForget?.invoke()
         clear(context)
         StoreLibraryCache.clear(context, Store.HUMBLE)
         StoresState.post { StoresState.library.remove(Store.HUMBLE) }
@@ -87,75 +92,102 @@ internal object HumbleLibrary {
         syncedAt = 0L
     }
 
+    /** One sync at a time; a request that arrives meanwhile runs once the current one ends, never lost between the two. */
     fun sync(context: Context, force: Boolean) {
         val app = context.applicationContext
-        if (!running.compareAndSet(false, true)) {
-            if (force) againForced.set(true)
-            again.set(true)
-            return
+        synchronized(runLock) {
+            if (running) {
+                pending = true
+                pendingForced = pendingForced || force
+                return
+            }
+            running = true
         }
-        val session = HumbleAuth.generation
-        fun current() = session == HumbleAuth.generation
-        try {
-            if (!HumbleAuth.signedIn(app)) {
-                StoresState.post {
-                    if (!current()) return@post
-                    StoresState.status.remove(Store.HUMBLE)
-                    StoresState.problems[Store.HUMBLE] = app.getString(R.string.stores_sync_sign_in)
-                }
-                return
-            }
-            if (StoresState.library[Store.HUMBLE].isNullOrEmpty()) {
-                StoreLibraryCache.load(app, Store.HUMBLE)?.takeIf { it.isNotEmpty() }?.let { cached ->
-                    StoresState.post { if (current() && StoresState.library[Store.HUMBLE].isNullOrEmpty()) StoresState.library[Store.HUMBLE] = cached }
-                }
-            }
-            val have = StoresState.library[Store.HUMBLE].orEmpty()
-            if (!force && have.isNotEmpty() && System.currentTimeMillis() - syncedAt < THROTTLE_MS) return
-            StoresState.logLine("Humble: syncing the library (force=$force, ${have.size} games shown)")
-            if (have.isEmpty()) StoresState.post { if (current()) StoresState.status[Store.HUMBLE] = app.getString(R.string.stores_sync_game_list) }
-            val entries = try {
-                HumbleApi.libraryItems(app)
-            } catch (e: HumbleApi.SessionExpired) {
-                expired(app, session)
-                return
-            } catch (e: Exception) {
-                StoresState.logLine("Humble: library list failed: ${e.javaClass.simpleName} ${e.message.orEmpty().take(160)}")
-                if (!current()) return
-                val check = HumbleAuth.check(app)
-                if (check.reached && check.email == null) {
-                    expired(app, session)
+        var next = force
+        while (true) {
+            runCatching { syncOnce(app, next) }.onFailure { StoresState.logLine("Humble: sync failed: ${it.javaClass.simpleName}") }
+            synchronized(runLock) {
+                if (!pending) {
+                    running = false
                     return
                 }
-                StoresState.post {
-                    if (!current()) return@post
-                    StoresState.status.remove(Store.HUMBLE)
-                    StoresState.problems[Store.HUMBLE] = app.getString(R.string.stores_sync_failed)
-                }
-                return
+                next = pendingForced
+                pending = false
+                pendingForced = false
             }
-            val details = loadDetails(app)
-            val now = System.currentTimeMillis()
-            val stale = entries.filter { e ->
-                val c = details[e.itemId] ?: return@filter true
-                force && now - c.at > REFRESH_MS
-            }
-            if (stale.isNotEmpty() && !readDetails(app, entries, stale, details, session)) return
-            if (!current()) return
-            syncedAt = System.currentTimeMillis()
-            val items = items(entries, details)
+        }
+    }
+
+    private enum class Details { COMPLETE, INCOMPLETE, EXPIRED }
+
+    private fun syncOnce(app: Context, force: Boolean) {
+        val session = HumbleAuth.generation
+        fun current() = session == HumbleAuth.generation
+        if (!HumbleAuth.signedIn(app)) {
             StoresState.post {
                 if (!current()) return@post
                 StoresState.status.remove(Store.HUMBLE)
-                StoresState.problems.remove(Store.HUMBLE)
-                StoresState.library[Store.HUMBLE] = mergeItems(StoresState.library[Store.HUMBLE], items)
+                StoresState.problems[Store.HUMBLE] = app.getString(R.string.stores_sync_sign_in)
             }
-            StoreLibraryCache.save(app, Store.HUMBLE, items) { current() }
-            StoresState.logLine("Humble: ${entries.size} DRM-free entries, ${items.size} games")
-            posters(app, items, details, session)
-        } finally {
-            running.set(false)
-            if (again.getAndSet(false)) sync(app, againForced.getAndSet(false))
+            return
+        }
+        if (StoresState.library[Store.HUMBLE].isNullOrEmpty()) {
+            StoreLibraryCache.load(app, Store.HUMBLE)?.takeIf { it.isNotEmpty() }?.let { cached ->
+                StoresState.post { if (current() && StoresState.library[Store.HUMBLE].isNullOrEmpty()) StoresState.library[Store.HUMBLE] = cached }
+            }
+        }
+        val have = StoresState.library[Store.HUMBLE].orEmpty()
+        if (!force && have.isNotEmpty() && System.currentTimeMillis() - syncedAt < THROTTLE_MS) return
+        StoresState.logLine("Humble: syncing the library (force=$force, ${have.size} games shown)")
+        if (have.isEmpty()) StoresState.post { if (current()) StoresState.status[Store.HUMBLE] = app.getString(R.string.stores_sync_game_list) }
+        val entries = try {
+            HumbleApi.libraryItems(app)
+        } catch (e: HumbleApi.SessionExpired) {
+            expired(app, session)
+            return
+        } catch (e: Exception) {
+            StoresState.logLine("Humble: library list failed: ${e.javaClass.simpleName} ${e.message.orEmpty().take(160)}")
+            if (!current()) return
+            val check = HumbleAuth.check(app)
+            if (check.reached && check.email == null) expired(app, session) else failed(app, session)
+            return
+        }
+        val details = loadDetails(app)
+        val now = System.currentTimeMillis()
+        val stale = entries.filter { e ->
+            val c = details[e.itemId] ?: return@filter true
+            force && now - c.at > REFRESH_MS
+        }
+        val outcome = if (stale.isEmpty()) Details.COMPLETE else readDetails(app, entries, stale, details, session)
+        if (outcome == Details.EXPIRED || !current()) return
+        val items = items(entries, details)
+        if (outcome == Details.INCOMPLETE) {
+            StoresState.logLine("Humble: some download lists could not be read; ${items.size} games so far, keeping the last full list")
+            StoresState.post {
+                if (!current()) return@post
+                if (StoresState.library[Store.HUMBLE].isNullOrEmpty() && items.isNotEmpty()) StoresState.library[Store.HUMBLE] = items
+                StoresState.status.remove(Store.HUMBLE)
+                StoresState.problems[Store.HUMBLE] = app.getString(R.string.stores_sync_failed)
+            }
+            return
+        }
+        syncedAt = System.currentTimeMillis()
+        StoresState.post {
+            if (!current()) return@post
+            StoresState.status.remove(Store.HUMBLE)
+            StoresState.problems.remove(Store.HUMBLE)
+            StoresState.library[Store.HUMBLE] = mergeItems(StoresState.library[Store.HUMBLE], items)
+        }
+        StoreLibraryCache.save(app, Store.HUMBLE, items) { current() }
+        StoresState.logLine("Humble: ${entries.size} DRM-free entries, ${items.size} games")
+        posters(app, items, details, session)
+    }
+
+    private fun failed(app: Context, session: Int) {
+        StoresState.post {
+            if (session != HumbleAuth.generation) return@post
+            StoresState.status.remove(Store.HUMBLE)
+            StoresState.problems[Store.HUMBLE] = app.getString(R.string.stores_sync_failed)
         }
     }
 
@@ -170,54 +202,66 @@ internal object HumbleLibrary {
         }
     }
 
-    /** Reads the stale entries' pages; false when Humble refused the session, so the sync stops without publishing. */
-    private fun readDetails(app: Context, entries: List<HumbleEntry>, stale: List<HumbleEntry>, details: MutableMap<String, Cached>, session: Int): Boolean {
+    /**
+     * Reads the stale entries' pages into [details]. COMPLETE only when every page was read; a refused session stops the
+     * sync (EXPIRED), and a page that failed or a pool that ran out of time leaves the sync INCOMPLETE.
+     */
+    private fun readDetails(app: Context, entries: List<HumbleEntry>, stale: List<HumbleEntry>, details: MutableMap<String, Cached>, session: Int): Details {
         val done = AtomicInteger()
         val expired = AtomicBoolean(false)
+        val missed = AtomicBoolean(false)
+        val stopped = AtomicBoolean(false)
+        fun usable() = !expired.get() && !stopped.get() && session == HumbleAuth.generation
         val pool = Executors.newFixedThreadPool(WORKERS)
         try {
             for (e in stale) pool.submit {
-                if (expired.get() || session != HumbleAuth.generation) return@submit
+                if (!usable()) return@submit
                 try {
                     val d = HumbleApi.downloads(app, e.itemId)
                     val image = e.image.ifBlank { d.item?.let(HumbleEntry::image).orEmpty() }
-                    synchronized(details) { details[e.itemId] = Cached(System.currentTimeMillis(), d.variants, image, details[e.itemId]?.poster.orEmpty()) }
+                    synchronized(details) { if (usable()) details[e.itemId] = Cached(System.currentTimeMillis(), d.variants, image, details[e.itemId]?.poster.orEmpty()) }
                 } catch (x: HumbleApi.SessionExpired) {
                     expired.set(true)
                 } catch (x: Exception) {
+                    missed.set(true)
                     StoresState.logLine("Humble: could not read the downloads of ${e.title}: ${x.javaClass.simpleName}")
                 }
                 val n = done.incrementAndGet()
-                if (n % 10 == 0 || n == stale.size) {
+                if ((n % 10 == 0 || n == stale.size) && usable()) {
                     val partial = synchronized(details) { items(entries, details) }
                     StoresState.post {
-                        if (session != HumbleAuth.generation) return@post
+                        if (!usable()) return@post
                         StoresState.status[Store.HUMBLE] = app.getString(R.string.stores_sync_details, n, stale.size)
-                        if (partial.isNotEmpty()) StoresState.library[Store.HUMBLE] = mergeItems(StoresState.library[Store.HUMBLE], partial)
+                        if (partial.isNotEmpty() && StoresState.library[Store.HUMBLE].isNullOrEmpty()) StoresState.library[Store.HUMBLE] = partial
                     }
-                    synchronized(details) { saveDetails(app, details, session) }
+                    synchronized(details) { if (usable()) saveDetails(app, details, session) }
                 }
             }
             pool.shutdown()
-            pool.awaitTermination(2, TimeUnit.HOURS)
+            if (!pool.awaitTermination(2, TimeUnit.HOURS)) stopped.set(true)
         } finally {
-            pool.shutdownNow()
+            if (pool.shutdownNow().isNotEmpty()) stopped.set(true)
         }
-        saveDetails(app, details, session)
-        if (!expired.get()) return true
-        expired(app, session)
-        return false
+        if (expired.get()) {
+            expired(app, session)
+            return Details.EXPIRED
+        }
+        synchronized(details) { saveDetails(app, details, session) }
+        return if (stopped.get() || missed.get()) Details.INCOMPLETE else Details.COMPLETE
     }
 
-    /** Refreshes one entry's downloads, for an install or an update check. */
+    /** Rereads one entry's downloads, for an install or an update check; null when they could not be read for this session. */
     fun refresh(context: Context, itemId: String): List<HumbleVariant>? {
         val app = context.applicationContext
         val session = HumbleAuth.generation
         val d = runCatching { HumbleApi.downloads(app, itemId) }.getOrNull() ?: return null
-        val details = loadDetails(app)
-        val old = details[itemId]
-        details[itemId] = Cached(System.currentTimeMillis(), d.variants, old?.image.orEmpty(), old?.poster.orEmpty())
-        saveDetails(app, details, session)
+        if (session != HumbleAuth.generation) return null
+        synchronized(lock) {
+            val details = loadDetails(app)
+            val old = details[itemId]
+            details[itemId] = Cached(System.currentTimeMillis(), d.variants, old?.image.orEmpty(), old?.poster.orEmpty())
+            saveDetails(app, details, session)
+        }
         return d.variants
     }
 
@@ -239,24 +283,33 @@ internal object HumbleLibrary {
         )
     }
 
+    /**
+     * Stores found posters into the latest cached entries, so a poster lookup that ran alongside a [refresh] keeps the
+     * newer download list and its time.
+     */
+    internal fun savePosters(context: Context, posters: Map<String, String>, session: Int) = synchronized(lock) {
+        if (posters.isEmpty() || session != HumbleAuth.generation) return@synchronized
+        val latest = loadDetails(context)
+        for ((itemId, poster) in posters) latest[itemId]?.let { c -> latest[itemId] = Cached(c.at, c.variants, c.image, poster) }
+        saveDetails(context, latest, session)
+    }
+
     /** Tall covers from SteamGridDB for games without one, a few at a time after the list is shown. */
-    private fun posters(app: Context, items: List<CatalogItem>, details: MutableMap<String, Cached>, session: Int) {
+    private fun posters(app: Context, items: List<CatalogItem>, details: Map<String, Cached>, session: Int) {
         val missing = items.filter { it.tallImageUrl == null }.take(80)
         if (missing.isEmpty()) return
-        var changed = false
+        val found = LinkedHashMap<String, String>()
         for (item in missing) {
             val itemId = item.extra[ITEM_ID] ?: continue
             val c = details[itemId] ?: continue
             if (c.poster.isNotEmpty()) continue
             if (session != HumbleAuth.generation) return
-            val poster = runCatching { StoreNet.sgdbPoster(item.title) }.getOrDefault("").ifBlank { "-" }
-            details[itemId] = Cached(c.at, c.variants, c.image, poster)
-            changed = true
+            found[itemId] = runCatching { StoreNet.sgdbPoster(item.title) }.getOrDefault("").ifBlank { "-" }
         }
-        if (!changed || session != HumbleAuth.generation) return
-        saveDetails(app, details, session)
+        if (found.isEmpty() || session != HumbleAuth.generation) return
+        savePosters(app, found, session)
         val patched = items.map { item ->
-            val poster = details[item.extra[ITEM_ID]]?.poster?.takeIf { it.startsWith("https://") } ?: return@map item
+            val poster = found[item.extra[ITEM_ID]]?.takeIf { it.startsWith("https://") } ?: return@map item
             item.copy(tallImageUrl = poster, imageUrl = item.imageUrl ?: poster)
         }
         StoreLibraryCache.save(app, Store.HUMBLE, patched) { session == HumbleAuth.generation }

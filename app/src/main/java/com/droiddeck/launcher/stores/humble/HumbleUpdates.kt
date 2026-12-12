@@ -77,6 +77,7 @@ internal object HumbleUpdates {
         val app = context.applicationContext
         if (!running.compareAndSet(false, true)) return
         val started = generation
+        val account = HumbleAuth.generation
         Thread({
             try {
                 restore(app)
@@ -99,9 +100,9 @@ internal object HumbleUpdates {
                         evaluate(variants, game.sidecar)?.let { found[game.key] = it }
                     }
                 }
-                if (started != generation) return@Thread
+                if (started != generation || account != HumbleAuth.generation) return@Thread
                 StoresState.post {
-                    if (started != generation) return@post
+                    if (started != generation || account != HumbleAuth.generation) return@post
                     for (k in answered) {
                         val now = StoresState.installed.firstOrNull { it.key == k } ?: continue
                         if (seen[k] != snapshot(now)) continue
@@ -110,7 +111,7 @@ internal object HumbleUpdates {
                     }
                     save(app)
                 }
-                if (!failed && started == generation) prefs.edit().putLong(KEY_AT, System.currentTimeMillis()).apply()
+                if (!failed && started == generation && account == HumbleAuth.generation) prefs.edit().putLong(KEY_AT, System.currentTimeMillis()).apply()
                 StoresState.logLine("Humble: checked ${games.size} installed games, ${found.size} with updates")
             } finally {
                 running.set(false)
@@ -123,6 +124,7 @@ internal object HumbleUpdates {
         if (checkingKey != null) return
         checkingKey = game.key
         val started = generation
+        val account = HumbleAuth.generation
         val before = snapshot(game)
         Thread({
             try {
@@ -130,7 +132,7 @@ internal object HumbleUpdates {
                 val variants = if (itemId.isBlank()) null else HumbleLibrary.refresh(app, itemId)
                 val found = evaluate(variants, game.sidecar)
                 StoresState.post {
-                    if (started != generation) return@post
+                    if (started != generation || account != HumbleAuth.generation) return@post
                     val now = StoresState.installed.firstOrNull { it.key == game.key }
                     if (variants != null && now != null && snapshot(now) == before) {
                         if (found != null) available[game.key] = found else available.remove(game.key)

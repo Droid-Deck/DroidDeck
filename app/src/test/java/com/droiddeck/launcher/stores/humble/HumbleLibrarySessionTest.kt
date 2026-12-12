@@ -32,6 +32,7 @@ class HumbleLibrarySessionTest {
 
     @After fun tearDown() {
         HumbleLibrary.beforeWrite = null
+        HumbleLibrary.beforeForget = null
         HumbleAuth.clear(app)
         HumbleLibrary.clear(app)
         StoreLibraryCache.clear(app, Store.HUMBLE)
@@ -54,15 +55,27 @@ class HumbleLibrarySessionTest {
         StoreLibraryCache.save(app, Store.HUMBLE, listOf(CatalogItem(Store.HUMBLE, "g", "Game", null, owned = true))) { true }
         val writing = CountDownLatch(1)
         val release = CountDownLatch(1)
-        HumbleLibrary.beforeWrite = { writing.countDown(); release.await(5, TimeUnit.SECONDS) }
-        val oldWrite = Thread { HumbleLibrary.saveDetails(app, cached(), session) }.apply { start() }
-        assertTrue(writing.await(5, TimeUnit.SECONDS))
-        HumbleLibrary.beforeWrite = null
-        val signIn = Thread { HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua") }.apply { start() }
-        Thread.sleep(200)
-        release.countDown()
-        oldWrite.join(5000)
-        signIn.join(5000)
+        val forgetting = CountDownLatch(1)
+        HumbleLibrary.beforeWrite = { writing.countDown(); release.await(10, TimeUnit.SECONDS) }
+        HumbleLibrary.beforeForget = { forgetting.countDown() }
+        val oldWrite = Thread { HumbleLibrary.saveDetails(app, cached(), session) }
+        val signIn = Thread { HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua") }
+        try {
+            oldWrite.start()
+            assertTrue(writing.await(5, TimeUnit.SECONDS))
+            HumbleLibrary.beforeWrite = null
+            signIn.start()
+            assertTrue(forgetting.await(5, TimeUnit.SECONDS))
+            val deadline = System.currentTimeMillis() + 5000
+            while (signIn.state != Thread.State.BLOCKED && System.currentTimeMillis() < deadline) Thread.sleep(5)
+            assertEquals(Thread.State.BLOCKED, signIn.state)
+        } finally {
+            release.countDown()
+            oldWrite.join(5000)
+            signIn.join(5000)
+        }
+        assertFalse(oldWrite.isAlive)
+        assertFalse(signIn.isAlive)
         assertTrue(HumbleLibrary.loadDetails(app).isEmpty())
         assertNull(StoreLibraryCache.load(app, Store.HUMBLE))
         HumbleLibrary.saveDetails(app, cached(), session)

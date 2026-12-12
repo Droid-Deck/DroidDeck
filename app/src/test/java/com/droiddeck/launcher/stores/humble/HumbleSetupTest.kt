@@ -56,6 +56,22 @@ class HumbleSetupTest {
         assertFalse(java.nio.file.Files.exists(File(out, "absolute").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
     }
 
+    @Test fun aZip64BundleOpensAtItsRealStart() {
+        val bytes = java.io.ByteArrayOutputStream()
+        org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream(bytes).use { z ->
+            z.setUseZip64(org.apache.commons.compress.archivers.zip.Zip64Mode.Always)
+            for ((name, text) in listOf("scripts/mojosetup_mainline.lua" to "--", "data/game.x86_64" to "elf")) {
+                z.putArchiveEntry(org.apache.commons.compress.archivers.zip.ZipArchiveEntry(name)); z.write(text.toByteArray()); z.closeArchiveEntry()
+            }
+        }
+        val stub = "#!/bin/sh\nexit 0\n".toByteArray()
+        val bundle = tmp.newFile("zip64.sh").apply { writeBytes(stub + bytes.toByteArray()) }
+        assertEquals(stub.size.toLong(), HumbleSetup.embeddedZipOffset(bundle))
+        val out = tmp.newFolder("zip64")
+        assertTrue(HumbleSetup.mojo(bundle, out, AtomicBoolean(false)) { _, _ -> })
+        assertEquals("elf", File(out, "game.x86_64").readText())
+    }
+
     @Test fun aPlainScriptIsNotABundle() {
         val script = tmp.newFile("run.sh").apply { writeText("#!/bin/sh\necho hi\n") }
         assertNull(HumbleSetup.embeddedZipOffset(script))

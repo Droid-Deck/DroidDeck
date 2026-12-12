@@ -11,13 +11,25 @@ import java.io.File
 class StoreExeLinuxTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private fun elf(file: File, machine: Int, type: Int = 2, size: Int = 64, bits: Int = 64) {
+    /** A minimal little-endian ELF: [interp] adds a PT_INTERP program header and an entry point, as a PIE program has. */
+    private fun elf(file: File, machine: Int, type: Int = 2, size: Int = 64, bits: Int = 64, interp: Boolean = type == 3) {
         file.parentFile?.mkdirs()
-        val b = ByteArray(size)
-        b[0] = 0x7F; b[1] = 'E'.code.toByte(); b[2] = 'L'.code.toByte(); b[3] = 'F'.code.toByte()
-        b[4] = if (bits == 64) 2 else 1; b[5] = 1
-        b[16] = type.toByte(); b[18] = machine.toByte()
-        file.writeBytes(b)
+        val wide = bits == 64
+        val header = if (wide) 64 else 52
+        val phent = if (wide) 56 else 32
+        val b = java.nio.ByteBuffer.allocate(maxOf(size, header + phent)).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        b.put(0, 0x7F); b.put(1, 'E'.code.toByte()); b.put(2, 'L'.code.toByte()); b.put(3, 'F'.code.toByte())
+        b.put(4, if (wide) 2 else 1); b.put(5, 1)
+        b.putShort(16, type.toShort()); b.putShort(18, machine.toShort())
+        if (wide) {
+            b.putLong(24, if (interp) 0x1000L else 0L); b.putLong(32, header.toLong())
+            b.putShort(54, phent.toShort()); b.putShort(56, 1)
+        } else {
+            b.putInt(24, if (interp) 0x1000 else 0); b.putInt(28, header)
+            b.putShort(42, phent.toShort()); b.putShort(44, 1)
+        }
+        b.putInt(header, if (interp) 3 else 1)
+        file.writeBytes(b.array())
     }
 
     @Test fun onlyX86ExecutablesCount() {
@@ -48,6 +60,22 @@ class StoreExeLinuxTest {
         elf(File(root, "Game.x86"), 0x03, size = 900, bits = 32)
         elf(File(root, "Game.x86_64"), 0x3E, size = 800)
         assertEquals("Game.x86_64", StoreExe.pickLinux(root, null, "Game"))
+    }
+
+    @Test fun aSharedLibraryWithoutAnInterpreterIsNotAProgram() {
+        val root = tmp.newFolder("Lib")
+        elf(File(root, "plugin"), 0x3E, type = 3, interp = false)
+        elf(File(root, "Game.x86_64"), 0x3E, type = 3)
+        assertFalse(StoreExe.isX86Elf(File(root, "plugin")))
+        assertTrue(StoreExe.isX86Elf(File(root, "Game.x86_64")))
+        assertEquals("Game.x86_64", StoreExe.pickLinux(root, null, "Something Else"))
+    }
+
+    @Test fun aGameNameContainingAHelperWordStillCounts() {
+        val root = tmp.newFolder("Peace")
+        elf(File(root, "Peace.x86_64"), 0x3E)
+        elf(File(root, "crashpad_handler"), 0x3E, size = 9000)
+        assertEquals("Peace.x86_64", StoreExe.pickLinux(root, null, "Peace"))
     }
 
     @Test fun aLinkOutOfTheGameFolderIsNeverTheProgram() {
