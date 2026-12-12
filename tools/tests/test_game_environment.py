@@ -2391,6 +2391,7 @@ class GameEnvironmentTest(unittest.TestCase):
                 loader(folder / "setup.exe", table),
                 loader(folder / "setup_game_1.0.exe", bytes(64) + b"nS5W7dT\x83\xaa\x1b\x0fj"),
                 loader(folder / "old_setup.exe", legacy=True),
+                loader(folder / "setup_far_header.exe", table, pe=0xF00, data=0x1200),
             ]
             for installer in installers:
                 env, extra, notes = MODULE["engine_fixes"](installer, [])
@@ -2406,8 +2407,14 @@ class GameEnvironmentTest(unittest.TestCase):
                 loader(folder / "Game.exe", bytes(256)),
                 loader(folder / "Game64.exe", table, machine=0x8664),
                 loader(folder / "Data.exe", table, section=b".data"),
+                loader(folder / "Late.exe", bytes(MODULE["INNO_RESOURCE_LIMIT"]) + table),
                 folder / "missing.exe",
             ]
+            (folder / "empty.exe").touch()
+            not_installers.append(folder / "empty.exe")
+            truncated = Path(installers[-1]).read_bytes()[:0xF00 + 24 + 0xE0 + 20]
+            (folder / "truncated.exe").write_bytes(truncated)
+            not_installers.append(folder / "truncated.exe")
             (folder / "notes.exe").write_bytes(b"rDlPtS\xcd\xe6\xd7{\x0b*")
             not_installers.append(folder / "notes.exe")
             for other in not_installers:
