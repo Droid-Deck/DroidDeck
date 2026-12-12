@@ -4,16 +4,15 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -39,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,6 +56,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -66,6 +69,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
@@ -88,6 +92,7 @@ internal const val EDITOR_LINE_HEIGHT_SP = 18
 internal const val EDITOR_TAB_WIDTH = 4
 internal const val EDITOR_MAX_OPEN_BYTES = 4L * 1024 * 1024
 internal const val EDITOR_MAX_EDIT_BYTES = 512L * 1024
+internal val EDITOR_HIGHLIGHT = Color(0xFFFFEB3B)
 
 internal enum class EditorCharset(val label: String, private val charsetName: String) {
     UTF8("UTF-8", "UTF-8"),
@@ -250,9 +255,11 @@ internal fun TextEditorScreen(
     var matchIndex by remember { mutableIntStateOf(0) }
 
     val scrollState = rememberScrollState()
-    val textHorizontalState = rememberScrollState()
     var viewportHeight by remember { mutableIntStateOf(0) }
-    var viewportWidth by remember { mutableIntStateOf(0) }
+    var saveTarget by remember { mutableStateOf(file) }
+    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var layoutEditVersion by remember { mutableIntStateOf(-1) }
+    var editVersion by remember { mutableIntStateOf(0) }
 
     val lineHeightDp = with(density) { EDITOR_LINE_HEIGHT_SP.sp.toDp() }
     val lineHeightPx = with(density) { lineHeightDp.toPx() }
@@ -268,17 +275,25 @@ internal fun TextEditorScreen(
         color = MaterialTheme.colorScheme.onBackground,
     )
     val textMeasurer = rememberTextMeasurer()
-    val charWidthPx = remember(bodyStyle) { textMeasurer.measure(text = "0", style = bodyStyle).size.width.toFloat() }
+    val layout = textLayout?.takeIf { layoutEditVersion == editVersion }
+    val docRows = layout?.lineCount ?: totalLines
+    val gutterStyle = bodyStyle.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val digits = totalLines.toString().length
+    val digitWidthPx = remember(gutterStyle) { textMeasurer.measure(text = "0", style = gutterStyle) }.size.width
+    val gutterWidth = maxOf(40.dp, with(density) { (digitWidthPx * digits).toDp() } + 18.dp)
 
     LaunchedEffect(file) {
         loadState = EditorLoadState.LOADING
-        val size = withContext(Dispatchers.IO) { file.length() }
+        textLayout = null
+        layoutEditVersion = -1
+        saveTarget = withContext(Dispatchers.IO) { resolveEditorSaveTarget(file) }
+        val size = withContext(Dispatchers.IO) { saveTarget.length() }
         if (size > EDITOR_MAX_OPEN_BYTES) {
             loadState = EditorLoadState.TOO_LARGE
             return@LaunchedEffect
         }
         val read = withContext(Dispatchers.IO) {
-            runCatching { file.inputStream().use { readCapped(it, EDITOR_MAX_OPEN_BYTES) } }
+            runCatching { saveTarget.inputStream().use { readCapped(it, EDITOR_MAX_OPEN_BYTES) } }
         }
         val bytes = read.getOrNull()
         if (bytes == null) {
@@ -292,41 +307,25 @@ internal fun TextEditorScreen(
             editorIsBinary(bytes) -> EditorLock.BINARY
             decoded.lossy -> EditorLock.LOSSY
             bytes.size > EDITOR_MAX_EDIT_BYTES -> EditorLock.TOO_LARGE
-            !file.canWrite() -> EditorLock.PERMISSION
+            !saveTarget.canWrite() -> EditorLock.PERMISSION
             else -> EditorLock.NONE
         }
         selection = TextRange.Zero
         loadState = EditorLoadState.READY
     }
 
-    suspend fun revealLine(line: Int) {
+    LaunchedEffect(editVersion, selection.end, viewportHeight, layout) {
+        if (loadState != EditorLoadState.READY || layout == null) return@LaunchedEffect
+        val row = layout.getLineForOffset(selection.end)
+        val top = layout.getLineTop(row)
         val current = scrollState.value
-        val top = line * lineHeightPx
         val target = when {
             top < current -> top
             top + lineHeightPx > current + viewportHeight -> top + lineHeightPx - viewportHeight
-            else -> return
+            else -> return@LaunchedEffect
         }
         val clamped = target.roundToInt().coerceIn(0, scrollState.maxValue)
         if (clamped != current) scrollState.scrollTo(clamped)
-    }
-
-    LaunchedEffect(text, selection.end, viewportHeight, viewportWidth) {
-        if (loadState != EditorLoadState.READY) return@LaunchedEffect
-        revealLine(lineIndexOfOffset(text, selection.end))
-        if (viewportWidth > 0 && charWidthPx > 0) {
-            val x = (columnOfOffset(text, selection.end) - 1) * charWidthPx
-            val current = textHorizontalState.value
-            val target = when {
-                x < current -> x
-                x + charWidthPx > current + viewportWidth -> x + charWidthPx - viewportWidth
-                else -> null
-            }
-            if (target != null) {
-                val clamped = target.roundToInt().coerceIn(0, textHorizontalState.maxValue)
-                if (clamped != current) textHorizontalState.scrollTo(clamped)
-            }
-        }
     }
 
     LaunchedEffect(query, matchCase) {
@@ -352,6 +351,7 @@ internal fun TextEditorScreen(
         val m = matches.getOrNull(matchIndex) ?: return
         text = text.replaceRange(m.first, m.last + 1, replacement)
         dirty = true
+        editVersion++
         matchIndex = 0
         selection = TextRange(m.first + replacement.length)
         composing = TextRange.Zero
@@ -362,6 +362,7 @@ internal fun TextEditorScreen(
         val all = findEditorMatches(text, query, matchCase, limit = Int.MAX_VALUE)
         text = replaceEditorMatches(text, all, replacement)
         dirty = true
+        editVersion++
         matchIndex = 0
         selection = TextRange.Zero
         composing = TextRange.Zero
@@ -375,7 +376,7 @@ internal fun TextEditorScreen(
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    val target = resolveEditorSaveTarget(file)
+                    val target = saveTarget
                     val parent = target.parentFile
                     if (parent == null) {
                         target.writeBytes(bytes)
@@ -516,7 +517,7 @@ internal fun TextEditorScreen(
                         textStyle = MaterialTheme.typography.bodySmall,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { gotoMatch(1) }),
-                        modifier = Modifier.weight(1f).focusGlide(),
+                        modifier = Modifier.weight(1f).height(44.dp).focusGlide(),
                     )
                     Text(
                         text = if (matches.isEmpty()) "0/${matches.size}" else "${matchIndex.coerceAtMost(matches.size - 1) + 1}/${matches.size}",
@@ -529,7 +530,7 @@ internal fun TextEditorScreen(
                     IconButton(
                         onClick = { gotoMatch(-1) },
                         enabled = matches.isNotEmpty(),
-                        modifier = Modifier.focusGlide(CircleShape),
+                        modifier = Modifier.focusGlide(CircleShape).size(40.dp),
                     ) {
                         Icon(
                             Icons.Filled.KeyboardArrowUp,
@@ -541,7 +542,7 @@ internal fun TextEditorScreen(
                     IconButton(
                         onClick = { gotoMatch(1) },
                         enabled = matches.isNotEmpty(),
-                        modifier = Modifier.focusGlide(CircleShape),
+                        modifier = Modifier.focusGlide(CircleShape).size(40.dp),
                     ) {
                         Icon(
                             Icons.Filled.KeyboardArrowDown,
@@ -557,7 +558,7 @@ internal fun TextEditorScreen(
                             fontSize = 13.sp,
                         )
                     }
-                    IconButton(onClick = { showSearch = false }, modifier = Modifier.focusGlide(CircleShape)) {
+                    IconButton(onClick = { showSearch = false }, modifier = Modifier.focusGlide(CircleShape).size(40.dp)) {
                         Icon(
                             Icons.Filled.Close,
                             stringResource(R.string.common_cancel),
@@ -568,7 +569,7 @@ internal fun TextEditorScreen(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 2.dp, end = 4.dp, bottom = 2.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 2.dp, end = 4.dp, bottom = 4.dp),
                 ) {
                     OutlinedTextField(
                         value = replacement,
@@ -576,7 +577,7 @@ internal fun TextEditorScreen(
                         singleLine = true,
                         placeholder = { Text(stringResource(R.string.fm_edit_replace), fontSize = 13.sp) },
                         textStyle = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f).focusGlide(),
+                        modifier = Modifier.weight(1f).height(44.dp).focusGlide(),
                     )
                     TextButton(
                         onClick = { replaceCurrent() },
@@ -615,7 +616,7 @@ internal fun TextEditorScreen(
                         text = stringResource(
                             if (loadState == EditorLoadState.TOO_LARGE) R.string.fm_edit_too_large
                             else R.string.fm_edit_open_failed,
-                            if (loadState == EditorLoadState.TOO_LARGE) FileOps.formatBytes(context, file.length())
+                            if (loadState == EditorLoadState.TOO_LARGE) FileOps.formatBytes(context, saveTarget.length())
                             else file.name,
                         ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -624,41 +625,65 @@ internal fun TextEditorScreen(
                     )
                 }
 
-                EditorLoadState.READY -> Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scrollState),
+                EditorLoadState.READY -> CompositionLocalProvider(
+                    LocalTextSelectionColors provides TextSelectionColors(
+                        handleColor = MaterialTheme.colorScheme.primary,
+                        backgroundColor = EDITOR_HIGHLIGHT.copy(alpha = 0.45f),
+                    ),
                 ) {
-                    Row(modifier = Modifier.fillMaxWidth().height(lineHeightDp * totalLines.toFloat())) {
-                        LineNumbers(
-                            scrollState = scrollState,
-                            viewportHeight = viewportHeight,
-                            lineHeightDp = lineHeightDp,
-                            lineHeightPx = lineHeightPx,
-                            totalLines = totalLines,
-                            cursorLine = cursorLine,
-                            style = bodyStyle,
-                            mutedColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            cursorColor = MaterialTheme.colorScheme.primary,
-                        )
-                        Box(modifier = Modifier.weight(1f).onSizeChanged { viewportWidth = it.width }.horizontalScroll(textHorizontalState)) {
-                            BasicTextField(
-                                value = TextFieldValue(text = text, selection = selection, composition = composing),
-                                onValueChange = { next ->
-                                    val changed = next.text != text
-                                    text = next.text
-                                    selection = next.selection
-                                    composing = next.composition
-                                    if (changed) dirty = true
-                                },
-                                readOnly = readOnly,
-                                textStyle = bodyStyle,
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Text,
-                                    capitalization = KeyboardCapitalization.None,
-                                ),
-                                modifier = Modifier.fillMaxHeight().focusGlide(),
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = gutterWidth)
+                                .verticalScroll(scrollState),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(lineHeightDp * docRows.toFloat()),
+                            ) {
+                                BasicTextField(
+                                    value = TextFieldValue(text = text, selection = selection, composition = composing),
+                                    onValueChange = { next ->
+                                        val changed = next.text != text
+                                        text = next.text
+                                        selection = next.selection
+                                        composing = next.composition
+                                        if (changed) {
+                                            dirty = true
+                                            editVersion++
+                                        }
+                                    },
+                                    readOnly = readOnly,
+                                    textStyle = bodyStyle,
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Text,
+                                        capitalization = KeyboardCapitalization.None,
+                                    ),
+                                    onTextLayout = { result ->
+                                        textLayout = result
+                                        layoutEditVersion = editVersion
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                        if (layout != null) {
+                            EditorGutter(
+                                scrollState = scrollState,
+                                viewportHeight = viewportHeight,
+                                lineHeightDp = lineHeightDp,
+                                lineHeightPx = lineHeightPx,
+                                docRows = docRows,
+                                text = text,
+                                layout = layout,
+                                cursorLine = cursorLine,
+                                style = gutterStyle,
+                                modifier = Modifier
+                                    .width(gutterWidth)
+                                    .align(Alignment.TopStart),
                             )
                         }
                     }
@@ -679,7 +704,7 @@ internal fun TextEditorScreen(
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = charset.label + "  \u2022  " + FileOps.formatBytes(context, file.length()),
+                    text = charset.label + "  \u2022  " + FileOps.formatBytes(context, saveTarget.length()),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     maxLines = 1,
@@ -690,37 +715,64 @@ internal fun TextEditorScreen(
 }
 
 @Composable
-private fun LineNumbers(
+private fun EditorGutter(
     scrollState: ScrollState,
     viewportHeight: Int,
     lineHeightDp: Dp,
     lineHeightPx: Float,
-    totalLines: Int,
+    docRows: Int,
+    text: String,
+    layout: TextLayoutResult,
     cursorLine: Int,
     style: TextStyle,
-    mutedColor: Color,
-    cursorColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val firstLine = (scrollState.value / lineHeightPx).toInt().coerceIn(0, totalLines - 1)
-    val lastLine = ((scrollState.value + viewportHeight) / lineHeightPx)
+    val firstRow = (scrollState.value / lineHeightPx).toInt().coerceIn(0, docRows - 1)
+    val lastRow = ((scrollState.value + viewportHeight) / lineHeightPx)
         .toInt()
-        .coerceIn(firstLine, totalLines - 1)
-    Column(
-        horizontalAlignment = Alignment.End,
+        .coerceIn(firstRow, docRows - 1)
+    val scrollPx = scrollState.value
+    Box(
         modifier = modifier
-            .width(IntrinsicSize.Min)
-            .padding(top = lineHeightDp * firstLine.toFloat()),
+            .fillMaxHeight()
+            .background(MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        for (line in firstLine..lastLine) {
-            Text(
-                text = (line + 1).toString(),
-                color = if (line == cursorLine) cursorColor else mutedColor,
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                style = style,
-                modifier = Modifier.fillMaxWidth().height(lineHeightDp),
-            )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(MaterialTheme.colorScheme.outlineVariant),
+        )
+        var line = lineIndexOfOffset(text, layout.getLineStart(firstRow))
+        for (row in firstRow..lastRow) {
+            val start = layout.getLineStart(row)
+            val beginsLine = start == 0 || text[start - 1] == '\n'
+            if (row > firstRow && beginsLine) line++
+            val onCursorLine = line == cursorLine
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset { IntOffset(0, (layout.getLineTop(row) - scrollPx).roundToInt()) }
+                    .fillMaxWidth()
+                    .height(lineHeightDp)
+                    .then(
+                        if (onCursorLine) Modifier.background(EDITOR_HIGHLIGHT.copy(alpha = 0.10f))
+                        else Modifier,
+                    ),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                if (beginsLine) {
+                    Text(
+                        text = (line + 1).toString(),
+                        color = if (onCursorLine) MaterialTheme.colorScheme.primary else style.color,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        style = style,
+                        modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+                    )
+                }
+            }
         }
     }
 }
