@@ -32,6 +32,7 @@ OWN_FEX = "/usr/local"
 X86_MACHINES = (3, 62)
 ARM_LIBS = "/usr/lib/aarch64-linux-gnu"
 ARM_LOADER = "/usr/lib/ld-linux-aarch64.so.1"
+GNU_ENV = "/usr/bin/gnuenv"
 VERSION = "bubblewrap 0.11.0 (droiddeck)"
 
 NO_ARG = {
@@ -335,7 +336,7 @@ def through_fex(s):
     for src, dest in ((os.path.join(OWN_FEX, "bin", "FEX"), FEX_DIR + "/bin/FEX"),
                       (os.path.join(OWN_FEX, "bin", "FEXServer"), FEX_DIR + "/bin/FEXServer"),
                       (os.path.join(OWN_FEX, "lib", "libxxhash.so.0"), FEX_DIR + "/lib/libxxhash.so.0"),
-                      ("/usr/bin/env", FEX_DIR + "/bin/env"),
+                      (GNU_ENV if os.path.isfile(GNU_ENV) else "/usr/bin/env", FEX_DIR + "/bin/env"),
                       (ARM_LIBS, ARM_LIBS),
                       (real(ARM_LOADER), ARM_LOADER)):
         s.ops.append({"t": "bind", "src": src, "dest": dest, "try": False, "ro": True})
