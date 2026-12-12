@@ -253,6 +253,8 @@ object DualScreenPanel {
 
     fun opensOutside(own: String, target: String?): Boolean = target != null && target != own
 
+    fun outsideLaunchDisplay(own: Int): Int? = own.takeIf { shownOn >= 0 && shownOn != it }
+
     fun ownerPaused(task: Int, paused: Boolean) {
         if (ownerTask == task) ownerPaused = paused
     }
