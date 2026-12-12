@@ -827,6 +827,22 @@ def proton_cpu_limit(command, env):
     return int(value) if value.isdigit() else value
 
 
+def windows_cores(env, command, cores, online):
+    picked = bool(env.get("DROIDDECK_GAME_CORES", "").strip() or env.get("DD_GAME_CPUS", "").strip())
+    fastest = env.get("DROIDDECK_FASTEST_CORES", "").strip() != "0" and game_id(env) is not None
+    if not (picked or fastest):
+        return None
+    picked = picked and not set(cores) >= online
+    if fastest:
+        limit = None if picked else proton_cpu_limit(command, env)
+        if isinstance(limit, str):
+            return None
+        cores = fastest_first(cores)[:limit or None]
+    elif set(cores) >= online:
+        return None
+    return None if cores == sorted(online) else cores
+
+
 def cpu_topology(env, command=()):
     if "PROTON_CPU_TOPOLOGY" in env:
         return
@@ -834,27 +850,23 @@ def cpu_topology(env, command=()):
         if env["WINE_CPU_TOPOLOGY"]:
             env["PROTON_CPU_TOPOLOGY"] = env["WINE_CPU_TOPOLOGY"]
         return
-    picked = bool(env.get("DROIDDECK_GAME_CORES", "").strip() or env.get("DD_GAME_CPUS", "").strip())
-    fastest = env.get("DROIDDECK_FASTEST_CORES", "").strip() != "0" and game_id(env) is not None
-    if not (picked or fastest):
-        return
     online = online_cores()
     try:
-        cores = sorted(allowed_cores() & online)
+        allowed = allowed_cores() & online
     except OSError:
         return
-    if not cores or cores[-1] >= len(online):
+    if not allowed or max(allowed) >= len(online):
         return
-    picked = picked and not set(cores) >= online
-    if fastest:
-        limit = None if picked else proton_cpu_limit(command, env)
-        if isinstance(limit, str):
+    cores = windows_cores(env, command, sorted(allowed), online)
+    if cores is None:
+        if proton_cpu_limit(command, env) is not None:
             return
-        cores = fastest_first(cores)[:limit or None]
-    elif set(cores) >= online:
-        return
-    if cores == sorted(online):
-        return
+        try:
+            if set(os.sched_getaffinity(0)) >= allowed:
+                return
+        except OSError:
+            return
+        cores = sorted(allowed)
     env["WINE_CPU_TOPOLOGY"] = env["PROTON_CPU_TOPOLOGY"] = "%d:%s" % (len(cores), ",".join(map(str, cores)))
     print("droiddeck-game-env: Windows sees %d cores (%s)" % (len(cores), env["WINE_CPU_TOPOLOGY"]), file=sys.stderr)
 
