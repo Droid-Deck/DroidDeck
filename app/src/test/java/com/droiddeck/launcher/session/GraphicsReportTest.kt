@@ -2,6 +2,7 @@ package com.droiddeck.launcher.session
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -30,6 +31,22 @@ class GraphicsReportTest {
         assertFalse(old.exists())
         assertTrue(mid.exists())
         assertTrue(new.exists())
+    }
+
+    @Test fun desktopRouteRequiresTheLaunchersConfirmation() {
+        val log = tmp.newFile("desktop.log")
+        log.writeText("== droiddeck-desktop: Plasma started\n")
+        assertNull(GraphicsReport.desktopDriverRoute(log))
+        val route = "KWin uses MaliBridge; desktop applications use PanVK (/opt/panvk.json)"
+        log.appendText("== droiddeck-desktop: $route\n")
+        assertEquals(route, GraphicsReport.desktopDriverRoute(log))
+    }
+
+    @Test fun desktopLogCanDisappearBetweenStatAndOpen() {
+        val rotated = object : File(tmp.root, "rotated.log") {
+            override fun isFile() = true
+        }
+        assertNull(GraphicsReport.desktopDriverRoute(rotated))
     }
 
     @Test fun aMissingGamesFolderIsFine() {
