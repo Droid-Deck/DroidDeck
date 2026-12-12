@@ -10,6 +10,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.InstalledStoreGame
 import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoresState
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,14 +32,14 @@ internal object ItchUpdates {
     private val restored = AtomicBoolean(false)
     @Volatile private var generation = 0
 
-    internal fun evaluate(uploads: JSONArray?, uploadId: String, version: String): ItchUpdate? {
+    internal fun evaluate(uploads: JSONArray?, uploadId: String, version: String, linux: Boolean = false): ItchUpdate? {
         if (uploads == null || version.isBlank()) return null
         val current = ItchUploads.byId(uploads, uploadId)
         if (current != null) {
             val stamp = ItchUploads.updatedAt(current)
             return if (stamp > version) ItchUpdate(uploadId, stamp, ItchUploads.filename(current), false) else null
         }
-        val next = ItchUploads.newestWindows(uploads) ?: return null
+        val next = (if (linux) ItchUploads.newestLinux(uploads) else ItchUploads.newestWindows(uploads)) ?: return null
         val stamp = ItchUploads.updatedAt(next)
         if (uploadId.isBlank() && stamp <= version) return null
         return ItchUpdate(next.optString("id"), stamp, ItchUploads.filename(next), uploadId.isNotBlank())
@@ -100,7 +101,7 @@ internal object ItchUpdates {
                         if (uploads == null) failed = true
                         else {
                             answered += game.key
-                            evaluate(uploads, extra["uploadId"].orEmpty(), game.sidecar.installVersion)?.let { found[game.key] = it }
+                            evaluate(uploads, extra["uploadId"].orEmpty(), game.sidecar.installVersion, extra[StoreGameSidecar.PLATFORM] == StoreGameSidecar.LINUX)?.let { found[game.key] = it }
                         }
                     } else failed = true
                 }
@@ -136,7 +137,7 @@ internal object ItchUpdates {
                 val extra = game.sidecar.extra
                 val gameId = extra["gameId"].orEmpty()
                 val uploads = if (key.isBlank() || gameId.isEmpty()) null else ItchApi.uploads(key, gameId, extra["downloadKeyId"].orEmpty())
-                val found = evaluate(uploads, uploadId, version)
+                val found = evaluate(uploads, uploadId, version, extra[StoreGameSidecar.PLATFORM] == StoreGameSidecar.LINUX)
                 StoresState.post {
                     if (started != generation) return@post
                     val now = StoresState.installed.firstOrNull { it.key == game.key }

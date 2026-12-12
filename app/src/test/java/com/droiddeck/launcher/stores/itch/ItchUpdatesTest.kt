@@ -41,6 +41,14 @@ class ItchUpdatesTest {
         assertTrue(update.replaced)
     }
 
+    @Test fun aLinuxInstallWhoseUploadIsGoneMovesToTheNewestLinuxOne() {
+        val uploads = list(upload("8", "2026-10-01T10:00:00Z", windows = false), upload("9", "2026-10-09T10:00:00Z"), upload("10", "2026-10-05T10:00:00Z", windows = false))
+        val update = ItchUpdates.evaluate(uploads, "7", "2026-09-01T10:00:00Z", linux = true)!!
+        assertEquals("10", update.uploadId)
+        assertTrue(update.replaced)
+        assertNull(ItchUpdates.evaluate(list(upload("9", "2026-10-09T10:00:00Z")), "7", "2026-09-01T10:00:00Z", linux = true))
+    }
+
     @Test fun aReplacedUploadWithNoWindowsBuildLeftIsNotOffered() {
         val linux = list(upload("8", "2026-10-01T10:00:00Z", windows = false))
         assertNull(ItchUpdates.evaluate(linux, "7", "2026-09-01T10:00:00Z"))
