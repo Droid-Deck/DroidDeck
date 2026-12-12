@@ -55,7 +55,8 @@ if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
   exec dbus-run-session -- "$0" "$mode" "$@"
 fi
 
-step() { echo "== STEP $(date -u +%H:%M:%S.%3N) $*"; }
+# The time from bash's own clock and strftime: no date(1) per step
+step() { local t=${EPOCHREALTIME/,/.}; local f=${t#*.}; TZ=UTC printf '== STEP %(%H:%M:%S)T.%s %s\n' "${t%.*}" "${f:0:3}" "$*"; }
 # Starts a long-lived program in its own Android process, which Android does not count against
 # the session's child processes (docs/phantom-processes.md); a normal background job otherwise.
 # Its pid is in $dd_spawned either way, and the ones not started as jobs in $dd_daemons, which
@@ -304,9 +305,11 @@ collect_steam_logs() {
   [ -n "${DD_DEBUG_DIR:-}" ] || return 0
   local sync_store=$HOME/.local/share/droiddeck-esync sync_file
   if [ -d "$sync_store" ] && mkdir -p "$DD_DEBUG_DIR/droiddeck-esync" 2>/dev/null; then
+    local sync_files=()
     for sync_file in launches.log tools.tsv wanted.tsv prefixes.json; do
-      [ -f "$sync_store/$sync_file" ] && cp "$sync_store/$sync_file" "$DD_DEBUG_DIR/droiddeck-esync/" 2>/dev/null
+      [ -f "$sync_store/$sync_file" ] && sync_files+=("$sync_store/$sync_file")
     done
+    [ "${#sync_files[@]}" = 0 ] || cp "${sync_files[@]}" "$DD_DEBUG_DIR/droiddeck-esync/" 2>/dev/null
   fi
   local fex_state=$HOME/.local/share/droiddeck-fex
   if [ -d "$fex_state" ] && mkdir -p "$DD_DEBUG_DIR/droiddeck-fex" 2>/dev/null; then
@@ -568,7 +571,15 @@ export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
 mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
 rm -f "${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-steamvr/active"
 rm -f "${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-remote-play"
-/usr/local/bin/droiddeck-steamvr unregister >/dev/null 2>&1 || true
+# Inside the compositor it runs beside the steps that follow (it touches only the OpenVR and OpenXR
+# registrations and its own state) and is waited for before the Steam client starts.
+dd_steamvr_pid=
+if [ -n "${DD_INSIDE:-}" ] && [ "$mode" = steam ]; then
+  /usr/local/bin/droiddeck-steamvr unregister >/dev/null 2>&1 &
+  dd_steamvr_pid=$!
+else
+  /usr/local/bin/droiddeck-steamvr unregister >/dev/null 2>&1 || true
+fi
 if [ "$mode" = lxqt ] || [ "$mode" = desktop ]; then
   /usr/local/bin/droiddeck-desktop-bookmarks || true
   /usr/local/bin/droiddeck-downloads || true
@@ -929,8 +940,7 @@ case $mode in
       ln -sfn "$steam_root/linux32" "$HOME/.steam/sdk32"
       ln -sfn "$steam_root/linuxarm64" "$HOME/.steam/sdkarm64"
       if [ -f "${DD_X64_HOME:-$HOME/.droiddeck-x64}/.local/share/Steam/local.vdf" ]; then
-        droiddeck-steam-x64 --sync-login || true
-        droiddeck-steam-x64 --share || true
+        droiddeck-steam-x64 --sync-login-share || true
       fi
       steam_client=("$steam_root/steamrtarm64/steam")
       if [ "${DD_TEGRA_XWAYLAND:-0}" = 1 ] && [ "${LSE_EMU:-1}" != 0 ]; then
@@ -1446,7 +1456,10 @@ case $mode in
       step "adding the app's own games to the client's library"
       droiddeck-steam-shortcuts "$steam_root" "$DD_ADDED_GAMES" || true
     fi
-    DROIDDECK_SEED_LATER=1 droiddeck-seed-redists "$steam_root" || true
+    # beside the steps below: it reads the libraries' install scripts and writes only its own files;
+    # waited for before the client starts
+    DROIDDECK_SEED_LATER=1 droiddeck-seed-redists "$steam_root" &
+    dd_seed_pid=$!
     else
     _dd_x64_tool=$(droiddeck-steam-x64 --default-tool)
     if [ -n "$_dd_x64_tool" ]; then
@@ -1460,7 +1473,10 @@ case $mode in
     if [ -z "${DD_DESKTOP:-}" ] && [ "${DD_STEAM_UI:-}" != desktop ]; then
       droiddeck-steam-ui-scale "$steam_root" "${DD_WIDTH:-1280}" "${DD_HEIGHT:-720}" || true
     fi
-    DROIDDECK_SEED_LATER=1 droiddeck-seed-redists "$steam_root" || true
+    # beside the steps below: it reads the libraries' install scripts and writes only its own files;
+    # waited for before the client starts
+    DROIDDECK_SEED_LATER=1 droiddeck-seed-redists "$steam_root" &
+    dd_seed_pid=$!
     fi
     if [ -n "${DD_SHADER_PRECACHE:-}" ]; then
       droiddeck-steam-shaders "$DD_SHADER_PRECACHE" "$XDG_DATA_HOME/Steam" \
@@ -2223,7 +2239,7 @@ case $mode in
           break
         fi
         kill -0 "$ime_ibus_pid" 2>/dev/null || break
-        nap 0.1
+        nap 0.03
       done
       unset _ime_deadline
       if [ "$ime_ready" = 1 ]; then
@@ -2251,6 +2267,14 @@ case $mode in
         else
           droiddeck-steam-language "$HOME" "$DD_STEAM_LANGUAGE" || true
         fi
+      fi
+      if [ -n "${dd_seed_pid:-}" ]; then
+        wait "$dd_seed_pid" 2>/dev/null || true
+        dd_seed_pid=
+      fi
+      if [ -n "${dd_steamvr_pid:-}" ]; then
+        wait "$dd_steamvr_pid" 2>/dev/null || true
+        dd_steamvr_pid=
       fi
       step "starting the Steam client${DD_STEAM_UI:+ ($DD_STEAM_UI UI)}"
       desktop_ui_pid=
