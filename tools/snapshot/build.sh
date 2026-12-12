@@ -58,8 +58,13 @@ python3 "$work/vkshim/gen.py" "$vk/registry/vk.xml" > /dev/null
   -mbranch-protection=standard -I"$vk/include" -I"$work/platform" -I"$work/vkshim" \
   -o "$out/usr/local/lib/droiddeck-snapshot/libvkshim.so" "$work/vkshim/vkshim.c" "$work/vkshim/vkshim_gen.c" -ldl -lpthread
 
-python3 "$here/wlrelay/gen.py" "$work/wlproto_gen.c" "$here/wlrelay/protocols/wayland.xml" \
-  "$root"/app/src/main/cpp/waylandcomp/protocols/*.xml
+# tablet-v2 stays out: its tablet and tool objects are created by the compositor, which the relay cannot
+# rebuild on a new one, and the relay never offers a global it has no table for. Gamescope gets no tablet anyway.
+protocols=()
+for x in "$root"/app/src/main/cpp/waylandcomp/protocols/*.xml; do
+  [ "$(basename "$x")" = tablet-v2.xml ] || protocols+=("$x")
+done
+python3 "$here/wlrelay/gen.py" "$work/wlproto_gen.c" "$here/wlrelay/protocols/wayland.xml" "${protocols[@]}"
 "$cc" -O2 -Wall -Wextra -Wno-unused-parameter -mbranch-protection=standard -I"$here/wlrelay" \
   -o "$out/usr/local/bin/ddwlrelay" "$here/wlrelay/wlrelay.c" "$work/wlproto_gen.c"
 
