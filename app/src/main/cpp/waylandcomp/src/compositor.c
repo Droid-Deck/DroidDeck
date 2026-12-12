@@ -4744,10 +4744,13 @@ static void deliver_pen(const struct input_msg *m) {
     pen_log_target();
 }
 
-static void key_event(uint32_t evdev, int pressed);
+/* Lock and Mod2 in assets/wayland/keymap.xkb. */
+enum { KEY_LOCKS_UNSPECIFIED = -1, CAPS_LOCK_MASK = 0x2, NUM_LOCK_MASK = 0x10 };
+
+static void key_event_with_locks(uint32_t evdev, int pressed, int locks);
 struct wl_resource *droiddeck_ime_target(void);
 static void deliver_key(const struct input_msg *m) {
-    key_event((uint32_t)m->p1, m->p2);
+    key_event_with_locks((uint32_t)m->p1, m->p2, m->p3);
 }
 
 static void send_axis(struct seat_pointer *sp, uint32_t t, uint32_t axis, int value120) {
@@ -4808,8 +4811,8 @@ static int update_modifiers(uint32_t evdev, int pressed) {
         { 125, 0x40 }, { 126, 0x40 },
     };
     uint32_t depressed = g_mods_depressed, locked = g_mods_locked;
-    if (evdev == 58) {
-        if (pressed) locked ^= 0x2;
+    if (evdev == 58 || evdev == 69) {
+        if (pressed) locked ^= evdev == 58 ? CAPS_LOCK_MASK : NUM_LOCK_MASK;
     } else {
         int i, n = (int)(sizeof(mod_keys) / sizeof(mod_keys[0]));
         for (i = 0; i < n && mod_keys[i].evdev != evdev; i++) {}
@@ -4824,12 +4827,27 @@ static int update_modifiers(uint32_t evdev, int pressed) {
     return 1;
 }
 
-static void key_event(uint32_t evdev, int pressed) {
+static void send_lock_toggle(struct seat_keyboard *keyboard, uint32_t evdev) {
+    const uint32_t time = now_ms();
+    wl_keyboard_send_key(keyboard->kb, wl_display_next_serial(g_display), time,
+                         evdev, WL_KEYBOARD_KEY_STATE_PRESSED);
+    wl_keyboard_send_key(keyboard->kb, wl_display_next_serial(g_display), time,
+                         evdev, WL_KEYBOARD_KEY_STATE_RELEASED);
+}
+
+static void key_event_with_locks(uint32_t evdev, int pressed, int locks) {
     if (evdev < 0x300) {
         uint8_t bit = (uint8_t)(1u << (evdev & 7));
         if (pressed && (g_keys_down[evdev >> 3] & bit)) return;
         if (pressed) g_keys_down[evdev >> 3] |= bit; else g_keys_down[evdev >> 3] &= (uint8_t)~bit;
     }
+    uint32_t depressed_before_key = g_mods_depressed;
+    uint32_t locked_before_sync = g_mods_locked;
+    if (locks != KEY_LOCKS_UNSPECIFIED && evdev != 58 && evdev != 69) {
+        const uint32_t mask = CAPS_LOCK_MASK | NUM_LOCK_MASK;
+        g_mods_locked = (g_mods_locked & ~mask) | ((uint32_t)locks & mask);
+    }
+    uint32_t locked_before_key = g_mods_locked;
     int mods_changed = update_modifiers(evdev, pressed);
     struct surface *target = NULL;
     struct wl_resource *ime = droiddeck_ime_target();
@@ -4845,7 +4863,25 @@ static void key_event(uint32_t evdev, int pressed) {
     struct seat_keyboard *sk;
     if (!keyboard_for(client)) return;
     keyboard_focus(target->resource);
+    struct client_info *ci = client_info_of(client);
+    const int nested_kwin = ci && !strcmp(ci->name, "kwin_wayland");
+    uint32_t desktop_lock_changes = 0;
+    if (nested_kwin) {
+        if (locks != KEY_LOCKS_UNSPECIFIED) {
+            desktop_lock_changes = ci->desktop_keyboard_locks ^ locked_before_key;
+            ci->desktop_keyboard_locks = locked_before_key;
+        } else if (pressed && (evdev == 58 || evdev == 69)) {
+            ci->desktop_keyboard_locks ^= evdev == 58 ? CAPS_LOCK_MASK : NUM_LOCK_MASK;
+        }
+    }
     for_each_keyboard_of(client, sk) {
+        /* Nested KWin derives lock state from key events, ignoring the parent's modifiers. */
+        if (desktop_lock_changes & CAPS_LOCK_MASK) send_lock_toggle(sk, 58);
+        if (desktop_lock_changes & NUM_LOCK_MASK) send_lock_toggle(sk, 69);
+        /* Clients need the host's lock state to interpret this key. */
+        if (locked_before_sync != locked_before_key)
+            wl_keyboard_send_modifiers(sk->kb, wl_display_next_serial(g_display),
+                                       depressed_before_key, 0, locked_before_key, 0);
         wl_keyboard_send_key(sk->kb, wl_display_next_serial(g_display), now_ms(), evdev,
                              pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
         if (mods_changed)
@@ -4853,6 +4889,10 @@ static void key_event(uint32_t evdev, int pressed) {
                                        g_mods_depressed, 0, g_mods_locked, 0);
     }
     wl_display_flush_clients(g_display);
+}
+
+static void key_event(uint32_t evdev, int pressed) {
+    key_event_with_locks(evdev, pressed, KEY_LOCKS_UNSPECIFIED);
 }
 
 static void output_notify_mode(void) {
@@ -4993,11 +5033,19 @@ void droiddeck_wayland_send_pen(int flags, int x, int y) {
     (void)n;
 }
 
-void droiddeck_wayland_send_key(int evdev, int state) {
+static void queue_key(int evdev, int state, int locks) {
     if (g_input_pipe[1] < 0) return;
-    struct input_msg m = { 1, evdev, state, 0, 0 };
+    struct input_msg m = { 1, evdev, state, locks, 0 };
     ssize_t n = write(g_input_pipe[1], &m, sizeof(m));
     (void)n;
+}
+
+void droiddeck_wayland_send_key(int evdev, int state) {
+    queue_key(evdev, state, KEY_LOCKS_UNSPECIFIED);
+}
+
+void droiddeck_wayland_send_key_with_locks(int evdev, int caps, int num) {
+    queue_key(evdev, 1, (caps ? CAPS_LOCK_MASK : 0) | (num ? NUM_LOCK_MASK : 0));
 }
 
 void droiddeck_wayland_output_resized(void) {

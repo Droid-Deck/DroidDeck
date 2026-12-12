@@ -286,6 +286,7 @@ public final class WaylandCompositor {
     public static final int CURSOR_BUF_INTS = 6 + 256 * 256;
 
     public static native void nativeSendKey(int evdev, int state);
+    public static native void nativeSendKeyWithLocks(int evdev, boolean caps, boolean num);
 
     // Ordered delivery: key events share the host queue with text commits so keys cannot overtake pending text.
     public static native void nativeSendKeyOrdered(int evdev, int state);

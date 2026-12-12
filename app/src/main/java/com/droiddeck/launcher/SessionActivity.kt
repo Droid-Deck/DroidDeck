@@ -91,6 +91,7 @@ import com.droiddeck.launcher.input.boundedInputGameKey
 import com.droiddeck.launcher.input.InputControl
 import com.droiddeck.launcher.input.InputMotion
 import com.droiddeck.launcher.input.HeldInput
+import com.droiddeck.launcher.input.GuestKeys
 import com.droiddeck.launcher.input.DeckControls
 import com.droiddeck.launcher.input.PadBridge
 import com.droiddeck.launcher.input.PhysicalShortcuts
@@ -4099,7 +4100,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = dispatchKeyEvent(event, orderedImeKey = false)
 
     private fun dispatchKeyEvent(event: KeyEvent, orderedImeKey: Boolean): Boolean {
-        val normalized = com.droiddeck.launcher.input.GuestKeys.normalizeKeyboardEscape(event)
+        val normalized = GuestKeys.normalizeKeyboardEscape(event)
         if (normalized === event) return dispatchSessionKeyEvent(event, orderedImeKey)
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             Log.i(TAG, "hardware Esc normalized from Back device=${event.deviceId} scan=${event.scanCode}")
@@ -4271,12 +4272,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (fromController && event.keyCode != KeyEvent.KEYCODE_BACK && padMouseMode() && padMouse.onKey(event)) return true
         if (event.keyCode != KeyEvent.KEYCODE_BACK && padBridge?.onKeyEvent(event) == true) return true
         val keyboardKey = event.keyCode != KeyEvent.KEYCODE_BACK ||
-            com.droiddeck.launcher.input.GuestKeys.isKeyboardEscape(event.keyCode, event.scanCode)
+            GuestKeys.isKeyboardEscape(event.keyCode, event.scanCode)
         if (CompositorHost.isStarted && keyboardKey && !fromController) {
             val down = event.action == KeyEvent.ACTION_DOWN
             if (down && event.repeatCount > 0) return true
             val owner = if (event.deviceId <= 0) 16 else 8
-            if (com.droiddeck.launcher.input.GuestKeys.send(event) { code, pressed -> sendGuestKey(code, pressed, owner, orderedImeKey) }) return true
+            val syncPhysicalLocks = SessionState.mode == SessionService.MODE_DESKTOP && !orderedImeKey
+            val locks = if (syncPhysicalLocks) GuestKeys.physicalLocks(event) else null
+            if (GuestKeys.send(event, preferKeypadScanCode = syncPhysicalLocks) { code, pressed ->
+                    sendGuestKey(code, pressed, owner, orderedImeKey, locks)
+                }) return true
         }
         return super.dispatchKeyEvent(event)
     }
@@ -6582,12 +6587,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         releaseHeldKeys()
     }
 
-    private fun sendGuestKey(key: Int, down: Boolean, owner: Int = 1, orderedImeKey: Boolean = false) {
+    private fun sendGuestKey(key: Int, down: Boolean, owner: Int = 1, orderedImeKey: Boolean = false, locks: GuestKeys.Locks? = null) {
         if (down && pipUi) return
         val code = if (key == KEY_RIGHTCTRL && SessionState.mode == SessionService.MODE_DESKTOP) KEY_LEFTCTRL else key
         if (owner == 1) { if (down) guestKeysDown.add(code) else guestKeysDown.remove(code) }
-        val orderedSender = if (orderedImeKey) orderedImeKeySender else null
-        heldKeys.set(owner, code, down, orderedSender)
+        val sender: ((Int, Boolean) -> Unit)? = when {
+            orderedImeKey -> orderedImeKeySender
+            locks != null -> { evdev, pressed ->
+                if (pressed) WaylandCompositor.nativeSendKeyWithLocks(evdev, locks.caps, locks.num)
+                else WaylandCompositor.nativeSendKey(evdev, 0)
+            }
+            else -> null
+        }
+        heldKeys.set(owner, code, down, sender)
     }
 
     private val orderedImeKeySender: (Int, Boolean) -> Unit = { code, down ->
