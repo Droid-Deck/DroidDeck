@@ -40,7 +40,13 @@ internal class SettingsEntry(
     val developer: Boolean = false,
     val tab: String? = null,
     val frost: Boolean = false,
+    val gameSpaceFan: Boolean = false,
 ) {
+    /** Settings that only some devices or choices draw: [frost] is whether the frosted launcher is on. */
+    fun shown(frost: Boolean): Boolean =
+        (!developer || DeveloperTools.on) && (!this.frost || frost) &&
+            (!gameSpaceFan || com.droiddeck.launcher.power.GameSpaceFan.listed)
+
     val within: Int? get() = section?.title ?: tab?.let { railLabelIcon(it).first } ?: group
 
     fun path(context: Context): List<String> =
@@ -77,6 +83,10 @@ internal object SettingsIndex {
         s(SettingsSection.PERFORMANCE, R.string.perf_noglerror),
         s(SettingsSection.PERFORMANCE, R.string.perf_gsrealtime, "gamescope"),
         s(SettingsSection.PERFORMANCE, R.string.perf_gpuclock, "gpu", "clock", "max"),
+        SettingsEntry(
+            SettingsPlace.SETTINGS, R.string.perf_menu_fan_off, section = SettingsSection.PERFORMANCE,
+            words = listOf("fan", "noise", "redmagic", "game space", "cooling"), gameSpaceFan = true,
+        ),
         s(SettingsSection.PERFORMANCE, R.string.perf_steam_ui_lite, "blur", "animations", "big picture", "slow", "mali"),
         s(SettingsSection.PERFORMANCE, R.string.perf_steam_download_pause, "downloads", "big picture", "slow", "lag"),
         s(SettingsSection.PERFORMANCE, R.string.shader_prep_title, "shader", "precompile", "pre-compile", "fossilize", "cache", "stutter"),
@@ -141,6 +151,17 @@ internal object SettingsIndex {
         d(R.string.drawer_page_display, R.string.display_filter, "upscale", "fsr", "sharpness"),
         d(R.string.drawer_hud, R.string.drawer_hud, "fps", "counter", "overlay", "performance"),
         d(R.string.drawer_hud, R.string.perf_gpuclock, "gpu", "clock", "max"),
+        d(R.string.drawer_page_power, R.string.power_master, "tdp", "power", "clocks", "fan", "cooler", "heat", "battery"),
+        d(R.string.drawer_page_power, R.string.power_scope, "per game", "all games", "power"),
+        d(R.string.drawer_page_power, R.string.power_menus, "steam menus", "underclock", "power"),
+        d(R.string.drawer_page_power, R.string.power_sleep, "screen off", "sleep", "power"),
+        d(R.string.drawer_page_power, R.string.power_mode, "auto", "cool", "even", "power", "bias"),
+        d(R.string.drawer_page_power, R.string.power_target, "fps", "frame target", "power"),
+        d(R.string.drawer_page_power, R.string.power_battery_limit, "battery temperature", "power"),
+        d(R.string.drawer_page_power, R.string.power_budget, "tdp", "clock limits", "power"),
+        d(R.string.drawer_page_power, R.string.power_governor, "cpu", "governor", "power"),
+        d(R.string.drawer_page_power, R.string.power_fan_mode, "fan", "quiet", "smart", "sport", "power"),
+        d(R.string.drawer_page_power, R.string.power_back_to_stock, "reset", "restore", "power"),
         d(R.string.drawer_page_controller, R.string.input_touchscreen, "touch", "mouse", "direct", "touchpad", "click"),
         d(R.string.drawer_page_controller, R.string.flow_touch_controls, "on-screen", "controls", "steam touch", "visibility", "opacity", "size"),
         d(R.string.drawer_page_controller, R.string.flow_layout, "touch layout", "edit layout", "on-screen", "osc"),
@@ -161,5 +182,5 @@ internal object SettingsIndex {
     )
 
     fun search(context: Context, query: String, frost: Boolean = false): List<SettingsEntry> =
-        entries.filter { (!it.developer || DeveloperTools.on) && (!it.frost || frost) && it.matches(context, query) }
+        entries.filter { it.shown(frost) && it.matches(context, query) }
 }
