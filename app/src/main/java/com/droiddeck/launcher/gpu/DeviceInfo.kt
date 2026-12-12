@@ -16,7 +16,7 @@ object DeviceInfo {
         val vk = VulkanInfo.query()
         val gpu = GpuInfo.detect()
         return listOf(
-            chip(), gpu(context, gpu), cpu(), memory(context), system(), vulkan(context, vk), drivers(context, gpu),
+            chip(), gpu(context, gpu), npu(context), cpu(), memory(context), system(), vulkan(context, vk), drivers(context, gpu),
         ).filter { it.rows.isNotEmpty() }
     }
 
@@ -50,6 +50,10 @@ object DeviceInfo {
         add("SoC id", listOfNotNull(id, machine).joinToString(" · "))
         add("Family", read("/sys/devices/soc0/family"))
     })
+
+    private fun npu(context: Context) = Section("NPU", NpuInfo.rows(
+        NpuInfo.detect(context.applicationInfo.nativeLibraryDir?.let(::File)),
+    ))
 
     private fun gpu(context: Context, gpu: GpuInfo) = Section("GPU", buildList<Pair<String, String>> {
         add("GPU", gpu.name)
