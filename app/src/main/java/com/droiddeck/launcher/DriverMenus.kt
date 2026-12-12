@@ -204,8 +204,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         val lm = LinuxVulkanDriverManager(activity)
         val td = TurnipDriver(activity)
         val pairs = DriverPairs.from(TurnipReleases.cached(activity))
-        val recommended = if (QuestExperimental.isSupported()) null else recommendedKey(pairs)
-        pairRows = pairs.map { p ->
+        val rows = pairs.map { p ->
             val nad = DriverPairs.isNonAdreno(p.key)
             val bundle = p.bundle?.let { if (nad) installedBundleAnyBuild(it) else installedBundle(it) }
             val displayId = if (p.bundle != null) bundle?.androidId else p.display?.let { TurnipReleases.installedId(activity, it, td::isInstalled) }
@@ -222,19 +221,25 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
             PairRow(
                 key = p.key, name = p.name, version = version, update = if (update) builtOn.takeIf { it.isNotEmpty() }?.let { activity.getString(R.string.drivers_built_on, it) } ?: p.version else null,
                 detail = if (!p.complete) activity.getString(R.string.drivers_half_published) else activity.getString(R.string.drivers_pair_size, mb),
-                recommended = p.key == recommended, suits = p.suits(gpu), complete = p.complete,
+                recommended = false, suits = p.suits(gpu), complete = p.complete,
                 installed = displayId != null && linuxId != null,
                 active = displayId != null && linuxId != null && SessionPrefs.linuxDriver(activity) == linuxId &&
                     (SessionPrefs.androidDriver(activity) == displayId ||
                         // A Mali pair under Auto: the display is the phone's own driver.
                         (gpu.family.mali && DriverPairs.isNonAdreno(p.key) && SessionPrefs.androidDriver(activity) == TurnipDriver.AUTO)),
             )
-        }.sortedByDescending { it.recommended }
+        }
+        val recommended = if (QuestExperimental.isSupported()) null else recommendedKey(pairs, rows.firstOrNull { it.active }?.key)
+        pairRows = rows.map { if (it.key == recommended) it.copy(recommended = true) else it }.sortedByDescending { it.recommended }
     }
 
-    private fun recommendedKey(pairs: List<DriverPairs.DriverPair>) = DriverPairs.recommendedKey(
+    private fun recommendedKey(
+        pairs: List<DriverPairs.DriverPair>,
+        active: String? = pairRows.firstOrNull { it.active }?.key,
+    ) = DriverPairs.recommendedKey(
         gpu, pairs, TurnipReleases.autoPicks(activity), AutoDriverTrial.bad(activity),
         blob = AutoPicks.blobVersion(com.droiddeck.launcher.gpu.VulkanInfo.cachedOrNull()?.get("driver_version")),
+        active = active,
     )
 
     fun chooseMode(next: String) {
@@ -434,10 +439,11 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     private fun useMaliFallback(missing: String?): String {
         val oldVulkan = com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(activity)
         val venusByUser = venusExplicit()
-        val venus = MaliAutoRoute.venusStandsIn(
-            com.droiddeck.launcher.session.VenusComponent.available(activity), oldVulkan == null,
-            SessionPrefs.venus(activity), venusByUser, gpu.name,
-        )
+        val venusAvailable = com.droiddeck.launcher.session.VenusComponent.available(activity) && oldVulkan == null
+        val bridgeNoFrame = SessionPrefs.bridgeNoFrame(activity) && venusAvailable
+        val venus = venusAvailable && (if (venusByUser) SessionPrefs.venus(activity) else bridgeNoFrame || MaliAutoRoute.venusStandsIn(
+            true, true, SessionPrefs.venus(activity), venusByUser, gpu.name,
+        ))
         if (oldVulkan != null) Log.i(TAG, "auto: Mali driver reports Vulkan $oldVulkan; Venus needs 1.2, the bridge stands in")
         val ownership = MaliAutoRoute.fallbackOwnership(
             venus,
@@ -461,6 +467,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         val route = activity.getString(if (venus) R.string.drivers_route_venus else R.string.drivers_route_bridge)
         Log.i(TAG, "auto: Mali stand-in route $route (missing pair: ${missing ?: "none covers ${gpu.name}"})")
         if (oldVulkan != null) return activity.getString(R.string.drivers_mali_old_vulkan_bridge, missing ?: gpu.name, oldVulkan)
+        if (bridgeNoFrame && venus) return activity.getString(R.string.drivers_mali_venus_auto)
         return if (missing == null) activity.getString(R.string.drivers_mali_no_pair_auto, route)
         else activity.getString(R.string.drivers_mali_unpublished_auto, missing, route)
     }
@@ -656,7 +663,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         }
         val bundle = DriverBundle.containing(activity, id, linux)
         when {
-            bundle != null -> useBundle(bundle)
+            bundle != null -> useBundle(bundle, explicitAndroidPick = !linux)
             linux -> SessionPrefs.setLinuxDriver(activity, id)
             else -> DriverBundle.selectDisplay(activity, id)
         }
@@ -665,9 +672,10 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         refreshDrivers()
     }
 
-    private fun useBundle(bundle: DriverBundle.Bundle): String {
-        val displayChanged = SessionPrefs.androidDriver(activity) != bundle.androidId
-        DriverBundle.select(activity, bundle)
+    private fun useBundle(bundle: DriverBundle.Bundle, explicitAndroidPick: Boolean = false): String {
+        val displayBefore = SessionPrefs.androidDriver(activity)
+        DriverBundle.select(activity, bundle, explicitAndroidPick)
+        val displayChanged = displayBefore != SessionPrefs.androidDriver(activity)
         if (mode == SessionPrefs.GPU_DRIVERS_AUTO) setMode(auto = false, mix = true)
         return activity.getString(
             if (displayChanged && CompositorHost.isStarted) R.string.drivers_using_bundle_restart else R.string.drivers_using_bundle,

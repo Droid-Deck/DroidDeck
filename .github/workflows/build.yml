@@ -199,6 +199,7 @@ jobs:
         with:
           path: |
             app/src/main/assets/linuxfs
+            app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_*.so
             !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-comet
             !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
             !app/src/main/assets/linuxfs/i386/libddsession.so
@@ -329,8 +330,14 @@ jobs:
       - name: Build the DiRT 3 / DiRT Showdown ws2_32 stand-in
         run: python3 tools/components/prepare.py dirt-ws2
 
+      - name: Build the DLSS / FSR / XeSS upscale bridges
+        run: python3 tools/components/prepare.py upscale-bridges
+
       - name: Build the shader pipeline replayer
         run: python3 tools/components/prepare.py fossilize
+
+      - name: Build the LSFG engine's DSP library
+        run: python3 tools/components/prepare.py lsfg-npu
 
       - name: Cache graphics driver inputs
         uses: actions/cache@v4

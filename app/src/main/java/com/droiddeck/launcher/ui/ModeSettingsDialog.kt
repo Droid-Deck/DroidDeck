@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.droiddeck.launcher.core.FexPreset
+import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.runtime.DeckyManager
 import com.droiddeck.launcher.session.BootMovie
 import com.droiddeck.launcher.session.SessionPrefs
@@ -66,11 +67,12 @@ class ModeSettings(
     val gpuDrivers: String? = null,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
+    val upscaleFrameGenOrder: Int = SessionPrefs.UPSCALE_ORDER_AUTO,
+    val frameGen: FrameGen.Mode = FrameGen.Mode.OFF,
     val touchMode: String,
     val pen: SessionPrefs.Pen? = null,
     val suspendPolicy: String,
     val steamDownloadsInBackground: Boolean = false,
-    val sessionSnapshots: Boolean = false,
     val pipSupported: Boolean = false,
     val pipAutoEnter: Boolean = false,
     val oscMode: String?,
@@ -132,11 +134,11 @@ class ModeSettingsActions(
     val onGpuDrivers: () -> Unit = {},
     val onUpscaler: (Int) -> Unit = {},
     val onUpscaleSharpness: (Int) -> Unit = {},
+    val onUpscaleFrameGenOrder: (Int) -> Unit = {},
     val onTouch: (String) -> Unit,
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
-    val onSessionSnapshots: (Boolean) -> Unit = {},
     val onPipAutoEnter: (Boolean) -> Unit = {},
     val onOsc: (String) -> Unit,
     val onInputSettings: () -> Unit,
@@ -318,6 +320,18 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 stringResource(R.string.display_sharpness), null, s.upscaleSharpness, 0..100, step = 5,
                 format = { "$it%" }, onChange = a.onUpscaleSharpness,
             )
+            if (SessionPrefs.upscalerIsSpatial(s.upscaler) && s.frameGen.engine != FrameGen.ENGINE_OFF) {
+                // This dialog reads no session's state, so the line states Auto's rule and names no order in use.
+                val orderHint = if (s.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) {
+                    stringResource(SessionPrefs.autoUpscaleOrderRule(s.upscaler, s.frameGen))
+                } else null
+                ChoiceRow(
+                    host, "upscale-framegen-order", stringResource(R.string.display_upscale_order), orderHint,
+                    SessionPrefs.upscaleOrderChoices(LocalContext.current), s.upscaleFrameGenOrder,
+                    note = stringResource(R.string.display_upscale_order_note),
+                    onPick = a.onUpscaleFrameGenOrder,
+                )
+            }
         }
         SettingsGroup(stringResource(R.string.mode_hdr)) {
             ToggleRow(
@@ -338,17 +352,20 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 note = stringResource(R.string.mode_touch_note),
                 onPick = a.onTouch,
             )
-            if (steam && s.oscMode != null) ChoiceRow(
-                host, "osc", stringResource(R.string.mode_osc), null,
-                listOf(
-                    SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto),
-                    SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
-                    SessionPrefs.OSC_STEAM_TOUCH to stringResource(R.string.osc_steam_touch),
-                    SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.mode_osc_qam),
-                    SessionPrefs.OSC_NEVER to stringResource(R.string.common_never),
-                ), s.oscMode,
-                note = stringResource(R.string.mode_osc_note), onPick = a.onOsc,
-            )
+            if (steam && s.oscMode != null) {
+                val source = touchSource(s.oscMode)
+                ChoiceRow(
+                    host, "osc", stringResource(R.string.flow_touch_controls), null,
+                    listOf(TOUCH_STEAM to stringResource(R.string.osc_steam_touch), TOUCH_DROIDDECK to stringResource(R.string.flow_touch_droiddeck),
+                        TOUCH_OFF to stringResource(R.string.widgets_off)), source,
+                    note = stringResource(R.string.mode_osc_note),
+                ) { picked -> if (picked != source) a.onOsc(touchMode(picked)) }
+                if (source == TOUCH_DROIDDECK) ChoiceRow(
+                    host, "osc-show", stringResource(R.string.flow_show), null,
+                    listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
+                        SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.flow_show_steam_qam)), s.oscMode, onPick = a.onOsc,
+                )
+            }
             if (steam && s.steamController != null) ChoiceRow(
                 host, "controller", stringResource(R.string.mode_controller), stringResource(R.string.mode_controller_hint),
                 listOf(
@@ -417,10 +434,6 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 host, "background-downloads", stringResource(R.string.mode_background_downloads),
                 stringResource(R.string.mode_background_downloads_hint),
                 s.steamDownloadsInBackground, onChange = a.onSteamDownloadsInBackground,
-            )
-            if (steam) ToggleRow(
-                host, "session-snapshots", stringResource(R.string.session_snapshots),
-                stringResource(R.string.session_snapshots_hint), s.sessionSnapshots, onChange = a.onSessionSnapshots,
             )
             if (s.syncBackend != null) ChoiceRow(
                 host, "sync", stringResource(R.string.sync_backend_title), stringResource(R.string.sync_backend_hint),

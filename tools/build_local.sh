@@ -243,6 +243,7 @@ else
             put tools/linuxfs/desktop/firefox-droiddeck.js \
                 "$d/usr/lib/firefox/defaults/pref/droiddeck.js"
 
+            bash tools/tegra/prepare-virgl.sh app/src/main/jniLibs/arm64-v8a "$d/usr/local/share/licenses/droiddeck-tegra"
             READELF=aarch64-linux-gnu-readelf bash tools/linuxfs/check-preloads.sh "$d"
         '
 
@@ -274,7 +275,7 @@ else
     fi
 
     vr_out="${linuxfs_dir}/usr/local/lib/droiddeck-vr"
-    vr_key=$(inputs_hash "${image_id} ${ndk_version} ${VK_INCLUDE:-}" tools/vr app/src/main/cpp/waylandcomp/generated/xdg-shell-protocol.c)
+    vr_key=$(inputs_hash "${image_id} ${ndk_version} ${VK_INCLUDE:-}" tools/vr xr-core/src/main/cpp app/src/main/cpp/waylandcomp/generated/xdg-shell-protocol.c)
     if ! restore_step vr "${vr_key}" "${vr_out}"; then
         DROIDDECK_BUILD_IMAGE="${image_name}" "${repo_root}/tools/vr/build.sh" "${vr_out}"
         save_step vr "${vr_key}" "${vr_out}"
@@ -288,17 +289,27 @@ else
     fi
 
     cached() {
-        local sha=$1 name=$2 out
+        local sha=$1 name=$2 out part
         shift 2
         out="${cache_dir}/${sha}-${name}"
         if [[ -f "${out}" ]] && printf '%s  %s\n' "${sha}" "${out}" | shasum -a 256 -c - >/dev/null 2>&1; then
             echo "${out}"
             return 0
         fi
-        rm -f "${out}.part"
-        out="${out}.part" "$@" >&2
-        printf '%s  %s\n' "${sha}" "${out}.part" | shasum -a 256 -c - >&2
-        mv "${out}.part" "${out}"
+        part="${out}.part"
+        rm -f "${part}"
+        if ! out="${part}" "$@" >&2; then
+            rm -f "${part}"
+            return 1
+        fi
+        if ! printf '%s  %s\n' "${sha}" "${part}" | shasum -a 256 -c - >&2; then
+            rm -f "${part}"
+            return 1
+        fi
+        if ! mv "${part}" "${out}"; then
+            rm -f "${part}"
+            return 1
+        fi
         echo "${out}"
     }
 
@@ -439,6 +450,35 @@ if [[ -f "${repo_root}/tools/droiddeck-esync/release.env" ]]; then
     rm -f "${sync_index}"
 fi
 
+cached() {
+    local sha=$1 name=$2 out
+    shift 2
+    out="${cache_dir}/${sha}-${name}"
+    if [[ -f "${out}" ]] && printf '%s  %s\n' "${sha}" "${out}" | shasum -a 256 -c - >/dev/null 2>&1; then
+        echo "${out}"
+        return 0
+    fi
+    rm -f "${out}.part"
+    out="${out}.part" "$@" >&2
+    printf '%s  %s\n' "${sha}" "${out}.part" | shasum -a 256 -c - >&2
+    mv "${out}.part" "${out}"
+    echo "${out}"
+}
+
+    if [[ -f "${repo_root}/tools/venus/release.env" ]]; then
+        . "${repo_root}/tools/venus/release.env"
+        if [[ -n "${DROIDDECK_VENUS_TZST:-}" ]]; then
+            venus_archive=${DROIDDECK_VENUS_TZST}
+            echo "venus: using ${venus_archive} instead of ${VENUS_TAG}"
+        else
+            venus_archive=$(cached "${VENUS_SHA256}" venus.tzst \
+                bash -c 'gh release download "$0" -R "$1" -p venus.tzst -O "$out"' "${VENUS_TAG}" "${VENUS_REPO}")
+        fi
+        zstd -dc "${venus_archive}" | tar -xf - -C "${repo_root}/app/src/main"
+        test -f "${repo_root}/app/src/main/jniLibs/arm64-v8a/libvirgl_test_server.so"
+        test -f "${repo_root}/app/src/main/assets/venus/libvulkan_virtio.so"
+    fi
+
 syncthing_src="${repo_root}/tools/syncthing/syncthing-android/syncthing/src/github.com/syncthing/syncthing"
 git -C "${repo_root}" submodule update --init --recursive tools/syncthing/syncthing-android
 syncthing_inputs=$(printf '%s\n' "$(cd "${repo_root}" && shasum -a 256 tools/syncthing/build.sh \
@@ -473,6 +513,8 @@ if [[ "${ci_components}" != 1 ]]; then
         "${bundle_dir}/modules/arm64/module-aaudio-sink.so"
     install -m755 "${sink_output}/module-directaudio-native-sink.so" \
         "${bundle_dir}/modules/arm64/module-directaudio-native-sink.so"
+    install -m755 "${sink_output}/module-null-sink.so" \
+        "${bundle_dir}/modules/arm64/module-null-sink.so"
     tar -cf - -C "${bundle_dir}" . | zstd -19 -T0 -c > "${staging_dir}/pulseaudio.tzst"
     mkdir -p "${repo_root}/app/build/prepared-assets"
     mv "${staging_dir}/pulseaudio.tzst" "${repo_root}/app/build/prepared-assets/pulseaudio.tzst"
@@ -513,6 +555,13 @@ if [[ "${ci_components}" != 1 ]]; then
     if ! restore_step comet "${comet_key}" "${comet_out}"; then
         DROIDDECK_BUILD_IMAGE="${image_name}" bash tools/comet/build-local.sh
         save_step comet "${comet_key}" "${comet_out}"
+    fi
+    # The NPU library is pinned by its hash (tools/lsfg-npu/release.env), so the image does not change it.
+    lsfg_npu_out="${repo_root}/app/build/prepared-assets/lsfg-npu"
+    lsfg_npu_key=$(inputs_hash "clang-18" tools/lsfg-npu tools/components/recipes/lsfg-npu.sh)
+    if ! restore_step lsfg-npu "${lsfg_npu_key}" "${lsfg_npu_out}"; then
+        DROIDDECK_BUILD_IMAGE="${image_name}" bash tools/lsfg-npu/build-local.sh
+        save_step lsfg-npu "${lsfg_npu_key}" "${lsfg_npu_out}"
     fi
 fi
 if [[ "${DROIDDECK_SKIP_RUST:-0}" != 1 ]]; then
@@ -558,7 +607,8 @@ unzip -p "${apk}" assets/pulseaudio.tzst | zstd -dc | tar -xf - -C "${audio_chec
 for audio_file in \
     pactl \
     modules/arm64/module-aaudio-sink.so \
-    modules/arm64/module-directaudio-native-sink.so; do
+    modules/arm64/module-directaudio-native-sink.so \
+    modules/arm64/module-null-sink.so; do
     if [[ ! -f "${audio_check}/${audio_file}" ]]; then
         echo "APK audio bundle is missing ${audio_file}." >&2
         exit 1

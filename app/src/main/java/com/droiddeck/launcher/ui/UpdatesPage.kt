@@ -191,11 +191,16 @@ private fun InstalledCard(s: FrontEndState, u: UpdatesState, me: AppUpdates.Inst
     val catalog = u.catalog
     val lab = com.droiddeck.launcher.lab.LabOverlay.active
     val basePr = if (me.pr > 0) me.pr else Regex("""\bpr(\d+)\b""").find(s.buildLabel)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    val stable = catalog?.stable?.takeIf { lab == null && me.pr == 0 && AppUpdates.isRunning(it, me) }
+    val preview = if (catalog == null || lab != null || me.pr > 0 || stable != null) null
+    else catalog.previewBuilds.getOrNull(AppUpdates.previewIndex(catalog, me))
+        ?: catalog.preview?.takeIf { AppUpdates.isRunning(it, me) }
+    val release = stable ?: preview
     val kind = when {
         lab != null -> stringResource(R.string.upd_kind_lab)
         me.pr > 0 -> stringResource(R.string.upd_kind_test)
-        catalog?.stable?.let { AppUpdates.isRunning(it, me) } == true -> stringResource(R.string.upd_stable)
-        catalog?.preview?.let { AppUpdates.isRunning(it, me) } == true -> stringResource(R.string.upd_preview)
+        stable != null -> stringResource(R.string.upd_stable)
+        preview != null -> stringResource(R.string.upd_preview)
         else -> null
     }
     val tint = if (lab != null || me.pr > 0) TEST_TINT else pal.signal
@@ -208,14 +213,25 @@ private fun InstalledCard(s: FrontEndState, u: UpdatesState, me: AppUpdates.Inst
         lab != null && basePr > 0 -> stringResource(R.string.upd_lab_on_pr, basePr)
         lab != null -> stringResource(R.string.upd_lab_on_version, me.version)
         me.pr > 0 -> catalog?.tests?.firstOrNull { it.pr == me.pr }?.title?.takeIf { it.isNotBlank() }?.let(::changeTitle)
+        preview != null -> preview.title.takeIf { it.isNotBlank() }?.let(::changeTitle)
+        stable != null -> stable.title.takeIf { it.isNotBlank() && !it.equals(title, ignoreCase = true) }
         else -> null
+    }
+    val published = release?.let { it.publishedAt.takeIf { t -> t > 0 } ?: it.committedAt }?.takeIf { it > 0 }
+    val publishedLine = published?.let {
+        val date = android.text.format.DateUtils.formatDateTime(
+            LocalContext.current, it,
+            android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME or
+                android.text.format.DateUtils.FORMAT_ABBREV_MONTH,
+        )
+        stringResource(R.string.upd_published_on, date, ago(it).replaceFirstChar { c -> c.lowercase() })
     }
     val built = lab?.built?.takeIf { it > 0 } ?: me.committedAt
     val meta = listOfNotNull(
         me.version.takeIf { lab != null || me.pr > 0 },
         stringResource(R.string.upd_version_code, me.versionCode),
         me.commit.take(7).takeIf { it.length == 7 },
-        built.takeIf { it > 0 }?.let { stringResource(R.string.upd_built_ago, ago(it).replaceFirstChar { c -> c.lowercase() }) },
+        built.takeIf { it > 0 && published == null }?.let { stringResource(R.string.upd_built_ago, ago(it).replaceFirstChar { c -> c.lowercase() }) },
     ).joinToString(" · ")
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -234,7 +250,8 @@ private fun InstalledCard(s: FrontEndState, u: UpdatesState, me: AppUpdates.Inst
             }
             if (subtitle != null) Text(subtitle, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.onBackground, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-            Text(meta, fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            if (publishedLine != null) Text(publishedLine, fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            Text(meta, fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = if (publishedLine != null) 0.dp else 4.dp))
         }
         ToolIcon(Icons.Outlined.ContentCopy, stringResource(R.string.upd_copy_build)) {
             clipboard.setText(AnnotatedString(details))

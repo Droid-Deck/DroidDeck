@@ -61,4 +61,9 @@ class SteamAppInfoTest {
         val garbage = file().apply { writeBytes(byteArrayOf(1, 2, 3)) }
         assertNull(SteamAppInfo.cached(garbage, 17470))
     }
+
+    @Test fun aCacheCutShortBeforeTheAppIsNotTakenAsMissingIt() {
+        val truncated = file().apply { writeBytes(le(24).putInt(0x07564428).putInt(1).putInt(220).putInt(1000).putLong(0).array()) }
+        assertNull(SteamAppInfo.cached(truncated, 17470))
+    }
 }

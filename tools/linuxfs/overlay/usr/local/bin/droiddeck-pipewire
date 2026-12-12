@@ -46,12 +46,96 @@ access.rules = [
         actions = { update-props = { default_permissions = "all" } }
     }
 ]
+wireplumber.profiles = {
+    video-only = {
+        hooks.default-nodes.state = disabled
+    }
+}
 EOF
 }
 
 stop() {
-    for pid in $(cat "$state/pids" 2>/dev/null); do kill "$pid" 2>/dev/null; done
-    rm -f "$state/pids"
+    pids=$(cat "$state/pids" 2>/dev/null)
+    for pid in $pids; do kill "$pid" 2>/dev/null; done
+    alive=
+    for pid in $pids; do
+        tries=0
+        while kill -0 "$pid" 2>/dev/null; do
+            case $(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null) in Z*|X*) break ;; esac
+            [ "$tries" -lt 50 ] || { alive="$alive $pid"; break; }
+            sleep 0.1
+            tries=$((tries + 1))
+        done
+    done
+    if [ -n "$alive" ]; then
+        printf '%s\n' $alive > "$state/pids"
+        return 1
+    fi
+    rm -f "$state/pids" "$state/default-sink.feed"
+}
+
+sink_spec() {
+    pactl list short sinks 2>/dev/null | awk -F '\t' -v name="$1" '$2 == name { print $4; exit }'
+}
+
+move_inputs() {
+    pactl list short sink-inputs 2>/dev/null | cut -f1 | while read -r input; do
+        pactl move-sink-input "$input" "$1" 2>/dev/null
+    done
+}
+
+hold_sink() {
+    previous=$(pactl info 2>/dev/null | sed -n 's/^Default Sink: //p')
+    [ -n "$previous" ] && [ "$previous" != "$1" ] || { previous=; return 0; }
+    mirrored=$1
+    if [ -z "$(sink_spec "$1")" ]; then
+        set -- "$1" $(sink_spec "$previous")
+        module=$(pactl load-module module-null-sink sink_name="$1" \
+            ${4:+format=$2 channels=${3%ch} rate=${4%Hz}} 2>/dev/null) || { mirrored= previous= module=; return 0; }
+    fi
+    if ! pactl set-default-sink "$1" 2>/dev/null; then
+        release_module "$1"
+        mirrored= previous=
+        return 0
+    fi
+    move_inputs "$1"
+    echo "droiddeck-pipewire: audio goes to $1 instead of $previous"
+}
+
+release_module() {
+    [ -n "$module" ] || return 0
+    pactl list short modules 2>/dev/null |
+        awk -F '\t' -v id="$module" -v sink="sink_name=$1" '$1 == id && $2 == "module-null-sink" && index($3, sink) { found = 1 } END { exit !found }' &&
+        pactl unload-module "$module" 2>/dev/null
+    module=
+}
+
+release_sink() {
+    [ -n "$mirrored" ] || return 0
+    if pactl set-default-sink "$previous" 2>/dev/null; then
+        move_inputs "$previous"
+        echo "droiddeck-pipewire: audio goes to $previous again"
+    fi
+    release_module "$mirrored"
+    mirrored= previous=
+}
+
+follow_default_sink() {
+    mirrored= module= previous=
+    LC_ALL=C
+    export LC_ALL
+    trap 'release_sink; exit 0' TERM
+    while IFS= read -r line; do
+        case $line in
+        update:*) name=$(printf '%s\n' "$line" | sed -n 's/.*value:'"'"'{ *"name" *: *"\([^"]*\)" *}'"'"'.*/\1/p') ;;
+        remove:*) name= ;;
+        *) continue ;;
+        esac
+        [ "$name" = "$mirrored" ] && continue
+        release_sink
+        [ -z "$name" ] || hold_sink "$name"
+    done
+    release_sink
 }
 
 case "${1:-}" in
@@ -65,7 +149,7 @@ start)
         unpack || exit 1
         access_config || { echo "droiddeck-pipewire: could not write the access settings" >&2; exit 1; }
     ) 9> "$dir.lock" || exit 1
-    stop
+    stop || { echo "droiddeck-pipewire: the previous session is still running" >&2; exit 1; }
     mkdir -p "$state"
     eval "$(client_env)"
     export LD_LIBRARY_PATH=$dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
@@ -78,11 +162,23 @@ start)
     i=0
     while [ ! -S "$socket" ]; do
         i=$((i + 1))
-        [ "$i" -le 50 ] || { echo "droiddeck-pipewire: pipewire did not open $socket" >&2; stop; exit 1; }
-        sleep 0.1
+        [ "$i" -le 250 ] || { echo "droiddeck-pipewire: pipewire did not open $socket" >&2; stop; exit 1; }
+        sleep 0.02
     done
     "$dir/bin/wireplumber" --profile video-only < /dev/null &
     echo $! >> "$state/pids"
+    if [ -x "$dir/bin/pw-metadata" ] && command -v pactl > /dev/null; then
+        # Not a pipeline: $! names only its last command, and a pw-metadata that outlives the session holds
+        # the session worker's binder open, so Android never reports the session as ended.
+        feed=$state/default-sink.feed
+        rm -f "$feed"
+        if mkfifo "$feed"; then
+            "$dir/bin/pw-metadata" -m 0 default.configured.audio.sink < /dev/null 2> /dev/null > "$feed" &
+            echo $! >> "$state/pids"
+            follow_default_sink < "$feed" &
+            echo $! >> "$state/pids"
+        fi
+    fi
     echo "droiddeck-pipewire: pipewire and wireplumber (video-only) up at $socket"
     ;;
 stop)
