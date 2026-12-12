@@ -54,6 +54,7 @@ internal class EpicInstaller(
             .put("maxWorkers", tier.networkWindow.coerceIn(1, 128))
             .put("processWorkers", tier.processWorkers)
             .put("caBundle", "")
+            .put("fileList", epicInstallFileList(app, item.id).absolutePath)
 
         val shown = AtomicLong(-1)
         val installing = AtomicBoolean(false)
@@ -136,6 +137,9 @@ internal class EpicInstaller(
             cover = cover, hero = item.imageUrl, extra = extra, logo = item.logoUrl,
         )
         StoreInstalls.complete(app, folder, sidecar, onStep = { done, steps -> handle.stageProgress(done.toLong(), steps.toLong()) })
+        EpicUpdates.applied(app, item.key)
+        runCatching { File(folder, ".egstore/${EpicClientLibrary.guid(item.id)}.manifest").delete() }
+            .onFailure { handle.log("epic: the .egstore manifest could not be refreshed (${it.javaClass.simpleName})") }
         val disk = result.optLong("diskBytes", 0L)
         if (disk > 0) prefs.edit().putLong("size_${item.id}", disk).apply()
         return folder.path
@@ -146,3 +150,6 @@ internal class EpicInstaller(
         if (deleteFiles) StoreInstalls.discard(app, folder, listOf(File(folder, ".chunks"), scratch()))
     }
 }
+
+internal fun epicInstallFileList(app: Context, id: String): File =
+    File(app.filesDir, "stores/epic/installs/$id.files")

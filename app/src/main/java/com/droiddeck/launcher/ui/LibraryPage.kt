@@ -122,6 +122,7 @@ import com.droiddeck.launcher.stores.arrangeStoreTabs
 import com.droiddeck.launcher.stores.download.DownloadEntry
 import com.droiddeck.launcher.stores.download.DownloadStage
 import com.droiddeck.launcher.stores.download.DownloadState
+import com.droiddeck.launcher.stores.epic.EpicUpdates
 import com.droiddeck.launcher.stores.formatBytes
 import com.droiddeck.launcher.stores.gamejolt.GameJoltCollections
 import com.droiddeck.launcher.stores.gamejolt.GameJoltUpdates
@@ -372,6 +373,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
     }
     val itchSignedIn = owned.containsKey(Store.ITCH)
     val gameJoltSignedIn = owned.containsKey(Store.GAMEJOLT)
+    val epicSignedIn = owned.containsKey(Store.EPIC)
     remember { StoreTabsState.load(ctx) }
     val storeTabs = StoreTabsState.tabs
     val signInChips = if (!stores || !StoresState.accountsLoaded || preview == LibraryPreview.SAMPLE) emptySet() else storeTabs
@@ -388,7 +390,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
     val source = LibraryView.source.takeIf { it == LIBRARY_ALL || it in sources } ?: LIBRARY_ALL
     val q = LibraryView.query.trim().lowercase()
     val xboxFilter = if (source == Store.XBOX.id) XboxLibraryFilter.current else XboxLibraryFilter.ALL
-    LaunchedEffect(source, itchSignedIn, gameJoltSignedIn) {
+    LaunchedEffect(source, itchSignedIn, gameJoltSignedIn, epicSignedIn) {
         if (source == Store.ITCH.id && itchSignedIn) {
             ItchCollections.load(ctx)
             ItchUpdates.check(ctx)
@@ -397,6 +399,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
             GameJoltCollections.load(ctx)
             GameJoltUpdates.check(ctx)
         }
+        if (source == Store.EPIC.id && epicSignedIn) EpicUpdates.check(ctx)
     }
     val collectionId = when (source) {
         Store.ITCH.id -> ItchCollections.chosen()?.id
@@ -1215,7 +1218,7 @@ internal fun LibraryMarker(e: LibraryEntry, download: DownloadEntry?, showDownlo
     }
 }
 
-private fun libraryUpdateAvailable(e: LibraryEntry): Boolean = e.storeKey?.let { it in ItchUpdates.available || it in GameJoltUpdates.available || it in com.droiddeck.launcher.stores.ea.EaUpdates.available } == true ||
+private fun libraryUpdateAvailable(e: LibraryEntry): Boolean = e.storeKey?.let { it in ItchUpdates.available || it in GameJoltUpdates.available || it in EpicUpdates.available || it in com.droiddeck.launcher.stores.ea.EaUpdates.available } == true ||
     e.source == Store.GOG.id && (e.item?.id ?: e.game?.storeId)?.let { GogMaintenance.checks[it]?.state } == GogMaintenance.State.AVAILABLE
 
 @Composable

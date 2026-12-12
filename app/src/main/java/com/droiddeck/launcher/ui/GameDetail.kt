@@ -604,6 +604,7 @@ internal fun GameActions(
                         }
                     }
                     if (store == Store.EA && installed != null) EaUpdateButton(installed, download == null && StoresState.uninstalling[installed.key] == null)
+                    if (store == Store.EPIC && installed != null) EpicUpdateButton(installed, download == null && StoresState.uninstalling[installed.key] == null)
                     if (store == Store.GOG && installed != null) GogMaintenanceActions(installed)
                     if (store == Store.XBOX && id != null) XboxInstalledStream(id, game?.name ?: item?.title.orEmpty(), item)
                     if (store == Store.XBOX && installed != null && id != null) {

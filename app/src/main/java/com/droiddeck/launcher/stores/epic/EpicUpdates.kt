@@ -1,0 +1,132 @@
+package com.droiddeck.launcher.stores.epic
+
+import android.content.Context
+import androidx.compose.runtime.mutableStateMapOf
+import com.droiddeck.launcher.stores.CatalogItem
+import com.droiddeck.launcher.stores.InstalledStoreGame
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreGameSidecar
+import com.droiddeck.launcher.stores.StoreLanguage
+import com.droiddeck.launcher.stores.StoresState
+import com.droiddeck.launcher.stores.download.DownloadQueue
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal class EpicUpdate(val buildVersion: String)
+
+internal object EpicUpdates {
+    private const val RECHECK_MS = 30 * 60_000L
+    private const val GAP_MS = 1_000L
+
+    val available = mutableStateMapOf<String, EpicUpdate>()
+    private val checked = ConcurrentHashMap<String, Long>()
+    private val running = AtomicBoolean(false)
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var generation = 0
+
+    internal fun evaluate(buildVersion: String, installVersion: String): EpicUpdate? {
+        if (buildVersion.isBlank() || installVersion.isBlank()) return null
+        return if (buildVersion == installVersion) null else EpicUpdate(buildVersion)
+    }
+
+    fun check(context: Context, force: Boolean = false) {
+        val app = context.applicationContext
+        if (!running.compareAndSet(false, true)) return
+        Thread({
+            try {
+                val games = StoresState.installed.filter { eligible(it.sidecar) }
+                var found = 0
+                games.forEachIndexed { i, game ->
+                    if (i > 0) {
+                        try { Thread.sleep(GAP_MS) } catch (_: InterruptedException) {}
+                    }
+                    if (checkOne(app, game, force)) found++
+                }
+                StoresState.logLine("Epic: checked ${games.size} installed games, $found with updates")
+            } finally {
+                running.set(false)
+            }
+        }, "epic-updates").start()
+    }
+
+    fun checkGame(context: Context, game: InstalledStoreGame, force: Boolean = false) {
+        Thread({ checkOne(context.applicationContext, game, force) }, "epic-update-check").start()
+    }
+
+    fun start(context: Context, game: InstalledStoreGame) {
+        val app = context.applicationContext
+        val sidecar = game.sidecar
+        if (!eligible(sidecar) || StoresState.uninstalling.containsKey(game.key)) return
+        val root = game.folder.parentFile?.parentFile ?: return
+        val language = sidecar.extra[StoreLanguage.EXTRA]
+        val known = EpicLibrary.cached(app).firstOrNull { it.appName == sidecar.id }
+        val item = known?.let { EpicLibrary.toCatalogItem(app, it) } ?: CatalogItem(
+            Store.EPIC, sidecar.id, sidecar.title, sidecar.hero, tallImageUrl = sidecar.cover,
+            owned = true, extra = sidecar.extra, logoUrl = sidecar.logo,
+        )
+        available.remove(game.key)
+        checked.remove(game.key)
+        StoresState.install(app, item, root, language)
+    }
+
+    fun applied(context: Context, key: String) {
+        StoresState.post { available.remove(key) }
+    }
+
+    fun clear() {
+        generation++
+        checked.clear()
+        StoresState.post { available.clear() }
+    }
+
+    private fun eligible(sidecar: StoreGameSidecar): Boolean = sidecar.store == Store.EPIC &&
+        sidecar.extra["clientManaged"] != "true" &&
+        sidecar.extra["namespace"]?.isNotEmpty() == true &&
+        sidecar.extra["catalogItemId"]?.isNotEmpty() == true
+
+    /** true when the game has an update (or an interrupted one to resume). */
+    private fun checkOne(app: Context, game: InstalledStoreGame, force: Boolean): Boolean {
+        if (!inFlight.add(game.key)) return game.key in available
+        return try {
+            checkOneReserved(app, game, force)
+        } finally {
+            inFlight.remove(game.key)
+        }
+    }
+
+    private fun checkOneReserved(app: Context, game: InstalledStoreGame, force: Boolean): Boolean {
+        val key = game.key
+        val sidecar = game.sidecar
+        if (!eligible(sidecar)) return key in available
+        if (StoresState.uninstalling.containsKey(key) || DownloadQueue.isActive(key)) return key in available
+        val now = System.currentTimeMillis()
+        if (!force && now - (checked[key] ?: 0L) < RECHECK_MS) return key in available
+        val started = generation
+        val snapshot = sidecar.installVersion
+        if (!EpicCredentialStore.isLoggedIn(app)) return key in available
+        if (sidecar.state == StoreGameSidecar.STATE_UPDATING) {
+            StoresState.post { if (started == generation) available[key] = EpicUpdate("") }
+            return true
+        }
+        if (snapshot.isBlank()) return false
+        val token = EpicCredentialStore.getValidAccessToken(app)
+        val info = token?.let {
+            EpicApiClient.getManifestApiJson(it, sidecar.extra["namespace"].orEmpty(), sidecar.extra["catalogItemId"].orEmpty(), sidecar.id)
+                ?.let { text -> runCatching { JSONObject(text) }.getOrNull() }
+        }
+        if (info == null) {
+            checked.remove(key)
+            return false
+        }
+        checked[key] = now
+        val update = evaluate(info.optString("buildVersion"), snapshot)
+        StoresState.post {
+            val current = StoresState.installed.firstOrNull { it.key == key }?.sidecar
+            if (started == generation && current != null && current.installVersion == snapshot) {
+                if (update != null) available[key] = update else available.remove(key)
+            }
+        }
+        return update != null
+    }
+}

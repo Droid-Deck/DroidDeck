@@ -1204,6 +1204,7 @@ private fun GameCard(
             download != null -> "${download.percent}%"
             item.accessible && StoresState.isUnfinished(item) -> stringResource(R.string.stores_resume)
             item.store == Store.GOG && installed && com.droiddeck.launcher.stores.gog.GogMaintenance.checks[item.id]?.state == com.droiddeck.launcher.stores.gog.GogMaintenance.State.AVAILABLE -> stringResource(R.string.common_update)
+            item.store == Store.EPIC && installed && com.droiddeck.launcher.stores.epic.EpicUpdates.available["${store.id}:${item.id}"] != null -> stringResource(R.string.common_update)
             else -> null
         }
         val priced = installed || item.isFree || item.isDiscounted || item.hasPrice
@@ -1251,6 +1252,8 @@ private fun CardMarker(item: CatalogItem, installed: Boolean, download: com.droi
     when {
         status && item.store == Store.GOG && download != null -> Text("${download.percent}%", fontSize = small, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
         status && item.store == Store.GOG && installed && com.droiddeck.launcher.stores.gog.GogMaintenance.checks[item.id]?.state == com.droiddeck.launcher.stores.gog.GogMaintenance.State.AVAILABLE ->
+            Text(stringResource(R.string.common_update), fontSize = small, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
+        status && item.store == Store.EPIC && installed && com.droiddeck.launcher.stores.epic.EpicUpdates.available["${item.store.id}:${item.id}"] != null ->
             Text(stringResource(R.string.common_update), fontSize = small, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
         installed -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             val ctx = LocalContext.current
