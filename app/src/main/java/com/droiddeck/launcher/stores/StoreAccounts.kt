@@ -129,8 +129,12 @@ object StoreAccounts {
         tmp.writeText(text)
         tmp.setReadable(false, false); tmp.setReadable(true, true)
         tmp.setWritable(false, false); tmp.setWritable(true, true)
-        if (tmp.renameTo(f)) return true
-        f.delete()
-        return tmp.renameTo(f)
+        return try {
+            java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            true
+        } catch (e: java.io.IOException) {
+            tmp.delete()
+            false
+        }
     }
 }

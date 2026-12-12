@@ -120,7 +120,7 @@ internal object HumbleUpdates {
                     }
                     save(app)
                 }
-                if (!failed && started == generation && account == HumbleAuth.generation) prefs.edit().putLong(KEY_AT, System.currentTimeMillis()).apply()
+                if (!failed) markChecked(app, started, account)
                 StoresState.logLine("Humble: checked ${games.size} installed games, ${found.size} with updates")
             } finally {
                 running.set(false)
@@ -179,6 +179,16 @@ internal object HumbleUpdates {
             extra = mapOf(HumbleLibrary.ITEM_ID to s.extra[HumbleLibrary.ITEM_ID].orEmpty()))
         return base.copy(extra = base.extra + (HumbleLibrary.BUILD to buildId))
     }
+
+    /** Records a complete check, on the main thread like [clear], so a check of an earlier account can never throttle the next. */
+    internal fun markChecked(app: Context, started: Int, account: Int) {
+        StoresState.post {
+            if (started != generation || account != HumbleAuth.generation) return@post
+            HumblePrefs.get(app).edit().putLong(KEY_AT, System.currentTimeMillis()).apply()
+        }
+    }
+
+    internal val currentGeneration: Int get() = generation
 
     fun applied(context: Context, key: String) {
         val app = context.applicationContext

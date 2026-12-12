@@ -258,6 +258,7 @@ internal class HumbleInstaller(
                 runCatching { conn?.disconnect() }
             }
         }
+        if (!trustListing && target.length() > 0) return
         throw IllegalStateException(app.getString(R.string.stores_humble_download_failed, lastCode))
     }
 

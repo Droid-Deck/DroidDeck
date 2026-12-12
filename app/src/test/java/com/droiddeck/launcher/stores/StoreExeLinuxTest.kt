@@ -107,6 +107,16 @@ class StoreExeLinuxTest {
         assertFalse(StoreExe.isX86Elf(File(root, "headersonly")))
     }
 
+    @Test fun aShortProgramHeaderEntryIsRejected() {
+        val root = tmp.newFolder("Phent")
+        elf(File(root, "game"), 0x3E)
+        val bytes = File(root, "game").readBytes()
+        java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).putShort(54, 40)
+        File(root, "short").writeBytes(bytes)
+        assertTrue(StoreExe.isX86Elf(File(root, "game")))
+        assertFalse(StoreExe.isX86Elf(File(root, "short")))
+    }
+
     @Test fun anExactTitleMatchBeatsAShallowPrefix() {
         val root = tmp.newFolder("Super")
         elf(File(root, "s"), 0x3E)

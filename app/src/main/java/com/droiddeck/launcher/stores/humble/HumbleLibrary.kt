@@ -79,8 +79,8 @@ internal object HumbleLibrary {
 
     private fun retrying(context: Context): Set<String> = HumblePrefs.get(context).getStringSet(RETRY, null).orEmpty()
 
-    private fun setRetrying(context: Context, ids: Set<String>, session: Int) {
-        if (session == HumbleAuth.generation) HumblePrefs.get(context).edit().putStringSet(RETRY, ids).apply()
+    private fun setRetrying(context: Context, ids: Set<String>, session: Int) = synchronized(lock) {
+        if (session == HumbleAuth.generation) HumblePrefs.get(context).edit().putStringSet(RETRY, ids).commit()
     }
 
     /** Tests only: runs inside the details lock just before a write, to hold a write in progress. */
@@ -113,7 +113,7 @@ internal object HumbleLibrary {
         beforeForget?.invoke()
         clear(context)
         HumbleUpdates.clear(context)
-        HumblePrefs.get(context).edit().remove(RETRY).apply()
+        synchronized(lock) { HumblePrefs.get(context).edit().remove(RETRY).commit() }
         StoreLibraryCache.clear(context, Store.HUMBLE)
         StoresState.post { StoresState.library.remove(Store.HUMBLE) }
     }
@@ -335,9 +335,18 @@ internal object HumbleLibrary {
         saveDetails(context, latest, session)
     }
 
+    private const val POSTER_RETRY_MS = 6 * 60 * 60 * 1000L
+
+    /** Games whose cover lookup failed, and when; they wait [POSTER_RETRY_MS] so the next ones in line get their turn. */
+    private val posterFailed = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     /** Tall covers from SteamGridDB for games without one, a few at a time after the list is shown. */
     private fun posters(app: Context, items: List<CatalogItem>, details: Map<String, Cached>, session: Int) {
-        val missing = items.filter { it.tallImageUrl == null && details[it.extra[ITEM_ID]]?.poster.isNullOrEmpty() }.take(80)
+        val now = System.currentTimeMillis()
+        val missing = items.filter { item ->
+            val id = item.extra[ITEM_ID] ?: return@filter false
+            item.tallImageUrl == null && details[id]?.poster.isNullOrEmpty() && now - (posterFailed[id] ?: 0L) >= POSTER_RETRY_MS
+        }.take(80)
         if (missing.isEmpty()) return
         val found = LinkedHashMap<String, String>()
         for (item in missing) {
@@ -345,7 +354,12 @@ internal object HumbleLibrary {
             val c = details[itemId] ?: continue
             if (c.poster.isNotEmpty()) continue
             if (session != HumbleAuth.generation) return
-            val poster = StoreNet.sgdbPosterLookup(item.title) ?: continue
+            val poster = StoreNet.sgdbPosterLookup(item.title)
+            if (poster == null) {
+                posterFailed[itemId] = System.currentTimeMillis()
+                continue
+            }
+            posterFailed.remove(itemId)
             found[itemId] = poster.ifBlank { "-" }
         }
         if (found.isEmpty() || session != HumbleAuth.generation) return

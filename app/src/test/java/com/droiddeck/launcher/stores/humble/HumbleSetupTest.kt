@@ -74,7 +74,7 @@ class HumbleSetupTest {
 
     @Test fun aZipCommentHoldingAnEndSignatureIsNotTheEnd() {
         val bytes = java.io.ByteArrayOutputStream()
-        ZipOutputStream(bytes).use { z ->
+        ZipOutputStream(bytes, Charsets.ISO_8859_1).use { z ->
             z.setComment(String(byteArrayOf(0x50, 0x4B, 0x05, 0x06) + ByteArray(18), Charsets.ISO_8859_1))
             for ((name, text) in listOf("scripts/mojosetup_mainline.lua" to "--", "data/game.x86_64" to "elf")) { z.putNextEntry(ZipEntry(name)); z.write(text.toByteArray()); z.closeEntry() }
         }
@@ -87,12 +87,16 @@ class HumbleSetupTest {
         val bytes = java.io.ByteArrayOutputStream()
         val fake = java.nio.ByteBuffer.allocate(22).order(java.nio.ByteOrder.LITTLE_ENDIAN)
             .putInt(0x06054b50).putShort(0).putShort(0).putShort(1).putShort(1).putInt(-1).putInt(-1).putShort(0).array()
-        ZipOutputStream(bytes).use { z ->
+        ZipOutputStream(bytes, Charsets.ISO_8859_1).use { z ->
             z.setComment(String(fake, Charsets.ISO_8859_1))
             for ((name, text) in listOf("scripts/mojosetup_mainline.lua" to "--", "data/game.x86_64" to "elf")) { z.putNextEntry(ZipEntry(name)); z.write(text.toByteArray()); z.closeEntry() }
         }
         val stub = "#!/bin/sh\n".toByteArray()
-        val bundle = tmp.newFile("saturated.sh").apply { writeBytes(stub + bytes.toByteArray()) }
+        val zipped = bytes.toByteArray()
+        val tail = java.nio.ByteBuffer.wrap(zipped, zipped.size - 22, 22).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(0x06054b50, tail.getInt(zipped.size - 22))
+        assertEquals(-1, tail.getInt(zipped.size - 22 + 12))
+        val bundle = tmp.newFile("saturated.sh").apply { writeBytes(stub + zipped) }
         assertEquals(stub.size.toLong(), HumbleSetup.embeddedZipOffset(bundle))
     }
 

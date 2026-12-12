@@ -79,8 +79,7 @@ internal object HumbleAuth {
                 if (eq <= 0) continue
                 val name = first.substring(0, eq).trim()
                 val value = first.substring(eq + 1).trim()
-                val attrs = header.lowercase()
-                val gone = value.isEmpty() || attrs.contains("max-age=0") || attrs.contains("expires=thu, 01 jan 1970")
+                val gone = value.isEmpty() || removes(header)
                 if (gone) { if (map.remove(name) != null) changed = true }
                 else if (map[name] != value) { map[name] = value; changed = true }
             }
@@ -93,6 +92,17 @@ internal object HumbleAuth {
                 StoresState.logLine("Humble: could not keep the refreshed session: ${e.javaClass.simpleName}")
             }
         }
+    }
+
+    /** Whether a `Set-Cookie` header deletes its cookie: a `Max-Age` of zero or less, or the 1970 expiry. */
+    internal fun removes(header: String): Boolean {
+        for (part in header.split(';').drop(1)) {
+            val name = part.substringBefore('=').trim()
+            val value = part.substringAfter('=', "").trim()
+            if (name.equals("max-age", ignoreCase = true)) value.toLongOrNull()?.let { return it <= 0 }
+            if (name.equals("expires", ignoreCase = true) && value.contains("1970")) return true
+        }
+        return false
     }
 
     /** What `whoami` said: [email] when signed in; [reached] false when Humble could not be asked (offline, server error). */

@@ -112,10 +112,45 @@ class HumbleLibrarySessionTest {
 
     @Test fun anotherAccountClearsItsUpdateOffers() {
         HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
         HumblePrefs.get(app).edit().putString("updates_found", "{\"humble:g\":{\"buildId\":\"b\"}}").commit()
         HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua")
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
         assertNull(HumblePrefs.get(app).getString("updates_found", null))
+    }
+
+    @Test fun anEarlierAccountsCheckCannotThrottleTheNextOne() {
+        HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val started = HumbleUpdates.currentGeneration
+        val account = HumbleAuth.generation
+        HumbleUpdates.markChecked(app, started, account)
+        HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(0L, HumblePrefs.get(app).getLong("updates_checked_at", 0L))
+        HumbleUpdates.markChecked(app, HumbleUpdates.currentGeneration, HumbleAuth.generation)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertTrue(HumblePrefs.get(app).getLong("updates_checked_at", 0L) > 0L)
+    }
+
+    @Test fun cookieLifetimesAreReadAsNumbers() {
+        assertFalse(HumbleAuth.removes("s=v; Max-Age=0003600; Path=/"))
+        assertTrue(HumbleAuth.removes("s=; Max-Age=0; Path=/"))
+        assertTrue(HumbleAuth.removes("s=v; max-age=-1"))
+        assertTrue(HumbleAuth.removes("s=v; Expires=Thu, 01 Jan 1970 00:00:00 GMT"))
+        assertFalse(HumbleAuth.removes("s=v; Expires=Fri, 01 Jan 2027 00:00:00 GMT"))
+    }
+
+    @Test fun aCredentialFileThatCannotBeReplacedKeepsTheOldOne() {
+        HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
+        val file = StoreAccounts.credentialsFile(app, Store.HUMBLE)
+        val before = file.readBytes()
+        val blocker = java.io.File(file.path + ".tmp").apply { mkdirs(); java.io.File(this, "x").writeText("x") }
+        val failed = runCatching { HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua") }.isFailure
+        blocker.deleteRecursively()
+        assertTrue(failed)
+        assertTrue(before.contentEquals(file.readBytes()))
+        assertEquals("a@example.com", HumbleAuth.email(app))
     }
 
     @Test fun signingInAgainAsTheSameAccountKeepsItsLibrary() {

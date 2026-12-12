@@ -79,13 +79,14 @@ class StoreLoginActivity : ComponentActivity() {
     @Volatile private var closed = false
 
     /**
-     * Runs [commit] (storing the sign-in) only while [attempt] is still this screen's sign-in: not replaced by a reload and
-     * not closed. A reload or close waits for a commit that has started, so the two never interleave.
+     * Runs [commit] (storing the sign-in) only if [attempt] is still this screen's sign-in, not replaced by a reload and not
+     * closed, at the moment it is claimed. The claim is atomic with reload and close; the storing itself runs outside the
+     * lock, so closing the screen never waits for disk or encryption. A close after the claim does not undo the sign-in.
      */
-    internal fun commitIfCurrent(attempt: Flow, commit: () -> Unit): Boolean = synchronized(attemptLock) {
-        if (closed || flow !== attempt) return false
+    internal fun commitIfCurrent(attempt: Flow, commit: () -> Unit): Boolean {
+        synchronized(attemptLock) { if (closed || flow !== attempt) return false }
         commit()
-        true
+        return true
     }
     private var pendingBrowserStep: String? = null
     private var webViewRef: WebView? = null

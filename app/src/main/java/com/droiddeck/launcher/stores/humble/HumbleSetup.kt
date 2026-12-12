@@ -74,7 +74,7 @@ internal object HumbleSetup {
     /** Extracts an Inno Setup installer's game files ("{app}") into [target]. */
     fun innoextract(app: Context, setup: File, target: File, cancelled: AtomicBoolean, log: (String) -> Unit): Boolean {
         if (!LinuxRuntime.isInstalled(app)) return false
-        val out = File(target, ".humble-inno").apply { mkdirs() }
+        val out = File(target, ".humble-inno-" + java.util.UUID.randomUUID()).apply { mkdirs() }
         val code = GuestCommand.run(app, listOf(INNOEXTRACT, "--silent", "-d", out.absolutePath, setup.absolutePath),
             logName = "humble-innoextract", extraBinds = binds(app, setup.parentFile!!, target), cancelled = cancelled) { line ->
             if (!line.startsWith("proot ")) log("Humble innoextract: $line")
@@ -93,7 +93,7 @@ internal object HumbleSetup {
     /** Extracts an NSIS installer with 7-Zip, which reads NSIS archives. */
     fun nsis(app: Context, setup: File, target: File, cancelled: AtomicBoolean, log: (String) -> Unit): Boolean {
         if (!LinuxRuntime.isInstalled(app)) return false
-        val out = File(target, ".humble-nsis").apply { mkdirs() }
+        val out = File(target, ".humble-nsis-" + java.util.UUID.randomUUID()).apply { mkdirs() }
         val argv = listOf("/usr/bin/env", "LD_LIBRARY_PATH=$SEVENZIP_DIR", "$SEVENZIP_DIR/7z", "x", "-y", "-bd", "-o" + out.absolutePath, setup.absolutePath)
         val code = GuestCommand.run(app, argv, logName = "humble-7z", extraBinds = binds(app, setup.parentFile!!, target), cancelled = cancelled) { line ->
             if (!line.startsWith("proot ") && line.isNotBlank()) log("Humble 7z: $line")
@@ -118,7 +118,7 @@ internal object HumbleSetup {
      */
     fun msi(app: Context, msi: File, target: File, title: String, cancelled: AtomicBoolean, log: (String) -> Unit): Boolean {
         if (!LinuxRuntime.isInstalled(app)) return false
-        val out = File(target, ".humble-msi").apply { deleteRecursively(); mkdirs() }
+        val out = File(target, ".humble-msi-" + java.util.UUID.randomUUID()).apply { mkdirs() }
         try {
             val code = GuestCommand.run(app, listOf(MSI_INSTALL, msi.absolutePath, out.absolutePath), logName = "humble-msi",
                 extraBinds = binds(app, msi.parentFile!!, target), cancelled = cancelled) { line ->
@@ -140,8 +140,11 @@ internal object HumbleSetup {
     }
 
     private fun hoist(from: File, to: File) {
+        val source = from.canonicalPath
         for (child in from.listFiles().orEmpty()) {
             val dest = File(to, child.name)
+            val target = dest.canonicalPath
+            if (target == source || source.startsWith(target + File.separator)) continue
             if (dest.exists()) dest.deleteRecursively()
             if (!child.renameTo(dest)) {
                 child.copyRecursively(dest, overwrite = true)

@@ -93,7 +93,7 @@ object StoreExe {
             val phoff = if (wide) b.getLong(32) else (b.getInt(28).toLong() and 0xFFFFFFFFL)
             val phentsize = b.getShort(if (wide) 54 else 42).toInt() and 0xFFFF
             val phnum = b.getShort(if (wide) 56 else 44).toInt() and 0xFFFF
-            if (phentsize < 4 || phnum == 0 || phnum > 256) return@use false
+            if (phentsize != (if (wide) 56 else 32) || phnum == 0 || phnum > 256) return@use false
             val table = ByteArray(phentsize * phnum)
             raf.seek(phoff)
             if (raf.read(table) < table.size) return@use false
