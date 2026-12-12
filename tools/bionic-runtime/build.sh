@@ -195,7 +195,7 @@ echo "== DroidDeck fake input (app/src/main/cpp/fakeinput_steam.cpp), heap-taggi
 "$CC" -shared -fPIC -O2 -Wall "$HERE/execshim.c" "$HERE/handoff.c" -ldl -o "$PACK/preload/libexecshim.so"
 "$CC" -shared -fPIC -O2 -Wall -Wextra -fvisibility=hidden "$HERE/steamshm.c" -ldl -o "$PACK/preload/libsteamshm.so"
 "$CC" -std=c11 -shared -fPIC -O2 -Wall -Wextra -fvisibility=hidden -pthread \
-  "$HERE/sempool.c" "$HERE/sempool_helpers.c" -ldl -o "$PACK/preload/libsempool.so"
+  "$ROOT/tools/linuxfs/preload/sempool.c" "$HERE/sempool_helpers.c" -DSP_SERVER_EXCLUSIVE_HANDLES=0 -ldl -o "$PACK/preload/libsempool.so"
 "$CC" -O2 -Wall "$HERE/gstag.c" -o "$PACK/bin/gstag"
 "$STRIP" --strip-unneeded "$PACK/layer/"*.so "$PACK/preload/"*.so "$PACK/bin/gstag"
 
