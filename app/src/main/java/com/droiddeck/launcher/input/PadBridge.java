@@ -280,8 +280,9 @@ public final class PadBridge {
     private static boolean isVirtualInput(InputDevice device) {
         // scrcpy's UHID pad is internal and reports the wired Xbox 360 USB identity.
         return device.isVirtual() || isSystemVirtualInputName(device.getName())
-                || (!device.isExternal() && device.getVendorId() == 0x045e
-                && device.getProductId() == 0x028e && "Microsoft X-Box 360 Pad".equals(device.getName()));
+                || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !device.isExternal()
+                && device.getVendorId() == 0x045e && device.getProductId() == 0x028e
+                && "Microsoft X-Box 360 Pad".equals(device.getName()));
     }
 
     public static boolean isFromController(InputDevice device) {

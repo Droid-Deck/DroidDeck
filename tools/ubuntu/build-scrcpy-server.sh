@@ -28,8 +28,9 @@ public final class BuildConfig {
     public static final String VERSION_NAME = "$version";
 }
 JAVA
-find "$src/java" "$work/generated" -name '*.java' > "$work/sources"
-javac --release 8 -classpath "$platform/android.jar" -d "$work/classes" @"$work/sources"
+# javac splits an @file on whitespace, so list the sources relative to $work, which may contain spaces.
+(cd "$work" && find server/src/main/java generated -name '*.java' > sources &&
+    javac --release 8 -encoding UTF-8 -classpath "$platform/android.jar" -d classes @sources)
 jar cf "$work/server.jar" -C "$work/classes" .
 java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 21 \
   --lib "$platform/android.jar" --output "$out" "$work/server.jar"

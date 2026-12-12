@@ -21,9 +21,9 @@ serial=${DD_ANDROID_ADB_SERIAL:-}
 key=${DD_ANDROID_ADB_KEY:-}
 case "$serial" in
     127.0.0.1:*) ;;
-    *) fail "Pair Wireless debugging in DroidDeck Settings → Diagnostics, then restart Steam." ;;
+    *) fail "Pair Wireless debugging in DroidDeck Settings → Performance → Memory, then restart Steam." ;;
 esac
-[ -r "$key" ] || fail "Pair Wireless debugging in DroidDeck Settings → Diagnostics, then restart Steam."
+[ -r "$key" ] || fail "Pair Wireless debugging in DroidDeck Settings → Performance → Memory, then restart Steam."
 
 # Keep the pairing and server lifetime independent of DroidDeck's Agent ADB connection.
 unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_ADB_SERVER_PORT
