@@ -346,8 +346,10 @@ alone would then read as an installed client.
   Auto takes the newest listed build for Linux FEX and the newest series package for the Windows DLLs,
   and goes back one build when a game that started before closes twice within 30 seconds on the new one
   (Linux FEX is judged on the x86-64 client and on x86 Proton tools); a matched pair takes both parts from
-  one build; mix and match chooses each part on its own. The Windows DLLs stay per Proton, and a Proton's
-  own choice of FEX DLLs still wins over the device choice. The script installs a build only after its archive matches the sha256 and every
+  one build; mix and match chooses each part on its own, and the Windows DLLs page there also imports a
+  `.wcp` and goes back to each Proton's original DLLs. The Windows DLLs choice is installed into every
+  DroidDeck Proton (DroidDeck-Bionic follows its own Android builds) and replaces an earlier per-Proton
+  pick; packages stored before stay stored. The script installs a build only after its archive matches the sha256 and every
   program in it loads (`ld-linux --list`); the files it replaces are kept aside until the installed copy
   loads too and put back otherwise, and the tag is written last. Otherwise it keeps the installed one while that still loads,
   then tries the previous build, then falls back to `FEX_TAG`/`FEX_SHA256` built in, which stay the first-start default when no copy

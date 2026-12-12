@@ -85,6 +85,7 @@ import com.droiddeck.launcher.session.ComponentUpdater
 import com.droiddeck.launcher.session.ComponentUpdates
 import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.session.ExperimentalProtons
+import com.droiddeck.launcher.session.FexCatalog
 import com.droiddeck.launcher.session.ComponentsManager.CatalogItem
 import com.droiddeck.launcher.session.ComponentsManager.Snapshot
 import kotlinx.coroutines.delay
@@ -110,7 +111,7 @@ const val PROTON_TAB = "proton"
 
 const val FEX_TAB = "fexBuilds"
 
-internal val LAYERS = listOf(GPU_TAB, FEX_TAB, PROTON_TAB, "dxvk", "vkd3d", "fex")
+internal val LAYERS = listOf(GPU_TAB, FEX_TAB, PROTON_TAB, "dxvk", "vkd3d")
 
 internal fun layerStep(current: String, by: Int): String {
     val i = LAYERS.indexOf(current).coerceAtLeast(0)
@@ -161,7 +162,6 @@ fun ComponentsPage(
     games: List<Library.SteamGame> = emptyList(),
     initialGameKey: String? = null,
     generalFexPreset: String = "",
-    onGeneralFexPreset: (String) -> Unit = {},
     requestInitialFocus: Boolean = true,
     gpu: GpuDriversState = GpuDriversState(),
     gpuActions: GpuDriversActions = GpuDriversActions(),
@@ -730,21 +730,6 @@ fun ComponentsPage(
                     }
                     Box(Modifier.padding(top = 14.dp)) { slide { k -> actions(k) } }
                 }
-                if (l == "fex") {
-                    SettingsGroup(stringResource(R.string.fex_preset_title)) {
-                        SettingsRow(stringResource(R.string.fex_preset_title), null) {
-                            FexPresetChip(
-                                preset = generalFexPreset,
-                                inherited = false,
-                                open = fexMenu,
-                                enabled = true,
-                                onToggle = { fexMenu = !fexMenu },
-                                onDismiss = { fexMenu = false },
-                                onPick = { it?.let(onGeneralFexPreset) },
-                            )
-                        }
-                    }
-                }
                 if (l == PROTON_TAB) {
                     Spacer(Modifier.height(12.dp))
                     ExperimentalProtonGroup(protons, protonActions)
@@ -905,10 +890,13 @@ fun ComponentsPage(
                         DriverPage(
                             title = stringResource(if (linux) R.string.fex_slot_linux else R.string.fex_slot_windows), hint = "",
                             rows = if (linux) fex.linuxRows else fex.windowsRows, selected = if (linux) fex.linuxSelected else fex.windowsSelected,
-                            downloads = emptyList(), status = fex.status, checking = fex.checking, checkedAt = fex.checkedAt, importLabel = null, canRestore = false,
-                            onSelect = if (linux) fexActions.onLinux else fexActions.onWindows, onDelete = {}, onRefresh = fexActions.onRefresh,
-                            onDownload = {}, onImport = {}, onRestore = {}, onBack = { driverPage = null },
+                            downloads = emptyList(), status = fex.status, checking = fex.checking, checkedAt = fex.checkedAt,
+                            importLabel = if (linux) null else stringResource(R.string.comp_import_wcp),
+                            canRestore = !linux && fex.mode != FexCatalog.AUTO,
+                            onSelect = if (linux) fexActions.onLinux else fexActions.onWindows, onDelete = onDeletePackage, onRefresh = fexActions.onRefresh,
+                            onDownload = {}, onImport = onImport, onRestore = { fexActions.onMode(FexCatalog.AUTO) }, onBack = { driverPage = null },
                             installedTitle = stringResource(R.string.fex_builds_group), showAvailable = false,
+                            restoreLabel = stringResource(R.string.common_auto),
                         )
                     }
                     else if (d == SLOT_RUNTIME) DriverPage(
@@ -1056,7 +1044,7 @@ private fun Stack(
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             Box(Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp).width(2.dp).fillMaxHeight().background(pal.line2))
             Column(Modifier.weight(1f).padding(start = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                card("dxvk"); card("vkd3d"); card("fex")
+                card("dxvk"); card("vkd3d")
             }
         }
     }

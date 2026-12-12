@@ -69,7 +69,7 @@ object ComponentUpdater {
         val own = (runCatching { ComponentsManager.protons(context) }.getOrNull() ?: return).filter(ComponentUpdates::follows).mapTo(HashSet()) { it.id }
         val choices = ComponentsManager.activeChoices(context).filterKeys { it in own }.values.flatMap { it.entries }
         for (comp in ComponentsManager.COMPONENTS) {
-            if (SessionPrefs.componentModeChosen(context, comp)) continue
+            if (comp == "fex" || SessionPrefs.componentModeChosen(context, comp)) continue
             val manual = choices.any { (c, choice) -> c == comp && ComponentUpdates.manual(choice, null, owned) }
             SessionPrefs.setComponentMode(context, comp, if (manual) ComponentUpdates.MANUAL else ComponentUpdates.AUTO)
         }
@@ -79,7 +79,26 @@ object ComponentUpdater {
         comp == "fex" && SessionPrefs.fexChoice(context).mode != FexCatalog.AUTO
 
     private fun managed(context: Context, comp: String): Boolean =
-        SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO && !(comp == "dxvk" && ComponentsManager.hardwareDxvk(context))
+        comp == "fex" || SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO && !(comp == "dxvk" && ComponentsManager.hardwareDxvk(context))
+
+    private fun fexWindowsChoice(context: Context, ls: JSONObject): String? {
+        val choice = SessionPrefs.fexChoice(context)
+        if (choice.mode == FexCatalog.AUTO) return null
+        return FexCatalog.windows(FexCatalog.cachedBuilds(context), choice, ls.strings("bad"))
+    }
+
+    internal fun pinned(choice: String?, stored: (String) -> Boolean): String? = when {
+        choice != null && stored(choice) -> choice
+        else -> null
+    }
+
+    private fun pinFexWindows(context: Context, state: JSONObject) {
+        val ls = state.obj("lines").obj(FEX_WINDOWS)
+        val want = pinned(fexWindowsChoice(context, ls)) { ComponentsManager.isStored(context, it) } ?: return
+        if (ls.has("current") && ls.optString("current") == want) return
+        ls.put("previous", ls.optString("current")).put("current", want).put("since", latestStamp(context)).put("failed", JSONObject())
+        ls.remove("note")
+    }
 
     private fun logLines(context: Context, dir: File = ComponentsManager.steamLogs(context)): Sequence<String> {
         return sequenceOf("console_log.previous.txt", "console_log.txt").map { File(dir, it) }.filter { it.isFile }
@@ -110,6 +129,7 @@ object ComponentUpdater {
         if (found != null) handBack(context, state, found)
         judge(context, state, protons, notes)
         trialFexLinux(context, state, notes)
+        pinFexWindows(context, state)
         ComponentsManager.pinnedAutoDxvk(context)?.let { pinned ->
             runCatching { ComponentsManager.ensureForcedPackages(context) }
                 .onSuccess { if (it != null) Log.i(TAG, it) }.onFailure { Log.w(TAG, "pinned DXVK", it) }
@@ -177,6 +197,7 @@ object ComponentUpdater {
                 }
                 own(state, ls, current)
             }
+            if (line.key == FEX_WINDOWS && pinned(fexWindowsChoice(context, ls)) { ComponentsManager.isStored(context, it) } != null) continue
             val target = (if (line.key == FEX_WINDOWS) FexCatalog.windows(FexCatalog.cachedBuilds(context), SessionPrefs.fexChoice(context), ls.strings("bad"))
                 ?.let { file -> catalog.firstOrNull { it.file == file && it.comp == comp } } else null)
                 ?: ComponentUpdates.pick(catalog, line, ls.strings("bad"))
@@ -218,7 +239,7 @@ object ComponentUpdater {
         val choices = ComponentsManager.activeChoices(context)
         val targets = wanted.flatMap { comp ->
             protons.mapNotNull { p -> lineOf(context, state, p, comp)?.let { line -> lines.optJSONObject(line.key)?.let { Target(comp, p, line, it) } } }
-        }.filterNot { t -> ComponentUpdates.manual(choices.choiceOf(t.p, t.comp), t.ls.optJSONObject("applied")?.optString(t.p.id), auto, t.ls.optString("current")) }
+        }.filterNot { t -> t.comp != "fex" && ComponentUpdates.manual(choices.choiceOf(t.p, t.comp), t.ls.optJSONObject("applied")?.optString(t.p.id), auto, t.ls.optString("current")) }
         for (t in targets) {
             val from = t.ls.optJSONObject("restore")?.optString(t.p.id).orEmpty()
             val current = t.ls.optString("current")
@@ -452,7 +473,8 @@ object ComponentUpdater {
         for (k in lines.keys().asSequence().toList()) {
             val ls = lines.optJSONObject(k) ?: continue
             val owned = ls.strings("owned")
-            val stale = ComponentUpdates.stale(followed.firstOrNull { it.key == k }, owned, stored, keep, ls.optString("current"), ls.strings("bad").toSet())
+            val line = followed.firstOrNull { it.key == k }
+            val stale = ComponentUpdates.stale(line, owned, if (line?.comp == "fex") emptyList() else stored, keep, ls.optString("current"), ls.strings("bad").toSet())
             val gone = stale.filter { runCatching { ComponentsManager.deleteUnused(context, it) }.getOrDefault(false) }
             ls.put("owned", JSONArray(owned - gone.toSet()))
         }

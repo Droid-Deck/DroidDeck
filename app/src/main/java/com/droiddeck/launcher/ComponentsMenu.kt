@@ -36,7 +36,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     var fexChecking by mutableStateOf(false)
     private var shownDefault: String? = null
 
-    private fun fexBuildsState(catalog: List<ComponentsManager.CatalogItem>, checkedAt: Long): FexBuildsState {
+    private fun fexBuildsState(catalog: List<ComponentsManager.CatalogItem>, packages: List<ComponentsManager.Package>, checkedAt: Long): FexBuildsState {
         val builds = FexCatalog.cachedBuilds(activity)
         val choice = SessionPrefs.fexChoice(activity)
         val linux = ComponentUpdater.fexLinux(activity)
@@ -51,8 +51,10 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         val linuxName = linux?.build?.tag?.removePrefix("fex-").orEmpty()
         val windowsName = windowsFile.removeSuffix(".wcp")
         val series = builds.mapNotNull { b -> b.windows?.let { DriverRow(it.file, it.file.removeSuffix(".wcp"), b.tag.removePrefix("fex-"), false) } }
+        val stored = packages.filter { it.comp == "fex" && !ComponentsManager.bionicFex(it.file) && series.none { s -> s.id == it.file } }
+            .map { DriverRow(it.file, it.file.removeSuffix(".wcp"), it.version, it.file != windowsFile) }
         val nightlies = catalog.filter { it.comp == "fex" && it.release == ComponentsManager.DD_NIGHTLY && !ComponentsManager.bionicFex(it.file) }
-            .filter { n -> series.none { it.id == n.file } }.map { DriverRow(it.file, it.file.removeSuffix(".wcp"), "", false) }
+            .filter { n -> series.none { it.id == n.file } && stored.none { it.id == n.file } }.map { DriverRow(it.file, it.file.removeSuffix(".wcp"), "", false) }
         return FexBuildsState(
             mode = choice.mode,
             linux = DriverSlot(linuxName, source, status = linux?.build?.let { listOf(it.fex, it.series).filter(String::isNotEmpty).joinToString(" · ") }.orEmpty()),
@@ -63,7 +65,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
             },
             linuxRows = builds.map { b -> DriverRow(b.tag, b.tag.removePrefix("fex-"), listOf(b.fex, b.series).filter(String::isNotEmpty).joinToString(" · "), false) },
             linuxSelected = linux?.build?.tag.orEmpty(),
-            windowsRows = series + nightlies,
+            windowsRows = series + stored + nightlies,
             windowsSelected = windowsFile,
             auto = listOfNotNull(ComponentUpdater.fexLinuxStatus(activity)) + windowsLines,
             status = if (builds.isEmpty()) activity.getString(R.string.fex_none_listed) else "",
@@ -123,7 +125,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
             val modes = ComponentsManager.COMPONENTS.associateWith { SessionPrefs.componentMode(activity, it) }
             val auto = ComponentsManager.COMPONENTS.associateWith { runCatching { ComponentUpdater.status(activity, it) }.getOrDefault(emptyList()) }
             val held = if (runCatching { ComponentsManager.autoDxvkHeld(activity) }.getOrDefault(false)) setOf("dxvk") else emptySet()
-            val fex = runCatching { fexBuildsState(cat?.items.orEmpty(), (cat?.fetchedAt ?: 0L) * 1000) }.onFailure { Log.w(TAG, "fex builds", it) }.getOrNull()
+            val fex = runCatching { fexBuildsState(cat?.items.orEmpty(), snap?.packages.orEmpty(), (cat?.fetchedAt ?: 0L) * 1000) }.onFailure { Log.w(TAG, "fex builds", it) }.getOrNull()
             ui.post {
                 if (fex != null) fexBuilds = fex
                 compModes = modes

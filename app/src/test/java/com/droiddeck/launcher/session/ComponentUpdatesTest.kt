@@ -300,6 +300,61 @@ class ComponentUpdatesTest {
         }
     }
 
+    private val fexDll = "files/lib/wine/aarch64-windows/libarm64ecfex.dll"
+
+    private fun fexTool(context: Context, dir: String) =
+        File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d/$dir")
+
+    private fun fexProton(context: Context, dir: String, dll: String) {
+        val tool = fexTool(context, dir)
+        File(tool, "files/lib/wine/aarch64-windows").mkdirs()
+        File(tool, "proton").writeText("")
+        File(tool, "version").writeText("1 $dir\n")
+        File(tool, fexDll).writeText(dll)
+        File(tool, "files/lib/wine/aarch64-windows/libwow64fex.dll").writeText(dll)
+    }
+
+    private fun fexPackage(context: Context, name: String, dll: String) = wcp(context, name, mapOf(
+        "profile.json" to JSONObject().put("type", "FEXCore-Linux").put("versionName", name.removeSuffix(".wcp")).toString().toByteArray(),
+        fexDll to dll.toByteArray(),
+        "files/lib/wine/aarch64-windows/libwow64fex.dll" to dll.toByteArray(),
+    ))
+
+    @Test fun aChosenWindowsFexIsPinnedWithoutTheNetwork() {
+        val stored = setOf("mine.wcp")
+        assertEquals("mine.wcp", ComponentUpdater.pinned("mine.wcp") { it in stored })
+        assertNull(ComponentUpdater.pinned("DD-FEXCore-2612.1-r24.wcp") { it in stored })
+        assertNull(ComponentUpdater.pinned(null) { it in stored })
+    }
+
+    @Test fun theDeviceWindowsFexGoesIntoEveryProtonOverItsOwnPickAndKeepsStoredFiles() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val first = "DroidDeck-Proton-11-12.8"
+        val second = "DroidDeck-Proton-11-12.7"
+        fexProton(context, first, "shipped-first")
+        fexProton(context, second, "shipped-second")
+        fexPackage(context, "DD-FEXCore-2611+50-nightly.wcp", "user")
+        fexPackage(context, "DD-FEXCore-2611+52-nightly.wcp", "device")
+        val protons = ComponentsManager.protons(context)
+        assertEquals(2, protons.size)
+        ComponentsManager.swap(context, protons.first { it.dir.name == first }.id, "DD-FEXCore-2611+50-nightly.wcp")
+        assertEquals("user", File(fexTool(context, first), fexDll).readText())
+        SessionPrefs.setComponentMode(context, "fex", ComponentUpdates.MANUAL)
+        SessionPrefs.setFexChoice(context, FexCatalog.Choice(FexCatalog.MIX, windows = "DD-FEXCore-2611+52-nightly.wcp"))
+        try {
+            ComponentUpdater.ensure(context, false)
+            assertEquals("device", File(fexTool(context, first), fexDll).readText())
+            assertEquals("device", File(fexTool(context, second), fexDll).readText())
+            val chosen = ComponentsManager.activeChoices(context)
+            for (p in protons) assertEquals("DD-FEXCore-2611+52-nightly.wcp", chosen[p.id]?.get("fex")?.file)
+            assertTrue(ComponentsManager.isStored(context, "DD-FEXCore-2611+50-nightly.wcp"))
+            assertTrue(ComponentsManager.isStored(context, "DD-FEXCore-2611+52-nightly.wcp"))
+
+        } finally {
+            SessionPrefs.setFexChoice(context, FexCatalog.Choice())
+        }
+    }
+
     @Test fun onlyX86ProtonRunsOnTheArmClientJudgeLinuxFex() {
         val x64 = ComponentUpdates.Launch("1", "Proton - Experimental", "2026-12-01 10:02:00", 5)
         val x86 = ComponentUpdates.Launch("2", "Proton 10.0", "2026-12-01 10:01:00", 5)

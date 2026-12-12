@@ -77,6 +77,7 @@ fun DriverPage(
     onBack: () -> Unit,
     installedTitle: String? = null,
     showAvailable: Boolean = true,
+    restoreLabel: String? = null,
 ) {
     val host = rememberMenuHost()
     val colors = MaterialTheme.colorScheme
@@ -144,7 +145,7 @@ fun DriverPage(
         }
         if (importLabel != null || canRestore) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
             if (importLabel != null) SecondaryButton(importLabel, onClick = onImport)
-            if (canRestore) FocusText(stringResource(R.string.driver_restore_builtin), pal.signal, onClick = onRestore)
+            if (canRestore) FocusText(restoreLabel ?: stringResource(R.string.driver_restore_builtin), pal.signal, onClick = onRestore)
         }
     }
     confirm?.let { row ->
