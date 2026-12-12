@@ -175,6 +175,8 @@ int vkp_effects_upscaling(void) { return 1; }
 int vkp_effects_sharpening(void) { return 1; }
 int vkp_effects_postprocessing(void) { return 0; }
 int vkp_effects_light_upscaler(void) { return 0; }
+/* Upscale order Auto: the rule for LSFG on the NPU decides, as before the setting existed. */
+int vkp_effects_framegen_order(void) { return 0; }
 int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
     (void)in_w; (void)in_h; (void)out_w; (void)out_h; return 1;
 }

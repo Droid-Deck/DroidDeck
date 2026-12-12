@@ -3885,6 +3885,7 @@
     <string name="stores_owned_in_library">Trò chơi đã sở hữu trong Thư viện</string>
     <string name="library_filter_added">Đã thêm</string>
     <string name="library_filter">Bộ lọc</string>
+    <string name="library_random">Trò chơi ngẫu nhiên</string>
     <string name="library_filter_installed">Chỉ đã cài</string>
     <string name="library_filter_all_owned">Tất cả game đã sở hữu</string>
     <string name="library_no_installed_matches">Không có game đã cài nào khớp với bộ lọc này.</string>
@@ -4209,4 +4210,12 @@
     <string name="shader_prep_start">Chuẩn bị</string>
     <string name="shader_prep_preparing">Đang chuẩn bị shader</string>
     <string name="shader_prep_clear">Xóa bộ nhớ đệm shader</string>
+    <string name="display_upscale_order">Thứ tự phóng to</string>
+    <string name="display_upscale_order_before">Trước khi tạo khung hình</string>
+    <string name="display_upscale_order_after">Sau khi tạo khung hình</string>
+    <string name="display_upscale_order_auto_after">Tùy chọn Tự động hiện phóng to sau khi tạo khung hình (và phóng to trước trong lúc hình ảnh trò chơi là HDR).</string>
+    <string name="display_upscale_order_auto_before">Tùy chọn Tự động hiện phóng to trước khi tạo khung hình.</string>
+    <string name="display_upscale_order_rule_after">Với bộ lọc và chế độ tạo khung hình mặc định, tùy chọn Tự động phóng to sau khi tạo khung hình; còn khi có hiệu ứng màn hình đang bật, hình ảnh trò chơi là HDR, hoặc chế độ xem VR, 3D cạnh nhau hay màn hình ảo đang bật thì phóng to trước khi tạo khung hình.</string>
+    <string name="display_upscale_order_rule_before">Với bộ lọc và chế độ tạo khung hình mặc định, tùy chọn Tự động phóng to trước khi tạo khung hình.</string>
+    <string name="display_upscale_order_note">Trước: phóng to mỗi khung hình trò chơi một lần trước khi tạo khung hình. Sau: chạy tạo khung hình ở độ phân giải trò chơi rồi phóng to mỗi khung hình đầu ra. Bị bỏ qua khi hiệu ứng màn hình hậu xử lý đang hoạt động, hình ảnh trò chơi là HDR, hoặc chế độ xem VR, 3D cạnh nhau hay màn hình ảo đang bật.</string>
 </resources>

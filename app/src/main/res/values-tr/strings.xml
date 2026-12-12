@@ -3914,6 +3914,7 @@
     <string name="stores_owned_in_library">Kütüphane içindeki oyunlarınız</string>
     <string name="library_filter_added">Eklenenler</string>
     <string name="library_filter">Filtre</string>
+    <string name="library_random">Rastgele oyun</string>
     <string name="library_filter_installed">Yalnızca yüklü</string>
     <string name="library_filter_all_owned">Sahip olunan tüm oyunlar</string>
     <string name="library_no_installed_matches">Bu filtrelere uyan yüklü oyun yok.</string>
@@ -4239,4 +4240,12 @@
     <string name="shader_prep_start">Hazırla</string>
     <string name="shader_prep_preparing">Gölgelendiriciler hazırlanıyor</string>
     <string name="shader_prep_clear">Gölgelendirici önbelleğini temizle</string>
+    <string name="display_upscale_order">Ölçekleme sırası</string>
+    <string name="display_upscale_order_before">Kare oluşturmadan önce</string>
+    <string name="display_upscale_order_after">Kare oluşturmadan sonra</string>
+    <string name="display_upscale_order_auto_after">Otomatik seçeneği şu anda kare oluşturmadan sonra ölçekliyor (oyun görüntüsü HDR olduğu sürece kare oluşturmadan önce).</string>
+    <string name="display_upscale_order_auto_before">Otomatik seçeneği şu anda kare oluşturmadan önce ölçekliyor.</string>
+    <string name="display_upscale_order_rule_after">Varsayılan filtre ve varsayılan kare oluşturma ile Otomatik seçeneği kare oluşturmadan sonra ölçekler; bir ekran efekti açıkken, oyun görüntüsü HDR iken veya bir VR, yan yana 3D ya da sanal ekran görünümü açıkken ise kare oluşturmadan önce ölçekler.</string>
+    <string name="display_upscale_order_rule_before">Varsayılan filtre ve varsayılan kare oluşturma ile Otomatik seçeneği kare oluşturmadan önce ölçekler.</string>
+    <string name="display_upscale_order_note">Önce: her oyun karesini kare oluşturmadan önce bir kez ölçekler. Sonra: kare oluşturmayı oyun çözünürlüğünde çalıştırır ve her çıkış karesini ölçekler. Son işlem ekran efektleri etkinken, oyun görüntüsü HDR iken veya bir VR, yan yana 3D ya da sanal ekran görünümü açıkken yok sayılır.</string>
 </resources>

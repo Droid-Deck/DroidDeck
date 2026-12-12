@@ -3952,6 +3952,7 @@
     <string name="stores_owned_in_library">Jeux possédés dans la Bibliothèque</string>
     <string name="library_filter_added">Ajoutés</string>
     <string name="library_filter">Filtrer</string>
+    <string name="library_random">Jeu aléatoire</string>
     <string name="library_filter_installed">Installés uniquement</string>
     <string name="library_filter_all_owned">Tous les jeux possédés</string>
     <string name="library_no_installed_matches">Aucun jeu installé ne correspond à ces filtres.</string>
@@ -4278,4 +4279,12 @@
     <string name="shader_prep_start">Préparer</string>
     <string name="shader_prep_preparing">Préparation des shaders</string>
     <string name="shader_prep_clear">Vider le cache des shaders</string>
+    <string name="display_upscale_order">Ordre de mise à l\'échelle</string>
+    <string name="display_upscale_order_before">Avant génération d\'images</string>
+    <string name="display_upscale_order_after">Après génération d\'images</string>
+    <string name="display_upscale_order_auto_after">Auto met actuellement à l\'échelle après la génération d\'images (avant celle-ci tant que l\'image du jeu est en HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto met actuellement à l\'échelle avant la génération d\'images.</string>
+    <string name="display_upscale_order_rule_after">Avec le filtre et la génération d\'images par défaut, Auto met à l\'échelle après la génération d\'images, et avant celle-ci lorsqu\'un effet d\'écran est actif, que l\'image du jeu est en HDR ou qu\'une vue VR, 3D côte à côte ou écran virtuel est active.</string>
+    <string name="display_upscale_order_rule_before">Avec le filtre et la génération d\'images par défaut, Auto met à l\'échelle avant la génération d\'images.</string>
+    <string name="display_upscale_order_note">« Avant » met à l\'échelle chaque image du jeu une fois, avant la génération d\'images. « Après » exécute la génération d\'images à la résolution du jeu, puis met à l\'échelle chaque image de sortie. Ignoré lorsque des effets d\'écran de post-traitement sont actifs, que l\'image du jeu est en HDR ou qu\'une vue VR, 3D côte à côte ou écran virtuel est active.</string>
 </resources>

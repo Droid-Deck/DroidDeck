@@ -2410,8 +2410,12 @@ static int draw_to_scene_blit(const struct vkp_draw *d, int scene_w, int scene_h
     return map_draw(d, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, (float)scene_w, (float)scene_h, blit);
 }
 
-/* The NPU's work grows with the picture: a light filter runs on each image shown, a heavy one once, on the game's. */
+/* The NPU's work grows with the picture: in Auto mode a light filter runs on each image shown, a heavy one once
+ * on the game's. The user can explicitly place the spatial upscaler before or after frame generation. */
 static int upscale_after_generation(void) {
+    const int order = vkp_effects_framegen_order();
+    if (order == VKP_FX_FG_ORDER_BEFORE) return 0;
+    if (order == VKP_FX_FG_ORDER_AFTER) return 1;
     return !vkp_framegen_lsfg_npu() || vkp_effects_light_upscaler();
 }
 

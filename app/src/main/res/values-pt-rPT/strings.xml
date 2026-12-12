@@ -3967,6 +3967,7 @@
     <string name="stores_owned_in_library">Jogos adquiridos na Biblioteca</string>
     <string name="library_filter_added">Adicionados</string>
     <string name="library_filter">Filtro</string>
+    <string name="library_random">Jogo aleatório</string>
     <string name="library_filter_installed">Apenas instalados</string>
     <string name="library_filter_all_owned">Todos os jogos que possui</string>
     <string name="library_no_installed_matches">Nenhum jogo instalado corresponde a estes filtros.</string>
@@ -4278,4 +4279,12 @@
     <string name="shader_prep_start">Preparar</string>
     <string name="shader_prep_preparing">A preparar shaders</string>
     <string name="shader_prep_clear">Limpar cache de shaders</string>
+    <string name="display_upscale_order">Ordem de ampliação</string>
+    <string name="display_upscale_order_before">Antes de gerar fotogramas</string>
+    <string name="display_upscale_order_after">Depois de gerar fotogramas</string>
+    <string name="display_upscale_order_auto_after">No Automático, a ampliação ocorre atualmente depois da geração de fotogramas (antes dela enquanto a imagem do jogo estiver em HDR).</string>
+    <string name="display_upscale_order_auto_before">No Automático, a ampliação ocorre atualmente antes da geração de fotogramas.</string>
+    <string name="display_upscale_order_rule_after">Com o filtro e a geração de fotogramas predefinidos, no Automático a ampliação ocorre depois da geração de fotogramas, e antes dela quando há um efeito de ecrã ativo, a imagem do jogo está em HDR ou há uma vista de RV, de 3D lado a lado ou de ecrã virtual ativa.</string>
+    <string name="display_upscale_order_rule_before">Com o filtro e a geração de fotogramas predefinidos, no Automático a ampliação ocorre antes da geração de fotogramas.</string>
+    <string name="display_upscale_order_note">«Antes» amplia cada fotograma do jogo uma vez, antes da geração de fotogramas. «Depois» executa a geração de fotogramas à resolução do jogo e amplia cada fotograma de saída. Ignorado quando há efeitos de ecrã de pós-processamento ativos, a imagem do jogo está em HDR ou há uma vista de RV, de 3D lado a lado ou de ecrã virtual ativa.</string>
 </resources>

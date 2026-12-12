@@ -3885,6 +3885,7 @@
     <string name="stores_owned_in_library">Game yang dimiliki di Pustaka</string>
     <string name="library_filter_added">Ditambahkan</string>
     <string name="library_filter">Filter</string>
+    <string name="library_random">Game acak</string>
     <string name="library_filter_installed">Hanya yang terinstal</string>
     <string name="library_filter_all_owned">Semua gim yang dimiliki</string>
     <string name="library_no_installed_matches">Tidak ada gim terinstal yang cocok dengan filter ini.</string>
@@ -4209,4 +4210,12 @@
     <string name="shader_prep_start">Siapkan</string>
     <string name="shader_prep_preparing">Menyiapkan shader</string>
     <string name="shader_prep_clear">Hapus cache shader</string>
+    <string name="display_upscale_order">Urutan upscale</string>
+    <string name="display_upscale_order_before">Sebelum pembuatan frame</string>
+    <string name="display_upscale_order_after">Setelah pembuatan frame</string>
+    <string name="display_upscale_order_auto_after">Opsi Otomatis saat ini melakukan upscale setelah pembuatan frame (dan sebelum pembuatan frame selama gambar game berformat HDR).</string>
+    <string name="display_upscale_order_auto_before">Opsi Otomatis saat ini melakukan upscale sebelum pembuatan frame.</string>
+    <string name="display_upscale_order_rule_after">Dengan filter dan pembuatan frame bawaan, opsi Otomatis melakukan upscale setelah pembuatan frame, dan sebelum pembuatan frame saat ada efek layar yang aktif, gambar game berformat HDR, atau tampilan VR, 3D berdampingan, atau layar virtual aktif.</string>
+    <string name="display_upscale_order_rule_before">Dengan filter dan pembuatan frame bawaan, opsi Otomatis melakukan upscale sebelum pembuatan frame.</string>
+    <string name="display_upscale_order_note">Sebelum: melakukan upscale pada setiap frame game satu kali sebelum pembuatan frame. Setelah: menjalankan pembuatan frame pada resolusi game dan melakukan upscale pada setiap frame output. Diabaikan saat efek layar pascapemrosesan aktif, gambar game berformat HDR, atau tampilan VR, 3D berdampingan, atau layar virtual aktif.</string>
 </resources>

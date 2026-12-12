@@ -36,10 +36,11 @@ class GpuStatsComponent(val dir: File, private val root: File) : SessionPart() {
         sources = ""
         KgslBusy.status = "not tried"
         KgslClock.status = "not tried"
-        if (!File(KGSL).exists()) return false
+        val maliClock = File(MALI_CLOCK).canRead()
+        if (!maliClock && !File(KGSL).exists()) return false
         val unreadable = MANGOHUD_FILES.any { File(KGSL, it).let { f -> f.exists() && !f.canRead() } }
         // Where SELinux hides the kgsl nodes completely (exists() is false too), the layer and cycle-counter feeds stand in.
-        if (!unreadable && !File(GPUBUSY).canRead() && !loadBlocked()) return false
+        if (!maliClock && !unreadable && !File(GPUBUSY).canRead() && !loadBlocked()) return false
         return try {
             dir.mkdirs()
             dir.listFiles()?.forEach { java.nio.file.Files.deleteIfExists(it.toPath()) }
@@ -370,6 +371,8 @@ class GpuStatsComponent(val dir: File, private val root: File) : SessionPart() {
             return listOf("DROIDDECK_GPU_LOAD=1", "DROIDDECK_GPU_LOAD_DIR=$GUEST_LOAD_DIR")
         }
         private const val QCOM_GPU = "/sys/kernel/gpu"
+        // kHz; some Mali devices expose only the GPU clock to the app.
+        private const val MALI_CLOCK = "/sys/class/misc/mali0/device/cur_freq"
         private val LOAD_SOURCES = listOf(
             "$KGSL/gpu_busy_percentage", "$KGSL/devfreq/gpu_load", "$KGSL/gpuload", "$QCOM_GPU/gpu_busy",
         )
@@ -380,6 +383,7 @@ class GpuStatsComponent(val dir: File, private val root: File) : SessionPart() {
         private fun clockSources(): List<String> {
             val sources = mutableListOf(
                 "$KGSL/clock_mhz", "$KGSL/gpu_clock", "$KGSL/gpuclk", "$KGSL/devfreq/cur_freq", "$QCOM_GPU/gpu_clock",
+                MALI_CLOCK,
             )
             DEVFREQ_NODES.forEach { sources.add("/sys/class/devfreq/$it/cur_freq") }
             File("/sys/class/devfreq").list()?.sorted()?.forEach { node ->
