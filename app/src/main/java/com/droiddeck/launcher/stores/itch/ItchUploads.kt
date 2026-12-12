@@ -26,6 +26,15 @@ internal object ItchUploads {
         return games.ifEmpty { windows }.maxWithOrNull(compareBy({ updatedAt(it) }, { it.optLong("id") }))
     }
 
+    /** The newest game upload that is a Linux build and not also a Windows one, which a Linux install moves to. */
+    fun newestLinux(uploads: JSONArray?): JSONObject? {
+        if (uploads == null) return null
+        val linux = (0 until uploads.length()).mapNotNull { uploads.optJSONObject(it) }
+            .filter { it.optString("storage") != "external" && !it.optBoolean("demo") && linuxOnly(platforms(it)) }
+        val games = linux.filter { it.optString("type") in GAME_TYPES }
+        return games.ifEmpty { linux }.maxWithOrNull(compareBy({ updatedAt(it) }, { it.optLong("id") }))
+    }
+
     fun windows(upload: JSONObject): Boolean {
         val platforms = upload.optJSONObject("platforms")
         if (platforms != null) {

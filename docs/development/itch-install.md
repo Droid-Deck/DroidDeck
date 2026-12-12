@@ -8,7 +8,7 @@ Installing an itch.io game opens a version picker first. It lists the game's upl
 
 ## Linux builds
 
-The installer takes the platform from the chosen upload. A Linux-only upload is extracted like any other, and `StoreExe.pickLinux` picks the program: a file with an x86 ELF header (64-bit `0x3E` or 32-bit `0x03`, little-endian), skipping `.so` libraries, hidden folders and the same helper names `StoreExe.pick` skips, preferring a name that matches the title, then the shallowest, then the largest. An archive with no such file fails with "no exe".
+The installer takes the platform from the chosen upload. A Linux-only upload is extracted like any other, and `StoreExe.pickLinux` picks the program: a file with an x86 ELF header (64-bit `0x3E` or 32-bit `0x03`, little-endian), skipping `.so` libraries, hidden folders and the same helper names `StoreExe.pick` skips, preferring a name that matches the title, then the shallowest, then x86-64 over 32-bit, then the largest. Updates, including butler patches, keep the platform: when the installed upload is gone, a Linux install moves to the newest Linux-only upload (`ItchUploads.newestLinux`), not the Windows one. An archive with no such file fails with "no exe".
 
 The install record's `extra` gets `"platform": "linux"`. A record without it is a Windows install, so existing installs are unchanged. `AddedGames` turns the record into `Game.linux`, and the listing carries `"linux": true` for those games only.
 
@@ -16,6 +16,7 @@ The game is still a Steam shortcut and starts through Steam. Only its compatibil
 
 - Live, `SteamLiveShortcuts` passes `droiddeck-fex` to `SpecifyCompatTool` for a Linux game, or `droiddeck-direct` when the running client is the x86-64 one. Every other game keeps the Proton tool.
 - At session start, `droiddeck-steam-shortcuts` passes the appids of listing entries with `"linux": true` to `register_default(linux=...)`, which maps just those to the Linux tool. A tool the user already chose for an appid is kept, as for any other mapping.
+- While Steam runs, the live compat reconciler (`droiddeck-steam-compat`) reads the same listing and keeps those shortcuts on the Linux tool; before, it moved them back to Proton. The compat state records them (`"linux"`), so a switch to the Windows build returns the shortcut to Proton. See [humble-store.md](humble-store.md#linux-builds).
 
 Starting a Linux game without Steam is not offered, because that path runs the program through Proton.
 

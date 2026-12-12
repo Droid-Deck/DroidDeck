@@ -13,11 +13,23 @@ class StoreExeTest {
 
     private fun elf(path: String, machine: Int = 0x3E, bits: Int = 2, order: Int = 1, size: Int = 64): File {
         val file = File(tmp.root, path).apply { parentFile!!.mkdirs() }
-        val bytes = ByteArray(maxOf(size, 20))
-        bytes[0] = 0x7F; bytes[1] = 'E'.code.toByte(); bytes[2] = 'L'.code.toByte(); bytes[3] = 'F'.code.toByte()
-        bytes[4] = bits.toByte(); bytes[5] = order.toByte(); bytes[6] = 1
-        bytes[16] = 2
-        bytes[18] = (machine and 0xFF).toByte(); bytes[19] = (machine shr 8).toByte()
+        val wide = bits == 2
+        val header = if (wide) 64 else 52
+        val phent = if (wide) 56 else 32
+        val length = header + phent + maxOf(size, 1)
+        val start = header + phent
+        val b = java.nio.ByteBuffer.allocate(length).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        b.put(0, 0x7F); b.put(1, 'E'.code.toByte()); b.put(2, 'L'.code.toByte()); b.put(3, 'F'.code.toByte())
+        b.put(4, bits.toByte()); b.put(5, order.toByte()); b.put(6, 1)
+        b.putShort(16, 2); b.putShort(18, machine.toShort())
+        if (wide) {
+            b.putLong(24, start.toLong()); b.putLong(32, header.toLong()); b.putShort(54, phent.toShort()); b.putShort(56, 1)
+            b.putInt(header, 1); b.putInt(header + 4, 5); b.putLong(header + 32, length.toLong()); b.putLong(header + 40, length.toLong())
+        } else {
+            b.putInt(24, start); b.putInt(28, header); b.putShort(42, phent.toShort()); b.putShort(44, 1)
+            b.putInt(header, 1); b.putInt(header + 16, length); b.putInt(header + 20, length); b.putInt(header + 24, 5)
+        }
+        val bytes = b.array()
         file.writeBytes(if (size < 20) bytes.copyOf(size) else bytes)
         return file
     }
