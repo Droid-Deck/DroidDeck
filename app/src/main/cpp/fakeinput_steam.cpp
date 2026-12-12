@@ -15,6 +15,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -201,6 +202,8 @@ struct UinputDescription {
 static constexpr size_t UINPUT_FILE_SIZE = FAKE_INPUT_RING_SIZE + sizeof(UinputDescription);
 
 struct FakeController {
+  std::optional<uint32_t> opened_pad_type;
+  bool detached = false;
   char *event = nullptr;
   const UinputDescription *uinput = nullptr;
   int slot = -1;
@@ -801,10 +804,22 @@ __attribute__((visibility("hidden"))) static bool process_alive(pid_t pid) {
   return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM);
 }
 
+static bool fake_deck_enabled();
+static uint32_t live_pad_type();
+static bool is_evdev_pad_type(uint32_t type);
+
 __attribute__((visibility("hidden"))) static int
 open_fake_input_ring(const char *event, int flags) {
   int slot = get_event_number(event);
   bool virtual_pad = slot >= UINPUT_EVENT_BASE;
+  std::optional<uint32_t> opened_pad_type;
+  if (slot == 0 && fake_deck_enabled()) {
+    opened_pad_type = live_pad_type();
+    if (!is_evdev_pad_type(*opened_pad_type)) {
+      errno = ENODEV;
+      return -1;
+    }
+  }
   std::string ring_path = virtual_pad ? uinput_ring_path(slot) : get_ring_path_for_slot(slot);
   size_t mapping_size = virtual_pad ? UINPUT_FILE_SIZE : FAKE_INPUT_RING_SIZE + DECK_IMU_BLOCK_SIZE;
   if (ring_path.empty()) {
@@ -846,6 +861,7 @@ open_fake_input_ring(const char *event, int flags) {
   auto controller = std::make_shared<FakeController>();
   controller->event = strdup(event);
   controller->slot = slot;
+  controller->opened_pad_type = opened_pad_type;
   controller->ring = ring;
   controller->uinput = description;
   controller->mapping_size = mapping_size;
@@ -956,8 +972,14 @@ __attribute__((visibility("hidden"))) static bool is_fake_input_fd(int fd) {
 
 static bool fake_pad_withdrawn(const FakeController &fake);
 
-static bool controller_gone(const FakeController &fake) {
-  return ring_generation(fake.ring) != fake.generation || fake_pad_withdrawn(fake);
+static bool controller_gone(FakeController &fake) {
+  if (fake.detached || ring_generation(fake.ring) != fake.generation) return true;
+  // A descriptor cannot change its button map, even if event0 switches back before close.
+  if (fake.opened_pad_type) {
+    fake.detached = *fake.opened_pad_type != live_pad_type();
+    return fake.detached;
+  }
+  return fake_pad_withdrawn(fake);
 }
 
 __attribute__((visibility("hidden"))) static bool fake_fd_is_stale(int fd) {
@@ -967,7 +989,7 @@ __attribute__((visibility("hidden"))) static bool fake_fd_is_stale(int fd) {
   return controller != controller_map().end() && controller_gone(*controller->second);
 }
 
-static bool fake_has_unread_data(const FakeController &fake) {
+static bool fake_has_unread_data(FakeController &fake) {
   if (controller_gone(fake))
     return false;
   if (fake.keyframe_remaining > 0) return true;
@@ -1691,8 +1713,7 @@ static bool fake_pad_withdrawn(const FakeController &fake) {
 
 // Only Steam consumes the Switch Pro SDL mapping. Direct game readers keep analog triggers.
 static bool steam_switch_pro(const FakeController &fake) {
-  return !fake.uinput && fake.slot == 0 && is_steam_client() &&
-         fake_deck_enabled() && live_pad_type() == PAD_TYPE_SWITCH_PRO;
+  return fake.opened_pad_type == PAD_TYPE_SWITCH_PRO && is_steam_client();
 }
 
 static uint16_t switch_pro_key(uint16_t code) {
@@ -1700,13 +1721,15 @@ static uint16_t switch_pro_key(uint16_t code) {
   return code == BTN_X ? BTN_Y : code == BTN_Y ? BTN_X : code;
 }
 
+static constexpr int kSwitchTriggerThreshold = 128;
+
 static void present_pad_event(bool pro, const FakeController &fake, input_event &ev) {
   if (pro && ev.type == EV_KEY) {
     ev.code = switch_pro_key(ev.code);
   } else if (pro && ev.type == EV_ABS && (ev.code == ABS_BRAKE || ev.code == ABS_GAS)) {
     ev.type = EV_KEY;
     ev.code = ev.code == ABS_BRAKE ? BTN_TL2 : BTN_TR2;
-    ev.value = ev.value >= 128;
+    ev.value = ev.value >= kSwitchTriggerThreshold;
   } else if (ev.type == EV_ABS) {
     ev.code = presented_abs_code(fake, ev.code);
   }
@@ -3814,6 +3837,12 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
   const char *event = controller->second->event ? controller->second->event : "event0";
   int event_number = controller->second->slot;
   const UinputDescription *made = controller->second->uinput;
+  if (controller->second->opened_pad_type && controller_gone(*controller->second)) {
+    errno = ENODEV;
+    return -1;
+  }
+  const bool switch_pro = controller->second->opened_pad_type == PAD_TYPE_SWITCH_PRO;
+  const bool steam_mapping = steam_switch_pro(*controller->second);
 
   if (controller->second->mouse) {
     int result = ioctl_mouse(op, argp);
@@ -3838,7 +3867,7 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
         id.vendor = X360_VENDOR_ID;
         id.product = X360_PRODUCT_ID;
       }
-    } else if (event_number == 0 && fake_deck_enabled() && live_pad_type() == PAD_TYPE_SWITCH_PRO) {
+    } else if (switch_pro) {
       id.vendor = 0x057e;
       id.product = 0x2009;
     } else if (presents_steam_virtual()) {
@@ -3861,7 +3890,7 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
       return 0;
     }
     copy_slot_ioctl_string(op, argp,
-                           event_number == 0 && fake_deck_enabled() && live_pad_type() == PAD_TYPE_SWITCH_PRO ? "Nintendo Switch Pro Controller"
+                           switch_pro ? "Nintendo Switch Pro Controller"
                            : presents_steam_virtual() ? STEAM_VIRTUAL_NAME_TEMPLATE
                            : (fake_xbox360_identity() ? X360_NAME_TEMPLATE : GAMEPAD_NAME_TEMPLATE),
                            event_number);
@@ -3889,15 +3918,14 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
     SnapshotState snap;
     if (!wait_snapshot(controller->second, guard, snap)) return -1;
     unsigned char bitmask[(KEY_MAX + 8) / 8] = {};
-    const bool pro = steam_switch_pro(*controller->second);
     for (size_t i = 0; i < kSnapshotButtonCount; ++i) {
       uint16_t code = kSnapshotButtons[i];
       if (snap.buttons & (1u << i))
-        set_bit(bitmask, sizeof(bitmask), pro ? switch_pro_key(code) : code);
+        set_bit(bitmask, sizeof(bitmask), steam_mapping ? switch_pro_key(code) : code);
     }
-    if (pro) {
-      if (snap.axes[5] >= 128) set_bit(bitmask, sizeof(bitmask), BTN_TL2);
-      if (snap.axes[4] >= 128) set_bit(bitmask, sizeof(bitmask), BTN_TR2);
+    if (steam_mapping) {
+      if (snap.axes[5] >= kSwitchTriggerThreshold) set_bit(bitmask, sizeof(bitmask), BTN_TL2);
+      if (snap.axes[4] >= kSwitchTriggerThreshold) set_bit(bitmask, sizeof(bitmask), BTN_TR2);
     }
     return copy_ioctl_bits(op, argp, bitmask);
   } else if (type == 0x45 && number == 0x20) {
@@ -3913,7 +3941,7 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
     if (made) return copy_ioctl_bits(op, argp, made->keybits);
     unsigned char bitmask[(KEY_MAX + 8) / 8] = {};
     for (auto code : kSnapshotButtons) set_bit(bitmask, sizeof(bitmask), code);
-    if (steam_switch_pro(*controller->second)) {
+    if (steam_mapping) {
       // Reserve b4 for Capture, b7/b8 for digital ZL/ZR before Minus and Plus.
       for (int code : {BTN_Z, BTN_TL2, BTN_TR2}) set_bit(bitmask, sizeof(bitmask), code);
     }
@@ -3930,7 +3958,7 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
     bitmask[ABS_Y / 8] |= (1 << (ABS_Y % 8));
     bitmask[ABS_RX / 8] |= (1 << (ABS_RX % 8));
     bitmask[ABS_RY / 8] |= (1 << (ABS_RY % 8));
-    if (!steam_switch_pro(*controller->second)) {
+    if (!steam_mapping) {
       for (uint16_t trigger : {ABS_GAS, ABS_BRAKE})
         set_bit(bitmask, sizeof(bitmask), presented_abs_code(*controller->second, trigger));
     }
@@ -3966,6 +3994,10 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
     struct input_absinfo abs_info;
     memset(&abs_info, 0, sizeof(abs_info));
     uint16_t code = ring_abs_code(*controller->second, number - 0x40);
+    if (steam_mapping && (code == ABS_GAS || code == ABS_BRAKE || code == ABS_Z || code == ABS_RZ)) {
+      errno = EINVAL;
+      return -1;
+    }
     if (made) {
       abs_info = made->absinfo[number - 0x40];
     } else if (code == ABS_GAS || code == ABS_BRAKE) {
@@ -4002,18 +4034,18 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
     return 0;
   } else if (type == 0x6A && number == 0x11) {
     Logger::log("Hooking ioctl JSIOCGAXES for event %s\n", event);
-    uint8_t axes = GAMEPAD_AXIS_COUNT;
+    uint8_t axes = steam_mapping ? 6 : GAMEPAD_AXIS_COUNT;
     memcpy(argp, (void *)&axes, sizeof(axes));
     return 0;
   } else if (type == 0x6A && number == 0x12) {
     Logger::log("Hooking ioctl JSIOCGBUTTONS for event %s\n", event);
-    uint8_t buttons = GAMEPAD_BUTTON_COUNT;
+    uint8_t buttons = steam_mapping ? 14 : GAMEPAD_BUTTON_COUNT;
     memcpy(argp, (void *)&buttons, sizeof(buttons));
     return 0;
   } else if (type == 0x6A && number == 0x13) {
     Logger::log("Hooking ioctl JSIOCGNAME(len) for event %s\n", event);
     copy_slot_ioctl_string(op, argp,
-                           event_number == 0 && fake_deck_enabled() && live_pad_type() == PAD_TYPE_SWITCH_PRO ? "Nintendo Switch Pro Controller"
+                           switch_pro ? "Nintendo Switch Pro Controller"
                            : presents_steam_virtual() ? STEAM_VIRTUAL_NAME_TEMPLATE
                            : (fake_xbox360_identity() ? X360_NAME_TEMPLATE : GAMEPAD_NAME_TEMPLATE),
                            event_number);
