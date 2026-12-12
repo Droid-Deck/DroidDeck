@@ -74,6 +74,9 @@ import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.input.HomeGuideInput
 import com.droiddeck.launcher.input.InputSpace
 import com.droiddeck.launcher.input.KeyboardHost
+import com.droiddeck.launcher.input.MainSurfaceMouseEvent
+import com.droiddeck.launcher.input.MainSurfaceMouseOwnership
+import com.droiddeck.launcher.input.consumesMainSurfaceActivityFallback
 import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.SessionClipboard
 import com.droiddeck.launcher.input.SessionTextInput
@@ -147,6 +150,8 @@ import com.droiddeck.launcher.ui.CursorOverlay
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.droiddeck.launcher.ui.DrawerActions
+import com.droiddeck.launcher.ui.FullscreenSafeInsets
+import com.droiddeck.launcher.ui.FullscreenSafeInsetsController
 import com.droiddeck.launcher.ui.HudText
 import com.droiddeck.launcher.ui.LoadingOverlay
 import com.droiddeck.launcher.ui.SessionDrawer
@@ -164,10 +169,44 @@ import com.droiddeck.launcher.ui.sessionDrawerPages
 import com.droiddeck.launcher.ui.strip
 import com.droiddeck.launcher.ui.tabFor
 import com.droiddeck.launcher.ui.step
+import com.droiddeck.launcher.ui.fullscreenSafeInsetsEnabled
+import com.droiddeck.launcher.ui.surfaceLocalPoint
 import kotlin.math.abs
 
 private const val SCREEN_EFFECTS_TARGET_AUTO = "auto"
 private const val SCREEN_EFFECTS_TARGET_GLOBAL = "global"
+
+internal fun useViewportOutputAspect(
+    landscape: Boolean,
+    primaryDisplay: Boolean,
+    inPictureInPicture: Boolean,
+    opticalViewport: Boolean,
+    controlsBelow: Boolean,
+    portraitOutput: Boolean,
+): Boolean = landscape && primaryDisplay && !inPictureInPicture && !opticalViewport &&
+    !controlsBelow && !portraitOutput
+
+internal fun sessionSystemUiVisibility(fullscreen: Boolean): Int = if (fullscreen) {
+    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
+        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+} else View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+
+internal fun sessionDisplayCutoutMode(fullscreen: Boolean, sdk: Int = Build.VERSION.SDK_INT): Int = when {
+    !fullscreen -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+    sdk >= 30 -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    else -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+}
+
+internal fun applySessionFullscreenWindow(window: android.view.Window, fullscreen: Boolean) {
+    if (fullscreen) window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+    else window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+    @Suppress("DEPRECATION")
+    window.decorView.systemUiVisibility = sessionSystemUiVisibility(fullscreen)
+    if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+        layoutInDisplayCutoutMode = sessionDisplayCutoutMode(fullscreen)
+    }
+}
 
 class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droiddeck.launcher.ui.AgentPetHost,
     com.droiddeck.launcher.session.xr.XrMenuHost {
@@ -193,16 +232,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var integerScaling by mutableStateOf(false)
     private var gameZoom by mutableStateOf(SessionState.gameZoom)
     private var avoidNotch = false
+    private var roundedCornerInsets = FullscreenSafeInsets()
+    private var fullscreenSafeInsetsController: FullscreenSafeInsetsController? = null
 
     private fun applyNotchInset(insets: android.view.WindowInsets? = window.decorView.rootWindowInsets) {
         if (!::sessionRoot.isInitialized) return
         val cutout = if (avoidNotch && Build.VERSION.SDK_INT >= 28 && SessionState.mode == SessionService.MODE_STEAM &&
             !pipUi && !isInPictureInPictureMode && glassesScreen == null && bottomGame == null && !activeCardboard.enabled)
             insets?.displayCutout else null
-        val left = cutout?.safeInsetLeft ?: 0
-        val top = cutout?.safeInsetTop ?: 0
-        val right = cutout?.safeInsetRight ?: 0
-        val bottom = cutout?.safeInsetBottom ?: 0
+        val left = maxOf(cutout?.safeInsetLeft ?: 0, roundedCornerInsets.left)
+        val top = maxOf(cutout?.safeInsetTop ?: 0, roundedCornerInsets.top)
+        val right = maxOf(cutout?.safeInsetRight ?: 0, roundedCornerInsets.right)
+        val bottom = maxOf(cutout?.safeInsetBottom ?: 0, roundedCornerInsets.bottom)
         if (sessionRoot.paddingLeft == left && sessionRoot.paddingTop == top &&
             sessionRoot.paddingRight == right && sessionRoot.paddingBottom == bottom) return
         sessionRoot.setPadding(left, top, right, bottom)
@@ -214,8 +255,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun rootContentHeight() = sessionRoot.height - sessionRoot.paddingTop - sessionRoot.paddingBottom
 
     private inline fun <T> inSurfaceSpace(event: MotionEvent, block: () -> T): T {
-        val dx = if (outputView() === surfaceView) -surfaceView.left.toFloat() else 0f
-        val dy = if (outputView() === surfaceView) -surfaceView.top.toFloat() else 0f
+        val origin = IntArray(2)
+        if (outputView() === surfaceView) surfaceView.getLocationInWindow(origin)
+        val dx = -origin[0].toFloat()
+        val dy = -origin[1].toFloat()
         if (dx == 0f && dy == 0f) return block()
         event.offsetLocation(dx, dy)
         try {
@@ -540,7 +583,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val usbMouseFallback = Runnable {
         if (window.decorView.hasPointerCapture() || window.decorView.display?.displayId == android.view.Display.DEFAULT_DISPLAY) return@Runnable
         pointerCaptureRefused = true
-        if (usbMouse.grab()) Log.i(TAG, "pointer capture refused; reading the USB mouse directly")
+        if (!usbMouse.active && usbMouse.grab()) {
+            releaseMainSurfaceMouseOwnership()
+            Log.i(TAG, "pointer capture refused; reading the USB mouse directly")
+        }
     }
     private var drawerDirectionKey = KeyEvent.KEYCODE_UNKNOWN
     private var drawerDirectionDownTime = 0L
@@ -880,6 +926,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         override fun onInputDeviceRemoved(deviceId: Int) {
             physicalShortcuts.onDeviceRemoved(deviceId)
             penStream.deviceRemoved(deviceId)
+            releaseGuestMouseButtons(mainSurfaceMouseOwnership.removeDevice(deviceId))
             Log.i(TAG, "input device $deviceId disconnected")
             dropMouseCursor()
             backQamInput.onDeviceRemoved(deviceId)
@@ -1000,16 +1047,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 onCapturedPointer(event) || super.dispatchCapturedPointerEvent(event)
             override fun dispatchPointerCaptureChanged(hasCapture: Boolean) {
                 super.dispatchPointerCaptureChanged(hasCapture)
-                capturedTouchpad.cancel()
-                heldButtons.release(64)
                 Log.i(TAG, "pointer capture " + if (hasCapture) "on" else "off")
-                if (hasCapture) {
-                    pointerCaptureRefused = false
-                    if (usbMouse.active) updatePointerCapture()
-                } else {
-                    releaseHeldInputOnCaptureLoss()
-                    uiHandler.postDelayed(::updatePointerCapture, 250)
-                }
+                onSessionPointerCaptureChanged(hasCapture)
             }
             override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): android.view.PointerIcon? =
                 if (platformPointerShown == false && PenStream.isPen(event, pointerIndex)) pointerIcon
@@ -1107,13 +1146,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         )
         refreshGestureConfig()
         root.isMotionEventSplittingEnabled = true
-        surfaceView.setOnTouchListener { _, event ->
-            if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) && PenStream.penIndex(event) < 0) {
-                false
-            } else if (!gestureTouchStreamGate.accepts(GestureTouchStreamGate.Source.SURFACE, event)) {
-                false
-            } else handleTouch(event)
-        }
+        installMainSurfaceTouchListener(surfaceView)
         padMouse = PadMouse(padMouseListener)
         bridge.setTouchRoute(object : PadBridge.TouchRoute {
             override fun active(): Boolean = if (Looper.myLooper() == Looper.getMainLooper()) padMouseMode() else padMouseOn
@@ -1166,6 +1199,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }.apply { addView(sessionOverlay) })
         if (airTriggerInput != null) airTriggerGlow = com.droiddeck.launcher.ui.AirTriggerGlow(this).also { root.addView(it) }
         setContentView(root)
+        fullscreenSafeInsetsController = FullscreenSafeInsetsController(
+            root,
+            {
+                fullscreenSafeInsetsEnabled(
+                    inPictureInPicture = isInPictureInPictureMode,
+                    opticalViewport = activeCardboard.enabled,
+                )
+            },
+            { insets ->
+                roundedCornerInsets = insets
+                applyNotchInset()
+            },
+        )
         glassesScope.launch { Glasses.state.collect {
             glasses = it
             onGlassesChanged()
@@ -3422,14 +3468,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         if (holder !== outputHolder()) return
-        val resized = surfaceW != 0 && (width != surfaceW || height != surfaceH)
+        val firstSize = surfaceW == 0 || surfaceH == 0
+        val resized = !firstSize && (width != surfaceW || height != surfaceH)
         surfaceW = width
         surfaceH = height
         if (resized) {
             cancelTouchGestures()
             Log.i(TAG, "surface resized to ${width}x$height - rebinding the compositor")
             CompositorHost.resize(holder.surface) { applyFrameGen(force = true) }
+        }
+        if (firstSize || resized) {
             resizeOutputForWindow(width, height)
+            applyGameAlignment()
         }
     }
 
@@ -3448,7 +3498,25 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         return if (SessionState.followScreen)
             com.droiddeck.launcher.session.SessionDisplay.followSize(width, height, controlsBelowWanted(), SessionState.followScale)
-        else if (glassesScreen == null) outputSize() else null
+        else if (glassesScreen == null) viewportOutputSize(width, height) ?: outputSize() else null
+    }
+
+    private fun viewportOutputSize(width: Int, height: Int): Pair<Int, Int>? {
+        val primaryDisplay = sessionActivityDisplayId == Display.DEFAULT_DISPLAY &&
+            glassesScreen == null && bottomGame == null && !glassesOutputActive && !bottomOutputActive &&
+            !com.droiddeck.launcher.session.xr.XrPanels.immersiveActive
+        if (!useViewportOutputAspect(
+                landscape = width > height,
+                primaryDisplay = primaryDisplay,
+                inPictureInPicture = pipUi || isInPictureInPictureMode,
+                opticalViewport = cardboard.enabled || activeCardboard.enabled,
+                controlsBelow = controlsBelowWanted(),
+                portraitOutput = portraitOutput(),
+            )) return null
+        return com.droiddeck.launcher.session.SessionDisplay.resolveViewportChoice(
+            width to height,
+            resolutionChoice(),
+        )
     }
 
     /** These editors draw in this window, which the immersive view hides, so they open after leaving it. */
@@ -4339,10 +4407,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (appUiOwnsPointer()) {
                 if (super.dispatchGenericMotionEvent(event)) return true
                 if (touchEditorOpen) return false
-                if (inSurfaceSpace(event) { onMouse(event) }) return true
+                if (inSurfaceSpace(event) {
+                        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) onSurfaceMouseMotion(event) else onMouse(event)
+                    }) return true
                 return false
             }
-            if (inSurfaceSpace(event) { onMouse(event) }) return true
+            if (inSurfaceSpace(event) {
+                    if (event.isFromSource(InputDevice.SOURCE_MOUSE)) onSurfaceMouseMotion(event) else onMouse(event)
+                }) return true
         }
         return super.dispatchGenericMotionEvent(event)
     }
@@ -5918,13 +5990,33 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return true
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean = inSurfaceSpace(event) { handleTouch(event) }
+    private val mainSurfaceMouseOwnership = MainSurfaceMouseOwnership()
+
+    override fun onTouchEvent(event: MotionEvent): Boolean = inSurfaceSpace(event) {
+        when {
+            event.isFromSource(InputDevice.SOURCE_MOUSE) && !drawerOpen && !touchEditorOpen && !pipUi ->
+                onSurfaceMouseMotion(event)
+            event.isFromSource(InputDevice.SOURCE_TOUCHPAD) -> onMouse(event)
+            consumesMainSurfaceActivityFallback(event.source) -> true
+            else -> super.onTouchEvent(event)
+        }
+    }
+
+    private fun installMainSurfaceTouchListener(view: SurfaceView) {
+        view.setOnTouchListener { _, event ->
+            if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) && PenStream.penIndex(event) < 0) {
+                false
+            } else if (!gestureTouchStreamGate.accepts(GestureTouchStreamGate.Source.SURFACE, event)) {
+                false
+            } else handleTouch(event)
+        }
+    }
 
     private fun handleTouch(event: MotionEvent): Boolean {
         val pen = PenStream.penIndex(event)
         val penRouted = if (pen >= 0) routePen(event, pen).takeIf { it != PenRouter.Route.TOUCH } else null
-        if (penRouted == null && (event.isFromSource(android.view.InputDevice.SOURCE_MOUSE) ||
-                event.isFromSource(android.view.InputDevice.SOURCE_TOUCHPAD))) return onMouse(event)
+        if (penRouted == null && event.isFromSource(InputDevice.SOURCE_MOUSE)) return onSurfaceMouseMotion(event)
+        if (penRouted == null && event.isFromSource(InputDevice.SOURCE_TOUCHPAD)) return onMouse(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 sessionTouchDown = true
@@ -6184,6 +6276,50 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         else -> PointerGestures.BTN_LEFT
     }
 
+    private fun onSurfaceMouseMotion(event: MotionEvent): Boolean {
+        if (!mainSurfaceBoundaryActive()) return onMouse(event)
+        val inside = surfaceLocalPoint(event.x, event.y, 0, 0, surfaceView.width, surfaceView.height) != null
+        val kind = when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> MainSurfaceMouseEvent.MOVE
+            MotionEvent.ACTION_BUTTON_PRESS -> MainSurfaceMouseEvent.BUTTON_PRESS
+            MotionEvent.ACTION_BUTTON_RELEASE -> MainSurfaceMouseEvent.BUTTON_RELEASE
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT,
+            MotionEvent.ACTION_SCROLL -> MainSurfaceMouseEvent.HOVER_OR_SCROLL
+            MotionEvent.ACTION_CANCEL -> MainSurfaceMouseEvent.CANCEL
+            else -> MainSurfaceMouseEvent.OTHER
+        }
+        val decision = mainSurfaceMouseOwnership.handle(event.deviceId, kind, event.actionButton, inside)
+        releaseGuestMouseButtons(decision.releaseButtons)
+        if (!decision.forward) return true
+        when (event.actionMasked) {
+            MotionEvent.ACTION_BUTTON_PRESS -> guestMouseButton(event.actionButton)?.let {
+                heldButtons.set(MAIN_SURFACE_MOUSE_OWNER, it, true)
+            }
+            MotionEvent.ACTION_BUTTON_RELEASE -> guestMouseButton(event.actionButton)?.let {
+                heldButtons.set(MAIN_SURFACE_MOUSE_OWNER, it, false)
+            }
+            else -> return onMouse(event)
+        }
+        if (evdevMouseActive) sendMouseDelta(event.x, event.y) else movePointer(event.x, event.y, fromMouse = true)
+        return true
+    }
+
+    private fun mainSurfaceBoundaryActive(): Boolean =
+        ::surfaceView.isInitialized && surfaceView.isShown && outputView() === surfaceView &&
+            !pipUi && !isInPictureInPictureMode && !activeCardboard.enabled &&
+            !glassesOutputActive && !bottomOutputActive
+
+    private fun releaseGuestMouseButtons(buttons: Int) {
+        listOf(MotionEvent.BUTTON_PRIMARY, MotionEvent.BUTTON_SECONDARY, MotionEvent.BUTTON_TERTIARY)
+            .filter { buttons and it != 0 }
+            .mapNotNull(::guestMouseButton)
+            .forEach { heldButtons.set(MAIN_SURFACE_MOUSE_OWNER, it, false) }
+    }
+
+    private fun releaseMainSurfaceMouseOwnership() {
+        releaseGuestMouseButtons(mainSurfaceMouseOwnership.clear())
+    }
+
     private fun pointerAttached(): Boolean = usbMouse.active || InputDevice.getDeviceIds().any { id ->
         isHardwareMouse(InputDevice.getDevice(id))
     }
@@ -6274,8 +6410,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private var platformPointerShown: Boolean? = null
 
+    private fun onSessionPointerCaptureChanged(hasCapture: Boolean) {
+        capturedTouchpad.cancel()
+        heldButtons.release(64)
+        if (hasCapture) {
+            releaseMainSurfaceMouseOwnership()
+            pointerCaptureRefused = false
+            if (usbMouse.active) updatePointerCapture()
+        } else {
+            releaseHeldInputOnCaptureLoss()
+            uiHandler.postDelayed(::updatePointerCapture, 250)
+        }
+    }
+
     private fun touchEditorChanged() {
         touchEditorOpen = steamTouchControls?.isEditing == true
+        if (touchEditorOpen) releaseMainSurfaceMouseOwnership()
         updatePointerCapture()
         applyPlatformPointer(appUiOwnsPointer())
     }
@@ -6578,6 +6728,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun releaseHeldGuestInput() {
+        releaseMainSurfaceMouseOwnership()
         releaseHeldPointerInput()
         releaseHeldKeys()
     }
@@ -6897,6 +7048,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, newConfig)
+        if (inPip) releaseMainSurfaceMouseOwnership()
+        fullscreenSafeInsetsController?.refresh()
         if (::pip.isInitialized) pip.changed(inPip)
         if (!inPip && surfaceW > 0) resizeOutputForWindow(surfaceW, surfaceH)
         applyUnfoldedControls()
@@ -7321,8 +7474,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         cardboard = c
         val e = effectiveCardboard(c)
         activeCardboard = e
+        if (e.enabled && !was.enabled) releaseMainSurfaceMouseOwnership()
+        fullscreenSafeInsetsController?.refresh()
         applyGameAlignment()
         applyNotchInset()
+        if (surfaceW > 0 && surfaceH > 0) resizeOutputForWindow(surfaceW, surfaceH)
         if (CompositorHost.isStarted) pushCardboard(e)
         if (e.enabled && !was.enabled) headTracker?.recenter()
         updateHeadTracker()
@@ -7387,6 +7543,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (holder !== outputHolder()) return
         glassesOutputActive = glassesScreen?.holder === holder
         bottomOutputActive = bottomGame?.holder === holder
+        if (glassesOutputActive || bottomOutputActive) releaseMainSurfaceMouseOwnership()
         updateOnScreenPad()
         updatePointerCapture()
         if (bottomOutputActive) bottomRecoveries = 0
@@ -7476,6 +7633,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun cancelOutputTouches() {
+        releaseMainSurfaceMouseOwnership()
         cancelTouchGestures()
         if (::directTouchHold.isInitialized) directTouchHold.cancel()
         if (::twoFingerGestures.isInitialized) twoFingerGestures.cancel()
@@ -7757,24 +7915,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun applySessionFullscreen(config: android.content.res.Configuration = resources.configuration) {
         val fullscreen = sessionFullscreenMode.hidesSystemBars(config.orientation)
-        if (fullscreen) window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = if (fullscreen) (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                or View.SYSTEM_UI_FLAG_FULLSCREEN
-                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION) else View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-        if (Build.VERSION.SDK_INT >= 28) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode = when {
-                    !fullscreen -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
-                    Build.VERSION.SDK_INT >= 30 -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                    else -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-            }
-        }
+        applySessionFullscreenWindow(window, fullscreen)
+        fullscreenSafeInsetsController?.refresh()
     }
 
     private val endListener: (Int) -> Unit = { status -> onSessionEnded(status) }
@@ -7810,6 +7952,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (AgentGuest.readyListener === agentReadyListener) AgentGuest.readyListener = null
         if (com.droiddeck.launcher.agent.AgentAttachments.gameFrame === gameFrame) com.droiddeck.launcher.agent.AgentAttachments.gameFrame = null
+        fullscreenSafeInsetsController?.close()
+        fullscreenSafeInsetsController = null
         com.droiddeck.launcher.input.HomeButtonShortcuts.detach(this)
         gamescopeConvarRequests.shutdownNow()
         backQamInput.cancel()
@@ -7997,6 +8141,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val DRAWER_REPEAT_ACCELERATION_MS = 1_400L
         private val steamVrWorker = java.util.concurrent.ThreadPoolExecutor(0, 1, 30, java.util.concurrent.TimeUnit.SECONDS,
             java.util.concurrent.LinkedBlockingQueue()) { Thread(it, "steamvr") }
+        private const val MAIN_SURFACE_MOUSE_OWNER = 128
         private const val SCALE_FIT = 1
         private const val SCALE_INTEGER = 4
         private const val ALIGN_CENTER = 0
