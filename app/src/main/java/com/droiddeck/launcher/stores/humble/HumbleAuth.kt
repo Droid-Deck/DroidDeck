@@ -50,13 +50,16 @@ internal object HumbleAuth {
         JSONObject().put("access_token", JSONObject(cookies as Map<*, *>).toString()).put("username", email)
             .put("display_name", StoreAccounts.maskEmail(email)).put("user_agent", userAgent)
 
+    /** A stored sign-in: whether it replaced another account, and the session ([generation]) it started. */
+    class Saved(val replaced: Boolean, val session: Int)
+
     /**
-     * Keeps a new sign-in; throws, keeping nothing, when it cannot be stored encrypted. Returns whether it replaced another
-     * account, or null when [claim] is older than a sign-in already stored or a sign-out (nothing is stored then). That account's library is dropped here, or by the caller after it releases its own locks when [forgetOld]
-     * is false (the old session's writes are refused from the moment [generation] changes, so dropping it later is safe).
+     * Keeps a new sign-in; throws, keeping nothing, when it cannot be stored encrypted. Returns null when [claim] is older
+     * than a sign-in already stored or a sign-out (nothing is stored then). A replaced account's library is dropped here,
+     * or by the caller after it releases its own locks when [forgetOld] is false, scoped to the returned session.
      */
-    fun save(context: Context, cookies: Map<String, String>, email: String, userAgent: String, forgetOld: Boolean = true, claim: Long = Long.MAX_VALUE): Boolean? {
-        val replaced = synchronized(lock) {
+    fun save(context: Context, cookies: Map<String, String>, email: String, userAgent: String, forgetOld: Boolean = true, claim: Long = Long.MAX_VALUE): Saved? {
+        val saved = synchronized(lock) {
             if (claim <= floor) return null
             if (claim != Long.MAX_VALUE) floor = claim
             val before = account(context)?.optString("username").orEmpty()
@@ -64,10 +67,10 @@ internal object HumbleAuth {
             generation++
             jar = LinkedHashMap(cookies)
             StoresState.post { StoresState.expired.remove(Store.HUMBLE) }
-            !before.equals(email, ignoreCase = true)
+            Saved(!before.equals(email, ignoreCase = true), generation)
         }
-        if (replaced && forgetOld) HumbleLibrary.forgetAccount(context.applicationContext)
-        return replaced
+        if (saved.replaced && forgetOld) HumbleLibrary.forgetAccount(context.applicationContext, saved.session)
+        return saved
     }
 
     /** Takes the cookies a response sets, so a session the site refreshes stays current; [session] is the request's [generation]. */

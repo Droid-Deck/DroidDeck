@@ -399,7 +399,13 @@ class StoreLoginActivity : ComponentActivity() {
 
     private fun settle(attempt: Flow, problem: String?) {
         runOnUiThread {
-            if (problem == NOT_KEPT) return@runOnUiThread
+            if (problem == NOT_KEPT) {
+                if (!closed && flow === attempt) {
+                    captured.set(false)
+                    reloadLogin()
+                }
+                return@runOnUiThread
+            }
             if (closed || flow !== attempt) {
                 if (problem == null) StoresState.refresh(applicationContext)
                 return@runOnUiThread

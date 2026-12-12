@@ -160,7 +160,7 @@ class HumbleLibrarySessionTest {
 
     @Test fun signInsLandInClaimOrderAndASignOutOvertakesOlderClaims() {
         val base = com.droiddeck.launcher.stores.StoreLoginActivity.claims.addAndGet(10)
-        assertEquals(true, HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua", claim = base))
+        assertTrue(HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua", claim = base)!!.replaced)
         assertNull(HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua", claim = base - 1))
         assertEquals("b@example.com", HumbleAuth.email(app))
         val pending = com.droiddeck.launcher.stores.StoreLoginActivity.claims.incrementAndGet()
@@ -168,8 +168,43 @@ class HumbleLibrarySessionTest {
         assertNull(HumbleAuth.save(app, mapOf("ory_session_c" to "c"), "c@example.com", "ua", claim = pending))
         assertFalse(HumbleAuth.signedIn(app))
         val next = com.droiddeck.launcher.stores.StoreLoginActivity.claims.incrementAndGet()
-        assertEquals(true, HumbleAuth.save(app, mapOf("ory_session_d" to "d"), "d@example.com", "ua", claim = next))
+        assertTrue(HumbleAuth.save(app, mapOf("ory_session_d" to "d"), "d@example.com", "ua", claim = next) != null)
         assertEquals("d@example.com", HumbleAuth.email(app))
+    }
+
+    @Test fun aPausedOlderSignInIsRefusedAfterANewerOneStores() {
+        val claimA = com.droiddeck.launcher.stores.StoreLoginActivity.claims.incrementAndGet()
+        val claimB = com.droiddeck.launcher.stores.StoreLoginActivity.claims.incrementAndGet()
+        val claimed = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        var outcome: HumbleAuth.Saved? = HumbleAuth.Saved(false, -1)
+        val a = Thread {
+            claimed.countDown()
+            resume.await(5, TimeUnit.SECONDS)
+            outcome = HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua", claim = claimA)
+        }
+        try {
+            a.start()
+            assertTrue(claimed.await(5, TimeUnit.SECONDS))
+            assertTrue(HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua", claim = claimB) != null)
+        } finally {
+            resume.countDown()
+            a.join(5000)
+        }
+        assertFalse(a.isAlive)
+        assertNull(outcome)
+        assertEquals("b@example.com", HumbleAuth.email(app))
+    }
+
+    @Test fun aDelayedCleanupLeavesANewerAccountAlone() {
+        HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua", forgetOld = false)
+        val sessionB = HumbleAuth.generation
+        HumbleAuth.save(app, mapOf("ory_session_c" to "c"), "c@example.com", "ua", forgetOld = false)
+        HumbleLibrary.saveDetails(app, cached(), HumbleAuth.generation)
+        StoreLibraryCache.save(app, Store.HUMBLE, listOf(CatalogItem(Store.HUMBLE, "g", "Game", null, owned = true))) { true }
+        HumbleLibrary.forgetAccount(app, sessionB)
+        assertEquals(setOf("item"), HumbleLibrary.loadDetails(app).keys)
+        assertTrue(StoreLibraryCache.load(app, Store.HUMBLE) != null)
     }
 
     @Test fun signingInAgainAsTheSameAccountKeepsItsLibrary() {

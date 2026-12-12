@@ -106,16 +106,21 @@ internal object HumbleLibrary {
     }
 
     /**
-     * Drops another account's library after a sign-in replaced it. Called after [HumbleAuth.generation] changed, under the
-     * same locks the writers check it under, so a write of the old account either lands before this or not at all.
+     * Drops another account's library after a sign-in replaced it, for the session that sign-in started only: a later
+     * sign-in makes this a no-op, so a delayed cleanup never removes a newer account's data. It runs under the lock the
+     * writers check the session under, so a write of the old account either lands before this or not at all.
      */
-    fun forgetAccount(context: Context) {
+    fun forgetAccount(context: Context, session: Int) {
         beforeForget?.invoke()
-        clear(context)
+        synchronized(lock) {
+            if (session != HumbleAuth.generation) return
+            reset()
+            detailsFile(context).delete()
+            HumblePrefs.get(context).edit().remove(RETRY).commit()
+            StoreLibraryCache.clear(context, Store.HUMBLE)
+        }
         HumbleUpdates.clear(context)
-        synchronized(lock) { HumblePrefs.get(context).edit().remove(RETRY).commit() }
-        StoreLibraryCache.clear(context, Store.HUMBLE)
-        StoresState.post { StoresState.library.remove(Store.HUMBLE) }
+        StoresState.post { if (session == HumbleAuth.generation) StoresState.library.remove(Store.HUMBLE) }
     }
 
     fun reset() {
