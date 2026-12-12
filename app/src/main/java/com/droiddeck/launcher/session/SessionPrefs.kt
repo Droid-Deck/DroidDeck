@@ -1664,8 +1664,6 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("skipBootMovie", on).apply()
         setBootMovieApplyNext(context, true)
     }
-    /** Where the boot movie plays: "off" in the Steam client, "fade" or "hold" over the app's loading screen. */
-    fun bootMovieIntro(context: Context): String = prefs(context).getString("bootMovieIntro", "off") ?: "off"
     fun bootMovieApplyNext(context: Context): Boolean = prefs(context).getBoolean("bootMovieApplyNext", false)
     fun setBootMovieApplyNext(context: Context, on: Boolean) { prefs(context).edit().putBoolean("bootMovieApplyNext", on).apply() }
     fun bootMovieSteamSeen(context: Context): String? = prefs(context).getString("bootMovieSteamSeen", null)

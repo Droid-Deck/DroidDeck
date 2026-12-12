@@ -719,9 +719,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var freezing by mutableStateOf(false)
     private var leavingFrozen by mutableStateOf(false)
     private var thawing by mutableStateOf(false)
-    private var introMovie by mutableStateOf<java.io.File?>(null)
-    private var introHold = false
-    private var introShown = false
     private var thawImage by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     private var trackingRecovery by mutableStateOf<TrackingRecovery?>(null)
     private var glasses3dForVr = false
@@ -1130,16 +1127,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         applyPlatformPointer(appUiOwnsPointer())
 
         loading = LoadingState(this, steam = loadingMode() == SessionService.MODE_STEAM)
-        if (!SessionState.running && loadingMode() == SessionService.MODE_STEAM) {
-            introHold = SessionPrefs.bootMovieIntro(this) == "hold"
-            kotlin.concurrent.thread(name = "intro-movie") {
-                val movie = runCatching { com.droiddeck.launcher.session.BootMovie.introFile(applicationContext) }.getOrNull()
-                if (movie != null) runOnUiThread { if (!isFinishing && !isDestroyed && loading.visible && !loading.ended) {
-                    introShown = true
-                    introMovie = movie
-                } }
-            }
-        }
         if (!SessionState.running) {
             val repair = intent.getBooleanExtra(EXTRA_REPAIR_RUNTIME, false)
             intent.removeExtra(EXTRA_REPAIR_RUNTIME)
@@ -1407,10 +1394,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
                     },
                 )
-                introMovie?.let { movie ->
-                    if (!thawing && !loading.ended)
-                        com.droiddeck.launcher.ui.IntroMovieOverlay(movie, hold = introHold, ready = !loading.visible) { introMovie = null }
-                }
                 LaunchedEffect(AgentGuest.focusRevision, secondScreenDisplays.isNotEmpty(), drawerGameInventoryRevision) {
                     val startingActiveEffectsProfileId =
                         SessionPrefs.activeScreenEffectsProfileId(this@SessionActivity)
@@ -7803,40 +7786,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (SessionState.mode == SessionService.MODE_STEAM) SteamRepair.clientShown(this)
         runOnUiThread {
             if (isFinishing || isDestroyed) return@runOnUiThread
-            // With the boot movie over the loading screen the client has none of its own, and draws nothing
-            // for a moment after its first frame: the loading screen stays until there is a picture.
-            if (introShown) awaitSessionPicture(SystemClock.elapsedRealtime() + 6_000) else showSession()
-        }
-    }
-
-    private fun showSession() {
-        if (isFinishing || isDestroyed) return
-        loading.visible = false
-        hud.start()
-        memoryHud.start()
-        if (started) {
-            settleDualScreenControls()
-            openDualScreenControls()
-        }
-    }
-
-    private fun awaitSessionPicture(deadline: Long) {
-        if (isFinishing || isDestroyed) return
-        if (SystemClock.elapsedRealtime() >= deadline || !surfaceView.holder.surface.isValid) return showSession()
-        val bitmap = try {
-            android.graphics.Bitmap.createBitmap(64, 36, android.graphics.Bitmap.Config.ARGB_8888)
-        } catch (_: OutOfMemoryError) {
-            return showSession()
-        }
-        try {
-            android.view.PixelCopy.request(surfaceView, bitmap, { result ->
-                val lit = result == android.view.PixelCopy.SUCCESS && bitmapHasPicture(bitmap)
-                bitmap.recycle()
-                if (lit) showSession() else uiHandler.postDelayed({ awaitSessionPicture(deadline) }, 150)
-            }, uiHandler)
-        } catch (_: IllegalArgumentException) {
-            bitmap.recycle()
-            showSession()
+            loading.visible = false
+            hud.start()
+            memoryHud.start()
+            if (started) {
+                settleDualScreenControls()
+                openDualScreenControls()
+            }
         }
     }
 
