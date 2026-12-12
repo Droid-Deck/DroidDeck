@@ -2639,7 +2639,30 @@ static int overlaps(uint64_t s1, uint64_t e1, uint64_t s2, uint64_t e2) { return
 static uint64_t kernel_stack, kernel_stack_end;  // see leave_kernel_stack()
 static int left_stack;
 
+// Kernels built with CONFIG_MSEAL_SYSTEM_MAPPINGS seal the vdso and vvar: they cannot be moved to where the
+// saved process had them (see stand_in_vdso()). Known before the raw calls start: the answer is cached.
+static int sealed_specials = -1;
+
+static int specials_sealed(void) {
+  if (sealed_specials >= 0) return sealed_specials;
+  sealed_specials = 0;
+  FILE *f = fopen("/proc/self/smaps", "r");
+  char line[1024];
+  int in_vdso = 0;
+  while (f && fgets(line, sizeof(line), f)) {
+    if (strstr(line, "[vdso]")) {
+      in_vdso = 1;
+    } else if (in_vdso && !strncmp(line, "VmFlags:", 8)) {
+      sealed_specials = strstr(line, " sl ") != NULL || strstr(line, " sl\n") != NULL;
+      break;
+    }
+  }
+  if (f) fclose(f);
+  return sealed_specials;
+}
+
 static int collides(uint64_t *vdso, uint64_t *vdso_end, uint64_t *vvar, uint64_t *vvar_end) {
+  int sealed = specials_sealed();
   FILE *f = fopen("/proc/self/maps", "r");
   char line[1024];
   int clash = 0;
@@ -2658,7 +2681,9 @@ static int collides(uint64_t *vdso, uint64_t *vdso_end, uint64_t *vvar, uint64_t
     for (int i = 0; i < nvmas && !clash; i++) {
       if (vmas[i].kind == VMA_SKIP) continue;
       if (!overlaps(s, e, vmas[i].start, vmas[i].end)) continue;
-      if ((is_vdso && vmas[i].kind == VMA_VDSO) || (is_vvar && vmas[i].kind == VMA_VVAR)) continue;
+      if (((is_vdso && vmas[i].kind == VMA_VDSO) || (is_vvar && vmas[i].kind == VMA_VVAR)) &&
+          (!sealed || (s == vmas[i].start && e == vmas[i].end)))
+        continue;
       clash = 1;
       line[strcspn(line, "\n")] = 0;
       say("restorer's %s is where the process has %llx-%llx", line, (unsigned long long)vmas[i].start,
@@ -3279,6 +3304,59 @@ static void move_special(uint64_t from, uint64_t from_end, uint64_t to, uint64_t
   if ((long)syscall(SYS_mremap, from, from_end - from, to_end - to, MREMAP_MAYMOVE | MREMAP_FIXED, to) < 0) die("move vdso");
 }
 
+// A sealed vdso stays where the kernel put this restorer's, but the saved process holds pointers into its old
+// one (libc's resolved clock_gettime, a signal handler's return). A copy goes where that was, each function's
+// entry branching to the same function of the live vdso: the copied code would read the clock data at a fixed
+// distance from itself, where there is none. Shorter code (the signal return) runs as copied.
+static void stand_in_vdso(uint64_t live, uint64_t live_end, const struct snap_vma *v) {
+  uint64_t len = live_end - live;
+  if (len != v->end - v->start) die("vdso size changed: not the kernel that made the snapshot");
+  long got = syscall(SYS_mmap, v->start, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+  if (got != (long)v->start) die("a copy of the vdso at %llx: %ld", (unsigned long long)v->start, got);
+  const unsigned char *img = (const unsigned char *)(uintptr_t)live;
+  unsigned char *copy = (unsigned char *)(uintptr_t)v->start;
+  memcpy(copy, img, len);
+  const Elf64_Ehdr *eh = (const Elf64_Ehdr *)img;
+  if (memcmp(eh->e_ident, ELFMAG, SELFMAG) || eh->e_phoff + (uint64_t)eh->e_phnum * sizeof(Elf64_Phdr) > len)
+    die("the vdso is not an ELF image");
+  const Elf64_Phdr *ph = (const Elf64_Phdr *)(img + eh->e_phoff);
+  uint64_t bias = 0, dyn_at = 0, ndyn = 0;
+  for (int i = 0; i < eh->e_phnum; i++) {
+    if (ph[i].p_type == PT_LOAD && ph[i].p_offset == 0) bias = ph[i].p_offset - ph[i].p_vaddr;
+    if (ph[i].p_type == PT_DYNAMIC && ph[i].p_offset + ph[i].p_filesz <= len) {
+      dyn_at = ph[i].p_offset;
+      ndyn = ph[i].p_filesz / sizeof(Elf64_Dyn);
+    }
+  }
+  const Elf64_Dyn *dyn = (const Elf64_Dyn *)(img + dyn_at);
+  uint64_t hash = 0, symtab = 0;
+  for (uint64_t i = 0; i < ndyn && dyn[i].d_tag != DT_NULL; i++) {
+    if (dyn[i].d_tag == DT_HASH) hash = dyn[i].d_un.d_ptr + bias;
+    if (dyn[i].d_tag == DT_SYMTAB) symtab = dyn[i].d_un.d_ptr + bias;
+  }
+  if (!hash || !symtab || hash + 8 > len) die("the vdso has no symbol table");
+  uint32_t nsyms;
+  memcpy(&nsyms, img + hash + 4, sizeof(nsyms));
+  if (symtab + (uint64_t)nsyms * sizeof(Elf64_Sym) > len) die("the vdso's symbol table is not in it");
+  const Elf64_Sym *sym = (const Elf64_Sym *)(img + symtab);
+  static const uint32_t jump[2] = {0x58000050 /* ldr x16, #8 */, 0xd61f0200 /* br x16 */};
+  int entries = 0;
+  for (uint32_t i = 0; i < nsyms; i++) {
+    if (sym[i].st_shndx == SHN_UNDEF || ELF64_ST_TYPE(sym[i].st_info) != STT_FUNC || sym[i].st_size < 16) continue;
+    uint64_t off = sym[i].st_value + bias, to = live + off;
+    if (off + 16 > len) continue;
+    memcpy(copy + off, jump, sizeof(jump));
+    memcpy(copy + off + 8, &to, sizeof(to));
+    entries++;
+  }
+  __builtin___clear_cache((char *)copy, (char *)copy + len);
+  long r = rsys(SYS_mprotect, (long)v->start, (long)len, v->prot, 0, 0, 0);
+  if (r != 0) die("protect the copy of the vdso: %s", strerror((int)-r));
+  syscall(SYS_prctl, 0x53564d41 /* PR_SET_VMA */, 0 /* PR_SET_VMA_ANON_NAME */, v->start, len, "ddsnap-vdso");
+  say("vdso sealed at %llx: a copy at %llx enters it through %d functions", (unsigned long long)live,
+      (unsigned long long)v->start, entries);
+}
+
 static struct pm_table *pm_table;
 
 static void pm_register(int32_t virt, int32_t real) {
@@ -3583,6 +3661,7 @@ static void restore_in_place(int index) {
     if (v->kind == VMA_VDSO) {
       t_vdso = v->start;
       t_vdso_end = v->end;
+      if (specials_sealed() && vdso && vdso != t_vdso) stand_in_vdso(vdso, vdso_end, v);
       continue;
     }
     if (v->kind == VMA_VVAR) {
@@ -3630,6 +3709,19 @@ static void restore_in_place(int index) {
     map_vma(v, fd, data, at);
   }
   syscall(SYS_close, data);
+  // A thread stopped in the old vdso goes on in the live one, which has the same code. Stopped inside a
+  // clock read, it may hold the old clock data's address in a register: the old range stays unmapped, so
+  // that address moves to the live data too.
+  if (specials_sealed() && vdso && t_vdso && vdso != t_vdso)
+    for (int i = 0; i < nthreads; i++) {
+      struct user_pt_regs *r = &threads[i].regs;
+      if (r->pc >= t_vdso && r->pc < t_vdso_end) {
+        r->pc += vdso - t_vdso;
+        for (int x = 0; x < 30 && vvar && t_vvar && vvar_end - vvar == t_vvar_end - t_vvar; x++)
+          if (r->regs[x] >= t_vvar && r->regs[x] < t_vvar_end) r->regs[x] += vvar - t_vvar;
+      }
+      if (r->regs[30] >= t_vdso && r->regs[30] < t_vdso_end) r->regs[30] += vdso - t_vdso;
+    }
   if (pages_in_direct >= 0) syscall(SYS_close, pages_in_direct);
   pages_in_direct = -1;
   // The kernel's idea of the layout (the heap's break, where /proc/<pid>/cmdline and environ are read) is
@@ -3708,8 +3800,10 @@ static void restore_in_place(int index) {
   say("process %d (%s) in place as %ld", p->vpid, p->comm, syscall(SYS_getpid));
 
   // Raw calls only from here: our own libc may still read the vdso address it cached.
-  move_special(vvar, vvar_end, t_vvar, t_vvar_end);
-  move_special(vdso, vdso_end, t_vdso, t_vdso_end);
+  if (!specials_sealed()) {
+    move_special(vvar, vvar_end, t_vvar, t_vvar_end);
+    move_special(vdso, vdso_end, t_vdso, t_vdso_end);
+  }
   for (int a = 0; a < 4 && p->arm_addr[a]; a++) {
     int (*arm)(int) = (int (*)(int))p->arm_addr[a];
     if (arm(PIDMAP_FD) != 0) say("pid translation not armed in %d", p->vpid);
