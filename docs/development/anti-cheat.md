@@ -19,12 +19,20 @@ every tool in `compatibilitytools.d`) check each `run` and `waitforexitandrun` b
   (`files/lib/wine/x86_64-unix`, no `files/bin-arm64`).
 - **Runtime.** `PROTON_EAC_RUNTIME` or `PROTON_BATTLEYE_RUNTIME` when it already points at a folder with the
   bridge libraries, otherwise the runtime's folder in any Steam library.
-- **Launch.** `droiddeck-fex proton <tool>/proton <verb> <args>`: FEX with the Steam Linux Runtime rootfs,
-  keeping the game's own `STEAM_COMPAT_DATA_PATH` prefix.
+- **Launch.** The store launch steps first (`droiddeck-store-launch`: the Epic exchange code or client
+  arguments, prefix registry and cloud saves, with `<tool>/droiddeck-proton-wrap` for any Proton run they
+  need), then `droiddeck-fex proton <tool>/proton <verb> <args>`: FEX with the Steam Linux Runtime rootfs,
+  keeping the game's own `STEAM_COMPAT_DATA_PATH` prefix. A store game's exit is reported as on ARM64.
 
 Without the x86-64 tool or the runtime files the launch stays on ARM64 and the launcher logs why.
 `DROIDDECK_ANTICHEAT=off` in the game's launch options keeps it on ARM64. Picking the x86-64 tool for a
-game in Steam always runs it under FEX.
+game in Steam always runs it under FEX. When that game has anti-cheat files, the wrapper sets the runtime the
+same way as routing does. Proton's own lookup cannot set it here: the x86-64 `lsteamclient` cannot reach the
+ARM64 Steam client (`steamclient_init_registry Failed to connect to Steam`). Non-Steam shortcuts, such as store
+games, get no `STEAM_COMPAT_INSTALL_PATH`, so the wrapper looks in the folder of the launched `.exe` or `.bat`
+instead and logs when it finds no folder or no anti-cheat files. The chosen x86-64 tool runs the same store
+launch steps as routing. Routing from ARM64 still requires `STEAM_COMPAT_INSTALL_PATH`, so a store game on the
+ARM64 tool stays there.
 
 ## Why the x86-64 build needs its own Wine patches
 

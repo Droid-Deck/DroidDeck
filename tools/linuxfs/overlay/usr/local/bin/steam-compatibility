@@ -335,54 +335,94 @@ dd_x86_64_proton() {
   [ -d "$1/files/lib/wine/x86_64-unix" ] && [ ! -d "$1/files/bin-arm64" ]
 }
 
-dd_anticheat() {
-  case ${verb:-} in waitforexitandrun | run) ;; *) return 0 ;; esac
-  case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
-  local game=${STEAM_COMPAT_INSTALL_PATH:-} found markers eac battleye tool runtime=
-  [ -d "$game" ] || return 0
-  markers=$(find "$game" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
+dd_anticheat_files() {
+  case ${verb:-} in waitforexitandrun | run) ;; *) return 1 ;; esac
+  local markers arg
+  DD_AC_GAME=${STEAM_COMPAT_INSTALL_PATH:-}
+  DD_AC_ROOT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
+  if [ ! -d "$DD_AC_GAME" ]; then
+    DD_AC_GAME=
+    for arg in "$@"; do
+      case ${arg,,} in ?*/*.exe | ?*/*.bat) [ -f "$arg" ] && DD_AC_GAME=${arg%/*} && break ;; esac
+    done
+  fi
+  [ -n "$DD_AC_GAME" ] || return 3
+  markers=$(find "$DD_AC_GAME" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
     -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
-  eac=$(printf '%s\\n' "$markers" | grep -i easyanticheat | head -n 1)
-  battleye=$(printf '%s\\n' "$markers" | grep -iv easyanticheat | grep . | head -n 1)
-  found=${eac:-$battleye}
-  [ -n "$found" ] || return 0
+  DD_AC_EAC=$(printf '%s\\n' "$markers" | grep -iE '/easyanticheat/settings[.]json$|/easyanticheat_x64[.]so$' | head -n 1)
+  DD_AC_BATTLEYE=$(printf '%s\\n' "$markers" | grep -iE '/beclient_x64[.]so$|/beservice_x64[.]exe$' | head -n 1)
+  DD_AC_FOUND=${DD_AC_EAC:-$DD_AC_BATTLEYE}
+  [ -n "$DD_AC_FOUND" ] || return 2
+}
+
+dd_anticheat_bridge() {
+  local runtime
+  if [ -n "$DD_AC_EAC" ] && runtime=$(dd_anticheat_runtime "${PROTON_EAC_RUNTIME:-}" "Proton EasyAntiCheat Runtime" easyanticheat_x64.so); then
+    export PROTON_EAC_RUNTIME="$runtime"
+    DD_AC_FOUND=$DD_AC_EAC
+  elif [ -n "$DD_AC_BATTLEYE" ] && runtime=$(dd_anticheat_runtime "${PROTON_BATTLEYE_RUNTIME:-}" "Proton BattlEye Runtime" beclient_x64.so); then
+    export PROTON_BATTLEYE_RUNTIME="$runtime"
+    DD_AC_FOUND=$DD_AC_BATTLEYE
+  else
+    return 1
+  fi
+}
+
+dd_fex_proton() {
+  local tool=$1 entry=$2
+  shift 2
+  DD_STORE_PROTON="$tool/droiddeck-proton-wrap"; export DD_STORE_PROTON
+  dd_store_launch "$@"
+  DD_STORE_ARGS=("$@")
+  dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/$entry" "$verb" "$@"
+}
+
+dd_anticheat_x86_64() {
+  local found=0
+  dd_anticheat_files "$@" || found=$?
+  case $found in
+    2) echo "droiddeck-proton: no anti-cheat files in $DD_AC_GAME" >&2 ;;
+    3) echo "droiddeck-proton: no game folder for this launch, so anti-cheat files are not looked for" >&2 ;;
+  esac
+  [ $found -eq 0 ] || return 0
+  if dd_anticheat_bridge; then
+    echo "droiddeck-proton: anti-cheat files in ${DD_AC_FOUND#$DD_AC_GAME/}; this x86-64 tool runs with its Proton runtime" >&2
+  else
+    echo "droiddeck-proton: anti-cheat files in ${DD_AC_FOUND#$DD_AC_GAME/}; its Proton runtime is not installed" >&2
+  fi
+}
+
+dd_anticheat() {
+  case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
+  dd_anticheat_files || return 0
+  local game=$DD_AC_GAME tool
   case ${DD_AC_TOOL:-DroidDeck-Proton} in
     DroidDeck-Proton*) ;;
     *)
-      echo "droiddeck-proton: anti-cheat files in ${found#$game/}; ${DD_AC_TOOL} was chosen for this game, so it runs as chosen" >&2
+      echo "droiddeck-proton: anti-cheat files in ${DD_AC_FOUND#$game/}; ${DD_AC_TOOL} was chosen for this game, so it runs as chosen" >&2
       return 0
       ;;
   esac
   /usr/local/bin/droiddeck-fex update || true
   if ! grep -qx fixed-guest-memory-above-host-address-limit /usr/local/share/fex-emu/.droiddeck-patches 2>/dev/null; then
-    echo "droiddeck-proton: anti-cheat files in ${found#$game/}; the installed FEX build cannot run anti-cheat, so this launch stays on ARM64" >&2
+    echo "droiddeck-proton: anti-cheat files in ${DD_AC_FOUND#$game/}; the installed FEX build cannot run anti-cheat, so this launch stays on ARM64" >&2
     return 0
   fi
-  DD_AC_ROOT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
   tool=$(cd "$DD_AC_ROOT/compatibilitytools.d" 2>/dev/null && for d in DroidDeck-Proton*; do
     [ -x "$d/proton" ] && dd_x86_64_proton "$d" && printf '%s/%s\\n' "$PWD" "$d"
   done | sort -V | tail -n 1)
   if [ -z "$tool" ]; then
-    echo "droiddeck-proton: anti-cheat files in ${found#$game/}; no x86-64 DroidDeck-Proton is installed, so this launch stays on ARM64" >&2
+    echo "droiddeck-proton: anti-cheat files in ${DD_AC_FOUND#$game/}; no x86-64 DroidDeck-Proton is installed, so this launch stays on ARM64" >&2
     return 0
   fi
-  if [ -n "$eac" ] && runtime=$(dd_anticheat_runtime "${PROTON_EAC_RUNTIME:-}" "Proton EasyAntiCheat Runtime" easyanticheat_x64.so); then
-    export PROTON_EAC_RUNTIME="$runtime"
-    found=$eac
-  elif [ -n "$battleye" ] && runtime=$(dd_anticheat_runtime "${PROTON_BATTLEYE_RUNTIME:-}" "Proton BattlEye Runtime" beclient_x64.so); then
-    export PROTON_BATTLEYE_RUNTIME="$runtime"
-    found=$battleye
-  else
-    runtime=
-  fi
-  if [ -z "$runtime" ]; then
-    echo "droiddeck-proton: anti-cheat files in ${found#$game/}; its Proton runtime is not installed, so this launch stays on ARM64" >&2
+  if ! dd_anticheat_bridge; then
+    echo "droiddeck-proton: anti-cheat files in ${DD_AC_FOUND#$game/}; its Proton runtime is not installed, so this launch stays on ARM64" >&2
     return 0
   fi
   dd_game_cpus
   declare -F dd_components >/dev/null && dd_components "$tool"
-  echo "droiddeck-proton: anti-cheat files in ${found#$game/}; running ${tool##*/} under FEX" >&2
-  exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
+  echo "droiddeck-proton: anti-cheat files in ${DD_AC_FOUND#$game/}; running ${tool##*/} under FEX" >&2
+  dd_fex_proton "$tool" proton "$@"
 }
 """
 
@@ -586,8 +626,9 @@ if [ -n "${PROOT_FP_KEY:-}" ] && [ -f "$audit" ]; then
   esac
 fi
 if dd_x86_64_proton "$here"; then
+  dd_anticheat_x86_64 "$@"
   dd_game_cpus
-  exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
+  dd_fex_proton "$here" "%s" "$@"
 fi
 DD_AC_TOOL=$(basename "$(cd "$here" && pwd -P)") dd_anticheat "$@"
 dd_components "$here"
