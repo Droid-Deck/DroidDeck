@@ -1,0 +1,69 @@
+package com.droiddeck.launcher.frontend
+
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class SteamAppInfoTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private fun file() = File(tmp.newFolder(), "appinfo.vdf")
+
+    private fun le(size: Int) = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
+
+    private fun writeV28(file: File, appId: Int, name: String) {
+        val kv = ByteArrayOutputStream().apply {
+            fun cstring(s: String) { write(s.toByteArray()); write(0) }
+            write(0x00); cstring("appinfo")
+            write(0x00); cstring("common")
+            write(0x01); cstring("name"); cstring(name)
+            write(0x08); write(0x08); write(0x08)
+        }.toByteArray()
+        val body = ByteArray(60) + kv
+        val out = le(8 + 8 + body.size + 4).putInt(0x07564428).putInt(1).putInt(appId).putInt(body.size).put(body).putInt(0)
+        file.writeBytes(out.array())
+    }
+
+    @Test fun anAppInTheClientsCacheIsToldApartFromOneMissingFromIt() {
+        val file = file()
+        WinCompSourcesTest.writeAppinfo(file, 17470)
+        assertEquals(true, SteamAppInfo.cached(file, 17470))
+        assertEquals(false, SteamAppInfo.cached(file, 1145360))
+    }
+
+    @Test fun theOlderFormatWithoutAStringTableIsReadToo() {
+        val file = file()
+        writeV28(file, 17470, "Some Game")
+        assertTrue(SteamAppInfo.cached(file, 17470)!!)
+        assertFalse(SteamAppInfo.cached(file, 22330)!!)
+        assertEquals("Some Game", SteamAppInfo.read(file, 17470)!!.name)
+        assertNull(SteamAppInfo.read(file, 22330))
+    }
+
+    @Test fun aMissingOrUnknownCacheIsNotTakenAsMissingTheApp() {
+        val missing = file()
+        assertNull(SteamAppInfo.cached(missing, 17470))
+        val newer = file().apply { writeBytes(le(16).putInt(0x0756442A).putInt(1).array()) }
+        assertNull(SteamAppInfo.cached(newer, 17470))
+        val garbage = file().apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        assertNull(SteamAppInfo.cached(garbage, 17470))
+    }
+
+    @Test fun aCacheCutShortBeforeTheAppIsNotTakenAsMissingIt() {
+        val truncated = file().apply { writeBytes(le(24).putInt(0x07564428).putInt(1).putInt(220).putInt(1000).putLong(0).array()) }
+        assertNull(SteamAppInfo.cached(truncated, 17470))
+    }
+}

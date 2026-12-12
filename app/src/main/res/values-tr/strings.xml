@@ -4248,4 +4248,5 @@
     <string name="display_upscale_order_rule_after">Varsayılan filtre ve varsayılan kare oluşturma ile Otomatik seçeneği kare oluşturmadan sonra ölçekler; bir ekran efekti açıkken, oyun görüntüsü HDR iken veya bir VR, yan yana 3D ya da sanal ekran görünümü açıkken ise kare oluşturmadan önce ölçekler.</string>
     <string name="display_upscale_order_rule_before">Varsayılan filtre ve varsayılan kare oluşturma ile Otomatik seçeneği kare oluşturmadan önce ölçekler.</string>
     <string name="display_upscale_order_note">Önce: her oyun karesini kare oluşturmadan önce bir kez ölçekler. Sonra: kare oluşturmayı oyun çözünürlüğünde çalıştırır ve her çıkış karesini ölçekler. Son işlem ekran efektleri etkinken, oyun görüntüsü HDR iken veya bir VR, yan yana 3D ya da sanal ekran görünümü açıkken yok sayılır.</string>
+    <string name="game_steam_offline_uncached">Steam çevrimdışı modda ve %1$s henüz yüklenmedi. Oynamak için Steam\'de bir kez çevrimiçi olun.</string>
 </resources>

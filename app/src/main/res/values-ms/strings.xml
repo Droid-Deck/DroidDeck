@@ -4218,4 +4218,5 @@
     <string name="display_upscale_order_rule_after">Dengan penapis dan penjanaan bingkai lalai, Auto meningkatkan skala selepas penjanaan bingkai, dan sebelum penjanaan bingkai apabila kesan skrin dihidupkan, gambar permainan ialah HDR, atau paparan VR, 3D sebelah-menyebelah atau skrin maya dihidupkan.</string>
     <string name="display_upscale_order_rule_before">Dengan penapis dan penjanaan bingkai lalai, Auto meningkatkan skala sebelum penjanaan bingkai.</string>
     <string name="display_upscale_order_note">Sebelum: meningkatkan skala setiap bingkai permainan sekali sebelum penjanaan bingkai. Selepas: menjalankan penjanaan bingkai pada resolusi permainan dan meningkatkan skala setiap bingkai output. Diabaikan apabila kesan skrin pascapemprosesan aktif, gambar permainan ialah HDR, atau paparan VR, 3D sebelah-menyebelah atau skrin maya dihidupkan.</string>
+    <string name="game_steam_offline_uncached">Steam dalam mod luar talian dan belum memuatkan %1$s. Pergi dalam talian dalam Steam sekali untuk memainkannya.</string>
 </resources>

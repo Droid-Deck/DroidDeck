@@ -4295,4 +4295,5 @@
     <string name="display_upscale_order_rule_after">Com o filtro e a geração de quadros das configurações padrão, no Automático o upscale ocorre depois da geração de quadros, e antes dela quando há um efeito de tela ativado, a imagem do jogo está em HDR ou há uma exibição em VR, em 3D lado a lado ou em tela virtual ativa.</string>
     <string name="display_upscale_order_rule_before">Com o filtro e a geração de quadros das configurações padrão, no Automático o upscale ocorre antes da geração de quadros.</string>
     <string name="display_upscale_order_note">Antes: faz o upscale de cada quadro do jogo uma vez, antes da geração de quadros. Depois: executa a geração de quadros na resolução do jogo e faz o upscale de cada quadro de saída. Ignorado quando há efeitos de tela de pós-processamento ativos, a imagem do jogo está em HDR ou há uma exibição em VR, em 3D lado a lado ou em tela virtual ativa.</string>
+    <string name="game_steam_offline_uncached">O Steam está no modo offline e ainda não carregou %1$s. Fique online no Steam uma vez para jogar.</string>
 </resources>

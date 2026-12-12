@@ -4218,4 +4218,5 @@
     <string name="display_upscale_order_rule_after">デフォルトのフィルターとフレーム生成では、「自動」はフレーム生成の後にアップスケールします。画面エフェクトがオンのとき、ゲームの映像がHDRのとき、VR、サイドバイサイド3D、または仮想スクリーンの表示がオンのときは、フレーム生成の前にアップスケールします。</string>
     <string name="display_upscale_order_rule_before">デフォルトのフィルターとフレーム生成では、「自動」はフレーム生成の前にアップスケールします。</string>
     <string name="display_upscale_order_note">「フレーム生成の前」は、ゲームの各フレームを1回アップスケールしてからフレーム生成を行います。「フレーム生成の後」は、ゲームの解像度でフレーム生成を実行し、出力される各フレームをアップスケールします。ポストプロセスの画面エフェクトが有効なとき、ゲームの映像がHDRのとき、VR、サイドバイサイド3D、または仮想スクリーンの表示がオンのときは無視されます。</string>
+    <string name="game_steam_offline_uncached">Steam はオフラインモードのため、%1$s をまだ読み込んでいません。プレイするには Steam で一度オンラインにしてください。</string>
 </resources>

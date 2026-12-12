@@ -4248,4 +4248,5 @@
     <string name="display_upscale_order_rule_after">Med filtret och bildrutegenereringen från standardinställningarna skalar Auto upp efter bildrutegenereringen, och före den när en skärmeffekt är på, spelets bild är HDR eller en vy i VR, i sida vid sida-3D eller på en virtuell skärm är på.</string>
     <string name="display_upscale_order_rule_before">Med filtret och bildrutegenereringen från standardinställningarna skalar Auto upp före bildrutegenereringen.</string>
     <string name="display_upscale_order_note">Före: skalar upp varje spelbildruta en gång före bildrutegenereringen. Efter: kör bildrutegenereringen i spelupplösningen och skalar upp varje utgående bildruta. Ignoreras när skärmeffekter för efterbehandling är aktiva, spelets bild är HDR eller en vy i VR, i sida vid sida-3D eller på en virtuell skärm är på.</string>
+    <string name="game_steam_offline_uncached">Steam är i offlineläge och har inte läst in %1$s än. Gå online i Steam en gång för att spela det.</string>
 </resources>

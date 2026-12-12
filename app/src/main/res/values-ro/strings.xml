@@ -4288,4 +4288,5 @@
     <string name="display_upscale_order_rule_after">Cu filtrul și generarea de cadre implicite, opțiunea Automat scalează după generarea de cadre, iar înaintea ei când un efect de ecran este activ, imaginea jocului este HDR sau este activă o vizualizare VR, în 3D alăturat ori pe ecran virtual.</string>
     <string name="display_upscale_order_rule_before">Cu filtrul și generarea de cadre implicite, opțiunea Automat scalează înainte de generarea de cadre.</string>
     <string name="display_upscale_order_note">Înainte: scalează fiecare cadru al jocului o singură dată, înainte de generarea de cadre. După: rulează generarea de cadre la rezoluția jocului și scalează fiecare cadru de ieșire. Se ignoră când sunt active efecte de ecran de postprocesare, imaginea jocului este HDR sau este activă o vizualizare VR, în 3D alăturat ori pe ecran virtual.</string>
+    <string name="game_steam_offline_uncached">Steam este în modul offline și nu a încărcat încă %1$s. Treci o dată online în Steam ca să îl joci.</string>
 </resources>

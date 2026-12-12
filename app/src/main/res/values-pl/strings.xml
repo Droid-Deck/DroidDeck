@@ -4328,4 +4328,5 @@
     <string name="display_upscale_order_rule_after">Przy domyślnym filtrze i domyślnym generowaniu klatek Auto skaluje po generowaniu klatek, a przed nim, gdy włączony jest efekt ekranowy, obraz gry jest w HDR albo włączony jest widok VR, 3D obok siebie lub wirtualnego ekranu.</string>
     <string name="display_upscale_order_rule_before">Przy domyślnym filtrze i domyślnym generowaniu klatek Auto skaluje przed generowaniem klatek.</string>
     <string name="display_upscale_order_note">„Przed” skaluje każdą klatkę gry raz, przed generowaniem klatek. „Po” uruchamia generowanie klatek w rozdzielczości gry i skaluje każdą klatkę wyjściową. Ignorowane, gdy aktywne są efekty ekranowe postprocessingu, obraz gry jest w HDR albo włączony jest widok VR, 3D obok siebie lub wirtualnego ekranu.</string>
+    <string name="game_steam_offline_uncached">Steam jest w trybie offline i nie wczytał jeszcze %1$s. Przejdź raz do trybu online w Steamie, aby w to zagrać.</string>
 </resources>

@@ -1053,14 +1053,18 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             onHandled()
             return
         }
-        val files = game.gameFiles
-        if (game.source != com.droiddeck.launcher.stores.Store.XBOX.id || files == null) {
+        val files = game.gameFiles?.takeIf { game.source == com.droiddeck.launcher.stores.Store.XBOX.id }
+        val steamClient = Library.fromSteamClient(game)
+        if (files == null && !steamClient) {
             if (startGame(game, returnHome, onHandled, request)) onSettled()
             else launchCoordinator.releaseHandling(request)
             return
         }
+        val app = applicationContext
         Thread({
-            val refused = com.droiddeck.launcher.stores.xbox.XboxManifest.needsAppModel(files)
+            val refused = files != null && com.droiddeck.launcher.stores.xbox.XboxManifest.needsAppModel(files)
+            val uncached = steamClient && !com.droiddeck.launcher.session.NoSteamLaunch.enabled(app, game) &&
+                com.droiddeck.launcher.session.OfflineMode.lacksAppInfo(app, game.appId)
             ui.post {
                 when {
                     !launchCoordinator.isCurrent(request) || isFinishing || isDestroyed -> {
@@ -1072,11 +1076,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         android.widget.Toast.makeText(this, getString(R.string.game_needs_app_model, game.name), android.widget.Toast.LENGTH_LONG).show()
                         onSettled()
                     }
-                    startGame(game, returnHome, onHandled, request) -> onSettled()
-                    else -> launchCoordinator.releaseHandling(request)
+                    else -> {
+                        if (uncached) android.widget.Toast.makeText(this, getString(R.string.game_steam_offline_uncached, game.name), android.widget.Toast.LENGTH_LONG).show()
+                        if (startGame(game, returnHome, onHandled, request)) onSettled()
+                        else launchCoordinator.releaseHandling(request)
+                    }
                 }
             }
-        }, "xbox-app-model").start()
+        }, "game-launch-check").start()
     }
 
     private fun startGame(game: Library.SteamGame, returnHome: Boolean, onHandled: () -> Unit, ticket: LaunchTicket): Boolean {

@@ -4248,4 +4248,5 @@
     <string name="display_upscale_order_rule_after">Oletusasetusten suodattimella ja kehysten generoinnilla Automaattinen-asetus skaalaa kehysten generoinnin jälkeen, ja ennen sitä, kun jokin näyttötehoste on päällä, pelin kuva on HDR tai VR-näkymä, rinnakkais-3D-näkymä tai virtuaalisen näytön näkymä on päällä.</string>
     <string name="display_upscale_order_rule_before">Oletusasetusten suodattimella ja kehysten generoinnilla Automaattinen-asetus skaalaa ennen kehysten generointia.</string>
     <string name="display_upscale_order_note">Ennen: skaalaa jokaisen pelin kehyksen kerran ennen kehysten generointia. Jälkeen: suorittaa kehysten generoinnin pelin resoluutiolla ja skaalaa jokaisen lähtökehyksen. Asetus ohitetaan, kun jälkikäsittelyn näyttötehosteet ovat käytössä, pelin kuva on HDR tai VR-näkymä, rinnakkais-3D-näkymä tai virtuaalisen näytön näkymä on päällä.</string>
+    <string name="game_steam_offline_uncached">Steam on offline-tilassa eikä ole vielä ladannut peliä %1$s. Siirry Steamissa kerran online-tilaan pelataksesi sitä.</string>
 </resources>

@@ -4287,4 +4287,5 @@
     <string name="display_upscale_order_rule_after">Com o filtro e a geração de fotogramas predefinidos, no Automático a ampliação ocorre depois da geração de fotogramas, e antes dela quando há um efeito de ecrã ativo, a imagem do jogo está em HDR ou há uma vista de RV, de 3D lado a lado ou de ecrã virtual ativa.</string>
     <string name="display_upscale_order_rule_before">Com o filtro e a geração de fotogramas predefinidos, no Automático a ampliação ocorre antes da geração de fotogramas.</string>
     <string name="display_upscale_order_note">«Antes» amplia cada fotograma do jogo uma vez, antes da geração de fotogramas. «Depois» executa a geração de fotogramas à resolução do jogo e amplia cada fotograma de saída. Ignorado quando há efeitos de ecrã de pós-processamento ativos, a imagem do jogo está em HDR ou há uma vista de RV, de 3D lado a lado ou de ecrã virtual ativa.</string>
+    <string name="game_steam_offline_uncached">O Steam está no modo offline e ainda não carregou %1$s. Fique online no Steam uma vez para jogar.</string>
 </resources>

@@ -4218,4 +4218,5 @@
     <string name="display_upscale_order_rule_after">Với bộ lọc và chế độ tạo khung hình mặc định, tùy chọn Tự động phóng to sau khi tạo khung hình; còn khi có hiệu ứng màn hình đang bật, hình ảnh trò chơi là HDR, hoặc chế độ xem VR, 3D cạnh nhau hay màn hình ảo đang bật thì phóng to trước khi tạo khung hình.</string>
     <string name="display_upscale_order_rule_before">Với bộ lọc và chế độ tạo khung hình mặc định, tùy chọn Tự động phóng to trước khi tạo khung hình.</string>
     <string name="display_upscale_order_note">Trước: phóng to mỗi khung hình trò chơi một lần trước khi tạo khung hình. Sau: chạy tạo khung hình ở độ phân giải trò chơi rồi phóng to mỗi khung hình đầu ra. Bị bỏ qua khi hiệu ứng màn hình hậu xử lý đang hoạt động, hình ảnh trò chơi là HDR, hoặc chế độ xem VR, 3D cạnh nhau hay màn hình ảo đang bật.</string>
+    <string name="game_steam_offline_uncached">Steam đang ở chế độ ngoại tuyến và chưa tải %1$s. Hãy trực tuyến trong Steam một lần để chơi.</string>
 </resources>

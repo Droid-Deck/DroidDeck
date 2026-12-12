@@ -4287,4 +4287,5 @@
     <string name="display_upscale_order_rule_after">Avec le filtre et la génération d\'images par défaut, Auto met à l\'échelle après la génération d\'images, et avant celle-ci lorsqu\'un effet d\'écran est actif, que l\'image du jeu est en HDR ou qu\'une vue VR, 3D côte à côte ou écran virtuel est active.</string>
     <string name="display_upscale_order_rule_before">Avec le filtre et la génération d\'images par défaut, Auto met à l\'échelle avant la génération d\'images.</string>
     <string name="display_upscale_order_note">« Avant » met à l\'échelle chaque image du jeu une fois, avant la génération d\'images. « Après » exécute la génération d\'images à la résolution du jeu, puis met à l\'échelle chaque image de sortie. Ignoré lorsque des effets d\'écran de post-traitement sont actifs, que l\'image du jeu est en HDR ou qu\'une vue VR, 3D côte à côte ou écran virtuel est active.</string>
+    <string name="game_steam_offline_uncached">Steam est en mode hors ligne et n\'a pas encore chargé %1$s. Passez en ligne une fois dans Steam pour y jouer.</string>
 </resources>

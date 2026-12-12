@@ -4218,4 +4218,5 @@
     <string name="display_upscale_order_rule_after">기본 필터와 기본 프레임 생성을 사용하면 자동은 프레임 생성 후에 업스케일하며, 화면 효과가 켜져 있거나 게임 화면이 HDR이거나 VR, 사이드 바이 사이드 3D 또는 가상 화면이 켜져 있으면 프레임 생성 전에 업스케일합니다.</string>
     <string name="display_upscale_order_rule_before">기본 필터와 기본 프레임 생성을 사용하면 자동은 프레임 생성 전에 업스케일합니다.</string>
     <string name="display_upscale_order_note">프레임 생성 전: 각 게임 프레임을 한 번 업스케일한 다음 프레임을 생성합니다. 프레임 생성 후: 게임 해상도로 프레임 생성을 실행하고 각 출력 프레임을 업스케일합니다. 후처리 화면 효과가 활성화되어 있거나 게임 화면이 HDR이거나 VR, 사이드 바이 사이드 3D 또는 가상 화면이 켜져 있으면 무시됩니다.</string>
+    <string name="game_steam_offline_uncached">Steam이 오프라인 모드이며 아직 %1$s을(를) 불러오지 않았습니다. 플레이하려면 Steam에서 한 번 온라인으로 전환하세요.</string>
 </resources>

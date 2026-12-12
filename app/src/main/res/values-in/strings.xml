@@ -4218,4 +4218,5 @@
     <string name="display_upscale_order_rule_after">Dengan filter dan pembuatan frame bawaan, opsi Otomatis melakukan upscale setelah pembuatan frame, dan sebelum pembuatan frame saat ada efek layar yang aktif, gambar game berformat HDR, atau tampilan VR, 3D berdampingan, atau layar virtual aktif.</string>
     <string name="display_upscale_order_rule_before">Dengan filter dan pembuatan frame bawaan, opsi Otomatis melakukan upscale sebelum pembuatan frame.</string>
     <string name="display_upscale_order_note">Sebelum: melakukan upscale pada setiap frame game satu kali sebelum pembuatan frame. Setelah: menjalankan pembuatan frame pada resolusi game dan melakukan upscale pada setiap frame output. Diabaikan saat efek layar pascapemrosesan aktif, gambar game berformat HDR, atau tampilan VR, 3D berdampingan, atau layar virtual aktif.</string>
+    <string name="game_steam_offline_uncached">Steam dalam mode luring dan belum memuat %1$s. Hubungkan Steam secara daring sekali untuk memainkannya.</string>
 </resources>

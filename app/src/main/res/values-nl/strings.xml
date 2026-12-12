@@ -4248,4 +4248,5 @@
     <string name="display_upscale_order_rule_after">Met het filter en de framegeneratie uit de standaardinstellingen wordt met Automatisch opgeschaald na framegeneratie, en ervoor als er een schermeffect aanstaat, het spelbeeld HDR is of een weergave in VR, in side-by-side 3D of op een virtueel scherm aanstaat.</string>
     <string name="display_upscale_order_rule_before">Met het filter en de framegeneratie uit de standaardinstellingen wordt met Automatisch opgeschaald vóór framegeneratie.</string>
     <string name="display_upscale_order_note">Vóór: schaalt elk gameframe één keer op, vóór framegeneratie. Na: voert framegeneratie uit op spelresolutie en schaalt elk uitvoerframe op. Wordt genegeerd als er schermeffecten voor nabewerking actief zijn, het spelbeeld HDR is of een weergave in VR, in side-by-side 3D of op een virtueel scherm aanstaat.</string>
+    <string name="game_steam_offline_uncached">Steam staat in offlinemodus en heeft %1$s nog niet geladen. Ga één keer online in Steam om het te spelen.</string>
 </resources>
