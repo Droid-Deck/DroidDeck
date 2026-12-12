@@ -2,6 +2,7 @@ import importlib.machinery
 import importlib.util
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -64,6 +65,256 @@ class ToolArguments(unittest.TestCase):
 
     def test_wine_keeps_the_guest_root(self):
         self.assertIn('DROIDDECK_GUEST_ROOT) ;;', LAUNCH.read_text())
+
+    def test_directaudio_settings_reach_the_built_in_driver(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
+        script = block + 'env | grep -E "AUDIO_DIRECT_|^OTHER=" | sort\n'
+        env = {'PATH': os.environ['PATH'], 'DROIDDECK_BIONIC_KEEP': 'PATH', 'AUDIO_DIRECT_MIC': '1', 'AUDIO_DIRECT_MS': '60', 'OTHER': 'x'}
+        result = subprocess.run(['sh', '-c', script], env=env, text=True, capture_output=True, check=True)
+        self.assertEqual(['BANNER_AUDIO_DIRECT_MIC=1', 'BANNER_AUDIO_DIRECT_MS=60'], result.stdout.split())
+
+
+    def test_original_xbox_switches_reach_wine(self):
+        game_env = runpy.run_path(str(BIN / 'droiddeck-game-env'))
+        switches = dict(game_env['XBOX_BACK_COMPAT_ENV'], VKD3D_PACKED_422_SWIZZLE='rbg1')
+        text = LAUNCH.read_text()
+        block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
+        env = dict(switches, PATH=os.environ['PATH'], DROIDDECK_BIONIC_KEEP='PATH', OTHER='x')
+        result = subprocess.run(['sh', '-c', block + 'env\n'], env=env, text=True, capture_output=True, check=True)
+        kept = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+        self.assertEqual(switches, {name: kept.get(name) for name in switches})
+        self.assertNotIn('OTHER', kept)
+
+    def test_start_without_steam_reaches_wine(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
+        env = dict(PATH=os.environ['PATH'], DROIDDECK_BIONIC_KEEP='PATH', DROIDDECK_NO_STEAM='1')
+        result = subprocess.run(['sh', '-c', block + 'env\n'], env=env, text=True, capture_output=True, check=True)
+        self.assertIn('DROIDDECK_NO_STEAM=1', result.stdout.splitlines())
+
+
+def lsteamclient(**env):
+    text = LAUNCH.read_text()
+    on = re.search(r'^on\(\) \{.*\}$', text, re.M).group(0)
+    last = 'export WINE_LSTEAMCLIENT=${WINE_LSTEAMCLIENT:-1}\n'
+    block = text[text.index('# A game set to start without Steam'):text.index(last) + len(last)]
+    script = on + '\n' + block + 'echo "value=$WINE_LSTEAMCLIENT"\n'
+    result = subprocess.run(['sh', '-c', script], env=dict(env, PATH=os.environ['PATH']),
+                            text=True, capture_output=True, check=True)
+    return result.stdout.splitlines()[-1].split('=', 1)[1]
+
+
+class SteamBridge(unittest.TestCase):
+    def test_games_with_steam_use_lsteamclient(self):
+        self.assertEqual('1', lsteamclient())
+        self.assertEqual('1', lsteamclient(DROIDDECK_NO_STEAM='0'))
+
+    def test_a_game_started_without_steam_keeps_its_own_steamclient(self):
+        for value in ('1', 'on', 'true', 'yes'):
+            self.assertEqual('0', lsteamclient(DROIDDECK_NO_STEAM=value))
+
+    def test_the_players_value_wins(self):
+        self.assertEqual('1', lsteamclient(DROIDDECK_NO_STEAM='1', WINE_LSTEAMCLIENT='1'))
+        self.assertEqual('0', lsteamclient(WINE_LSTEAMCLIENT='0'))
+
+
+DDC_NAMES = ('xinput1_1', 'xinput1_2', 'xinput1_3', 'xinput1_4', 'xinput9_1_0', 'xinputuap')
+DDC_DI_NAMES = ('dinput', 'dinput8')
+
+
+class DirectController(unittest.TestCase):
+    """launch.sh's dd-directcontroller step on a prefix laid out as prepare_prefix leaves it (links to the tool)."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.tool, self.compat = self.root / 'tool', self.root / 'compat'
+        self.f = self.tool / 'files'
+        self.win = self.compat / 'pfx/drive_c/windows'
+        for ours, wine, pfx in (('arm64x', 'aarch64-windows', 'system32'), ('i386', 'i386-windows', 'syswow64')):
+            (self.tool / 'bionic/dd-directcontroller' / ours).mkdir(parents=True)
+            (self.f / 'lib/wine' / wine).mkdir(parents=True)
+            (self.win / pfx).mkdir(parents=True)
+            for n in DDC_NAMES + DDC_DI_NAMES:
+                builtin = self.f / 'lib/wine' / wine / f'{n}.dll'
+                builtin.write_bytes(f'MZ Wine builtin DLL {wine} {n}'.encode())
+                (self.win / pfx / f'{n}.dll').symlink_to(builtin)
+            for n in DDC_NAMES:
+                (self.tool / 'bionic/dd-directcontroller' / ours / f'{n}.dll').write_bytes(f'MZ dd-directcontroller: {ours} {n}'.encode())
+
+    def add_dinput(self):
+        for ours in ('arm64x', 'i386'):
+            for n in DDC_DI_NAMES:
+                (self.tool / 'bionic/dd-directcontroller' / ours / f'{n}.dll').write_bytes(
+                    f'MZ dd-directcontroller-dinput: {ours} {n}'.encode())
+
+    def run_step(self, **env):
+        text = LAUNCH.read_text()
+        on = re.search(r'^on\(\) \{.*\}$', text, re.M).group(0)
+        on += '\n' + re.search(r'^is_builtin\(\) \{.*\}$', text, re.M).group(0)
+        start = text.index('# dd-directcontroller: games read the controller')
+        end = text.index('# dd-directcontroller end\n') + len('# dd-directcontroller end\n')
+        script = on + '\n' + text[start:end] + (
+            'echo "overrides=$WINEDLLOVERRIDES"; echo "control=${DD_DIRECTCONTROLLER_CONTROL:-}"; '
+            'echo "measure=${DD_DIRECTCONTROLLER_MEASURE:-}"\n')
+        (self.root / 'session/dev/input').mkdir(parents=True, exist_ok=True)
+        base = dict(PATH=os.environ['PATH'], TOOL=str(self.tool), COMPAT=str(self.compat), F=str(self.f),
+                    WINEDLLOVERRIDES='d3d11=n,b', FAKE_EVDEV_DIR=str(self.root / 'session/dev/input'))
+        result = subprocess.run(['sh', '-c', script], env=dict(base, **env), text=True, capture_output=True, check=True)
+        return result.stdout
+
+    def builtins_untouched(self):
+        for wine in ('aarch64-windows', 'i386-windows'):
+            for n in DDC_NAMES + DDC_DI_NAMES:
+                self.assertEqual(f'MZ Wine builtin DLL {wine} {n}', (self.f / 'lib/wine' / wine / f'{n}.dll').read_text())
+
+    def assert_links(self, names):
+        for wine, pfx in (('aarch64-windows', 'system32'), ('i386-windows', 'syswow64')):
+            for n in names:
+                t = self.win / pfx / f'{n}.dll'
+                self.assertTrue(t.is_symlink(), t)
+                self.assertEqual(self.f / 'lib/wine' / wine / f'{n}.dll', Path(os.readlink(t)))
+
+    def assert_xinput_copies(self):
+        for ours, pfx in (('arm64x', 'system32'), ('i386', 'syswow64')):
+            for n in DDC_NAMES:
+                t = self.win / pfx / f'{n}.dll'
+                self.assertFalse(t.is_symlink())
+                self.assertEqual(f'MZ dd-directcontroller: {ours} {n}', t.read_text())
+            self.assertIn('Wine builtin DLL', (self.win / pfx / 'dd-directcontroller-wine-xinput.dll').read_text())
+
+    def test_a_game_started_without_steam_gets_the_dlls_as_copies(self):
+        out = self.run_step(DROIDDECK_NO_STEAM='1')
+        self.assert_xinput_copies()
+        self.builtins_untouched()
+        self.assertIn('overrides=d3d11=n,b;xinput1_1,xinput1_2,xinput1_3,xinput1_4,xinput9_1_0,xinputuap=n,b\n', out)
+        mode = self.root / 'session/dev/dd-directcontroller.mode'
+        self.assertEqual('1', mode.read_text().strip())
+        self.assertIn(f'control={mode}', out)
+        self.assertIn('dd-directcontroller on: XInput (starts direct)', out)
+
+    def test_a_game_started_through_steam_gets_them_too(self):
+        out = self.run_step()
+        self.assert_xinput_copies()
+        self.assertIn('dd-directcontroller on: XInput (starts direct)', out)
+        self.assert_links(DDC_DI_NAMES)
+
+    def test_the_dinput_dlls_go_in_when_the_tool_has_them(self):
+        self.add_dinput()
+        out = self.run_step()
+        for ours, wine, pfx in (('arm64x', 'aarch64-windows', 'system32'), ('i386', 'i386-windows', 'syswow64')):
+            for n in DDC_DI_NAMES:
+                t = self.win / pfx / f'{n}.dll'
+                self.assertFalse(t.is_symlink())
+                self.assertEqual(f'MZ dd-directcontroller-dinput: {ours} {n}', t.read_text())
+                self.assertEqual(f'MZ Wine builtin DLL {wine} {n}',
+                                 (self.win / pfx / f'dd-directcontroller-wine-{n}.dll').read_text())
+        self.builtins_untouched()
+        self.assertIn(',xinputuap=n,b;dinput,dinput8=n,b\n', out)
+        self.assertIn('dd-directcontroller on: XInput + DirectInput (starts direct)', out)
+
+    def test_dinput_0_puts_wines_dinput_back(self):
+        self.add_dinput()
+        self.run_step()
+        out = self.run_step(DD_DIRECTCONTROLLER_DINPUT='0')
+        self.assert_links(DDC_DI_NAMES)
+        self.assert_xinput_copies()
+        for pfx in ('system32', 'syswow64'):
+            self.assertFalse((self.win / pfx / 'dd-directcontroller-wine-dinput8.dll').exists())
+        self.assertNotIn('dinput,dinput8=n,b', out)
+        self.assertIn("dd-directcontroller: Wine's DirectInput again", out)
+        self.assertIn('dd-directcontroller on: XInput (starts direct)', out)
+
+    def test_switched_off_puts_wines_links_back(self):
+        self.add_dinput()
+        self.run_step(DROIDDECK_NO_STEAM='1')
+        out = self.run_step(DD_DIRECTCONTROLLER='off')
+        self.assert_links(DDC_NAMES + DDC_DI_NAMES)
+        for pfx in ('system32', 'syswow64'):
+            for c in ('xinput', 'dinput', 'dinput8'):
+                self.assertFalse((self.win / pfx / f'dd-directcontroller-wine-{c}.dll').exists())
+        self.builtins_untouched()
+        self.assertIn('overrides=d3d11=n,b\n', out)
+        self.assertIn('measure=\n', out)
+        self.assertIn("dd-directcontroller off: Wine's xinput again", out)
+
+    def test_a_failed_dinput_copy_keeps_wines_dinput(self):
+        self.add_dinput()
+        (self.f / 'lib/wine/i386-windows/dinput8.dll').unlink()  # the companion copy for syswow64 fails
+        out = self.run_step()
+        for pfx in ('system32', 'syswow64'):
+            for n in DDC_DI_NAMES:
+                t = self.win / pfx / f'{n}.dll'
+                self.assertTrue(t.is_symlink(), t)
+            self.assertFalse((self.win / pfx / 'dd-directcontroller-wine-dinput8.dll').exists())
+        self.assertNotIn('dinput,dinput8=n,b', out)
+        self.assertIn("a DirectInput copy failed (storage full?): Wine's DirectInput kept", out)
+        self.assertIn('dd-directcontroller on: XInput (starts direct)', out)
+        self.assert_xinput_copies()
+
+    def test_a_copy_that_fails_halfway_leaves_no_partial_file(self):
+        self.add_dinput()
+        stub = self.root / 'stub'
+        stub.mkdir()
+        # a cp that writes part of a DirectInput wrapper (without the marker) and then fails
+        (stub / 'cp').write_text('#!/bin/sh\ncase "$1" in *dinput8.dll) printf MZ-partial > "$2"; exit 1 ;; esac\n'
+                                 'exec /bin/cp "$@"\n')
+        (stub / 'cp').chmod(0o755)
+        out = self.run_step(PATH=f'{stub}:{os.environ["PATH"]}')
+        for pfx in ('system32', 'syswow64'):
+            self.assertEqual([], [p.name for p in (self.win / pfx).iterdir() if p.name.endswith('.ddc-new')])
+            for n in DDC_DI_NAMES:
+                self.assertTrue((self.win / pfx / f'{n}.dll').is_symlink(), f'{pfx}/{n}.dll')
+        self.assertIn("a DirectInput copy failed (storage full?): Wine's DirectInput kept", out)
+        self.assertNotIn('dinput,dinput8=n,b', out)
+
+    def test_a_failed_xinput_copy_keeps_wines_xinput(self):
+        (self.tool / 'bionic/dd-directcontroller/i386/xinput1_3.dll').unlink()
+        out = self.run_step()
+        self.assert_links(DDC_NAMES)
+        self.assertIn('overrides=d3d11=n,b\n', out)
+        self.assertIn('control=\n', out)
+        self.assertIn("a copy failed (storage full?): Wine's xinput kept", out)
+        self.assertNotIn('dd-directcontroller on:', out)
+
+    def test_dd_directcontroller_0_starts_in_pass_through(self):
+        out = self.run_step(DD_DIRECTCONTROLLER='0')
+        self.assertFalse((self.win / 'system32/xinput1_3.dll').is_symlink())
+        self.assertEqual('0', (self.root / 'session/dev/dd-directcontroller.mode').read_text().strip())
+        self.assertIn('dd-directcontroller on: XInput (starts pass-through)', out)
+
+    def test_measurement_only_when_a_game_asks(self):
+        self.assertIn('measure=\n', self.run_step())
+        out = self.run_step(DD_DIRECTCONTROLLER_MEASURE='1')
+        self.assertIn('measure=1\n', out)
+        self.assertIn('dd-directcontroller on: XInput (starts direct, measuring)', out)
+
+    def test_without_a_controller_folder_it_stays_direct(self):
+        text = self.run_step(FAKE_EVDEV_DIR='')
+        self.assertIn('control=\n', text)
+        self.assertIn('dd-directcontroller on: XInput (starts direct (no mode file))', text)
+
+    def test_a_foreign_native_xinput_is_kept_when_installing(self):
+        t = self.win / 'system32/xinput1_3.dll'
+        t.unlink()
+        t.write_bytes(b'MZ someone else')
+        copy = self.win / 'system32/xinput1_4.dll'
+        copy.unlink()
+        copy.write_bytes(b'MZ Wine builtin DLL copied by Proton')
+        out = self.run_step()
+        self.assertEqual('MZ someone else', t.read_text())
+        self.assertIn("kept system32/xinput1_3.dll (not Wine's)", out)
+        self.assertEqual('MZ dd-directcontroller: arm64x xinput1_4', copy.read_text())
+        self.builtins_untouched()
+
+    def test_a_native_xinput_that_is_not_ours_stays(self):
+        t = self.win / 'system32/xinput1_3.dll'
+        t.unlink()
+        t.write_bytes(b'MZ someone else')
+        out = self.run_step(DD_DIRECTCONTROLLER='off')
+        self.assertEqual('MZ someone else', t.read_text())
+        self.assertNotIn('dd-directcontroller off', out)
 
 
 class SessionLogs(unittest.TestCase):
@@ -136,6 +387,53 @@ class LaunchLog(unittest.TestCase):
         self.assertIn('DXVK_LOG_PATH=${DXVK_LOG_PATH:-$COMPAT}', text)
 
 
+class PrefixFromProton(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.compat = Path(self.tmp.name) / 'compatdata/236850'
+        self.drives = self.compat / 'pfx/dosdevices'
+        self.drives.mkdir(parents=True)
+
+    def test_guest_drive_links_get_android_paths(self):
+        for name, target in (('c:', '../drive_c'), ('s:', '/root/.local/share/Steam'), ('d:', '/mnt/sd/Steam'),
+                             ('e:', '/storage/emulated/0/Games'), ('z:', '/')):
+            os.symlink(target, self.drives / name)
+        out = proton_function('android_drives "$1"', str(self.compat))
+        links = {p.name: os.readlink(p) for p in self.drives.iterdir()}
+        self.assertEqual({'c:': '../drive_c', 's:': ANDROID + '/root/.local/share/Steam', 'd:': '/storage/1234-5678/Steam/Steam',
+                          'e:': '/storage/emulated/0/Games', 'z:': '/'}, links)
+        self.assertEqual(2, len(out.splitlines()))
+        self.assertEqual('', proton_function('android_drives "$1"', str(self.compat)))
+
+    def test_a_prefix_without_drives_is_left_alone(self):
+        self.assertEqual('', proton_function('android_drives "$1"', str(Path(self.tmp.name) / 'compatdata/1')))
+
+    def steam_pid(self, reg):
+        text = LAUNCH.read_text()
+        function = text[text.index('steam_pid() {'):text.index('prefix_busy || steam_pid')]
+        (self.compat / 'pfx/user.reg').write_text(reg)
+        out = subprocess.run(['sh', '-c', function + 'steam_pid'], env=dict(os.environ, COMPAT=str(self.compat)),
+                             capture_output=True, text=True, check=True).stdout
+        return out, (self.compat / 'pfx/user.reg').read_text()
+
+    def test_steams_process_id_is_this_tools(self):
+        reg = ('[Software\\\\Valve\\\\Steam\\\\ActiveProcess] 1795314478\n#time=1dd7a2916a0be94\n"PID"=dword:00000020\n'
+               '"SteamPath"="C:\\\\Program Files (x86)\\\\Steam"\n\n[Software\\\\Other] 1\n"PID"=dword:00000020\n')
+        out, after = self.steam_pid(reg)
+        self.assertIn('process ID', out)
+        self.assertEqual(reg.replace('"PID"=dword:00000020', '"PID"=dword:0000fffe', 1), after)
+        out, again = self.steam_pid(after)
+        self.assertEqual(('', after), (out, again))
+
+    def test_a_prefix_without_steams_key_is_unchanged(self):
+        reg = '[Software\\\\Wine] 1\n"PID"=dword:00000020\n'
+        self.assertEqual(('', reg), self.steam_pid(reg))
+
+    def test_the_network_list_uses_getifaddrs(self):
+        self.assertIn('export WINE_NEW_NDIS=${WINE_NEW_NDIS:-1}', LAUNCH.read_text())
+
+
 class StorePaths(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -174,6 +472,25 @@ class StorePaths(unittest.TestCase):
         (self.tool / 'proton').write_text('#!/bin/sh\nexit 1\n')
         with self.env():
             self.assertEqual('Z:\\home\\games\\c.reg', store.windows_path('/home/games/c.reg'))
+
+    def test_other_tools_strip_the_android_rootfs_prefix(self):
+        (self.tool / 'bionic/launch.sh').unlink()
+        with self.env():
+            self.assertEqual('Z:\\tmp\\droiddeck-ea-1\\probe.bat',
+                             store.windows_path(ANDROID + '/tmp/droiddeck-ea-1/probe.bat'))
+            self.assertEqual('Z:\\tmp\\droiddeck-ea-1\\probe.bat',
+                             store.windows_path('/data/data/com.droiddeck.launcher/files/linuxfs/tmp/droiddeck-ea-1/probe.bat'))
+            self.assertEqual('Z:\\', store.windows_path(ANDROID))
+            self.assertEqual('Z:\\data\\user\\0\\com.droiddeck.launcher\\files\\linuxfs-other\\a.reg',
+                             store.windows_path(ANDROID + '-other/a.reg'))
+        with self.env(DDNATV_ROOT='/data/data/com.droiddeck.launcher/files/linuxfs/'):
+            self.assertEqual('Z:\\tmp\\a.reg',
+                             store.windows_path('/data/user/0/com.droiddeck.launcher/files/linuxfs/tmp/a.reg'))
+
+    def test_bionic_temp_paths_resolve_to_android_tmp(self):
+        with self.env():
+            self.assertEqual('Z:\\data\\user\\0\\com.droiddeck.launcher\\files\\linuxfs\\tmp\\droiddeck-ea-1\\probe.bat',
+                             store.windows_path('/tmp/droiddeck-ea-1/probe.bat'))
 
 
 if __name__ == '__main__':

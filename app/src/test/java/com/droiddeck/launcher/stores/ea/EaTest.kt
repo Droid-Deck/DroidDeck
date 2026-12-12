@@ -132,6 +132,45 @@ class EaTest {
         dir.deleteRecursively()
     }
 
+    private object LsxAccount : EaLsx.Account {
+        override val userId = "1000000000042"
+        override val personaId = "1000000000043"
+        override val persona = "Player"
+        override fun authCode(clientId: String, scope: String?) = "code"
+        override fun license(contentId: String, requestTicket: String, ticketEngine: String) = "licence"
+        override fun entitlements(group: String) = emptyList<Map<String, String>>()
+        override fun token() = "token"
+    }
+
+    private fun lsx(body: String) = EaLsx.parse("<LSX><Request recipient=\"EbisuSDK\" id=\"5\">$body</Request></LSX>")!!
+
+    @Test fun theGamesSecondSessionGetsTheProfileButNoSecrets() {
+        EaLsx.account = LsxAccount
+        try {
+            val sdk = EaLsx.Session(java.net.Socket(), java.io.ByteArrayOutputStream(), false, unverifiable = true).apply { claimed = true }
+            val profile = EaLsx.answer(sdk, lsx("<GetProfile index=\"0\"/>"))!!
+            assertTrue(profile, profile.contains("UserId=\"1000000000042\""))
+            assertTrue(profile, profile.contains("PersonaId=\"1000000000043\""))
+            assertTrue(profile, profile.contains("Persona=\"Player\""))
+            assertTrue(EaLsx.answer(sdk, lsx("<GetPresence/>"))!!.contains("UserId=\"1000000000042\""))
+            assertEquals("<AuthToken value=\"\"/>", EaLsx.answer(sdk, lsx("<GetAuthToken/>")))
+            assertEquals("<AuthCode value=\"invalid\"/>", EaLsx.answer(sdk, lsx("<GetAuthCode ClientId=\"x\"/>")))
+
+            val stranger = EaLsx.Session(java.net.Socket(), java.io.ByteArrayOutputStream(), false, unverifiable = true)
+            assertTrue(EaLsx.answer(stranger, lsx("<GetProfile index=\"0\"/>"))!!.contains("UserId=\"\""))
+        } finally {
+            EaLsx.account = null
+        }
+    }
+
+    @Test fun getSettingsAnswersWithTheSdksSettingsType() {
+        val session = EaLsx.Session(java.net.Socket(), java.io.ByteArrayOutputStream(), false)
+        assertEquals(
+            "<GetSettingsResponse IsIGOAvailable=\"false\" IsIGOEnabled=\"false\" IsTelemetryEnabled=\"false\" IsManualOffline=\"false\"/>",
+            EaLsx.answer(session, lsx("<GetSettings/>")),
+        )
+    }
+
     @Test fun lsxRequestsAreParsed() {
         val m = EaLsx.parse("<LSX><Request recipient=\"EbisuSDK\" id=\"4\"><GetSetting SettingId=\"ENVIRONMENT\" version=\"\"/></Request></LSX>")!!
         assertEquals("GetSetting", m.name)
@@ -302,7 +341,7 @@ class EaTest {
         val text = StoreLaunch.launcherText(StoreGameSidecar(Store.EA, "Origin.OFR.1", "Game", exe = "bin/Game.exe", args = listOf("-dx12")))
         assertTrue(text.contains("for /f \"usebackq tokens=1,* delims==\" %%a in (\"%~dp0.droiddeck-ea-env\") do set \"%%a=%%b\""))
         assertTrue(text.contains("del \"%~dp0.droiddeck-ea-env\""))
-        assertTrue(text.contains("start \"\" \"${StoreLaunch.EA_ORIGIN}\"\r\n\"%~dp0bin\\Game.exe\" -dx12\r\n"))
+        assertTrue(text.contains("start \"\" \"${StoreLaunch.EA_ORIGIN}\"\r\n\"%~dp0bin\\Game.exe\" -dx12 %*\r\n"))
         assertTrue(text.trimEnd().endsWith("taskkill /f /im Origin.exe >nul 2>&1"))
     }
 

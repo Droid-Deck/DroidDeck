@@ -1,8 +1,8 @@
 diff --git a/Source/Tools/FEXInterpreter/FEXInterpreter.cpp b/Source/Tools/FEXInterpreter/FEXInterpreter.cpp
-index 2881ad9..abc84f3 100644
+index dd2c18303..e7e88f8f2 100644
 --- a/Source/Tools/FEXInterpreter/FEXInterpreter.cpp
 +++ b/Source/Tools/FEXInterpreter/FEXInterpreter.cpp
-@@ -518,7 +518,7 @@ int main(int argc, char** argv, char** const envp) {
+@@ -524,7 +524,7 @@ int main(int argc, char** argv, char** const envp) {
        FEXCore::Config::Set(FEXCore::Config::CONFIG_APP_CONFIG_NAME, Program.ProgramName);
      } else {
        // Anonymous program.
@@ -12,7 +12,7 @@ index 2881ad9..abc84f3 100644
      }
    } else {
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
-index a7a432b..4a77d87 100644
+index a7a432bbd..4a77d8716 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
 @@ -441,7 +441,7 @@ uint64_t ExecveHandler(FEXCore::Core::CpuStateFrame* Frame, const char* pathname
