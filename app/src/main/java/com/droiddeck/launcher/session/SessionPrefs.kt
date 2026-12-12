@@ -915,6 +915,21 @@ object SessionPrefs {
         prefs(context).edit().putString("componentMode.$comp", mode).commit()
     }
 
+    fun fexChoice(context: Context): FexCatalog.Choice = prefs(context).let { p ->
+        FexCatalog.Choice(
+            p.getString("fexMode", FexCatalog.AUTO)?.takeIf { it in FexCatalog.MODES } ?: FexCatalog.AUTO,
+            p.getString("fexPair", null).orEmpty(),
+            p.getString("fexMixLinux", null).orEmpty(),
+            p.getString("fexMixWindows", null).orEmpty(),
+        )
+    }
+
+    fun setFexChoice(context: Context, choice: FexCatalog.Choice) {
+        require(choice.mode in FexCatalog.MODES)
+        prefs(context).edit().putString("fexMode", choice.mode).putString("fexPair", choice.pair)
+            .putString("fexMixLinux", choice.linux).putString("fexMixWindows", choice.windows).commit()
+    }
+
     fun settleGpuDriverMode(context: Context) {
         val p = prefs(context)
         if (p.contains("gpuDriverMode")) return

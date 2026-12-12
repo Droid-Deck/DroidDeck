@@ -1174,6 +1174,11 @@ object ComponentsManager {
             }
         }
         if (fetched == 0 && cache.isFile) runCatching { return parseCatalog(JSONObject(cache.readText())) }
+        runCatching { FexCatalog.refresh(context) }
+        for (item in FexCatalog.windowsItems(FexCatalog.cachedBuilds(context))) {
+            items.put(JSONObject().put("file", item.file).put("comp", item.comp).put("release", item.release)
+                .put("url", item.url).put("size", item.size).put("digest", item.digest))
+        }
         val out = JSONObject().put("items", items).put("fetchedAt", System.currentTimeMillis() / 1000)
         val tmp = File(cache.parentFile, cache.name + ".tmp")
         tmp.writeText(out.toString()); tmp.renameTo(cache)

@@ -239,6 +239,74 @@ class ComponentUpdatesTest {
         assertEquals("DD-FEXCore-2611+2-nightly.wcp", fex.getJSONArray("bad").getString(0))
     }
 
+    private fun fexCatalog(context: Context) {
+        val releases = "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/"
+        val sha = "0".repeat(64)
+        fun entry(v: String) = JSONObject().put("version", v).put("release", "fex-$v").put("series", "2612.1-$v")
+            .put("linux", JSONObject().put("url", "${releases}fex-$v/fex.tzst").put("sha256", sha).put("size", 1))
+        File(context.filesDir, "fex-catalog.json").writeText(JSONObject().put("release", "fex").put("version", "2612-r24")
+            .put("url", "${releases}fex/fex.tzst").put("sha256", sha)
+            .put("builds", JSONArray().put(entry("2612-r24")).put(entry("2612-r23"))).toString())
+    }
+
+    private fun fexTrial(context: Context, closes: Int) {
+        val dir = File(context.filesDir, "components").apply { mkdirs() }
+        File(dir, "updates.json").writeText(JSONObject().put("fexLinux", JSONObject().put("current", "fex-2612-r24")
+            .put("previous", "fex-2612-r23").put("since", "2026-12-01 10:00:00")
+            .put("booted", JSONObject().put("440", "fex-2612-r23"))).toString())
+        val logs = File(SessionPrefs.steamRoot(context, "x86_64"), "logs").apply { mkdirs() }
+        val tool = "/root/.local/share/Steam/compatibilitytools.d/Proton 10.0/proton waitforexitandrun"
+        File(logs, "console_log.txt").writeText((1..closes).joinToString("") { i ->
+            "[2026-12-01 10:0$i:00] Game process added : AppID 440 \"$tool\"\n[2026-12-01 10:0$i:05] Game process removed: AppID 440 \"$tool\"\n"
+        })
+    }
+
+    @Test fun linuxFexAutoRecordsTheNewestBuildWithoutATrial() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        fexCatalog(context)
+        ComponentUpdater.ensure(context, false)
+        val ls = JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux")
+        assertEquals("fex-2612-r24", ls.getString("current"))
+        assertEquals("fex-2612-r24", ls.getString("previous"))
+        assertEquals("fex-2612-r24", ComponentUpdater.fexLinux(context)!!.build.tag)
+    }
+
+    @Test fun linuxFexAutoGoesBackWhenAGameClosesTwice() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        fexCatalog(context)
+        fexTrial(context, closes = 2)
+        ComponentUpdater.ensure(context, false)
+        val ls = JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux")
+        assertEquals("fex-2612-r23", ls.getString("current"))
+        assertEquals("fex-2612-r24", ls.getJSONArray("bad").getString(0))
+        assertEquals("fex-2612-r23", ComponentUpdater.fexLinux(context)!!.build.tag)
+        assertTrue(ComponentUpdater.fexLinuxStatus(context)!!.note.isNotEmpty())
+    }
+
+    @Test fun linuxFexStaysAfterOneCloseAndAChosenBuildIsNeverRolledBack() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        fexCatalog(context)
+        fexTrial(context, closes = 1)
+        ComponentUpdater.ensure(context, false)
+        assertEquals("fex-2612-r24", ComponentUpdater.fexLinux(context)!!.build.tag)
+        SessionPrefs.setFexChoice(context, FexCatalog.Choice(FexCatalog.PAIR, pair = "fex-2612-r24"))
+        try {
+            fexTrial(context, closes = 2)
+            ComponentUpdater.ensure(context, false)
+            assertEquals("fex-2612-r24", ComponentUpdater.fexLinux(context)!!.build.tag)
+            assertFalse(JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux").has("bad"))
+        } finally {
+            SessionPrefs.setFexChoice(context, FexCatalog.Choice())
+        }
+    }
+
+    @Test fun onlyX86ProtonRunsOnTheArmClientJudgeLinuxFex() {
+        val x64 = ComponentUpdates.Launch("1", "Proton - Experimental", "2026-12-01 10:02:00", 5)
+        val x86 = ComponentUpdates.Launch("2", "Proton 10.0", "2026-12-01 10:01:00", 5)
+        val arm = ComponentUpdates.Launch("3", "Proton 11.0 (ARM64)", "2026-12-01 10:00:00", 5)
+        assertEquals(listOf(x86, x64), ComponentUpdater.fexRuns(listOf(x64), listOf(arm, x86)))
+    }
+
     private fun proton(dir: String, valve: Boolean = false, version: String = "$dir-1") =
         ComponentsManager.Proton(dir, dir, File("/steam/compatibilitytools.d/$dir"), "/p/$dir", version, valve)
 

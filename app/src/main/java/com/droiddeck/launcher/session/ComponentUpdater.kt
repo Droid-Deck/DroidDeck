@@ -18,6 +18,8 @@ object ComponentUpdater {
     private const val PINNED_NOTE = "pinnedNote"
     internal const val HAND_BACK_FILES = "handBackFiles"
     private const val IMPORTED = "imported"
+    private const val FEX_LINUX = "fexLinux"
+    private const val FEX_WINDOWS = "fex"
     private val lock = Any()
     private val io = Any()
 
@@ -73,11 +75,13 @@ object ComponentUpdater {
         }
     }
 
+    private fun fexChosen(context: Context, comp: String): Boolean =
+        comp == "fex" && SessionPrefs.fexChoice(context).mode != FexCatalog.AUTO
+
     private fun managed(context: Context, comp: String): Boolean =
         SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO && !(comp == "dxvk" && ComponentsManager.hardwareDxvk(context))
 
-    private fun logLines(context: Context): Sequence<String> {
-        val dir = ComponentsManager.steamLogs(context)
+    private fun logLines(context: Context, dir: File = ComponentsManager.steamLogs(context)): Sequence<String> {
         return sequenceOf("console_log.previous.txt", "console_log.txt").map { File(dir, it) }.filter { it.isFile }
             .flatMap { f -> runCatching { f.readLines() }.getOrDefault(emptyList()).asSequence() }
     }
@@ -105,6 +109,7 @@ object ComponentUpdater {
         val protons = found ?: emptyList()
         if (found != null) handBack(context, state, found)
         judge(context, state, protons, notes)
+        trialFexLinux(context, state, notes)
         ComponentsManager.pinnedAutoDxvk(context)?.let { pinned ->
             runCatching { ComponentsManager.ensureForcedPackages(context) }
                 .onSuccess { if (it != null) Log.i(TAG, it) }.onFailure { Log.w(TAG, "pinned DXVK", it) }
@@ -172,7 +177,9 @@ object ComponentUpdater {
                 }
                 own(state, ls, current)
             }
-            val target = ComponentUpdates.pick(catalog, line, ls.strings("bad"))
+            val target = (if (line.key == FEX_WINDOWS) FexCatalog.windows(FexCatalog.cachedBuilds(context), SessionPrefs.fexChoice(context), ls.strings("bad"))
+                ?.let { file -> catalog.firstOrNull { it.file == file && it.comp == comp } } else null)
+                ?: ComponentUpdates.pick(catalog, line, ls.strings("bad"))
             if (target == null || current == target.file) continue
             val stored = ComponentsManager.isStored(context, target.file)
             if (!stored) {
@@ -332,7 +339,7 @@ object ComponentUpdater {
                 ), list)
                 ls.put("booted", JSONObject(verdict.booted.entries.toList().takeLast(BOOTED_KEPT).associate { it.key to it.value } as Map<*, *>))
                 ls.put("failed", JSONObject(verdict.failed as Map<*, *>))
-                if (verdict.rollBack && managed(context, comp)) rollBack(context, state, protons, comp, key, notes)
+                if (verdict.rollBack && managed(context, comp) && !(key == FEX_WINDOWS && fexChosen(context, comp))) rollBack(context, state, protons, comp, key, notes)
             }
         }
     }
@@ -374,6 +381,63 @@ object ComponentUpdater {
         ls.put("note", note)
         notes += note
         prune(context, state)
+    }
+
+    private fun x86Tool(name: String): Boolean = name.startsWith("Proton ") && "ARM64" !in name
+
+    internal fun fexRuns(x64: List<ComponentUpdates.Launch>, arm64: List<ComponentUpdates.Launch>): List<ComponentUpdates.Launch> =
+        (x64 + arm64.filter { x86Tool(it.tool) }).sortedBy { it.start }
+
+    private fun fexLogs(context: Context): Pair<Sequence<String>, Sequence<String>> =
+        logLines(context, File(SessionPrefs.steamRoot(context, "x86_64"), "logs")) to logLines(context)
+
+    private fun trialFexLinux(context: Context, state: JSONObject, notes: MutableList<String>) {
+        val builds = FexCatalog.cachedBuilds(context)
+        if (builds.isEmpty()) return
+        val ls = state.obj(FEX_LINUX)
+        val (x64, arm64) = fexLogs(context)
+        val mark = ls.optString("logMark")
+        val runs = fexRuns(ComponentUpdates.launches(x64, mark), ComponentUpdates.launches(arm64, mark))
+        if (runs.isNotEmpty()) {
+            ls.put("logMark", runs.maxOf { it.start })
+            val verdict = ComponentUpdates.judge(ComponentUpdates.Trial(
+                ls.optString("current"), ls.optString("previous"), ls.optString("since"),
+                ls.optJSONObject("booted").texts(), ls.optJSONObject("failed").ints(),
+            ), runs)
+            ls.put("booted", JSONObject(verdict.booted.entries.toList().takeLast(BOOTED_KEPT).associate { it.key to it.value } as Map<*, *>))
+            ls.put("failed", JSONObject(verdict.failed as Map<*, *>))
+            if (verdict.rollBack && SessionPrefs.fexChoice(context).mode == FexCatalog.AUTO) {
+                val bad = ls.optString("current")
+                val back = ls.optString("previous")
+                ls.put("bad", JSONArray(ls.strings("bad") + bad)).put("current", back).put("previous", ComponentUpdates.ORIGINAL)
+                    .put("since", fexStamp(x64, arm64)).put("failed", JSONObject())
+                val note = context.getString(R.string.comp_auto_rolled_back, context.getString(R.string.fex_slot_linux), bad, back.ifEmpty { context.getString(R.string.comp_tag_original) })
+                Log.w(TAG, note)
+                ls.put("note", note)
+                notes += note
+            }
+        }
+        if (SessionPrefs.fexChoice(context).mode != FexCatalog.AUTO) return
+        val target = FexCatalog.autoLinux(builds, ls.strings("bad")) ?: return
+        val current = ls.optString("current")
+        if (target.tag == current) return
+        val trial = ls.has("current")
+        ls.put("previous", if (trial) current else target.tag).put("current", target.tag).put("since", fexStamp(x64, arm64)).put("failed", JSONObject())
+        if (trial) notes += context.getString(R.string.comp_auto_updated, context.getString(R.string.fex_slot_linux), target.tag).also { ls.put("note", it) }
+    }
+
+    private fun fexStamp(x64: Sequence<String>, arm64: Sequence<String>): String =
+        (x64 + arm64).mapNotNull { STAMP.find(it)?.groupValues?.get(1) }.maxOrNull() ?: "0"
+
+    fun fexLinux(context: Context): FexCatalog.Pick? {
+        val ls = load(context).optJSONObject(FEX_LINUX) ?: JSONObject()
+        return FexCatalog.linux(FexCatalog.cachedBuilds(context), SessionPrefs.fexChoice(context), ls.optString("current"), ls.optString("previous"), ls.strings("bad"))
+    }
+
+    fun fexLinuxStatus(context: Context): Status? {
+        val pick = fexLinux(context) ?: return null
+        val note = load(context).optJSONObject(FEX_LINUX)?.optString("note").orEmpty()
+        return Status(FEX_LINUX, pick.build.tag, pick.previous?.tag.orEmpty(), listOf(context.getString(R.string.fex_slot_linux)), note)
     }
 
     private fun prune(context: Context, state: JSONObject) {

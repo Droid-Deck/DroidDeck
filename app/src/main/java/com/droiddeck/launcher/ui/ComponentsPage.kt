@@ -108,7 +108,9 @@ const val GPU_TAB = "gpu"
 
 const val PROTON_TAB = "proton"
 
-internal val LAYERS = listOf(GPU_TAB, PROTON_TAB, "dxvk", "vkd3d", "fex")
+const val FEX_TAB = "fexBuilds"
+
+internal val LAYERS = listOf(GPU_TAB, FEX_TAB, PROTON_TAB, "dxvk", "vkd3d", "fex")
 
 internal fun layerStep(current: String, by: Int): String {
     val i = LAYERS.indexOf(current).coerceAtLeast(0)
@@ -171,6 +173,8 @@ fun ComponentsPage(
     compAutoHeld: Set<String> = emptySet(),
     compAutoChecking: Boolean = false,
     onCompMode: (String, String) -> Unit = { _, _ -> },
+    fex: FexBuildsState = FexBuildsState(),
+    fexActions: FexBuildsActions = FexBuildsActions(),
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -432,7 +436,7 @@ fun ComponentsPage(
     var driverShown by remember { mutableStateOf<String?>(null) }
     var driverLeaving by remember { mutableStateOf(false) }
     var driverFrom by remember { mutableStateOf<Origin?>(null) }
-    val slotFocus = remember { mapOf(SLOT_DISPLAY to FocusRequester(), SLOT_RUNTIME to FocusRequester()) }
+    val slotFocus = remember { listOf(SLOT_DISPLAY, SLOT_RUNTIME, SLOT_FEX_LINUX, SLOT_FEX_WINDOWS).associateWith { FocusRequester() } }
     LaunchedEffect(driverPage) {
         val d = driverPage
         if (d != null) { driverLeaving = false; driverShown = d }
@@ -676,6 +680,9 @@ fun ComponentsPage(
         if (l == GPU_TAB) GpuDriversBody(gpu, gpuActions, single, firstRow, slotFocus) { slot, at ->
             driverFrom = Origin(at.translate(-pageAt), 10f * density.density); driverPage = slot
         }
+        else if (l == FEX_TAB) FexBuildsBody(fex, fexActions, single, firstRow, slotFocus) { slot, at ->
+            driverFrom = Origin(at.translate(-pageAt), 10f * density.density); driverPage = slot
+        }
         else Column(Modifier.fillMaxSize()) {
             AnimatedContent(l, transitionSpec = { fadeIn(Motion.tw(240)) togetherWith fadeOut(Motion.tw(160)) }, label = "inUse") { k -> bar(k) }
             val detailScroll = androidx.compose.runtime.key(l) { rememberScrollState() }
@@ -858,7 +865,7 @@ fun ComponentsPage(
                         val tint = rememberUpdatedState(pal.signal)
                         val local = cardsAt[layer]?.translate(-stackAt)
                         Stack(
-                            layer, view, gpu, focus = layerFocus, landed = landed, rings = rings,
+                            layer, view, gpu, fex, focus = layerFocus, landed = landed, rings = rings,
                             onPlaced = { l, r -> cardsAt[l] = r },
                             onFocus = { l -> pick(l) },
                             onOpen = { l ->
@@ -893,7 +900,18 @@ fun ComponentsPage(
         driverShown?.let { d ->
             val body: @Composable () -> Unit = {
                 Box(Modifier.fillMaxSize().background(colors.background).pointerInput(Unit) { detectTapGestures { } }) {
-                    if (d == SLOT_RUNTIME) DriverPage(
+                    if (d == SLOT_FEX_LINUX || d == SLOT_FEX_WINDOWS) {
+                        val linux = d == SLOT_FEX_LINUX
+                        DriverPage(
+                            title = stringResource(if (linux) R.string.fex_slot_linux else R.string.fex_slot_windows), hint = "",
+                            rows = if (linux) fex.linuxRows else fex.windowsRows, selected = if (linux) fex.linuxSelected else fex.windowsSelected,
+                            downloads = emptyList(), status = fex.status, checking = fex.checking, checkedAt = fex.checkedAt, importLabel = null, canRestore = false,
+                            onSelect = if (linux) fexActions.onLinux else fexActions.onWindows, onDelete = {}, onRefresh = fexActions.onRefresh,
+                            onDownload = {}, onImport = {}, onRestore = {}, onBack = { driverPage = null },
+                            installedTitle = stringResource(R.string.fex_builds_group), showAvailable = false,
+                        )
+                    }
+                    else if (d == SLOT_RUNTIME) DriverPage(
                         title = stringResource(R.string.comp_runtime_driver), hint = stringResource(R.string.comp_runtime_driver_hint),
                         rows = gpu.linuxRows, selected = gpu.linuxSelected, downloads = gpu.linuxDownloads,
                         status = gpu.releaseStatus, checking = gpu.checking, checkedAt = gpu.checkedAt, importLabel = stringResource(R.string.comp_import_turnip), canRestore = false,
@@ -994,6 +1012,7 @@ private fun availableRows(l: String, catalog: List<CatalogItem>, snapshot: Snaps
 @Composable
 private fun LayerTitle(l: String): String = when (l) {
     GPU_TAB -> stringResource(R.string.comp_gpu_drivers)
+    FEX_TAB -> stringResource(R.string.fex_builds_title)
     PROTON_TAB -> stringResource(R.string.comp_proton)
     else -> ComponentsManager.LABEL[l] ?: l
 }
@@ -1002,7 +1021,7 @@ private fun Modifier.trackRow(key: String, into: HashMap<String, Rect>): Modifie
 
 @Composable
 private fun Stack(
-    layer: String, view: ComponentsManager.ProtonView?, gpu: GpuDriversState,
+    layer: String, view: ComponentsManager.ProtonView?, gpu: GpuDriversState, fex: FexBuildsState,
     focus: Map<String, FocusRequester>, landed: Map<String, Int>, rings: Map<String, Int>,
     onPlaced: (String, Rect) -> Unit, onFocus: (String) -> Unit, onOpen: (String) -> Unit,
 ) {
@@ -1015,6 +1034,7 @@ private fun Stack(
             title = LayerTitle(l),
             value = when (l) {
                 GPU_TAB -> if (gpu.systemPowerVr) stringResource(R.string.gpu_system_powervr) else gpuCardValue(gpu, auto)
+                FEX_TAB -> fex.summary
                 PROTON_TAB -> (view?.proton?.name ?: "") + " ▾"
                 else -> if (ComponentsManager.runtimeManaged(l, gpu.systemPowerVr)) stringResource(R.string.gpu_system_powervr)
                     else st?.let { if (it.activeFile == null) original else it.inUse } ?: ""
@@ -1029,6 +1049,7 @@ private fun Stack(
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         StackHeading(stringResource(R.string.comp_this_device))
         card(GPU_TAB)
+        card(FEX_TAB)
         Spacer(Modifier.height(6.dp))
         StackHeading(stringResource(R.string.comp_this_proton))
         card(PROTON_TAB)
@@ -1115,7 +1136,7 @@ private fun RowGroup(title: String, content: @Composable ColumnScope.() -> Unit)
 }
 
 @Composable
-private fun AutoComponentBody(label: String, lines: List<ComponentUpdater.Status>, checking: Boolean) {
+internal fun AutoComponentBody(label: String, lines: List<ComponentUpdater.Status>, checking: Boolean) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         PanelTitle(stringResource(R.string.comp_auto_title, label), stringResource(R.string.comp_auto_hint))
