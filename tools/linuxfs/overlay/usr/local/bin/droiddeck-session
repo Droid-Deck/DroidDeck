@@ -2269,11 +2269,11 @@ case $mode in
         fi
       fi
       if [ -n "${dd_seed_pid:-}" ]; then
-        wait "$dd_seed_pid" 2>/dev/null || true
+        while kill -0 "$dd_seed_pid" 2>/dev/null; do wait "$dd_seed_pid" 2>/dev/null || true; done
         dd_seed_pid=
       fi
       if [ -n "${dd_steamvr_pid:-}" ]; then
-        wait "$dd_steamvr_pid" 2>/dev/null || true
+        while kill -0 "$dd_steamvr_pid" 2>/dev/null; do wait "$dd_steamvr_pid" 2>/dev/null || true; done
         dd_steamvr_pid=
       fi
       step "starting the Steam client${DD_STEAM_UI:+ ($DD_STEAM_UI UI)}"
