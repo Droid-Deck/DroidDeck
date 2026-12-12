@@ -4117,6 +4117,13 @@
     <string name="stores_gamejolt_build_open">Deschide pe Game Jolt</string>
     <string name="stores_gamejolt_archive">Arhivele %1$s nu sunt acceptate</string>
     <string name="stores_gamejolt_extract_failed">Descărcarea nu a putut fi extrasă (cod %1$d)</string>
+    <string name="stores_humble_not_owned">Nu este în biblioteca ta Humble</string>
+    <string name="stores_humble_no_build">Nicio descărcare pentru Windows sau Linux pentru acest joc</string>
+    <string name="stores_humble_no_exe">Nu s-a găsit niciun joc Windows în descărcare</string>
+    <string name="stores_humble_no_linux_exe">Nu s-a găsit niciun program Linux x86 în descărcare</string>
+    <string name="stores_humble_no_link">Humble nu a oferit un link de descărcare</string>
+    <string name="stores_humble_download_failed">Humble a răspuns HTTP %1$d</string>
+    <string name="stores_humble_checksum">Descărcarea nu corespunde sumei de control Humble. Încearcă din nou.</string>
     <string name="stores_gamejolt_download_unreachable">Nu s-a putut contacta Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt nu a oferit un link de descărcare</string>
     <string name="stores_gamejolt_section_featured">Recomandate</string>

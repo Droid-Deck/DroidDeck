@@ -4157,6 +4157,13 @@
     <string name="stores_gamejolt_build_open">Otevřít na Game Jolt</string>
     <string name="stores_gamejolt_archive">Archivy %1$s nejsou podporovány</string>
     <string name="stores_gamejolt_extract_failed">Stažený soubor nelze rozbalit (kód %1$d)</string>
+    <string name="stores_humble_not_owned">Není ve vaší knihovně Humble</string>
+    <string name="stores_humble_no_build">Pro tuto hru není ke stažení verze pro Windows ani Linux</string>
+    <string name="stores_humble_no_exe">Ve staženém souboru nebyla nalezena hra pro Windows</string>
+    <string name="stores_humble_no_linux_exe">Ve staženém souboru nebyl nalezen program pro Linux x86</string>
+    <string name="stores_humble_no_link">Humble neposkytl odkaz ke stažení</string>
+    <string name="stores_humble_download_failed">Humble odpověděl HTTP %1$d</string>
+    <string name="stores_humble_checksum">Stažený soubor neodpovídá kontrolnímu součtu Humble. Zkuste to znovu.</string>
     <string name="stores_gamejolt_download_unreachable">Game Jolt není dostupný</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt neposkytl odkaz ke stažení</string>
     <string name="stores_gamejolt_section_featured">Doporučené</string>

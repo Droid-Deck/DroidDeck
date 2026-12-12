@@ -4157,6 +4157,13 @@
     <string name="stores_gamejolt_build_open">Відкрити на Game Jolt</string>
     <string name="stores_gamejolt_archive">Архіви %1$s не підтримуються</string>
     <string name="stores_gamejolt_extract_failed">Не вдалося розпакувати завантаження (код %1$d)</string>
+    <string name="stores_humble_not_owned">Немає у вашій бібліотеці Humble</string>
+    <string name="stores_humble_no_build">Для цієї гри немає завантаження для Windows чи Linux</string>
+    <string name="stores_humble_no_exe">У завантаженні не знайдено гру для Windows</string>
+    <string name="stores_humble_no_linux_exe">У завантаженні не знайдено програму для Linux x86</string>
+    <string name="stores_humble_no_link">Humble не надав посилання для завантаження</string>
+    <string name="stores_humble_download_failed">Humble відповів HTTP %1$d</string>
+    <string name="stores_humble_checksum">Завантаження не збігається з контрольною сумою Humble. Спробуйте ще раз.</string>
     <string name="stores_gamejolt_download_unreachable">Не вдалося зв\'язатися з Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt не надав посилання для завантаження</string>
     <string name="stores_gamejolt_section_featured">Рекомендовані</string>

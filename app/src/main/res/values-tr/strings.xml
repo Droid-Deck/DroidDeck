@@ -4077,6 +4077,13 @@
     <string name="stores_gamejolt_build_open">Game Jolt\'ta aç</string>
     <string name="stores_gamejolt_archive">%1$s arşivleri desteklenmiyor</string>
     <string name="stores_gamejolt_extract_failed">İndirme ayıklanamadı (kod %1$d)</string>
+    <string name="stores_humble_not_owned">Humble kitaplığınızda yok</string>
+    <string name="stores_humble_no_build">Bu oyun için Windows veya Linux indirmesi yok</string>
+    <string name="stores_humble_no_exe">İndirmede Windows oyunu bulunamadı</string>
+    <string name="stores_humble_no_linux_exe">İndirmede x86 Linux programı bulunamadı</string>
+    <string name="stores_humble_no_link">Humble bir indirme bağlantısı vermedi</string>
+    <string name="stores_humble_download_failed">Humble HTTP %1$d yanıtı verdi</string>
+    <string name="stores_humble_checksum">İndirme Humble sağlama toplamıyla eşleşmedi. Tekrar deneyin.</string>
     <string name="stores_gamejolt_download_unreachable">Game Jolt\'a ulaşılamadı</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt bir indirme bağlantısı vermedi</string>
     <string name="stores_gamejolt_section_featured">Öne çıkanlar</string>

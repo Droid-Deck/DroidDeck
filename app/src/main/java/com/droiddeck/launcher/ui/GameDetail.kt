@@ -277,6 +277,7 @@ internal fun GameDetail(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (installed != null && installed.sidecar.store == Store.ITCH) ItchCheckButton(installed)
                             if (installed != null && installed.sidecar.store == Store.GAMEJOLT) GameJoltCheckButton(installed)
+                            if (installed != null && installed.sidecar.store == Store.HUMBLE) HumbleCheckButton(installed)
                             FavoriteButton(favoriteKey)
                             RemoveButton(title, game, installed, a)
                         }
@@ -601,6 +602,14 @@ internal fun GameActions(
                     if (inStore && store == Store.GAMEJOLT && installed != null) {
                         SecondaryButton(stringResource(R.string.stores_view_on, Store.GAMEJOLT.shortLabel)) {
                             openUrl(ctx, item?.storeUrl.orEmpty().ifBlank { GameJoltApi.pageUrl("game", installed.sidecar.id) })
+                        }
+                    }
+                    if (store == Store.HUMBLE && installed != null) HumbleUpdateButton(installed, download == null && StoresState.uninstalling[installed.key] == null)
+                    if (store == Store.HUMBLE && installed != null) HumbleVersionButton(installed, download == null && StoresState.uninstalling[installed.key] == null)
+                    if (inStore && store == Store.HUMBLE && installed != null) {
+                        val itemId = installed.sidecar.extra[com.droiddeck.launcher.stores.humble.HumbleLibrary.ITEM_ID].orEmpty()
+                        SecondaryButton(stringResource(R.string.stores_view_on, Store.HUMBLE.shortLabel)) {
+                            openUrl(ctx, item?.storeUrl.orEmpty().ifBlank { if (itemId.isBlank()) com.droiddeck.launcher.stores.humble.HumbleApi.LIBRARY else "${com.droiddeck.launcher.stores.humble.HumbleApi.LIBRARY}/content/$itemId" })
                         }
                     }
                     if (store == Store.EA && installed != null) EaUpdateButton(installed, download == null && StoresState.uninstalling[installed.key] == null)

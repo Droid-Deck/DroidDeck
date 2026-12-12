@@ -4047,6 +4047,13 @@
     <string name="stores_gamejolt_build_open">Mở trên Game Jolt</string>
     <string name="stores_gamejolt_archive">Không hỗ trợ tệp %1$s</string>
     <string name="stores_gamejolt_extract_failed">Không thể giải nén bản tải xuống (mã %1$d)</string>
+    <string name="stores_humble_not_owned">Không có trong thư viện Humble của bạn</string>
+    <string name="stores_humble_no_build">Trò chơi này không có bản tải xuống cho Windows hoặc Linux</string>
+    <string name="stores_humble_no_exe">Không tìm thấy trò chơi Windows trong bản tải xuống</string>
+    <string name="stores_humble_no_linux_exe">Không tìm thấy chương trình Linux x86 trong bản tải xuống</string>
+    <string name="stores_humble_no_link">Humble không cung cấp liên kết tải xuống</string>
+    <string name="stores_humble_download_failed">Humble trả về HTTP %1$d</string>
+    <string name="stores_humble_checksum">Bản tải xuống không khớp với checksum của Humble. Hãy thử lại.</string>
     <string name="stores_gamejolt_download_unreachable">Không thể kết nối với Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt không cung cấp liên kết tải xuống</string>
     <string name="stores_gamejolt_section_featured">Nổi bật</string>

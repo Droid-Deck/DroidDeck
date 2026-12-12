@@ -4434,6 +4434,13 @@
     <string name="stores_gamejolt_download_no_link">Game Jolt did not give a download link</string>
     <string name="stores_gamejolt_archive">%1$s archives are not supported</string>
     <string name="stores_gamejolt_extract_failed">Could not extract the download (exit %1$d)</string>
+    <string name="stores_humble_not_owned">Not in your Humble library</string>
+    <string name="stores_humble_no_build">No Windows or Linux download for this game</string>
+    <string name="stores_humble_no_exe">No Windows game found in the download</string>
+    <string name="stores_humble_no_linux_exe">No x86 Linux program found in the download</string>
+    <string name="stores_humble_no_link">Humble did not give a download link</string>
+    <string name="stores_humble_download_failed">Humble answered HTTP %1$d</string>
+    <string name="stores_humble_checksum">The download did not match Humble\'s checksum. Try again.</string>
     <string name="stores_gamejolt_section_featured">Featured</string>
     <string name="stores_gamejolt_section_hot">Hot</string>
     <string name="stores_gamejolt_section_best">Best</string>

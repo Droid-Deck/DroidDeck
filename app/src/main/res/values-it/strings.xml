@@ -4116,6 +4116,13 @@
     <string name="stores_gamejolt_build_open">Apri su Game Jolt</string>
     <string name="stores_gamejolt_archive">Gli archivi %1$s non sono supportati</string>
     <string name="stores_gamejolt_extract_failed">Impossibile estrarre il download (codice %1$d)</string>
+    <string name="stores_humble_not_owned">Non è nella tua libreria Humble</string>
+    <string name="stores_humble_no_build">Nessun download per Windows o Linux per questo gioco</string>
+    <string name="stores_humble_no_exe">Nessun gioco Windows trovato nel download</string>
+    <string name="stores_humble_no_linux_exe">Nessun programma Linux x86 trovato nel download</string>
+    <string name="stores_humble_no_link">Humble non ha fornito un link di download</string>
+    <string name="stores_humble_download_failed">Humble ha risposto HTTP %1$d</string>
+    <string name="stores_humble_checksum">Il download non corrisponde al checksum di Humble. Riprova.</string>
     <string name="stores_gamejolt_download_unreachable">Impossibile raggiungere Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt non ha fornito un link di download</string>
     <string name="stores_gamejolt_section_featured">In evidenza</string>

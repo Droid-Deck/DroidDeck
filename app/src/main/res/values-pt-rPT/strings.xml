@@ -4131,6 +4131,13 @@
     <string name="stores_gamejolt_build_open">Abrir no Game Jolt</string>
     <string name="stores_gamejolt_archive">Ficheiros %1$s não são suportados</string>
     <string name="stores_gamejolt_extract_failed">Não foi possível extrair a transferência (código %1$d)</string>
+    <string name="stores_humble_not_owned">Não está na sua biblioteca da Humble</string>
+    <string name="stores_humble_no_build">Nenhuma transferência para Windows ou Linux deste jogo</string>
+    <string name="stores_humble_no_exe">Nenhum jogo de Windows encontrado na transferência</string>
+    <string name="stores_humble_no_linux_exe">Nenhum programa Linux x86 encontrado na transferência</string>
+    <string name="stores_humble_no_link">A Humble não forneceu uma ligação de transferência</string>
+    <string name="stores_humble_download_failed">A Humble respondeu HTTP %1$d</string>
+    <string name="stores_humble_checksum">A transferência não corresponde ao checksum da Humble. Tente novamente.</string>
     <string name="stores_gamejolt_download_unreachable">Não foi possível aceder ao Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">O Game Jolt não forneceu uma ligação de transferência</string>
     <string name="stores_gamejolt_section_featured">Em destaque</string>

@@ -67,8 +67,9 @@ object StoreAccounts {
     fun write(context: Context, store: Store, json: JSONObject) {
         unavailable.remove(store)
         val f = credentialsFile(context, store)
-        if (seal(f, json, retry = store == Store.XBOX || store == Store.ROCKSTAR) == null) {
-            check(store != Store.XBOX && store != Store.ROCKSTAR) { "Android Keystore is unavailable for ${store.label} credentials" }
+        val sealedOnly = store == Store.XBOX || store == Store.ROCKSTAR || store == Store.HUMBLE
+        if (seal(f, json, retry = sealedOnly, required = sealedOnly) == null) {
+            check(!sealedOnly) { "Android Keystore is unavailable for ${store.label} credentials" }
             put(f, json.toString())
         }
     }
@@ -108,7 +109,7 @@ object StoreAccounts {
         return if (at <= 0) name.take(1) + "•••" else name.take(1) + "•••" + name.substring(at)
     }
 
-    private fun seal(f: File, json: JSONObject, retry: Boolean = false): File? {
+    private fun seal(f: File, json: JSONObject, retry: Boolean = false, required: Boolean = false): File? {
         if (keystoreFailed && !retry) return null
         val text = json.toString()
         val envelope = try {
@@ -118,15 +119,27 @@ object StoreAccounts {
             Log.w(TAG, "stores: keystore unavailable (${e.javaClass.simpleName})")
             return null
         }
-        put(f, envelope.toString())
+        val placed = put(f, envelope.toString())
+        check(placed || !required) { "the credentials file could not be replaced" }
         return f
     }
 
-    private fun put(f: File, text: String) {
+    private fun put(f: File, text: String): Boolean {
         val tmp = File(f.path + ".tmp")
         tmp.writeText(text)
         tmp.setReadable(false, false); tmp.setReadable(true, true)
         tmp.setWritable(false, false); tmp.setWritable(true, true)
-        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        return try {
+            replace(tmp, f)
+            true
+        } catch (e: java.io.IOException) {
+            tmp.delete()
+            false
+        }
+    }
+
+    /** One rename(2) over the old file: it is replaced whole or, on failure, left as it was (a non-atomic move deletes it first). */
+    @Volatile internal var replace: (File, File) -> Unit = { from, to ->
+        java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
     }
 }
