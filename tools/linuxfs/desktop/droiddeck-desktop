@@ -179,6 +179,17 @@ fi
 # keeps PackageKit running as root), GeoClue's demo agent (nothing asks for a location) and the
 # global-menu proxy (the panel has no global menu).
 mkdir -p "$HOME/.config/autostart"
+if [ -n "${DDNATV_ROOT:-}" ]; then
+  mkdir -p /etc/xdg/autostart
+  cat > /etc/xdg/autostart/droiddeck-electron-compat.desktop <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=DroidDeck Electron compatibility
+Exec=/usr/local/bin/droiddeck-electron-compat watch
+OnlyShowIn=KDE;
+NoDisplay=true
+ENTRY
+fi
 for entry in org.kde.discover.notifier geoclue-demo-agent gmenudbusmenuproxy; do
   [ -e "$HOME/.config/autostart/$entry.desktop" ] ||
     printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' "$entry" > "$HOME/.config/autostart/$entry.desktop"
