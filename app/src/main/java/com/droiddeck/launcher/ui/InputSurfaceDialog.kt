@@ -3,6 +3,7 @@ package com.droiddeck.launcher.ui
 import android.app.Presentation
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.IntSize
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -365,11 +367,14 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
             (host as? SessionActivity)?.inputWindowClosed(target.displayId)
         }
     }
+    // The primary editor on the session display must match its live viewport, including visible bars.
+    val editorFullscreen = if (host is SessionActivity && role == InputRole.PRIMARY && !remote)
+        host.hidesSessionSystemBars(LocalConfiguration.current.orientation) else true
     // Compose 1.6 custom dialog sizing subtracts system bars even when they are hidden.
     Dialog(onDismissRequest = ::leave, properties = DialogProperties(usePlatformDefaultWidth = true, decorFitsSystemWindows = false)) {
         val editorWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        DisposableEffect(editorWindow) {
-            editorWindow?.prepareInputEditor()
+        DisposableEffect(editorWindow, editorFullscreen) {
+            editorWindow?.prepareInputEditor(editorFullscreen)
             if (host is SessionActivity && role == InputRole.PRIMARY) editorWindow?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             onDispose { }
         }
@@ -652,11 +657,27 @@ private class SurfaceEditorPresentation(private val host: ComponentActivity, dis
 }
 
 @Suppress("DEPRECATION")
-internal fun Window.prepareInputEditor() {
-    addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
+internal fun Window.prepareInputEditor(fullscreen: Boolean = true) {
+    addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    if (fullscreen) addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+    else clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
     setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-    decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-        View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+    extendIntoCutout(fullscreen)
+    decorView.systemUiVisibility = if (fullscreen)
+        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+    else View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+}
+
+internal fun Window.extendIntoCutout(fullscreen: Boolean = true) {
+    if (Build.VERSION.SDK_INT < 28) return
+    attributes = attributes.apply {
+        layoutInDisplayCutoutMode = when {
+            !fullscreen -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            Build.VERSION.SDK_INT >= 30 -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
 }
 
 /**
