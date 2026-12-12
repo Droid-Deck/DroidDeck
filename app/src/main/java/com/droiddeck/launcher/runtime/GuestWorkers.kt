@@ -498,8 +498,9 @@ object GuestWorkers {
      * fds in [stdio] as its 0, 1 and 2. Returns its pid, or -1. Blocks: not for the main thread.
      * [onExit] runs once the process is gone.
      */
-    fun start(context: Context, argv: List<String>, env: List<String>, stdio: List<ParcelFileDescriptor>, onExit: (Int) -> Unit): Int =
-        start(context, argv, env, stdio, IntArray(stdio.size) { it }, onExit)
+    fun start(context: Context, argv: List<String>, env: List<String>, stdio: List<ParcelFileDescriptor>,
+              trackInWatchdog: Boolean = true, onExit: (Int) -> Unit): Int =
+        start(context, argv, env, stdio, IntArray(stdio.size) { it }, false, onExit, trackInWatchdog = trackInWatchdog)
 
     /** As [start], with the fds in [fds] placed at the numbers in [targets]. */
     fun start(context: Context, argv: List<String>, env: List<String>, fds: List<ParcelFileDescriptor>, targets: IntArray,
@@ -515,7 +516,8 @@ object GuestWorkers {
                       guest: Boolean, onExit: (Int) -> Unit, commit: (Int) -> Boolean = { true },
                       confirmed: () -> Boolean = { true }, owner: Int = session,
                       nice: Int = Process.getThreadPriority(Process.myTid()),
-                      testWorker: FrameAcquireWorkerProbe.Qualified? = null): Int {
+                      testWorker: FrameAcquireWorkerProbe.Qualified? = null,
+                      trackInWatchdog: Boolean = true): Int {
         val app = context.applicationContext
         if (guest && owner <= stopped) {
             Log.w(TAG, (if (owner == 0) "a request naming no session" else "session $owner is stopping") +
@@ -574,9 +576,16 @@ object GuestWorkers {
                 release(app, slot)
                 return -1
             }
+            val workerStart = if (trackInWatchdog) HostWatchdog.readStartTicks(pid) else 0L
             // launching, not started yet: an end before the last word is reported only if the launch ran
             val live = synchronized(slots) {
-                (slots[slot.index] === slot && !stopping()).also { if (it) { slot.pid = pid; slot.launching = true } }
+                (slots[slot.index] === slot && !stopping()).also {
+                    if (it) {
+                        slot.pid = pid
+                        slot.launching = true
+                        if (trackInWatchdog) HostWatchdog.trackWorker(slot.index, pid, workerStart)
+                    }
+                }
             }
             if (!live) {
                 Log.w(TAG, "worker ${slot.index} ended, or its session is stopping, before running ${argv.firstOrNull()}")
@@ -729,7 +738,12 @@ object GuestWorkers {
         val removed = synchronized(slots) {
             warm.remove(slot)
             if (slot.launching) slot.endedLaunching = true else report = slot.started
-            (slots[slot.index] === slot).also { if (it) slots[slot.index] = null }
+            (slots[slot.index] === slot).also {
+                if (it) {
+                    slots[slot.index] = null
+                    if (slot.pid > 1) HostWatchdog.clearWorker(slot.index, slot.pid)
+                }
+            }
         }
         if (!removed) return
         runCatching { app.unbindService(slot.connection) }

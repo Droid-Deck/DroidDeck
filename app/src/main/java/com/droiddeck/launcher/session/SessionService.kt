@@ -675,6 +675,7 @@ class SessionService : Service() {
         com.droiddeck.launcher.stores.gog.GogComet.begin()
         com.droiddeck.launcher.stores.StoreLaunchRequests.start(this)
 
+        com.droiddeck.launcher.runtime.HostWatchdog.acquire(this, gen)
         val sessionDir = openSessionFolder()
         try {
             SessionEvents.step("game-environment") {
@@ -1086,10 +1087,12 @@ class SessionService : Service() {
                 Thread({
                     teardown(pid, workerSession = workers)
                     stopLast.forEach { runCatching { it.stop() } }
+                    com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
                 }, "session-teardown").start()
             } else {
                 com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
                 stopLast.forEach { runCatching { it.stop() } }
+                com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
             }
             return
         }
@@ -1214,6 +1217,7 @@ class SessionService : Service() {
                 Log.w(TAG, "stopping ${it.javaClass.simpleName}", e)
             }
         }
+        if (!bridgeLater) com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
         if (ended != null) Thread({ collectSessionArtifacts(ended, endedArch) }, "session-collect").start()
         return if (bridgeLater) bridge else emptyList()
     }
@@ -2862,15 +2866,17 @@ class SessionService : Service() {
                     else com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
                     killGuestLeftovers(ended)
                     stopLast.forEach(::stopPart)
+                    com.droiddeck.launcher.runtime.HostWatchdog.release(stoppedGen)
                     pruneSystemVulkanRuntime()
                     finishSessionStop(status, stoppedGen, collectEnded)
                     if (launcherEnded) importLauncherGames()
                 }, "session-teardown").start()
             } else {
-                Thread({ pruneSystemVulkanRuntime() }, "system-vulkan-prune").start()
                 Thread({
                     com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
                     stopLast.forEach(::stopPart)  // after the guest's programs in workers (see above)
+                    com.droiddeck.launcher.runtime.HostWatchdog.release(stoppedGen)
+                    pruneSystemVulkanRuntime()
                     com.droiddeck.launcher.stores.gog.GogComet.end(stoppedSession)
                     finishSessionStop(status, stoppedGen, collectEnded)
                     if (launcherEnded) importLauncherGames()
