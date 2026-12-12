@@ -1,0 +1,190 @@
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import tempfile
+import threading
+import unittest
+
+from tools.tests.test_usr2_preload import runner
+
+
+HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
+PROBE = r"""
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <dlfcn.h>
+#include <netdb.h>
+#include <stdio.h>
+#include <string.h>
+
+int main(int argc, char **argv) {
+    if (argc != 2) return 1;
+    const char *mode = argv[1];
+    struct addrinfo hints = {0}, *list = NULL;
+    const char *node = "dd.test.invalid", *service = NULL;
+    if (!strcmp(mode, "legacy")) {
+        struct hostent *entry = gethostbyname2(node, AF_INET);
+        if (!entry) return 2;
+        for (char **ip = entry->h_addr_list; *ip; ip++) {
+            char text[INET_ADDRSTRLEN];
+            puts(inet_ntop(AF_INET, *ip, text, sizeof(text)));
+        }
+        return 0;
+    }
+    if (!strcmp(mode, "udp")) hints.ai_protocol = IPPROTO_UDP;
+    if (!strcmp(mode, "service")) service = "dd-test-datagram";
+    if (!strcmp(mode, "missing-service")) service = "dd-service-missing";
+    if (!strcmp(mode, "mapped") || !strcmp(mode, "all") || !strcmp(mode, "numeric")) {
+        hints.ai_family = AF_INET6;
+        hints.ai_socktype = SOCK_STREAM;
+        if (strcmp(mode, "numeric")) hints.ai_flags = AI_V4MAPPED;
+        if (!strcmp(mode, "all")) hints.ai_flags |= AI_ALL;
+        if (!strcmp(mode, "numeric")) node = "127.0.0.1";
+    }
+    if (!strcmp(mode, "canonical")) hints.ai_flags = AI_CANONNAME;
+    int (*resolver)(const char *, const char *, const struct addrinfo *, struct addrinfo **) = getaddrinfo;
+    if (!strncmp(mode, "direct-", 7)) {
+        void *libc = dlopen("libc.so.6", RTLD_LAZY | RTLD_NOLOAD);
+        resolver = libc ? dlsym(libc, "getaddrinfo") : NULL;
+        if (!resolver || resolver == getaddrinfo) return 3;
+        hints.ai_socktype = SOCK_STREAM;
+        if (!strcmp(mode, "direct-ipv4")) hints.ai_family = AF_INET;
+    }
+    int rc = resolver(node, service, &hints, &list);
+    if (rc) {
+        puts(rc == EAI_AGAIN ? "again" : rc == EAI_NONAME ? "noname" :
+             rc == EAI_ADDRFAMILY ? "family" : rc == EAI_SERVICE ? "service" : gai_strerror(rc));
+        return 0;
+    }
+    for (struct addrinfo *a = list; a; a = a->ai_next) {
+        char text[INET6_ADDRSTRLEN];
+        const void *ip = a->ai_family == AF_INET ?
+            (const void *)&((struct sockaddr_in *)a->ai_addr)->sin_addr :
+            (const void *)&((struct sockaddr_in6 *)a->ai_addr)->sin6_addr;
+        printf("%s %d %s\n", inet_ntop(a->ai_family, ip, text, sizeof(text)), a->ai_socktype,
+               a->ai_canonname ? a->ai_canonname : "-");
+    }
+    freeaddrinfo(list);
+    return 0;
+}
+"""
+
+
+def address_reply(*addresses):
+    families = bytes(10 if ":" in ip else 2 for ip in addresses)
+    packed = b"".join(socket.inet_pton(socket.AF_INET6 if ":" in ip else socket.AF_INET, ip)
+                      for ip in addresses)
+    return struct.pack("<6i", 2, 1, len(addresses), len(packed), 0, 0) + packed + families
+
+
+class NativeGuestDnsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cc, cls.prefix = runner()
+        if cls.cc is None:
+            raise unittest.SkipTest("no aarch64 compiler and runner")
+        work = tempfile.TemporaryDirectory(dir="/tmp")
+        cls.addClassCleanup(work.cleanup)
+        base = Path(work.name)
+        cls.root = base / "root"
+        (cls.root / "etc").mkdir(parents=True)
+        (cls.root / "etc/services").write_text("dd-test-datagram 44678/udp\n")
+        (cls.root / "run/nscd").mkdir(parents=True)
+        cls.socket_path = cls.root / "run/nscd/socket"
+        cls.probe, cls.hook = base / "probe", base / "hook.so"
+        cls.browser = base / "steamwebhelper"
+        cls.browser.symlink_to(cls.probe)
+        (base / "libnss_droiddeck_android.so.2").symlink_to(cls.hook)
+        source = base / "probe.c"
+        source.write_text(PROBE)
+        subprocess.run(["bash", str(HOOK_BUILD), str(cls.hook), cls.cc], check=True)
+        subprocess.run([cls.cc, "-O2", "-o", str(cls.probe), str(source), "-ldl"], check=True)
+
+    def run_probe(self, mode, reply=None):
+        requests = []
+        errors = []
+        server = None
+        worker = None
+        if reply is not None:
+            server = socket.socket(socket.AF_UNIX)
+            server.settimeout(4)
+            server.bind(str(self.socket_path))
+            server.listen()
+
+            def answer():
+                try:
+                    connection, _ = server.accept()
+                    with connection, connection.makefile("rb") as request:
+                        connection.settimeout(3)
+                        version, kind, size = struct.unpack("<3i", request.read(12))
+                        requests.append((version, kind, request.read(size)))
+                        connection.sendall(reply)
+                except Exception as exc:
+                    errors.append(exc)
+
+            worker = threading.Thread(target=answer, daemon=True)
+            worker.start()
+
+        hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook)}
+        direct = mode.startswith("direct-")
+        if direct:
+            hook_env["LD_LIBRARY_PATH"] = str(self.hook.parent)
+        env = {k: v for k, v in os.environ.items() if k not in hook_env}
+        cmd = list(self.prefix)
+        if cmd:
+            for k, v in hook_env.items():
+                cmd += ["-E", f"{k}={v}"]
+        else:
+            env.update(hook_env)
+        try:
+            out = subprocess.run(cmd + [str(self.browser if direct else self.probe), mode], env=env, text=True,
+                                 capture_output=True, check=True, timeout=8)
+            if worker:
+                worker.join(timeout=5)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(errors, errors)
+                self.assertEqual([(2, 14, b"dd.test.invalid\0")], requests)
+            return out.stdout.splitlines()
+        finally:
+            if server:
+                server.close()
+                self.socket_path.unlink(missing_ok=True)
+
+    def test_keeps_all_addresses_and_transport_variants(self):
+        reply = address_reply("192.0.2.10", "192.0.2.11", "2001:db8::1")
+        all_rows = self.run_probe("unspecified", reply)
+        self.assertTrue({"192.0.2.10 1 -", "192.0.2.10 2 -", "192.0.2.11 1 -",
+                         "192.0.2.11 2 -", "2001:db8::1 1 -", "2001:db8::1 2 -"}.issubset(all_rows))
+        self.assertEqual(["192.0.2.10 2 -", "192.0.2.11 2 -", "2001:db8::1 2 -"],
+                         self.run_probe("udp", reply))
+        self.assertEqual(self.run_probe("udp", reply), self.run_probe("service", reply))
+        self.assertEqual(["192.0.2.10", "192.0.2.11"], self.run_probe("legacy", reply))
+        rows = self.run_probe("canonical", reply)
+        self.assertTrue(rows[0].endswith(" dd.test.invalid"))
+        self.assertTrue(all(row.endswith(" -") for row in rows[1:]))
+
+    def test_steam_browser_uses_android_even_when_calling_glibc_directly(self):
+        reply = address_reply("192.0.2.10", "192.0.2.11", "2001:db8::1")
+        self.assertEqual({"192.0.2.10 1 -", "192.0.2.11 1 -", "2001:db8::1 1 -"},
+                         set(self.run_probe("direct-unspecified", reply)))
+        self.assertEqual({"192.0.2.10 1 -", "192.0.2.11 1 -"},
+                         set(self.run_probe("direct-ipv4", reply)))
+        self.assertEqual(["again"], self.run_probe("direct-unspecified"))
+        self.assertEqual(["noname"], self.run_probe("direct-unspecified", struct.pack("<6i", 2, 0, 0, 0, 0, 1)))
+
+    def test_v4mapped_follows_family_flags(self):
+        self.assertEqual(["::ffff:192.0.2.10 1 -"], self.run_probe("mapped", address_reply("192.0.2.10")))
+        reply = address_reply("2001:db8::1", "192.0.2.10")
+        self.assertEqual(["2001:db8::1 1 -"], self.run_probe("mapped", reply))
+        self.assertEqual(["2001:db8::1 1 -", "::ffff:192.0.2.10 1 -"], self.run_probe("all", reply))
+
+    def test_temporary_truncated_and_definitive_failures(self):
+        self.assertEqual(["again"], self.run_probe("udp"))
+        self.assertEqual(["again"], self.run_probe("service"))
+        self.assertEqual(["service"], self.run_probe("missing-service"))
+        self.assertEqual(["again"], self.run_probe("udp", struct.pack("<6i", 2, 0, 0, 0, 0, 2)))
+        self.assertEqual(["again"], self.run_probe("udp", address_reply("192.0.2.10", "192.0.2.11")[:-1]))
+        self.assertEqual(["noname"], self.run_probe("udp", struct.pack("<6i", 2, 0, 0, 0, 0, 1)))
+        self.assertEqual(["family"], self.run_probe("numeric"))

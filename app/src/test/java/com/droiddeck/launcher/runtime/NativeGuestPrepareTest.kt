@@ -66,6 +66,19 @@ class NativeGuestPrepareTest {
     }
 
     @Test
+    fun theBrowserNameServiceUsesTheSameHookAfterRestaging() {
+        val (root, _) = rootWithUnpatchedLoader()
+        val hook = NativeGuest.hook(root).apply { writeText("initial") }
+        val module = File(hook.parentFile, "libnss_droiddeck_android.so.2")
+        NativeGuest.prepareNameService(root)
+        assertEquals(hook.toPath().fileName, Files.readSymbolicLink(module.toPath()))
+        val updated = File(hook.parentFile, "new-hook").apply { writeText("updated") }
+        Files.move(updated.toPath(), hook.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        NativeGuest.prepareNameService(root)
+        assertEquals("updated", module.readText())
+    }
+
+    @Test
     fun anAlreadyPreparedLoaderIsNotRewritten() {
         val (root, loader) = rootWithUnpatchedLoader()
         NativeGuest.processBuilder(ApplicationProvider.getApplicationContext(), root, emptyList(), listOf("/usr/bin/true"))

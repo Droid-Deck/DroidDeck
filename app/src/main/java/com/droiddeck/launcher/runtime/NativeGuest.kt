@@ -192,7 +192,27 @@ object NativeGuest {
         if (relinked > 0) android.util.Log.i(TAG, "native userland: $relinked absolute symlinks made relative")
         val patched = patchForSeccomp(root)
         if (patched > 0) android.util.Log.i(TAG, "native userland: $patched system call sites in ld.so and libc answer Android's blocked calls")
+        prepareNameService(root)
         syncLibraryDirs(root)
+    }
+
+    // glibc loads name-service modules by filename. Use the already loaded guest hook
+    // as the module so both entry points share the same private Android resolver.
+    internal fun prepareNameService(root: File) {
+        val hook = hook(root).toPath()
+        if (!Files.isRegularFile(hook)) return
+        val module = hook.resolveSibling("libnss_droiddeck_android.so.2")
+        runCatching {
+            if (Files.isSymbolicLink(module) && Files.readSymbolicLink(module) == hook.fileName) return
+            val staged = module.resolveSibling(".${module.fileName}.staged")
+            Files.deleteIfExists(staged)
+            try {
+                Files.createSymbolicLink(staged, hook.fileName)
+                Files.move(staged, module, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                Files.deleteIfExists(staged)
+            }
+        }.onFailure { android.util.Log.w(TAG, "Could not stage the Android name service for Steam's browser", it) }
     }
 
     /** See [ElfSeccompPatch]: the linker and libc must survive Android's seccomp filter before the hook loads. */
