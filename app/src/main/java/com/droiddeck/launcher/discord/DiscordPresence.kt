@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
 /** Shows the game running in a session as the user's Discord status, through the Discord app on this device. */
 object DiscordPresence {
     /** The Discord application the status is published as; its name is the "Playing ..." line outside a game. */
-    const val APPLICATION_ID = 0L
+    const val APPLICATION_ID = 1559596981876432946L
 
     val available: Boolean get() = APPLICATION_ID != 0L
 
@@ -88,6 +88,7 @@ object DiscordPresence {
             .put("large_text", status.game ?: "DroidDeck")
         if (art != null) assets.put("small_image", ICON).put("small_text", "DroidDeck")
         val activity = JSONObject()
+            .put("name", "DroidDeck")
             .put("type", 0)
             .put("timestamps", JSONObject().put("start", since))
             .put("assets", assets)
