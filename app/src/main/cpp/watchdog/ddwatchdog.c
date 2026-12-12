@@ -291,7 +291,10 @@ static void sweep_all(const struct dd_watchdog_table *table, const char *proc_ro
             if (dry_run_fd >= 0) {
                 char line[32];
                 int n = snprintf(line, sizeof(line), "%d\n", p->pid);
-                if (n > 0) (void)write(dry_run_fd, line, (size_t)n);
+                if (n > 0) {
+                    ssize_t written = write(dry_run_fd, line, (size_t)n);
+                    (void)written;
+                }
                 killed++;
                 continue;
             }
