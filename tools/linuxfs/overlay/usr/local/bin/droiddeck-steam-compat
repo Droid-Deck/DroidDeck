@@ -1494,7 +1494,8 @@ class Helper:
                 current, installed, listed, default,
                 COMPAT["followers"](state, current), native, picks, overrides,
                 prior_auto.keys(), native_choices, tools,
-                needs_fex=lambda app: COMPAT["linux_build_needs_fex"](self.steam_root, app))
+                needs_fex=lambda app: live_tools.get(app) not in self.known - {COMPAT["FEX_TOOL"]} and
+                COMPAT["linux_build_needs_fex"](self.steam_root, app))
             changes = dict(moved, **changes)
             for app, tool in sorted(changes.items(), key=lambda item: COMPAT["app_order"](item[0])):
                 if tool == COMPAT["FEX_TOOL"] and live_tools.get(app) == tool:

@@ -636,8 +636,22 @@ class ReconcileTest(unittest.TestCase):
             self.assertEqual(page.sets, [(app, fex)])
             self.assertEqual(state["native_choices"], [app])
             state = self.reconcile(page)
+            self.assertEqual(page.sets, [(app, fex)])
+            (self.steam / "config/config.vdf").write_text(
+                '"InstallConfigStore" { "Software" { "Valve" { "Steam" { '
+                '"CompatToolMapping" { "0" { "name" "%s" } "%s" { "name" "%s" } } } } } }' % (TOOL, app, fex))
+            state = self.reconcile(page)
         self.assertEqual(page.sets, [(app, fex)])
         self.assertNotIn(app, state["auto"])
+        self.assertEqual(state["native_choices"], [app])
+
+    def test_a_tool_picked_live_for_a_native_choice_needing_fex_is_kept(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        page.mapping[app] = TOOL_11
+        with mock.patch.dict(COMPAT, {"linux_build_needs_fex": lambda _root, game: game == app}):
+            self.reconcile(page)
+        self.assertEqual(page.sets, [])
+        self.assertEqual(page.mapping[app], TOOL_11)
 
     def test_a_native_choice_with_an_arm64_linux_build_stays_native(self):
         app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})

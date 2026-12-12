@@ -1087,7 +1087,7 @@ def linux_build_needs_fex(steam_root, app):
     if not entry or not entry["installdir"]:
         return False
     programs = [option["executable"].replace("\\", "/").lstrip("/") for option in entry["launch_options"]
-                if "linux" in option["oslist"]]
+                if not option["oslist"] or "linux" in option["oslist"]]
     for manifest in manifest_paths(steam_root, app):
         folder = os.path.join(os.path.dirname(manifest), "common", entry["installdir"])
         found = [path for path in (os.path.join(folder, program) for program in programs) if os.path.isfile(path)]
@@ -1339,6 +1339,9 @@ def plan_mapping(current, installed, runnable, default, auto, native=None, picks
         target = native.get(app, default)
         if not name and (app in native_choices or (app in current and app in FEX_DEFAULT_APPS)):
             target = NATIVE_CHOICE
+        elif name == FEX_TOOL and app in native_choices and needs_fex and needs_fex(app):
+            kept[app] = NATIVE_CHOICE
+            continue
         stale = unrunnable(name, runnable) or name.lower() in removed
         if name and not stale and (mine is None or name != mine):
             continue
