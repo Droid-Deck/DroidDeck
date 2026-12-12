@@ -1010,6 +1010,7 @@ class SessionService : Service() {
             abandonStart(gen, sessionDir)
             return
         }
+        com.droiddeck.launcher.runtime.HostWatchdog.awaitReady()
         val started = ArrayList<SessionPart>()
         try {
             for (part in components.toList()) {
@@ -1195,18 +1196,23 @@ class SessionService : Service() {
         gen: Int, sessionDir: File, started: List<SessionPart> = emptyList(), bridgeLater: Boolean = false,
     ): List<SessionPart> {
         val (ended, endedArch) = synchronized(stopLock) {
-            if (gen != sessionGen || SessionState.running) return emptyList()
-            components.clear()
-            GpuClockPin.stop(this)
-            GameThreadHints.stop()
-            runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
-            com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
-            MemoryLog.stop()
-            val ended = synchronized(SessionPaths) {
-                if (SessionPaths.current() == sessionDir) SessionPaths.take() else null
+            if (gen != sessionGen || SessionState.running) null
+            else {
+                components.clear()
+                GpuClockPin.stop(this)
+                GameThreadHints.stop()
+                runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
+                com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
+                MemoryLog.stop()
+                val ended = synchronized(SessionPaths) {
+                    if (SessionPaths.current() == sessionDir) SessionPaths.take() else null
+                }
+                if (ended != null) SessionArtifacts.collectionStarted(ended)
+                ended to SessionState.steamClientArch
             }
-            if (ended != null) SessionArtifacts.collectionStarted(ended)
-            ended to SessionState.steamClientArch
+        } ?: run {
+            if (!bridgeLater) com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
+            return emptyList()
         }
         val (stopFirst, bridge) = com.droiddeck.launcher.gpu.VkBridgeComponent.stopOrder(started)
         val stopNow = if (bridgeLater) stopFirst else stopFirst + bridge

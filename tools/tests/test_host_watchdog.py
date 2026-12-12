@@ -200,10 +200,13 @@ class HostWatchdogTest(unittest.TestCase):
             # Dead main app pid=1000 (start=100)
             f, mm = make_table(table, host_pid=1000, host_uid=uid, host_start=100)
             try:
-                # Worker 2000 (live, start=200), worker 3000 (dead, start=300), worker 4000 (PID reused, old start=400)
+                # Worker 2000 (live, start=200), worker 3000 (dead, start=300), worker 4000 (PID reused, old start=400),
+                # worker 5000 (unknown start=0, PID reused by live process), worker 6000 (unknown start=0, dead)
                 set_slot(mm, 0, 2000, 200)
                 set_slot(mm, 1, 3000, 300)
                 set_slot(mm, 2, 4000, 400)
+                set_slot(mm, 3, 5000, 0)
+                set_slot(mm, 4, 6000, 0)
 
                 # Surviving double-forked child of dead host app (cgroup v2)
                 write_fake_proc(proc_root, 1050, "proot-orphan", "S", 1, 150, f"0::/uid_{uid}/pid_1000\n")
@@ -217,6 +220,13 @@ class HostWatchdogTest(unittest.TestCase):
                 write_fake_proc(proc_root, 4000, "reused-app", "S", 1, 900, f"0::/uid_{uid}/pid_4000\n")
                 write_fake_proc(proc_root, 4060, "reused-child", "S", 4000, 950, f"0::/uid_{uid}/pid_4000\n")
                 write_fake_proc(proc_root, 4050, "old-orphan", "S", 1, 450, f"0::/uid_{uid}/pid_4000\n")
+                # Unknown-start worker 5000: live process at 5000 must not be killed by PID alone, only pre-reuse orphan 5050
+                write_fake_proc(proc_root, 5000, "unrelated-5000", "S", 1, 900, f"0::/uid_{uid}/pid_5000\n")
+                write_fake_proc(proc_root, 5060, "unrelated-child", "S", 5000, 950, f"0::/uid_{uid}/pid_5000\n")
+                write_fake_proc(proc_root, 5050, "old-5000-orphan", "S", 1, 250, f"0::/uid_{uid}/pid_5000\n")
+                # Unknown-start dead worker 6000: orphan after host_start killed, process predating host_start spared
+                write_fake_proc(proc_root, 6050, "dead-6000-orphan", "S", 1, 250, f"0::/uid_{uid}/pid_6000\n")
+                write_fake_proc(proc_root, 6040, "pre-host-proc", "S", 1, 50, f"0::/uid_{uid}/pid_6000\n")
                 # Unrelated processes: newly restarted DroidDeck main app & different UID
                 write_fake_proc(proc_root, 9000, "new-droiddeck", "S", 1, 1000, f"0::/uid_{uid}/pid_9000\n")
                 write_fake_proc(proc_root, 9100, "other-uid", "S", 1, 250, "0::/uid_10149/pid_2000\n")
@@ -229,7 +239,7 @@ class HostWatchdogTest(unittest.TestCase):
                     timeout=5,
                 )
                 killed = {int(line) for line in res.stdout.decode().splitlines() if line.strip()}
-                self.assertEqual({1050, 2000, 2050, 3050, 4050}, killed)
+                self.assertEqual({1050, 2000, 2050, 3050, 4050, 5050, 6050}, killed)
             finally:
                 mm.close()
                 f.close()

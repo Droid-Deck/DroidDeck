@@ -14,6 +14,8 @@ import java.io.RandomAccessFile
 import java.nio.ByteOrder
 import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Keeps a dedicated host-liveness watchdog process running while a session is active so that
@@ -36,10 +38,12 @@ object HostWatchdog {
     private const val QUIT_BYTE = 'Q'.code
     private const val MAX_RESTARTS = 4
     private const val STOP_WAIT_MS = 300L
+    private const val READY_WAIT_MS = 2000L
     private val RESTART_DELAYS_MS = longArrayOf(250L, 1000L, 2000L, 4000L)
 
     private class Running(
         val id: Long,
+        val ready: CountDownLatch = CountDownLatch(1),
         var pid: Int = -1,
         var pipeWrite: ParcelFileDescriptor? = null,
         var pipeStream: OutputStream? = null,
@@ -88,6 +92,13 @@ object HostWatchdog {
         }
     }
 
+    /** Waits for the in-flight watchdog launch to settle before starting session components. */
+    fun awaitReady(timeoutMs: Long = READY_WAIT_MS): Boolean {
+        val run = synchronized(lock) { current } ?: return false
+        return runCatching { run.ready.await(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false) &&
+            synchronized(lock) { current === run && run.pid > 1 && !run.stopping }
+    }
+
     fun release(generation: Int) {
         val toStop: Running?
         synchronized(lock) {
@@ -127,6 +138,7 @@ object HostWatchdog {
     fun trackChild(pid: Int) {
         if (pid <= 1) return
         val startTicks = readStartTicks(pid)
+        if (startTicks <= 0L) return
         synchronized(tableLock) {
             val buf = tableBuf ?: return
             var target = -1
@@ -218,8 +230,9 @@ object HostWatchdog {
         val ownPid = Process.myPid()
         cleanStaleTableFiles(dir, ownPid) { pid -> File("/proc/$pid").exists() }
         val file = File(dir, "watchdog-$ownPid-${++tableSeq}.bin")
+        var raf: RandomAccessFile? = null
         try {
-            val raf = RandomAccessFile(file, "rw")
+            raf = RandomAccessFile(file, "rw")
             raf.setLength(TABLE_BYTES.toLong())
             val buf = raf.channel.map(FileChannel.MapMode.READ_WRITE, 0, TABLE_BYTES.toLong())
             initTableBuffer(buf, ownPid, Process.myUid(), readStartTicks(ownPid))
@@ -234,9 +247,11 @@ object HostWatchdog {
                 tableBuf = buf
             }
             tableRaf = raf
+            raf = null
             tableFile = file
         } catch (e: Exception) {
             Log.w(TAG, "could not map watchdog table ${file.path}", e)
+            runCatching { raf?.close() }
             runCatching { file.delete() }
         }
     }
@@ -258,26 +273,30 @@ object HostWatchdog {
     }
 
     private fun launch(app: Context, run: Running, file: File) {
-        val binary = File(app.applicationInfo.nativeLibraryDir, BINARY)
-        if (!binary.isFile) {
-            Log.w(TAG, "watchdog binary missing at ${binary.path}")
-            synchronized(lock) { if (current === run) current = null }
-            return
-        }
-        val argv = listOf(binary.absolutePath, "--table", file.absolutePath)
-        val env = listOf("PATH=/system/bin")
+        try {
+            val binary = File(app.applicationInfo.nativeLibraryDir, BINARY)
+            if (!binary.isFile) {
+                Log.w(TAG, "watchdog binary missing at ${binary.path}")
+                synchronized(lock) { if (current === run) current = null }
+                return
+            }
+            val argv = listOf(binary.absolutePath, "--table", file.absolutePath)
+            val env = listOf("PATH=/system/bin")
 
-        var started = false
-        if (GuestWorkers.enabled(app)) {
-            started = launchInWorker(app, run, argv, env)
-        }
-        if (!started && !run.stopping) {
-            started = launchDirect(run, argv)
-        }
-        if (!started) {
-            Log.w(TAG, "could not start host watchdog")
-            synchronized(lock) { if (current === run) current = null }
-            return
+            var started = false
+            if (GuestWorkers.enabled(app)) {
+                started = launchInWorker(app, run, argv, env)
+            }
+            if (!started && !run.stopping) {
+                started = launchDirect(run, argv)
+            }
+            if (!started) {
+                Log.w(TAG, "could not start host watchdog")
+                synchronized(lock) { if (current === run) current = null }
+                return
+            }
+        } finally {
+            run.ready.countDown()
         }
 
         val abandon = synchronized(lock) { run.stopping || current !== run || activeGenerations.isEmpty() }

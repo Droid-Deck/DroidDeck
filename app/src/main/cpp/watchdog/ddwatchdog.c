@@ -226,6 +226,7 @@ static void sweep_all(const struct dd_watchdog_table *table, const char *proc_ro
     if (nowners == 0) return;
 
     uint32_t host_uid = table->host_uid;
+    uint64_t host_start = table->host_start;
     int max_rounds = dry_run_fd >= 0 ? 1 : DD_WATCHDOG_MAX_ROUNDS;
 
     for (int round = 0; round < max_rounds; round++) {
@@ -234,15 +235,16 @@ static void sweep_all(const struct dd_watchdog_table *table, const char *proc_ro
         if (!snapshot_procs(proc_root, host_uid, &procs, &nprocs)) break;
 
         for (size_t k = 0; k < nowners; k++) {
-            owners[k].reused_start = 0;
             struct proc_entry *p = find_proc(procs, nprocs, owners[k].pid);
             if (!p) continue;
-            if (owners[k].start_ticks == 0 || p->start_ticks == owners[k].start_ticks) {
+            if (owners[k].start_ticks > 0 && p->start_ticks == owners[k].start_ticks) {
+                owners[k].reused_start = 0;
                 p->seed_mark = 1;
                 if (!owners[k].is_host && p->state != 'Z' && p->state != 'X') {
                     p->kill_mark = 1;
                 }
-            } else {
+            } else if (owners[k].reused_start == 0 || p->start_ticks < owners[k].reused_start) {
+                // Keep the earliest replacement boundary across rounds even if the replacement exits.
                 owners[k].reused_start = p->start_ticks;
             }
         }
@@ -253,14 +255,15 @@ static void sweep_all(const struct dd_watchdog_table *table, const char *proc_ro
             if (p->state == 'Z' || p->state == 'X') continue;
             for (size_t k = 0; k < nowners; k++) {
                 if (p->cgroup_owner != owners[k].pid) continue;
+                uint64_t min_start = owners[k].start_ticks > 0 ? owners[k].start_ticks : host_start;
                 if (owners[k].reused_start == 0) {
-                    if (owners[k].start_ticks == 0 || p->start_ticks >= owners[k].start_ticks) {
+                    if (min_start == 0 || p->start_ticks >= min_start) {
                         p->kill_mark = 1;
                         p->seed_mark = 1;
                     }
                 } else {
                     // Only kill pre-reuse orphans in the cgroup; never touch the newer process or its children.
-                    if (p->start_ticks >= owners[k].start_ticks && p->start_ticks < owners[k].reused_start) {
+                    if (p->start_ticks >= min_start && p->start_ticks < owners[k].reused_start) {
                         p->kill_mark = 1;
                         p->seed_mark = 1;
                     }
