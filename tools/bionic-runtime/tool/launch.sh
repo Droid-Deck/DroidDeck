@@ -201,10 +201,10 @@ case "$KEEP" in *" mesa_glthread "*) ;; *) export mesa_glthread=false ;; esac
 
 # egl/ first: the layer's own lib/ carries a Wayland-only Mesa EGL of the same names, which winex11 cannot use
 LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
-PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so
-case "${DD_SEMPOOL:-}" in ""|0) ;; *) PRELOAD=$PRELOAD:$PACK/preload/libsempool.so ;; esac
-PRELOAD=$PRELOAD:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
-WINE_PRELOAD=$PRELOAD
+SEMPOOL=
+case "${DD_SEMPOOL:-}" in ""|0) ;; *) SEMPOOL=$PACK/preload/libsempool.so: ;; esac
+PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
+WINE_PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$SEMPOOL$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
 wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$WINE_PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
 wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/bin/wineserver" "$@"; }
 
