@@ -309,9 +309,11 @@ collect_steam_logs() {
   [ -n "${DD_DEBUG_DIR:-}" ] || return 0
   local sync_store=$HOME/.local/share/droiddeck-esync sync_file
   if [ -d "$sync_store" ] && mkdir -p "$DD_DEBUG_DIR/droiddeck-esync" 2>/dev/null; then
+    local sync_files=()
     for sync_file in launches.log tools.tsv wanted.tsv prefixes.json; do
-      [ -f "$sync_store/$sync_file" ] && cp "$sync_store/$sync_file" "$DD_DEBUG_DIR/droiddeck-esync/" 2>/dev/null
+      [ -f "$sync_store/$sync_file" ] && sync_files+=("$sync_store/$sync_file")
     done
+    [ "${#sync_files[@]}" = 0 ] || cp "${sync_files[@]}" "$DD_DEBUG_DIR/droiddeck-esync/" 2>/dev/null
   fi
   local fex_state=$HOME/.local/share/droiddeck-fex
   if [ -d "$fex_state" ] && mkdir -p "$DD_DEBUG_DIR/droiddeck-fex" 2>/dev/null; then
@@ -636,8 +638,7 @@ prepare_arm_client() {
     [ -L "$link" ] && [ "$link" -ef "$steam_root/linux$sdk" ] || ln -sfn "$steam_root/linux$sdk" "$link"
   done
   if [ -f "${DD_X64_HOME:-$HOME/.droiddeck-x64}/.local/share/Steam/local.vdf" ]; then
-    droiddeck-steam-x64 --sync-login || true
-    droiddeck-steam-x64 --share || true
+    droiddeck-steam-x64 --sync-login-share || true
   fi
   return 0
 }
@@ -1790,7 +1791,9 @@ case $mode in
       [ "$setup_status" = 0 ] || steam_setup_failed "$setup_status"
       unset DD_ARM_WORKER DD_ARM_SETUP
     fi
-    [ -z "${seed_redists:-}" ] || wait "$seed_redists" || true
+    if [ -n "${seed_redists:-}" ]; then
+      while kill -0 "$seed_redists" 2>/dev/null; do wait "$seed_redists" 2>/dev/null || true; done
+    fi
     _dd_compat_env=(env -u LD_LIBRARY_PATH -u STEAM_RUNTIME -u STEAM_STEAMRT_RECURSION_GUARD)
     [ "${LD_LIBRARY_PATH+x}" ] && _dd_compat_env+=("LD_LIBRARY_PATH=$LD_LIBRARY_PATH")
     [ "${STEAM_RUNTIME+x}" ] && _dd_compat_env+=("STEAM_RUNTIME=$STEAM_RUNTIME")
@@ -2288,7 +2291,7 @@ case $mode in
           break
         fi
         kill -0 "$ime_ibus_pid" 2>/dev/null || break
-        nap 0.1
+        nap 0.03
       done
       unset _ime_deadline
       if [ "$ime_ready" = 1 ]; then
