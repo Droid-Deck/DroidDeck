@@ -179,6 +179,11 @@
     <string name="user_apps_progress">%1$s · %2$s</string>
     <string name="user_apps_progress_percent">%1$s · %2$s · %3$d%%</string>
     <string name="user_apps_starting">Starting…</string>
+    <string name="linux_app_shortcut_unsupported">This launcher cannot add shortcuts to the home screen.</string>
+    <string name="linux_app_shortcut_failed">Could not add the app shortcut to the home screen.</string>
+    <string name="linux_app_shortcut_invalid">This Linux app shortcut is invalid.</string>
+    <string name="linux_app_shortcut_missing">The app for this shortcut is no longer registered in DroidDeck.</string>
+    <string name="linux_app_shortcut_session_busy">Another launch or session switch is in progress. Try again when it finishes.</string>
     <string name="user_apps_added">%1$s added</string>
     <string name="user_apps_removed">%1$s removed</string>
     <string name="user_apps_back">Desktop</string>
