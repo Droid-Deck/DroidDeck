@@ -821,7 +821,9 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         refreshReleaseRows()
         Thread({
             val problem = try {
-                installAsset(asset) { pct -> ui.post { releaseProgress[assetId] = pct; refreshReleaseRows() } }
+                installAsset(asset, deferSelection = true) { pct ->
+                    ui.post { releaseProgress[assetId] = pct; refreshReleaseRows() }
+                }
                 null
             } catch (e: IllegalArgumentException) {
                 e.message

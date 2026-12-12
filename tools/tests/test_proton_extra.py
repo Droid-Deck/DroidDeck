@@ -27,6 +27,12 @@ def droiddeck_release(ver, prerelease=False, draft=False):
             "assets": [asset(stem + ".build-info.json"), asset(stem + ".sha512sum"), asset(stem + ".tar.gz")]}
 
 
+def write_proton_executable(directory):
+    executable = directory / "proton"
+    executable.write_text("#!/bin/sh\nexit 0\n")
+    executable.chmod(0o755)
+
+
 class ProtonExtraTest(unittest.TestCase):
     def test_sources_and_their_arm64_assets(self):
         self.assertEqual(list(EXTRA["SOURCES"]), ["ge", "cachyos", "droiddeck", "bionic"])
@@ -92,7 +98,7 @@ class ProtonExtraTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "src" / "DroidDeck-Proton 11-7.5"
             (src / "files/bin").mkdir(parents=True)
-            (src / "proton").write_text("#!/usr/bin/python3\n")
+            write_proton_executable(src)
             (src / "toolmanifest.vdf").write_text('"manifest" { "commandline" "/proton %verb%" }')
             (src / "compatibilitytool.vdf").write_text(
                 '"compatibilitytools" { "compat_tools" { "DroidDeck-Proton-11-7.5" { "install_path" "." '
@@ -136,6 +142,7 @@ class ProtonExtraTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "Custom-Proton-aarch64"
             src.mkdir()
+            write_proton_executable(src)
             (src / "toolmanifest.vdf").write_text('"manifest" { "commandline" "/proton %verb%" }')
             (src / "compatibilitytool.vdf").write_text('"compatibilitytools" { "compat_tools" { "Custom" { "install_path" "." } } }')
             tarball = Path(tmp) / "build.tar.gz"
@@ -158,7 +165,12 @@ class ProtonExtraTest(unittest.TestCase):
                         EXTRA["main"]()
                     final = steam / "compatibilitytools.d" / EXTRA["qualified_name"](src.name, identity)
                     self.assertEqual(json.loads((final / ".droiddeck-source.json").read_text()), receipt)
-            self.assertEqual(len(EXTRA["installed"](str(steam / "compatibilitytools.d"))), 2)
+            tools = steam / "compatibilitytools.d"
+            pending = list(tools.glob("*/.droiddeck-registration-pending"))
+            self.assertEqual({json.loads((marker.parent / ".droiddeck-source.json").read_text())["toolId"]
+                              for marker in pending}, {"source-ge", "source-manifest"})
+            self.assertEqual(len(pending), 2)
+            self.assertEqual(EXTRA["installed"](str(tools)), [])
 
     def test_x64_startup_recognizes_legacy_and_qualified_arm64_ge_only(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -350,6 +362,7 @@ droiddeck-steam-x64() {
             identity = "a" * 64 + "-" + "b" * 64
             source = Path(tmp) / "source" / "GE-Proton"
             source.mkdir(parents=True)
+            write_proton_executable(source)
             (source / "toolmanifest.vdf").write_text('"manifest" { "commandline" "/proton %verb%" }')
             (source / "compatibilitytool.vdf").write_text(
                 '"compatibilitytools" { "compat_tools" { "GE-Proton" { "install_path" "." } } }')
@@ -359,7 +372,9 @@ droiddeck-steam-x64() {
             steam = Path(tmp) / "Steam"
             final = steam / "compatibilitytools.d" / ("GE-Proton--dd-" + identity)
             final.mkdir(parents=True)
-            (final / "toolmanifest.vdf").write_text("old")
+            write_proton_executable(final)
+            original_manifest = '// previously installed\n"manifest" { "commandline" "/proton %verb%" }\n'
+            (final / "toolmanifest.vdf").write_text(original_manifest)
             (final / "compatibilitytool.vdf").write_text(
                 '"compatibilitytools" { "compat_tools" { "GE-Proton--dd-%s" { "install_path" "." } } }' % identity)
             (final / ".droiddeck-source.json").write_text(json.dumps({
@@ -375,7 +390,7 @@ droiddeck-steam-x64() {
                     contextlib.redirect_stdout(io.StringIO()) as said:
                 EXTRA["main"]()
             self.assertEqual("existing", (final / "keep-me").read_text())
-            self.assertEqual("old", (final / "toolmanifest.vdf").read_text())
+            self.assertEqual(original_manifest, (final / "toolmanifest.vdf").read_text())
             self.assertIn("droiddeck-proton-extra: adopted " + final.name, said.getvalue())
 
     def test_reinstall_rejects_a_mismatched_existing_receipt_without_deleting_it(self):

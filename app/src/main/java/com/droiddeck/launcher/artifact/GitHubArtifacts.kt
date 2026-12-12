@@ -69,9 +69,13 @@ object GitHubArtifacts {
 
     @JvmStatic @JvmOverloads fun refreshReleases(
         context: Context, key: String, builtIns: List<String>, source: RepositorySources.Source,
-        maxPages: Int = 3, cancelled: BooleanSupplier? = null,
+        maxPages: Int = 3, cancelled: BooleanSupplier? = null, includeUndigested: Boolean = false,
     ): List<Release> {
         require(maxPages in 1..5) { "Invalid release page limit" }
+        require(!includeUndigested || source.repository in builtIns &&
+            source.id == RepositorySources.source(source.repository).id) {
+            "Only a built-in source can list release assets without SHA-256"
+        }
         val generation = RepositorySources.generation(context, key, builtIns)
         val bound = resolve(context, key, builtIns, source, generation, cancelled)
         val releases = ArrayList<Release>()
@@ -84,7 +88,7 @@ object GitHubArtifacts {
             for (index in 0 until array.length()) {
                 val item = array.getJSONObject(index)
                 if (item.optBoolean("draft", false)) continue
-                val release = parseRelease(bound, item)
+                val release = parseRelease(bound, item, includeUndigested)
                 releases.add(release)
                 raw.put(encodeRelease(release))
             }
@@ -101,9 +105,14 @@ object GitHubArtifacts {
         return releases
     }
 
-    @JvmStatic fun cachedReleases(
+    @JvmStatic @JvmOverloads fun cachedReleases(
         context: Context, key: String, builtIns: List<String>, source: RepositorySources.Source,
+        includeUndigested: Boolean = false,
     ): List<Release> = synchronized(RepositorySources.lock) {
+        require(!includeUndigested || source.repository in builtIns &&
+            source.id == RepositorySources.source(source.repository).id) {
+            "Only a built-in source can list release assets without SHA-256"
+        }
         val current = RepositorySources.visible(context, key, builtIns).firstOrNull {
             it.id == source.id && it.repository == source.repository
         } ?: return@synchronized emptyList()
@@ -116,7 +125,7 @@ object GitHubArtifacts {
                 json.getLong("repositoryId") == current.repositoryId)
             val rows = json.getJSONArray("releases")
             require(rows.length() <= PAGE_SIZE * 5)
-            (0 until rows.length()).map { parseRelease(current, rows.getJSONObject(it)) }
+            (0 until rows.length()).map { parseRelease(current, rows.getJSONObject(it), includeUndigested) }
         }.getOrDefault(emptyList())
     }
 
@@ -151,15 +160,16 @@ object GitHubArtifacts {
 
     private fun readReleaseAsset(
         source: RepositorySources.Source, tag: String, asset: Asset, maxBytes: Int, cancelled: BooleanSupplier?,
+        allowMissingDigest: Boolean = false,
     ): ByteArray {
         require(maxBytes in 1..MAX_JSON_BYTES && asset.size in 1..maxBytes.toLong()) { "Release metadata exceeds size limit" }
         require(!source.hidden && source.repositoryId != null && source.repositoryId > 0) { "Repository source is hidden or unbound" }
-        validateAsset(source.repository, tag, asset)
+        validateAsset(source.repository, tag, asset, allowMissingDigest)
         val initial = URI(asset.url)
         val data = fetch(asset.url, maxBytes, cancelled) { candidate ->
             validHttps(candidate) && (candidate == initial || candidate.host.lowercase(Locale.ROOT) in ASSET_HOSTS)
         }
-        if (data.size.toLong() != asset.size || RepositorySources.sha256(data) != asset.sha256) {
+        if (data.size.toLong() != asset.size || (asset.sha256.isNotEmpty() && RepositorySources.sha256(data) != asset.sha256)) {
             throw IOException("Release metadata digest or size does not match")
         }
         return data
@@ -174,6 +184,14 @@ object GitHubArtifacts {
         val data = readReleaseAsset(source, tag, asset, maxBytes, cancelled)
         requireCurrent(context, key, builtIns, source, generation)
         return data
+    }
+
+    internal fun readBuiltInChecksum(
+        source: RepositorySources.Source, builtIns: List<String>, tag: String, checksum: Asset, cancelled: BooleanSupplier?,
+    ): ByteArray {
+        require(source.repository in builtIns && source.id == RepositorySources.source(source.repository).id)
+        validateTag(tag)
+        return readReleaseAsset(source, tag, checksum, 256 * 1024, cancelled, allowMissingDigest = true)
     }
 
     @JvmStatic fun artifactRef(
@@ -227,7 +245,9 @@ object GitHubArtifacts {
     private fun cacheFile(context: Context, key: String, source: RepositorySources.Source) =
         File(RepositorySources.cacheDirectory(context, key, source), "releases.json")
 
-    private fun parseRelease(source: RepositorySources.Source, json: JSONObject): Release {
+    private fun parseRelease(
+        source: RepositorySources.Source, json: JSONObject, includeUndigested: Boolean = false,
+    ): Release {
         val id = json.getLong("id")
         val tag = json.getString("tag_name")
         require(id > 0)
@@ -238,11 +258,12 @@ object GitHubArtifacts {
         val assets = ArrayList<Asset>()
         for (index in 0 until assetsJson.length()) {
             val item = assetsJson.getJSONObject(index)
-            val digest = item.optString("digest").lowercase(Locale.ROOT)
-            if (!Regex("sha256:[0-9a-f]{64}").matches(digest)) continue
+            val digest = if (item.isNull("digest")) "" else item.optString("digest").lowercase(Locale.ROOT)
+            val hasDigest = Regex("sha256:[0-9a-f]{64}").matches(digest)
+            if (!hasDigest && (!includeUndigested || digest.isNotEmpty())) continue
             val asset = Asset(item.getLong("id"), item.getString("name"), item.getString("browser_download_url"),
-                item.getLong("size"), digest.removePrefix("sha256:"), item.optString("updated_at"))
-            validateAsset(source.repository, tag, asset)
+                item.getLong("size"), if (hasDigest) digest.removePrefix("sha256:") else "", item.optString("updated_at"))
+            validateAsset(source.repository, tag, asset, includeUndigested)
             require(seen.add(asset.name)) { "Duplicate release asset" }
             assets.add(asset)
         }
@@ -253,15 +274,17 @@ object GitHubArtifacts {
     private fun encodeRelease(release: Release): JSONObject {
         val assets = JSONArray()
         release.assets.forEach { asset -> assets.put(JSONObject().put("id", asset.id).put("name", asset.name)
-            .put("browser_download_url", asset.url).put("size", asset.size).put("digest", "sha256:${asset.sha256}")
+            .put("browser_download_url", asset.url).put("size", asset.size)
+            .also { row -> if (asset.sha256.isNotEmpty()) row.put("digest", "sha256:${asset.sha256}") }
             .put("updated_at", asset.updatedAt)) }
         return JSONObject().put("id", release.id).put("tag_name", release.tag).put("name", release.name)
             .put("body", release.body).put("published_at", release.publishedAt).put("prerelease", release.prerelease)
             .put("assets", assets)
     }
 
-    private fun validateAsset(repository: String, tag: String, asset: Asset) {
-        require(asset.id > 0 && asset.size > 0 && Regex("[0-9a-f]{64}").matches(asset.sha256)) {
+    private fun validateAsset(repository: String, tag: String, asset: Asset, allowMissingDigest: Boolean = false) {
+        require(asset.id > 0 && asset.size > 0 &&
+            (Regex("[0-9a-f]{64}").matches(asset.sha256) || allowMissingDigest && asset.sha256.isEmpty())) {
             "Asset must have an identity, size, and SHA-256 digest"
         }
         require(releaseAssetUrlMatches(repository, tag, asset.name, asset.url)) {

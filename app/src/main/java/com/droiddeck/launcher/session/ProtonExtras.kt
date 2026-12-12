@@ -7,6 +7,7 @@ import android.os.StatFs
 import android.util.Log
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.FileUtils
+import com.droiddeck.launcher.input.KeyValues
 import com.droiddeck.launcher.artifact.GitHubArtifacts
 import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -24,6 +25,7 @@ import org.json.JSONObject
 object ProtonExtras {
     private const val TAG = "ProtonExtras"
     internal const val REMOVED = ".droiddeck-proton-gone"
+    private const val REGISTRATION_PENDING = ".droiddeck-registration-pending"
     private const val NEED_BYTES = 4L * 1024 * 1024 * 1024
     const val SOURCE_SCOPE = "proton"
     private const val RELEASE_PAGE_SIZE = 15
@@ -57,7 +59,8 @@ object ProtonExtras {
     internal data class Asset(val tag: String, val name: String, val url: String, val sha512: String?, val size: Long,
                              val sha256: String? = null, val sourceId: String = "", val repository: String = "",
                              val repositoryId: Long = 0, val releaseId: Long = 0, val assetId: Long = 0,
-                             val toolName: String = "", val toolPrefix: String = "", val releaseName: String = tag)
+                             val toolName: String = "", val toolPrefix: String = "", val releaseName: String = tag,
+                             val checksumAsset: GitHubArtifacts.Asset? = null)
     internal data class ReleaseFetch(val releases: JSONArray, val complete: Boolean)
 
     const val OWN = "droiddeck"
@@ -165,7 +168,7 @@ object ProtonExtras {
     private fun installedBuilds(dir: File, tool: Tool, releases: JSONObject): List<InstalledBuild> {
         val expectedSource = tool.sourceId.ifEmpty { RepositorySources.source(tool.repo).id }
         return dir.listFiles().orEmpty().mapNotNull { directory ->
-            if (!directory.isDirectory || !usable(directory)) return@mapNotNull null
+            if (!directory.isDirectory || registrationPending(directory) || !usable(directory)) return@mapNotNull null
             val receipt = readJson(File(directory, ".droiddeck-source.json"))
             val source = receipt.optString("sourceId")
             val matches = if (source.isNotEmpty()) {
@@ -182,12 +185,65 @@ object ProtonExtras {
     internal fun x86_64Build(dir: File): Boolean =
         File(dir, "files/lib/wine/x86_64-unix").isDirectory && !File(dir, "files/bin-arm64").isDirectory
 
+    private fun registrationPending(dir: File): Boolean {
+        val marker = File(dir, REGISTRATION_PENDING)
+        return marker.isFile || Files.isSymbolicLink(marker.toPath())
+    }
+
+    private fun entryPoint(manifest: File): String? = runCatching {
+        val limit = 256 * 1024
+        val buffer = ByteArray(limit + 1)
+        val count = manifest.inputStream().use { input ->
+            var used = 0
+            while (used < buffer.size) {
+                val read = input.read(buffer, used, buffer.size - used)
+                if (read < 0) break
+                used += read
+            }
+            used
+        }
+        if (count !in 1..limit) return@runCatching null
+        val command = KeyValues.parse(String(buffer, 0, count, Charsets.UTF_8))
+            .child("manifest")?.string("commandline") ?: return@runCatching null
+        commandEntryPoint(command)
+    }.getOrNull()
+
+    private fun commandEntryPoint(command: String): String? {
+        var index = command.indexOfFirst { !it.isWhitespace() }
+        if (index < 0) return null
+        val quote = command[index].takeIf { it == '"' || it == '\'' }
+        if (quote != null) index++
+        val entry = StringBuilder()
+        var escaped = false
+        while (index < command.length) {
+            val char = command[index++]
+            when {
+                escaped -> { entry.append(char); escaped = false }
+                char == '\\' -> escaped = true
+                quote != null && char == quote -> {
+                    if (index < command.length && !command[index].isWhitespace()) return null
+                    return entry.toString().trimStart('/').takeIf { it.isNotEmpty() }
+                }
+                quote == null && char.isWhitespace() -> break
+                else -> entry.append(char)
+            }
+        }
+        if (escaped || quote != null) return null
+        return entry.toString().trimStart('/').takeIf { it.isNotEmpty() }
+    }
+
+    private fun runnable(dir: File, entry: String): Boolean = runCatching {
+        val root = dir.canonicalFile.toPath()
+        val executable = File(dir, entry)
+        executable.canonicalFile.toPath().startsWith(root) && !Files.isSymbolicLink(executable.toPath()) &&
+            executable.isFile && executable.canExecute()
+    }.getOrDefault(false)
+
     private fun usable(dir: File): Boolean {
-        val manifest = runCatching { File(dir, "toolmanifest.vdf").readText() }.getOrNull() ?: return false
-        val command = Regex("\\\"commandline\\\"\\s+\\\"/?([^\\\" ]+)").find(manifest)?.groupValues?.getOrNull(1) ?: return false
+        val command = entryPoint(File(dir, "toolmanifest.vdf")) ?: return false
         val compat = runCatching { File(dir, "compatibilitytool.vdf").readText() }.getOrNull() ?: return false
         return Regex("\\\"from_oslist\\\"\\s+\\\"[^\\\"]*windows", RegexOption.IGNORE_CASE).containsMatchIn(compat) &&
-            File(dir, command).isFile && File(dir, command).canExecute()
+            runnable(dir, command)
     }
 
     private val ARCH = Regex("(?i)aarch64|arm64|x86_64|x86-64|amd64")
@@ -248,56 +304,65 @@ object ProtonExtras {
         readJson(latestFile(context)).optJSONObject(tool.id)?.optString("tag")?.ifEmpty { null }
 
     private val checkLock = Any()
+    private val cacheLock = Any()
+    private val refreshLock = Any()
     private const val RETRY_MS = 15L * 60 * 1000
     private const val USER_SETTINGS = "user_settings.py"
     private var lastAttempt = 0L
 
-    fun checkLatest(context: Context, force: Boolean = false, now: Long = System.currentTimeMillis()): Boolean {
-        cleanRemoved(toolsDir(context))
+    fun checkLatest(context: Context, force: Boolean = false, now: Long = System.currentTimeMillis()): Boolean =
+        synchronized(refreshLock) {
+        cleanRemoved(context)
         keepBionicCurrent(context)
-        synchronized(checkLock) {
-            val file = latestFile(context)
-            val cache = readJson(file)
-            val visible = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns())
-            val candidates = visible.flatMap { source ->
-                tools.filter { it.repo == source.repository && offered(context, it) }.map {
-                    it.copy(sourceId = source.id)
-                }.ifEmpty {
-                    tools.filter { offered(context, it) }.map { base ->
-                        base.copy(id = "${source.id.take(12)}-${base.id}", name = "${source.repository} · ${base.name}",
-                            repo = source.repository, sourceId = source.id, label = 0)
-                    } + Tool("${source.id.take(12)}-manifest", source.repository, "", source.repository,
-                        Regex("a^"), source.id, "manifest")
-                }
+        val file = latestFile(context)
+        val visible = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns())
+        val candidates = visible.flatMap { source ->
+            tools.filter { it.repo == source.repository && offered(context, it) }.map {
+                it.copy(sourceId = source.id)
+            }.ifEmpty {
+                tools.filter { offered(context, it) }.map { base ->
+                    base.copy(id = "${source.id.take(12)}-${base.id}", name = "${source.repository} · ${base.name}",
+                        repo = source.repository, sourceId = source.id, label = 0)
+                } + Tool("${source.id.take(12)}-manifest", source.repository, "", source.repository,
+                    Regex("a^"), source.id, "manifest")
             }
+        }
+        val due = synchronized(checkLock) {
+            val cache = readJson(file)
             val sourceChecks = cache.optJSONObject(SOURCE_CHECKS) ?: JSONObject()
-            val due = candidates.groupBy { it.sourceId }.filterValues { sourceTools ->
+            val result = candidates.groupBy { it.sourceId }.filterValues { sourceTools ->
                 val sourceId = sourceTools.first().sourceId
                 val checkedAt = sourceChecks.optLong(sourceId, 0L).takeIf { it > 0L }
                     ?: sourceTools.minOfOrNull { cache.optJSONObject(it.id)?.optLong("at", 0L) ?: 0L }
                     ?: 0L
                 force || (now - checkedAt) !in 0 until CHECK_EVERY_MS
             }
-            if (due.isEmpty() || !force && (now - lastAttempt) in 0 until RETRY_MS) return false
+            if (result.isEmpty() || !force && (now - lastAttempt) in 0 until RETRY_MS) return false
             lastAttempt = now
-            var refreshError: Throwable? = null
-            for ((sourceId, sourceTools) in due) {
-                val source = visible.firstOrNull { it.id == sourceId } ?: continue
-                val generation = RepositorySources.generation(context, SOURCE_SCOPE, sourceBuiltIns())
-                val releases = runCatching {
-                    GitHubArtifacts.refreshReleases(context, SOURCE_SCOPE, sourceBuiltIns(), source, maxPages = 5)
-                }.onFailure {
-                    Log.w(TAG, "release check for ${source.repository}", it)
-                    if (refreshError == null || GitHubArtifacts.isRateLimited(it)) refreshError = it
-                }.getOrNull() ?: continue
-                val bound = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns())
-                    .firstOrNull { it.id == sourceId } ?: continue
-                runCatching {
-                    val selections = sourceTools.associateWith { tool ->
-                        if (tool.baseId == "manifest") pickManifest(context, bound, releases)
-                        else pickAsset(tool, bound, releases)
-                    }
-                    RepositorySources.whileCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), sourceId, generation) {
+            result
+        }
+        var refreshError: Throwable? = null
+        for ((sourceId, sourceTools) in due) {
+            val source = visible.firstOrNull { it.id == sourceId } ?: continue
+            val generation = RepositorySources.generation(context, SOURCE_SCOPE, sourceBuiltIns())
+            val releases = runCatching {
+                GitHubArtifacts.refreshReleases(
+                    context, SOURCE_SCOPE, sourceBuiltIns(), source, maxPages = 5,
+                    includeUndigested = allowsUndigested(source),
+                )
+            }.onFailure {
+                Log.w(TAG, "release check for ${source.repository}", it)
+                if (refreshError == null || GitHubArtifacts.isRateLimited(it)) refreshError = it
+            }.getOrNull() ?: continue
+            val bound = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns())
+                .firstOrNull { it.id == sourceId } ?: continue
+            runCatching {
+                val selections = sourceTools.associateWith { tool ->
+                    if (tool.baseId == "manifest") pickManifest(context, bound, releases)
+                    else pickAsset(tool, bound, releases)
+                }
+                RepositorySources.whileCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), sourceId, generation) {
+                    mutateLatest(file) { cache ->
                         for ((tool, asset) in selections) {
                             if (asset == null) {
                                 if (bound.repository !in sourceBuiltIns()) cache.remove(tool.id)
@@ -308,18 +373,18 @@ object ProtonExtras {
                                 .put("name", asset.toolName.ifEmpty { tool.name })
                                 .put("prefix", asset.toolPrefix.ifEmpty { tool.prefix }))
                         }
+                        val sourceChecks = cache.optJSONObject(SOURCE_CHECKS) ?: JSONObject()
                         sourceChecks.put(sourceId, now)
                         cache.put(SOURCE_CHECKS, sourceChecks)
-                        RepositorySources.atomicWrite(file, cache.toString().toByteArray(Charsets.UTF_8))
                     }
-                }.onFailure {
-                    Log.w(TAG, "release check for ${source.repository}", it)
-                    if (refreshError == null || GitHubArtifacts.isRateLimited(it)) refreshError = it
                 }
+            }.onFailure {
+                Log.w(TAG, "release check for ${source.repository}", it)
+                if (refreshError == null || GitHubArtifacts.isRateLimited(it)) refreshError = it
             }
-            if (force) refreshError?.let { throw it }
-            return true
         }
+        if (force) refreshError?.let { throw it }
+        return true
     }
 
     internal fun recordLatest(latest: JSONObject, tool: Tool, tag: String, now: Long): Boolean {
@@ -330,15 +395,21 @@ object ProtonExtras {
         return true
     }
 
+    internal fun mutateLatest(file: File, mutation: (JSONObject) -> Unit) = synchronized(cacheLock) {
+        val latest = readJson(file)
+        mutation(latest)
+        RepositorySources.atomicWrite(file, latest.toString().toByteArray(Charsets.UTF_8))
+    }
+
     private fun record(context: Context, tool: Tool, dir: String?, tag: String) {
         runCatching {
-            val latest = readJson(latestFile(context))
-            val known = latest.optJSONObject(tool.id)?.optString("tag")
-            if (known.isNullOrEmpty() || compareVersions(tag, known) >= 0) {
-                latest.put(tool.id, JSONObject().put("tag", tag).put("at", System.currentTimeMillis())
-                    .put("sourceId", tool.sourceId).put("baseId", tool.baseId).put("name", tool.name)
-                    .put("prefix", tool.prefix))
-                latestFile(context).writeText(latest.toString())
+            mutateLatest(latestFile(context)) { latest ->
+                val known = latest.optJSONObject(tool.id)?.optString("tag")
+                if (known.isNullOrEmpty() || compareVersions(tag, known) >= 0) {
+                    latest.put(tool.id, JSONObject().put("tag", tag).put("at", System.currentTimeMillis())
+                        .put("sourceId", tool.sourceId).put("baseId", tool.baseId).put("name", tool.name)
+                        .put("prefix", tool.prefix))
+                }
             }
             if (dir != null) {
                 val releases = readJson(releasesFile(context))
@@ -367,16 +438,42 @@ object ProtonExtras {
         deleteTool(context, name)
     }
 
-    internal fun cleanRemoved(tools: File, cancelled: java.util.function.BooleanSupplier? = null) {
+    internal fun cleanRemoved(context: Context, cancelled: BooleanSupplier? = null) {
+        cleanRemoved(context, cancelled, ::forgetDetached)
+    }
+
+    internal fun cleanRemovedForTest(context: Context, forget: (Context, String) -> Boolean) {
+        cleanRemoved(context, null, forget)
+    }
+
+    private fun cleanRemoved(
+        context: Context, cancelled: BooleanSupplier?, forget: (Context, String) -> Boolean,
+    ) {
         if (SessionState.running || cancelled?.asBoolean == true) return
         if (!acquireProtonInstallLock(removeLock, cancelled)) return
         try {
             if (SessionState.running || cancelled?.asBoolean == true) return
-            deleteTree(File(tools, REMOVED), cancelled)
+            val tools = toolsDir(context)
+            val trash = File(tools, REMOVED)
+            if (Files.isSymbolicLink(trash.toPath())) return
+            for (doomed in trash.listFiles().orEmpty()) {
+                if (SessionState.running || cancelled?.asBoolean == true) return
+                if (present(File(tools, doomed.name)) || forget(context, doomed.name)) {
+                    deleteTree(doomed, cancelled)
+                }
+            }
+            if (trash.list()?.isEmpty() == true) trash.delete()
         } finally {
             removeLock.unlock()
         }
     }
+
+    private fun present(file: File): Boolean = file.exists() || Files.isSymbolicLink(file.toPath())
+
+    private fun forgetDetached(context: Context, name: String): Boolean =
+        runCatching { ComponentsManager.forgetProton(context, name) }
+            .onFailure { Log.w(TAG, "clean up components of $name", it) }
+            .getOrDefault(false)
 
     private fun deleteTree(file: File, cancelled: java.util.function.BooleanSupplier?) {
         if (cancelled?.asBoolean == true) return
@@ -402,18 +499,21 @@ object ProtonExtras {
         val dir = File(tools, name)
         removeLock.lock()
         return try {
-            if (!dir.exists() && !java.nio.file.Files.isSymbolicLink(dir.toPath())) return true
             val trash = File(tools, REMOVED)
-            if (java.nio.file.Files.isSymbolicLink(trash.toPath())) return false
-            if (!trash.isDirectory && !trash.mkdirs()) return false
+            if (Files.isSymbolicLink(trash.toPath())) return false
             val doomed = File(trash, name)
-            if (doomed.exists() || java.nio.file.Files.isSymbolicLink(doomed.toPath())) {
-                delete(doomed)
-                if (doomed.exists() || java.nio.file.Files.isSymbolicLink(doomed.toPath())) return false
+            if (present(dir)) {
+                if (SessionState.running || !trash.isDirectory && !trash.mkdirs()) return false
+                if (present(doomed)) {
+                    delete(doomed)
+                    if (present(doomed)) return false
+                }
+                val detached = synchronized(SessionState.startLock) { !SessionState.running && dir.renameTo(doomed) }
+                if (!detached) return false
+            } else if (!present(doomed)) {
+                return true
             }
-            val detached = synchronized(SessionState.startLock) { !SessionState.running && dir.renameTo(doomed) }
-            if (!detached) return false
-            ComponentsManager.forgetProton(context, name)
+            if (SessionState.running || !forgetDetached(context, name)) return false
             delete(doomed)
             if (trash.list()?.isEmpty() == true) trash.delete()
             true
@@ -474,11 +574,14 @@ object ProtonExtras {
 
     /** The older builds an install left in place, which [tidy] removes. */
     fun untidy(context: Context): Set<String> =
-        displayTools(context).filter { it.id in REPLACED }.flatMapTo(HashSet()) { installedAll(context, it).dropLast(1) }
+        displayTools(context).filter { it.baseId in REPLACED }
+            .flatMapTo(HashSet()) { installedAll(context, it).dropLast(1) }
 
     fun tidy(context: Context) {
-        cleanRemoved(toolsDir(context))
-        for (tool in displayTools(context).filter { it.id in REPLACED }) if (installedAll(context, tool).size > 1) replaceOlder(context, tool)
+        cleanRemoved(context)
+        for (tool in displayTools(context).filter { it.baseId in REPLACED }) {
+            if (installedAll(context, tool).size > 1) replaceOlder(context, tool)
+        }
     }
 
     fun awaitReplacement(timeoutMs: Long) {
@@ -529,6 +632,44 @@ object ProtonExtras {
         return null
     }
 
+    internal fun archiveFile(downloads: File, asset: Asset): File {
+        val identity = asset.sha256 ?: RepositorySources.digest(
+            "${asset.repository}:${asset.releaseId}:${asset.assetId}:${asset.name}:${asset.size}",
+        )
+        return File(downloads, "$identity-${asset.sourceId}.tar")
+    }
+
+    internal fun sha512FromSidecar(text: String, archiveName: String): String? {
+        val row = Regex("(?i)^([0-9a-f]{128})[ \\t]+[*]?(.+)$")
+        val matches = text.lineSequence().map { it.trimEnd('\r') }.mapNotNull(row::matchEntire)
+            .filter { it.groupValues[2] == archiveName }.map { it.groupValues[1] }.toList()
+        return matches.singleOrNull()
+    }
+
+    internal fun verifyArchive(
+        context: Context, tool: Tool, asset: Asset, archive: File, cancelled: BooleanSupplier?,
+    ): Pair<Asset?, String?> {
+        asset.sha256?.let { expected ->
+            return if (expected.equals(Hashes.sha256(archive), ignoreCase = true)) asset to null
+            else null to context.getString(R.string.pextra_checksum_mismatch)
+        }
+        val checksum = asset.checksumAsset
+        if (checksum == null || asset.sha512 != checksum.url) {
+            return null to context.getString(R.string.pextra_no_checksum, tool.name, asset.tag)
+        }
+        val source = RepositorySources.source(asset.repository).copy(repositoryId = asset.repositoryId)
+        val sidecar = runCatching {
+            GitHubArtifacts.readBuiltInChecksum(source, sourceBuiltIns(), asset.tag, checksum, cancelled)
+        }.getOrNull()
+        if (cancelled?.asBoolean == true) return null to context.getString(R.string.pextra_interrupted)
+        val expected = sidecar?.toString(Charsets.UTF_8)?.let { sha512FromSidecar(it, asset.name) }
+            ?: return null to context.getString(R.string.pextra_checksum_unreadable)
+        if (!expected.equals(Hashes.sha512(archive), ignoreCase = true)) {
+            return null to context.getString(R.string.pextra_checksum_mismatch)
+        }
+        return asset.copy(sha256 = Hashes.sha256(archive)) to null
+    }
+
     /** Downloads the newest build of [tool] ahead of the runtime it installs into; [install] verifies and unpacks it later. */
     fun prefetch(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
         installLock.lock()
@@ -546,47 +687,64 @@ object ProtonExtras {
         val asset = findLatestAsset(context, tool) ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         require(asset.size in 1..(2L * 1024 * 1024 * 1024)) { "Proton archive has an invalid size" }
-        val archive = File(downloads, "${asset.sha256}-${asset.sourceId}.tar")
+        val archive = archiveFile(downloads, asset)
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
         val missing = (asset.size - archive.length()).coerceAtLeast(0L)
         if (StatFs(context.filesDir.path).availableBytes < NEED_BYTES + missing) return context.getString(R.string.pextra_no_space, tool.name)
-        val problem = fetchArchive(context, tool, asset, archive, onProgress)
+        var problem = fetchArchive(context, tool, asset, archive, onProgress)
         if (!RepositorySources.isCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), asset.sourceId, generation)) {
             FileUtils.delete(archive)
             return "Proton source changed while downloading"
         }
-        checkedArchive = if (problem == null && asset.sha256 != null && asset.size > 0 && archive.length() == asset.size) fingerprint(archive) else null
-        checkedDigest = if (checkedArchive != null) asset.sha256 else null
+        if (problem == null && archive.length() == asset.size) {
+            onProgress(context.getString(R.string.pextra_verifying), -1)
+            val (verified, verificationProblem) = verifyArchive(context, tool, asset, archive, null)
+            problem = verificationProblem
+            checkedArchive = verified?.let { fingerprint(archive) }
+            checkedDigest = verified?.sha256
+        } else {
+            checkedArchive = null
+            checkedDigest = null
+        }
         return problem
     }
 
     private fun installNow(context: Context, tool: Tool, cancelled: BooleanSupplier?,
                            startingSession: Boolean, onProgress: (String, Int) -> Unit): String? {
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
-        if (!offered(context, tool)) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
-        cleanRemoved(toolsDir(context), cancelled)
+        cleanRemoved(context, cancelled)
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
 
+        pendingPlacement(context, tool)?.let { pending ->
+            if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+            prepareGuest(context)
+            onProgress(context.getString(R.string.pextra_installing, pending.selected.name), -1)
+            return finishPlacement(
+                context, tool, pending.selected, pending.directory, pending.asset.tag, startingSession, onProgress,
+                pending.sourceGeneration, pending.source,
+            )
+        }
+        if (!offered(context, tool)) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         val sourceGeneration = RepositorySources.generation(context, SOURCE_SCOPE, sourceBuiltIns())
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
-        val asset = findLatestAsset(context, tool, cancelled)
+        val listedAsset = findLatestAsset(context, tool, cancelled)
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
-        if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        if (listedAsset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
-        require(asset.size in 1..(2L * 1024 * 1024 * 1024)) { "Proton archive has an invalid size" }
-        val archive = File(downloads, "${asset.sha256}-${asset.sourceId}.tar")
-        if (asset.size > 0 && archive.length() > asset.size) archive.delete()
-        val missing = (asset.size - archive.length()).coerceAtLeast(0L)
+        require(listedAsset.size in 1..(2L * 1024 * 1024 * 1024)) { "Proton archive has an invalid size" }
+        val archive = archiveFile(downloads, listedAsset)
+        if (archive.length() > listedAsset.size) archive.delete()
+        val missing = (listedAsset.size - archive.length()).coerceAtLeast(0L)
         if (StatFs(LinuxRuntime.rootDir(context).path).availableBytes < NEED_BYTES + missing) {
             return context.getString(R.string.pextra_no_space, tool.name)
         }
 
-        val checked = asset.sha256 != null && asset.size > 0 && checkedArchive == fingerprint(archive) &&
-            checkedDigest.equals(asset.sha256, ignoreCase = true)
-        if (!checked) fetchArchive(context, tool, asset, archive, onProgress, cancelled)?.let { return it }
-        if (asset.size > 0 && archive.length() != asset.size) {
-            if (archive.length() > asset.size) {
+        val checked = checkedArchive == fingerprint(archive) && !checkedDigest.isNullOrEmpty() &&
+            (listedAsset.sha256 == null || checkedDigest.equals(listedAsset.sha256, ignoreCase = true))
+        if (!checked) fetchArchive(context, tool, listedAsset, archive, onProgress, cancelled)?.let { return it }
+        if (archive.length() != listedAsset.size) {
+            if (archive.length() > listedAsset.size) {
                 archive.delete()
                 return context.getString(R.string.pextra_too_big)
             }
@@ -594,23 +752,13 @@ object ProtonExtras {
         }
 
         onProgress(context.getString(R.string.pextra_verifying), -1)
-        val verified = when {
-            checked -> true
-            asset.sha256 != null -> asset.sha256.equals(Hashes.sha256(archive), ignoreCase = true)
-            asset.sha512 != null -> {
-                val expected = Downloader.downloadDirect(asset.sha512, cancelled)?.let { Regex("(?i)\\b[0-9a-f]{128}\\b").find(it)?.value }
-                if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
-                if (expected == null) return context.getString(R.string.pextra_checksum_unreadable)
-                expected.equals(Hashes.sha512(archive), ignoreCase = true)
+        val asset = if (checked) listedAsset.copy(sha256 = checkedDigest) else {
+            val (verified, problem) = verifyArchive(context, tool, listedAsset, archive, cancelled)
+            if (verified == null) {
+                if (problem != context.getString(R.string.pextra_interrupted)) archive.delete()
+                return problem ?: context.getString(R.string.pextra_checksum_unreadable)
             }
-            else -> {
-                archive.delete()
-                return context.getString(R.string.pextra_no_checksum, tool.name, asset.tag)
-            }
-        }
-        if (!verified) {
-            archive.delete()
-            return context.getString(R.string.pextra_checksum_mismatch)
+            verified
         }
         if (!RepositorySources.isCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), asset.sourceId, sourceGeneration)) {
             archive.delete()
@@ -624,9 +772,7 @@ object ProtonExtras {
         val installing = context.getString(R.string.pextra_installing, selected.name)
         onProgress(installing, -1)
         return try {
-            val root = LinuxRuntime.rootDir(context)
-            LinuxRuntime.writeAccounts(context)
-            com.droiddeck.launcher.session.SessionFiles.stage(context, root)
+            prepareGuest(context)
             val guest = listOf(
                 "/usr/bin/env", "-i", "HOME=/root", "USER=root", "PATH=/usr/local/bin:/usr/bin:/bin",
                 "LANG=C.UTF-8", "XDG_DATA_HOME=/root/.local/share",
@@ -665,30 +811,161 @@ object ProtonExtras {
                 "Installed Proton source receipt does not match this archive"
             }
             else {
+                val directory = requireNotNull(placed)
                 archive.delete()
-                unqueue(context, tool)
-                record(context, selected, placed, asset.tag)
-                runCatching {
-                    val register = guestProcess(context, listOf("/usr/local/bin/steam-compatibility", "/root/.local/share/Steam")).start()
-                    register.inputStream.bufferedReader().useLines { lines -> lines.forEach { Log.i(TAG, it) } }
-                    register.waitFor()
-                }.onFailure { Log.w(TAG, "register ${selected.id}", it) }
-                if (tool.id in REPLACED) replaceOlder(context, selected)
-                // SessionService fetches these in the background once startup reaches the service.
-                // The optional network fetch should not hold the startup worker or its install lock.
-                if (!startingSession && EsyncPacks.enabled(context)) {
-                    onProgress(context.getString(R.string.esync_fetching), -1)
-                    try {
-                        EsyncPacks.fetchWanted(context, root, onProgress)
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "sync pack for ${tool.name}", t)
-                    }
-                }
-                null
+                finishPlacement(
+                    context, tool, selected, directory, asset.tag, startingSession, onProgress, sourceGeneration,
+                )
             }
         } catch (e: Exception) {
             Log.e(TAG, "install ${tool.id}", e)
             e.message ?: context.getString(R.string.pextra_could_not_install, tool.name)
+        }
+    }
+
+    private data class PendingPlacement(
+        val directory: String,
+        val selected: Tool,
+        val asset: Asset,
+        val source: RepositorySources.Source,
+        val sourceGeneration: Long,
+    )
+
+    private fun prepareGuest(context: Context) {
+        LinuxRuntime.writeAccounts(context)
+        SessionFiles.stage(context, LinuxRuntime.rootDir(context))
+    }
+
+    private fun finishPlacement(
+        context: Context,
+        tool: Tool,
+        selected: Tool,
+        directory: String,
+        tag: String,
+        startingSession: Boolean,
+        onProgress: (String, Int) -> Unit,
+        expectedSourceGeneration: Long? = null,
+        expectedSource: RepositorySources.Source? = null,
+    ): String? {
+        val placed = File(toolsDir(context), directory)
+        if (!registrationPending(placed)) return context.getString(R.string.pextra_could_not_install, selected.name)
+        if (!placementSourceCurrent(context, selected, expectedSourceGeneration, expectedSource)) {
+            return "Proton source changed while installing"
+        }
+        val register = guestProcess(context, listOf(
+            "/usr/local/bin/steam-compatibility", "/root/.local/share/Steam", "--require-extra", directory,
+        )).start()
+        var confirmed = false
+        register.inputStream.bufferedReader().useLines { lines -> lines.forEach { line ->
+            Log.i(TAG, line)
+            if (line == "steam-compatibility: registration confirmed for $directory") confirmed = true
+        } }
+        val status = register.waitFor()
+        if (status != 0) {
+            reconcilePendingRegistration(context)
+            return context.getString(R.string.pextra_install_failed, selected.name, status)
+        }
+        if (!confirmed || !usable(placed)) {
+            reconcilePendingRegistration(context)
+            return context.getString(R.string.pextra_could_not_install, selected.name)
+        }
+        val marker = File(placed, REGISTRATION_PENDING)
+        val completed = runCatching {
+            when {
+                expectedSource != null && expectedSourceGeneration != null -> RepositorySources.whileListedCurrent(
+                    context, SOURCE_SCOPE, sourceBuiltIns(), expectedSource, expectedSourceGeneration,
+                ) { marker.delete() }
+                expectedSourceGeneration != null -> RepositorySources.whileCurrent(
+                    context, SOURCE_SCOPE, sourceBuiltIns(), selected.sourceId, expectedSourceGeneration,
+                ) { marker.delete() }
+                else -> marker.delete()
+            }
+        }.getOrDefault(false)
+        if (!completed) {
+            reconcilePendingRegistration(context)
+            return if (placementSourceCurrent(context, selected, expectedSourceGeneration, expectedSource)) {
+                context.getString(R.string.pextra_could_not_install, selected.name)
+            } else "Proton source changed while installing"
+        }
+        unqueue(context, tool)
+        record(context, selected, directory, tag)
+        if (tool.baseId in REPLACED) replaceOlder(context, selected)
+        if (!startingSession && EsyncPacks.enabled(context)) {
+            onProgress(context.getString(R.string.esync_fetching), -1)
+            runCatching { EsyncPacks.fetchWanted(context, LinuxRuntime.rootDir(context), onProgress) }
+                .onFailure { Log.w(TAG, "sync pack for ${selected.name}", it) }
+        }
+        return null
+    }
+
+    private fun placementSourceCurrent(
+        context: Context,
+        selected: Tool,
+        generation: Long?,
+        source: RepositorySources.Source?,
+    ): Boolean = when {
+        generation == null -> true
+        source != null -> RepositorySources.isListedCurrent(
+            context, SOURCE_SCOPE, sourceBuiltIns(), source, generation,
+        )
+        else -> RepositorySources.isCurrent(
+            context, SOURCE_SCOPE, sourceBuiltIns(), selected.sourceId, generation,
+        )
+    }
+
+    private fun reconcilePendingRegistration(context: Context) {
+        runCatching {
+            val process = guestProcess(context, listOf(
+                "/usr/local/bin/steam-compatibility", "/root/.local/share/Steam",
+            )).start()
+            process.inputStream.bufferedReader().useLines { lines -> lines.forEach { Log.i(TAG, it) } }
+            require(process.waitFor() == 0)
+        }.onFailure { Log.w(TAG, "hide pending Proton registration", it) }
+    }
+
+    private fun pendingPlacement(context: Context, tool: Tool): PendingPlacement? {
+        val (sourceGeneration, sourceRows) = RepositorySources.listedWithGeneration(
+            context, SOURCE_SCOPE, sourceBuiltIns(),
+        )
+        val sources = sourceRows.associateBy { it.id }
+        return toolsDir(context).listFiles().orEmpty().asSequence().mapNotNull { directory ->
+            if (!directory.isDirectory || Files.isSymbolicLink(directory.toPath()) || !registrationPending(directory)) {
+                return@mapNotNull null
+            }
+            val receipt = readJson(File(directory, ".droiddeck-source.json"))
+            val source = sources[receipt.optString("sourceId")] ?: return@mapNotNull null
+            if (source.repository != receipt.optString("repository") ||
+                source.repositoryId != receipt.optLong("repositoryId").takeIf { it > 0L } ||
+                receipt.optString("toolId") != tool.id ||
+                receipt.optString("baseId") != tool.baseId) return@mapNotNull null
+            val sha = receipt.optString("sha256").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+                ?: return@mapNotNull null
+            val tag = receipt.optString("tag").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val selected = tool.copy(
+                name = receipt.optString("toolName", tool.name),
+                prefix = receipt.optString("toolPrefix", tool.prefix),
+                sourceId = source.id,
+            )
+            val asset = Asset(
+                tag = tag,
+                name = receipt.optString("name"),
+                url = "",
+                sha512 = null,
+                size = 0,
+                sha256 = sha,
+                sourceId = source.id,
+                repository = source.repository,
+                repositoryId = source.repositoryId ?: return@mapNotNull null,
+                releaseId = receipt.optLong("releaseId"),
+                assetId = receipt.optLong("assetId"),
+                toolName = selected.name,
+                toolPrefix = selected.prefix,
+            )
+            if (!adoptedPlacementMatches(context, directory.name, selected, asset)) return@mapNotNull null
+            PendingPlacement(directory.name, selected, asset, source, sourceGeneration)
+        }.maxWithOrNull { a, b ->
+            compareVersions(a.asset.tag, b.asset.tag).takeIf { it != 0 }
+                ?: a.directory.compareTo(b.directory)
         }
     }
 
@@ -709,7 +986,15 @@ object ProtonExtras {
             return file
         }
         return runCatching {
-            regular("toolmanifest.vdf")
+            val command = entryPoint(regular("toolmanifest.vdf")) ?: return@runCatching false
+            require(runnable(installed, command))
+            for (backup in listOf("toolmanifest.vdf.droiddeck-orig", "toolmanifest.vdf.bannerlator-orig")) {
+                val original = File(installed, backup)
+                if (!present(original)) continue
+                val originalCommand = entryPoint(regular(backup)) ?: return@runCatching false
+                require(runnable(installed, originalCommand))
+                break
+            }
             val config = FileUtils.readString(regular("compatibilitytool.vdf")) ?: return@runCatching false
             val selected = selectedTool(tool, asset)
             val identity = placementIdentity(selected, asset).takeIf { directory.endsWith("--dd-$it") }
@@ -729,7 +1014,10 @@ object ProtonExtras {
             (tool.sourceId.isNotEmpty() && it.id == tool.sourceId) || (tool.sourceId.isEmpty() && it.repository == tool.repo)
         } ?: return null
         return try {
-            val releases = GitHubArtifacts.refreshReleases(context, SOURCE_SCOPE, sourceBuiltIns(), source, maxPages = 5, cancelled = cancelled)
+            val releases = GitHubArtifacts.refreshReleases(
+                context, SOURCE_SCOPE, sourceBuiltIns(), source, maxPages = 5, cancelled = cancelled,
+                includeUndigested = allowsUndigested(source),
+            )
             val bound = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns()).single { it.id == source.id }
             if (tool.baseId == "manifest") pickManifest(context, bound, releases, cancelled) else pickAsset(tool, bound, releases)
         } catch (e: Exception) {
@@ -740,7 +1028,7 @@ object ProtonExtras {
         }
     }
 
-    private fun pickAsset(
+    internal fun pickAsset(
         tool: Tool,
         source: RepositorySources.Source,
         releases: List<GitHubArtifacts.Release>,
@@ -748,11 +1036,30 @@ object ProtonExtras {
         for (release in releases) {
             if (release.prerelease && !tool.prereleases) continue
             if (source.repository !in sourceBuiltIns() && release.assets.any { it.name in MANIFEST_NAMES }) continue
-            val archive = release.assets.sortedBy { it.name }.firstOrNull { matchesAsset(tool, it.name) } ?: continue
-            return Asset(release.tag, archive.name, archive.url, null, archive.size, archive.sha256,
-                source.id, source.repository, source.repositoryId ?: 0, release.id, archive.id)
+            val archives = release.assets.filter { matchesAsset(tool, it.name) }
+            val archive = archives.filter { it.sha256.isNotEmpty() }.minByOrNull { it.name }
+                ?: archives.takeIf { allowsUndigested(source) }
+                    ?.filter { it.sha256.isEmpty() }?.sortedBy { it.name }?.firstOrNull { candidate ->
+                    sha512Sidecar(release, candidate) != null
+                }
+                ?: continue
+            val checksum = if (archive.sha256.isEmpty()) sha512Sidecar(release, archive) else null
+            return Asset(release.tag, archive.name, archive.url, checksum?.url, archive.size,
+                archive.sha256.ifEmpty { null },
+                source.id, source.repository, source.repositoryId ?: 0, release.id, archive.id,
+                checksumAsset = checksum)
         }
         return null
+    }
+
+    private fun allowsUndigested(source: RepositorySources.Source): Boolean =
+        source.repository in sourceBuiltIns() && source.id == RepositorySources.source(source.repository).id
+
+    private fun sha512Sidecar(
+        release: GitHubArtifacts.Release, archive: GitHubArtifacts.Asset,
+    ): GitHubArtifacts.Asset? {
+        val name = archive.name.substringBefore(".tar") + ".sha512sum"
+        return release.assets.singleOrNull { it.name.equals(name, ignoreCase = true) }
     }
 
     private val MANIFEST_NAMES = setOf("droiddeck-component-proton.json", "droiddeck-proton.json")

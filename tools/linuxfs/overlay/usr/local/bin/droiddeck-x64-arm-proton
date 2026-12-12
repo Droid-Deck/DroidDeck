@@ -29,6 +29,10 @@ fi
 dir=$HOME/.local/share/Steam/compatibilitytools.d/$tool
 manifest=$dir/toolmanifest.vdf
 [ -f "$manifest" ] || { echo "droiddeck-x64-arm-proton: no tool $dir" >&2; exit 127; }
+[ ! -e "$dir/.droiddeck-registration-pending" ] || {
+  echo "droiddeck-x64-arm-proton: registration is pending for $tool" >&2
+  exit 127
+}
 if ! grep -q droiddeck-proton-wrap "$manifest" 2>/dev/null; then
   python3 - "${dir%/*}" <<'PY' >&2 || true
 import importlib.machinery, importlib.util, sys

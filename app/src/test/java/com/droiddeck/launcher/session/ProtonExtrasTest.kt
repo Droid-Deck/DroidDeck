@@ -899,7 +899,8 @@ class ProtonExtrasTest {
 
     @Test
     fun cleanRemovedStopsWhenCancelledAndLeavesRestForNextCleanup() {
-        val tools = temp.newFolder("tools")
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
         val stale = File(tools, "${ProtonExtras.REMOVED}/stale").apply { mkdirs() }
         val files = listOf(
             File(stale, "a"),
@@ -908,16 +909,15 @@ class ProtonExtrasTest {
             File(stale, "nested/d").apply { parentFile?.mkdirs() },
         ).onEach { it.writeText("x") }
 
-        ProtonExtras.cleanRemoved(tools) { true }
+        ProtonExtras.cleanRemoved(context) { true }
         assertTrue(files.all { it.isFile })
 
-        var checks = 0
-        ProtonExtras.cleanRemoved(tools) { ++checks > 12 }
+        ProtonExtras.cleanRemoved(context) { files.any { !it.exists() } }
         assertTrue(File(tools, ProtonExtras.REMOVED).exists())
         assertTrue(files.any { !it.exists() })
         assertTrue(files.any { it.isFile })
 
-        ProtonExtras.cleanRemoved(tools)
+        ProtonExtras.cleanRemoved(context)
         assertFalse(File(tools, ProtonExtras.REMOVED).exists())
     }
 }

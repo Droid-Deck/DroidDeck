@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,9 @@ NEED_BYTES = 4 * 1024 * 1024 * 1024
 MAX_ENTRIES = 100000
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_EXPANDED_BYTES = 8 * 1024 * 1024 * 1024
+REGISTRATION_PENDING = ".droiddeck-registration-pending"
+BIN_DIR = os.path.dirname(os.path.abspath(__file__))
+_compat = None
 
 
 def log(*args):
@@ -168,6 +172,23 @@ def regular_path(root, path):
     return real_path
 
 
+def manifest_entry_point(path):
+    global _compat
+    if _compat is None:
+        _compat = runpy.run_path(os.path.join(BIN_DIR, "steam-compatibility"))
+    return _compat["manifest_entry_point"](path)
+
+
+def validate_runnable_tool(tree):
+    manifest = regular_path(tree, os.path.join(tree, "toolmanifest.vdf"))
+    entry = manifest_entry_point(manifest)
+    if not entry:
+        raise SystemExit("droiddeck-proton-extra: tool manifest has no runnable command")
+    executable = regular_path(tree, os.path.join(tree, entry))
+    if not os.access(executable, os.X_OK):
+        raise SystemExit("droiddeck-proton-extra: tool entry point is not executable")
+
+
 def compatibility_identity(path):
     try:
         with open(path, "r", encoding="utf-8") as source:
@@ -217,6 +238,7 @@ def validate_adopted_tool(final, identity, required_prefix, expected_receipt=Non
     _, _, installed_identity = compatibility_identity(config_path)
     if not installed_identity.endswith("--dd-" + identity):
         raise SystemExit("droiddeck-proton-extra: existing tool identity does not match this archive")
+    validate_runnable_tool(final)
 
 
 def qualified_name(name, identity):
@@ -243,7 +265,8 @@ def installed(tools):
     for entry in sorted(os.listdir(tools)) if os.path.isdir(tools) else ():
         if entry.startswith("."):
             continue
-        if os.path.isfile(os.path.join(tools, entry, "toolmanifest.vdf")):
+        if (not os.path.lexists(os.path.join(tools, entry, REGISTRATION_PENDING))
+                and os.path.isfile(os.path.join(tools, entry, "toolmanifest.vdf"))):
             out.append(entry)
     return out
 
@@ -334,6 +357,7 @@ def main():
     unpacked = os.path.join(staging, "unpacked")
     shutil.rmtree(unpacked, ignore_errors=True)
     tree = extract(tarball, unpacked)
+    validate_runnable_tool(tree)
     original_name = os.path.basename(tree)
     if required_prefix and not original_name.startswith(required_prefix):
         raise SystemExit("droiddeck-proton-extra: archive tool identity does not match its manifest")
@@ -365,7 +389,19 @@ def main():
             namespace_tool(tree, identity, unpacked)
         if receipt is not None:
             record_receipt(tree, receipt)
+            marker = os.path.join(tree, REGISTRATION_PENDING)
+            with open(marker, "xb") as pending:
+                pending.flush()
+                os.fsync(pending.fileno())
         os.rename(tree, final)
+    if adopted and receipt is not None:
+        marker = os.path.join(final, REGISTRATION_PENDING)
+        if os.path.islink(marker):
+            raise SystemExit("droiddeck-proton-extra: registration marker is unsafe")
+        if not os.path.isfile(marker):
+            with open(marker, "xb") as pending:
+                pending.flush()
+                os.fsync(pending.fileno())
     if local:
         shutil.rmtree(os.path.join(staging, "unpacked"), ignore_errors=True)
     else:

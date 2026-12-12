@@ -189,12 +189,15 @@ object DriverBundle {
     }
 
     fun select(context: Context, bundle: Bundle, explicitAndroidPick: Boolean = false) {
-        // Explicit Android-row picks retain their own driver; whole-bundle picks use AUTO on Mali.
-        val androidId = if (com.droiddeck.launcher.core.DeviceSupport.mali() && !explicitAndroidPick) {
-            TurnipDriver.AUTO
-        } else bundle.androidId
-        SessionPrefs.setAndroidDriver(context, androidId)
-        SessionPrefs.setLinuxDriver(context, bundle.linuxId)
+        synchronized(replacementLock) {
+            val installed = get(context, bundle.id) ?: return
+            // Explicit Android-row picks retain their own driver; whole-bundle picks use AUTO on Mali.
+            val androidId = if (com.droiddeck.launcher.core.DeviceSupport.mali() && !explicitAndroidPick) {
+                TurnipDriver.AUTO
+            } else installed.androidId
+            SessionPrefs.setAndroidDriver(context, androidId)
+            SessionPrefs.setLinuxDriver(context, installed.linuxId)
+        }
     }
 
     private fun replacesRemote(replacement: Bundle, previous: Bundle, legacy: Boolean): Boolean =

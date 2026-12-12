@@ -595,11 +595,13 @@ RUN
   for w in "$STEAM_X64"/compatibilitytools.d/*/.droiddeck-arm64-proton; do
     [ -e "$w" ] || continue
     d=${w%/.droiddeck-arm64-proton}
-    [ -d "$arm_tools/${d##*/}" ] && [ "${d##*/}" != droiddeck-fex ] || rm -rf "$d"
+    src=$arm_tools/${d##*/}
+    [ -d "$src" ] && [ ! -e "$src/.droiddeck-registration-pending" ] && [ "${d##*/}" != droiddeck-fex ] || rm -rf "$d"
   done
   for src in "$arm_tools"/*/; do
     src=${src%/}; name=${src##*/}
     [ -f "$src/compatibilitytool.vdf" ] && [ -f "$src/toolmanifest.vdf" ] || continue
+    [ ! -e "$src/.droiddeck-registration-pending" ] || continue
     case $name in droiddeck-direct|droiddeck-fex) continue ;; esac
     dst=$STEAM_X64/compatibilitytools.d/$name
     mkdir -p "$dst"

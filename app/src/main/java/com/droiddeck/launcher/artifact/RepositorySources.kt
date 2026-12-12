@@ -105,6 +105,33 @@ object RepositorySources {
     @JvmStatic fun generation(context: Context, key: String, builtIns: List<String>): Long =
         synchronized(lock) { read(context, key, builtIns).generation }
 
+    internal fun listedWithGeneration(
+        context: Context, key: String, builtIns: List<String>,
+    ): Pair<Long, List<Source>> = synchronized(lock) {
+        val policy = read(context, key, builtIns)
+        policy.generation to policy.rows.toList()
+    }
+
+    internal fun isListedCurrent(
+        context: Context, key: String, builtIns: List<String>, source: Source, generation: Long,
+    ): Boolean = synchronized(lock) { listedCurrent(read(context, key, builtIns), source, generation) }
+
+    internal fun <T> whileListedCurrent(
+        context: Context, key: String, builtIns: List<String>, source: Source, generation: Long, action: () -> T,
+    ): T = synchronized(lock) {
+        if (!listedCurrent(read(context, key, builtIns), source, generation)) {
+            throw IOException("Repository source changed while checking")
+        }
+        action()
+    }
+
+    private fun listedCurrent(policy: Policy, source: Source, generation: Long): Boolean =
+        !policy.damaged && policy.generation == generation && source.id !in policy.invalidBranchSourceIds &&
+            policy.rows.any {
+                it.id == source.id && it.repository == source.repository && it.repositoryId == source.repositoryId &&
+                    it.catalogBranch == source.catalogBranch
+            }
+
     @JvmStatic fun save(
         context: Context, key: String, builtIns: List<String>, rows: List<Source>,
     ): List<Source> = synchronized(lock) {

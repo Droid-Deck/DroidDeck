@@ -111,6 +111,18 @@ class DriverBundleTest {
         assertTrue(DriverBundle.all(context).isEmpty())
     }
 
+    @Test fun retiredBundleCannotReplaceTheCurrentSelection() {
+        val previous = DriverBundle.install(context, bundle(), remoteAsset("source-a", "a".repeat(64), 1))
+        val replacement = DriverBundle.install(context, bundle(), remoteAsset("source-a", "b".repeat(64), 2))
+        DriverBundle.select(context, replacement)
+        DriverBundle.finishRemoteReplacement(context, replacement)
+        DriverBundle.retireReplacements(context, activeDisplay = null)
+
+        assertNull(DriverBundle.get(context, previous.id))
+        DriverBundle.select(context, previous)
+        assertEquals(replacement.id, DriverBundle.active(context)?.id)
+    }
+
     @Test fun aDisplayPickedAwayFromABundleTakesItsRuntimeHalfWithIt() {
         val b = DriverBundle.install(context, bundle())
         DriverBundle.select(context, b)
