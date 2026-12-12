@@ -4091,9 +4091,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    private fun fexKernelRejectionHint(): EndHint? {
+        if (!fexKernelRejectedInSession) return null
+        return EndHint(
+            getString(R.string.session_end_fex_kernel, System.getProperty("os.version").orEmpty()),
+            evenOnSuccess = true,
+        )
+    }
+
     private fun sessionEndHint(log: File?): EndHint? {
         presentationFaultHint()?.let { return it }
-        if (log == null || !log.isFile) return null
+        if (log == null || !log.isFile) return fexKernelRejectionHint()
         return try {
             var fexMissing = false
             val size = log.length()
@@ -4140,7 +4148,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 EndHint(fexKernel ?: getString(R.string.session_end_fex_missing, what), evenOnSuccess = true)
             } else null
         } catch (e: Exception) {
-            null
+            fexKernelRejectionHint()
         }
     }
 
