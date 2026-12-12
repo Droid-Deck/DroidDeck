@@ -1,0 +1,159 @@
+package com.droiddeck.launcher.companion
+
+import android.content.Context
+import android.util.AtomicFile
+import androidx.compose.runtime.mutableIntStateOf
+import com.droiddeck.launcher.runtime.LinuxRuntime
+import org.json.JSONObject
+import java.io.File
+import java.io.InputStream
+import java.util.zip.ZipInputStream
+
+/** Installed companion packages, which game each one is on for, and the launch changes the game wrapper applies. */
+object CompanionStore {
+    private const val DIR = "companions"
+    private const val PACKAGES = "packages"
+    private const val PREFS = "companions"
+    private const val GUEST_FILE = "root/.config/droiddeck/companions.json"
+    const val MAX_BYTES = 64L * 1024 * 1024
+    const val MAX_ENTRIES = 4000
+
+    data class Installed(val manifest: CompanionManifest, val dir: File) {
+        val page: File get() = File(dir, manifest.page)
+    }
+
+    /** Bumped whenever packages or their game choices change, so open pages reload. */
+    val revision = mutableIntStateOf(0)
+
+    fun root(context: Context) = File(context.filesDir, DIR)
+    private fun packagesDir(context: Context) = File(root(context), PACKAGES)
+
+    fun installed(context: Context): List<Installed> =
+        packagesDir(context).listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }?.mapNotNull { dir ->
+            runCatching { Installed(CompanionManifest.parse(File(dir, CompanionManifest.FILE).readText()), dir) }.getOrNull()
+        }?.sortedBy { it.manifest.name.lowercase() }.orEmpty()
+
+    fun get(context: Context, id: String): Installed? = installed(context).firstOrNull { it.manifest.id == id }
+
+    fun forGame(context: Context, appId: Long): List<Installed> = installed(context).filter { appId in it.manifest.steamApps }
+
+    fun enabledId(context: Context, appId: Long): String? = prefs(context).getString("app.$appId", null)
+
+    fun enabledFor(context: Context, appId: Long): Installed? = enabledId(context, appId)?.let { get(context, it) }
+
+    fun enabledGames(context: Context): Map<Long, String> = prefs(context).all.mapNotNull { (key, value) ->
+        key.removePrefix("app.").takeIf { key.startsWith("app.") }?.toLongOrNull()?.let { it to value as String }
+    }.toMap()
+
+    /** Turns [id] on for [appId], or every package off with null, and installs or removes its game files. */
+    fun setEnabled(context: Context, appId: Long, id: String?) {
+        val previous = enabledFor(context, appId)
+        val next = id?.let { requireNotNull(get(context, it)) { "No companion package '$it'" } }
+        if (next != null) require(appId in next.manifest.steamApps) { "${next.manifest.name} is not made for app $appId" }
+        if (previous != null) CompanionGameFiles.remove(context, appId)
+        prefs(context).edit().apply { if (next == null) remove("app.$appId") else putString("app.$appId", next.manifest.id) }.commit()
+        try {
+            if (next != null) CompanionGameFiles.apply(context, next, appId)
+        } catch (error: Exception) {
+            CompanionGameFiles.remove(context, appId)
+            prefs(context).edit().remove("app.$appId").commit()
+            throw error
+        } finally {
+            publishLaunch(context)
+            revision.intValue++
+        }
+    }
+
+    /** Unpacks a `.ddcompanion` zip, replacing an older copy of the same package. Games it is on for get the new game files. */
+    fun import(context: Context, input: InputStream): Installed {
+        val incoming = File(packagesDir(context), ".incoming-${System.nanoTime()}")
+        try {
+            unzip(input, incoming)
+            val manifest = CompanionManifest.parse(File(incoming, CompanionManifest.FILE).readText())
+            require(File(incoming, manifest.page).isFile) { "The package has no ${manifest.page}" }
+            for (copy in manifest.install.files) require(File(incoming, copy.from).exists()) { "The package has no ${copy.from}" }
+            val games = enabledGames(context).filterValues { it == manifest.id }.keys
+            for (game in games) CompanionGameFiles.remove(context, game)
+            val target = File(packagesDir(context), manifest.id)
+            target.deleteRecursively()
+            check(incoming.renameTo(target)) { "Could not store the package" }
+            val installed = Installed(manifest, target)
+            for (game in games) {
+                val applied = game in manifest.steamApps && runCatching { CompanionGameFiles.apply(context, installed, game) }
+                    .onFailure { CompanionGameFiles.remove(context, game) }.isSuccess
+                if (!applied) prefs(context).edit().remove("app.$game").commit()
+            }
+            publishLaunch(context)
+            revision.intValue++
+            return installed
+        } finally {
+            incoming.deleteRecursively()
+        }
+    }
+
+    fun remove(context: Context, id: String) {
+        for ((game, pkg) in enabledGames(context)) if (pkg == id) setEnabled(context, game, null)
+        File(packagesDir(context), id).takeIf { CompanionManifest.relative(id, "id") == id }?.deleteRecursively()
+        revision.intValue++
+    }
+
+    /**
+     * Extracts [input] into [target]. A package zipped with its folder (as GitHub's source archives are) has that one
+     * top folder dropped, so `companion.json` always ends up at the root.
+     */
+    internal fun unzip(input: InputStream, target: File) {
+        check(target.mkdirs() || target.isDirectory)
+        val canonical = target.canonicalFile
+        var total = 0L
+        var count = 0
+        ZipInputStream(input.buffered()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                require(++count <= MAX_ENTRIES) { "The package has too many files" }
+                if (entry.isDirectory) continue
+                val name = CompanionManifest.relative(entry.name, "zip entry")
+                val out = File(canonical, name).canonicalFile
+                require(out.path.startsWith(canonical.path + File.separator)) { "zip entry ${entry.name} leaves the package" }
+                out.parentFile!!.mkdirs()
+                out.outputStream().use { sink ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = zip.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        require(total <= MAX_BYTES) { "The package is larger than ${MAX_BYTES / (1024 * 1024)} MiB" }
+                        sink.write(buffer, 0, n)
+                    }
+                }
+            }
+        }
+        if (!File(target, CompanionManifest.FILE).isFile) {
+            val only = target.listFiles()?.singleOrNull()?.takeIf { it.isDirectory && File(it, CompanionManifest.FILE).isFile }
+                ?: throw IllegalArgumentException("The package has no ${CompanionManifest.FILE}")
+            val lifted = File(target.parentFile, target.name + ".lift")
+            check(only.renameTo(lifted) && target.delete() && lifted.renameTo(target)) { "Could not unpack the package" }
+        }
+    }
+
+    /** Writes the exe, argument and environment changes of every enabled package where the guest's game wrapper reads them. */
+    fun publishLaunch(context: Context) {
+        val games = JSONObject()
+        for ((appId, id) in enabledGames(context)) {
+            val pkg = get(context, id) ?: continue
+            if (pkg.manifest.install.changesLaunch) games.put(appId.toString(), pkg.manifest.launchJson())
+        }
+        val file = File(LinuxRuntime.rootDir(context), GUEST_FILE)
+        check(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs())
+        val atomic = AtomicFile(file)
+        val out = atomic.startWrite()
+        try {
+            out.write(JSONObject().put("version", 1).put("games", games).toString().toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(out)
+        } catch (error: Exception) {
+            atomic.failWrite(out)
+            throw error
+        }
+    }
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+}

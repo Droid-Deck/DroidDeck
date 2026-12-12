@@ -234,6 +234,10 @@ object SessionPrefs {
         SecondScreenMode.gamePanelId(saved, global, legacy)
     }
 
+    fun hasGameSecondScreenPanel(context: Context, game: String): Boolean = prefs(context).let {
+        it.contains("secondScreenPanel.app.$game") || it.contains("bottomPage.app.$game")
+    }
+
     fun setGameSecondScreenPanel(context: Context, game: String, mode: String) {
         prefs(context).edit().putString("secondScreenPanel.app.$game", mode).apply()
     }
