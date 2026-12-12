@@ -49,6 +49,7 @@ internal interface SecureSourceOpener {
 }
 
 internal object EnhancedSessionLogShare {
+    internal const val TRUNCATION_MARKER = "\n<diagnostic file truncated: beginning and tail retained>\n"
     private enum class Category(val suffix: String) { SESSION("session"), GRAPHICS("graphics"), GAMES("games") }
 
     internal class DiagnosticStageLease internal constructor(
@@ -392,7 +393,7 @@ internal object EnhancedSessionLogShare {
                         if (size <= limit) {
                             copy(input, output, 0, size)
                         } else {
-                            val marker = "\n<diagnostic file truncated: beginning and tail retained>\n".toByteArray()
+                            val marker = TRUNCATION_MARKER.toByteArray()
                             val content = (limit - marker.size).coerceAtLeast(0)
                             copyCompleteHead(input, output, content / 2)
                             val markerBytes = minOf(marker.size.toLong(), limit - output.position()).toInt()
