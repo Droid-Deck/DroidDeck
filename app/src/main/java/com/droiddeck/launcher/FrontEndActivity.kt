@@ -1415,6 +1415,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         storesSort = SessionPrefs.storesSort(this)
         storesView = SessionPrefs.storesView(this)
         applyLauncherFullscreen()
+        watchSystemBars()
         updates.start()
         setContent {
             val prootPack by com.droiddeck.launcher.core.AddonPack.PROOT.state.collectAsState()
@@ -2211,12 +2212,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun applyLauncherFullscreen(config: android.content.res.Configuration = resources.configuration) {
         val launcherFullscreen = launcherFullscreenMode.hidesSystemBars(config.orientation)
+        ui.removeCallbacks(rehideSystemBars)
+        // Sticky immersive draws swiped-in bars over the bottom tabs without reporting insets (#3963).
+        // Plain immersive reports them, and without LAYOUT_STABLE the insets read zero while hidden.
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = if (launcherFullscreen) {
-            (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            (View.SYSTEM_UI_FLAG_IMMERSIVE
                     or View.SYSTEM_UI_FLAG_FULLSCREEN
                     or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                     or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
         } else {
@@ -2233,6 +2236,36 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
     }
 
+    private var systemBarsShown = false
+    private var touchHeld = false
+
+    // A step's pop-out is placed against where its pill was when it opened, so the bars must not move the
+    // launcher while one is open, nor while a finger is down.
+    private fun stepOpen() = com.droiddeck.launcher.ui.Steps.step != null || com.droiddeck.launcher.ui.StoresMotion.step != null
+
+    private val rehideSystemBars = Runnable {
+        if (touchHeld || stepOpen()) scheduleSystemBarsRehide() else applyLauncherFullscreen()
+    }
+
+    private fun scheduleSystemBarsRehide() {
+        ui.removeCallbacks(rehideSystemBars)
+        ui.postDelayed(rehideSystemBars, SYSTEM_BARS_REHIDE_MS)
+    }
+
+    private fun watchSystemBars() {
+        @Suppress("DEPRECATION")
+        window.decorView.setOnSystemUiVisibilityChangeListener { visibility ->
+            val shown = visibility and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION == 0 &&
+                launcherFullscreenMode.hidesSystemBars(resources.configuration.orientation)
+            if (shown && !systemBarsShown) {
+                com.droiddeck.launcher.ui.Steps.fold()
+                com.droiddeck.launcher.ui.StoresMotion.fold()
+            }
+            systemBarsShown = shown
+            if (shown) scheduleSystemBarsRehide()
+        }
+    }
+
     private var touchDownX = 0f
     private var touchDownY = 0f
     private var touchDragged = false
@@ -2241,6 +2274,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 com.droiddeck.launcher.ui.ScreenTaps.count++
+                touchHeld = true
                 touchDownX = event.rawX
                 touchDownY = event.rawY
                 touchDragged = false
@@ -2250,6 +2284,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 kotlin.math.hypot(event.rawX - touchDownX, event.rawY - touchDownY) > ViewConfiguration.get(this).scaledTouchSlop
             ) touchDragged = true
             MotionEvent.ACTION_CANCEL -> touchDragged = true
+        }
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            touchHeld = false
+            if (systemBarsShown) scheduleSystemBarsRehide()
         }
         val handled = super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP) leaveTextFieldOnOutsideTap(event)
@@ -2577,6 +2615,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         // The queued launch was saved before this; a restored activity keeps its copy, and this one must not start it too.
         if (com.droiddeck.launcher.session.Onboarding.onFirstRunReady === firstRunReady) com.droiddeck.launcher.session.Onboarding.onFirstRunReady = null
         queuedLaunchRunner.destroy()
+        ui.removeCallbacks(rehideSystemBars)
         triggerKeys.cancel()
         launchCoordinator.cancelAll()
         cancelCompatLaunch()
@@ -4001,6 +4040,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     companion object {
+        private const val SYSTEM_BARS_REHIDE_MS = 3000L
+
         /** Frozen sessions whose picture is kept decoded (about 2 MiB each); older ones show the snowflake. */
         private const val MAX_FROZEN_PICTURES = 8
 
