@@ -25,9 +25,9 @@ object DesktopLanguage {
 
     /** KDE ships region packs (pt_BR, zh_TW) beside bare-language ones (pt, es). */
     internal fun candidates(locale: Locale): List<String> {
-        val region = DesktopLocale.lang(locale).removeSuffix(".UTF-8")
-        if (region == DesktopLocale.DEFAULT.removeSuffix(".UTF-8") || region.startsWith("en")) return emptyList()
-        return listOfNotNull(region, "zh_TW".takeIf { region == "zh_HK" }, region.substringBefore('_')).distinct()
+        val language = DesktopLocale.language(locale) ?: return emptyList()
+        if (language.startsWith("en_")) return emptyList()
+        return language.split(':')
     }
 
     internal fun baseUrl(desktopUrl: String) = desktopUrl.substringBeforeLast('/') + "/"
