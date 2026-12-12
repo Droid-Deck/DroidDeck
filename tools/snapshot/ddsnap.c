@@ -2313,6 +2313,26 @@ static int find_root(const pid_t *list, int count) {
   return -1;
 }
 
+// Descriptors a restore could not place (dump_fds() checks the same), refused before the GPU state is let go:
+// a save given up after that leaves the session to build it again.
+static void refuse_unplaceable_fds(const pid_t *list, int count) {
+  char path[64];
+  for (int i = 0; i < count; i++) {
+    snprintf(path, sizeof(path), "/proc/%d/fd", list[i]);
+    DIR *d = opendir(path);
+    struct dirent *e;
+    int n = 0, bad = -1;
+    while (d && (e = readdir(d))) {
+      if (e->d_name[0] == '.') continue;
+      n++;
+      if (restorer_fd(atoi(e->d_name))) bad = atoi(e->d_name);
+    }
+    if (d) closedir(d);
+    if (n > MAX_FDS) refuse("process %d holds more than %d descriptors", list[i], MAX_FDS);
+    if (bad >= 0) refuse("process %d holds descriptor %d, where a restore keeps its own", list[i], bad);
+  }
+}
+
 // A file a process has mapped that the restorer cannot open (a game in Steam's container sees its paths
 // from inside it) makes a snapshot that could never be thawed: the save is given up while the session is
 // still whole.
@@ -2375,6 +2395,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   pid_t list[MAX_PROCS];
   int count;
   collect_set(roots, nroots, list, &count);
+  refuse_unplaceable_fds(list, count);
   refuse_unreachable_mappings(list, count);
   // GPU state first, while every process still runs: each shim waits for its GPU and lets the driver go.
   // Letting go of a swapchain is a round trip to the display server, which answers only while its own
@@ -2437,6 +2458,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   // say): what is left could never be thawed into a session, and writing it would end what remains.
   if (count * 2 < selected) refuse("%d of %d processes ended while the session was being stopped", selected - count, selected);
   // A process can have mapped something new since the first look, while the others were being stopped.
+  refuse_unplaceable_fds(list, count);
   refuse_unreachable_mappings(list, count);
   // The session's root is gone: the session ended while it was being saved, and what was left of it (a few
   // helpers) would end the game if it were written and its originals killed. Before anything is drained.
