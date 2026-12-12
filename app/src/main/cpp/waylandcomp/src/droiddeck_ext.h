@@ -29,6 +29,8 @@ void droiddeck_host_text_commit_and_submit(const char *utf8, int len);
 void droiddeck_host_text_preedit(const char *utf8, int len, int cursor_begin, int cursor_end);
 void droiddeck_host_text_delete(int before, int after);
 void droiddeck_host_zero_copy(int on, int live);
+void droiddeck_host_mirror_capture(int on);
+void droiddeck_set_mirror_capture(int on);
 void droiddeck_host_hdr_output(int on);
 void droiddeck_host_key(int evdev, int state);
 void droiddeck_host_select_game_field(int copy);

@@ -201,6 +201,22 @@ class XboxCatalogTest {
         assertTrue(retail.xboxPc); assertEquals("EAPPX", retail.extra["format"]); assertEquals(7L, retail.sizeBytes)
     }
 
+    @Test fun anOriginalXboxGameShowsTheSizeOfItsConsolePackage() {
+        fun pkg(family: String?, format: String, platform: String, size: Long) = JSONObject().put("PackageFormat", format)
+            .put("MaxDownloadSizeInBytes", size).apply { if (family != null) put("PackageFamilyName", family) }
+            .put("PlatformDependencies", JSONArray().put(JSONObject().put("PlatformName", platform)))
+        fun offer(vararg packages: JSONObject) = JSONObject().put("ProductId", game).put("ProductType", "Game")
+            .put("LocalizedProperties", JSONArray().put(JSONObject().put("ProductTitle", "Fuzion Frenzy")))
+            .put("DisplaySkuAvailabilities", JSONArray().put(JSONObject().put("Sku", JSONObject().put("Properties",
+                JSONObject().put("Packages", JSONArray(packages.toList()))))))
+        val console = pkg(null, "XVC", "Windows.Xbox", 2_670_796_800L)
+        val emulator = pkg("Xbox360BackwardCompatibil.PrimaryFuzionFrenzyFuzio_ksqcvrsvwz2jp", "MSIXVC", "Windows.Desktop", 753_313L)
+        assertEquals(2_670_796_800L, XboxCatalog.product(offer(console, emulator), mapOf(game to "gamepass"))!!.sizeBytes)
+        assertEquals(753_313L, XboxCatalog.product(offer(emulator), mapOf(game to "gamepass"))!!.sizeBytes)
+        val native = pkg("Microsoft.SomeGame_8wekyb3d8bbwe", "MSIXVC", "Windows.Desktop", 40_000_000L)
+        assertEquals(40_000_000L, XboxCatalog.product(offer(console, native), mapOf(game to "owned"))!!.sizeBytes)
+    }
+
     @Test fun aCloudOnlyEditionFoldsIntoThePcCardWithTheSameTitle() {
         val cloud = XboxCloudCatalog(gamePass = setOf(parent), all = emptySet())
         val pc = XboxCatalog.product(product(game, "Windows.Desktop"), mapOf(game to "gamepass"), cloud)!!

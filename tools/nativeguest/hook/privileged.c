@@ -235,8 +235,16 @@ static int sandbox_only_limit(int resource, const struct rlimit *rlim) {
     return 0;
 }
 
+// The kernel checks RLIMIT_RTTIME on a thread that is realtime or has a CPU-time timer armed, and a
+// limit of 0 is reached at once: SIGXCPU at the soft limit, SIGKILL at the hard one. SDL sets the
+// RTTimeUSecMax it reads from org.freedesktop.portal.Realtime before it asks for a realtime thread,
+// and xdg-desktop-portal reports 0 when it reaches no RealtimeKit, as in a session with no system bus.
+static int fatal_limit(int resource, const struct rlimit *rlim) {
+    return rlim && resource == RLIMIT_RTTIME && rlim->rlim_cur == 0;
+}
+
 int setrlimit(__rlimit_resource_t resource, const struct rlimit *rlim) {
-    if (sandbox_only_limit((int)resource, rlim)) return 0;
+    if (sandbox_only_limit((int)resource, rlim) || fatal_limit((int)resource, rlim)) return 0;
     static int (*orig_setrlimit)(__rlimit_resource_t, const struct rlimit *) = NULL;
 #if defined(__USE_FILE_OFFSET64) && !defined(__LP64__)
     // With 64-bit file offsets on a 32-bit system this function is setrlimit64
@@ -660,6 +668,19 @@ long syscall(long number, ...) {
     }
 #endif
 
+#ifdef __NR_execve
+    if (number == __NR_execve) {
+        return (long)execve((const char *)arg1, (char *const *)arg2, (char *const *)arg3);
+    }
+#endif
+
+#ifdef __NR_execveat
+    if (number == __NR_execveat && arg2 && ((const char *)arg2)[0] != '\0' &&
+        (((const char *)arg2)[0] == '/' || (int)arg1 == AT_FDCWD) && (arg5 & ~(unsigned long)AT_EMPTY_PATH) == 0) {
+        return (long)execve((const char *)arg2, (char *const *)arg3, (char *const *)arg4);
+    }
+#endif
+
 #ifdef __NR_clone3
     if (number == __NR_clone3) {
         errno = ENOSYS;
@@ -698,6 +719,16 @@ long syscall(long number, ...) {
 #endif
 
     if (g_initialized) {
+#ifdef __NR_execve
+        if (number == __NR_execve && arg1) {
+            return (long)execve((const char *)arg1, (char *const *)arg2, (char *const *)arg3);
+        }
+#endif
+#ifdef __NR_execveat
+        if (number == __NR_execveat && arg2 && !arg5 && (((const char *)arg2)[0] == '/' || (int)arg1 == AT_FDCWD)) {
+            return (long)execve((const char *)arg2, (char *const *)arg3, (char *const *)arg4);
+        }
+#endif
 #ifdef __NR_openat
         if (number == __NR_openat) {
             if (t_syscall_redirect) return nested_path_syscall(number, arg1, arg2, arg3, arg4);

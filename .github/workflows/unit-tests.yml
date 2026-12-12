@@ -178,8 +178,10 @@ jobs:
           PY
           after=$(find "$GITHUB_WORKSPACE/../robolectric-jars" -name '*.jar' | wc -l)
           [ "$after" -gt "${ROBOLECTRIC_JARS_BEFORE:-0}" ] && echo "save=true" >> "$GITHUB_OUTPUT" || true
+      # A pull request's cache is visible only to that pull request, and each copy is hundreds of megabytes against the
+      # repository's 10 GB cache limit. Only main saves, so every pull request restores main's set.
       - name: Store Robolectric's Android jars
-        if: always() && steps.robolectric-jars-final.outputs.save == 'true'
+        if: always() && github.event_name != 'pull_request' && steps.robolectric-jars-final.outputs.save == 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ steps.robolectric-jars.outputs.path }}

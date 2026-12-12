@@ -31,7 +31,17 @@ import com.droiddeck.launcher.input.SecondScreenMode
 internal fun BottomSessionPanel(mode: SecondScreenMode, actions: BottomPageActions) {
     val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize().background(colors.background)) {
-        CompositionLocalProvider(LocalChipMinWidth provides 96.dp, LocalCompactSettings provides true) {
+        if (mode.dashboardPanel) {
+            Box(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
+                when (mode) {
+                    SecondScreenMode.IN_GAME_STATS -> BottomTelemetryPage(actions.fps, actions.runningGame)
+                    SecondScreenMode.DOWNLOADS -> BottomDownloadsPage()
+                    SecondScreenMode.SCREENSHOTS -> BottomScreenshotsPage(actions.takeScreenshot)
+                    SecondScreenMode.CHAT_VOICE -> BottomChatPage()
+                    else -> Unit
+                }
+            }
+        } else CompositionLocalProvider(LocalChipMinWidth provides 96.dp, LocalCompactSettings provides true) {
             when (mode) {
                 SecondScreenMode.GUIDES -> GuidesPanel(actions.runningGame)
                 SecondScreenMode.MIRROR -> MirrorPanel(actions)
