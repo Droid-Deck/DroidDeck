@@ -345,7 +345,9 @@ int open(const char *pathname, int flags, ...) {
     int status_fd = open_proc_status(pathname, flags);
     if (status_fd != -2) return status_fd;
     char buf[PATH_MAX];
-    const char *target = proc_root_host(pathname, buf, sizeof(buf), !(flags & O_NOFOLLOW), !(flags & O_NOFOLLOW));
+    int descriptor;
+    const char *target = proc_root_host(pathname, buf, sizeof(buf), !(flags & O_NOFOLLOW), !(flags & O_NOFOLLOW), &descriptor);
+    if (descriptor) flags &= ~O_NOFOLLOW;
     if (!target) target = ((flags & O_NOFOLLOW) ? rewrite_real_path : rewrite_real_path_follow)(pathname, buf, sizeof(buf));
     if (open_needs_mode(flags)) {
         va_list args;
@@ -384,7 +386,9 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     int status_fd = (pathname && pathname[0] == '/') ? open_proc_status(pathname, flags) : open_proc_status_at(dirfd, pathname, flags);
     if (status_fd != -2) return status_fd;
     char buf[PATH_MAX];
-    const char *target = proc_root_host(pathname, buf, sizeof(buf), !(flags & O_NOFOLLOW), !(flags & O_NOFOLLOW));
+    int descriptor;
+    const char *target = proc_root_host(pathname, buf, sizeof(buf), !(flags & O_NOFOLLOW), !(flags & O_NOFOLLOW), &descriptor);
+    if (descriptor) flags &= ~O_NOFOLLOW;
     if (!target) target = (pathname && pathname[0] == '/') ? ((flags & O_NOFOLLOW) ? rewrite_real_path : rewrite_real_path_follow)(pathname, buf, sizeof(buf)) : pathname;
     if (open_needs_mode(flags)) {
         va_list args;

@@ -13,6 +13,7 @@ PROBE = r"""
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static void show(const char *what, int fd) {
@@ -58,6 +59,19 @@ int main(int argc, char **argv) {
       int how = argv[i][0] == 'l' ? O_PATH : O_RDONLY | O_DIRECTORY;
       int root = open(argv[i] + 5, how | O_NOFOLLOW | O_CLOEXEC);
       int fd = root >= 0 ? openat(root, name, O_RDONLY | O_CLOEXEC) : -1;
+      name[-1] = '/';
+      show(argv[i], fd);
+      if (root >= 0) close(root);
+    } else if (strncmp(argv[i], "portal:", 7) == 0) {
+      char *name = strrchr(argv[i], '/');
+      *name++ = 0;
+      int root = open(argv[i] + 7, O_RDONLY | O_NONBLOCK | O_DIRECTORY | O_CLOEXEC | O_NOCTTY);
+      int fd = root >= 0 ? openat(root, name, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NOFOLLOW) : -1;
+      struct stat st;
+      if (fd >= 0 && (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))) {
+        close(fd);
+        fd = -1;
+      }
       name[-1] = '/';
       show(argv[i], fd);
       if (root >= 0) close(root);
@@ -114,6 +128,10 @@ class NativeHookProcRootTest(unittest.TestCase):
         (cls.app / "link").symlink_to(cls.view / "manifest.json")
         cls.info = tmp / "proxy-info"
         cls.info.write_text("proxy")
+        cls.linked = tmp / "linked"
+        cls.linked.mkdir()
+        (cls.linked / "info").write_text("linked")
+        (cls.linked / ".flatpak-info").symlink_to("info")
 
     @classmethod
     def tearDownClass(cls):
@@ -175,6 +193,31 @@ class NativeHookProcRootTest(unittest.TestCase):
                           "DDNATV_BINDS": f"/proc:/proc|/proc/{holder}/fd/{fd}:/.flatpak-info"})
         at = f"at:/proc/{pid}/root/.flatpak-info"
         self.assertEqual("proxy", self.probe(at)[at])
+
+    def test_a_file_bound_from_an_open_descriptor_is_read_without_following_links(self):
+        holder = self.start({}, opened=self.info)
+        fd = next(n for n in os.listdir(f"/proc/{holder}/fd") if os.path.realpath(f"/proc/{holder}/fd/{n}") == str(self.info))
+        pid = self.start({"DDNATV_ROOT": str(self.session),
+                          "DDNATV_BINDS": f"/proc:/proc|/proc/{holder}/fd/{fd}:/.flatpak-info"})
+        portal = f"portal:/proc/{pid}/root/.flatpak-info"
+        self.assertEqual("proxy", self.probe(portal)[portal])
+
+    def test_a_sandbox_flatpak_info_is_read_without_following_links(self):
+        pid = self.sandboxed()
+        portal = f"portal:/proc/{pid}/root/.flatpak-info"
+        self.assertEqual("app", self.probe(portal)[portal])
+
+    def test_a_linked_flatpak_info_is_not_followed(self):
+        pid = self.start({"DDNATV_ROOT": str(self.linked), "DDNATV_BINDS": "/proc:/proc"})
+        portal, at = f"portal:/proc/{pid}/root/.flatpak-info", f"at:/proc/{pid}/root/.flatpak-info"
+        got = self.probe(portal, at)
+        self.assertEqual("-", got[portal])
+        self.assertEqual("linked", got[at])
+
+    def test_a_program_in_the_same_session_is_not_a_flatpak_to_a_portal(self):
+        pid = self.start({"DDNATV_ROOT": str(self.session), "DDNATV_BINDS": "/proc:/proc"})
+        portal = f"portal:/proc/{pid}/root/.flatpak-info"
+        self.assertEqual("-", self.probe(portal)[portal])
 
     def test_a_program_in_the_same_session_is_not_a_flatpak(self):
         pid = self.start({"DDNATV_ROOT": str(self.session), "DDNATV_BINDS": "/proc:/proc"})
