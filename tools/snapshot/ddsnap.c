@@ -65,9 +65,9 @@
 #define PM_PRESENT (1ULL << 63)
 #define PM_SWAPPED (1ULL << 62)
 #define PM_FILE (1ULL << 61)
-// The restorer's own descriptors, above any a saved process holds (dump_fds() refuses one that is not). An app
-// worker keeps its binder descriptors just above the highest one it is given (the trace), where nothing it
-// fetches may land before find_worker_binders() moves them.
+// The restorer's own descriptors, which no saved process may hold (restorer_fd()). An app worker keeps its
+// binder descriptors just above the highest one it is given (the trace), where nothing it fetches may land
+// before find_worker_binders() moves them; a restored process keeps a spare one there (keep_other_binders()).
 #define TRACE_FD 9980
 #define STR_(x) #x
 #define STR(x) STR_(x)
@@ -1206,6 +1206,9 @@ static int anon_find(int ofd, const char *link) {
   return found;
 }
 
+// held by the restorer until the restored program runs: a saved descriptor there would be lost
+static int restorer_fd(int fd) { return fd == TRACE_FD || fd == PIDMAP_FD || fd == BARRIER_FD || fd >= OBJ_FD_BASE; }
+
 static int anon_link(const char *link) { return !strncmp(link, "anon_inode:", 11); }
 
 static int obj_new(int kind, uint64_t dev, uint64_t ino) {
@@ -1462,7 +1465,7 @@ static void dump_fds(struct snap_proc *p, int owner_index) {
     struct snap_fd *s = &fds[nfds];
     memset(s, 0, sizeof(*s));
     s->fd = atoi(e->d_name);
-    if (s->fd >= TRACE_FD) refuse("process %d holds descriptor %d, where a restore keeps its own", target, s->fd);
+    if (restorer_fd(s->fd)) refuse("process %d holds descriptor %d, where a restore keeps its own", target, s->fd);
     s->obj = -1;
     char link[96];
     static char info[1 << 20];  // an epoll set lists every registration; a wineserver has hundreds
@@ -2719,7 +2722,7 @@ static void load_proc(int index) {
   syscall(SYS_close, in);
   // an older dump kept these numbers, which a restore now keeps for itself
   for (int i = 0; i < nfds; i++)
-    if (fds[i].fd >= TRACE_FD) die("process %d's descriptor %d is where a restore keeps its own", p->vpid, fds[i].fd);
+    if (restorer_fd(fds[i].fd)) die("process %d's descriptor %d is where a restore keeps its own", p->vpid, fds[i].fd);
 }
 
 static const char *sockname(const char *name, int len) {
