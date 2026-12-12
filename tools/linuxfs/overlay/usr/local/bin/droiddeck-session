@@ -1,7 +1,5 @@
 #!/bin/bash
 set -u
-# TEMP feat/steam-fast-start timing probe: remove before any PR.
-if [ -d /root/.dd-xtrace ]; then exec {dd_xt}>>"/root/.dd-xtrace/trace.$$${DD_INSIDE:+.in}.log"; BASH_XTRACEFD=$dd_xt; PS4='+ $EPOCHREALTIME $LINENO '; set -x; fi
 # A GPU that is not an Adreno (DD_RAISE_NOFILE=1): the open-files limit goes up to the hard limit
 # for the whole session tree (gamescope, Steam, games). A Mali PanVK session ran out after ten
 # minutes ("Too many open files" importing sync files and dma-bufs) and froze.
