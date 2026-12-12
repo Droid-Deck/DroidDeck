@@ -2019,7 +2019,7 @@ class NativeHookHandoffTest(unittest.TestCase):
     def test_a_game_under_wine_is_not_handed_off(self):
         # a game: Android would sample its memory as an app process's own
         for command_line in ("LikeADragonPirates.exe", "S:\\steamapps\\common\\Game\\startup.exe",
-                             ".\\crashreport\\crashpad_handler.exe", "C:\\windowsapps\\game.exe"):
+                             ".\\crashreport\\crashpad_handler.exe", "C:\\windowsapps\\game.exe", "/games/Game.exe"):
             with self.subTest(command_line):
                 result, requests, out = self.run_wine(command_line)
                 self.assertEqual([], requests, out.stderr)
@@ -2028,6 +2028,8 @@ class NativeHookHandoffTest(unittest.TestCase):
     def test_near_the_limit_a_game_under_wine_is_not_handed_off(self):
         result, requests, out = self.run_wine("LikeADragonPirates.exe", pressure=0, as_shell=True)
         self.assertEqual([], requests, out.stderr)
+        self.assertEqual("1", result.get("same"), out.stdout)
+        self.assertEqual(self.child_status, result.get("exit"), out.stdout)
 
     def test_a_wait_of_another_thread_with_wnothread_does_not_take_the_program(self):
         result, requests, out = self.run_parent("nothread", "7")
