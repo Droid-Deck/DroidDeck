@@ -5,7 +5,7 @@
 
 struct vk_api g_vk;
 static unsigned operations, acquires, submits, markers, waits, idle_calls, resets;
-static unsigned destroys, releases, lost_notifications, presented_notifications;
+static unsigned destroys, sem_destroys, releases, lost_notifications, presented_notifications;
 enum { TIMING_SUBMITTED = 1, TIMING_COMPLETED, TIMING_ABORTED };
 static unsigned timing_events[8], timing_event_count;
 static void record_timing(unsigned event) {
@@ -50,7 +50,7 @@ static void destroy_fence(VkDevice d, VkFence f, const VkAllocationCallbacks *a)
 static void destroy_pool(VkDevice d, VkCommandPool p, const VkAllocationCallbacks *a) { ++destroys; }
 static void destroy_device(VkDevice d, const VkAllocationCallbacks *a) { ++destroys; }
 static void destroy_instance(VkInstance i, const VkAllocationCallbacks *a) { ++destroys; }
-static void destroy_sem(VkDevice d, VkSemaphore s, const VkAllocationCallbacks *a) { ++destroys; }
+static void destroy_sem(VkDevice d, VkSemaphore s, const VkAllocationCallbacks *a) { ++destroys; ++sem_destroys; }
 static VkResult create_sem(VkDevice d, const VkSemaphoreCreateInfo *c, const VkAllocationCallbacks *a, VkSemaphore *s) {
     live(); *s = (VkSemaphore)(uintptr_t)1; return VK_SUCCESS;
 }
@@ -404,6 +404,30 @@ int main(int argc, char **argv) {
             assert(timing_events[1] == TIMING_ABORTED);
         }
         assert(vkp_ready() == -1);
+        assert(!g_rnds && g_rnd_count == 0);
+        assert(g_dev_state == -2 && g_recovery_attempted);
+        assert_stopped();
+    } else if (!strcmp(name, "lost-device-no-swapchain")) {
+        setup(0);
+        destroy_present_semaphores();
+        assert(!g_rnds && g_rnd_count == 0);
+        g_dev_state = -2;
+        sem_destroys = 0;
+        assert(vkp_ready() == -1);
+        assert(sem_destroys == MAX_PRESENTS && !g_rnds && g_rnd_count == 0);
+        assert(g_dev_state == -2 && g_recovery_attempted);
+        assert_stopped();
+    } else if (!strcmp(name, "lost-device-short-swapchain") || !strcmp(name, "lost-device-large-swapchain")) {
+        uint32_t count = !strcmp(name, "lost-device-short-swapchain") ? 2u : 6u;
+        setup(0);
+        destroy_present_semaphores();
+        g_rnds = calloc(count, sizeof(*g_rnds)); assert(g_rnds);
+        g_rnd_count = count;
+        for (uint32_t i = 0; i < count; ++i) g_rnds[i] = (VkSemaphore)(uintptr_t)(50 + i);
+        g_dev_state = -2;
+        sem_destroys = 0;
+        assert(vkp_ready() == -1);
+        assert(sem_destroys == (unsigned)MAX_PRESENTS + count && !g_rnds && g_rnd_count == 0);
         assert(g_dev_state == -2 && g_recovery_attempted);
         assert_stopped();
     } else assert(0 && "unknown scenario");
