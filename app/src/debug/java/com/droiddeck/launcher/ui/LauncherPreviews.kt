@@ -80,14 +80,15 @@ private fun FrostedStepOut() = Frosted(cards = true) {
 
 /** The in-game menu on one page, as a session shows it. */
 @Composable
-private fun SessionMenu(page: SessionDrawerPage, steam: Boolean = true, desktop: Boolean = false) = PreviewHost {
-    SessionDrawer(true, page, controllerActive = true, onPageChange = {}, a = sampleDrawerActions(steam, desktop))
+private fun SessionMenu(page: SessionDrawerPage, steam: Boolean = true, desktop: Boolean = false, saveStates: Boolean = false) = PreviewHost {
+    SessionDrawer(true, page, controllerActive = true, onPageChange = {}, a = sampleDrawerActions(steam, desktop, snapshotsOn = saveStates))
 }
 
 @DroidDeckPreviews @Composable private fun SessionMenuControllerPreview() = SessionMenu(SessionDrawerPage.CONTROLLER)
 @DroidDeckPreviews @Composable private fun SessionMenuDisplayPreview() = SessionMenu(SessionDrawerPage.DISPLAY)
 @DroidDeckPreviews @Composable private fun SessionMenuHudPreview() = SessionMenu(SessionDrawerPage.HUD)
 @DroidDeckPreviews @Composable private fun SessionMenuSessionPreview() = SessionMenu(SessionDrawerPage.SESSION)
+@DroidDeckPreviews @Composable private fun SessionMenuSaveStatePreview() = SessionMenu(SessionDrawerPage.SESSION, saveStates = true)
 @DroidDeckPreviews @Composable private fun SessionMenuDesktopPreview() = SessionMenu(SessionDrawerPage.CONTROLLER, steam = false, desktop = true)
 
 /** The in-game menu docked on the bottom screen, with the screen picker in its header. */
@@ -171,7 +172,7 @@ private fun LayoutEditorSelected() = PreviewHost {
 private val storesLoaded = { com.droiddeck.launcher.stores.StoresState.accountsLoaded }
 
 /** Every preview above, for the render test. Add a case when adding a preview. */
-internal val previewCases: List<PreviewCase> = listOf(
+internal val previewCases: List<PreviewCase> = portsPreviewCases + listOf(
     PreviewCase("steam-tab") { Launcher("steam") },
     PreviewCase("library", storesLoaded) { Launcher("games") },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },
@@ -188,6 +189,7 @@ internal val previewCases: List<PreviewCase> = listOf(
     PreviewCase("session-menu-display") { SessionMenu(SessionDrawerPage.DISPLAY) },
     PreviewCase("session-menu-hud") { SessionMenu(SessionDrawerPage.HUD) },
     PreviewCase("session-menu-session") { SessionMenu(SessionDrawerPage.SESSION) },
+    PreviewCase("session-menu-save-state") { SessionMenu(SessionDrawerPage.SESSION, saveStates = true) },
     PreviewCase("session-menu-desktop") { SessionMenu(SessionDrawerPage.CONTROLLER, steam = false, desktop = true) },
     PreviewCase("session-menu-docked") { DockedMenu(SessionDrawerPage.CONTROLLER) },
     PreviewCase("session-menu-docked-display") { DockedMenu(SessionDrawerPage.DISPLAY) },
@@ -200,7 +202,7 @@ internal val previewCases: List<PreviewCase> = listOf(
     PreviewCase("frost-frozen") { FrostMoment(1f, 1f) },
     PreviewCase("frost-breaking") { FrostMoment(0.5f, 0.62f, 0.45f) },
     PreviewCase("performance") { Performance() },
-)
+) + powerPreviewCases
 
 /** A stand-in for a game's picture: sky, hills and a sun. */
 private fun samplePicture(): androidx.compose.ui.graphics.ImageBitmap {

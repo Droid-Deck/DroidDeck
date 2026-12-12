@@ -12,7 +12,7 @@ object FrameGen {
     const val ENGINE_LSFG = "lsfg"
     const val ENGINE_ZEROFG = "zerofg"
 
-    private const val DDFG_PERF_PRESET = 2
+    private const val DDFG_PERF_PRESET = 3
     private const val DDFG_MODEL = 4
     private const val FLOW_SCALE_DDFG = 0.60f
     private const val FLOW_SCALE_LSFG = 0.80f
