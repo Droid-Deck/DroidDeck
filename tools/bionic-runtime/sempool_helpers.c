@@ -34,7 +34,6 @@ __attribute__((visibility("hidden"))) int dd_from_ntdll(const void *caller) {
   return pc >= lo && pc < __atomic_load_n(&ntdll_hi, __ATOMIC_RELAXED);
 }
 
-/* Bionic's sempool preload does not install the Linux netlink shim. */
 __attribute__((visibility("hidden"))) int dd_nl_write(int fd, const void *buf, size_t count, ssize_t *rc) {
   (void)fd; (void)buf; (void)count; (void)rc;
   return 0;
