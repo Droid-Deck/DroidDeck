@@ -22,7 +22,10 @@ internal object HumbleAuth {
     /** A replaced account whose library has not been dropped yet; carried to the next sign-in until a cleanup finishes. */
     private var cleanupPending = false
 
-    /** Called by the cleanup of [session] once the old account's library is gone. */
+    /**
+     * Called by the cleanup of [session] in its last step on the main thread, after the update offers and the visible
+     * library are gone; until then a newer sign-in still reports a replacement and runs its own cleanup.
+     */
     fun cleaned(session: Int) = synchronized(lock) { if (session == generation) cleanupPending = false }
 
     /** The newest sign-in claim stored or overtaken by a sign-out ([com.droiddeck.launcher.stores.StoreLoginActivity.lastClaim]). */

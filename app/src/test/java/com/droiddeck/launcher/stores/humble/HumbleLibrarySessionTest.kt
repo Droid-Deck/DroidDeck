@@ -218,8 +218,21 @@ class HumbleLibrarySessionTest {
         assertEquals(setOf("item"), HumbleLibrary.loadDetails(app).keys)
         HumbleLibrary.forgetAccount(app, second.session)
         assertTrue(HumbleLibrary.loadDetails(app).isEmpty())
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
         val third = HumbleAuth.save(app, mapOf("ory_session_b" to "b3"), "b@example.com", "ua", forgetOld = false)!!
         assertFalse(third.replaced)
+    }
+
+    @Test fun aCleanupStaysPendingUntilItsMainThreadStepsRan() {
+        HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val first = HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua", forgetOld = false)!!
+        HumbleLibrary.forgetAccount(app, first.session)
+        val second = HumbleAuth.save(app, mapOf("ory_session_b" to "b2"), "b@example.com", "ua", forgetOld = false)!!
+        assertTrue(second.replaced)
+        HumbleLibrary.forgetAccount(app, second.session)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertFalse(HumbleAuth.save(app, mapOf("ory_session_b" to "b3"), "b@example.com", "ua", forgetOld = false)!!.replaced)
     }
 
     @Test fun aDelayedOfferClearForAnOlderSessionKeepsTheNewerOffers() {
@@ -239,6 +252,7 @@ class HumbleLibrarySessionTest {
 
     @Test fun signingInAgainAsTheSameAccountKeepsItsLibrary() {
         HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
         HumbleLibrary.saveDetails(app, cached(), HumbleAuth.generation)
         HumbleAuth.save(app, mapOf("ory_session_a" to "a2"), "A@example.com", "ua")
         assertEquals(setOf("item"), HumbleLibrary.loadDetails(app).keys)
