@@ -160,12 +160,54 @@ Cloud saves and in-game identity use the reused XGameRuntime/service interfaces;
 those are game-dependent. Entitlements distinguish purchases from Game Pass
 access, and the backend performs a fresh license check for downloads and launch.
 The store lists PC packages it can install: streamed MSIXVC, and the legacy EAppx bundles older
-desktop titles still ship as. It does not emulate Xbox consoles or host UWP titles in a
-packaged-app host. Update / verify refreshes an installed package through the normal licensed
+desktop titles still ship as. It does not emulate Xbox consoles. A package whose manifest names
+a view entry point is started through the app-model host in `compat/uwp-host.dll` (built from
+`tools/xbox/uwp-host`); a package naming `Windows.FullTrustApplication` still starts as an
+ordinary Win32 executable. Update / verify refreshes an installed package through the normal licensed
 streaming path. Manage content resolves manifest-related licensed PC DLC into
 separate content roots and checks its parent identity after download. These
 flows still require game/account validation; runtime API presence does not
 establish that they work on Thor.
+
+## Horizon Life and the Live Configuration service
+
+Forza Horizon 4's online mode asks its own Live Configuration service for a
+matchmaking configuration. The endpoint is a literal in the title's executable, so
+nothing in this backend or on the device supplies it; find it with
+`tools/xbox/inspect-live-endpoint.py <title.exe> maelstrom`, which prints the
+title's own endpoint table without this repository storing any address.
+
+That name currently answers NXDOMAIN to every resolver asked, including the one on
+a PC that plays online normally, and the route POST it is used for fails on the
+device and on that PC alike (`err=12007`, `0x80072ee7`). It is therefore **not**
+the reason a join stalls: the failure is present in traces that go on to complete
+the rest of the matchmaking sequence.
+
+What the traces do show, and what is still unexplained, is how far the sequence
+gets. Lobby creation and host assignment succeed (`201`, then `412`/`200`),
+presence and the RTA WebSocket are up, `serviceconfigs`/`sessionTemplates` traffic
+continues, `gameserverds` deployments and `xplatqosservers` are fetched, and the
+`InsecureQosTraffic` endpoint pair template is looked up — but the QoS server list
+comes back with no device addresses attached, and no QoS probe is sent to any
+server FQDN. So the stall sits between the QoS server list and the first probe,
+not at the Live Configuration POST.
+
+The omission is on the remote side, not the local one. The title does serialize
+its own address — `xbl_devaddr GetLocal`, then `GetSnapshotAsBase64 len=72
+valid=1` — from this device's link-local IPv6 and its LAN IPv4, and after each of
+the two `GameSession` queries that come back empty it looks the
+`InsecureQosTraffic` template up again. What it never calls is
+`CreateFromSnapshotBase64`, the call that turns a QoS entry's address into a peer
+to measure: with no address on any entry there is nothing to build, so no pair is
+created and no probe leaves. The lobby it created also carries an empty member
+record (`PUT .../LobbySession/sessions/<id>` with `{"members":{"me":null}}`,
+`membersInfo count 0`), and a list of candidates with no address is the same
+absence one layer up.
+
+`tools/xbox/fh4-online-run.py` reports this state as `not_joined`; joining needs a
+working reference trace from a PC on the same account before the difference can be
+named — specifically whether that PC's `xplatqosservers` response carries a
+non-empty `serverSecureDeviceAddress` and what request differs when it does.
 
 Upstream contribution restrictions are respected: these are launcher, storage,
 build and file-lifecycle adapters in DroidDeck, not submitted reverse-engineering

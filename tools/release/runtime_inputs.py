@@ -145,7 +145,7 @@ def required():
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-xbox/' + name for name in
               ['xodus-cli', 'xodus-service', 'version', 'backend.lock.json', 'runtime.lock.json', 'LICENSE.xodus', 'LICENSE.nexus', 'LICENSE.LGPL-2.1', 'LICENSE.nghttp2',
                'windows/xgameruntime.dll', 'windows/winhttp.dll', 'windows/windows.web.dll', 'windows/twinapi.appcore.dll', 'windows/libnghttp2.dll',
-               'compat/PlayFabGameSave.dll', 'LICENSE.runtime-compat']]
+               'compat/PlayFabGameSave.dll', 'compat/uwp-host.dll', 'LICENSE.runtime-compat']]
     paths += ['assets/linuxfs/' + name for name in
               ['usr/local/share/droiddeck/ime-files.json', 'usr/local/share/droiddeck/ibus.profile',
                'usr/local/lib/droiddeck-ime/ibus-engine-pinyin', 'usr/local/lib/droiddeck-ime/libpyzy-1.0.so.0',
