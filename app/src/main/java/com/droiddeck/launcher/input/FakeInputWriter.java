@@ -96,6 +96,7 @@ public class FakeInputWriter {
     public static final int PAD_TYPE_XBOX = 2;
     public static final int PAD_TYPE_DS4 = 3;
     public static final int PAD_TYPE_DUALSENSE = 4;
+    public static final int PAD_TYPE_SWITCH_PRO = 6;
     public static final int PAD_TYPE_MOUSE = 5;
 
     public static final short REL_X = 0x00;

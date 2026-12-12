@@ -180,7 +180,7 @@ static constexpr size_t FAKE_INPUT_RING_SIZE =
 static constexpr size_t DECK_IMU_BLOCK_SIZE = 64;
 static constexpr size_t FAKE_INPUT_RING_PAD_TYPE_OFFSET = 44;
 static constexpr uint32_t PAD_TYPE_DECK = 0, PAD_TYPE_STEAM = 1, PAD_TYPE_XBOX = 2, PAD_TYPE_DS4 = 3,
-                          PAD_TYPE_DUALSENSE = 4, PAD_TYPE_LAST = PAD_TYPE_DUALSENSE,
+                          PAD_TYPE_DUALSENSE = 4, PAD_TYPE_SWITCH_PRO = 6, PAD_TYPE_LAST = PAD_TYPE_SWITCH_PRO,
                           PAD_TYPE_MOUSE = 5;
 static constexpr uint32_t PAD_TYPE_SET = 0x80000000u;
 
@@ -1515,6 +1515,7 @@ __attribute__((visibility("hidden"))) static uint32_t session_pad_type() {
     if (!env_ready()) return PAD_TYPE_DECK;
     const char *env = getenv("FAKE_EVDEV_PAD_TYPE");
     type = env && !strcmp(env, "steamcontroller") ? PAD_TYPE_STEAM
+         : env && !strcmp(env, "switchpro") ? PAD_TYPE_SWITCH_PRO
          : env && !strcmp(env, "xbox360") ? PAD_TYPE_XBOX
          : env && !strcmp(env, "dualshock4") ? PAD_TYPE_DS4
          : env && !strcmp(env, "dualsense") ? PAD_TYPE_DUALSENSE : PAD_TYPE_DECK;
@@ -1663,9 +1664,11 @@ __attribute__((visibility("hidden"))) static bool is_triton_hidraw_path(const ch
   return pathname && fake_triton_enabled() && !strcmp(pathname, TRITON_HIDRAW_PATH) && triton_connected();
 }
 
+static bool is_evdev_pad_type(uint32_t type) { return type == PAD_TYPE_XBOX || type == PAD_TYPE_SWITCH_PRO; }
+
 __attribute__((visibility("hidden"))) static bool is_withdrawn_pad_path(const char *pathname) {
   if (!fake_deck_enabled() || !pathname || strncmp(pathname, "/dev/input/", 11)) return false;
-  if (live_pad_type() == PAD_TYPE_XBOX) return false;
+  if (is_evdev_pad_type(live_pad_type())) return false;
   const char *event = strrchr(pathname, '/') + 1;
   if (strncmp(event, "event", 5) && strncmp(event, "js", 2)) return false;
   int number = get_event_number(event);
@@ -2480,10 +2483,10 @@ __attribute__((visibility("hidden"))) static unsigned pad_type_minor(uint32_t ty
 
 __attribute__((visibility("hidden"))) static void *pad_type_thread(void *) {
   static const char *kNames[] = {"Steam Deck controller", "Steam Controller", "Xbox 360 controller",
-                                 "DualShock 4", "DualSense"};
+                                 "DualShock 4", "DualSense", "mouse", "Nintendo Switch Pro Controller"};
   uint32_t was = live_pad_type();
   bool paired = fake_triton_enabled() && triton_connected();
-  Logger::log("pad: a %s at start%s\n", kNames[was % 5], paired ? ", the paired Steam Controller connected" : "");
+  Logger::log("pad: a %s at start%s\n", (was <= PAD_TYPE_LAST ? kNames[was] : "unknown controller"), paired ? ", the paired Steam Controller connected" : "");
   for (;;) {
     struct timespec interval = {0, 50 * 1000 * 1000};
     nanosleep(&interval, nullptr);
@@ -2496,15 +2499,15 @@ __attribute__((visibility("hidden"))) static void *pad_type_thread(void *) {
                   connected ? "connected" : "disconnected", sent);
     }
     uint32_t now = live_pad_type();
-    if (now == was || now > PAD_TYPE_LAST) continue;
+    if (now == was || now == PAD_TYPE_MOUSE || now > PAD_TYPE_LAST) continue;
     int removed = pad_type_uevent(was, "remove");
     struct timespec settle = {0, 300 * 1000 * 1000};
     nanosleep(&settle, nullptr);
     int added = pad_type_uevent(now, "add");
     bool shared = process_is_steam_client();
-    if (shared && was != PAD_TYPE_XBOX) poke_hidraw_watchers(pad_type_minor(was));
-    if (shared && now != PAD_TYPE_XBOX) poke_hidraw_watchers(pad_type_minor(now));
-    if (shared && (was == PAD_TYPE_XBOX || now == PAD_TYPE_XBOX)) {
+    if (shared && !is_evdev_pad_type(was)) poke_hidraw_watchers(pad_type_minor(was));
+    if (shared && !is_evdev_pad_type(now)) poke_hidraw_watchers(pad_type_minor(now));
+    if (shared && (is_evdev_pad_type(was) || is_evdev_pad_type(now))) {
       std::string node = std::string(fake_hook_dir()) + "/event0";
       std::string aside = std::string(fake_hook_dir()) + "/.event0-switching";
       if (rename(node.c_str(), aside.c_str()) == 0) {
@@ -3812,6 +3815,9 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
         id.vendor = X360_VENDOR_ID;
         id.product = X360_PRODUCT_ID;
       }
+    } else if (event_number == 0 && fake_deck_enabled() && live_pad_type() == PAD_TYPE_SWITCH_PRO) {
+      id.vendor = 0x057e;
+      id.product = 0x2009;
     } else if (presents_steam_virtual()) {
       id.vendor = STEAM_VIRTUAL_VENDOR_ID;
       id.product = STEAM_VIRTUAL_PRODUCT_ID;
@@ -3832,7 +3838,8 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
       return 0;
     }
     copy_slot_ioctl_string(op, argp,
-                           presents_steam_virtual() ? STEAM_VIRTUAL_NAME_TEMPLATE
+                           event_number == 0 && fake_deck_enabled() && live_pad_type() == PAD_TYPE_SWITCH_PRO ? "Nintendo Switch Pro Controller"
+                           : presents_steam_virtual() ? STEAM_VIRTUAL_NAME_TEMPLATE
                            : (fake_xbox360_identity() ? X360_NAME_TEMPLATE : GAMEPAD_NAME_TEMPLATE),
                            event_number);
     return 0;
@@ -3977,7 +3984,8 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
   } else if (type == 0x6A && number == 0x13) {
     Logger::log("Hooking ioctl JSIOCGNAME(len) for event %s\n", event);
     copy_slot_ioctl_string(op, argp,
-                           presents_steam_virtual() ? STEAM_VIRTUAL_NAME_TEMPLATE
+                           event_number == 0 && fake_deck_enabled() && live_pad_type() == PAD_TYPE_SWITCH_PRO ? "Nintendo Switch Pro Controller"
+                           : presents_steam_virtual() ? STEAM_VIRTUAL_NAME_TEMPLATE
                            : (fake_xbox360_identity() ? X360_NAME_TEMPLATE : GAMEPAD_NAME_TEMPLATE),
                            event_number);
     return 0;
