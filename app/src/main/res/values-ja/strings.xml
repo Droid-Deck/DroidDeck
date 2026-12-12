@@ -3889,6 +3889,7 @@
     <string name="stores_owned_in_library">ライブラリの所有ゲーム</string>
     <string name="library_filter_added">追加したゲーム</string>
     <string name="library_filter">フィルター</string>
+    <string name="library_random">ランダムにゲームを選ぶ</string>
     <string name="library_filter_installed">インストール済みのみ</string>
     <string name="library_filter_all_owned">所有するすべてのゲーム</string>
     <string name="library_no_installed_matches">フィルターに一致するインストール済みのゲームはありません。</string>
@@ -4050,6 +4051,13 @@
     <string name="stores_gamejolt_build_open">Game Jolt で開く</string>
     <string name="stores_gamejolt_archive">%1$s 形式のアーカイブには対応していません</string>
     <string name="stores_gamejolt_extract_failed">ダウンロードを展開できませんでした (終了コード %1$d)</string>
+    <string name="stores_humble_not_owned">Humble ライブラリにありません</string>
+    <string name="stores_humble_no_build">このゲームには Windows 版も Linux 版のダウンロードもありません</string>
+    <string name="stores_humble_no_exe">ダウンロードに Windows ゲームが見つかりません</string>
+    <string name="stores_humble_no_linux_exe">ダウンロードに x86 Linux プログラムが見つかりません</string>
+    <string name="stores_humble_no_link">Humble がダウンロードリンクを返しませんでした</string>
+    <string name="stores_humble_download_failed">Humble が HTTP %1$d を返しました</string>
+    <string name="stores_humble_checksum">ダウンロードが Humble のチェックサムと一致しません。もう一度お試しください。</string>
     <string name="stores_gamejolt_download_unreachable">Game Jolt に接続できませんでした</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt がダウンロードリンクを提供しませんでした</string>
     <string name="stores_gamejolt_section_featured">注目</string>
@@ -4213,4 +4221,12 @@
     <string name="shader_prep_start">準備</string>
     <string name="shader_prep_preparing">シェーダーを準備中</string>
     <string name="shader_prep_clear">シェーダーキャッシュを消去</string>
+    <string name="display_upscale_order">アップスケールの順序</string>
+    <string name="display_upscale_order_before">フレーム生成の前</string>
+    <string name="display_upscale_order_after">フレーム生成の後</string>
+    <string name="display_upscale_order_auto_after">「自動」は現在、フレーム生成の後にアップスケールしています（ゲームの映像がHDRの間はフレーム生成の前）。</string>
+    <string name="display_upscale_order_auto_before">「自動」は現在、フレーム生成の前にアップスケールしています。</string>
+    <string name="display_upscale_order_rule_after">デフォルトのフィルターとフレーム生成では、「自動」はフレーム生成の後にアップスケールします。画面エフェクトがオンのとき、ゲームの映像がHDRのとき、VR、サイドバイサイド3D、または仮想スクリーンの表示がオンのときは、フレーム生成の前にアップスケールします。</string>
+    <string name="display_upscale_order_rule_before">デフォルトのフィルターとフレーム生成では、「自動」はフレーム生成の前にアップスケールします。</string>
+    <string name="display_upscale_order_note">「フレーム生成の前」は、ゲームの各フレームを1回アップスケールしてからフレーム生成を行います。「フレーム生成の後」は、ゲームの解像度でフレーム生成を実行し、出力される各フレームをアップスケールします。ポストプロセスの画面エフェクトが有効なとき、ゲームの映像がHDRのとき、VR、サイドバイサイド3D、または仮想スクリーンの表示がオンのときは無視されます。</string>
 </resources>

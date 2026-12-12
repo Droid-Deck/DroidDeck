@@ -13,6 +13,7 @@ internal object LoginFlows {
         Store.EPIC -> epicFlow()
         Store.AMAZON -> amazonFlow()
         Store.GAMEJOLT -> gameJoltFlow(browserUserAgent)
+        Store.HUMBLE -> humbleFlow(browserUserAgent)
         Store.UBISOFT -> ubisoftFlow(browserUserAgent)
         Store.EA -> eaFlow(browserUserAgent)
         Store.ROCKSTAR -> rockstarFlow(browserUserAgent)
@@ -25,6 +26,7 @@ internal object LoginFlows {
     @Volatile var eaFlow: (String) -> StoreLoginActivity.Flow? = { null }
     @Volatile var rockstarFlow: (String) -> StoreLoginActivity.Flow? = { null }
     @Volatile var gameJoltFlow: (String) -> StoreLoginActivity.Flow? = { null }
+    @Volatile var humbleFlow: (String) -> StoreLoginActivity.Flow? = { null }
 
     private class GogFlow(private val state: String, override val userAgent: String) : StoreLoginActivity.Flow {
         override val startUrl: String get() = GogAuth.authUrl(state)

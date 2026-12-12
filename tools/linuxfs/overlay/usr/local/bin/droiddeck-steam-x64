@@ -1058,6 +1058,7 @@ PY
 
 case "${1:-}" in
   --sync-login) x64_sync_login; exit 0 ;;
+  --sync-login-share) x64_sync_login || true; x64_share arm64 || true; exit 0 ;;
   --share) x64_share arm64; exit 0 ;;
   --prepare) x64_prepare; exit 0 ;;
   --build) x64_build; exit 0 ;;

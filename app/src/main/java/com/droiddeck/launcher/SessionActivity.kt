@@ -690,6 +690,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var hudOpacity by mutableStateOf(SessionPrefs.HUD_OPACITY_DEFAULT)
     private var upscaler by mutableStateOf(0)
     private var upscaleSharpness by mutableStateOf(75)
+    private var upscaleFrameGenOrder by mutableStateOf(SessionPrefs.UPSCALE_ORDER_AUTO)
     private var effects by mutableStateOf(ScreenEffects.OFF)
     private var observedScreenEffectsProfileId by mutableStateOf<String?>(null)
     private var screenEffectsTarget by mutableStateOf(SCREEN_EFFECTS_TARGET_AUTO)
@@ -763,6 +764,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             startActivity(android.content.Intent(this, AndroidXrActivity::class.java))
     }
     private var frameGen by mutableStateOf(FrameGen.Mode.OFF)
+    /** [appliedFrameGenMode] as the menu sees it: what the compositor was last given, null before that or after a failure. */
+    private var liveFrameGen by mutableStateOf<FrameGen.Mode?>(null)
     private var frameGenActiveGameId by mutableStateOf<Long?>(null)
     private var frameGenActiveGameName by mutableStateOf<String?>(null)
     private var frameGenHasGameOverride by mutableStateOf(false)
@@ -1764,6 +1767,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         SessionPrefs.setUpscaleSharpness(this@SessionActivity, pct); upscaleSharpness = pct
         WaylandCompositor.nativeSetUpscaleSharpness(pct)
     }
+    private val menuOnUpscaleFrameGenOrder: (Int) -> Unit = { order ->
+        SessionPrefs.setUpscaleFrameGenOrder(this@SessionActivity, order)
+        upscaleFrameGenOrder = SessionPrefs.upscaleFrameGenOrder(this@SessionActivity)
+        WaylandCompositor.nativeSetUpscaleFrameGenOrder(upscaleFrameGenOrder)
+    }
     private val menuOnTextureAnisotropy: (Int?) -> Unit = { value ->
         drawerGameProfileId?.let { appId ->
             SessionPrefs.setGameTextureAnisotropy(this@SessionActivity, appId.toString(), value)
@@ -1918,7 +1926,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             hudOn = hudOn,
             hudConfig = hudConfig,
             gpuClockPin = gpuClockPin,
-            upscaler = upscaler, upscaleSharpness = upscaleSharpness,
+            upscaler = upscaler, upscaleSharpness = upscaleSharpness, upscaleFrameGenOrder = upscaleFrameGenOrder,
             effects = effects,
             screenEffectsTarget = screenEffectsTarget,
             screenEffectsTargets = screenEffectsTargetOptions(),
@@ -1928,6 +1936,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     SessionPrefs.hasScreenEffectsUpscalerOverride(this@SessionActivity, it)
                 }
             } == true,
+            screenEffectsAppliesToLiveOutput = screenEffectsUpscalerTargetAppliesToLiveOutput(screenEffectsTarget) &&
+                screenEffectsTargetAppliesToLiveOutput(screenEffectsTarget),
             cardboard = cardboard,
             cardboardSensor = hasRotationSensor,
             onCardboard = { c -> SessionPrefs.setCardboard(this@SessionActivity, c); applyCardboard(c) },
@@ -1945,6 +1955,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             textureAnisotropy = if (drawerGameProfileId == null) textureAnisotropy else drawerTextureAnisotropy,
             textureLodBias = if (drawerGameProfileId == null) textureLodBias else drawerTextureLodBias,
             frameGen = frameGen,
+            // The immersive view switches frame generation off by itself (onXrActive()).
+            liveFrameGen = liveFrameGen.takeUnless { drawerXr },
             frameGenTargetGameId = frameGenTargetGameId()?.toString(),
             frameGenTargetGameName = when {
                 !drawerGameProfileFollowState.followsSteam ->
@@ -1998,6 +2010,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onUpscaler = { m -> editUpscaler(m, effectsEditorTarget, effectsEditorProfileId) },
             onPresetUpscaler = { m -> presetUpscaler(m, effectsEditorTarget, effectsEditorProfileId) },
             onUpscaleSharpness = menuOnUpscaleSharpness,
+            onUpscaleFrameGenOrder = menuOnUpscaleFrameGenOrder,
             onEffects = { e -> editEffects(e, docked, effectsEditorTarget, effectsEditorProfileId) },
             onScreenEffectsTarget = ::selectScreenEffectsTarget,
             onScreenEffectsReset = {
@@ -3032,6 +3045,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         hudOpacity = SessionPrefs.hudOpacity(this)
         upscaler = SessionPrefs.screenEffectsUpscaler(this, screenEffectsProfileIdForTarget(screenEffectsTarget))
         upscaleSharpness = SessionPrefs.upscaleSharpness(this)
+        upscaleFrameGenOrder = SessionPrefs.upscaleFrameGenOrder(this)
         effects = SessionPrefs.screenEffects(this, screenEffectsProfileIdForTarget(screenEffectsTarget))
         applyCardboard(SessionPrefs.cardboard(this))
         if (SessionPrefs.cardboardSourceBeforeSteamVr(this) >= 0 && !steamVrSwitchedPicture) {
@@ -3326,6 +3340,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val activeEffects = SessionPrefs.screenEffects(this, activeProfileId)
         WaylandCompositor.nativeSetUpscaler(activeUpscaler)
         WaylandCompositor.nativeSetUpscaleSharpness(SessionPrefs.upscaleSharpness(this))
+        WaylandCompositor.nativeSetUpscaleFrameGenOrder(SessionPrefs.upscaleFrameGenOrder(this))
         activeEffects.push(activeUpscaler)
         activeCardboard = effectiveCardboard(SessionPrefs.cardboard(this))
         pushCardboard(activeCardboard)
@@ -3590,7 +3605,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val wanted = window.attributes.preferredDisplayModeId
         val requested = display?.supportedModes?.firstOrNull { wanted != 0 && it.modeId == wanted }?.refreshRate
         // Display.refreshRate reports a per-app frame rate override (Game Mode FPS) instead of the panel's mode.
-        val running = display?.mode?.refreshRate?.takeIf { it > 1f }
+        val running = if (panelHeld) panelHeldHz else display?.mode?.refreshRate?.takeIf { it > 1f }
         val hz = listOfNotNull(requested, running).minOrNull() ?: 60f
         val mirrorCap = mirrorRefreshLimit().takeIf { it > 0 }?.toFloat() ?: Float.POSITIVE_INFINITY
         val capped = minOf(hz, PerfMode.peakRefreshCap(this), mirrorCap)
@@ -3631,10 +3646,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun outputFpsLimit(): Int =
         SessionPrefs.compositorFpsLimit(mirrorRefreshLimit(), if (noSteamSession()) SessionState.fpsLimit else 0)
 
-    private var panelHeld = false
+    private var panelHeldHz = 0f
+    private val panelHeld get() = panelHeldHz > 1f
     private val panelHeldCheck = Runnable {
-        if (!panelHeld && hasWindowFocus() && PerfMode.panelHeld(this)) {
-            panelHeld = true
+        val held = if (!panelHeld && hasWindowFocus()) PerfMode.panelHeldRate(this) else 0f
+        if (held > 1f) {
+            panelHeldHz = held
             uiHandler.removeCallbacks(panelHeldRetry)
             uiHandler.postDelayed(panelHeldRetry, PANEL_HELD_RETRY_MS)
             applyOutputPacing()
@@ -3642,12 +3659,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     private val panelHeldRetry = Runnable {
         if (panelHeld && !isDestroyed) {
-            panelHeld = false
+            panelHeldHz = 0f
             applyOutputPacing()
         }
     }
 
     private fun applyOutputPacing() {
+        if (panelHeld) panelHeldHz = PerfMode.heldRate(this, panelHeldHz)
         val frameGen = appliedFrameGenMode
         pacedFrameGenMode = frameGen
         val ownLimit = outputFpsLimit()
@@ -3660,7 +3678,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!panelHeld) uiHandler.postDelayed(panelHeldCheck, PANEL_HELD_CHECK_MS)
         if (CompositorHost.isStarted) {
             WaylandCompositor.nativeSetPanelRates(
-                if (glassesScreen == null && !bottomOutputActive) PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeld)
+                if (glassesScreen == null && !bottomOutputActive) PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeldHz)
                 else IntArray(0),
             )
             val hz = refreshHz()
@@ -3864,6 +3882,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             runOnUiThread {
                 if (frameGenActivityGeneration != frameGenGlobalGeneration.get()) return@runOnUiThread
                 lossless = state
+                liveFrameGen = appliedFrameGenMode
                 if (problem != null) Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
                 if (appliedFrameGenMode != pacedFrameGenMode) applyOutputPacing()
             }
@@ -4536,7 +4555,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val contentRateListener = WaylandCompositor.ContentRateListener { fps ->
         runOnUiThread {
             if (isDestroyed) return@runOnUiThread
-            val changed = if (fps > 0) contentCadence.note(fps, PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeld))
+            val changed = if (fps > 0) contentCadence.note(fps, PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeldHz))
                           else contentCadence.reset()
             if (changed) {
                 Log.i(TAG, "perf: steady content rate " + contentCadence.rate + " fps")

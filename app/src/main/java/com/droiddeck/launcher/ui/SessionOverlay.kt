@@ -264,6 +264,7 @@ class DrawerActions(
     val hudConfig: Map<String, String> = emptyMap(),
     val gpuClockPin: Boolean = false,
     val frameGen: FrameGen.Mode,
+    val liveFrameGen: FrameGen.Mode? = null,
     val frameGenTargetGameId: String? = null,
     val frameGenTargetGameName: String? = null,
     val hasGameOverride: Boolean = false,
@@ -290,6 +291,7 @@ class DrawerActions(
     val fexPreset: String,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
+    val upscaleFrameGenOrder: Int = SessionPrefs.UPSCALE_ORDER_AUTO,
     val integerScaling: Boolean = false,
     val onIntegerScaling: (Boolean) -> Unit = {},
     val picturePosition: String = "center",
@@ -301,6 +303,7 @@ class DrawerActions(
     val screenEffectsTarget: String = "auto",
     val screenEffectsTargets: List<Pair<String, String>> = emptyList(),
     val screenEffectsCanDelete: Boolean = false,
+    val screenEffectsAppliesToLiveOutput: Boolean = true,
     val cardboard: Cardboard = Cardboard.OFF,
     val cardboardSensor: Boolean = false,
     val steamVr: SteamVr.Status? = null,
@@ -392,6 +395,7 @@ class DrawerActions(
     val onUpscaler: (Int) -> Unit = {},
     val onPresetUpscaler: (Int) -> Unit = onUpscaler,
     val onUpscaleSharpness: (Int) -> Unit = {},
+    val onUpscaleFrameGenOrder: (Int) -> Unit = {},
     val onEffects: (ScreenEffects) -> Unit = {},
     val onScreenEffectsTarget: (String) -> Unit = {},
     val onScreenEffectsReset: () -> Unit = {},
@@ -1051,6 +1055,28 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (SessionPrefs.upscalerHasSharpness(a.upscaler)) SliderRow(
             stringResource(R.string.display_sharpness), null, a.upscaleSharpness, 0..100, step = 5,
             format = { "$it%" }, modifier = track("upscale-sharpness"), onChange = a.onUpscaleSharpness)
+        if (SessionPrefs.upscalerIsSpatial(a.upscaler) && a.frameGen.engine != FrameGen.ENGINE_OFF) {
+            val autoAfter = SessionPrefs.autoUpscaleOrderHint(
+                a.upscaler,
+                // What the compositor runs: a profile picked in the menu, or the game selected in Steam, need not be it.
+                a.liveFrameGen,
+                // SteamVR runs the Cardboard pass too, and so does every glasses picture but a flat one in 2D mode.
+                // Which of them is on is not read here, so "after" is not named while glasses are plugged in.
+                // "Before" still is where Auto picks it: that line is true with or without the pass.
+                afterMayBeUnavailable = a.effects.any || a.cardboard.enabled || a.glassesPresent ||
+                    a.steamVr == SteamVr.Status.RUNNING,
+                appliesToLiveOutput = a.screenEffectsAppliesToLiveOutput,
+            )
+            val orderHint = if (a.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) autoAfter?.let {
+                stringResource(if (it) R.string.display_upscale_order_auto_after else R.string.display_upscale_order_auto_before)
+            } else null
+            ChoiceRow(
+                host, "upscale-framegen-order", stringResource(R.string.display_upscale_order), orderHint,
+                SessionPrefs.upscaleOrderChoices(LocalContext.current), a.upscaleFrameGenOrder,
+                note = stringResource(R.string.display_upscale_order_note),
+                chipModifier = track("upscale-framegen-order"), onPick = a.onUpscaleFrameGenOrder,
+            )
+        }
     }
     SecondScreenGroup(host, a, track)
 }
