@@ -76,20 +76,68 @@ def apply_game_debug_logs(env, config=None, debug_dir=None):
     return result
 
 
-# Proton appends its log through one inherited descriptor and never limits it; a game that loops on an
-# exception wrote 3 GB per run. Truncating keeps the first part and frees the rest, and Proton's
-# appends continue from the new end.
 PROTON_LOG_CAP = 64 * 1024 * 1024
 PROTON_LOG_CHECK_S = 1
 CAP_WATCH = r"""
 import os, stat, sys, time
 pid, limit, every, paths = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3]), sys.argv[4:]
+marker = b"\n<Proton log cut while the game ran: start and latest output retained>\n"
+keep = max(limit // 4, 1)
+chunk = 1 << 20
+kept = {}
+
+
+def retained_start(fd, path, info):
+    known = kept.get(path)
+    if (known is not None and known[0] == (info.st_dev, info.st_ino) and known[1] <= info.st_size
+            and os.pread(fd, len(marker), known[1] - len(marker)) == marker):
+        return known[1]
+    window = min(chunk, keep)
+    found = os.pread(fd, window, keep - window).rfind(b"\n")
+    end = keep - window + found + 1 if found >= 0 else keep
+    os.pwrite(fd, marker, end)
+    kept[path] = ((info.st_dev, info.st_ino), end + len(marker))
+    return end + len(marker)
+
+
+def line_start(fd, offset, size):
+    data = os.pread(fd, min(chunk, size - offset), offset)
+    found = data.find(b"\n")
+    return offset + found + 1 if found >= 0 else offset
+
+
+def compact(path):
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_size <= limit:
+        return
+    fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size <= limit:
+            return
+        target = retained_start(fd, path, info)
+        source = line_start(fd, max(info.st_size - keep, target), info.st_size)
+        end = info.st_size
+        for _ in range(8):
+            while source < end:
+                data = os.pread(fd, min(chunk, end - source), source)
+                if not data:
+                    break
+                os.pwrite(fd, data, target)
+                source += len(data)
+                target += len(data)
+            end = os.fstat(fd).st_size
+            if end <= source:
+                break
+        os.ftruncate(fd, target)
+    finally:
+        os.close(fd)
+
+
 while os.path.isdir("/proc/%d" % pid):
     for path in paths:
         try:
-            info = os.lstat(path)
-            if stat.S_ISREG(info.st_mode) and info.st_size > limit:
-                os.truncate(path, limit)
+            compact(path)
         except OSError:
             pass
     time.sleep(every)

@@ -32,26 +32,73 @@ class ProtonLogCapTest(unittest.TestCase):
         self.assertTrue(kw["start_new_session"])
         self.assertIsNone(DEBUG["cap_proton_log"]({"PROTON_LOG": "0"}, popen=lambda *a, **k: self.fail("spawned")))
 
-    def test_a_flooding_log_is_cut_back_and_appends_continue_after_the_cut(self):
+    MARKER = b"\n<Proton log cut while the game ran: start and latest output retained>\n"
+
+    def watch(self, folder, game, limit, seconds=3):
+        launcher = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(%d)" % seconds])
+        watcher = DEBUG["cap_proton_log"]({"PROTON_LOG": "1", "PROTON_LOG_DIR": folder, "SteamGameId": game},
+                                          pid=launcher.pid, limit=limit, every=0.05)
+        self.addCleanup(watcher.wait, timeout=10)
+        self.addCleanup(launcher.wait)
+        return launcher
+
+    def wait_for(self, log, condition):
+        deadline = time.monotonic() + 5
+        while not condition(log.read_bytes()) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return log.read_bytes()
+
+    @staticmethod
+    def lines(first, count):
+        return b"".join(b"line %06d\n" % number for number in range(first, first + count))
+
+    def test_a_flooding_log_keeps_its_start_and_newest_lines_and_appends_continue(self):
         with tempfile.TemporaryDirectory() as folder:
             log = Path(folder) / "steam-9.log"
-            launcher = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3)"])
             with open(log, "ab") as proton:
-                proton.write(b"Proton: header\n" + b"x" * 300_000)
+                proton.write(b"Proton: header\n" + self.lines(0, 25_000) + b"err: the last line before the exit\n")
                 proton.flush()
-                watcher = DEBUG["cap_proton_log"]({"PROTON_LOG": "1", "PROTON_LOG_DIR": folder, "SteamGameId": "9"},
-                                                  pid=launcher.pid, limit=1000, every=0.1)
-                deadline = time.monotonic() + 5
-                while log.stat().st_size > 1000 and time.monotonic() < deadline:
-                    time.sleep(0.05)
-                self.assertEqual(log.stat().st_size, 1000)
-                proton.write(b"tail")
+                self.watch(folder, "9", limit=4000)
+                kept = self.wait_for(log, lambda data: len(data) <= 4000)
+                self.assertLessEqual(len(kept), 4000)
+                self.assertEqual(kept.count(self.MARKER), 1)
+                head, tail = kept.split(self.MARKER)
+                self.assertEqual(head, b"Proton: header\n" + self.lines(0, (len(head) - 15) // 12))
+                self.assertGreater(len(head), 900)
+                self.assertTrue(tail.endswith(b"line 024999\nerr: the last line before the exit\n"))
+                self.assertTrue(tail.startswith(b"line "))
+                self.assertGreater(len(tail), 500)
+                proton.write(b"after the cut\n")
                 proton.flush()
-            self.assertTrue(log.read_bytes().startswith(b"Proton: header"))
-            self.assertTrue(log.read_bytes().endswith(b"tail"))
-            self.assertEqual(log.stat().st_size, 1004)
+            self.assertEqual(log.read_bytes(), kept + b"after the cut\n")
+
+    def test_later_cuts_keep_the_same_start_and_move_the_tail_forward(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "steam-5.log"
+            with open(log, "ab") as proton:
+                proton.write(b"Proton: header\n" + self.lines(0, 10_000))
+                proton.flush()
+                self.watch(folder, "5", limit=4000)
+                first = self.wait_for(log, lambda data: len(data) <= 4000)
+                head = first.split(self.MARKER)[0]
+                proton.write(self.lines(50_000, 10_000) + b"newest\n")
+                proton.flush()
+                second = self.wait_for(log, lambda data: len(data) <= 4000 and data.endswith(b"newest\n"))
+            self.assertLessEqual(len(second), 4000)
+            self.assertEqual(second.count(self.MARKER), 1)
+            self.assertEqual(second.split(self.MARKER)[0], head)
+            tail = second.split(self.MARKER)[1]
+            self.assertTrue(tail.endswith(b"line 059999\nnewest\n"))
+            self.assertNotIn(b"line 009999\n", tail)
+
+    def test_a_log_within_the_limit_is_left_as_written(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "steam-4.log"
+            written = b"Proton: header\n" + self.lines(0, 300)
+            log.write_bytes(written)
+            launcher = self.watch(folder, "4", limit=4000, seconds=1)
             launcher.wait()
-            watcher.wait(timeout=5)
+            self.assertEqual(log.read_bytes(), written)
 
     def test_symlinks_are_left_alone(self):
         with tempfile.TemporaryDirectory() as folder:

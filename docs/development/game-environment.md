@@ -134,10 +134,11 @@ spaces, quotes, or shell characters stay literal. Existing arguments and
 settings on the next launch. It does not change Steam probes or native Linux
 programs, whose ordinary output remains in the session log.
 
-Proton's log is held to its first 64 MiB, whichever setting turned it on: a
-watcher checks `steam-<appid>.log` and `steam-proton.log` every second while the game runs and
-cuts them back, and later output continues after the cut. A game stuck in an exception loop
-otherwise writes gigabytes per run.
+Proton's log is held under 64 MiB, whichever setting turned it on: a watcher
+checks `steam-<appid>.log` and `steam-proton.log` every second while the game runs. Past the
+limit it keeps the first 16 MiB and the newest 16 MiB of whole lines, with a marker line between
+them, and later output continues after the cut. The start shows launch problems and the end shows
+how the game exited. A game stuck in an exception loop otherwise writes gigabytes per run.
 
 After reproducing once, stop the session and use **Latest session logs > Share
 logs**. The archive includes the generated Wine/Proton and graphics logs. Debug
