@@ -704,7 +704,7 @@ class SessionService : Service() {
                 .onFailure { Log.w(TAG, "forced components", it) }
         }
         try {
-            SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment, customEnvironment) }
+            SessionEvents.step("client-environment") { addClientEnvironment(guest, gen, steamHere, agentEnvironment, customEnvironment) }
         } catch (e: IllegalStateException) {
             Log.e(TAG, "Could not resolve the selected Linux Vulkan driver", e)
             failSession(gen, "VULKAN_DRIVER_UNAVAILABLE", e.message ?: "Selected Linux Vulkan driver is unavailable", -1)
@@ -1231,7 +1231,7 @@ class SessionService : Service() {
         return com.droiddeck.launcher.input.GesturePrefs.read(this, game).relativeMouseMode
     }
 
-    private fun addClientEnvironment(guest: MutableList<String>, steamHere: Boolean,
+    private fun addClientEnvironment(guest: MutableList<String>, gen: Int, steamHere: Boolean,
                                      agentEnvironment: List<String>, customEnvironment: List<String>) {
         guest.add("/usr/bin/env")
         guest.add("-i")
@@ -1258,6 +1258,15 @@ class SessionService : Service() {
         guest.add("XDG_SESSION_TYPE=wayland")
         guest.add("WAYLAND_DISPLAY=wayland-0")
         guest.add("DD_ANDROID_CLIPBOARD=" + File(filesDir, "session/android-clipboard").path)
+        if (SessionState.mode == MODE_DESKTOP) {
+            synchronized(stopLock) {
+                SessionState.sessionId?.takeIf { gen == sessionGen }?.also {
+                    com.droiddeck.launcher.input.SessionClipboard.clearGuestQueue(this, it)
+                }
+            }?.let { sessionId ->
+                guest.add("DD_GUEST_CLIPBOARD=" + com.droiddeck.launcher.input.SessionClipboard.guestFile(this, sessionId).path)
+            }
+        }
         guest.add("GAMESCOPE_FORCE_GENERAL_QUEUE=1")
         guest.add("MESA_LOADER_DRIVER_OVERRIDE=zink")
         guest.add("GALLIUM_DRIVER=zink")

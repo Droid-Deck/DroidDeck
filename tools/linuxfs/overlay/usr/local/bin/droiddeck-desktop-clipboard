@@ -9,7 +9,67 @@ if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -x /usr/local/bin/droiddeck-text-input ]; th
   /usr/local/bin/droiddeck-text-input "$DD_LAUNCH_DIR/text-input.sock" &
   children+=("$!")
 fi
-[ "${#children[@]}" -gt 0 ] || exit 0
 trap 'kill "${children[@]}" 2>/dev/null' EXIT
 trap 'exit 0' TERM INT
-wait "${children[@]}"
+if [ -n "${DD_GUEST_CLIPBOARD:-}" ]; then
+  umask 077
+  mkdir -p "${DD_GUEST_CLIPBOARD%/*}"
+  sequence=0
+  for file in "$DD_GUEST_CLIPBOARD".queue.*; do
+    [ -f "$file" ] || continue
+    suffix=${file##*.queue.}
+    number=${suffix%%.*}
+    if [[ $number =~ ^[0-9]+$ ]] && ((10#$number > sequence)); then
+      sequence=$((10#$number))
+    fi
+  done
+  history_item() {
+    item=$(qdbus6 org.kde.klipper /klipper org.kde.klipper.klipper.getClipboardHistoryItem "$1" && printf x) || return
+    item=${item%x}
+    item=${item%$'\n'}
+  }
+  until history_item 0; do sleep 1; done
+  last=$item
+  collect() {
+    while :; do
+      fresh=()
+      index=0
+      while :; do
+        history_item "$index" || return
+        [ -n "$item" ] && [ "$item" != "$last" ] || break
+        fresh+=("$item")
+        index=$((index + 1))
+      done
+      [ "${#fresh[@]}" -gt 0 ] || return 0
+      history_item 0 || return
+      [ "$item" = "${fresh[0]}" ] && return 0
+    done
+  }
+  flush() {
+    collect || return
+    [ "${#fresh[@]}" -gt 0 ] || return 0
+    for ((index = ${#fresh[@]} - 1; index >= 0; index--)); do
+      text=${fresh[index]}
+      if [ "${#text}" -le 262144 ]; then
+        next=$((sequence + 1))
+        stem="$DD_GUEST_CLIPBOARD.queue.$(printf '%020d' "$next").$BASHPID"
+        if ! { printf %s "$text" > "$stem.pending" && mv -f "$stem.pending" "$stem.ready"; }; then
+          rm -f -- "$stem.pending"
+          return 1
+        fi
+        sequence=$next
+      fi
+      last=$text
+    done
+  }
+  exec {signals}< <(exec dbus-monitor --session "type=signal,interface=org.kde.klipper.klipper,member=clipboardHistoryUpdated")
+  children+=("$!")
+  flush
+  while read -r -u "$signals" line; do
+    [[ $line == *member=clipboardHistoryUpdated* ]] || continue
+    flush
+  done
+fi
+if [ "${#children[@]}" -gt 0 ]; then
+  wait "${children[@]}"
+fi
