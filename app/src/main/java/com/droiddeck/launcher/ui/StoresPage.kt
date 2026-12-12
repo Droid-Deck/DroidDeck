@@ -142,6 +142,7 @@ import com.droiddeck.launcher.stores.download.DownloadStage
 import com.droiddeck.launcher.stores.download.DownloadState
 import com.droiddeck.launcher.stores.formatBytes
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.toSize
 
 
 
@@ -271,67 +272,77 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
         }
     }
 
+    val padTop = if (narrow) 10.dp else 14.dp
     var hostAt by remember { mutableStateOf(Offset.Zero) }
     val backLabel = stringResource(R.string.common_back)
     Box(modifier.onGloballyPositioned { hostAt = it.positionInRoot() }) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = padH).padding(top = if (narrow) 10.dp else 14.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = padH).padding(top = padTop)
             .then(if (openGame != null) Modifier else Modifier.bumpers(onPrevious = { cycleStore(-1) }, onNext = { cycleStore(1) })),
     ) {
-        Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-            StoreTheme(Store.byId(focusedChip ?: chip)) {
-                Rise(0) {
-                    StoreChips(
-                        chip, focusedChip, tabs,
-                        onStore = { st -> openModes(st) },
-                        onFocusChip = { focusedChip = it },
-                        onSettings = { at -> if (at != null) StoresMotion.ask(storesSettingsStep(at, liveState, a, pal.signal) { ManageStores.custom = false; ManageStores.open = true }) },
-                    )
-                }
-            }
-        }
         var viewportH by remember { mutableStateOf(0.dp) }
         val density = androidx.compose.ui.platform.LocalDensity.current
         CardDetailHost(
             openGame, detailScroll,
-            gridScrolled = {
-                if (store != null && pane.signedIn) grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 0
-                else scroll.value > 0
-            },
+            gridScrolled = { false },
             onDetailFocus = { detailFocused = it },
-            modifier = Modifier.fillMaxWidth().weight(1f).onFocusChanged { contentFocused = it.hasFocus }.onSizeChanged { viewportH = with(density) { it.height.toDp() } },
-            bleedHorizontal = padH,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            bleedHorizontal = padH, bleedTop = padTop,
             wrap = { key, content -> StoreTheme(Store.byId(key.substringBefore(':')) ?: store) { content() } },
             grid = {
-                AnimatedContent(
-                    targetState = pane,
-                    modifier = Modifier.fillMaxSize(),
-                    transitionSpec = {
-                        ((fadeIn(Motion.tw(300, 80)) + slideInVertically(Motion.tw(420, 80)) { it / 24 })
-                            .togetherWith(fadeOut(Motion.tw(170)) + scaleOut(Motion.tw(170), targetScale = 0.97f))).using(SizeTransform(clip = false))
-                    },
-                    label = "storesPane",
-                ) { k ->
-                    val outgoing = transition.targetState == androidx.compose.animation.EnterExitState.PostExit
-                    CompositionLocalProvider(LocalFrontFocus provides if (outgoing) null else LocalFrontFocus.current) {
-                      val leavingNow = androidx.compose.runtime.rememberUpdatedState(outgoing)
-                      val st = Store.byId(k.chip)
-                      StoreTheme(st) {
-                          Column(
-                              Modifier.fillMaxSize()
-                                  .focusProperties { enter = { if (leavingNow.value) androidx.compose.ui.focus.FocusRequester.Cancel else androidx.compose.ui.focus.FocusRequester.Default } }
-                                  .focusGroup(),
-                          ) {
-                            when {
-                                st == null -> {}
-                                !k.accountsLoaded -> Box(Modifier.fillMaxWidth().padding(top = 16.dp)) {
-                                    androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
-                                }
-                                !k.signedIn -> Box(Modifier.fillMaxWidth().verticalScroll(scroll).padding(top = 4.dp, bottom = 16.dp)) { SignInCard(st, viewportH - 20.dp) }
-                                else -> Storefront(st, query, s, a, grids.getOrPut(k) { LazyGridState() }, clearSearchFocus = openGame != null, onQuery = { query = it }, onOpen = { open(it) })
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        StoreTheme(Store.byId(focusedChip ?: chip)) {
+                            Rise(0) {
+                                StoreChips(
+                                    chip, focusedChip, tabs,
+                                    onStore = { st -> openModes(st) },
+                                    onFocusChip = { focusedChip = it },
+                                    onSettings = { at -> if (at != null) StoresMotion.ask(storesSettingsStep(at, liveState, a, pal.signal) { ManageStores.custom = false; ManageStores.open = true }) },
+                                )
                             }
-                          }
-                      }
+                        }
+                    }
+                    Box(
+                        Modifier.fillMaxWidth().weight(1f).onFocusChanged { contentFocused = it.hasFocus }.onSizeChanged { viewportH = with(density) { it.height.toDp() } }
+                            .bleed(padH, 0.dp, padH)
+                            .topFade {
+                                if (store != null && pane.signedIn) grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 0
+                                else scroll.value > 0
+                            }
+                            .padding(horizontal = padH),
+                    ) {
+                        AnimatedContent(
+                            targetState = pane,
+                            modifier = Modifier.fillMaxSize(),
+                            transitionSpec = {
+                                ((fadeIn(Motion.tw(300, 80)) + slideInVertically(Motion.tw(420, 80)) { it / 24 })
+                                    .togetherWith(fadeOut(Motion.tw(170)) + scaleOut(Motion.tw(170), targetScale = 0.97f))).using(SizeTransform(clip = false))
+                            },
+                            label = "storesPane",
+                        ) { k ->
+                            val outgoing = transition.targetState == androidx.compose.animation.EnterExitState.PostExit
+                            CompositionLocalProvider(LocalFrontFocus provides if (outgoing) null else LocalFrontFocus.current) {
+                              val leavingNow = androidx.compose.runtime.rememberUpdatedState(outgoing)
+                              val st = Store.byId(k.chip)
+                              StoreTheme(st) {
+                                  Column(
+                                      Modifier.fillMaxSize()
+                                          .focusProperties { enter = { if (leavingNow.value) androidx.compose.ui.focus.FocusRequester.Cancel else androidx.compose.ui.focus.FocusRequester.Default } }
+                                          .focusGroup(),
+                                  ) {
+                                    when {
+                                        st == null -> {}
+                                        !k.accountsLoaded -> Box(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+                                            androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
+                                        }
+                                        !k.signedIn -> Box(Modifier.fillMaxWidth().verticalScroll(scroll).padding(top = 4.dp, bottom = 16.dp)) { SignInCard(st, viewportH - 20.dp) }
+                                        else -> Storefront(st, query, s, a, grids.getOrPut(k) { LazyGridState() }, clearSearchFocus = openGame != null, onQuery = { query = it }, onOpen = { open(it) })
+                                    }
+                                  }
+                              }
+                            }
+                        }
                     }
                 }
             },
@@ -1180,9 +1191,10 @@ private fun GameCard(
     val installed = item.id in installedKeys
     val download = StoresState.download("${store.id}:${item.id}")?.takeIf { it.isActive }
     val placed = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    val caption = remember { floatArrayOf(0f) }
     val corner = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.toPx() }
     val open = {
-        placed[0]?.takeIf { it.isAttached }?.let { StoresMotion.markCard(CardMark(item.key, it.boundsInRoot(), corner, item.imageUrl ?: item.tallImageUrl, item.imageUrl ?: item.tallImageUrl)) }
+        placed[0]?.takeIf { it.isAttached }?.let { StoresMotion.markCard(CardMark(item.key, Rect(it.positionInRoot(), it.size.toSize()), corner, item.imageUrl ?: item.tallImageUrl, item.imageUrl ?: item.tallImageUrl, caption[0], seen = it.boundsInRoot(), whole = true)) }
         onOpen(item.key)
     }
     val screen = with(androidx.compose.ui.platform.LocalDensity.current) { androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() }
@@ -1196,7 +1208,8 @@ private fun GameCard(
                     if (b.bottom > -ahead && b.top < screen + ahead && b.width > 0f) com.droiddeck.launcher.stores.StoreSizes.request(ctx, item)
                 }
             }
-            .then(navigation).paneItem("card:${item.key}").then(if (first) Modifier.firstTile() else Modifier).graphicsLayer { scaleX = scale; scaleY = scale }
+            .then(navigation).paneItem("card:${item.key}").then(if (first) Modifier.firstTile() else Modifier)
+            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (StoresMotion.flying == item.key) 0f else 1f }
             .clip(RoundedCornerShape(10.dp)).glideBorder(hot, RoundedCornerShape(10.dp), pal.signal, pal.line)
             .hoverable(src).clickable(role = androidx.compose.ui.semantics.Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = open).controllerConfirm(onClick = open),
     ) {
@@ -1212,7 +1225,7 @@ private fun GameCard(
                 CardMarker(item, installed, download, compact = true, status = false)
             }
         }) else null
-        ArtCard(item.title, item.imageUrl, item.tallImageUrl, download, hot, capsule = false, chip = chip, badge = pill) { CardMarker(item, installed, download, status = false) }
+        ArtCard(item.key, item.title, item.imageUrl, item.tallImageUrl, download, hot, capsule = false, chip = chip, badge = pill, onCaption = { caption[0] = it }) { CardMarker(item, installed, download, status = false) }
     }
 }
 

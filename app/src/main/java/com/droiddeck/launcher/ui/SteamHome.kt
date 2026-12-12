@@ -50,7 +50,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -172,7 +171,7 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
             }
         },
         onOpen = a.onSteamSettings, onPrimary = a.onPlay,
-        modifier = modifier.clipToBounds(),
+        modifier = modifier.clipToPane(LocalPaneCutout.current),
         start = if (narrow) 20.dp else 44.dp, bottom = 44.dp,
         onTextBounds = { words = it },
         background = {
@@ -251,7 +250,7 @@ internal fun Modifier.overhang(by: androidx.compose.ui.unit.Dp = 4.dp): Modifier
 }
 
 @Composable
-internal fun WallFade(modifier: Modifier = Modifier.fillMaxSize().overhang(), bottomWhenTall: Boolean = false) {
+internal fun WallFade(modifier: Modifier = Modifier.fillMaxSize().underCutout(LocalPaneCutout.current).overhang(), bottomWhenTall: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(modifier) {
         if (bottomWhenTall && maxHeight > maxWidth) {

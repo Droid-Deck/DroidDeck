@@ -2686,6 +2686,8 @@
     <string name="library_display_smaller">Kleinere kaarten</string>
     <string name="library_display_title">Titel tonen</string>
     <string name="library_display_size">Grootte tonen</string>
+    <string name="library_display_row_picture">Miniatuur</string>
+    <string name="library_display_row_banner">Volledige banner</string>
     <string name="stores_sort_last_played">Onlangs gespeeld</string>
     <string name="stores_sort_recently_installed">Onlangs geïnstalleerd</string>
     <string name="stores_sort_title_asc">Titel A–Z</string>

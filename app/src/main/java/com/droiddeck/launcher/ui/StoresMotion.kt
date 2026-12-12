@@ -130,9 +130,12 @@ internal object StoresMotion {
 
     var heroAt by mutableStateOf<Rect?>(null)
     var heroFadeTop = false
+    var heroLoaded by mutableStateOf(false)
     var heroDrift: () -> Float = { 0f }
 
     var heroLands by mutableStateOf(false)
+
+    var flying by mutableStateOf<String?>(null)
 
     private var card: CardMark? = null
     private var cardAt = 0L
@@ -145,7 +148,7 @@ internal object StoresMotion {
     fun takeCard(key: String): CardMark? = card?.takeIf { it.key == key && SystemClock.uptimeMillis() - cardAt < 1_000 }.also { card = null }
 }
 
-internal class CardMark(val key: String, val bounds: Rect, val corner: Float, val art: String?, val hero: String? = art)
+internal class CardMark(val key: String, val bounds: Rect, val corner: Float, val art: String?, val hero: String? = art, val caption: Float = 0f, val veil: androidx.compose.ui.graphics.Brush? = null, val seen: Rect = bounds, val whole: Boolean = false, val shade: androidx.compose.ui.graphics.Brush? = null, val lean: Float = 0f)
 
 internal class StepAsk(
     val anchor: Rect,

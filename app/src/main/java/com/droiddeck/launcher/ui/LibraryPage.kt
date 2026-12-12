@@ -94,6 +94,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -105,6 +106,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toSize
 import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.Library
@@ -210,15 +212,27 @@ internal object LibraryDisplay {
     var size by mutableStateOf(false)
         private set
 
+    var banner by mutableStateOf(false)
+        private set
+
     fun load(context: android.content.Context) {
+        banner = SessionPrefs.libraryListBanner(context)
         level = SessionPrefs.libraryCardLevel(context).coerceIn(0, scales.lastIndex)
         title = SessionPrefs.libraryShowTitle(context)
         size = SessionPrefs.libraryShowSize(context)
     }
 
-    fun step(context: android.content.Context, by: Int) {
-        level = (level + by).coerceIn(0, scales.lastIndex)
+    fun step(context: android.content.Context, by: Int, top: Int) {
+        val shown = level.coerceAtMost(top)
+        val next = (shown + by).coerceIn(0, top)
+        if (next == shown) return
+        level = next
         SessionPrefs.setLibraryCardLevel(context, level)
+    }
+
+    fun showBanner(context: android.content.Context, on: Boolean) {
+        banner = on
+        SessionPrefs.setLibraryListBanner(context, on)
     }
 
     fun toggleTitle(context: android.content.Context) {
@@ -280,8 +294,13 @@ private fun NotInstalledRow(count: Int, expanded: Boolean, keys: Modifier, onFoc
     }
 }
 
+private fun defaultColumns(width: Int, base: Int, gap: Int): Int = ((width + gap) / (base + gap)).coerceAtLeast(1)
+
 internal fun libraryColumns(width: Int, base: Int, gap: Int, level: Int): Int =
-    (((width + gap) / (base + gap)).coerceAtLeast(1) + LibraryDisplay.DEFAULT_LEVEL - level).coerceAtLeast(1)
+    (defaultColumns(width, base, gap) + LibraryDisplay.DEFAULT_LEVEL - level).coerceAtLeast(1)
+
+internal fun libraryTopLevel(width: Int, base: Int, gap: Int): Int =
+    (defaultColumns(width, base, gap) + LibraryDisplay.DEFAULT_LEVEL - 1).coerceAtMost(LibraryDisplay.scales.lastIndex)
 
 internal class LevelCells(private val base: androidx.compose.ui.unit.Dp, private val level: Int) : GridCells {
     override fun androidx.compose.ui.unit.Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): List<Int> {
@@ -631,6 +650,11 @@ private fun LibraryGrid(
     val density = androidx.compose.ui.platform.LocalDensity.current
     var columns by remember { mutableIntStateOf(1) }
     var gridH by remember { mutableIntStateOf(0) }
+    var gridW by remember { mutableIntStateOf(0) }
+    val topLevel = androidx.compose.runtime.rememberUpdatedState(
+        if (gridW == 0) LibraryDisplay.scales.lastIndex
+        else with(density) { libraryTopLevel(gridW, baseWidth.roundToPx(), 10.dp.roundToPx()) },
+    )
     var chipsH by remember { mutableIntStateOf(0) }
     // A search that matches nothing keeps the toolbar, so the search can still be cleared.
     val customEmpty = !soundMode && source == Library.ADDED && visible.isEmpty() && hiddenUninstalled == 0 && LibraryView.query.isBlank()
@@ -766,11 +790,11 @@ private fun LibraryGrid(
         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
     ) {
         val header: @Composable () -> Unit = {
-            LibraryHeader(s, a, if (soundMode) total else visible.size + hiddenUninstalled, searchCleared, source == Store.XBOX.id, showUninstalled, onShowUninstalled, collections = Store.byId(source)?.takeIf { it == Store.ITCH || it == Store.GAMEJOLT }, soundMode = soundMode, onAddSoundtrack = onAddSoundtrack, onCollections = onCollections, source = source)
+            LibraryHeader(s, a, if (soundMode) total else visible.size + hiddenUninstalled, searchCleared, source == Store.XBOX.id, showUninstalled, onShowUninstalled, collections = Store.byId(source)?.takeIf { it == Store.ITCH || it == Store.GAMEJOLT }, soundMode = soundMode, onAddSoundtrack = onAddSoundtrack, onCollections = onCollections, source = source, topLevel = topLevel)
         }
         val filters: @Composable () -> Unit = { LibraryFilters(sources, source, onSource, manage) }
         item(key = if (soundMode) "header" else "filters", span = { GridItemSpan(maxLineSpan) }) {
-            Box(Modifier.onSizeChanged { chipsH = it.height }) { Rise(0) { if (soundMode) header() else filters() } }
+            Box(Modifier.onSizeChanged { chipsH = it.height; gridW = it.width }) { Rise(0) { if (soundMode) header() else filters() } }
         }
         val splashHeight = with(density) { (gridH - chipsH).toDp() - 28.dp }.coerceAtLeast(300.dp)
         if (showHeader) item(key = if (soundMode) "filters" else "header", span = { GridItemSpan(maxLineSpan) }) { Rise(1) { if (soundMode) filters() else header() } }
@@ -872,6 +896,7 @@ private fun LibraryHeader(
     s: FrontEndState, a: FrontEndActions, total: Int, searchCleared: Boolean, xbox: Boolean,
     showUninstalled: Boolean?, onShowUninstalled: (Boolean) -> Unit, collections: Store?,
     soundMode: Boolean = false, onAddSoundtrack: () -> Unit = {}, onCollections: () -> Unit = {}, source: String = LIBRARY_ALL,
+    topLevel: androidx.compose.runtime.State<Int>,
 ) {
     val colors = MaterialTheme.colorScheme
     val narrow = LocalNarrowPane.current
@@ -897,11 +922,11 @@ private fun LibraryHeader(
         }
         if (soundMode) HeaderIconButton(stringResource(R.string.soundtracks_saved), Icons.Filled.BookmarkBorder, "collections", onClick = onCollections)
         if (!soundMode && DeveloperTools.on && DevPreview.shortcuts) LibraryPreviewButton()
-        DisplayButton()
         if (!soundMode && xbox) LibraryFilterButton(null, onShowUninstalled, xbox)
         if (collections != null) CollectionsButton(collections)
         SortButton(s, a)
         ViewButton(s, a)
+        DisplayButton(list = s.storesView == "list") { topLevel.value }
         if (!soundMode) GameFileFolderActions(s, a)
         // No sign-out in a preview: it would sign the real account out.
         Store.byId(source)?.takeIf { !soundMode && DevPreview.library == LibraryPreview.OFF && StoresState.isSignedIn(it) }?.let { StoreAccountButton(it) }
@@ -1079,22 +1104,24 @@ private fun LibraryTile(e: LibraryEntry, capsule: Boolean, first: Boolean, navig
     val corner = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.toPx() }
     val wide = entryArt(e, tall = false)
     val tall = entryArt(e, tall = true)
+    val caption = remember { floatArrayOf(0f) }
     RequestSize(e)
     val open = {
-        val art = if (capsule) tall else wide
+        val art = if (capsule) tall ?: wide else wide ?: tall
         placed[0]?.takeIf { it.isAttached }?.let {
-            StoresMotion.markCard(CardMark(e.key, it.boundsInRoot(), corner, (art as? java.io.File)?.path ?: art as? String, (wide as? java.io.File)?.path ?: wide as? String))
+            StoresMotion.markCard(CardMark(e.key, Rect(it.positionInRoot(), it.size.toSize()), corner, (art as? java.io.File)?.path ?: art as? String, (wide as? java.io.File)?.path ?: wide as? String, caption[0], seen = it.boundsInRoot(), whole = true))
         }
         onOpen(e.key)
     }
     Column(
         modifier = Modifier.fillMaxWidth().onGloballyPositioned { placed[0] = it }
-            .then(navigation).paneItem("card:${e.key}").then(if (first) Modifier.firstTile().paneEntry() else Modifier).graphicsLayer { scaleX = scale; scaleY = scale }
+            .then(navigation).paneItem("card:${e.key}").then(if (first) Modifier.firstTile().paneEntry() else Modifier)
+            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (StoresMotion.flying == e.key) 0f else 1f }
             .clip(RoundedCornerShape(10.dp)).glideBorder(hot, RoundedCornerShape(10.dp), pal.signal, pal.line)
             .hoverable(src).clickable(role = Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = open)
             .controllerConfirm(onClick = choose ?: open),
     ) {
-        LibraryArt(e, wide, tall, download, hot, capsule, showSource)
+        LibraryArt(e, wide, tall, download, hot, capsule, showSource) { caption[0] = it }
     }
 }
 
@@ -1103,7 +1130,7 @@ internal val LibraryCardWidth = 150.dp
 internal fun libraryTileWidth() = LibraryCardWidth * LibraryDisplay.scales[LibraryDisplay.level]
 
 @Composable
-private fun LibraryArt(e: LibraryEntry, wide: Any?, tall: Any?, download: DownloadEntry?, hot: Boolean, capsule: Boolean, showSource: Boolean) {
+private fun LibraryArt(e: LibraryEntry, wide: Any?, tall: Any?, download: DownloadEntry?, hot: Boolean, capsule: Boolean, showSource: Boolean, onCaption: (Float) -> Unit) {
     val chip = when {
         download != null -> "${(steadyProgress(download) * 100).toInt()}%"
         e.item != null && StoresState.isUnfinished(e.item) -> stringResource(R.string.stores_resume)
@@ -1111,65 +1138,71 @@ private fun LibraryArt(e: LibraryEntry, wide: Any?, tall: Any?, download: Downlo
         else -> null
     }
     ArtCard(
-        e.title, wide, tall, download, hot, capsule, chip,
+        e.key, e.title, wide, tall, download, hot, capsule, chip,
         badge = if (showSource) ({ SourceChip(e.source, small = true, modifier = Modifier.align(Alignment.TopStart).padding(6.dp), label = favoritesBadge(e), colours = favoritesColours(e)) }) else null,
+        onCaption = onCaption,
     ) { LibrarySize(e) }
 }
 
+internal fun captionShade(startY: Float = 0f, endY: Float = Float.POSITIVE_INFINITY): Brush =
+    Brush.verticalGradient(0f to Color.Transparent, 0.6f to Color.Black.copy(alpha = 0.78f), 1f to Color.Black.copy(alpha = 0.92f), startY = startY, endY = endY)
+
 @Composable
 internal fun ArtCard(
-    title: String, wide: Any?, tall: Any?, download: DownloadEntry?, hot: Boolean, capsule: Boolean, chip: String?,
-    badge: (@Composable BoxScope.() -> Unit)? = null, detail: @Composable () -> Unit,
+    key: String, title: String, wide: Any?, tall: Any?, download: DownloadEntry?, hot: Boolean, capsule: Boolean, chip: String?,
+    badge: (@Composable BoxScope.() -> Unit)? = null, onCaption: (Float) -> Unit = {}, detail: @Composable () -> Unit,
 ) {
+    val dressing = rememberCardDressing(key)
     val url = if (capsule) tall ?: wide else wide ?: tall
     val art = cardArtRequest(url, tall)
     val ratio = if (capsule) 5f / 7f else 16f / 9f
     var offRatio by remember(url) { mutableStateOf(false) }
     var trim by remember(url) { mutableStateOf(false) }
-    val blurs = android.os.Build.VERSION.SDK_INT >= 31
     Box(
-        Modifier.fillMaxWidth().aspectRatio(ratio).background(Color(0xFF101318))
+        Modifier.fillMaxWidth().aspectRatio(ratio).background(CardGround)
             .then(if (url == null) Modifier.background(artBrush(hueOf(title))) else Modifier),
     ) {
         if (art != null && offRatio) {
-            AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().blur(32.dp))
-            Spacer(Modifier.matchParentSize().background(Color.Black.copy(alpha = if (blurs) 0.18f else 0.6f)))
+            AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().blur(CardFillBlur))
+            Spacer(Modifier.matchParentSize().background(cardFillShade()))
         }
         if (art != null) AsyncImage(
             model = art, contentDescription = null, contentScale = if (trim) ContentScale.Crop else ContentScale.Fit, modifier = Modifier.matchParentSize(),
             onSuccess = { r ->
                 val d = r.result.drawable
                 if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
-                    val shape = d.intrinsicWidth.toFloat() / d.intrinsicHeight
-                    trim = !capsule && shape > ratio * 1.25f
-                    offRatio = !trim && kotlin.math.abs(shape / ratio - 1f) > 0.03f
+                    val fit = cardArtFit(d.intrinsicWidth.toFloat() / d.intrinsicHeight, ratio, capsule)
+                    trim = fit.trim
+                    offRatio = fit.offRatio
                 }
             },
         )
-        badge?.invoke(this)
-        if (chip != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+        if (badge != null) Box(Modifier.matchParentSize().dress(dressing, 0)) { badge() }
+        if (chip != null) Box(Modifier.align(Alignment.TopEnd).dress(dressing, 1).padding(6.dp)) {
             StateChip(chip, ChipTone.BUSY, small = true, fraction = download?.let { steadyProgress(it) }, key = download?.key)
         }
         val showName = LibraryDisplay.title || hot
         val showDetail = LibraryDisplay.size || hot
         if (showName || showDetail) {
+            androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onCaption(0f) } }
             val top = with(androidx.compose.ui.platform.LocalDensity.current) { 20.dp.roundToPx() }
             val bottom = with(androidx.compose.ui.platform.LocalDensity.current) { (if (download != null) 14.dp else 6.dp).roundToPx() }
             Column(
                 verticalArrangement = Arrangement.spacedBy(1.dp),
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(Brush.verticalGradient(0f to Color.Transparent, 0.6f to Color.Black.copy(alpha = 0.78f), 1f to Color.Black.copy(alpha = 0.92f)))
+                    .onGloballyPositioned { c -> c.parentLayoutCoordinates?.size?.height?.takeIf { it > 0 }?.let { onCaption(c.size.height.toFloat() / it) } }
+                    .background(captionShade())
                     .layout { measurable, constraints ->
                         val inner = measurable.measure(constraints)
                         if (inner.height == 0) layout(inner.width, 0) {} else layout(inner.width, inner.height + top + bottom) { inner.place(0, top) }
                     }
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 8.dp).dress(dressing, 2),
             ) {
                 if (showName) Text(title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = if (hot) 2 else 1, overflow = TextOverflow.Ellipsis, lineHeight = 13.sp)
                 if (showDetail) detail()
             }
         }
-        if (download != null) Box(Modifier.align(Alignment.BottomCenter).padding(start = 6.dp, end = 6.dp, bottom = 5.dp)) {
+        if (download != null) Box(Modifier.align(Alignment.BottomCenter).dress(dressing, 2).padding(start = 6.dp, end = 6.dp, bottom = 5.dp)) {
             ProgressBarThin(download.fraction, paused = download.state == DownloadState.PAUSED, verify = download.stage == DownloadStage.VERIFY)
         }
     }
@@ -1218,6 +1251,13 @@ internal fun LibraryMarker(e: LibraryEntry, download: DownloadEntry?, showDownlo
 private fun libraryUpdateAvailable(e: LibraryEntry): Boolean = e.storeKey?.let { it in ItchUpdates.available || it in GameJoltUpdates.available || it in com.droiddeck.launcher.stores.ea.EaUpdates.available } == true ||
     e.source == Store.GOG.id && (e.item?.id ?: e.game?.storeId)?.let { GogMaintenance.checks[it]?.state } == GogMaintenance.State.AVAILABLE
 
+private const val BANNER_LEAN = -0.35f
+
+private fun bannerShade(rtl: Boolean): Brush {
+    val stops = listOf(0f to 0.86f, 0.4f to 0.6f, 0.85f to 0f).map { (at, dark) -> at to Color.Black.copy(alpha = dark) }
+    return Brush.horizontalGradient(*(if (rtl) stops.map { (at, c) -> (1f - at) to c }.reversed() else stops).toTypedArray())
+}
+
 @Composable
 private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, choose: (() -> Unit)?, onOpen: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -1225,11 +1265,21 @@ private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, ch
     val src = remember { MutableInteractionSource() }
     val hot = rememberHot(src)
     val download = e.storeKey?.let { StoresState.download(it) }?.takeIf { it.isActive }
+    val dimmed = !e.installed && download == null
+    val banner = LibraryDisplay.banner
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val shade = remember(rtl) { bannerShade(rtl) }
     val placed = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
-    val corner = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.toPx() }
+    val corner = with(androidx.compose.ui.platform.LocalDensity.current) { (if (banner) 10.dp else 8.dp).toPx() }
     val wide = entryArt(e, tall = false)
     val open = {
-        placed[0]?.takeIf { it.isAttached }?.let { StoresMotion.markCard(CardMark(e.key, it.boundsInRoot(), corner, (wide as? java.io.File)?.path ?: wide as? String)) }
+        placed[0]?.takeIf { it.isAttached }?.let {
+            StoresMotion.markCard(CardMark(
+                e.key, Rect(it.positionInRoot(), it.size.toSize()), corner, (wide as? java.io.File)?.path ?: wide as? String,
+                veil = if (dimmed) artBrush(hueOf(e.title)) else null, seen = it.boundsInRoot(),
+                shade = if (banner) shade else null, lean = if (banner) BANNER_LEAN else 0f,
+            ))
+        }
         onOpen(e.key)
     }
     RequestSize(e)
@@ -1244,16 +1294,49 @@ private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, ch
         else -> stringResource(R.string.stores_installed_chip)
     }
     val meta = listOfNotNull(status, size?.let { formatBytes(it) }?.takeIf { it.isNotEmpty() })
+    if (banner) {
+        val dressing = rememberCardDressing(e.key)
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier.fillMaxWidth().heightIn(min = if (LocalNarrowPane.current) 88.dp else 108.dp).onGloballyPositioned { placed[0] = it }
+                .then(navigation).paneItem("card:${e.key}").then(if (first) Modifier.firstTile().paneEntry() else Modifier)
+                .graphicsLayer { alpha = if (StoresMotion.flying == e.key) 0f else 1f }
+                .clip(RoundedCornerShape(10.dp)).glideBorder(hot, RoundedCornerShape(10.dp), pal.signal, pal.line)
+                .hoverable(src).clickable(role = Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = open)
+                .controllerConfirm(onClick = choose ?: open),
+        ) {
+            Spacer(Modifier.matchParentSize().background(artBrush(hueOf(e.title))))
+            if (wide != null) AsyncImage(
+                model = wide, contentDescription = null, contentScale = ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(0f, BANNER_LEAN),
+                modifier = Modifier.matchParentSize().graphicsLayer { alpha = if (dimmed) 1f - UNINSTALLED_VEIL else 1f },
+            )
+            Spacer(Modifier.matchParentSize().background(shade))
+            Column(Modifier.fillMaxWidth(0.8f).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(e.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.dress(dressing, 0))
+                Row(Modifier.dress(dressing, 1), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SourceChip(e.source, small = true, label = favoritesBadge(e), colours = favoritesColours(e))
+                    if (download != null) Text("${download.percent}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
+                    else if (!e.installed) Icon(Icons.Outlined.Download, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(14.dp))
+                    Text(meta.joinToString("  ·  "), fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        return
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).onGloballyPositioned { placed[0] = it }.then(navigation).paneItem("card:${e.key}")
+        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).then(navigation).paneItem("card:${e.key}")
             .then(if (first) Modifier.firstTile().paneEntry() else Modifier)
             .clip(RoundedCornerShape(10.dp)).glideBorder(hot, RoundedCornerShape(10.dp), pal.signal, pal.line)
             .hoverable(src).clickable(role = Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = open)
             .controllerConfirm(onClick = choose ?: open)
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
-        Box(Modifier.width(96.dp).height(54.dp).clip(RoundedCornerShape(8.dp)).background(artBrush(hueOf(e.title))).graphicsLayer { alpha = if (e.installed || download != null) 1f else 0.55f }) {
+        Box(
+            Modifier.width(96.dp).height(54.dp).onGloballyPositioned { placed[0] = it }
+                .graphicsLayer { alpha = if (StoresMotion.flying == e.key) 0f else 1f }
+                .clip(RoundedCornerShape(8.dp)).background(artBrush(hueOf(e.title))).graphicsLayer { alpha = if (dimmed) 1f - UNINSTALLED_VEIL else 1f },
+        ) {
             if (wide != null) AsyncImage(model = wide, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -1391,7 +1474,7 @@ private fun CollectionsButton(store: Store) {
 }
 
 @Composable
-internal fun DisplayButton() {
+internal fun DisplayButton(list: Boolean = false, topLevel: () -> Int = { LibraryDisplay.scales.lastIndex }) {
     val pal = LocalPalette.current
     val ctx = LocalContext.current
     val title = stringResource(R.string.library_display)
@@ -1400,21 +1483,28 @@ internal fun DisplayButton() {
         HeaderIconButton(title, Icons.Filled.Visibility, "display") {
             val from = at ?: return@HeaderIconButton
             Steps.ask(StepAsk(
-                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = 4,
+                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = if (list) 2 else 4,
                 handle = { Icon(Icons.Filled.Visibility, null, tint = pal.signal, modifier = Modifier.size(18.dp)) },
             ) {
                 StepTitle(title)
-                StepList {
-                    val last = LibraryDisplay.scales.lastIndex
+                if (list) StepList {
+                    listOf(false to R.string.library_display_row_picture, true to R.string.library_display_row_banner).forEachIndexed { i, (banner, label) ->
+                        StepChoice(
+                            stringResource(label), selected = LibraryDisplay.banner == banner, enabled = open,
+                            modifier = Modifier.fillMaxWidth().stepItem(i).then(if (i == 0) Modifier.focusRequester(first) else Modifier),
+                        ) { LibraryDisplay.showBanner(ctx, banner) }
+                    }
+                } else StepList {
+                    val last = topLevel()
                     StepChoice(
-                        stringResource(R.string.library_display_larger), icon = Icons.Filled.Add, enabled = open && LibraryDisplay.level < last,
-                        trailing = "${LibraryDisplay.level + 1}/${last + 1}",
+                        stringResource(R.string.library_display_larger), icon = Icons.Filled.Add, enabled = open,
+                        trailing = "${LibraryDisplay.level.coerceAtMost(last) + 1}/${last + 1}",
                         modifier = Modifier.fillMaxWidth().stepItem(0).focusRequester(first),
-                    ) { LibraryDisplay.step(ctx, 1) }
+                    ) { LibraryDisplay.step(ctx, 1, last) }
                     StepChoice(
-                        stringResource(R.string.library_display_smaller), icon = Icons.Filled.Remove, enabled = open && LibraryDisplay.level > 0,
+                        stringResource(R.string.library_display_smaller), icon = Icons.Filled.Remove, enabled = open,
                         modifier = Modifier.fillMaxWidth().stepItem(1),
-                    ) { LibraryDisplay.step(ctx, -1) }
+                    ) { LibraryDisplay.step(ctx, -1, last) }
                     StepChoice(
                         stringResource(R.string.library_display_title), selected = LibraryDisplay.title, enabled = open,
                         modifier = Modifier.fillMaxWidth().stepItem(2),
@@ -1472,8 +1562,8 @@ private fun ViewButton(s: FrontEndState, a: FrontEndActions) {
     val views = SessionPrefs.STORES_VIEWS
     val next = views[(views.indexOf(s.storesView) + 1) % views.size]
     HeaderIconButton(
-        stringResource(when (next) { "capsules" -> R.string.stores_view_capsules; "list" -> R.string.stores_view_list; else -> R.string.stores_view_cards }),
-        when (next) { "capsules" -> Icons.Filled.ViewModule; "list" -> Icons.Filled.ViewList; else -> Icons.Filled.GridView },
+        stringResource(when (s.storesView) { "capsules" -> R.string.stores_view_capsules; "list" -> R.string.stores_view_list; else -> R.string.stores_view_cards }),
+        when (s.storesView) { "capsules" -> Icons.Filled.ViewModule; "list" -> Icons.Filled.ViewList; else -> Icons.Filled.GridView },
         "view",
     ) { a.onStoresView(next) }
 }

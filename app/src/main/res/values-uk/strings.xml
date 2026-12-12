@@ -2738,6 +2738,8 @@
     <string name="library_display_smaller">Малі картки</string>
     <string name="library_display_title">Показувати назву</string>
     <string name="library_display_size">Показувати розмір</string>
+    <string name="library_display_row_picture">Мініатюра</string>
+    <string name="library_display_row_banner">Повний банер</string>
     <string name="stores_sort_last_played">Нещодавно запущені</string>
     <string name="stores_sort_recently_installed">Нещодавно встановлені</string>
     <string name="stores_sort_title_asc">Назва А–Я</string>

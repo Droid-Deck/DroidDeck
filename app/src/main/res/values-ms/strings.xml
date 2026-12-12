@@ -2661,6 +2661,8 @@
     <string name="library_display_smaller">Kad lebih kecil</string>
     <string name="library_display_title">Paparkan tajuk</string>
     <string name="library_display_size">Paparkan saiz</string>
+    <string name="library_display_row_picture">Imej kecil</string>
+    <string name="library_display_row_banner">Sepanduk penuh</string>
     <string name="stores_sort_last_played">Baru dimainkan</string>
     <string name="stores_sort_recently_installed">Baru dipasang</string>
     <string name="stores_sort_title_asc">Tajuk A–Z</string>

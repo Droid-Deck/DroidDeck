@@ -2738,6 +2738,8 @@
     <string name="library_display_smaller">较小卡片</string>
     <string name="library_display_title">显示标题</string>
     <string name="library_display_size">显示大小</string>
+    <string name="library_display_row_picture">缩略图</string>
+    <string name="library_display_row_banner">完整横幅</string>
     <string name="stores_sort_last_played">最近游玩</string>
     <string name="stores_sort_recently_installed">最近安装</string>
     <string name="stores_sort_title_asc">标题 A–Z</string>
