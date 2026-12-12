@@ -190,6 +190,7 @@ object BwrapSpawner {
         val env = LinkedHashMap<String, String>()
         request.optJSONObject("env")?.let { e -> e.keys().forEach { k -> env[k] = e.getString(k) } }
         withoutRootfsSettings(env, rootfs)
+        sdlAudioOnPulse(env)
         val envTool = request.optString("envTool").takeIf { it.startsWith("/") }
         if (envTool == null && binds.any { it.guest == "/dev" }) {
             val glIcd = coveringBind(GL_ICD_DIR) != null && File(hostPath(binds, root.path, GL_ICD_DIR)).isDirectory
@@ -217,6 +218,17 @@ object BwrapSpawner {
         env["LD_PRELOAD"]?.let { preload ->
             val kept = preload.split(':').filter { it.isNotEmpty() && it != rootfs && !it.startsWith("$rootfs/") }
             if (kept.isEmpty()) env.remove("LD_PRELOAD") else env["LD_PRELOAD"] = kept.joinToString(":")
+        }
+    }
+
+    private val SDL_AUDIO_DRIVER_KEYS = listOf("SDL_AUDIODRIVER", "SDL_AUDIO_DRIVER")
+
+    internal fun sdlAudioOnPulse(env: MutableMap<String, String>) {
+        if (env["PULSE_SERVER"].isNullOrEmpty()) return
+        for (key in SDL_AUDIO_DRIVER_KEYS) {
+            val drivers = env[key]?.split(',')?.map { it.trim() } ?: continue
+            if (drivers.none { it.equals("pipewire", true) } || drivers.any { it.equals("pulseaudio", true) }) continue
+            env[key] = drivers.map { if (it.equals("pipewire", true)) "pulseaudio" else it }.joinToString(",")
         }
     }
 
