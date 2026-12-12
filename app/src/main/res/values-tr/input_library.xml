@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">İlk eylem: tek dokunuş. İkinci eylem: çift dokunuş.</string>
     <string name="input_toggle_button">Aç/kapa düğmesi</string>
     <string name="input_toggle_button_hint">Basılı tutmak için dokunun, bırakmak için tekrar dokunun. Menü açmak veya profil değiştirmek düğmeyi bırakır.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Basılı tuttuğunuz sürece düğmeye saniyede yaklaşık on kez basar.</string>
     <string name="input_button_shape">Şekil</string>
     <string name="input_shape_rounded">Yuvarlatılmış</string>
     <string name="input_shape_pill">Kapsül</string>
