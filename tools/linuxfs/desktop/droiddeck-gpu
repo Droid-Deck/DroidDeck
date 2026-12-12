@@ -4,6 +4,11 @@ set -u
 if [ -n "${DD_DEBUG_DIR:-}" ]; then
   exec >>"$DD_DEBUG_DIR/desktop.log" 2>&1
 fi
+if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]; then
+  echo "== droiddeck-gpu $(date -u +%H:%M:%S): $* (already in gamescope on $GAMESCOPE_WAYLAND_DISPLAY)"
+  export DD_DESKTOP_GPU_CHILD=1
+  exec "$@"
+fi
 width=${DD_WIDTH:-1280}
 height=${DD_HEIGHT:-720}
 backend=${DD_GAMESCOPE_BACKEND:-wayland}

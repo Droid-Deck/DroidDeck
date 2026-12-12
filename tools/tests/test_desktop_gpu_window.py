@@ -24,7 +24,8 @@ class DesktopGpuWindowTest(unittest.TestCase):
         fake.chmod(0o755)
 
     def run_gpu(self, **env):
-        base = {k: v for k, v in os.environ.items() if k not in KEYS + ("DD_DEBUG_DIR", "DD_DESKTOP_GPU_WINDOW")}
+        base = {k: v for k, v in os.environ.items()
+                if k not in KEYS + ("DD_DEBUG_DIR", "DD_DESKTOP_GPU_WINDOW", "GAMESCOPE_WAYLAND_DISPLAY")}
         base.update(PATH="%s:%s" % (self.tmp, os.environ["PATH"]), DD_WIDTH="1280", DD_HEIGHT="720", **env)
         subprocess.run(["bash", str(GPU), "game.exe"], env=base, check=True, capture_output=True)
         return json.loads(self.out.read_text())
@@ -50,6 +51,21 @@ class DesktopGpuWindowTest(unittest.TestCase):
             self.assertEqual(run["env"]["WAYLAND_DISPLAY"], "wayland-0")
             self.assertIsNone(run["env"]["MESA_VK_WSI_DEBUG"])
             self.assertIsNone(run["env"]["DD_GPU_CHILD_WSI"])
+
+    def test_inside_a_gamescope_session_the_program_runs_in_it(self):
+        env = {k: v for k, v in os.environ.items() if k not in KEYS + ("DD_DEBUG_DIR", "DD_DESKTOP_GPU_WINDOW")}
+        env.update(PATH="%s:%s" % (self.tmp, os.environ["PATH"]), GAMESCOPE_WAYLAND_DISPLAY="gamescope-0",
+                   WAYLAND_DISPLAY="", MESA_VK_WSI_DEBUG="linear", SDL_VIDEODRIVER="wayland")
+        script = "import json, os, sys; print(json.dumps([sys.argv[1:], {k: os.environ.get(k) for k in %r}]))" % (KEYS,)
+        out = subprocess.run(["bash", str(GPU), sys.executable, "-c", script, "--flag"], env=env,
+                             check=True, capture_output=True, text=True).stdout
+        args, child = json.loads(out.splitlines()[-1])
+        self.assertFalse(self.out.exists())
+        self.assertEqual(args, ["--flag"])
+        self.assertEqual(child["WAYLAND_DISPLAY"], "")
+        self.assertEqual(child["MESA_VK_WSI_DEBUG"], "linear")
+        self.assertEqual(child["SDL_VIDEODRIVER"], "wayland")
+        self.assertEqual(child["DD_DESKTOP_GPU_CHILD"], "1")
 
     def test_the_game_inside_the_window_gets_its_own_settings_back(self):
         script = "import json, os; print(json.dumps({k: os.environ.get(k) for k in %r}))" % (KEYS,)
