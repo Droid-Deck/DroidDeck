@@ -347,6 +347,22 @@ static void VKAPI_CALL mock_set_blend_equation(VkCommandBuffer cmd, uint32_t fir
         driver_equation_count = first + count;
 }
 
+static void VKAPI_CALL mock_buffer_requirements_khr(VkDevice device, const VkDeviceBufferMemoryRequirements *info,
+                                                     VkMemoryRequirements2 *requirements)
+{
+    requirements->memoryRequirements.memoryTypeBits = 1;
+}
+
+static VkDeviceAddress VKAPI_CALL mock_buffer_address(VkDevice device, const VkBufferDeviceAddressInfo *info)
+{
+    return 1;
+}
+
+static VkDeviceAddress VKAPI_CALL mock_buffer_address_khr(VkDevice device, const VkBufferDeviceAddressInfo *info)
+{
+    return 2;
+}
+
 #define MOCK(name, function) if (!strcmp(requested, name)) return (PFN_vkVoidFunction)function
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gipa(VkInstance instance, const char *requested)
 {
@@ -374,6 +390,9 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gdpa(VkDevice device, const
     MOCK("vkBeginCommandBuffer", mock_begin_command_buffer);
     MOCK("vkCmdSetDepthTestEnable", mock_set_depth_test);
     MOCK("vkCmdSetDepthCompareOp", mock_set_depth_op);
+    MOCK("vkGetDeviceBufferMemoryRequirementsKHR", mock_buffer_requirements_khr);
+    MOCK("vkGetBufferDeviceAddress", mock_buffer_address);
+    MOCK("vkGetBufferDeviceAddressKHR", mock_buffer_address_khr);
     return NULL;
 }
 
@@ -621,6 +640,27 @@ static void test_depth_compare_op(void)
     destroy_device(device);
 }
 
+static void test_promoted_command_aliases(void)
+{
+    VkDevice device;
+    VkPhysicalDeviceFeatures enabled = {.dualSrcBlend = VK_TRUE};
+    assert(create_device((VkPhysicalDevice)&mock_lacking, NULL, &enabled, &device) == VK_SUCCESS);
+    assert(layer_gdpa(device, "vkGetDeviceBufferMemoryRequirements") ==
+           (PFN_vkVoidFunction)mock_buffer_requirements_khr);
+    assert(layer_gdpa(device, "vkGetDeviceBufferMemoryRequirementsKHR") ==
+           (PFN_vkVoidFunction)mock_buffer_requirements_khr);
+    assert(layer_gdpa(device, "vkGetBufferDeviceAddress") == (PFN_vkVoidFunction)mock_buffer_address);
+    assert(layer_gdpa(device, "vkGetBufferDeviceAddressKHR") == (PFN_vkVoidFunction)mock_buffer_address_khr);
+    assert(layer_gdpa(device, "vkCmdBeginRendering") == NULL);
+    destroy_device(device);
+
+    assert(create_device((VkPhysicalDevice)&mock_capable, NULL, NULL, &device) == VK_SUCCESS);
+    assert(layer_gdpa(device, "vkGetDeviceBufferMemoryRequirements") == NULL);
+    assert(layer_gdpa(device, "vkGetDeviceBufferMemoryRequirementsKHR") ==
+           (PFN_vkVoidFunction)mock_buffer_requirements_khr);
+    destroy_device(device);
+}
+
 int main(int argc, char **argv)
 {
     test_spirv(argc > 1 ? argv[1] : NULL);
@@ -646,6 +686,7 @@ int main(int argc, char **argv)
     test_lacking_device();
     test_capable_device();
     test_depth_compare_op();
+    test_promoted_command_aliases();
 
     ((PFN_vkDestroyInstance)layer_gipa(instance, "vkDestroyInstance"))(instance, NULL);
     free(driver_code);

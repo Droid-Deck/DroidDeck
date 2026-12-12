@@ -175,6 +175,9 @@ When it is active:
 - `DROIDDECK_MALI_COMPAT=1` forces it on, `0` off. `DROIDDECK_MALI_COMPAT_DISABLE=1` keeps the loader from loading it.
 - Wine's own `explorer.exe` uses Zink, so it gets the layer too.
 - It logs one line per device: `droiddeck-mali-compat: emulating …`.
+- Where the driver has no entry for a core command, `vkGetDeviceProcAddr` gives the command's KHR or EXT entry instead, as Mesa does.
+  - Wine's win32u calls the host's `vkGetDeviceBufferMemoryRequirements` for `vkGetDeviceBufferMemoryRequirementsKHR`.
+  - On a Vulkan 1.1 instance with `VK_KHR_maintenance4` (vkd3d-proton 2.7), the Mali bridge gives only the KHR name, and Wine called NULL.
 
 How it ships:
 - `build-apk.sh` copies `layer/` into the APK's `assets/linuxfs/usr/local/…`.
