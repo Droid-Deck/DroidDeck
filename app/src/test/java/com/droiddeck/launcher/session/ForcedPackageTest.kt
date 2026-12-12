@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import com.droiddeck.launcher.gpu.AppVulkan
 import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.core.Hashes
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -548,16 +549,55 @@ class ForcedPackageTest {
     @Test fun aFailedFetchIsLeftForTheSessionToLog() {
         proton("proton-exp")
         val applied = mutableListOf<String>()
-        val error = assertThrows(IllegalStateException::class.java) {
-            install(
-                gpu(650, GpuInfo.Family.A6XX),
-                lookup = { file, release -> item(file, release) },
-                fetch = { throw IllegalStateException("Download failed") },
-                apply = { id, _ -> applied += id; "" },
-            )
-        }
-        assertEquals("Download failed", error.message)
+        val result = install(
+            gpu(650, GpuInfo.Family.A6XX),
+            lookup = { file, release -> item(file, release) },
+            fetch = { throw IllegalStateException("Download failed") },
+            apply = { id, _ -> applied += id; "" },
+        )
+        assertEquals("$dxvk2 could not be downloaded: Download failed", result)
         assertTrue(applied.isEmpty())
+    }
+
+    @Test fun aFailedDownloadStillLetsTheNextRuleRun() {
+        proton("dd-proton")
+        proton("valve")
+        val auto = mutableListOf<String>()
+        val result = installAuto(
+            gpu(644, GpuInfo.Family.A6XX),
+            fetch = { if (it.file == dxvk2) throw IllegalStateException("offline") },
+            applyAuto = { id, file -> auto += "$id $file"; "" },
+        )
+        assertEquals(listOf("dd-proton $gplasync"), auto)
+        assertEquals("$dxvk2 could not be downloaded: offline", result)
+    }
+
+    @Test fun aQueuedUserChoiceIsKeptAndAQueuedAutomaticOneIsReplaced() {
+        proton("auto")
+        proton("fresh")
+        proton("picked")
+        proton("restored")
+        fun queued(file: String, auto: Boolean = false) = JSONObject().put("dxvk",
+            JSONObject().put("kind", "package").put("file", file).apply { if (auto) put("auto", true) })
+        File(context.filesDir, "components/state.json").apply {
+            parentFile!!.mkdirs()
+            writeText(JSONObject().put("active", JSONObject()).put("queued", JSONObject()
+                .put("auto", queued(ComponentsManager.DXVK_FOR_VULKAN_1_1, auto = true))
+                .put("picked", queued("dxvk-3.1-linux.wcp"))
+                .put("restored", JSONObject().put("dxvk", JSONObject().put("kind", "original").put("protonVersion", "experimental-11"))),
+            ).toString())
+        }
+        val applied = mutableListOf<String>()
+        install(
+            gpu(650, GpuInfo.Family.A6XX),
+            lookup = { file, release -> item(file, release) },
+            fetch = {},
+            apply = { id, _ -> applied += id; "" },
+        )
+        assertEquals(setOf("auto", "fresh"), applied.toSet())
+        assertFalse(ComponentsManager.manualQueued(null))
+        assertFalse(ComponentsManager.manualQueued(JSONObject().put("auto", true)))
+        assertTrue(ComponentsManager.manualQueued(JSONObject().put("kind", "original")))
     }
 
     @Test fun theCachedListingIsUsedBeforeRefreshing() {
@@ -575,6 +615,29 @@ class ForcedPackageTest {
         assertEquals(2, refreshes)
         val cached = item(dxvk2, "Dxvk-Linux")
         assertEquals(cached, ComponentsManager.resolveCatalogItem(dxvk2, "Dxvk-Linux", { listOf(cached) }, { error("refresh") }))
+    }
+
+    @Test fun anUnreachableListingStillFindsEveryForcedPackage() {
+        val rules = ComponentsManager.FORCED_PACKAGES.flatMap { listOfNotNull(it, it.autoRule()) } + listOf(
+            ComponentsManager.bridgeDxvk(AppVulkan(1, 1, shaderInt64 = false, maxPushConstants = 128, source = "driver"))!!,
+            ComponentsManager.bridgeDxvk(AppVulkan(1, 3, shaderInt64 = false, maxPushConstants = 256, source = "driver"))!!,
+        )
+        for (rule in rules) {
+            val found = ComponentsManager.resolveCatalogItem(rule.file, rule.release, { emptyList() }, { emptyList() })
+            assertNotNull(rule.file, found)
+            assertEquals(rule.comp, found!!.comp)
+            assertTrue(found.url, ComponentsManager.allowedDownload(found.url))
+            assertTrue(found.url.endsWith("/releases/download/${rule.release}/${rule.file}"))
+            assertTrue(Hashes.isGithubSha256(found.digest))
+            assertTrue(found.size > 0)
+        }
+    }
+
+    @Test fun theListingStillWinsOverThePinnedCopy() {
+        val listed = item(ComponentsManager.DXVK_FOR_VULKAN_1_3_NO_INT64, "Dxvk-Linux")
+        assertEquals(listed, ComponentsManager.resolveCatalogItem(listed.file, "Dxvk-Linux", { emptyList() }, { listOf(listed) }))
+        assertNull(ComponentsManager.resolveCatalogItem(listed.file, "Dxvk-gplasync-Linux", { emptyList() }, { emptyList() }))
+        assertNull(ComponentsManager.resolveCatalogItem("dxvk-3.1-linux.wcp", "Dxvk-Linux", { emptyList() }, { emptyList() }))
     }
 
     private fun gpu(model: Int, family: GpuInfo.Family) = GpuInfo("Adreno $model", model, family, "", false)
