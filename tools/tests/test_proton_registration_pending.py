@@ -197,7 +197,11 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
 
             def steam_starts(argv, **kwargs):
                 config.write_text(existing)
-                return run_command(argv, **kwargs)
+                run_command(argv, **kwargs)
+                # Some coreutils versions report a skipped -n move as an error.
+                if kwargs.get("check"):
+                    raise subprocess.CalledProcessError(1, argv)
+                return subprocess.CompletedProcess(argv, 1)
 
             with mock.patch.object(subprocess, "run", side_effect=steam_starts):
                 self.assertTrue(COMPAT["initialize_config"](str(config)))

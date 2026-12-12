@@ -31,6 +31,7 @@ object ExperimentalProtons {
     private const val STAGING = ".droiddeck-experimental"
     private const val BACKUPS = ".droiddeck-experimental-old"
     private const val INCOMING = ".droiddeck-experimental-new"
+    private const val REMOTE_STAGING = ".droiddeck-experimental-remote"
     private const val REMOVED = ".droiddeck-experimental-gone"
     private const val GUEST_TOOLS = "/root/.local/share/Steam/compatibilitytools.d"
     private const val NEED_BYTES = 4L * 1024 * 1024 * 1024
@@ -240,7 +241,7 @@ object ExperimentalProtons {
                         remoteSource: RepositorySources.Source? = null): String? {
         val tools = toolsDir(context).apply { mkdirs() }
         val staging = File(tools, STAGING)
-        val forget = { name: String -> ComponentsManager.forgetProton(context, name) }
+        val forget = { name: String -> ComponentsManager.forgetReplacedProton(context, name) }
         restoreInterrupted(tools, forget)
         deleteTree(staging)
         staging.mkdirs()
@@ -327,8 +328,8 @@ object ExperimentalProtons {
         return finishPlacing(tools, name, forget)
     }
 
-    private fun stageTree(tree: File, tools: File, name: String): Boolean {
-        val incoming = File(File(tools, INCOMING).apply { mkdirs() }, name)
+    private fun stageTree(tree: File, tools: File, name: String, staging: String = INCOMING): Boolean {
+        val incoming = File(File(tools, staging).apply { mkdirs() }, name)
         return deleteTree(incoming) && tree.renameTo(incoming)
     }
 
@@ -341,35 +342,86 @@ object ExperimentalProtons {
         forget: (String) -> Boolean,
     ): Boolean? {
         if (source == null) return placeTree(tree, tools, name, forget)
-        if (!stageTree(tree, tools, name)) return false
-        return try {
+        if (!stageTree(tree, tools, name, REMOTE_STAGING)) return false
+        val remote = File(File(tools, REMOTE_STAGING), name)
+        val result = try {
             ComponentsManager.withLock {
-                ProtonExtras.whileOwnSourceCurrent(context, source) { finishPlacing(tools, name, forget) }
+                val committed = ProtonExtras.whileOwnSourceCurrent(context, source) {
+                    commitRemotePlacement(tools, name)
+                }
+                val backup = File(File(tools, BACKUPS), name)
+                if (committed.placed && backup.exists() && !forget(name)) rollbackRemotePlacement(tools, name)
+                else committed
             }
         } catch (_: IOException) {
-            deleteTree(File(File(tools, INCOMING), name))
-            null
+            deleteTree(remote)
+            return null
         }
+        result.cleanup.forEach(::deleteTree)
+        return result.placed
     }
 
+    private data class PlacementResult(val placed: Boolean, val cleanup: List<File>)
+
     private fun finishPlacing(tools: File, name: String, forget: (String) -> Boolean): Boolean {
+        val result = commitPlacement(tools, name, forget)
+        result.cleanup.forEach(::deleteTree)
+        return result.placed
+    }
+
+    private fun commitPlacement(tools: File, name: String, forget: (String) -> Boolean): PlacementResult {
         val incoming = File(File(tools, INCOMING), name)
         val final = File(tools, name)
         val backup = File(File(tools, BACKUPS).apply { mkdirs() }, name)
-        val moved = !final.exists() || (deleteTree(backup) && final.renameTo(backup))
+        if (final.exists() && backup.exists()) return PlacementResult(false, listOf(incoming, backup))
+        val moved = !final.exists() || final.renameTo(backup)
         val placed = moved && (!backup.exists() || forget(name)) && incoming.renameTo(final)
         if (!placed) {
             if (!final.exists()) backup.renameTo(final)
-            deleteTree(incoming)
         }
-        if (final.exists()) deleteTree(backup)
-        return placed
+        val cleanup = buildList {
+            if (incoming.exists()) add(incoming)
+            if (final.exists() && backup.exists()) add(backup)
+        }
+        return PlacementResult(placed, cleanup)
+    }
+
+    private fun commitRemotePlacement(tools: File, name: String): PlacementResult {
+        val remote = File(File(tools, REMOTE_STAGING), name)
+        val final = File(tools, name)
+        val backup = File(File(tools, BACKUPS).apply { mkdirs() }, name)
+        if (backup.exists()) return PlacementResult(false, listOf(remote))
+        val moved = !final.exists() || final.renameTo(backup)
+        val placed = moved && remote.renameTo(final)
+        if (!placed && !final.exists()) backup.renameTo(final)
+        val cleanup = buildList {
+            if (remote.exists()) add(remote)
+            if (final.exists() && backup.exists()) add(backup)
+        }
+        return PlacementResult(placed, cleanup)
+    }
+
+    private fun rollbackRemotePlacement(tools: File, name: String): PlacementResult {
+        val remote = File(File(tools, REMOTE_STAGING), name)
+        val final = File(tools, name)
+        val backup = File(File(tools, BACKUPS), name)
+        val restored = !remote.exists() && final.renameTo(remote) && backup.renameTo(final)
+        return PlacementResult(false, if (restored) listOf(remote) else emptyList())
     }
 
     internal fun restoreInterrupted(tools: File, forget: (String) -> Boolean) {
         deleteTree(File(tools, REMOVED))
-        File(tools, INCOMING).listFiles()?.forEach { finishPlacing(tools, it.name, forget) }
-        File(tools, BACKUPS).listFiles()?.forEach { if (File(tools, it.name).exists()) deleteTree(it) else it.renameTo(File(tools, it.name)) }
+        deleteTree(File(tools, REMOTE_STAGING))
+        File(tools, INCOMING).listFiles()?.forEach { incoming ->
+            val info = runCatching { JSONObject(File(incoming, MARKER).readText()) }.getOrDefault(JSONObject())
+            if (info.optString("releaseTag").isNotEmpty()) deleteTree(incoming)
+            else finishPlacing(tools, incoming.name, forget)
+        }
+        File(tools, BACKUPS).listFiles()?.forEach { backup ->
+            val final = File(tools, backup.name)
+            if (!final.exists()) backup.renameTo(final)
+            else if (forget(backup.name)) deleteTree(backup)
+        }
     }
 
     internal fun archiveType(file: File): ArchiveType {

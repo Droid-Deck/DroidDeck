@@ -98,6 +98,31 @@ class ComponentsArchiveTest {
     }
 
     @Test
+    fun pendingRegistrationKeepsQueuedPackageUntilItCanBeApplied() {
+        val tool = proton("root/.local/share/Steam/compatibilitytools.d/Proton Extra")
+        val id = ComponentsManager.safeName(tool.name)
+        val marker = File(tool, ".droiddeck-registration-pending").apply { createNewFile() }
+        val source = File(context.cacheDir, "chosen.wcp").also { writeWcp(it) }
+        val installed = ComponentsManager.importPackage(context, source, source.name)
+        val choice = JSONObject().put("kind", "package").put("file", installed.file).put("label", "chosen")
+        val byComponent = JSONObject().put("dxvk", choice)
+        val state = File(context.filesDir, "components/state.json")
+        state.writeText(JSONObject().put("queued", JSONObject().put(id, byComponent).put("removed", byComponent)).toString())
+
+        assertTrue(ComponentsManager.protons(context).isEmpty())
+        assertTrue(ComponentsManager.applyQueued(context) { false }.isEmpty())
+        val deferred = JSONObject(state.readText()).getJSONObject("queued")
+        assertFalse(deferred.has("removed"))
+        assertEquals(installed.file, deferred.getJSONObject(id).getJSONObject("dxvk").getString("file"))
+        assertEquals("bundled DXVK", File(tool, dll).readText())
+
+        assertTrue(marker.delete())
+        assertEquals(1, ComponentsManager.applyQueued(context) { false }.size)
+        assertEquals(payload, File(tool, dll).readText())
+        assertFalse(JSONObject(state.readText()).getJSONObject("queued").has(id))
+    }
+
+    @Test
     fun directoryNormalizationKeepsFileAndTraversalChecks() {
         assertEquals("", ComponentsManager.safeArchivePath("./", isDirectory = true))
         assertEquals("", ComponentsManager.safeArchivePath(".", isDirectory = true))
@@ -186,8 +211,8 @@ class ComponentsArchiveTest {
         }
     }
 
-    private fun proton(): File {
-        val dir = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/steamapps/common/proton-exp")
+    private fun proton(path: String = "root/.local/share/Steam/steamapps/common/proton-exp"): File {
+        val dir = File(LinuxRuntime.rootDir(context), path)
         File(dir, dll).apply { parentFile!!.mkdirs(); writeText("bundled DXVK") }
         File(dir, "proton").writeText("#!/bin/sh\n")
         File(dir, "version").writeText("1 experimental-11\n")

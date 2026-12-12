@@ -1835,9 +1835,10 @@ def initialize_config(config_path):
                 destination.flush()
                 os.fsync(destination.fileno())
             # A concurrent Steam start can create the real config after our first check.
-            subprocess.run(["mv", "-nT", "--", staged, config_path], check=True)
+            # Coreutils versions disagree on the exit status for an existing destination.
+            subprocess.run(["mv", "-nT", "--", staged, config_path], check=False)
         return config_can_publish_tools(config_path)
-    except (OSError, subprocess.CalledProcessError):
+    except OSError:
         return False
 
 

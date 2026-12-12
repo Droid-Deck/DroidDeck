@@ -410,7 +410,9 @@ object ComponentsManager {
 
     internal fun isProtonTree(dir: File): Boolean = File(dir, WINE).isDirectory && File(dir, "proton").isFile
 
-    fun protons(context: Context): List<Proton> {
+    fun protons(context: Context): List<Proton> = discoverProtons(context)
+
+    private fun discoverProtons(context: Context, pendingIds: MutableSet<String>? = null): List<Proton> {
         val found = LinkedHashMap<String, Proton>()
         val bases = listOf(File(steam(context), "compatibilitytools.d") to false) +
             libraryRoots(context).map { File(it, "steamapps/common") to true }
@@ -418,7 +420,11 @@ object ComponentsManager {
         for ((base, valve) in bases) {
             val entries = base.listFiles()?.sortedBy { it.name } ?: continue
             for (dir in entries) {
-                if (!isProtonTree(dir) || ProtonExtras.registrationPending(dir)) continue
+                if (ProtonExtras.registrationPending(dir)) {
+                    pendingIds?.add(safeName(dir.name))
+                    continue
+                }
+                if (!isProtonTree(dir)) continue
                 val real = runCatching { dir.canonicalPath }.getOrDefault(dir.path)
                 if (found.containsKey(real)) continue
                 val guest = if (dir.absolutePath.startsWith(rootPath)) dir.absolutePath.removePrefix(rootPath) else dir.absolutePath
@@ -1004,10 +1010,16 @@ object ComponentsManager {
         val queued = state.sub("queued")
         if (queued.length() == 0) return emptyList()
         val done = mutableListOf<String>()
-        val all = protons(context)
+        val pendingIds = mutableSetOf<String>()
+        val all = discoverProtons(context, pendingIds)
         for (pid in queued.keys().asSequence().toList()) {
-            val p = all.firstOrNull { it.id == pid } ?: run { queued.remove(pid); null } ?: continue
-            if (inUse(context, p)) continue
+            if (pid in pendingIds) continue
+            val p = all.firstOrNull { it.id == pid }
+            if (p == null) {
+                queued.remove(pid)
+                continue
+            }
+            if (ProtonExtras.registrationPending(p.dir) || inUse(context, p)) continue
             val comps = queued.optJSONObject(pid) ?: continue
             for (comp in comps.keys().asSequence().toList()) {
                 val q = comps.optJSONObject(comp) ?: continue
@@ -1209,7 +1221,14 @@ object ComponentsManager {
 
     fun forgetProton(context: Context, dirName: String): Boolean = synchronized(lock) {
         val id = safeName(dirName)
-        if (protons(context).any { it.id == id }) return true
+        if (protons(context).any { it.id == id }) true else forgetProtonState(context, dirName, id)
+    }
+
+    internal fun forgetReplacedProton(context: Context, dirName: String): Boolean = synchronized(lock) {
+        forgetProtonState(context, dirName, safeName(dirName))
+    }
+
+    private fun forgetProtonState(context: Context, dirName: String, id: String): Boolean {
         val state = loadState(context)
         val selected = listOf("active", "queued").map { state.sub(it).remove(id) != null }.any { it }
         val published = File(launchDir(context), "desired.tsv")
@@ -1226,7 +1245,7 @@ object ComponentsManager {
         }.filter { it.name !in used }
         if (unpacked.any { File(it, ".complete").delete(); !it.deleteRecursively() && it.exists() }) return false
         originals.deleteRecursively()
-        true
+        return true
     }
 
     private fun storePackage(
