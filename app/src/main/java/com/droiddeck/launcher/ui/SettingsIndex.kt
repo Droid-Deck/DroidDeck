@@ -41,11 +41,13 @@ internal class SettingsEntry(
     val tab: String? = null,
     val frost: Boolean = false,
     val gameSpaceFan: Boolean = false,
+    val discordPresence: Boolean = false,
 ) {
     /** Settings that only some devices or choices draw: [frost] is whether the frosted launcher is on. */
     fun shown(frost: Boolean): Boolean =
         (!developer || DeveloperTools.on) && (!this.frost || frost) &&
-            (!gameSpaceFan || com.droiddeck.launcher.power.GameSpaceFan.listed)
+            (!gameSpaceFan || com.droiddeck.launcher.power.GameSpaceFan.listed) &&
+            (!discordPresence || com.droiddeck.launcher.discord.DiscordPresence.available)
 
     val within: Int? get() = section?.title ?: tab?.let { railLabelIcon(it).first } ?: group
 
@@ -133,7 +135,10 @@ internal object SettingsIndex {
         s(SettingsSection.LAUNCHER, R.string.setup_controller_haptics, "vibration", "rumble"),
         s(SettingsSection.LAUNCHER, R.string.setup_dual_screen_launcher, "thor", "second screen", "bottom screen"),
         s(SettingsSection.LAUNCHER, R.string.setup_low_storage_warning),
-        s(SettingsSection.LAUNCHER, R.string.setup_discord_presence, "discord", "rich presence", "status", "activity"),
+        SettingsEntry(
+            SettingsPlace.SETTINGS, R.string.setup_discord_presence, section = SettingsSection.LAUNCHER,
+            words = listOf("discord", "rich presence", "status", "activity"), discordPresence = true,
+        ),
         s(SettingsSection.LAUNCHER, R.string.mode_sgdb_key, "artwork", "steamgriddb"),
         s(SettingsSection.LAUNCHER, R.string.setup_download_source, "mirror", "china"),
         s(SettingsSection.LAUNCHER, R.string.setup_download_proxy),

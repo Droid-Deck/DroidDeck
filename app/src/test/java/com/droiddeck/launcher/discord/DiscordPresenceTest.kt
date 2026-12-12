@@ -27,6 +27,18 @@ class DiscordPresenceTest {
     }
 
     @Test
+    fun steamArtKeepsAsciiDigitsInAnArabicLocale() {
+        val before = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG-u-nu-arab"))
+            val assets = DiscordPresence.activity(DiscordPresence.Status("Hades", null, 1145360), 0).getJSONObject("assets")
+            assertEquals("https://cdn.cloudflare.steamstatic.com/steam/apps/1145360/header.jpg", assets.getString("large_image"))
+        } finally {
+            java.util.Locale.setDefault(before)
+        }
+    }
+
+    @Test
     fun aGameWithoutSteamArtUsesTheDroidDeckIcon() {
         val assets = DiscordPresence.activity(DiscordPresence.Status("Dolphin", null, null), 0).getJSONObject("assets")
 

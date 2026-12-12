@@ -19,7 +19,7 @@ object DiscordPresence {
     val available: Boolean get() = APPLICATION_ID != 0L
 
     private const val ICON = "https://raw.githubusercontent.com/Droid-Deck/DroidDeck/main/artwork/discord/droiddeck-icon.png"
-    private const val STEAM_ART = "https://cdn.cloudflare.steamstatic.com/steam/apps/%d/header.jpg"
+    private const val STEAM_ART = "https://cdn.cloudflare.steamstatic.com/steam/apps/"
 
     internal data class Status(val game: String?, val activity: String?, val steamAppId: Int?)
 
@@ -27,17 +27,21 @@ object DiscordPresence {
     private var rpc: DiscordRpc? = null
     private var shown: Status? = null
     private var since = 0L
+    @Volatile private var active = false
 
     /** Starts publishing for the session that is starting, when the user turned it on. */
     fun start(context: Context) {
         if (!available || !SessionPrefs.discordPresence(context)) return
         val app = context.applicationContext
+        active = true
         AgentGuest.focusChanged = { refresh(app) }
         refresh(app)
     }
 
     /** Clears the status when the session ends. */
     fun stop() {
+        if (!active) return
+        active = false
         AgentGuest.focusChanged = null
         worker.execute {
             rpc?.close()
@@ -52,7 +56,7 @@ object DiscordPresence {
     }
 
     private fun refresh(context: Context) = worker.execute {
-        if (!SessionState.running) return@execute
+        if (!active || !SessionState.running) return@execute
         val status = runCatching { status(context) }.getOrNull() ?: return@execute
         if (status == shown) return@execute
         shown = status
@@ -76,7 +80,7 @@ object DiscordPresence {
 
     /** The activity Discord shows: "Playing <game>" in a game, "Playing DroidDeck" with what the user is doing otherwise. */
     internal fun activity(status: Status, since: Long): JSONObject {
-        val art = status.steamAppId?.let { STEAM_ART.format(it) }
+        val art = status.steamAppId?.let { "$STEAM_ART$it/header.jpg" }
         val assets = JSONObject()
             .put("large_image", art ?: ICON)
             .put("large_text", status.game ?: "DroidDeck")
