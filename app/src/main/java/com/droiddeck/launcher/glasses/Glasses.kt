@@ -988,7 +988,7 @@ object Glasses {
     }
 
     private fun isDeviceAttached(device: UsbDevice): Boolean =
-        usb.deviceList.values.any { it.vendorId == device.vendorId && it.productId == device.productId }
+        usb.deviceList.values.any { it.deviceName == device.deviceName }
 
     private fun applyMode(force: Boolean) {
         val s = _state.value
