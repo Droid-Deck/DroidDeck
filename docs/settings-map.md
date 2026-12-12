@@ -87,6 +87,17 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Scaling filter | In-game menu › Display | upscale, fsr, sharpness |
 | Performance HUD | In-game menu › Performance HUD | fps, counter, overlay, performance |
 | Hold the GPU at its top clock | In-game menu › Performance HUD | gpu, clock, max |
+| Manage power for games | In-game menu › Power | tdp, power, clocks, fan, cooler, heat, battery |
+| Apply to | In-game menu › Power | per game, all games, power |
+| Lower clocks on the Steam menus | In-game menu › Power | steam menus, underclock, power |
+| Save power while the screen is off | In-game menu › Power | screen off, sleep, power |
+| Mode | In-game menu › Power | auto, cool, even, power, bias |
+| Frame target | In-game menu › Power | fps, frame target, power |
+| Keep the battery under | In-game menu › Power | battery temperature, power |
+| Power budget | In-game menu › Power | tdp, clock limits, power |
+| CPU governor | In-game menu › Power | cpu, governor, power |
+| Fan mode | In-game menu › Power | fan, quiet, smart, sport, power |
+| Back to stock | In-game menu › Power | reset, restore, power |
 | Touchscreen | In-game menu › Controller | touch, mouse, direct, touchpad, click |
 | Touch controls | In-game menu › Controller | on-screen, controls, steam touch, visibility, opacity, size |
 | On-screen layout | In-game menu › Controller | touch layout, edit layout, on-screen, osc |
