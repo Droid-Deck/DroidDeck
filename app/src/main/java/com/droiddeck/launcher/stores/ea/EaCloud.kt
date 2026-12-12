@@ -177,7 +177,8 @@ internal class EaCloud(
         private val HEADER = Regex("<header\\b([^>]*)/?>")
 
         fun keys(masterTitleId: String, multiplayerId: String): List<String> =
-            if (multiplayerId.isNotEmpty()) listOf("${masterTitleId}_$multiplayerId") else listOf(masterTitleId, "${masterTitleId}_$masterTitleId")
+            if (multiplayerId.isNotEmpty()) listOf("${masterTitleId}_$multiplayerId")
+            else listOf(masterTitleId, "${masterTitleId}_$masterTitleId", "${masterTitleId}_")
 
         fun manifestUrl(lockBody: String): String? = Regex("<manifest>([^<]+)</manifest>").find(lockBody)?.groupValues?.get(1)?.let(::unescape)
 

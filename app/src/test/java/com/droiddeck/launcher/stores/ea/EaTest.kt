@@ -635,7 +635,7 @@ class EaTest {
 
     @Test fun cloudKeysFollowTheMultiplayerId() {
         assertEquals(listOf("195133_195133"), EaCloud.keys("195133", "195133"))
-        assertEquals(listOf("52209", "52209_52209"), EaCloud.keys("52209", ""))
+        assertEquals(listOf("52209", "52209_52209", "52209_"), EaCloud.keys("52209", ""))
         assertEquals("https://x/y?a=1&b=2", EaCloud.manifestUrl("<sync><manifest>https://x/y?a=1&amp;b=2</manifest></sync>"))
         assertTrue(CloudSaves.supports(Store.EA))
     }
@@ -654,6 +654,20 @@ class EaTest {
         val link = File(rootfs, "root/escape")
         Files.createSymbolicLink(link.toPath(), library.toPath())
         assertNull(EaLaunch.steamFolder(rootfs, link))
+        dir.deleteRecursively()
+    }
+
+    @Test fun aSteamCopysSaveFolderComesFromTheOffersRulesInItsSteamPrefix() {
+        val dir = Files.createTempDirectory("ea").toFile()
+        val prefix = File(dir, "compatdata/1774580/pfx").apply { File(this, "drive_c/users/steamuser").mkdirs() }
+        val install = File(dir, "steamapps/common/Jedi Survivor").apply { mkdirs() }
+        val rules = """<saveFileCriteria><include order="0">%SavedGames%/Respawn/JediSurvivor/*.sav</include></saveFileCriteria>"""
+        val (folder, reason) = com.droiddeck.launcher.stores.CloudSaves.steamSaveFolder(rules, "198300", prefix, install)
+        assertEquals("ok", reason)
+        assertEquals(File(prefix, "drive_c/users/steamuser/Saved Games/Respawn/JediSurvivor").canonicalPath, folder!!.canonicalPath)
+        assertEquals(null to "no-cloud-saves", com.droiddeck.launcher.stores.CloudSaves.steamSaveFolder("", "198300", prefix, install))
+        assertEquals(null to "unresolved", com.droiddeck.launcher.stores.CloudSaves.steamSaveFolder(rules, "", prefix, install))
+        assertEquals(listOf("198300", "198300_198300", "198300_"), EaCloud.keys("198300", ""))
         dir.deleteRecursively()
     }
 }

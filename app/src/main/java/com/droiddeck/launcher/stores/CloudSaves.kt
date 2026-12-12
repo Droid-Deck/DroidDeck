@@ -369,6 +369,61 @@ object CloudSaves {
 
     private const val PREFIX_WAIT_MS = 60_000L
 
+    /**
+     * Steam's copy of an EA game has no sidecar: the save rules and cloud key come from the offer in EA's
+     * catalogue, the prefix from Steam's compatdata for [steam]'s app id, the install folder from its guest path.
+     */
+    fun steamDownload(context: Context, id: String, steam: JSONObject, claim: () -> Boolean = { true }): Result =
+        steamSync(context, id, steam, "down") { dir, cloud -> downWith(context, Store.EA, id, dir, cloud, false, claim) }
+
+    fun steamUpload(context: Context, id: String, steam: JSONObject): Result =
+        steamSync(context, id, steam, "up") { dir, cloud -> upWith(context, Store.EA, id, dir, cloud, false) }
+
+    /** The save folder for an EA offer's rules in [prefix], or why there is none. */
+    internal fun steamSaveFolder(cloudSaves: String, masterTitleId: String, prefix: File, install: File): Pair<File?, String> {
+        val rules = cloudSaves.takeIf { it.isNotBlank() }?.let(EaSaveRules::parse) ?: return null to "no-cloud-saves"
+        if (masterTitleId.isEmpty()) return null to "unresolved"
+        val dir = rules.base()?.let(EaSaveRules::template)?.let { CloudSavePaths.gog(it, prefix, install) }
+        return dir to (if (dir == null) "unresolved" else "ok")
+    }
+
+    private fun steamSync(context: Context, id: String, steam: JSONObject, way: String, body: (File, CloudTransport) -> Result): Result {
+        val app = context.applicationContext
+        val result = try {
+            val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
+            val folder = com.droiddeck.launcher.stores.ea.EaLaunch.steamFolder(rootfs, AddedGames.hostPath(app, steam.optString("folder")))
+            val appId = steam.optLong("appId")
+            val prefix = if (appId > 0) Library.protonPrefix(app, appId) else null
+            val token = EaAuth.accessToken(app)
+            val uid = EaAuth.load(app)?.userId.orEmpty()
+            when {
+                folder == null -> Result("skipped", 0, 0, "not-installed")
+                prefix == null || !CloudSavePaths.profile(prefix).isDirectory -> Result("skipped", 0, 0, "no-prefix")
+                token == null || uid.isEmpty() -> Result("skipped", 0, 0, if (signedIn(app, Store.EA)) "sign-in-unreachable" else "not-signed-in")
+                else -> {
+                    val offer = com.droiddeck.launcher.stores.ea.EaApi.offers(token, listOf(id)).firstOrNull { it.offerId == id }
+                    if (offer == null) Result("failed", 0, 0, "no-offer")
+                    else {
+                        val (dir, reason) = steamSaveFolder(offer.cloudSaves, offer.masterTitleId, prefix, folder)
+                        val rules = EaSaveRules.parse(offer.cloudSaves)
+                        val base = rules?.base()
+                        if (dir == null || rules == null || base == null) Result("skipped", 0, 0, reason)
+                        else {
+                            val cloud = EaCloud(token, uid, EaCloud.keys(offer.masterTitleId, offer.multiplayerId), base, rules, dir)
+                            if (caseCollision(localFiles(dir).keys, cloud::wants)) Result("failed", 0, 0, "case-collision")
+                            else body(dir, cloud).also { if (it.result == "ok") markSynced(app, Store.EA, id) }
+                        }
+                    }
+                }
+            }
+        } catch (e: NoCloudSaves) {
+            Result("skipped", 0, 0, "no-cloud-saves")
+        } catch (e: Exception) {
+            Result("failed", 0, 0, e.javaClass.simpleName, detail = cloudFailureDetail(e))
+        }
+        return done(Store.EA, id, "$way steam", result)
+    }
+
     private fun sync(context: Context, store: Store, id: String, way: String, body: (File, CloudTransport) -> Result): Result {
         val result = try {
             val g = game(context, store, id)
