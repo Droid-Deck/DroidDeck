@@ -1,5 +1,6 @@
 #include <initializer_list>
 #include <string>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
@@ -192,9 +193,12 @@ __attribute__((visibility("default"))) int hook_ioctl(int fd, int request, void 
             create->flags = (create->flags & ~KGSL_CONTEXT_PRIORITY_MASK) |
                             ((priority << KGSL_CONTEXT_PRIORITY_SHIFT) & KGSL_CONTEXT_PRIORITY_MASK);
             int ret{ioctl(fd, request, arg)};
+            // The log call may change errno (liblog's socket write): the driver must see the ioctl's own error.
+            int saved_errno{errno};
             if (!ret && hook_params->contextsRaised)
                 hook_params->contextsRaised->fetch_add(1, std::memory_order_acq_rel);
             LOGI("hook_ioctl: draw context %u created at KGSL priority %u (ret %d)", create->drawctxt_id, priority, ret);
+            errno = saved_errno;
             return ret;
         }
     }
