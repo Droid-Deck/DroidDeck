@@ -370,7 +370,8 @@ data class InputLibrary(
             require(layout.style.opacity in 1..100 && layout.style.hidden.all { it in QUICK_BUTTONS })
             require(layout.aspect == 0f || layout.aspect.isFinite() && layout.aspect in .05f..20f)
             require(layout.rotated.isEmpty() || layout.rotatedAspect.isFinite() && layout.rotatedAspect in .05f..20f && layout.rotatedScale.isFinite() && layout.rotatedScale in .5f..2f)
-            require(layout.rotated.size <= 64 && layout.rotated.all { r -> listOf(r.x, r.y, r.width, r.height).all { it.isFinite() } })
+            require(layout.rotated.size <= 64 && layout.rotated.all { r -> listOf(r.x, r.y, r.width, r.height).all { it.isFinite() } &&
+                (!r.turbo || r.kind == InputElementKind.BUTTON || r.kind == InputElementKind.TRIGGER) })
             require(layout.scale.isFinite() && layout.scale in .5f..2f)
             inputName(layout.name); require(layout.elements.size <= 64); unique(layout.elements.map { it.id })
             for (e in layout.elements) {
@@ -378,7 +379,7 @@ data class InputLibrary(
                 require(e.icon == 0 || InputButtonIcons.has(e.icon))
                 require(e.image.isEmpty() || e.image.matches(Regex("[A-Za-z0-9_.-]{1,128}")) && e.image != "." && e.image != "..")
                 require(e.opacity.isFinite() && e.opacity in 0.01f..1f)
-                require(!e.toggle || e.kind == InputElementKind.BUTTON || e.kind == InputElementKind.TRIGGER)
+                require(!e.toggle && !e.turbo || e.kind == InputElementKind.BUTTON || e.kind == InputElementKind.TRIGGER)
                 require(listOf(e.x, e.y, e.width, e.height).all { it.isFinite() })
                 require(e == e.bounded())
                 require(if (e.id.startsWith("legacy:")) e.id == "legacy:${e.control.id}" && e.kind == InputElementKind.from(e.control)
