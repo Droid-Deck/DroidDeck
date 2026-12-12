@@ -77,9 +77,12 @@ object GameEnvironment {
     /**
      * What some Steam games need here whatever the shared settings say; the game's own settings still win.
      * GTA III dies at 0042A703 when a new game starts with FEX's reduced x87 precision, as the Rockstar store copy does.
+     * Blasphemous never leaves its title screen with FEX's Mono hacks: they stop FEX seeing Mono reuse a freed delegate
+     * wrapper's code, so FEX runs the stale wrapper and calls Rewired's window hook without its object.
      */
     val knownGames: Map<String, Map<String, String?>> = mapOf(
         "12100" to mapOf("FEX_X87REDUCEDPRECISION" to "0"),
+        "774361" to mapOf("FEX_MONOHACKS" to "0"),
     )
 
     /** [config] with [knownGames] folded under each game's own settings, for the guest to read. */

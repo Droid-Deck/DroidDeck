@@ -18,6 +18,7 @@ import org.json.JSONObject
 
 object ProtonExtras {
     private const val TAG = "ProtonExtras"
+    internal const val REMOVED = ".droiddeck-proton-gone"
     private const val NEED_BYTES = 4L * 1024 * 1024 * 1024
     private const val RELEASE_PAGE_SIZE = 15
     private const val RELEASES = "https://api.github.com/repos/%s/releases?per_page=$RELEASE_PAGE_SIZE&page=%d"
@@ -28,6 +29,7 @@ object ProtonExtras {
     var installInProgress = false
         private set
     private val installLock = java.util.concurrent.locks.ReentrantLock()
+    private val removeLock = java.util.concurrent.locks.ReentrantLock()
     @Volatile var prefetching = false
         private set
     @Volatile private var checkedArchive: Triple<String, Long, Long>? = null
@@ -155,6 +157,7 @@ object ProtonExtras {
     private var lastAttempt = 0L
 
     fun checkLatest(context: Context, force: Boolean = false, now: Long = System.currentTimeMillis()): Boolean {
+        cleanRemoved(toolsDir(context))
         keepBionicCurrent(context)
         synchronized(checkLock) {
             val file = latestFile(context)
@@ -209,21 +212,66 @@ object ProtonExtras {
 
     fun remove(context: Context, tool: Tool, dir: String? = null) {
         val name = if (dir != null) dir.takeIf { it in installedAll(context, tool) } ?: return else installed(context, tool) ?: return
-        if (deleteTool(context, name)) ComponentsManager.forgetProton(context, name)
+        deleteTool(context, name)
     }
 
-    // A tool folder can hold links that point out of it (a prefix template's dosdevices/z: -> /), and
-    // File.deleteRecursively() follows links into directories: remove each link itself, never what it points to.
-    private fun deleteTool(context: Context, name: String): Boolean {
-        val dir = File(toolsDir(context), name)
-        FileUtils.delete(dir)
-        return !dir.exists() && !java.nio.file.Files.isSymbolicLink(dir.toPath())
+    internal fun cleanRemoved(tools: File, cancelled: java.util.function.BooleanSupplier? = null) {
+        if (SessionState.running || cancelled?.asBoolean == true) return
+        if (!acquireProtonInstallLock(removeLock, cancelled)) return
+        try {
+            if (SessionState.running || cancelled?.asBoolean == true) return
+            deleteTree(File(tools, REMOVED), cancelled)
+        } finally {
+            removeLock.unlock()
+        }
+    }
+
+    private fun deleteTree(file: File, cancelled: java.util.function.BooleanSupplier?) {
+        if (cancelled?.asBoolean == true) return
+        val symlink = runCatching { java.nio.file.Files.isSymbolicLink(file.toPath()) }.getOrDefault(false)
+        if (!file.exists() && !symlink) return
+        if (file.isDirectory && !symlink) {
+            val children = file.listFiles()
+            if (children != null) {
+                for (child in children) {
+                    if (cancelled?.asBoolean == true) return
+                    deleteTree(child, cancelled)
+                }
+            }
+            if (cancelled?.asBoolean == true) return
+        }
+        file.delete()
+    }
+
+    // Move the build out of compatibilitytools.d before deleting so an interrupted removal never leaves a half-deleted
+    // tool registered. FileUtils.delete removes symlinks (such as dosdevices/z: -> /) without following them.
+    internal fun deleteTool(context: Context, name: String, delete: (File) -> Unit = FileUtils::delete): Boolean {
+        val tools = toolsDir(context)
+        val dir = File(tools, name)
+        removeLock.lock()
+        return try {
+            if (!dir.exists() && !java.nio.file.Files.isSymbolicLink(dir.toPath())) return true
+            val trash = File(tools, REMOVED)
+            if (java.nio.file.Files.isSymbolicLink(trash.toPath())) return false
+            if (!trash.isDirectory && !trash.mkdirs()) return false
+            val doomed = File(trash, name)
+            if (doomed.exists() || java.nio.file.Files.isSymbolicLink(doomed.toPath())) {
+                delete(doomed)
+                if (doomed.exists() || java.nio.file.Files.isSymbolicLink(doomed.toPath())) return false
+            }
+            val detached = synchronized(SessionState.startLock) { !SessionState.running && dir.renameTo(doomed) }
+            if (!detached) return false
+            ComponentsManager.forgetProton(context, name)
+            delete(doomed)
+            if (trash.list()?.isEmpty() == true) trash.delete()
+            true
+        } finally {
+            removeLock.unlock()
+        }
     }
 
     fun removeOlder(context: Context, tool: Tool) {
-        installedAll(context, tool).dropLast(1).forEach {
-            if (deleteTool(context, it)) ComponentsManager.forgetProton(context, it)
-        }
+        installedAll(context, tool).dropLast(1).forEach { deleteTool(context, it) }
     }
 
     // DroidDeck-Bionic: the default and the game picks name the installed build, also when they were left on one an
@@ -235,7 +283,13 @@ object ProtonExtras {
         runCatching { ProtonDefault.keepBionicCurrent(context, tool.prefix, newest) }.onFailure { Log.w(TAG, "bionic default and picks", it) }
     }
 
+    // A saved session's programs have their Proton build's files mapped by path and find them again when it is
+    // thawed (as ComponentsManager.inUse): while one is saved, or a save is putting its slot in place, no build is
+    // replaced or deleted automatically. The next tidy once the saves are gone removes the older builds.
+    fun heldBySave(context: Context): Boolean = SessionState.savingSnapshot || SessionSnapshots.any(context)
+
     private fun replaceOlder(context: Context, tool: Tool) {
+        if (heldBySave(context)) return
         val all = installedAll(context, tool)
         val newest = all.lastOrNull() ?: return
         val older = all.dropLast(1)
@@ -243,14 +297,13 @@ object ProtonExtras {
         replacing = true
         try {
             for (old in older.asReversed()) {
-                if (SessionState.running) break
+                if (SessionState.running || heldBySave(context)) break
                 if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
                 if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
                 if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
                 // DroidDeck-Bionic and the x86-64 build: the guest finds no default for a deleted build and falls back to DroidDeck-Proton
                 if ((tool.id == BIONIC || tool.id == ANTICHEAT) && runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
-                if (deleteTool(context, old)) ComponentsManager.forgetProton(context, old)
-                else Log.w(TAG, "could not remove $old")
+                if (!deleteTool(context, old)) Log.w(TAG, "could not remove $old")
             }
         } finally {
             replacing = false
@@ -263,9 +316,17 @@ object ProtonExtras {
         if (from.isFile && !to.exists()) from.copyTo(to)
     }
 
+    // The families an install replaces the older builds of (installNow); an update made while a session was saved
+    // leaves them for this.
+    private val REPLACED = setOf(OWN, BIONIC, ANTICHEAT)
+
+    /** The older builds an install left in place, which [tidy] removes. */
+    fun untidy(context: Context): Set<String> =
+        tools.filter { it.id in REPLACED }.flatMapTo(HashSet()) { installedAll(context, it).dropLast(1) }
+
     fun tidy(context: Context) {
-        val tool = tools.firstOrNull { it.id == OWN } ?: return
-        if (installedAll(context, tool).size > 1) replaceOlder(context, tool)
+        cleanRemoved(toolsDir(context))
+        for (tool in tools.filter { it.id in REPLACED }) if (installedAll(context, tool).size > 1) replaceOlder(context, tool)
     }
 
     fun awaitReplacement(timeoutMs: Long) {
@@ -340,6 +401,8 @@ object ProtonExtras {
                            startingSession: Boolean, onProgress: (String, Int) -> Unit): String? {
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
+        cleanRemoved(toolsDir(context), cancelled)
+        if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
 
         val asset = releases(tool, cancelled)?.let { pickAsset(tool, it) }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
@@ -415,7 +478,7 @@ object ProtonExtras {
                 archive.delete()
                 unqueue(context, tool)
                 record(context, tool, placed, asset.tag)
-                if (tool.id == OWN || tool.id == BIONIC || tool.id == ANTICHEAT) replaceOlder(context, tool)
+                if (tool.id in REPLACED) replaceOlder(context, tool)
                 // SessionService fetches these in the background once startup reaches the service.
                 // The optional network fetch should not hold the startup worker or its install lock.
                 if (!startingSession && EsyncPacks.enabled(context)) {

@@ -423,6 +423,8 @@ public final class WaylandCompositor {
 
     public static native void nativeSetUpscaleSharpness(int sharpness);
 
+    public static native void nativeSetUpscaleFrameGenOrder(int order);
+
     public static native void nativeSetCas(boolean enabled, int sharpness);
 
     public static native void nativeSetHdr(boolean enabled);

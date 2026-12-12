@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.droiddeck.launcher.core.FexPreset
+import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.runtime.DeckyManager
 import com.droiddeck.launcher.session.BootMovie
 import com.droiddeck.launcher.session.SessionPrefs
@@ -66,6 +67,8 @@ class ModeSettings(
     val gpuDrivers: String? = null,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
+    val upscaleFrameGenOrder: Int = SessionPrefs.UPSCALE_ORDER_AUTO,
+    val frameGen: FrameGen.Mode = FrameGen.Mode.OFF,
     val touchMode: String,
     val pen: SessionPrefs.Pen? = null,
     val suspendPolicy: String,
@@ -131,6 +134,7 @@ class ModeSettingsActions(
     val onGpuDrivers: () -> Unit = {},
     val onUpscaler: (Int) -> Unit = {},
     val onUpscaleSharpness: (Int) -> Unit = {},
+    val onUpscaleFrameGenOrder: (Int) -> Unit = {},
     val onTouch: (String) -> Unit,
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
     val onSuspendPolicy: (String) -> Unit,
@@ -316,6 +320,18 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 stringResource(R.string.display_sharpness), null, s.upscaleSharpness, 0..100, step = 5,
                 format = { "$it%" }, onChange = a.onUpscaleSharpness,
             )
+            if (SessionPrefs.upscalerIsSpatial(s.upscaler) && s.frameGen.engine != FrameGen.ENGINE_OFF) {
+                // This dialog reads no session's state, so the line states Auto's rule and names no order in use.
+                val orderHint = if (s.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) {
+                    stringResource(SessionPrefs.autoUpscaleOrderRule(s.upscaler, s.frameGen))
+                } else null
+                ChoiceRow(
+                    host, "upscale-framegen-order", stringResource(R.string.display_upscale_order), orderHint,
+                    SessionPrefs.upscaleOrderChoices(LocalContext.current), s.upscaleFrameGenOrder,
+                    note = stringResource(R.string.display_upscale_order_note),
+                    onPick = a.onUpscaleFrameGenOrder,
+                )
+            }
         }
         SettingsGroup(stringResource(R.string.mode_hdr)) {
             ToggleRow(
