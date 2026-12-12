@@ -55,7 +55,10 @@ if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
   exec dbus-run-session -- "$0" "$mode" "$@"
 fi
 
-step() { echo "== STEP $(date -u +%H:%M:%S.%3N) $*"; }
+step() {
+  local LC_NUMERIC=C now=$EPOCHREALTIME
+  TZ=UTC printf '== STEP %(%H:%M:%S)T.%.3s %s\n' "${now%[.,]*}" "${now#*[.,]}" "$*"
+}
 # Starts a long-lived program in its own Android process, which Android does not count against
 # the session's child processes (docs/phantom-processes.md); a normal background job otherwise.
 # Its pid is in $dd_spawned either way, and the ones not started as jobs in $dd_daemons, which
@@ -66,7 +69,7 @@ dd_spawn() {
   if [ "${DD_SPAWN_DAEMONS:-1}" = 1 ] && [ -n "${DD_SPAWN:-}" ] && [ -x /usr/local/bin/droiddeck-spawn ]; then
     local f=${XDG_RUNTIME_DIR:-/tmp}/.dd-spawn.$$ rc=0
     /usr/local/bin/droiddeck-spawn --pid-file "$f" -- "$@" || rc=$?
-    dd_spawned=$(cat "$f" 2>/dev/null)
+    [ ! -r "$f" ] || dd_spawned=$(< "$f")
     rm -f "$f"
     if [ "$rc" = 0 ] && [ -n "$dd_spawned" ]; then
       dd_daemons="$dd_daemons $dd_spawned"
@@ -134,8 +137,10 @@ if [ -n "${DD_LOG:-}" ] && [ -z "${DD_INSIDE:-}" ]; then
   fi
   echo "== droiddeck-session $(date) mode=$mode $*"
   echo "== uid=$(id -u) size=${DD_WIDTH:-?}x${DD_HEIGHT:-?} icd=${VK_ICD_FILENAMES:-none}"
-  echo "== gamescope: $(gamescope --version 2>&1 | head -1) at $(command -v gamescope)"
-  echo "== rootfs: $(cat /.version 2>/dev/null || echo unversioned)"
+  echo "== gamescope: $(gamescope --version 2>&1 | head -1) at $(command -v gamescope)" &
+  rootfs=unversioned
+  [ ! -r /.version ] || rootfs=$(< /.version)
+  echo "== rootfs: $rootfs"
   [ "${LSE_EMU:-}" = 1 ] && echo "== cpu: no LSE atomics (ARMv8.0); liblse_emu.so emulates them (log: ${LSE_EMU_LOG:-off})"
 fi
 
@@ -159,9 +164,9 @@ sync_timezone() {
   if [ "$(readlink /etc/localtime 2>/dev/null)" != "/usr/share/zoneinfo/$zone" ]; then
     ln -sfn "/usr/share/zoneinfo/$zone" /etc/localtime.droiddeck && mv -Tf /etc/localtime.droiddeck /etc/localtime || return 0
   fi
-  [ "$(cat /etc/timezone 2>/dev/null)" = "$zone" ] || printf '%s\n' "$zone" > /etc/timezone
+  [ "$(< /etc/timezone)" = "$zone" ] || printf '%s\n' "$zone" > /etc/timezone
 } 2>/dev/null
-sync_timezone
+[ -n "${DD_INSIDE:-}" ] || sync_timezone
 
 ensure_machine_id() {
   local id=
@@ -179,7 +184,7 @@ write_document_store_service() {
     printf '[D-BUS Service]\nName=org.freedesktop.portal.Documents\nExec=/usr/local/bin/droiddeck-documents\n' \
       > /usr/local/share/dbus-1/services/org.freedesktop.portal.Documents.service
 } 2>/dev/null
-write_document_store_service
+[ -n "${DD_INSIDE:-}" ] || write_document_store_service
 
 write_system_bus_config() {
   mkdir -p /run/dbus /usr/local/share/droiddeck
@@ -565,10 +570,13 @@ fi
 export XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 export XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
-mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
-rm -f "${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-steamvr/active"
-rm -f "${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-remote-play"
-/usr/local/bin/droiddeck-steamvr unregister >/dev/null 2>&1 || true
+if [ -z "${DD_INSIDE:-}" ]; then
+  mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+  rm -f "${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-steamvr/active" "${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-remote-play"
+  if [ -f "$HOME/.config/openvr/openvrpaths.vrpath" ] || [ -L "$HOME/.config/openxr/1/active_runtime.json" ]; then
+    /usr/local/bin/droiddeck-steamvr unregister >/dev/null 2>&1 || true
+  fi
+fi
 if [ "$mode" = lxqt ] || [ "$mode" = desktop ]; then
   /usr/local/bin/droiddeck-desktop-bookmarks || true
   /usr/local/bin/droiddeck-downloads || true
@@ -611,6 +619,10 @@ program_cores() {
 }
 
 if [ -z "${DD_INSIDE:-}" ]; then
+  if [ "$mode" = steam ] && [ "${DD_TEGRA_XWAYLAND:-0}" != 1 ] && [[ ${DD_GAMESCOPE_BACKEND:-wayland} = @(wayland|sdl) ]]; then
+    /usr/local/bin/droiddeck-pipewire start &
+    pipewire_start=$!
+  fi
   /usr/local/bin/droiddeck-fonts 2>&1 | sed 's/^/[fonts] /'
   device_fonts=/usr/local/share/fonts/android
   if [ -d "$device_fonts" ] && [ -d /etc/fonts/conf.d ] && command -v fc-cache >/dev/null 2>&1; then
@@ -624,15 +636,15 @@ if [ -z "${DD_INSIDE:-}" ]; then
       echo '</fontconfig>'
     )
     fonts_conf=/etc/fonts/conf.d/66-droiddeck-device-fonts.conf
-    [ "$fonts_rules" = "$(cat "$fonts_conf" 2>/dev/null)" ] || printf '%s\n' "$fonts_rules" > "$fonts_conf"
+    [ -r "$fonts_conf" ] && [ "$fonts_rules" = "$(< "$fonts_conf")" ] || printf '%s\n' "$fonts_rules" > "$fonts_conf"
     fonts_seen=$(ls -lL "$device_fonts" 2>/dev/null | md5sum)
     fonts_stamp=/var/cache/fontconfig/.droiddeck-android-fonts
-    if [ "$fonts_seen" != "$(cat "$fonts_stamp" 2>/dev/null)" ]; then
+    if [ ! -r "$fonts_stamp" ] || [ "$fonts_seen" != "$(< "$fonts_stamp")" ]; then
       fc-cache -f "${device_fonts%/*}" >/dev/null 2>&1 && printf '%s\n' "$fonts_seen" > "$fonts_stamp"
       echo "== fontconfig: indexed $(ls "$device_fonts" | wc -l) device fonts, zh falls back to $(fc-match -f '%{family[0]}' ':lang=zh-cn' 2>/dev/null)"
     fi
   fi
-  for _ in $(seq 1 100); do
+  for ((_i = 0; _i < 100; _i++)); do
     wayland-info >/dev/null 2>&1 && break
     sleep 0.1
   done
@@ -762,11 +774,10 @@ if [ -z "${DD_INSIDE:-}" ]; then
   fi
   mkdir -p /run/droiddeck-hud && export DROIDDECK_HUD_FRAMES=/run/droiddeck-hud/frames
   export DD_INSIDE=1
-  rm -f "${XDG_RUNTIME_DIR:-/tmp}"/gamescope-limiter-*
   export GAMESCOPE_LIMITER_FILE="${XDG_RUNTIME_DIR:-/tmp}/droiddeck-gamescope-limiter"
-  rm -f "$GAMESCOPE_LIMITER_FILE"
+  rm -f "${XDG_RUNTIME_DIR:-/tmp}"/gamescope-limiter-* "$GAMESCOPE_LIMITER_FILE"
   if [ "$mode" = steam ]; then
-    if /usr/local/bin/droiddeck-pipewire start; then
+    if wait "$pipewire_start"; then
       eval "$(/usr/local/bin/droiddeck-pipewire env)"
     else
       echo "== pipewire: not running; Remote Play and game recording have no picture"
@@ -924,10 +935,11 @@ case $mode in
       droiddeck-steam-install || steam_setup_failed $?
       step "Steam client ready"
       steam_root=$XDG_DATA_HOME/Steam
-      mkdir -p "$HOME/.steam"
-      ln -sfn "$steam_root/linux64" "$HOME/.steam/sdk64"
-      ln -sfn "$steam_root/linux32" "$HOME/.steam/sdk32"
-      ln -sfn "$steam_root/linuxarm64" "$HOME/.steam/sdkarm64"
+      [ -d "$HOME/.steam" ] || mkdir -p "$HOME/.steam"
+      for sdk in 64 32 arm64; do
+        link=$HOME/.steam/sdk$sdk
+        [ -L "$link" ] && [ "$link" -ef "$steam_root/linux$sdk" ] || ln -sfn "$steam_root/linux$sdk" "$link"
+      done
       if [ -f "${DD_X64_HOME:-$HOME/.droiddeck-x64}/.local/share/Steam/local.vdf" ]; then
         droiddeck-steam-x64 --sync-login || true
         droiddeck-steam-x64 --share || true
@@ -1439,6 +1451,8 @@ case $mode in
     step "setting up the ARM64 Proton compatibility tool"
     steam-compatibility "$steam_root" || true
     steam-compatibility "$steam_root" --seed-arm64-tools || true
+    DROIDDECK_SEED_LATER=1 droiddeck-seed-redists "$steam_root" &
+    seed_redists=$!
     if [ -z "${DD_DESKTOP:-}" ] && [ "${DD_STEAM_UI:-}" != desktop ]; then
       droiddeck-steam-ui-scale "$steam_root" "${DD_WIDTH:-1280}" "${DD_HEIGHT:-720}" || true
     fi
@@ -1446,7 +1460,6 @@ case $mode in
       step "adding the app's own games to the client's library"
       droiddeck-steam-shortcuts "$steam_root" "$DD_ADDED_GAMES" || true
     fi
-    DROIDDECK_SEED_LATER=1 droiddeck-seed-redists "$steam_root" || true
     else
     _dd_x64_tool=$(droiddeck-steam-x64 --default-tool)
     if [ -n "$_dd_x64_tool" ]; then
@@ -1460,7 +1473,8 @@ case $mode in
     if [ -z "${DD_DESKTOP:-}" ] && [ "${DD_STEAM_UI:-}" != desktop ]; then
       droiddeck-steam-ui-scale "$steam_root" "${DD_WIDTH:-1280}" "${DD_HEIGHT:-720}" || true
     fi
-    DROIDDECK_SEED_LATER=1 droiddeck-seed-redists "$steam_root" || true
+    DROIDDECK_SEED_LATER=1 droiddeck-seed-redists "$steam_root" &
+    seed_redists=$!
     fi
     if [ -n "${DD_SHADER_PRECACHE:-}" ]; then
       droiddeck-steam-shaders "$DD_SHADER_PRECACHE" "$XDG_DATA_HOME/Steam" \
@@ -1730,6 +1744,8 @@ case $mode in
       fi
     fi
 
+    # Finish registry writes before Steam or its compatibility watcher can launch Wine.
+    wait "$seed_redists" || true
     _dd_compat_env=(env -u LD_LIBRARY_PATH -u STEAM_RUNTIME -u STEAM_STEAMRT_RECURSION_GUARD)
     [ "${LD_LIBRARY_PATH+x}" ] && _dd_compat_env+=("LD_LIBRARY_PATH=$LD_LIBRARY_PATH")
     [ "${STEAM_RUNTIME+x}" ] && _dd_compat_env+=("STEAM_RUNTIME=$STEAM_RUNTIME")
