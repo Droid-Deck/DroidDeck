@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">Mostek Mali nie wyświetlił obrazu na tym telefonie: zamiast niego używany jest Mali (Venus).</string>
+</resources>

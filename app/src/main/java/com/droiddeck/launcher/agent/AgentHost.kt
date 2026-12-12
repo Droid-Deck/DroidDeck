@@ -329,7 +329,7 @@ object AgentHost {
     fun send(context: Context, text: String, files: List<String> = emptyList()) {
         val app = context.applicationContext
         val message = text.trim()
-        if (message.isEmpty() && files.isEmpty()) return
+        if (AgentSetup.signingOut || (message.isEmpty() && files.isEmpty())) return
         cancelResend()
         if (state == State.WORKING) {
             queue += Queued(message, files)

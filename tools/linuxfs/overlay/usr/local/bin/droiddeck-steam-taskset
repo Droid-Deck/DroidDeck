@@ -3,9 +3,28 @@
 # Valve's ARM64 helper uses `taskset 0x7c /path/to/steamwebhelper ...` and exits
 # before starting the browser when Android denies sched_setaffinity.
 set -u
+
+# Valve's 0x7c is CPUs 2-6, which on a Snapdragon 8 Gen 2 (CPUs 0-2 little, 7 prime) takes a little core
+# and leaves out the prime one: Big Picture navigation measured p95 16 ms there against 8 ms on the
+# faster cores. Prints every CPU above the smallest capacity, or fails on a uniform or unreadable SoC.
+fast_cores() {
+  local cpu cap min= mask=0 caps=()
+  for cpu in /sys/devices/system/cpu/cpu[0-9]*; do
+    [ -r "$cpu/cpu_capacity" ] || return 1
+    read -r cap < "$cpu/cpu_capacity" || return 1
+    caps+=("${cpu##*cpu}:$cap")
+    if [ -z "$min" ] || [ "$cap" -lt "$min" ]; then min=$cap; fi
+  done
+  for cpu in "${caps[@]}"; do
+    [ "${cpu#*:}" -gt "$min" ] && mask=$((mask | (1 << ${cpu%%:*})))
+  done
+  [ "$mask" -ne 0 ] || return 1
+  printf '0x%x\n' "$mask"
+}
+
 if [ "$#" -ge 2 ] && [[ "$1" =~ ^(0[xX])?[0-9a-fA-F]+$ ]] &&
    [ -n "${DD_STEAM_WEBHELPER:-}" ] && [ "$2" -ef "$DD_STEAM_WEBHELPER" ]; then
-  mask=$1
+  mask=$(fast_cores) || mask=$1
   shift
   # Pin this wrapper before exec; never retry a helper that has already run.
   if ! /usr/bin/taskset -p "$mask" "$$" >/dev/null 2>&1; then

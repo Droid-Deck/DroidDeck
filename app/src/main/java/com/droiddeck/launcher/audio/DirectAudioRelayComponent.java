@@ -100,6 +100,35 @@ public class DirectAudioRelayComponent extends SessionPart {
                 + (withMic ? " mic=" + micFifoPath : " (no microphone)"));
     }
 
+    /** Waits up to [timeoutMs] for the helper to accept connections: a thawed game's ring is handed to it at once. */
+    public boolean awaitListening(long timeoutMs) {
+        if (pid <= 0) return false;
+        long deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs;
+        while (true) {
+            if (socketPath.exists()) {
+                android.net.LocalSocket probe = new android.net.LocalSocket();
+                try {
+                    probe.connect(new android.net.LocalSocketAddress(socketPath.getAbsolutePath(),
+                            android.net.LocalSocketAddress.Namespace.FILESYSTEM));
+                    return true;
+                } catch (java.io.IOException ignored) {
+                } finally {
+                    try {
+                        probe.close();
+                    } catch (java.io.IOException ignored) {
+                    }
+                }
+            }
+            if (android.os.SystemClock.elapsedRealtime() >= deadline) return false;
+            try {
+                Thread.sleep(50L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
     public synchronized boolean setMicEnabled(boolean enabled) {
         if (micControl == null) return false;
         File next = new File(micControl.getPath() + ".new");

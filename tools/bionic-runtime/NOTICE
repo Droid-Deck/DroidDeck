@@ -25,6 +25,9 @@ Taken unchanged from The412Banner's Bannerlator (GPL-3.0, https://github.com/The
   alsa-lib, libiconv (LGPL-2.1 or later), FreeType (FTL or GPL-2.0), Fontconfig (MIT), libxml2 (MIT), libffi (MIT),
   PCRE2 (BSD-3-Clause), zlib (zlib), and FFmpeg 8 libraries (LGPL-2.1 or later) from Bannerlator's ffmpeg8.tzst.
   share/X11 and etc/ (fonts, tls) come from the same imagefs.
+- lib/libgnutls.so: GnuTLS 3.8.9 (LGPL-2.1 or later, https://www.gnutls.org; source unmodified, gnutls-3.8.9.tar.xz
+  sha256 69e113d8...) built with aarch64 hardware acceleration, from Bannerlator's gnutls-accel.tzst (recipe in its
+  tools/gnutls-accel). It replaces the imagefs copy, whose CBC code aborts when Wine's bcrypt gives no IV.
 
 From The412Banner/Banners-Turnip (https://github.com/The412Banner/Banners-Turnip, release
 fastgl-x11egl-mesa-d8cfbe8-r1):

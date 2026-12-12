@@ -7,6 +7,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MemoryReadoutTest {
+    @Test fun parentPidSkipsSpacesAndParenthesesInProcessNames() {
+        assertEquals(123, MemoryReadout.parentPid("47 (game) helper (2)) S 123 456 789"))
+        assertEquals(0, MemoryReadout.parentPid("1 (init) R 0 1 1"))
+        assertNull(MemoryReadout.parentPid("47 (game) S "))
+        assertNull(MemoryReadout.parentPid("47 (game) S unknown 1"))
+    }
+
     private val meminfo = """
         MemTotal:       11379920 kB
         MemFree:          527864 kB

@@ -40,6 +40,10 @@ f/ffmpeg/libavcodec-dev_7.1.5-0+deb13u1_arm64.deb:95838ff81565adbb91ba649c51ed77
 f/ffmpeg/libavformat-dev_7.1.5-0+deb13u1_arm64.deb:2a01ef135054378c818eb150268cb0677c67d983675a63283b0283672e42b34e
 f/ffmpeg/libavfilter-dev_7.1.5-0+deb13u1_arm64.deb:8080e5657d17aa24cb8df7e8c763dd2e73ade772d3224b60a631941293158d6f
 f/ffmpeg/libavutil-dev_7.1.5-0+deb13u1_arm64.deb:928be2dbec3dedb339769622f0600315d6cd51583f08d3480057050a3b4ea25b"
+# GnuTLS 3.8.9 with aarch64 acceleration (Bannerlator tools/gnutls-accel): the imagefs copy is a Termux build without it,
+# and its CBC code aborts the game when Wine's bcrypt gives no IV (every A Plague Tale: Requiem save load).
+GNUTLS_COMMIT=f56f75cb6beca9dbfa165b87313d723ea4e462ed                              # The412Banner/Bannerlator
+GNUTLS_SHA256=da74237147c68996712a394645e4a1362577ba5ac5be9ae9c26858a918df97cd   # gnutls-accel.tzst (libgnutls.so 22817f98)
 GAMESCOPE_TAG=3.16.29
 GAMESCOPE_COMMIT=8f212644c46460549035971ab914421180f61a7c
 GAMESCOPE_PATCHES="0117-wsi-cache-present-bypass-check.patch 0119-wsi-default-images-under-limiter.patch"
@@ -110,6 +114,7 @@ fetch "$ADAPTER_URL/libvulkan_wrapper.so" "$ADAPTER_SHA256" "$PACK/adapter/libvu
 fetch "$ADAPTER_URL/adapter.json" "$ADAPTER_JSON_SHA256" "$PACK/adapter/adapter.json"
 echo "== Bannerlator assets (pinned): FFmpeg 8"
 fetch "$BL_ASSETS/ffmpeg8.tzst" "$FFMPEG8_SHA256" "$WORK/ffmpeg8.tzst"
+fetch "https://raw.githubusercontent.com/The412Banner/Bannerlator/$GNUTLS_COMMIT/app/src/main/assets/gnutls-accel.tzst" "$GNUTLS_SHA256" "$WORK/gnutls-accel.tzst"
 
 echo "== D7VK ddraw.dll (DroidDeck-Proton 11-12.8 release, that file only)"
 mkdir -p "$PACK/d7vk"
@@ -142,6 +147,7 @@ copy_lib() { # name: copies the file and every link on the way to it, as links (
   [[ -e "$PACK/lib/$(basename "$src")" ]] || cp "$src" "$PACK/lib/"
 }
 grep -v -e '^#' -e '^$' "$HERE/runtime-libs.txt" | while read -r name; do copy_lib "$name"; done
+rm -f "$PACK/lib/libgnutls.so" && tar --zstd -xf "$WORK/gnutls-accel.tzst" -C "$PACK/lib"   # over the imagefs copy
 [[ -e "$PACK/lib/libSDL2-2.0.so.0" ]] || ln -s libSDL2-2.0.so "$PACK/lib/libSDL2-2.0.so.0"
 mkdir -p "$PACK/lib/gstreamer-1.0"
 grep -v -e '^#' -e '^$' "$HERE/gst-plugins.txt" | while read -r p; do cp "$IMG/gstreamer-1.0/libgst$p.so" "$PACK/lib/gstreamer-1.0/"; done
@@ -212,7 +218,7 @@ for j in gpu_load:gpuload; do
 done
 
 echo "== DroidDeck fake input (app/src/main/cpp/fakeinput_steam.cpp), heap-tagging off, window tagger"
-"$CXX" -shared -fPIC -O2 -Wall -Wno-attributes -pthread -std=c++17 "$ROOT/app/src/main/cpp/fakeinput_steam.cpp" \
+"$CXX" -shared -fPIC -O2 -Wall -Wno-attributes -pthread -std=c++17 -fno-exceptions "$ROOT/app/src/main/cpp/fakeinput_steam.cpp" \
   -ldl -static-libstdc++ -o "$PACK/preload/libfakeinput.so"
 "$CC" -shared -fPIC -O2 -Wall "$HERE/notag.c" -ldl -o "$PACK/preload/libnotag.so"
 "$CC" -shared -fPIC -O2 -Wall "$HERE/execshim.c" "$HERE/handoff.c" -ldl -o "$PACK/preload/libexecshim.so"
@@ -232,6 +238,7 @@ cp "$HERE/NOTICE" "$PACK/NOTICE"
   echo "bannerlator $BL_COMMIT (ffmpeg8.tzst)"
   echo "gst-libav $GST_LIBAV_VERSION sha256 $GST_LIBAV_SHA256 (lib/gstreamer-1.0/libgstlibav.so); headers: $GST_LIBAV_DEB_POOL" \
     $GST_LIBAV_HEADER_DEBS
+  echo "gnutls bannerlator $GNUTLS_COMMIT (gnutls-accel.tzst: GnuTLS 3.8.9 with aarch64 acceleration)"
   echo "fastgl $FASTGL_URL (egl/: Mesa EGL + GLX + Zink, Mesa main d8cfbe82766)"
   echo "adapter $ADAPTER_URL (libvulkan_wrapper.so sha256 $ADAPTER_SHA256)"
   echo "layer $LAYER_URL sha256 $LAYER_SHA256 (not packed)"
@@ -249,6 +256,7 @@ NAME="DroidDeck-Bionic-$LAYER_VERSION-r${BUILD_NUMBER:-0}"
 T="$WORK/tool/$NAME"
 mkdir -p "$T/files" "$T/bionic"
 tar --zstd -xf "$WORK/layer.wcp" -C "$T/files" bin lib share prefixPack.txz
+python3 "$HERE/ntdll-47bit.py" "$T/files/lib/wine/aarch64-unix/ntdll.so"
 mkdir -p "$WORK/pfx" && tar -xJf "$T/files/prefixPack.txz" -C "$WORK/pfx" && rm "$T/files/prefixPack.txz"
 mv "$WORK/pfx/.wine" "$T/files/default_pfx"
 # No drives in the template: its links point into Winlator, and a Z: -> / link here once let DroidDeck's tool delete
@@ -276,6 +284,11 @@ cp "$HERE/tool/desktop.reg" "$HERE/tool/Xdefaults" "$T/bionic/"
 "$HERE/dd-directcontroller/build.sh" host "$WORK/dd-directcontroller-host"
 "$WORK/dd-directcontroller-host/host_test"
 "$HERE/dd-directcontroller/build.sh" dlls "$T/bionic/dd-directcontroller"
+# ... and its DirectInput DLLs (dinput.dll / dinput8.dll, Rust, dd-directcontroller/dinput) next to them: the host
+# tests of their ring reader and Wine models, the DLLs, and their exports against this layer's own builtins
+"$HERE/dd-directcontroller/dinput/build.sh" host
+"$HERE/dd-directcontroller/dinput/build.sh" dlls "$T/bionic/dd-directcontroller"
+"$HERE/dd-directcontroller/dinput/build.sh" wine-check "$T/bionic/dd-directcontroller" "$T/files/lib/wine"
 cp "$HERE/tool/toolmanifest.vdf" "$T/"
 # The name Steam registers the tool under ends in -Proton: Steam maps Windows save folders (WinAppDataLocal, WinMyDocuments
 # ...) into compatdata/<app>/pfx only for tools whose name contains "proton" (a case-insensitive search in
