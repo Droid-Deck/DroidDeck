@@ -182,6 +182,7 @@
                 <category android:name="android.intent.category.CAR_LAUNCHER" />
                 <data android:scheme="droiddeck" android:host="game" />
                 <data android:scheme="droiddeck" android:host="soundtrack" />
+                <data android:scheme="droiddeck" android:host="app" />
                 <data android:scheme="droiddeck" android:host="settings" />
             </intent-filter>
             <intent-filter>
