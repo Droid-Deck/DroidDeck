@@ -15,6 +15,7 @@ SOURCES = {
     "cachyos": ("CachyOS/proton-cachyos", re.compile(r"arm64\.tar\.(gz|xz)$")),
     "droiddeck": ("Droid-Deck/DroidDeck-Proton", re.compile(r"^DroidDeck-Proton-.*aarch64\.tar\.(gz|xz)$")),
     "bionic": ("Droid-Deck/DroidDeck-Proton", re.compile(r"^DroidDeck-Bionic-.*aarch64\.tar\.(gz|xz)$")),
+    "anticheat": ("Droid-Deck/DroidDeck-Proton", re.compile(r"^DroidDeck-Proton-.*x86_64\.tar\.(gz|xz)$")),
 }
 PRERELEASES = {"bionic"}
 USER_AGENT = "droiddeck-proton-extra"
@@ -55,7 +56,7 @@ def release_asset(source, tag):
             sums = [u for n, u in assets.items()
                     if n.startswith(name.split(".tar")[0]) and "sha512" in n]
             return tag, assets[name], (sums[0] if sums else None)
-    raise SystemExit("droiddeck-proton-extra: %s has no ARM64 asset" % tag)
+    raise SystemExit("droiddeck-proton-extra: %s has no %s asset" % (tag, source))
 
 
 def download(url, path):
@@ -118,7 +119,7 @@ def installed(tools):
 def main():
     argv = sys.argv[1:]
     if not argv:
-        raise SystemExit(__doc__ or "usage: droiddeck-proton-extra <steam root> ge|cachyos|droiddeck|<url>")
+        raise SystemExit(__doc__ or "usage: droiddeck-proton-extra <steam root> ge|cachyos|droiddeck|bionic|anticheat|<url>")
     steam_root = argv.pop(0)
     tools = os.path.join(steam_root, "compatibilitytools.d")
     os.makedirs(tools, exist_ok=True)
@@ -138,7 +139,7 @@ def main():
     if what in SOURCES:
         tag, url, sums = release_asset(what, tag) if tag else pick_asset(what)
         if not url:
-            raise SystemExit("droiddeck-proton-extra: no ARM64 build published for %s" % what)
+            raise SystemExit("droiddeck-proton-extra: no build published for %s" % what)
         log("%s -> %s" % (what, tag))
     elif what.startswith("http"):
         url, sums = what, None
@@ -147,7 +148,7 @@ def main():
         log("using %s" % what)
     else:
         raise SystemExit(
-            "droiddeck-proton-extra: expected ge, cachyos, droiddeck, a URL or a tarball path, got %r" % what)
+            "droiddeck-proton-extra: expected %s, a URL or a tarball path, got %r" % (", ".join(SOURCES), what))
 
     free = shutil.disk_usage(tools).free
     if free < NEED_BYTES:

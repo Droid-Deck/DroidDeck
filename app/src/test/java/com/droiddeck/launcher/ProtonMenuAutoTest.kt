@@ -358,6 +358,24 @@ class ProtonMenuAutoTest {
         assertFalse(ProtonExtras.declined(activity))
     }
 
+    @Test fun aFailedAutomaticInstallKeepsTheLaunchRequestAndAManualOneTakesIt() {
+        install("DroidDeck-Proton-11-12")
+        val requests = File(root, "root/.dd-proton-extra").apply { writeText("ge\nanticheat\n") }
+        val antiCheat = ProtonExtras.tools.first { it.id == ProtonExtras.ANTICHEAT }
+        ProtonExtras.setDeclined(activity, false, ProtonExtras.ANTICHEAT)
+        menu.installer = { tool, _ -> attempts.add(tool.id); "failed" }
+        menu.ensureAutoUpdates()
+        waitUntil { menu.protonBusyId == null }
+        assertEquals(listOf(ProtonExtras.ANTICHEAT), attempts)
+        assertTrue(ProtonExtras.queued(activity, antiCheat))
+        assertEquals("ge\nanticheat\n", requests.readText())
+        menu.installProton(ProtonExtras.ANTICHEAT)
+        waitUntil { menu.protonBusyId == null }
+        assertFalse(ProtonExtras.queued(activity, antiCheat))
+        assertEquals("ge\n", requests.readText())
+        requests.delete()
+    }
+
     @Test fun aPendingAnimatedLaunchPreventsAnAutomaticInstall() {
         install("DroidDeck-Proton-11-11.1")
         val launcher = Robolectric.buildActivity(FrontEndActivity::class.java).get()
