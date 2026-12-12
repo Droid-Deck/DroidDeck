@@ -83,6 +83,19 @@ class HumbleSetupTest {
         assertEquals(stub.size.toLong(), HumbleSetup.embeddedZipOffset(bundle))
     }
 
+    @Test fun aSaturatedFakeEndRecordInTheCommentIsSkipped() {
+        val bytes = java.io.ByteArrayOutputStream()
+        val fake = java.nio.ByteBuffer.allocate(22).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x06054b50).putShort(0).putShort(0).putShort(1).putShort(1).putInt(-1).putInt(-1).putShort(0).array()
+        ZipOutputStream(bytes).use { z ->
+            z.setComment(String(fake, Charsets.ISO_8859_1))
+            for ((name, text) in listOf("scripts/mojosetup_mainline.lua" to "--", "data/game.x86_64" to "elf")) { z.putNextEntry(ZipEntry(name)); z.write(text.toByteArray()); z.closeEntry() }
+        }
+        val stub = "#!/bin/sh\n".toByteArray()
+        val bundle = tmp.newFile("saturated.sh").apply { writeBytes(stub + bytes.toByteArray()) }
+        assertEquals(stub.size.toLong(), HumbleSetup.embeddedZipOffset(bundle))
+    }
+
     @Test fun aPlainScriptIsNotABundle() {
         val script = tmp.newFile("run.sh").apply { writeText("#!/bin/sh\necho hi\n") }
         assertNull(HumbleSetup.embeddedZipOffset(script))

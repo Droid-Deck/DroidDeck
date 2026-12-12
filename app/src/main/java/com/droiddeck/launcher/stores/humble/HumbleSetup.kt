@@ -122,7 +122,7 @@ internal object HumbleSetup {
         try {
             val code = GuestCommand.run(app, listOf(MSI_INSTALL, msi.absolutePath, out.absolutePath), logName = "humble-msi",
                 extraBinds = binds(app, msi.parentFile!!, target), cancelled = cancelled) { line ->
-                if (!line.startsWith("proot ") && line.isNotBlank()) log("Humble msi: $line")
+                if (!line.startsWith("proot ") && !line.startsWith("progress ") && line.isNotBlank()) log("Humble msi: $line")
             }
             if (code != 0 || cancelled.get()) {
                 if (code != 0) log("Humble: the MSI reader exited $code")
@@ -168,7 +168,7 @@ internal object HumbleSetup {
                 val eocd = length - tail + i
                 if (eocd + 22 + comment != length) continue
                 zip64Offset(raf, eocd)?.let { return it }
-                if (cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL) return null
+                if (cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL) continue
                 val start = eocd - cdSize - cdOffset
                 if (cdSize == 0L || start < 0 || !centralDirectoryAt(raf, eocd - cdSize)) continue
                 return start

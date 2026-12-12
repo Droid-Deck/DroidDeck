@@ -193,7 +193,9 @@ internal object HumbleUpdates {
     fun clear(context: Context) {
         val app = context.applicationContext
         generation++
-        HumblePrefs.get(app).edit().remove(KEY_AT).remove(KEY_FOUND).apply()
-        StoresState.post { available.clear() }
+        StoresState.post {
+            available.clear()
+            HumblePrefs.get(app).edit().remove(KEY_AT).remove(KEY_FOUND).apply()
+        }
     }
 }

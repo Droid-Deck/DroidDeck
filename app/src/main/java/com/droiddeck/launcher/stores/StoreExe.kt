@@ -36,7 +36,7 @@ object StoreExe {
         val matches = exact.ifEmpty {
             candidates.filter { f ->
                 val n = name(f)
-                n.isNotEmpty() && ((key.length >= 4 && n.length >= 4 && key.startsWith(n)) || (n.length >= 4 && n.startsWith(key)))
+                n.length >= 4 && key.length >= 4 && (key.startsWith(n) || n.startsWith(key))
             }
         }
         val best = matches.ifEmpty { candidates }
@@ -69,9 +69,9 @@ object StoreExe {
     }
 
     /**
-     * An x86 or x86-64 ELF program, which FEX runs: a complete header and program header table, an entry point inside a
-     * loadable segment, and type EXEC or DYN (a position-independent executable, static or not). A shared library has no
-     * entry point and is not one.
+     * An x86 or x86-64 ELF program, which FEX runs: class 1 or 2 matching the machine, a complete header and program
+     * header table, type EXEC or DYN (a position-independent executable, static or not), and an entry point inside the
+     * file data of an executable loadable segment. A shared library has no entry point and is not one.
      */
     internal fun isX86Elf(file: File): Boolean = runCatching {
         java.io.RandomAccessFile(file, "r").use { raf ->
@@ -80,7 +80,9 @@ object StoreExe {
             if (read < 52) return@use false
             if (head[0] != 0x7F.toByte() || head[1] != 'E'.code.toByte() || head[2] != 'L'.code.toByte() || head[3] != 'F'.code.toByte()) return@use false
             if (head[5].toInt() != 1) return@use false
-            val wide = head[4].toInt() == 2
+            val elfClass = head[4].toInt()
+            if (elfClass != 1 && elfClass != 2) return@use false
+            val wide = elfClass == 2
             val b = java.nio.ByteBuffer.wrap(head).order(java.nio.ByteOrder.LITTLE_ENDIAN)
             val type = b.getShort(16).toInt() and 0xFFFF
             val machine = b.getShort(18).toInt() and 0xFFFF
@@ -96,12 +98,17 @@ object StoreExe {
             raf.seek(phoff)
             if (raf.read(table) < table.size) return@use false
             val t = java.nio.ByteBuffer.wrap(table).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val size = raf.length()
             (0 until phnum).any { i ->
                 val at = i * phentsize
                 if (t.getInt(at) != 1) return@any false
+                val flags = if (wide) t.getInt(at + 4) else t.getInt(at + 24)
+                if (flags and 1 == 0) return@any false
+                val offset = if (wide) t.getLong(at + 8) else (t.getInt(at + 4).toLong() and 0xFFFFFFFFL)
                 val vaddr = if (wide) t.getLong(at + 16) else (t.getInt(at + 8).toLong() and 0xFFFFFFFFL)
-                val memsz = if (wide) t.getLong(at + 40) else (t.getInt(at + 20).toLong() and 0xFFFFFFFFL)
-                entry >= vaddr && entry < vaddr + memsz
+                val filesz = if (wide) t.getLong(at + 32) else (t.getInt(at + 16).toLong() and 0xFFFFFFFFL)
+                val into = entry - vaddr
+                into in 0 until filesz && offset + into < size
             }
         }
     }.getOrDefault(false)

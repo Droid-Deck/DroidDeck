@@ -47,16 +47,22 @@ internal object HumbleAuth {
         JSONObject().put("access_token", JSONObject(cookies as Map<*, *>).toString()).put("username", email)
             .put("display_name", StoreAccounts.maskEmail(email)).put("user_agent", userAgent)
 
-    /** Keeps a new sign-in; throws, keeping nothing, when it cannot be stored encrypted. */
-    fun save(context: Context, cookies: Map<String, String>, email: String, userAgent: String) {
-        synchronized(lock) {
+    /**
+     * Keeps a new sign-in; throws, keeping nothing, when it cannot be stored encrypted. Returns whether it replaced another
+     * account. That account's library is dropped here, or by the caller after it releases its own locks when [forgetOld]
+     * is false (the old session's writes are refused from the moment [generation] changes, so dropping it later is safe).
+     */
+    fun save(context: Context, cookies: Map<String, String>, email: String, userAgent: String, forgetOld: Boolean = true): Boolean {
+        val replaced = synchronized(lock) {
             val before = account(context)?.optString("username").orEmpty()
             StoreAccounts.write(context.applicationContext, Store.HUMBLE, record(cookies, email, userAgent))
             generation++
             jar = LinkedHashMap(cookies)
-            if (!before.equals(email, ignoreCase = true)) HumbleLibrary.forgetAccount(context.applicationContext)
             StoresState.post { StoresState.expired.remove(Store.HUMBLE) }
+            !before.equals(email, ignoreCase = true)
         }
+        if (replaced && forgetOld) HumbleLibrary.forgetAccount(context.applicationContext)
+        return replaced
     }
 
     /** Takes the cookies a response sets, so a session the site refreshes stays current; [session] is the request's [generation]. */

@@ -39,9 +39,14 @@ internal object HumbleLibrary {
 
     private fun detailsFile(context: Context) = File(context.filesDir, "store-library/humble-details.json")
 
-    fun loadDetails(context: Context): MutableMap<String, Cached> = synchronized(lock) {
+    fun loadDetails(context: Context): MutableMap<String, Cached> = readDetailsFile(context) ?: LinkedHashMap()
+
+    /** The cached download lists; null when the file exists but could not be read, so callers can keep what they know. */
+    private fun readDetailsFile(context: Context): MutableMap<String, Cached>? = synchronized(lock) {
         val out = LinkedHashMap<String, Cached>()
-        val o = runCatching { JSONObject(detailsFile(context).readText()) }.getOrNull() ?: return out
+        val f = detailsFile(context)
+        if (!f.exists()) return out
+        val o = runCatching { JSONObject(f.readText()) }.getOrNull() ?: return null
         for (k in o.keys()) {
             val e = o.optJSONObject(k) ?: continue
             out[k] = Cached(e.optLong("at"), HumbleVariant.decode(e.optJSONArray("variants")?.toString()), e.optString("image"), e.optString("poster"))
@@ -59,11 +64,11 @@ internal object HumbleLibrary {
      * Writes [updates] into the latest cached download lists under the details lock, keeping a newer record a [refresh]
      * wrote meanwhile (and any poster already found). Returns the merged lists, also when they could not be written.
      */
-    internal fun mergeDetails(context: Context, updates: Map<String, Cached>, session: Int): Map<String, Cached> = synchronized(lock) {
-        val latest = loadDetails(context)
+    internal fun mergeDetails(context: Context, updates: Map<String, Cached>, session: Int, base: Map<String, Cached> = emptyMap()): Map<String, Cached> = synchronized(lock) {
+        val latest = readDetailsFile(context) ?: LinkedHashMap(base)
         for ((id, c) in updates) {
             val old = latest[id]
-            if (old != null && old.at > c.at) continue
+            if (old != null && old.at >= c.at) continue
             latest[id] = Cached(c.at, c.variants, c.image.ifBlank { old?.image.orEmpty() }, old?.poster?.takeIf { it.isNotEmpty() } ?: c.poster)
         }
         saveDetails(context, latest, session)
@@ -107,6 +112,8 @@ internal object HumbleLibrary {
     fun forgetAccount(context: Context) {
         beforeForget?.invoke()
         clear(context)
+        HumbleUpdates.clear(context)
+        HumblePrefs.get(context).edit().remove(RETRY).apply()
         StoreLibraryCache.clear(context, Store.HUMBLE)
         StoresState.post { StoresState.library.remove(Store.HUMBLE) }
     }
@@ -265,7 +272,7 @@ internal object HumbleLibrary {
                         StoresState.status[Store.HUMBLE] = app.getString(R.string.stores_sync_details, n, stale.size)
                         if (partial.isNotEmpty() && StoresState.library[Store.HUMBLE].isNullOrEmpty()) StoresState.library[Store.HUMBLE] = partial
                     }
-                    if (usable()) mergeDetails(app, HashMap(fetched), session)
+                    if (usable()) mergeDetails(app, HashMap(fetched), session, cached)
                 }
             }
             pool.shutdown()
@@ -277,7 +284,7 @@ internal object HumbleLibrary {
             expired(app, session)
             return Details.EXPIRED to cached
         }
-        val merged = if (session == HumbleAuth.generation) mergeDetails(app, HashMap(fetched), session) else view()
+        val merged = if (session == HumbleAuth.generation) mergeDetails(app, HashMap(fetched), session, cached) else view()
         val unread = stale.map { it.itemId }.filter { !fetched.containsKey(it) }.toSet()
         setRetrying(app, (retrying(app) - fetched.keys) + unread, session)
         val outcome = if (stopped.get() || failed.isNotEmpty() || unread.isNotEmpty()) Details.INCOMPLETE else Details.COMPLETE
@@ -338,7 +345,8 @@ internal object HumbleLibrary {
             val c = details[itemId] ?: continue
             if (c.poster.isNotEmpty()) continue
             if (session != HumbleAuth.generation) return
-            found[itemId] = runCatching { StoreNet.sgdbPoster(item.title) }.getOrDefault("").ifBlank { "-" }
+            val poster = StoreNet.sgdbPosterLookup(item.title) ?: continue
+            found[itemId] = poster.ifBlank { "-" }
         }
         if (found.isEmpty() || session != HumbleAuth.generation) return
         savePosters(app, found, session)

@@ -94,6 +94,30 @@ class HumbleLibrarySessionTest {
         assertEquals(setOf("x", "y"), HumbleLibrary.loadDetails(app).keys)
     }
 
+    @Test fun onATimestampTieTheCachedRefreshIsKept() {
+        val session = HumbleAuth.generation
+        val linux = HumbleVariant("v", "k", "linux", listOf(HumbleFile("Download", 1, "new", "a.tar.gz")))
+        HumbleLibrary.saveDetails(app, mapOf("x" to HumbleLibrary.Cached(100L, listOf(linux), "", "")), session)
+        HumbleLibrary.mergeDetails(app, mapOf("x" to HumbleLibrary.Cached(100L, emptyList(), "", "")), session)
+        assertEquals("new", HumbleLibrary.loadDetails(app).getValue("x").variants.single().files.single().md5)
+    }
+
+    @Test fun anUnreadableCacheFallsBackToTheSyncsSnapshot() {
+        val session = HumbleAuth.generation
+        HumbleLibrary.saveDetails(app, cached(), session)
+        java.io.File(app.filesDir, "store-library/humble-details.json").writeText("{not json")
+        val merged = HumbleLibrary.mergeDetails(app, mapOf("y" to HumbleLibrary.Cached(5L, emptyList(), "", "")), session, cached())
+        assertEquals(setOf("item", "y"), merged.keys)
+    }
+
+    @Test fun anotherAccountClearsItsUpdateOffers() {
+        HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
+        HumblePrefs.get(app).edit().putString("updates_found", "{\"humble:g\":{\"buildId\":\"b\"}}").commit()
+        HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertNull(HumblePrefs.get(app).getString("updates_found", null))
+    }
+
     @Test fun signingInAgainAsTheSameAccountKeepsItsLibrary() {
         HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
         HumbleLibrary.saveDetails(app, cached(), HumbleAuth.generation)

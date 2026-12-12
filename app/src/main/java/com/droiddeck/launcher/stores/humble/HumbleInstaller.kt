@@ -60,8 +60,10 @@ internal class HumbleInstaller(
         val cover = item.tallImageUrl ?: item.imageUrl
         StoreInstalls.begin(folder, Store.HUMBLE, item.id, item.title, cover, item.imageUrl ?: cover)
         handle.stage(DownloadStage.MANIFEST)
-        val variants = HumbleLibrary.refresh(app, itemId) ?: HumbleLibrary.variants(item)
         val chosen = item.extra[HumbleLibrary.BUILD].orEmpty()
+        val fresh = HumbleLibrary.refresh(app, itemId)
+        if (fresh == null && chosen.isNotBlank()) throw IllegalStateException(app.getString(R.string.stores_sync_failed))
+        val variants = fresh ?: HumbleLibrary.variants(item)
         val build = (if (chosen.isBlank()) HumbleBuilds.preferred(variants) else HumbleBuilds.byId(variants, chosen) ?: sameFile(variants, chosen))
             ?.takeIf { it.installable }
             ?: throw IllegalStateException(app.getString(R.string.stores_humble_no_build))
@@ -146,15 +148,18 @@ internal class HumbleInstaller(
             origin.writeText(stamp)
         }
         val expected = build.file.size
-        if (!(expected > 0 && target.length() == expected)) fetch(itemId, build, target, expected, handle)
+        val md5 = build.file.md5.lowercase()
+        val listed = expected > 0 && target.length() == expected
+        val done = listed && (md5.isBlank() || md5(target, handle) == md5)
         if (stopped()) return
-        if (build.file.md5.isBlank() && expected > 0 && target.length() != expected) {
+        if (!done) fetch(itemId, build, target, expected, md5.isBlank(), handle)
+        if (stopped()) return
+        if (md5.isBlank() && expected > 0 && target.length() != expected) {
             target.delete()
             origin.delete()
             throw IllegalStateException(app.getString(R.string.stores_humble_download_failed, 0))
         }
         handle.progress(target.length(), target.length())
-        val md5 = build.file.md5.lowercase()
         if (md5.isNotBlank()) {
             handle.stage(DownloadStage.VERIFY)
             val actual = md5(target, handle)
@@ -168,12 +173,16 @@ internal class HumbleInstaller(
         }
     }
 
-    private fun fetch(itemId: String, build: HumbleBuild, target: File, expected: Long, handle: DownloadQueue.JobHandle) {
+    /**
+     * Fetches the rest of [target]. [trustListing] (no MD5 to check against) lets the listed size say when the file is
+     * complete; with an MD5, only the server's answers do, and the MD5 check after decides.
+     */
+    private fun fetch(itemId: String, build: HumbleBuild, target: File, expected: Long, trustListing: Boolean, handle: DownloadQueue.JobHandle) {
         var lastCode = 0
         for (attempt in 0..3) {
             if (stopped()) return
             val have = target.length()
-            if (expected > 0 && have == expected) return
+            if (trustListing && expected > 0 && have == expected) return
             val url = try {
                 HumbleApi.signedUrl(app, itemId, build.variant.key, build.file.web)
             } catch (e: HumbleApi.SessionExpired) {
@@ -193,6 +202,7 @@ internal class HumbleInstaller(
                 val code = conn.responseCode
                 lastCode = code
                 if (code == 416) {
+                    if (!trustListing && have > 0) return
                     target.delete()
                     continue
                 }
@@ -209,12 +219,13 @@ internal class HumbleInstaller(
                 }
                 if (have > 0) handle.log(if (append) "Humble: resuming at $have bytes" else "Humble: server ignored the resume, starting over")
                 var done = if (append) have else 0L
-                val total = if (append) {
-                    rangeTotal(conn.getHeaderField("Content-Range")).takeIf { it > 0 } ?: expected.takeIf { it > 0 }
-                        ?: conn.contentLengthLong.takeIf { it > 0 }?.let { it + have } ?: 0L
+                val served = if (append) {
+                    rangeTotal(conn.getHeaderField("Content-Range")).takeIf { it > 0 }
+                        ?: conn.contentLengthLong.takeIf { it > 0 && rangeTotal(conn.getHeaderField("Content-Range")) != -2L }?.let { it + have }
                 } else {
-                    conn.contentLengthLong.takeIf { it > 0 } ?: expected
+                    conn.contentLengthLong.takeIf { it > 0 }
                 }
+                val total = served ?: if (trustListing) expected else 0L
                 handle.progress(done, total)
                 val buffer = ByteArray(256 * 1024)
                 conn.inputStream.use { input ->
@@ -233,10 +244,11 @@ internal class HumbleInstaller(
                     handle.log("Humble: the download stopped at ${target.length()} of $total bytes, resuming")
                     continue
                 }
-                if (total > 0 && target.length() > total) {
+                if (served != null && target.length() > served) {
                     target.delete()
                     continue
                 }
+                if (append && served == null && !trustListing) continue
                 return
             } catch (e: java.io.IOException) {
                 if (stopped()) return
@@ -253,8 +265,12 @@ internal class HumbleInstaller(
     internal fun rangeStart(header: String?): Long =
         header?.trim()?.removePrefix("bytes")?.trim()?.substringBefore('-')?.toLongOrNull() ?: -1L
 
-    /** The whole file's length from a `Content-Range` answer, or -1 when it is missing or `*`. */
-    internal fun rangeTotal(header: String?): Long = header?.substringAfterLast('/', "")?.trim()?.toLongOrNull() ?: -1L
+    /** The whole file's length from a `Content-Range` answer: -1 when there is none, -2 when the server sent `*`. */
+    internal fun rangeTotal(header: String?): Long {
+        val total = header?.substringAfterLast('/', "")?.trim() ?: return -1L
+        if (total == "*") return -2L
+        return total.toLongOrNull() ?: -1L
+    }
 
     private fun md5(file: File, handle: DownloadQueue.JobHandle): String {
         val digest = MessageDigest.getInstance("MD5")

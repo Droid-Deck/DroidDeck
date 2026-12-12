@@ -11,26 +11,35 @@ import java.io.File
 class StoreExeLinuxTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    /** A minimal little-endian ELF with one loadable segment; [entry] false gives a shared library's zero entry point. */
-    private fun elf(file: File, machine: Int, type: Int = 2, size: Int = 64, bits: Int = 64, entry: Boolean = true, interp: Boolean = false) {
+    /**
+     * A minimal little-endian ELF with one loadable segment covering the whole file. [entry] false gives a shared library's
+     * zero entry point; [exec] false leaves the segment not executable; [elfClass] overrides the class byte.
+     */
+    private fun elf(file: File, machine: Int, type: Int = 2, size: Int = 64, bits: Int = 64, entry: Boolean = true, interp: Boolean = false,
+                    exec: Boolean = true, elfClass: Int = if (bits == 64) 2 else 1) {
         file.parentFile?.mkdirs()
         val wide = bits == 64
         val header = if (wide) 64 else 52
         val phent = if (wide) 56 else 32
         val phnum = if (interp) 2 else 1
-        val b = java.nio.ByteBuffer.allocate(maxOf(size, header + phent * phnum)).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val length = header + phent * phnum + maxOf(size, 1)
+        val b = java.nio.ByteBuffer.allocate(length).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         b.put(0, 0x7F); b.put(1, 'E'.code.toByte()); b.put(2, 'L'.code.toByte()); b.put(3, 'F'.code.toByte())
-        b.put(4, if (wide) 2 else 1); b.put(5, 1)
+        b.put(4, elfClass.toByte()); b.put(5, 1)
         b.putShort(16, type.toShort()); b.putShort(18, machine.toShort())
+        val start = (header + phent * phnum).toLong()
+        val flags = if (exec) 5 else 4
         if (wide) {
-            b.putLong(24, if (entry) 0x1000L else 0L); b.putLong(32, header.toLong())
+            b.putLong(24, if (entry) start else 0L); b.putLong(32, header.toLong())
             b.putShort(54, phent.toShort()); b.putShort(56, phnum.toShort())
-            b.putInt(header, 1); b.putLong(header + 16, 0L); b.putLong(header + 40, 0x10000L)
+            b.putInt(header, 1); b.putInt(header + 4, flags); b.putLong(header + 8, 0L); b.putLong(header + 16, 0L)
+            b.putLong(header + 32, length.toLong()); b.putLong(header + 40, length.toLong())
             if (interp) b.putInt(header + phent, 3)
         } else {
-            b.putInt(24, if (entry) 0x1000 else 0); b.putInt(28, header)
+            b.putInt(24, if (entry) start.toInt() else 0); b.putInt(28, header)
             b.putShort(42, phent.toShort()); b.putShort(44, phnum.toShort())
-            b.putInt(header, 1); b.putInt(header + 8, 0); b.putInt(header + 20, 0x10000)
+            b.putInt(header, 1); b.putInt(header + 4, 0); b.putInt(header + 8, 0)
+            b.putInt(header + 16, length); b.putInt(header + 20, length); b.putInt(header + 24, flags)
             if (interp) b.putInt(header + phent, 3)
         }
         file.writeBytes(b.array())
@@ -83,6 +92,19 @@ class StoreExeLinuxTest {
         assertFalse(StoreExe.isX86Elf(File(root, "cut")))
         elf(File(root, "wrongclass"), 0x03, bits = 64)
         assertFalse(StoreExe.isX86Elf(File(root, "wrongclass")))
+    }
+
+    @Test fun theEntryMustBeExecutableFileDataAndTheClassValid() {
+        val root = tmp.newFolder("Checks")
+        elf(File(root, "noexec"), 0x3E, exec = false)
+        assertFalse(StoreExe.isX86Elf(File(root, "noexec")))
+        elf(File(root, "badclass"), 0x03, bits = 32, elfClass = 3)
+        assertFalse(StoreExe.isX86Elf(File(root, "badclass")))
+        elf(File(root, "full"), 0x3E, size = 200)
+        val full = File(root, "full").readBytes()
+        File(root, "headersonly").writeBytes(full.copyOf(64 + 56))
+        assertTrue(StoreExe.isX86Elf(File(root, "full")))
+        assertFalse(StoreExe.isX86Elf(File(root, "headersonly")))
     }
 
     @Test fun anExactTitleMatchBeatsAShallowPrefix() {
