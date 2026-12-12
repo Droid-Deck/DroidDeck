@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import io
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -110,12 +112,110 @@ class ProtonLogCapTest(unittest.TestCase):
             self.assertEqual(log.read_bytes(), written)
 
     @staticmethod
-    def compactor(limit, os_module=os):
+    def watch_scope(limit, os_module=os):
         scope = {}
         with mock.patch.object(sys, "argv", ["-c", "0", str(limit), "1"]):
             exec(DEBUG["CAP_WATCH"], scope)
         scope["os"] = os_module
+        return scope
+
+    @classmethod
+    def compactor(cls, limit, os_module=os, collapse=None):
+        scope = cls.watch_scope(limit, os_module)
+        scope["collapse"] = collapse
         return scope["compact"]
+
+    def kernel_collapse(self, folder):
+        collapse = self.watch_scope(1)["collapse"]
+        block = os.statvfs(folder).f_bsize
+        probe = Path(folder) / "probe"
+        probe.write_bytes(b"x" * 3 * block)
+        try:
+            with open(probe, "r+b") as handle:
+                collapse(handle.fileno(), block, block)
+        except (OSError, TypeError):
+            self.skipTest("the test filesystem cannot collapse file ranges")
+        finally:
+            probe.unlink()
+        return collapse, block
+
+    def split_cut(self, kept):
+        self.assertEqual(kept.count(self.MARKER[:-1]), 1)
+        head, rest = kept.split(self.MARKER[:-1])
+        padding, tail = rest.split(b"\n", 1)
+        self.assertEqual(padding.strip(b" "), b"")
+        return head, padding, tail
+
+    def test_a_collapsed_cut_never_truncates_and_keeps_output_written_during_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            kernel, block = self.kernel_collapse(folder)
+            log = Path(folder) / "steam-1.log"
+            start = b"Proton: header\n" + self.lines(0, 30_000)
+            log.write_bytes(start)
+            late = []
+
+            def collapse(fd, offset, length):
+                late.append(b"err: written while the range collapsed %d\n" % len(late))
+                with open(log, "ab") as proton:
+                    proton.write(late[-1])
+                kernel(fd, offset, length)
+
+            limit = 64 * 1024
+            compact = self.compactor(limit, LogOs(ftruncate=lambda fd, size: self.fail("truncated")), collapse)
+            compact(str(log))
+            first = log.read_bytes()
+            head, padding, tail = self.split_cut(first)
+            self.assertLessEqual(len(first), limit)
+            self.assertEqual((len(head) + len(self.MARKER) - 1 + len(padding)) % block, 0)
+            self.assertEqual(head, b"Proton: header\n" + self.lines(0, (len(head) - 15) // 12))
+            self.assertGreater(len(head), limit // 4 - 100)
+            self.assertTrue(tail.startswith(b"line "))
+            self.assertTrue(tail.endswith(b"line 029999\n" + late[0]))
+            self.assertTrue((start + late[0]).endswith(tail))
+            self.assertGreater(len(tail), limit // 4 - 100)
+
+            more = self.lines(100_000, 20_000) + b"newest\n"
+            with open(log, "ab") as proton:
+                proton.write(more)
+            compact(str(log))
+            second = log.read_bytes()
+            self.assertLessEqual(len(second), limit)
+            self.assertEqual(self.split_cut(second)[0], head)
+            self.assertTrue(self.split_cut(second)[2].endswith(b"line 119999\nnewest\n" + late[1]))
+            self.assertEqual(len(late), 2)
+
+    def test_a_filesystem_without_range_collapse_falls_back_to_copying(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "steam-1.log"
+            start = b"Proton: header\n" + self.lines(0, 30_000) + b"err: the last line before the exit\n"
+            log.write_bytes(start)
+            refused = []
+
+            def collapse(fd, offset, length):
+                refused.append(offset)
+                raise OSError(errno.EOPNOTSUPP, os.strerror(errno.EOPNOTSUPP))
+
+            limit = 64 * 1024
+            fixed = LogOs(fstatvfs=lambda fd: types.SimpleNamespace(f_bsize=4096))
+            self.compactor(limit, fixed, collapse)(str(log))
+            kept = log.read_bytes()
+            head, padding, tail = self.split_cut(kept)
+            self.assertEqual(len(refused), 1)
+            self.assertLessEqual(len(kept), limit)
+            self.assertTrue(start.startswith(head))
+            self.assertTrue(tail.startswith(b"line "))
+            self.assertTrue(tail.endswith(b"line 029999\nerr: the last line before the exit\n"))
+            self.assertTrue(start.endswith(tail))
+
+    def test_limits_too_small_for_a_block_are_cut_without_padding(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "steam-1.log"
+            log.write_bytes(b"Proton: header\n" + self.lines(0, 30_000))
+            fixed = LogOs(fstatvfs=lambda fd: types.SimpleNamespace(f_bsize=4096))
+            self.compactor(4000, fixed, lambda fd, offset, length: self.fail("collapsed"))(str(log))
+            kept = log.read_bytes()
+            self.assertLessEqual(len(kept), 4000)
+            self.assertEqual(kept.count(self.MARKER), 1)
 
     def test_output_appended_while_a_cut_copies_is_kept(self):
         with tempfile.TemporaryDirectory() as folder:
