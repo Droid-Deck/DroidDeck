@@ -217,6 +217,32 @@ class ProtonLogCapTest(unittest.TestCase):
             self.assertLessEqual(len(kept), 4000)
             self.assertEqual(kept.count(self.MARKER), 1)
 
+    def test_limits_too_small_for_the_marker_never_copy_past_the_end(self):
+        with tempfile.TemporaryDirectory() as folder:
+            writes = []
+
+            def pwrite(fd, data, offset):
+                writes.append(offset)
+                if len(writes) > 100:
+                    self.fail("the cut kept copying its own output")
+                return os.pwrite(fd, data, offset)
+
+            short, long = Path(folder) / "steam-1.log", Path(folder) / "steam-2.log"
+            short.write_bytes(b"x" * 20)
+            written = b"Proton: header\n" + self.lines(0, 1000) + b"err: the last line before the exit\n"
+            long.write_bytes(written)
+            compact = self.compactor(10, LogOs(pwrite=pwrite))
+            compact(str(short))
+            compact(str(long))
+            self.assertEqual(short.read_bytes(), b"x" * 20)
+            kept = long.read_bytes()
+            self.assertLessEqual(len(kept), 4 * len(self.MARKER))
+            self.assertEqual(kept.count(self.MARKER), 1)
+            head, tail = kept.split(self.MARKER)
+            self.assertTrue(written.startswith(head))
+            self.assertTrue(tail.endswith(b"err: the last line before the exit\n"))
+            self.assertTrue(written.endswith(tail))
+
     def test_output_appended_while_a_cut_copies_is_kept(self):
         with tempfile.TemporaryDirectory() as folder:
             log = Path(folder) / "steam-1.log"

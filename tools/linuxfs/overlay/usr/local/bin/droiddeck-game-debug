@@ -80,8 +80,8 @@ PROTON_LOG_CAP = 64 * 1024 * 1024
 PROTON_LOG_CHECK_S = 1
 CAP_WATCH = r"""
 import os, stat, sys, time
-pid, limit, every, paths = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3]), sys.argv[4:]
 marker = b"\n<Proton log cut while the game ran: start and latest output retained>"
+pid, limit, every, paths = int(sys.argv[1]), max(int(sys.argv[2]), 4 * len(marker)), float(sys.argv[3]), sys.argv[4:]
 keep = max(limit // 4, 1)
 chunk = 1 << 20
 kept = {}
