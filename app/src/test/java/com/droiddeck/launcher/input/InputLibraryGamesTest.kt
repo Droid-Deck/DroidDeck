@@ -25,6 +25,23 @@ class InputLibraryGamesTest {
 
     private fun library() = InputLibraries.read(context)
 
+    @Test fun aGamesDeadZoneIsSavedAndClearedOnItsOwn() {
+        InputLibraries.update(context) { it.withGameDeadZone("620", "Portal 2", 5) }
+        assertEquals(5, library().games.getValue("620").deadZone)
+        assertNull(library().games["413150"])
+
+        InputLibraries.update(context) { it.withGamePart(false, "620", "Portal 2", InputRole.PHYSICAL).resetGame("620", InputRole.PHYSICAL) }
+        assertEquals(5, library().games.getValue("620").deadZone)
+
+        InputLibraries.update(context) { it.withGameDeadZone("620", "Portal 2", null) }
+        assertNull(library().games["620"])
+    }
+
+    @Test fun clearingAGameDropsItsDeadZone() {
+        InputLibraries.update(context) { it.withGameDeadZone("620", "Portal 2", 20).resetGame("620") }
+        assertNull(library().games["620"])
+    }
+
     @Test fun aGameCopyChangesOnlyThatGame() {
         val base = library()
         val forked = base.withGamePart(false, "620", "Portal 2", InputRole.PHYSICAL)

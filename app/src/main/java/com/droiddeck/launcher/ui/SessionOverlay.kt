@@ -381,6 +381,9 @@ class DrawerActions(
     val onInputSelection: (com.droiddeck.launcher.input.InputRole?) -> Unit = {},
     /** The game in front, as its key and name, when its controls can differ from the profile's. */
     val inputGame: Pair<String, String>? = null,
+    /** The game in front's own stick dead zone; null follows the global one. */
+    val gameDeadZone: Int? = null,
+    val onGameDeadZone: (Int?) -> Unit = {},
     val gesturesForGame: Boolean = false,
     val onEditButtons: () -> Unit = {},
     val onEditLayout: (() -> Unit)? = null,
@@ -820,6 +823,14 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         }
         c?.let {
             ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)
+            if (a.inputGame != null) {
+                val following = stringResource(R.string.game_settings_default) + " (" + stringResource(R.string.ctrl_percent, it.deadZone) + ")"
+                ChoiceRow(host, "game-dead-zone", stringResource(R.string.ctrl_dead_zone), stringResource(R.string.flow_scope_this_game),
+                    listOf(GAME_DEAD_ZONE_DEFAULT to following) + ControllerPrefs.deadZones.map { zone -> zone to stringResource(R.string.ctrl_percent, zone) },
+                    a.gameDeadZone ?: GAME_DEAD_ZONE_DEFAULT, chipModifier = track("game-dead-zone")) { picked ->
+                    a.onGameDeadZone(picked.takeUnless { it == GAME_DEAD_ZONE_DEFAULT })
+                }
+            }
         }
         a.directController?.let {
             ToggleRow(host, "direct-controller", directControllerLabel, null, it, chipModifier = track("direct-controller"), onChange = a.onDirectController)
@@ -1055,6 +1066,7 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
     SecondScreenGroup(host, a, track)
 }
 
+private const val GAME_DEAD_ZONE_DEFAULT = -1
 private const val GAME_ZOOM_MIN = 100
 private const val GAME_ZOOM_MAX = 300
 private const val GAME_ZOOM_STEP = 25

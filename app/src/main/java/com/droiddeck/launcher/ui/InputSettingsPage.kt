@@ -247,7 +247,8 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                         for ((key, game) in library.games.entries.sortedBy { it.value.name.lowercase() }) {
                             val pinned = game.profile?.let { id -> library.profiles.firstOrNull { it.id == id }?.let { profileLabel(context, it) } }
                             val changes = library.gameChanges(false, key)
-                            ActionRow(game.name, listOfNotNull(pinned, if (changes > 0) stringResource(R.string.flow_changes_count, changes) else null)
+                            ActionRow(game.name, listOfNotNull(pinned, if (changes > 0) stringResource(R.string.flow_changes_count, changes) else null,
+                                game.deadZone?.let { stringResource(R.string.ctrl_dead_zone) + " " + stringResource(R.string.ctrl_percent, it) })
                                 .joinToString(" · ").ifEmpty { null }, stringResource(R.string.flow_clear), { confirmation = InputConfirmation(context.getString(R.string.flow_clear_title, game.name), context.getString(R.string.flow_clear_body, game.name)) { update { it.resetGame(key) } } },
                                 modifier = Modifier.testTag("input-game-$key"))
                         }
