@@ -368,6 +368,19 @@ def little_nightmares_threads(game):
         return {"PROTONFIXES_DISABLE": "1"}, [], "Little Nightmares: umu-protonfixes off (its -onethread puts the game and renderer on one thread)"
 
 
+@fix
+def redacted_spoof_steaminput_vidpid(game):
+    if game.app_id != "2229940" and (
+        game.stem == "redacted-win64-shipping"
+        or (game.stem == "redacted" and "redacted-win64-shipping.exe" in unreal_binary_files(game.exe))
+    ):
+        return (
+            {"PROTON_SPOOF_STEAMINPUT_VIDPID": "1"},
+            [],
+            "[REDACTED]: spoof Steam Input controller VID/PID (non-Steam builds call uninitialized SteamInput on VID 28DE)",
+        )
+
+
 def names_module(overrides, names):
     for entry in (overrides or "").split(";"):
         if "=" in entry and names & {re.sub(r"^\*|\.dll$", "", name.lower()) for name in re.split(r"[, \t]", entry.split("=", 1)[0])}:
