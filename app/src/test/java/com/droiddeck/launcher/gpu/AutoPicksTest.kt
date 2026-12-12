@@ -47,6 +47,40 @@ class AutoPicksTest {
         assertEquals(DriverPairs.BANNER, DriverPairs.recommendedKey(gpu(650), pairs, rules, bad = setOf(AutoDriverTrial.release(dd))))
     }
 
+    private val twoDd = DriverPairs.from(TurnipReleases.Check(
+        listOf(
+            bundle("DD-Turnip-v1.4.2"),
+            bundle("DD-Turnip-v1.2.0"),
+            half("Turnip-r6.zip", "r6", false, DriverPairs.BANNER),
+            half("Turnip-r6-Linux.zip", "r6", true, DriverPairs.BANNER),
+        ),
+        emptyList(), emptyList(), 0L,
+    ))
+
+    @Test fun aBadNewestReleaseKeepsTheWorkingPairInsteadOfALowerPreference() {
+        val rules = AutoPicks.parse(manifest)!!
+        val newest = twoDd.first { it.key == DriverPairs.ddTurnip("DD-Turnip-v1.4.2") }
+        val bad = setOf(AutoDriverTrial.release(newest))
+        val older = DriverPairs.ddTurnip("DD-Turnip-v1.2.0")
+        assertEquals(older, DriverPairs.recommendedKey(gpu(650), twoDd, rules, bad = bad, active = older))
+        assertEquals(DriverPairs.BANNER, DriverPairs.recommendedKey(gpu(650), twoDd, rules, bad = bad))
+        assertEquals(DriverPairs.BANNER, DriverPairs.recommendedKey(gpu(650), twoDd, rules, bad = bad, active = DriverPairs.BANNER))
+    }
+
+    @Test fun theActivePairNeverHoldsBackAnUpgradeOrABetterPreference() {
+        val rules = AutoPicks.parse(manifest)!!
+        val newest = DriverPairs.ddTurnip("DD-Turnip-v1.4.2")
+        assertEquals(newest, DriverPairs.recommendedKey(gpu(650), twoDd, rules, active = DriverPairs.ddTurnip("DD-Turnip-v1.2.0")))
+        assertEquals(newest, DriverPairs.recommendedKey(gpu(650), twoDd, rules, active = DriverPairs.BANNER))
+        assertEquals(newest, DriverPairs.recommendedKey(gpu(650), twoDd, rules, active = "wn-p"))
+    }
+
+    @Test fun anActivePairMarkedBadIsReplaced() {
+        val rules = AutoPicks.parse(manifest)!!
+        val bad = twoDd.filter { it.key.startsWith(DriverPairs.DD_TURNIP) }.map { AutoDriverTrial.release(it) }.toSet()
+        assertEquals(DriverPairs.BANNER, DriverPairs.recommendedKey(gpu(650), twoDd, rules, bad = bad, active = DriverPairs.ddTurnip("DD-Turnip-v1.2.0")))
+    }
+
     @Test fun systemDriverRulesOnlyMatchAKnownBlob() {
         val rules = AutoPicks.parse(manifest)!!
         assertEquals(DriverPairs.BANNER, DriverPairs.recommendedKey(gpu(740), pairs, rules, blob = 744))

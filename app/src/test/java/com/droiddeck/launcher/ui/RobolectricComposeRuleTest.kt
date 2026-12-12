@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -21,6 +22,13 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
 class RobolectricComposeRuleTest {
+    @Before
+    fun drainDispatchFromEarlierTests() {
+        // Robolectric resets the queues, but Compose can keep the same dispatcher.
+        resumeDroppedUiDispatch()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+    }
+
     private fun dropPendingUiDispatch() {
         val ui = UiDispatch()
         ui.handler.removeCallbacksAndMessages(null)
