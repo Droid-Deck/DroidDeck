@@ -83,6 +83,21 @@ class StoreLanguageTest {
     }
 
     @Test
+    fun ubisoftTagsNameTheRegionItsClientExpects() {
+        assertEquals("zh-CN", StoreLanguage.ubisoftTag("zh-Hans"))
+        assertEquals("zh-CN", StoreLanguage.ubisoftTag("zh-CN"))
+        assertEquals("zh-TW", StoreLanguage.ubisoftTag("zh-Hant"))
+        assertEquals("zh-TW", StoreLanguage.ubisoftTag("zh-HK"))
+        assertEquals("pt-BR", StoreLanguage.ubisoftTag("pt-BR"))
+        assertEquals("pt-PT", StoreLanguage.ubisoftTag("pt"))
+        assertEquals("es-419", StoreLanguage.ubisoftTag("es-419"))
+        assertEquals("es-ES", StoreLanguage.ubisoftTag("es-ES"))
+        assertEquals("ja-JP", StoreLanguage.ubisoftTag("ja"))
+        assertEquals("de-DE", StoreLanguage.ubisoftTag("de"))
+        assertEquals("en-US", StoreLanguage.ubisoftTag(""))
+    }
+
+    @Test
     fun selectableStoresAreGogAndEpic() {
         assertTrue(StoreLanguage.selectable(Store.GOG))
         assertTrue(StoreLanguage.selectable(Store.EPIC))
