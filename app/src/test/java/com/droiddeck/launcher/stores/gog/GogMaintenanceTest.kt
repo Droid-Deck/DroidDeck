@@ -270,9 +270,20 @@ class GogMaintenanceTest {
         val game = snapshot.files.getJSONObject(1)
         assertEquals("Data/World/Levels/Raycap/Raycap.snd", game.getString("path"))
         assertEquals(384206096L, game.getLong("offset"))
-        assertEquals("1207658940/main.bin", game.getString("remotePath"))
+        assertEquals("main.bin", game.getString("remotePath"))
+        assertEquals("main.bin", support.getString("remotePath"))
         assertTrue(requested.drop(1).all { "/1207658940/windows/31847977/" in it })
         GogFiles.validate(snapshot.files, temporary.newFolder())
+        val secureLink = "https://cdn.example.invalid/token=abc/content-system/v1/depots/1207658940/windows/31847977/"
+        assertEquals(listOf("${secureLink}main.bin"), GogFallback.endpoints(JSONObject().put("1207658940", JSONArray().put(secureLink)),
+            game.getString("product"), game.getString("remotePath")))
+    }
+
+    @Test fun onlyRelativeGenerationOneUrlsAreReducedToTheirFileName() {
+        assertEquals("main.bin", GogContent.remotePath("1207663863/main.bin?expires=1", 1))
+        assertEquals("https://cdn.example.invalid/1207663863/main.bin", GogContent.remotePath("https://cdn.example.invalid/1207663863/main.bin?expires=1", 1))
+        assertEquals("1207663863/main.bin", GogContent.remotePath("1207663863/main.bin", 2))
+        assertEquals("", GogContent.remotePath("", 1))
     }
 
     @Test fun multipartPatchNamesVersionsLanguageAndChecksumsSurviveParsing() {

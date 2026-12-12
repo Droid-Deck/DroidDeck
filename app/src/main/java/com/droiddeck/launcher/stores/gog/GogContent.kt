@@ -136,7 +136,7 @@ internal object GogContent {
                 val file = JSONObject().put("path", path).put("size", size).put("directory", directory)
                     .put("md5", entry.optString("md5").ifBlank { entry.optString("hash") }.takeIf { it.matches(Regex("[a-fA-F0-9]{32}")) }.orEmpty())
                     .put("sha256", entry.optString("sha256")).put("chunks", chunks).put("product", product)
-                    .put("offset", entry.optLong("offset")).put("remotePath", entry.optString("url").substringBefore('?'))
+                    .put("offset", entry.optLong("offset")).put("remotePath", remotePath(entry.optString("url"), build.generation))
                 val position = if (build.generation == 2) overlayPositions.putIfAbsent(path, files.length()) else null
                 if (position == null) files.put(file) else {
                     require(files.getJSONObject(position).getBoolean("directory") == directory)
@@ -147,6 +147,10 @@ internal object GogContent {
         check(files.length() > 0) { "GOG build contains no matching files" }
         return old.copy(source = "depot", generation = build.generation, build = build.id, version = build.version,
             branch = build.branch, language = resolvedLanguage, manifest = sanitize(manifest), files = files, products = products.toList(), verified = true)
+    }
+
+    fun remotePath(url: String, generation: Int): String = url.substringBefore('?').let {
+        if (generation == 1 && !it.startsWith("https://")) it.substringAfterLast('/') else it
     }
 
     fun languageSelected(list: List<String>, selected: String): Boolean = list.any { it.equals("Neutral", true) } || StoreLanguage.depotMatchesResolved(list.toTypedArray(), selected)

@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptativo %1$d</string>
+    <string name="frame_gen_adaptive">Adaptativo</string>
     <string name="lsfg_needs_steam">Requer o Lossless Scaling na Steam</string>
     <string name="lsfg_problem_failed">O LSFG não conseguiu preparar os shaders a partir do Lossless.dll</string>
     <string name="lsfg_npu_title">Usar a NPU</string>
@@ -3976,6 +3977,7 @@
     <string name="stores_owned_in_library">Jogos comprados na Biblioteca</string>
     <string name="library_filter_added">Adicionados</string>
     <string name="library_filter">Filtro</string>
+    <string name="library_random">Jogo aleatório</string>
     <string name="library_filter_installed">Só instalados</string>
     <string name="library_filter_all_owned">Todos os jogos que você tem</string>
     <string name="library_no_installed_matches">Nenhum jogo instalado corresponde a estes filtros.</string>
@@ -4285,4 +4287,12 @@
     <string name="shader_prep_start">Preparar</string>
     <string name="shader_prep_preparing">Preparando shaders</string>
     <string name="shader_prep_clear">Limpar cache de shaders</string>
+    <string name="display_upscale_order">Ordem do upscale</string>
+    <string name="display_upscale_order_before">Antes de gerar quadros</string>
+    <string name="display_upscale_order_after">Depois de gerar quadros</string>
+    <string name="display_upscale_order_auto_after">No Automático, o upscale ocorre atualmente depois da geração de quadros (antes dela enquanto a imagem do jogo estiver em HDR).</string>
+    <string name="display_upscale_order_auto_before">No Automático, o upscale ocorre atualmente antes da geração de quadros.</string>
+    <string name="display_upscale_order_rule_after">Com o filtro e a geração de quadros das configurações padrão, no Automático o upscale ocorre depois da geração de quadros, e antes dela quando há um efeito de tela ativado, a imagem do jogo está em HDR ou há uma exibição em VR, em 3D lado a lado ou em tela virtual ativa.</string>
+    <string name="display_upscale_order_rule_before">Com o filtro e a geração de quadros das configurações padrão, no Automático o upscale ocorre antes da geração de quadros.</string>
+    <string name="display_upscale_order_note">Antes: faz o upscale de cada quadro do jogo uma vez, antes da geração de quadros. Depois: executa a geração de quadros na resolução do jogo e faz o upscale de cada quadro de saída. Ignorado quando há efeitos de tela de pós-processamento ativos, a imagem do jogo está em HDR ou há uma exibição em VR, em 3D lado a lado ou em tela virtual ativa.</string>
 </resources>

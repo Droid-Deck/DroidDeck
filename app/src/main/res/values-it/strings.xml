@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG adattivo %1$d</string>
+    <string name="frame_gen_adaptive">Adattivo</string>
     <string name="lsfg_needs_steam">Richiede Lossless Scaling su Steam</string>
     <string name="lsfg_problem_failed">LSFG non è riuscito a preparare gli shader da Lossless.dll</string>
     <string name="lsfg_npu_title">Usa la NPU</string>
@@ -3951,6 +3952,7 @@
     <string name="stores_owned_in_library">Giochi posseduti nella Libreria</string>
     <string name="library_filter_added">Aggiunti</string>
     <string name="library_filter">Filtro</string>
+    <string name="library_random">Gioco casuale</string>
     <string name="library_filter_installed">Solo installati</string>
     <string name="library_filter_all_owned">Tutti i giochi posseduti</string>
     <string name="library_no_installed_matches">Nessun gioco installato corrisponde a questi filtri.</string>
@@ -4277,4 +4279,12 @@
     <string name="shader_prep_start">Prepara</string>
     <string name="shader_prep_preparing">Preparazione shader</string>
     <string name="shader_prep_clear">Cancella cache degli shader</string>
+    <string name="display_upscale_order">Ordine di upscaling</string>
+    <string name="display_upscale_order_before">Prima di generare i frame</string>
+    <string name="display_upscale_order_after">Dopo aver generato i frame</string>
+    <string name="display_upscale_order_auto_after">Auto esegue attualmente l\'upscaling dopo la generazione di frame (prima di essa finché l\'immagine del gioco è in HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto esegue attualmente l\'upscaling prima della generazione di frame.</string>
+    <string name="display_upscale_order_rule_after">Con il filtro e la generazione di frame predefiniti, Auto esegue l\'upscaling dopo la generazione di frame, e prima di essa quando è attivo un effetto schermo, l\'immagine del gioco è in HDR o è attiva una visualizzazione VR, in 3D affiancato o su schermo virtuale.</string>
+    <string name="display_upscale_order_rule_before">Con il filtro e la generazione di frame predefiniti, Auto esegue l\'upscaling prima della generazione di frame.</string>
+    <string name="display_upscale_order_note">Prima: esegue l\'upscaling di ogni frame del gioco una sola volta, prima della generazione di frame. Dopo: esegue la generazione di frame alla risoluzione del gioco e l\'upscaling di ogni frame di output. Ignorato quando sono attivi effetti schermo di post-processing, l\'immagine del gioco è in HDR o è attiva una visualizzazione VR, in 3D affiancato o su schermo virtuale.</string>
 </resources>

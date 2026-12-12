@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">この端末では Mali ブリッジが映像を表示できなかったため、代わりに Mali (Venus) を使用しています。</string>
+</resources>

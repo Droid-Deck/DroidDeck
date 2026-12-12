@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Адаптивный %1$d</string>
+    <string name="frame_gen_adaptive">Адаптивный</string>
     <string name="lsfg_needs_steam">Требуется Lossless Scaling из Steam</string>
     <string name="lsfg_problem_failed">LSFG не удалось подготовить шейдеры из Lossless.dll</string>
     <string name="lsfg_npu_title">Использовать NPU</string>
@@ -3992,6 +3993,7 @@
     <string name="stores_owned_in_library">Ваши игры в библиотеке</string>
     <string name="library_filter_added">Добавленные</string>
     <string name="library_filter">Фильтр</string>
+    <string name="library_random">Случайная игра</string>
     <string name="library_filter_installed">Только установленные</string>
     <string name="library_filter_all_owned">Все ваши игры</string>
     <string name="library_no_installed_matches">Нет установленных игр, подходящих под эти фильтры.</string>
@@ -4319,4 +4321,12 @@
     <string name="shader_prep_start">Подготовить</string>
     <string name="shader_prep_preparing">Подготовка шейдеров</string>
     <string name="shader_prep_clear">Очистить кеш шейдеров</string>
+    <string name="display_upscale_order">Порядок масштабирования</string>
+    <string name="display_upscale_order_before">До генерации кадров</string>
+    <string name="display_upscale_order_after">После генерации кадров</string>
+    <string name="display_upscale_order_auto_after">«Авто» сейчас масштабирует после генерации кадров (до неё, пока изображение игры в HDR).</string>
+    <string name="display_upscale_order_auto_before">«Авто» сейчас масштабирует до генерации кадров.</string>
+    <string name="display_upscale_order_rule_after">С фильтром и генерацией кадров из настроек по умолчанию «Авто» масштабирует после генерации кадров, а до неё, если включён экранный эффект, изображение игры в HDR или включён показ в VR, в стереопаре 3D либо на виртуальном экране.</string>
+    <string name="display_upscale_order_rule_before">С фильтром и генерацией кадров из настроек по умолчанию «Авто» масштабирует до генерации кадров.</string>
+    <string name="display_upscale_order_note">«До» масштабирует каждый кадр игры один раз, до генерации кадров. «После» выполняет генерацию кадров в разрешении игры и масштабирует каждый выводимый кадр. Игнорируется, если активны экранные эффекты постобработки, изображение игры в HDR или включён показ в VR, в стереопаре 3D либо на виртуальном экране.</string>
 </resources>

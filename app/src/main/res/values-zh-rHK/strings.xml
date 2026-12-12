@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG 自適應 %1$d</string>
+    <string name="frame_gen_adaptive">自適應</string>
     <string name="lsfg_needs_steam">需要 Steam 上的 Lossless Scaling</string>
     <string name="lsfg_problem_failed">LSFG 無法從 Lossless.dll 準備著色器</string>
     <string name="lsfg_npu_title">使用 NPU</string>
@@ -3883,6 +3884,7 @@
     <string name="stores_owned_in_library">收藏庫中已擁有的遊戲</string>
     <string name="library_filter_added">已加入</string>
     <string name="library_filter">篩選</string>
+    <string name="library_random">隨機選擇遊戲</string>
     <string name="library_filter_installed">僅限已安裝</string>
     <string name="library_filter_all_owned">所有擁有的遊戲</string>
     <string name="library_no_installed_matches">沒有符合這些篩選條件的已安裝遊戲。</string>
@@ -4208,4 +4210,12 @@
     <string name="shader_prep_start">準備</string>
     <string name="shader_prep_preparing">正在準備著色器</string>
     <string name="shader_prep_clear">清除著色器快取</string>
+    <string name="display_upscale_order">放大順序</string>
+    <string name="display_upscale_order_before">幀生成前</string>
+    <string name="display_upscale_order_after">幀生成後</string>
+    <string name="display_upscale_order_auto_after">「自動」目前在幀生成後放大（遊戲畫面為 HDR 時改為在幀生成前）。</string>
+    <string name="display_upscale_order_auto_before">「自動」目前在幀生成前放大。</string>
+    <string name="display_upscale_order_rule_after">使用預設的濾鏡和幀生成時，「自動」會在幀生成後放大；開啟畫面效果、遊戲畫面為 HDR，或畫面以 VR、左右並排 3D 或虛擬螢幕方式顯示時，則在幀生成前放大。</string>
+    <string name="display_upscale_order_rule_before">使用預設的濾鏡和幀生成時，「自動」會在幀生成前放大。</string>
+    <string name="display_upscale_order_note">「幀生成前」會在幀生成之前將每個遊戲幀放大一次。「幀生成後」會以遊戲解像度運行幀生成，再放大每個輸出幀。後處理畫面效果生效、遊戲畫面為 HDR，或畫面以 VR、左右並排 3D 或虛擬螢幕方式顯示時，此設定會被忽略。</string>
 </resources>
