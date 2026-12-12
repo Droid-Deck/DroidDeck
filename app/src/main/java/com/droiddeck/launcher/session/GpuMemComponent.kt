@@ -62,7 +62,7 @@ class GpuMemComponent(private val file: File, private val root: File) : SessionP
         File("/proc").list()?.filter { it.isNotEmpty() && it.all(Char::isDigit) }.orEmpty()
 
     private fun kgslMappedKb(pid: String): Long? =
-        runCatching { File("/proc/$pid/maps").useLines(MemoryReadout::gpuMappedKb) }.getOrNull()
+        runCatching { File("/proc/$pid/maps").useLines { maps -> MemoryReadout.gpuMappedKb(maps) } }.getOrNull()
 
     private fun write(bytes: Long) {
         try {
