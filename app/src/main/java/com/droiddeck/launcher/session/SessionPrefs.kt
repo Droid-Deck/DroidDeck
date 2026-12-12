@@ -414,6 +414,12 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("railLabels", show).apply()
     }
 
+    fun discordPresence(context: Context): Boolean = prefs(context).getBoolean("discordPresence", false)
+
+    fun setDiscordPresence(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("discordPresence", on).apply()
+    }
+
     fun developerTools(context: Context): Boolean =
         prefs(context).getBoolean("developerTools", com.droiddeck.launcher.agent.AgentAccess.commandsEnabled(context))
 

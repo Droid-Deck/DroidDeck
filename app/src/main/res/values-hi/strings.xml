@@ -1381,6 +1381,10 @@
     <string name="setup_frost_card_transparency_hint">कार्ड के पार वॉलपेपर कितना दिखता है।</string>
     <string name="setup_low_storage_warning">स्टोरेज कम होने पर चेतावनी दें</string>
     <string name="setup_low_storage_warning_hint">खाली जगह 10 GB से कम होने पर Steam शुरू करने से पहले पूछें।</string>
+    <string name="setup_discord_presence">Discord पर मेरा गेम दिखाएँ</string>
+    <string name="setup_discord_presence_hint">आपका Discord स्टेटस दिखाता है कि आप सत्र में क्या खेल रहे हैं। इस डिवाइस पर Discord ऐप इंस्टॉल और साइन इन होना चाहिए।</string>
+    <string name="discord_presence_steam">Steam में</string>
+    <string name="discord_presence_desktop">डेस्कटॉप पर</string>
     <string name="ctrl_layout">लेआउट</string>
     <string name="ctrl_edit">संपादित करें</string>
     <string name="ctrl_reset">रीसेट करें</string>

@@ -1395,6 +1395,10 @@
     <string name="setup_frost_card_transparency_hint">Наскільки шпалери просвічують крізь картки.</string>
     <string name="setup_low_storage_warning">Попереджати про брак місця</string>
     <string name="setup_low_storage_warning_hint">Питати перед запуском Steam, якщо вільно менше 10 ГБ.</string>
+    <string name="setup_discord_presence">Показувати мою гру в Discord</string>
+    <string name="setup_discord_presence_hint">Ваш статус у Discord показує, у що ви граєте в сеансі. Потрібно, щоб застосунок Discord був встановлений на цьому пристрої і ви увійшли в нього.</string>
+    <string name="discord_presence_steam">У Steam</string>
+    <string name="discord_presence_desktop">На робочому столі</string>
     <string name="ctrl_layout">Розкладка</string>
     <string name="ctrl_edit">Змінити</string>
     <string name="ctrl_reset">Скинути</string>

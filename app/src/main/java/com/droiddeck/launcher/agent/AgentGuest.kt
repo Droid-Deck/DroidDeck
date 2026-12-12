@@ -21,6 +21,9 @@ object AgentGuest {
 
     var focusRevision by mutableIntStateOf(0)
         @androidx.annotation.VisibleForTesting internal set
+
+    /** Called on the observer's thread whenever the window in front of the session changes. */
+    @Volatile var focusChanged: (() -> Unit)? = null
     var steamKeyboard by mutableStateOf(false)
         private set
     var desktopTextField by mutableStateOf(false)
@@ -166,6 +169,7 @@ object AgentGuest {
             lastFocusKey = key
         }
         main.post { focusRevision++ }
+        focusChanged?.invoke()
         SessionEvents.record("focus.changed", fields + ("seq" to snapshot.optInt("seq")))
         if (snapshot.has("focusedApp")) snapshot.optLong("focusedApp").takeIf { it > 0 }?.let { onGameFocus?.invoke(it) }
     }
