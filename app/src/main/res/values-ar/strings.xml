@@ -4380,7 +4380,7 @@
     <string name="steam_store_session_wait">أوقف تنزيل Steam مؤقتًا أولاً</string>
     <string name="steam_store_linux_build">تثبّت هذه اللعبة إصدار Linux الخاص بها. ثبّتها من Steam.</string>
     <string name="game_zoom_title">تكبير اللعبة</string>
-    <string name="game_zoom_hint">اضبط تكبير اللعبة من 100% إلى 300%</string>
+    <string name="game_zoom_hint" formatted="false">اضبط تكبير اللعبة من 100% إلى 300%</string>
     <string name="glasses_shortcut_group">اختصار داخل اللعبة</string>
     <string name="glasses_show_shortcut">إظهار اختصار النظارات الذكية</string>
     <string name="glasses_show_shortcut_hint">إظهار زر النظارات الذكية العائم فوق اللعبة.</string>
@@ -4400,6 +4400,27 @@
     <string name="shader_prep_start">تحضير</string>
     <string name="shader_prep_preparing">جارٍ تحضير المظللات</string>
     <string name="shader_prep_clear">مسح ذاكرة المظللات المؤقتة</string>
+    <string name="sources_component_title">مصادر المكوّنات</string>
+    <string name="sources_updates_title">مصادر التحديثات</string>
+    <string name="sources_repository">مالك/مستودع على GitHub</string>
+    <string name="sources_catalog_branch">فرع الكتالوج (اختياري)</string>
+    <string name="sources_catalog_branch_default">اترك الحقل فارغًا لاستخدام الفرع الافتراضي للمستودع.</string>
+    <string name="sources_add">إضافة مستودع</string>
+    <string name="sources_remove">إزالة %1$s</string>
+    <string name="sources_hide">إخفاء %1$s</string>
+    <string name="sources_show">إظهار %1$s</string>
+    <string name="sources_save">حفظ</string>
+    <string name="sources_saving">جارٍ الحفظ…</string>
+    <string name="sources_hidden_note">إخفاء المصادر يوقف التحقق منها ويخفي التنزيلات المتاحة. تظل المكوّنات التي نُزّلت متاحة.</string>
+    <string name="sources_load_error">تعذّرت قراءة مصادر المستودعات. أغلق هذه القائمة وحاول مجددًا.</string>
+    <string name="sources_github_rate_limited">يحدّ GitHub من معدل تحديث المصادر. حاول مجددًا لاحقًا.</string>
+    <string name="sources_update_catalog_missing">لم يُعثر على المصدر أو كتالوج تحديثاته. استخدم مستودعًا عامًا ينشر catalog.json في فرعه الافتراضي أو الفرع المحدد.</string>
+    <string name="sources_save_error">تعذّر حفظ مصادر المستودعات. تحقّق من المساحة المتاحة على جهازك وحاول مجددًا.</string>
+    <string name="sources_duplicate_repository">تعذّر حفظ مصادر المستودعات. تحقّق من عدم تكرار المستودعات وحاول مجددًا.</string>
+    <string name="sources_invalid_repository">استخدم الصيغة owner/repository أو رابط HTTPS لمستودع على GitHub.</string>
+    <string name="sources_invalid_catalog_branch">أدخل اسم فرع Git صالحًا أو اترك الحقل فارغًا لاستخدام الفرع الافتراضي.</string>
+    <string name="sources_update_from">التحديث من</string>
+    <string name="sources_selected_unavailable">المصدر المحدد مخفي أو محذوف</string>
     <string name="display_upscale_order">ترتيب التكبير</string>
     <string name="display_upscale_order_before">قبل توليد الإطارات</string>
     <string name="display_upscale_order_after">بعد توليد الإطارات</string>

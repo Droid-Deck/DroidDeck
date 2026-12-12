@@ -4190,7 +4190,7 @@
     <string name="steam_store_session_wait">Jeda unduhan Steam terlebih dahulu</string>
     <string name="steam_store_linux_build">Game ini memasang versi Linux-nya. Pasang dari Steam.</string>
     <string name="game_zoom_title">Zoom game</string>
-    <string name="game_zoom_hint">Sesuaikan pembesaran game dari 100% hingga 300%</string>
+    <string name="game_zoom_hint" formatted="false">Sesuaikan pembesaran game dari 100% hingga 300%</string>
     <string name="glasses_shortcut_group">Pintasan dalam game</string>
     <string name="glasses_show_shortcut">Tampilkan pintasan Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Tampilkan tombol Smart Glasses mengambang di atas game.</string>
@@ -4210,6 +4210,27 @@
     <string name="shader_prep_start">Siapkan</string>
     <string name="shader_prep_preparing">Menyiapkan shader</string>
     <string name="shader_prep_clear">Hapus cache shader</string>
+    <string name="sources_component_title">Sumber komponen</string>
+    <string name="sources_updates_title">Sumber pembaruan</string>
+    <string name="sources_repository">Pemilik/repositori GitHub</string>
+    <string name="sources_catalog_branch">Cabang katalog (opsional)</string>
+    <string name="sources_catalog_branch_default">Kosongkan untuk menggunakan cabang bawaan repositori.</string>
+    <string name="sources_add">Tambahkan repositori</string>
+    <string name="sources_remove">Hapus %1$s</string>
+    <string name="sources_hide">Sembunyikan %1$s</string>
+    <string name="sources_show">Tampilkan %1$s</string>
+    <string name="sources_save">Simpan</string>
+    <string name="sources_saving">Menyimpan…</string>
+    <string name="sources_hidden_note">Sumber tersembunyi tidak diperiksa dan unduhannya tidak ditampilkan. Komponen yang sudah diunduh tetap tersedia.</string>
+    <string name="sources_load_error">Tidak dapat membaca sumber repositori. Tutup menu ini dan coba lagi.</string>
+    <string name="sources_github_rate_limited">GitHub membatasi frekuensi pemuatan ulang sumber. Coba lagi nanti.</string>
+    <string name="sources_update_catalog_missing">Sumber ini atau katalog pembaruannya tidak ditemukan. Gunakan repositori publik yang menerbitkan catalog.json di cabang bawaan atau cabang yang dipilih.</string>
+    <string name="sources_save_error">Tidak dapat menyimpan sumber repositori. Periksa ruang penyimpanan yang tersedia, lalu coba lagi.</string>
+    <string name="sources_duplicate_repository">Tidak dapat menyimpan sumber repositori. Periksa apakah ada repositori duplikat dan coba lagi.</string>
+    <string name="sources_invalid_repository">Gunakan owner/repository atau URL HTTPS repositori GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Masukkan nama cabang Git yang valid atau kosongkan untuk menggunakan cabang bawaan.</string>
+    <string name="sources_update_from">Perbarui dari</string>
+    <string name="sources_selected_unavailable">Sumber yang dipilih disembunyikan atau telah dihapus</string>
     <string name="display_upscale_order">Urutan upscale</string>
     <string name="display_upscale_order_before">Sebelum pembuatan frame</string>
     <string name="display_upscale_order_after">Setelah pembuatan frame</string>

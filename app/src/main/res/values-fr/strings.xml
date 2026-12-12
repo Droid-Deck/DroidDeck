@@ -4259,7 +4259,7 @@
     <string name="steam_store_session_wait">Mettez d\'abord en pause le téléchargement Steam</string>
     <string name="steam_store_linux_build">Ce jeu installe sa version Linux. Installez-le depuis Steam.</string>
     <string name="game_zoom_title">Zoom du jeu</string>
-    <string name="game_zoom_hint">Réglez le grossissement du jeu de 100 % à 300 %</string>
+    <string name="game_zoom_hint" formatted="false">Réglez le grossissement du jeu de 100 % à 300 %</string>
     <string name="glasses_shortcut_group">Raccourci en jeu</string>
     <string name="glasses_show_shortcut">Afficher le raccourci Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Afficher le bouton flottant Smart Glasses par-dessus le jeu.</string>
@@ -4279,6 +4279,27 @@
     <string name="shader_prep_start">Préparer</string>
     <string name="shader_prep_preparing">Préparation des shaders</string>
     <string name="shader_prep_clear">Vider le cache des shaders</string>
+    <string name="sources_component_title">Sources des composants</string>
+    <string name="sources_updates_title">Sources de mises à jour</string>
+    <string name="sources_repository">Propriétaire/dépôt GitHub</string>
+    <string name="sources_catalog_branch">Branche du catalogue (facultatif)</string>
+    <string name="sources_catalog_branch_default">Laissez ce champ vide pour utiliser la branche par défaut du dépôt.</string>
+    <string name="sources_add">Ajouter un dépôt</string>
+    <string name="sources_remove">Retirer %1$s</string>
+    <string name="sources_hide">Masquer %1$s</string>
+    <string name="sources_show">Afficher %1$s</string>
+    <string name="sources_save">Enregistrer</string>
+    <string name="sources_saving">Enregistrement…</string>
+    <string name="sources_hidden_note">Les sources masquées ne sont pas vérifiées et leurs téléchargements disponibles ne sont pas affichés. Les composants déjà téléchargés restent disponibles.</string>
+    <string name="sources_load_error">Impossible de lire les sources des dépôts. Fermez ce menu et réessayez.</string>
+    <string name="sources_github_rate_limited">GitHub limite la fréquence d’actualisation des sources. Réessayez plus tard.</string>
+    <string name="sources_update_catalog_missing">Impossible de trouver cette source ou son catalogue de mises à jour. Utilisez un dépôt public qui publie catalog.json sur sa branche par défaut ou sur la branche sélectionnée.</string>
+    <string name="sources_save_error">Impossible d’enregistrer les sources des dépôts. Vérifiez l’espace de stockage disponible, puis réessayez.</string>
+    <string name="sources_duplicate_repository">Impossible d’enregistrer les sources des dépôts. Vérifiez qu’aucun dépôt ne figure en double, puis réessayez.</string>
+    <string name="sources_invalid_repository">Utilisez owner/repository ou l’URL HTTPS d’un dépôt GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Saisissez un nom de branche Git valide ou laissez le champ vide pour utiliser la branche par défaut.</string>
+    <string name="sources_update_from">Mettre à jour depuis</string>
+    <string name="sources_selected_unavailable">La source sélectionnée est masquée ou a été retirée</string>
     <string name="display_upscale_order">Ordre de mise à l\'échelle</string>
     <string name="display_upscale_order_before">Avant génération d\'images</string>
     <string name="display_upscale_order_after">Après génération d\'images</string>

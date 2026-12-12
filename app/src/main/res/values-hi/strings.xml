@@ -4220,7 +4220,7 @@
     <string name="steam_store_session_wait">पहले Steam डाउनलोड रोकें</string>
     <string name="steam_store_linux_build">यह गेम अपना Linux संस्करण इंस्टॉल करता है। इसे Steam से इंस्टॉल करें।</string>
     <string name="game_zoom_title">गेम ज़ूम</string>
-    <string name="game_zoom_hint">गेम का ज़ूम 100% से 300% तक समायोजित करें</string>
+    <string name="game_zoom_hint" formatted="false">गेम का ज़ूम 100% से 300% तक समायोजित करें</string>
     <string name="glasses_shortcut_group">गेम में शॉर्टकट</string>
     <string name="glasses_show_shortcut">Smart Glasses शॉर्टकट दिखाएँ</string>
     <string name="glasses_show_shortcut_hint">गेम के ऊपर तैरता हुआ Smart Glasses बटन दिखाएँ।</string>
@@ -4240,6 +4240,27 @@
     <string name="shader_prep_start">तैयार करें</string>
     <string name="shader_prep_preparing">शेडर तैयार हो रहे हैं</string>
     <string name="shader_prep_clear">शेडर कैश हटाएँ</string>
+    <string name="sources_component_title">कंपोनेंट के स्रोत</string>
+    <string name="sources_updates_title">अपडेट के स्रोत</string>
+    <string name="sources_repository">GitHub का मालिक/रिपॉज़िटरी</string>
+    <string name="sources_catalog_branch">कैटलॉग की ब्रांच (वैकल्पिक)</string>
+    <string name="sources_catalog_branch_default">रिपॉज़िटरी की डिफ़ॉल्ट ब्रांच इस्तेमाल करने के लिए इसे खाली छोड़ें।</string>
+    <string name="sources_add">रिपॉज़िटरी जोड़ें</string>
+    <string name="sources_remove">%1$s हटाएँ</string>
+    <string name="sources_hide">%1$s छिपाएँ</string>
+    <string name="sources_show">%1$s दिखाएँ</string>
+    <string name="sources_save">सेव करें</string>
+    <string name="sources_saving">सेव हो रहा है…</string>
+    <string name="sources_hidden_note">छिपाए गए स्रोतों की जाँच नहीं होती और उनके उपलब्ध डाउनलोड नहीं दिखते। डाउनलोड किए गए कंपोनेंट उपलब्ध रहते हैं।</string>
+    <string name="sources_load_error">रिपॉज़िटरी के स्रोत नहीं पढ़े जा सके। यह मेन्यू बंद करके फिर कोशिश करें।</string>
+    <string name="sources_github_rate_limited">GitHub स्रोतों को रीफ़्रेश करने की दर सीमित कर रहा है। बाद में फिर कोशिश करें।</string>
+    <string name="sources_update_catalog_missing">यह स्रोत या इसका अपडेट कैटलॉग नहीं मिला। ऐसी सार्वजनिक रिपॉज़िटरी इस्तेमाल करें जो डिफ़ॉल्ट या चुनी गई ब्रांच पर catalog.json प्रकाशित करती हो।</string>
+    <string name="sources_save_error">रिपॉज़िटरी के स्रोत सेव नहीं किए जा सके। डिवाइस पर उपलब्ध स्टोरेज देखें और फिर कोशिश करें।</string>
+    <string name="sources_duplicate_repository">रिपॉज़िटरी के स्रोत सेव नहीं किए जा सके। देखें कि कोई रिपॉज़िटरी दो बार तो नहीं जोड़ी गई है और फिर कोशिश करें।</string>
+    <string name="sources_invalid_repository">owner/repository या GitHub रिपॉज़िटरी का HTTPS URL इस्तेमाल करें।</string>
+    <string name="sources_invalid_catalog_branch">Git ब्रांच का मान्य नाम डालें या डिफ़ॉल्ट ब्रांच इस्तेमाल करने के लिए इसे खाली छोड़ें।</string>
+    <string name="sources_update_from">इस स्रोत से अपडेट करें</string>
+    <string name="sources_selected_unavailable">चुना गया स्रोत छिपा हुआ है या हटा दिया गया है</string>
     <string name="display_upscale_order">अपस्केल क्रम</string>
     <string name="display_upscale_order_before">फ़्रेम जनरेशन से पहले</string>
     <string name="display_upscale_order_after">फ़्रेम जनरेशन के बाद</string>

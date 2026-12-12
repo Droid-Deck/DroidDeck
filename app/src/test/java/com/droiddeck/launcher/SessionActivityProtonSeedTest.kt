@@ -22,10 +22,11 @@ class SessionActivityProtonSeedTest {
 
     @Test fun theSessionInstallsTheProtonItsStartCheckWaitsFor() {
         val needed = File("src/main/java/com/droiddeck/launcher/runtime/DesktopCatalog.kt").readText()
-        assertTrue(Regex("""fun protonSeedNeeded[^=]*=\s*if \(\S*ownProtonFirst\(context\)\) ownProtonMissing\(context\)""").containsMatchIn(needed))
+        assertTrue(Regex("""fun protonSeedNeeded[^=]*=\s*if \(useOwnProtonSeed\(context\)\) ownProtonMissing\(context\)""").containsMatchIn(needed))
+        assertTrue(needed.contains("ownSourceVisible(context) || !ownProtonMissing(context)"))
 
         val install = body("SessionActivity.kt", "private fun installProton(")
-        val route = install.indexOf("ownProtonFirst(this)) return installOwnProton()")
+        val route = install.indexOf("useOwnProtonSeed(this)) return installOwnProton()")
         assertTrue("installProton must install DroidDeck-Proton when ownProtonFirst is on", route >= 0)
         assertTrue("the Valve Proton seed must only be fetched after the ownProtonFirst route",
             route < install.indexOf("STEAM_SEED_URL"))
@@ -56,28 +57,39 @@ class SessionActivityProtonSeedTest {
     @Test fun stoppingStartupCancelsMetadataAndChecksumRequests() {
         val file = "session/ProtonExtras.kt"
         val install = body(file, "private fun installNow(")
-        assertTrue(install.contains("releases(tool, cancelled)"))
-        assertTrue(install.contains("Downloader.downloadDirect(asset.sha512, cancelled)"))
-        val discovery = body(file, "internal fun releases(tool: Tool, cancelled:")
-        assertTrue(discovery.contains("tool.repo, page), cancelled)"))
+        assertTrue(install.contains("findLatestAsset(context, tool, cancelled)"))
+        val verification = body(file, "internal fun verifyArchive(")
+        assertTrue(verification.contains("GitHubArtifacts.readBuiltInChecksum("))
+        assertTrue(verification.contains("asset.tag, checksum, cancelled"))
+        val discovery = body(file, "private fun findLatestAsset(")
+        assertTrue(discovery.contains("GitHubArtifacts.refreshReleases(") && discovery.contains("cancelled = cancelled"))
     }
 
     @Test fun optionalSyncPacksDoNotBlockTheStartupInstall() {
         val file = "session/ProtonExtras.kt"
         val entry = body(file, "fun install(context:")
-        val install = body(file, "private fun installNow(")
+        val placement = body(file, "private fun finishPlacement(")
         assertTrue(entry.contains("installNow(context, tool, cancelled, startingSession, onProgress)"))
-        val guard = install.indexOf("if (!startingSession && EsyncPacks.enabled(context))")
-        assertTrue(guard >= 0 && guard < install.indexOf("EsyncPacks.fetchWanted("))
+        val guard = placement.indexOf("if (!startingSession && EsyncPacks.enabled(context))")
+        assertTrue(guard >= 0 && guard < placement.indexOf("EsyncPacks.fetchWanted("))
         val service = File("src/main/java/com/droiddeck/launcher/session/SessionService.kt").readText()
         assertTrue(service.contains("EsyncPacks.fetchInBackground(this, root)"))
     }
 
     @Test fun stoppingDuringVerificationDoesNotExtractTheArchive() {
         val install = body("session/ProtonExtras.kt", "private fun installNow(")
-        val verification = install.indexOf("if (!verified)")
+        val verification = install.indexOf("if (verified == null)")
         val cancel = install.indexOf("if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)", verification)
         val extraction = install.indexOf("process.start()")
         assertTrue(verification >= 0 && cancel > verification && extraction > cancel)
+    }
+
+    @Test fun aCancelledPendingRegistrationStaysRetryable() {
+        val placement = body("session/ProtonExtras.kt", "private fun finishPlacement(")
+        assertTrue(placement.contains("cancelled: BooleanSupplier? = null"))
+        val waited = placement.indexOf("val status = register.waitFor()")
+        assertTrue(waited >= 0)
+        assertTrue(placement.contains("reconcilePendingRegistration(context)"))
+        assertTrue(placement.indexOf("if (cancelled?.asBoolean == true)", waited) > waited)
     }
 }

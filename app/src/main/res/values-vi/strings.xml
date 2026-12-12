@@ -4190,7 +4190,7 @@
     <string name="steam_store_session_wait">Hãy tạm dừng tải xuống Steam trước</string>
     <string name="steam_store_linux_build">Trò chơi này cài bản dành cho Linux. Hãy cài từ Steam.</string>
     <string name="game_zoom_title">Thu phóng trò chơi</string>
-    <string name="game_zoom_hint">Điều chỉnh độ phóng đại trò chơi từ 100% đến 300%</string>
+    <string name="game_zoom_hint" formatted="false">Điều chỉnh độ phóng đại trò chơi từ 100% đến 300%</string>
     <string name="glasses_shortcut_group">Lối tắt trong trò chơi</string>
     <string name="glasses_show_shortcut">Hiển thị lối tắt Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Hiển thị nút Smart Glasses nổi phía trên trò chơi.</string>
@@ -4210,6 +4210,27 @@
     <string name="shader_prep_start">Chuẩn bị</string>
     <string name="shader_prep_preparing">Đang chuẩn bị shader</string>
     <string name="shader_prep_clear">Xóa bộ nhớ đệm shader</string>
+    <string name="sources_component_title">Nguồn thành phần</string>
+    <string name="sources_updates_title">Nguồn cập nhật</string>
+    <string name="sources_repository">Chủ sở hữu/kho lưu trữ GitHub</string>
+    <string name="sources_catalog_branch">Nhánh của danh mục (không bắt buộc)</string>
+    <string name="sources_catalog_branch_default">Để trống để dùng nhánh mặc định của kho lưu trữ.</string>
+    <string name="sources_add">Thêm kho lưu trữ</string>
+    <string name="sources_remove">Xóa %1$s</string>
+    <string name="sources_hide">Ẩn %1$s</string>
+    <string name="sources_show">Hiện %1$s</string>
+    <string name="sources_save">Lưu</string>
+    <string name="sources_saving">Đang lưu…</string>
+    <string name="sources_hidden_note">Các nguồn bị ẩn sẽ không được kiểm tra và các mục có thể tải xuống từ đó sẽ không hiển thị. Các thành phần đã tải xuống vẫn dùng được.</string>
+    <string name="sources_load_error">Không thể đọc các nguồn kho lưu trữ. Hãy đóng trình đơn này rồi thử lại.</string>
+    <string name="sources_github_rate_limited">GitHub đang giới hạn tần suất làm mới nguồn. Hãy thử lại sau.</string>
+    <string name="sources_update_catalog_missing">Không tìm thấy nguồn này hoặc danh mục cập nhật của nguồn. Hãy dùng kho lưu trữ công khai có tệp catalog.json trên nhánh mặc định hoặc nhánh đã chọn.</string>
+    <string name="sources_save_error">Không thể lưu các nguồn kho lưu trữ. Hãy kiểm tra dung lượng còn trống trên thiết bị rồi thử lại.</string>
+    <string name="sources_duplicate_repository">Không thể lưu các nguồn kho lưu trữ. Hãy kiểm tra xem có kho lưu trữ trùng lặp không rồi thử lại.</string>
+    <string name="sources_invalid_repository">Dùng định dạng owner/repository hoặc URL HTTPS của kho lưu trữ GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Nhập tên nhánh Git hợp lệ hoặc để trống để dùng nhánh mặc định.</string>
+    <string name="sources_update_from">Cập nhật từ</string>
+    <string name="sources_selected_unavailable">Nguồn đã chọn bị ẩn hoặc đã bị xóa</string>
     <string name="display_upscale_order">Thứ tự phóng to</string>
     <string name="display_upscale_order_before">Trước khi tạo khung hình</string>
     <string name="display_upscale_order_after">Sau khi tạo khung hình</string>

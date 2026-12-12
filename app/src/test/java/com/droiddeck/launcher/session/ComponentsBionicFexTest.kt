@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.artifact.RepositorySources
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -20,7 +22,7 @@ class ComponentsBionicFexTest {
     private fun proton(dir: String, valve: Boolean = false) =
         ComponentsManager.Proton(dir, dir, File("/steam/compatibilitytools.d/$dir"), "/p/$dir", "$dir-1", valve)
 
-    private fun item(file: String, release: String) = ComponentsManager.CatalogItem(file, "fex", release, "", 1, "")
+    private fun item(file: String, release: String) = ComponentsManager.CatalogItem(file, "fex", release, "", 1, "", repository = ComponentsManager.catalogRepository(release))
 
     @Test fun onlyBionicNamedPackagesFitDroidDeckBionic() {
         assertTrue(ComponentsManager.bionicFex("FEXCore-2611.1-bionic.wcp"))
@@ -100,6 +102,40 @@ class ComponentsBionicFexTest {
         assertEquals(null, ComponentsManager.twinUser(state, listOf(proton(ownTool)), "FEXCore-2611.1-bionic.wcp"))
         assertEquals(null, ComponentsManager.twinUser(state, listOf(proton(ownTool), proton(bionicTool)), "FEXCore-2610-bionic.wcp"))
         assertEquals(null, ComponentsManager.twinUser(JSONObject(), listOf(proton(bionicTool)), "FEXCore-2611.1-bionic.wcp"))
+    }
+
+    @Test fun launchAndDeletionUseTheInstalledOfficialTwinWithoutFetchingTheCatalog() {
+        val context = RuntimeEnvironment.getApplication()
+        val dir = File(context.filesDir, "components/packages").apply { mkdirs() }
+        val linux = "FEXCore-2611.1-linux.wcp"
+        val bionic = "FEXCore-2611.1-bionic.wcp"
+        fun stored(name: String, tag: String, repository: String, key: Char): File {
+            val source = RepositorySources.source(repository)
+            val file = File(dir, "${key.toString().repeat(64)}-${source.id}.wcp").apply { writeText(name) }
+            File(dir, "${file.name}.source.json").writeText(JSONObject().put("schema", 1).put("name", name)
+                .put("tag", tag).put("scope", ComponentsManager.sourceScope("fex")).put("size", file.length())
+                .put("sourceId", source.id).put("repository", repository).toString())
+            return file
+        }
+        val bionicFile = stored(bionic, ComponentsManager.DD_BIONIC, ComponentsManager.catalogRepository(ComponentsManager.DD_BIONIC), 'c')
+        val wrong = stored(linux, "FexCore-Linux", "owner/custom", 'a')
+        val official = stored(linux, "FexCore-Linux", ComponentsManager.catalogRepository("FexCore-Linux"), 'b')
+        val legacy = File(dir, linux).apply { writeText("old download") }
+        ComponentsManager.saveSources(context, "fex", ComponentsManager.sources(context, "fex").map { it.copy(hidden = true) })
+        val state = JSONObject().put("profiles", JSONObject().put("42", JSONObject().put("fex", bionicFile.name)))
+        val protons = listOf(proton(bionicTool), proton(ownTool))
+        val lookup = ComponentsManager.storedTwinLookup(context)
+        val name: (String) -> String = { ComponentsManager.storedReleaseName(context, it) }
+
+        assertEquals(bionicFile.name, ComponentsManager.launchStoredFex(context, bionicTool, bionicFile.name))
+        assertEquals(official.name, ComponentsManager.launchStoredFex(context, ownTool, bionicFile.name))
+        assertEquals(setOf(bionicFile.name, official.name), ComponentsManager.packagesInUse(state, protons, lookup, name))
+        assertEquals(ownTool, ComponentsManager.twinUser(state, protons, official.name, lookup, name)?.dir?.name)
+        assertNull(ComponentsManager.twinUser(state, protons, wrong.name, lookup, name))
+        assertTrue(official.delete())
+        assertEquals(legacy.name, ComponentsManager.launchStoredFex(context, ownTool, bionicFile.name))
+        assertTrue(legacy.delete())
+        assertNull(ComponentsManager.launchStoredFex(context, ownTool, bionicFile.name))
     }
 
     @Test fun droidDeckBionicFollowsTheNewestBionicFexAndNothingElse() {

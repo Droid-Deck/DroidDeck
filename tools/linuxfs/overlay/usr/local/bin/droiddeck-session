@@ -57,6 +57,10 @@ fi
 
 # The time from bash's own clock and strftime: no date(1) per step
 step() { local t=${EPOCHREALTIME/,/.}; local f=${t#*.}; TZ=UTC printf '== STEP %(%H:%M:%S)T.%s %s\n' "${t%.*}" "${f:0:3}" "$*"; }
+proton_source_visible() {
+  case ":${DD_HIDDEN_PROTON_TOOLS:-}:" in *":$1:"*) return 1 ;; esac
+  return 0
+}
 # Starts a long-lived program in its own Android process, which Android does not count against
 # the session's child processes (docs/phantom-processes.md); a normal background job otherwise.
 # Its pid is in $dd_spawned either way, and the ones not started as jobs in $dd_daemons, which
@@ -956,8 +960,8 @@ case $mode in
     _dd_proton_root=$steam_root
     if [ "$steam_x64" = 1 ]; then
       _dd_proton_root=$XDG_DATA_HOME/Steam
-      if ! ls -d "$_dd_proton_root"/compatibilitytools.d/GE-Proton*-aarch64 >/dev/null 2>&1 &&
-         ! grep -q '^ge' "$HOME/.dd-proton-extra" 2>/dev/null; then
+      if proton_source_visible ge && ! droiddeck-steam-x64 --has-arm64-ge "$_dd_proton_root" &&
+         ! grep -Eq '^[[:space:]]*ge([[:space:]]|$)' "$HOME/.dd-proton-extra" 2>/dev/null; then
         echo ge >> "$HOME/.dd-proton-extra"
       fi
     fi
@@ -966,9 +970,14 @@ case $mode in
       : > "$_dd_left"
       _dd_got_proton=0
       while read -r _dd_extra || [ -n "$_dd_extra" ]; do
-        case ${_dd_extra# } in ""|"#"*) continue ;; esac
+        read -r -a _dd_extra_args <<< "$_dd_extra"
+        case ${_dd_extra_args[0]:-} in ""|"#"*) continue ;; esac
+        if ! proton_source_visible "${_dd_extra_args[0]}"; then
+          printf '%s\n' "$_dd_extra" >> "$_dd_left"
+          continue
+        fi
         step "installing Proton '$_dd_extra' (large download, several minutes)"
-        if droiddeck-proton-extra "$_dd_proton_root" $_dd_extra; then
+        if droiddeck-proton-extra "$_dd_proton_root" "${_dd_extra_args[@]}"; then
           _dd_got_proton=1
           step "installed Proton '$_dd_extra'"
         else

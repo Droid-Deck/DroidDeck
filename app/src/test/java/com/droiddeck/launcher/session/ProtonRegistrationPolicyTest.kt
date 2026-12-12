@@ -1,0 +1,86 @@
+package com.droiddeck.launcher.session
+
+import android.content.Context
+import com.droiddeck.launcher.artifact.RepositorySources
+import com.droiddeck.launcher.runtime.LinuxRuntime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+import java.io.IOException
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], manifest = Config.NONE)
+class ProtonRegistrationPolicyTest {
+    private val context: Context get() = RuntimeEnvironment.getApplication()
+
+    @Test fun hiddenPendingSourceStaysEligibleButRemovalInvalidatesItsCapturedPolicy() {
+        val builtIns = ProtonExtras.sourceBuiltIns()
+        val original = RepositorySources.list(context, ProtonExtras.SOURCE_SCOPE, builtIns)
+        val added = RepositorySources.source("example/pending-proton")
+        RepositorySources.save(context, ProtonExtras.SOURCE_SCOPE, builtIns, original + added)
+        val generation = RepositorySources.generation(context, ProtonExtras.SOURCE_SCOPE, builtIns)
+        RepositorySources.bind(context, ProtonExtras.SOURCE_SCOPE, builtIns, added, 42, generation)
+
+        val bound = RepositorySources.list(context, ProtonExtras.SOURCE_SCOPE, builtIns)
+        val hiddenRows = bound.map { if (it.id == added.id) it.copy(hidden = true) else it }
+        RepositorySources.save(context, ProtonExtras.SOURCE_SCOPE, builtIns, hiddenRows)
+        val (hiddenGeneration, listed) = RepositorySources.listedWithGeneration(
+            context, ProtonExtras.SOURCE_SCOPE, builtIns,
+        )
+        val captured = listed.single { it.id == added.id }
+        assertTrue(captured.hidden)
+        assertTrue(RepositorySources.isListedCurrent(
+            context, ProtonExtras.SOURCE_SCOPE, builtIns, captured, hiddenGeneration,
+        ))
+        var completed = false
+        RepositorySources.whileListedCurrent(
+            context, ProtonExtras.SOURCE_SCOPE, builtIns, captured, hiddenGeneration,
+        ) { completed = true }
+        assertTrue(completed)
+
+        RepositorySources.save(
+            context, ProtonExtras.SOURCE_SCOPE, builtIns, listed.filterNot { it.id == added.id },
+        )
+        assertFalse(RepositorySources.isListedCurrent(
+            context, ProtonExtras.SOURCE_SCOPE, builtIns, captured, hiddenGeneration,
+        ))
+        try {
+            RepositorySources.whileListedCurrent(
+                context, ProtonExtras.SOURCE_SCOPE, builtIns, captured, hiddenGeneration,
+            ) { error("removed source was allowed") }
+            error("removed source was allowed")
+        } catch (_: IOException) {
+        }
+    }
+
+    @Test fun detachedCleanupRetriesTheOriginalPathAfterForgetFails() {
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        val trash = File(tools, ProtonExtras.REMOVED).also { it.deleteRecursively() }
+        val doomed = File(trash, "Registration-Retry").apply {
+            mkdirs()
+            resolve("keep").writeText("until forgotten")
+        }
+        var attempts = 0
+        ProtonExtras.cleanRemovedForTest(context) { _, name ->
+            assertEquals(doomed.name, name)
+            attempts++
+            attempts > 1
+        }
+        assertTrue(doomed.isDirectory)
+        assertEquals(1, attempts)
+
+        ProtonExtras.cleanRemovedForTest(context) { _, name ->
+            assertEquals(doomed.name, name)
+            attempts++
+            true
+        }
+        assertFalse(doomed.exists())
+        assertEquals(2, attempts)
+    }
+}

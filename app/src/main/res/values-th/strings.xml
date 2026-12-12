@@ -4190,7 +4190,7 @@
     <string name="steam_store_session_wait">หยุดการดาวน์โหลด Steam ชั่วคราวก่อน</string>
     <string name="steam_store_linux_build">เกมนี้ติดตั้งเวอร์ชัน Linux ของตัวเอง ให้ติดตั้งจาก Steam</string>
     <string name="game_zoom_title">ซูมเกม</string>
-    <string name="game_zoom_hint">ปรับการขยายเกมตั้งแต่ 100% ถึง 300%</string>
+    <string name="game_zoom_hint" formatted="false">ปรับการขยายเกมตั้งแต่ 100% ถึง 300%</string>
     <string name="glasses_shortcut_group">ทางลัดในเกม</string>
     <string name="glasses_show_shortcut">แสดงทางลัด Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">แสดงปุ่ม Smart Glasses แบบลอยทับบนเกม</string>
@@ -4210,6 +4210,27 @@
     <string name="shader_prep_start">เตรียม</string>
     <string name="shader_prep_preparing">กำลังเตรียมเชเดอร์</string>
     <string name="shader_prep_clear">ล้างแคชเชเดอร์</string>
+    <string name="sources_component_title">แหล่งที่มาของคอมโพเนนต์</string>
+    <string name="sources_updates_title">แหล่งที่มาของการอัปเดต</string>
+    <string name="sources_repository">เจ้าของ/ที่เก็บบน GitHub</string>
+    <string name="sources_catalog_branch">สาขาของแค็ตตาล็อก (ไม่บังคับ)</string>
+    <string name="sources_catalog_branch_default">เว้นว่างไว้เพื่อใช้สาขาเริ่มต้นของที่เก็บ</string>
+    <string name="sources_add">เพิ่มที่เก็บ</string>
+    <string name="sources_remove">นำ %1$s ออก</string>
+    <string name="sources_hide">ซ่อน %1$s</string>
+    <string name="sources_show">แสดง %1$s</string>
+    <string name="sources_save">บันทึก</string>
+    <string name="sources_saving">กำลังบันทึก…</string>
+    <string name="sources_hidden_note">ระบบจะไม่ตรวจสอบแหล่งที่มาที่ซ่อนหรือแสดงรายการดาวน์โหลดจากแหล่งนั้น คอมโพเนนต์ที่ดาวน์โหลดแล้วจะยังใช้งานได้</string>
+    <string name="sources_load_error">ไม่สามารถอ่านแหล่งที่มาจากที่เก็บได้ ปิดเมนูนี้แล้วลองอีกครั้ง</string>
+    <string name="sources_github_rate_limited">GitHub จำกัดความถี่ในการรีเฟรชแหล่งที่มา โปรดลองอีกครั้งในภายหลัง</string>
+    <string name="sources_update_catalog_missing">ไม่พบแหล่งที่มานี้หรือแค็ตตาล็อกการอัปเดต ใช้ที่เก็บสาธารณะที่เผยแพร่ catalog.json ในสาขาเริ่มต้นหรือสาขาที่เลือก</string>
+    <string name="sources_save_error">ไม่สามารถบันทึกแหล่งที่มาจากที่เก็บได้ ตรวจสอบพื้นที่เก็บข้อมูลที่เหลือบนอุปกรณ์แล้วลองอีกครั้ง</string>
+    <string name="sources_duplicate_repository">ไม่สามารถบันทึกแหล่งที่มาจากที่เก็บได้ ตรวจสอบว่ามีที่เก็บซ้ำหรือไม่ แล้วลองอีกครั้ง</string>
+    <string name="sources_invalid_repository">ใช้รูปแบบ owner/repository หรือ URL แบบ HTTPS ของที่เก็บบน GitHub</string>
+    <string name="sources_invalid_catalog_branch">ป้อนชื่อสาขา Git ที่ถูกต้อง หรือเว้นว่างไว้เพื่อใช้สาขาเริ่มต้น</string>
+    <string name="sources_update_from">อัปเดตจาก</string>
+    <string name="sources_selected_unavailable">แหล่งที่มาที่เลือกถูกซ่อนหรือนำออกแล้ว</string>
     <string name="display_upscale_order">ลำดับการขยายภาพ</string>
     <string name="display_upscale_order_before">ก่อนการสร้างเฟรม</string>
     <string name="display_upscale_order_after">หลังการสร้างเฟรม</string>

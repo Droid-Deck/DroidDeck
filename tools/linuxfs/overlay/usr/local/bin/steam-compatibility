@@ -1,9 +1,11 @@
 #!/usr/bin/python3
+import hashlib
 import json
 import os
 import re
 import runpy
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -559,6 +561,7 @@ EXTRA_WRAPPER = "droiddeck-proton-wrap"
 LEGACY_EXTRA_WRAPPER = "bannerlator-proton-wrap"
 ORIGINAL_SUFFIX = ".droiddeck-orig"
 LEGACY_ORIGINAL_SUFFIX = ".bannerlator-orig"
+REGISTRATION_PENDING = ".droiddeck-registration-pending"
 EXTRA_MANIFEST_VDF = """"manifest"
 {
 	"version" "2"
@@ -773,21 +776,65 @@ def first_key(path, section):
     return None
 
 
+def command_entry_point(command):
+    command = command.lstrip()
+    if not command:
+        return None
+    quoted = command[0] in ('"', "'")
+    quote = command[0] if quoted else None
+    index = 1 if quoted else 0
+    value = []
+    escaped = False
+    while index < len(command):
+        char = command[index]
+        index += 1
+        if escaped:
+            value.append(char)
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif quoted and char == quote:
+            if index < len(command) and not command[index].isspace():
+                return None
+            break
+        elif not quoted and char.isspace():
+            break
+        else:
+            value.append(char)
+    else:
+        if quoted:
+            return None
+    if escaped or not value:
+        return None
+    return "".join(value).lstrip("/")
+
+
 def manifest_entry_point(path):
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            tokens = tokenize(f.read())
+            text = f.read(256 * 1024 + 1)
     except OSError:
         return None
-    for i in range(len(tokens) - 1):
-        if tokens[i].lower() == '"commandline"':
-            command = tokens[i + 1].strip('"').split()
-            if command:
-                return command[0].lstrip("/")
+    if len(text) > 256 * 1024:
+        return None
+    tokens = tokenize(text)
+    block = find_block(tokens, ("manifest",))
+    if block is None:
+        return None
+    end = block_end(tokens, block)
+    i = block + 1
+    while i < end:
+        if i + 1 < end and tokens[i + 1] == "{":
+            i = block_end(tokens, i + 1) + 1
+            continue
+        if i + 1 < end and tokens[i].lower() == '"commandline"':
+            command = re.sub(r'\\(["\\])', r'\1', tokens[i + 1][1:-1])
+            return command_entry_point(command)
+        i += 2
     return None
 
 
-def adopt_extras(tools):
+def adopt_extras(tools, required=None):
     adopted = {}
     try:
         entries = sorted(os.listdir(tools))
@@ -799,6 +846,9 @@ def adopt_extras(tools):
         tool_dir = os.path.join(tools, entry)
         manifest = os.path.join(tool_dir, "toolmanifest.vdf")
         if not os.path.isdir(tool_dir) or not os.path.isfile(manifest):
+            continue
+        pending = os.path.join(tool_dir, REGISTRATION_PENDING)
+        if os.path.lexists(pending) and entry != required:
             continue
         original = manifest + ORIGINAL_SUFFIX
         legacy = manifest + LEGACY_ORIGINAL_SUFFIX
@@ -814,9 +864,19 @@ def adopt_extras(tools):
                 continue
         entry_point = manifest_entry_point(original)
         if not entry_point or entry_point in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER):
+            if entry == required:
+                print("steam-compatibility: %s has no original runnable command; left alone" % entry)
+                continue
             entry_point = "proton"
-        if not os.path.exists(os.path.join(tool_dir, entry_point)):
-            print("steam-compatibility: %s has no %s; left alone" % (entry, entry_point))
+        executable = os.path.join(tool_dir, entry_point)
+        try:
+            in_tree = os.path.commonpath((os.path.realpath(tool_dir), os.path.realpath(executable))) == os.path.realpath(tool_dir)
+        except ValueError:
+            in_tree = False
+        exact_invalid = (entry == required and (not in_tree or os.path.islink(executable)
+                         or not os.path.isfile(executable) or not os.access(executable, os.X_OK)))
+        if exact_invalid or (entry != required and not os.path.exists(executable)):
+            print("steam-compatibility: %s has no runnable %s; left alone" % (entry, entry_point))
             continue
         compat_vdf = os.path.join(tool_dir, "compatibilitytool.vdf")
         name = first_key(compat_vdf, ["compatibilitytools", "compat_tools"]) or entry
@@ -1407,13 +1467,17 @@ def tool_catalog(steam_root, extras=None):
             entries = []
         for entry in entries:
             tool_dir = os.path.join(tools, entry)
-            if entry in dict(OWN_TOOLS) or not any(os.path.isfile(os.path.join(tool_dir, w)) for w in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER)):
+            if (entry in dict(OWN_TOOLS) or os.path.lexists(os.path.join(tool_dir, REGISTRATION_PENDING))
+                    or not any(os.path.isfile(os.path.join(tool_dir, w)) for w in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER))):
                 continue
             extras[first_key(os.path.join(tool_dir, "compatibilitytool.vdf"), ["compatibilitytools", "compat_tools"]) or entry] = entry
     for name, entry in sorted(extras.items()):
         tool = tool_entry(name, display_name(entry), os.path.join(tools, entry), False)
-        if x86_64_layout(os.path.join(tools, entry)):
+        path = os.path.join(tools, entry)
+        if x86_64_layout(path):
             tool["x86_64"] = True
+        if QUALIFIED_PROTON.search(entry):
+            tool["builtInOwn"] = builtin_own_proton(path)
         catalog.append(tool)
     return catalog
 
@@ -1556,16 +1620,95 @@ def requested_games(requests, catalog, runnable=None):
 
 
 OWN_PROTON = "DroidDeck-Proton"
+OWN_PROTON_REPO = "droid-deck/droiddeck-proton"
+QUALIFIED_PROTON = re.compile(r"--dd-([0-9a-f]{64})-([0-9a-f]{64})(?:-[0-9a-f]{64})?$")
 ARCH_WORDS = re.compile(r"(?i)aarch64|arm64|x86_64|x86-64|amd64")
+
+
+def builtin_own_proton(path):
+    name = os.path.basename(path)
+    if not name.startswith(OWN_PROTON) or x86_64_layout(path):
+        return False
+    qualified = QUALIFIED_PROTON.search(name)
+    if not qualified:
+        return True
+    receipt = os.path.join(path, ".droiddeck-source.json")
+    try:
+        if os.path.islink(path) or os.path.islink(receipt) or not os.path.isfile(receipt):
+            return False
+        with open(receipt, encoding="utf-8") as source:
+            data = json.loads(source.read(16384))
+        source_id, digest = qualified.groups()
+        return (isinstance(data, dict) and data.get("schema") == 1 and data.get("toolId") == "droiddeck"
+                and data.get("baseId") == "droiddeck" and data.get("repository") == OWN_PROTON_REPO
+                and data.get("sourceId") == source_id == hashlib.sha256(OWN_PROTON_REPO.encode()).hexdigest()
+                and data.get("sha256") == digest)
+    except (OSError, ValueError):
+        return False
+
+
+def runnable_ge_builds(tools):
+    try:
+        entries = os.listdir(tools)
+    except OSError:
+        return
+    for name in entries:
+        root_name = QUALIFIED_PROTON.sub("", name)
+        if not (root_name.startswith("GE-Proton") and root_name.endswith("-aarch64")):
+            continue
+        path = os.path.join(tools, name)
+        if (not os.path.isdir(path) or os.path.islink(path) or x86_64_layout(path)
+                or os.path.lexists(os.path.join(path, REGISTRATION_PENDING))
+                or not os.path.isfile(os.path.join(path, "compatibilitytool.vdf"))):
+            continue
+        manifest = os.path.join(path, "toolmanifest.vdf")
+        if os.path.islink(manifest) or not os.path.isfile(manifest):
+            continue
+        entry = manifest_entry_point(manifest)
+        if not runnable_entry(path, entry):
+            continue
+        if entry in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER):
+            original = next((p for p in (manifest + ORIGINAL_SUFFIX, manifest + LEGACY_ORIGINAL_SUFFIX)
+                             if not os.path.islink(p) and os.path.isfile(p)), None)
+            target = manifest_entry_point(original) if original else None
+            if target in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER) or not runnable_entry(path, target):
+                continue
+        version = root_name
+        identity = QUALIFIED_PROTON.search(name)
+        if identity:
+            receipt = os.path.join(path, ".droiddeck-source.json")
+            try:
+                if os.path.islink(receipt) or not os.path.isfile(receipt):
+                    continue
+                with open(receipt, encoding="utf-8") as f:
+                    data = json.loads(f.read(16385))
+                if (not isinstance(data, dict) or data.get("schema") != 1
+                        or (data.get("sourceId"), data.get("sha256")) != identity.groups()):
+                    continue
+                version = data.get("tag")
+            except (OSError, ValueError):
+                continue
+        if isinstance(version, str) and version and all(c.isprintable() for c in version + name):
+            yield version, path
+
+
+def runnable_entry(root, entry):
+    if not entry:
+        return False
+    real_root = os.path.realpath(root)
+    executable = os.path.realpath(os.path.join(root, entry))
+    return (os.path.commonpath((real_root, executable)) == real_root
+            and os.path.isfile(executable) and os.access(executable, os.X_OK))
 
 
 def own_builds(tools):
     return [t for t in tools if isinstance(t, dict) and not t.get("valve") and
-            isinstance(t.get("dir"), str) and t["dir"].startswith(OWN_PROTON) and t.get("name") and not t.get("x86_64")]
+            isinstance(t.get("dir"), str) and t["dir"].startswith(OWN_PROTON) and t.get("name") and not t.get("x86_64")
+            and (not QUALIFIED_PROTON.search(t["dir"]) or t.get("builtInOwn") is True)]
 
 
 def build_key(name):
-    return [int(n) for n in re.findall(r"\d+", ARCH_WORDS.sub(" ", name))]
+    return [int(n) for n in re.findall(r"\d+", ARCH_WORDS.sub(" ", QUALIFIED_PROTON.sub("", name)))]
 
 
 def own_proton_moves(state, catalog):
@@ -1665,6 +1808,38 @@ def read_config_mapping(config_path):
         return None
     mapping = find_block(tokens[steam + 1:], ["CompatToolMapping"])
     return read_mapping(tokens, mapping + steam + 1) if mapping is not None else {}
+
+
+def config_can_publish_tools(config_path):
+    try:
+        with open(config_path, encoding="utf-8", errors="replace") as source:
+            return mapping_block(tokenize(source.read())) is not None
+    except OSError:
+        return False
+
+
+def initialize_config(config_path):
+    """Create only the minimal Steam config needed for the first own-Proton seed."""
+    if os.path.lexists(config_path):
+        return config_can_publish_tools(config_path)
+    text = ('"InstallConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n'
+            '\t\t\t"Steam"\n\t\t\t{\n\t\t\t\t"CompatToolMapping"\n\t\t\t\t{\n\t\t\t\t}\n'
+            '\t\t\t}\n\t\t}\n\t}\n}\n')
+    parent = os.path.dirname(config_path)
+    try:
+        os.makedirs(parent, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".droiddeck-config-", dir=parent) as work:
+            staged = os.path.join(work, "config.vdf")
+            with open(staged, "w", encoding="utf-8") as destination:
+                destination.write(text)
+                destination.flush()
+                os.fsync(destination.fileno())
+            # A concurrent Steam start can create the real config after our first check.
+            # Coreutils versions disagree on the exit status for an existing destination.
+            subprocess.run(["mv", "-nT", "--", staged, config_path], check=False)
+        return config_can_publish_tools(config_path)
+    except OSError:
+        return False
 
 
 def mapping_entry(app, tool):
@@ -1949,7 +2124,20 @@ def x64_repoint(steam_root, tool, live=False):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--arm64-ge-builds":
+        for version, path in runnable_ge_builds(sys.argv[2]):
+            print(version, path, sep="\t")
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "--is-builtin-own":
+        sys.exit(0 if builtin_own_proton(sys.argv[2]) else 1)
     steam_root = sys.argv[1]
+    required_extra = None
+    if "--require-extra" in sys.argv[2:]:
+        at = sys.argv.index("--require-extra", 2)
+        if at + 1 >= len(sys.argv) or not re.fullmatch(r"[A-Za-z0-9._+ -]{1,255}", sys.argv[at + 1]):
+            print("steam-compatibility: invalid required extra", file=sys.stderr)
+            return 2
+        required_extra = sys.argv[at + 1]
     if "--valve-proton-needed" in sys.argv[2:]:
         sys.exit(0 if valve_proton_needed(steam_root) else 1)
     if "--seed-arm64-tools" in sys.argv[2:]:
@@ -1979,22 +2167,36 @@ def main():
             "no ARM64 Proton depot yet; the session asks the client to fetch it"))
     build_fex_tool(os.path.join(tools, FEX_TOOL))
     print("steam-compatibility: registered %s" % FEX_TOOL)
-    extras = adopt_extras(tools)
+    extras = adopt_extras(tools, required_extra)
+    if required_extra is not None and required_extra not in extras.values():
+        print("steam-compatibility: could not register required extra %s" % required_extra, file=sys.stderr)
+        return 1
     for name, directory in sorted(extras.items()):
         print("steam-compatibility: adopted %s as %s" % (directory, name))
     catalog = tool_catalog(steam_root, extras)
     config = os.path.join(steam_root, "config", "config.vdf")
-    if live_helper_running():
+    published = False
+    live = live_helper_running()
+    if required_extra is not None and not live and not os.path.isfile(config):
+        initialize_config(config)
+    if live:
         with locked():
             state = read_json(state_path("state.json"))
             state["tools"] = catalog
             write_json(state_path("state.json"), state)
+        published = True
         print("steam-compatibility: the live helper keeps the client's mapping; tools listed")
-    elif os.path.isfile(config):
+    elif os.path.isfile(config) and (required_extra is None or config_can_publish_tools(config)):
         apps = installed_apps(steam_root)
         picks = valve_picks(steam_root)
         default = register_default(config, apps, protect=extras, catalog=catalog, settle=not steam_running(), picks=picks)
+        published = True
         print("steam-compatibility: default, %d installed title(s) and %d title(s) with a Valve pick set to %s" % (len(apps), len(picks), default))
+    if required_extra is not None:
+        if not published:
+            print("steam-compatibility: could not publish required extra %s" % required_extra, file=sys.stderr)
+            return 1
+        print("steam-compatibility: registration confirmed for %s" % required_extra)
     sync = os.path.join(os.path.dirname(os.path.realpath(__file__)), "droiddeck-esync")
     if os.path.isfile(sync):
         try:
@@ -2006,4 +2208,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

@@ -4220,7 +4220,7 @@
     <string name="steam_store_session_wait">Önce Steam indirmesini duraklatın</string>
     <string name="steam_store_linux_build">Bu oyun Linux sürümünü yükler. Steam\'den yükleyin.</string>
     <string name="game_zoom_title">Oyun yakınlaştırma</string>
-    <string name="game_zoom_hint">Oyun yakınlaştırmasını %100 ile %300 arasında ayarlayın</string>
+    <string name="game_zoom_hint" formatted="false">Oyun yakınlaştırmasını %100 ile %300 arasında ayarlayın</string>
     <string name="glasses_shortcut_group">Oyun içi kısayol</string>
     <string name="glasses_show_shortcut">Smart Glasses kısayolunu göster</string>
     <string name="glasses_show_shortcut_hint">Oyun üzerinde yüzen Smart Glasses düğmesini göster.</string>
@@ -4240,6 +4240,27 @@
     <string name="shader_prep_start">Hazırla</string>
     <string name="shader_prep_preparing">Gölgelendiriciler hazırlanıyor</string>
     <string name="shader_prep_clear">Gölgelendirici önbelleğini temizle</string>
+    <string name="sources_component_title">Bileşen kaynakları</string>
+    <string name="sources_updates_title">Güncelleme kaynakları</string>
+    <string name="sources_repository">GitHub sahibi/depo</string>
+    <string name="sources_catalog_branch">Katalog dalı (isteğe bağlı)</string>
+    <string name="sources_catalog_branch_default">Deponun varsayılan dalını kullanmak için boş bırakın.</string>
+    <string name="sources_add">Depo ekle</string>
+    <string name="sources_remove">%1$s kaynağını kaldır</string>
+    <string name="sources_hide">%1$s kaynağını gizle</string>
+    <string name="sources_show">%1$s kaynağını göster</string>
+    <string name="sources_save">Kaydet</string>
+    <string name="sources_saving">Kaydediliyor…</string>
+    <string name="sources_hidden_note">Gizlenen kaynaklar denetlenmez ve indirilebilir öğeleri gösterilmez. İndirilmiş bileşenler kullanılabilir durumda kalır.</string>
+    <string name="sources_load_error">Depo kaynakları okunamadı. Bu menüyü kapatıp tekrar deneyin.</string>
+    <string name="sources_github_rate_limited">GitHub, kaynakları yenileme sıklığını sınırlıyor. Daha sonra tekrar deneyin.</string>
+    <string name="sources_update_catalog_missing">Bu kaynak veya güncelleme kataloğu bulunamadı. Varsayılan ya da seçilen dalında catalog.json yayımlayan herkese açık bir depo kullanın.</string>
+    <string name="sources_save_error">Depo kaynakları kaydedilemedi. Cihazınızdaki boş depolama alanını kontrol edip tekrar deneyin.</string>
+    <string name="sources_duplicate_repository">Depo kaynakları kaydedilemedi. Yinelenen depoları kontrol edip tekrar deneyin.</string>
+    <string name="sources_invalid_repository">owner/repository biçimini veya bir GitHub deposunun HTTPS adresini kullanın.</string>
+    <string name="sources_invalid_catalog_branch">Geçerli bir Git dalı adı girin veya varsayılan dalı kullanmak için boş bırakın.</string>
+    <string name="sources_update_from">Güncelleme alınacak kaynak</string>
+    <string name="sources_selected_unavailable">Seçilen kaynak gizlenmiş veya kaldırılmış</string>
     <string name="display_upscale_order">Ölçekleme sırası</string>
     <string name="display_upscale_order_before">Kare oluşturmadan önce</string>
     <string name="display_upscale_order_after">Kare oluşturmadan sonra</string>

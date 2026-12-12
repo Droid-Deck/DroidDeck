@@ -4190,7 +4190,7 @@
     <string name="steam_store_session_wait">先に Steam のダウンロードを一時停止してください</string>
     <string name="steam_store_linux_build">このゲームは Linux 版をインストールします。Steam からインストールしてください。</string>
     <string name="game_zoom_title">ゲームズーム</string>
-    <string name="game_zoom_hint">ゲームの拡大率を100%から300%の間で調整します</string>
+    <string name="game_zoom_hint" formatted="false">ゲームの拡大率を100%から300%の間で調整します</string>
     <string name="glasses_shortcut_group">ゲーム内ショートカット</string>
     <string name="glasses_show_shortcut">Smart Glasses のショートカットを表示</string>
     <string name="glasses_show_shortcut_hint">ゲーム画面上に Smart Glasses のフローティングボタンを表示します。</string>
@@ -4210,6 +4210,27 @@
     <string name="shader_prep_start">準備</string>
     <string name="shader_prep_preparing">シェーダーを準備中</string>
     <string name="shader_prep_clear">シェーダーキャッシュを消去</string>
+    <string name="sources_component_title">コンポーネントの取得元</string>
+    <string name="sources_updates_title">アップデートの取得元</string>
+    <string name="sources_repository">GitHub の所有者/リポジトリ</string>
+    <string name="sources_catalog_branch">カタログのブランチ（任意）</string>
+    <string name="sources_catalog_branch_default">空欄にすると、リポジトリの既定ブランチを使用します。</string>
+    <string name="sources_add">リポジトリを追加</string>
+    <string name="sources_remove">%1$s を削除</string>
+    <string name="sources_hide">%1$s を非表示</string>
+    <string name="sources_show">%1$s を表示</string>
+    <string name="sources_save">保存</string>
+    <string name="sources_saving">保存中…</string>
+    <string name="sources_hidden_note">非表示の取得元は確認されず、利用可能なダウンロードも表示されません。ダウンロード済みのコンポーネントは引き続き使用できます。</string>
+    <string name="sources_load_error">リポジトリの取得元を読み込めませんでした。このメニューを閉じてから、もう一度お試しください。</string>
+    <string name="sources_github_rate_limited">GitHub が取得元の更新頻度を制限しています。時間をおいてもう一度お試しください。</string>
+    <string name="sources_update_catalog_missing">この取得元またはアップデートカタログが見つかりませんでした。既定のブランチまたは選択したブランチで catalog.json を公開している公開リポジトリを使用してください。</string>
+    <string name="sources_save_error">リポジトリの取得元を保存できませんでした。端末の空き容量を確認し、もう一度お試しください。</string>
+    <string name="sources_duplicate_repository">リポジトリの取得元を保存できませんでした。重複するリポジトリがないか確認し、もう一度お試しください。</string>
+    <string name="sources_invalid_repository">owner/repository 形式または GitHub リポジトリの HTTPS URL を入力してください。</string>
+    <string name="sources_invalid_catalog_branch">有効な Git ブランチ名を入力するか、既定ブランチを使用するには空欄のままにしてください。</string>
+    <string name="sources_update_from">アップデート元</string>
+    <string name="sources_selected_unavailable">選択した取得元は非表示か、削除されています</string>
     <string name="display_upscale_order">アップスケールの順序</string>
     <string name="display_upscale_order_before">フレーム生成の前</string>
     <string name="display_upscale_order_after">フレーム生成の後</string>

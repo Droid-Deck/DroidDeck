@@ -530,9 +530,10 @@ def build_catalog(source: GitHub, ci: GitHub, source_repo: str, ci_repo: str, pr
     }
 
 
-def current_file(ci: GitHub, repo: str, path: str, branch: str = "main"):
+def current_file(ci: GitHub, repo: str, path: str, branch: str | None = None):
+    ref = f"?ref={q(branch)}" if branch is not None else ""
     try:
-        return ci.get(f"/repos/{repo}/contents/{q(path)}?ref={q(branch)}")
+        return ci.get(f"/repos/{repo}/contents/{q(path)}{ref}")
     except ApiError as e:
         if e.status == 404:
             return None
@@ -546,7 +547,7 @@ def previous_catalog(old: dict | None) -> dict | None:
         return None
 
 
-def publish_catalog(source: GitHub, ci: GitHub, source_repo: str, ci_repo: str, path: str, branch: str = "main"):
+def publish_catalog(source: GitHub, ci: GitHub, source_repo: str, ci_repo: str, path: str, branch: str | None = None):
     for attempt in range(4):
         old = current_file(ci, ci_repo, path, branch)
         catalog = build_catalog(source, ci, source_repo, ci_repo, previous_catalog(old))
@@ -554,8 +555,9 @@ def publish_catalog(source: GitHub, ci: GitHub, source_repo: str, ci_repo: str, 
         body = {
             "message": "ci: refresh DroidDeck update catalog",
             "content": base64.b64encode(content).decode(),
-            "branch": branch,
         }
+        if branch is not None:
+            body["branch"] = branch
         if old:
             body["sha"] = old["sha"]
             try:
@@ -569,8 +571,9 @@ def publish_catalog(source: GitHub, ci: GitHub, source_repo: str, ci_repo: str, 
             except Exception:
                 pass
         try:
-            ci.put(f"/repos/{ci_repo}/contents/{q(path)}", body)
-            print(f"published https://raw.githubusercontent.com/{ci_repo}/{branch}/{path}")
+            result = ci.put(f"/repos/{ci_repo}/contents/{q(path)}", body)
+            location = (result.get("content") or {}).get("html_url") or f"{ci_repo}:{path}"
+            print(f"published {location}")
             return catalog
         except ApiError as e:
             if e.status not in (409, 422) or attempt == 3:
@@ -584,9 +587,13 @@ def main():
     parser.add_argument("--source-repo", default="Droid-Deck/DroidDeck")
     parser.add_argument("--ci-repo", default="Droid-Deck/DroidDeck-CI")
     parser.add_argument("--path", default="catalog.json")
-    parser.add_argument("--branch", default="main")
+    parser.add_argument("--branch", help="Publish to this branch instead of the repository's default branch")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if args.branch is not None:
+        args.branch = args.branch.strip()
+        if not args.branch:
+            parser.error("--branch must name a branch")
 
     source = GitHub(os.environ.get("SOURCE_GITHUB_TOKEN", ""))
     ci = GitHub(os.environ.get("CI_GITHUB_TOKEN", os.environ.get("SOURCE_GITHUB_TOKEN", "")))

@@ -457,7 +457,7 @@ class DrawerActions(
     val componentCatalog: List<ComponentsManager.CatalogItem> = emptyList(),
     val componentCatalogAt: Long = 0,
     val componentCatalogChecking: Boolean = false,
-    val componentDownloads: Map<String, Int> = emptyMap(),
+    val componentDownloads: Map<String, ComponentsManager.DownloadProgress> = emptyMap(),
     val componentDownloadRevision: Long = 0,
     val onComponentCatalogRefresh: () -> Unit = {},
     val onComponentDownload: (ComponentsManager.CatalogItem) -> Unit = {},
@@ -2305,9 +2305,9 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
                 val managedDxvk = ComponentsManager.runtimeManaged(comp, a.systemPowerVr)
                 val options: List<Pair<String?, String>> =
                     listOf(null to stringResource(R.string.comp_game_use_general)) +
-                        if (managedDxvk) emptyList() else ComponentsManager.forTool(
+                        if (managedDxvk) emptyList() else ComponentsManager.forStoredTool(
                             comp, gameTool, snap.packages.filter { it.comp == comp }, gameProfile.componentFiles[comp],
-                        ) { it.file }.map { it.file to it.version }
+                        ).map { it.file to it.version }
                 DrawerStackedChoice(
                     host = host,
                     key = "game-cmp-$comp",
@@ -2384,7 +2384,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
             val managedDxvk = ComponentsManager.runtimeManaged(comp, a.systemPowerVr)
             val originals = view.originals.filter { it.comp == comp }
             val options = originals.map { "orig:${it.protonVersion}" to (if (it.protonVersion == build) originalLabel else stringResource(R.string.comp_original, it.protonVersion)) } +
-                ComponentsManager.forTool(comp, p.dir.name, snap.packages.filter { it.comp == comp }, st.activeFile) { it.file }.map { it.file to it.version }
+                ComponentsManager.forStoredTool(comp, p.dir.name, snap.packages.filter { it.comp == comp }, st.activeFile).map { it.file to it.version }
             if (options.isEmpty() && !managedDxvk) continue
             val current = st.activeFile ?: "orig:$build"
             val shown = options.firstOrNull { it.first == current }?.second
@@ -2421,7 +2421,7 @@ internal fun ComponentDownloadsDrawerGroup(
     catalogAt: Long,
     checking: Boolean,
     packages: List<ComponentsManager.Package>,
-    downloads: Map<String, Int>,
+    downloads: Map<String, ComponentsManager.DownloadProgress>,
     onRefresh: () -> Unit,
     onDownload: (ComponentsManager.CatalogItem) -> Unit,
     track: (String) -> Modifier = { Modifier },
@@ -2455,17 +2455,17 @@ internal fun ComponentDownloadsDrawerGroup(
                         title = ComponentsManager.LABEL.getValue(comp)) { firstItemFocus ->
                         val pairs = ComponentsManager.nightlyPairs(items)
                         val rows = items.filter { it !in pairs.values }
-                        fun shown(row: ComponentsManager.CatalogItem) = pairs[row]?.takeIf { nightlyPicked[row.file] == true } ?: row
-                        val firstAvailable = rows.firstOrNull { shown(it).let { s -> ComponentsManager.safeName(s.file) !in installed && s.file !in downloads } }
+                        fun shown(row: ComponentsManager.CatalogItem) = pairs[row]?.takeIf { nightlyPicked[row.id] == true } ?: row
+                        val firstAvailable = rows.firstOrNull { shown(it).let { s -> ComponentsManager.safeName(s.localFile) !in installed && s.id !in downloads } }
                         rows.forEach { row ->
                             val item = shown(row)
                             val nightly = pairs[row]
-                            val stored = ComponentsManager.safeName(item.file) in installed
-                            val progress = downloads[item.file]
+                            val stored = ComponentsManager.safeName(item.localFile) in installed
+                            val progress = downloads[item.id]?.percent
                             val choose = @Composable { rowModifier: Modifier ->
                                 MenuItem(item.file.removeSuffix(".wcp"), checked = stored,
                                     enabled = !stored && progress == null,
-                                    detail = when {
+                                    detail = item.repository + " · " + when {
                                         stored -> stringResource(R.string.wincomp_downloaded)
                                         progress != null -> if (progress < 0) stringResource(R.string.wincomp_downloading, item.file.removeSuffix(".wcp")) else "$progress%"
                                         else -> item.release + " · " + stringResource(R.string.common_size_mb, item.size / 1048576.0)
@@ -2483,7 +2483,7 @@ internal fun ComponentDownloadsDrawerGroup(
                                 TabStrip(
                                     listOf(stringResource(R.string.comp_channel_stable), stringResource(R.string.comp_channel_nightly)),
                                     selected = if (item === nightly) 1 else 0,
-                                    onSelect = { nightlyPicked[row.file] = it == 1 },
+                                    onSelect = { nightlyPicked[row.id] = it == 1 },
                                     bumpers = false, compact = true, modifier = Modifier.padding(start = 6.dp, end = 4.dp),
                                 )
                             }
@@ -2496,7 +2496,7 @@ internal fun ComponentDownloadsDrawerGroup(
             stringResource(if (catalogAt == 0L) R.string.comp_refresh_to_list else R.string.comp_nothing_new),
             fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(14.dp),
         )
-        for ((file, progress) in downloads) {
+        for ((file, progress) in downloads.values) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Text(stringResource(R.string.wincomp_downloading, file.removeSuffix(".wcp")),
                     fontSize = 12.sp, color = colors.onSurfaceVariant)

@@ -4259,7 +4259,7 @@
     <string name="steam_store_session_wait">Metti prima in pausa il download di Steam</string>
     <string name="steam_store_linux_build">Questo gioco installa la sua versione Linux. Installalo da Steam.</string>
     <string name="game_zoom_title">Zoom del gioco</string>
-    <string name="game_zoom_hint">Regola l\'ingrandimento del gioco dal 100% al 300%</string>
+    <string name="game_zoom_hint" formatted="false">Regola l\'ingrandimento del gioco dal 100% al 300%</string>
     <string name="glasses_shortcut_group">Scorciatoia nel gioco</string>
     <string name="glasses_show_shortcut">Mostra scorciatoia Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Mostra il pulsante mobile Smart Glasses sopra il gioco.</string>
@@ -4279,6 +4279,27 @@
     <string name="shader_prep_start">Prepara</string>
     <string name="shader_prep_preparing">Preparazione shader</string>
     <string name="shader_prep_clear">Cancella cache degli shader</string>
+    <string name="sources_component_title">Fonti dei componenti</string>
+    <string name="sources_updates_title">Fonti degli aggiornamenti</string>
+    <string name="sources_repository">Proprietario/repository di GitHub</string>
+    <string name="sources_catalog_branch">Branch del catalogo (facoltativo)</string>
+    <string name="sources_catalog_branch_default">Lascia vuoto per usare il branch predefinito del repository.</string>
+    <string name="sources_add">Aggiungi repository</string>
+    <string name="sources_remove">Rimuovi %1$s</string>
+    <string name="sources_hide">Nascondi %1$s</string>
+    <string name="sources_show">Mostra %1$s</string>
+    <string name="sources_save">Salva</string>
+    <string name="sources_saving">Salvataggio…</string>
+    <string name="sources_hidden_note">Le fonti nascoste non vengono controllate e i loro download disponibili non vengono mostrati. I componenti già scaricati restano disponibili.</string>
+    <string name="sources_load_error">Impossibile leggere le fonti dei repository. Chiudi questo menu e riprova.</string>
+    <string name="sources_github_rate_limited">GitHub limita la frequenza di aggiornamento delle fonti. Riprova più tardi.</string>
+    <string name="sources_update_catalog_missing">Impossibile trovare questa fonte o il suo catalogo degli aggiornamenti. Usa un repository pubblico che pubblica catalog.json nel branch predefinito o in quello selezionato.</string>
+    <string name="sources_save_error">Impossibile salvare le fonti dei repository. Controlla lo spazio di archiviazione disponibile e riprova.</string>
+    <string name="sources_duplicate_repository">Impossibile salvare le fonti dei repository. Controlla che non ci siano repository duplicati e riprova.</string>
+    <string name="sources_invalid_repository">Usa owner/repository o un URL HTTPS di un repository su GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Inserisci un nome di branch Git valido o lascia vuoto per usare il branch predefinito.</string>
+    <string name="sources_update_from">Aggiorna da</string>
+    <string name="sources_selected_unavailable">La fonte selezionata è nascosta o è stata rimossa</string>
     <string name="display_upscale_order">Ordine di upscaling</string>
     <string name="display_upscale_order_before">Prima di generare i frame</string>
     <string name="display_upscale_order_after">Dopo aver generato i frame</string>

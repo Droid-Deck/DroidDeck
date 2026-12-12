@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.update.AppUpdates
+import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.update.AppUpdates.Channel
 import com.droiddeck.launcher.update.AppUpdates.Follow
 import com.droiddeck.launcher.update.AppUpdates.Offer
@@ -91,6 +92,8 @@ class UpdatesState(
     val stage: String? = null,
     val percent: Int = -1,
     val askPermission: Boolean = false,
+    val sources: List<RepositorySources.Source> = emptyList(),
+    val selectedSourceId: String? = null,
 ) {
     val hasUpdate: Boolean get() = AppUpdates.hasUpdate(catalog, follow)
 }
@@ -101,6 +104,8 @@ class UpdatesActions(
     val onInstall: (Release) -> Unit = {},
     val onAllowInstalls: () -> Unit = {},
     val onDismissPermission: () -> Unit = {},
+    val onSourcesChanged: () -> Unit = {},
+    val onSource: (String) -> Unit = {},
     val onSeen: (Release) -> Unit = {},
 )
 
@@ -110,7 +115,8 @@ internal fun UpdatesPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
     val host = rememberMenuHost()
     val u = s.updates
     val ua = a.updates
-    val me = remember { AppUpdates.installed() }
+    val signerRevision = AppUpdates.signerRevision
+    val me = remember(signerRevision) { AppUpdates.installed() }
     val colors = MaterialTheme.colorScheme
     Column(modifier = modifier) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -131,6 +137,7 @@ internal fun UpdatesPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
             }
             val channel: @Composable () -> Unit = {
                 SectionLabel(stringResource(R.string.upd_channel))
+                UpdateSourcePicker(u, ua)
                 ChannelPicker(u, ua) { StatusPanel(s, u, ua, me, embedded = it) }
             }
             val testers: @Composable () -> Unit = {
@@ -174,6 +181,38 @@ internal fun UpdatesPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
 }
 
 private val TEST_TINT = Color(0xFF9B6CFF)
+
+@Composable
+private fun UpdateSourcePicker(state: UpdatesState, actions: UpdatesActions) {
+    var open by remember { mutableStateOf(false) }
+    val selected = state.sources.firstOrNull { it.id == state.selectedSourceId }
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(stringResource(R.string.sources_update_from), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        Box(Modifier.weight(1f)) {
+            ValueChip(selected?.repository ?: stringResource(R.string.sources_selected_unavailable), open, enabled = state.stage == null && state.sources.isNotEmpty()) { open = !open }
+            AnchoredMenu(open, onDismiss = { open = false }, title = stringResource(R.string.sources_updates_title)) { first ->
+                state.sources.forEachIndexed { index, source ->
+                    MenuItem(source.repository, checked = source.id == state.selectedSourceId, focusRequester = if (index == 0) first else null) {
+                        actions.onSource(source.id)
+                        open = false
+                    }
+                }
+            }
+        }
+        RepositorySourcesButton(
+            scopeKey = AppUpdates.SOURCE_SCOPE,
+            builtIns = AppUpdates.sourceBuiltIns(),
+            enabled = state.stage == null,
+            title = stringResource(R.string.sources_updates_title),
+            showCatalogBranch = true,
+            onSaved = actions.onSourcesChanged,
+        )
+    }
+}
 
 @Composable
 private fun SectionLabel(text: String, top: androidx.compose.ui.unit.Dp = 4.dp) {

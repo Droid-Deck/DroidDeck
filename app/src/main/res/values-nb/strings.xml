@@ -4220,7 +4220,7 @@
     <string name="steam_store_session_wait">Sett Steam-nedlastingen på pause først</string>
     <string name="steam_store_linux_build">Dette spillet installerer Linux-versjonen sin. Installer det fra Steam.</string>
     <string name="game_zoom_title">Spillzoom</string>
-    <string name="game_zoom_hint">Juster spillforstørrelsen fra 100 % til 300 %</string>
+    <string name="game_zoom_hint" formatted="false">Juster spillforstørrelsen fra 100 % til 300 %</string>
     <string name="glasses_shortcut_group">Snarvei i spillet</string>
     <string name="glasses_show_shortcut">Vis Smart Glasses-snarvei</string>
     <string name="glasses_show_shortcut_hint">Vis den flytende Smart Glasses-knappen over spillet.</string>
@@ -4240,6 +4240,27 @@
     <string name="shader_prep_start">Forbered</string>
     <string name="shader_prep_preparing">Forbereder shadere</string>
     <string name="shader_prep_clear">Tøm shader-hurtigbuffer</string>
+    <string name="sources_component_title">Komponentkilder</string>
+    <string name="sources_updates_title">Oppdateringskilder</string>
+    <string name="sources_repository">Eier/repositorium på GitHub</string>
+    <string name="sources_catalog_branch">Kataloggren (valgfritt)</string>
+    <string name="sources_catalog_branch_default">La feltet stå tomt for å bruke standardgrenen til repositoriet.</string>
+    <string name="sources_add">Legg til repositorium</string>
+    <string name="sources_remove">Fjern %1$s</string>
+    <string name="sources_hide">Skjul %1$s</string>
+    <string name="sources_show">Vis %1$s</string>
+    <string name="sources_save">Lagre</string>
+    <string name="sources_saving">Lagrer…</string>
+    <string name="sources_hidden_note">Skjulte kilder sjekkes ikke, og de tilgjengelige nedlastingene vises ikke. Nedlastede komponenter er fortsatt tilgjengelige.</string>
+    <string name="sources_load_error">Kunne ikke lese repositoriekildene. Lukk denne menyen og prøv igjen.</string>
+    <string name="sources_github_rate_limited">GitHub begrenser hvor ofte kildene kan sjekkes. Prøv igjen senere.</string>
+    <string name="sources_update_catalog_missing">Fant ikke kilden eller oppdateringskatalogen. Bruk et offentlig repositorium som publiserer catalog.json på standardgrenen eller den valgte grenen.</string>
+    <string name="sources_save_error">Kunne ikke lagre repositoriekildene. Sjekk ledig lagringsplass på enheten og prøv igjen.</string>
+    <string name="sources_duplicate_repository">Kunne ikke lagre repositoriekildene. Se etter duplikater og prøv igjen.</string>
+    <string name="sources_invalid_repository">Bruk owner/repository eller en HTTPS-adresse til et GitHub-repositorium.</string>
+    <string name="sources_invalid_catalog_branch">Skriv inn et gyldig Git-grennavn, eller la feltet stå tomt for å bruke standardgrenen.</string>
+    <string name="sources_update_from">Oppdater fra</string>
+    <string name="sources_selected_unavailable">Den valgte kilden er skjult eller fjernet</string>
     <string name="display_upscale_order">Oppskaleringsrekkefølge</string>
     <string name="display_upscale_order_before">Før bildegenerering</string>
     <string name="display_upscale_order_after">Etter bildegenerering</string>

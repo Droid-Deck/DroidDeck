@@ -89,6 +89,8 @@ def tools(root):
             continue
         for entry in entries:
             folder = os.path.join(base, entry)
+            if os.path.lexists(os.path.join(folder, ".droiddeck-registration-pending")):
+                continue
             vdf = os.path.join(folder, "compatibilitytool.vdf")
             if not re.search(r'"from_oslist"\s+"[^"]*windows', read_text(vdf) or "", re.I):
                 continue

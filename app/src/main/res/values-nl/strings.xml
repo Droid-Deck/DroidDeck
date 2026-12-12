@@ -4220,7 +4220,7 @@
     <string name="steam_store_session_wait">Pauzeer eerst de Steam-download</string>
     <string name="steam_store_linux_build">Deze game installeert zijn Linux-versie. Installeer hem via Steam.</string>
     <string name="game_zoom_title">Gamezoom</string>
-    <string name="game_zoom_hint">Pas de spelvergroting aan van 100% tot 300%</string>
+    <string name="game_zoom_hint" formatted="false">Pas de spelvergroting aan van 100% tot 300%</string>
     <string name="glasses_shortcut_group">Snelkoppeling in game</string>
     <string name="glasses_show_shortcut">Smart Glasses-snelkoppeling tonen</string>
     <string name="glasses_show_shortcut_hint">Toon de zwevende Smart Glasses-knop boven het spel.</string>
@@ -4240,6 +4240,27 @@
     <string name="shader_prep_start">Voorbereiden</string>
     <string name="shader_prep_preparing">Shaders voorbereiden</string>
     <string name="shader_prep_clear">Shadercache wissen</string>
+    <string name="sources_component_title">Componentbronnen</string>
+    <string name="sources_updates_title">Updatebronnen</string>
+    <string name="sources_repository">Eigenaar/repository op GitHub</string>
+    <string name="sources_catalog_branch">Catalogusbranch (optioneel)</string>
+    <string name="sources_catalog_branch_default">Laat leeg om de standaardbranch van de repository te gebruiken.</string>
+    <string name="sources_add">Repository toevoegen</string>
+    <string name="sources_remove">%1$s verwijderen</string>
+    <string name="sources_hide">%1$s verbergen</string>
+    <string name="sources_show">%1$s tonen</string>
+    <string name="sources_save">Opslaan</string>
+    <string name="sources_saving">Opslaan…</string>
+    <string name="sources_hidden_note">Verborgen bronnen worden niet gecontroleerd en hun beschikbare downloads worden niet getoond. Gedownloade componenten blijven beschikbaar.</string>
+    <string name="sources_load_error">Kan de repositorybronnen niet lezen. Sluit dit menu en probeer het opnieuw.</string>
+    <string name="sources_github_rate_limited">GitHub beperkt hoe vaak bronnen kunnen worden vernieuwd. Probeer het later opnieuw.</string>
+    <string name="sources_update_catalog_missing">Kan deze bron of de bijbehorende updatecatalogus niet vinden. Gebruik een openbare repository die catalog.json op de standaardbranch of de gekozen branch publiceert.</string>
+    <string name="sources_save_error">Kan de repositorybronnen niet opslaan. Controleer de beschikbare opslagruimte en probeer het opnieuw.</string>
+    <string name="sources_duplicate_repository">Kan de repositorybronnen niet opslaan. Controleer op dubbele repository’s en probeer het opnieuw.</string>
+    <string name="sources_invalid_repository">Gebruik owner/repository of een HTTPS-URL van een GitHub-repository.</string>
+    <string name="sources_invalid_catalog_branch">Voer een geldige Git-branchnaam in of laat het veld leeg om de standaardbranch te gebruiken.</string>
+    <string name="sources_update_from">Bijwerken vanuit</string>
+    <string name="sources_selected_unavailable">De geselecteerde bron is verborgen of verwijderd</string>
     <string name="display_upscale_order">Opschaalvolgorde</string>
     <string name="display_upscale_order_before">Vóór framegeneratie</string>
     <string name="display_upscale_order_after">Na framegeneratie</string>

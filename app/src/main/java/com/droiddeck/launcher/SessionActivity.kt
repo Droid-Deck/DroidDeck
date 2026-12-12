@@ -3117,7 +3117,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             mapOf("component" to SessionState.installing),
         )
         val first = if (runtime || resume) RUNTIME_LINES else if (desktop) DESKTOP_LINES else PROTON_LINES
-        val firstLabel = if (first == PROTON_LINES && com.droiddeck.launcher.session.SessionPrefs.ownProtonFirst(this)) {
+        val firstLabel = if (first == PROTON_LINES && com.droiddeck.launcher.runtime.DesktopCatalog.useOwnProtonSeed(this)) {
             getString(R.string.pextra_installing, ownProtonTool().name)
         } else getString(first.downloading)
         loading.say(firstLabel, first.topic, readable = true)
@@ -3261,7 +3261,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun installProton(): String? {
-        if (com.droiddeck.launcher.session.SessionPrefs.ownProtonFirst(this)) return installOwnProton()
+        if (com.droiddeck.launcher.runtime.DesktopCatalog.useOwnProtonSeed(this)) return installOwnProton()
         uiHandler.post { loading.percent = -1; loading.say(getString(PROTON_LINES.downloading), PROTON_LINES.topic, readable = true) }
         val catalog = com.droiddeck.launcher.runtime.DesktopCatalog
         val cancellation = com.droiddeck.launcher.core.Downloader.Cancellation { SessionState.stopRequested }

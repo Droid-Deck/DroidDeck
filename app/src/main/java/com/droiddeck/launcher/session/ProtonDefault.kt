@@ -52,7 +52,8 @@ object ProtonDefault {
         return tool.valve to tool.dir
     }
 
-    internal fun runnable(state: State, proton: ComponentsManager.Proton): Boolean = listed(state, GameChoice(proton.valve, proton.dir.name))
+    internal fun runnable(state: State, proton: ComponentsManager.Proton): Boolean =
+        !ProtonExtras.registrationPending(proton.dir) && listed(state, GameChoice(proton.valve, proton.dir.name))
 
     /** The guest resolves a pick against the tools it lists; before it has listed any, nothing counts as missing. */
     internal fun listed(state: State, choice: GameChoice): Boolean =

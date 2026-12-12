@@ -3,6 +3,9 @@ package com.droiddeck.launcher.gpu
 import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.session.SessionSnapshots
+import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.wayland.CompositorHost
 
 object AutoDriverTrial {
     private const val TAG = "AutoDriverTrial"
@@ -89,10 +92,20 @@ object AutoDriverTrial {
         val lm = LinuxVulkanDriverManager(context)
         val td = TurnipDriver(context)
         val owned = SessionPrefs.gpuAutoInstalled(context)
+        val pending = HashSet<String>()
+        val liveDisplay = CompositorHost.displayChoice.takeIf { CompositorHost.isStarted }
+        val liveRuntime = SessionState.runtimeDriver.takeIf { SessionState.running }
+        val frozen by lazy { SessionSnapshots.any(context) }
         for (id in owned - keep) {
             val bundle = DriverBundle.containing(context, id, lm.isInstalled(id))
             when {
                 bundle != null -> {
+                    if (bundle.supersededBy.isNotEmpty() && (DriverBundle.hasInstalledReplacement(context, bundle) ||
+                            bundle.androidId == liveDisplay || bundle.linuxId == liveRuntime || frozen)) {
+                        pending.add(bundle.androidId)
+                        pending.add(bundle.linuxId)
+                        continue
+                    }
                     if (bundle.androidId in keep || bundle.linuxId in keep) continue
                     DriverBundle.remove(context, bundle); TurnipReleases.forget(context, bundle.id)
                 }
@@ -101,7 +114,7 @@ object AutoDriverTrial {
             }
             TurnipReleases.forget(context, id)
         }
-        SessionPrefs.setGpuAutoInstalled(context, owned.intersect(keep))
+        SessionPrefs.setGpuAutoInstalled(context, owned.intersect(keep + pending))
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

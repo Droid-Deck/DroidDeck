@@ -4220,7 +4220,7 @@
     <string name="steam_store_session_wait">Θέστε πρώτα σε παύση τη λήψη του Steam</string>
     <string name="steam_store_linux_build">Αυτό το παιχνίδι εγκαθιστά την έκδοσή του για Linux. Εγκαταστήστε το από το Steam.</string>
     <string name="game_zoom_title">Ζουμ παιχνιδιού</string>
-    <string name="game_zoom_hint">Ρυθμίστε τη μεγέθυνση του παιχνιδιού από 100% έως 300%</string>
+    <string name="game_zoom_hint" formatted="false">Ρυθμίστε τη μεγέθυνση του παιχνιδιού από 100% έως 300%</string>
     <string name="glasses_shortcut_group">Συντόμευση μέσα στο παιχνίδι</string>
     <string name="glasses_show_shortcut">Εμφάνιση συντόμευσης Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Εμφάνιση του αιωρούμενου κουμπιού Smart Glasses πάνω από το παιχνίδι.</string>
@@ -4240,6 +4240,27 @@
     <string name="shader_prep_start">Προετοιμασία</string>
     <string name="shader_prep_preparing">Προετοιμασία shader</string>
     <string name="shader_prep_clear">Διαγραφή κρυφής μνήμης shader</string>
+    <string name="sources_component_title">Πηγές στοιχείων</string>
+    <string name="sources_updates_title">Πηγές ενημερώσεων</string>
+    <string name="sources_repository">Κάτοχος/αποθετήριο στο GitHub</string>
+    <string name="sources_catalog_branch">Κλάδος καταλόγου (προαιρετικό)</string>
+    <string name="sources_catalog_branch_default">Αφήστε το πεδίο κενό για να χρησιμοποιήσετε τον προεπιλεγμένο κλάδο του αποθετηρίου.</string>
+    <string name="sources_add">Προσθήκη αποθετηρίου</string>
+    <string name="sources_remove">Αφαίρεση %1$s</string>
+    <string name="sources_hide">Απόκρυψη %1$s</string>
+    <string name="sources_show">Εμφάνιση %1$s</string>
+    <string name="sources_save">Αποθήκευση</string>
+    <string name="sources_saving">Αποθήκευση…</string>
+    <string name="sources_hidden_note">Οι κρυφές πηγές δεν ελέγχονται και οι διαθέσιμες λήψεις τους δεν εμφανίζονται. Τα στοιχεία που έχουν ληφθεί παραμένουν διαθέσιμα.</string>
+    <string name="sources_load_error">Δεν ήταν δυνατή η ανάγνωση των πηγών αποθετηρίων. Κλείστε αυτό το μενού και δοκιμάστε ξανά.</string>
+    <string name="sources_github_rate_limited">Το GitHub περιορίζει τη συχνότητα ανανέωσης των πηγών. Δοκιμάστε ξανά αργότερα.</string>
+    <string name="sources_update_catalog_missing">Δεν βρέθηκε αυτή η πηγή ή ο κατάλογος ενημερώσεών της. Χρησιμοποιήστε δημόσιο αποθετήριο που δημοσιεύει το catalog.json στον προεπιλεγμένο ή στον επιλεγμένο κλάδο.</string>
+    <string name="sources_save_error">Δεν ήταν δυνατή η αποθήκευση των πηγών αποθετηρίων. Ελέγξτε τον διαθέσιμο χώρο αποθήκευσης και δοκιμάστε ξανά.</string>
+    <string name="sources_duplicate_repository">Δεν ήταν δυνατή η αποθήκευση των πηγών αποθετηρίων. Ελέγξτε για διπλότυπα αποθετήρια και δοκιμάστε ξανά.</string>
+    <string name="sources_invalid_repository">Χρησιμοποιήστε owner/repository ή μια διεύθυνση HTTPS αποθετηρίου στο GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Πληκτρολογήστε ένα έγκυρο όνομα κλάδου Git ή αφήστε το πεδίο κενό για τον προεπιλεγμένο κλάδο.</string>
+    <string name="sources_update_from">Ενημέρωση από</string>
+    <string name="sources_selected_unavailable">Η επιλεγμένη πηγή έχει αποκρυφτεί ή αφαιρεθεί</string>
     <string name="display_upscale_order">Σειρά κλιμάκωσης</string>
     <string name="display_upscale_order_before">Πριν από τη δημιουργία καρέ</string>
     <string name="display_upscale_order_after">Μετά τη δημιουργία καρέ</string>

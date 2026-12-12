@@ -4260,7 +4260,7 @@
     <string name="steam_store_session_wait">Pune mai întâi pe pauză descărcarea Steam</string>
     <string name="steam_store_linux_build">Acest joc își instalează versiunea pentru Linux. Instalează-l din Steam.</string>
     <string name="game_zoom_title">Zoom joc</string>
-    <string name="game_zoom_hint">Reglați mărirea jocului între 100% și 300%</string>
+    <string name="game_zoom_hint" formatted="false">Reglați mărirea jocului între 100% și 300%</string>
     <string name="glasses_shortcut_group">Comandă rapidă în joc</string>
     <string name="glasses_show_shortcut">Afișează comanda rapidă Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Afișează butonul plutitor Smart Glasses peste joc.</string>
@@ -4280,6 +4280,27 @@
     <string name="shader_prep_start">Pregătește</string>
     <string name="shader_prep_preparing">Se pregătesc shaderele</string>
     <string name="shader_prep_clear">Șterge memoria cache a shaderelor</string>
+    <string name="sources_component_title">Surse de componente</string>
+    <string name="sources_updates_title">Surse de actualizări</string>
+    <string name="sources_repository">Proprietar/depozit pe GitHub</string>
+    <string name="sources_catalog_branch">Ramura catalogului (opțional)</string>
+    <string name="sources_catalog_branch_default">Lasă câmpul necompletat pentru a folosi ramura implicită a depozitului.</string>
+    <string name="sources_add">Adaugă un depozit</string>
+    <string name="sources_remove">Elimină %1$s</string>
+    <string name="sources_hide">Ascunde %1$s</string>
+    <string name="sources_show">Afișează %1$s</string>
+    <string name="sources_save">Salvează</string>
+    <string name="sources_saving">Se salvează…</string>
+    <string name="sources_hidden_note">Sursele ascunse nu sunt verificate, iar descărcările lor disponibile nu sunt afișate. Componentele deja descărcate rămân disponibile.</string>
+    <string name="sources_load_error">Sursele depozitelor nu au putut fi citite. Închide acest meniu și încearcă din nou.</string>
+    <string name="sources_github_rate_limited">GitHub limitează frecvența reîmprospătării surselor. Încearcă din nou mai târziu.</string>
+    <string name="sources_update_catalog_missing">Sursa sau catalogul său de actualizări nu a fost găsit. Folosește un depozit public care publică fișierul catalog.json în ramura implicită sau în cea selectată.</string>
+    <string name="sources_save_error">Sursele depozitelor nu au putut fi salvate. Verifică spațiul de stocare disponibil și încearcă din nou.</string>
+    <string name="sources_duplicate_repository">Sursele depozitelor nu au putut fi salvate. Verifică dacă există depozite duplicate și încearcă din nou.</string>
+    <string name="sources_invalid_repository">Folosește owner/repository sau adresa URL HTTPS a unui depozit GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Introdu un nume valid de ramură Git sau lasă câmpul necompletat pentru a folosi ramura implicită.</string>
+    <string name="sources_update_from">Actualizează din</string>
+    <string name="sources_selected_unavailable">Sursa selectată este ascunsă sau a fost eliminată</string>
     <string name="display_upscale_order">Ordinea scalării</string>
     <string name="display_upscale_order_before">Înainte de generarea de cadre</string>
     <string name="display_upscale_order_after">După generarea de cadre</string>

@@ -161,6 +161,38 @@ class ProtonMenuAutoTest {
         assertEquals(1, refreshes.get())
     }
 
+    @Test fun cooldownPreservesOffersOnlyWhileTheirOwnSourceIsUnchanged() {
+        idle = false
+        val tag = "last-good"
+        menu.latestCheck = { false }
+        val own = ProtonExtras.sources(activity).single { it.id == ProtonExtras.ownSourceId }
+        val offer = prerelease(tag).copy(source = own, sourceGeneration = ProtonExtras.sourceGeneration(activity))
+        menu.experimentalRefresh = { listOf(offer) }
+        menu.checkUpdates(force = true)
+        waitUntil { menu.experimentalReleases.singleOrNull()?.tag == tag }
+
+        val rows = ProtonExtras.sources(activity)
+        val ge = ProtonExtras.tools.single { it.id == "ge" }.repo
+        ProtonExtras.saveSources(activity, rows.map { if (it.repository == ge) it.copy(hidden = true) else it })
+        menu.experimentalRefresh = { null }
+        menu.sourcesChanged()
+        assertEquals(listOf(tag), menu.experimentalReleases.map { it.tag })
+        SessionState.running = true
+        try {
+            assertEquals(activity.getString(R.string.pextra_stop_session),
+                ExperimentalProtons.installRelease(activity, offer) { _, _ -> error("retained offer started a download") })
+        } finally {
+            SessionState.running = false
+        }
+        waitUntil { !menu.checkingForUpdates }
+        assertEquals(listOf(tag), menu.experimentalReleases.map { it.tag })
+
+        ProtonExtras.saveSources(activity, rows.map { if (it.id == ProtonExtras.ownSourceId) it.copy(hidden = true) else it })
+        menu.sourcesChanged()
+        waitUntil { !menu.checkingForUpdates }
+        assertTrue(menu.experimentalReleases.isEmpty())
+    }
+
     private fun waitUntil(done: () -> Boolean) {
         val deadline = System.nanoTime() + 5_000_000_000L
         while (System.nanoTime() < deadline) {
@@ -293,6 +325,47 @@ class ProtonMenuAutoTest {
         assertEquals(listOf("DroidDeck-Proton-11-12"), ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
         assertNull(menu.protonStage)
         assertEquals(-1, menu.protonPercent)
+    }
+
+    @Test fun aHeldGeUpdateLeavesTheInitialDroidDeckInstallEligible() {
+        install("GE-Proton11-11")
+        AutoComponents.firstRunHeldBack = { false }
+        AutoComponents.unfavourable = { true }
+        menu.installer = { tool, _ ->
+            attempts.add(tool.id)
+            install("${tool.prefix}-11-12")
+            null
+        }
+        menu.ensureAutoUpdates()
+        waitUntil { attempts.isNotEmpty() && menu.protonBusyId == null }
+        assertEquals(listOf(ProtonExtras.OWN), attempts)
+    }
+
+    @Test fun aHiddenUninstalledDroidDeckSourceDoesNotBlockOtherProtonUpdates() {
+        install("GE-Proton11-11")
+        install("proton-cachyos-11-11")
+        val ownRepository = ProtonExtras.tools.single { it.id == ProtonExtras.OWN }.repo
+        ProtonExtras.saveSources(activity, ProtonExtras.sources(activity).map {
+            it.copy(hidden = it.repository == ownRepository)
+        })
+        assertTrue(ProtonExtras.displayTools(activity).none { it.id == ProtonExtras.OWN })
+        menu.installer = { tool, _ ->
+            attempts.add(tool.id)
+            install("${tool.prefix}-11-12")
+            null
+        }
+
+        AutoComponents.firstRunHeldBack = { false }
+        AutoComponents.unfavourable = { true }
+        menu.ensureAutoUpdates()
+        assertNull(menu.protonBusyId)
+        assertTrue(attempts.isEmpty())
+        AutoComponents.unfavourable = { false }
+        menu.ensureAutoUpdates()
+
+        waitUntil { attempts.size == 2 && menu.protonBusyId == null }
+        assertEquals(listOf("ge", "cachyos"), attempts)
+        assertTrue(ProtonExtras.displayTools(activity).none { it.id == ProtonExtras.OWN })
     }
 
     @Test fun anUninstalledRuntimeOrCurrentProtonDoesNotStartADownload() {

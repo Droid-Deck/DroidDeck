@@ -16,12 +16,22 @@ mkdir -p "$X64_HOME"
 step() { echo "== STEP $(date -u +%H:%M:%S) $*" | tee -a "$LOG"; }
 . "${BASH_SOURCE[0]%/*}/droiddeck-fex-update"
 
+x64_arm64_ge_dirs() {
+  python3 "${BASH_SOURCE[0]%/*}/steam-compatibility" --arm64-ge-builds "$1" |
+    LC_ALL=C sort -t $'\t' -k1,1Vr -k2,2 | cut -f2-
+}
+
 x64_default_dir() {
-  local d
+  local d src
   while IFS= read -r d; do
+    [ -f "$d/.droiddeck-arm64-proton" ] || continue
+    src=$ARM_STEAM/compatibilitytools.d/${d##*/}
+    [ -d "$src" ] && steam-compatibility --is-builtin-own "$src" && { echo "$d"; return; }
+  done < <(ls -d "$STEAM_X64"/compatibilitytools.d/DroidDeck-Proton* 2>/dev/null | sort -V -r)
+  while IFS= read -r src; do
+    d=$STEAM_X64/compatibilitytools.d/${src##*/}
     [ -f "$d/.droiddeck-arm64-proton" ] && { echo "$d"; return; }
-  done < <(ls -d "$STEAM_X64"/compatibilitytools.d/DroidDeck-Proton* 2>/dev/null | sort -V -r
-           ls -d "$STEAM_X64"/compatibilitytools.d/GE-Proton*-aarch64 2>/dev/null | sort -V -r)
+  done < <(x64_arm64_ge_dirs "$ARM_STEAM/compatibilitytools.d")
   echo "$STEAM_X64/compatibilitytools.d/droiddeck-proton-arm64"
 }
 x64_default_tool() {
@@ -578,11 +588,13 @@ RUN
   for w in "$STEAM_X64"/compatibilitytools.d/*/.droiddeck-arm64-proton; do
     [ -e "$w" ] || continue
     d=${w%/.droiddeck-arm64-proton}
-    [ -d "$arm_tools/${d##*/}" ] && [ "${d##*/}" != droiddeck-fex ] || rm -rf "$d"
+    src=$arm_tools/${d##*/}
+    [ -d "$src" ] && [ ! -e "$src/.droiddeck-registration-pending" ] && [ "${d##*/}" != droiddeck-fex ] || rm -rf "$d"
   done
   for src in "$arm_tools"/*/; do
     src=${src%/}; name=${src##*/}
     [ -f "$src/compatibilitytool.vdf" ] && [ -f "$src/toolmanifest.vdf" ] || continue
+    [ ! -e "$src/.droiddeck-registration-pending" ] || continue
     case $name in droiddeck-direct|droiddeck-fex) continue ;; esac
     dst=$STEAM_X64/compatibilitytools.d/$name
     mkdir -p "$dst"
@@ -1067,6 +1079,7 @@ case "${1:-}" in
   --gpu) x64_gpu; exit $? ;;
   --webhelper-gpu) x64_webhelper_gpu; exit $? ;;
   --default-tool) x64_default_tool; exit 0 ;;
+  --has-arm64-ge) [ -n "$(x64_arm64_ge_dirs "${2:?}/compatibilitytools.d")" ]; exit $? ;;
   --map-direct) shift; x64_map_direct "$@"; exit 0 ;;
 esac
 

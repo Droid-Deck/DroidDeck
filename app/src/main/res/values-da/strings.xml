@@ -4220,7 +4220,7 @@
     <string name="steam_store_session_wait">Sæt Steam-downloaden på pause først</string>
     <string name="steam_store_linux_build">Dette spil installerer sin Linux-version. Installer det fra Steam.</string>
     <string name="game_zoom_title">Spilzoom</string>
-    <string name="game_zoom_hint">Juster spillets forstørrelse fra 100 % til 300 %</string>
+    <string name="game_zoom_hint" formatted="false">Juster spillets forstørrelse fra 100 % til 300 %</string>
     <string name="glasses_shortcut_group">Genvej i spillet</string>
     <string name="glasses_show_shortcut">Vis Smart Glasses-genvej</string>
     <string name="glasses_show_shortcut_hint">Vis den flydende Smart Glasses-knap oven på spillet.</string>
@@ -4240,6 +4240,27 @@
     <string name="shader_prep_start">Forbered</string>
     <string name="shader_prep_preparing">Forbereder shadere</string>
     <string name="shader_prep_clear">Ryd shader-cache</string>
+    <string name="sources_component_title">Komponentkilder</string>
+    <string name="sources_updates_title">Opdateringskilder</string>
+    <string name="sources_repository">Ejer/lager på GitHub</string>
+    <string name="sources_catalog_branch">Kataloggren (valgfri)</string>
+    <string name="sources_catalog_branch_default">Lad feltet stå tomt for at bruge lagerets standardgren.</string>
+    <string name="sources_add">Tilføj lager</string>
+    <string name="sources_remove">Fjern %1$s</string>
+    <string name="sources_hide">Skjul %1$s</string>
+    <string name="sources_show">Vis %1$s</string>
+    <string name="sources_save">Gem</string>
+    <string name="sources_saving">Gemmer…</string>
+    <string name="sources_hidden_note">Skjulte kilder kontrolleres ikke, og deres tilgængelige downloads vises ikke. Downloadede komponenter er stadig tilgængelige.</string>
+    <string name="sources_load_error">Lagerkilderne kunne ikke læses. Luk denne menu, og prøv igen.</string>
+    <string name="sources_github_rate_limited">GitHub begrænser, hvor ofte kilder kan opdateres. Prøv igen senere.</string>
+    <string name="sources_update_catalog_missing">Kilden eller dens opdateringskatalog kunne ikke findes. Brug et offentligt lager, der udgiver catalog.json på sin standardgren eller den valgte gren.</string>
+    <string name="sources_save_error">Lagerkilderne kunne ikke gemmes. Tjek den ledige plads på enheden, og prøv igen.</string>
+    <string name="sources_duplicate_repository">Lagerkilderne kunne ikke gemmes. Se efter dubletter, og prøv igen.</string>
+    <string name="sources_invalid_repository">Brug owner/repository eller en HTTPS-adresse til et GitHub-lager.</string>
+    <string name="sources_invalid_catalog_branch">Indtast et gyldigt Git-grennavn, eller lad feltet stå tomt for at bruge standardgrenen.</string>
+    <string name="sources_update_from">Opdater fra</string>
+    <string name="sources_selected_unavailable">Den valgte kilde er skjult eller fjernet</string>
     <string name="display_upscale_order">Opskaleringsrækkefølge</string>
     <string name="display_upscale_order_before">Før billedgenerering</string>
     <string name="display_upscale_order_after">Efter billedgenerering</string>

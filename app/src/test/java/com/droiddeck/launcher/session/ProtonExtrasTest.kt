@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.artifact.RepositorySources
+import com.droiddeck.launcher.artifact.GitHubArtifacts
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -14,7 +16,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.net.HttpURLConnection
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -46,6 +50,60 @@ class ProtonExtrasTest {
         File(this, "toolmanifest.vdf").writeText("\"manifest\" { \"commandline\" \"/proton %verb%\" }")
         File(this, "compatibilitytool.vdf").writeText("\"from_oslist\" \"windows\"")
         File(this, "proton").apply { writeText(""); setExecutable(true) }
+    }
+
+    private fun withCustomRelease(
+        archiveNames: List<String>,
+        manifestPrefix: String? = null,
+        block: (RepositorySources.Source) -> Unit,
+    ) {
+        val context = RuntimeEnvironment.getApplication()
+        val source = RepositorySources.source("example/proton")
+        ProtonExtras.saveSources(context, ProtonExtras.sources(context).map { it.copy(hidden = true) } + source)
+        val sha = "a".repeat(64)
+        val manifest = manifestPrefix?.let {
+            JSONObject().put("schema", 1).put("component", "proton").put("variant", "custom")
+                .put("name", "Custom Proton").put("prefix", it)
+                .put("artifact", JSONObject().put("name", archiveNames.first()).put("size", 42)
+                    .put("sha256", sha)).toString()
+        }
+        val assets = JSONArray()
+        archiveNames.forEachIndexed { index, name ->
+            assets.put(JSONObject().put("id", index + 1).put("name", name).put("size", 42)
+                .put("digest", "sha256:$sha")
+                .put("browser_download_url", GitHubArtifacts.releaseAssetUrl(source.repository, "v1", name)))
+        }
+        val manifestName = "droiddeck-component-proton.json"
+        if (manifest != null) {
+            val bytes = manifest.toByteArray()
+            assets.put(JSONObject().put("id", 100).put("name", manifestName).put("size", bytes.size)
+                .put("digest", "sha256:${RepositorySources.sha256(bytes)}")
+                .put("browser_download_url", GitHubArtifacts.releaseAssetUrl(source.repository, "v1", manifestName)))
+        }
+        val catalog = JSONArray().put(JSONObject().put("id", 1).put("tag_name", "v1").put("assets", assets)).toString()
+        val production = GitHubArtifacts.openConnection
+        try {
+            GitHubArtifacts.clearRateLimits()
+            GitHubArtifacts.openConnection = { url ->
+                val body = when (url.path) {
+                    "/repos/${source.repository}" -> JSONObject().put("id", 123).put("full_name", source.repository).toString()
+                    "/repositories/123/releases" -> catalog
+                    "/${source.repository}/releases/download/v1/$manifestName" -> requireNotNull(manifest)
+                    else -> error("Unexpected request: $url")
+                }
+                object : HttpURLConnection(url) {
+                    override fun connect() {}
+                    override fun disconnect() {}
+                    override fun usingProxy() = false
+                    override fun getResponseCode() = 200
+                    override fun getInputStream() = ByteArrayInputStream(body.toByteArray())
+                }
+            }
+            block(source)
+        } finally {
+            GitHubArtifacts.openConnection = production
+            GitHubArtifacts.clearRateLimits()
+        }
     }
 
     @Test
@@ -82,14 +140,14 @@ class ProtonExtrasTest {
         val droiddeck = tool("droiddeck")
         assertEquals("DroidDeck-Proton", droiddeck.name)
         assertEquals("DroidDeck-Proton", droiddeck.prefix)
-        assertEquals("Droid-Deck/DroidDeck-Proton", droiddeck.repo)
+        assertEquals("droid-deck/droiddeck-proton", droiddeck.repo)
         assertTrue(droiddeck.assetPattern.containsMatchIn("DroidDeck-Proton-11-7.5-aarch64.tar.gz"))
         assertTrue(droiddeck.assetPattern.containsMatchIn("DroidDeck-Proton-11-8-aarch64.tar.xz"))
         assertFalse(droiddeck.assetPattern.containsMatchIn("DroidDeck-Proton-11-7.5-aarch64.sha512sum"))
         assertFalse(droiddeck.assetPattern.containsMatchIn("DroidDeck-Proton-11-7.5-aarch64.build-info.json"))
         assertFalse(tool("cachyos").assetPattern.containsMatchIn("proton-cachyos-11.0-20261005-slr-x86_64.tar.xz"))
         val antiCheat = tool("anticheat")
-        assertEquals("Droid-Deck/DroidDeck-Proton", antiCheat.repo)
+        assertEquals(droiddeck.repo, antiCheat.repo)
         assertEquals("DroidDeck-Proton", antiCheat.prefix)
         assertTrue(antiCheat.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-x86_64.tar.gz"))
         assertFalse(antiCheat.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-x86_64.sha512sum"))
@@ -101,7 +159,7 @@ class ProtonExtrasTest {
     fun bionicAndDroidDeckProtonShareTheReleasesButNotTheirArchives() {
         val bionic = tool("bionic")
         assertEquals("DroidDeck-Bionic", bionic.prefix)
-        assertEquals("Droid-Deck/DroidDeck-Proton", bionic.repo)
+        assertEquals(tool("droiddeck").repo, bionic.repo)
         assertTrue(bionic.assetPattern.containsMatchIn("DroidDeck-Bionic-12.8-r3-aarch64.tar.xz"))
         assertFalse(bionic.assetPattern.containsMatchIn("DroidDeck-Proton-11-12.8-aarch64.tar.gz"))
         assertFalse(bionic.assetPattern.containsMatchIn("DroidDeck-Bionic-12.8-r3-aarch64.sha512sum"))
@@ -174,6 +232,48 @@ class ProtonExtrasTest {
         assertEquals(listOf(11L, 0L, 20261005L), ProtonExtras.versionKey("proton-cachyos-11.0-20261005-slr-arm64"))
         assertEquals(listOf(11L, 7L, 5L), ProtonExtras.versionKey("DroidDeck-Proton 11-7.5"))
         assertEquals(ProtonExtras.versionKey("DroidDeck-Proton-11-7.5"), ProtonExtras.versionKey("DroidDeck-Proton 11-7.5"))
+    }
+
+    @Test
+    fun sourceHashesDoNotChangeVersionOrderOrWhichOlderBuildIsRemoved() {
+        val context = RuntimeEnvironment.getApplication()
+        val directory = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        val older = "GE-Proton11-7--dd-${"9a".repeat(32)}-${"8c".repeat(32)}"
+        val newer = "GE-Proton11-7.1--dd-${"1b".repeat(32)}-${"2d".repeat(32)}"
+        installTool(directory, older)
+        installTool(directory, newer)
+        assertEquals(listOf(11L, 7L), ProtonExtras.versionKey(older))
+        assertEquals(listOf(older, newer), ProtonExtras.installedAll(context, tool("ge")))
+        ProtonExtras.removeOlder(context, tool("ge"))
+        assertFalse(File(directory, older).exists())
+        assertTrue(File(directory, newer).isDirectory)
+    }
+
+    @Test
+    fun truncatedPlacementNamesUseTheReleaseTagWhenKeepingTheNewestBuild() {
+        val context = RuntimeEnvironment.getApplication()
+        val directory = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        val source = RepositorySources.source("owner/proton")
+        val prefix = "P".repeat(60)
+        val tool = ProtonExtras.Tool("custom", "Custom Proton", prefix, source.repository, Regex("a^"), source.id, "manifest")
+        fun install(hash: Char, tag: String): File {
+            val name = "${prefix.take(56)}--dd-${source.id}-${hash.toString().repeat(64)}-${"a".repeat(64)}"
+            return installTool(directory, name).also {
+                File(it, ".droiddeck-source.json").writeText(JSONObject().put("schema", 1).put("sourceId", source.id)
+                    .put("toolId", tool.id).put("toolPrefix", prefix).put("tag", tag).toString())
+            }
+        }
+        val older = install('f', "v1")
+        val newer = install('0', "")
+        File(context.filesDir, "proton-extras.json").writeText(JSONObject().put(newer.name, "v2").toString())
+        assertTrue(ProtonExtras.versionKey(older.name).isEmpty())
+        assertTrue(ProtonExtras.versionKey(newer.name).isEmpty())
+        assertEquals(listOf("v1", "v2"), ProtonExtras.installedTags(context, tool))
+        assertEquals(listOf(older.name, newer.name), ProtonExtras.installedAll(context, tool))
+        assertEquals(newer.name, ProtonExtras.installed(context, tool))
+        ProtonExtras.removeOlder(context, tool)
+        assertFalse(older.exists())
+        assertTrue(newer.isDirectory)
     }
 
     @Test
@@ -287,6 +387,36 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun forcedRefreshReportsRateLimitAndKeepsLastGoodVersions() {
+        val context = RuntimeEnvironment.getApplication()
+        val latest = File(context.filesDir, "proton-latest.json")
+        val cache = JSONObject().put("ge", JSONObject().put("tag", "GE-Proton11-7").put("at", 123L)).toString()
+        latest.writeText(cache)
+        val production = GitHubArtifacts.openConnection
+        var calls = 0
+        try {
+            GitHubArtifacts.clearRateLimits()
+            GitHubArtifacts.openConnection = { url ->
+                calls++
+                object : HttpURLConnection(url) {
+                    override fun connect() {}
+                    override fun disconnect() {}
+                    override fun usingProxy() = false
+                    override fun getResponseCode() = 429
+                }
+            }
+            val error = runCatching { ProtonExtras.checkLatest(context, force = true) }.exceptionOrNull()!!
+            assertTrue(GitHubArtifacts.isRateLimited(error))
+            assertEquals(1, calls)
+            assertEquals(cache, latest.readText())
+            assertEquals("GE-Proton11-7", ProtonExtras.cachedLatest(context, tool("ge")))
+        } finally {
+            GitHubArtifacts.openConnection = production
+            GitHubArtifacts.clearRateLimits()
+        }
+    }
+
+    @Test
     fun removingDeletesLinksButNeverWhatTheyPointTo() {
         val context = RuntimeEnvironment.getApplication()
         val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
@@ -315,6 +445,246 @@ class ProtonExtrasTest {
         ProtonExtras.removeOlder(context, tool("droiddeck"))
         assertEquals(listOf("DroidDeck-Proton 11-7.10"), ProtonExtras.installedAll(context, tool("droiddeck")))
         assertEquals("DroidDeck-Proton 11-7.10", ProtonExtras.installed(context, tool("droiddeck")))
+    }
+
+    @Test
+    fun hiddenSourceStopsChecksButItsInstalledBuildRemainsVisible() {
+        val context = RuntimeEnvironment.getApplication()
+        val ge = tool("ge")
+        val toolsDir = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        installTool(toolsDir, "GE-Proton11-7")
+        val rows = ProtonExtras.sources(context).map {
+            if (it.repository == ge.repo) it.copy(hidden = true) else it
+        }
+        assertEquals("", ProtonExtras.hiddenGuestTools(context))
+        ProtonExtras.saveSources(context, rows)
+        assertEquals("ge", ProtonExtras.hiddenGuestTools(context))
+        assertTrue(ProtonExtras.availableTools(context).none { it.id == ge.id })
+        assertEquals(listOf("GE-Proton11-7"), ProtonExtras.installedAll(context, ge))
+    }
+
+    @Test
+    fun compatibleForkToolKeepsRepositoryIdentityInItsRow() {
+        val context = RuntimeEnvironment.getApplication()
+        val custom = RepositorySources.source("wallentx/proton-ge-custom")
+        ProtonExtras.saveSources(context, ProtonExtras.sources(context) + custom)
+        val id = "${custom.id.take(12)}-ge"
+        File(context.filesDir, "proton-latest.json").writeText(JSONObject()
+            .put(id, JSONObject().put("tag", "GE-Proton11-8").put("at", 1L)
+                .put("sourceId", custom.id).put("baseId", "ge").put("name", "wallentx/proton-ge-custom · GE-Proton"))
+            .toString())
+        val fork = ProtonExtras.availableTools(context).single { it.id == id }
+        assertEquals("wallentx/proton-ge-custom", fork.repo)
+        assertTrue(fork.name.contains(fork.repo))
+    }
+
+    @Test
+    fun customGeRefreshReclassifiesTheRecentWrongSiblingWhenAnotherVariantIsDue() {
+        withCustomRelease(listOf("GE-Proton11-7-aarch64.tar.gz")) { source ->
+            val context = RuntimeEnvironment.getApplication()
+            val wrongId = "${source.id.take(12)}-droiddeck"
+            val now = System.currentTimeMillis() + ProtonExtras.CHECK_EVERY_MS
+            File(context.filesDir, "proton-latest.json").writeText(JSONObject()
+                .put(wrongId, JSONObject().put("tag", "v1").put("at", now - 60_000)
+                    .put("sourceId", source.id).put("baseId", "droiddeck"))
+                .toString())
+            assertTrue(ProtonExtras.checkLatest(context, force = false, now = now))
+            val row = ProtonExtras.availableTools(context).single()
+            assertEquals("ge", row.baseId)
+            assertEquals("GE-Proton", row.prefix)
+            assertEquals(source.id, row.sourceId)
+            assertFalse(JSONObject(File(context.filesDir, "proton-latest.json").readText()).has(wrongId))
+        }
+    }
+
+    @Test
+    fun customDroidDeckReleaseExposesOnlyTheDroidDeckInstallPrefix() {
+        withCustomRelease(listOf("DroidDeck-Proton-11-7.5-aarch64.tar.xz")) {
+            val context = RuntimeEnvironment.getApplication()
+            assertTrue(ProtonExtras.checkLatest(context, force = true))
+            val row = ProtonExtras.availableTools(context).single()
+            assertEquals("droiddeck", row.baseId)
+            assertEquals("DroidDeck-Proton", row.prefix)
+        }
+    }
+
+    @Test
+    fun customCachyosReleaseKeepsTheArm64Variant() {
+        withCustomRelease(listOf("proton-cachyos-11.0-20261005-slr-x86_64.tar.xz",
+                "proton-cachyos-11.0-20261005-slr-arm64.tar.xz")) {
+            val context = RuntimeEnvironment.getApplication()
+            assertTrue(ProtonExtras.checkLatest(context, force = true))
+            val row = ProtonExtras.availableTools(context).single()
+            assertEquals("cachyos", row.baseId)
+            assertEquals("proton-cachyos", row.prefix)
+        }
+    }
+
+    @Test
+    fun customArchiveWithoutAKnownProducerOrManifestIsNotOffered() {
+        withCustomRelease(listOf("custom-aarch64.tar.gz", "custom-arm64.tar.xz", "GE-Proton11-7-x86_64.tar.gz")) {
+            val context = RuntimeEnvironment.getApplication()
+            assertTrue(ProtonExtras.checkLatest(context, force = true))
+            assertTrue(ProtonExtras.availableTools(context).isEmpty())
+        }
+    }
+
+    @Test
+    fun customSourceWithoutAMatchingAssetStillHonorsTheCheckInterval() {
+        withCustomRelease(listOf("custom-arm64.tar.gz")) {
+            val context = RuntimeEnvironment.getApplication()
+            val transport = GitHubArtifacts.openConnection
+            var calls = 0
+            GitHubArtifacts.openConnection = { url ->
+                calls++
+                transport(url)
+            }
+            val now = 1_900_000_000_000L
+            assertTrue(ProtonExtras.checkLatest(context, force = true, now = now))
+            val firstCalls = calls
+            assertTrue(firstCalls > 0)
+            assertFalse(ProtonExtras.checkLatest(context, now = now + 30 * 60_000L))
+            assertEquals(firstCalls, calls)
+            assertTrue(ProtonExtras.availableTools(context).isEmpty())
+        }
+    }
+
+    @Test
+    fun customManifestIdentityTakesPrecedenceOverTheArchiveName() {
+        withCustomRelease(listOf("GE-Proton11-7-aarch64.tar.gz"), manifestPrefix = "Custom-Proton") { source ->
+            val context = RuntimeEnvironment.getApplication()
+            val oldId = "${source.id.take(12)}-ge"
+            val installed = installTool(File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d"),
+                "GE-Proton11-6")
+            File(installed, ".droiddeck-source.json").writeText(JSONObject()
+                .put("sourceId", source.id).put("toolId", oldId).put("baseId", "ge")
+                .put("toolPrefix", "GE-Proton").put("toolName", "Old GE-Proton")
+                .put("repository", source.repository).toString())
+            assertTrue(ProtonExtras.checkLatest(context, force = true))
+            val row = ProtonExtras.availableTools(context).single()
+            assertEquals("manifest", row.baseId)
+            assertEquals("Custom Proton", row.name)
+            assertEquals("Custom-Proton", row.prefix)
+            ProtonExtras.saveSources(context, ProtonExtras.sources(context).map { it.copy(hidden = true) })
+            assertTrue(ProtonExtras.availableTools(context).isEmpty())
+            val installedRow = ProtonExtras.displayTools(context).single()
+            assertEquals(oldId, installedRow.id)
+            assertEquals(listOf(installed.name), ProtonExtras.installedAll(context, installedRow))
+        }
+    }
+
+    @Test
+    fun aFreshManifestDefinesThePrefixAndDoesNotReuseAnotherToolsPlacement() {
+        val tool = ProtonExtras.Tool("source-ge", "Old label", "Old-Proton", "example/proton", Regex("a^"))
+        val asset = ProtonExtras.Asset("v1", "archive.tar.gz", "https://example.invalid/archive.tar.gz", null, 42,
+            "b".repeat(64), "a".repeat(64), "example/proton", toolName = "New label", toolPrefix = "New-Proton")
+        val selected = ProtonExtras.selectedTool(tool, asset)
+        assertEquals("New-Proton", selected.prefix)
+        assertEquals("New label", selected.name)
+        val plain = ProtonExtras.placementIdentity(selected, asset)
+        val manifest = ProtonExtras.placementIdentity(selected.copy(id = "source-manifest", baseId = "manifest"), asset)
+        assertFalse(plain == manifest)
+        assertEquals(ProtonExtras.versionKey("New-Proton-11--dd-$plain"), ProtonExtras.versionKey("New-Proton-11--dd-$manifest"))
+    }
+
+    @Test
+    fun adoptedPlacementRequiresTheExactSourceReceiptAndToolIdentity() {
+        val context = RuntimeEnvironment.getApplication()
+        val sourceId = "a".repeat(64)
+        val sha256 = "b".repeat(64)
+        val tool = ProtonExtras.Tool("custom", "Custom Proton", "Custom-Proton", "example/proton",
+            Regex("a^"), sourceId, "manifest")
+        val asset = ProtonExtras.Asset("v1", "custom-aarch64.tar.gz", "https://example.invalid/custom.tar.gz",
+            null, 42, sha256, sourceId, "example/proton", 1, 2, 3, tool.name, tool.prefix)
+        val directory = "Custom-Proton--dd-$sourceId-$sha256"
+        val installed = installTool(File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d"), directory)
+        File(installed, "compatibilitytool.vdf").writeText(
+            "\"compatibilitytools\" { \"compat_tools\" { \"Custom-Proton--dd-$sourceId-$sha256\" { \"install_path\" \".\" } } }")
+        val receipt = File(installed, ".droiddeck-source.json")
+        receipt.writeText(JSONObject().put("schema", 1).put("sourceId", sourceId).put("sha256", sha256)
+            .put("toolId", tool.id).put("baseId", tool.baseId).put("toolPrefix", tool.prefix).toString())
+
+        assertTrue(ProtonExtras.adoptedPlacementMatches(context, directory, tool, asset))
+
+        val manifest = File(installed, "toolmanifest.vdf")
+        val originalManifest = manifest.readText()
+        val wrapper = File(installed, "droiddeck-proton-wrap").apply { writeText("#!/bin/sh\n"); setExecutable(true) }
+        manifest.writeText("\"manifest\" { \"commandline\" \"/${wrapper.name} %verb%\" }")
+        assertFalse(ProtonExtras.adoptedPlacementMatches(context, directory, tool, asset))
+        val backup = File(installed, "toolmanifest.vdf.droiddeck-orig").apply { writeText(manifest.readText()) }
+        assertFalse(ProtonExtras.adoptedPlacementMatches(context, directory, tool, asset))
+        backup.writeText(originalManifest)
+        assertTrue(ProtonExtras.adoptedPlacementMatches(context, directory, tool, asset))
+
+        receipt.writeText(JSONObject(receipt.readText()).put("toolId", "other").toString())
+        assertFalse(ProtonExtras.adoptedPlacementMatches(context, directory, tool, asset))
+        assertTrue(installed.isDirectory)
+    }
+
+    @Test
+    fun invalidCustomManifestDoesNotFallBackToAConflictingFilenameIdentity() {
+        withCustomRelease(listOf("GE-Proton11-7-aarch64.tar.gz"), manifestPrefix = "../Invalid") {
+            val context = RuntimeEnvironment.getApplication()
+            assertTrue(runCatching { ProtonExtras.checkLatest(context, force = true) }.isFailure)
+            assertTrue(ProtonExtras.availableTools(context).isEmpty())
+        }
+    }
+
+    @Test
+    fun invalidCustomManifestPreservesTheEntireLastGoodSourceCache() {
+        withCustomRelease(listOf("GE-Proton11-7-aarch64.tar.gz"), manifestPrefix = "../Invalid") { source ->
+            val context = RuntimeEnvironment.getApplication()
+            val id = "${source.id.take(12)}-ge"
+            val latest = File(context.filesDir, "proton-latest.json")
+            val previous = JSONObject().put(id, JSONObject().put("tag", "GE-Proton11-6").put("at", 1L)
+                .put("sourceId", source.id).put("baseId", "ge").put("prefix", "GE-Proton"))
+                .toString()
+            latest.writeText(previous)
+            assertTrue(runCatching { ProtonExtras.checkLatest(context, force = true) }.isFailure)
+            assertEquals(previous, latest.readText())
+            val row = ProtonExtras.availableTools(context).single()
+            assertEquals(id, row.id)
+            assertEquals("GE-Proton11-6", ProtonExtras.cachedLatest(context, row))
+        }
+    }
+
+    @Test
+    fun receiptToolIdentityOwnsInstallEvenWhenItsPrefixChanges() {
+        val directory = temp.newFolder("receipt-tools")
+        val installed = installTool(directory, "Foo-Proton-1--dd-${"a".repeat(64)}-${"b".repeat(64)}")
+        File(installed, ".droiddeck-source.json").writeText(JSONObject()
+            .put("sourceId", "source-1").put("toolId", "manifest-one").toString())
+        val owner = ProtonExtras.Tool("manifest-one", "One", "Bar-Proton", "owner/proton", Regex("a^"), "source-1", "manifest")
+        val sibling = ProtonExtras.Tool("known-one", "Known", "Foo-Proton", "owner/proton", Regex("a^"), "source-1", "ge")
+        assertEquals(listOf(installed.name), ProtonExtras.installedIn(directory, owner))
+        assertTrue(ProtonExtras.installedIn(directory, sibling).isEmpty())
+    }
+
+    @Test fun tidyMovesTheSavedDefaultForForkAntiCheatAndBionicBuilds() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        val dirs = File(root, "root/.local/share/Steam/compatibilitytools.d")
+        val request = File(root, "root/.local/share/droiddeck-compat/request.json")
+        request.parentFile!!.mkdirs()
+        File(root, "root/.local/share/droiddeck-components").mkdirs()
+        val source = RepositorySources.source("example/proton")
+        for (family in listOf(ProtonExtras.ANTICHEAT, ProtonExtras.BIONIC)) {
+            fun build(version: Int): File {
+                val name = "Fork-$family-v$version"
+                return installTool(dirs, name).also { path ->
+                    File(path, ".droiddeck-source.json").writeText(JSONObject()
+                        .put("sourceId", source.id).put("repository", source.repository)
+                        .put("toolId", "fork-$family").put("baseId", family)
+                        .put("toolPrefix", "Fork-$family").put("tag", "v$version").toString())
+                }
+            }
+            val old = build(1)
+            val newest = build(2)
+            request.writeText(JSONObject().put("seq", 1).put("valve", false).put("dir", old.name).toString())
+            ProtonExtras.tidy(context)
+            assertEquals(newest.name, JSONObject(request.readText()).getString("dir"))
+            assertFalse(old.exists())
+        }
     }
 
     @Test
@@ -372,6 +742,32 @@ class ProtonExtrasTest {
         ProtonExtras.tidy(context)
         assertEquals(listOf("DroidDeck-Proton 11-11.5"), ProtonExtras.installedAll(context, tool("droiddeck")))
         assertEquals("mine", File(tools, "DroidDeck-Proton 11-11.5/user_settings.py").readText())
+    }
+
+    @Test
+    fun tidyIncludesReceiptOwnedDroidDeckProtonBuilds() {
+        val context = RuntimeEnvironment.getApplication()
+        val tool = tool("droiddeck")
+        val source = RepositorySources.source(tool.repo)
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        for (name in listOf("DroidDeck-Proton 11-11.1", "DroidDeck-Proton 11-11.5")) {
+            val installed = installTool(tools, name)
+            File(installed, ".droiddeck-source.json").writeText(JSONObject()
+                .put("schema", 1).put("sourceId", source.id).put("toolId", tool.id)
+                .put("baseId", tool.id).put("toolPrefix", tool.prefix)
+                .put("toolName", tool.name).put("repository", source.repository).toString())
+        }
+        val foreign = installTool(tools, "DroidDeck-Proton 11-10.9")
+        File(foreign, ".droiddeck-source.json").writeText(JSONObject()
+            .put("schema", 1).put("sourceId", "foreign-source").put("toolId", tool.id)
+            .put("baseId", tool.id).put("toolPrefix", tool.prefix)
+            .put("toolName", "Foreign DroidDeck Proton").put("repository", "other/proton").toString())
+
+        ProtonExtras.tidy(context)
+
+        val owned = ProtonExtras.displayTools(context).first { it.id == ProtonExtras.OWN }
+        assertEquals(listOf("DroidDeck-Proton 11-11.5"), ProtonExtras.installedAll(context, owned))
+        assertTrue(foreign.isDirectory)
     }
 
     @Test
@@ -540,7 +936,8 @@ class ProtonExtrasTest {
 
     @Test
     fun cleanRemovedStopsWhenCancelledAndLeavesRestForNextCleanup() {
-        val tools = temp.newFolder("tools")
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
         val stale = File(tools, "${ProtonExtras.REMOVED}/stale").apply { mkdirs() }
         val files = listOf(
             File(stale, "a"),
@@ -549,16 +946,15 @@ class ProtonExtrasTest {
             File(stale, "nested/d").apply { parentFile?.mkdirs() },
         ).onEach { it.writeText("x") }
 
-        ProtonExtras.cleanRemoved(tools) { true }
+        ProtonExtras.cleanRemoved(context) { true }
         assertTrue(files.all { it.isFile })
 
-        var checks = 0
-        ProtonExtras.cleanRemoved(tools) { ++checks > 12 }
+        ProtonExtras.cleanRemoved(context) { files.any { !it.exists() } }
         assertTrue(File(tools, ProtonExtras.REMOVED).exists())
         assertTrue(files.any { !it.exists() })
         assertTrue(files.any { it.isFile })
 
-        ProtonExtras.cleanRemoved(tools)
+        ProtonExtras.cleanRemoved(context)
         assertFalse(File(tools, ProtonExtras.REMOVED).exists())
     }
 }

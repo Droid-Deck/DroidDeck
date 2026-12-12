@@ -4300,7 +4300,7 @@
     <string name="steam_store_session_wait">Спочатку призупиніть завантаження Steam</string>
     <string name="steam_store_linux_build">Ця гра встановлює свою версію для Linux. Установіть її зі Steam.</string>
     <string name="game_zoom_title">Масштаб гри</string>
-    <string name="game_zoom_hint">Налаштуйте збільшення гри від 100% до 300%</string>
+    <string name="game_zoom_hint" formatted="false">Налаштуйте збільшення гри від 100% до 300%</string>
     <string name="glasses_shortcut_group">Ярлик у грі</string>
     <string name="glasses_show_shortcut">Показувати ярлик Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Показувати плаваючу кнопку Smart Glasses поверх гри.</string>
@@ -4320,6 +4320,27 @@
     <string name="shader_prep_start">Підготувати</string>
     <string name="shader_prep_preparing">Підготовка шейдерів</string>
     <string name="shader_prep_clear">Очистити кеш шейдерів</string>
+    <string name="sources_component_title">Джерела компонентів</string>
+    <string name="sources_updates_title">Джерела оновлень</string>
+    <string name="sources_repository">Власник/репозиторій на GitHub</string>
+    <string name="sources_catalog_branch">Гілка каталогу (необов’язково)</string>
+    <string name="sources_catalog_branch_default">Залиште поле порожнім, щоб використовувати типову гілку репозиторію.</string>
+    <string name="sources_add">Додати репозиторій</string>
+    <string name="sources_remove">Вилучити %1$s</string>
+    <string name="sources_hide">Приховати %1$s</string>
+    <string name="sources_show">Показати %1$s</string>
+    <string name="sources_save">Зберегти</string>
+    <string name="sources_saving">Збереження…</string>
+    <string name="sources_hidden_note">Приховані джерела не перевіряються, а доступні завантаження з них не відображаються. Завантажені компоненти залишаються доступними.</string>
+    <string name="sources_load_error">Не вдалося прочитати джерела репозиторіїв. Закрийте це меню й повторіть спробу.</string>
+    <string name="sources_github_rate_limited">GitHub обмежує частоту перевірки джерел. Повторіть спробу пізніше.</string>
+    <string name="sources_update_catalog_missing">Не вдалося знайти це джерело або його каталог оновлень. Використовуйте публічний репозиторій, який публікує catalog.json у типовій або вибраній гілці.</string>
+    <string name="sources_save_error">Не вдалося зберегти джерела репозиторіїв. Перевірте вільне місце на пристрої та повторіть спробу.</string>
+    <string name="sources_duplicate_repository">Не вдалося зберегти джерела репозиторіїв. Перевірте, чи немає дублікатів, і повторіть спробу.</string>
+    <string name="sources_invalid_repository">Використовуйте формат owner/repository або HTTPS-адресу репозиторію на GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Введіть дійсну назву гілки Git або залиште поле порожнім, щоб використовувати типову гілку.</string>
+    <string name="sources_update_from">Оновлювати з</string>
+    <string name="sources_selected_unavailable">Вибране джерело приховано або вилучено</string>
     <string name="display_upscale_order">Порядок масштабування</string>
     <string name="display_upscale_order_before">До генерації кадрів</string>
     <string name="display_upscale_order_after">Після генерації кадрів</string>

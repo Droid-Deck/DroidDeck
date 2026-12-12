@@ -60,7 +60,7 @@ object ComponentUpdater {
 
     private fun JSONObject?.ints(): Map<String, Int> = this?.keys()?.asSequence()?.associateWith { optInt(it) } ?: emptyMap()
 
-    private fun JSONObject?.texts(): Map<String, String> = this?.keys()?.asSequence()?.associateWith { optString(it) } ?: emptyMap()
+    private fun JSONObject?.texts(): Map<String, String> = this?.let { j -> j.keys().asSequence().associateWith { j.optString(it) } }.orEmpty()
 
     fun settle(context: Context) {
         val owned = load(context).optJSONObject("lines")?.let { lines -> lines.keys().asSequence().flatMap { lines.optJSONObject(it).strings("owned") }.toSet() } ?: emptySet()
@@ -154,9 +154,9 @@ object ComponentUpdater {
                 complete = false
                 continue
             }
-            val current = ls.optString("current")
-            val missing = current.isNotEmpty() && !ComponentsManager.isStored(context, current)
-            val relisted = if (missing) catalog.firstOrNull { it.file == current } else null
+            var current = ls.optString("current")
+            var missing = current.isNotEmpty() && !ComponentsManager.isStored(context, current)
+            val relisted = if (missing) ComponentUpdates.relist(catalog, line, current) else null
             if (relisted != null) {
                 if (holdBack) {
                     state.put("note", context.getString(R.string.comp_auto_waits_unmetered))
@@ -164,17 +164,28 @@ object ComponentUpdater {
                     continue
                 }
                 val got = runCatching { ComponentsManager.download(context, relisted) {} }
-                if (got.isFailure) {
+                val restored = got.getOrNull()
+                if (restored == null) {
                     Log.w(TAG, "download ${relisted.file} again", got.exceptionOrNull())
                     state.put("note", context.getString(R.string.comp_auto_check_failed))
                     complete = false
                     continue
                 }
+                restoreCurrent(ls, current, restored.file, relisted)
+                current = restored.file
+                missing = false
                 own(state, ls, current)
             }
-            val target = ComponentUpdates.pick(catalog, line, ls.strings("bad"))
-            if (target == null || current == target.file) continue
-            val stored = ComponentsManager.isStored(context, target.file)
+            val rejected = ls.strings("bad")
+            val cutoff = ls.optJSONObject("rejectedThrough").texts().toMutableMap()
+            val oldVersions = ls.strings("badReleases")
+            catalog.filter { it.localFile in rejected && it.file in oldVersions }.forEach { item ->
+                if (ProtonExtras.compareVersions(item.file, cutoff[item.repository].orEmpty()) > 0) cutoff[item.repository] = item.file
+            }
+            if (cutoff.isNotEmpty()) ls.put("rejectedThrough", JSONObject(cutoff as Map<*, *>))
+            val target = ComponentUpdates.pick(catalog, line, rejected, cutoff)
+            if (target == null || current == target.localFile) continue
+            val stored = ComponentsManager.isStored(context, target.localFile)
             if (!stored) {
                 if (holdBack) {
                     state.put("note", context.getString(R.string.comp_auto_waits_unmetered))
@@ -190,15 +201,18 @@ object ComponentUpdater {
                 }
             }
             val stocks = protons.filter { lineOf(context, state, it, comp)?.key == line.key }.map { ComponentsManager.arm64x(context, it, comp) }
-            if (ComponentUpdates.needsArm64x(line, stocks) && !ComponentsManager.packageArm64x(context, target.file, comp)) {
+            if (ComponentUpdates.needsArm64x(line, stocks) && !ComponentsManager.packageArm64x(context, target.localFile, comp)) {
                 Log.w(TAG, "${target.file} is not ARM64X like ${p.name}'s own ${line.key}; skipped")
-                ls.put("bad", JSONArray(ls.strings("bad") + target.file))
-                if (!stored) runCatching { ComponentsManager.deletePackage(context, target.file) }
+                reject(ls, target.localFile, target.file, target.repository)
+                if (!stored) runCatching { ComponentsManager.deletePackage(context, target.localFile) }
                 continue
             }
-            ls.put("previous", if (missing && relisted == null) ComponentUpdates.ORIGINAL else current.ifEmpty { ComponentUpdates.ORIGINAL })
-                .put("current", target.file).put("since", latestStamp(context)).put("failed", JSONObject())
-            if (!stored) own(state, ls, target.file)
+            ls.put("previous", if (missing) ComponentUpdates.ORIGINAL else current.ifEmpty { ComponentUpdates.ORIGINAL })
+                .put("previousRelease", if (missing || current.isEmpty()) "" else currentRelease(context, ls, current))
+                .put("previousRepository", if (missing || current.isEmpty()) null else currentRepository(context, ls, current))
+                .put("current", target.localFile).put("currentRelease", target.file).put("currentRepository", target.repository)
+                .put("since", latestStamp(context)).put("failed", JSONObject())
+            if (!stored) own(state, ls, target.localFile)
             ls.remove("note")
             notes += context.getString(R.string.comp_auto_updated, ComponentsManager.LABEL[comp], target.file.removeSuffix(".wcp"))
         }
@@ -337,6 +351,26 @@ object ComponentUpdater {
         }
     }
 
+    internal fun restoreCurrent(line: JSONObject, legacy: String, storage: String, release: ComponentsManager.CatalogItem) {
+        line.put("current", storage).put("currentRelease", release.file).put("currentRepository", release.repository)
+        if (legacy != storage) line.optJSONObject("booted")?.let { booted ->
+            booted.keys().asSequence().filter { booted.optString(it) == legacy }.toList().forEach { booted.put(it, storage) }
+        }
+    }
+
+    internal fun reject(line: JSONObject, storage: String, release: String, repository: String?) {
+        line.put("bad", JSONArray(line.strings("bad") + storage))
+        if (release.isEmpty() || repository.isNullOrEmpty()) return
+        val cutoffs = line.obj("rejectedThrough")
+        if (ProtonExtras.compareVersions(release, cutoffs.optString(repository)) > 0) cutoffs.put(repository, release)
+    }
+
+    private fun currentRelease(context: Context, line: JSONObject, current: String): String =
+        line.optString("currentRelease").ifEmpty { ComponentsManager.storedReleaseName(context, current) }
+
+    private fun currentRepository(context: Context, line: JSONObject, current: String): String? =
+        line.optString("currentRepository").takeIf(String::isNotEmpty) ?: ComponentsManager.storedReleaseRepository(context, current)
+
     private fun rollBack(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, comp: String, key: String, notes: MutableList<String>) {
         val ls = state.obj("lines").obj(key)
         val bad = ls.optString("current")
@@ -359,8 +393,13 @@ object ComponentUpdater {
             if (back == ComponentUpdates.ORIGINAL) ls.optJSONObject("applied")?.remove(p.id)
             else if (after.fileOf(p, comp) == back) ls.obj("applied").put(p.id, back)
         }
-        ls.put("bad", JSONArray(ls.strings("bad") + bad)).put("current", back).put("previous", ComponentUpdates.ORIGINAL)
-            .put("since", latestStamp(context)).put("failed", JSONObject())
+        reject(ls, bad, currentRelease(context, ls, bad), currentRepository(context, ls, bad))
+        ls.put("current", back).put("currentRelease", if (back == ComponentUpdates.ORIGINAL) "" else ls.optString("previousRelease"))
+            .put("currentRepository", if (back == ComponentUpdates.ORIGINAL) "" else ls.optString("previousRepository"))
+            .put("previous", ComponentUpdates.ORIGINAL)
+        ls.remove("previousRelease")
+        ls.remove("previousRepository")
+        ls.put("since", latestStamp(context)).put("failed", JSONObject())
         if (back == ComponentUpdates.ORIGINAL) ls.obj("restore").let { restore -> unfinished.forEach { restore.put(it.id, bad) } }
         val label = ComponentsManager.LABEL[comp]
         val shown = back.ifEmpty { context.getString(R.string.comp_tag_original) }.removeSuffix(".wcp")

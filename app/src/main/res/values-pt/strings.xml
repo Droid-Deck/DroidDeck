@@ -2601,7 +2601,7 @@
     <string name="display_preserve">Manter proporções</string>
     <string name="display_stretch">Esticar para a tela</string>
     <string name="display_image_scaling">Escala de imagem</string>
-    <string name="game_zoom_hint">Ajuste a ampliação do jogo de 100% a 300%</string>
+    <string name="game_zoom_hint" formatted="false">Ajuste a ampliação do jogo de 100% a 300%</string>
     <string name="game_zoom_title">Zoom do jogo</string>
     <string name="display_filter">Filtro de escala</string>
     <string name="display_filter_hint">Compartilhado entre Steam e Área de trabalho.</string>
@@ -4287,6 +4287,27 @@
     <string name="shader_prep_start">Preparar</string>
     <string name="shader_prep_preparing">Preparando shaders</string>
     <string name="shader_prep_clear">Limpar cache de shaders</string>
+    <string name="sources_component_title">Fontes de componentes</string>
+    <string name="sources_updates_title">Fontes de atualizações</string>
+    <string name="sources_repository">Proprietário/repositório no GitHub</string>
+    <string name="sources_catalog_branch">Branch do catálogo (opcional)</string>
+    <string name="sources_catalog_branch_default">Deixe em branco para usar a branch padrão do repositório.</string>
+    <string name="sources_add">Adicionar repositório</string>
+    <string name="sources_remove">Remover %1$s</string>
+    <string name="sources_hide">Ocultar %1$s</string>
+    <string name="sources_show">Mostrar %1$s</string>
+    <string name="sources_save">Salvar</string>
+    <string name="sources_saving">Salvando…</string>
+    <string name="sources_hidden_note">As fontes ocultas não são verificadas, e seus downloads disponíveis não são exibidos. Os componentes já baixados continuam disponíveis.</string>
+    <string name="sources_load_error">Não foi possível ler as fontes dos repositórios. Feche este menu e tente novamente.</string>
+    <string name="sources_github_rate_limited">O GitHub está limitando a frequência de atualização das fontes. Tente novamente mais tarde.</string>
+    <string name="sources_update_catalog_missing">Não foi possível encontrar esta fonte ou seu catálogo de atualizações. Use um repositório público que publique catalog.json na branch padrão ou na selecionada.</string>
+    <string name="sources_save_error">Não foi possível salvar as fontes dos repositórios. Verifique o espaço de armazenamento disponível e tente novamente.</string>
+    <string name="sources_duplicate_repository">Não foi possível salvar as fontes dos repositórios. Verifique se há repositórios duplicados e tente novamente.</string>
+    <string name="sources_invalid_repository">Use owner/repository ou a URL HTTPS de um repositório do GitHub.</string>
+    <string name="sources_invalid_catalog_branch">Digite um nome de branch Git válido ou deixe em branco para usar a branch padrão.</string>
+    <string name="sources_update_from">Atualizar de</string>
+    <string name="sources_selected_unavailable">A fonte selecionada está oculta ou foi removida</string>
     <string name="display_upscale_order">Ordem do upscale</string>
     <string name="display_upscale_order_before">Antes de gerar quadros</string>
     <string name="display_upscale_order_after">Depois de gerar quadros</string>

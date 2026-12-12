@@ -4220,7 +4220,7 @@
     <string name="steam_store_session_wait">Előbb szüneteltesd a Steam-letöltést</string>
     <string name="steam_store_linux_build">Ez a játék a Linux-verzióját telepíti. Telepítsd a Steamből.</string>
     <string name="game_zoom_title">Játék nagyítása</string>
-    <string name="game_zoom_hint">A játék nagyításának beállítása 100% és 300% között</string>
+    <string name="game_zoom_hint" formatted="false">A játék nagyításának beállítása 100% és 300% között</string>
     <string name="glasses_shortcut_group">Játékon belüli parancsikon</string>
     <string name="glasses_show_shortcut">Smart Glasses parancsikon megjelenítése</string>
     <string name="glasses_show_shortcut_hint">A játék fölött lebegő Smart Glasses gomb megjelenítése.</string>
@@ -4240,6 +4240,27 @@
     <string name="shader_prep_start">Előkészítés</string>
     <string name="shader_prep_preparing">Shaderek előkészítése</string>
     <string name="shader_prep_clear">Shader-gyorsítótár törlése</string>
+    <string name="sources_component_title">Összetevők forrásai</string>
+    <string name="sources_updates_title">Frissítési források</string>
+    <string name="sources_repository">GitHub-tulajdonos/tároló</string>
+    <string name="sources_catalog_branch">A katalógus ága (nem kötelező)</string>
+    <string name="sources_catalog_branch_default">Hagyd üresen a tároló alapértelmezett ágának használatához.</string>
+    <string name="sources_add">Tároló hozzáadása</string>
+    <string name="sources_remove">%1$s eltávolítása</string>
+    <string name="sources_hide">%1$s elrejtése</string>
+    <string name="sources_show">%1$s megjelenítése</string>
+    <string name="sources_save">Mentés</string>
+    <string name="sources_saving">Mentés…</string>
+    <string name="sources_hidden_note">A rejtett forrásokat az alkalmazás nem ellenőrzi, és az elérhető letöltéseiket nem jeleníti meg. A letöltött összetevők továbbra is elérhetők.</string>
+    <string name="sources_load_error">Nem sikerült beolvasni a tárolóforrásokat. Zárd be ezt a menüt, majd próbáld újra.</string>
+    <string name="sources_github_rate_limited">A GitHub korlátozza a források lekérdezésének gyakoriságát. Próbáld újra később.</string>
+    <string name="sources_update_catalog_missing">Nem található a forrás vagy a frissítési katalógusa. Olyan nyilvános tárolót használj, amely az alapértelmezett vagy a kiválasztott ágán közzéteszi a catalog.json fájlt.</string>
+    <string name="sources_save_error">Nem sikerült menteni a tárolóforrásokat. Ellenőrizd a szabad tárhelyet, majd próbáld újra.</string>
+    <string name="sources_duplicate_repository">Nem sikerült menteni a tárolóforrásokat. Ellenőrizd, hogy nincs-e ismétlődő tároló, majd próbáld újra.</string>
+    <string name="sources_invalid_repository">Használd az owner/repository formátumot vagy egy GitHub-tároló HTTPS-címét.</string>
+    <string name="sources_invalid_catalog_branch">Adj meg érvényes Git-ágnevet, vagy hagyd üresen a mezőt az alapértelmezett ág használatához.</string>
+    <string name="sources_update_from">Frissítés innen</string>
+    <string name="sources_selected_unavailable">A kiválasztott forrás rejtett vagy el lett távolítva</string>
     <string name="display_upscale_order">Felskálázás sorrendje</string>
     <string name="display_upscale_order_before">Képkocka-generálás előtt</string>
     <string name="display_upscale_order_after">Képkocka-generálás után</string>
