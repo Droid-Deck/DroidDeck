@@ -88,15 +88,16 @@ class ToolArguments(unittest.TestCase):
 
     def test_wsi_keeps_requested_image_counts(self):
         text = LAUNCH.read_text()
-        block = text[text.index('case "${vk_x11_strict_image_count:-}"'):]
-        block = block[:block.index('esac') + 4]
+        start = text.index('case "${vk_x11_strict_image_count:-}"')
+        block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')] + text[start:text.index('esac', start) + 4]
         def run(**extra):
-            env = dict(PATH=os.environ['PATH'], **extra)
+            env = dict(PATH=os.environ['PATH'], DROIDDECK_BIONIC_KEEP='PATH', GAMESCOPE_WSI_MIN_IMAGE_COUNT='8', **extra)
             out = subprocess.run(['sh', '-c', block + '\nenv\n'], env=env, text=True, capture_output=True, check=True).stdout
             return dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
         kept = run()
         self.assertEqual('4', kept['GAMESCOPE_WSI_MIN_IMAGE_COUNT'])
         self.assertEqual('0', kept['GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT'])
+        self.assertEqual('0', run(GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT='0')['GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT'])
         self.assertEqual('1', run(GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT='1')['GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT'])
         self.assertNotIn('GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT', run(vk_x11_strict_image_count='true'))
 
