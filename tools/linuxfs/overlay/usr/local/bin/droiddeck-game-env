@@ -870,7 +870,7 @@ def game_images(env):
     if game_id(env) is None:
         return False
     env.setdefault("GAMESCOPE_WSI_MIN_IMAGE_COUNT", "8")
-    env.setdefault("GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT", "1")
+    env.setdefault("GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT", "0")
     return True
 
 
