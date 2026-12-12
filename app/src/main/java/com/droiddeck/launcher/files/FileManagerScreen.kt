@@ -504,23 +504,20 @@ fun FileManagerScreen(
     }
     val drives = remember(storageTick) { StorageRoots.list(context) }
     var accessDrive by remember { mutableStateOf<String?>(null) }
+    var accessWasMissing by remember { mutableStateOf(AllFilesAccess.missing()) }
+    var accessDeclined by remember { mutableStateOf(false) }
     fun unreadable(drive: StorageRoot) {
         if (AllFilesAccess.missing()) accessDrive = drive.label
         else Toast.makeText(context, context.getString(R.string.fm_drive_not_readable, drive.label), Toast.LENGTH_SHORT).show()
     }
-    accessDrive?.let { label ->
-        OutlinedAlertDialog(
-            onDismissRequest = { accessDrive = null },
-            title = { Text(stringResource(R.string.fm_drive_access_title, label)) },
-            text = { Text(stringResource(R.string.fm_drive_access_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    accessDrive = null
-                    AllFilesAccess.open(context)
-                }, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.upd_open_settings)) }
-            },
-            dismissButton = { TextButton(onClick = { accessDrive = null }, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_cancel)) } },
-        )
+    accessDrive?.let { label -> AllFilesAccessDialog(label, onOpened = { accessDrive = null }, onCancel = { accessDrive = null; accessDeclined = true }) }
+    LaunchedEffect(currentDir, storageTick) {
+        if (!AllFilesAccess.missing()) {
+            if (accessWasMissing) { accessWasMissing = false; loadDirectory(currentDir, resetScroll = false, record = false) }
+        } else {
+            accessWasMissing = true
+            if (!accessDeclined && accessDrive == null && AllFilesAccess.covers(currentDir.path)) accessDrive = drives.firstOrNull { currentDir.path.startsWith(it.dir.path) }?.label ?: context.getString(R.string.fm_drive_internal)
+        }
     }
     val linuxRoot = remember(storageTick) {
         com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context).takeIf { File(it, "usr").isDirectory }

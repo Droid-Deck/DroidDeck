@@ -19,6 +19,7 @@ object ControllerPrefs {
     )
 
     val opacities = listOf(40, 60, 80, 100)
+    val onScreenOpacityRange = 10..100
 
     val sizes = listOf(80, 85, 90, 95, 100, 105, 110, 115, 120, 125)
 
@@ -45,6 +46,7 @@ object ControllerPrefs {
         val size: Int,
         val stickClick: Boolean,
         val adaptiveSticks: Boolean,
+        val onScreenOpacity: Int,
         val rumble: Boolean,
         val virtualHaptics: Boolean,
         val rumbleLeftMin: Int,
@@ -71,7 +73,8 @@ object ControllerPrefs {
             opacity = p.getInt("opacity", 100).takeIf { it in opacities } ?: 100,
             size = p.getInt("size", 100).takeIf { it in sizes } ?: 100,
             stickClick = p.getBoolean("stickClick", true),
-            adaptiveSticks = p.getBoolean("adaptiveSticks", true),
+            adaptiveSticks = p.getBoolean("adaptiveSticks", false),
+            onScreenOpacity = onScreenOpacity(context),
             rumble = rumbleEnabled(context),
             virtualHaptics = virtualHapticsEnabled(context),
             rumbleLeftMin = rumbleLeftMin(context),
@@ -111,6 +114,13 @@ object ControllerPrefs {
 
     fun setStickClick(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("stickClick", on).apply()
+    }
+
+    fun onScreenOpacity(context: Context): Int =
+        prefs(context).getInt("onScreenOpacity", 100).coerceIn(onScreenOpacityRange)
+
+    fun setOnScreenOpacity(context: Context, percent: Int) {
+        prefs(context).edit().putInt("onScreenOpacity", percent.coerceIn(onScreenOpacityRange)).apply()
     }
 
     fun setAdaptiveSticks(context: Context, on: Boolean) {
@@ -175,6 +185,15 @@ object ControllerPrefs {
 
     fun setSnap(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("snap", on).apply()
+    }
+
+    /** Layout editor grid cells across the width: 0 (no grid), or one of [editorGrids]. */
+    val editorGrids = listOf(0, 50, 25)
+
+    fun editorGrid(context: Context): Int = prefs(context).getInt("editorGrid", 0).takeIf { it in editorGrids } ?: 0
+
+    fun setEditorGrid(context: Context, cells: Int) {
+        prefs(context).edit().putInt("editorGrid", cells.takeIf { it in editorGrids } ?: 0).apply()
     }
 
     fun layout(context: Context, width: Int, height: Int): Map<String, Pair<Float, Float>> {

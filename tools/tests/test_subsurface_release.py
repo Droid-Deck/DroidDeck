@@ -93,9 +93,12 @@ class SubsurfaceReleaseTest(unittest.TestCase):
     def test_set_desync_releases_what_the_old_parent_held(self):
         self.check_case('set-desync')
 
+    def test_buffer_is_released_when_the_gpu_has_read_it(self):
+        self.check_case('queued')
+
     def test_compositor_attach_and_commit_use_the_release_hold(self):
         self.assertIn('pending_releases_cancel(buffer);', function_body(self.source, 'take_dmabuf'))
-        commit = function_body(self.source, 'surface_commit')
+        commit = function_body(self.source, 'surface_state_apply')
         self.assertIn('pending_releases_apply(s);', commit)
         self.assertLess(commit.index('take_dmabuf(s, db, buffer);'), commit.index('pending_releases_apply(s);'))
         self.assertLess(commit.index('buf_trace_attach(buffer);'), commit.index('if (s->role == ROLE_CURSOR)'))

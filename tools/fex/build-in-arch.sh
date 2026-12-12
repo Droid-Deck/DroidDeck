@@ -38,14 +38,7 @@ CONF
 fi
 
 rm -rf fex-src out && git clone -q --depth 1 --branch "$VERSION" --recurse-submodules --shallow-submodules https://github.com/FEX-Emu/FEX.git fex-src
-for p in tools/fex/patches/*.patch; do
-  upstream=$(sed -n 's/^Fixed-upstream: FEX-\([0-9]\{4\}\)$/\1/p' "$p")
-  if [ -n "$upstream" ] && [ "$RELEASE" -ge "$upstream" ]; then
-    echo "$(basename "$p"): already in FEX-$upstream, skipped for $VERSION"
-    continue
-  fi
-  patch -d fex-src -p1 --no-backup-if-mismatch < "$p"
-done
+bash tools/fex/patches/apply.sh fex-src "$RELEASE"
 if [ "$THUNKS" = 1 ]; then
   for t in fex-src/Data/CMake/toolchain_x86_64.cmake fex-src/Data/CMake/toolchain_x86_32.cmake; do
     printf '\nif (X86_DEV_ROOTFS AND NOT X86_DEV_ROOTFS STREQUAL "/")\n  set(CMAKE_SYSROOT "${X86_DEV_ROOTFS}")\nendif()\n' >> "$t"
@@ -63,6 +56,11 @@ cmake -S fex-src -B fex-build -G Ninja \
   ${FEX_EXTRA_CXXFLAGS:+-DCMAKE_CXX_FLAGS="$FEX_EXTRA_CXXFLAGS"}
 ninja -C fex-build
 DESTDIR="$WORK/out" ninja -C fex-build install
+mkdir -p out/usr/local/share/fex-emu
+for p in tools/fex/patches/*.patch; do
+  p=$(basename "$p" .patch)
+  echo "${p#*-}"
+done > out/usr/local/share/fex-emu/.droiddeck-patches
 install -Dm755 /usr/bin/unsquashfs out/usr/local/bin/unsquashfs
 install -Dm644 "$(readlink -f /usr/lib/libxxhash.so.0)" out/usr/local/lib/libxxhash.so.0
 bundled=$(cd out/usr/local/lib && ls -- *.so* | sort -u)

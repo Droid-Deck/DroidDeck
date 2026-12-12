@@ -37,9 +37,14 @@ data class InputSurfaceElement(
     val buttonShape: InputButtonShape = InputButtonShape.ROUNDED,
     val showLabel: Boolean = true,
     val alwaysShown: Boolean = false,
+    val adaptiveCapture: Boolean? = null,
     val hapticAmplitude: Int? = null,
     val hapticDurationMs: Int? = null,
 ) {
+    // Old layouts encoded Adaptive sticks as Floating + Hide when idle.
+    val adaptiveStick get() = kind == InputElementKind.STICK && floating && (adaptiveCapture ?: hideWhenIdle)
+    val hideStickAtRest get() = hideWhenIdle && (adaptiveCapture != null || !adaptiveStick)
+
     val hasClick get() = kind == InputElementKind.STICK || kind == InputElementKind.TRACKPAD
 
     fun bounded() = copy(x = x.coerceIn(0f, 0.97f), y = y.coerceIn(0f, 0.97f),
