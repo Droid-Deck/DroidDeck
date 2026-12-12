@@ -573,6 +573,24 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(state["native_choices"], [app])
         self.assertNotIn(app, state["picked"])
 
+    def test_a_native_choice_with_an_x86_linux_build_is_sent_to_fex_once(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        fex = COMPAT["FEX_TOOL"]
+        with mock.patch.dict(COMPAT, {"linux_build_needs_fex": lambda _root, game: game == app}):
+            state = self.reconcile(page)
+            self.assertEqual(page.sets, [(app, fex)])
+            self.assertEqual(state["native_choices"], [app])
+            state = self.reconcile(page)
+        self.assertEqual(page.sets, [(app, fex)])
+        self.assertNotIn(app, state["auto"])
+
+    def test_a_native_choice_with_an_arm64_linux_build_stays_native(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        with mock.patch.dict(COMPAT, {"linux_build_needs_fex": lambda _root, _game: False}):
+            state = self.reconcile(page)
+        self.assertEqual(page.sets, [])
+        self.assertEqual(state["native_choices"], [app])
+
     def test_unmapped_dual_platform_game_gets_the_default_without_a_readable_config(self):
         app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL}, "native_choices": ["11"]})
         (self.steam / "config/config.vdf").unlink()

@@ -1443,6 +1443,7 @@ class Helper:
             asked = [app for app, request in COMPAT["game_requests"]().items() if COMPAT["valid_game_request"](app, request)]
             apps = sorted(set(apps) | set(asked), key=COMPAT["app_order"])
             current = dict(page.compat("many(%s)" % json.dumps(apps)) or {})
+            live_tools = dict(current)
             refused = set(apps) - set(current)
             refused_native = native_choices & refused
             if refused:
@@ -1486,9 +1487,12 @@ class Helper:
             changes, auto = COMPAT["plan_mapping"](
                 current, installed, listed, default,
                 COMPAT["followers"](state, current), native, picks, overrides,
-                prior_auto.keys(), native_choices, tools)
+                prior_auto.keys(), native_choices, tools,
+                needs_fex=lambda app: COMPAT["linux_build_needs_fex"](self.steam_root, app))
             changes = dict(moved, **changes)
             for app, tool in sorted(changes.items(), key=lambda item: COMPAT["app_order"](item[0])):
+                if tool == COMPAT["FEX_TOOL"] and live_tools.get(app) == tool:
+                    continue
                 page.compat("set(%d, %s)" % (int(app), json.dumps(tool if tool is not None else "")))
                 say("%s -> %s" % ("default" if app == "0" else "app %s" % app,
                                    tool if tool is not None else "Steam native default"))

@@ -1506,6 +1506,41 @@ class AppInfoTest(unittest.TestCase):
             self.assertEqual(self.COMPAT["read_config_mapping"](str(config)),
                              {"0": tool, "10": tool, "20": tool, "30": fex, "40": fex})
 
+    def test_a_native_choice_runs_its_x86_linux_build_through_fex(self):
+        def dual(installdir, linux):
+            return {"common": {"type": "game", "oslist": "windows,linux"},
+                    "config": {"installdir": installdir, "launch": {
+                        "0": {"executable": "game.exe", "config": {"oslist": "windows"}},
+                        "1": {"executable": linux, "config": {"oslist": "linux"}}}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "appcache").mkdir(parents=True)
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({
+                30: dual("X86", "game.x86_64"), 31: dual("Arm", "bin/game"), 32: dual("Script", "Start"),
+                33: dual("Fresh", "game.x86_64"), 34: dual("Missing", "game.x86_64"),
+            }))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            common = steam / "steamapps/common"
+            for folder, name, data in (("X86", "game.x86_64", elf(62)), ("Arm", "bin/game", elf(183)),
+                                       ("Script", "Start", b"#!/bin/sh\n"), ("Script", "lib/libgame.so", elf(62)),
+                                       ("Fresh", "game.x86_64", elf(62))):
+                (common / folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (common / folder / name).write_bytes(data)
+            for app in ("30", "31", "32", "33", "34"):
+                self.manifest(steam, app)
+            tool, fex = self.COMPAT["TOOL"], self.COMPAT["FEX_TOOL"]
+            state = Path(tmp) / "state"
+            state.mkdir()
+            (state / "state.json").write_text(json.dumps({"native_choices": ["30", "31", "32", "34"]}))
+            catalog = [{"name": tool, "display": "Proton Experimental ARM64", "dir": "Proton Experimental (ARM64)", "valve": True}]
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } } } } } }' % tool)
+            self.COMPAT["register_default"](str(config), ["30", "31", "32", "33", "34"], catalog=catalog, directory=str(state))
+            self.assertEqual(self.COMPAT["read_config_mapping"](str(config)), {"0": tool, "30": fex, "32": fex, "33": tool})
+            self.assertEqual(json.loads((state / "state.json").read_text())["native_choices"], ["30", "31", "32", "34"])
+
     def test_tools_are_fetched_until_fully_installed_and_up_to_date(self):
         with tempfile.TemporaryDirectory() as tmp:
             steam = Path(tmp)
