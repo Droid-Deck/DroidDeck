@@ -113,6 +113,20 @@ class MangoReadingsTest {
         assertNull(readings().battery())
     }
 
+    @Test fun diagnosticsIgnoreAnUnexpiredGpuReadingUntilTheProducerUpdatesIt() {
+        val feed = File(tmp.newFolder("sys", "kgsl-3d0"), "perf_now")
+        feed.writeText("82")
+        val requested = System.currentTimeMillis() - 1000L
+        assertTrue(feed.setLastModified(requested - 1000L))
+        val diagnostics = MangoReadings(tmp.root, tmp.root, gpuSampleAfterMs = requested)
+        assertEquals(82, readings().gpuPercent())
+        assertNull(diagnostics.gpuPercent())
+        assertTrue(feed.setLastModified(requested))
+        assertNull(diagnostics.gpuPercent())
+        feed.writeText("0")
+        assertEquals(0, diagnostics.gpuPercent())
+    }
+
     @Test fun gpuLoadIsTheLeadingNumber() {
         val f = File(tmp.root, "perf_now").apply { writeText("  6 %\n") }
         assertEquals(6.0, MangoReadings.leadingNumber(f)!!, 0.0)

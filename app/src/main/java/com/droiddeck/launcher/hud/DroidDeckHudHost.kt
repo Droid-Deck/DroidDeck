@@ -253,7 +253,8 @@ class DroidDeckHudHost(context: Context) {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         val file = File(dir, "HUD-diagnostics-$stamp.txt")
         val metrics = HudMetrics(context)
-        val readings = MangoReadings(File(context.filesDir, "session"), LinuxRuntime.rootDir(context))
+        val readings = MangoReadings(File(context.filesDir, "session"), LinuxRuntime.rootDir(context),
+            gpuSampleAfterMs = System.currentTimeMillis())
         metrics.setMangoReadings(readings)
         diagnostics.incrementAndGet()
         val mango = try {
