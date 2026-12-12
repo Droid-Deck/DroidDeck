@@ -92,6 +92,29 @@ object HostWatchdog {
         }
     }
 
+    fun isActive(): Boolean = synchronized(tableLock) { tableBuf != null }
+
+    /** Re-attempts watchdog startup once if an earlier launch failed while a session is still active. */
+    fun retryStart(context: Context) {
+        val app = context.applicationContext
+        val binary = File(app.applicationInfo.nativeLibraryDir, BINARY)
+        if (!binary.isFile) return
+        val startRun: Running?
+        val file: File?
+        synchronized(lock) {
+            if (activeGenerations.isEmpty() || current != null) return
+            if (tableFile == null) ensureTableLocked(app)
+            file = tableFile
+            startRun = if (file != null) Running(++runSeq).also { current = it } else null
+        }
+        if (startRun != null && file != null) {
+            Thread({ launch(app, startRun, file) }, "host-watchdog-retry").apply {
+                isDaemon = true
+                start()
+            }
+        }
+    }
+
     /** Waits for the in-flight watchdog launch to settle before starting session components. */
     fun awaitReady(timeoutMs: Long = READY_WAIT_MS): Boolean {
         val run = synchronized(lock) { current } ?: return false

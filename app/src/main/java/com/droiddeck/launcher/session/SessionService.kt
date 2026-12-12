@@ -1010,7 +1010,12 @@ class SessionService : Service() {
             abandonStart(gen, sessionDir)
             return
         }
-        com.droiddeck.launcher.runtime.HostWatchdog.awaitReady()
+        if (!com.droiddeck.launcher.runtime.HostWatchdog.awaitReady()) {
+            com.droiddeck.launcher.runtime.HostWatchdog.retryStart(this)
+            if (!com.droiddeck.launcher.runtime.HostWatchdog.awaitReady()) {
+                Log.w(TAG, "host watchdog did not become ready before component startup")
+            }
+        }
         val started = ArrayList<SessionPart>()
         try {
             for (part in components.toList()) {

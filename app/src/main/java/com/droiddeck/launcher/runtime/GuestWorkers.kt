@@ -576,7 +576,14 @@ object GuestWorkers {
                 release(app, slot)
                 return -1
             }
-            val workerStart = if (trackInWatchdog) HostWatchdog.readStartTicks(pid) else 0L
+            val workerStart = if (trackInWatchdog) {
+                HostWatchdog.readStartTicks(pid).let { if (it > 0L) it else HostWatchdog.readStartTicks(pid) }
+            } else 0L
+            if (trackInWatchdog && workerStart <= 0L && HostWatchdog.isActive()) {
+                Log.w(TAG, "worker ${slot.index} (pid $pid) start time unavailable: refusing ${argv.firstOrNull()}")
+                release(app, slot)
+                return -1
+            }
             // launching, not started yet: an end before the last word is reported only if the launch ran
             val live = synchronized(slots) {
                 (slots[slot.index] === slot && !stopping()).also {
