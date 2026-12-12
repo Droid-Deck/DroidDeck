@@ -334,6 +334,9 @@ private fun CustomGroup(host: MenuHost, ui: PowerUiState, config: PowerConfig, t
     val explicit = config.clusterMax.any { it != null } || config.gpuMax != null
     val preset = if (explicit || presets.none { it.first == config.budget }) -1 else config.budget
     val live = limitsWritable(ui)
+    val applied = ui.active && !ui.onMenus && !ui.asleep
+    fun shown(i: Int, top: Int, saved: Int?): Int =
+        (if (applied) ui.ceilings.getOrNull(i) else null) ?: saved ?: (top * config.budget / 100.0).toInt()
     SettingsGroup(stringResource(R.string.power_custom_title), key = "power-custom") {
         ChoiceRow(
             host, "power-preset", stringResource(R.string.power_preset), stringResource(R.string.power_preset_hint),
@@ -349,19 +352,21 @@ private fun CustomGroup(host: MenuHost, ui: PowerUiState, config: PowerConfig, t
             enabled = live, format = { "$it%" }, modifier = track("power-budget"),
         ) { save(config.copy(budget = it, clusterMax = emptyList(), gpuMax = null)) }
         for ((i, c) in hw.clusters.withIndex()) {
-            val value = ui.ceilings.getOrNull(i) ?: c.top
+            val value = shown(i, c.top, config.clusterMax.getOrNull(i))
             SliderRow(
                 stringResource(R.string.power_cluster_max, i + 1), stringResource(R.string.power_cluster_max_hint, c.cores),
                 value, 0..c.top, enabled = live, format = { labels.clock(c.stepsKhz[it] / 1000, it == c.top) },
                 modifier = track("power-cmax-$i"),
             ) { v ->
-                val list = MutableList(hw.clusters.size) { config.clusterMax.getOrNull(it) ?: ui.ceilings.getOrNull(it) }
+                val list = MutableList(hw.clusters.size) {
+                    config.clusterMax.getOrNull(it) ?: (if (applied) ui.ceilings.getOrNull(it) else null)
+                }
                 list[i] = v
                 save(config.copy(clusterMax = list))
             }
         }
         hw.gpu?.let { g ->
-            val value = ui.ceilings.getOrNull(hw.clusters.size) ?: g.top
+            val value = shown(hw.clusters.size, g.top, config.gpuMax)
             SliderRow(
                 stringResource(R.string.power_gpu_max), null, value, 0..g.top, enabled = live,
                 format = { labels.clock((g.stepsHz[it] / 1_000_000).toInt(), it == g.top) }, modifier = track("power-gmax"),

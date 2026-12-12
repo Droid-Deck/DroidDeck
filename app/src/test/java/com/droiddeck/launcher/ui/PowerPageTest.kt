@@ -1,5 +1,10 @@
 package com.droiddeck.launcher.ui
 
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -8,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
@@ -68,6 +74,7 @@ class PowerPageTest {
         ui.foreignChoice = null
         ui.paused = null
         ui.ceilings = emptyList()
+        ui.active = false
     }
 
     @Test fun anUnansweredForeignChoiceIsShownOpenAndHoldsTheClockSliders() {
@@ -110,6 +117,40 @@ class PowerPageTest {
         compose.openSection("power-custom")
         clusterSlider().performScrollTo().assertIsNotEnabled()
     }
+
+    @Test fun withNoGameManagedTheClockSlidersShowTheSavedLimits() {
+        ui.foreign = emptyList()
+        ui.ceilings = listOf(3, 2)
+        ui.config = PowerConfig(enabled = true, mode = PowerMode.CUSTOM, clusterMax = listOf(1), gpuMax = 1)
+        show()
+        compose.openSection("power-custom")
+        clusterSlider().performScrollTo().assert(at(1, 3))
+        gpuSlider().assert(at(1, 2))
+    }
+
+    @Test fun withNoGameManagedADragOnAClockSliderStays() {
+        ui.foreign = emptyList()
+        show()
+        compose.openSection("power-custom")
+        clusterSlider().performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
+        compose.waitForIdle()
+        clusterSlider().assert(at(1, 3))
+    }
+
+    @Test fun whileAGameIsManagedTheClockSlidersShowTheAppliedCeilings() {
+        ui.foreign = emptyList()
+        ui.active = true
+        ui.ceilings = listOf(2, 1)
+        ui.config = PowerConfig(enabled = true, mode = PowerMode.CUSTOM, clusterMax = listOf(1))
+        show()
+        compose.openSection("power-custom")
+        clusterSlider().performScrollTo().assert(at(2, 3))
+        gpuSlider().assert(at(1, 2))
+    }
+
+    private fun at(value: Int, top: Int) = SemanticsMatcher.expectValue(
+        SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(value.toFloat(), 0f..top.toFloat()),
+    )
 
     private fun clusterSlider() = compose.onNodeWithContentDescription(context.getString(R.string.power_cluster_max, 1))
 
