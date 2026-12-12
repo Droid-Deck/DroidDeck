@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Адаптивный %1$d</string>
+    <string name="frame_gen_adaptive">Адаптивный</string>
     <string name="lsfg_needs_steam">Требуется Lossless Scaling из Steam</string>
     <string name="lsfg_problem_failed">LSFG не удалось подготовить шейдеры из Lossless.dll</string>
     <string name="lsfg_npu_title">Использовать NPU</string>
@@ -639,6 +640,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Выкл.</string>
     <string name="perf_gpuclock">Поддерживать максимальную частоту GPU</string>
+    <string name="perf_menu_fan_off">Вентилятор выключен в меню DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space включает вентилятор, пока открыт DroidDeck. Этот параметр оставляет его выключенным на главном экране и в меню Steam. Когда начинается игра, снова действует настройка вентилятора Game Space.</string>
     <string name="perf_fixes">Исправления сессии</string>
     <string name="perf_sysmem">Turnip: рендеринг sysmem</string>
     <string name="perf_sysmem_hint">Применяется к клиенту Steam и играм. Требуется на Adreno 710/720/722.</string>
@@ -1886,6 +1889,8 @@
     <string name="theme_gradient_detail">Ваши основной и дополнительный цвета, плавно переходящие на кнопках и выделениях.</string>
     <string name="theme_gradient_primary">Основной</string>
     <string name="theme_gradient_secondary">Дополнительный</string>
+    <string name="theme_gradient_system">Использовать цвета Android</string>
+    <string name="theme_gradient_system_hint">Оба цвета зависят от ваших обоев и настроек цвета Android.</string>
     <string name="theme_color_hue">Оттенок</string>
     <string name="theme_color_saturation">Насыщенность</string>
     <string name="theme_color_brightness">Яркость</string>
@@ -3988,6 +3993,7 @@
     <string name="stores_owned_in_library">Ваши игры в библиотеке</string>
     <string name="library_filter_added">Добавленные</string>
     <string name="library_filter">Фильтр</string>
+    <string name="library_random">Случайная игра</string>
     <string name="library_filter_installed">Только установленные</string>
     <string name="library_filter_all_owned">Все ваши игры</string>
     <string name="library_no_installed_matches">Нет установленных игр, подходящих под эти фильтры.</string>
@@ -4336,4 +4342,12 @@
     <string name="sources_invalid_catalog_branch">Введите допустимое имя ветки Git или оставьте поле пустым, чтобы использовать ветку по умолчанию.</string>
     <string name="sources_update_from">Обновлять из</string>
     <string name="sources_selected_unavailable">Выбранный источник скрыт или удалён</string>
+    <string name="display_upscale_order">Порядок масштабирования</string>
+    <string name="display_upscale_order_before">До генерации кадров</string>
+    <string name="display_upscale_order_after">После генерации кадров</string>
+    <string name="display_upscale_order_auto_after">«Авто» сейчас масштабирует после генерации кадров (до неё, пока изображение игры в HDR).</string>
+    <string name="display_upscale_order_auto_before">«Авто» сейчас масштабирует до генерации кадров.</string>
+    <string name="display_upscale_order_rule_after">С фильтром и генерацией кадров из настроек по умолчанию «Авто» масштабирует после генерации кадров, а до неё, если включён экранный эффект, изображение игры в HDR или включён показ в VR, в стереопаре 3D либо на виртуальном экране.</string>
+    <string name="display_upscale_order_rule_before">С фильтром и генерацией кадров из настроек по умолчанию «Авто» масштабирует до генерации кадров.</string>
+    <string name="display_upscale_order_note">«До» масштабирует каждый кадр игры один раз, до генерации кадров. «После» выполняет генерацию кадров в разрешении игры и масштабирует каждый выводимый кадр. Игнорируется, если активны экранные эффекты постобработки, изображение игры в HDR или включён показ в VR, в стереопаре 3D либо на виртуальном экране.</string>
 </resources>

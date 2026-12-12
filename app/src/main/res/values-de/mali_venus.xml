@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">Die Mali-Bridge zeigte auf diesem Gerät kein Bild: Stattdessen wird Mali (Venus) verwendet.</string>
+</resources>

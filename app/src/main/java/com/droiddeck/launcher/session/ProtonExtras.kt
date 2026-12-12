@@ -435,7 +435,13 @@ object ProtonExtras {
         runCatching { ProtonDefault.keepBionicCurrent(context, tool.prefix, newest) }.onFailure { Log.w(TAG, "bionic default and picks", it) }
     }
 
+    // A saved session's programs have their Proton build's files mapped by path and find them again when it is
+    // thawed (as ComponentsManager.inUse): while one is saved, or a save is putting its slot in place, no build is
+    // replaced or deleted automatically. The next tidy once the saves are gone removes the older builds.
+    fun heldBySave(context: Context): Boolean = SessionState.savingSnapshot || SessionSnapshots.any(context)
+
     private fun replaceOlder(context: Context, tool: Tool) {
+        if (heldBySave(context)) return
         val all = installedAll(context, tool)
         val newest = all.lastOrNull() ?: return
         val older = all.dropLast(1)
@@ -443,7 +449,7 @@ object ProtonExtras {
         replacing = true
         try {
             for (old in older.asReversed()) {
-                if (SessionState.running) break
+                if (SessionState.running || heldBySave(context)) break
                 if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
                 if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
                 if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
@@ -462,10 +468,17 @@ object ProtonExtras {
         if (from.isFile && !to.exists()) from.copyTo(to)
     }
 
+    // The families an install replaces the older builds of (installNow); an update made while a session was saved
+    // leaves them for this.
+    private val REPLACED = setOf(OWN, BIONIC, ANTICHEAT)
+
+    /** The older builds an install left in place, which [tidy] removes. */
+    fun untidy(context: Context): Set<String> =
+        displayTools(context).filter { it.id in REPLACED }.flatMapTo(HashSet()) { installedAll(context, it).dropLast(1) }
+
     fun tidy(context: Context) {
         cleanRemoved(toolsDir(context))
-        val tool = displayTools(context).firstOrNull { it.id == OWN } ?: return
-        if (installedAll(context, tool).size > 1) replaceOlder(context, tool)
+        for (tool in displayTools(context).filter { it.id in REPLACED }) if (installedAll(context, tool).size > 1) replaceOlder(context, tool)
     }
 
     fun awaitReplacement(timeoutMs: Long) {
@@ -660,7 +673,7 @@ object ProtonExtras {
                     register.inputStream.bufferedReader().useLines { lines -> lines.forEach { Log.i(TAG, it) } }
                     register.waitFor()
                 }.onFailure { Log.w(TAG, "register ${selected.id}", it) }
-                if (tool.id == OWN || tool.id == BIONIC || tool.id == ANTICHEAT) replaceOlder(context, tool)
+                if (tool.id in REPLACED) replaceOlder(context, selected)
                 // SessionService fetches these in the background once startup reaches the service.
                 // The optional network fetch should not hold the startup worker or its install lock.
                 if (!startingSession && EsyncPacks.enabled(context)) {

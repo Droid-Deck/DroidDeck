@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptatif %1$d</string>
+    <string name="frame_gen_adaptive">Adaptatif</string>
     <string name="lsfg_needs_steam">Nécessite Lossless Scaling sur Steam</string>
     <string name="lsfg_problem_failed">LSFG ne peut pas préparer ses shaders à partir de ce Lossless.dll</string>
     <string name="lsfg_npu_title">Utiliser le NPU</string>
@@ -637,6 +638,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Désactivé</string>
     <string name="perf_gpuclock">Maintenir le GPU à sa fréquence maximale</string>
+    <string name="perf_menu_fan_off">Ventilateur coupé dans les menus de DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space fait tourner le ventilateur dès que DroidDeck est ouvert. Ce réglage le coupe sur l\'écran d\'accueil et dans les menus de Steam. Le réglage du ventilateur de Game Space s\'applique de nouveau dès qu\'un jeu démarre.</string>
     <string name="perf_fixes">Correctifs de session</string>
     <string name="perf_sysmem">Turnip : rendu sysmem</string>
     <string name="perf_sysmem_hint">S’applique au client Steam et aux jeux. Requis sur Adreno 710/720/722.</string>
@@ -1865,6 +1868,8 @@
     <string name="theme_gradient_detail">Vos propres couleurs primaire et secondaire, fondues sur les boutons et les éléments en surbrillance.</string>
     <string name="theme_gradient_primary">Primaire</string>
     <string name="theme_gradient_secondary">Secondaire</string>
+    <string name="theme_gradient_system">Utiliser les couleurs d’Android</string>
+    <string name="theme_gradient_system_hint">Les deux couleurs suivent votre fond d’écran et les réglages de couleur d’Android.</string>
     <string name="theme_color_hue">Teinte</string>
     <string name="theme_color_saturation">Saturation</string>
     <string name="theme_color_brightness">Luminosité</string>
@@ -3947,6 +3952,7 @@
     <string name="stores_owned_in_library">Jeux possédés dans la Bibliothèque</string>
     <string name="library_filter_added">Ajoutés</string>
     <string name="library_filter">Filtrer</string>
+    <string name="library_random">Jeu aléatoire</string>
     <string name="library_filter_installed">Installés uniquement</string>
     <string name="library_filter_all_owned">Tous les jeux possédés</string>
     <string name="library_no_installed_matches">Aucun jeu installé ne correspond à ces filtres.</string>
@@ -4294,4 +4300,12 @@
     <string name="sources_invalid_catalog_branch">Saisissez un nom de branche Git valide ou laissez le champ vide pour utiliser la branche par défaut.</string>
     <string name="sources_update_from">Mettre à jour depuis</string>
     <string name="sources_selected_unavailable">La source sélectionnée est masquée ou a été retirée</string>
+    <string name="display_upscale_order">Ordre de mise à l\'échelle</string>
+    <string name="display_upscale_order_before">Avant génération d\'images</string>
+    <string name="display_upscale_order_after">Après génération d\'images</string>
+    <string name="display_upscale_order_auto_after">Auto met actuellement à l\'échelle après la génération d\'images (avant celle-ci tant que l\'image du jeu est en HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto met actuellement à l\'échelle avant la génération d\'images.</string>
+    <string name="display_upscale_order_rule_after">Avec le filtre et la génération d\'images par défaut, Auto met à l\'échelle après la génération d\'images, et avant celle-ci lorsqu\'un effet d\'écran est actif, que l\'image du jeu est en HDR ou qu\'une vue VR, 3D côte à côte ou écran virtuel est active.</string>
+    <string name="display_upscale_order_rule_before">Avec le filtre et la génération d\'images par défaut, Auto met à l\'échelle avant la génération d\'images.</string>
+    <string name="display_upscale_order_note">« Avant » met à l\'échelle chaque image du jeu une fois, avant la génération d\'images. « Après » exécute la génération d\'images à la résolution du jeu, puis met à l\'échelle chaque image de sortie. Ignoré lorsque des effets d\'écran de post-traitement sont actifs, que l\'image du jeu est en HDR ou qu\'une vue VR, 3D côte à côte ou écran virtuel est active.</string>
 </resources>

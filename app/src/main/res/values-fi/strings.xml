@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Mukautuva %1$d</string>
+    <string name="frame_gen_adaptive">Mukautuva</string>
     <string name="lsfg_needs_steam">Vaatii Lossless Scalingin Steamista</string>
     <string name="lsfg_problem_failed">LSFG ei pystynyt valmistelemaan sävyttimiään Lossless.dll-tiedostosta</string>
     <string name="lsfg_npu_title">Käytä NPU:ta</string>
@@ -635,6 +636,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Pois</string>
     <string name="perf_gpuclock">Pidä GPU huippukellotaajuudessaan</string>
+    <string name="perf_menu_fan_off">Tuuletin pois DroidDeckin valikoissa</string>
+    <string name="perf_menu_fan_off_hint">Game Space pitää tuulettimen käynnissä aina, kun DroidDeck on auki. Tämä pitää sen pois päältä aloitusnäytössä ja Steamin valikoissa. Game Spacen tuuletinasetus on taas käytössä, kun peli alkaa.</string>
     <string name="perf_fixes">Istunnon korjaukset</string>
     <string name="perf_sysmem">Turnip: sysmem-renderöinti</string>
     <string name="perf_sysmem_hint">Koskee Steam-asiakasohjelmaa ja pelejä. Pakollinen Adreno 710/720/722:lla.</string>
@@ -1847,6 +1850,8 @@
     <string name="theme_gradient_detail">Omat ensisijainen ja toissijainen värisi, sulautettuina painikkeisiin ja korostuksiin.</string>
     <string name="theme_gradient_primary">Ensisijainen</string>
     <string name="theme_gradient_secondary">Toissijainen</string>
+    <string name="theme_gradient_system">Käytä Androidin värejä</string>
+    <string name="theme_gradient_system_hint">Molemmat värit seuraavat taustakuvaasi ja Androidin väriasetuksia.</string>
     <string name="theme_color_hue">Sävy</string>
     <string name="theme_color_saturation">Kylläisyys</string>
     <string name="theme_color_brightness">Kirkkaus</string>
@@ -3909,6 +3914,7 @@
     <string name="stores_owned_in_library">Omistetut pelit kirjastossa</string>
     <string name="library_filter_added">Lisätyt</string>
     <string name="library_filter">Suodatin</string>
+    <string name="library_random">Satunnainen peli</string>
     <string name="library_filter_installed">Vain asennetut</string>
     <string name="library_filter_all_owned">Kaikki omistetut pelit</string>
     <string name="library_no_installed_matches">Mikään asennettu peli ei vastaa näitä suodattimia.</string>
@@ -4255,4 +4261,12 @@
     <string name="sources_invalid_catalog_branch">Anna kelvollinen Git-haaran nimi tai käytä oletushaaraa jättämällä kenttä tyhjäksi.</string>
     <string name="sources_update_from">Päivitä lähteestä</string>
     <string name="sources_selected_unavailable">Valittu lähde on piilotettu tai poistettu</string>
+    <string name="display_upscale_order">Skaalausjärjestys</string>
+    <string name="display_upscale_order_before">Ennen kehysten generointia</string>
+    <string name="display_upscale_order_after">Kehysten generoinnin jälkeen</string>
+    <string name="display_upscale_order_auto_after">Automaattinen-asetus skaalaa tällä hetkellä kehysten generoinnin jälkeen (ennen sitä niin kauan kuin pelin kuva on HDR).</string>
+    <string name="display_upscale_order_auto_before">Automaattinen-asetus skaalaa tällä hetkellä ennen kehysten generointia.</string>
+    <string name="display_upscale_order_rule_after">Oletusasetusten suodattimella ja kehysten generoinnilla Automaattinen-asetus skaalaa kehysten generoinnin jälkeen, ja ennen sitä, kun jokin näyttötehoste on päällä, pelin kuva on HDR tai VR-näkymä, rinnakkais-3D-näkymä tai virtuaalisen näytön näkymä on päällä.</string>
+    <string name="display_upscale_order_rule_before">Oletusasetusten suodattimella ja kehysten generoinnilla Automaattinen-asetus skaalaa ennen kehysten generointia.</string>
+    <string name="display_upscale_order_note">Ennen: skaalaa jokaisen pelin kehyksen kerran ennen kehysten generointia. Jälkeen: suorittaa kehysten generoinnin pelin resoluutiolla ja skaalaa jokaisen lähtökehyksen. Asetus ohitetaan, kun jälkikäsittelyn näyttötehosteet ovat käytössä, pelin kuva on HDR tai VR-näkymä, rinnakkais-3D-näkymä tai virtuaalisen näytön näkymä on päällä.</string>
 </resources>

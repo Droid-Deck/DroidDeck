@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG アダプティブ %1$d</string>
+    <string name="frame_gen_adaptive">アダプティブ</string>
     <string name="lsfg_needs_steam">Steam版のLossless Scalingが必要です</string>
     <string name="lsfg_problem_failed">LSFGはこのLossless.dllからシェーダーを準備できませんでした</string>
     <string name="lsfg_npu_title">NPUを使用</string>
@@ -633,6 +634,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">オフ</string>
     <string name="perf_gpuclock">GPUを最高クロックに保つ</string>
+    <string name="perf_menu_fan_off">DroidDeckのメニューではファンを止める</string>
+    <string name="perf_menu_fan_off_hint">Game SpaceはDroidDeckが開いている間ファンを回します。この設定でホーム画面とSteamのメニューではファンが止まります。ゲームが始まるとGame Spaceのファン設定に戻ります。</string>
     <string name="perf_fixes">セッション修正</string>
     <string name="perf_sysmem">Turnip：sysmemレンダリング</string>
     <string name="perf_sysmem_hint">Steamクライアントとゲームに適用。Adreno 710/720/722では必須です。</string>
@@ -1829,6 +1832,8 @@
     <string name="theme_gradient_detail">自分で選んだプライマリとセカンダリの色を、ボタンやハイライトにグラデーションで使います。</string>
     <string name="theme_gradient_primary">プライマリ</string>
     <string name="theme_gradient_secondary">セカンダリ</string>
+    <string name="theme_gradient_system">Androidの色を使う</string>
+    <string name="theme_gradient_system_hint">どちらの色も、壁紙とAndroidの色の設定に合わせて変わります。</string>
     <string name="theme_color_hue">色相</string>
     <string name="theme_color_saturation">彩度</string>
     <string name="theme_color_brightness">明度</string>
@@ -3880,6 +3885,7 @@
     <string name="stores_owned_in_library">ライブラリの所有ゲーム</string>
     <string name="library_filter_added">追加したゲーム</string>
     <string name="library_filter">フィルター</string>
+    <string name="library_random">ランダムにゲームを選ぶ</string>
     <string name="library_filter_installed">インストール済みのみ</string>
     <string name="library_filter_all_owned">所有するすべてのゲーム</string>
     <string name="library_no_installed_matches">フィルターに一致するインストール済みのゲームはありません。</string>
@@ -4225,4 +4231,12 @@
     <string name="sources_invalid_catalog_branch">有効な Git ブランチ名を入力するか、既定ブランチを使用するには空欄のままにしてください。</string>
     <string name="sources_update_from">アップデート元</string>
     <string name="sources_selected_unavailable">選択した取得元は非表示か、削除されています</string>
+    <string name="display_upscale_order">アップスケールの順序</string>
+    <string name="display_upscale_order_before">フレーム生成の前</string>
+    <string name="display_upscale_order_after">フレーム生成の後</string>
+    <string name="display_upscale_order_auto_after">「自動」は現在、フレーム生成の後にアップスケールしています（ゲームの映像がHDRの間はフレーム生成の前）。</string>
+    <string name="display_upscale_order_auto_before">「自動」は現在、フレーム生成の前にアップスケールしています。</string>
+    <string name="display_upscale_order_rule_after">デフォルトのフィルターとフレーム生成では、「自動」はフレーム生成の後にアップスケールします。画面エフェクトがオンのとき、ゲームの映像がHDRのとき、VR、サイドバイサイド3D、または仮想スクリーンの表示がオンのときは、フレーム生成の前にアップスケールします。</string>
+    <string name="display_upscale_order_rule_before">デフォルトのフィルターとフレーム生成では、「自動」はフレーム生成の前にアップスケールします。</string>
+    <string name="display_upscale_order_note">「フレーム生成の前」は、ゲームの各フレームを1回アップスケールしてからフレーム生成を行います。「フレーム生成の後」は、ゲームの解像度でフレーム生成を実行し、出力される各フレームをアップスケールします。ポストプロセスの画面エフェクトが有効なとき、ゲームの映像がHDRのとき、VR、サイドバイサイド3D、または仮想スクリーンの表示がオンのときは無視されます。</string>
 </resources>

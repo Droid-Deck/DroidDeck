@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Uyarlanabilir %1$d</string>
+    <string name="frame_gen_adaptive">Uyarlanabilir</string>
     <string name="lsfg_needs_steam">Steam\'de Lossless Scaling gerekli</string>
     <string name="lsfg_problem_failed">LSFG, gölgelendiricilerini Lossless.dll dosyasından hazırlayamadı</string>
     <string name="lsfg_npu_title">NPU\'yu kullan</string>
@@ -635,6 +636,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Kapalı</string>
     <string name="perf_gpuclock">GPU\'yu en yüksek saat hızında tut</string>
+    <string name="perf_menu_fan_off">DroidDeck menülerinde fan kapalı</string>
+    <string name="perf_menu_fan_off_hint">Game Space, DroidDeck açık olduğu sürece fanı çalıştırır. Bu seçenek fanı ana ekranda ve Steam menülerinde kapalı tutar. Bir oyun başladığında Game Space fan ayarı yeniden geçerli olur.</string>
     <string name="perf_fixes">Oturum düzeltmeleri</string>
     <string name="perf_sysmem">Turnip: sysmem işleme</string>
     <string name="perf_sysmem_hint">Steam istemcisi ve oyunlar için geçerlidir. Adreno 710/720/722\'de gereklidir.</string>
@@ -1839,6 +1842,8 @@
     <string name="theme_gradient_detail">Kendi birincil ve ikincil renklerin, düğmelerde ve vurgularda harmanlanır.</string>
     <string name="theme_gradient_primary">Birincil</string>
     <string name="theme_gradient_secondary">İkincil</string>
+    <string name="theme_gradient_system">Android renklerini kullan</string>
+    <string name="theme_gradient_system_hint">İki renk de duvar kâğıdına ve Android renk ayarlarına uyar.</string>
     <string name="theme_color_hue">Ton</string>
     <string name="theme_color_saturation">Doygunluk</string>
     <string name="theme_color_brightness">Parlaklık</string>
@@ -3909,6 +3914,7 @@
     <string name="stores_owned_in_library">Kütüphane içindeki oyunlarınız</string>
     <string name="library_filter_added">Eklenenler</string>
     <string name="library_filter">Filtre</string>
+    <string name="library_random">Rastgele oyun</string>
     <string name="library_filter_installed">Yalnızca yüklü</string>
     <string name="library_filter_all_owned">Sahip olunan tüm oyunlar</string>
     <string name="library_no_installed_matches">Bu filtrelere uyan yüklü oyun yok.</string>
@@ -4255,4 +4261,12 @@
     <string name="sources_invalid_catalog_branch">Geçerli bir Git dalı adı girin veya varsayılan dalı kullanmak için boş bırakın.</string>
     <string name="sources_update_from">Güncelleme alınacak kaynak</string>
     <string name="sources_selected_unavailable">Seçilen kaynak gizlenmiş veya kaldırılmış</string>
+    <string name="display_upscale_order">Ölçekleme sırası</string>
+    <string name="display_upscale_order_before">Kare oluşturmadan önce</string>
+    <string name="display_upscale_order_after">Kare oluşturmadan sonra</string>
+    <string name="display_upscale_order_auto_after">Otomatik seçeneği şu anda kare oluşturmadan sonra ölçekliyor (oyun görüntüsü HDR olduğu sürece kare oluşturmadan önce).</string>
+    <string name="display_upscale_order_auto_before">Otomatik seçeneği şu anda kare oluşturmadan önce ölçekliyor.</string>
+    <string name="display_upscale_order_rule_after">Varsayılan filtre ve varsayılan kare oluşturma ile Otomatik seçeneği kare oluşturmadan sonra ölçekler; bir ekran efekti açıkken, oyun görüntüsü HDR iken veya bir VR, yan yana 3D ya da sanal ekran görünümü açıkken ise kare oluşturmadan önce ölçekler.</string>
+    <string name="display_upscale_order_rule_before">Varsayılan filtre ve varsayılan kare oluşturma ile Otomatik seçeneği kare oluşturmadan önce ölçekler.</string>
+    <string name="display_upscale_order_note">Önce: her oyun karesini kare oluşturmadan önce bir kez ölçekler. Sonra: kare oluşturmayı oyun çözünürlüğünde çalıştırır ve her çıkış karesini ölçekler. Son işlem ekran efektleri etkinken, oyun görüntüsü HDR iken veya bir VR, yan yana 3D ya da sanal ekran görünümü açıkken yok sayılır.</string>
 </resources>

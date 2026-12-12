@@ -254,6 +254,14 @@ def unity_memory_ordering(game):
 
 
 @fix
+def bomb_rush_workers(game):
+    if game.app_id != "1353230" or game.stem != "bomb rush cyberfunk":
+        return
+    if not any(arg.partition("=")[0].lower() == "-job-worker-count" for arg in game.args):
+        return {}, ["-job-worker-count", "1"], "Bomb Rush Cyberfunk: one Unity job worker"
+
+
+@fix
 def godot_vulkan(game):
     if is_godot(game) and not game.has_arg("--rendering-driver"):
         return {}, ["--rendering-driver", "vulkan"], "Godot: Vulkan renderer"
@@ -368,6 +376,19 @@ def little_nightmares_threads(game):
         return {"PROTONFIXES_DISABLE": "1"}, [], "Little Nightmares: umu-protonfixes off (its -onethread puts the game and renderer on one thread)"
 
 
+@fix
+def redacted_spoof_steaminput_vidpid(game):
+    if game.app_id != "2229940" and (
+        game.stem == "redacted-win64-shipping"
+        or (game.stem == "redacted" and "redacted-win64-shipping.exe" in unreal_binary_files(game.exe))
+    ):
+        return (
+            {"PROTON_SPOOF_STEAMINPUT_VIDPID": "1"},
+            [],
+            "[REDACTED]: spoof Steam Input controller VID/PID (non-Steam builds call uninitialized SteamInput on VID 28DE)",
+        )
+
+
 def names_module(overrides, names):
     for entry in (overrides or "").split(";"):
         if "=" in entry and names & {re.sub(r"^\*|\.dll$", "", name.lower()) for name in re.split(r"[, \t]", entry.split("=", 1)[0])}:
@@ -400,6 +421,13 @@ def keyboard_helper_off(env):
     own = env.get("WINEDLLOVERRIDES")
     env["WINEDLLOVERRIDES"] = own + ";tabtip.exe=d" if own else "tabtip.exe=d"
     return "tabtip.exe off (it only opens Steam's keyboard with SteamDeck=1, and its UI Automation calls crash games)"
+
+
+def nvapi_off(env):
+    if {"PROTON_DISABLE_NVAPI", "PROTON_FORCE_NVAPI", "DXVK_ENABLE_NVAPI"} & env.keys():
+        return None
+    env["PROTON_DISABLE_NVAPI"] = "1"
+    return "NVAPI and nvcuda off (no NVIDIA driver; Proton cannot read /proc/modules to see that)"
 
 
 def skip_red_launcher(command):
@@ -726,7 +754,22 @@ def online_cores():
             cores = parse_cores(f.read().strip())
     except OSError:
         cores = None
-    return cores or os.sched_getaffinity(0) | set(range(os.cpu_count() or 0))
+    return cores or allowed_cores() | set(range(os.cpu_count() or 0))
+
+
+def allowed_cores(status="/proc/self/status"):
+    try:
+        with open(status) as f:
+            for line in f:
+                key, _, value = line.partition(":")
+                if key == "Cpus_allowed_list":
+                    cores = parse_cores(value.strip())
+                    if cores:
+                        return cores
+                    break
+    except OSError:
+        pass
+    return os.sched_getaffinity(0)
 
 
 def game_cores(env):
@@ -795,11 +838,11 @@ def cpu_topology(env, command=()):
     fastest = env.get("DROIDDECK_FASTEST_CORES", "").strip() != "0" and game_id(env) is not None
     if not (picked or fastest):
         return
+    online = online_cores()
     try:
-        cores = sorted(os.sched_getaffinity(0))
+        cores = sorted(allowed_cores() & online)
     except OSError:
         return
-    online = online_cores()
     if not cores or cores[-1] >= len(online):
         return
     picked = picked and not set(cores) >= online
@@ -2193,6 +2236,9 @@ def main():
     debug_dir = session_debug_dir(env)
     prefix_path = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
     app_id = game_id(env)
+    if app_id and env.get("DD_MALI_COMPAT_GAMES_ONLY") == "1":
+        env.pop("DROIDDECK_MALI_COMPAT_DISABLE", None)
+        env["DROIDDECK_MALI_COMPAT_DISABLE"] = "0"
     components = ""
     waiting = bool(app_id and len(command) > 1 and command[1] == "waitforexitandrun")
     config = {}
@@ -2287,6 +2333,9 @@ def main():
             if note:
                 print("droiddeck-game-env: " + note, file=sys.stderr)
             note = keyboard_helper_off(env)
+            if note:
+                print("droiddeck-game-env: " + note, file=sys.stderr)
+            note = nvapi_off(env)
             if note:
                 print("droiddeck-game-env: " + note, file=sys.stderr)
         else:

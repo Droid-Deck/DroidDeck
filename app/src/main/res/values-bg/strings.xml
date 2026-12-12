@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Адаптивно %1$d</string>
+    <string name="frame_gen_adaptive">Адаптивно</string>
     <string name="lsfg_needs_steam">Изисква Lossless Scaling в Steam</string>
     <string name="lsfg_problem_failed">LSFG не можа да подготви шейдърите си от Lossless.dll</string>
     <string name="lsfg_npu_title">Използване на NPU</string>
@@ -635,6 +636,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Изкл.</string>
     <string name="perf_gpuclock">Задръжте GPU на максималната му честота</string>
+    <string name="perf_menu_fan_off">Изключен вентилатор в менютата на DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space пуска вентилатора винаги, когато DroidDeck е отворен. Тази опция го държи изключен на началния екран и в менютата на Steam. Настройката за вентилатора на Game Space важи отново, щом започне игра.</string>
     <string name="perf_fixes">Корекции на сесията</string>
     <string name="perf_sysmem">Turnip: рендиране sysmem</string>
     <string name="perf_sysmem_hint">Прилага се за клиента на Steam и игрите. Изисква се при Adreno 710/720/722.</string>
@@ -1847,6 +1850,8 @@
     <string name="theme_gradient_detail">Вашите основен и вторичен цвят, смесени в бутоните и акцентите.</string>
     <string name="theme_gradient_primary">Основен</string>
     <string name="theme_gradient_secondary">Вторичен</string>
+    <string name="theme_gradient_system">Използване на цветовете на Android</string>
+    <string name="theme_gradient_system_hint">И двата цвята следват тапета ви и настройките за цвят на Android.</string>
     <string name="theme_color_hue">Нюанс</string>
     <string name="theme_color_saturation">Наситеност</string>
     <string name="theme_color_brightness">Яркост</string>
@@ -3909,6 +3914,7 @@
     <string name="stores_owned_in_library">Притежавани игри в Библиотека</string>
     <string name="library_filter_added">Добавени</string>
     <string name="library_filter">Филтър</string>
+    <string name="library_random">Случайна игра</string>
     <string name="library_filter_installed">Само инсталирани</string>
     <string name="library_filter_all_owned">Всички притежавани игри</string>
     <string name="library_no_installed_matches">Няма инсталирани игри, отговарящи на тези филтри.</string>
@@ -4255,4 +4261,12 @@
     <string name="sources_invalid_catalog_branch">Въведете валидно име на клон на Git или оставете полето празно за клона по подразбиране.</string>
     <string name="sources_update_from">Актуализиране от</string>
     <string name="sources_selected_unavailable">Избраният източник е скрит или премахнат</string>
+    <string name="display_upscale_order">Ред на мащабиране</string>
+    <string name="display_upscale_order_before">Преди генериране на кадри</string>
+    <string name="display_upscale_order_after">След генериране на кадри</string>
+    <string name="display_upscale_order_auto_after">„Автоматично“ в момента мащабира след генерирането на кадри (преди него, докато картината на играта е HDR).</string>
+    <string name="display_upscale_order_auto_before">„Автоматично“ в момента мащабира преди генерирането на кадри.</string>
+    <string name="display_upscale_order_rule_after">С филтъра и генерирането на кадри от настройките по подразбиране „Автоматично“ мащабира след генерирането на кадри, а преди него, когато е включен ефект на екрана, картината на играта е HDR или е включен изглед за VR, 3D един до друг или виртуален екран.</string>
+    <string name="display_upscale_order_rule_before">С филтъра и генерирането на кадри от настройките по подразбиране „Автоматично“ мащабира преди генерирането на кадри.</string>
+    <string name="display_upscale_order_note">„Преди“ мащабира всеки кадър от играта веднъж, преди генерирането на кадри. „След“ изпълнява генерирането на кадри в резолюцията на играта и мащабира всеки изходен кадър. Игнорира се, когато са активни ефекти на екрана за последваща обработка, картината на играта е HDR или е включен изглед за VR, 3D един до друг или виртуален екран.</string>
 </resources>

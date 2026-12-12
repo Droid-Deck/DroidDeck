@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG adaptiv %1$d</string>
+    <string name="frame_gen_adaptive">Adaptiv</string>
     <string name="lsfg_needs_steam">Kräver Lossless Scaling på Steam</string>
     <string name="lsfg_problem_failed">LSFG kunde inte förbereda sina shaders från Lossless.dll</string>
     <string name="lsfg_npu_title">Använd NPU:n</string>
@@ -635,6 +636,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Av</string>
     <string name="perf_gpuclock">Håll GPU:n på dess högsta klockfrekvens</string>
+    <string name="perf_menu_fan_off">Fläkten av i DroidDecks menyer</string>
+    <string name="perf_menu_fan_off_hint">Game Space kör fläkten när DroidDeck är öppet. Det här håller den avstängd på startskärmen och i Steams menyer. Game Space fläktinställning gäller igen när ett spel startar.</string>
     <string name="perf_fixes">Sessionsfixar</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
     <string name="perf_sysmem_hint">Gäller Steam-klienten och spel. Krävs på Adreno 710/720/722.</string>
@@ -1847,6 +1850,8 @@
     <string name="theme_gradient_detail">Dina egna primära och sekundära färger, blandade på knappar och markeringar.</string>
     <string name="theme_gradient_primary">Primär</string>
     <string name="theme_gradient_secondary">Sekundär</string>
+    <string name="theme_gradient_system">Använd Androids färger</string>
+    <string name="theme_gradient_system_hint">Båda färgerna följer din bakgrundsbild och Androids färginställningar.</string>
     <string name="theme_color_hue">Nyans</string>
     <string name="theme_color_saturation">Mättnad</string>
     <string name="theme_color_brightness">Ljusstyrka</string>
@@ -3909,6 +3914,7 @@
     <string name="stores_owned_in_library">Ägda spel i Bibliotek</string>
     <string name="library_filter_added">Tillagda</string>
     <string name="library_filter">Filter</string>
+    <string name="library_random">Slumpmässigt spel</string>
     <string name="library_filter_installed">Endast installerade</string>
     <string name="library_filter_all_owned">Alla ägda spel</string>
     <string name="library_no_installed_matches">Inga installerade spel matchar filtren.</string>
@@ -4255,4 +4261,12 @@
     <string name="sources_invalid_catalog_branch">Ange ett giltigt Git-grennamn eller lämna fältet tomt för att använda standardgrenen.</string>
     <string name="sources_update_from">Uppdatera från</string>
     <string name="sources_selected_unavailable">Den valda källan är dold eller borttagen</string>
+    <string name="display_upscale_order">Uppskalningsordning</string>
+    <string name="display_upscale_order_before">Före bildrutegenerering</string>
+    <string name="display_upscale_order_after">Efter bildrutegenerering</string>
+    <string name="display_upscale_order_auto_after">Auto skalar just nu upp efter bildrutegenereringen (före den medan spelets bild är HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto skalar just nu upp före bildrutegenereringen.</string>
+    <string name="display_upscale_order_rule_after">Med filtret och bildrutegenereringen från standardinställningarna skalar Auto upp efter bildrutegenereringen, och före den när en skärmeffekt är på, spelets bild är HDR eller en vy i VR, i sida vid sida-3D eller på en virtuell skärm är på.</string>
+    <string name="display_upscale_order_rule_before">Med filtret och bildrutegenereringen från standardinställningarna skalar Auto upp före bildrutegenereringen.</string>
+    <string name="display_upscale_order_note">Före: skalar upp varje spelbildruta en gång före bildrutegenereringen. Efter: kör bildrutegenereringen i spelupplösningen och skalar upp varje utgående bildruta. Ignoreras när skärmeffekter för efterbehandling är aktiva, spelets bild är HDR eller en vy i VR, i sida vid sida-3D eller på en virtuell skärm är på.</string>
 </resources>

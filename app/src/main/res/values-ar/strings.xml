@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG تكيّفي %1$d</string>
+    <string name="frame_gen_adaptive">تكيفي</string>
     <string name="lsfg_needs_steam">يتطلب Lossless Scaling على Steam</string>
     <string name="lsfg_problem_failed">تعذّر على LSFG تجهيز أدوات التظليل من Lossless.dll</string>
     <string name="lsfg_npu_title">استخدام وحدة NPU</string>
@@ -643,6 +644,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">إيقاف</string>
     <string name="perf_gpuclock">تثبيت GPU على أعلى تردد له</string>
+    <string name="perf_menu_fan_off">إيقاف المروحة في قوائم DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">يشغّل Game Space المروحة كلما كان DroidDeck مفتوحًا. يُبقيها هذا الخيار متوقفة في الشاشة الرئيسية وقوائم Steam. يعود إعداد المروحة في Game Space للعمل عند بدء لعبة.</string>
     <string name="perf_fixes">إصلاحات الجلسة</string>
     <string name="perf_sysmem">Turnip: التصيير عبر sysmem</string>
     <string name="perf_sysmem_hint">ينطبق على عميل Steam والألعاب. مطلوب على Adreno 710/720/722.</string>
@@ -1923,6 +1926,8 @@
     <string name="theme_gradient_detail">لونك الأساسي والثانوي، ممزوجان على الأزرار وعناصر التمييز.</string>
     <string name="theme_gradient_primary">الأساسي</string>
     <string name="theme_gradient_secondary">الثانوي</string>
+    <string name="theme_gradient_system">استخدام ألوان Android</string>
+    <string name="theme_gradient_system_hint">يتبع اللونان خلفيتك وإعدادات الألوان في Android.</string>
     <string name="theme_color_hue">درجة اللون</string>
     <string name="theme_color_saturation">التشبع</string>
     <string name="theme_color_brightness">السطوع</string>
@@ -4065,6 +4070,7 @@
     <string name="stores_owned_in_library">الألعاب المملوكة في المكتبة</string>
     <string name="library_filter_added">مُضافة</string>
     <string name="library_filter">تصفية</string>
+    <string name="library_random">لعبة عشوائية</string>
     <string name="library_filter_installed">المثبَّتة فقط</string>
     <string name="library_filter_all_owned">كل الألعاب المملوكة</string>
     <string name="library_no_installed_matches">لا توجد ألعاب مثبَّتة تطابق عوامل التصفية هذه.</string>
@@ -4415,4 +4421,12 @@
     <string name="sources_invalid_catalog_branch">أدخل اسم فرع Git صالحًا أو اترك الحقل فارغًا لاستخدام الفرع الافتراضي.</string>
     <string name="sources_update_from">التحديث من</string>
     <string name="sources_selected_unavailable">المصدر المحدد مخفي أو محذوف</string>
+    <string name="display_upscale_order">ترتيب التكبير</string>
+    <string name="display_upscale_order_before">قبل توليد الإطارات</string>
+    <string name="display_upscale_order_after">بعد توليد الإطارات</string>
+    <string name="display_upscale_order_auto_after">يُجري خيار «تلقائي» التكبير حاليًا بعد توليد الإطارات (وقبله ما دامت صورة اللعبة بتقنية HDR).</string>
+    <string name="display_upscale_order_auto_before">يُجري خيار «تلقائي» التكبير حاليًا قبل توليد الإطارات.</string>
+    <string name="display_upscale_order_rule_after">مع المرشِّح وتوليد الإطارات الافتراضيين، يُجري خيار «تلقائي» التكبير بعد توليد الإطارات، وقبله عند تفعيل أحد مؤثرات الشاشة، أو إذا كانت صورة اللعبة بتقنية HDR، أو عند تفعيل عرض VR أو 3D (جنبًا إلى جنب) أو «شاشة افتراضية».</string>
+    <string name="display_upscale_order_rule_before">مع المرشِّح وتوليد الإطارات الافتراضيين، يُجري خيار «تلقائي» التكبير قبل توليد الإطارات.</string>
+    <string name="display_upscale_order_note">«قبل» يكبّر كل إطار من إطارات اللعبة مرة واحدة قبل توليد الإطارات. «بعد» يشغّل توليد الإطارات بدقة اللعبة ثم يكبّر كل إطار في الإخراج. يُتجاهَل هذا الإعداد عند تفعيل مؤثرات الشاشة للمعالجة اللاحقة، أو إذا كانت صورة اللعبة بتقنية HDR، أو عند تفعيل عرض VR أو 3D (جنبًا إلى جنب) أو «شاشة افتراضية».</string>
 </resources>

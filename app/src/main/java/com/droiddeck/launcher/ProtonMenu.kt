@@ -50,6 +50,9 @@ internal class ProtonMenu(
     companion object {
         const val EXPERIMENTAL = "experimental"
         private val REMEMBERED = setOf(ProtonExtras.OWN, ProtonExtras.ANTICHEAT)
+        // The older builds the last tidy could not remove (a step that carries their settings over failed): it is
+        // not tried again for the same builds, and they do not hold back the updates.
+        @VisibleForTesting @Volatile internal var tidyLeft: Set<String> = emptySet()
     }
     @VisibleForTesting internal var latestCheck: (Boolean) -> Boolean = { force -> ProtonExtras.checkLatest(activity, force) }
     @VisibleForTesting internal var experimentalRefresh: (() -> Boolean) -> List<ExperimentalProtons.Release>? = { current ->
@@ -240,20 +243,22 @@ internal class ProtonMenu(
         if (activity.isFinishing || activity.isDestroyed || !idle() || protonBusyId != null ||
             ProtonExtras.installInProgress || ProtonExtras.prefetching || SessionState.running || LinuxRuntimeInstaller.isBusy() ||
             SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED) ||
-            !LinuxRuntime.isInstalled(activity) || !AutoComponents.online(activity)) return
-        val own = ProtonExtras.displayTools(activity).firstOrNull { it.id == ProtonExtras.OWN }
+            !LinuxRuntime.isInstalled(activity) || !AutoComponents.online(activity) || ProtonExtras.heldBySave(activity)) return
         val firstInstall = !ProtonExtras.declined(activity) && ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == ProtonExtras.OWN }).isEmpty()
         if (if (firstInstall) AutoComponents.firstRunHeldBack(activity) else AutoComponents.unfavourable(activity)) return
-        if (own != null && ProtonExtras.installedAll(activity, own).size > 1) {
+        val untidy = ProtonExtras.untidy(activity)
+        if (untidy.isNotEmpty() && untidy != tidyLeft) {
             protonBusyId = ProtonExtras.OWN
             protonProblem = null
             Thread({
                 ProtonExtras.tidy(activity)
-                val tidied = ProtonExtras.installedAll(activity, own).size <= 1
+                val left = ProtonExtras.untidy(activity)
+                // a tidy a session start or a save stopped is tried again
+                if (!SessionState.running && !ProtonExtras.heldBySave(activity)) tidyLeft = left
                 ui.post {
                     protonBusyId = null
                     refreshProtons()
-                    if (tidied) ensureAutoUpdates()
+                    ensureAutoUpdates()
                 }
             }, "proton-tidy").start()
             return

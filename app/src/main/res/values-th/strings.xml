@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG แบบปรับอัตโนมัติ %1$d</string>
+    <string name="frame_gen_adaptive">ปรับอัตโนมัติ</string>
     <string name="lsfg_needs_steam">ต้องมี Lossless Scaling บน Steam</string>
     <string name="lsfg_problem_failed">LSFG ไม่สามารถเตรียมเชดเดอร์จาก Lossless.dll ได้</string>
     <string name="lsfg_npu_title">ใช้ NPU</string>
@@ -633,6 +634,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">ปิด</string>
     <string name="perf_gpuclock">ตรึง GPU ไว้ที่ความเร็วสัญญาณนาฬิกาสูงสุด</string>
+    <string name="perf_menu_fan_off">ปิดพัดลมในเมนูของ DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space เปิดพัดลมทุกครั้งที่ DroidDeck เปิดอยู่ ตัวเลือกนี้จะปิดพัดลมไว้ที่หน้าจอหลักและเมนูของ Steam การตั้งค่าพัดลมของ Game Space จะกลับมาใช้เมื่อเริ่มเกม</string>
     <string name="perf_fixes">การแก้ไขเซสชัน</string>
     <string name="perf_sysmem">Turnip: การเรนเดอร์ sysmem</string>
     <string name="perf_sysmem_hint">ใช้กับไคลเอนต์ Steam และเกม จำเป็นสำหรับ Adreno 710/720/722</string>
@@ -1829,6 +1832,8 @@
     <string name="theme_gradient_detail">สีหลักและสีรองที่คุณเลือกเอง ผสมกันบนปุ่มและส่วนที่เน้น</string>
     <string name="theme_gradient_primary">สีหลัก</string>
     <string name="theme_gradient_secondary">สีรอง</string>
+    <string name="theme_gradient_system">ใช้สีของ Android</string>
+    <string name="theme_gradient_system_hint">ทั้งสองสีเปลี่ยนตามวอลเปเปอร์และการตั้งค่าสีของ Android</string>
     <string name="theme_color_hue">เฉดสี</string>
     <string name="theme_color_saturation">ความอิ่มตัว</string>
     <string name="theme_color_brightness">ความสว่าง</string>
@@ -3880,6 +3885,7 @@
     <string name="stores_owned_in_library">เกมที่เป็นเจ้าของในไลบรารี</string>
     <string name="library_filter_added">ที่เพิ่มเอง</string>
     <string name="library_filter">ตัวกรอง</string>
+    <string name="library_random">สุ่มเกม</string>
     <string name="library_filter_installed">เฉพาะที่ติดตั้ง</string>
     <string name="library_filter_all_owned">เกมทั้งหมดที่เป็นเจ้าของ</string>
     <string name="library_no_installed_matches">ไม่มีเกมที่ติดตั้งไว้ตรงกับตัวกรองเหล่านี้</string>
@@ -4225,4 +4231,12 @@
     <string name="sources_invalid_catalog_branch">ป้อนชื่อสาขา Git ที่ถูกต้อง หรือเว้นว่างไว้เพื่อใช้สาขาเริ่มต้น</string>
     <string name="sources_update_from">อัปเดตจาก</string>
     <string name="sources_selected_unavailable">แหล่งที่มาที่เลือกถูกซ่อนหรือนำออกแล้ว</string>
+    <string name="display_upscale_order">ลำดับการขยายภาพ</string>
+    <string name="display_upscale_order_before">ก่อนการสร้างเฟรม</string>
+    <string name="display_upscale_order_after">หลังการสร้างเฟรม</string>
+    <string name="display_upscale_order_auto_after">ตอนนี้ “อัตโนมัติ” ขยายภาพหลังการสร้างเฟรม (และขยายก่อนการสร้างเฟรมตราบใดที่ภาพของเกมเป็น HDR)</string>
+    <string name="display_upscale_order_auto_before">ตอนนี้ “อัตโนมัติ” ขยายภาพก่อนการสร้างเฟรม</string>
+    <string name="display_upscale_order_rule_after">เมื่อใช้ตัวกรองและการสร้างเฟรมตามค่าเริ่มต้น “อัตโนมัติ” จะขยายภาพหลังการสร้างเฟรม และจะขยายก่อนการสร้างเฟรมเมื่อเปิดเอฟเฟกต์หน้าจออยู่ ภาพของเกมเป็น HDR หรือเปิดมุมมอง VR, 3D แบบเคียงข้าง หรือหน้าจอเสมือนอยู่</string>
+    <string name="display_upscale_order_rule_before">เมื่อใช้ตัวกรองและการสร้างเฟรมตามค่าเริ่มต้น “อัตโนมัติ” จะขยายภาพก่อนการสร้างเฟรม</string>
+    <string name="display_upscale_order_note">ก่อน: ขยายภาพแต่ละเฟรมของเกมหนึ่งครั้งก่อนการสร้างเฟรม หลัง: เรียกใช้การสร้างเฟรมที่ความละเอียดของเกม แล้วขยายภาพแต่ละเฟรมเอาต์พุต การตั้งค่านี้จะถูกข้ามเมื่อเอฟเฟกต์หน้าจอแบบโพสต์โปรเซสซิงทำงานอยู่ ภาพของเกมเป็น HDR หรือเปิดมุมมอง VR, 3D แบบเคียงข้าง หรือหน้าจอเสมือนอยู่</string>
 </resources>

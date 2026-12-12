@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG adaptív %1$d</string>
+    <string name="frame_gen_adaptive">Adaptív</string>
     <string name="lsfg_needs_steam">A Lossless Scaling szükséges a Steamen</string>
     <string name="lsfg_problem_failed">Az LSFG nem tudta előkészíteni a shadereket a Lossless.dll fájlból</string>
     <string name="lsfg_npu_title">NPU használata</string>
@@ -635,6 +636,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Ki</string>
     <string name="perf_gpuclock">A GPU legmagasabb órajelen tartása</string>
+    <string name="perf_menu_fan_off">Ventilátor kikapcsolva a DroidDeck menüiben</string>
+    <string name="perf_menu_fan_off_hint">A Game Space járatja a ventilátort, amíg a DroidDeck nyitva van. Ez kikapcsolva tartja a kezdőképernyőn és a Steam menüiben. Amint elindul egy játék, ismét a Game Space ventilátorbeállítása érvényes.</string>
     <string name="perf_fixes">Munkamenet-javítások</string>
     <string name="perf_sysmem">Turnip: sysmem renderelés</string>
     <string name="perf_sysmem_hint">A Steam kliensre és a játékokra vonatkozik. Adreno 710/720/722-n szükséges.</string>
@@ -1847,6 +1850,8 @@
     <string name="theme_gradient_detail">Saját elsődleges és másodlagos színed, átmenettel a gombokon és a kiemeléseken.</string>
     <string name="theme_gradient_primary">Elsődleges</string>
     <string name="theme_gradient_secondary">Másodlagos</string>
+    <string name="theme_gradient_system">Az Android színeinek használata</string>
+    <string name="theme_gradient_system_hint">Mindkét szín a háttérképedet és az Android színbeállításait követi.</string>
     <string name="theme_color_hue">Színárnyalat</string>
     <string name="theme_color_saturation">Telítettség</string>
     <string name="theme_color_brightness">Fényerő</string>
@@ -3909,6 +3914,7 @@
     <string name="stores_owned_in_library">Saját játékok a könyvtárban</string>
     <string name="library_filter_added">Hozzáadott</string>
     <string name="library_filter">Szűrő</string>
+    <string name="library_random">Véletlenszerű játék</string>
     <string name="library_filter_installed">Csak telepítettek</string>
     <string name="library_filter_all_owned">Összes birtokolt játék</string>
     <string name="library_no_installed_matches">Egyetlen telepített játék sem felel meg ezeknek a szűrőknek.</string>
@@ -4255,4 +4261,12 @@
     <string name="sources_invalid_catalog_branch">Adj meg érvényes Git-ágnevet, vagy hagyd üresen a mezőt az alapértelmezett ág használatához.</string>
     <string name="sources_update_from">Frissítés innen</string>
     <string name="sources_selected_unavailable">A kiválasztott forrás rejtett vagy el lett távolítva</string>
+    <string name="display_upscale_order">Felskálázás sorrendje</string>
+    <string name="display_upscale_order_before">Képkocka-generálás előtt</string>
+    <string name="display_upscale_order_after">Képkocka-generálás után</string>
+    <string name="display_upscale_order_auto_after">Az Automatikus jelenleg a képkocka-generálás után skáláz fel (előtte, amíg a játék képe HDR).</string>
+    <string name="display_upscale_order_auto_before">Az Automatikus jelenleg a képkocka-generálás előtt skáláz fel.</string>
+    <string name="display_upscale_order_rule_after">Az alapértelmezett szűrővel és képkocka-generálással az Automatikus a képkocka-generálás után skáláz fel, előtte pedig akkor, ha be van kapcsolva egy képernyőeffekt, a játék képe HDR, vagy aktív egy VR-, egymás melletti 3D- vagy virtuális képernyős nézet.</string>
+    <string name="display_upscale_order_rule_before">Az alapértelmezett szűrővel és képkocka-generálással az Automatikus a képkocka-generálás előtt skáláz fel.</string>
+    <string name="display_upscale_order_note">Előtt: a játék minden képkockáját egyszer skálázza fel, a képkocka-generálás előtt. Után: a képkocka-generálást a játék felbontásán futtatja, és minden kimeneti képkockát felskáláz. A beállítás figyelmen kívül marad, ha utófeldolgozó képernyőeffektek aktívak, a játék képe HDR, vagy aktív egy VR-, egymás melletti 3D- vagy virtuális képernyős nézet.</string>
 </resources>

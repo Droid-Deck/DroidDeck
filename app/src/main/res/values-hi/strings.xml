@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG एडैप्टिव %1$d</string>
+    <string name="frame_gen_adaptive">अनुकूली</string>
     <string name="lsfg_needs_steam">Steam पर Lossless Scaling की ज़रूरत है</string>
     <string name="lsfg_problem_failed">LSFG अपने शेडर Lossless.dll से तैयार नहीं कर सका</string>
     <string name="lsfg_npu_title">NPU का उपयोग करें</string>
@@ -635,6 +636,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">बंद</string>
     <string name="perf_gpuclock">GPU को उसकी टॉप क्लॉक पर बनाए रखें</string>
+    <string name="perf_menu_fan_off">DroidDeck के मेनू पर फ़ैन बंद</string>
+    <string name="perf_menu_fan_off_hint">DroidDeck खुला रहने पर Game Space फ़ैन चलाता है। यह विकल्प होम स्क्रीन और Steam के मेनू पर उसे बंद रखता है। गेम शुरू होते ही Game Space की फ़ैन सेटिंग फिर से लागू होती है।</string>
     <string name="perf_fixes">सेशन फ़िक्स</string>
     <string name="perf_sysmem">Turnip: sysmem रेंडरिंग</string>
     <string name="perf_sysmem_hint">Steam क्लाइंट और गेम पर लागू। Adreno 710/720/722 पर ज़रूरी।</string>
@@ -1847,6 +1850,8 @@
     <string name="theme_gradient_detail">आपके अपने प्राथमिक और द्वितीयक रंग, बटनों और हाइलाइट पर मिश्रित।</string>
     <string name="theme_gradient_primary">प्राथमिक</string>
     <string name="theme_gradient_secondary">द्वितीयक</string>
+    <string name="theme_gradient_system">Android के रंग इस्तेमाल करें</string>
+    <string name="theme_gradient_system_hint">दोनों रंग आपके वॉलपेपर और Android की रंग सेटिंग के अनुसार बदलते हैं।</string>
     <string name="theme_color_hue">रंगत</string>
     <string name="theme_color_saturation">संतृप्ति</string>
     <string name="theme_color_brightness">चमक</string>
@@ -3909,6 +3914,7 @@
     <string name="stores_owned_in_library">लाइब्रेरी में आपके गेम</string>
     <string name="library_filter_added">जोड़े गए</string>
     <string name="library_filter">फ़िल्टर</string>
+    <string name="library_random">रैंडम गेम</string>
     <string name="library_filter_installed">सिर्फ़ इंस्टॉल किए</string>
     <string name="library_filter_all_owned">आपके सभी गेम</string>
     <string name="library_no_installed_matches">इन फ़िल्टर से कोई इंस्टॉल किया गेम मेल नहीं खाता।</string>
@@ -4255,4 +4261,12 @@
     <string name="sources_invalid_catalog_branch">Git ब्रांच का मान्य नाम डालें या डिफ़ॉल्ट ब्रांच इस्तेमाल करने के लिए इसे खाली छोड़ें।</string>
     <string name="sources_update_from">इस स्रोत से अपडेट करें</string>
     <string name="sources_selected_unavailable">चुना गया स्रोत छिपा हुआ है या हटा दिया गया है</string>
+    <string name="display_upscale_order">अपस्केल क्रम</string>
+    <string name="display_upscale_order_before">फ़्रेम जनरेशन से पहले</string>
+    <string name="display_upscale_order_after">फ़्रेम जनरेशन के बाद</string>
+    <string name="display_upscale_order_auto_after">ऑटो अभी फ़्रेम जनरेशन के बाद अपस्केल कर रहा है (जब तक गेम की तस्वीर HDR है, तब तक उससे पहले)।</string>
+    <string name="display_upscale_order_auto_before">ऑटो अभी फ़्रेम जनरेशन से पहले अपस्केल कर रहा है।</string>
+    <string name="display_upscale_order_rule_after">डिफ़ॉल्ट फ़िल्टर और डिफ़ॉल्ट फ़्रेम जनरेशन के साथ, ऑटो फ़्रेम जनरेशन के बाद अपस्केल करता है, और कोई स्क्रीन इफ़ेक्ट चालू होने पर, गेम की तस्वीर HDR होने पर, या VR, साइड-बाय-साइड 3D या वर्चुअल स्क्रीन का व्यू चालू होने पर उससे पहले।</string>
+    <string name="display_upscale_order_rule_before">डिफ़ॉल्ट फ़िल्टर और डिफ़ॉल्ट फ़्रेम जनरेशन के साथ, ऑटो फ़्रेम जनरेशन से पहले अपस्केल करता है।</string>
+    <string name="display_upscale_order_note">पहले: गेम के हर फ़्रेम को फ़्रेम जनरेशन से पहले एक बार अपस्केल करता है। बाद: फ़्रेम जनरेशन को गेम रिज़ॉल्यूशन पर चलाता है और हर आउटपुट फ़्रेम को अपस्केल करता है। पोस्ट-प्रोसेसिंग स्क्रीन इफ़ेक्ट चालू होने पर, गेम की तस्वीर HDR होने पर, या VR, साइड-बाय-साइड 3D या वर्चुअल स्क्रीन का व्यू चालू होने पर इसे अनदेखा किया जाता है।</string>
 </resources>

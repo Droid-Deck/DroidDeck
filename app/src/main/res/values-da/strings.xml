@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptiv %1$d</string>
+    <string name="frame_gen_adaptive">Adaptiv</string>
     <string name="lsfg_needs_steam">Kræver Lossless Scaling på Steam</string>
     <string name="lsfg_problem_failed">LSFG kunne ikke forberede sine shadere fra Lossless.dll</string>
     <string name="lsfg_npu_title">Brug NPU\'en</string>
@@ -635,6 +636,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Fra</string>
     <string name="perf_gpuclock">Hold GPU’en på dens højeste clock</string>
+    <string name="perf_menu_fan_off">Blæser slukket i DroidDecks menuer</string>
+    <string name="perf_menu_fan_off_hint">Game Space kører blæseren, når DroidDeck er åben. Dette holder den slukket på startskærmen og i Steams menuer. Game Spaces blæserindstilling gælder igen, når et spil starter.</string>
     <string name="perf_fixes">Sessionsrettelser</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
     <string name="perf_sysmem_hint">Gælder Steam-klienten og spil. Påkrævet på Adreno 710/720/722.</string>
@@ -1847,6 +1850,8 @@
     <string name="theme_gradient_detail">Dine egne primære og sekundære farver, blandet på knapper og fremhævninger.</string>
     <string name="theme_gradient_primary">Primær</string>
     <string name="theme_gradient_secondary">Sekundær</string>
+    <string name="theme_gradient_system">Brug Androids farver</string>
+    <string name="theme_gradient_system_hint">Begge farver følger dit baggrundsbillede og Androids farveindstillinger.</string>
     <string name="theme_color_hue">Farvetone</string>
     <string name="theme_color_saturation">Mætning</string>
     <string name="theme_color_brightness">Lysstyrke</string>
@@ -3909,6 +3914,7 @@
     <string name="stores_owned_in_library">Ejede spil i Bibliotek</string>
     <string name="library_filter_added">Tilføjet</string>
     <string name="library_filter">Filter</string>
+    <string name="library_random">Tilfældigt spil</string>
     <string name="library_filter_installed">Kun installerede</string>
     <string name="library_filter_all_owned">Alle ejede spil</string>
     <string name="library_no_installed_matches">Ingen installerede spil matcher disse filtre.</string>
@@ -4255,4 +4261,12 @@
     <string name="sources_invalid_catalog_branch">Indtast et gyldigt Git-grennavn, eller lad feltet stå tomt for at bruge standardgrenen.</string>
     <string name="sources_update_from">Opdater fra</string>
     <string name="sources_selected_unavailable">Den valgte kilde er skjult eller fjernet</string>
+    <string name="display_upscale_order">Opskaleringsrækkefølge</string>
+    <string name="display_upscale_order_before">Før billedgenerering</string>
+    <string name="display_upscale_order_after">Efter billedgenerering</string>
+    <string name="display_upscale_order_auto_after">Auto opskalerer lige nu efter billedgenerering (før den, mens spillets billede er HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto opskalerer lige nu før billedgenerering.</string>
+    <string name="display_upscale_order_rule_after">Med filteret og billedgenereringen fra standardindstillingerne opskalerer Auto efter billedgenerering, og før den, når en skærmeffekt er til, spillets billede er HDR, eller en visning i VR, i side-by-side-3D eller på en virtuel skærm er til.</string>
+    <string name="display_upscale_order_rule_before">Med filteret og billedgenereringen fra standardindstillingerne opskalerer Auto før billedgenerering.</string>
+    <string name="display_upscale_order_note">Før: opskalerer hvert spilbillede én gang før billedgenerering. Efter: kører billedgenerering i spilopløsning og opskalerer hvert outputbillede. Ignoreres, når skærmeffekter til efterbehandling er aktive, spillets billede er HDR, eller en visning i VR, i side-by-side-3D eller på en virtuel skærm er til.</string>
 </resources>

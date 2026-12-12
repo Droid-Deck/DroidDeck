@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptif %1$d</string>
+    <string name="frame_gen_adaptive">Adaptif</string>
     <string name="lsfg_needs_steam">Memerlukan Lossless Scaling pada Steam</string>
     <string name="lsfg_problem_failed">LSFG tidak dapat menyediakan shadernya daripada Lossless.dll</string>
     <string name="lsfg_npu_title">Gunakan NPU</string>
@@ -633,6 +634,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Mati</string>
     <string name="perf_gpuclock">Kekalkan GPU pada kelajuan tertinggi</string>
+    <string name="perf_menu_fan_off">Kipas dimatikan pada menu DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space menghidupkan kipas setiap kali DroidDeck dibuka. Pilihan ini memastikan kipas kekal mati pada skrin utama dan menu Steam. Tetapan kipas Game Space digunakan semula apabila permainan bermula.</string>
     <string name="perf_fixes">Pembetulan sesi</string>
     <string name="perf_sysmem">Turnip: rendering sysmem</string>
     <string name="perf_sysmem_hint">Terpakai pada klien Steam dan permainan. Diperlukan pada Adreno 710/720/722.</string>
@@ -1829,6 +1832,8 @@
     <string name="theme_gradient_detail">Warna utama dan sekunder pilihan anda, diadun pada butang dan sorotan.</string>
     <string name="theme_gradient_primary">Utama</string>
     <string name="theme_gradient_secondary">Sekunder</string>
+    <string name="theme_gradient_system">Guna warna Android</string>
+    <string name="theme_gradient_system_hint">Kedua-dua warna mengikut kertas dinding anda dan tetapan warna Android.</string>
     <string name="theme_color_hue">Rona</string>
     <string name="theme_color_saturation">Ketepuan</string>
     <string name="theme_color_brightness">Kecerahan</string>
@@ -3880,6 +3885,7 @@
     <string name="stores_owned_in_library">Permainan dimiliki dalam Pustaka</string>
     <string name="library_filter_added">Ditambah</string>
     <string name="library_filter">Penapis</string>
+    <string name="library_random">Permainan rawak</string>
     <string name="library_filter_installed">Dipasang sahaja</string>
     <string name="library_filter_all_owned">Semua permainan dimiliki</string>
     <string name="library_no_installed_matches">Tiada permainan dipasang yang sepadan dengan penapis ini.</string>
@@ -4225,4 +4231,12 @@
     <string name="sources_invalid_catalog_branch">Masukkan nama cabang Git yang sah atau biarkan kosong untuk menggunakan cabang lalai.</string>
     <string name="sources_update_from">Kemas kini daripada</string>
     <string name="sources_selected_unavailable">Sumber yang dipilih disembunyikan atau telah dialih keluar</string>
+    <string name="display_upscale_order">Susunan peningkatan skala</string>
+    <string name="display_upscale_order_before">Sebelum penjanaan bingkai</string>
+    <string name="display_upscale_order_after">Selepas penjanaan bingkai</string>
+    <string name="display_upscale_order_auto_after">Auto kini meningkatkan skala selepas penjanaan bingkai (dan sebelum penjanaan bingkai selagi gambar permainan ialah HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto kini meningkatkan skala sebelum penjanaan bingkai.</string>
+    <string name="display_upscale_order_rule_after">Dengan penapis dan penjanaan bingkai lalai, Auto meningkatkan skala selepas penjanaan bingkai, dan sebelum penjanaan bingkai apabila kesan skrin dihidupkan, gambar permainan ialah HDR, atau paparan VR, 3D sebelah-menyebelah atau skrin maya dihidupkan.</string>
+    <string name="display_upscale_order_rule_before">Dengan penapis dan penjanaan bingkai lalai, Auto meningkatkan skala sebelum penjanaan bingkai.</string>
+    <string name="display_upscale_order_note">Sebelum: meningkatkan skala setiap bingkai permainan sekali sebelum penjanaan bingkai. Selepas: menjalankan penjanaan bingkai pada resolusi permainan dan meningkatkan skala setiap bingkai output. Diabaikan apabila kesan skrin pascapemprosesan aktif, gambar permainan ialah HDR, atau paparan VR, 3D sebelah-menyebelah atau skrin maya dihidupkan.</string>
 </resources>

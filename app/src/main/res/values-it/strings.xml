@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG adattivo %1$d</string>
+    <string name="frame_gen_adaptive">Adattivo</string>
     <string name="lsfg_needs_steam">Richiede Lossless Scaling su Steam</string>
     <string name="lsfg_problem_failed">LSFG non è riuscito a preparare gli shader da Lossless.dll</string>
     <string name="lsfg_npu_title">Usa la NPU</string>
@@ -637,6 +638,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Disattivo</string>
     <string name="perf_gpuclock">Mantieni la GPU alla frequenza massima</string>
+    <string name="perf_menu_fan_off">Ventola spenta nei menu di DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space accende la ventola ogni volta che DroidDeck è aperto. Questa opzione la tiene spenta nella schermata iniziale e nei menu di Steam. L\'impostazione della ventola di Game Space torna valida quando inizia un gioco.</string>
     <string name="perf_fixes">Correzioni della sessione</string>
     <string name="perf_sysmem">Turnip: rendering sysmem</string>
     <string name="perf_sysmem_hint">Si applica al client Steam e ai giochi. Necessario su Adreno 710/720/722.</string>
@@ -1857,6 +1860,8 @@
     <string name="theme_gradient_detail">I tuoi colori primario e secondario, sfumati su pulsanti ed evidenziazioni.</string>
     <string name="theme_gradient_primary">Primario</string>
     <string name="theme_gradient_secondary">Secondario</string>
+    <string name="theme_gradient_system">Usa i colori di Android</string>
+    <string name="theme_gradient_system_hint">Entrambi i colori seguono il tuo sfondo e le impostazioni dei colori di Android.</string>
     <string name="theme_color_hue">Tonalità</string>
     <string name="theme_color_saturation">Saturazione</string>
     <string name="theme_color_brightness">Luminosità</string>
@@ -3947,6 +3952,7 @@
     <string name="stores_owned_in_library">Giochi posseduti nella Libreria</string>
     <string name="library_filter_added">Aggiunti</string>
     <string name="library_filter">Filtro</string>
+    <string name="library_random">Gioco casuale</string>
     <string name="library_filter_installed">Solo installati</string>
     <string name="library_filter_all_owned">Tutti i giochi posseduti</string>
     <string name="library_no_installed_matches">Nessun gioco installato corrisponde a questi filtri.</string>
@@ -4294,4 +4300,12 @@
     <string name="sources_invalid_catalog_branch">Inserisci un nome di branch Git valido o lascia vuoto per usare il branch predefinito.</string>
     <string name="sources_update_from">Aggiorna da</string>
     <string name="sources_selected_unavailable">La fonte selezionata è nascosta o è stata rimossa</string>
+    <string name="display_upscale_order">Ordine di upscaling</string>
+    <string name="display_upscale_order_before">Prima di generare i frame</string>
+    <string name="display_upscale_order_after">Dopo aver generato i frame</string>
+    <string name="display_upscale_order_auto_after">Auto esegue attualmente l\'upscaling dopo la generazione di frame (prima di essa finché l\'immagine del gioco è in HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto esegue attualmente l\'upscaling prima della generazione di frame.</string>
+    <string name="display_upscale_order_rule_after">Con il filtro e la generazione di frame predefiniti, Auto esegue l\'upscaling dopo la generazione di frame, e prima di essa quando è attivo un effetto schermo, l\'immagine del gioco è in HDR o è attiva una visualizzazione VR, in 3D affiancato o su schermo virtuale.</string>
+    <string name="display_upscale_order_rule_before">Con il filtro e la generazione di frame predefiniti, Auto esegue l\'upscaling prima della generazione di frame.</string>
+    <string name="display_upscale_order_note">Prima: esegue l\'upscaling di ogni frame del gioco una sola volta, prima della generazione di frame. Dopo: esegue la generazione di frame alla risoluzione del gioco e l\'upscaling di ogni frame di output. Ignorato quando sono attivi effetti schermo di post-processing, l\'immagine del gioco è in HDR o è attiva una visualizzazione VR, in 3D affiancato o su schermo virtuale.</string>
 </resources>

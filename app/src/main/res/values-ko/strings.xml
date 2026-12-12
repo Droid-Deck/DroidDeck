@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG 적응형 %1$d</string>
+    <string name="frame_gen_adaptive">적응형</string>
     <string name="lsfg_needs_steam">Steam에서 Lossless Scaling이 필요합니다</string>
     <string name="lsfg_problem_failed">LSFG가 이 Lossless.dll에서 셰이더를 준비할 수 없습니다</string>
     <string name="lsfg_npu_title">NPU 사용</string>
@@ -633,6 +634,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">끄기</string>
     <string name="perf_gpuclock">GPU를 최고 클럭으로 유지</string>
+    <string name="perf_menu_fan_off">DroidDeck 메뉴에서 팬 끄기</string>
+    <string name="perf_menu_fan_off_hint">Game Space는 DroidDeck이 열려 있으면 팬을 돌립니다. 이 옵션은 홈 화면과 Steam 메뉴에서 팬을 꺼 둡니다. 게임이 시작되면 Game Space의 팬 설정이 다시 적용됩니다.</string>
     <string name="perf_fixes">세션 수정</string>
     <string name="perf_sysmem">Turnip: sysmem 렌더링</string>
     <string name="perf_sysmem_hint">Steam 클라이언트와 게임에 적용됩니다. Adreno 710/720/722에 필수입니다.</string>
@@ -1829,6 +1832,8 @@
     <string name="theme_gradient_detail">직접 고른 기본색과 보조색이 버튼과 강조 표시에 섞여 적용됩니다.</string>
     <string name="theme_gradient_primary">기본색</string>
     <string name="theme_gradient_secondary">보조색</string>
+    <string name="theme_gradient_system">Android 색상 사용</string>
+    <string name="theme_gradient_system_hint">두 색상 모두 배경화면과 Android 색상 설정을 따릅니다.</string>
     <string name="theme_color_hue">색조</string>
     <string name="theme_color_saturation">채도</string>
     <string name="theme_color_brightness">명도</string>
@@ -3880,6 +3885,7 @@
     <string name="stores_owned_in_library">라이브러리의 보유 게임</string>
     <string name="library_filter_added">추가됨</string>
     <string name="library_filter">필터</string>
+    <string name="library_random">무작위 게임</string>
     <string name="library_filter_installed">설치된 게임만</string>
     <string name="library_filter_all_owned">보유한 모든 게임</string>
     <string name="library_no_installed_matches">이 필터와 일치하는 설치된 게임이 없습니다.</string>
@@ -4225,4 +4231,12 @@
     <string name="sources_invalid_catalog_branch">유효한 Git 브랜치 이름을 입력하세요. 기본 브랜치를 사용하려면 비워 두세요.</string>
     <string name="sources_update_from">업데이트 출처</string>
     <string name="sources_selected_unavailable">선택한 소스가 숨겨져 있거나 제거되었습니다</string>
+    <string name="display_upscale_order">업스케일 순서</string>
+    <string name="display_upscale_order_before">프레임 생성 전</string>
+    <string name="display_upscale_order_after">프레임 생성 후</string>
+    <string name="display_upscale_order_auto_after">자동은 현재 프레임 생성 후에 업스케일합니다(게임 화면이 HDR인 동안에는 프레임 생성 전).</string>
+    <string name="display_upscale_order_auto_before">자동은 현재 프레임 생성 전에 업스케일합니다.</string>
+    <string name="display_upscale_order_rule_after">기본 필터와 기본 프레임 생성을 사용하면 자동은 프레임 생성 후에 업스케일하며, 화면 효과가 켜져 있거나 게임 화면이 HDR이거나 VR, 사이드 바이 사이드 3D 또는 가상 화면이 켜져 있으면 프레임 생성 전에 업스케일합니다.</string>
+    <string name="display_upscale_order_rule_before">기본 필터와 기본 프레임 생성을 사용하면 자동은 프레임 생성 전에 업스케일합니다.</string>
+    <string name="display_upscale_order_note">프레임 생성 전: 각 게임 프레임을 한 번 업스케일한 다음 프레임을 생성합니다. 프레임 생성 후: 게임 해상도로 프레임 생성을 실행하고 각 출력 프레임을 업스케일합니다. 후처리 화면 효과가 활성화되어 있거나 게임 화면이 HDR이거나 VR, 사이드 바이 사이드 3D 또는 가상 화면이 켜져 있으면 무시됩니다.</string>
 </resources>

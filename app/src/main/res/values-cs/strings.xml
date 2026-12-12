@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptivní %1$d</string>
+    <string name="frame_gen_adaptive">Adaptivní</string>
     <string name="lsfg_needs_steam">Vyžaduje Lossless Scaling na Steamu</string>
     <string name="lsfg_problem_failed">LSFG se nepodařilo připravit shadery z Lossless.dll</string>
     <string name="lsfg_npu_title">Použít NPU</string>
@@ -639,6 +640,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Vypnuto</string>
     <string name="perf_gpuclock">Udržet GPU na nejvyšších taktech</string>
+    <string name="perf_menu_fan_off">Ventilátor vypnutý v nabídkách DroidDecku</string>
+    <string name="perf_menu_fan_off_hint">Game Space spouští ventilátor, kdykoli je DroidDeck otevřený. Tato volba ho nechá vypnutý na domovské obrazovce a v nabídkách Steamu. Nastavení ventilátoru v Game Space platí znovu, jakmile začne hra.</string>
     <string name="perf_fixes">Opravy relace</string>
     <string name="perf_sysmem">Turnip: vykreslování sysmem</string>
     <string name="perf_sysmem_hint">Platí pro klienta Steam i hry. Vyžadováno na Adreno 710/720/722.</string>
@@ -1885,6 +1888,8 @@
     <string name="theme_gradient_detail">Vaše vlastní primární a sekundární barva, prolnuté na tlačítkách a zvýrazněních.</string>
     <string name="theme_gradient_primary">Primární</string>
     <string name="theme_gradient_secondary">Sekundární</string>
+    <string name="theme_gradient_system">Použít barvy Androidu</string>
+    <string name="theme_gradient_system_hint">Obě barvy se řídí vaší tapetou a nastavením barev v Androidu.</string>
     <string name="theme_color_hue">Odstín</string>
     <string name="theme_color_saturation">Sytost</string>
     <string name="theme_color_brightness">Jas</string>
@@ -3987,6 +3992,7 @@
     <string name="stores_owned_in_library">Vlastněné hry v knihovně</string>
     <string name="library_filter_added">Přidané</string>
     <string name="library_filter">Filtr</string>
+    <string name="library_random">Náhodná hra</string>
     <string name="library_filter_installed">Jen nainstalované</string>
     <string name="library_filter_all_owned">Všechny vlastněné hry</string>
     <string name="library_no_installed_matches">Těmto filtrům neodpovídají žádné nainstalované hry.</string>
@@ -4335,4 +4341,12 @@
     <string name="sources_invalid_catalog_branch">Zadejte platný název větve Gitu nebo nechte pole prázdné pro výchozí větev.</string>
     <string name="sources_update_from">Aktualizovat ze zdroje</string>
     <string name="sources_selected_unavailable">Vybraný zdroj je skrytý nebo odebraný</string>
+    <string name="display_upscale_order">Pořadí škálování</string>
+    <string name="display_upscale_order_before">Před generováním snímků</string>
+    <string name="display_upscale_order_after">Po generování snímků</string>
+    <string name="display_upscale_order_auto_after">Volba Automaticky nyní škáluje po generování snímků (před ním, dokud je obraz hry v HDR).</string>
+    <string name="display_upscale_order_auto_before">Volba Automaticky nyní škáluje před generováním snímků.</string>
+    <string name="display_upscale_order_rule_after">S výchozím filtrem a výchozím generováním snímků škáluje volba Automaticky po generování snímků, a před ním, když je zapnutý efekt obrazovky, obraz hry je v HDR nebo je zapnuté zobrazení ve VR, ve 3D vedle sebe či na virtuální obrazovce.</string>
+    <string name="display_upscale_order_rule_before">S výchozím filtrem a výchozím generováním snímků škáluje volba Automaticky před generováním snímků.</string>
+    <string name="display_upscale_order_note">Před: škáluje každý snímek hry jednou, před generováním snímků. Po: spustí generování snímků v rozlišení hry a škáluje každý výstupní snímek. Ignoruje se, když jsou aktivní postprocessingové efekty obrazovky, obraz hry je v HDR nebo je zapnuté zobrazení ve VR, ve 3D vedle sebe či na virtuální obrazovce.</string>
 </resources>

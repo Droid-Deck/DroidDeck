@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG adaptacyjne %1$d</string>
+    <string name="frame_gen_adaptive">Adaptacyjny</string>
     <string name="lsfg_needs_steam">Wymaga Lossless Scaling ze Steam</string>
     <string name="lsfg_problem_failed">Nie udało się przygotować shaderów LSFG z pliku Lossless.dll</string>
     <string name="lsfg_npu_title">Użyj NPU</string>
@@ -639,6 +640,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Wyłączony</string>
     <string name="perf_gpuclock">Utrzymuj GPU na najwyższym taktowaniu</string>
+    <string name="perf_menu_fan_off">Wentylator wyłączony w menu DroidDecka</string>
+    <string name="perf_menu_fan_off_hint">Game Space włącza wentylator, gdy DroidDeck jest otwarty. Ta opcja utrzymuje go wyłączonym na ekranie głównym i w menu Steama. Ustawienie wentylatora w Game Space wraca, gdy zaczyna się gra.</string>
     <string name="perf_fixes">Poprawki sesji</string>
     <string name="perf_sysmem">Turnip: renderowanie sysmem</string>
     <string name="perf_sysmem_hint">Dotyczy klienta Steam i gier. Wymagane na Adreno 710/720/722.</string>
@@ -1885,6 +1888,8 @@
     <string name="theme_gradient_detail">Własny kolor podstawowy i dodatkowy, płynnie przechodzące na przyciskach i wyróżnieniach.</string>
     <string name="theme_gradient_primary">Podstawowy</string>
     <string name="theme_gradient_secondary">Dodatkowy</string>
+    <string name="theme_gradient_system">Użyj kolorów Androida</string>
+    <string name="theme_gradient_system_hint">Oba kolory dopasowują się do tapety i ustawień kolorów Androida.</string>
     <string name="theme_color_hue">Odcień</string>
     <string name="theme_color_saturation">Nasycenie</string>
     <string name="theme_color_brightness">Jasność</string>
@@ -3987,6 +3992,7 @@
     <string name="stores_owned_in_library">Posiadane gry w bibliotece</string>
     <string name="library_filter_added">Dodane</string>
     <string name="library_filter">Filtr</string>
+    <string name="library_random">Losowa gra</string>
     <string name="library_filter_installed">Tylko zainstalowane</string>
     <string name="library_filter_all_owned">Wszystkie posiadane gry</string>
     <string name="library_no_installed_matches">Żadna zainstalowana gra nie pasuje do tych filtrów.</string>
@@ -4335,4 +4341,12 @@
     <string name="sources_invalid_catalog_branch">Wpisz poprawną nazwę gałęzi Git lub pozostaw pole puste, aby użyć domyślnej gałęzi.</string>
     <string name="sources_update_from">Aktualizuj z</string>
     <string name="sources_selected_unavailable">Wybrane źródło jest ukryte lub zostało usunięte</string>
+    <string name="display_upscale_order">Kolejność skalowania</string>
+    <string name="display_upscale_order_before">Przed generowaniem klatek</string>
+    <string name="display_upscale_order_after">Po generowaniu klatek</string>
+    <string name="display_upscale_order_auto_after">Auto skaluje obecnie po generowaniu klatek (przed nim, dopóki obraz gry jest w HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto skaluje obecnie przed generowaniem klatek.</string>
+    <string name="display_upscale_order_rule_after">Przy domyślnym filtrze i domyślnym generowaniu klatek Auto skaluje po generowaniu klatek, a przed nim, gdy włączony jest efekt ekranowy, obraz gry jest w HDR albo włączony jest widok VR, 3D obok siebie lub wirtualnego ekranu.</string>
+    <string name="display_upscale_order_rule_before">Przy domyślnym filtrze i domyślnym generowaniu klatek Auto skaluje przed generowaniem klatek.</string>
+    <string name="display_upscale_order_note">„Przed” skaluje każdą klatkę gry raz, przed generowaniem klatek. „Po” uruchamia generowanie klatek w rozdzielczości gry i skaluje każdą klatkę wyjściową. Ignorowane, gdy aktywne są efekty ekranowe postprocessingu, obraz gry jest w HDR albo włączony jest widok VR, 3D obok siebie lub wirtualnego ekranu.</string>
 </resources>

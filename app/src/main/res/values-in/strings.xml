@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptif %1$d</string>
+    <string name="frame_gen_adaptive">Adaptif</string>
     <string name="lsfg_needs_steam">Memerlukan Lossless Scaling di Steam</string>
     <string name="lsfg_problem_failed">LSFG tidak dapat menyiapkan shader-nya dari Lossless.dll</string>
     <string name="lsfg_npu_title">Gunakan NPU</string>
@@ -633,6 +634,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Nonaktif</string>
     <string name="perf_gpuclock">Pertahankan GPU pada clock tertingginya</string>
+    <string name="perf_menu_fan_off">Kipas mati di menu DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space menyalakan kipas setiap kali DroidDeck terbuka. Opsi ini membuatnya tetap mati di layar utama dan menu Steam. Setelan kipas Game Space berlaku lagi saat game dimulai.</string>
     <string name="perf_fixes">Perbaikan sesi</string>
     <string name="perf_sysmem">Turnip: rendering sysmem</string>
     <string name="perf_sysmem_hint">Berlaku untuk klien Steam dan gim. Diperlukan pada Adreno 710/720/722.</string>
@@ -1829,6 +1832,8 @@
     <string name="theme_gradient_detail">Warna primer dan sekunder pilihan Anda, dipadukan pada tombol dan sorotan.</string>
     <string name="theme_gradient_primary">Primer</string>
     <string name="theme_gradient_secondary">Sekunder</string>
+    <string name="theme_gradient_system">Gunakan warna Android</string>
+    <string name="theme_gradient_system_hint">Kedua warna mengikuti wallpaper Anda dan setelan warna Android.</string>
     <string name="theme_color_hue">Rona</string>
     <string name="theme_color_saturation">Saturasi</string>
     <string name="theme_color_brightness">Kecerahan</string>
@@ -3880,6 +3885,7 @@
     <string name="stores_owned_in_library">Game yang dimiliki di Pustaka</string>
     <string name="library_filter_added">Ditambahkan</string>
     <string name="library_filter">Filter</string>
+    <string name="library_random">Game acak</string>
     <string name="library_filter_installed">Hanya yang terinstal</string>
     <string name="library_filter_all_owned">Semua gim yang dimiliki</string>
     <string name="library_no_installed_matches">Tidak ada gim terinstal yang cocok dengan filter ini.</string>
@@ -4225,4 +4231,12 @@
     <string name="sources_invalid_catalog_branch">Masukkan nama cabang Git yang valid atau kosongkan untuk menggunakan cabang bawaan.</string>
     <string name="sources_update_from">Perbarui dari</string>
     <string name="sources_selected_unavailable">Sumber yang dipilih disembunyikan atau telah dihapus</string>
+    <string name="display_upscale_order">Urutan upscale</string>
+    <string name="display_upscale_order_before">Sebelum pembuatan frame</string>
+    <string name="display_upscale_order_after">Setelah pembuatan frame</string>
+    <string name="display_upscale_order_auto_after">Opsi Otomatis saat ini melakukan upscale setelah pembuatan frame (dan sebelum pembuatan frame selama gambar game berformat HDR).</string>
+    <string name="display_upscale_order_auto_before">Opsi Otomatis saat ini melakukan upscale sebelum pembuatan frame.</string>
+    <string name="display_upscale_order_rule_after">Dengan filter dan pembuatan frame bawaan, opsi Otomatis melakukan upscale setelah pembuatan frame, dan sebelum pembuatan frame saat ada efek layar yang aktif, gambar game berformat HDR, atau tampilan VR, 3D berdampingan, atau layar virtual aktif.</string>
+    <string name="display_upscale_order_rule_before">Dengan filter dan pembuatan frame bawaan, opsi Otomatis melakukan upscale sebelum pembuatan frame.</string>
+    <string name="display_upscale_order_note">Sebelum: melakukan upscale pada setiap frame game satu kali sebelum pembuatan frame. Setelah: menjalankan pembuatan frame pada resolusi game dan melakukan upscale pada setiap frame output. Diabaikan saat efek layar pascapemrosesan aktif, gambar game berformat HDR, atau tampilan VR, 3D berdampingan, atau layar virtual aktif.</string>
 </resources>

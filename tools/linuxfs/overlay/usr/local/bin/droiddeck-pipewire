@@ -71,7 +71,7 @@ stop() {
         printf '%s\n' $alive > "$state/pids"
         return 1
     fi
-    rm -f "$state/pids"
+    rm -f "$state/pids" "$state/default-sink.feed"
 }
 
 sink_spec() {
@@ -162,14 +162,22 @@ start)
     i=0
     while [ ! -S "$socket" ]; do
         i=$((i + 1))
-        [ "$i" -le 50 ] || { echo "droiddeck-pipewire: pipewire did not open $socket" >&2; stop; exit 1; }
-        sleep 0.1
+        [ "$i" -le 250 ] || { echo "droiddeck-pipewire: pipewire did not open $socket" >&2; stop; exit 1; }
+        sleep 0.02
     done
     "$dir/bin/wireplumber" --profile video-only < /dev/null &
     echo $! >> "$state/pids"
     if [ -x "$dir/bin/pw-metadata" ] && command -v pactl > /dev/null; then
-        "$dir/bin/pw-metadata" -m 0 default.configured.audio.sink < /dev/null 2> /dev/null | follow_default_sink &
-        echo $! >> "$state/pids"
+        # Not a pipeline: $! names only its last command, and a pw-metadata that outlives the session holds
+        # the session worker's binder open, so Android never reports the session as ended.
+        feed=$state/default-sink.feed
+        rm -f "$feed"
+        if mkfifo "$feed"; then
+            "$dir/bin/pw-metadata" -m 0 default.configured.audio.sink < /dev/null 2> /dev/null > "$feed" &
+            echo $! >> "$state/pids"
+            follow_default_sink < "$feed" &
+            echo $! >> "$state/pids"
+        fi
     fi
     echo "droiddeck-pipewire: pipewire and wireplumber (video-only) up at $socket"
     ;;

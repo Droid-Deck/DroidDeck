@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptativo %1$d</string>
+    <string name="frame_gen_adaptive">Adaptativo</string>
     <string name="lsfg_needs_steam">Requer o Lossless Scaling no Steam</string>
     <string name="lsfg_problem_failed">O LSFG não conseguiu preparar os shaders a partir do Lossless.dll</string>
     <string name="lsfg_npu_title">Utilizar a NPU</string>
@@ -637,6 +638,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Desativado</string>
     <string name="perf_gpuclock">Manter a GPU na frequência máxima</string>
+    <string name="perf_menu_fan_off">Ventoinha desligada nos menus do DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">O Game Space liga a ventoinha sempre que o DroidDeck está aberto. Esta opção mantém-na desligada no ecrã inicial e nos menus do Steam. A definição de ventoinha do Game Space volta a aplicar-se quando um jogo começa.</string>
     <string name="perf_fixes">Correções da sessão</string>
     <string name="perf_sysmem">Turnip: renderização em sysmem</string>
     <string name="perf_sysmem_hint">Aplica-se ao cliente Steam e aos jogos. Obrigatório no Adreno 710/720/722.</string>
@@ -1857,6 +1860,8 @@
     <string name="theme_gradient_detail">As suas próprias cores primária e secundária, combinadas nos botões e destaques.</string>
     <string name="theme_gradient_primary">Primária</string>
     <string name="theme_gradient_secondary">Secundária</string>
+    <string name="theme_gradient_system">Usar as cores do Android</string>
+    <string name="theme_gradient_system_hint">Ambas as cores seguem o seu fundo e as definições de cor do Android.</string>
     <string name="theme_color_hue">Matiz</string>
     <string name="theme_color_saturation">Saturação</string>
     <string name="theme_color_brightness">Brilho</string>
@@ -3962,6 +3967,7 @@
     <string name="stores_owned_in_library">Jogos adquiridos na Biblioteca</string>
     <string name="library_filter_added">Adicionados</string>
     <string name="library_filter">Filtro</string>
+    <string name="library_random">Jogo aleatório</string>
     <string name="library_filter_installed">Apenas instalados</string>
     <string name="library_filter_all_owned">Todos os jogos que possui</string>
     <string name="library_no_installed_matches">Nenhum jogo instalado corresponde a estes filtros.</string>
@@ -4294,4 +4300,12 @@
     <string name="sources_invalid_catalog_branch">Introduza um nome de ramo Git válido ou deixe em branco para utilizar o ramo predefinido.</string>
     <string name="sources_update_from">Atualizar a partir de</string>
     <string name="sources_selected_unavailable">A fonte selecionada está oculta ou foi removida</string>
+    <string name="display_upscale_order">Ordem de ampliação</string>
+    <string name="display_upscale_order_before">Antes de gerar fotogramas</string>
+    <string name="display_upscale_order_after">Depois de gerar fotogramas</string>
+    <string name="display_upscale_order_auto_after">No Automático, a ampliação ocorre atualmente depois da geração de fotogramas (antes dela enquanto a imagem do jogo estiver em HDR).</string>
+    <string name="display_upscale_order_auto_before">No Automático, a ampliação ocorre atualmente antes da geração de fotogramas.</string>
+    <string name="display_upscale_order_rule_after">Com o filtro e a geração de fotogramas predefinidos, no Automático a ampliação ocorre depois da geração de fotogramas, e antes dela quando há um efeito de ecrã ativo, a imagem do jogo está em HDR ou há uma vista de RV, de 3D lado a lado ou de ecrã virtual ativa.</string>
+    <string name="display_upscale_order_rule_before">Com o filtro e a geração de fotogramas predefinidos, no Automático a ampliação ocorre antes da geração de fotogramas.</string>
+    <string name="display_upscale_order_note">«Antes» amplia cada fotograma do jogo uma vez, antes da geração de fotogramas. «Depois» executa a geração de fotogramas à resolução do jogo e amplia cada fotograma de saída. Ignorado quando há efeitos de ecrã de pós-processamento ativos, a imagem do jogo está em HDR ou há uma vista de RV, de 3D lado a lado ou de ecrã virtual ativa.</string>
 </resources>
