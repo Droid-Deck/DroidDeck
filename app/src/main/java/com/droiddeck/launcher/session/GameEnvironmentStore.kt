@@ -158,13 +158,14 @@ object GameEnvironmentStore {
     }
 
     @Synchronized
-    fun publishGameCores(context: Context) {
+    fun publishGameCores(context: Context, sustainedOverride: String? = null) {
         val file = File(LinuxRuntime.rootDir(context), GAME_CORES_FILE)
         val pending = File(file.path + ".new")
+        val cores = SessionPrefs.effectiveGameCpus(context, sustainedOverride)
         try {
             check(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs())
             java.io.FileOutputStream(pending).use {
-                it.write((com.droiddeck.launcher.core.CpuCores.restrictionOrEmpty(SessionPrefs.gameCpus(context)) + "\n").toByteArray(Charsets.UTF_8))
+                it.write((cores + "\n").toByteArray(Charsets.UTF_8))
                 it.fd.sync()
             }
             java.nio.file.Files.move(

@@ -312,7 +312,7 @@ static struct {
     uint64_t game_frames_seen;
     unsigned gaps[4];
 } g_pace;
-static int64_t g_game_frame_ns;
+static _Atomic int64_t g_game_frame_ns;
 
 static void note_game_frame_gap(void);
 
@@ -997,13 +997,14 @@ int droiddeck_hud_frame_times(float *out, int len, int64_t *total) {
     return (int)n;
 }
 static uint64_t g_game_frames;
+static _Atomic int64_t g_scene_work_ns;
 extern void droiddeck_on_game_surface(const char *window, const char *gpu);
 extern void droiddeck_on_game_frame(void);
 extern void droiddeck_on_compositor_frame(void);
 extern void droiddeck_on_content_rate(int fps);
 static int64_t g_cadence_ns;
 static int64_t g_cadence_frames;
-static int g_content_fps;
+static _Atomic int g_content_fps;
 static int g_framegen_layer_said;
 static int g_framegen_layer;
 extern void droiddeck_on_game_program(int pid, const char *program);
@@ -1169,23 +1170,38 @@ static void take_dmabuf(struct surface *s, struct dmabuf_buffer *b, struct wl_re
 
 static void note_game_frame_gap(void) {
     const int64_t now = now_ns();
-    if (g_game_frame_ns && g_refresh_ns > 0) {
-        const int64_t gap = (now - g_game_frame_ns + g_refresh_ns / 2) / g_refresh_ns;
+    const int64_t prev = atomic_load_explicit(&g_game_frame_ns, memory_order_relaxed);
+    if (prev && g_refresh_ns > 0) {
+        const int64_t gap = (now - prev + g_refresh_ns / 2) / g_refresh_ns;
         g_pace.gaps[gap < 1 ? 0 : gap > 4 ? 3 : gap - 1]++;
     }
-    if (g_game_frame_ns && now - g_game_frame_ns >= 1000000000LL) { g_cadence_ns = 0; g_cadence_frames = 0; }
-    g_game_frame_ns = now;
+    if (prev && now - prev >= 1000000000LL) {
+        g_cadence_ns = 0;
+        g_cadence_frames = 0;
+        if (atomic_load_explicit(&g_content_fps, memory_order_relaxed) != 0) {
+            atomic_store_explicit(&g_content_fps, 0, memory_order_release);
+            droiddeck_on_content_rate(0);
+        }
+    }
+    atomic_store_explicit(&g_game_frame_ns, now, memory_order_release);
     if (!g_cadence_ns) g_cadence_ns = now;
     g_cadence_frames++;
     if (now - g_cadence_ns >= 1000000000LL) {
-        g_content_fps = (int)((g_cadence_frames * 1000000000LL + (now - g_cadence_ns) / 2) / (now - g_cadence_ns));
-        droiddeck_on_content_rate(g_content_fps);
+        const int fps = (int)((g_cadence_frames * 1000000000LL + (now - g_cadence_ns) / 2) / (now - g_cadence_ns));
+        atomic_store_explicit(&g_content_fps, fps, memory_order_release);
+        droiddeck_on_content_rate(fps);
         g_cadence_ns = now;
         g_cadence_frames = 0;
     }
 }
 
 uint64_t droiddeck_game_frames(void) { return g_game_frames; }
+int64_t droiddeck_scene_work_ns(void) { return atomic_load_explicit(&g_scene_work_ns, memory_order_relaxed); }
+int droiddeck_content_fps(void) {
+    const int64_t last = atomic_load_explicit(&g_game_frame_ns, memory_order_acquire);
+    if (last <= 0 || now_ns() - last >= 1000000000LL) return 0;
+    return atomic_load_explicit(&g_content_fps, memory_order_acquire);
+}
 
 struct dmabuf_buffer *droiddeck_dmabuf_from_resource(struct wl_resource *buffer) { return get_dmabuf(buffer); }
 int droiddeck_dmabuf_fd(const struct dmabuf_buffer *b) { return b && b->n_planes > 0 ? b->fd[0] : -1; }
@@ -2901,8 +2917,9 @@ static int is_raw_hdr_surface(struct surface *s) {
 }
 
 static int framegen_fits_layer(void) {
-    const int64_t rate = (int64_t)g_content_fps * (1 + vkp_framegen_extra_images()) * 1000;
-    return g_content_fps > 0 &&
+    const int content_fps = atomic_load_explicit(&g_content_fps, memory_order_relaxed);
+    const int64_t rate = (int64_t)content_fps * (1 + vkp_framegen_extra_images()) * 1000;
+    return content_fps > 0 &&
            rate * 100 <= (int64_t)atomic_load(&g_output_refresh_mhz) * (g_framegen_layer ? 108 : 104);
 }
 
@@ -3478,6 +3495,9 @@ static void render_scene(void) {
     const int64_t scene_ns = now_ns() - t_scene;
     g_perf.scene_ns += scene_ns;
     if (scene_ns > g_perf.scene_max_ns) g_perf.scene_max_ns = scene_ns;
+    const int64_t prev_work = atomic_load_explicit(&g_scene_work_ns, memory_order_relaxed);
+    const int64_t ema_work = prev_work > 0 ? (prev_work * 3 + scene_ns) / 4 : scene_ns;
+    atomic_store_explicit(&g_scene_work_ns, ema_work, memory_order_relaxed);
 }
 
 static int on_fallback_timer(void *data) {
@@ -5179,9 +5199,10 @@ static int on_stats_timer(void *data) {
                    "draw - expect a black picture (main device %u:%u)", ci->name,
                    (unsigned)major(g_main_device), (unsigned)minor(g_main_device));
     }
-    if (now_ns() - g_game_frame_ns >= 2000000000LL) vkp_framegen_idle();
-    if (g_content_fps > 0 && now_ns() - g_game_frame_ns >= 2000000000LL) {
-        g_content_fps = 0;
+    const int64_t frame_idle_ns = now_ns() - atomic_load_explicit(&g_game_frame_ns, memory_order_relaxed);
+    if (frame_idle_ns >= 2000000000LL) vkp_framegen_idle();
+    if (atomic_load_explicit(&g_content_fps, memory_order_relaxed) > 0 && frame_idle_ns >= 2000000000LL) {
+        atomic_store_explicit(&g_content_fps, 0, memory_order_release);
         g_cadence_ns = 0;
         g_cadence_frames = 0;
         droiddeck_on_content_rate(0);

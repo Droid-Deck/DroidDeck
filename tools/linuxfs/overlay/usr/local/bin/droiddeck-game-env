@@ -826,7 +826,7 @@ def gl_vsync(env):
 def game_images(env):
     if game_id(env) is None:
         return False
-    env.setdefault("GAMESCOPE_WSI_MIN_IMAGE_COUNT", "8")
+    env.setdefault("GAMESCOPE_WSI_MIN_IMAGE_COUNT", "5")
     env.setdefault("GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT", "1")
     return True
 

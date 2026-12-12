@@ -341,6 +341,26 @@ public final class WaylandCompositor {
 
     public static native int nativeZeroCopyLastFrameAgeMs();
 
+    public static native long nativeSceneWorkNanos();
+
+    public static native int nativeContentFps();
+
+    public static long sceneWorkNanos() {
+        try {
+            return nativeSceneWorkNanos();
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    public static int contentFps() {
+        try {
+            return nativeContentFps();
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     public static native void nativeSetUbwc(boolean on);
 
     public static native void nativeSetNoRenderNode(boolean on);

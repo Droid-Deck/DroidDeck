@@ -478,9 +478,24 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeZeroCopyLastFrameAge
     return (jint)ahb_swapchain_last_frame_age_ms();
 }
 
+extern int64_t droiddeck_scene_work_ns(void);
+extern int droiddeck_content_fps(void);
+
 JNIEXPORT jint JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeZeroCopyFrames(JNIEnv *env, jclass clazz) {
     return (jint)g_zero_copy_last;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSceneWorkNanos(JNIEnv *env, jclass clazz) {
+    (void)env; (void)clazz;
+    return (jlong)droiddeck_scene_work_ns();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeContentFps(JNIEnv *env, jclass clazz) {
+    (void)env; (void)clazz;
+    return (jint)droiddeck_content_fps();
 }
 
 JNIEXPORT void JNICALL

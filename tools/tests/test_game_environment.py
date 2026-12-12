@@ -2468,11 +2468,11 @@ class GameEnvironmentTest(unittest.TestCase):
     def test_only_games_get_the_larger_swapchain(self):
         game = {"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/945360"}
         self.assertTrue(MODULE["game_images"](game))
-        self.assertEqual(game["GAMESCOPE_WSI_MIN_IMAGE_COUNT"], "8")
+        self.assertEqual(game["GAMESCOPE_WSI_MIN_IMAGE_COUNT"], "5")
         self.assertEqual(game["GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT"], "1")
-        own = {"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/945360", "GAMESCOPE_WSI_MIN_IMAGE_COUNT": "3"}
+        own = {"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/945360", "GAMESCOPE_WSI_MIN_IMAGE_COUNT": "4"}
         MODULE["game_images"](own)
-        self.assertEqual(own["GAMESCOPE_WSI_MIN_IMAGE_COUNT"], "3")
+        self.assertEqual(own["GAMESCOPE_WSI_MIN_IMAGE_COUNT"], "4")
         for env in ({}, {"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/0"}):
             self.assertFalse(MODULE["game_images"](env))
             self.assertNotIn("GAMESCOPE_WSI_MIN_IMAGE_COUNT", env)

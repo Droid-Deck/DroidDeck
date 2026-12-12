@@ -15,26 +15,25 @@ import kotlin.math.abs
 
 object GameThreadHints {
     private const val TAG = "GameThreadHints"
-    private const val TARGET_NS = 10_000_000L
+    private const val TARGET_NS = 16_666_666L
     private const val REPORT_MS = 50L
-    private const val SCAN_EVERY = 20
-    private const val ENTER = 0.6
-    private const val LEAVE = 0.15
-    private const val MAX_THREADS = 2
+    private const val SCAN_WINDOW_MS = 1000L
+    private const val ENTER = 0.85
+    private const val LEAVE = 0.25
+    private const val MAX_THREADS = 3
     private const val TOP_PROCESSES = 3
     private const val PACE_WINDOW_S = 3
     private const val PACE_LEAVE_S = 10
     private const val PACE_TOLERANCE = 0.08
 
     private val NOT_GAMES = setOf("steam", "steamwebhelper")
-    private val SOCS = setOf("CQ8725S", "SM8750", "SM8750P")
 
     private var worker: Thread? = null
 
     @Synchronized
     fun start(context: Context): String {
         if (!SessionPrefs.gameThreadHints(context)) return "game thread hints: off"
-        if (Build.VERSION.SDK_INT < 31 || !supported(SocNames.model())) return "game thread hints: Snapdragon 8 Elite only"
+        if (Build.VERSION.SDK_INT < 31) return "game thread hints: Android 12+ only"
         val hm = context.getSystemService(PerformanceHintManager::class.java)
             ?: return "game thread hints: no PerformanceHintManager"
         val pm = context.getSystemService(PowerManager::class.java)
@@ -53,34 +52,46 @@ object GameThreadHints {
         val scanner = Scanner()
         var session: PerformanceHintManager.Session? = null
         var boosted = emptySet<Int>()
-        val frames = ArrayDeque<Long>()
+        val frames = ArrayDeque<Pair<Long, Long>>()
         var pacedFor = 0
         var tick = 0
         try {
+            val reportMs = (hm.preferredUpdateRateNanos.takeIf { it > 0 }?.div(1_000_000L) ?: REPORT_MS).coerceIn(16L, 100L)
+            val scanEvery = (SCAN_WINDOW_MS / reportMs).toInt().coerceAtLeast(1)
+            var activeTargetNs = TARGET_NS
             while (!Thread.currentThread().isInterrupted) {
-                if (tick++ % SCAN_EVERY == 0) {
+                val thermal = pm.currentThermalStatus
+                val targetNs = targetDurationNs(SessionState.fpsLimit, SessionState.refreshHz, thermal)
+                if (tick++ % scanEvery == 0) {
                     val busy = scanner.sample()
-                    frames.addLast(WaylandCompositor.gameFrameCount())
+                    frames.addLast(WaylandCompositor.gameFrameCount() to System.nanoTime())
                     if (frames.size > PACE_WINDOW_S + 1) frames.removeFirst()
-                    val fps = (frames.last() - frames.first()).toDouble() / (frames.size - 1).coerceAtLeast(1)
+                    val first = frames.first()
+                    val last = frames.last()
+                    val fps = measuredFps(first.first, first.second, last.first, last.second)
                     val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, SessionState.refreshHz.toDouble())
                     pacedFor = if (paced) pacedFor + 1 else 0
-                    val spare = pm.isPowerSaveMode || pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL
+                    val spare = pm.isPowerSaveMode || thermal >= PowerManager.THERMAL_STATUS_LIGHT
                     val next = when {
                         spare || pacedFor >= PACE_LEAVE_S -> emptySet()
                         paced -> pick(boosted, busy.filterKeys { it in boosted })
                         else -> pick(boosted, busy)
                     }
                     if (next != boosted) {
-                        session = update(hm, session, next)
+                        session = update(hm, session, next, targetNs)
+                        activeTargetNs = targetNs
                         boosted = if (session == null) emptySet() else next
                         Log.i(TAG, (if (session == null && next.isNotEmpty()) "no session for " else "boosting ") +
                             next.joinToString { "${readName("/proc/$it/comm")}/$it ${((busy[it] ?: 0.0) * 100).toInt()}%" }.ifEmpty { "nothing" } +
                             " (game ${fps.toInt()} fps${if (paced) ", holding pace" else ""})")
                     }
                 }
-                session?.reportActualWorkDuration(TARGET_NS * 3 / 2)
-                Thread.sleep(REPORT_MS)
+                if (session != null && targetNs != activeTargetNs) {
+                    session.updateTargetWorkDuration(targetNs)
+                    activeTargetNs = targetNs
+                }
+                session?.reportActualWorkDuration(actualWorkDurationNs(WaylandCompositor.contentFps(), activeTargetNs))
+                Thread.sleep(reportMs)
             }
         } catch (_: InterruptedException) {
         } catch (t: Throwable) {
@@ -90,21 +101,39 @@ object GameThreadHints {
         }
     }
 
-    private fun update(hm: PerformanceHintManager, session: PerformanceHintManager.Session?, tids: Set<Int>): PerformanceHintManager.Session? {
+    private fun update(hm: PerformanceHintManager, session: PerformanceHintManager.Session?, tids: Set<Int>, targetNs: Long): PerformanceHintManager.Session? {
         session?.close()
         if (tids.isEmpty()) return null
         return try {
-            hm.createHintSession(tids.toIntArray(), TARGET_NS)
+            hm.createHintSession(tids.toIntArray(), targetNs)
         } catch (t: RuntimeException) {
             Log.w(TAG, "createHintSession", t)
             null
         }
     }
 
-    internal fun supported(soc: String): Boolean = SocNames.normalizedModel(soc) in SOCS
+    internal fun supported(soc: String): Boolean = soc.isNotBlank()
+
+    internal fun targetDurationNs(fpsLimit: Int, refreshHz: Float, thermalStatus: Int = 0): Long {
+        val targetFps = if (fpsLimit > 0) fpsLimit.toDouble() else refreshHz.toDouble().coerceIn(30.0, 60.0)
+        return (1_000_000_000.0 / targetFps).toLong().coerceIn(8_333_333L, 33_333_333L)
+    }
+
+    internal fun actualWorkDurationNs(contentFps: Int, targetNs: Long): Long {
+        if (contentFps <= 0) return targetNs * 11 / 10
+        val frameNs = 1_000_000_000L / contentFps
+        return if (frameNs > targetNs) frameNs.coerceAtMost(targetNs * 11 / 10) else targetNs
+    }
+
+    internal fun measuredFps(firstCount: Long, firstTimeNs: Long, lastCount: Long, lastTimeNs: Long): Double {
+        val elapsedNs = lastTimeNs - firstTimeNs
+        if (elapsedNs <= 0L) return 0.0
+        val delta = lastCount - firstCount
+        return if (delta <= 0L) 0.0 else delta * 1_000_000_000.0 / elapsedNs
+    }
 
     internal fun holdsPace(fps: Double, refreshHz: Double): Boolean =
-        fps >= 10 && refreshHz > 0 && (1..4).any { k -> abs(fps - refreshHz / k) < PACE_TOLERANCE * refreshHz / k }
+        fps >= 28.0 && refreshHz > 0 && (1..4).any { k -> abs(fps - refreshHz / k) < PACE_TOLERANCE * refreshHz / k }
 
     internal fun pick(boosted: Set<Int>, busy: Map<Int, Double>): Set<Int> =
         busy.entries

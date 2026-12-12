@@ -37,6 +37,8 @@ class GameEnvironmentStoreTest {
             .remove("logs")
             .remove("gameDebugLogsEnabled")
             .remove("gameCpus")
+            .remove("paceCores")
+            .remove("clientCpusOverride")
             .commit()
         listOf("game-environment.json.new", "game-cores.new").forEach { File(guest.parentFile, it).delete() }
     }
@@ -49,6 +51,29 @@ class GameEnvironmentStoreTest {
         assertEquals("${all.last()}\n", live.readText())
 
         SessionPrefs.setGameCpus(context, com.droiddeck.launcher.core.CpuCores.format(all.toSet()))
+        assertEquals("\n", live.readText())
+    }
+
+    @Test fun sustainedGameCoresReachGuestUnlessOverriddenOrPaceCoresDisabled() {
+        val live = File(LinuxRuntime.rootDir(context), "root/.config/droiddeck/game-cores")
+        val all = com.droiddeck.launcher.core.CpuCores.all
+
+        GameEnvironmentStore.publishGameCores(context, sustainedOverride = "0,1,2,3,4,5")
+        assertEquals("0,1,2,3,4,5\n", live.readText())
+
+        SessionPrefs.setPaceCores(context, false)
+        GameEnvironmentStore.publishGameCores(context, sustainedOverride = "0,1,2,3,4,5")
+        assertEquals("\n", live.readText())
+
+        SessionPrefs.setPaceCores(context, true)
+        SessionPrefs.setClientCpusOverride(context, true)
+        assertEquals("", SessionPrefs.sustainedCoresIfActive(context, sustainedOverride = "0,1,2,3,4,5"))
+        GameEnvironmentStore.publishGameCores(context, sustainedOverride = "0,1,2,3,4,5")
+        assertEquals("\n", live.readText())
+
+        SessionPrefs.setClientCpusOverride(context, false)
+        SessionPrefs.setGameCpus(context, com.droiddeck.launcher.core.CpuCores.format(all.toSet()))
+        GameEnvironmentStore.publishGameCores(context, sustainedOverride = "0,1,2,3,4,5")
         assertEquals("\n", live.readText())
     }
 

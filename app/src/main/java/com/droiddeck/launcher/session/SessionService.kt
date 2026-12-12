@@ -186,6 +186,9 @@ class SessionService : Service() {
         updateSuspendPolicy()
     }
     @Volatile private var sessionGen = 0
+    @Volatile private var destroyed = false
+    private val serviceInstanceId = nextServiceInstanceId.incrementAndGet()
+    private fun governorOwner(gen: Int): Any = serviceInstanceId to gen
     // What this session's agent observer is told when a game comes to the front (null in a thawed session)
     private var gameFocusListener: ((Long) -> Unit)? = null
 
@@ -687,6 +690,12 @@ class SessionService : Service() {
 
         Log.i(TAG, SessionEvents.step("gpu-clock-pin") { GpuClockPin.start(this) })
         Log.i(TAG, SessionEvents.step("thread-hints") { GameThreadHints.start(this) })
+        Log.i(TAG, SessionEvents.step("thermal-governor") {
+            synchronized(stopLock) {
+                if (!destroyed && gen == sessionGen && SessionState.running) ThermalGovernor.start(this, governorOwner(gen))
+                else "thermal governor: skipped"
+            }
+        })
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStart(this) }.onFailure { Log.w(TAG, "power", it) }
 
         val size = SessionState.outputSize
@@ -1187,6 +1196,7 @@ class SessionService : Service() {
             components.clear()
             GpuClockPin.stop(this)
             GameThreadHints.stop()
+            ThermalGovernor.stop(governorOwner(gen))
             runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
             com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
             MemoryLog.stop()
@@ -1356,14 +1366,24 @@ class SessionService : Service() {
         val extra = customEnvironment + agentEnvironment
         guest.addAll(TurnipEnvironment.gameEnvironment(tuOverride, tuDriver, SessionPrefs.tuSysmem(this), extra))
         if (extra.none { it.startsWith("MESA_NO_ERROR=") }) guest.add("${GAME_PREFIX}MESA_NO_ERROR=")
+        if (extra.none { it.startsWith("DXVK_LOG_LEVEL=") }) guest.add("${GAME_PREFIX}DXVK_LOG_LEVEL=none")
+        if (extra.none { it.startsWith("DXVK_STATE_CACHE=") }) guest.add("${GAME_PREFIX}DXVK_STATE_CACHE=1")
         extra.forEach { guest.add(it) }
         com.droiddeck.launcher.gpu.TpUbwcHint.forThisDevice(this)?.let { guest.add("${com.droiddeck.launcher.gpu.TpUbwcHint.ENV}=$it") }
         val clientPinned = steamHere && SessionPrefs.clientCpusOverride(this)
+        val sustained = SessionPrefs.sustainedCoresIfActive(this)
         if (clientPinned) {
             guest.add("DD_CLIENT_CPUS=" + CpuCores.listOrAll(SessionPrefs.clientCpus(this)))
+        } else if (sustained.isNotEmpty()) {
+            guest.add("DD_CLIENT_CPUS=$sustained")
         }
-        CpuCores.gameLaunchList(SessionPrefs.gameCpus(this), clientPinned)
-            .takeIf { it.isNotEmpty() }?.let { guest.add("DD_GAME_CPUS=$it") }
+        val gameCpus = CpuCores.gameLaunchList(SessionPrefs.gameCpus(this), clientPinned).ifEmpty { sustained }
+        if (gameCpus.isNotEmpty()) {
+            guest.add("DD_GAME_CPUS=$gameCpus")
+        }
+        if (sustained.isNotEmpty()) {
+            Log.i(TAG, "sustained cores: pinning client and games to $sustained (4+ GHz prime cores reserved)")
+        }
     }
 
     private fun startVkBridge(guest: MutableList<String>, sessionDir: File) {
@@ -2714,6 +2734,7 @@ class SessionService : Service() {
             Thread({ SessionSnapshots.purge(app, thawed.id) }, "snapshot-purge").start()
         }
         var workers = 0
+        var stoppedGen = 0
         val (ended, endedArch) = synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return
             // as it is when running is cleared: startup registers its workers under this lock too
@@ -2730,6 +2751,7 @@ class SessionService : Service() {
             SessionEvents.record("guest.exited", mapOf("status" to status))
             SessionEvents.transition(SessionPhase.STOPPING, "session.stopping", mapOf("status" to status))
             SessionState.running = false
+            stoppedGen = sessionGen
             val ended = SessionPaths.take()
             if (ended != null) SessionArtifacts.collectionStarted(ended)
             ended to SessionState.steamClientArch
@@ -2738,13 +2760,13 @@ class SessionService : Service() {
         SessionState.micEnabled = false
         xrActivityVisible = false
         updateDownloadMonitoring()
-        val stoppedGen = sessionGen
         val stoppedSession = SessionState.sessionId
         val launcherEnded = SessionState.mode == MODE_STEAM || SessionState.mode == MODE_DESKTOP || SessionState.program == NoSteamLaunch.EPIC ||
             SessionState.program == NoSteamLaunch.BATTLENET
         SessionState.stopRequested = false
         GpuClockPin.stop(this)
         GameThreadHints.stop()
+        ThermalGovernor.stop(governorOwner(stoppedGen))
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
         suspendOperationPending = false
         freezePending = false
@@ -2834,9 +2856,16 @@ class SessionService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        ThermalGovernor.onTrimMemory(level)
+    }
+
     override fun onDestroy() {
+        synchronized(stopLock) { destroyed = true }
         stopSession(0)
         GameThreadHints.stop()
+        ThermalGovernor.stop(governorOwner(sessionGen))
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
         if (screenReceiverRegistered) {
             unregisterReceiver(screenReceiver)
@@ -3052,6 +3081,7 @@ class SessionService : Service() {
 
     companion object {
         private const val TAG = "SessionService"
+        private val nextServiceInstanceId = java.util.concurrent.atomic.AtomicLong()
         private const val TRACER_NICE = -6
         private const val MIC_RELEASE_TIMEOUT_MS = 5_000L
         private const val TU_DEBUG_SWITCH = "Download/droiddeck-tu-debug"

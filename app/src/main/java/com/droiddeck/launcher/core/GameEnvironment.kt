@@ -99,13 +99,16 @@ object GameEnvironment {
         return config.withEntries(scope, entries)
     }
 
+    private val legacyFexKeys: Set<String> by lazy { FexPreset.environmentKeys - "FEX_DISKCACHE" }
+
     fun gameFexPreset(config: Config, scope: String): String? {
         require(scope.isNotEmpty() && validScope(scope))
         val entries = config.games[scope].orEmpty()
         if (FexPreset.environmentKeys.none(entries::containsKey)) return null
+        val requiredKeys = if (entries.containsKey("FEX_DISKCACHE")) FexPreset.environmentKeys else legacyFexKeys
         return FexPreset.all.firstOrNull { preset ->
             val expected = presetFor(scope, preset.id)
-            FexPreset.environmentKeys.all { key -> entries.containsKey(key) && entries[key] == expected[key] }
+            requiredKeys.all { key -> entries.containsKey(key) && entries[key] == expected[key] }
         }?.id ?: CUSTOM_FEX_PRESET
     }
 
